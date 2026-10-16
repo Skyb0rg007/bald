@@ -2,11 +2,6 @@
 
 ## Open
 
-- Recheck the new baseline's small matched-LLVM LTO gaps on an isolated host:
-  full LTO at one/eight/automatic threads and ThinLTO at one thread.
-  Confirmation Bald/LLD ratios are 1.009–1.024, with no practical margin or
-  multiple-comparison adjustment. These are competitive gaps, not
-  before/after regressions. [Current evidence](scripts/results/wasm-corpus-2026-10-16/README.md#results)
 - Extend differential, malformed-input and fuzz coverage for aliases, unordered
   relocations, segment boundaries and retired LTO objects.
 - Profile new workloads before proposing more indexing or concurrency. Keep
@@ -33,6 +28,20 @@ Read these records before retrying:
   peak RSS ([host gaps](scripts/results/wasm-2026-09-11/host-gaps.md)).
 
 ## Records
+
+The [2026-10-16 LTO follow-up](scripts/results/wasm-lto-wins-2026-10-16/README.md)
+addresses the eight slower/inconclusive matched-LLVM settings with direct LLVM
+v4 symbol tables, isolated allocator hosts, deferred parallel object callbacks
+and capability-probed frontend startup relocations. The full 49-workload
+matrix records 195 LLD wins, no losses and one inconclusive cell. A separately
+specified fixed 48/96-round automatic-ThinLTO follow-up confirms that last
+setting in both passes. All eight original LTO gaps have independent win
+evidence; the full-grid classification is preserved unchanged. Outputs are
+byte-identical and inclusive instruction guards pass. Serial RSS increases
+roughly 11–13 MiB; parallel ThinLTO RSS falls roughly 5–7 MiB. Shared-host and
+historical-baseline limits remain explicit. The concurrent incremental-relink
+merge has separate runtime/counter validation, without pooling its samples
+with the standard scorecard.
 
 The [rebuilt-corpus baseline](scripts/results/wasm-corpus-2026-10-16/README.md)
 replaces all 15 missing captures with maintained pinned-source recipes and
