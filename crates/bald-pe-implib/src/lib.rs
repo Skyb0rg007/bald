@@ -209,12 +209,16 @@ pub fn import_library(machine: u16, dll_name: &str, exports: &[ExportSymbol]) ->
     gnu_import_library(machine, dll_name, exports, GnuExtras::default())
 }
 
+/// An object an import library carries whole: its member name, bytes and
+/// defined external names.
+pub type ImplibModule<'a> = (String, &'a [u8], Vec<Vec<u8>>);
+
 /// What GNU ld's import-library options add.
 #[derive(Clone, Copy, Default)]
 pub struct GnuExtras<'a> {
     /// `--exclude-modules-for-implib`: these objects (name, bytes, defined
     /// external names) whole, as members named for themselves.
-    pub objects: &'a [(String, &'a [u8], Vec<Vec<u8>>)],
+    pub objects: &'a [ImplibModule<'a>],
 }
 
 /// GNU ld's import library, with what `extras` adds.

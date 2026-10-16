@@ -350,7 +350,11 @@ pub fn finish<'link>(
         // lld-link's unless some /DEBUG value is DWARF.
         warn_long_section_names: pe_args.lld_link && !pe_args.debug_dwarf_given,
         short_section_names: pe_args.short_section_names,
-        dos_stub: pe_args.stub.as_deref().map(dos_stub).transpose()?,
+        dos_stub: pe_args
+            .stub
+            .as_deref()
+            .map(bald_pe_option_files::dos_stub)
+            .transpose()?,
         // As lld-link: a file that cannot be read is skipped, with a warning.
         print_symbol_order: pe_args.print_symbol_order.clone(),
         pdb_streams: (pe_args.pdb_streams.iter())
@@ -363,7 +367,7 @@ pub fn finish<'link>(
             })
             .collect(),
         section_layout: match &pe_args.section_layout {
-            Some(path) => section_layout(path, &mut warnings)?,
+            Some(path) => bald_pe_option_files::section_layout(path, &mut warnings)?,
             None => Vec::new(),
         },
         discard_local_symbols: !pe_args.lld_link && discard_locals,
@@ -568,7 +572,8 @@ pub fn finish<'link>(
                 let mingw = pe_args.stdcall.mingw;
                 lld_link_import_library(opts.machine, &import_name, &linked.exports, mingw)?
             } else {
-                let modules = implib_modules(&objects, &pe_args.excluded_modules);
+                let modules =
+                    bald_pe_option_files::implib_modules(&objects, &pe_args.excluded_modules);
                 let extras = bald_pe_implib::GnuExtras { objects: &modules };
                 bald_pe_implib::gnu_import_library(
                     opts.machine,
@@ -672,70 +677,4 @@ mod tests {
             0x3_b4a6_0000
         );
     }
-}
-
-/// lld-link's `/STUB:file`, which must be a DOS program of 64 bytes or
-/// more, as link.exe requires.
-fn dos_stub(path: &std::path::Path) -> Result<Vec<u8>> {
-    let stub = std::fs::read(path).with_context(|| format!("could not open {}", path.display()))?;
-    ensure!(
-        stub.len() >= 64,
-        "/stub: stub must be greater than or equal to 64 bytes: {}",
-        path.display()
-    );
-    ensure!(
-        stub.starts_with(b"MZ"),
-        "/stub: invalid DOS signature: {}",
-        path.display()
-    );
-    Ok(stub)
-}
-
-/// The objects `--exclude-modules-for-implib` names, with their defined
-/// external names, which the import library carries whole, as GNU ld does.
-fn implib_modules<'a>(
-    objects: &[coff::CoffObject<'a>],
-    modules: &[String],
-) -> Vec<(String, &'a [u8], Vec<Vec<u8>>)> {
-    let filter = bald_pe_write_plan::export_filter::AutoExportFilter {
-        modules,
-        ..Default::default()
-    };
-    (objects.iter())
-        .filter(|object| !modules.is_empty() && filter.module(&object.name))
-        .map(|object| {
-            let member = (object.name.strip_suffix(')'))
-                .and_then(|inner| inner.rsplit_once('(').map(|(_, member)| member))
-                .unwrap_or(&object.name);
-            let defined = (object.symbols.iter())
-                .filter(|symbol| {
-                    symbol.storage_class == bald_coff_types::IMAGE_SYM_CLASS_EXTERNAL
-                        && symbol.section_number != 0
-                })
-                .map(|symbol| object.symbol_name(symbol).to_vec())
-                .collect();
-            (member.to_owned(), object.data, defined)
-        })
-        .collect()
-}
-
-/// lld-link's `/SECTIONLAYOUT:file`: a section name per line (the first
-/// word; blank lines skipped), each once, with lld-link's warning for a
-/// repeated one.
-fn section_layout(path: &std::path::Path, warnings: &mut Vec<String>) -> Result<Vec<Vec<u8>>> {
-    let text = std::fs::read_to_string(path)
-        .with_context(|| format!("could not open {}", path.display()))?;
-    let mut names: Vec<Vec<u8>> = Vec::new();
-    for line in text.lines().map(str::trim).filter(|line| !line.is_empty()) {
-        let name = line.split(' ').next().unwrap_or(line).as_bytes().to_vec();
-        if names.contains(&name) {
-            warnings.push(format!(
-                "duplicate section '{}' in section layout file, ignoring",
-                String::from_utf8_lossy(&name)
-            ));
-            continue;
-        }
-        names.push(name);
-    }
-    Ok(names)
 }

@@ -6523,6 +6523,7 @@ dependencies = [
  "bald-pe-incr-state",
  "bald-pe-incremental",
  "bald-pe-map",
+ "bald-pe-option-files",
  "bald-pe-pdb",
  "bald-pe-relink-warnings",
  "bald-pe-resources",
@@ -7167,6 +7168,17 @@ dependencies = [
  "hashbrown 0.15.5",
  "rayon",
  "rustc-hash",
+]
+
+[[package]]
+name = "bald-pe-option-files"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-coff",
+ "bald-coff-types",
+ "bald-pe-implib",
+ "bald-pe-write-plan",
 ]
 
 [[package]]

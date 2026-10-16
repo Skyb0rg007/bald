@@ -1,0 +1,14 @@
+[package]
+name = "bald-pe-option-files"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+bald-coff = { path = "../bald-coff" }
+bald-coff-types = { path = "../bald-coff-types" }
+bald-pe-implib = { path = "../bald-pe-implib" }
+bald-pe-write-plan = { path = "../bald-pe-write-plan" }
+
+[lints]
+workspace = true
