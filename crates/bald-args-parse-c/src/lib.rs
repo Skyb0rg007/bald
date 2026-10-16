@@ -105,6 +105,12 @@ pub fn handle<'arg, I: Iterator<Item = &'arg str>>(
             state.script.linker_version = arg == "--enable-linker-version";
             return Ok(true);
         }
+        // GNU ld: a relocatable output's group members are placed as
+        // ordinary sections, and the groups dropped.
+        "--force-group-allocation" => {
+            state.script.force_group_allocation = true;
+            return Ok(true);
+        }
         "--subsystem" => {
             let value = bald_args_values::required_value(argv, arg)?;
             set_subsystem(diagnostics, state.pe, value)?;

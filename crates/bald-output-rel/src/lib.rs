@@ -577,6 +577,16 @@ fn write_elf_header(
     }
 }
 
+/// What of SHF_GROUP an output section may keep: none when the output
+/// writes no group (`--force-group-allocation`), as GNU ld writes it.
+fn group_flag(plan: &RelPlan) -> u64 {
+    if plan.groups.is_empty() {
+        !SHF_GROUP
+    } else {
+        !0
+    }
+}
+
 fn primary_section_headers(
     plan: &RelPlan,
     bin: &Bin<'_>,
@@ -633,7 +643,7 @@ fn primary_section_headers(
         headers.push(Shdr {
             sh_name: name,
             sh_type: section.sh_type,
-            sh_flags: section.flags,
+            sh_flags: section.flags & group_flag(plan),
             sh_addr: section.addr,
             sh_offset: offset,
             sh_size: section.size,
@@ -692,7 +702,7 @@ fn append_relocation_headers(
             sh_type: if layout.rel { SHT_REL } else { SHT_RELA },
             // A relocation section is a member of the same COMDAT group as
             // its target and must carry SHF_GROUP as well.
-            sh_flags: SHF_INFO_LINK | (output_section.flags & SHF_GROUP),
+            sh_flags: SHF_INFO_LINK | (output_section.flags & SHF_GROUP & group_flag(plan)),
             sh_addr: 0,
             sh_offset: offset,
             sh_size: byte_size(

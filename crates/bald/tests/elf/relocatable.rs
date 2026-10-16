@@ -61,6 +61,45 @@ fn gnu_extensions_claim_the_gnu_osabi() {
     assert_eq!(run(&t.path("ifunc.out")).status.code(), Some(0));
 }
 
+/// GNU ld's `--force-group-allocation` and `FORCE_GROUP_ALLOCATION`: a
+/// relocatable output keeps one copy of each COMDAT group's members, as
+/// always, but as ordinary sections, writing no SHT_GROUP and no SHF_GROUP.
+#[test]
+fn force_group_allocation_writes_no_groups() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    t.compile("g1.s", ".section .text.f,\"axG\",@progbits,f,comdat\n.globl f\nf: ret\n.section .data.d,\"awG\",@progbits,f,comdat\n.quad 1\n.text\n.globl a\na: call f\n", &[]);
+    t.compile("g2.s", ".section .text.f,\"axG\",@progbits,f,comdat\n.globl f\nf: ret\n.section .data.d,\"awG\",@progbits,f,comdat\n.quad 1\n.text\n.globl b\nb: call f\n", &[]);
+    let script = t.path("force.ld");
+    std::fs::write(&script, "FORCE_GROUP_ALLOCATION\n").unwrap();
+    let sections = |object: &Path| readelf_stdout(&["-SW"], object);
+    let grouped = t.link_ok(&["-r"]);
+    assert!(
+        sections(&grouped).contains("GROUP"),
+        "{}",
+        sections(&grouped)
+    );
+    for args in [
+        &["-r", "--force-group-allocation"][..],
+        &["-r", "-T", script.to_str().unwrap()][..],
+    ] {
+        let object = t.link_ok(args);
+        let table = sections(&object);
+        assert!(!table.contains("GROUP"), "{args:?}: {table}");
+        let text_f = table
+            .lines()
+            .find(|line| line.contains(" .text.f "))
+            .unwrap();
+        assert!(
+            text_f.contains(" AX ") && !text_f.contains("AXG"),
+            "{text_f}"
+        );
+        assert_eq!(table.matches(" .text.f ").count(), 1, "{table}");
+    }
+}
+
 #[test]
 fn relocatable_output_keeps_merge_flags() {
     if !elf_x86_64_host() || !glibc_static_available() {

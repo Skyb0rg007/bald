@@ -28,6 +28,9 @@ pub struct SymbolOptions {
     /// `-z unique-symbol`: each local's name gets a `.N` suffix counting
     /// the locals of that name, so no two share one (kernel livepatch).
     pub unique_locals: bool,
+    /// `--force-group-allocation` (`FORCE_GROUP_ALLOCATION`): the surviving
+    /// group members are ordinary sections, and no group is written.
+    pub force_group_allocation: bool,
 }
 
 pub struct GroupPlan {
@@ -135,7 +138,7 @@ pub fn plan<'link>(
     for (file_index, object) in files.iter().enumerate() {
         let mut groups = Vec::new();
         for (section_index, header) in object.sections.iter().enumerate() {
-            if header.sh_type != SHT_GROUP {
+            if header.sh_type != SHT_GROUP || options.force_group_allocation {
                 continue;
             }
             let group_index = SectionId::try_from_usize(section_index)

@@ -295,13 +295,6 @@ fn finalize_state(diagnostics: &Diagnostics, state: &mut ParseState<'_>) -> Resu
             "--orphan-handling has nothing to act on without a SECTIONS script"
         )),
     }
-    if state.script.force_group_allocation && state.common.relocatable {
-        bail!(
-            "FORCE_GROUP_ALLOCATION is not implemented: it would merge section \
-             groups' members like ordinary sections in -r output, which changes \
-             what a later link sees"
-        );
-    }
     bald_args_script::load_script_named_files(state);
     // RELR records only word-aligned places; R_X86_64_32 fields need not be.
     if state.elf_link.z.flags.no_reloc_overflow && state.elf_link.z.pack_relative_relocs {
@@ -626,7 +619,7 @@ fn build_elf_args(
         output_from_script: _,
         script_entry: _,
         linker_version: _,
-        force_group_allocation: _,
+        force_group_allocation,
         script_position: _,
         defsyms_only,
         insert_text: _,
@@ -793,6 +786,7 @@ fn build_elf_args(
         script: ScriptArgs {
             script_sections: script_sections.map(std::sync::Arc::new),
             script_targets,
+            force_group_allocation,
             defsyms_only,
             search_dirs,
             replaces_default_script,

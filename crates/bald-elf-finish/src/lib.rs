@@ -474,6 +474,7 @@ pub fn finish_link_expanded<'link>(
                 symbols: bald_output_rel_plan::SymbolOptions {
                     common_type: args.elf.linking.z_flags.common_type,
                     unique_locals: args.elf.linking.z_flags.unique_locals,
+                    force_group_allocation: args.elf.script.force_group_allocation,
                 },
                 script_symbols: script_symbols
                     .as_ref()

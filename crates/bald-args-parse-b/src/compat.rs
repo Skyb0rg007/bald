@@ -73,11 +73,6 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         "--embedded-relocs" | "--task-link" => bail!(
             "{arg} is not implemented: an a.out-era feature with no ELF meaning"
         ),
-        "--force-group-allocation" => bail!(
-            "--force-group-allocation is not implemented: it would keep a \
-             section group's members separate in -r output, which changes \
-             what a later link sees"
-        ),
         "--default-imported-symver" => bail!(
             "--default-imported-symver is not implemented: it versions symbols \
              IMPORTED from a library that has no version definitions, and \

@@ -785,8 +785,10 @@ their own sections below.
   and a 32-bit output truncates script values to 32 bits as ld writes them
   (the vDSO's `vvar_start = . - 4 * PAGE_SIZE`). Expression functions include
   `LOG2CEIL`, `NEXT` and `BLOCK`.
-- `FORCE_GROUP_ALLOCATION` is refused under `-r`, like
-  `--force-group-allocation`; a final link allocates groups anyway.
+- `FORCE_GROUP_ALLOCATION` and `--force-group-allocation` make a `-r` output
+  place the surviving COMDAT group members as ordinary sections, with no
+  SHT_GROUP or SHF_GROUP left, as GNU ld does; a final link allocates groups
+  anyway.
 - Orphans (sections a replacing script does not name) are placed as ld's
   `place_orphan` places them: with their own names, after the script's
   section of their class (`.text`, `.rodata`, `.data`, `.bss`, `.tdata`,
