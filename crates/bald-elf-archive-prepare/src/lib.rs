@@ -324,6 +324,7 @@ fn prepare_population<'link, P: ArchivePopulation<'link>>(
         file_indices,
         dso_indices,
     } = population.materialize(storage, &live, pre.as_ref())?;
+    bald_elf_archive_patch::record_members(storage, cache, &mut files);
     let mut extracted = vec![0u32; live.len()];
     for (position, member) in order.into_iter().enumerate() {
         extracted[member] = position as u32 + 1;

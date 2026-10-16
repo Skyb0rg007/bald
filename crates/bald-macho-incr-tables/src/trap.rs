@@ -49,9 +49,20 @@ pub fn fill(
             let at = image
                 .file_offset(atom.addr)
                 .ok_or("a freed atom lies outside the file")?;
-            overlay
-                .zero(at, atom.slot)
-                .ok_or("a freed atom cannot be cleared")?;
+            if image.arch == bald_macho_core::Arch::X86_64
+                && image.sections.iter().any(|s| {
+                    s.flags & bald_macho_types::S_ATTR_PURE_INSTRUCTIONS != 0
+                        && (s.addr..s.addr + s.size).contains(&atom.addr)
+                })
+            {
+                overlay
+                    .fill(at, atom.slot, 0xcc)
+                    .ok_or("a freed code atom cannot be trapped")?;
+            } else {
+                overlay
+                    .zero(at, atom.slot)
+                    .ok_or("a freed atom cannot be cleared")?;
+            }
         }
     }
     Ok(())

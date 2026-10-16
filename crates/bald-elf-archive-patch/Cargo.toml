@@ -1,0 +1,19 @@
+[package]
+name = "bald-elf-archive-patch"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bald-input-types = { path = "../bald-input-types" }
+bald-input-storage = { path = "../bald-input-storage" }
+bald-ar = { path = "../bald-ar" }
+bald-input-cache-check = { path = "../bald-input-cache-check" }
+bald-input-cache-format = { path = "../bald-input-cache-format" }
+bald-input-cache-patch = { path = "../bald-input-cache-patch" }
+bald-input-cache-state = { path = "../bald-input-cache-state" }
+bald-input-fingerprint = { path = "../bald-input-fingerprint" }
+bald-input-name = { path = "../bald-input-name" }
+rustc-hash.workspace = true
+
+[lints]
+workspace = true

@@ -1,10 +1,9 @@
 use crate::manifest::FileCheck;
 use crate::stat_sweep::{Candidate, CandidateKind};
 use bald_fast_relink_plan::CacheMtimeRepair;
-use bald_input_cache_check::rewritten_blob_check;
 use bald_input_cache_format::{CacheEntryRecord, Loaded};
 use bald_input_cache_io::read_stable_patch_candidate;
-use bald_input_cache_patch::{PatchFile, PatchMode, PatchSec, SymbolSizeCommit};
+use bald_input_cache_patch::PatchFile;
 use bald_input_fingerprint::probe_hash;
 use bald_input_name::{MetadataIdentity, NoteTime};
 use bald_performance_policy::fast_relink::{InspectionRoute, PRODUCTION as FAST_RELINK_POLICY};
@@ -324,24 +323,9 @@ pub(crate) fn build_patch_file(
     new_content_hash: u64,
     verified_time: Option<NoteTime>,
 ) -> Option<PatchFile> {
-    let cached = loaded
-        .index
-        .get(candidate.cache_path.as_bytes())
-        // A damaged blob is no blob: the input then gets a full link.
-        .filter(|entry| entry.patch_intact())
-        .and_then(|entry| {
-            Some(bald_input_cache_patch::CachedPatch {
-                entry_mtime_off: CacheEntryRecord::mtime_field_offset(entry.entry_off)?,
-                patch: entry.patch,
-                patch_file_off: entry.patch.as_ptr() as usize - loaded.base,
-                incremental: loaded.incremental,
-            })
-        });
-    let blob = cached
-        .as_ref()
-        .map(|cached| (cached.patch, cached.patch_file_off));
-    let mut file = bald_input_cache_patch::build_patch_file(
-        cached,
+    bald_elf_archive_patch::build(
+        loaded,
+        output,
         &bald_input_cache_patch::PatchCandidate {
             cache_path: candidate.cache_path,
             path: candidate.path,
@@ -357,51 +341,7 @@ pub(crate) fn build_patch_file(
         data.into_vec(),
         new_content_hash,
         verified_time,
-        output,
-    )?;
-    let (blob, blob_offset) = blob?;
-    file.new_patch_check = patch_fields(&file.symsize_commits, &file.secs, |writes| {
-        rewritten_blob_check(blob, blob_offset, writes)
-    })?;
-    Some(file)
-}
-
-/// Hand `with` every cache-field write a commit of these makes inside the
-/// patch blob, as (file offset, bytes).
-pub fn patch_fields<R>(
-    symsize_commits: &[SymbolSizeCommit],
-    secs: &[PatchSec],
-    with: impl FnOnce(&mut dyn Iterator<Item = (usize, &[u8])>) -> R,
-) -> R {
-    let sizes: Vec<[u8; 4]> = symsize_commits
-        .iter()
-        .map(|c| c.size.to_le_bytes())
-        .collect();
-    let hashes: Vec<_> = secs
-        .iter()
-        .flat_map(|s| {
-            [
-                s.sechash_field_off
-                    .map(|o| (o, s.new_sechash.to_le_bytes())),
-                s.winhash_field_off
-                    .map(|o| (o, s.new_winhash.to_le_bytes())),
-            ]
-        })
-        .flatten()
-        .collect();
-    let snapshots = secs.iter().filter_map(|s| match &s.mode {
-        PatchMode::Resize {
-            snapshot_file_off,
-            new_rela,
-            ..
-        } => Some((*snapshot_file_off, &new_rela[..])),
-        _ => None,
-    });
-    let mut writes = (symsize_commits.iter().zip(&sizes))
-        .map(|(c, size)| (c.cache_offset, &size[..]))
-        .chain(hashes.iter().map(|(o, h)| (*o, &h[..])))
-        .chain(snapshots);
-    with(&mut writes)
+    )
 }
 
 #[cfg(test)]

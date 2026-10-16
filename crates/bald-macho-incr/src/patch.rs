@@ -153,6 +153,7 @@ pub fn patch(
             None => bald_macho_incr_place::place::parse(&changed).map_err(refusal)?,
         };
         match bald_macho_incr_place::place::prepare(
+            image.arch,
             &changed,
             objects,
             &state,

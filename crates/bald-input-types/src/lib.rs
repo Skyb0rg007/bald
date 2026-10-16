@@ -504,8 +504,8 @@ pub struct ObjectFile<'link> {
     /// lifetime — command-line paths borrow process-lifetime argv and archive
     /// member names use link-owned storage — so no per-file String.
     pub name: &'link str,
-    /// Direct identity of this object's pending cache record. Archive members,
-    /// generated inputs, DSOs, and cache-disabled links have no record.
+    /// Direct identity of this object's pending cache record. Selected ELF
+    /// archive members receive a record after extraction finishes.
     pub cache_record: Option<CacheRecordId>,
     pub data: &'link [u8],
     /// Target machine of this object (EM_X86_64 / EM_AARCH64 / EM_RISCV).

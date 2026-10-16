@@ -364,22 +364,26 @@ fn archive_members_moved_by_an_earlier_member_patch() {
     relink(&t, &[], "patch");
 }
 
-/// Where the image is not the inputs' bytes at their own places, a relink
-/// runs in full: a content-hash build ID, and size changes.
+/// Rehash content-derived IDs over patched output, including chained edits
+/// and reversions. Every patch must match the normal writer byte for byte.
 #[test]
-fn edits_a_patch_cannot_place_relink_in_full() {
+fn content_build_ids_follow_patches() {
     if skip() {
         return;
     }
-    let t = two_objects(&["--build-id=fast"]);
-    relink(&t, &[], "full");
-    relink(&t, &[], "null");
-    t.compile("value.c", VALUE_C, &["-O1", "-DVALUE=43"]);
-    relink(&t, &[], "full");
-    let t = two_objects(&["--build-id=0x1234"]);
-    relink(&t, &[], "full");
-    t.compile("value.c", VALUE_C, &["-O1", "-DVALUE=43"]);
-    relink(&t, &[], "patch");
+    for id in ["--build-id=fast", "--build-id=sha1", "--build-id=0x1234"] {
+        let t = two_objects(&[id]);
+        relink(&t, &[], "full");
+        relink(&t, &[], "null");
+        for value in [43, 44, 42, 43] {
+            t.compile("value.c", VALUE_C, &["-O1", &format!("-DVALUE={value}")]);
+            relink(&t, &[], "patch");
+            relink(&t, &[], "null");
+            if let Some(result) = run(&t.path("out.wasm")) {
+                assert_eq!(result, (value + 10).to_string());
+            }
+        }
+    }
 }
 
 /// A PIC module's data sits at `__memory_base`, in one segment.

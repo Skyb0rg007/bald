@@ -2,7 +2,7 @@
 //! buffer and relocate them exactly as the full link does, then read back
 //! their bytes and the dyld fixups their pointers need.
 
-use bald_macho_core::{Arch, SegOut};
+use bald_macho_core::SegOut;
 use bald_macho_ids::OutputSegmentId;
 use bald_macho_incr_image::image::OutputImage;
 use bald_macho_incr_place::place::Mini;
@@ -72,7 +72,7 @@ pub fn relocate(mini: &Mini, image: &OutputImage) -> Result<Relocated, String> {
         object_names: &mini.object_names,
         globals: &globals,
         imports: &mini.imports,
-        arch: Arch::Arm64,
+        arch: image.arch,
         // The hints may rewrite the instructions the thunks' references
         // are patched in afterwards.
         optimize_hints: mini.thunks.is_empty(),
@@ -93,7 +93,10 @@ pub fn relocate(mini: &Mini, image: &OutputImage) -> Result<Relocated, String> {
         let at = image
             .file_offset(thunk.at)
             .ok_or("a thunk lies outside the file")?;
-        writes.push((at, bald_macho_incr_thunks::code(thunk.at, thunk.target)));
+        writes.push((
+            at,
+            bald_macho_incr_thunks::code(image.arch, thunk.at, thunk.target)?,
+        ));
     }
     let mut frames = Vec::new();
     for &(object, atom, state) in &mini.placed {

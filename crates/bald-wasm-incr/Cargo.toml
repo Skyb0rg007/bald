@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-wasm-binary = { path = "../bald-wasm-binary" }
 bald-output-stage = { path = "../bald-output-stage" }
 bald-output-io = { path = "../bald-output-io" }
 bald-fast-relink-commit = { path = "../bald-fast-relink-commit" }

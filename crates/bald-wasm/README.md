@@ -425,8 +425,10 @@ are rejected. Dynamic TLS requires `--shared-memory`.
   element segment indices are renumbered, and GC/typed-reference objects
   relink in full. An archive member the link left out may change if it
   defines the same names. No patch is recorded for `-r`,
-  `--compress-relocations` or a content-derived `--build-id` (`fast`,
-  `sha1`). On a 300-object link (52 MB with `-g`), recording added 7% to a
+  `--compress-relocations`. Content-derived `--build-id=fast` and `sha1`
+  regenerate their identifiers over the proven patched image, using the normal
+  writer's LLVM-compatible chunk-tree hashing; this reads and hashes the whole
+  output. Random UUID identifiers still require full links. On a 300-object link (52 MB with `-g`), recording added 7% to a
   73 ms full link, a same-size patch took 12 ms and a null link 3-7 ms;
   without `-g`, `--incremental` growth patches took 6-9 ms against a 37 ms
   full link.

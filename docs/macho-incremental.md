@@ -6,6 +6,13 @@ inputs changed then re-places only the changed objects' atoms in that
 room, re-relocates only them, and regenerates the image's global tables.
 Its cost is proportional to the change, not to the link.
 
+Both arm64 and x86-64 use this path, including newly needed stub/GOT entries,
+archive edits and moved functions. Import lookup, relocation and jump encoding
+follow the image's architecture. A moved x86-64 function leaves a relative
+jump at its public address. An assembler-resolved RIP-relative address inside
+changed code has no relocation to redirect; a conservative scan declines those
+patches when functions need thunks, preserving function-pointer equality.
+
 Without `--incremental`, a relink can still patch edits that keep every
 section's size, symbols and relocations (see `bald-macho-patch`): those
 copy new bytes in place and are byte-identical to a full link. An

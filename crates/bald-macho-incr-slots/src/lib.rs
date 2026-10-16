@@ -8,11 +8,9 @@ use bald_macho_incr_place::place::Mini;
 use bald_macho_names::NameId;
 use bald_macho_types::{
     ARM64_RELOC_ADDEND, ARM64_RELOC_TLVP_LOAD_PAGE21, ARM64_RELOC_TLVP_LOAD_PAGEOFF12,
+    X86_64_RELOC_TLV,
 };
 use rustc_hash::FxHashSet;
-
-/// The arm64 stub: `adrp`, `ldr`, `br`.
-pub const STUB_SIZE: u64 = 12;
 
 /// An import that gained a stub or GOT entry in this patch.
 pub struct NewSlots {
@@ -44,7 +42,9 @@ pub fn allocate(mini: &mut Mini, known: &dyn Fn(&[u8]) -> bool) -> Result<Vec<Ne
             }
             for relocation in &atom.relocs {
                 let r_type = relocation.r_type();
-                if !relocation.is_extern() || r_type == ARM64_RELOC_ADDEND {
+                if !relocation.is_extern()
+                    || (mini.arch == bald_macho_core::Arch::Arm64 && r_type == ARM64_RELOC_ADDEND)
+                {
                     continue;
                 }
                 let symbol_index = relocation.symbolnum() as usize;
@@ -52,7 +52,7 @@ pub fn allocate(mini: &mut Mini, known: &dyn Fn(&[u8]) -> bool) -> Result<Vec<Ne
                     continue;
                 };
                 let got_load = matches!(
-                    bald_macho_core::import_ref_kind(bald_macho_core::Arch::Arm64, r_type),
+                    bald_macho_core::import_ref_kind(mini.arch, r_type),
                     Some(ImportRef::Got)
                 );
                 let name: NameId =
@@ -79,14 +79,17 @@ pub fn allocate(mini: &mut Mini, known: &dyn Fn(&[u8]) -> bool) -> Result<Vec<Ne
                     continue;
                 }
                 let imports = &mini.imports;
-                if matches!(
-                    r_type,
-                    ARM64_RELOC_TLVP_LOAD_PAGE21 | ARM64_RELOC_TLVP_LOAD_PAGEOFF12
-                ) && !imports.tlv.contains_key(&name)
+                if (match mini.arch {
+                    bald_macho_core::Arch::Arm64 => matches!(
+                        r_type,
+                        ARM64_RELOC_TLVP_LOAD_PAGE21 | ARM64_RELOC_TLVP_LOAD_PAGEOFF12
+                    ),
+                    bald_macho_core::Arch::X86_64 => r_type == X86_64_RELOC_TLV,
+                }) && !imports.tlv.contains_key(&name)
                 {
                     return Err("a changed object reaches a new thread-local import".into());
                 }
-                match bald_macho_core::import_ref_kind(bald_macho_core::Arch::Arm64, r_type) {
+                match bald_macho_core::import_ref_kind(mini.arch, r_type) {
                     Some(ImportRef::Call) if !imports.stub.contains_key(&name) => {
                         if mini.names.get(name).starts_with(b"_objc_msgSend$") {
                             return Err("a changed object needs a new Objective-C stub".into());
@@ -127,7 +130,7 @@ pub fn allocate(mini: &mut Mini, known: &dyn Fn(&[u8]) -> bool) -> Result<Vec<Ne
             None => (take(mini, got, 8)?, true),
         };
         let stub_slot = if wants_stub {
-            Some(take(mini, stubs, STUB_SIZE)?)
+            Some(take(mini, stubs, mini.arch.stub_size() as u64)?)
         } else {
             None
         };

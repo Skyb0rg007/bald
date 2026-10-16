@@ -1877,3 +1877,202 @@ fn an_ld_so_conf_include_glob_is_an_input_of_the_relink_cache() {
     let (_, out) = t.link(&flags);
     assert!(exports_cb1(&out, "null"));
 }
+
+/// Archive patches keep the membership order and every unselected member.
+/// Multiple selected members need independent resealed blobs on every edit.
+#[test]
+fn rebuilt_archives_patch_members_and_reject_selection_changes() {
+    if !elf_x86_64_host() || !available("llvm-ar") {
+        return;
+    }
+    for format in ["gnu", "bsd"] {
+        let mut t = TestDir::new();
+        t.compile("start.s", ".global _start\n.text\n_start: call f; mov %eax,%ebx; call g; add %ebx,%eax; mov %eax,%edi; mov $60,%eax; syscall\n", &[]);
+        t.compile(
+            "g.s",
+            ".global g\n.section .text.g,\"ax\"\ng: mov $2,%eax; ret\n.size g,.-g\n",
+            &[],
+        );
+        t.compile("unused.s", ".global unused\n.text\nunused: ret\n", &[]);
+        let update = |t: &mut TestDir, value: i32| {
+            t.compile(
+                "f.s",
+                &format!(
+                    ".global f\n.section .text.f,\"ax\"\nf: mov ${value},%eax; ret\n.size f,.-f\n"
+                ),
+                &[],
+            );
+        };
+        update(&mut t, 40);
+        std::fs::write(t.path("lib.rmeta"), b"metadata before").unwrap();
+        let archive = t.path("lib.a");
+        let pack = |reversed: bool| {
+            let _ = std::fs::remove_file(&archive);
+            let names = if reversed {
+                ["g.o", "f.o", "unused.o", "lib.rmeta"]
+            } else {
+                ["f.o", "g.o", "unused.o", "lib.rmeta"]
+            };
+            let out = Command::new("llvm-ar")
+                .arg(format!("--format={format}"))
+                .arg("rcs")
+                .arg(&archive)
+                .args(names.map(|name| t.path(name)))
+                .output()
+                .unwrap();
+            assert!(
+                out.status.success(),
+                "{}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+        };
+        let link = |scratch: bool| {
+            let folder = t.path(if scratch { "scratch" } else { "cached" });
+            std::fs::create_dir_all(&folder).unwrap();
+            let output = folder.join("out");
+            let mut command = Command::new(env!("CARGO_BIN_EXE_bald"));
+            command
+                .args([
+                    "--no-fork",
+                    "--stats",
+                    "--incremental",
+                    "--build-id=sha1",
+                    "-o",
+                ])
+                .arg(&output)
+                .arg(t.path("start.o"))
+                .arg(&archive);
+            if scratch {
+                command.env("BALD_CACHE", "0");
+            } else {
+                command.env("BALD_CACHE", t.path("cache"));
+            }
+            let result = command.output().unwrap();
+            assert!(
+                result.status.success(),
+                "{}",
+                String::from_utf8_lossy(&result.stderr)
+            );
+            (output, result)
+        };
+        pack(false);
+        assert_verdict(&link(false).1, "full");
+        assert_verdict(&link(false).1, "null");
+        // Recompile at the same source and object paths on each edit.
+        for value in [41, 42, 40, 41] {
+            std::fs::write(t.path("lib.rmeta"), format!("metadata {value}")).unwrap();
+            let source = t.path("f.s");
+            std::fs::write(
+                &source,
+                format!(
+                    ".global f\n.section .text.f,\"ax\"\nf: mov ${value},%eax; ret\n.size f,.-f\n"
+                ),
+            )
+            .unwrap();
+            output_ok(
+                Command::new("cc")
+                    .arg("-c")
+                    .arg(&source)
+                    .arg("-o")
+                    .arg(t.path("f.o")),
+                "compile archive member",
+            );
+            pack(false);
+            let (output, result) = link(false);
+            assert_verdict(&result, "patch");
+            let (scratch, _) = link(true);
+            assert_eq!(
+                std::fs::read(&output).unwrap(),
+                std::fs::read(scratch).unwrap()
+            );
+            assert_eq!(run(&output).status.code(), Some(value + 2));
+            assert_verdict(&link(false).1, "null");
+        }
+        // A repeated whole archive places two copies behind the same member
+        // key. Its index cannot prove both copies, so edited links stay full.
+        let repeated_archive = t.path("repeat.a");
+        let repack = || {
+            let _ = std::fs::remove_file(&repeated_archive);
+            output_ok(
+                Command::new("llvm-ar")
+                    .arg(format!("--format={format}"))
+                    .arg("rcs")
+                    .arg(&repeated_archive)
+                    .arg(t.path("f.o"))
+                    .arg(t.path("g.o")),
+                "pack repeated archive",
+            );
+        };
+        repack();
+        let repeated = |scratch: bool| {
+            let mut command = Command::new(env!("CARGO_BIN_EXE_bald"));
+            let out = t.path(if scratch { "repeat-scratch" } else { "repeat" });
+            command
+                .args([
+                    "--no-fork",
+                    "--stats",
+                    "--incremental",
+                    "--allow-multiple-definition",
+                    "-o",
+                ])
+                .arg(&out)
+                .arg(t.path("start.o"))
+                .arg("--whole-archive")
+                .arg(&repeated_archive)
+                .arg(&repeated_archive);
+            if scratch {
+                command.env("BALD_CACHE", "0");
+            } else {
+                command.env("BALD_CACHE", t.path("repeat.cache"));
+            }
+            let result = command.output().unwrap();
+            assert!(
+                result.status.success(),
+                "{}",
+                String::from_utf8_lossy(&result.stderr)
+            );
+            (out, result)
+        };
+        assert_verdict(&repeated(false).1, "full");
+        std::fs::write(
+            t.path("f.s"),
+            ".global f\n.section .text.f,\"ax\"\nf: mov $42,%eax; ret\n.size f,.-f\n",
+        )
+        .unwrap();
+        output_ok(
+            Command::new("cc")
+                .arg("-c")
+                .arg(t.path("f.s"))
+                .arg("-o")
+                .arg(t.path("f.o")),
+            "compile repeated member",
+        );
+        repack();
+        let (out, result) = repeated(false);
+        assert_verdict(&result, "full");
+        assert_eq!(
+            std::fs::read(&out).unwrap(),
+            std::fs::read(repeated(true).0).unwrap()
+        );
+        assert_eq!(run(&out).status.code(), Some(44));
+        // Reordering the same members can change layout: do not patch it.
+        pack(true);
+        assert_verdict(&link(false).1, "full");
+        // An unselected member can acquire definitions that change selection.
+        std::fs::write(
+            t.path("unused.s"),
+            ".global unused\n.text\nunused: nop; ret\n",
+        )
+        .unwrap();
+        output_ok(
+            Command::new("cc")
+                .arg("-c")
+                .arg(t.path("unused.s"))
+                .arg("-o")
+                .arg(t.path("unused.o")),
+            "compile unselected member",
+        );
+        pack(true);
+        assert_verdict(&link(false).1, "full");
+    }
+}

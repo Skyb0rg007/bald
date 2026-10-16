@@ -467,7 +467,7 @@ pub fn rebuild(
             .ok_or("a new import's symbol is missing")?
             + new_undef;
         for (address, table, width) in [
-            (slot.stub, "__stubs", bald_macho_incr_slots::STUB_SIZE),
+            (slot.stub, "__stubs", image.arch.stub_size() as u64),
             (slot.new_got.then_some(slot.got), "__got", 8),
         ] {
             let (Some(address), Some(section)) = (address, table_of(table)) else {

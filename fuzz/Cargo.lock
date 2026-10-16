@@ -521,6 +521,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-elf-archive-patch"
+version = "0.1.0"
+dependencies = [
+ "bald-ar",
+ "bald-input-cache-check",
+ "bald-input-cache-format",
+ "bald-input-cache-patch",
+ "bald-input-cache-state",
+ "bald-input-fingerprint",
+ "bald-input-name",
+ "bald-input-storage",
+ "bald-input-types",
+ "rustc-hash",
+]
+
+[[package]]
 name = "bald-elf-arm"
 version = "0.1.0"
 dependencies = [
@@ -588,6 +604,7 @@ dependencies = [
 name = "bald-fast-relink-cache"
 version = "0.1.0"
 dependencies = [
+ "bald-elf-archive-patch",
  "bald-fast-relink-plan",
  "bald-input-cache-check",
  "bald-input-cache-fingerprint",
@@ -790,6 +807,7 @@ name = "bald-input-cache-store"
 version = "0.1.0"
 dependencies = [
  "bald-cache-gc-codec",
+ "bald-elf-archive-patch",
  "bald-input-cache-fingerprint",
  "bald-input-cache-format",
  "bald-input-cache-io",
@@ -2379,6 +2397,7 @@ dependencies = [
  "bald-input-name",
  "bald-output-io",
  "bald-output-stage",
+ "bald-wasm-binary",
  "bald-wasm-incr-fingerprint",
  "bald-wasm-incr-snapshot",
  "bald-wasm-object",

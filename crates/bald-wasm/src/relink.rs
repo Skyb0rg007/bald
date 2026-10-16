@@ -94,11 +94,6 @@ pub fn records_patches(opts: &Options) -> bool {
         && !side_effects(opts)
         && !opts.relocatable
         && !opts.compress_relocations
-        // A content-derived identifier would need rehashing.
-        && matches!(
-            opts.build_id,
-            None | Some(bald_wasm_binary::build_id::BuildId::Hex(_))
-        )
 }
 
 /// Leave the output as it is when the cache proves nothing it was linked

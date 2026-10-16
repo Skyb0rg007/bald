@@ -1,6 +1,6 @@
 //! References that require dyld lookup cannot be patched as local relocations.
 use crate::patch::PatchRequest;
-use bald_macho_core::{Arch, ImportRef, import_ref_kind};
+use bald_macho_core::{ImportRef, import_ref_kind};
 use bald_macho_ids::{AtomId, InputSymbolId};
 use bald_macho_incr_image::image::OutputImage;
 use bald_macho_incr_place::place::Mini;
@@ -41,7 +41,7 @@ pub(crate) fn check(
             }
             for r in &section.relocs {
                 if !r.is_extern()
-                    || !(import_ref_kind(Arch::Arm64, r.r_type()).is_some()
+                    || !(import_ref_kind(mini.arch, r.r_type()).is_some()
                         || matches!(
                             r.r_type(),
                             ARM64_RELOC_UNSIGNED | ARM64_RELOC_AUTHENTICATED_POINTER
@@ -57,10 +57,8 @@ pub(crate) fn check(
                 let Some(export_flags) = bald_macho_incr_exports::flags(trie, name)? else {
                     continue;
                 };
-                if matches!(
-                    import_ref_kind(Arch::Arm64, r.r_type()),
-                    Some(ImportRef::Got)
-                ) && existing_got.contains(name)
+                if matches!(import_ref_kind(mini.arch, r.r_type()), Some(ImportRef::Got))
+                    && existing_got.contains(name)
                     && bald_macho_incr_exports::flags(old_trie, name)? == Some(export_flags)
                 {
                     continue;

@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-macho-core = { path = "../bald-macho-core" }
 bald-binary-read = { path = "../bald-binary-read" }
 libc.workspace = true
 rayon.workspace = true

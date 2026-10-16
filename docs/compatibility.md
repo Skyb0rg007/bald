@@ -1288,6 +1288,13 @@ their own sections below.
   `--sort-section`, `--shuffle-sections` or `--reverse-sections` keep their
   slots; slots exist only in executable `.text*` output sections, so a
   script that routes `.text*` inputs elsewhere patches same-size edits only.
+- **Regular archives.** Rebuilt archives can patch their selected ELF members
+  using the same section and relocation proofs as loose objects. Member names
+  and order must stay fixed; duplicate names, changed unselected ELF/bitcode
+  members, or a changed selected member's symbol/section structure require a
+  full link. Ignored foreign members, including Rust metadata, may change while
+  remaining foreign. GNU and BSD archive indexes and headers are re-read; the
+  linker resolves members itself rather than trusting the archive index.
 
 ### LTO
 

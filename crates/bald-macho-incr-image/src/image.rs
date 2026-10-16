@@ -82,6 +82,7 @@ pub struct Dysymtab {
 pub struct OutputImage {
     /// The header and load commands.
     pub head: Vec<u8>,
+    pub arch: bald_macho_core::Arch,
     pub uuid_field: usize,
     pub segments: Vec<Segment>,
     pub sections: Vec<Section>,
@@ -135,6 +136,7 @@ impl OutputImage {
         if read_u32_le(&head, 0)? != bald_macho_types::MH_MAGIC_64 {
             return None;
         }
+        let arch = bald_macho_core::Arch::from_cputype(read_u32_le(&head, 4)? as i32)?;
         let commands = read_u32_le(&head, 16)? as usize;
         head.resize(32 + read_u32_le(&head, 20)? as usize, 0);
         read_exact_at(file, &mut head[32..], 32).ok()?;
@@ -240,6 +242,7 @@ impl OutputImage {
         }
         Some(Self {
             head,
+            arch,
             uuid_field: uuid_field?,
             segments,
             sections,

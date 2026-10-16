@@ -32,6 +32,7 @@ pub struct Split {
 
 /// The changed objects, ready to relocate.
 pub struct Mini {
+    pub arch: bald_macho_core::Arch,
     pub objects: Vec<MachoObject<'static>>,
     /// Which recorded object each replaces; one past the state's objects is
     /// new.
@@ -60,7 +61,7 @@ pub struct Mini {
     pub cursors: Vec<u64>,
 }
 
-/// The room a thunk takes: `adrp`, `add` and `br`, or a `b` padded out.
+/// Reserved bytes for the jump at a moved function's public address.
 pub const THUNK_SIZE: u64 = 12;
 
 /// A branch at `at`, the address `name` keeps, to its code at `target`.
@@ -107,12 +108,6 @@ pub fn parse(changed: &[Changed]) -> Result<Vec<MachoObject<'static>>, Refusal> 
         .map(|object| bald_macho_input::parse_bytes(object.name.clone(), object.data))
         .collect::<Result<_, _>>()
         .map_err(|error| Refusal::Fail(error.to_string()))?;
-    if objects
-        .iter()
-        .any(|object| object.cputype != bald_macho_types::CPU_TYPE_ARM64)
-    {
-        return fail("a changed object is not arm64");
-    }
     Ok(objects)
 }
 
@@ -122,6 +117,7 @@ pub fn parse(changed: &[Changed]) -> Result<Vec<MachoObject<'static>>, Refusal> 
 /// point, its `-init`), which a patch does not rewrite.
 #[expect(clippy::too_many_arguments)]
 pub fn prepare(
+    arch: bald_macho_core::Arch,
     changed: &[Changed],
     parsed: Vec<MachoObject<'static>>,
     state: &StateView<'_>,
@@ -132,6 +128,12 @@ pub fn prepare(
     linker_held: &dyn Fn(&str) -> bool,
 ) -> Result<Mini, Refusal> {
     let mut objects = parsed;
+    if objects
+        .iter()
+        .any(|object| object.cputype != arch.cputype())
+    {
+        return fail("a changed object has a different architecture from the image");
+    }
     if split.all {
         bald_macho_atoms::split_atoms(&mut objects);
     } else {
@@ -682,6 +684,7 @@ pub fn prepare(
         return fail("two moved functions are too close for their thunks");
     }
     Ok(Mini {
+        arch,
         objects,
         old,
         removed: removed.to_vec(),

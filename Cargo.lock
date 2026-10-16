@@ -865,10 +865,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-elf-archive-patch"
+version = "0.1.0"
+dependencies = [
+ "bald-ar",
+ "bald-input-cache-check",
+ "bald-input-cache-format",
+ "bald-input-cache-patch",
+ "bald-input-cache-state",
+ "bald-input-fingerprint",
+ "bald-input-name",
+ "bald-input-storage",
+ "bald-input-types",
+ "rustc-hash",
+]
+
+[[package]]
 name = "bald-elf-archive-prepare"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-elf-archive-patch",
  "bald-elf-driver-inputs",
  "bald-elf-driver-state",
  "bald-elf-reports",
@@ -1458,6 +1475,7 @@ dependencies = [
 name = "bald-fast-relink-cache"
 version = "0.1.0"
 dependencies = [
+ "bald-elf-archive-patch",
  "bald-fast-relink-plan",
  "bald-input-cache-check",
  "bald-input-cache-fingerprint",
@@ -1902,6 +1920,7 @@ name = "bald-input-cache-store"
 version = "0.1.0"
 dependencies = [
  "bald-cache-gc-codec",
+ "bald-elf-archive-patch",
  "bald-env",
  "bald-input-cache-fingerprint",
  "bald-input-cache-format",
@@ -4468,6 +4487,7 @@ name = "bald-macho-incr-image"
 version = "0.1.0"
 dependencies = [
  "bald-binary-read",
+ "bald-macho-core",
  "bald-macho-types",
  "libc",
  "rayon",
@@ -4616,6 +4636,7 @@ name = "bald-macho-incr-thunks"
 version = "0.1.0"
 dependencies = [
  "bald-aarch64-encoding",
+ "bald-macho-core",
  "bald-macho-ids",
  "bald-macho-incr-place",
  "bald-macho-thunks",
@@ -9212,6 +9233,7 @@ dependencies = [
  "bald-input-name",
  "bald-output-io",
  "bald-output-stage",
+ "bald-wasm-binary",
  "bald-wasm-incr-fingerprint",
  "bald-wasm-incr-snapshot",
  "bald-wasm-object",

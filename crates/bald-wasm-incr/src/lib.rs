@@ -1,5 +1,6 @@
 //! Patch a WebAssembly output in place when only function bodies and data
 //! payloads changed (`crates/bald-wasm/README.md`, "Relinks").
+mod build_id;
 
 use bald_fast_relink_plan::{ChangedInput, ForeignChanges};
 use bald_input_cache_state::CacheCommit;
@@ -69,6 +70,9 @@ pub fn patch(
         .any(|(at, bytes)| at.saturating_add(bytes.len() as u64) > identity.identity.size)
     {
         return Err("a patch lies outside the output".into());
+    }
+    if let Some(id) = &opts.build_id {
+        build_id::refresh(id, &mut file, &mut writes)?;
     }
     write_staged(&opts.output, file, &writes)?;
     let dirty: Vec<_> = (writes.iter())

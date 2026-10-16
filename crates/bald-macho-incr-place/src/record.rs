@@ -24,8 +24,7 @@ pub fn slot(atom: &bald_macho_input::MachoSection, frames_slack: u64) -> u64 {
     )
 }
 
-/// Whether an atom, with its defined `symbols`, defines a name another
-/// object may refer to.
+/// Whether an atom defines an external symbol.
 pub fn defines_external(object: &MachoObject, symbols: &[usize]) -> bool {
     (symbols.iter()).any(|&index| object.symbols[index].is_ext())
 }

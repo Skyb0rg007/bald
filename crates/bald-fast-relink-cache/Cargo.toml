@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-elf-archive-patch = { path = "../bald-elf-archive-patch" }
 bald-input-cache-notes = { path = "../bald-input-cache-notes" }
 bald-output-retain = { path = "../bald-output-retain" }
 memmap2.workspace = true

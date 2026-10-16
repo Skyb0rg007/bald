@@ -41,6 +41,7 @@ fn locate(search: &DylibSearch<'_>, install: &str) -> Option<PathBuf> {
 }
 
 fn parse(
+    arch: bald_macho_core::Arch,
     context: &InputContext<'_>,
     search: &DylibSearch<'_>,
     install: &str,
@@ -49,28 +50,30 @@ fn parse(
     let path = locate(search, install)?;
     let data = bald_input_load::mmap_input(context, &path).ok()?;
     if bald_macho_dylib::is_tbd(data) {
-        bald_macho_dylib::parse_tbd_bytes(&path, data, Some("arm64"), &|name| {
-            needed.is_none_or(|names| names.contains(name))
-        })
-        .ok()
-    } else {
-        bald_macho_dylib::parse_dylib_bytes(
-            &path.display().to_string(),
+        bald_macho_dylib::parse_tbd_bytes(
+            &path,
             data,
-            bald_macho_types::CPU_TYPE_ARM64,
+            Some(match arch {
+                bald_macho_core::Arch::Arm64 => "arm64",
+                bald_macho_core::Arch::X86_64 => "x86_64",
+            }),
+            &|name| needed.is_none_or(|names| names.contains(name)),
         )
         .ok()
+    } else {
+        bald_macho_dylib::parse_dylib_bytes(&path.display().to_string(), data, arch.cputype()).ok()
     }
 }
 
 /// A dylib's exports: its own, and those of the libraries it re-exports.
 fn exports(
+    arch: bald_macho_core::Arch,
     context: &InputContext<'_>,
     search: &DylibSearch<'_>,
     install: &str,
     needed: &FxHashSet<&[u8]>,
 ) -> Option<Exports> {
-    let dylib = parse(context, search, install, Some(needed))?;
+    let dylib = parse(arch, context, search, install, Some(needed))?;
     let mut public_weak = Vec::new();
     let own_count = dylib.own_exports.min(dylib.exports.len());
     let mut public = FxHashSet::default();
@@ -114,7 +117,7 @@ fn exports(
         if seen.len() >= 64 || !seen.insert(name.clone()) {
             continue;
         }
-        if let Some(nested) = parse(context, search, &name, Some(needed)) {
+        if let Some(nested) = parse(arch, context, search, &name, Some(needed)) {
             let public_here = under_public
                 || (bald_macho_driver_dylibs::is_public_location(&name)
                     && nested.install_name == name);
@@ -159,7 +162,7 @@ pub fn weak_exports(
         if seen.len() > 64 {
             return Err("too many re-exported dylibs to check weak references".into());
         }
-        let dylib = parse(context, search, &install, None)
+        let dylib = parse(image.arch, context, search, &install, None)
             .ok_or_else(|| format!("{install} cannot be read"))?;
         weak.extend(dylib.weak_exports);
         queue.extend(dylib.reexported);
@@ -191,7 +194,7 @@ fn find_providers(
         .collect();
     let libraries: Vec<Exports> = (image.dylibs.iter())
         .map(|install| {
-            exports(context, search, install, &needed)
+            exports(image.arch, context, search, install, &needed)
                 .ok_or_else(|| format!("{install} cannot be read"))
         })
         .collect::<Result<_, String>>()?;
@@ -294,8 +297,8 @@ pub fn contents(
     for slot in slots {
         let got = slot.got;
         if let Some(stub) = slot.stub {
-            let mut code = vec![0; bald_macho_incr_slots::STUB_SIZE as usize];
-            bald_macho_core::write_stub(&mut code, bald_macho_core::Arch::Arm64, 0, stub, got);
+            let mut code = vec![0; image.arch.stub_size()];
+            bald_macho_core::write_stub(&mut code, image.arch, 0, stub, got);
             writes.push((
                 image
                     .file_offset(stub)

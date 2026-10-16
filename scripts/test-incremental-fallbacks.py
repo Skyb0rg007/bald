@@ -67,8 +67,12 @@ BASE = {"constant": 7, "steps": 0, "array": 2, "data": 11,
 def source(state):
     if state.get("pure"):
         nops = "nop\\n" * state["steps"]
-        return (f'int run(int x) {{ __asm__ volatile("{nops}"); '
-                f'return x * 3 + {state["constant"]}; }}\n')
+        address_check = "extern int (*volatile callback)(int);" if state.get("pointer") else ""
+        value = f'x * 3 + {state["constant"]}'
+        if state.get("pointer"):
+            value = f"callback == run ? ({value}) : -1"
+        return (address_check + f'int run(int x) {{ __asm__ volatile("{nops}"); '
+                f'return {value}; }}\n')
     extra = "".join("x = (x * 3 + 1) & 32767;" for _ in range(state["steps"]))
     helper = "__attribute__((noinline)) int added(int x) { return x + 9; }" if state["helper"] else ""
     call = "+ other(x)" if state["call"] else ""
@@ -94,6 +98,7 @@ class Scenario:
     payload_mib: int = 0
     pure: bool = False
     ballast_mib: int = 0
+    pointer: bool = False
 
 
 SCENARIOS = [
@@ -101,6 +106,7 @@ SCENARIOS = [
     Scenario("data", (("data", 12), ("data", 13))),
     Scenario("small-growth", (("steps", 1), ("steps", 2))),
     Scenario("pure-growth", (("steps", 1), ("steps", 2)), pure=True),
+    Scenario("moved-function-address", (("steps", 80), ("steps", 160)), pure=True, pointer=True, option="classic"),
     Scenario("slot-overflow", (("steps", 80), ("steps", 160))),
     Scenario("added-function", (("helper", True),)),
     Scenario("added-call", (("call", True),)),
@@ -254,6 +260,8 @@ class Case:
         ballast = (f'__attribute__((section("__DWARF,__debug_audit"))) '
                    f"volatile const char audit_ballast[{scenario.ballast_mib} * 1024 * 1024] = {{1}};"
                    if scenario.ballast_mib else "")
+        if scenario.pointer:
+            ballast += "int run(int); int (*volatile callback)(int) = run;"
         self.compile("b", ballast + "int stable(int x) { return x * 3; } int other(int x) { return x + 19; }")
         entry = "int run(int); int entry(void) { return run(4); }"
         if target.kind == "pe":
@@ -284,7 +292,7 @@ class Case:
         self.execute([self.args.clang, *flags, "-c", path, "-o", self.directory / f"{name}.o"])
 
     def set_state(self, state):
-        contents = source({**state, "pure": self.scenario.pure})
+        contents = source({**state, "pure": self.scenario.pure, "pointer": self.scenario.pointer})
         if self.scenario.payload_mib:
             contents = (f"volatile const char audit_payload[{self.scenario.payload_mib} * 1024 * 1024] "
                         f"= {{{state['constant']}}};\n" + contents.replace(
@@ -316,7 +324,7 @@ class Case:
             flags = ["--incremental", "-dylib", "-arch", target.arch,
                      "-platform_version", "macos", "11.0", "11.0", "-o", out,
                      "-install_name", "/audit.dylib"]
-            flags += {"map": ["-map", f"{out}.map"], "relocatable": ["-r"]}.get(scenario.option, [])
+            flags += {"classic": ["-no_fixup_chains"], "map": ["-map", f"{out}.map"], "relocatable": ["-r"]}.get(scenario.option, [])
             if scenario.option == "relocatable":
                 flags.remove("-dylib")
         elif target.kind == "pe":
@@ -413,6 +421,8 @@ class Case:
 
 
 def applicable(target, scenario):
+    if scenario.pointer and target.kind != "macho":
+        return False
     if target.kind == "pe" and scenario.option in ("relocatable", "build-id"):
         return False
     if target.kind == "macho" and scenario.option in ("icf", "build-id"):

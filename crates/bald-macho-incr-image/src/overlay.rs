@@ -136,10 +136,18 @@ impl<'a> Overlay<'a> {
 
     /// Zero `len` bytes at file offset `at`.
     pub fn zero(&mut self, at: u64, len: u64) -> Option<()> {
+        self.fill(at, len, 0)
+    }
+
+    /// Fill a range without allocating a buffer the size of a whole atom.
+    pub fn fill(&mut self, at: u64, len: u64, value: u8) -> Option<()> {
+        if at.checked_add(len)? > self.limit {
+            return None;
+        }
         let mut done = 0;
         while done < len {
             let count = (PAGE - (at + done) % PAGE).min(len - done);
-            self.write(at + done, &vec![0; count as usize])?;
+            self.write(at + done, &vec![value; count as usize])?;
             done += count;
         }
         Some(())

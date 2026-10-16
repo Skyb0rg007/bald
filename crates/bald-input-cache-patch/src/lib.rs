@@ -310,6 +310,8 @@ pub struct PatchFile {
     pub new_chash: u64,
     /// The patch blob's checksum once the commit's writes land in it.
     pub new_patch_check: u32,
+    /// Additional member-blob checksums in a regular archive transaction.
+    pub additional_checks: Vec<(usize, u32)>,
     /// Metadata proven stable across the parallel object read. Large mapped
     /// commits use it directly instead of re-statting every path serially.
     pub verified_time: Option<bald_input_name::NoteTime>,
@@ -947,6 +949,7 @@ pub fn build_patch_file(
         // The caller, which holds the blob, computes it (see
         // `bald_fast_relink_cache`'s `build_patch_file`).
         new_patch_check: 0,
+        additional_checks: Vec::new(),
         path: c.path.to_owned(),
         data,
         secs,

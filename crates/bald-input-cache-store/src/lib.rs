@@ -351,9 +351,7 @@ pub fn record<'link>(
 }
 
 /// Write the cache if anything changed. Runs in the teardown child, after
-/// the parent has been released, where there is one. The cache is an
-/// accelerator rather than linker state, so persistence failure is
-/// deliberately non-fatal and a stale commit marker forces a future miss.
+/// the parent has been released. Persistence failure forces a cache miss.
 ///
 /// In the `foreground` (Windows, or no fork), the build waits for this, so
 /// inputs larger than `FOREGROUND_HASH_LIMIT` are recorded unhashed: a later
@@ -474,7 +472,7 @@ fn try_persist(
         return Ok(());
     }
     let PendingCacheData {
-        records,
+        mut records,
         mut notes,
         mut misses,
         direct_inputs,
@@ -482,6 +480,7 @@ fn try_persist(
     } = pending;
     notes.sort_unstable_by(|a, b| a.path.cmp(&b.path));
     notes.dedup_by(|a, b| a.path == b.path);
+    records.extend(bald_elf_archive_patch::archive_records(&notes));
     misses.sort_unstable();
     misses.dedup();
     if records.is_empty() && eff_args == 0 {
@@ -503,16 +502,16 @@ fn try_persist(
     let mut layout = CacheLayout::new(paths_off);
     layout.take(paths_len)?;
     layout.align(align_of::<GsymMeta>())?;
-    // Patch blobs, one per record (None when the object is ineligible:
-    // LoongArch, malformed, or nothing was recorded for it). Fingerprinting
-    // hashes the inputs again: cheap here, in the lingering child, and what
-    // makes shape-preserving patches provable later. Each fingerprint is
-    // encoded and dropped at once; holding all of a big link's at a time
-    // took gigabytes.
+    // Fingerprint one input at a time; retaining a whole link
+    // worth of fingerprints costs gigabytes.
+    let archives = bald_elf_archive_patch::ArchiveInputs::new(&notes, &records);
     let blobs = parallel_map(
         &records,
         |r| r.data.len(),
         |r| -> std::io::Result<Option<Vec<u8>>> {
+            if r.data.starts_with(b"!<arch>\n") {
+                return Ok(archives.record_blob(r));
+            }
             let mut placed = Vec::new();
             for job in r.jobs.iter() {
                 let index = job.section.index();
@@ -522,7 +521,9 @@ fn try_persist(
                 placed[index] = true;
             }
             let placed = |i: usize| placed.get(i) == Some(&true);
-            let Some(fingerprint) = fingerprint_for_cache(r.data, incremental, &placed) else {
+            let Some(fingerprint) =
+                fingerprint_for_cache(archives.stable_data(r), incremental, &placed)
+            else {
                 return Ok(None);
             };
             let plan = PatchBlobPlan::new(PatchBlobInputs {
@@ -550,7 +551,7 @@ fn try_persist(
             let unmoved = time_now(r.path, r.size).is_some_and(|now| {
                 now.mtime_ns == r.mtime_ns && (now.stamp == r.stamp || now.stamp == !r.stamp)
             }) || bald_input_cache_io::vanished(r.path);
-            Ok(unmoved.then_some(blob))
+            Ok((unmoved && archives.stable_data(r).len() == r.data.len()).then_some(blob))
         },
     )
     .into_iter()
