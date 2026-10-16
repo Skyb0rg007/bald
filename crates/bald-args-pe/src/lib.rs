@@ -155,6 +155,8 @@ pub struct PeArgs {
     pub fat_lto_objects: bool,
     /// lld-link's `/PDBSTREAM:name=file`, the last file for each name.
     pub pdb_streams: Vec<(String, PathBuf)>,
+    /// lld-link's `/PRINT-SYMBOL-ORDER:file`.
+    pub print_symbol_order: Option<PathBuf>,
     /// GNU ld's `--exclude-modules-for-implib`: objects not auto-exported,
     /// which the import library carries whole.
     pub excluded_modules: Vec<String>,
@@ -269,6 +271,7 @@ impl Default for PeArgs {
             allow_duplicate_weak: None,
             fat_lto_objects: false,
             pdb_streams: Vec::new(),
+            print_symbol_order: None,
             excluded_modules: Vec::new(),
             leading_underscore: None,
             lto_library: None,

@@ -2020,7 +2020,8 @@ ones, from COFF objects, import libraries and static archives.
   sections, ICF representatives and `$` section ordering.
   `/CALL-GRAPH-PROFILE-SORT:NO` disables it;
   `/CALL-GRAPH-ORDERING-FILE:<path>` and `--call-graph-ordering-file` add
-  edge counts. Profile-driven links reuse unchanged outputs and rebuild after
+  edge counts, and `/PRINT-SYMBOL-ORDER:<path>` writes the profiled
+  sections' COMDAT symbols in the sorted order, as lld-link does. Profile-driven links reuse unchanged outputs and rebuild after
   input edits.
 - `.res` inputs and embedded manifests are merged with `cvtres.exe` and
   `mt.exe` on Windows, or `llvm-cvtres` and `llvm-mt` elsewhere. The

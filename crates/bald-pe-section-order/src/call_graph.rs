@@ -13,7 +13,7 @@ pub(super) fn order(
     placements: &[Vec<Placement>],
     folds: &FxHashMap<InputSectionRef, InputSectionRef>,
     contributions: &mut [Contribution],
-    named: &[NamedCallGraphEdge],
+    (named, print): (&[NamedCallGraphEdge], Option<&std::path::Path>),
 ) -> Result<()> {
     let profiles: Vec<_> = objects
         .iter()
@@ -112,11 +112,12 @@ pub(super) fn order(
         .collect();
     edges.sort_unstable_by_key(|e| (e.from, e.to));
     let mut ranks = vec![usize::MAX; sizes.len()];
-    for (rank, node) in bald_call_graph_sort::sort(&sizes, &edges)
-        .into_iter()
-        .enumerate()
-    {
+    let sorted = bald_call_graph_sort::sort(&sizes, &edges);
+    for (rank, node) in sorted.iter().enumerate() {
         ranks[node.index()] = rank;
+    }
+    if let Some(path) = print {
+        print_symbol_order(objects, &nodes, (&sorted, &edges), path)?;
     }
     // Keep explicit `$` ordering and data contribution order intact. Within a
     // full section name, profile nodes lead and untouched nodes retain order.
@@ -129,4 +130,47 @@ pub(super) fn order(
             .sort_by_key(|(input, _, _)| nodes.get(input).map_or(usize::MAX, |n| ranks[n.index()]));
     }
     Ok(())
+}
+
+/// lld-link's `/PRINT-SYMBOL-ORDER`: in the sorted order, each profiled
+/// section's COMDAT symbols (not its section symbol), as lld-link lists
+/// them, a name per line.
+fn print_symbol_order(
+    objects: &[CoffObject<'_>],
+    nodes: &FxHashMap<InputSectionRef, NodeId>,
+    (sorted, edges): (&[NodeId], &[Edge]),
+    path: &std::path::Path,
+) -> Result<()> {
+    let mut inputs = vec![None; nodes.len()];
+    for (&input, node) in nodes {
+        inputs[node.index()] = Some(input);
+    }
+    let profiled: rustc_hash::FxHashSet<NodeId> =
+        edges.iter().flat_map(|edge| [edge.from, edge.to]).collect();
+    let mut out = Vec::new();
+    for node in sorted.iter().filter(|node| profiled.contains(node)) {
+        let Some(input) = inputs[node.index()] else {
+            continue;
+        };
+        let object = &objects[input.object().index()];
+        let si = input.section().index();
+        if object.sections[si].characteristics & bald_coff_types::IMAGE_SCN_LNK_COMDAT == 0 {
+            continue;
+        }
+        let section_name = object.section_name_at(si);
+        for symbol in &object.symbols {
+            let name = object.symbol_name(symbol);
+            let section_symbol = symbol.storage_class == bald_coff_types::IMAGE_SYM_CLASS_STATIC
+                && symbol.value == 0
+                && name == section_name;
+            if usize::try_from(symbol.section_number).ok() == Some(si + 1)
+                && symbol.storage_class != 0
+                && !section_symbol
+            {
+                out.extend_from_slice(name);
+                out.push(b'\n');
+            }
+        }
+    }
+    std::fs::write(path, out).with_context(|| format!("cannot open {}", path.display()))
 }

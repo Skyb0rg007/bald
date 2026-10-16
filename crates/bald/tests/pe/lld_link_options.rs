@@ -2631,3 +2631,46 @@ fn pdbstream_adds_a_named_stream() {
         .arg(&pdb));
     assert_eq!(fs::read(t.path("out.bin")).unwrap(), b"hello stream\n");
 }
+
+/// lld-link's `/PRINT-SYMBOL-ORDER:file`: the call-graph sort's order of the
+/// profiled sections' COMDAT symbols, as lld-link writes it; nothing without
+/// a profile.
+#[test]
+fn print_symbol_order_lists_the_call_graph_order() {
+    if !tools() {
+        eprintln!("skipping: tools unavailable");
+        return;
+    }
+    let t = P::new();
+    let object = t.cc_flags(
+        "x86_64-pc-windows-msvc",
+        "cg.c",
+        "int a(void){ return 1; }\nint b(void){ return 2; }\nint c(void){ return 3; }\n\
+         static int d(void){ return 4; }\nint e(void){ return d(); }\n\
+         int mainCRTStartup(void){ return a() + b() + c() + e(); }\n",
+        &["-O0", "-ffunction-sections"],
+    );
+    fs::write(t.path("cg.txt"), "mainCRTStartup c 100\nc a 50\nb e 30\n").unwrap();
+    let order = |mut command: Command, file: &str, profile: bool| {
+        let path = t.path(file);
+        if profile {
+            command.arg(format!(
+                "/call-graph-ordering-file:{}",
+                t.path("cg.txt").display()
+            ));
+        }
+        run(command
+            .args(["/nodefaultlib", "/subsystem:console"])
+            .arg(format!("/print-symbol-order:{}", path.display()))
+            .arg(format!("/out:{}", t.path("cg.exe").display()))
+            .arg(&object));
+        fs::read_to_string(path).ok()
+    };
+    let bald = order(bald_as_lld_link(t.dir.path()), "b.txt", true);
+    assert_eq!(bald.as_deref(), Some("mainCRTStartup\nc\na\nb\ne\n"));
+    assert_eq!(bald, order(reference_lld(Flavor::LldLink), "l.txt", true));
+    assert_eq!(
+        order(bald_as_lld_link(t.dir.path()), "none.txt", false),
+        None
+    );
+}

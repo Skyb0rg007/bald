@@ -110,6 +110,7 @@ fn link_output<'a>(
             enabled: opts.call_graph_profile_sort,
             named: &opts.call_graph_order,
             order: &opts.order,
+            print_symbol_order: opts.print_symbol_order.as_deref(),
         },
         discovery: bald_pe_section_discovery::DiscoveryOptions {
             guard_cf: opts.guard_cf,

@@ -344,7 +344,7 @@ pub fn order(
             placements,
             folds,
             &mut contributions,
-            call_graph.named,
+            (call_graph.named, call_graph.print_symbol_order),
         )?;
     }
     phase("pe-section-sort");

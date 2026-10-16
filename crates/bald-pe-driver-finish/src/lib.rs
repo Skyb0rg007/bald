@@ -352,6 +352,7 @@ pub fn finish<'link>(
         short_section_names: pe_args.short_section_names,
         dos_stub: pe_args.stub.as_deref().map(dos_stub).transpose()?,
         // As lld-link: a file that cannot be read is skipped, with a warning.
+        print_symbol_order: pe_args.print_symbol_order.clone(),
         pdb_streams: (pe_args.pdb_streams.iter())
             .filter_map(|(name, path)| match std::fs::read(path) {
                 Ok(bytes) => Some((name.clone(), bytes)),
