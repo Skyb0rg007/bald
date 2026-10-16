@@ -44,7 +44,7 @@ pub struct ModuleInput {
 #[repr(C)]
 pub struct RunRequest {
     settings: [u32; 5],
-    strings: [Bytes; 9],
+    strings: [Bytes; 10],
     resolutions: Array<Bytes>,
 }
 /// Owns descriptor arrays while borrowing the decoded request and resolutions.

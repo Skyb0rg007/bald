@@ -4,7 +4,7 @@ mod comdat;
 mod inputs;
 mod native;
 mod orchestration;
-mod outputs;
+use bald_llvm_lto_output as outputs;
 mod resolution;
 use anyhow::{Result, ensure};
 use bald_dynamic_library::library::DynamicLibrary;
@@ -17,7 +17,7 @@ use std::{
 };
 
 /// The helper's request ABI (`BALD_LTO_ABI_VERSION` in adapter/abi.h).
-pub const ABI_VERSION: u32 = 3;
+pub const ABI_VERSION: u32 = 4;
 
 #[repr(C)]
 struct Bytes {
@@ -156,7 +156,7 @@ struct Output {
     error: Vec<u8>,
     indexed: BTreeSet<Vec<u8>>,
     linked: Option<std::fs::File>,
-    /// Emitted assembly tasks' module names.
+    /// Emitted tasks' original module names.
     names: BTreeMap<u32, Vec<u8>>,
 }
 unsafe extern "C" fn emit(context: *mut c_void, kind: u32, data: *const c_char, len: usize) {

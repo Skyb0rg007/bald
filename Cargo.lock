@@ -3758,6 +3758,7 @@ dependencies = [
  "anyhow",
  "bald-dynamic-library",
  "bald-llvm-lto-core",
+ "bald-llvm-lto-output",
  "bald-llvm-lto-types",
  "bald-lto-request",
  "bald-sha256",
@@ -3782,6 +3783,16 @@ dependencies = [
  "anyhow",
  "bald-dynamic-library",
  "bald-llvm-lto-types",
+]
+
+[[package]]
+name = "bald-llvm-lto-output"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-llvm-lto-types",
+ "bald-lto-request",
+ "tempfile",
 ]
 
 [[package]]

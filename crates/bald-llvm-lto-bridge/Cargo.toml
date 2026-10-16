@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-llvm-lto-output = { path = "../bald-llvm-lto-output" }
 bald-sha256 = { path = "../bald-sha256" }
 bald-llvm-lto-core = { path = "../bald-llvm-lto-core" }
 anyhow.workspace = true

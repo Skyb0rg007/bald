@@ -1,0 +1,15 @@
+[package]
+name = "bald-llvm-lto-output"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+bald-lto-request = { path = "../bald-lto-request" }
+bald-llvm-lto-types = { path = "../bald-llvm-lto-types" }
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

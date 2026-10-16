@@ -1663,6 +1663,10 @@ fn unknown_and_unsupported_options_fail_by_name() {
     };
     for (option, expected) in [
         ("/bogusoption", "unknown option /bogusoption"),
+        (
+            "/lldsavetemps:invalid",
+            "unknown /lldsavetemps value: invalid",
+        ),
         ("/bogus-option:value", "unknown option /bogus-option"),
         (
             "/thinlto-distributor:worker",
@@ -1673,8 +1677,8 @@ fn unknown_and_unsupported_options_fail_by_name() {
             "option /thinlto-index-only is not supported by bald",
         ),
         (
-            "/lldsavetemps",
-            "option /lldsavetemps is not supported by bald",
+            "/thinlto-emit-imports-files",
+            "option /thinlto-emit-imports-files is not supported by bald",
         ),
         (
             "/lto-sample-profile:p",

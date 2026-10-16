@@ -1,5 +1,4 @@
-#[path = "../src/outputs.rs"]
-mod outputs;
+use bald_llvm_lto_output as outputs;
 use bald_lto_request::{
     EMIT_IMPORTS, EMIT_INDEXES,
     decode::{DecodedModule, Request, Symbols},
@@ -8,7 +7,7 @@ use std::{collections::BTreeSet, fs};
 fn request(flags: u32) -> Request<'static> {
     Request {
         settings: [flags, 2, 2, 0, 1],
-        strings: [&[]; 9],
+        strings: [&[]; 10],
         lists: std::array::from_fn(|_| vec![]),
         modules: vec![],
     }

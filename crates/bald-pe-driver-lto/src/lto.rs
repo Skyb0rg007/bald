@@ -63,6 +63,9 @@ impl<'ctx, 'link> Lto<'ctx, 'link> {
     /// Where `/lldemit` writes, the image's path.
     pub fn with_output(mut self, output: &Path) -> Self {
         output.clone_into(&mut self.output);
+        if let Some(temps) = &mut self.tuning.save_temps {
+            output.clone_into(&mut temps.output);
+        }
         self
     }
     /// What `/lldemit:llvm` or `/lldemit:asm` emitted, to write instead of

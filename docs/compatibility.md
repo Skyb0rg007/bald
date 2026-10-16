@@ -2341,6 +2341,12 @@ and data exports, rebasing).
   `/thinlto-index-only`, writes nothing). ThinLTO
   caches are namespaced by backend arguments. ELF uses `--plugin-opt`
   instead.
+- PE `/lldsavetemps` saves LTO's resolution report, intermediate bitcode,
+  combined ThinLTO index and native objects, using lld-link's output and
+  input-module filenames. `/lldsavetemps:STAGE` selects one stage per
+  occurrence: `resolution`, `preopt`, `promote`, `internalize`, `import`,
+  `opt`, `precodegen`, `prelink` or `combinedindex`. Repeated requests
+  regenerate missing files, including with `/lldltocache` configured.
 - PE `/dwodir:DIR` sends full LTO and ThinLTO split DWARF units to DIR,
   creating it as needed, and retains their skeleton references in the image,
   as lld-link does for clang-cl's `-flto -gsplit-dwarf` links.

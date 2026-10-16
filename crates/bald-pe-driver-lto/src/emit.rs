@@ -1,7 +1,7 @@
 //! lld-link's `/lldemit:llvm` and `/lldemit:asm`: what LTO emits is the
 //! output, and no image is linked.
 
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 
 /// The files to write for `emitted`, LTO's outputs in task order, as
 /// lld-link names them: the bitcode is the output (lld-link writes each
@@ -18,45 +18,25 @@ pub fn files(output: &Path, emitted: Vec<Vec<u8>>, asm: bool) -> Vec<(PathBuf, V
             .into_iter()
             .collect();
     }
-    let output_name = output.file_name().unwrap_or_default().to_string_lossy();
     let mut partitions = 0;
-    (emitted.iter())
+    emitted
+        .iter()
         .map(|emitted| {
             let (module, text) = bald_llvm_lto_adapter::adapter::split_named(emitted);
             let module = Path::new(std::str::from_utf8(module).unwrap_or(""));
-            let path = if module == Path::new("ld-temp.o") || module.as_os_str().is_empty() {
-                let suffix = match partitions {
-                    0 => String::new(),
-                    n => format!(".{n}"),
-                };
+            let task = if module == Path::new("ld-temp.o") || module.as_os_str().is_empty() {
+                let task = partitions;
                 partitions += 1;
-                PathBuf::from(format!("{}.lto{suffix}.s", output.display()))
+                task
             } else {
-                let stem = module.file_stem().unwrap_or_default().to_string_lossy();
-                let directory = module.parent().unwrap_or(Path::new(""));
-                remove_dots(&directory.join(format!("{output_name}.lto.{stem}.s")))
+                0
             };
-            (path, text.to_vec())
+            (
+                bald_llvm_lto_types::temporary_path(output, module, task, "s"),
+                text.to_vec(),
+            )
         })
         .collect()
-}
-
-/// `path` without `.` components, and with each `..` removing the name
-/// before it, as LLVM's `remove_dots(path, true)`.
-fn remove_dots(path: &Path) -> PathBuf {
-    let mut out = PathBuf::new();
-    for component in path.components() {
-        match component {
-            Component::CurDir => {}
-            Component::ParentDir
-                if matches!(out.components().next_back(), Some(Component::Normal(_))) =>
-            {
-                out.pop();
-            }
-            other => out.push(other),
-        }
-    }
-    out
 }
 
 #[cfg(test)]

@@ -119,6 +119,7 @@ pub struct Options {
     pub codegen_level: Option<u8>,
     pub partitions: Option<usize>,
     pub save_temps: bool,
+    pub save_temps_stages: Option<String>,
     pub cache_policy: Option<String>,
     pub emit_indexes: bool,
     pub emit_imports: bool,
@@ -338,9 +339,12 @@ fn compile_request<'a>(
 ) -> Result<Vec<Vec<u8>>> {
     // The cache holds objects, which these modes do not produce.
     let emits = request.options.emit_llvm || request.options.emit_asm;
-    let cache = (request.cache.filter(|_| !emits))
-        .map(|root| crate::cache::namespace(root, compiler.cache_fingerprints()?, &request))
-        .transpose()?;
+    // Saved-stage hooks must run even when a cached native object exists.
+    let cache = (request
+        .cache
+        .filter(|_| !emits && !request.options.save_temps))
+    .map(|root| crate::cache::namespace(root, compiler.cache_fingerprints()?, &request))
+    .transpose()?;
     let request = Request {
         cache: cache.as_deref(),
         ..request
@@ -415,6 +419,7 @@ fn compile_request<'a>(
             prefixes.get(2).copied().unwrap_or(""),
             opts.suffix_replace.as_deref().unwrap_or(""),
             optional_path(opts.dwo_dir.as_deref())?,
+            opts.save_temps_stages.as_deref().unwrap_or(""),
         ],
         skipped: request.skipped,
         native: native.map(|s| s.definitions),

@@ -1021,3 +1021,146 @@ fn pe_lto_places_split_dwarf_in_the_requested_directory() {
         assert_eq!(names[0], names[1], "{mode}");
     }
 }
+
+#[test]
+fn pe_lto_saves_selected_stages_and_native_objects_as_lld_link_does() {
+    let Some(worker) = native_helper(Path::new(env!("CARGO_BIN_EXE_bald"))) else {
+        return;
+    };
+    let (bin, library) = llvm_toolchain();
+    fn saved(root: &Path) -> Vec<std::path::PathBuf> {
+        fn walk(root: &Path, dir: &Path, out: &mut Vec<std::path::PathBuf>) {
+            for entry in std::fs::read_dir(dir).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    if path.file_name().unwrap() != "cache" {
+                        walk(root, &path, out);
+                    }
+                } else {
+                    let name = path.file_name().unwrap().to_string_lossy();
+                    if name.ends_with(".bc")
+                        || name.ends_with(".dot")
+                        || name.ends_with(".resolution.txt")
+                        || name.contains(".lto.")
+                        || name.ends_with(".lto.obj")
+                    {
+                        out.push(path.strip_prefix(root).unwrap().to_owned());
+                    }
+                }
+            }
+        }
+        let mut files = Vec::new();
+        walk(root, root, &mut files);
+        files.sort();
+        files
+    }
+    for mode in ["full", "thin"] {
+        for options in [
+            vec!["/lldsavetemps"],
+            vec!["/lldsavetemps", "/opt:lldltopartitions=2"],
+            vec!["/lldsavetemps:preopt"],
+            vec!["/lldsavetemps:prelink"],
+            vec![
+                "/lldsavetemps:resolution",
+                "/lldsavetemps:opt",
+                "/lldsavetemps:opt",
+            ],
+            vec!["/lldsavetemps:combinedindex"],
+        ] {
+            let mut snapshots = Vec::new();
+            for reference in [false, true] {
+                let dir = tempfile::tempdir().unwrap();
+                let root = dir.path();
+                let source_dir = root.join("input path");
+                std::fs::create_dir(&source_dir).unwrap();
+                let mut objects = Vec::new();
+                for (name, source) in [
+                    (
+                        "helper",
+                        "__declspec(noinline) int helper(int x) { return x + 2; }\n",
+                    ),
+                    (
+                        "entry",
+                        "int helper(int); int entry(void) { return helper(40) - 42; }\n",
+                    ),
+                ] {
+                    let src = source_dir.join(format!("{name}.c"));
+                    let obj = source_dir.join(format!("{name}.obj"));
+                    std::fs::write(&src, source).unwrap();
+                    success(
+                        Command::new(bin.join("clang"))
+                            .args(["-target", "x86_64-pc-windows-msvc", "-O1", "-c"])
+                            .arg(format!("-flto={mode}"))
+                            .arg(src)
+                            .arg("-o")
+                            .arg(&obj),
+                    );
+                    objects.push(obj);
+                }
+                let mut link = if reference {
+                    reference_lld(Flavor::LldLink)
+                } else {
+                    let mut link = Command::new(env!("CARGO_BIN_EXE_bald"));
+                    link.args(["--no-fork", "--lto-library"])
+                        .arg(&library)
+                        .arg("--lto-adapter")
+                        .arg(&worker);
+                    link
+                };
+                link.current_dir(root)
+                    .args([
+                        "/entry:entry",
+                        "/nodefaultlib",
+                        "/subsystem:console",
+                        "/out:program.exe",
+                        "/lldltocache:cache",
+                    ])
+                    .args(&objects)
+                    .args(&options);
+                success(&mut link);
+                let files = saved(root);
+                assert!(
+                    !files.is_empty() || options == ["/lldsavetemps:combinedindex"],
+                    "{mode}: {options:?}"
+                );
+                if !reference {
+                    for file in &files {
+                        let absolute = root.join(file);
+                        if file.to_string_lossy().ends_with(".obj") {
+                            success(
+                                Command::new(bin.join("llvm-readobj"))
+                                    .arg("--file-headers")
+                                    .arg(&absolute),
+                            );
+                        } else if [
+                            "preopt",
+                            "promote",
+                            "internalize",
+                            "import",
+                            "opt",
+                            "precodegen",
+                        ]
+                        .iter()
+                        .any(|stage| file.to_string_lossy().ends_with(&format!(".{stage}.bc")))
+                        {
+                            success(
+                                Command::new(bin.join("llvm-dis"))
+                                    .arg(&absolute)
+                                    .args(["-o", "-"]),
+                            );
+                        }
+                        std::fs::remove_file(absolute).unwrap();
+                    }
+                    success(&mut link);
+                    assert_eq!(
+                        saved(root),
+                        files,
+                        "missing regenerated {mode} stages: {options:?}"
+                    );
+                }
+                snapshots.push(files);
+            }
+            assert_eq!(snapshots[0], snapshots[1], "{mode}: {options:?}");
+        }
+    }
+}

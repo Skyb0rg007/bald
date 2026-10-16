@@ -13,7 +13,7 @@ pub struct DecodedModule<'a> {
 }
 pub struct Request<'a> {
     pub settings: [u32; 5],
-    pub strings: [&'a [u8]; 9],
+    pub strings: [&'a [u8]; 10],
     /// Skipped inputs, native definitions, visible names, interposable names.
     pub lists: [Vec<&'a [u8]>; 4],
     pub modules: Vec<DecodedModule<'a>>,
@@ -61,7 +61,7 @@ pub fn decode(bytes: &[u8]) -> Result<Request<'_>> {
             && settings[4] != 0,
         "invalid LTO request settings"
     );
-    let mut strings = [&[][..]; 9];
+    let mut strings = [&[][..]; 10];
     for value in &mut strings {
         *value = r.bytes()?;
     }

@@ -26,8 +26,8 @@ pub struct Config<'a> {
     pub threads: u32,
     pub partitions: u32,
     /// temps, linked_objects, cache, cache_policy, old_prefix,
-    /// new_prefix, native_prefix, suffix_replace, dwo_dir, in that wire order.
-    pub strings: [&'a str; 9],
+    /// new_prefix, native_prefix, suffix_replace, dwo_dir, save_temps_stages, in that wire order.
+    pub strings: [&'a str; 10],
     pub skipped: &'a [String],
     pub visible: &'a [String],
     pub interposable: &'a [String],

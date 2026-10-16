@@ -69,3 +69,29 @@ pub fn linked_file(name: &[u8]) -> Result<Option<fs::File>> {
         .with_context(|| format!("creating {}", path.display()))
         .map(Some)
 }
+
+/// Save generated COFF objects before the final PE link. The stage selector
+/// distinguishes lld-link's explicit prelink request from generic save-temps.
+pub fn save_prelink(
+    request: &Request<'_>,
+    tasks: &std::collections::BTreeMap<u32, Vec<u8>>,
+    names: &std::collections::BTreeMap<u32, Vec<u8>>,
+) -> Result<()> {
+    if request.strings[0].is_empty()
+        || !request.strings[9]
+            .split(|&byte| byte == b',')
+            .any(|stage| stage == b"prelink")
+        || request.settings[0] & (bald_lto_request::EMIT_LLVM | bald_lto_request::EMIT_ASM) != 0
+    {
+        return Ok(());
+    }
+    let output = path(request.strings[0])?;
+    for (&task, bytes) in tasks {
+        let module = names
+            .get(&task)
+            .context("missing prelink task module name")?;
+        let file = bald_llvm_lto_types::temporary_path(&output, &path(module)?, task, "obj");
+        write(&file, bytes)?;
+    }
+    Ok(())
+}

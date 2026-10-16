@@ -58,6 +58,14 @@ pub struct Tuning {
     pub emit_asm: bool,
     /// Directory for split DWARF files emitted by the LTO backend.
     pub dwo_dir: Option<PathBuf>,
+    pub save_temps: Option<SaveTemps>,
+}
+
+/// Saved LTO stages, named from the link's output and original module paths.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SaveTemps {
+    pub output: PathBuf,
+    pub stages: Vec<String>,
 }
 
 impl Tuning {
@@ -100,4 +108,43 @@ pub struct NativeSymbols<'a> {
     pub definitions: &'a [String],
     pub visible: &'a [String],
     pub interposable: &'a [String],
+}
+
+/// LLD's native temporary-file names for regular LTO tasks and ThinLTO modules.
+pub fn temporary_path(output: &Path, module: &Path, task: u32, extension: &str) -> PathBuf {
+    let mut name = if module == Path::new("ld-temp.o") || module.as_os_str().is_empty() {
+        let mut name = output.as_os_str().to_os_string();
+        name.push(".lto");
+        if task != 0 {
+            name.push(format!(".{task}"));
+        }
+        name
+    } else {
+        let mut name = output.file_name().unwrap_or_default().to_os_string();
+        name.push(".lto.");
+        name.push(module.file_stem().unwrap_or_default());
+        module
+            .parent()
+            .unwrap_or(Path::new(""))
+            .join(name)
+            .into_os_string()
+    };
+    name.push(format!(".{extension}"));
+    let mut normalized = PathBuf::new();
+    for component in Path::new(&name).components() {
+        use std::path::Component;
+        match component {
+            Component::CurDir => {}
+            Component::ParentDir
+                if matches!(
+                    normalized.components().next_back(),
+                    Some(Component::Normal(_))
+                ) =>
+            {
+                normalized.pop();
+            }
+            other => normalized.push(other),
+        }
+    }
+    normalized
 }

@@ -109,6 +109,7 @@ impl Inputs<'_> {
             )
         };
         output.check(status)?;
+        super::outputs::save_prelink(request, &output.tasks, &output.names)?;
         super::outputs::finish(request, &output.indexed, || {
             let mut marker = Output::default();
             // SAFETY: the helper and callback context remain live for this call;

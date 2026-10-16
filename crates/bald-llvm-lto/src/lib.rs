@@ -90,7 +90,10 @@ impl Session {
             || adapter_options.emit_indexes
             || adapter_options.emit_imports
             || adapter_options.emit_asm
-            || options.tuning.is_some_and(|tuning| tuning.emit_asm);
+            || adapter_options.save_temps
+            || options
+                .tuning
+                .is_some_and(|tuning| tuning.emit_asm || tuning.save_temps.is_some());
         let identifiers: Vec<_> = (0..modules.len())
             .map(|i| match names.get(i).copied().flatten() {
                 Some(name) if indexes => name.to_owned(),
@@ -131,6 +134,12 @@ impl Session {
             emit_llvm: tuning.emit_llvm || adapter_options.emit_llvm,
             emit_asm: tuning.emit_asm || adapter_options.emit_asm,
             dwo_dir: tuning.dwo_dir.or(adapter_options.dwo_dir.clone()),
+            save_temps: tuning.save_temps.is_some() || adapter_options.save_temps,
+            save_temps_stages: tuning
+                .save_temps
+                .as_ref()
+                .map(|temps| temps.stages.join(","))
+                .or(adapter_options.save_temps_stages.clone()),
             ..adapter_options.clone()
         };
         adapter::compile_native(
@@ -139,7 +148,10 @@ impl Session {
                 options: &settings,
                 modules: &modules,
                 skipped: &[],
-                output: Path::new("bald-lto"),
+                output: tuning
+                    .save_temps
+                    .as_ref()
+                    .map_or(Path::new("bald-lto"), |temps| temps.output.as_path()),
                 optimize,
                 threads: options.threads,
                 pic,

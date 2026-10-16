@@ -285,6 +285,7 @@ pub fn handle<'arg>(
             };
         }
         "vfsoverlay" => pe.vfs_overlay = Some(PathBuf::from(required()?)),
+        "lldsavetemps" => bald_args_pe_compat::save_temps(value, pe)?,
         "dwodir" => pe.lto_tuning.dwo_dir = Some(PathBuf::from(required()?)),
         "stub" => pe.stub = Some(PathBuf::from(required()?)),
         // lld-link 23 writes this file only with /thinlto-index-only, which

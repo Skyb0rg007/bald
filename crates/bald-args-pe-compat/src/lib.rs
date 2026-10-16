@@ -351,7 +351,6 @@ const IGNORED_WITH_VALUE: &[&str] = &[
 
 /// lld-link options Bald recognises but cannot honour.
 pub const UNSUPPORTED: &[&str] = &[
-    "lldsavetemps",
     "lto-cs-profile-file",
     "lto-cs-profile-generate",
     "lto-sample-profile",
@@ -403,4 +402,32 @@ mod tests {
         assert!(!ignored("noexp", Some("x")));
         assert!(!ignored("nologo", None), "taken by the core options");
     }
+}
+
+/// lld-link selects one stage per occurrence, or every stage with the bare flag.
+pub fn save_temps(value: Option<&str>, pe: &mut PeArgs) -> Result<()> {
+    const STAGES: &[&str] = &[
+        "resolution",
+        "preopt",
+        "promote",
+        "internalize",
+        "import",
+        "opt",
+        "precodegen",
+        "prelink",
+        "combinedindex",
+    ];
+    let temps = pe.lto_tuning.save_temps.get_or_insert_default();
+    if let Some(stage) = value {
+        ensure!(
+            STAGES.contains(&stage),
+            "unknown /lldsavetemps value: {stage}"
+        );
+        if !temps.stages.iter().any(|value| value == stage) {
+            temps.stages.push(stage.to_owned());
+        }
+    } else {
+        temps.stages = STAGES.iter().map(|&value| value.to_owned()).collect();
+    }
+    Ok(())
 }

@@ -119,7 +119,12 @@ static Error run(const wire::Request &request, Inputs &inputs, void *context, Em
     config.Options.MCOptions.AsmVerbose = true;
   }
   std::string temps = request.temps.str();
-  if (!temps.empty()) if (auto e = config.addSaveTemps(temps + ".", true)) return e;
+  SmallVector<StringRef, 0> selectedTemps;
+  request.save_temps_stages.split(selectedTemps, ',', -1, false);
+  DenseSet<StringRef> saveTempsArgs(selectedTemps.begin(), selectedTemps.end());
+  const bool savePrelink = !temps.empty() && saveTempsArgs.contains("prelink");
+  if (!temps.empty())
+    if (auto e = config.addSaveTemps(temps + ".", true, saveTempsArgs)) return e;
   bool indexOnly = request.has(wire::IndexOnly);
   bool imports = request.has(wire::EmitImports);
   std::unique_ptr<LinkedStream> linked;
@@ -155,13 +160,15 @@ static Error run(const wire::Request &request, Inputs &inputs, void *context, Em
     if (auto e = generator.add(std::move(files[i]), resolutions)) return e;
   }
 
-  auto add = [&](unsigned task, const Twine &name) -> Expected<std::unique_ptr<CachedFileStream>> {
-    // Emitted assembly is named after its module, as lld names the files.
-    if (request.has(wire::EmitAsm)) {
+  auto taskName = [&](unsigned task, const Twine &name) {
+    if (request.has(wire::EmitAsm) || savePrelink) {
       std::string record = std::to_string(task) + '\0' + name.str();
       std::lock_guard<std::mutex> lock(diagnostics);
       emit(context, 8, record.data(), record.size());
     }
+  };
+  auto add = [&](unsigned task, const Twine &name) -> Expected<std::unique_ptr<CachedFileStream>> {
+    taskName(task, name);
     return std::make_unique<ObjectStream>([&, task](StringRef bytes) { object(task, bytes); });
   };
   auto cachePath = request.cache.str();
@@ -170,7 +177,8 @@ static Error run(const wire::Request &request, Inputs &inputs, void *context, Em
   FileCache cache;
   if (!cachePath.empty()) {
     auto c = localCache("bald ThinLTO", "bald-cache", cachePath,
-      [&](unsigned task, const Twine &, std::unique_ptr<MemoryBuffer> buffer) {
+      [&](unsigned task, const Twine &name, std::unique_ptr<MemoryBuffer> buffer) {
+        taskName(task, name);
         object(task, buffer->getBuffer());
     });
     if (!c) return c.takeError();
