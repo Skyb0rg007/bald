@@ -137,9 +137,9 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         | "--no-mmap-output-file"
         | "--fat-lto-objects"
         | "--no-warn-ifunc-textrel" => {}
-        "--warn-ifunc-textrel" => {
-            bail!("--warn-ifunc-textrel is not implemented: Bald does not perform that diagnostic")
-        }
+        // lld 18 and 23 accept it and warn of nothing: the glibc 2.28
+        // warning it once enabled is gone.
+        "--warn-ifunc-textrel" => {}
         "--warn-backrefs" | "--no-warn-backrefs" => {
             diagnostics.set_warn_backrefs(arg == "--warn-backrefs");
         }

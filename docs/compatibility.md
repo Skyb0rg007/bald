@@ -1069,7 +1069,8 @@ their own sections below.
   in a link that does not check shared libraries' references.
 - mold spellings `--nopie`, `--no-build-id`, `--dc`, `--dp` work.
   `--warn-once`, `--warn-constructors`, `-nodefaultlibs` and `-z nocombreloc`
-  are accepted as no-ops.
+  are accepted as no-ops, and so is lld's `--warn-ifunc-textrel`, which
+  lld 18 and 23 accept and warn of nothing for.
 - `-Ur` is `-r`, as GNU ld's ELF output makes it. `--no-mmap-output-file`
   (gold), `--accept-unknown-input-arch`, `--disable-multiple-abs-defs`
   (GNU ld 2.42 links ELF objects the same with it), `--warn-multiple-gp` and

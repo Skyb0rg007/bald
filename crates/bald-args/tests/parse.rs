@@ -1526,3 +1526,10 @@ fn shared_then_no_pie_links_an_executable() {
     let a = ok(&["-no-pie", "-shared", "a.o"]);
     assert_eq!(a.elf.output_kind, OutputKind::Shared);
 }
+
+/// lld 18 and 23 take `--warn-ifunc-textrel` and warn of nothing.
+#[test]
+fn warn_ifunc_textrel_is_accepted_as_lld_accepts_it() {
+    assert!(p(&["--warn-ifunc-textrel", "o.o"]).is_ok());
+    assert!(p(&["--no-warn-ifunc-textrel", "o.o"]).is_ok());
+}
