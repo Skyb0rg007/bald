@@ -6,7 +6,8 @@ use bald_coff::CoffObject;
 use bald_coff_archive::{IMPORT_TYPE_CODE, ShortImport};
 use bald_coff_types::IMAGE_SYM_CLASS_EXTERNAL;
 use bald_pe_write_prepare::Prepared;
-use bald_pe_write_reloc::{RelocTargetContext, resolve_target};
+use bald_pe_write_reloc::{RelocTargetContext, resolve_name, resolve_target};
+use rayon::prelude::*;
 use rustc_hash::FxHashSet;
 
 /// Report the relocation targets no definition, import or alias resolves.
@@ -132,6 +133,46 @@ fn unresolved<'a>(
                     if seen.insert(name) {
                         missing.push((name, object_index));
                     }
+                }
+            }
+        }
+    }
+    // lld-link reports every undefined symbol its symbol table holds, as it
+    // resolves symbols before it reads a relocation: one only a dropped
+    // section (debug data, IMAGE_SCN_LNK_REMOVE) or no section names too.
+    if collected {
+        let library = collected_imports();
+        let context = RelocTargetContext {
+            absolutes: &symbols.absolutes,
+            definitions: &symbols.definitions,
+            alternate_names: &prepared.alternate_by_source,
+            coff_weak: &prepared.coff_weak_by_source,
+            local_rvas: &[],
+            placements: &[],
+            import_slot_rvas: &library.slots,
+            thunk_rvas: &library.thunks,
+        };
+        let undefined: Vec<Vec<&[u8]>> = objects
+            .par_iter()
+            .map(|object| {
+                (object.symbols.iter())
+                    .filter(|symbol| {
+                        symbol.storage_class == IMAGE_SYM_CLASS_EXTERNAL
+                            && symbol.section_number == 0
+                            && symbol.value == 0
+                    })
+                    .map(|symbol| object.symbol_name(symbol))
+                    .filter(|name| {
+                        !collected_names.contains(name)
+                            && resolve_name(name, &context, || None).is_err()
+                    })
+                    .collect()
+            })
+            .collect();
+        for (object_index, names) in undefined.into_iter().enumerate() {
+            for name in names {
+                if seen.insert(name) {
+                    missing.push((name, object_index));
                 }
             }
         }

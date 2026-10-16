@@ -1702,9 +1702,11 @@ ones, from COFF objects, import libraries and static archives.
   `-kill-at`, `-output-def:` (written as lld-link writes it),
   `-export-all-symbols`, `-exclude-all-symbols` (which, as in lld-link,
   leaves an explicit `-export-all-symbols` on), `-lld-allow-duplicate-weak`
-  (not `-l`) and `-wrap:`. Bald keeps the first of duplicate weak
-  definitions in every PE link, so `-lld-allow-duplicate-weak:no` is
-  refused. After `-lldmingw` every lld-link option also takes a dash, as
+  (not `-l`) and `-wrap:`. As in lld-link, two weak definitions of a name
+  with different fallbacks (GCC's `.weak.<name>.<other>`) and no strong
+  one are a duplicate symbol (a warning under `/FORCE:MULTIPLE`), unless
+  `-lld-allow-duplicate-weak`, `-lldmingw`'s default, keeps the first;
+  GNU-style links keep the first, as GNU ld does. After `-lldmingw` every lld-link option also takes a dash, as
   lld's MinGW driver writes them (`-fat-lto-objects:no`,
   `-includeoptional:`), so a line copied from `ld.lld -###` links with
   Bald under its own name.
@@ -1718,8 +1720,10 @@ ones, from COFF objects, import libraries and static archives.
   `/INCLUDE` roots and TLS metadata stay live. In an lld-link-style link,
   what a collected COMDAT refers to must still be defined, imported or
   linker-defined (or `/FORCE:UNRESOLVED` warns), as lld-link resolves
-  symbols before `/OPT:REF`; a GNU-style link, like GNU ld, checks only
-  what it keeps.
+  symbols before `/OPT:REF`, and so must every undefined symbol an
+  object's symbol table holds, also one only a dropped section
+  (debug data, IMAGE_SCN_LNK_REMOVE) or none refers to; a GNU-style
+  link, like GNU ld, checks only what it keeps.
 - **ICF.** `/OPT:ICF` (`--icf=all`) folds identical functions and compatible
   unwind data by bytes and relocation graph, keeping symbol and debug aliases.
   `--icf=safe` (`/OPT:SAFEICF`) uses Clang's `.llvm_addrsig` to keep
