@@ -9,15 +9,9 @@ fn literal(out: &mut Vec<u8>, bytes: &[u8]) {
         out.extend_from_slice(bytes);
     }
 }
-fn full(bytes: &[u8]) -> Vec<u8> {
-    let mut out = Vec::with_capacity(bytes.len() + 1);
-    out.push(0);
-    out.extend_from_slice(bytes);
-    out
-}
-pub(super) fn pack(source: &[u8], bytes: &[u8]) -> Vec<u8> {
+pub(super) fn pack(source: &[u8], bytes: &[u8]) -> Option<Vec<u8>> {
     if source.len() < 4096 || bytes.len() < source.len() * 9 / 10 {
-        return full(bytes);
+        return None;
     }
     let mut out = vec![1];
     out.extend_from_slice(&(bytes.len() as u32).to_le_bytes());
@@ -35,7 +29,7 @@ pub(super) fn pack(source: &[u8], bytes: &[u8]) -> Vec<u8> {
         let Some(at) = found else {
             failures += 1;
             if failures == 2 {
-                return full(bytes);
+                return None;
             }
             continue;
         };
@@ -59,11 +53,7 @@ pub(super) fn pack(source: &[u8], bytes: &[u8]) -> Vec<u8> {
         source_end = offset + chunk.len();
     }
     literal(&mut out, &bytes[cursor..]);
-    if out.len() < bytes.len() + 1 {
-        out
-    } else {
-        full(bytes)
-    }
+    (out.len() < bytes.len()).then_some(out)
 }
 fn word(bytes: &[u8], at: &mut usize) -> Option<usize> {
     let end = at.checked_add(4)?;
@@ -76,9 +66,6 @@ pub(super) fn unpack(source: &[u8], bytes: &[u8], minimum: usize) -> Option<Vec<
     let limit = source.len().checked_mul(2)?.checked_add(4096)?;
     if body.len() > limit {
         return None;
-    }
-    if kind == 0 {
-        return (body.len() >= minimum && body.len() <= limit).then(|| body.to_vec());
     }
     if kind != 1 {
         return None;

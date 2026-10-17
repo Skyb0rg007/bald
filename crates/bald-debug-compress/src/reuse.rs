@@ -4,6 +4,20 @@ use bald_relink_reuse::{Key, Session};
 use rayon::prelude::*;
 use std::sync::{Arc, OnceLock};
 
+enum Piece {
+    Owned(Vec<u8>),
+    Shared(Arc<[u8]>),
+}
+impl std::ops::Deref for Piece {
+    type Target = [u8];
+    fn deref(&self) -> &[u8] {
+        match self {
+            Self::Owned(bytes) => bytes,
+            Self::Shared(bytes) => bytes,
+        }
+    }
+}
+
 pub struct Cache<'link> {
     configuration: Option<(CacheRead<'link>, &'static str)>,
     session: OnceLock<Option<Arc<Session>>>,
@@ -50,13 +64,13 @@ impl<'link> Cache<'link> {
         } else {
             data.chunks(super::SHARD).collect()
         };
-        let pieces: Vec<Vec<u8>> = shards
+        let pieces: Vec<Piece> = shards
             .par_iter()
             .enumerate()
             .map(|(i, shard)| {
                 let finish = i + 1 == shards.len();
                 let mut key = Key::default();
-                key.bytes(b"zlib-shard-v2");
+                key.bytes(b"zlib-shard-v3");
                 key.word(u64::from(level));
                 key.word(u64::from(finish));
                 key.bytes(shard);
@@ -88,11 +102,11 @@ impl<'link> Cache<'link> {
         } else {
             data.chunks(super::SHARD).collect()
         };
-        let frames: Vec<Vec<u8>> = shards
+        let frames: Vec<Piece> = shards
             .par_iter()
             .map(|shard| {
                 let mut key = Key::default();
-                key.bytes(b"zstd-shard-v2");
+                key.bytes(b"zstd-shard-v3");
                 key.bytes(shard);
                 Self::piece(session, key.finish(), shard, 1, || {
                     super::compress_frame(shard)
@@ -105,22 +119,44 @@ impl<'link> Cache<'link> {
         }
         out
     }
+    fn reference_key(key: [u8; 16]) -> [u8; 16] {
+        let mut reference = Key::with_capacity(64);
+        reference.bytes(b"compression-input-references-v1");
+        reference.bytes(&key);
+        reference.finish()
+    }
     fn piece(
         session: &Session,
         key: [u8; 16],
         source: &[u8],
         minimum: usize,
         build: impl FnOnce() -> Vec<u8>,
-    ) -> Vec<u8> {
-        if let Some(stored) = session.probe_plan("compression", key)
+    ) -> Piece {
+        if let Some(bytes) = session.probe_plan("compression", key).filter(|bytes| {
+            bytes.len() >= minimum
+                && bytes.len() <= source.len().saturating_mul(2).saturating_add(4096)
+        }) {
+            session.accept_plan("compression", key, bytes.clone());
+            return Piece::Shared(bytes);
+        }
+        let reference = session.warm.then(|| Self::reference_key(key));
+        if let Some(reference) = reference
+            && let Some(stored) = session.retained(reference)
             && let Some(bytes) = super::store::unpack(source, &stored, minimum)
         {
-            session.accept_plan("compression", key, stored);
-            return bytes;
+            session.accept_plan("compression", reference, stored);
+            return Piece::Owned(bytes);
         }
         let bytes = build();
-        session.record_shared(key, Arc::from(super::store::pack(source, &bytes)));
-        bytes
+        if let Some(stored) = super::store::pack(source, &bytes) {
+            let reference = reference.unwrap_or_else(|| Self::reference_key(key));
+            session.record_shared(reference, Arc::from(stored));
+            Piece::Owned(bytes)
+        } else {
+            let bytes: Arc<[u8]> = Arc::from(bytes);
+            session.record_shared(key, bytes.clone());
+            Piece::Shared(bytes)
+        }
     }
 }
 impl Drop for Cache<'_> {
