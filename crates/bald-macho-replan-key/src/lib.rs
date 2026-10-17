@@ -4,8 +4,12 @@ use bald_macho_ids::{AtomId, InputSectionId, InputSymbolId, ObjectId, SymbolId};
 use bald_macho_reloc::RelocContext;
 use bald_macho_reloc_target::{RelocTargetContext, own_reloc_target, reloc_target};
 use bald_macho_types::{
-    X86_64_RELOC_BRANCH, X86_64_RELOC_GOT, X86_64_RELOC_GOT_LOAD, X86_64_RELOC_SIGNED,
-    X86_64_RELOC_SIGNED_1, X86_64_RELOC_SIGNED_2, X86_64_RELOC_SIGNED_4, X86_64_RELOC_TLV,
+    ARM64_RELOC_ADDEND, ARM64_RELOC_AUTHENTICATED_POINTER, ARM64_RELOC_GOT_LOAD_PAGEOFF12,
+    ARM64_RELOC_PAGEOFF12, ARM64_RELOC_POINTER_TO_GOT, ARM64_RELOC_SUBTRACTOR,
+    ARM64_RELOC_TLVP_LOAD_PAGEOFF12, ARM64_RELOC_UNSIGNED, RelocationInfo, X86_64_RELOC_BRANCH,
+    X86_64_RELOC_GOT, X86_64_RELOC_GOT_LOAD, X86_64_RELOC_SIGNED, X86_64_RELOC_SIGNED_1,
+    X86_64_RELOC_SIGNED_2, X86_64_RELOC_SIGNED_4, X86_64_RELOC_SUBTRACTOR, X86_64_RELOC_TLV,
+    X86_64_RELOC_UNSIGNED,
 };
 use bald_relink_reuse::{Key, Session};
 
@@ -21,7 +25,14 @@ pub fn proof(
     let object = &c.objects[oi.index()];
     let sec = &object.sections[si.index()];
     let mut key = Key::default();
-    key.bytes(b"macho-atom-v5");
+    // Stop at the first site-dependent relocation, retaining the existing
+    // header and key order for the common PC-relative case.
+    let site_dependent = sec.relocs.iter().any(|&r| uses_output_site(arch, r));
+    key.bytes(if site_dependent {
+        b"macho-atom-v5"
+    } else {
+        b"macho-atom-v6"
+    });
     for (relocation, section, offset, writes) in
         c.thunks.dependencies(AtomId::new(oi, si), sec.relocs.len())
     {
@@ -34,7 +45,9 @@ pub fn proof(
     key.bytes(sec.segname.as_bytes());
     key.bytes(sec.sectname.as_bytes());
     key.word(sec.flags as u64);
-    key.word(c.out_secs[p.out_sec.index()].addr + p.offset);
+    if site_dependent {
+        key.word(c.out_secs[p.out_sec.index()].addr + p.offset);
+    }
     let target = RelocTargetContext {
         out_secs: c.out_secs,
         placements: c.placements,
@@ -57,8 +70,23 @@ pub fn proof(
         } else {
             r.r_info
         }));
-        key.optional(reloc_target(&target, oi, r).ok());
-        key.optional(own_reloc_target(&target, oi, r).ok());
+        // Page-offset fields consume only the low address bits, whether
+        // supplied by a definition or an import/GOT/TLV slot. Membership and
+        // the recorded symbol-plus lookup results still prove control flow.
+        let mask = if arch == Arch::Arm64
+            && matches!(
+                r.r_type(),
+                ARM64_RELOC_PAGEOFF12
+                    | ARM64_RELOC_GOT_LOAD_PAGEOFF12
+                    | ARM64_RELOC_TLVP_LOAD_PAGEOFF12
+            ) {
+            0xfff
+        } else {
+            u64::MAX
+        };
+        let address = |value: u64| value & mask;
+        key.optional(reloc_target(&target, oi, r).ok().map(address));
+        key.optional(own_reloc_target(&target, oi, r).ok().map(address));
         if !r.is_extern() {
             // Only x86 section-relative PC fields reconstruct their input PC.
             // ARM64 and external-symbol fields do not read the source address.
@@ -111,10 +139,10 @@ pub fn proof(
                 &c.imports.tlv,
                 &c.imports.local_got,
             ] {
-                key.optional(map.get(&name).copied());
+                key.optional(map.get(&name).copied().map(address));
             }
-            key.optional(c.imports.local_got_symbol.get(&input).copied());
-            key.optional(c.imports.tlv_symbol.get(&input).copied());
+            key.optional(c.imports.local_got_symbol.get(&input).copied().map(address));
+            key.optional(c.imports.tlv_symbol.get(&input).copied().map(address));
         }
     }
     Some(Proof(key.finish()))
@@ -177,5 +205,25 @@ impl Proof {
         }
         session.record_ranges(self.resolved_key(c, queries), output, ranges);
         session.record(self.0, &index);
+    }
+}
+
+// These forms consume target values or target differences. The applier may
+// mention P in diagnostics, but only successful transforms enter the cache.
+// Unknown encodings retain the site and their existing diagnostic path.
+fn uses_output_site(arch: Arch, r: RelocationInfo) -> bool {
+    match arch {
+        Arch::X86_64 => !matches!(r.r_type(), X86_64_RELOC_UNSIGNED | X86_64_RELOC_SUBTRACTOR),
+        Arch::Arm64 => match r.r_type() {
+            ARM64_RELOC_UNSIGNED
+            | ARM64_RELOC_SUBTRACTOR
+            | ARM64_RELOC_ADDEND
+            | ARM64_RELOC_AUTHENTICATED_POINTER
+            | ARM64_RELOC_PAGEOFF12
+            | ARM64_RELOC_GOT_LOAD_PAGEOFF12
+            | ARM64_RELOC_TLVP_LOAD_PAGEOFF12 => false,
+            ARM64_RELOC_POINTER_TO_GOT => r.pcrel(),
+            _ => true,
+        },
     }
 }
