@@ -21,36 +21,44 @@ impl<R: Fn((usize, usize)) -> (usize, usize), S: Fn(u64) -> bool> Patcher<'_, '_
         key.bytes(input);
         key.optional(tombstone);
         key.word(chunk.relocs.len() as u64);
+        let mut environment = 0;
         for relocation in self.objects[oi].relocs(chunk) {
             key.word(u64::from(relocation.kind));
             key.word(relocation.offset as u64);
             key.word(u64::from(relocation.index));
             key.word(relocation.addend as u64);
-            if tombstone.is_none() && matches!(relocation.kind, 2 | 5 | 16 | 19) {
+            if tombstone.is_none()
+                && matches!(relocation.kind, 2 | 5 | 16 | 19)
+                && first(&mut environment, 1)
+            {
                 key.word(u64::from(self.opts.pic()));
                 key.word(u64::from(self.opts.import_dynamic));
                 key.word(u64::from(data.is_some()));
                 key.word(u64::from(chunk.tls));
             }
-            if matches!(relocation.kind, 3..=5 | 11 | 14..=17 | 21 | 23 | 25 | 27) {
+            if matches!(relocation.kind, 3..=5 | 11 | 14..=17 | 21 | 23 | 25 | 27)
+                && first(&mut environment, 2)
+            {
                 key.word(self.address_limit);
             }
-            if matches!(relocation.kind, 23 | 27) {
+            if matches!(relocation.kind, 23 | 27) && first(&mut environment, 4) {
                 key.optional(data.and_then(|di| self.data_addrs[oi][di]));
             }
-            if tombstone.is_none() && matches!(relocation.kind, 21 | 25)
-                || tombstone.is_some() && matches!(relocation.kind, 5 | 16)
+            if (tombstone.is_none() && matches!(relocation.kind, 21 | 25)
+                || tombstone.is_some() && matches!(relocation.kind, 5 | 16))
+                && first(&mut environment, 8)
             {
                 key.word(u64::from(self.opts.multithreaded()));
             }
-            if matches!(relocation.kind, 21 | 25)
+            if (matches!(relocation.kind, 21 | 25)
                 || tombstone.is_some()
                     && self.opts.multithreaded()
-                    && matches!(relocation.kind, 5 | 16)
+                    && matches!(relocation.kind, 5 | 16))
+                && first(&mut environment, 16)
             {
                 key.word(self.tls_base);
             }
-            if matches!(relocation.kind, 12 | 24) {
+            if matches!(relocation.kind, 12 | 24) && first(&mut environment, 32) {
                 key.word(self.opts.table_base);
             }
             if relocation.kind == 6 {
@@ -102,5 +110,17 @@ impl<R: Fn((usize, usize)) -> (usize, usize), S: Fn(u64) -> bool> Patcher<'_, '_
             }
         }
         key.finish()
+    }
+}
+
+// Shared environment facts are emitted at their first dependent relocation.
+// Dense data chunks must not hash the same options thousands of times.
+#[inline]
+fn first(seen: &mut u8, bit: u8) -> bool {
+    if *seen & bit != 0 {
+        false
+    } else {
+        *seen |= bit;
+        true
     }
 }
