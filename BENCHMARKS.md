@@ -77,6 +77,9 @@ in their runbooks under [scripts/](scripts/README.md).
 - Every large-C++ run includes an A/A control: Bald against a byte-identical
   copy of itself on three workloads. Its verdicts should all be parity;
   report them with the run, and treat any other verdict as a flaw in the run.
+  `--aa-rounds` can predeclare a larger fixed control sample than the default
+  eight rounds. Record that count before measurement; never add rounds after
+  a failed control. `all_wins` requires both A/A parity and family-adjusted wins.
 - Time no link while other processes keep more than one CPU busy: the
   harnesses wait (up to two minutes) and record the busy CPUs with every
   sample. Where a wide rival's link leaves the clocks down for the next, as

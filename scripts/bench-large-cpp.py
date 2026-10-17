@@ -93,13 +93,15 @@ def resume_report(previous, current):
     for key in ("schema", "suite", "workloads", "expected_cells", "reference",
                 "input_manifest_sha256", "inputs", "host", "rounds", "interim_alpha",
                 "final_alpha", "practical_margin", "settle_s", "settle_rule", "filesystem",
-                "cache", "binaries", "bald_flavor"):
-        if previous.get(key) != current.get(key):
+                "cache", "binaries", "bald_flavor", "aa_rounds"):
+        default = AA_ROUNDS if key == "aa_rounds" else None
+        if previous.get(key, default) != current.get(key, default):
             raise RuntimeError(f"cannot resume: {key} changed")
     for key in ("input_inventory_workloads", "minimum_output_free_gib", "cases",
                 "discard_fresh_outputs"):
         if previous.get(key) != current.get(key):
             raise RuntimeError(f"cannot resume: {key} changed")
+    previous.setdefault("aa_rounds", AA_ROUNDS)
     arms = set(current["binaries"])
     rivals = arms - {"bald"}
     complete = []
@@ -152,7 +154,7 @@ def settle(cap, previous_ms):
 
 
 def aa_control(report, workloads, bald, inputs, env, scratch, cap, save,
-               flavor_override="auto", discard_outputs=False):
+               flavor_override="auto", discard_outputs=False, rounds=AA_ROUNDS):
     """The run's own false-verdict check: Bald against a byte-identical copy
     of itself, fresh and without fork, on a few workloads spread through the
     suite. Its verdicts should be parity; anything else flags the run."""
@@ -187,7 +189,7 @@ def aa_control(report, workloads, bald, inputs, env, scratch, cap, save,
                 previous_ms = run(command(arm), cwd=cwd, environment=env, timeout=300)[0]
                 if discard_outputs:
                     (root / f"{arm}.out").unlink(missing_ok=True)
-            for order in balanced_arm_orders(tuple(arms), AA_ROUNDS, f"aa:{workload}"):
+            for order in balanced_arm_orders(tuple(arms), rounds, f"aa:{workload}"):
                 for arm in order:
                     (root / f"{arm}.out").unlink(missing_ok=True)
                     settle(cap, previous_ms)
@@ -203,7 +205,7 @@ def aa_control(report, workloads, bald, inputs, env, scratch, cap, save,
             shutil.rmtree(root, ignore_errors=True)
         ratio = paired_ratio(times["bald"], times["bald-copy"], level=1 - FINAL_ALPHA)
         report.setdefault("aa_control", {})[workload] = {
-            "ratio_ci": ratio, "verdict": verdict(ratio), "ms": times,
+            "ratio_ci": ratio, "verdict": verdict(ratio), "ms": times, "rounds": rounds,
         }
         save()
         print(f"A/A {workload}: {ratio} {verdict(ratio)}", flush=True)
@@ -269,6 +271,9 @@ def main():
                              "previous link ran, up to this many seconds (e.g. 1.5 "
                              "against clock drops after a wide link)")
     parser.add_argument("--require-wins", action="store_true")
+    parser.add_argument("--aa-rounds", type=int, default=AA_ROUNDS,
+                        help="fixed A/A control rounds, even and at least 8; choose before "
+                             "measurement, never extend a failed control")
     parser.add_argument("--resume", action="store_true",
                         help="retain complete cells in --json after verifying inputs and binaries")
     parser.add_argument("--suite", choices=SUITES, default="mold-readme")
@@ -296,6 +301,8 @@ def main():
     cases = [case for case in CASES if args.case is None or case in args.case]
     if args.discard_fresh_outputs and any(case.startswith("reuse.") for case in cases):
         parser.error("discarding outputs requires selecting fresh cases only")
+    if args.aa_rounds < AA_ROUNDS or args.aa_rounds % 2:
+        parser.error("--aa-rounds must be even and at least 8")
     if args.reference:
         reference_binary = str(args.reference.absolute())
     elif args.suite == "mold-readme":
@@ -365,6 +372,7 @@ def main():
         "host": platform.uname()._asdict(),
         "host_controls": output_controls(args.output_root),
         "rounds": ROUNDS,
+        "aa_rounds": args.aa_rounds,
         # String keys, as the saved report reads back.
         "interim_alpha": {str(look): alpha for look, alpha in INTERIM_ALPHA.items()},
         "final_alpha": FINAL_ALPHA,
@@ -781,7 +789,8 @@ def main():
                 # remaining workloads run. This directory contains only our outputs.
                 shutil.rmtree(suite_root / workload, ignore_errors=True)
         aa_control(report, workloads, bins["bald"], inputs, env, suite_root, args.settle, save,
-                   args.bald_flavor, discard_outputs=args.discard_fresh_outputs)
+                   args.bald_flavor, discard_outputs=args.discard_fresh_outputs,
+                   rounds=args.aa_rounds)
     family_verdicts(report)
     started = time.monotonic()
     if verify_inventory(inputs, args.suite, workloads) != manifest_hash:
@@ -798,8 +807,13 @@ def main():
     report["timing"]["final_checks_s"] = round(time.monotonic() - started, 1)
     report["complete"] = (not report["failures"]
                           and len(report["cells"]) == report["expected_cells"])
-    report["all_wins"] = report["complete"] and all(
-        value["verdict"] == "win"
+    controls = report.get("aa_control", {})
+    report["aa_qualified"] = (
+        len(controls) == min(AA_WORKLOADS, len(workloads)) and bool(controls)
+        and all(control.get("verdict") == "parity" for control in controls.values())
+    )
+    report["all_wins"] = report["complete"] and report["aa_qualified"] and all(
+        value.get("family_verdict") == "win"
         for cell in report["cells"]
         for value in cell["rival_over_bald"].values()
     )

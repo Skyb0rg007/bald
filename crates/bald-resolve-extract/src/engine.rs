@@ -94,7 +94,7 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
             .max(bald_pool_topology::inherited_cpus().map_or(0, <[usize]>::len)),
         topology.logical_per_core(),
         topology.performance_cores(),
-    );
+    ) && !bald_pool_topology::linux_hybrid_host();
     let selected = extract(&link, &lazy, live, &mut chosen, why.as_deref_mut())?;
     // lld extracts in its own order, whatever GNU ld's scan would: depth
     // first, as it reads the inputs. That differs from the breadth-first

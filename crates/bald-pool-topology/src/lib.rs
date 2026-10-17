@@ -442,6 +442,21 @@ fn performance_cpu_mask() -> Option<CpuMask> {
     parse_cpu_list(&std::fs::read_to_string("/sys/devices/cpu_core/cpus").ok()?)
 }
 
+/// Whether Linux exposes distinct performance and efficiency CPU sets.
+/// This hardware fact survives placement that deliberately welcomes both.
+/// Other platforms keep their existing snapshot classification.
+pub fn linux_hybrid_host() -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        static DETECTED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        *DETECTED.get_or_init(|| std::path::Path::new("/sys/devices/cpu_atom/cpus").exists())
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        false
+    }
+}
+
 #[cfg(target_os = "linux")]
 fn thread_siblings(cpu: usize) -> Option<CpuMask> {
     let path = format!("/sys/devices/system/cpu/cpu{cpu}/topology/thread_siblings_list");
