@@ -590,39 +590,27 @@ class Runner:
                       int, float, float, bool, int, int, int, int,
                       int | None, int | None
                   ]:
-        """Join the cgroup, arm RSS sampling, then exec the linker directly.
+        """Prepare a small cgroup-joined launcher, arm sampling, then exec.
 
         A ready/go pipe keeps the child blocked after joining the cgroup. The
         parent starts the sampler before releasing it, so short links cannot
         finish before their RSS is observed and every descendant inherits the
-        measured cgroup. No preexec_fn is used: Python documents it as unsafe
-        in a process that has threads.
+        measured cgroup. The shared small shell avoids charging teardown of
+        the Python driver image to the linker. No Python code runs in the
+        child before exec.
         """
         ready_r, ready_w = os.pipe()
         go_r, go_w = os.pipe()
-        pid = os.fork()
-        if pid == 0:
-            try:
-                os.close(ready_r)
-                os.close(go_w)
-                (cgroup / "cgroup.procs").write_text(str(os.getpid()))
-                devnull = os.open(os.devnull, os.O_WRONLY)
-                os.dup2(devnull, 1)
-                os.dup2(stderr_fd, 2)
-                if devnull > 2:
-                    os.close(devnull)
-                os.chdir(cwd)
-                os.write(ready_w, b"R")
-                os.close(ready_w)
-                if os.read(go_r, 1) != b"G":
-                    os._exit(126)
-                os.close(go_r)
-                os.execvpe(argv[0], argv, env)
-            except BaseException as exc:
-                try:
-                    os.write(2, f"scorecard child: {exc}\n".encode())
-                finally:
-                    os._exit(127)
+        try:
+            child = bench_exec.launch(
+                argv, cwd=cwd, environment=env, stderr=stderr_fd,
+                ready_fd=ready_w, go_fd=go_r, cgroup=cgroup,
+            )
+        except OSError:
+            for fd in (ready_r, ready_w, go_r, go_w):
+                os.close(fd)
+            raise
+        pid = child.pid
 
         os.close(ready_w)
         os.close(go_r)
@@ -631,12 +619,13 @@ class Runner:
         if ready != b"R":
             os.close(go_w)
             _, status = os.waitpid(pid, 0)
+            child.returncode = os.waitstatus_to_exitcode(status)
             return (
                 os.waitstatus_to_exitcode(status), 0.0, 0.0, False,
                 0, 0, 0, 0, None, None,
             )
 
-        # Subtract the forked Python child's cgroup-join and pipe setup. Wall
+        # Subtract the launcher's cgroup-join and pipe setup. Wall
         # starts at the ready/go boundary below; CPU must start there too.
         before_total, before_user, before_system = bench_manifest.cgroup_cpu_usec(cgroup)
         stop = threading.Event()
@@ -654,7 +643,8 @@ class Runner:
                 os.kill(pid, signal.SIGKILL)
             except ProcessLookupError:
                 pass
-            os.waitpid(pid, 0)
+            _, status = os.waitpid(pid, 0)
+            child.returncode = os.waitstatus_to_exitcode(status)
             stop.set()
             monitor.join(timeout=1)
             return 127, 0.0, 0.0, False, 0, 0, 0, 0, None, None
@@ -672,7 +662,7 @@ class Runner:
             except (OSError, ValueError):
                 memory_start = None
         start = time.perf_counter()
-        os.write(go_w, b"G")
+        os.write(go_w, b"G\n")
         os.close(go_w)
         pidfd = os.pidfd_open(pid)
         poller = select.poll()
@@ -689,6 +679,7 @@ class Runner:
             if kill.exists():
                 kill.write_text("1")
         _, status = os.waitpid(pid, 0)
+        child.returncode = os.waitstatus_to_exitcode(status)
         drained = bench_manifest.drain_cgroup(cgroup)
         if not drained:
             kill = cgroup / "cgroup.kill"
@@ -999,7 +990,8 @@ def main() -> int:
         "mold_git": git_identity(MOLD_REPO),
         "mold_source_sha256": preparation["mold_source_sha256"],
         "mold_sha256": sha256(MOLD),
-        "protocol": ("source-bound plain release builds, no PGO for any linker; "
+        "protocol": ("small-shell ready/go direct exec; source-bound plain release builds, "
+                     "no PGO for any linker; "
                      "resolved-input manifests; cold full links; fresh output; "
                      "BALD_CACHE=0; warm input page cache; direct exec; fork included; "
                      "controlled linker environment"),

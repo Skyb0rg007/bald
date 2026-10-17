@@ -76,13 +76,29 @@ def wait_for_process_group(process_group: int, timeout: float = 30.0) -> bool:
 # Signal readiness on the first descriptor, wait for "G" on the second, then
 # replace the shell with the command, closing both.
 _LAUNCHER = """
-ready=$1 go=$2
-shift 2
+cgroup=$1 ready=$2 go=$3
+shift 3
+if [ -n "$cgroup" ]; then
+    printf '%s\\n' "$$" > "$cgroup/cgroup.procs" || exit 125
+fi
 eval "printf R >&$ready; exec $ready>&-"
 eval "read -r signal <&$go; exec $go<&-"
 [ "$signal" = G ] || exit 126
 exec "$@"
 """
+
+
+def launch(command, *, cwd, environment, stderr, ready_fd, go_fd,
+           cgroup=None, process_group=None):
+    """Prepare a small ready/go child without inheriting the driver's heap."""
+    return subprocess.Popen(
+        ["/bin/sh", "-c", _LAUNCHER, "launcher",
+         "" if cgroup is None else str(cgroup), str(ready_fd), str(go_fd),
+         *command],
+        cwd=cwd, env=environment, stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL, stderr=stderr,
+        pass_fds=(ready_fd, go_fd), process_group=process_group,
+    )
 
 
 def run(
@@ -108,15 +124,9 @@ def run(
         # interval, and a harness holding gigabytes made every link ~45 ms
         # slower. subprocess spawns the shell with vfork, copying no pages.
         try:
-            child = subprocess.Popen(
-                ["/bin/sh", "-c", _LAUNCHER, "launcher", str(ready_w), str(go_r), *command],
-                cwd=cwd,
-                env=environment,
-                stdin=subprocess.DEVNULL,
-                stdout=subprocess.DEVNULL,
-                stderr=error_file,
-                pass_fds=(ready_w, go_r),
-                process_group=0,
+            child = launch(
+                command, cwd=cwd, environment=environment, stderr=error_file,
+                ready_fd=ready_w, go_fd=go_r, process_group=0,
             )
         except OSError as error:
             for fd in (ready_r, ready_w, go_r, go_w):

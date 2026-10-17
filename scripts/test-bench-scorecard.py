@@ -12,6 +12,7 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from unittest import mock
 
 import bench_manifest
 import bench_stats
@@ -112,6 +113,36 @@ def main() -> None:
         if cgroup_memory_start is not None:
             assert cgroup_memory_peak is not None
             assert cgroup_memory_peak >= cgroup_memory_start
+
+        # A driver holding a large report must not charge tearing down its
+        # Python image to each linker. Observe the blocked launcher's resident
+        # set at the release boundary, before it replaces itself with sleep.
+        payload = bytearray(64 << 20)
+        for offset in range(0, len(payload), 4096):
+            payload[offset] = 1
+        ready_rss = []
+        write = os.write
+
+        def observe_release(fd, data):
+            if data in (b"G", b"G\n"):
+                pids = (cgroup / "cgroup.procs").read_text().split()
+                assert len(pids) == 1, pids
+                status = Path(f"/proc/{pids[0]}/status").read_text()
+                resident = next(line for line in status.splitlines()
+                                if line.startswith("VmRSS:"))
+                ready_rss.append(int(resident.split()[1]) * 1024)
+            return write(fd, data)
+
+        with mock.patch.object(scorecard.os, "write", observe_release):
+            with tempfile.TemporaryFile() as error_file:
+                result = scorecard.Runner.fork_exec(
+                    ["/bin/sleep", "0.02"], Path("/"),
+                    scorecard.bench_env.cold_link_environment(), cgroup,
+                    error_file.fileno(),
+                )
+        assert payload[0] == 1
+        assert result[0] == 0 and result[3]
+        assert len(ready_rss) == 1 and 0 < ready_rss[0] < 8 << 20, ready_rss
 
         descendant = cgroup.parent / f"bscore-test-descendant-{os.getpid()}"
         descendant.mkdir()
