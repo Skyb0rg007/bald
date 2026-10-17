@@ -123,7 +123,7 @@ class MoldReadmeTests(unittest.TestCase):
         self.assertTrue(report["aa_qualified"])
         self.assertEqual(report["aa_rounds"], 12)
         self.assertTrue(all(control["rounds"] == 12 for control in report["aa_control"].values()))
-        self.assertEqual(len(seen), 84 * 2 * 4 + 3 * (2 + 12 * 2))
+        self.assertEqual(len(seen), 84 * 2 * 4 + 21 * 2 + 3 * (2 + 12 * 2))
         with self.assertRaisesRegex(RuntimeError, "aa_rounds changed"):
             load_runner().resume_report(dict(report, aa_rounds=8), report)
 
@@ -225,6 +225,24 @@ class MoldReadmeTests(unittest.TestCase):
         self.assertEqual(report["cases"], ["fresh.fork"])
         self.assertTrue(report["discard_fresh_outputs"])
         self.assertTrue(report["cells"][0]["key"].endswith(".fresh.fork"))
+
+    def test_default_fresh_looks_and_controls_never_retain_a_rival_image(self):
+        code, report, _ = self.run_matrix(
+            extra=("--workload", "tensorflow-debug", "--case", "fresh.no-fork"),
+            fresh_isolation=True)
+        self.assertEqual(code, 0)
+        self.assertIn("unlink after each", report["fresh_output_lifecycle"])
+
+    def test_reuse_seeds_are_outside_scored_samples_and_old_lifecycle_cannot_resume(self):
+        code, report, _ = self.run_matrix()
+        self.assertEqual(code, 0)
+        self.assertEqual(sum(len(cell.get("seed_links", {})) for cell in report["cells"]), 42)
+        self.assertTrue(all(not seed["scored"] for cell in report["cells"]
+                            for seed in cell.get("seed_links", {}).values()))
+        self.assertEqual(sum(s["round"] >= 0 for cell in report["cells"]
+                             for s in cell["samples"]), 84 * 2 * 4)
+        with self.assertRaisesRegex(RuntimeError, "schema changed"):
+            load_runner().resume_report(dict(report, schema="bald.large-cpp.v2"), report)
 
     def test_output_space_gate_refuses_a_nearly_full_disk(self):
         import bench_host
@@ -334,7 +352,7 @@ class MoldReadmeTests(unittest.TestCase):
                         validate_crel_support("reference", {})
 
     def run_matrix(self, failing=None, ratio=(2.0, 1.9, 2.1), atomic_replacement=False,
-                   resume=False, rerun=False, extra=(), aa_ratio=(1.0, 0.999, 1.001), win_p=0.0):
+                   resume=False, rerun=False, extra=(), aa_ratio=(1.0, 0.999, 1.001), win_p=0.0, fresh_isolation=False):
         runner = load_runner()
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -354,6 +372,9 @@ class MoldReadmeTests(unittest.TestCase):
                 if cwd and cwd.name == failing:
                     raise subprocess.CalledProcessError(1, command, stderr=b"unsupported input")
                 output = Path(command[command.index("-o") + 1])
+                if fresh_isolation:
+                    others = [path for path in output.parent.glob("*.out") if path != output]
+                    self.assertEqual(others, [], "fresh arm inherited a retained rival image")
                 pending = output.with_suffix(".new") if atomic_replacement else output
                 pending.write_bytes(elf(183 if cwd and cwd.name.endswith("arm64") else 62))
                 if atomic_replacement:
@@ -435,7 +456,7 @@ class MoldReadmeTests(unittest.TestCase):
         # Only a workload's first case warms up, with the traced provenance
         # link; every timed link goes through the runner, as do the A/A
         # control's links (three workloads, a warm-up each and 8 rounds).
-        self.assertEqual(len(seen), 84 * 2 * 4 + AA_LINKS)
+        self.assertEqual(len(seen), 84 * 2 * 4 + 21 * 2 + AA_LINKS)
         self.assertEqual(len(report["aa_control"]), 3)
         self.assertEqual(report["family"]["wins"], 84)
         self.assertEqual(self.traced, 21 * 2)
@@ -520,7 +541,7 @@ class MoldReadmeTests(unittest.TestCase):
         self.assertFalse(report["all_wins"])
         # A close case runs every round.
         self.assertFalse(any("early_stop_round" in cell for cell in report["cells"]))
-        self.assertEqual(len(seen), 84 * 2 * 12 + AA_LINKS)
+        self.assertEqual(len(seen), 84 * 2 * 12 + 21 * 2 + AA_LINKS)
 
 
     def test_rerun_of_the_same_binaries_reuses_their_setup_checks(self):

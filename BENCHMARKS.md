@@ -617,6 +617,11 @@ The runner:
   restores their required exports; the original timings remain unqualified;
 - uses the first case of each workload for the warm-up round, which is also
   the traced provenance link;
+- removes every fresh output after validation, before linking the next arm,
+  including at interim and final looks and in A/A controls. Reuse cases seed
+  missing outputs with unscored links before measurement. Schema v3 records
+  this lifecycle and cannot resume a v2 report. Retaining a rival's giant
+  output only at statistical looks caused memory pressure on the Ryzen host;
 - poisons every byte of an existing output and requires an untimed full
   relink to reproduce the fresh output exactly, which catches skipped
   clearing of stale padding when the inode is kept;
@@ -664,7 +669,8 @@ A case runs up to twelve rounds. After two, four and eight rounds (each block
 puts every arm in every position equally often), a case whose paired 95%
 interval against every rival clears parity by 25%, 10% or 5% respectively,
 in either direction, stops; the report records `early_stop_round`. Close
-cases run every round. Output stability is checked on the last round run.
+cases run every round. Output stability is checked at interim looks and on the
+last round run, before a fresh output is removed.
 
 `--require-wins` fails unless every case has a paired 95% interval favoring
 Bald. There is no aggregate that hides a losing output mode.
@@ -685,11 +691,11 @@ description rather than being presented as the default host qualification.
 
 `--case fresh.fork` selects the README's fresh-link comparison; repeat `--case`
 to select other output/fork modes. A report records its selected cases and counts
-only those toward completion. For fresh-only diagnostics,
-`--discard-fresh-outputs` validates and removes each arm's output before running
-the next arm, including in the A/A control. This lowers peak storage and changes
-the retained-output cache context; the report records that choice. It cannot be
-combined with reused-output cases. The default remains the full 84-case matrix.
+only those toward completion. The legacy `--discard-fresh-outputs` flag remains
+accepted for fresh-only diagnostics; removing fresh outputs before the next arm
+is now unconditional. It cannot be combined with reused-output cases. The
+default remains the full 84-case matrix. Older reports retain their original
+lifecycle and must not be pooled with v3 samples.
 
 `scripts/bench-article.py` is the same-output candidate/control
 microbenchmark for individual changes. It defaults to `--no-fork` for both

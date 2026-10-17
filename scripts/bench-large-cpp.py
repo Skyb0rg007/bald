@@ -187,8 +187,7 @@ def aa_control(report, workloads, bald, inputs, env, scratch, cap, save,
             previous_ms = None
             for arm in arms:  # warm-up
                 previous_ms = run(command(arm), cwd=cwd, environment=env, timeout=300)[0]
-                if discard_outputs:
-                    (root / f"{arm}.out").unlink(missing_ok=True)
+                (root / f"{arm}.out").unlink(missing_ok=True)
             for pair, order in enumerate(balanced_arm_orders(tuple(arms), rounds, f"aa:{workload}"), 1):
                 for arm in order:
                     (root / f"{arm}.out").unlink(missing_ok=True)
@@ -199,8 +198,7 @@ def aa_control(report, workloads, bald, inputs, env, scratch, cap, save,
                     if code or not drained:
                         raise RuntimeError(f"A/A {workload} {arm} failed: {code} {err}")
                     times[arm].append(ms)
-                    if discard_outputs:
-                        (root / f"{arm}.out").unlink()
+                    (root / f"{arm}.out").unlink()
                 if rounds >= 64 and (pair % 64 == 0 or pair == rounds):
                     print(f"A/A {workload}: completed {pair}/{rounds} fixed pairs", flush=True)
         finally:
@@ -283,8 +281,8 @@ def main():
     parser.add_argument("--case", action="append", choices=CASES,
                         help="select output/fork cases (repeatable; default: all four)")
     parser.add_argument("--discard-fresh-outputs", action="store_true",
-                        help="for fresh-only diagnostics, validate then delete each arm's "
-                             "output before linking the other arm; lowers peak storage")
+                        help="legacy fresh-only flag; fresh outputs are always validated "
+                             "then deleted before linking the other arm")
 
     parser.add_argument("--json", type=Path, required=True)
     parser.add_argument("--settle", type=float, default=0.0, metavar="SECONDS",
@@ -373,7 +371,7 @@ def main():
     args.output_root.mkdir(parents=True, exist_ok=True)
     args.json.parent.mkdir(parents=True, exist_ok=True)
     report = {
-        "schema": "bald.large-cpp.v2",
+        "schema": "bald.large-cpp.v3",
         "crel_capability": capabilities,
         "suite": args.suite,
         "workloads": workloads,
@@ -381,6 +379,7 @@ def main():
         "expected_cells": len(workloads) * len(cases),
         "cases": cases,
         "discard_fresh_outputs": args.discard_fresh_outputs,
+        "fresh_output_lifecycle": "unlink after each validated arm; reuse seeded untimed",
         "failures": {},
         "reference": {"path": reference_binary, "sha256": sha256(Path(reference_binary)),
                       "version": linker_version(reference_binary)},
@@ -622,8 +621,8 @@ def main():
                             for k, v in executables.items()
                         }
                         # Only the first case of a workload needs a warm-up:
-                        # later cases start with warm inputs and existing
-                        # outputs. It is also the traced provenance link.
+                        # later cases start with warm inputs. Reuse outputs
+                        # are seeded below. This also traces provenance.
                         warm = not ran_cases
                         ran_cases += 1
                         orders = [tuple(bins)] * warm + balanced_arm_orders(
@@ -642,8 +641,23 @@ def main():
                         report["cells"].append(cell)
                         cell_started = time.monotonic()
                         hashes = {}
-                        # A reused case's outputs exist from the case before, so
-                        # every timed link's inode policy is observed.
+                        # Fresh outputs are never retained while timing the
+                        # next arm. Seed a following reuse case outside its
+                        # samples, so every scored reuse starts with an image.
+                        if reuse and not warm:
+                            for arm, output in outputs.items():
+                                if output.exists():
+                                    continue
+                                assert_no_compilers()
+                                ms, code, drained, err = run(
+                                    commands[arm], cwd=cwd, environment=env, timeout=300
+                                )
+                                if code or not drained:
+                                    raise RuntimeError(f"{key} {arm} seed failed: {code} {err}")
+                                if arm in validated and output_digest(output) != validated[arm][0]:
+                                    raise RuntimeError(f"{key} {arm} seed image changed")
+                                cell.setdefault("seed_links", {})[arm] = {"ms": ms, "scored": False}
+                                previous_link["ms"] = ms
                         identities = {
                             arm: (output.stat().st_dev, output.stat().st_ino)
                             for arm, output in outputs.items()
@@ -707,8 +721,7 @@ def main():
                                         validated[arm] = (hashes[arm], cell["validation"][arm], key)
                                     if cell["validation"][arm]["elf_identity"] != reference_identity:
                                         raise RuntimeError(f"{key} {arm} ELF identity differs from reference")
-                                check_stability = last or (
-                                    args.discard_fresh_outputs and timed in INTERIM_ALPHA)
+                                check_stability = last or timed in INTERIM_ALPHA
                                 if check_stability and output_digest(output) != hashes[arm]:
                                     raise RuntimeError(
                                         f"{key} {arm} changed output across identical links"
@@ -717,11 +730,10 @@ def main():
                                     {"round": timed - 1, "arm": arm, "ms": ms,
                                      "busy_cores": busy}
                                 )
-                                # The last output stays for the stability check
-                                # and for a following reused case.
-                                if args.discard_fresh_outputs:
-                                    output.unlink()
-                                elif not reuse and timed not in INTERIM_ALPHA and not last:
+                                # Validate before unlinking: retaining a giant
+                                # rival image only at looks4/8 penalized the
+                                # second arm with extra cache/writeback pressure.
+                                if not reuse:
                                     output.unlink()
                             if timed in INTERIM_ALPHA:
                                 times = {
@@ -737,12 +749,6 @@ def main():
                                     for arm in bins if arm != "bald"
                                 )
                                 if decisive:
-                                    for arm, output in (() if args.discard_fresh_outputs
-                                                        else outputs.items()):
-                                        if output_digest(output) != hashes[arm]:
-                                            raise RuntimeError(
-                                                f"{key} {arm} changed output across identical links"
-                                            )
                                     cell["early_stop_round"] = timed
                                     break
                         assert_no_compilers()
