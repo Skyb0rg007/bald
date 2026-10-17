@@ -9,15 +9,17 @@ pub fn rewrite(
     got2: i64,
     reuse: Option<&Session>,
 ) -> Result<Rela> {
-    let mut key = Key::default();
-    key.bytes(b"elf-partial-rela-v1");
-    key.bytes(bytemuck::bytes_of(&source));
-    key.word(offset);
-    key.word(got2 as u64);
-    key.optional(target.map(|v| u64::from(v.0)));
-    key.optional(target.map(|v| v.1 as u64));
-    let key = key.finish();
-    if let Some(reuse) = reuse
+    let key = reuse.map(|_| {
+        let mut key = Key::default();
+        key.bytes(b"elf-partial-rela-v1");
+        key.bytes(bytemuck::bytes_of(&source));
+        key.word(offset);
+        key.word(got2 as u64);
+        key.optional(target.map(|v| u64::from(v.0)));
+        key.optional(target.map(|v| v.1 as u64));
+        key.finish()
+    });
+    if let Some((reuse, key)) = reuse.zip(key)
         && let Some(bytes) = reuse.probe(key)
         && bytes.len() == 24
     {
@@ -44,7 +46,7 @@ pub fn rewrite(
             r_addend: 0,
         },
     };
-    if let Some(reuse) = reuse {
+    if let Some((reuse, key)) = reuse.zip(key) {
         reuse.record(key, bytemuck::bytes_of(&result));
     }
     Ok(result)

@@ -13,42 +13,84 @@ impl Patcher<'_, '_> {
         edits: &[(Reloc, usize)],
     ) -> [u8; 16] {
         let mut key = Key::default();
-        key.bytes(b"wasm-partial-transform-v1");
+        key.bytes(b"wasm-partial-transform-v2");
         key.bytes(chunk.bytes);
         key.word(u64::from(debug));
-        key.word(place);
         for (rel, width) in edits {
             key.word(u64::from(rel.kind));
             key.word(rel.offset as u64);
-            key.word(u64::from(rel.index));
             key.word(rel.addend as u64);
             key.word(*width as u64);
             if rel.kind == 6 {
+                // Both the encoded field and retained relocation index use
+                // the mapped type, not its physical input-table coordinate.
                 key.word(u64::from(self.type_maps[oi][rel.index()]));
                 continue;
             }
             let target = self.resolution.resolve(self.objects, (oi, rel.index()));
-            let object = &self.objects[target.0];
-            let symbol = &object.symbols[target.1];
-            key.word(u64::from(symbol.kind));
-            key.word(u64::from(symbol.flags));
-            key.word(symbol.offset);
-            key.bytes(symbol.name.as_bytes());
-            key.optional(self.symbol_ids.get(&target).map(|&v| u64::from(v)));
-            key.optional(self.values.get(&target).map(|&v| u64::from(v)));
-            key.optional(self.got.get(&target).map(|&v| u64::from(v)));
-            if symbol.kind == 1 && !symbol.undefined() && !symbol.absolute() && !symbol.common() {
-                let segment = (target.0, symbol.index as usize);
-                key.optional(self.segment_offsets.get(&segment).map(|&v| v as u64));
-                key.optional(self.segment_addresses.get(&segment).copied());
+            let id = self.symbol_ids.get(&target).copied();
+            key.optional(id.map(u64::from));
+            if id.is_none() {
+                // Debug fields become zero with no retained relocation. Live
+                // fields fail; failed transformations are never recorded.
+                continue;
             }
-            if matches!(rel.kind, 8 | 22) {
-                let value = symbol
-                    .index
-                    .checked_sub(object.imports.len() as u32)
-                    .and_then(|ci| self.code_locations.get(&(target.0, ci as usize)))
-                    .and_then(|location| location.address(rel.addend).ok());
-                key.optional(value);
+            match rel.kind {
+                7 | 13 => key.optional(
+                    self.got
+                        .get(&target)
+                        .or_else(|| self.values.get(&target))
+                        .copied()
+                        .map(u64::from),
+                ),
+                0 | 10 | 20 | 26 => key.optional(self.values.get(&target).copied().map(u64::from)),
+                3 | 4 | 5 | 11 | 14 | 15 | 16 | 17 | 21 | 23 | 25 | 27 => {
+                    let symbol = &self.objects[target.0].symbols[target.1];
+                    let zero = symbol.undefined() || symbol.common();
+                    key.word(u64::from(zero));
+                    if !zero {
+                        let base = if symbol.absolute() {
+                            Some(0)
+                        } else {
+                            let segment = (target.0, symbol.index as usize);
+                            if matches!(rel.kind, 21 | 25) {
+                                self.segment_offsets.get(&segment).map(|&v| v as u64)
+                            } else {
+                                self.segment_addresses.get(&segment).copied()
+                            }
+                        };
+                        key.word(u64::from(base.is_some()));
+                        if let Some(base) = base {
+                            // Prove the consumed address, not its independent
+                            // segment/symbol coordinates. Retain the carry so
+                            // a previous success cannot hide addition overflow.
+                            let address = u128::from(base) + u128::from(symbol.offset);
+                            let value = if matches!(rel.kind, 23 | 27) {
+                                (address as u64).wrapping_sub(place)
+                            } else {
+                                address as u64
+                            };
+                            key.word(value);
+                            key.word((address >> 64) as u64);
+                        }
+                    }
+                }
+                8 | 22 if rel.addend >= 0 => {
+                    let object = &self.objects[target.0];
+                    let location = object.symbols[target.1]
+                        .index
+                        .checked_sub(object.imports.len() as u32)
+                        .and_then(|ci| self.code_locations.get(&(target.0, ci as usize)));
+                    // Missing code leaves the addend unchanged. Present code
+                    // with an invalid address must still produce an error.
+                    key.word(u64::from(location.is_some()));
+                    if let Some(location) = location {
+                        key.optional(location.address(rel.addend).ok());
+                    }
+                }
+                // Remaining partial forms preserve the original field; only
+                // the output symbol index in their relocation record changes.
+                _ => {}
             }
         }
         key.finish()
