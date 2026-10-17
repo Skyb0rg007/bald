@@ -8,6 +8,7 @@ use std::sync::{Arc, Mutex};
 
 const LIMIT: usize = 128 << 20;
 type Entries = BTreeMap<[u8; 16], Arc<[u8]>>;
+#[inline(always)]
 fn hash(bytes: &[u8]) -> [u8; 16] {
     twox_hash::XxHash3_128::oneshot(bytes).to_le_bytes()
 }
