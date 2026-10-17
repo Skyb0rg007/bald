@@ -41,6 +41,7 @@ pub struct Emitted {
     pub bases: Vec<(u64, u16)>,
     /// Its relocated `.pdata` records.
     pub pdata: Vec<u8>,
+    pub code: bald_pe_incr_refs::CodeReferences,
 }
 
 /// The file offset of `rva` in the recorded output sections.
@@ -160,17 +161,40 @@ fn relocate(
     layout: &Layout,
     si: usize,
     rva: u64,
-    bases: &mut Vec<(u64, u16)>,
+    emitted: &mut Emitted,
 ) -> Result<Vec<u8>, String> {
     let header = &object.sections[si];
     let mut bytes = object.section_data(header).to_vec();
     let name = object.section_name_at(si);
-    let unwind = [b".pdata".as_slice(), b".xdata"].iter().any(|prefix| {
-        name.strip_prefix(*prefix)
-            .is_some_and(|tail| tail.is_empty() || tail[0] == b'$')
-    });
+    let unwind = bald_pe_incr_refs::unwind(name);
     for r in object.relocs(si) {
         let target = resolve(state, object, layout, r.symbol.index(), unwind)?;
+        if target.out.is_some_and(|out| {
+            state.outputs[out as usize].chars & bald_coff_types::IMAGE_SCN_CNT_CODE != 0
+        }) && bald_pe_incr_refs::is_address(state.machine, r.rtype)
+        {
+            let index = r.symbol.index();
+            let own = layout.actual[index] != NO_RVA;
+            let private =
+                object.symbols[index].storage_class != bald_coff_types::IMAGE_SYM_CLASS_EXTERNAL;
+            if own && private && !unwind && layout.shared[si] {
+                if state.code.retained.binary_search(&target.rva).is_err() {
+                    emitted.code.retained.push(target.rva);
+                }
+            } else if !(own && (unwind || private))
+                && bald_pe_incr_refs::has_addend(state.machine, r, &bytes)
+                && state.code.entry.binary_search(&target.rva).is_err()
+            {
+                if own && layout.actual[index] == layout.public[index] {
+                    emitted.code.entry.push(target.rva);
+                } else {
+                    return Err(format!(
+                        "{} has a displaced code reference requiring a full link",
+                        object.name
+                    ));
+                }
+            }
+        }
         let number = target
             .out
             .and_then(|out| numbers.get(out as usize).copied())
@@ -198,7 +222,7 @@ fn relocate(
                 site_rva: rva + u64::from(r.virtual_address),
                 image_base: state.image_base,
             },
-            bases,
+            &mut emitted.bases,
         )
         .map_err(|e| format!("{}: {e}", object.name))?;
     }
@@ -249,21 +273,17 @@ pub fn emit(
             layout,
             p.section,
             o.rva + p.off,
-            &mut emitted.bases,
+            &mut emitted,
         )?;
         bytes.resize(p.capacity as usize, if p.code { state.trap() } else { 0 });
         image.write((o.file_off + p.off) as usize, &bytes)?;
     }
     for &si in &layout.pdata {
-        emitted.pdata.extend(relocate(
-            state,
-            numbers,
-            object,
-            layout,
-            si,
-            0,
-            &mut Vec::new(),
-        )?);
+        let bases = emitted.bases.len();
+        let bytes = relocate(state, numbers, object, layout, si, 0, &mut emitted)?;
+        // Its final RVA follows sorting; discard placeholder base-relocation sites.
+        emitted.bases.truncate(bases);
+        emitted.pdata.extend(bytes);
     }
     Ok(emitted)
 }

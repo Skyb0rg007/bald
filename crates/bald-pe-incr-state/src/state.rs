@@ -2,7 +2,7 @@
 //! rewritten by each patch: `<cache>.pe-incr`.
 use bald_cache_codec::{Cursor, write_blob as blob, write_usize as put};
 
-const MAGIC: &[u8; 8] = b"BPEINCRF";
+const MAGIC: &[u8; 8] = b"BPEINCRG";
 
 /// Set in a recorded run's output index when the run holds only sections
 /// whose place in their output section is their meaning (`fixed_position`).
@@ -58,25 +58,6 @@ pub fn fixed_position(name: &[u8]) -> bool {
 pub fn group_of(name: &[u8]) -> Option<&[u8]> {
     let at = name.iter().rposition(|&b| b == b'$')?;
     Some(&name[..at])
-}
-
-/// A digest of an object's `.drectve` sections, 0 when it has none.
-pub fn directives_digest(object: &bald_coff::CoffObject<'_>) -> u64 {
-    let mut bytes = Vec::new();
-    let mut any = false;
-    for (si, header) in object.sections.iter().enumerate() {
-        if object.section_name_at(si) == b".drectve" {
-            let data = object.section_data(header);
-            bytes.extend_from_slice(&(data.len() as u64).to_le_bytes());
-            bytes.extend_from_slice(data);
-            any = true;
-        }
-    }
-    if any {
-        (twox_hash::XxHash3_128::oneshot(&bytes) as u64).max(1)
-    } else {
-        0
-    }
 }
 
 /// A 128-bit hash of a symbol name: names are not stored, only looked up.
@@ -162,6 +143,8 @@ pub struct State {
     pub machine: u16,
     pub image_base: u64,
     pub image_hash: [u8; 16],
+    /// Code addresses protected from entry thunks and COMDAT retention.
+    pub code: bald_pe_incr_refs::CodeReferences,
     pub outputs: Vec<OutputState>,
     /// Sorted by key: the full link's names, which patches leave alone.
     pub names: Vec<(u128, Resolved)>,
@@ -757,6 +740,7 @@ impl State {
             out.extend_from_slice(&key.to_le_bytes());
             out.extend_from_slice(&object.to_le_bytes());
         }
+        blob(&mut out, &self.code.encode());
         out
     }
 
@@ -952,10 +936,12 @@ impl State {
                 u32::from_le_bytes(c.array::<4>()?),
             ));
         }
+        let code = bald_pe_incr_refs::CodeReferences::decode(c.blob()?)?;
         c.is_done().then_some(State {
             machine,
             image_base,
             image_hash,
+            code,
             outputs,
             names,
             added,

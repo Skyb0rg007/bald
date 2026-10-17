@@ -20,8 +20,17 @@ reference keeps its address:
   something else uses (another object refers to them, or they are the
   entry point, an export or an alias) are **pinned**. A pinned function
   that no longer fits where it was moves, and its old address becomes a
-  jump to it (`jmp rel32`, or `b` on ARM64); every reference except the
-  unwind table's keeps using the old address, so function identity holds.
+  jump to it (`jmp rel32`, or `b` on ARM64); references to its entry keep
+  using the old address, so function identity holds.
+  A function in a contribution addressed relative to a canonical entry
+  links in full if it would move: its jump cannot preserve interior addresses.
+  A changed object introducing a displaced code reference also links in
+  full unless that target was recorded already;
+  this covers references added after a function moved. Own references to
+  canonical function addresses and retained COMDATs are covered too. Private
+  code-label references in rewritten contributions still follow their bodies;
+  their new addresses are recorded for a later patch that retains a COMDAT.
+  Retaining a COMDAT with private code dependencies requires a full link.
   Pinned data that would move links in full, unless it moves to another
   object of the same patch and fits the slot the object that gave it up
   left, where it keeps its address. A definition nothing else uses, or
@@ -97,6 +106,9 @@ reference keeps its address:
   * every external definition, absolute and import slot/thunk, by a
     128-bit hash of its name, with a bit saying whether anything but its
     definer uses it;
+  * code-address proofs: displaced references to canonical entries, and
+    private code addresses a COMDAT may retain. Patches record new private
+    addresses as rewritten contributions move;
   * per object: a digest of its `.drectve` sections. A changed object
     whose directives (exports, aliases) changed links in full;
   * per hot object: its content digest; its sections (key, output

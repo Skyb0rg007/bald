@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-pe-incr-refs = { path = "../bald-pe-incr-refs" }
 bald-pdb-incremental-state = { path = "../bald-pdb-incremental-state" }
 bald-cache-codec = { path = "../bald-cache-codec" }
 bald-pdb-incremental = { path = "../bald-pdb-incremental" }
