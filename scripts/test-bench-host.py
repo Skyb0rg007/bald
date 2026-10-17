@@ -3,12 +3,24 @@
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import bench_host
 
 
 class CompilerGuardTests(unittest.TestCase):
+    def test_smaller_byte_reserve_keeps_the_fraction_guard(self):
+        gib = 1 << 30
+        space = SimpleNamespace(f_bavail=2*gib, f_frsize=1, f_blocks=10*gib)
+        with patch.object(bench_host.os, "statvfs", return_value=space):
+            with self.assertRaisesRegex(RuntimeError, "20 GiB"):
+                bench_host.assert_output_space(Path("/output"))
+            bench_host.assert_output_space(Path("/output"), gib)
+            space.f_blocks = 40*gib
+            with self.assertRaisesRegex(RuntimeError, "10%"):
+                bench_host.assert_output_space(Path("/output"), gib)
+
     def check_state(self, state, rejects):
         with tempfile.TemporaryDirectory() as root:
             proc = Path(root)

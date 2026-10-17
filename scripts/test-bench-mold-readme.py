@@ -139,6 +139,23 @@ class MoldReadmeTests(unittest.TestCase):
         self.assertEqual(report["expected_cells"], 80)
         self.assertNotIn("tensorflow-debug", {c["key"].split(".ext4")[0] for c in report["cells"]})
 
+    def test_subset_report_records_verification_scope_and_storage_guard(self):
+        code, report, _ = self.run_matrix(extra=("--workload", "clang-release",
+                                               "--minimum-output-free-gib", "2"))
+        self.assertEqual(code, 0)
+        self.assertEqual(report["input_inventory_workloads"], ["clang-release"])
+        self.assertEqual(report["expected_cells"], 4)
+        self.assertEqual(report["minimum_output_free_gib"], 2)
+
+    def test_fresh_only_diagnostic_discards_outputs_between_arms(self):
+        code, report, _ = self.run_matrix(extra=("--workload", "clang-release",
+            "--case", "fresh.fork", "--discard-fresh-outputs"))
+        self.assertEqual(code, 0)
+        self.assertEqual(report["expected_cells"], 1)
+        self.assertEqual(report["cases"], ["fresh.fork"])
+        self.assertTrue(report["discard_fresh_outputs"])
+        self.assertTrue(report["cells"][0]["key"].endswith(".fresh.fork"))
+
     def test_output_space_gate_refuses_a_nearly_full_disk(self):
         import bench_host
         from types import SimpleNamespace
@@ -281,6 +298,10 @@ class MoldReadmeTests(unittest.TestCase):
                 return 0, "", [kwargs["cwd"] / "rsp"]
 
             def measure(command, **kwargs):
+                output = Path(command[command.index("-o") + 1])
+                if "--discard-fresh-outputs" in extra and output.stem in ("bald", "mold"):
+                    other = "mold.out" if output.stem == "bald" else "bald.out"
+                    self.assertFalse(output.with_name(other).exists())
                 seen.append((kwargs["cwd"].name, tuple(command)))
                 link(command, **kwargs)
                 return 1.0, 0, True, ""
@@ -298,6 +319,7 @@ class MoldReadmeTests(unittest.TestCase):
                     "smoke": lambda *a: {"status": "passed"},
                     "run": measure,
                     "assert_no_compilers": lambda: None,
+                    "assert_output_space": lambda *a: {},
                     "validate_crel_support": lambda *a: {"status": "passed"},
                     "output_controls": lambda *a: {},
                     "paired_ratio": lambda *a, **k: ratio,

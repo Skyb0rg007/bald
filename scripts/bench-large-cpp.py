@@ -59,6 +59,7 @@ FINAL_ALPHA = 0.035
 # copy of itself: the run's own false-verdict check.
 AA_WORKLOADS = 3
 AA_ROUNDS = 8
+CASES = ("fresh.no-fork", "fresh.fork", "reuse.no-fork", "reuse.fork")
 
 
 def bald_as(binary, flavor, directory):
@@ -93,6 +94,10 @@ def resume_report(previous, current):
                 "input_manifest_sha256", "inputs", "host", "rounds", "interim_alpha",
                 "final_alpha", "practical_margin", "settle_s", "settle_rule", "filesystem",
                 "cache", "binaries", "bald_flavor"):
+        if previous.get(key) != current.get(key):
+            raise RuntimeError(f"cannot resume: {key} changed")
+    for key in ("input_inventory_workloads", "minimum_output_free_gib", "cases",
+                "discard_fresh_outputs"):
         if previous.get(key) != current.get(key):
             raise RuntimeError(f"cannot resume: {key} changed")
     arms = set(current["binaries"])
@@ -146,7 +151,8 @@ def settle(cap, previous_ms):
     return busy if busy <= 1.0 else wait_for_quiet_host()
 
 
-def aa_control(report, workloads, bald, inputs, env, scratch, cap, save, flavor_override="auto"):
+def aa_control(report, workloads, bald, inputs, env, scratch, cap, save,
+               flavor_override="auto", discard_outputs=False):
     """The run's own false-verdict check: Bald against a byte-identical copy
     of itself, fresh and without fork, on a few workloads spread through the
     suite. Its verdicts should be parity; anything else flags the run."""
@@ -179,6 +185,8 @@ def aa_control(report, workloads, bald, inputs, env, scratch, cap, save, flavor_
             previous_ms = None
             for arm in arms:  # warm-up
                 previous_ms = run(command(arm), cwd=cwd, environment=env, timeout=300)[0]
+                if discard_outputs:
+                    (root / f"{arm}.out").unlink(missing_ok=True)
             for order in balanced_arm_orders(tuple(arms), AA_ROUNDS, f"aa:{workload}"):
                 for arm in order:
                     (root / f"{arm}.out").unlink(missing_ok=True)
@@ -189,6 +197,8 @@ def aa_control(report, workloads, bald, inputs, env, scratch, cap, save, flavor_
                     if code or not drained:
                         raise RuntimeError(f"A/A {workload} {arm} failed: {code} {err}")
                     times[arm].append(ms)
+                    if discard_outputs:
+                        (root / f"{arm}.out").unlink()
         finally:
             shutil.rmtree(root, ignore_errors=True)
         ratio = paired_ratio(times["bald"], times["bald-copy"], level=1 - FINAL_ALPHA)
@@ -244,6 +254,14 @@ def main():
     parser.add_argument("--rival", action="append", required=True, metavar="NAME=PATH")
     parser.add_argument("--output-root", type=Path, default=Path("/tmp"))
     parser.add_argument("--filesystem", choices=["ext4", "tmpfs"], default="ext4")
+    parser.add_argument("--minimum-output-free-gib", type=float, default=20.0,
+                        help="recorded storage guard for constrained diagnostic runs; "
+                             "the 10%% free-space guard also always applies (default: 20)")
+    parser.add_argument("--case", action="append", choices=CASES,
+                        help="select output/fork cases (repeatable; default: all four)")
+    parser.add_argument("--discard-fresh-outputs", action="store_true",
+                        help="for fresh-only diagnostics, validate then delete each arm's "
+                             "output before linking the other arm; lowers peak storage")
 
     parser.add_argument("--json", type=Path, required=True)
     parser.add_argument("--settle", type=float, default=0.0, metavar="SECONDS",
@@ -273,6 +291,11 @@ def main():
                         help="export reference linker (default: the pinned toolchain's ld.lld, "
                         "scripts/reference_lld.py, for the full suite; GNU ld for article)")
     args = parser.parse_args()
+    if not 0 <= args.minimum_output_free_gib < float("inf"):
+        parser.error("minimum output free space must be finite and nonnegative")
+    cases = [case for case in CASES if args.case is None or case in args.case]
+    if args.discard_fresh_outputs and any(case.startswith("reuse.") for case in cases):
+        parser.error("discarding outputs requires selecting fresh cases only")
     if args.reference:
         reference_binary = str(args.reference.absolute())
     elif args.suite == "mold-readme":
@@ -291,6 +314,8 @@ def main():
     if unknown:
         parser.error(f"unknown workloads for suite {args.suite}: {', '.join(unknown)}")
     workloads = [name for name in workloads if name not in args.exclude_workload]
+    if not workloads:
+        parser.error("select at least one workload")
     bins = {"bald": str(args.bald.resolve())}
     for value in args.rival:
         name, path = value.split("=", 1)
@@ -314,7 +339,7 @@ def main():
     load_digest_cache(digest_cache)
     print("Verifying pinned input contents", flush=True)
     started = time.monotonic()
-    manifest_hash = verify_inventory(inputs, args.suite)
+    manifest_hash = verify_inventory(inputs, args.suite, workloads)
     save_digest_cache(digest_cache)
     timing = {"verify_inputs_s": round(time.monotonic() - started, 1)}
     args.output_root.mkdir(parents=True, exist_ok=True)
@@ -325,13 +350,17 @@ def main():
         "suite": args.suite,
         "workloads": workloads,
         "excluded_workloads": sorted(args.exclude_workload),
-        "expected_cells": len(workloads) * 4,
+        "expected_cells": len(workloads) * len(cases),
+        "cases": cases,
+        "discard_fresh_outputs": args.discard_fresh_outputs,
         "failures": {},
         "reference": {"path": reference_binary, "sha256": sha256(Path(reference_binary)),
                       "version": linker_version(reference_binary)},
         "validation_scope": "ELF identity and export names; runtime smoke only where supported",
         "complete": False,
         "input_manifest_sha256": manifest_hash,
+        "input_inventory_workloads": workloads,
+        "minimum_output_free_gib": args.minimum_output_free_gib,
         "inputs": str(inputs),
         "host": platform.uname()._asdict(),
         "host_controls": output_controls(args.output_root),
@@ -438,13 +467,12 @@ def main():
         if fs != args.filesystem:
             raise RuntimeError(f"expected {args.filesystem}, got {fs}")
         if fs != "tmpfs":
-            assert_output_space(suite_root)
+            assert_output_space(suite_root, int(args.minimum_output_free_gib * (1 << 30)))
         # The last link's wall time, which sizes the settle before the next.
         previous_link = {"ms": None}
         for workload in workloads:
-            if all(f"{workload}.{fs}.{reuse}.{fork}" in completed
-                   for reuse in ("fresh", "reuse") for fork in ("fork", "no-fork")):
-                print(f"{workload}: retaining four completed cases", flush=True)
+            if all(f"{workload}.{fs}.{case}" in completed for case in cases):
+                print(f"{workload}: retaining {len(cases)} completed cases", flush=True)
                 continue
             workload_started = time.monotonic()
             try:
@@ -552,6 +580,9 @@ def main():
                 reference_identity = pinned_reference["identity"]
                 for reuse in (False, True):
                     for fork in (False, True):
+                        case = f"{'reuse' if reuse else 'fresh'}.{'fork' if fork else 'no-fork'}"
+                        if case not in cases:
+                            continue
                         key = f"{workload}.{fs}.{'reuse' if reuse else 'fresh'}.{'fork' if fork else 'no-fork'}"
                         if key in completed:
                             continue
@@ -647,7 +678,9 @@ def main():
                                         validated[arm] = (hashes[arm], cell["validation"][arm], key)
                                     if cell["validation"][arm]["elf_identity"] != reference_identity:
                                         raise RuntimeError(f"{key} {arm} ELF identity differs from reference")
-                                if last and output_digest(output) != hashes[arm]:
+                                check_stability = last or (
+                                    args.discard_fresh_outputs and timed in INTERIM_ALPHA)
+                                if check_stability and output_digest(output) != hashes[arm]:
                                     raise RuntimeError(
                                         f"{key} {arm} changed output across identical links"
                                     )
@@ -657,7 +690,9 @@ def main():
                                 )
                                 # The last output stays for the stability check
                                 # and for a following reused case.
-                                if not reuse and timed not in INTERIM_ALPHA and not last:
+                                if args.discard_fresh_outputs:
+                                    output.unlink()
+                                elif not reuse and timed not in INTERIM_ALPHA and not last:
                                     output.unlink()
                             if timed in INTERIM_ALPHA:
                                 times = {
@@ -673,7 +708,8 @@ def main():
                                     for arm in bins if arm != "bald"
                                 )
                                 if decisive:
-                                    for arm, output in outputs.items():
+                                    for arm, output in (() if args.discard_fresh_outputs
+                                                        else outputs.items()):
                                         if output_digest(output) != hashes[arm]:
                                             raise RuntimeError(
                                                 f"{key} {arm} changed output across identical links"
@@ -745,10 +781,10 @@ def main():
                 # remaining workloads run. This directory contains only our outputs.
                 shutil.rmtree(suite_root / workload, ignore_errors=True)
         aa_control(report, workloads, bins["bald"], inputs, env, suite_root, args.settle, save,
-                   args.bald_flavor)
+                   args.bald_flavor, discard_outputs=args.discard_fresh_outputs)
     family_verdicts(report)
     started = time.monotonic()
-    if verify_inventory(inputs, args.suite) != manifest_hash:
+    if verify_inventory(inputs, args.suite, workloads) != manifest_hash:
         raise RuntimeError("input manifest changed during the run")
     changed = changed_file_identities(resolved_inputs)
     if changed:

@@ -5,6 +5,7 @@ import os
 import contextlib
 import hashlib
 import io
+import shutil
 import sys
 import tarfile
 from pathlib import Path
@@ -19,6 +20,34 @@ from script_support import load_script
 
 
 class CorpusIntegrityTests(unittest.TestCase):
+    def test_one_workload_verification_keeps_full_pinned_manifest(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for name in corpus.WORKLOADS:
+                (root / name).mkdir()
+                (root / name / "rsp").write_bytes(b"input.o\n")
+                (root / name / "input.o").write_bytes(b"original")
+            corpus.save_inventory(root)
+            pinned = root / "pinned.gz"
+            pinned.write_bytes((root / corpus.inventory_name("article")).read_bytes())
+            selected = [corpus.WORKLOADS[0]]
+            for name in corpus.WORKLOADS[1:]:
+                shutil.rmtree(root / name)
+            with patch.object(corpus, "PINNED_MANIFEST", pinned):
+                corpus.verify_inventory(root, workloads=selected)
+                with self.assertRaisesRegex(RuntimeError, "missing required"):
+                    corpus.verify_inventory(root)
+                extra = root / selected[0] / "extra.o"
+                extra.write_bytes(b"unlisted")
+                with self.assertRaisesRegex(RuntimeError, "inputs changed"):
+                    corpus.verify_inventory(root, workloads=selected)
+                extra.unlink()
+                (root / selected[0] / "input.o").write_bytes(b"modified")
+                with self.assertRaisesRegex(RuntimeError, "inputs changed"):
+                    corpus.verify_inventory(root, workloads=selected)
+                with self.assertRaisesRegex(ValueError, "known workloads"):
+                    corpus.verify_inventory(root, workloads=["not-in-suite"])
+
     @unittest.skipUnless(Path("/dev/shm").is_dir(), "requires Linux shared memory")
     def test_trace_keeps_regular_shared_memory_inputs(self):
         with tempfile.TemporaryDirectory(dir="/dev/shm") as tmp:

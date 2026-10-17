@@ -647,6 +647,27 @@ cases run every round. Output stability is checked on the last round run.
 Bald. There is no aggregate that hides a losing output mode.
 `--filesystem tmpfs --output-root /dev/shm` runs a separate diagnostic matrix.
 
+To measure the suite in pieces, repeat `--workload NAME` to select workloads.
+The runner verifies every file of the selected workloads against the full pinned
+manifest; other workload directories may be absent. Keep the unchanged
+`bald-mold-readme.json.gz` manifest beside the workload directories. Reports
+record `input_inventory_workloads`, and a completed subset report qualifies only
+its listed cases. Recompute family-wide statistics across all collected cells
+before making a full-suite claim.
+
+`--minimum-output-free-gib N` records a smaller byte reserve for constrained-host
+diagnostics; the default remains 20 GiB and the 10% free-space guard always
+applies. Such runs should retain their storage and memory limits in the result
+description rather than being presented as the default host qualification.
+
+`--case fresh.fork` selects the README's fresh-link comparison; repeat `--case`
+to select other output/fork modes. A report records its selected cases and counts
+only those toward completion. For fresh-only diagnostics,
+`--discard-fresh-outputs` validates and removes each arm's output before running
+the next arm, including in the A/A control. This lowers peak storage and changes
+the retained-output cache context; the report records that choice. It cannot be
+combined with reused-output cases. The default remains the full 84-case matrix.
+
 `scripts/bench-article.py` is the same-output candidate/control
 microbenchmark for individual changes. It defaults to `--no-fork` for both
 arms; `--fork` selects fork mode for both.

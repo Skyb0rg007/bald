@@ -56,9 +56,12 @@ def inventory_name(suite):
     return "bald-mold-readme.json.gz" if suite == "mold-readme" else "bald-corpus.json.gz"
 
 
-def inventory(root, suite="article"):
+def inventory(root, suite="article", workloads=None):
     result, unhashed = {}, []
-    for workload in SUITES[suite]:
+    selected = SUITES[suite] if workloads is None else tuple(workloads)
+    if not selected or not set(selected) <= set(SUITES[suite]):
+        raise ValueError("inventory requires known workloads from the selected suite")
+    for workload in selected:
         if not (root / workload / "rsp").is_file():
             raise RuntimeError(f"missing required corpus workload: {workload}")
         for directory, _, names in os.walk(root / workload):
@@ -94,13 +97,20 @@ def save_inventory(root, suite="article"):
     return data
 
 
-def verify_inventory(root, suite="article"):
+def verify_inventory(root, suite="article", workloads=None):
+    if workloads is not None:
+        workloads = tuple(workloads)
     data = json.loads(gzip.decompress((root / inventory_name(suite)).read_bytes()))
     if data["archive_md5"] != ARCHIVE_MD5 or data["archive_bytes"] != ARCHIVE_BYTES:
         raise RuntimeError("incorrect corpus archive identity")
     pinned = json.loads(gzip.decompress(manifest_path(suite).read_bytes()))
     if data != pinned:
         raise RuntimeError("input inventory differs from the pinned corpus")
-    if inventory(root, suite) != data["files"]:
+    expected = data["files"]
+    if workloads is not None:
+        selected = set(workloads)
+        expected = {name: digest for name, digest in expected.items()
+                    if name.split("/", 1)[0] in selected}
+    if inventory(root, suite, workloads) != expected:
         raise RuntimeError("large-C++ corpus inputs changed; prepare them again")
     return sha256(root / inventory_name(suite), fresh=True)

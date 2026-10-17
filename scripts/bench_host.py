@@ -83,15 +83,16 @@ MIN_FREE_FRACTION = 0.10
 MIN_FREE_BYTES = 20 << 30
 
 
-def assert_output_space(path: Path) -> dict:
-    """Refuse to time outputs on a filesystem with less than 10% or 20 GiB
-    free; return the free space for the report."""
+def assert_output_space(path: Path, minimum_free_bytes=MIN_FREE_BYTES) -> dict:
+    """Require 10% free and the selected byte reserve (20 GiB by default)."""
     space = os.statvfs(path)
     free = space.f_bavail * space.f_frsize
     total = space.f_blocks * space.f_frsize
-    if free < MIN_FREE_BYTES or free < total * MIN_FREE_FRACTION:
+    if minimum_free_bytes < 0:
+        raise ValueError("minimum free space must be nonnegative")
+    if free < minimum_free_bytes or free < total * MIN_FREE_FRACTION:
         raise RuntimeError(
             f"{path}: only {free >> 30} GiB of {total >> 30} GiB free; output timings need "
-            f"{MIN_FREE_FRACTION:.0%} and {MIN_FREE_BYTES >> 30} GiB free"
+            f"{MIN_FREE_FRACTION:.0%} and {minimum_free_bytes / (1 << 30):g} GiB free"
         )
     return {"free_bytes": free, "total_bytes": total}
