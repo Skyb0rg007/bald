@@ -70,6 +70,9 @@ impl<'link> CacheHandles<'link> {
 }
 
 impl<'link> CacheRead<'link> {
+    pub fn chroot(self) -> Option<&'link Path> {
+        self.0.and_then(|s| s.configuration.chroot.as_deref())
+    }
     pub fn replan_allowed(self) -> bool {
         self.0
             .is_some_and(|s| s.status.replan_allowed.load(Ordering::Relaxed))
@@ -228,6 +231,7 @@ struct CacheConfiguration<'link> {
     loaded: Option<Loaded<'link>>,
     arguments: ArgumentIdentity,
     incremental: bool,
+    chroot: Option<PathBuf>,
 }
 
 /// Parallel full-link recording, consumed once by the teardown child.
@@ -375,6 +379,10 @@ impl<'link> PendingRecords<'link> {
 }
 
 impl<'link> CacheSession<'link> {
+    pub fn with_chroot(mut self, root: Option<&Path>) -> Self {
+        self.configuration.chroot = root.map(Path::to_path_buf);
+        self
+    }
     fn new(
         cache_path: PathBuf,
         output_path: PathBuf,
@@ -391,6 +399,7 @@ impl<'link> CacheSession<'link> {
                 loaded,
                 arguments,
                 incremental,
+                chroot: None,
             },
             recording: CacheRecording {
                 pending_records: Mutex::new(PendingRecords::default()),
@@ -888,106 +897,5 @@ pub fn set_recent_fast_relink_best_effort(cache: CacheCommit<'_>, value: bool) {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use bald_cache_metadata_types::BuildIdKind;
-
-    #[test]
-    fn output_symbol_tables_represent_each_table_independently() {
-        let output = OutputMetadata::default();
-        let finished = AtomicBool::new(false);
-        output.record_dynsym(&finished, 0x2400).unwrap();
-        assert_eq!(
-            output.snapshot().symbol_tables(),
-            OutputSymbolTables {
-                symtab_offset: None,
-                dynsym_offset: Some(0x2400),
-            }
-        );
-
-        output.record_symtab(&finished, 0x4800).unwrap();
-        assert_eq!(
-            output.snapshot().symbol_tables(),
-            OutputSymbolTables {
-                symtab_offset: Some(0x4800),
-                dynsym_offset: Some(0x2400),
-            }
-        );
-    }
-
-    #[test]
-    fn build_id_is_absent_until_published_as_one_record() {
-        let output = OutputMetadata::default();
-        let finished = AtomicBool::new(false);
-        assert_eq!(output.snapshot().build_id(), None);
-        let record = BuildIdRecord::new(0x120, 20, BuildIdKind::Hash);
-        output.record_build_id(&finished, record).unwrap();
-        assert_eq!(output.snapshot().build_id(), Some(record));
-    }
-
-    #[test]
-    fn output_metadata_rejects_a_second_publication() {
-        let output = OutputMetadata::default();
-        let finished = AtomicBool::new(false);
-        output
-            .record_build_id(&finished, BuildIdRecord::new(0x120, 20, BuildIdKind::Hash))
-            .unwrap();
-        assert_eq!(
-            output.record_build_id(&finished, BuildIdRecord::new(0x220, 16, BuildIdKind::Hex),),
-            Err(CacheInvariantError::DuplicateOutputMetadata(
-                OutputMetadataKind::BuildId
-            ))
-        );
-    }
-
-    #[test]
-    fn pending_records_reject_an_unknown_typed_id() {
-        let mut pending = PendingRecords::default();
-        let record = CacheRecordId::from_index(0).unwrap();
-        assert!(matches!(
-            pending.record_mut(record),
-            Err(CacheInvariantError::UnknownRecord {
-                index: 0,
-                registered: 0
-            })
-        ));
-    }
-
-    #[test]
-    fn output_metadata_rejects_recording_after_finish() {
-        let output = OutputMetadata::default();
-        let finished = AtomicBool::new(true);
-        assert_eq!(
-            output.record_symtab(&finished, 0x4800),
-            Err(CacheInvariantError::RecordingAlreadyFinished)
-        );
-    }
-
-    #[test]
-    fn worker_invariant_is_reported_at_the_join_boundary() {
-        let names = bald_input_name::NameHashContext::default();
-        let session = CacheSession::new(
-            PathBuf::from("cache"),
-            PathBuf::from("output"),
-            names.keys(),
-            None,
-            ArgumentIdentity::new(1, 1, 0),
-            false,
-        );
-        let handles = CacheHandles::new(Some(&session));
-        record_build_id(
-            handles.recorder(),
-            BuildIdRecord::new(0x120, 20, BuildIdKind::Hash),
-        );
-        record_build_id(
-            handles.recorder(),
-            BuildIdRecord::new(0x220, 16, BuildIdKind::Hex),
-        );
-        assert_eq!(
-            validate_recording(handles.commit()),
-            Err(CacheInvariantError::DuplicateOutputMetadata(
-                OutputMetadataKind::BuildId
-            ))
-        );
-    }
-}
+#[path = "../tests/unit/state.rs"]
+mod tests;

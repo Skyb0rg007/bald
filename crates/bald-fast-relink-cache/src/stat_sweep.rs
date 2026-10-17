@@ -37,7 +37,7 @@ pub(crate) fn sweep<'a, 'link>(
             manifest
                 .misses
                 .par_iter()
-                .all(|path| !std::path::Path::new(path).exists()),
+                .all(|path| !std::path::Path::new(path.as_ref()).exists()),
         )
     } else {
         (
@@ -51,7 +51,7 @@ pub(crate) fn sweep<'a, 'link>(
             manifest
                 .misses
                 .iter()
-                .all(|path| !std::path::Path::new(path).exists()),
+                .all(|path| !std::path::Path::new(path.as_ref()).exists()),
         )
     };
     if !misses_ok
@@ -83,12 +83,12 @@ fn file_verdict(check: &FileCheck<'_>) -> (FileVerdict, Option<MetadataIdentity>
     // attributes by path.
     #[cfg(windows)]
     if !check.renamed
-        && bald_input_name::path_note_time(std::path::Path::new(check.path))
+        && bald_input_name::path_note_time(std::path::Path::new(check.disk_path.as_ref()))
             .is_some_and(|(size, time)| size == check.size && time == check.time())
     {
         return (FileVerdict::Unchanged, None);
     }
-    let Ok(metadata) = std::fs::metadata(check.path) else {
+    let Ok(metadata) = std::fs::metadata(check.disk_path.as_ref()) else {
         return (FileVerdict::Error, None);
     };
     let identity = stat_id(&metadata);
@@ -103,7 +103,7 @@ fn file_verdict(check: &FileCheck<'_>) -> (FileVerdict, Option<MetadataIdentity>
     #[cfg(windows)]
     let (identity, verdict) = if matches!(verdict, FileVerdict::Candidate(_)) {
         use bald_input_cache_io::stat_file;
-        let Some(opened) = std::fs::File::open(check.path)
+        let Some(opened) = std::fs::File::open(check.disk_path.as_ref())
             .ok()
             .and_then(|file| stat_file(&file))
         else {

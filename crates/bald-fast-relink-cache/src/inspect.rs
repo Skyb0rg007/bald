@@ -94,13 +94,13 @@ fn read_candidate(
     reads: Reads,
 ) -> Option<(InputBytes, Option<NoteTime>)> {
     if reads.map {
-        return map_candidate(check.path, observed, reads.limit);
+        return map_candidate(&check.disk_path, observed, reads.limit);
     }
     let observed = match observed {
         Some(observed) => observed,
-        None => bald_input_cache_io::stat_path(std::path::Path::new(check.path))?.1,
+        None => bald_input_cache_io::stat_path(std::path::Path::new(check.disk_path.as_ref()))?.1,
     };
-    let (data, time) = read_stable_patch_candidate(check.path, observed, reads.limit)?;
+    let (data, time) = read_stable_patch_candidate(&check.disk_path, observed, reads.limit)?;
     Some((InputBytes::Read(data), Some(time)))
 }
 
@@ -390,6 +390,7 @@ mod tests {
         let check = FileCheck {
             cache_path: name,
             path: name,
+            disk_path: std::borrow::Cow::Borrowed(name),
             renamed: false,
             size: 4,
             mtime_ns: 0,

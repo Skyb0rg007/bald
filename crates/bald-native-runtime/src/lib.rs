@@ -225,7 +225,7 @@ fn run(
     // The argument hashes key only the relink cache, and hashing a large
     // command line costs milliseconds (Chrome: 1.9 MB), so skip it when the
     // cache is off.
-    let mut cache_mode = bald_env::cache(parsed.common.chroot.is_some() || redirect.is_some());
+    let mut cache_mode = bald_env::cache(redirect.is_some());
     // An output reached through a symbolic link keeps its cache beside the
     // name the build uses, not beside wherever the link points today.
     if matches!(cache_mode, bald_env::CacheMode::Default)
@@ -586,6 +586,7 @@ fn run(
         } else {
             None
         };
+        let cache_session = cache_session.map(|s| s.with_chroot(parsed.common.chroot.as_deref()));
         let cache_handles = bald_input_cache_state::CacheHandles::new(cache_session.as_ref());
         if bald_driver_reports::reports_reading_inputs(&parsed) {
             bald_input_cache_state::veto_null(cache_handles.recorder());

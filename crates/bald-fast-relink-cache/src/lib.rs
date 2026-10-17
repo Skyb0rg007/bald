@@ -175,6 +175,7 @@ fn prove<'arg, P: Send>(
     }
     let manifest = manifest::decode(
         loaded,
+        cache.chroot(),
         args_hash,
         rename_args_hash,
         rename_args_match,

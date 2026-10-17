@@ -1594,6 +1594,7 @@ dependencies = [
 name = "bald-fast-relink-cache"
 version = "0.1.0"
 dependencies = [
+ "bald-chroot",
  "bald-elf-archive-patch",
  "bald-fast-relink-plan",
  "bald-input-cache-check",

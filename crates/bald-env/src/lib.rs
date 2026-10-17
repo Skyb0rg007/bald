@@ -18,8 +18,7 @@ fn parse<T: std::str::FromStr>(name: &str) -> Option<T> {
 }
 
 /// The relink cache mode for a link; `unprovable` turns it off. The cache
-/// proves inputs by the paths it records, and a `--chroot` link records
-/// logical paths the host would stat outside the root. A redirected special
+/// proves inputs through the current link's path namespace. A redirected special
 /// output (`-o /dev/null`) links into a fresh temporary file each time:
 /// there is nothing to reuse.
 pub fn cache(unprovable: bool) -> CacheMode {

@@ -2,10 +2,12 @@ use bald_fast_relink_plan::CacheRenamePlan;
 use bald_input_cache_format::Loaded;
 use bald_input_cache_notes::{CacheNotesCursor, DecodedCacheNotes};
 use bald_input_name::NoteTime;
+use std::borrow::Cow;
+use std::path::Path;
 
 pub(crate) struct InputManifest<'link> {
     pub files: Vec<FileCheck<'link>>,
-    pub misses: Vec<&'link str>,
+    pub misses: Vec<Cow<'link, str>>,
     /// The warnings the cached link gave that a relink repeats, in order.
     pub warnings: Vec<&'link str>,
     pub rename: Option<CacheRenamePlan>,
@@ -16,6 +18,7 @@ pub(crate) struct InputManifest<'link> {
 pub(crate) struct FileCheck<'link> {
     pub cache_path: &'link str,
     pub path: &'link str,
+    pub disk_path: Cow<'link, str>,
     pub renamed: bool,
     pub size: u64,
     pub mtime_ns: u64,
@@ -38,6 +41,7 @@ impl FileCheck<'_> {
 
 pub(crate) fn decode<'arg: 'link, 'link>(
     loaded: &Loaded<'link>,
+    root: Option<&Path>,
     args_hash: u64,
     rename_args_hash: u64,
     prove_rename: bool,
@@ -55,6 +59,7 @@ pub(crate) fn decode<'arg: 'link, 'link>(
         files.push(FileCheck {
             cache_path: note.path,
             path: note.path,
+            disk_path: Cow::Borrowed(note.path),
             renamed: false,
             size: note.size,
             mtime_ns: note.mtime_ns,
@@ -73,7 +78,7 @@ pub(crate) fn decode<'arg: 'link, 'link>(
         let path = cursor.next_path()?.path;
         match bald_input_cache_notes::replayed_warning(path) {
             Some(warning) => warnings.push(warning),
-            None => misses.push(path),
+            None => misses.push(disk_path(root, path)),
         }
     }
 
@@ -90,6 +95,9 @@ pub(crate) fn decode<'arg: 'link, 'link>(
     } else {
         None
     };
+    for file in &mut files {
+        file.disk_path = disk_path(root, file.path);
+    }
     Some(InputManifest {
         files,
         misses,
@@ -168,4 +176,11 @@ fn decode_rename<'arg: 'link, 'link>(
         args_hash,
         rename_args_hash,
     })
+}
+
+fn disk_path<'a>(root: Option<&Path>, path: &'a str) -> Cow<'a, str> {
+    match bald_chroot::resolve(root, Path::new(path)) {
+        Cow::Borrowed(_) => Cow::Borrowed(path),
+        Cow::Owned(path) => Cow::Owned(path.to_string_lossy().into_owned()),
+    }
 }

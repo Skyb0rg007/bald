@@ -134,3 +134,195 @@ fn wasm_direct_call_does_not_depend_on_table_base() {
         fresh_equal(dir, &args);
     }
 }
+
+#[test]
+fn chroot_proves_rooted_inputs_misses_and_logical_dependency_paths() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let root = dir.join("root");
+    std::fs::create_dir_all(root.join("scratch")).unwrap();
+    std::fs::create_dir_all(root.join("first")).unwrap();
+    std::fs::create_dir_all(root.join("second")).unwrap();
+    let root_option = format!("--chroot={}", root.display());
+    let args = [
+        "--no-fork",
+        "--stats",
+        "--incremental",
+        &root_option,
+        "-e",
+        "entry",
+        "--dependency-file=deps",
+        "/input.o",
+        "-L/first",
+        "-L/second",
+        "-lvalue",
+    ];
+    compile(
+        &root,
+        "x86_64-linux-gnu",
+        "member",
+        ".data\n.globl value\nvalue: .quad 7\n",
+    );
+    checked(Command::new("llvm-ar").current_dir(&root).args([
+        "rcs",
+        "second/libvalue.a",
+        "member.o",
+    ]));
+    for (i, add) in [0, 0, 1, 2].into_iter().enumerate() {
+        if i != 1 {
+            compile(
+                &root,
+                "x86_64-linux-gnu",
+                "input",
+                &format!(
+                    ".text\n.globl entry\nentry: mov value(%rip),%rax; add ${add},%rax; ret\n"
+                ),
+            );
+        }
+        let log = checked(
+            Command::new(env!("CARGO_BIN_EXE_bald"))
+                .current_dir(dir)
+                .args(args)
+                .args(["-o", "/out"])
+                .env("BALD_CACHE", dir.join("cache")),
+        );
+        if i == 1 {
+            assert!(log.contains("null-link:"), "{log}");
+        }
+        if i > 1 {
+            assert!(
+                log.contains("patch-link:") || log.contains("incremental replan:"),
+                "{log}"
+            );
+        }
+        let deps = std::fs::read_to_string(dir.join("deps")).unwrap();
+        assert!(
+            deps.contains("/input.o")
+                && deps
+                    .lines()
+                    .skip(1)
+                    .all(|line| !line.contains(root.to_str().unwrap())),
+            "{deps}"
+        );
+        checked(
+            Command::new(env!("CARGO_BIN_EXE_bald"))
+                .current_dir(dir)
+                .args(args)
+                .args(["-o", "/scratch/out"])
+                .env("BALD_CACHE", "0"),
+        );
+        assert!(
+            std::fs::read(root.join("out")).unwrap()
+                == std::fs::read(root.join("scratch/out")).unwrap()
+        );
+    }
+    // A formerly missing higher-priority library must invalidate the null proof.
+    compile(
+        &root,
+        "x86_64-linux-gnu",
+        "member",
+        ".data\n.globl value\nvalue: .quad 19\n",
+    );
+    checked(Command::new("llvm-ar").current_dir(&root).args([
+        "rcs",
+        "first/libvalue.a",
+        "member.o",
+    ]));
+    let log = checked(
+        Command::new(env!("CARGO_BIN_EXE_bald"))
+            .current_dir(dir)
+            .args(args)
+            .args(["-o", "/out"])
+            .env("BALD_CACHE", dir.join("cache")),
+    );
+    assert!(!log.contains("null-link:"), "{log}");
+    checked(
+        Command::new(env!("CARGO_BIN_EXE_bald"))
+            .current_dir(dir)
+            .args(args)
+            .args(["-o", "/scratch/out"])
+            .env("BALD_CACHE", "0"),
+    );
+    assert!(
+        std::fs::read(root.join("out")).unwrap()
+            == std::fs::read(root.join("scratch/out")).unwrap()
+    );
+}
+
+#[test]
+fn chroot_reuses_native_foreign_formats() {
+    for macho in [false, true] {
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path();
+        let root = dir.join("root");
+        std::fs::create_dir_all(root.join("scratch")).unwrap();
+        let triple = if macho {
+            "x86_64-apple-macos11"
+        } else {
+            "x86_64-pc-windows-msvc"
+        };
+        let name = if macho { "_entry" } else { "entry" };
+        let root_option = format!("--chroot={}", root.display());
+        let mut args = vec!["--no-fork", "--stats", "--incremental", &root_option];
+        if macho {
+            args.extend([
+                "-static",
+                "-arch",
+                "x86_64",
+                "-platform_version",
+                "macos",
+                "11",
+                "11",
+                "-no_uuid",
+                "-no_adhoc_codesign",
+                "-e",
+                name,
+            ]);
+        } else {
+            args.extend([
+                "/entry:entry",
+                "/subsystem:console",
+                "/nodefaultlib",
+                "/timestamp:0",
+            ]);
+        }
+        args.push("/input.o");
+        for (i, value) in [7, 7, 9].into_iter().enumerate() {
+            if i != 1 {
+                compile(
+                    &root,
+                    triple,
+                    "input",
+                    &format!(".text\n.globl {name}\n{name}: mov ${value},%eax; ret\n"),
+                );
+            }
+            let log = checked(
+                Command::new(env!("CARGO_BIN_EXE_bald"))
+                    .current_dir(dir)
+                    .args(&args)
+                    .args(["-o", "/out"])
+                    .env("BALD_CACHE", dir.join("cache")),
+            );
+            if i == 1 {
+                assert!(log.contains("null-link:"), "{triple}: {log}");
+            }
+            if i > 1 {
+                assert!(
+                    log.contains("patch-link:") || log.contains("incremental replan:"),
+                    "{triple}: {log}"
+                );
+            }
+            checked(
+                Command::new(env!("CARGO_BIN_EXE_bald"))
+                    .current_dir(dir)
+                    .args(&args)
+                    .args(["-o", "/scratch/out"])
+                    .env("BALD_CACHE", "0"),
+            );
+            assert!(
+                std::fs::read(root.join("out")).unwrap()
+                    == std::fs::read(root.join("scratch/out")).unwrap()
+            );
+        }
+    }
+}
