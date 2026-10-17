@@ -1,5 +1,5 @@
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use bald_cache_gc_codec::{GcPreEncodePlan, GcPreParts};
 use bald_input_cache_fingerprint::{PatchBlobInputs, PatchBlobPlan, decode_patch_blob};
@@ -503,6 +503,7 @@ fn try_persist(
     // Fingerprint one input at a time; retaining a whole link
     // worth of fingerprints costs gigabytes.
     let archives = bald_elf_archive_patch::ArchiveInputs::new(&notes, &records);
+    let size_relocations = AtomicBool::new(false);
     let blobs = parallel_map(
         &records,
         |r| r.data.len(),
@@ -524,6 +525,9 @@ fn try_persist(
             else {
                 return Ok(None);
             };
+            if fingerprint.size_relocations {
+                size_relocations.store(true, Ordering::Relaxed);
+            }
             let plan = PatchBlobPlan::new(PatchBlobInputs {
                 fingerprint: &fingerprint,
                 jobs: &r.jobs,
@@ -541,11 +545,8 @@ fn try_persist(
             let mut blob = vec![0; plan.encoded_len()];
             plan.encode_into(&mut blob)
                 .ok_or_else(|| std::io::Error::other("patch cache write diverged from its plan"))?;
-            // The fingerprint read the live mapping, which a rewrite since
-            // the link shows; recorded beside the link's times, it would
-            // vouch for bytes the output never held. (A racy record keeps
-            // its stamp inverted, so that it never matches: either is the
-            // link's.)
+            // Recheck the live mapping against the link's times. Racy records
+            // carry an inverted stamp; neither stamp permits a later rewrite.
             let size = notes
                 .binary_search_by_key(&r.path, |n| n.path.as_str())
                 .map_or(r.size, |i| notes[i].size);
@@ -557,10 +558,8 @@ fn try_persist(
     )
     .into_iter()
     .collect::<std::io::Result<Vec<_>>>()?;
-    // Hashing every input here is the point of writing the cache in the
-    // lingering child: the parent/build system is already free. So is the
-    // build, though, to rewrite an input while it is hashed: a mapped input
-    // shows the new bytes, which must not be recorded beside the old times.
+    // Teardown hashes inputs after releasing the build system. Recheck times
+    // so a concurrent rewrite cannot pair new bytes with old metadata.
     let note_hashes = parallel_map(
         &notes,
         |note| note.data.len(),
@@ -650,6 +649,7 @@ fn try_persist(
         build_id_kind,
         incremental,
         recent_relink: false,
+        size_relocations: size_relocations.load(Ordering::Relaxed),
     }
     .encode_into(name_hash_keys, &mut *buf);
     encode_cache_notes(

@@ -908,6 +908,7 @@ mod tests {
     #[test]
     fn patch_blob_plan_couples_validation_size_and_encoding() {
         let make = |arch| Fingerprint {
+            size_relocations: false,
             aggregate_hash: 53,
             arch,
             shdr_hash: 11,

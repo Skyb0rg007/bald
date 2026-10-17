@@ -11,9 +11,9 @@ use bald_elf_types::{
     R_RISCV_TLSDESC_ADD_LO12, R_RISCV_TLSDESC_CALL, R_RISCV_TLSDESC_HI20,
     R_RISCV_TLSDESC_LOAD_LO12, R_RISCV_TPREL_ADD, R_RISCV_TPREL_HI20, R_RISCV_TPREL_LO12_I,
     R_RISCV_TPREL_LO12_S, R_X86_64_32, R_X86_64_32S, R_X86_64_64, R_X86_64_DTPOFF32,
-    R_X86_64_DTPOFF64, R_X86_64_NONE, R_X86_64_PC32, R_X86_64_PC64, SHF_ALLOC, SHF_COMPRESSED,
-    SHF_EXECINSTR, SHF_MERGE, SHT_CREL, SHT_GROUP, SHT_NOBITS, SHT_NOTE, SHT_PROGBITS, SHT_REL,
-    SHT_RELA, SHT_STRTAB, SHT_SYMTAB,
+    R_X86_64_DTPOFF64, R_X86_64_NONE, R_X86_64_PC32, R_X86_64_PC64, R_X86_64_SIZE32,
+    R_X86_64_SIZE64, SHF_ALLOC, SHF_COMPRESSED, SHF_EXECINSTR, SHF_MERGE, SHT_CREL, SHT_GROUP,
+    SHT_NOBITS, SHT_NOTE, SHT_PROGBITS, SHT_REL, SHT_RELA, SHT_STRTAB, SHT_SYMTAB,
 };
 
 use bald_binary_read::read_u64_le as rd_u64;
@@ -132,6 +132,16 @@ pub fn relocation_windows(
     section_len: usize,
     alloc: bool,
 ) -> Option<Vec<(usize, usize)>> {
+    relocation_windows_tracking(arch, records, section_len, alloc, &mut false)
+}
+
+fn relocation_windows_tracking(
+    arch: Arch,
+    records: &[u8],
+    section_len: usize,
+    alloc: bool,
+    size_relocations: &mut bool,
+) -> Option<Vec<(usize, usize)>> {
     let records = records.as_chunks::<24>().0;
     windows_of(
         arch,
@@ -144,6 +154,7 @@ pub fn relocation_windows(
         }),
         section_len,
         alloc,
+        size_relocations,
     )
 }
 
@@ -153,10 +164,13 @@ fn windows_of(
     relocations: impl ExactSizeIterator<Item = Option<(u64, u32, u64)>>,
     section_len: usize,
     alloc: bool,
+    size_relocations: &mut bool,
 ) -> Option<Vec<(usize, usize)>> {
     let mut windows = Vec::with_capacity(relocations.len());
     for relocation in relocations {
         let (offset, rtype, addend) = relocation?;
+        *size_relocations |=
+            arch == Arch::X86_64 && matches!(rtype, R_X86_64_SIZE32 | R_X86_64_SIZE64);
         let offset = usize::try_from(offset).ok()?;
         if alloc && arch == Arch::Riscv64 && rtype == R_RISCV_ALIGN {
             let end = usize::try_from(addend)
@@ -313,7 +327,8 @@ pub struct FdeRec {
 pub struct EhFp {
     pub shndx: SectionId,
     /// Hash over the record STRUCTURE — kind, offset, and length of every
-    /// record — plus each CIE's full bytes. FDE bodies may drift freely
+    /// record, each FDE's CIE pointer, and each CIE's full bytes. FDE bodies
+    /// may drift freely
     /// (pc_range, CFI advance deltas, padding): the patch copies them
     /// wholesale and restores the linker-written fields. Anything
     /// structural must be byte-stable or the section is opaque.
@@ -350,7 +365,10 @@ pub fn eh_records(sec: &[u8]) -> Option<EhRecords> {
         let in_off = u32::try_from(pos).ok()?;
         let record_len = u32::try_from(record.total_len()).ok()?;
         let is_cie = record.is_cie();
-        h = mix_bytes(h ^ (pos as u64) ^ ((end as u64) << 32), &[is_cie as u8]);
+        h = mix_bytes(
+            h ^ (pos as u64) ^ ((end as u64) << 32),
+            &record.bytes()[4..8],
+        );
         if is_cie {
             h = mix_bytes(h, record.bytes());
         } else {
@@ -368,11 +386,13 @@ pub fn eh_records(sec: &[u8]) -> Option<EhRecords> {
 
 pub struct Fingerprint {
     pub arch: Arch,
+    /// A symbol-size edit requires reapplying relocations across the link.
+    pub size_relocations: bool,
     pub shdr_hash: u64,
     pub strtab_hash: u64,
-    /// Symtab hash with every entry's st_size field zeroed: st_size is the
-    /// one symtab field a pure body edit changes (the function's size), so
-    /// it is compared per symbol instead.
+    /// Symtab hash excluding compact st_size values, compared per symbol.
+    /// Sizes exceeding u32 remain hashed because the compact table cannot
+    /// distinguish their full values.
     pub masked_symtab_hash: u64,
     /// Section index of the symtab, when the input has one.
     pub symtab_idx: Option<SectionId>,
@@ -501,6 +521,11 @@ fn fingerprint_keeping(
             for e in bytes_of(sec_range(i)?.body).as_chunks::<24>().0 {
                 h = mix_bytes(h, &e[0..16]); // name, info, other, shndx, value
                 let size = rd_u64(e, 16)?;
+                // Sizes beyond the compact table stay immutable: saturation
+                // must not hide edits to their full 64-bit values.
+                if size > u64::from(u32::MAX) {
+                    h = mix_bytes(h, &e[16..24]);
+                }
                 sym_sizes.push(size.min(u32::MAX as u64) as u32);
             }
             masked_symtab_hash = h;
@@ -537,6 +562,7 @@ fn fingerprint_keeping(
             }
         }
     }
+    let mut size_relocations = false;
     let mut secs = Vec::with_capacity(shnum);
     for (i, &rela_idx) in rela_for.iter().enumerate() {
         let sh = view.section(i)?;
@@ -576,12 +602,18 @@ fn fingerprint_keeping(
                 let pairs = relas
                     .iter()
                     .map(|r| Some((r.r_offset, r.r_info as u32, r.r_addend as u64)));
-                let windows = windows_of(arch, pairs, len, alloc)?;
+                let windows = windows_of(arch, pairs, len, alloc, &mut size_relocations)?;
                 rela = keep_decoded.then(|| RelaRecords::from_crel(&relas));
                 windows
             } else {
                 rela = Some(RelaRecords::File(table.body));
-                relocation_windows(arch, bytes_of(table.body), len, alloc)?
+                relocation_windows_tracking(
+                    arch,
+                    bytes_of(table.body),
+                    len,
+                    alloc,
+                    &mut size_relocations,
+                )?
             };
             let mut h = FNV_OFFSET;
             for (lo, hi) in windows {
@@ -648,6 +680,7 @@ fn fingerprint_keeping(
     }
     let aggregate_hash = aggregate_hash(&secs, |i| secs[i].check == SectionCheck::Aggregate);
     Some(Fingerprint {
+        size_relocations,
         aggregate_hash,
         arch,
         shdr_hash: sh,

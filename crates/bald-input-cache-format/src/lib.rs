@@ -21,6 +21,7 @@ const MAGIC: &[u8; 8] = b"BALDHCD\0";
 /// blob offset, [80..88] notes blob len, [88..96] build-id descriptor
 /// offset in the output, [96..100] its length, [100..101] its kind,
 /// [101..102] incremental mode, [102..103] recent fast-relink hint,
+/// [103..104] symbol-size relocations present,
 /// [104..112] linker identity (see `exe_identity`), [112..120] command
 /// identity with direct input paths replaced by positional markers,
 /// [120..200] the output's identity: size, mtime_ns, ctime_ns, ino, dev,
@@ -53,6 +54,7 @@ const HEADER_BUILD_ID_KIND: usize = 100; // 0 = none, 1 = content hash, 2 = expl
 const HEADER_EXE_ID: usize = 104;
 const HEADER_RENAME_ARGS: usize = 112;
 const HEADER_INCREMENTAL: usize = 101; // layout had --incremental slack
+const HEADER_SIZE_RELOCATIONS: usize = 103;
 const HEADER_RECENT_RELINK: usize = 102; // repeated-warm routing hint
 /// The NH key material sits right after the header: the cached confirm
 /// hashes are functions of these keys, so a warm run installs them into its
@@ -247,6 +249,7 @@ pub struct CacheHeader {
     pub build_id_kind: u8,
     pub incremental: bool,
     pub recent_relink: bool,
+    pub size_relocations: bool,
 }
 
 impl CacheHeader {
@@ -286,6 +289,7 @@ impl CacheHeader {
             build_id_kind: data[HEADER_BUILD_ID_KIND],
             incremental: data[HEADER_INCREMENTAL] != 0,
             recent_relink: data[HEADER_RECENT_RELINK] != 0,
+            size_relocations: data[HEADER_SIZE_RELOCATIONS] != 0,
         };
         (Self::data_offset(header.entry_count)? <= data.len()).then_some(header)
     }
@@ -316,6 +320,7 @@ impl CacheHeader {
         data[HEADER_BUILD_ID_KIND] = self.build_id_kind;
         data[HEADER_INCREMENTAL] = self.incremental as u8;
         data[HEADER_RECENT_RELINK] = self.recent_relink as u8;
+        data[HEADER_SIZE_RELOCATIONS] = self.size_relocations as u8;
         put_u64(data, HEADER_EXE_ID, exe_identity());
         for (i, key) in name_hash_keys.words().iter().enumerate() {
             put_u64(data, HEADER_LEN + i * 8, *key);
@@ -642,6 +647,7 @@ pub struct Loaded<'link> {
     pub bid_kind: u8,
     pub incremental: bool,
     pub recent_relink: bool,
+    pub size_relocations: bool,
 }
 
 impl Loaded<'_> {
@@ -841,6 +847,7 @@ pub fn load<'link>(storage: &'link LinkStorage, path: &Path) -> Option<Loaded<'l
         bid_kind: header.build_id_kind,
         incremental: header.incremental,
         recent_relink: header.recent_relink,
+        size_relocations: header.size_relocations,
     })
 }
 
@@ -908,6 +915,7 @@ mod wire_format_tests {
             build_id_kind: 1,
             incremental: true,
             recent_relink: false,
+            size_relocations: true,
         };
         header.encode_into(keys, &mut data);
         let entry = CacheEntryRecord {

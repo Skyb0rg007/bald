@@ -65,6 +65,15 @@ pub fn fast_relink<'arg>(
     let Some(loaded) = cache.loaded() else {
         return FastVerdict::Full(FastRelinkMiss::CacheUnavailable);
     };
+    // A size relocation in any object may name a resized definition in
+    // another. Window restoration cannot update its old applied value.
+    if loaded.size_relocations
+        && patch_files
+            .iter()
+            .any(|file| !file.symsize_commits.is_empty())
+    {
+        return FastVerdict::Full(FastRelinkMiss::PatchProofFailed);
+    }
     FastVerdict::Patch(FastPatchPlan {
         output: PatchPlan {
             files: patch_files,
