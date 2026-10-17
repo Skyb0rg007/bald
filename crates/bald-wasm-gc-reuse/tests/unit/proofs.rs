@@ -121,6 +121,7 @@ fn relocation_positions_addends_and_non_type_encoding_changes_preserve_edges() {
 #[test]
 fn changed_targets_type_to_symbol_and_ordered_edges_invalidate_the_closure() {
     let original = proof(&fixture());
+    let mut seen = BTreeSet::new();
     for records in [
         vec![
             Reloc {
@@ -167,7 +168,12 @@ fn changed_targets_type_to_symbol_and_ordered_edges_invalidate_the_closure() {
     ] {
         let mut object = fixture();
         object.relocations = Wide::finish(records);
-        assert_ne!(original, proof(&object));
+        let current = proof(&object);
+        assert_ne!(original, current);
+        assert!(
+            seen.insert(current),
+            "edge order and multiplicity must remain distinct"
+        );
     }
 }
 #[test]
