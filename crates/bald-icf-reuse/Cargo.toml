@@ -3,6 +3,7 @@ name = "bald-icf-reuse"
 version.workspace = true
 edition.workspace = true
 [dependencies]
+bald-icf-relocations = { path = "../bald-icf-relocations" }
 bald-icf-candidates = { path = "../bald-icf-candidates" }
 bald-elf-abi = { path = "../bald-elf-abi" }
 serde = { version = "1", features = ["derive"] }

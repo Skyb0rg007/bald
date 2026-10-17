@@ -40,7 +40,9 @@ pub fn plan_with_security_timed<'a>(
     let gc_key = icf.reuse.zip(gc).map(|(_, options)| {
         bald_pe_section_reuse::key(
             objects,
+            &comdat_info,
             &comdat_kept,
+            None,
             format!("{options:?}").as_bytes(),
             false,
         )
@@ -76,7 +78,9 @@ pub fn plan_with_security_timed<'a>(
         let key = icf.reuse.map(|_| {
             bald_pe_section_reuse::key(
                 objects,
+                &comdat_info,
                 &comdat_kept,
+                unique.as_deref(),
                 format!(
                     "{:?}|{:?}|{}|{:?}",
                     icf.mode, icf.exports, icf.export_all, icf.filter

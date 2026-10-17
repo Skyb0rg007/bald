@@ -147,10 +147,12 @@ pub fn run<'link>(
         && resolve.defsym_aliases.is_empty()
         && resolve.just_symbols.is_empty();
     let just_symbols = load_just_symbols(input_context, resolve.just_symbols)?;
-    let gc_plan = gc
-        .enabled
-        .then(|| bald_elf_gc_reuse::Plan::open(input_context.cache_read(), files, &discarded))
-        .flatten();
+    let gc_plan = match &gc_work {
+        GcWork::Ready(pre) if gc.enabled => {
+            bald_elf_gc_reuse::Plan::open(input_context.cache_read(), files, &discarded, pre)
+        }
+        _ => None,
+    };
     let retained_gc = gc_plan.as_ref().and_then(|plan| plan.load(files));
     let mut script_symbols = resolve
         .script

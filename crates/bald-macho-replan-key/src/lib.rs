@@ -1,5 +1,5 @@
 //! Proof of the bindings and object-address geometry consumed by a Mach-O atom.
-use bald_macho_core::{Arch, Placement};
+use bald_macho_core::{Arch, ImportRef, Placement, import_ref_kind, is_tlvp_reloc};
 use bald_macho_ids::{AtomId, InputSectionId, InputSymbolId, ObjectId, SymbolId};
 use bald_macho_reloc::RelocContext;
 use bald_macho_reloc_target::{RelocTargetContext, own_reloc_target, reloc_target};
@@ -29,9 +29,9 @@ pub fn proof(
     // header and key order for the common PC-relative case.
     let site_dependent = sec.relocs.iter().any(|&r| uses_output_site(arch, r));
     key.bytes(if site_dependent {
-        b"macho-atom-v5"
+        b"macho-atom-v7"
     } else {
-        b"macho-atom-v6"
+        b"macho-atom-v8"
     });
     for (relocation, section, offset, writes) in
         c.thunks.dependencies(AtomId::new(oi, si), sec.relocs.len())
@@ -131,18 +131,24 @@ pub fn proof(
             let input = InputSymbolId::new(oi, id);
             let name = c.object_names.get(input);
             key.word(c.imports.names.contains(&name) as u64);
-            for map in [
-                &c.imports.stub,
-                &c.imports.weak_stub,
-                &c.imports.objc_stub,
-                &c.imports.got,
-                &c.imports.tlv,
-                &c.imports.local_got,
-            ] {
-                key.optional(map.get(&name).copied().map(address));
+            match import_ref_kind(arch, r.r_type()) {
+                Some(ImportRef::Call) => {
+                    for map in [&c.imports.stub, &c.imports.weak_stub, &c.imports.objc_stub] {
+                        key.optional(map.get(&name).copied().map(address));
+                    }
+                }
+                Some(ImportRef::Got) => {
+                    for map in [&c.imports.got, &c.imports.local_got] {
+                        key.optional(map.get(&name).copied().map(address));
+                    }
+                    key.optional(c.imports.local_got_symbol.get(&input).copied().map(address));
+                }
+                None if is_tlvp_reloc(arch, r.r_type()) => {
+                    key.optional(c.imports.tlv.get(&name).copied().map(address));
+                    key.optional(c.imports.tlv_symbol.get(&input).copied().map(address));
+                }
+                None => {}
             }
-            key.optional(c.imports.local_got_symbol.get(&input).copied().map(address));
-            key.optional(c.imports.tlv_symbol.get(&input).copied().map(address));
         }
     }
     Some(Proof(key.finish()))

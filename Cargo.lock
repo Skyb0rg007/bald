@@ -1243,6 +1243,7 @@ dependencies = [
 name = "bald-elf-gc-reuse"
 version = "0.1.0"
 dependencies = [
+ "bald-gc-pre",
  "bald-input-cache-state",
  "bald-input-types",
  "bald-layout-merge-types",
@@ -1928,6 +1929,7 @@ dependencies = [
  "bald-elf-abi",
  "bald-elf-types",
  "bald-icf-candidates",
+ "bald-icf-relocations",
  "bald-icf-types",
  "bald-input-types",
  "bald-relink-reuse",
@@ -8003,6 +8005,9 @@ name = "bald-pe-section-reuse"
 version = "0.1.0"
 dependencies = [
  "bald-coff",
+ "bald-coff-types",
+ "bald-pe-comdat",
+ "bald-pe-icf-candidates",
  "bald-pe-write-types",
  "bald-relink-reuse",
  "bytemuck",
