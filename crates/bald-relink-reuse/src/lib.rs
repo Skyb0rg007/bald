@@ -304,9 +304,34 @@ impl Session {
     pub fn save(&self) {
         self.save_retaining_previous(true);
     }
-    /// Save only this generation's results, bounding large-payload histories.
+    /// Save only this generation without copying large payloads into a buffer.
     pub fn save_current(&self) {
-        self.save_retaining_previous(false);
+        use std::io::{BufWriter, Write};
+        use twox_hash::xxhash3_128::{DEFAULT_SECRET_LENGTH, RawHasher, SecretBuffer};
+        let next = self.next.lock().unwrap_or_else(|e| e.into_inner());
+        let secret = SecretBuffer::with_seed(0, [0; DEFAULT_SECRET_LENGTH])
+            .expect("fixed default secret length");
+        let mut digest = RawHasher::new(secret);
+        digest.write(&self.engine);
+        for (key, value) in next.iter() {
+            digest.write(key);
+            digest.write(&(value.len() as u64).to_le_bytes());
+            digest.write(value);
+        }
+        let mut header = [0; 40];
+        header[..8].copy_from_slice(b"BRUSE002");
+        header[8..24].copy_from_slice(&digest.finish_128().to_le_bytes());
+        header[24..].copy_from_slice(&self.engine);
+        let _ = bald_output_retain::side::save_with(&self.path, |file| {
+            let mut out = BufWriter::with_capacity(65536, file);
+            out.write_all(&header)?;
+            for (key, value) in next.iter() {
+                out.write_all(key)?;
+                out.write_all(&(value.len() as u64).to_le_bytes())?;
+                out.write_all(value)?;
+            }
+            out.flush()
+        });
     }
     fn save_retaining_previous(&self, retain_previous: bool) {
         let mut next = self.next.lock().unwrap_or_else(|e| e.into_inner());

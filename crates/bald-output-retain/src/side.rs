@@ -121,13 +121,21 @@ fn path_proof(path: &Path, required: bool) -> Option<Vec<u8>> {
 }
 
 pub fn save_bytes(path: &Path, bytes: &[u8]) -> Option<()> {
+    save_with(path, |file| file.write_all(bytes))
+}
+
+/// Publish a streamed record atomically, leaving the previous file on error.
+pub fn save_with(
+    path: &Path,
+    write: impl FnOnce(&mut std::fs::File) -> std::io::Result<()>,
+) -> Option<()> {
     let parent = path
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or(Path::new("."));
     std::fs::create_dir_all(parent).ok()?;
     let mut file = tempfile::NamedTempFile::new_in(parent).ok()?;
-    file.write_all(bytes).ok()?;
+    write(file.as_file_mut()).ok()?;
     file.persist(path).ok()?;
     Some(())
 }
@@ -146,6 +154,23 @@ pub fn read_bounded(path: &Path, maximum: usize) -> Option<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::{SideOutputs, output_proof};
+    #[test]
+    fn a_failed_stream_does_not_replace_the_previous_record() {
+        use std::io::Write;
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("record");
+        std::fs::write(&path, b"previous").unwrap();
+        assert!(
+            super::save_with(&path, |file| {
+                file.write_all(b"incomplete")?;
+                Err(std::io::Error::other("interrupted record"))
+            })
+            .is_none()
+        );
+        assert_eq!(std::fs::read(&path).unwrap(), b"previous");
+        assert_eq!(std::fs::read_dir(directory.path()).unwrap().count(), 1);
+    }
+
     #[test]
     fn a_replayed_map_refresh_cannot_certify_someone_elses_bytes() {
         let directory = tempfile::tempdir().unwrap();
