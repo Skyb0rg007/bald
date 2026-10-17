@@ -15,21 +15,23 @@ pub fn field(
     record: RelocationInfo,
     reuse: Option<&Session>,
 ) -> RelocationInfo {
-    let mut key = Key::default();
-    key.bytes(b"macho-partial-field-v1");
-    key.bytes(bytes);
-    key.bytes(bytemuck::bytes_of(&record));
-    for v in [
-        target_delta,
-        self_delta,
-        subtract as u64,
-        pcrel as u64,
-        arch as u64,
-    ] {
-        key.word(v);
-    }
-    let key = key.finish();
-    if let Some(reuse) = reuse
+    let key = reuse.map(|_| {
+        let mut key = Key::default();
+        key.bytes(b"macho-partial-field-v1");
+        key.bytes(bytes);
+        key.bytes(bytemuck::bytes_of(&record));
+        for v in [
+            target_delta,
+            self_delta,
+            subtract as u64,
+            pcrel as u64,
+            arch as u64,
+        ] {
+            key.word(v);
+        }
+        key.finish()
+    });
+    if let Some((reuse, key)) = reuse.zip(key)
         && let Some(saved) = reuse.probe(key)
         && saved.len() == bytes.len() + 8
     {
@@ -52,7 +54,7 @@ pub fn field(
         value
     };
     bytes.copy_from_slice(&value.to_le_bytes()[..bytes.len()]);
-    if let Some(reuse) = reuse {
+    if let Some((reuse, key)) = reuse.zip(key) {
         let mut saved = bytes.to_vec();
         saved.extend_from_slice(bytemuck::bytes_of(&record));
         reuse.record(key, &saved);
@@ -65,13 +67,15 @@ pub fn external(
     address: i32,
     reuse: Option<&Session>,
 ) -> RelocationInfo {
-    let mut key = Key::default();
-    key.bytes(b"macho-partial-extern-v1");
-    key.bytes(bytemuck::bytes_of(&source));
-    key.word(symbol as u64);
-    key.word(address as u64);
-    let key = key.finish();
-    if let Some(reuse) = reuse
+    let key = reuse.map(|_| {
+        let mut key = Key::default();
+        key.bytes(b"macho-partial-extern-v1");
+        key.bytes(bytemuck::bytes_of(&source));
+        key.word(symbol as u64);
+        key.word(address as u64);
+        key.finish()
+    });
+    if let Some((reuse, key)) = reuse.zip(key)
         && let Some(saved) = reuse.probe(key)
         && saved.len() == 8
     {
@@ -83,7 +87,7 @@ pub fn external(
         r_address: address,
         r_info: (source.r_info & 0xff00_0000) | symbol,
     };
-    if let Some(reuse) = reuse {
+    if let Some((reuse, key)) = reuse.zip(key) {
         reuse.record(key, bytemuck::bytes_of(&record));
     }
     record

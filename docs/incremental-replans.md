@@ -209,3 +209,11 @@ in the dependency key. Cache-disabled links bypass retained-source snapshots.
 The bounded result-store writer reserves its known final size and encodes its
 framing and payload into one buffer, avoiding growth copies and a second payload
 copy. Performance-policy thresholds are unchanged.
+
+Partial Wasm relocation reuse proves mapped output indices and the operands
+consumed by each form. Ordinary data references do not depend on their source
+address; TLS references prove segment-relative offsets, and local-relative
+fields prove the target/source displacement. Equivalent segment and symbol
+coordinates can retain a result while checked address-overflow states remain
+distinct. Current symbol and relocation tables are still emitted from the new
+plan. Cache-disabled ELF and Mach-O partial links skip cache-key construction.
