@@ -9,6 +9,13 @@ fn checked(output: Output) -> String {
     );
     String::from_utf8(output.stderr).unwrap()
 }
+fn relocated_hits(log: &str) -> usize {
+    log.split(" bytes; ")
+        .nth(1)
+        .and_then(|tail| tail.split_whitespace().next())
+        .and_then(|value| value.parse().ok())
+        .unwrap_or(0)
+}
 fn compile(dir: &Path, triple: &str, file: &str, source: &str) {
     let input = dir.join(format!("{file}.c"));
     std::fs::write(&input, source).unwrap();
@@ -394,6 +401,85 @@ fn wasm_archive_gc_and_metadata_reuse_while_compressed_code_changes() {
 }
 
 #[test]
+fn wasm_reports_and_replaced_outputs_retain_independent_transforms() {
+    for partial in [false, true] {
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path();
+        std::fs::create_dir(dir.join("scratch")).unwrap();
+        compile(
+            dir,
+            "wasm32",
+            "fixed",
+            "volatile int fixed_value=7; int fixed(void){return fixed_value;}",
+        );
+        let link = |scratch| {
+            let mut command = Command::new(env!("CARGO_BIN_EXE_bald"));
+            command.current_dir(dir).args([
+                "--wasm",
+                "--stats",
+                "--incremental",
+                "--print-map",
+                "fixed.o",
+                "edit.o",
+                "-o",
+                if scratch {
+                    "scratch/out.wasm"
+                } else {
+                    "out.wasm"
+                },
+            ]);
+            if partial {
+                command.arg("-r");
+            } else {
+                command.args(["--no-entry", "--export=edit"]);
+            }
+            command.env(
+                "BALD_CACHE",
+                if scratch {
+                    "0".into()
+                } else {
+                    dir.join("cache").into_os_string()
+                },
+            );
+            let output = command.output().unwrap();
+            let report = String::from_utf8(output.stdout.clone()).unwrap();
+            let log = checked(output);
+            assert!(report.contains("fixed_value"), "{report}\n{log}");
+            assert!(report.contains("edit"), "{report}\n{log}");
+            (log, report)
+        };
+        for (index, value) in [2, 3, 4, 2].into_iter().enumerate() {
+            compile(
+                dir,
+                "wasm32",
+                "edit",
+                &format!("int fixed(void); int edit(void){{return fixed()+{value};}}"),
+            );
+            if index == 2 {
+                std::fs::write(dir.join("out.wasm"), b"externally replaced image").unwrap();
+            } else if index == 3 {
+                std::fs::remove_file(dir.join("out.wasm")).unwrap();
+            }
+            let (log, report) = link(false);
+            if index > 0 {
+                assert!(relocated_hits(&log) > 0, "partial={partial}: {log}");
+                assert!(
+                    log.contains("incremental name-metadata: reused 1 groups"),
+                    "{log}"
+                );
+            }
+            let (_, fresh_report) = link(true);
+            assert_eq!(report, fresh_report, "partial={partial}");
+            assert!(
+                std::fs::read(dir.join("out.wasm")).unwrap()
+                    == std::fs::read(dir.join("scratch/out.wasm")).unwrap(),
+                "partial={partial}: {log}"
+            );
+        }
+    }
+}
+
+#[test]
 fn pe_and_macho_gc_and_folding_plans_match_fresh_links_after_body_edits() {
     for (triple, macho) in [
         ("x86_64-pc-windows-msvc", false),
@@ -516,7 +602,12 @@ fn pe_and_macho_gc_and_folding_plans_match_fresh_links_after_body_edits() {
 fn wasm_bitcode_archive_order_reuses_current_generated_symbols() {
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();
-    compile(dir, "wasm32", "fixed", "int fixed(void){return 7;}");
+    compile(
+        dir,
+        "wasm32",
+        "fixed",
+        "volatile int fixed_value=7; int fixed(void){return fixed_value;}",
+    );
     std::fs::create_dir(dir.join("scratch")).unwrap();
     let link = |scratch| {
         let mut command = Command::new(env!("CARGO_BIN_EXE_bald"));
@@ -585,6 +676,11 @@ fn wasm_bitcode_archive_order_reuses_current_generated_symbols() {
         let log = link(false);
         if index > 0 {
             assert!(log.contains("incremental gc: reused 1 groups"), "{log}");
+            assert!(
+                log.contains("incremental name-metadata: reused 1 groups"),
+                "{log}"
+            );
+            assert!(relocated_hits(&log) > 0, "{log}");
             let reused = log
                 .split("incremental archive-order: reused ")
                 .nth(1)

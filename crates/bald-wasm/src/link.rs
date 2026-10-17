@@ -52,7 +52,10 @@ pub fn link(
         return Ok(());
     }
     let mut planned_opts = opts.clone();
-    planned_opts.replan = bald_relink_reuse::Session::open(cache.commit().read(), "wasm");
+    // Every retained transform and planner proves its current inputs. Reports,
+    // LTO and an externally replaced image must still run, but none invalidates
+    // these independent derived results.
+    planned_opts.replan = bald_relink_reuse::Session::open_proven(cache.commit().read(), "wasm");
     planned_opts.archive_order_reuse =
         bald_relink_reuse::Session::open_proven(cache.commit().read(), "wasm-archive-order");
     let opts = &planned_opts;
