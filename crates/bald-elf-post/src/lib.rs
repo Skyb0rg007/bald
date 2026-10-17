@@ -374,7 +374,7 @@ pub fn post_process_debug(
         .with_context(|| format!("cannot re-read {} to post-process it", output.display()))?;
     let mut rewritten = false;
     if args.diagnostics.debug_names
-        && let Some(merged) = names::merge(&image, args)?
+        && let Some(merged) = names::merge(&image, args, (cache, stats))?
     {
         image = merged;
         rewritten = true;

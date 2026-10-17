@@ -745,9 +745,14 @@ name = "bald-debug-compress"
 version = "0.1.0"
 dependencies = [
  "adler2",
+ "bald-env",
+ "bald-input-cache-state",
+ "bald-input-storage",
+ "bald-relink-reuse",
  "miniz_oxide",
  "rayon",
  "ruzstd",
+ "tempfile",
 ]
 
 [[package]]
@@ -6555,6 +6560,7 @@ dependencies = [
  "anyhow",
  "bald-debug-compress",
  "bald-elf-types",
+ "bald-input-cache-state",
  "rayon",
 ]
 

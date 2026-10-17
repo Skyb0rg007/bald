@@ -654,6 +654,10 @@ their own sections below.
   `-z dead-reloc-in-nonalloc=GLOB=VALUE` picks the value for the non-allocated
   sections GLOB matches (the last matching rule wins; a 32-bit field holds
   the value truncated), as in lld.
+- Both compression options work under `--incremental`, including `-r`.
+  Structural relinks reuse unchanged compression shards by their fully
+  relocated contents and codec settings. Changed shards are recompressed;
+  ELF compression headers and section geometry are rebuilt.
 - `--debug-names` merges compiler-provided DWARF 5 `.debug_names`
   indexes, coalescing names and abbreviations, rebasing CU indices (and
   widening their fields), and updating parent-entry references. It works

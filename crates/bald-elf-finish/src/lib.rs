@@ -46,9 +46,7 @@ pub fn finish_link_expanded<'link>(
         mut layout_prepopulate,
         write_workers: link_write_workers,
     } = prepared;
-    // Every downstream FileId/DsoId conversion is deliberately unchecked in
-    // hot loops. Establish their shared collection bounds once, after archive
-    // extraction has finalized both lists and before any parallel link phase.
+    // Prove compact-ID bounds after extraction, before unchecked hot loops.
     u32::try_from(files.len()).context("too many regular input files")?;
     u32::try_from(dsos.len()).context("too many shared-object inputs")?;
     validate_elf_id_capacities(
@@ -485,6 +483,7 @@ pub fn finish_link_expanded<'link>(
             bald_output_rel::RelocatableOutput {
                 cache: input_context.cache_read(),
                 stats: args.common.stats,
+                compression_reuse: args.elf.linking.incremental,
                 path: &args.common.output,
                 compress: compress.then_some(&scheme as &bald_output_rel_compress::Scheme<'_>),
                 transaction: output_transaction,
@@ -723,9 +722,8 @@ pub fn finish_link_expanded<'link>(
             },
         },
     )?;
-    // Debug compression is the only post-layout operation that mutates
-    // section geometry. Build blobs from an immutable snapshot, then expose
-    // only the three fields the commit step rewrites.
+    // Build compressed blobs from immutable layout before committing the
+    // three section-geometry fields that compression rewrites.
     let debug_blobs = if opts.sections.compress_debug == Default::default()
         && opts.sections.compress_sections.is_empty()
     {
@@ -748,6 +746,11 @@ pub fn finish_link_expanded<'link>(
             },
             opts.sections.compress_debug,
             &opts.sections.compress_sections,
+            (
+                input_context.cache_read(),
+                args.common.stats,
+                args.elf.linking.incremental,
+            ),
         )?;
         bald_output_build::apply_compressed_sections(
             &blobs,
@@ -809,8 +812,7 @@ pub fn finish_link_expanded<'link>(
             args.common.stats,
         )
     };
-    // Pubnames omitted from the output are read from the inputs while the
-    // image is written; they need only final symbol values.
+    // Read omitted input pubnames beside the writer using final symbol values.
     let collect_pubs = || {
         bald_elf_link_options::omit_gnu_pubnames(args, arch)
             .then(|| {
@@ -877,10 +879,8 @@ pub fn finish_link_expanded<'link>(
         plugin.cleanup()?;
         timer.phase("lto-cleanup");
     }
-    // The executable's one-link process uses exit as its bulk reclamation
-    // boundary: walking thousands of per-file heap objects before notifying
-    // the fork parent is measurable. Embedded/reusable callers select normal
-    // scoped storage instead and therefore destroy these structures here.
+    // One-shot processes reclaim at exit; embedded callers destroy these
+    // structures here. Per-file heap teardown delays fork-parent notification.
     if input_context.storage().is_one_shot() {
         let _retained_link = ProcessLifetime::new((files, dsos, resolution, discarded, layout));
     }

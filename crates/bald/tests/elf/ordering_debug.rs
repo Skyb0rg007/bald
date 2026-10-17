@@ -2069,6 +2069,7 @@ fn debug_names_combine_with_gdb_indexes_and_refresh_after_symbol_edits() {
             let symbols = t.path("combined.debug");
             let mut link = Command::new(env!("CARGO_BIN_EXE_bald"));
             link.args([
+                "--incremental",
                 "--debug-names",
                 "--gdb-index",
                 "--compress-debug-sections=zlib",

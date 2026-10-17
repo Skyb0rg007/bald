@@ -83,6 +83,32 @@ pub fn compress(
     image: &[u8],
     scheme: impl Fn(&[u8]) -> Option<u32> + Sync,
 ) -> Result<Option<Vec<u8>>> {
+    compress_impl(
+        image,
+        &scheme,
+        &bald_debug_compress::reuse::Cache::disabled(),
+    )
+}
+
+pub fn cached(
+    image: &[u8],
+    scheme: &Scheme<'_>,
+    cache: (bald_input_cache_state::CacheRead<'_>, bool, bool),
+) -> Result<Option<Vec<u8>>> {
+    let compression = bald_debug_compress::reuse::Cache::new(
+        cache.0,
+        cache.1,
+        "elf-partial-compression",
+        cache.2,
+    );
+    compress_impl(image, scheme, &compression)
+}
+
+fn compress_impl(
+    image: &[u8],
+    scheme: &Scheme<'_>,
+    compression: &bald_debug_compress::reuse::Cache,
+) -> Result<Option<Vec<u8>>> {
     if image.len() < 0x34 || image[..4] != *b"\x7fELF" {
         bail!("relocatable output is not an ELF file");
     }
@@ -149,9 +175,9 @@ pub fn compress(
             };
             let data = contents(section)?;
             let stream = if ch_type == bald_elf_types::ELFCOMPRESS_ZSTD {
-                bald_debug_compress::zstd(data)
+                compression.zstd(data)
             } else {
-                bald_debug_compress::zlib(data, ZLIB_LEVEL)
+                compression.zlib(data, ZLIB_LEVEL)
             };
             // Elf64_Chdr: type, reserved, size, alignment; Elf32_Chdr has
             // no reserved word.

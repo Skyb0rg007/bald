@@ -364,6 +364,7 @@ fn layout_output(
 pub struct RelocatableOutput<'a, 'cache> {
     pub cache: bald_input_cache_state::CacheRead<'cache>,
     pub stats: bool,
+    pub compression_reuse: bool,
     pub path: &'a Path,
     /// `--compress-debug-sections`/`--compress-sections`: the
     /// `ELFCOMPRESS_*` type for a section name, if it is to be compressed.
@@ -852,6 +853,7 @@ pub fn write<'link>(
 ) -> Result<()> {
     let reuse = bald_relink_reuse::Session::open_derived(output.cache, "elf-partial");
     let stats = output.stats;
+    let compression_cache = (output.cache, output.stats, output.compression_reuse);
     let (symbols, options) = (output.script_symbols, output.symbols);
     let mut plan = plan_relocatable(
         storage,
@@ -914,7 +916,7 @@ pub fn write<'link>(
     }
     bald_output_rel_metadata::finish_build_id(bin, &layout.sections, note_offsets, &mut output)?;
     if let Some(image) = compress
-        .map(|scheme| bald_output_rel_compress::compress(&output, scheme))
+        .map(|scheme| bald_output_rel_compress::cached(&output, scheme, compression_cache))
         .transpose()?
         .flatten()
     {

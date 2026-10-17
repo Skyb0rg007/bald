@@ -295,14 +295,28 @@ impl Session {
         }
         self.keep(key, Arc::from(bytes));
     }
+    /// Retain an already-owned result without copying its payload again.
+    pub fn record_shared(&self, key: [u8; 16], bytes: Arc<[u8]>) {
+        if bytes.len() <= LIMIT - 64 {
+            self.keep(key, bytes);
+        }
+    }
     pub fn save(&self) {
+        self.save_retaining_previous(true);
+    }
+    /// Save only this generation's results, bounding large-payload histories.
+    pub fn save_current(&self) {
+        self.save_retaining_previous(false);
+    }
+    fn save_retaining_previous(&self, retain_previous: bool) {
         let mut next = self.next.lock().unwrap_or_else(|e| e.into_inner());
         let mut size = next
             .values()
             .map(|bytes| bytes.len().saturating_add(24))
             .sum::<usize>();
         for (key, bytes) in &self.previous {
-            if !next.contains_key(key)
+            if retain_previous
+                && !next.contains_key(key)
                 && bytes.len().saturating_add(24) <= LIMIT.saturating_sub(size).saturating_sub(40)
             {
                 size += bytes.len() + 24;

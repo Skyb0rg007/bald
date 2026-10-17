@@ -5,7 +5,11 @@ use bald_elf_section_table::format::Format;
 use bald_elf_types::{ELFCOMPRESS_ZLIB, ELFCOMPRESS_ZSTD, SHF_COMPRESSED};
 use bald_symbol_pattern::Pattern;
 
-pub(super) fn merge(image: &[u8], args: &ElfArgs) -> Result<Option<Vec<u8>>> {
+pub(super) fn merge(
+    image: &[u8],
+    args: &ElfArgs,
+    cache: (bald_input_cache_state::CacheRead<'_>, bool),
+) -> Result<Option<Vec<u8>>> {
     let Some(names) = super::debug_section(image, b".debug_names")? else {
         return Ok(None);
     };
@@ -21,18 +25,33 @@ pub(super) fn merge(image: &[u8], args: &ElfArgs) -> Result<Option<Vec<u8>>> {
             scheme = *selected;
         }
     }
-    let (body, flags, align) = compress(merged, scheme, format)?;
+    let compression = if scheme == DebugCompress::None {
+        bald_debug_compress::reuse::Cache::disabled()
+    } else {
+        bald_debug_compress::reuse::Cache::new(
+            cache.0,
+            cache.1,
+            "elf-debug-name-compression",
+            args.linking.incremental,
+        )
+    };
+    let (body, flags, align) = compress(merged, scheme, format, &compression)?;
     let mut image =
         bald_output_debug_split::add_section(image, &[b".debug_names"], b".debug_names", &body)?;
     bald_elf_section_table::set_section_metadata(&mut image, b".debug_names", flags, align)?;
     Ok(Some(image))
 }
 
-fn compress(bytes: Vec<u8>, scheme: DebugCompress, format: Format) -> Result<(Vec<u8>, u64, u64)> {
+fn compress(
+    bytes: Vec<u8>,
+    scheme: DebugCompress,
+    format: Format,
+    compression: &bald_debug_compress::reuse::Cache,
+) -> Result<(Vec<u8>, u64, u64)> {
     let stream = match scheme {
         DebugCompress::None => return Ok((bytes, 0, 4)),
-        DebugCompress::Zlib => bald_debug_compress::zlib(&bytes, 6),
-        DebugCompress::Zstd => bald_debug_compress::zstd(&bytes),
+        DebugCompress::Zlib => compression.zlib(&bytes, 6),
+        DebugCompress::Zstd => compression.zstd(&bytes),
     };
     let header = if format.is64 { 24 } else { 12 };
     if stream.len() + header >= bytes.len() {

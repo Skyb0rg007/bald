@@ -446,15 +446,14 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
         },
         call_graph_order: &args.elf.optimization.call_graph_order,
         print_symbol_order: args.elf.diagnostics.print_symbol_order.as_deref(),
-        // Not under -r (the output is re-linked; debug stays raw) nor
-        // --incremental (the patch path assumes fixed raw section slots).
-        compress_debug: if args.elf.output_kind.is_relocatable() || args.elf.linking.incremental {
+        // Partial links compress the finished image in their writer.
+        // Final incremental links rebuild blobs when their contents change.
+        compress_debug: if args.elf.output_kind.is_relocatable() {
             DebugCompress::None
         } else {
             args.elf.layout.compress_debug
         },
-        compress_sections: if args.elf.output_kind.is_relocatable() || args.elf.linking.incremental
-        {
+        compress_sections: if args.elf.output_kind.is_relocatable() {
             Vec::new()
         } else {
             args.elf

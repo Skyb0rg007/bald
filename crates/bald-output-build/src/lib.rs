@@ -57,7 +57,10 @@ pub fn compress_sections<'link>(
     layout: CompressionLayout<'_, 'link>,
     debug: bald_args_elf::DebugCompress,
     rules: &[(bald_symbol_pattern::Pattern, bald_args_elf::DebugCompress)],
+    cache: (cache::CacheRead<'_>, bool, bool),
 ) -> Result<Vec<DebugBlob>> {
+    let compression =
+        bald_debug_compress::reuse::Cache::new(cache.0, cache.1, "elf-compression", cache.2);
     // What to do with one output section: `--compress-debug-sections` speaks
     // for `.debug*`, and a later `--compress-sections` rule overrides it —
     // including with `none`, which is how a build compresses everything but
@@ -138,9 +141,9 @@ pub fn compress_sections<'link>(
             // Fixed shard boundaries and a fixed level keep the stream, and so
             // the whole link, byte-identical across runs and thread counts.
             let stream = if scheme == bald_args_elf::DebugCompress::Zstd {
-                bald_debug_compress::zstd(&scratch)
+                compression.zstd(&scratch)
             } else {
-                bald_debug_compress::zlib(&scratch, DEBUG_COMPRESS_LEVEL)
+                compression.zlib(&scratch, DEBUG_COMPRESS_LEVEL)
             };
             let chdr = Chdr {
                 ch_type,
