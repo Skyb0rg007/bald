@@ -41,7 +41,7 @@ fn prefix(input: &ResolvedInputs<'_, '_>) -> Option<[u8; 16]> {
     if input.opts.lto_adapter.index_only {
         return None;
     }
-    let mut key = Key::default();
+    let mut key = Key::with_capacity(512);
     key.bytes(b"wasm-archive-plan-v6");
     for (name, bytes) in input.lto.raw_inputs() {
         key.bytes(name.as_bytes());
@@ -124,7 +124,7 @@ fn prefix(input: &ResolvedInputs<'_, '_>) -> Option<[u8; 16]> {
     Some(key.finish())
 }
 fn members(prefix: [u8; 16], input: &ResolvedInputs<'_, '_>, precise: bool) -> [u8; 16] {
-    let mut key = Key::default();
+    let mut key = Key::with_capacity(64 + input.lazy.len().saturating_mul(64));
     key.bytes(&prefix);
     key.word(u64::from(precise));
     key.word(input.lazy.len() as u64);

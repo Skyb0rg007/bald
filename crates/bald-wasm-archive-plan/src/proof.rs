@@ -13,7 +13,7 @@ pub fn object(object: &bald_wasm_object::object::Object<'_>) -> Option<[u8; 16]>
     build(object.file, Some(calls))
 }
 fn build(bytes: &[u8], prepared: Option<Vec<usize>>) -> Option<[u8; 16]> {
-    let mut key = Key::default();
+    let mut key = Key::with_capacity(512);
     key.bytes(b"wasm-native-extraction-v3");
     let decode = prepared.is_none();
     let mut calls = prepared.unwrap_or_default();

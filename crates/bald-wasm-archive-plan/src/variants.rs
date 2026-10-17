@@ -10,7 +10,7 @@ fn variant(
     reads: &[usize],
     mut fact: impl FnMut(usize) -> Option<[u8; 16]>,
 ) -> Option<[u8; 16]> {
-    let mut key = Key::default();
+    let mut key = Key::with_capacity(64 + reads.len().saturating_mul(32));
     key.bytes(b"wasm-selected-native-v2");
     key.bytes(&base);
     key.word(reads.len() as u64);
@@ -59,7 +59,7 @@ pub fn record(
 ) -> [u8; 16] {
     // Store each result once. Exact and semantic keys retain only references,
     // so a large closure does not consume its payload budget twice.
-    let mut data = Key::default();
+    let mut data = Key::with_capacity(64);
     data.bytes(b"wasm-closure-value-v1");
     data.bytes(bytes);
     let data = data.finish();

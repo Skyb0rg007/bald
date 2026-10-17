@@ -15,6 +15,9 @@ fn hash(bytes: &[u8]) -> [u8; 16] {
 #[derive(Default)]
 pub struct Key(Vec<u8>);
 impl Key {
+    pub fn with_capacity(bytes: usize) -> Self {
+        Self(Vec::with_capacity(bytes))
+    }
     pub fn bytes(&mut self, bytes: &[u8]) {
         self.word(bytes.len() as u64);
         self.0.extend_from_slice(&hash(bytes));
