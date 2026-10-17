@@ -78,6 +78,7 @@ fn state_round_trips() {
                 ranges: vec![(0, 0x100, 0x40), (1, 8, 16)],
             },
         ],
+        guard_sources: None,
         pdata: Some((0, 24)),
         merges: vec![(b".CRT".to_vec(), 1)],
         groups: vec![b".rdata$reg".to_vec()],
@@ -113,11 +114,13 @@ fn state_round_trips() {
     decoded.add(name_key(b"new"), Resolved::Address(0x40));
     decoded.outputs[0].cursor += 8;
     decoded.code.retained.push(0xabcd);
+    decoded.guard_sources = Some([0x1000, 0, 0x2000, 0x3000]);
     let (at, tail) = decoded.tail();
     let mut spliced = encoded[..at].to_vec();
     spliced.extend_from_slice(&tail);
     let again = State::decode(&spliced).unwrap();
     assert_eq!(again.resolve(b"new"), Some(Resolved::Address(0x40)));
     assert_eq!(again.outputs[0].cursor, decoded.outputs[0].cursor);
+    assert_eq!(again.guard_sources, decoded.guard_sources);
     assert_eq!(again.encode(), decoded.encode());
 }

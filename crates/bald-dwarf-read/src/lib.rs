@@ -112,12 +112,23 @@ pub struct Abbrevs {
 }
 
 pub fn parse_abbrevs(section: &[u8], offset: u64) -> Result<Abbrevs> {
+    parse_abbrevs_traced(section, offset, |_, _| {})
+}
+/// Decode a table and report its consumed end and explicit terminator.
+/// The callback permits dependency proofs without rescanning the table.
+pub fn parse_abbrevs_traced(
+    section: &[u8],
+    offset: u64,
+    trace: impl FnOnce(usize, bool),
+) -> Result<Abbrevs> {
     let offset = usize::try_from(offset).context("DWARF abbreviation offset exceeds usize")?;
     let mut r = Reader::at(section, offset)?;
     let mut decls = rustc_hash::FxHashMap::default();
+    let mut terminated = false;
     while !r.done() {
         let code = r.uleb()?;
         if code == 0 {
+            terminated = true;
             break;
         }
         let _tag = r.uleb()?;
@@ -142,6 +153,7 @@ pub fn parse_abbrevs(section: &[u8], offset: u64) -> Result<Abbrevs> {
         }
         decls.insert(code, attrs);
     }
+    trace(r.bytes.position(), terminated);
     Ok(Abbrevs { decls })
 }
 

@@ -1,0 +1,11 @@
+[package]
+name = "bald-output-gdb-pub-reuse"
+version.workspace = true
+edition.workspace = true
+[dependencies]
+anyhow.workspace = true
+bald-binary-read = { path = "../bald-binary-read" }
+bald-output-gdb-symbols = { path = "../bald-output-gdb-symbols" }
+bald-relink-reuse = { path = "../bald-relink-reuse" }
+[lints]
+workspace = true

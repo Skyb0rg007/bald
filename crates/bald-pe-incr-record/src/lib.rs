@@ -3,9 +3,10 @@ use bald_coff::CoffObject;
 use bald_coff_types::{
     IMAGE_SCN_CNT_CODE, IMAGE_SCN_CNT_UNINITIALIZED_DATA, IMAGE_SYM_CLASS_EXTERNAL,
 };
+use bald_pe_incr_refs::policy::fixed_position;
 use bald_pe_incr_state::state::{
     FIXED_RUN, ObjectDetail, ObjectState, OutputState, Pinned, Resolved, SectionState, State,
-    fixed_position, name_key,
+    name_key,
 };
 use bald_pe_write_plan::{Def, NO_RVA};
 use bald_pe_write_prepare::Prepared;
@@ -314,6 +315,7 @@ pub fn record(inputs: &Inputs<'_, '_>) -> State {
         image_hash: bald_pe_incr_image::image::digest(inputs.image),
         code: inputs.code.clone(),
         outputs,
+        guard_sources: None,
         names,
         added: Vec::new(),
         used,

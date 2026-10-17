@@ -2,7 +2,7 @@
 //! rewritten by each patch: `<cache>.pe-incr`.
 use bald_cache_codec::{Cursor, write_blob as blob, write_usize as put};
 
-const MAGIC: &[u8; 8] = b"BPEINCRH";
+const MAGIC: &[u8; 8] = b"BPEINCRI";
 
 /// Set in a recorded run's output index when the run holds only sections
 /// whose place in their output section is their meaning (`fixed_position`).
@@ -31,27 +31,6 @@ pub fn refers(object: &bald_coff::CoffObject<'_>, symbol: &bald_coff_types::Symb
         }
         _ => false,
     }
-}
-
-/// Sections that may never move: their order between bracketing symbols
-/// is their meaning (initializer tables, RTC tables, TLS templates, and
-/// GNU-style constructor and destructor lists, with or without a
-/// priority suffix).
-pub fn fixed_position(name: &[u8]) -> bool {
-    [b".CRT$".as_slice(), b".rtc$", b".tls$"]
-        .iter()
-        .any(|prefix| name.starts_with(prefix))
-        || [
-            b".ctors".as_slice(),
-            b".dtors",
-            b".init_array",
-            b".fini_array",
-        ]
-        .iter()
-        .any(|list| {
-            name.strip_prefix(*list)
-                .is_some_and(|rest| rest.is_empty() || rest[0] == b'.')
-        })
 }
 
 /// A grouped section's group: its name before its last `$`, if it has one.
@@ -147,6 +126,8 @@ pub struct State {
     /// Code addresses protected from entry thunks and COMDAT retention.
     pub code: bald_pe_incr_refs::CodeReferences,
     pub outputs: Vec<OutputState>,
+    /// Original input table VAs, retained after Guard tables move to reserve.
+    pub guard_sources: Option<[u64; 4]>,
     /// Sorted by key: the full link's names, which patches leave alone.
     pub names: Vec<(u128, Resolved)>,
     /// Sorted by key: names patches have defined since.
@@ -674,6 +655,10 @@ impl State {
                 put(&mut out, n as usize);
             }
         }
+        put(&mut out, usize::from(self.guard_sources.is_some()));
+        for root in self.guard_sources.iter().flatten() {
+            out.extend_from_slice(&root.to_le_bytes());
+        }
         put_names(&mut out, &self.added);
         put(&mut out, self.referenced.len());
         for (key, object) in &self.referenced {
@@ -846,6 +831,15 @@ impl State {
                 cursor: v[6],
             });
         }
+        let guard_sources = if c.flag()? {
+            let mut roots = [0; 4];
+            for root in &mut roots {
+                *root = u64::from_le_bytes(c.array::<8>()?);
+            }
+            Some(roots)
+        } else {
+            None
+        };
         let added = read_names(&mut c)?;
         let mut referenced = Vec::new();
         for _ in 0..c.count(20)? {
@@ -953,6 +947,7 @@ impl State {
             image_hash,
             code,
             outputs,
+            guard_sources,
             names,
             added,
             used,

@@ -13,7 +13,7 @@ use bald_pe_incr_place::place::Layout;
 use bald_pe_incr_state::state::{Resolved, State};
 use bald_pe_incr_tables::tables;
 use bald_pe_write_plan::NO_RVA;
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 /// Per table: its metadata section, the load configuration's (table VA,
 /// count) offsets, and the guard flag that enables it (0: always).
@@ -143,9 +143,28 @@ pub fn rewrite(
         file_offset(state, config_rva).ok_or("the load configuration is outside the image")?;
     let size = read_u64(image, config)? as u32 as usize;
     let flags = read_u64(image, config + 0x90)? as u32;
-    if flags & 0xf000_0000 != 0 {
-        return Err("guard tables with per-entry flags do not re-place".into());
-    }
+    let stride = 4 + (flags >> 28) as usize;
+    let sources = if stride > 4 {
+        let config_changed = objects.iter().zip(layouts).any(|((_, object), layout)| {
+            layout.placed.iter().any(|p| {
+                let from = state.outputs[p.out as usize].rva + p.off;
+                from <= config_rva
+                    && config_rva - from < u64::from(object.sections[p.section].size_of_raw_data)
+            })
+        });
+        if state.guard_sources.is_none() || config_changed {
+            let mut roots = [0; 4];
+            for (kind, &(_, field, _)) in TABLES.iter().enumerate() {
+                if field + 16 <= size {
+                    roots[kind] = read_u64(image, config + field)?;
+                }
+            }
+            state.guard_sources = Some(roots);
+        }
+        state.guard_sources
+    } else {
+        None
+    };
     // Pinned addresses stay valid targets: other code may still use them.
     let kept: FxHashSet<u64> = layouts
         .iter()
@@ -158,19 +177,40 @@ pub fn rewrite(
         let va = read_u64(image, config + field)?;
         let count = read_u64(image, config + field + 8)? as usize;
         let mut values: Vec<u32> = Vec::new();
+        let mut metadata: FxHashMap<u32, [u8; 15]> = FxHashMap::default();
         if va != 0 && count != 0 {
             let at = file_offset(state, va - state.image_base)
                 .ok_or("a guard table is outside the image")?;
             let bytes = image
-                .read(at, count * 4)
+                .read(
+                    at,
+                    count
+                        .checked_mul(stride)
+                        .ok_or("guard table size overflows")?,
+                )
                 .ok_or("a guard table is outside the image")?;
-            values.extend(
-                bytes
-                    .as_chunks::<4>()
-                    .0
-                    .iter()
-                    .map(|b| u32::from_le_bytes(*b)),
-            );
+            if stride == 4 {
+                values.extend(
+                    bytes
+                        .as_chunks::<4>()
+                        .0
+                        .iter()
+                        .map(|b| u32::from_le_bytes(*b)),
+                );
+            } else {
+                // GuardFlags supplies the optional row width for all these
+                // RVA tables. Keep metadata attached to its target, including
+                // suppression flags; new targets have zero metadata.
+                for row in bytes.chunks_exact(stride) {
+                    let rva = u32::from_le_bytes(row[..4].try_into().unwrap());
+                    let mut extra = [0; 15];
+                    extra[..stride - 4].copy_from_slice(&row[4..]);
+                    if metadata.insert(rva, extra).is_some_and(|old| old != extra) {
+                        return Err("conflicting guard metadata for one target".into());
+                    }
+                    values.push(rva);
+                }
+            }
         }
         let old = values.len();
         values.retain(|&rva| {
@@ -184,7 +224,46 @@ pub fn rewrite(
         if values.is_empty() && old == 0 {
             continue;
         }
-        let bytes: Vec<u8> = values.iter().flat_map(|v| v.to_le_bytes()).collect();
+        if let Some(source) = sources
+            .map(|roots| roots[kind])
+            .filter(|&source| source != 0)
+            && !values.is_empty()
+        {
+            // A table moved to reserve is an output copy. Metadata in an
+            // input-defined table may now name re-placed private targets;
+            // refresh those rows from their original, currently emitted data.
+            let rva = source
+                .checked_sub(state.image_base)
+                .ok_or("invalid guard source VA")?;
+            let at =
+                file_offset(state, rva).ok_or("a guard metadata source is outside the image")?;
+            let bytes = image
+                .read(
+                    at,
+                    values
+                        .len()
+                        .checked_mul(stride)
+                        .ok_or("guard source size overflows")?,
+                )
+                .ok_or("a guard metadata source is outside the image")?;
+            for row in bytes.chunks_exact(stride) {
+                let mut extra = [0; 15];
+                extra[..stride - 4].copy_from_slice(&row[4..]);
+                metadata.insert(u32::from_le_bytes(row[..4].try_into().unwrap()), extra);
+            }
+        }
+        let bytes: Vec<u8> = if stride == 4 {
+            values.iter().flat_map(|v| v.to_le_bytes()).collect()
+        } else {
+            let mut bytes = Vec::with_capacity(values.len() * stride);
+            for value in &values {
+                bytes.extend_from_slice(&value.to_le_bytes());
+                bytes.extend_from_slice(
+                    &metadata.get(value).copied().unwrap_or_default()[..stride - 4],
+                );
+            }
+            bytes
+        };
         let at = if values.len() <= old {
             file_offset(state, va - state.image_base).ok_or("a guard table is outside the image")?
         } else {

@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-output-gdb-units = { path = "../bald-output-gdb-units" }
 bald-output-gdb-reuse = { path = "../bald-output-gdb-reuse" }
 bald-input-cache-state = { path = "../bald-input-cache-state" }
 bald-relink-reuse = { path = "../bald-relink-reuse" }
@@ -18,7 +19,6 @@ bald-binary-read = { path = "../bald-binary-read" }
 bald-elf-types = { path = "../bald-elf-types" }
 bald-input-decompress = { path = "../bald-input-decompress" }
 bald-output-debug-split = { path = "../bald-output-debug-split" }
-bald-output-gdb-index = { path = "../bald-output-gdb-index" }
 bald-output-gdb-inputs = { path = "../bald-output-gdb-inputs" }
 bald-output-io = { path = "../bald-output-io" }
 bald-output-patch = { path = "../bald-output-patch" }

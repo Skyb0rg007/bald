@@ -1,6 +1,7 @@
 //! Dependency-keyed DWARF index planning and serialization.
-use bald_output_gdb_index::{DebugSections, Index};
+use bald_output_gdb_index::Index;
 use bald_output_gdb_inputs::InputPubs;
+use bald_output_gdb_units::DebugSections;
 use bald_relink_reuse::{Key, Session};
 use std::sync::Arc;
 pub enum Payload<'a> {
@@ -26,14 +27,14 @@ impl Payload<'_> {
                 session.record(key, output);
                 session.save();
                 if stats {
-                    session.report_phase("debug-index");
+                    session.report_plans();
                 }
             }
             Self::Retained(bytes, session, stats) => {
                 output.copy_from_slice(&bytes);
                 session.save();
                 if stats {
-                    session.report_phase("debug-index");
+                    session.report_plans();
                 }
             }
         }
@@ -85,6 +86,8 @@ pub fn prepare<'a>(
         session.accept_plan("debug-index", key, bytes.clone());
         return Ok(Some(Payload::Retained(bytes, session, stats)));
     }
-    Ok(bald_output_gdb_index::prepare(sections, pubs, hint)?
-        .map(|index| Payload::Record(index, session, key, stats)))
+    Ok(
+        bald_output_gdb_index::prepare_reusing(sections, pubs, hint, Some(&session))?
+            .map(|index| Payload::Record(index, session, key, stats)),
+    )
 }

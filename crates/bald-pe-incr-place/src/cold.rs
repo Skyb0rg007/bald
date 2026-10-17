@@ -7,9 +7,8 @@
 use bald_coff::CoffObject;
 use bald_coff_types::{IMAGE_SCN_CNT_CODE, IMAGE_SYM_CLASS_EXTERNAL};
 use bald_pe_comdat::Comdat;
-use bald_pe_incr_state::state::{
-    FIXED_RUN, ObjectDetail, Pinned, Resolved, SectionState, State, fixed_position,
-};
+use bald_pe_incr_refs::policy::fixed_position;
+use bald_pe_incr_state::state::{FIXED_RUN, ObjectDetail, Pinned, Resolved, SectionState, State};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 pub fn detail(state: &State, oi: usize, object: &CoffObject<'_>) -> Result<Cold, String> {

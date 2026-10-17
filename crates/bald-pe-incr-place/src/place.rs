@@ -374,7 +374,7 @@ pub fn place(
         };
         let code = header.characteristics & IMAGE_SCN_CNT_CODE != 0;
         // An entry of a table between markers keeps its place in the table.
-        let fixed = bald_pe_incr_state::state::fixed_position(name)
+        let fixed = bald_pe_incr_refs::policy::fixed_position(name)
             || (!code
                 && bald_pe_incr_state::state::group_of(name).is_some_and(|group| {
                     state

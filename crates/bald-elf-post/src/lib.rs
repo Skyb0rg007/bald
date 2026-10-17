@@ -4,8 +4,8 @@ use bald_binary_read::endian::Endian;
 use bald_elf_section_table::format::Format;
 use bald_elf_types::SHF_COMPRESSED;
 use bald_output_debug_split as debug_split;
-use bald_output_gdb_index as gdb_index;
 use bald_output_gdb_inputs::InputPubs;
+use bald_output_gdb_units::DebugSections;
 use bald_output_patch::RetainedBuildId;
 use std::borrow::Cow;
 use std::io::{Seek, SeekFrom, Write};
@@ -93,7 +93,7 @@ fn build_gdb_index<'a>(
         pubnames,
         pubtypes,
     ] = sources;
-    let sections = gdb_index::DebugSections {
+    let sections = DebugSections {
         endian,
         info,
         abbrev,

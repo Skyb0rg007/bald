@@ -1362,9 +1362,9 @@ dependencies = [
  "bald-input-decompress",
  "bald-output-debug-names",
  "bald-output-debug-split",
- "bald-output-gdb-index",
  "bald-output-gdb-inputs",
  "bald-output-gdb-reuse",
+ "bald-output-gdb-units",
  "bald-output-io",
  "bald-output-patch",
  "bald-output-populate",
@@ -6290,7 +6290,10 @@ dependencies = [
  "bald-error",
  "bald-output-gdb-hash",
  "bald-output-gdb-inputs",
+ "bald-output-gdb-pub-reuse",
  "bald-output-gdb-symbols",
+ "bald-output-gdb-units",
+ "bald-relink-reuse",
  "rayon",
  "rustc-hash",
 ]
@@ -6310,12 +6313,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-output-gdb-pub-reuse"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-binary-read",
+ "bald-output-gdb-symbols",
+ "bald-relink-reuse",
+]
+
+[[package]]
 name = "bald-output-gdb-reuse"
 version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-output-gdb-index",
  "bald-output-gdb-inputs",
+ "bald-output-gdb-units",
  "bald-relink-reuse",
 ]
 
@@ -6331,6 +6345,18 @@ dependencies = [
  "hashbrown 0.15.5",
  "rayon",
  "rustc-hash",
+]
+
+[[package]]
+name = "bald-output-gdb-units"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-binary-read",
+ "bald-dwarf-read",
+ "bald-error",
+ "bald-relink-reuse",
+ "twox-hash",
 ]
 
 [[package]]
@@ -7616,6 +7642,7 @@ dependencies = [
  "bald-coff",
  "bald-coff-archive",
  "bald-coff-types",
+ "bald-pe-incr-refs",
  "bald-pe-incr-state",
  "memmap2",
  "rustc-hash",

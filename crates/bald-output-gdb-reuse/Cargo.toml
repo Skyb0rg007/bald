@@ -3,6 +3,7 @@ name = "bald-output-gdb-reuse"
 version.workspace = true
 edition.workspace = true
 [dependencies]
+bald-output-gdb-units = { path = "../bald-output-gdb-units" }
 anyhow.workspace = true
 bald-output-gdb-index = { path = "../bald-output-gdb-index" }
 bald-output-gdb-inputs = { path = "../bald-output-gdb-inputs" }

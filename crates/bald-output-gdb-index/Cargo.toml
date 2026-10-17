@@ -4,6 +4,9 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-output-gdb-pub-reuse = { path = "../bald-output-gdb-pub-reuse" }
+bald-relink-reuse = { path = "../bald-relink-reuse" }
+bald-output-gdb-units = { path = "../bald-output-gdb-units" }
 bald-output-gdb-hash = { path = "../bald-output-gdb-hash" }
 bald-output-gdb-inputs = { path = "../bald-output-gdb-inputs" }
 bald-output-gdb-symbols = { path = "../bald-output-gdb-symbols" }
