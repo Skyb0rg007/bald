@@ -224,6 +224,22 @@ fn targets_equal(files: &[FileRef], classes: &[u32], left: &Target, right: &Targ
             Target::Merge(left_section, left_offset, left_extra),
             Target::Merge(right_section, right_offset, right_extra),
         ) => {
+            // Fragment tables are independent for each canonical output
+            // section; references within one input share that identity already.
+            if left_section != right_section {
+                let left_object = files[left_section.file().index()];
+                let right_object = files[right_section.file().index()];
+                let left_name =
+                    left_object.section_name(&left_object.sections[left_section.section().index()]);
+                let right_name = right_object
+                    .section_name(&right_object.sections[right_section.section().index()]);
+                if left_name != right_name
+                    && bald_layout_bin_names::output_name(left_name)
+                        != bald_layout_bin_names::output_name(right_name)
+                {
+                    return false;
+                }
+            }
             left_extra == right_extra
                 && match (
                     merge_fragment(

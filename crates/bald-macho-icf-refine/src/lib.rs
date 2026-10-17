@@ -18,6 +18,7 @@ pub fn fold_reusing(
         unwind,
     } = candidates;
     let mut folds = Folds::default();
+    let has_plain = unwind.iter().any(|object| !object.plain.is_empty());
     let coarse = vec![0; atoms.len()];
     let (initial, _) = bald_icf_partition::partition(
         atoms.len(),
@@ -28,6 +29,7 @@ pub fn fold_reusing(
                     objects,
                     &coarse,
                     &unwind,
+                    has_plain,
                     (atoms[a], atoms[b]),
                     (&prepared[a].1, &prepared[b].1),
                 )

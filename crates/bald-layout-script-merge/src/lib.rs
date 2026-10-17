@@ -90,7 +90,7 @@ pub fn plan<'link>(
             // must be a power of two wide, and the alignment must divide
             // wider entries.
             if advance != data.len() as u64
-                || !bald_layout_bin_merge_scan::is_mergeable(
+                || !bald_merge_eligibility::is_mergeable(
                     shdr,
                     data,
                     !obj.relas_for(shndx)?.is_empty(),

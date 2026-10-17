@@ -157,6 +157,7 @@ pub fn fde_identity_end(bytes: &[u8], floor: usize, end: usize) -> usize {
 /// fragment's bytes and the intra-fragment delta. Merge dedup keys whole
 /// fragments, so two references are output-equivalent iff fragment CONTENT
 /// and delta both match — never by suffix (bald does not suffix-merge).
+/// The caller must have classified the target with layout's merge eligibility.
 pub fn merge_fragment<'link>(
     obj: &ObjectFile<'link>,
     shndx: SectionId,

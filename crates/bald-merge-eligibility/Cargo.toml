@@ -1,0 +1,11 @@
+[package]
+name = "bald-merge-eligibility"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bald-elf-abi = { path = "../bald-elf-abi" }
+bald-elf-types = { path = "../bald-elf-types" }
+
+[lints]
+workspace = true

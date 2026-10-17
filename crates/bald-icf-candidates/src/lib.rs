@@ -266,6 +266,7 @@ pub fn fde_index(obj: &ObjectFile, eh_frames: &[SectionId]) -> Option<FdeIndex> 
 
 /// Candidate id of every input section, stored densely per file.
 pub struct CandidateIds {
+    mergeable: Vec<Vec<bool>>,
     /// First slot of each file's sections in `ids`.
     starts: Vec<usize>,
     /// Candidate id per section, or `u32::MAX` for a non-candidate.
@@ -273,6 +274,14 @@ pub struct CandidateIds {
 }
 
 impl CandidateIds {
+    /// Layout's merge eligibility, checked once per input section.
+    #[inline]
+    fn mergeable(&self, section: InputSectionId) -> bool {
+        self.mergeable[section.file().index()]
+            .get(section.section().index())
+            .copied()
+            .unwrap_or(false)
+    }
     #[inline]
     fn get(&self, section: InputSectionId) -> Option<CandidateId> {
         let start = *self.starts.get(section.file().index())?;
@@ -306,6 +315,7 @@ pub struct CandidateLocations<'link> {
 /// walk of its section headers. Files without candidates skip the rest: their
 /// exception and unwind tables are only read for their own candidates.
 struct FileScan<'link> {
+    mergeable: Vec<bool>,
     candidates: Vec<SectionId>,
     lsda: LsdaIndex<'link>,
     eh_frames: Vec<SectionId>,
@@ -327,6 +337,7 @@ pub fn collect_candidates<'link>(
         .enumerate()
         .map(|(fi, obj)| {
             let mut scan = FileScan {
+                mergeable: Vec::new(),
                 candidates: Vec::new(),
                 lsda: (FxHashMap::default(), false),
                 eh_frames: Vec::new(),
@@ -343,6 +354,18 @@ pub fn collect_candidates<'link>(
                 // read.
                 if !obj.sec_class.get(si).is_none_or(|class| class.named()) {
                     continue;
+                }
+                if s.sh_flags & SHF_MERGE != 0 {
+                    if scan.mergeable.is_empty() {
+                        scan.mergeable.resize(obj.sections.len(), false);
+                    }
+                    scan.mergeable[si] = obj.section_bytes(si).is_ok_and(|bytes| {
+                        bald_merge_eligibility::is_mergeable(
+                            s,
+                            bytes,
+                            obj.relocation_count(si) != 0,
+                        )
+                    });
                 }
                 let name = obj.section_name(s);
                 if let Some(suffix) = name.strip_prefix(b".gcc_except_table.") {
@@ -398,10 +421,12 @@ pub fn collect_candidates<'link>(
             scan
         })
         .collect();
+    let mut mergeable = Vec::with_capacity(files.len());
     let mut per_file = Vec::with_capacity(files.len());
     let mut lsda_indexes = Vec::with_capacity(files.len());
     let mut eh_frames = Vec::with_capacity(files.len());
     for scan in scans {
+        mergeable.push(scan.mergeable);
         per_file.push(scan.candidates);
         lsda_indexes.push(scan.lsda);
         eh_frames.push(scan.eh_frames);
@@ -446,7 +471,11 @@ pub fn collect_candidates<'link>(
             .collect(),
     );
     CandidateLocations {
-        ids: CandidateIds { starts, ids },
+        ids: CandidateIds {
+            starts,
+            ids,
+            mergeable,
+        },
         order,
         lsda_indexes,
         eh_frames,
@@ -548,7 +577,7 @@ fn resolve_global(context: &RelocationContext<'_>, id: usize) -> (u64, u64) {
     let value = symbol.st_value;
     let tag = if let Some(candidate) = context.candidate_ids.get(target) {
         Some(KIND_CAND << KIND_SHIFT | candidate.index() as u64)
-    } else if object.sections[section.index()].sh_flags & SHF_MERGE != 0 {
+    } else if context.candidate_ids.mergeable(target) {
         encode_section(KIND_MERGE, target, symbol.sym_type() == STT_SECTION)
     } else {
         encode_section(KIND_SECTION, target, false)
@@ -605,7 +634,7 @@ fn slow_global_target(context: &RelocationContext<'_>, id: usize, addend: u64) -
     let target = InputSectionId::new(reference.file, section);
     if let Some(candidate) = context.candidate_ids.get(target) {
         Target::Cand(candidate, symbol.st_value.wrapping_add(addend))
-    } else if object.sections[section.index()].sh_flags & SHF_MERGE != 0 {
+    } else if context.candidate_ids.mergeable(target) {
         merge_target(
             target,
             symbol.st_value,
@@ -665,7 +694,7 @@ pub fn relocation_target(
     let value = symbol.st_value;
     Some(match context.candidate_ids.get(target) {
         Some(candidate) => Target::Cand(candidate, value.wrapping_add(addend)),
-        None if obj.sections[section.index()].sh_flags & SHF_MERGE != 0 => {
+        None if context.candidate_ids.mergeable(target) => {
             merge_target(target, value, symbol.sym_type() == STT_SECTION, addend)
         }
         None => Target::Section(target, value.wrapping_add(addend)),
@@ -902,6 +931,18 @@ pub fn build_candidate(context: &CandidateContext<'_>, section: InputSectionId) 
                     ) {
                         Some((bytes, delta)) => {
                             let mut hash = h(h(5, delta), extra);
+                            let object = relocations.files[section.file().index()];
+                            let name =
+                                object.section_name(&object.sections[section.section().index()]);
+                            // The common .rodata namespace is implicit. Hash
+                            // other output names to avoid pairwise comparisons
+                            // of equal fragments in many custom sections.
+                            if name != b".rodata" && !name.starts_with(b".rodata.") {
+                                let name = bald_layout_bin_names::output_name(name);
+                                if name != b".rodata" {
+                                    hash_bytes(&mut hash, name);
+                                }
+                            }
                             hash_bytes(&mut hash, bytes);
                             hash
                         }
