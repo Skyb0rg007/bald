@@ -110,13 +110,26 @@ impl<'link> Cache<'link> {
         } else {
             data.chunks(super::SHARD).collect()
         };
+        if !session.warm {
+            // Keep cold compression's allocation and instruction stream intact;
+            // derive and publish cache records only after all frames are encoded.
+            let frames: Vec<Vec<u8>> = shards
+                .par_iter()
+                .map(|shard| super::compress_frame(shard))
+                .collect();
+            let out = frames.concat();
+            frames
+                .into_par_iter()
+                .zip(shards)
+                .for_each(|(frame, shard)| {
+                    Self::piece(session, Self::zstd_key(shard), shard, 1, || frame);
+                });
+            return out;
+        }
         let frames: Vec<Piece> = shards
             .par_iter()
             .map(|shard| {
-                let mut key = Key::default();
-                key.bytes(b"zstd-shard-v3");
-                key.bytes(shard);
-                Self::piece(session, key.finish(), shard, 1, || {
+                Self::piece(session, Self::zstd_key(shard), shard, 1, || {
                     super::compress_frame(shard)
                 })
             })
@@ -126,6 +139,12 @@ impl<'link> Cache<'link> {
             out.extend_from_slice(&frame);
         }
         out
+    }
+    fn zstd_key(shard: &[u8]) -> [u8; 16] {
+        let mut key = Key::default();
+        key.bytes(b"zstd-shard-v3");
+        key.bytes(shard);
+        key.finish()
     }
     fn reference_key(key: [u8; 16]) -> [u8; 16] {
         let mut reference = Key::with_capacity(64);
