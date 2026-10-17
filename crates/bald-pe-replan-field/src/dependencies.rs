@@ -18,24 +18,6 @@ pub fn append(key: &mut Key, input: RelocInput, source: &[u8]) {
     if kind == 0 {
         return;
     }
-    if relative(input) {
-        let effective = if machine == 0xaa64
-            && let Some(bits) = bald_pe_write_reloc::arm64_branch_bits(kind)
-        {
-            let instruction = u32::from_le_bytes(source[..4].try_into().unwrap());
-            input
-                .target_rva
-                .wrapping_add_signed(bald_pe_write_reloc::arm64_branch_addend(instruction, bits))
-        } else {
-            input.target_rva
-        };
-        // Full signed precision preserves range failures. ARM branches wrap
-        // the implicit addend into the target before subtracting the site.
-        let delta = i128::from(effective) - i128::from(input.site_rva);
-        key.word(delta as u64);
-        key.word((delta >> 64) as u64);
-        return;
-    }
     if machine == 0xaa64 {
         if matches!(kind, 6 | 7) {
             key.word(input.target_rva & 0xfff);
@@ -65,6 +47,24 @@ pub fn append(key: &mut Key, input: RelocInput, source: &[u8]) {
                 return;
             }
         }
+    }
+    if relative(input) {
+        let effective = if machine == 0xaa64
+            && let Some(bits) = bald_pe_write_reloc::arm64_branch_bits(kind)
+        {
+            let instruction = u32::from_le_bytes(source[..4].try_into().unwrap());
+            input
+                .target_rva
+                .wrapping_add_signed(bald_pe_write_reloc::arm64_branch_addend(instruction, bits))
+        } else {
+            input.target_rva
+        };
+        // Full signed precision preserves range failures. ARM branches wrap
+        // the implicit addend into the target before subtracting the site.
+        let delta = i128::from(effective) - i128::from(input.site_rva);
+        key.word(delta as u64);
+        key.word((delta >> 64) as u64);
+        return;
     }
     // Number and offset forms consume section-relative coordinates, not VA/RVA.
     if !input.target_absolute {
