@@ -36,12 +36,12 @@ struct Record {
     wrapped: Vec<String>,
     stubs: BTreeMap<String, Vec<String>>,
 }
-fn key(input: &ResolvedInputs<'_, '_>) -> Option<[u8; 16]> {
+fn prefix(input: &ResolvedInputs<'_, '_>) -> Option<[u8; 16]> {
     if input.opts.lto_adapter.index_only {
         return None;
     }
     let mut key = Key::default();
-    key.bytes(b"wasm-archive-plan-v4");
+    key.bytes(b"wasm-archive-plan-v5");
     for (name, bytes) in input.lto.raw_inputs() {
         key.bytes(name.as_bytes());
         key.bytes(bytes);
@@ -120,20 +120,36 @@ fn key(input: &ResolvedInputs<'_, '_>) -> Option<[u8; 16]> {
     let mut stubs: Vec<_> = input.stubs.iter().collect();
     stubs.sort_by_key(|(name, _)| *name);
     key.bytes(format!("{shared:?}|{stubs:?}").as_bytes());
+    Some(key.finish())
+}
+fn members(prefix: [u8; 16], input: &ResolvedInputs<'_, '_>, precise: bool) -> [u8; 16] {
+    let mut key = Key::default();
+    key.bytes(&prefix);
+    key.word(u64::from(precise));
     key.word(input.lazy.len() as u64);
     for member in &input.lazy {
-        if bald_llvm_lto::is_bitcode(member.bytes) {
+        let bitcode = bald_llvm_lto::is_bitcode(member.bytes);
+        key.word(u64::from(bitcode));
+        if bitcode {
             key.bytes(member.name.as_bytes());
             key.bytes(member.bytes);
         } else {
             let (prefix, suffix) = bald_input_archive::display_name_parts(member.name);
             key.bytes(prefix.as_bytes());
             key.bytes(suffix.as_bytes());
-            key.bytes(&proof::native(member.bytes, false)?);
+            if precise {
+                key.word(member.definitions.len() as u64);
+                for name in &member.definitions {
+                    key.compact_bytes(name.as_bytes());
+                }
+            } else {
+                key.bytes(member.bytes);
+            }
         }
     }
-    Some(key.finish())
+    key.finish()
 }
+
 fn state(source: Source, object: &Object<'_>) -> ObjectState {
     ObjectState {
         source,
@@ -172,16 +188,21 @@ pub fn run<'ctx, 'a>(mut input: ResolvedInputs<'ctx, 'a>) -> anyhow::Result<Opti
         .archive_order_reuse
         .clone()
         .or_else(|| input.opts.replan.clone());
-    let key = session.as_deref().and_then(|_| key(&input));
+    let prefix = session.as_deref().and_then(|_| prefix(&input));
     let native = session.is_some()
         && input
             .lazy
             .iter()
             .any(|m| !bald_llvm_lto::is_bitcode(m.bytes));
-    let retained = session.as_deref().zip(key).and_then(|(session, key)| {
+    let exact = prefix.map(|base| members(base, &input, false));
+    let mut precise = None;
+    let retained = session.as_deref().zip(exact).and_then(|(session, key)| {
         if native {
-            variants::load(session, key, |index| {
-                proof::native(input.lazy.get(index)?.bytes, true)
+            variants::exact(session, key).or_else(|| {
+                precise = prefix.map(|base| members(base, &input, true));
+                variants::load(session, precise?, |index| {
+                    proof::native(input.lazy.get(index)?.bytes)
+                })
             })
         } else {
             session
@@ -321,6 +342,9 @@ pub fn run<'ctx, 'a>(mut input: ResolvedInputs<'ctx, 'a>) -> anyhow::Result<Opti
                             definitions.insert(name.as_str(), reference);
                         }
                         session.accept_plan("archive-closure", key, bytes);
+                        if native {
+                            variants::remember(session, exact.unwrap(), key);
+                        }
                         input.timer.phase("wasm-archive-reuse");
                         return Ok(Some(Resolved {
                             lto_rounds: record.rounds,
@@ -342,6 +366,10 @@ pub fn run<'ctx, 'a>(mut input: ResolvedInputs<'ctx, 'a>) -> anyhow::Result<Opti
             }
         }
     }
+    if native && precise.is_none() {
+        precise = prefix.map(|base| members(base, &input, true));
+    }
+    let key = if native { precise } else { exact };
     let eager: Vec<_> = input
         .objects
         .iter()
@@ -449,9 +477,16 @@ pub fn run<'ctx, 'a>(mut input: ResolvedInputs<'ctx, 'a>) -> anyhow::Result<Opti
                                 _ => None,
                             })
                             .collect();
-                        variants::record(session, key, reads, &bytes, |index| {
-                            proof::native(result.lazy.get(index)?.bytes, true)
+                        let mut facts = vec![None; result.lazy.len()];
+                        for (object, state) in result.objects.iter().zip(&record.objects) {
+                            if let Source::Member(index) = state.source {
+                                facts[index] = proof::object(object);
+                            }
+                        }
+                        let data = variants::record(session, key, reads, &bytes, |index| {
+                            facts.get(index).copied().flatten()
                         });
+                        variants::remember(session, exact.unwrap(), data);
                     } else {
                         session.record(key, &bytes);
                     }

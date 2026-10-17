@@ -19,6 +19,16 @@ impl Key {
         self.word(bytes.len() as u64);
         self.0.extend_from_slice(&hash(bytes));
     }
+    /// Inline a short field when it fits in the digest's space. Long fields
+    /// keep the bounded 128-bit encoding; the length distinguishes both forms.
+    pub fn compact_bytes(&mut self, bytes: &[u8]) {
+        if bytes.len() > 16 {
+            self.bytes(bytes);
+        } else {
+            self.word(bytes.len() as u64);
+            self.0.extend_from_slice(bytes);
+        }
+    }
     pub fn word(&mut self, word: u64) {
         self.0.extend_from_slice(&word.to_le_bytes());
     }
