@@ -176,13 +176,25 @@ pub fn bin_core<'link>(
                 prescanned,
             ),
         }
-    } else if files
-        .last()
-        .is_some_and(|file| file.common_storage.is_some())
-    {
-        serial::bin::<true>(storage, files, discarded, opts, deletions)
     } else {
-        serial::bin::<false>(storage, files, discarded, opts, deletions)
+        let mut core = if files
+            .last()
+            .is_some_and(|file| file.common_storage.is_some())
+        {
+            serial::bin::<true>(storage, files, discarded, opts, deletions)?
+        } else {
+            serial::bin::<false>(storage, files, discarded, opts, deletions)?
+        };
+        // ICF also observes exact merge placements on small links. Carry
+        // that prescan into serial layout instead of deduplicating twice.
+        if let Some(MergePreparation::Deduplicated(ps, _)) = prescanned {
+            anyhow::ensure!(
+                core.merge_inputs == ps.merge_inputs,
+                "merge inputs changed after ICF"
+            );
+            core.prescanned = Some(ps.dedup);
+        }
+        Ok(core)
     }?;
     // A script places sections itself; its output sections stay whole.
     if opts.zero_to_bss && opts.script.is_none() {

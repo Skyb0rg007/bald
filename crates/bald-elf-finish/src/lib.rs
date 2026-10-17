@@ -12,6 +12,7 @@ use bald_elf_memory::{
 use bald_elf_post::post_process_debug;
 use bald_input_load::InputContext;
 use bald_layout as layout;
+use bald_layout_bin_types::PreLayout;
 use bald_layout_dyn_common::binding::BindingPolicy;
 use bald_output as output;
 use bald_output_io::OutputTransaction;
@@ -294,6 +295,7 @@ pub fn finish_link_expanded<'link>(
                 )
                 .with_gdb_only(args.common.strip_debug_gdb),
                 prescan_merges: args.elf.layout.gc_sections || args.common.icf != IcfArg::None,
+                icf: args.common.icf != IcfArg::None,
                 script: args.elf.script.script_sections.as_deref(),
                 keep_text_section_prefix: opts.image.control.keep_text_section_prefix,
             },
@@ -335,6 +337,7 @@ pub fn finish_link_expanded<'link>(
                 icf: post_resolution::IcfOptions {
                     binding: BindingPolicy::from_args(args.elf, &excluded_lto_symbols),
                     reuse: icf_reuse.as_deref(),
+                    merge_prescan: pre_core.as_ref().and_then(PreLayout::merge_prescan),
                     stats: args.common.stats,
                     mode: args.common.icf,
                     relocatable: args.elf.output_kind.is_relocatable(),
@@ -827,9 +830,8 @@ pub fn finish_link_expanded<'link>(
     };
     let pending_unmap = written?;
     let input_pubs = input_pubs?;
-    // A raw format: the ELF that was just written is the source of the
-    // image, not the deliverable. Converted before the link publishes it,
-    // at its working file.
+    // Convert the intermediate ELF to the requested raw format at the
+    // working file before publishing the output.
     let staged = output_transaction.resolve(&args.common.output);
     let outsecs = &layout.sections.outsecs;
     let placements = &layout.sections.placements;
@@ -858,9 +860,8 @@ pub fn finish_link_expanded<'link>(
         )?;
         timer.phase("debug-split");
     }
-    // The output mapping must be gone before the link reports completion.
-    // Without a fork parent, exit reports it: the teardown can then finish
-    // beside the arena discard.
+    // Drop the output mapping before reporting completion; without a fork
+    // parent, exit reports it and teardown runs beside the arena discard.
     if let Some(pending) = pending_unmap {
         if !args.common.fork && input_context.storage().is_one_shot() {
             bald_output_unmap::defer_until_exit(pending);
@@ -932,8 +933,7 @@ fn validate_elf_id_counts(
     Ok(())
 }
 /// ARMv8-M Secure Gateway import libraries, read and written beside the
-/// image from its layout (see `bald_arm_cmse`): the veneers are the
-/// generated object's local functions, bound as their entry functions are.
+/// image from its layout: generated local veneers bind as their entries do.
 fn cmse_import_library(
     args: &LinkArgs<'_, '_>,
     files: &[bald_input_types::FileRef<'_>],

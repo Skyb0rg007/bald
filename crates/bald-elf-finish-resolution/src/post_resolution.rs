@@ -18,6 +18,7 @@ pub struct WhyLiveOptions<'a> {
 pub struct IcfOptions<'a> {
     pub binding: bald_layout_dyn_common::binding::BindingPolicy<'a>,
     pub reuse: Option<&'a bald_relink_reuse::Session>,
+    pub merge_prescan: Option<&'a bald_layout_bin_merge_dedup::Prescanned<'a>>,
     pub stats: bool,
     pub mode: IcfArg,
     pub relocatable: bool,
@@ -170,6 +171,7 @@ fn compute_icf(
     let policy = bald_icf::AddressPolicy {
         binding: options.binding,
         reuse,
+        merge_prescan: options.merge_prescan,
         keep_unique: &keep_unique,
         exported: &exported,
         ignore_data_address_equality: options.ignore_data_address_equality,

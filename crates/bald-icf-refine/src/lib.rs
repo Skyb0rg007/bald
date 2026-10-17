@@ -1,6 +1,6 @@
 use bald_elf_types::{Arch, SHF_EXECINSTR, SHF_WRITE};
 use bald_icf_relocations::{field, preserved};
-use bald_icf_types::{Cand, FdeRef, Target, fde_identity_end, h, merge_fragment};
+use bald_icf_types::{Cand, FdeRef, Target, fde_identity_end, h};
 use bald_input_types::{FileRef, ObjectFile, SectionId};
 
 pub fn refine_classes(files: &[FileRef], candidates: &[Option<Cand>], arch: Arch) -> Vec<u32> {
@@ -211,7 +211,7 @@ fn cfi_records_equal(
         == right_bytes.get((right_start + position).min(right_end)..right_end)
 }
 
-fn targets_equal(files: &[FileRef], classes: &[u32], left: &Target, right: &Target) -> bool {
+fn targets_equal(classes: &[u32], left: &Target, right: &Target) -> bool {
     match (left, right) {
         (Target::Absolute(a, x), Target::Absolute(b, y)) => a == b && x == y,
         (Target::Global(a, x), Target::Global(b, y)) => a == b && x == y,
@@ -220,46 +220,11 @@ fn targets_equal(files: &[FileRef], classes: &[u32], left: &Target, right: &Targ
         (Target::Cand(left, left_offset), Target::Cand(right, right_offset)) => {
             classes[left.index()] == classes[right.index()] && left_offset == right_offset
         }
-        (
-            Target::Merge(left_section, left_offset, left_extra),
-            Target::Merge(right_section, right_offset, right_extra),
-        ) => {
-            // Fragment tables are independent for each canonical output
-            // section; references within one input share that identity already.
-            if left_section != right_section {
-                let left_object = files[left_section.file().index()];
-                let right_object = files[right_section.file().index()];
-                let left_name =
-                    left_object.section_name(&left_object.sections[left_section.section().index()]);
-                let right_name = right_object
-                    .section_name(&right_object.sections[right_section.section().index()]);
-                if left_name != right_name
-                    && bald_layout_bin_names::output_name(left_name)
-                        != bald_layout_bin_names::output_name(right_name)
-                {
-                    return false;
-                }
-            }
-            left_extra == right_extra
-                && match (
-                    merge_fragment(
-                        files[left_section.file().index()],
-                        left_section.section(),
-                        *left_offset,
-                    ),
-                    merge_fragment(
-                        files[right_section.file().index()],
-                        right_section.section(),
-                        *right_offset,
-                    ),
-                ) {
-                    (Some((left, left_delta)), Some((right, right_delta))) => {
-                        left == right && left_delta == right_delta
-                    }
-                    (None, None) => left_section == right_section && left_offset == right_offset,
-                    _ => false,
-                }
+        (Target::Merge(a, x, p), Target::Merge(b, y, q)) => a == b && x == y && p == q,
+        (Target::UnmappedMerge(a, x, p), Target::UnmappedMerge(b, y, q)) => {
+            a == b && x == y && p == q
         }
+        (Target::Indirect(a, x), Target::Indirect(b, y)) => a == b && x == y,
         _ => false,
     }
 }
@@ -326,7 +291,7 @@ fn candidates_equal(
     left.targets
         .iter()
         .zip(&right.targets)
-        .all(|(left, right)| targets_equal(files, classes, left, right))
+        .all(|(left, right)| targets_equal(classes, left, right))
 }
 
 #[cfg(test)]
@@ -341,12 +306,10 @@ mod tests {
         assert_eq!(h(h(2, a), 0), h(h(2, b), addend));
         assert!(!targets_equal(
             &[],
-            &[],
             &Target::Absolute(a, 0),
             &Target::Absolute(b, addend)
         ));
         assert!(targets_equal(
-            &[],
             &[],
             &Target::Absolute(a, 0),
             &Target::Absolute(a, 0)

@@ -1,13 +1,13 @@
+mod indirect;
+
 use bald_eh_frame_read::{Entry, Format, records_in};
 use bald_elf_abi::Rela;
 use bald_elf_types::{
     Arch, SHF_ALLOC, SHF_EXECINSTR, SHF_MERGE, SHF_TLS, SHF_WRITE, SHT_PROGBITS, SHT_SYMTAB,
-    SHT_X86_64_UNWIND, STT_SECTION,
+    SHT_X86_64_UNWIND, STT_GNU_IFUNC, STT_SECTION,
 };
 use bald_icf_relocations::{field, preserved};
-use bald_icf_types::{
-    Cand, CandidateId, FdeRef, IcfMode, Target, fde_identity_end, h, merge_fragment,
-};
+use bald_icf_types::{Cand, CandidateId, FdeRef, IcfMode, Target, fde_identity_end, h};
 use bald_input_types::{
     FileId, FileRef, InputSectionId, InputSymbolId, ObjectFile, SectionId, SymbolId,
 };
@@ -266,7 +266,6 @@ pub fn fde_index(obj: &ObjectFile, eh_frames: &[SectionId]) -> Option<FdeIndex> 
 
 /// Candidate id of every input section, stored densely per file.
 pub struct CandidateIds {
-    mergeable: Vec<Vec<bool>>,
     /// First slot of each file's sections in `ids`.
     starts: Vec<usize>,
     /// Candidate id per section, or `u32::MAX` for a non-candidate.
@@ -274,14 +273,6 @@ pub struct CandidateIds {
 }
 
 impl CandidateIds {
-    /// Layout's merge eligibility, checked once per input section.
-    #[inline]
-    fn mergeable(&self, section: InputSectionId) -> bool {
-        self.mergeable[section.file().index()]
-            .get(section.section().index())
-            .copied()
-            .unwrap_or(false)
-    }
     #[inline]
     fn get(&self, section: InputSectionId) -> Option<CandidateId> {
         let start = *self.starts.get(section.file().index())?;
@@ -315,7 +306,6 @@ pub struct CandidateLocations<'link> {
 /// walk of its section headers. Files without candidates skip the rest: their
 /// exception and unwind tables are only read for their own candidates.
 struct FileScan<'link> {
-    mergeable: Vec<bool>,
     candidates: Vec<SectionId>,
     lsda: LsdaIndex<'link>,
     eh_frames: Vec<SectionId>,
@@ -337,7 +327,6 @@ pub fn collect_candidates<'link>(
         .enumerate()
         .map(|(fi, obj)| {
             let mut scan = FileScan {
-                mergeable: Vec::new(),
                 candidates: Vec::new(),
                 lsda: (FxHashMap::default(), false),
                 eh_frames: Vec::new(),
@@ -354,18 +343,6 @@ pub fn collect_candidates<'link>(
                 // read.
                 if !obj.sec_class.get(si).is_none_or(|class| class.named()) {
                     continue;
-                }
-                if s.sh_flags & SHF_MERGE != 0 {
-                    if scan.mergeable.is_empty() {
-                        scan.mergeable.resize(obj.sections.len(), false);
-                    }
-                    scan.mergeable[si] = obj.section_bytes(si).is_ok_and(|bytes| {
-                        bald_merge_eligibility::is_mergeable(
-                            s,
-                            bytes,
-                            obj.relocation_count(si) != 0,
-                        )
-                    });
                 }
                 let name = obj.section_name(s);
                 if let Some(suffix) = name.strip_prefix(b".gcc_except_table.") {
@@ -421,12 +398,10 @@ pub fn collect_candidates<'link>(
             scan
         })
         .collect();
-    let mut mergeable = Vec::with_capacity(files.len());
     let mut per_file = Vec::with_capacity(files.len());
     let mut lsda_indexes = Vec::with_capacity(files.len());
     let mut eh_frames = Vec::with_capacity(files.len());
     for scan in scans {
-        mergeable.push(scan.mergeable);
         per_file.push(scan.candidates);
         lsda_indexes.push(scan.lsda);
         eh_frames.push(scan.eh_frames);
@@ -471,11 +446,7 @@ pub fn collect_candidates<'link>(
             .collect(),
     );
     CandidateLocations {
-        ids: CandidateIds {
-            starts,
-            ids,
-            mergeable,
-        },
+        ids: CandidateIds { starts, ids },
         order,
         lsda_indexes,
         eh_frames,
@@ -498,6 +469,7 @@ pub struct RelocationContext<'a> {
     pub resolution: &'a Resolution<'a>,
     pub candidate_ids: &'a CandidateIds,
     pub globals: &'a GlobalTargets,
+    pub merges: &'a bald_icf_merge_targets::MergeTargets<'a>,
     pub arch: Arch,
 }
 
@@ -570,6 +542,9 @@ fn resolve_global(context: &RelocationContext<'_>, id: usize) -> (u64, u64) {
     };
     let object = &context.files[reference.file.index()];
     let symbol = &object.symbols[reference.sym.index()];
+    if symbol.sym_type() == STT_GNU_IFUNC {
+        return (global, 0); // The resolver's address is not the IFUNC's value.
+    }
     let Some(section) = object.sym_real_section(reference.sym.index()) else {
         return (global, 0);
     };
@@ -577,7 +552,7 @@ fn resolve_global(context: &RelocationContext<'_>, id: usize) -> (u64, u64) {
     let value = symbol.st_value;
     let tag = if let Some(candidate) = context.candidate_ids.get(target) {
         Some(KIND_CAND << KIND_SHIFT | candidate.index() as u64)
-    } else if context.candidate_ids.mergeable(target) {
+    } else if object.sections[section.index()].sh_flags & SHF_MERGE != 0 {
         encode_section(KIND_MERGE, target, symbol.sym_type() == STT_SECTION)
     } else {
         encode_section(KIND_SECTION, target, false)
@@ -609,6 +584,7 @@ fn global_target(context: &RelocationContext<'_>, id: usize, addend: u64) -> Tar
             value.wrapping_add(addend),
         ),
         KIND_MERGE => merge_target(
+            context,
             decode_section(tag),
             value,
             tag & IS_SECTION_SYMBOL != 0,
@@ -634,8 +610,9 @@ fn slow_global_target(context: &RelocationContext<'_>, id: usize, addend: u64) -
     let target = InputSectionId::new(reference.file, section);
     if let Some(candidate) = context.candidate_ids.get(target) {
         Target::Cand(candidate, symbol.st_value.wrapping_add(addend))
-    } else if context.candidate_ids.mergeable(target) {
+    } else if object.sections[section.index()].sh_flags & SHF_MERGE != 0 {
         merge_target(
+            context,
             target,
             symbol.st_value,
             symbol.sym_type() == STT_SECTION,
@@ -654,6 +631,7 @@ pub fn relocation_target(
     context: &RelocationContext<'_>,
     file: FileId,
     obj: &ObjectFile,
+    section: SectionId,
     rela: &Rela,
 ) -> Option<Target> {
     let symbol_index = SymbolId::from_u32(rela.sym()).index();
@@ -683,6 +661,22 @@ pub fn relocation_target(
         );
         return Some(Target::Absolute(size, addend));
     }
+    // Slot-address arithmetic applies the addend to the slot, not its
+    // contents. Keep its input symbol identity even for aliases in one section.
+    if symbol.sym_type() == STT_GNU_IFUNC
+        || indirect::slot_identity(context.arch, obj, section, rela)
+    {
+        return Some(if symbol_index >= obj.first_global {
+            let global =
+                context.resolution.file_globals[file.index()][symbol_index - obj.first_global];
+            Target::Global(global.get(), addend)
+        } else {
+            Target::Indirect(
+                InputSymbolId::new(file, SymbolId::from_u32(rela.sym())),
+                addend,
+            )
+        });
+    }
     if symbol_index >= obj.first_global {
         let global = context.resolution.file_globals[file.index()][symbol_index - obj.first_global];
         return Some(global_target(context, global.index(), addend));
@@ -694,9 +688,13 @@ pub fn relocation_target(
     let value = symbol.st_value;
     Some(match context.candidate_ids.get(target) {
         Some(candidate) => Target::Cand(candidate, value.wrapping_add(addend)),
-        None if context.candidate_ids.mergeable(target) => {
-            merge_target(target, value, symbol.sym_type() == STT_SECTION, addend)
-        }
+        None if obj.sections[section.index()].sh_flags & SHF_MERGE != 0 => merge_target(
+            context,
+            target,
+            value,
+            symbol.sym_type() == STT_SECTION,
+            addend,
+        ),
         None => Target::Section(target, value.wrapping_add(addend)),
     })
 }
@@ -704,11 +702,19 @@ pub fn relocation_target(
 /// A merge-section target. A section symbol's addend selects the fragment; a
 /// named symbol's fragment is at its value, and the addend is the addressing
 /// correction applied after it.
-fn merge_target(section: InputSectionId, value: u64, is_section: bool, addend: u64) -> Target {
+fn merge_target(
+    context: &RelocationContext<'_>,
+    section: InputSectionId,
+    value: u64,
+    is_section: bool,
+    addend: u64,
+) -> Target {
     if is_section {
-        Target::Merge(section, value.wrapping_add(addend), 0)
+        context
+            .merges
+            .target(section, value.wrapping_add(addend), 0)
     } else {
-        Target::Merge(section, value, addend)
+        context.merges.target(section, value, addend)
     }
 }
 
@@ -743,7 +749,7 @@ fn hash_relocation_stream(
         position = position.max(offset + field(context.arch, rela.rtype()).0);
         *seed = h(*seed, rela.r_offset);
         *seed = h(*seed, rela.rtype() as u64);
-        targets.push(relocation_target(context, file, obj, rela)?);
+        targets.push(relocation_target(context, file, obj, section, rela)?);
     }
     hash_bytes(seed, &bytes[position.min(bytes.len())..]);
     Some(())
@@ -843,7 +849,7 @@ fn hash_cfi(
                     let symbol = obj.symbols.get(rela.sym() as usize)?;
                     return Some(symbol.st_value.wrapping_add(rela.r_addend as u64));
                 }
-                let target = relocation_target(context, file, obj, rela)?;
+                let target = relocation_target(context, file, obj, fde.eh_shndx, rela)?;
                 let Target::Section(target_section, offset) = target else {
                     targets.push(target);
                     return Some(0);
@@ -923,41 +929,21 @@ pub fn build_candidate(context: &CandidateContext<'_>, section: InputSectionId) 
                     ),
                     offset,
                 ),
-                Target::Merge(section, offset, extra) => {
-                    match merge_fragment(
-                        relocations.files[section.file().index()],
-                        section.section(),
-                        offset,
-                    ) {
-                        Some((bytes, delta)) => {
-                            let mut hash = h(h(5, delta), extra);
-                            let object = relocations.files[section.file().index()];
-                            let name =
-                                object.section_name(&object.sections[section.section().index()]);
-                            // The common .rodata namespace is implicit. Hash
-                            // other output names to avoid pairwise comparisons
-                            // of equal fragments in many custom sections.
-                            if name != b".rodata" && !name.starts_with(b".rodata.") {
-                                let name = bald_layout_bin_names::output_name(name);
-                                if name != b".rodata" {
-                                    hash_bytes(&mut hash, name);
-                                }
-                            }
-                            hash_bytes(&mut hash, bytes);
-                            hash
-                        }
-                        None => h(
-                            h(
-                                h(
-                                    h(6, section.file().get() as u64),
-                                    section.section().get() as u64,
-                                ),
-                                offset,
-                            ),
-                            extra,
+                Target::Merge(namespace, offset, extra) => h(h(h(5, namespace), offset), extra),
+                Target::UnmappedMerge(section, offset, extra) => h(
+                    h(
+                        h(
+                            h(8, section.file().get() as u64),
+                            section.section().get() as u64,
                         ),
-                    }
-                }
+                        offset,
+                    ),
+                    extra,
+                ),
+                Target::Indirect(symbol, addend) => h(
+                    h(h(6, symbol.file.get() as u64), symbol.sym.get() as u64),
+                    addend,
+                ),
             },
         );
     }

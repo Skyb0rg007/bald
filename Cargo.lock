@@ -1140,6 +1140,7 @@ dependencies = [
  "bald-layout",
  "bald-layout-bin",
  "bald-layout-bin-names",
+ "bald-layout-bin-types",
  "bald-layout-build-options",
  "bald-layout-common-storage",
  "bald-layout-dyn-common",
@@ -1820,10 +1821,12 @@ dependencies = [
  "bald-args-diagnostics",
  "bald-elf-types",
  "bald-icf-candidates",
+ "bald-icf-merge-targets",
  "bald-icf-refine",
  "bald-icf-reuse",
  "bald-icf-types",
  "bald-input-types",
+ "bald-layout-bin-merge-dedup",
  "bald-layout-dyn-common",
  "bald-relink-reuse",
  "bald-resolve-types",
@@ -1839,17 +1842,27 @@ dependencies = [
  "bald-eh-frame-read",
  "bald-elf-abi",
  "bald-elf-types",
+ "bald-icf-merge-targets",
  "bald-icf-relocations",
  "bald-icf-types",
  "bald-input-types",
- "bald-layout-bin-names",
  "bald-layout-dyn-common",
- "bald-merge-eligibility",
  "bald-parallel-write",
  "bald-reloc",
+ "bald-reloc-scan",
  "bald-resolve-types",
  "rayon",
  "rustc-hash",
+]
+
+[[package]]
+name = "bald-icf-merge-targets"
+version = "0.1.0"
+dependencies = [
+ "bald-icf-types",
+ "bald-input-types",
+ "bald-layout-bin-merge-core",
+ "bald-layout-bin-merge-dedup",
 ]
 
 [[package]]
@@ -1877,7 +1890,6 @@ dependencies = [
  "bald-icf-relocations",
  "bald-icf-types",
  "bald-input-types",
- "bald-layout-bin-names",
  "bald-relink-reuse",
 ]
 
@@ -1921,9 +1933,7 @@ name = "bald-icf-types"
 version = "0.1.0"
 dependencies = [
  "bald-elf-abi",
- "bald-elf-types",
  "bald-input-types",
- "memchr",
 ]
 
 [[package]]

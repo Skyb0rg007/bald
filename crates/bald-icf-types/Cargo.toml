@@ -5,9 +5,7 @@ edition.workspace = true
 
 [dependencies]
 bald-elf-abi = { path = "../bald-elf-abi" }
-bald-elf-types = { path = "../bald-elf-types" }
 bald-input-types = { path = "../bald-input-types" }
-memchr.workspace = true
 
 [lints]
 workspace = true

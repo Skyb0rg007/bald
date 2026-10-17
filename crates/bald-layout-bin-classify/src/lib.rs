@@ -264,8 +264,7 @@ fn retain_script_name<'script, 'link>(
 }
 
 /// Run the name-heavy classification pre-pass ahead of time (parallel per
-/// file). Returns None below the parallel-binning cutoff — the serial walk
-/// re-derives everything anyway.
+/// file). ICF can require the prescan even below the parallel-binning cutoff.
 pub fn classify_all<'link>(
     storage: &'link LinkStorage,
     files: &[FileRef<'link>],
@@ -273,9 +272,10 @@ pub fn classify_all<'link>(
     strip_debug: DebugOutput,
     script: Option<&bald_script_sections::Sections>,
     keep_text_prefix: bool,
+    force: bool,
 ) -> Result<Option<PreClass<'link>>> {
     let total_sections: usize = files.iter().map(|o| o.sections.len()).sum();
-    if !bald_performance_policy::merge::PRODUCTION.parallel_bin(total_sections) {
+    if !force && !bald_performance_policy::merge::PRODUCTION.parallel_bin(total_sections) {
         return Ok(None);
     }
     let per_file = par_collect_ok(files.par_iter().enumerate().map(|(fi, obj)| {

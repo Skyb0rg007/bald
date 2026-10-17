@@ -1,6 +1,5 @@
 use bald_elf_abi::Rela;
-use bald_elf_types::SHF_STRINGS;
-use bald_input_types::{InputSectionId, ObjectFile, SectionFold, SectionId};
+use bald_input_types::{InputSectionId, InputSymbolId, SectionFold, SectionId};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum IcfMode {
@@ -49,15 +48,12 @@ pub enum Target {
     Absolute(u64, u64),
     Global(u32, u64),
     Section(InputSectionId, u64),
-    /// Merge-section target: (file, shndx, fragment byte offset, extra
-    /// addend). Compared/hashed by fragment CONTENT plus the extra addend.
-    /// The fragment offset is the SYMBOL's st_value for a named symbol
-    /// (the addend is then an addressing artifact carried separately) and
-    /// st_value+addend for a section symbol (the addend selects the
-    /// fragment) — mirroring the real merge-apply, so two clones
-    /// referencing equal string literals in per-function str1.1 sections
-    /// tokenize identically.
-    Merge(InputSectionId, u64, u64),
+    /// Exact prescan identity: (output name + shard, mapped offset, extra addend).
+    Merge(u64, u64, u64),
+    /// No prescan placement: keep the input anchor and extra addend distinct.
+    UnmappedMerge(InputSectionId, u64, u64),
+    /// A local IFUNC or GOT slot whose identity is the symbol, not its section.
+    Indirect(InputSymbolId, u64),
     /// An unwind record's reference into the candidate's own LSDA, by
     /// offset: each function's `.gcc_except_table.<suffix>` is a distinct
     /// section, whose contents join the identity separately.
@@ -151,34 +147,6 @@ pub fn fde_identity_end(bytes: &[u8], floor: usize, end: usize) -> usize {
             .iter()
             .rposition(|&byte| byte != 0)
             .map_or(0, |last| last + 1)
-}
-
-/// For a reference at byte `off` into a SHF_MERGE section: the enclosing
-/// fragment's bytes and the intra-fragment delta. Merge dedup keys whole
-/// fragments, so two references are output-equivalent iff fragment CONTENT
-/// and delta both match — never by suffix (bald does not suffix-merge).
-/// The caller must have classified the target with layout's merge eligibility.
-pub fn merge_fragment<'link>(
-    obj: &ObjectFile<'link>,
-    shndx: SectionId,
-    off: u64,
-) -> Option<(&'link [u8], u64)> {
-    let shdr = obj.sections.get(shndx.index())?;
-    let bytes = obj.section_bytes(shndx.index()).ok()?;
-    let off = off as usize;
-    if off >= bytes.len() {
-        return None;
-    }
-    if shdr.sh_flags & SHF_STRINGS != 0 && shdr.sh_entsize <= 1 {
-        // NUL-delimited fragments: start = after the previous NUL.
-        let start = memchr::memrchr(0, &bytes[..off]).map_or(0, |p| p + 1);
-        let end = off + memchr::memchr(0, &bytes[off..])? + 1;
-        Some((&bytes[start..end], (off - start) as u64))
-    } else {
-        let ent = shdr.sh_entsize.max(1) as usize;
-        let start = off / ent * ent;
-        Some((bytes.get(start..start + ent)?, (off - start) as u64))
-    }
 }
 
 #[cfg(test)]

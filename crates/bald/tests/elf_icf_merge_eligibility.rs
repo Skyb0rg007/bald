@@ -64,7 +64,7 @@ fn check_binding(sections: &str, body: &str, start: &str, distinct: bool, global
             assert_eq!(
                 pointers[0] != pointers[1],
                 distinct || !cache,
-                "target folding"
+                "target folding {mode}/{revision}, globals={globals}"
             );
             assert_eq!(pointers[0] == pointers[2], cache, "clone folding");
             if cache && revision == 2 {
@@ -133,4 +133,58 @@ fn equal_strings_in_distinct_output_sections_keep_their_addresses() {
         "call f\nmov %eax,%ebx\ncall g\ncmp %ebx,%eax\nsetne %al\nmovzbl %al,%eax",
         true,
     );
+}
+
+#[test]
+fn identical_strings_with_incompatible_placements_keep_their_addresses() {
+    // prefix2 shares a content shard with "same". The first copy is at
+    // offset 8; the second needs alignment 16 and cannot reuse that offset.
+    check(
+        ".section .rodata.str.low,\"aMS\",@progbits,1\n\
+         .asciz \"prefix2\"\na: .asciz \"same\"\n\
+         .section .rodata.str.high,\"aMS\",@progbits,1\n\
+         .p2align 4\nb: .asciz \"same\"\n",
+        "mov $TARGET,%eax",
+        "call f\nmov %eax,%ebx\ncall g\ncmp %ebx,%eax\nsetne %al\nmovzbl %al,%eax",
+        true,
+    );
+}
+
+#[test]
+fn nonallocated_merge_targets_keep_anchor_and_addend_separate() {
+    if !x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    t.compile(
+        "nonalloc.s",
+        r#"
+.text
+.globl _start
+_start:
+ call f
+ mov %eax,%ebx
+ call g
+ cmp %ebx,%eax
+ setne %dil
+ movzbl %dil,%edi
+ mov $60,%eax
+ syscall
+.section .text.f,"ax",@progbits
+f: mov $a+8,%eax
+ ret
+.section .text.g,"ax",@progbits
+g: mov $b,%eax
+ ret
+.section .comment,"MS",@progbits,1
+a: .asciz "prefix1"
+b: .asciz "same"
+.section .note.GNU-stack,"",@progbits
+"#,
+        &[],
+    );
+    for mode in ["--icf=none", "--icf=all"] {
+        let image = t.link_ok(&["--no-fork", mode]);
+        assert_eq!(run(&image).status.code(), Some(1), "{mode}");
+    }
 }

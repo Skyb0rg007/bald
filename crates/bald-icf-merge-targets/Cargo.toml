@@ -1,0 +1,13 @@
+[package]
+name = "bald-icf-merge-targets"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bald-icf-types = { path = "../bald-icf-types" }
+bald-input-types = { path = "../bald-input-types" }
+bald-layout-bin-merge-core = { path = "../bald-layout-bin-merge-core" }
+bald-layout-bin-merge-dedup = { path = "../bald-layout-bin-merge-dedup" }
+
+[lints]
+workspace = true
