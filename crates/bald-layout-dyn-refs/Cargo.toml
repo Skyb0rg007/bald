@@ -7,7 +7,6 @@ edition.workspace = true
 anyhow.workspace = true
 bald-args-diagnostics = { path = "../bald-args-diagnostics" }
 bald-dynamic = { path = "../bald-dynamic" }
-bald-input-cache-notes = { path = "../bald-input-cache-notes" }
 bald-input-cache-state = { path = "../bald-input-cache-state" }
 bald-input-origin = { path = "../bald-input-origin" }
 bald-input-types = { path = "../bald-input-types" }

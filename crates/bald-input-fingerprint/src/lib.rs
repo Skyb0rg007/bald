@@ -1,3 +1,4 @@
+mod branches;
 mod ppc;
 
 use bald_elf_types::{
@@ -235,7 +236,13 @@ fn drift_eligible(sh_type: u32, sh_flags: u64, name: &[u8]) -> bool {
     )
         || sh_type >= 0x6000_0000 // OS/processor metadata: profiles, address significance, attributes
         || sh_flags & (SHF_MERGE | SHF_COMPRESSED) != 0
-        || name == b".eh_frame"
+        // The layout merges both the unsuffixed name and .eh_frame.*.
+        // Suffixed records have no linear copy job, so they must remain
+        // opaque rather than refreshing their hash without rewriting them.
+        || name == b".eh_frame" || name.starts_with(b".eh_frame.")
+        // These bytes are diagnostics, not an output contribution. Replaying
+        // yesterday's warnings after a payload edit loses the current message.
+        || name.starts_with(b".gnu.warning.")
         // Converted legacy arrays reverse their pointer entries. The patch
         // copier assumes linear input/output offsets, so edits need a full link.
         || matches!(name, b".ctors" | b".dtors")
@@ -392,6 +399,8 @@ pub struct Fingerprint {
     pub arch: Arch,
     /// A symbol-size edit requires reapplying relocations across the link.
     pub size_relocations: bool,
+    /// Jump edges and the discovery gate read by branch-to-branch optimization.
+    pub branch_hash: u64,
     pub shdr_hash: u64,
     pub strtab_hash: u64,
     /// Symtab hash excluding compact st_size values, compared per symbol.
@@ -424,19 +433,12 @@ pub fn aggregate_hash(secs: &[SecFp], member: impl Fn(usize) -> bool) -> u64 {
     h
 }
 
-/// FNV-style mixing a word at a time. Each step is a bijection of the
-/// state for a given word, so inputs differing in one word always differ.
-/// Byte-at-a-time FNV over every symbol, section header and relocation
-/// window was the costliest part of fingerprinting Chrome's debug objects.
-fn mix_bytes(mut h: u64, bytes: &[u8]) -> u64 {
-    const PRIME: u64 = 0x0000_0100_0000_01B3;
-    let (words, tail) = bytes.as_chunks::<8>();
-    for word in words {
-        h = (h ^ u64::from_le_bytes(*word)).wrapping_mul(PRIME);
-    }
-    let mut last = [0u8; 8];
-    last[..tail.len()].copy_from_slice(tail);
-    (h ^ u64::from_le_bytes(last) ^ (tail.len() as u64) << 59).wrapping_mul(PRIME)
+/// XXH3 keeps the ordered structural and relocation-window proofs
+/// sensitive to paired high-bit edits. Multiply/xor word mixing let those
+/// edits cancel exactly, even though the whole-file content hash differed.
+#[inline]
+fn mix_bytes(h: u64, bytes: &[u8]) -> u64 {
+    (h.rotate_left(27) ^ twox_hash::XxHash3_64::oneshot(bytes)).wrapping_mul(0x0000_0100_0000_01B3)
 }
 
 struct SectionView {
@@ -513,6 +515,7 @@ fn fingerprint_keeping(
     let mut masked_symtab_hash = 0u64;
     let mut symtab_idx = None;
     let mut sym_sizes: Vec<u32> = Vec::new();
+    let mut branch_target = false;
     for i in 0..shnum {
         let sh = view.section(i)?;
         if sh.section_type() == SHT_SYMTAB {
@@ -521,10 +524,36 @@ fn fingerprint_keeping(
             if link < shnum {
                 strtab_hash = probe_hash(bytes_of(sec_range(link)?.body));
             }
+            let extended = std::cell::LazyCell::new(|| {
+                (0..shnum).find_map(|index| {
+                    let section = view.section(index)?;
+                    (section.section_type() == bald_elf_types::SHT_SYMTAB_SHNDX
+                        && section.link() as usize == i)
+                        .then(|| Some(bytes_of(sec_range(index)?.body)))
+                        .flatten()
+                })
+            });
             let mut h = FNV_OFFSET;
-            for e in bytes_of(sec_range(i)?.body).as_chunks::<24>().0 {
+            for (index, e) in bytes_of(sec_range(i)?.body)
+                .as_chunks::<24>()
+                .0
+                .iter()
+                .enumerate()
+            {
                 h = mix_bytes(h, &e[0..16]); // name, info, other, shndx, value
                 let size = rd_u64(e, 16)?;
+                if !branch_target && size <= 8 && matches!(arch, Arch::X86_64 | Arch::Aarch64) {
+                    let section = u16::from_le_bytes([e[6], e[7]]);
+                    let section = if section == bald_elf_types::SHN_XINDEX {
+                        bald_binary_read::read_u32_le((*extended)?, index.checked_mul(4)?)? as usize
+                    } else if section >= bald_elf_types::SHN_LORESERVE {
+                        usize::MAX
+                    } else {
+                        section as usize
+                    };
+                    branch_target =
+                        branches::target(view, data, arch, section, e[4] & 15, rd_u64(e, 8)?)?;
+                }
                 // Sizes beyond the compact table stay immutable: saturation
                 // must not hide edits to their full 64-bit values.
                 if size > u64::from(u32::MAX) {
@@ -567,12 +596,30 @@ fn fingerprint_keeping(
         }
     }
     let mut size_relocations = false;
+    let mut branch_hash = FNV_OFFSET;
+    let mut eh = None;
+    let mut eh_count = 0;
     let mut secs = Vec::with_capacity(shnum);
     for (i, &rela_idx) in rela_for.iter().enumerate() {
         let sh = view.section(i)?;
         let section = sec_range(i)?;
         let bytes = bytes_of(section.body);
         let name = section_name_or_empty(view, sh);
+        // Reuse this name/body view instead of walking every section again
+        // after fingerprinting, including on large ordinary patch links.
+        if name == b".eh_frame" {
+            eh_count += 1;
+            if section.sh_type == SHT_PROGBITS
+                && !bytes.is_empty()
+                && let Some(records) = eh_records(bytes)
+            {
+                eh = Some(EhFp {
+                    shndx: SectionId::from_usize_unchecked(i),
+                    struct_hash: records.struct_hash,
+                    fdes: records.fdes,
+                });
+            }
+        }
         let eligible = drift_eligible(section.sh_type, section.flags, name)
             && !(arch == Arch::Ppc64 && name == b".opd");
         let debug = name.starts_with(b".debug_") || name.starts_with(b".zdebug_");
@@ -607,9 +654,33 @@ fn fingerprint_keeping(
                     .iter()
                     .map(|r| Some((r.r_offset, r.r_info as u32, r.r_addend as u64)));
                 let windows = windows_of(arch, pairs, len, alloc, &mut size_relocations)?;
+                branch_hash = branches::extend(
+                    branch_hash,
+                    arch,
+                    i,
+                    section.flags,
+                    bytes,
+                    relas.iter().copied(),
+                );
                 rela = keep_decoded.then(|| RelaRecords::from_crel(&relas));
                 windows
             } else {
+                branch_hash = branches::extend(
+                    branch_hash,
+                    arch,
+                    i,
+                    section.flags,
+                    bytes,
+                    bytes_of(table.body)
+                        .as_chunks::<24>()
+                        .0
+                        .iter()
+                        .map(|r| Rela {
+                            r_offset: rd_u64(r, 0).unwrap(),
+                            r_info: rd_u64(r, 8).unwrap(),
+                            r_addend: rd_u64(r, 16).unwrap() as i64,
+                        }),
+                );
                 rela = Some(RelaRecords::File(table.body));
                 relocation_windows_tracking(
                     arch,
@@ -663,32 +734,13 @@ fn fingerprint_keeping(
             sh = mix_bytes(sh, &e[32..40]);
         }
     }
-    // The .eh_frame section (exactly one, named exactly): record layout.
-    let mut eh = None;
-    let mut eh_count = 0;
-    for i in 0..shnum {
-        let sh = view.section(i)?;
-        if section_name_or_empty(view, sh) == b".eh_frame" {
-            eh_count += 1;
-            let section = sec_range(i)?;
-            if section.sh_type != SHT_PROGBITS || section.body.len == 0 {
-                continue;
-            }
-            if let Some(records) = eh_records(bytes_of(section.body)) {
-                eh = Some(EhFp {
-                    shndx: SectionId::from_usize_unchecked(i),
-                    struct_hash: records.struct_hash,
-                    fdes: records.fdes,
-                });
-            }
-        }
-    }
     if eh_count > 1 {
         eh = None; // multiple .eh_frame sections: treat as opaque
     }
     let aggregate_hash = aggregate_hash(&secs, |i| secs[i].check == SectionCheck::Aggregate);
     Some(Fingerprint {
         size_relocations,
+        branch_hash: mix_bytes(branch_hash, &[u8::from(branch_target)]),
         aggregate_hash,
         arch,
         shdr_hash: sh,

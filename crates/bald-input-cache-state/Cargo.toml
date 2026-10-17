@@ -9,6 +9,7 @@ bald-cache-metadata-types = { path = "../bald-cache-metadata-types" }
 bald-env = { path = "../bald-env" }
 bald-input-cache-format = { path = "../bald-input-cache-format" }
 bald-input-cache-io = { path = "../bald-input-cache-io" }
+bald-input-cache-notes = { path = "../bald-input-cache-notes" }
 bald-input-cache-types = { path = "../bald-input-cache-types" }
 bald-input-types = { path = "../bald-input-types" }
 bald-input-storage = { path = "../bald-input-storage" }

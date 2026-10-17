@@ -272,6 +272,7 @@ pub fn build(
         combined.new_patch_check,
     ));
     for file in files {
+        combined.branches_changed |= file.branches_changed;
         combined.secs.extend(file.secs);
         combined.symsize_commits.extend(file.symsize_commits);
         combined.additional_checks.push((

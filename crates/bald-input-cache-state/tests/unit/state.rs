@@ -2,6 +2,32 @@ use super::*;
 use bald_cache_metadata_types::BuildIdKind;
 
 #[test]
+fn warning_producers_share_order_and_preserve_repeated_messages() {
+    let names = bald_input_name::NameHashContext::default();
+    let session = CacheSession::new(
+        PathBuf::from("cache"),
+        PathBuf::from("output"),
+        names.keys(),
+        None,
+        ArgumentIdentity::new(1, 1, 0),
+        false,
+    );
+    let handles = CacheHandles::new(Some(&session));
+    note_warning(handles.recorder(), "first");
+    note_miss(handles.recorder(), Path::new("absent-library"));
+    note_warning(handles.recorder(), "second");
+    note_warning(handles.recorder(), "first");
+    let mut misses = session.recording.misses.lock_ignoring_poison().clone();
+    misses.sort_unstable();
+    misses.dedup();
+    let warnings: Vec<_> = misses
+        .iter()
+        .filter_map(|path| bald_input_cache_notes::replayed_warning(path))
+        .collect();
+    assert_eq!(warnings, ["first", "second", "first"]);
+}
+
+#[test]
 fn output_symbol_tables_represent_each_table_independently() {
     let output = OutputMetadata::default();
     let finished = AtomicBool::new(false);

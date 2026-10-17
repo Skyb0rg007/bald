@@ -364,6 +364,9 @@ fn link_full<'arg: 'link, 'link>(
             args.elf.layout.gc_sections,
             workers,
             args.common.strip_debug || args.common.strip_all,
+            !args.elf.layout.gc_sections
+                && args.common.icf == bald_args_common::IcfArg::None
+                && !args.elf.linking.incremental,
         )
     };
     let deferred = defer_layout_prepopulate(args.common.inputs.len());
@@ -552,6 +555,9 @@ fn link_full_two_stage<'arg: 'link, 'link>(
             args.elf.layout.gc_sections,
             plan.post_workers,
             args.common.strip_debug || args.common.strip_all,
+            !args.elf.layout.gc_sections
+                && args.common.icf == bald_args_common::IcfArg::None
+                && !args.elf.linking.incremental,
         )
     };
     let deferred = defer_layout_prepopulate(args.common.inputs.len());

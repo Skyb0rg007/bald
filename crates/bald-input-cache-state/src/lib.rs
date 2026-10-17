@@ -540,6 +540,15 @@ pub fn note_miss(cache: CacheRecorder<'_>, path: &Path) {
     }
 }
 
+/// Retain a diagnostic in emission order, shared by every warning producer.
+pub fn note_warning(cache: CacheRecorder<'_>, text: &str) {
+    if let Some(session) = cache.0 {
+        let mut misses = session.recording.misses.lock_ignoring_poison();
+        let path = bald_input_cache_notes::replayed_warning_path(misses.len(), text);
+        misses.push(path);
+    }
+}
+
 /// Whether the successful full-link teardown is about to rewrite the cache
 /// and therefore needs the positional-input manifest. Keeping this lazy
 /// avoids allocating and filling a second many-object vector on every strict

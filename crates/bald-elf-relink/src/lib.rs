@@ -62,6 +62,14 @@ fn prove(cache: input_cache::CacheRead<'_>, args: &LinkArgs<'_, '_>) -> FastVerd
         FastVerdict::Patch(_) if errata.fix_cortex_a53_843419 || errata.fix_cortex_a53_835769 => {
             FastVerdict::Full(FastRelinkMiss::ErratumCodeChanged)
         }
+        // A changed jump edge can leave unchanged callers threaded through
+        // yesterday's destination. Ordinary body edits preserve this proof.
+        FastVerdict::Patch(plan)
+            if args.elf.optimization.branch_to_branch
+                && plan.output.files.iter().any(|file| file.branches_changed) =>
+        {
+            FastVerdict::Full(FastRelinkMiss::PatchProofFailed)
+        }
         // Identical code folding is decided by section contents.
         FastVerdict::Patch(plan) if args.common.icf != IcfArg::None && !icf::unchanged(&plan) => {
             FastVerdict::Full(FastRelinkMiss::FoldingInputsChanged)

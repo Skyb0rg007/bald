@@ -726,3 +726,6 @@ fn strip_all_leaves_out_the_symbol_table_headers() {
         }
     }
 }
+
+#[path = "aarch64_many_merge.rs"]
+mod aarch64_many_merge;
