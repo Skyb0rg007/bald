@@ -86,15 +86,26 @@ pub struct InputFile<'a> {
 
 /// The snapshot of a link whose output has `uuid`.
 pub fn record(uuid: [u8; 16], files: &[InputFile<'_>], linked: &PatchSource<'_>) -> Snapshot {
-    let by_name: FxHashMap<&str, usize> = (linked.objects.iter().enumerate())
-        .map(|(index, object)| (object.name.as_str(), index))
-        .collect();
+    let mut by_name: FxHashMap<&str, Option<usize>> =
+        FxHashMap::with_capacity_and_hasher(linked.objects.len(), Default::default());
+    for (index, object) in linked.objects.iter().enumerate() {
+        by_name
+            .entry(object.name.as_str())
+            .and_modify(|index| *index = None)
+            .or_insert(Some(index));
+    }
     let folded: FxHashSet<AtomId> = (linked.folds.iter())
         .flat_map(|(&atom, &representative)| [atom, representative])
         .collect();
     let member = |name: &str, member: String, data: &[u8]| -> MemberRecord {
         let kind = match by_name.get(name) {
-            Some(&index) => MemberKind::Linked(object_record(index, linked, &folded)),
+            Some(&Some(index)) => MemberKind::Linked(object_record(index, linked, &folded)),
+            // One input name cannot identify multiple output contributions.
+            // Unchanged copies can still null-link; an edit must replan all.
+            Some(None) => MemberKind::Linked(ObjectRecord {
+                structure: 0,
+                sections: Vec::new(),
+            }),
             None => MemberKind::Unlinked {
                 symbols: selection_symbols(name, data),
             },

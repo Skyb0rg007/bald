@@ -13,8 +13,7 @@
 //! lld reads it, for a reference a member extracted later makes too.
 
 use anyhow::Result;
-use std::cmp::Reverse;
-use std::collections::BinaryHeap;
+use bald_resolve_extract_waiting::Waiting;
 
 use bald_resolve_extract_chosen::{Chosen, MemberSymbols};
 use bald_resolve_extract_queue::{Cause, QueueEntry};
@@ -25,7 +24,6 @@ use crate::{ReadDefinition, serial_step};
 
 /// Drain the queue from `head` depth first, each reference when lld reads
 /// it. `causes` name every reference's referrer.
-#[cold]
 #[inline(never)]
 pub(crate) fn settle<'a, 'link, 'table, M, R, E>(
     (lazy, chosen, members, rename): (&'table LazyTable, &mut Chosen, &M, &R),
@@ -51,7 +49,7 @@ where
     // -u and the entry symbol are looked up once every input is read.
     let end = live.len();
     // The references queued so far, by when lld takes them up (sorted once:
-    // there are many), and those the drain queues, in a heap.
+    // there are many), and deferred references in stable per-input queues.
     let mut read: Vec<(usize, usize)> = (queue.iter().enumerate().skip(*head))
         .map(|(position, entry)| {
             let referrer = match causes.get(position) {
@@ -63,7 +61,7 @@ where
         .collect();
     read.sort_unstable();
     let mut next_read = 0;
-    let mut waiting = BinaryHeap::new();
+    let mut waiting = Waiting::new(live.len());
     *head = queue.len();
     let mut now = 0;
     let mut defined = 0;
@@ -77,14 +75,12 @@ where
                     queue[ahead].entry.prefetch();
                 }
                 let next = match (read.get(next_read), waiting.peek()) {
-                    (Some(&first), Some(&Reverse(queued))) if queued < first => {
-                        waiting.pop().map(|Reverse(next)| next)
-                    }
+                    (Some(&first), Some(queued)) if queued < first => waiting.pop(),
                     (Some(&first), _) => {
                         next_read += 1;
                         Some(first)
                     }
-                    (None, _) => waiting.pop().map(|Reverse(next)| next),
+                    (None, _) => waiting.pop(),
                 };
                 let Some((at, position)) = next else {
                     return Ok(());
@@ -104,23 +100,23 @@ where
         // A name defined since the reference was made needs nothing more.
         let entry = &mut queue[position];
         entry.after_provider |= !entry.upgrade_common;
-        let extracted = serial_step(
+        let extracted = serial_step::<true, _, _, _>(
             lazy, chosen, members, rename, true, queue, causes, live, position, on_extract,
         )?;
         if extracted.is_none() {
             continue;
         }
         // The member's references, in symbol order, come first.
-        let mut first = Vec::new();
+        let first = stack.len();
         for position in *head..queue.len() {
             match when(&queue[position], now) {
-                at if at == now => first.push(position),
+                at if at == now => stack.push(position),
                 // One to a member extracted by then settles nothing.
                 _ if live[queue[position].target()] => {}
-                at => waiting.push(Reverse((at, position))),
+                at => waiting.push((at, position)),
             }
         }
-        stack.extend(first.into_iter().rev());
+        stack[first..].reverse();
         *head = queue.len();
     }
 }

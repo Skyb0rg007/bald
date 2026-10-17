@@ -50,7 +50,7 @@ fn ibt_outputs_get_landing_pads_in_the_plt_and_still_bind_lazily() {
         let program = t.path("main");
         output_ok(
             with_bald("gcc", &t)
-                .args(["-fcf-protection=full", pie, bind, "-o"])
+                .args(["-fcf-protection=full", "-Wl,-z,ibt", pie, bind, "-o"])
                 .arg(&program)
                 .arg(&main)
                 .arg(&library)

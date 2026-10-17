@@ -41,11 +41,12 @@ use std::cell::Cell;
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
 
-use bald_input_types::{FileId, GsymMeta, LazySym};
+use bald_input_types::LazySym;
 use bald_resolve_extract_chosen::{Chosen, MemberSymbols, later_provider, provides};
-use bald_resolve_extract_queue::{COMMON_DEF, Cause, NO_DEF, QueueEntry, REAL_DEF, WEAK_DEF};
+use bald_resolve_extract_members::symbols::{append_references, raise_definitions};
+use bald_resolve_extract_queue::{COMMON_DEF, Cause, NO_DEF, QueueEntry};
 use bald_resolve_extract_types::WhyReferrer;
-use bald_resolve_lazy_table::{LazyTable, MemberIndex, raise_definition_state};
+use bald_resolve_lazy_table::{LazyTable, MemberIndex};
 use bald_resolve_scan_order::{ScanOrder, Visit};
 
 mod lld_order;
@@ -280,7 +281,7 @@ where
         if segment_end - *head < speculation_min.max(1) {
             let stop = segment_end.max(*head + 1).min(end);
             while *head < stop && !chosen.needs_restart() {
-                serial_step(
+                serial_step::<false, _, _, _>(
                     lazy, chosen, members, rename, want_why, queue, causes, live, *head, on_extract,
                 )?;
                 *head += 1;
@@ -369,7 +370,7 @@ where
             continue;
         }
         chosen.visit = visit;
-        let extracted = serial_step(
+        let extracted = serial_step::<false, _, _, _>(
             lazy, chosen, members, rename, true, queue, causes, live, position, on_extract,
         )?;
         let Some(extracted) = extracted else {
@@ -440,7 +441,7 @@ impl Waiting {
 
 /// Decide the reference at `position`, and return the member it extracts.
 #[expect(clippy::too_many_arguments)]
-pub(crate) fn serial_step<'a, 'link, 'table, M, R, E>(
+pub(crate) fn serial_step<'a, 'link, 'table, const LLD: bool, M, R, E>(
     lazy: &'table LazyTable,
     chosen: &mut Chosen,
     members: &M,
@@ -491,127 +492,28 @@ where
     let member = member.index();
     // Draining in lld's order, a name defined since settles the reference:
     // no provider needs a claim.
-    let claims = !chosen.lld_order;
+    let claims = !LLD;
     if live[member] || (claims && !chosen.admits(lazy.order(), &entry, member)) {
         return none;
     }
     live[member] = true;
-    chosen.note_lld_pick(&entry, member);
+    if !LLD {
+        chosen.note_lld_pick(&entry, member);
+    }
     on_extract(member, causes.get(position).copied());
     if let Some(symbols) = members(member) {
-        chosen.note_lld_definitions(member, symbols);
         if claims {
+            chosen.note_lld_definitions(member, symbols);
             chosen.claim_names(lazy.order(), &entry, member, Chosen::multi_names(symbols));
         }
-        raise_definitions(symbols)?;
-        let (entries, member_causes) =
-            references(lazy, chosen, symbols, rename, want_why, member, live);
-        queue.extend(entries);
-        causes.extend(member_causes);
+        if !LLD {
+            raise_definitions(symbols)?;
+        }
+        append_references::<LLD, _>(
+            lazy, chosen, symbols, rename, want_why, member, live, queue, causes,
+        )?;
     }
     Ok(Some(member))
-}
-
-/// Raise every definition state a member contributes.
-fn raise_definitions((symbols, _, resolved): MemberSymbols<'_, '_, '_>) -> Result<()> {
-    for (index, (symbol, &entry)) in symbols.iter().zip(resolved).enumerate() {
-        if let Some(Some(ahead)) = resolved.get(index + 8) {
-            ahead.prefetch();
-        }
-        let state = match *symbol {
-            LazySym::Common(_) => COMMON_DEF,
-            LazySym::Def(_) => WEAK_DEF,
-            LazySym::StrongDef(_) => REAL_DEF,
-            LazySym::StrongUndef(_) | LazySym::WeakUndef(_) => continue,
-        };
-        let entry = entry.ok_or_else(missing_lazy_definition)?;
-        raise_definition_state(entry.state(), state);
-    }
-    Ok(())
-}
-
-/// A member's queued references, in symbol order, after its definitions
-/// were raised. Definition states only rise and members only become live,
-/// so an entry the drain would already skip is never queued.
-fn references<'link, 'table, R>(
-    lazy: &LazyTable,
-    chosen: &Chosen,
-    (symbols, metadata, resolved): MemberSymbols<'_, 'link, 'table>,
-    rename: &R,
-    want_why: bool,
-    member: usize,
-    live: &[bool],
-) -> (Vec<QueueEntry<'table>>, Vec<Cause<'link>>)
-where
-    R: Fn(&[u8]) -> Option<&'link [u8]>,
-{
-    let referrer = WhyReferrer::File(FileId::from_usize_unchecked(member));
-    let mut entries = Vec::new();
-    let mut member_causes = Vec::new();
-    for (index, (symbol, &entry)) in symbols.iter().zip(resolved).enumerate() {
-        match *symbol {
-            LazySym::StrongUndef(name) => {
-                let Some(entry) = entry else {
-                    continue;
-                };
-                let state = entry.state_and_members().0;
-                let local = || {
-                    metadata
-                        .get(index)
-                        .is_some_and(|meta| meta.flags & GsymMeta::LOCAL_REFERENCE != 0)
-                };
-                // A shared library's definition does not satisfy a hidden
-                // reference, which needs one in the output.
-                let unmet = state == NO_DEF || (entry.regular_state() == NO_DEF && local());
-                // Only GNU ld's scan needs these noted.
-                let gnu = !chosen.lld_order;
-                if entry.dup() && gnu && !chosen.in_order() {
-                    let reference = QueueEntry::picked(entry, lazy.pick(entry, member));
-                    chosen.note_dup(lazy.order(), &reference, member, (!unmet, live));
-                }
-                if !unmet {
-                    if entry.multi() && gnu {
-                        chosen.note_defined(lazy, entry, member);
-                    }
-                    continue;
-                }
-                if gnu && chosen.group_shadow(lazy.order(), entry, member, local) {
-                    continue;
-                }
-                let provider = lazy.pick(entry, member);
-                if live[provider.index()] {
-                    continue;
-                }
-                entries.push(QueueEntry::picked(entry, provider));
-                if want_why {
-                    member_causes.push((rename(name).unwrap_or(name), referrer));
-                }
-            }
-            LazySym::Common(name) => {
-                // raise_definitions already proved the entry exists.
-                // GNU ld scans no archive it has passed for the upgrade.
-                if let Some(entry) = entry {
-                    if entry.dup() {
-                        chosen.contest();
-                    }
-                    let upgrade = lazy.pick_strong(entry, member);
-                    entries.push(QueueEntry {
-                        member: upgrade.filter(|upgrade| {
-                            let order = lazy.order();
-                            !order.backward(upgrade.index(), member)
-                                && !chosen.upgrade_blocked(order, entry, member, upgrade.index())
-                        }),
-                        ..QueueEntry::new(entry, true)
-                    });
-                    if want_why {
-                        member_causes.push((name, referrer));
-                    }
-                }
-            }
-            LazySym::WeakUndef(_) | LazySym::Def(_) | LazySym::StrongDef(_) => {}
-        }
-    }
-    (entries, member_causes)
 }
 
 /// Workers for the drain's parallel steps. The link pool is busy parsing
@@ -679,11 +581,23 @@ where
         let mut found: Vec<_> = claimed
             .par_iter()
             .map(|&(_, member)| {
-                members(member).map_or_else(Default::default, |symbols| {
-                    references(lazy, chosen, symbols, rename, want_why, member, live)
-                })
+                let (mut entries, mut causes) = (Vec::new(), Vec::new());
+                if let Some(symbols) = members(member) {
+                    append_references::<false, _>(
+                        lazy,
+                        chosen,
+                        symbols,
+                        rename,
+                        want_why,
+                        member,
+                        live,
+                        &mut entries,
+                        &mut causes,
+                    )?;
+                }
+                Ok((entries, causes))
             })
-            .collect();
+            .collect::<Result<_>>()?;
         let raised: Vec<Result<()>> = claimed
             .par_iter()
             .map(|&(_, member)| {
@@ -862,10 +776,4 @@ fn drop_defined_earlier<'a, 'link, 'table, M>(
             }
             entries.retain(kept);
         });
-}
-
-#[cold]
-#[inline(never)]
-fn missing_lazy_definition() -> anyhow::Error {
-    bald_error::internal("lazy definition is missing from its extraction table")
 }

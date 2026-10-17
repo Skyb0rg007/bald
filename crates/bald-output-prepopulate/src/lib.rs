@@ -45,7 +45,31 @@ impl LayoutPrepopulate {
         workers: usize,
         allow_tmpfs: bool,
     ) -> Result<Option<Self>> {
-        Self::start_impl(staging, path, (len, limit), workers, true, allow_tmpfs)
+        Self::start_impl(
+            staging,
+            path,
+            (len, limit),
+            workers,
+            true,
+            allow_tmpfs,
+            false,
+        )
+    }
+
+    /// Reserve a fresh output now but start faulting pages after `resume`.
+    /// An existing reusable output keeps ordinary early advice.
+    pub fn start_deferred(
+        staging: &Staging,
+        path: &Path,
+        span: (usize, usize),
+        workers: usize,
+        allow_tmpfs: bool,
+    ) -> Result<Option<Self>> {
+        Self::start_impl(staging, path, span, workers, true, allow_tmpfs, true)
+    }
+
+    pub fn resume(&self) {
+        self.control.resume();
     }
 
     /// Let preparation continue to `bytes`, typically the size the live
@@ -73,7 +97,7 @@ impl LayoutPrepopulate {
         if !cfg!(target_os = "linux") {
             return Ok(None);
         }
-        Self::start_impl(staging, path, (len, len), workers, false, true)
+        Self::start_impl(staging, path, (len, len), workers, false, true, false)
     }
 
     fn start_impl(
@@ -83,6 +107,7 @@ impl LayoutPrepopulate {
         workers: usize,
         reserve: bool,
         allow_tmpfs: bool,
+        deferred: bool,
     ) -> Result<Option<Self>> {
         #[cfg(not(target_os = "linux"))]
         let _ = reserve;
@@ -111,6 +136,7 @@ impl LayoutPrepopulate {
                         workers,
                         reserve,
                         allow_tmpfs,
+                        deferred,
                     );
                 }
                 let change = bald_output_stage::cleanup::WorkingFileGuard::new()?;
@@ -124,6 +150,7 @@ impl LayoutPrepopulate {
                         workers,
                         reserve,
                         allow_tmpfs,
+                        deferred,
                     );
                 }
                 staging.stage(path, &working);
@@ -139,6 +166,7 @@ impl LayoutPrepopulate {
                     workers,
                     reserve,
                     allow_tmpfs,
+                    deferred,
                 );
             }
         };
@@ -152,10 +180,15 @@ impl LayoutPrepopulate {
             workers,
             reserve,
             allow_tmpfs,
+            deferred,
         )
     }
 
     /// Prepare a fresh working file for `path`.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the fresh output and its preparation schedule stay explicit"
+    )]
     fn fresh(
         staging: &Staging,
         path: &Path,
@@ -164,6 +197,7 @@ impl LayoutPrepopulate {
         workers: usize,
         reserve: bool,
         allow_tmpfs: bool,
+        deferred: bool,
     ) -> Result<Option<Self>> {
         let mut options = OpenOptions::new();
         options.read(true).write(true).create_new(true);
@@ -184,6 +218,7 @@ impl LayoutPrepopulate {
                     workers,
                     reserve,
                     allow_tmpfs,
+                    deferred,
                 )
             }
             Err(_) => Ok(None),
@@ -204,6 +239,7 @@ impl LayoutPrepopulate {
         workers: usize,
         reserve: bool,
         allow_tmpfs: bool,
+        deferred: bool,
     ) -> Result<Option<Self>> {
         #[cfg(not(target_os = "linux"))]
         let _ = reserve;
@@ -298,9 +334,14 @@ impl LayoutPrepopulate {
         let workers = compact_preparation_workers(workers, len, reused);
         // A reused output's length is already the previous image's.
         let limit = if reused { len } else { limit };
-        let control = std::sync::Arc::new(match grow {
+        let control = match grow {
             Some(file) => bald_output_populate::Control::growable(limit, len, file),
             None => bald_output_populate::Control::new(limit),
+        };
+        let control = std::sync::Arc::new(if deferred && !reused {
+            control.with_deferred_start()
+        } else {
+            control
         });
         // Sparse preparation passed the free-space check; never reserve it.
         #[cfg(target_os = "linux")]

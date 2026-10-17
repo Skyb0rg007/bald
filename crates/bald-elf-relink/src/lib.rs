@@ -39,7 +39,7 @@ pub fn cached(context: &InputContext<'_>, args: &LinkArgs<'_, '_>) -> Plan {
 
 fn prove(cache: input_cache::CacheRead<'_>, args: &LinkArgs<'_, '_>) -> FastVerdict {
     let verdict = cached_fast_relink(cache, &args.common.inputs);
-    if !renames_are_name_free(&verdict) {
+    if !renames_are_name_free(&verdict, cache.chroot()) {
         return FastVerdict::Full(FastRelinkMiss::InputProofFailed);
     }
     // Content and section sizes are inputs to balanced ordering. A patch

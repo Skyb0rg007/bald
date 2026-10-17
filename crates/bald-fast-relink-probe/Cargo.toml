@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-chroot = { path = "../bald-chroot" }
 bald-args-common = { path = "../bald-args-common" }
 bald-fast-relink-cache = { path = "../bald-fast-relink-cache" }
 bald-fast-relink-plan = { path = "../bald-fast-relink-plan" }

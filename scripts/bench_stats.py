@@ -113,11 +113,13 @@ def balanced_pair_orders(rounds: int, key: str) -> list[str]:
 def balanced_arm_orders(
     arms: Sequence[str], rounds: int, key: str
 ) -> list[tuple[str, ...]]:
-    """Return seeded cyclic/reverse orders for a multi-arm comparison.
+    """Return seeded position, precedence and predecessor-balanced orders.
 
-    Each complete block contains every cyclic rotation in both directions.
-    That balances position and pairwise before/after order without factorial
-    growth. Partial blocks consume consecutive rotations from one direction
+    Complete blocks use a Williams design and its reverse: every arm occupies
+    each position twice and immediately precedes every other arm twice within
+    rounds. Random label assignments prevent boundary carryover from attaching
+    to fixed roles. Two- and three-arm schedules retain their original orders.
+    Partial blocks consume consecutive rows from one direction
     before the other; a complete ``len(arms)``-round half-block still places
     every arm in every position exactly once.
     """
@@ -126,15 +128,17 @@ def balanced_arm_orders(
     if len(arms) < 2 or len(set(arms)) != len(arms):
         raise ValueError("arm schedule requires at least two distinct arms")
 
-    names = tuple(arms)
-    forward = [names[offset:] + names[:offset] for offset in range(len(names))]
-    reverse_names = tuple(reversed(names))
-    reverse = [
-        reverse_names[offset:] + reverse_names[:offset]
-        for offset in range(len(reverse_names))
-    ]
-    block = forward + reverse
     rng = random.Random(_seed(f"arm-order:{key}"))
+    names = list(arms)
+    if len(names) > 3:
+        rng.shuffle(names)
+    n = len(names)
+    first_row = [0] + [i // 2 + 1 if i % 2 == 0 else n - 1 - i // 2
+                       for i in range(n - 1)]
+    forward = [tuple(names[(index + offset) % n] for index in first_row)
+               for offset in range(n)]
+    reverse = [tuple(reversed(forward[-offset % n])) for offset in range(n)]
+    block = forward + reverse
     orders = block * (rounds // len(block))
     remainder = rounds % len(block)
     if remainder:

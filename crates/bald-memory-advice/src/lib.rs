@@ -1,10 +1,11 @@
-//! Bound optional huge-page advice to currently free high-order memory.
-use std::sync::atomic::AtomicUsize;
-#[cfg(any(target_os = "linux", test))]
-use std::sync::atomic::Ordering;
+//! Bound optional huge-page advice to free high-order memory and headroom.
+#[cfg(target_os = "linux")]
+mod available;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 static HEAP: AtomicUsize = AtomicUsize::new(usize::MAX);
 static ARENA: AtomicUsize = AtomicUsize::new(usize::MAX);
+static SMALL_METADATA_BUDGET: AtomicUsize = AtomicUsize::new(0);
 #[cfg(any(target_os = "linux", test))]
 const HUGE: usize = 2 << 20;
 
@@ -30,6 +31,8 @@ pub fn configure(input_bytes: u64) {
     #[cfg(not(target_os = "linux"))]
     let _ = input_bytes;
     #[cfg(target_os = "linux")]
+    SMALL_METADATA_BUDGET.store(0, Ordering::Relaxed);
+    #[cfg(target_os = "linux")]
     if let Ok(buddy) = std::fs::read_to_string("/proc/buddyinfo") {
         // The allocator's huge-page alignment policy is 2 MiB on this route.
         let page = unsafe { libc::sysconf(libc::_SC_PAGESIZE) };
@@ -43,14 +46,23 @@ pub fn configure(input_bytes: u64) {
             // reclaim. Cap advice at half of free huge memory (Chrome debug
             // holds 15 GiB of small pages otherwise; three quarters stalled
             // arm64 Chrome debug). When even all of it would not cover the
-            // working set, give advice up: on an i9 whose page cache held the
+            // working set, give advice up for pressure-sized links: on an i9 whose page cache held the
             // corpus, TensorFlow debug after another giant link took 4.9 s
             // with ~2,900 compaction stalls against 4.1 s without advice.
             if input_bytes / 2 <= bytes as u64 / 4 {
                 return;
             }
             let total = if (bytes as u64) < input_bytes / 2 {
-                0
+                // A small metadata working set can use bounded advice even
+                // when clean file cache fragments the free huge-page pool.
+                // Keep the giant-link fallback unless that estimate fits in
+                // one sixteenth of available memory, cgroup limits included.
+                let budget = available::memory()
+                    .map_or(0, |available| small_link_budget(input_bytes, available));
+                if page == 4096 {
+                    SMALL_METADATA_BUDGET.store(budget, Ordering::Relaxed);
+                }
+                budget
             } else {
                 bytes / 2
             };
@@ -58,6 +70,32 @@ pub fn configure(input_bytes: u64) {
             ARENA.store(total * 2 / 3 / HUGE * HUGE, Ordering::Relaxed);
         }
     }
+}
+
+/// Narrow pools linking a substantial input use their first arena blocks,
+/// unlike tiny commands for which partial huge pages waste zeroing work.
+/// Keep the same total advice cap; merely make earlier blocks eligible.
+fn early_arena_huge_pages(workers: usize) -> bool {
+    (1..=4).contains(&workers) && SMALL_METADATA_BUDGET.load(Ordering::Relaxed) != 0
+}
+
+/// Small commands in wider pools avoid faulting partially used huge pages.
+/// A bounded substantial input in a narrow pool uses those early blocks.
+pub fn arena_huge_min(workers: Option<usize>) -> usize {
+    if workers.is_some_and(|workers| workers >= 4 && !early_arena_huge_pages(workers)) {
+        16 << 20
+    } else {
+        2 << 20
+    }
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn small_link_budget(input: u64, available: u64) -> usize {
+    let metadata = input / 2;
+    if metadata == 0 || metadata > available / 16 {
+        return 0;
+    }
+    usize::try_from(metadata).unwrap_or(0) / HUGE * HUGE
 }
 
 #[cfg(any(target_os = "linux", test))]
@@ -181,5 +219,33 @@ mod tests {
         assert_eq!(claim(&budget, 3 * HUGE), 3 * HUGE);
         assert_eq!(claim(&budget, 4 * HUGE), 2 * HUGE);
         assert_eq!(claim(&budget, HUGE), 0);
+    }
+
+    #[test]
+    fn small_link_allowance_is_bounded_and_keeps_pressure_cases_disabled() {
+        assert_eq!(small_link_budget(1 << 30, 8 << 30), 512 << 20);
+        assert_eq!(small_link_budget((1 << 30) + 2, 8 << 30), 0);
+        assert_eq!(small_link_budget(10 << 20, 80 << 20), 4 << 20);
+        assert_eq!(small_link_budget(1 << 30, 0), 0);
+        assert_eq!(small_link_budget(0, u64::MAX), 0);
+        assert_eq!(small_link_budget(u64::MAX, u64::MAX), 0);
+    }
+
+    #[test]
+    fn early_arena_advice_needs_a_bounded_allowance_and_narrow_pool() {
+        assert_eq!(arena_huge_min(None), 2 << 20);
+        SMALL_METADATA_BUDGET.store(HUGE, Ordering::Relaxed);
+        for workers in 1..=4 {
+            assert!(early_arena_huge_pages(workers));
+        }
+        for workers in [0, 5, 8, 16, 64] {
+            assert!(!early_arena_huge_pages(workers));
+        }
+        assert_eq!(arena_huge_min(Some(4)), 2 << 20);
+        assert_eq!(arena_huge_min(Some(5)), 16 << 20);
+        SMALL_METADATA_BUDGET.store(0, Ordering::Relaxed);
+        assert!(!early_arena_huge_pages(4));
+        assert_eq!(arena_huge_min(Some(3)), 2 << 20);
+        assert_eq!(arena_huge_min(Some(4)), 16 << 20);
     }
 }

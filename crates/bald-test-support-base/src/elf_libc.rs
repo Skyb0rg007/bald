@@ -57,28 +57,48 @@ pub fn fde_count(exe: &Path) -> u32 {
     panic!("no .eh_frame_hdr in output");
 }
 
-pub const GCC_DIR: &str = "/usr/lib/gcc/x86_64-linux-gnu/13";
+/// The startup-object SDK belonging to the compiler actually running the tests.
+pub fn gcc_dir() -> Option<&'static Path> {
+    static DIRECTORY: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
+    DIRECTORY
+        .get_or_init(|| {
+            let output = Command::new("gcc")
+                .arg("-print-file-name=crtbeginT.o")
+                .output()
+                .ok()?;
+            if !output.status.success() {
+                return None;
+            }
+            let file = PathBuf::from(std::str::from_utf8(&output.stdout).ok()?.trim());
+            if !file.is_absolute() || !file.is_file() {
+                return None;
+            }
+            file.parent().map(Path::to_path_buf)
+        })
+        .as_deref()
+}
 
 pub const GLIBC_DIR: &str = "/usr/lib/x86_64-linux-gnu";
 
 pub fn glibc_static_available() -> bool {
-    Path::new(GLIBC_DIR).join("libc.a").exists() && Path::new(GCC_DIR).join("crtbeginT.o").exists()
+    Path::new(GLIBC_DIR).join("libc.a").exists() && gcc_dir().is_some()
 }
 
 pub fn link_glibc_static(t: &TestDir, obj: &Path, cxx: bool) -> PathBuf {
     let exe = t.path("out");
+    let gcc = gcc_dir().expect("GCC startup objects are installed");
     let mut cmd = Command::new(crate::bald_executable());
     cmd.arg("-o").arg(&exe);
     cmd.arg(format!("{GLIBC_DIR}/crt1.o"));
     cmd.arg(format!("{GLIBC_DIR}/crti.o"));
-    cmd.arg(format!("{GCC_DIR}/crtbeginT.o"));
+    cmd.arg(gcc.join("crtbeginT.o"));
     cmd.arg(obj);
-    cmd.args(["-L", GCC_DIR, "-L", GLIBC_DIR]);
+    cmd.arg("-L").arg(gcc).args(["-L", GLIBC_DIR]);
     if cxx {
         cmd.args(["-lstdc++", "-lm"]);
     }
     cmd.args(["-lgcc", "-lgcc_eh", "-lc", "-lgcc", "-lgcc_eh"]);
-    cmd.arg(format!("{GCC_DIR}/crtend.o"));
+    cmd.arg(gcc.join("crtend.o"));
     cmd.arg(format!("{GLIBC_DIR}/crtn.o"));
     output_ok(&mut cmd, "bald");
     exe

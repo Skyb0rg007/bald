@@ -9,6 +9,142 @@ const FLAGS: &[&str] = &["--no-fork", "--stats", "--incremental"];
 const UNCACHED: &[(&str, &str)] = &[("BALD_CACHE", "0")];
 
 #[test]
+fn big_endian_pc_transplants_use_the_outputs_byte_order() {
+    use bald_test_support_base::elf_core::output_ok;
+    use std::process::Command;
+    let triple = "aarch64_be-linux-gnu";
+    let flags = [FLAGS, &["-z", "max-page-size=4096"]].concat();
+    for kind in ["R_AARCH64_PREL16", "R_AARCH64_PREL32", "R_AARCH64_PREL64"] {
+        let mut t = TestDir::new();
+        t.objects.push(t.path("input.o"));
+        for (step, offset) in [32, 40, 32, 40].into_iter().enumerate() {
+            std::fs::write(
+                t.path("input.s"),
+                format!(
+                    ".text\n.globl _start\n_start: .word {step}\n\
+                 .space 32-(.-_start)\n.quad 0,0,0\n\
+                 .reloc _start+{offset},{kind},value\n\
+                 .data\n.globl value\nvalue: .quad 7\n"
+                ),
+            )
+            .unwrap();
+            output_ok(
+                Command::new("clang")
+                    .args(["-target", triple, "-c"])
+                    .arg(t.path("input.s"))
+                    .arg("-o")
+                    .arg(&t.objects[0]),
+                "assemble big-endian input",
+            );
+            let (image, output) = t.link(&flags);
+            assert!(output.status.success(), "{:?}", output);
+            if step > 0 {
+                assert_verdict(&output, "patch");
+            }
+            assert!(
+                std::fs::read(image).unwrap() == link_image(&t, "fresh", &flags, UNCACHED),
+                "{triple} {kind}: {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+        }
+    }
+}
+
+#[test]
+fn moved_absolute_fields_keep_loader_relocation_sites_current() {
+    if !x86_64_host() {
+        return;
+    }
+    for (pack, writable) in [
+        ("none", false),
+        ("relr", false),
+        ("none", true),
+        ("relr", true),
+    ] {
+        let mut t = TestDir::new();
+        let attributes = if writable { "awx" } else { "ax" };
+        let packing = format!("--pack-dyn-relocs={pack}");
+        let flags = [FLAGS, &["-pie", "-z", "notext", &packing]].concat();
+        for (step, offset) in [32, 32, 40, 40, 32].into_iter().enumerate() {
+            t.objects.clear();
+            t.compile(
+                "pointer.s",
+                &format!(
+                    ".section .text.pointer,\"{attributes}\",@progbits\n.globl _start\n_start: mov ${step},%eax; ret\n\
+                 .space 24-(.-_start)\n.quad 0,0,0,0\n\
+                 .reloc _start+24,R_X86_64_64,value\n\
+                 .reloc _start+{offset},R_X86_64_64,value\n\
+                 .data\n.globl value\n.hidden value\nvalue: .quad 7\n"
+                ),
+                &[],
+            );
+            let (image, output) = t.link(&flags);
+            assert!(output.status.success(), "{:?}", output);
+            if matches!(step, 1 | 3) {
+                assert_verdict(&output, "patch");
+            }
+            assert!(
+                std::fs::read(image).unwrap() == link_image(&t, "fresh", &flags, UNCACHED),
+                "stale {pack} loader relocation after edit {step}: {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            let (_, output) = t.link(&flags);
+            assert_verdict(&output, "null");
+        }
+    }
+}
+
+#[test]
+fn fde_search_table_dependencies_survive_body_patches() {
+    if !x86_64_host() {
+        return;
+    }
+    for unrelocated_pc in [false, true] {
+        let mut t = TestDir::new();
+        let object = t.compile("frame.s", ".text\n.globl _start\n_start:\n.cfi_startproc\nnop\n.cfi_endproc\nmov $60,%eax; xor %edi,%edi; syscall\n", &[]);
+        let mut bytes = std::fs::read(&object).unwrap();
+        let view = bald_elf64_view::Elf64View::parse(&bytes).unwrap();
+        let eh = (0..view.section_count())
+            .filter_map(|i| view.section(i))
+            .find(|&s| view.section_name(s) == Some(b".eh_frame"))
+            .unwrap()
+            .file_range(bytes.len())
+            .unwrap()
+            .start;
+        let cie_len = u32::from_le_bytes(bytes[eh..eh + 4].try_into().unwrap()) as usize + 4;
+        let fde = eh + cie_len;
+        if unrelocated_pc {
+            // Leave a valid, constant PC-relative initial location instead of
+            // the usual relocation. Its bytes now feed the search table.
+            let relocation = (0..view.section_count())
+                .filter_map(|i| view.section(i))
+                .find(|&s| view.section_name(s) == Some(b".rela.eh_frame"))
+                .unwrap()
+                .file_range(bytes.len())
+                .unwrap()
+                .start;
+            bytes[relocation + 8..relocation + 12].fill(0); // R_X86_64_NONE
+        }
+        let flags = [FLAGS, &["--eh-frame-hdr"]].concat();
+        for value in [1u32, 0, 1, 2] {
+            let field = fde + if unrelocated_pc { 8 } else { 12 };
+            bytes[field..field + 4].copy_from_slice(&value.to_le_bytes());
+            std::fs::write(&object, &bytes).unwrap();
+            let (image, output) = t.link(&flags);
+            assert!(output.status.success(), "{:?}", output);
+            if !unrelocated_pc && value == 2 {
+                assert_verdict(&output, "patch");
+            }
+            assert!(
+                std::fs::read(image).unwrap() == link_image(&t, "fresh", &flags, UNCACHED),
+                "stale FDE search table: {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+        }
+    }
+}
+
+#[test]
 fn symbol_size_relocations_follow_resized_definitions() {
     if !x86_64_host() {
         return;

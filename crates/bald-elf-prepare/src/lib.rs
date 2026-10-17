@@ -181,7 +181,8 @@ pub fn prepare_link_expanded<'link>(
             lto,
             layout_prepopulate,
         )?;
-        return secure_gateway_veneers(input_context, args, PreparedLink { needed, ..prepared });
+        return secure_gateway_veneers(input_context, args, PreparedLink { needed, ..prepared })
+            .map(resume_output_preparation);
     }
     let loaded = input_materialize::materialize_raw(input_context.storage(), raw)?;
     timer.phase("parse");
@@ -198,6 +199,16 @@ pub fn prepare_link_expanded<'link>(
         layout_prepopulate,
     )?;
     secure_gateway_veneers(input_context, args, PreparedLink { needed, ..prepared })
+        .map(resume_output_preparation)
+}
+
+// Input mappings and archive parsing are complete; deferred output faults
+// can now overlap resolution and layout without delaying those input writes.
+fn resume_output_preparation(prepared: PreparedLink<'_>) -> PreparedLink<'_> {
+    if let Some(output) = &prepared.layout_prepopulate {
+        output.resume();
+    }
+    prepared
 }
 
 /// Add the CMSE veneer object once archive members are selected, so the

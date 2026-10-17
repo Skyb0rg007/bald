@@ -1,0 +1,186 @@
+//! Immutable archive-member lookup keys, reusable after definition-state reset.
+
+use bald_input_name::NameHashKeys;
+use bald_input_types::{GsymMeta, LazySym};
+use bald_performance_policy::extraction::PRODUCTION as EXTRACTION;
+use bald_resolve_extract_queue::QueueEntry;
+use bald_resolve_extract_seeds::shadows::DsoShadows;
+use bald_resolve_extract_types::{ExtractionInput, ExtractionView};
+use bald_resolve_lazy_table::{EntryRef, LazyTable};
+use bald_resolve_types::{name_confirm, name_hash};
+use rayon::prelude::*;
+
+/// Every lazy member's symbols, resolved against the extraction table in
+/// symbol order. Undefined names are resolved after --wrap renaming. A large
+/// table resolves every member up front, in parallel; otherwise a member is
+/// resolved when the drain first scans it, so the many never extracted cost
+/// nothing.
+pub struct ResolvedMembers<'r, 'link, 'table> {
+    starts: Vec<usize>,
+    entries: Vec<Option<EntryRef<'table>>>,
+    on_demand: Option<OnDemand<'r, 'link, 'table>>,
+}
+
+struct OnDemand<'r, 'link, 'table> {
+    cells: Vec<std::sync::OnceLock<Box<[Option<EntryRef<'table>>]>>>,
+    syms: Vec<&'link [LazySym<'link>]>,
+    resolver: MemberResolver<'r, 'link, 'table>,
+}
+
+pub struct MemberResolver<'r, 'link, 'table> {
+    pub name_hash_keys: &'r NameHashKeys,
+    pub lazy_metadata: &'r [(&'link [GsymMeta], usize)],
+    pub lazy: &'table LazyTable,
+    pub rename: &'r (dyn Fn(&[u8]) -> Option<&'link [u8]> + Sync),
+    pub has_wrap: bool,
+    pub shadows: &'r DsoShadows,
+}
+
+impl<'link, 'table> MemberResolver<'_, 'link, 'table> {
+    fn resolve(
+        &self,
+        index: usize,
+        syms: &[LazySym<'link>],
+        slots: &mut [Option<EntryRef<'table>>],
+    ) {
+        // Static links keep the existing loop: no per-symbol shadow test.
+        if self.shadows.is_empty() {
+            self.resolve_with::<false>(index, syms, slots);
+        } else {
+            self.resolve_with::<true>(index, syms, slots);
+        }
+    }
+
+    fn resolve_with<const SHADOWS: bool>(
+        &self,
+        index: usize,
+        syms: &[LazySym<'link>],
+        slots: &mut [Option<EntryRef<'table>>],
+    ) {
+        let metadata = self.lazy_metadata[index].0;
+        for ((slot, symbol), meta) in slots.iter_mut().zip(syms).zip(metadata) {
+            *slot = match *symbol {
+                LazySym::WeakUndef(_) => None,
+                LazySym::StrongUndef(name) if self.has_wrap => match (self.rename)(name) {
+                    Some(renamed) => self.lazy.entry(
+                        name_hash(renamed),
+                        name_confirm(self.name_hash_keys, renamed),
+                        renamed.len(),
+                    ),
+                    None => self.lazy.entry(meta.h, meta.c, name.len()),
+                },
+                LazySym::StrongUndef(name)
+                | LazySym::Common(name)
+                | LazySym::Def(name)
+                | LazySym::StrongDef(name) => self.lazy.entry(meta.h, meta.c, name.len()),
+            };
+            if SHADOWS
+                && matches!(symbol, LazySym::StrongUndef(_))
+                && slot.is_some_and(|entry| {
+                    let reference = QueueEntry {
+                        local: meta.flags & GsymMeta::LOCAL_REFERENCE != 0,
+                        ..QueueEntry::picked(entry, self.lazy.pick(entry, index))
+                    };
+                    self.shadows.hides(&reference, index, self.lazy.order())
+                })
+            {
+                *slot = None;
+            }
+        }
+    }
+}
+
+impl<'table> ResolvedMembers<'_, '_, 'table> {
+    pub fn member(&self, index: usize) -> &[Option<EntryRef<'table>>] {
+        match &self.on_demand {
+            None => &self.entries[self.starts[index]..self.starts[index + 1]],
+            Some(on_demand) => on_demand.cells[index].get_or_init(|| {
+                let syms = on_demand.syms[index];
+                let mut slots = vec![None; syms.len()].into_boxed_slice();
+                on_demand.resolver.resolve(index, syms, &mut slots);
+                slots
+            }),
+        }
+    }
+}
+
+pub fn resolve_lazy_members<'r, 'link, 'table, T: ExtractionInput<'link>>(
+    files: &[T],
+    resolver: MemberResolver<'r, 'link, 'table>,
+) -> ResolvedMembers<'r, 'link, 'table> {
+    let total: usize = resolver
+        .lazy_metadata
+        .iter()
+        .map(|(metadata, _)| metadata.len())
+        .sum();
+    if EXTRACTION.eager_member_resolution(total) {
+        resolve_eagerly(files, resolver)
+    } else {
+        resolve_on_demand(files, resolver)
+    }
+}
+
+fn lazy_syms<'link, T: ExtractionInput<'link>>(file: &T) -> &'link [LazySym<'link>] {
+    match file.extraction_view() {
+        ExtractionView::Summary {
+            syms, lazy: true, ..
+        } => syms,
+        _ => &[],
+    }
+}
+
+fn resolve_on_demand<'r, 'link, 'table, T: ExtractionInput<'link>>(
+    files: &[T],
+    resolver: MemberResolver<'r, 'link, 'table>,
+) -> ResolvedMembers<'r, 'link, 'table> {
+    ResolvedMembers {
+        starts: Vec::new(),
+        entries: Vec::new(),
+        on_demand: Some(OnDemand {
+            cells: (0..files.len())
+                .map(|_| std::sync::OnceLock::new())
+                .collect(),
+            syms: files.iter().map(lazy_syms).collect(),
+            resolver,
+        }),
+    }
+}
+
+fn resolve_eagerly<'r, 'link, 'table, T: ExtractionInput<'link>>(
+    files: &[T],
+    resolver: MemberResolver<'r, 'link, 'table>,
+) -> ResolvedMembers<'r, 'link, 'table> {
+    let mut starts = Vec::with_capacity(files.len() + 1);
+    let mut total = 0usize;
+    for &(metadata, _) in resolver.lazy_metadata {
+        starts.push(total);
+        total += metadata.len();
+    }
+    starts.push(total);
+    let mut entries = vec![None; total];
+    let mut rest = entries.as_mut_slice();
+    let mut slots = Vec::with_capacity(files.len());
+    for &(metadata, _) in resolver.lazy_metadata {
+        let (head, tail) = std::mem::take(&mut rest).split_at_mut(metadata.len());
+        slots.push(head);
+        rest = tail;
+    }
+    slots
+        .into_par_iter()
+        .zip(files)
+        .enumerate()
+        .for_each(|(index, (slots, file))| {
+            resolver.resolve(index, lazy_syms(file), slots);
+        });
+    ResolvedMembers {
+        starts,
+        entries,
+        on_demand: None,
+    }
+}
+
+#[cfg(test)]
+#[path = "../tests/support/members.rs"]
+mod tests;
+
+pub mod symbols;

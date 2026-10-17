@@ -3,7 +3,7 @@
 //! ELF end-to-end tests: metadata diagnostics.
 
 use bald_test_support_base::elf_core::{TestDir, output_ok, run};
-use bald_test_support_base::elf_libc::{GCC_DIR, GLIBC_DIR};
+use bald_test_support_base::elf_libc::{GLIBC_DIR, gcc_dir};
 use bald_test_support_base::elf_tools::readelf_stdout;
 use bald_test_support_elf::elf_fixtures::PLAIN;
 use bald_test_support_elf::elf_harness::{assert_success, driver, write_file, x86_64_host};
@@ -1081,19 +1081,24 @@ fn dependent_libraries_are_added_to_the_link() {
         eprintln!("skipping: no glibc startup files");
         return;
     }
+    let Some(gcc) = gcc_dir() else {
+        eprintln!("skipping: no GCC startup files");
+        return;
+    };
     let link = |extra: &[&str], out_name: &str| -> Output {
         Command::new(env!("CARGO_BIN_EXE_bald"))
             .args(["--no-fork", "-o"])
             .arg(t.path(out_name))
             .arg(format!("{GLIBC_DIR}/Scrt1.o"))
             .arg(format!("{GLIBC_DIR}/crti.o"))
-            .arg(format!("{GCC_DIR}/crtbeginS.o"))
-            .arg(format!("-L{GCC_DIR}"))
+            .arg(gcc.join("crtbeginS.o"))
+            .arg("-L")
+            .arg(gcc)
             .arg(format!("-L{GLIBC_DIR}"))
             .arg("-L/lib/x86_64-linux-gnu")
             .arg(&obj)
             .args(["-lc", "-lgcc"])
-            .arg(format!("{GCC_DIR}/crtendS.o"))
+            .arg(gcc.join("crtendS.o"))
             .arg(format!("{GLIBC_DIR}/crtn.o"))
             .args(["-dynamic-linker", "/lib64/ld-linux-x86-64.so.2", "-pie"])
             .args(extra)

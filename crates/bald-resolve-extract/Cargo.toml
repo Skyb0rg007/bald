@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-resolve-extract-members = { path = "../bald-resolve-extract-members" }
 bald-pool-topology = { path = "../bald-pool-topology" }
 bald-parallel-write = { path = "../bald-parallel-write" }
 bald-resolve-extract-chosen = { path = "../bald-resolve-extract-chosen" }

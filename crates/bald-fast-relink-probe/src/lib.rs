@@ -66,7 +66,7 @@ pub fn elf_input_names_matter(
 /// those (or anything unreadable) needs a full link. So does an object
 /// renamed into or out of the crtbegin/crtend set, whose `.ctors`/`.dtors`
 /// are routed by that name.
-pub fn renames_are_name_free(verdict: &FastVerdict) -> bool {
+pub fn renames_are_name_free(verdict: &FastVerdict, root: Option<&std::path::Path>) -> bool {
     let rename = match verdict {
         FastVerdict::Null(plan) => plan.rename.as_ref(),
         FastVerdict::Patch(plan) => plan.cache.rename.as_ref(),
@@ -78,7 +78,7 @@ pub fn renames_are_name_free(verdict: &FastVerdict) -> bool {
                 return false;
             }
             let mut head = [0u8; 18];
-            std::fs::File::open(path)
+            std::fs::File::open(bald_chroot::resolve(root, std::path::Path::new(path)))
                 .and_then(|mut file| std::io::Read::read_exact(&mut file, &mut head))
                 .is_ok_and(|()| {
                     let elf_rel = match head[5] {

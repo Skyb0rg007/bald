@@ -83,12 +83,13 @@ pub fn start_layout_prepopulate(
     {
         let len = usize::try_from(metadata.len().min(8 << 30)).unwrap_or(usize::MAX & !4095);
         let workers = if len < 512 << 20 { 4 } else { 16 };
-        if let Some(prepared) = LayoutPrepopulate::start(
-            output_transaction.staging(),
+        if let Some(prepared) = start_scheduled_preparation(
+            output_transaction,
             output,
             (len, len),
             workers,
             false,
+            link_workers,
         )? {
             return Ok(Some(prepared));
         }
@@ -150,12 +151,13 @@ pub fn start_layout_prepopulate(
     if let Some(bound) = compact_output_hold(len, output, early_liveness) {
         held.1 = held.1.min(bound);
     }
-    let prepared = LayoutPrepopulate::start(
-        output_transaction.staging(),
+    let prepared = start_scheduled_preparation(
+        output_transaction,
         output,
         held,
         prepopulate_workers,
         !strip_debug,
+        link_workers,
     )?;
     if let Some(prepared) = &prepared
         && held.1 == len
@@ -207,6 +209,47 @@ fn compact_output_hold(
     {
         let _ = (len, output, early_liveness);
         None
+    }
+}
+
+fn start_scheduled_preparation(
+    transaction: &bald_output_io::OutputTransaction,
+    output: &std::path::Path,
+    span: (usize, usize),
+    workers: usize,
+    allow_tmpfs: bool,
+    foreground: usize,
+) -> Result<Option<LayoutPrepopulate>> {
+    let deferred = defer_fresh_until_inputs(foreground);
+    let start = if deferred {
+        LayoutPrepopulate::start_deferred
+    } else {
+        LayoutPrepopulate::start
+    };
+    start(transaction.staging(), output, span, workers, allow_tmpfs)
+}
+
+fn defer_fresh_until_inputs(foreground: usize) -> bool {
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    {
+        if bald_pool_topology::linux_hybrid_host() {
+            return false;
+        }
+        let topology = bald_pool_topology::TopologySnapshot::current();
+        let available = topology.logical_cpus();
+        let inherited = bald_pool_topology::inherited_cpus().map_or(available, <[usize]>::len);
+        MEMORY_POLICY.defer_fresh_until_inputs(
+            foreground,
+            available,
+            inherited.max(available),
+            topology.logical_per_core(),
+            topology.performance_cores(),
+        )
+    }
+    #[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
+    {
+        let _ = foreground;
+        false
     }
 }
 

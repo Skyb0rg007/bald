@@ -4,12 +4,13 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-resolve-extract-members = { path = "../bald-resolve-extract-members" }
+bald-resolve-extract-waiting = { path = "../bald-resolve-extract-waiting" }
 bald-resolve-extract-queue = { path = "../bald-resolve-extract-queue" }
 bald-resolve-scan-order = { path = "../bald-resolve-scan-order" }
 anyhow.workspace = true
 rayon.workspace = true
 rustc-hash.workspace = true
-bald-error = { path = "../bald-error" }
 bald-input-types = { path = "../bald-input-types" }
 bald-parallel-write = { path = "../bald-parallel-write" }
 bald-resolve-extract-chosen = { path = "../bald-resolve-extract-chosen" }
