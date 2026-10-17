@@ -7,6 +7,8 @@
 
 use bald_symbol_pattern::Pattern;
 use rustc_hash::{FxHashMap, FxHashSet};
+mod filter;
+use filter::Wildcards;
 
 /// The symbol set named by `--dynamic-list` and `--export-dynamic-symbol` and
 /// their variants.
@@ -113,6 +115,7 @@ pub struct VersionNode {
     /// Patterns inside `extern "C++"`, matched against demangled names.
     cpp_globals: Vec<Pattern>,
     cpp_locals: Vec<Pattern>,
+    filters: [Wildcards; 4],
 }
 
 #[derive(Debug, Clone, Default)]
@@ -125,6 +128,8 @@ pub struct VersionScript {
     exact_global: FxHashMap<Vec<u8>, usize>,
     /// Exact `local:` names (hidden). Same purpose for the local phase.
     exact_local: FxHashSet<Vec<u8>>,
+    exact_global_max: usize,
+    exact_local_max: usize,
     has_cpp: bool,
     /// `--default-symver`'s node: the version of globals no node matches.
     default_node: Option<usize>,
@@ -261,7 +266,14 @@ impl VersionScript {
         };
         let mut nodes = Vec::new();
         while p.peek().is_some() {
-            nodes.push(p.node()?);
+            let mut node = p.node()?;
+            node.filters = [
+                Wildcards::new(&node.globals),
+                Wildcards::new(&node.locals),
+                Wildcards::new(&node.cpp_globals),
+                Wildcards::new(&node.cpp_locals),
+            ];
+            nodes.push(node);
         }
         if nodes.is_empty() {
             return Err("empty version script".into());
@@ -286,6 +298,8 @@ impl VersionScript {
         }
         Ok(VersionScript {
             nodes,
+            exact_global_max: exact_global.keys().map(Vec::len).max().unwrap_or(0),
+            exact_local_max: exact_local.iter().map(Vec::len).max().unwrap_or(0),
             exact_global,
             exact_local,
             has_cpp,
@@ -361,7 +375,9 @@ impl VersionScript {
     /// node naming VER: see [`Self::classify_versioned`].
     pub fn classify(&self, name: &[u8]) -> Option<ExportVersion> {
         // Exact matches first, across all nodes, global beating local.
-        if let Some(&i) = self.exact_global.get(name) {
+        if name.len() <= self.exact_global_max
+            && let Some(&i) = self.exact_global.get(name)
+        {
             return Some(ExportVersion::Node(i));
         }
         if let Some(at) = bald_byte_search::find(b'@', name) {
@@ -382,7 +398,7 @@ impl VersionScript {
                 }
             }
         }
-        if self.exact_local.contains(name) {
+        if name.len() <= self.exact_local_max && self.exact_local.contains(name) {
             return None;
         }
         if let Some(demangled) = demangled.as_deref()
@@ -404,21 +420,26 @@ impl VersionScript {
         let mut star_local = false;
         let demangled = demangled.as_deref();
         for (i, node) in self.nodes.iter().enumerate() {
-            for (globals, locals, name) in [
-                (&node.globals, &node.locals, Some(name)),
-                (&node.cpp_globals, &node.cpp_locals, demangled),
+            for (globals, locals, name, filters) in [
+                (&node.globals, &node.locals, Some(name), &node.filters[..2]),
+                (
+                    &node.cpp_globals,
+                    &node.cpp_locals,
+                    demangled,
+                    &node.filters[2..],
+                ),
             ] {
                 let Some(name) = name else {
                     continue;
                 };
-                let (specific, star) = wildcard_matches(globals, name);
+                let (specific, star) = filters[0].matches(globals, name);
                 if specific {
                     global = Some(i);
                 }
                 if star {
                     star_global = Some(i);
                 }
-                let (specific, star) = wildcard_matches(locals, name);
+                let (specific, star) = filters[1].matches(locals, name);
                 local |= specific;
                 star_local |= star;
             }
@@ -514,22 +535,6 @@ impl VersionScript {
                     })
             })
     }
-}
-
-/// Whether a wildcard in `patterns` matches `name`: (a specific wildcard, the
-/// bare `*` catch-all). Scanning stops at the first specific match.
-fn wildcard_matches(patterns: &[Pattern], name: &[u8]) -> (bool, bool) {
-    let mut star = false;
-    for pattern in patterns {
-        if pattern.is_wildcard() && pattern.matches(name) {
-            if matches!(pattern, Pattern::Any) {
-                star = true;
-            } else {
-                return (true, star);
-            }
-        }
-    }
-    (false, star)
 }
 
 enum ParseError {
