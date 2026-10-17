@@ -131,14 +131,19 @@ impl Proof {
     ) -> bool {
         let mut valid = true;
         if self.rewrite_maps {
-            for (path, _) in &self.maps {
-                valid &= self.sides.refresh(path);
+            for (path, bytes) in &self.maps {
+                valid &= self.sides.refresh_bytes(path, bytes);
             }
         }
         if pdb && let Some(path) = &request.options.pdb {
             valid &= self.sides.refresh(path);
         }
-        valid &= proof_path(cache).is_some_and(|p| save_bytes(&p, &self.sides.proof()).is_some());
+        // A failed refresh must not publish identities captured before replay
+        // (which may legitimately describe a then-missing map).
+        if !valid {
+            return false;
+        }
+        valid = proof_path(cache).is_some_and(|p| save_bytes(&p, &self.sides.proof()).is_some());
         if valid
             && !self.maps.is_empty()
             && let (Some(path), Some(manifest), Some(payload)) = (

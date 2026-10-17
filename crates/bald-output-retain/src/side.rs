@@ -20,7 +20,10 @@ impl SideOutputs {
     pub fn read(paths: &[PathBuf]) -> Option<Self> {
         Some(Self {
             paths: paths.to_vec(),
-            records: paths.iter().map(|p| path_proof(p)).collect::<Option<_>>()?,
+            records: paths
+                .iter()
+                .map(|p| path_proof(p, false))
+                .collect::<Option<_>>()?,
         })
     }
     pub fn proof(&self) -> Vec<u8> {
@@ -58,18 +61,35 @@ impl SideOutputs {
         };
         parse() == Some(true)
     }
+    /// Refresh a small replayed artifact only when the published bytes are
+    /// exactly the payload written, with a stable identity across the read.
+    pub fn refresh_bytes(&mut self, path: &Path, expected: &[u8]) -> bool {
+        let Some(index) = self.paths.iter().position(|p| p == path) else {
+            return false;
+        };
+        let Some(record) = path_proof(path, true) else {
+            return false;
+        };
+        if read_bounded(path, expected.len()).as_deref() != Some(expected)
+            || path_proof(path, true).as_ref() != Some(&record)
+        {
+            return false;
+        }
+        self.records[index] = record;
+        true
+    }
     pub fn refresh(&mut self, path: &Path) -> bool {
         let Some(index) = self.paths.iter().position(|p| p == path) else {
             return false;
         };
-        let Some(record) = path_proof(path) else {
+        let Some(record) = path_proof(path, true) else {
             return false;
         };
         self.records[index] = record;
         true
     }
 }
-fn path_proof(path: &Path) -> Option<Vec<u8>> {
+fn path_proof(path: &Path, required: bool) -> Option<Vec<u8>> {
     let name = path.to_str()?;
     let mut bytes = u32::try_from(name.len()).ok()?.to_le_bytes().to_vec();
     bytes.extend_from_slice(name.as_bytes());
@@ -82,7 +102,7 @@ fn path_proof(path: &Path) -> Option<Vec<u8>> {
         for value in [id.size, id.mtime_ns, id.inode, id.device, ctime_ns] {
             bytes.extend_from_slice(&value.to_le_bytes());
         }
-    } else if !path.exists() {
+    } else if !required && !path.exists() {
         bytes.push(0);
     } else {
         return None;
@@ -116,6 +136,34 @@ pub fn read_bounded(path: &Path, maximum: usize) -> Option<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::{SideOutputs, output_proof};
+    #[test]
+    fn a_replayed_map_refresh_cannot_certify_someone_elses_bytes() {
+        let directory = tempfile::tempdir().unwrap();
+        let map = directory.path().join("map");
+        let mut held = SideOutputs::read(std::slice::from_ref(&map)).unwrap();
+        let missing = held.proof();
+        std::fs::write(&map, b"external map").unwrap();
+        assert!(!held.refresh_bytes(&map, b"replayed map"));
+        assert_eq!(held.proof(), missing);
+        std::fs::write(&map, b"replayed map").unwrap();
+        assert!(held.refresh_bytes(&map, b"replayed map"));
+        assert_eq!(Some(held.proof()), output_proof(std::slice::from_ref(&map)));
+        std::fs::remove_file(&map).unwrap();
+        assert!(!held.refresh_bytes(&map, b"replayed map"));
+    }
+
+    #[test]
+    fn refreshing_a_deliberately_written_output_requires_it_to_exist() {
+        let directory = tempfile::tempdir().unwrap();
+        let map = directory.path().join("map");
+        std::fs::write(&map, b"original map").unwrap();
+        let mut held = SideOutputs::read(std::slice::from_ref(&map)).unwrap();
+        let original = held.proof();
+        std::fs::remove_file(&map).unwrap();
+        assert!(!held.refresh(&map));
+        assert_eq!(held.proof(), original);
+    }
+
     #[test]
     fn allowing_map_replay_keeps_every_other_side_output_proven() {
         let directory = tempfile::tempdir().unwrap();
