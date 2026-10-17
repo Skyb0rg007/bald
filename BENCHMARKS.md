@@ -569,6 +569,7 @@ Compare Bald with explicitly selected rivals:
 ```sh
 uv run --script scripts/bench-large-cpp.py \
   --inputs /path/to/corpus/bench --bald /path/to/bald \
+  --bald-flavor ld.lld \
   --rival mold=/path/to/mold --require-wins \
   --json /path/to/results.json
 ```
@@ -589,21 +590,20 @@ The runner:
 - verifies the input inventory before and after measurement and records
   binary hashes and balanced round orders;
 - passes the original response files, including ICF and GC flags, unchanged;
-- runs Bald (and any rival that is a Bald build) under the name of the linker
-  each response file was captured for, so its driver applies that linker's
-  rules. The corpus was captured with Mold's `--reproduce`, which takes both
-  dialects; a response file holding options GNU ld 2.42 rejects (`-mllvm`,
-  `--color-diagnostics`, `--icf=`, `--gdb-index`, `--no-call-graph-profile-sort`
-  and the like) comes from an ld.lld link, and Bald runs as `ld.lld` (a link
-  in the scratch directory, with `bald-dynamic` beside it). That is the four
-  Chromium workloads. The others are GNU-style: Blender, Clang, Godot,
-  LibreOffice and PyTorch link through gcc (`-plugin` in `response.txt`), and
-  ClickHouse, Firefox and TensorFlow through clang with no ld.lld-only option,
-  so Bald runs under its own name. The report records each workload's flavor
-  and the options that decided it (`linker_flavors`). Run as GNU ld, Chromium
-  ARM64 release failed on GNU ld's DT_NEEDED rule (`wl_buffer_interface` in
-  its trimmed sysroot's missing libwayland-server), which ld.lld does not
-  apply;
+- runs Bald (and any rival that is a Bald build) using the selected
+  `--bald-flavor`, including in A/A controls. The command above selects
+  `ld.lld` to match Mold/LLD archive selection. Bald is invoked through an
+  `ld.lld` link in the scratch directory, with `bald-dynamic` beside it;
+  `--bald-flavor ld` selects GNU policy. The default `auto` infers LLD policy
+  from LLD-only response-file options and otherwise falls back to GNU.
+  Mold's `--reproduce` accepts both dialects, so GNU-compatible options,
+  including GCC's `-plugin`, do not establish the original driver's identity.
+  The report records the chosen policy and inference evidence in
+  `linker_flavors`, and resume rejects a changed policy. GNU and LLD policies
+  can select different implementations and export sets: the
+  [PyTorch and ClickHouse investigation](scripts/results/mold-readme-investigation-2026-10-17-ryzen/report.txt)
+  explains the twelve original unqualified comparisons. Matching policies
+  restores their required exports; the original timings remain unqualified;
 - uses the first case of each workload for the warm-up round, which is also
   the traced provenance link;
 - poisons every byte of an existing output and requires an untimed full

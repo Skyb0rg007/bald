@@ -4609,6 +4609,8 @@ name = "bald-macho-graph-key"
 version = "0.1.0"
 dependencies = [
  "bald-macho-input",
+ "bald-macho-reloc-target",
+ "bald-macho-types",
  "bald-relink-reuse",
  "bytemuck",
 ]
@@ -5063,6 +5065,7 @@ dependencies = [
  "bald-macho-input",
  "bald-macho-live-state",
  "bald-macho-names",
+ "bald-macho-reloc-target",
  "bald-macho-types",
  "bald-ragged-table",
  "bald-relink-reuse",
@@ -5309,6 +5312,7 @@ name = "bald-macho-reloc-target"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-binary-read",
  "bald-macho-core",
  "bald-macho-ids",
  "bald-macho-input",

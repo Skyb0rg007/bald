@@ -20,6 +20,7 @@ use std::{
     process::{Command, Output},
 };
 
+mod archive_policy;
 mod cet;
 mod clang_lto;
 mod copy_slots;

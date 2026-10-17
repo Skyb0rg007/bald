@@ -3,6 +3,8 @@ name = "bald-macho-graph-key"
 version.workspace = true
 edition.workspace = true
 [dependencies]
+bald-macho-reloc-target = { path = "../bald-macho-reloc-target" }
+bald-macho-types = { path = "../bald-macho-types" }
 bytemuck.workspace = true
 bald-macho-input = { path = "../bald-macho-input" }
 bald-relink-reuse = { path = "../bald-relink-reuse" }
