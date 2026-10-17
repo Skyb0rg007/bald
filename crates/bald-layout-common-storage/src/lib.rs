@@ -219,38 +219,41 @@ pub fn materialize<'link>(
         let class = storage
             .retain(sections.iter().map(SectionClass::of).collect::<Vec<_>>())
             .as_slice();
-        let object: FileRef<'link> = storage.retain(ObjectFile {
-            cache_record: None,
-            common_storage: std::num::NonZeroU32::new(
-                u32::try_from(owner_index).context("COMMON owner exceeds input limits")? + 1,
-            ),
-            has_linkonce: false,
-            has_cg_profile: false,
-            has_deplibs: false,
-            attributes_section: None,
-            sections,
-            shstrtab: b"\0COMMON\0",
-            sec_name_lens: &[],
-            sec_class: class,
-            symbols: storage.retain(symbols).as_slice(),
-            strtab: storage.retain(strtab).as_slice(),
-            shndx_ext: &[],
-            first_global: 1,
-            relas: bald_input_relocations::RelaTables::empty(),
-            lazy_relas: &[],
-            alloc_rela_count: 0,
-            comdat_groups: &[],
-            comdat_order: &[],
-            gsym_meta: &[],
-            copied_bytes: 0,
-            merge_bytes: 0,
-            versioned_globals: false,
-            has_ifunc: false,
-            has_merge_symbol: false,
-            may_have_link_order: false,
-            decompressed: None,
-            ..*source
-        });
+        // SAFETY: metadata teardown drops owned containers without reading borrowed input.
+        let object: FileRef<'link> = unsafe {
+            storage.retain_borrowed(ObjectFile {
+                cache_record: None,
+                common_storage: std::num::NonZeroU32::new(
+                    u32::try_from(owner_index).context("COMMON owner exceeds input limits")? + 1,
+                ),
+                has_linkonce: false,
+                has_cg_profile: false,
+                has_deplibs: false,
+                attributes_section: None,
+                sections,
+                shstrtab: b"\0COMMON\0",
+                sec_name_lens: &[],
+                sec_class: class,
+                symbols: storage.retain(symbols).as_slice(),
+                strtab: storage.retain(strtab).as_slice(),
+                shndx_ext: &[],
+                first_global: 1,
+                relas: bald_input_relocations::RelaTables::empty(),
+                lazy_relas: &[],
+                alloc_rela_count: 0,
+                comdat_groups: &[],
+                comdat_order: &[],
+                gsym_meta: &[],
+                copied_bytes: 0,
+                merge_bytes: 0,
+                versioned_globals: false,
+                has_ifunc: false,
+                has_merge_symbol: false,
+                may_have_link_order: false,
+                decompressed: None,
+                ..*source
+            })
+        };
         resolution
             .file_globals
             .push(storage.with_arena(|arena| arena.copy_slice(&ids)));

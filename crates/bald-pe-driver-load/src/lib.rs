@@ -391,26 +391,30 @@ pub fn load<'link>(
         let definitions = (pe_args.lld_link)
             .then(|| bald_pe_command_symbols::redirect::wrapped_definitions(wrap, i386));
         let storage = input_context.storage();
-        let rewrite: &'link MemberRewrite<'link> = storage.retain(move |data: &'link [u8]| {
-            let redirected = (definitions.as_ref())
-                .and_then(|wrapped| {
-                    bald_pe_command_symbols::redirect::redirect_definitions(data, wrapped)
-                })
-                .map(|bytes| storage.retain(bytes).as_slice());
-            bald_pe_command_symbols::rewrite(redirected.unwrap_or(data), &renames)
-                .map(|bytes| storage.retain(bytes).as_slice())
-                .or(redirected)
-        });
+        // SAFETY: metadata teardown drops owned containers without reading borrowed input.
+        let rewrite: &'link MemberRewrite<'link> = unsafe {
+            storage.retain_borrowed(move |data: &'link [u8]| {
+                let redirected = (definitions.as_ref())
+                    .and_then(|wrapped| {
+                        bald_pe_command_symbols::redirect::redirect_definitions(data, wrapped)
+                    })
+                    .map(|bytes| storage.retain(bytes).as_slice());
+                bald_pe_command_symbols::rewrite(redirected.unwrap_or(data), &renames)
+                    .map(|bytes| storage.retain(bytes).as_slice())
+                    .or(redirected)
+            })
+        };
         rewrite
     });
     // lld-link's `/fat-lto-objects`: a fat object (clang's
     // `-ffat-lto-objects`) links as the bitcode in its `.llvm.lto`.
     let rewrite_member = if pe_args.fat_lto_objects {
         let rewrite: &'link MemberRewrite<'link> =
-            input_context.storage().retain(move |data: &'link [u8]| {
+            // SAFETY: metadata teardown drops owned containers without reading borrowed input.
+            unsafe { input_context.storage().retain_borrowed(move |data: &'link [u8]| {
                 bald_pe_driver_lto::fat_lto_bitcode(data)
                     .or_else(|| wrapping.and_then(|wrap| wrap(data)))
-            });
+            }) };
         Some(rewrite)
     } else {
         wrapping

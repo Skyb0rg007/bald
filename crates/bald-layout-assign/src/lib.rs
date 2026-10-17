@@ -431,7 +431,8 @@ pub fn assign_addresses<'link>(
         merge: &layout.sections.merge,
     })?;
     if let Some(section_syms) = section_syms {
-        local_chunks.push(storage.retain(section_syms).as_slice());
+        // SAFETY: metadata teardown drops owned containers without reading borrowed input.
+        local_chunks.push(unsafe { storage.retain_borrowed(section_syms) }.as_slice());
         local_idxs.push(&[]);
     }
     finish(FinishInputs {
@@ -490,7 +491,8 @@ fn number_locals<'link>(storage: &'link LinkStorage, chunks: &mut [SymChunk<'lin
                 )
             })
             .collect();
-        *chunk = storage.retain(renamed).as_slice();
+        // SAFETY: metadata teardown drops owned containers without reading borrowed input.
+        *chunk = unsafe { storage.retain_borrowed(renamed) }.as_slice();
     }
 }
 
@@ -532,7 +534,8 @@ fn claim_veneers<'link>(
         .zip(&keep)
         .filter_map(|(local, &keep)| keep.then_some(*local))
         .collect();
-    *locals = storage.retain(kept).as_slice();
+    // SAFETY: metadata teardown drops owned containers without reading borrowed input.
+    *locals = unsafe { storage.retain_borrowed(kept) }.as_slice();
     if !indices.is_empty() {
         let kept: Vec<u32> = indices
             .iter()

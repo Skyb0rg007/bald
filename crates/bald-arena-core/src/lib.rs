@@ -57,10 +57,8 @@ struct Owned<T> {
 
 /// Storage retained for exactly one link.
 ///
-/// The hot arena path remains worker-local and lock-free. Only cold block
-/// refills and explicitly retained objects join this owner's intrusive list.
-/// References returned by this storage cannot outlive it, while the CLI may
-/// still deliberately retain the whole owner at its one-shot process boundary.
+/// Cold block refills and retained objects join this owner's intrusive list;
+/// the hot arena path remains worker-local and lock-free.
 #[derive(Clone)]
 pub struct StorageOwner {
     // Kept beside the Arc to avoid a dependent load on every bump allocation.
@@ -125,7 +123,15 @@ impl StorageOwner {
     }
 
     /// Retain one value for this link and return its stable address.
-    pub fn retain<'link, T: Send + 'link>(&'link self, value: T) -> &'link T {
+    pub fn retain<T: Send + 'static>(&self, value: T) -> &T {
+        // SAFETY: an owned 'static value cannot borrow expired stack data.
+        unsafe { self.retain_borrowed(value) }
+    }
+    /// Retain a value containing link-owned borrows.
+    /// # Safety
+    /// Any borrowed data accessed during destruction must remain live until
+    /// this owner's final clone is destroyed, regardless of the return borrow.
+    pub unsafe fn retain_borrowed<'link, T: Send + 'link>(&'link self, value: T) -> &'link T {
         let node = self.retain_ptr(value);
         // SAFETY: the node is retained until `self` is dropped, and the
         // returned borrow prevents that drop while the reference is live.
@@ -150,10 +156,7 @@ impl StorageOwner {
         }
     }
 
-    /// Reclaim anonymous arena pages in parallel, then terminate successfully.
-    /// `heap`, the global allocator's carved region, is reclaimed too when
-    /// every other thread is asleep; the process then exits without running
-    /// destructors or exit handlers.
+    /// Discard arena pages and `heap`, then exit without running destructors.
     /// # Safety
     /// All link work, reports, persistence and scoped destructors must be done.
     /// No thread may subsequently access arena contents. The owner and mapping
@@ -431,7 +434,7 @@ impl AlignArena {
 
     #[inline]
     /// # Safety
-    /// The initialized record and its value must belong to this arena, and
+    /// The initialized record and its `Send` value must belong to this arena, and
     /// may be linked only once before its storage owner is dropped.
     pub unsafe fn link_drop(&self, record: *mut ArenaDrop) {
         let head = self.drops.get();
@@ -445,13 +448,11 @@ impl AlignArena {
         }
     }
 
-    /// Shrink the most recent `alloc` to `used` bytes, merging the tail back
-    /// into the free region, so a file read can reserve pessimistically.
-    /// `buf` must be the latest allocation (checked). `dirtied` is how many
-    /// bytes from the start the caller wrote: every byte the arena hands out
-    /// must be zero, so the written part of the recycled tail is scrubbed.
-    /// Bytes past `dirtied` are already zero and are not rewritten.
-    pub fn shrink_last<'link>(
+    /// Shrink the latest allocation and scrub its written tail.
+    /// # Safety
+    /// `buf` must be the whole latest allocation from this arena, with no
+    /// outstanding tail borrows. Every byte past `dirtied` must be zero.
+    pub unsafe fn shrink_last<'link>(
         &self,
         buf: &'link mut [u8],
         used: usize,
@@ -475,12 +476,11 @@ impl AlignArena {
         &mut buf[..used]
     }
 
-    /// Extend the most recent `alloc` to `len` bytes when its block has the
-    /// room, so a buffer read before its final size was known can grow in
-    /// place; `Err` hands it back unchanged otherwise. The added bytes are
-    /// zero: the bump pointer has never been past them (`shrink_last` scrubs
-    /// what it recycles).
-    pub fn grow_last<'link>(
+    /// Extend the latest allocation into the block's zeroed free tail.
+    /// # Safety
+    /// `buf` must be a whole allocation from this arena, without outstanding
+    /// borrows into the memory the returned slice would cover.
+    pub unsafe fn grow_last<'link>(
         &self,
         buf: &'link mut [u8],
         len: usize,

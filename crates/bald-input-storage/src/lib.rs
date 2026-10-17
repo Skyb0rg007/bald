@@ -291,27 +291,64 @@ impl<'link> LinkArena<'_, 'link> {
         self.state.alloc(self.storage, len)
     }
 
+    /// Shrink the latest complete allocation, scrubbing its written tail.
+    ///
+    /// # Safety
+    /// `buf` must be the whole latest allocation from this arena, without
+    /// any outstanding borrows of its tail. Bytes past `dirtied` must be zero.
+    ///
+    /// A subslice can retain a rounded end equal to the bump pointer while
+    /// its tail is still borrowed. Rewinding or extending it needs a proof
+    /// that only an unsafe caller can supply:
+    /// ```compile_fail,E0133
+    /// use bald_input_storage::LinkStorage;
+    /// let storage = LinkStorage::new();
+    /// storage.with_arena(|arena| {
+    ///     let (head, tail) = arena.alloc(16).split_at_mut(9);
+    ///     let head = arena.shrink_last(head, 1, 9);
+    ///     let replacement = arena.alloc(16);
+    ///     tail[0] = 1; // would alias replacement
+    ///     assert_eq!(replacement[1], 1);
+    ///     let _ = head;
+    /// });
+    /// ```
     #[inline(always)]
-    pub fn shrink_last(
+    pub unsafe fn shrink_last(
         &mut self,
         buf: &'link mut [u8],
         used: usize,
         dirtied: usize,
     ) -> &'link mut [u8] {
         debug_assert!(self.state.owns(self.storage));
-        self.state.shrink_last(buf, used, dirtied)
+        // SAFETY: the caller supplies the complete allocation and zero-tail proof.
+        unsafe { self.state.shrink_last(buf, used, dirtied) }
     }
 
     /// Extend the latest allocation in place when its block has the room;
     /// see `AlignArena::grow_last`.
+    ///
+    /// # Safety
+    /// `buf` must be the whole allocation from this arena, without any
+    /// outstanding borrows into the memory the returned slice would cover.
+    /// ```compile_fail,E0133
+    /// use bald_input_storage::LinkStorage;
+    /// let storage = LinkStorage::new();
+    /// storage.with_arena(|arena| {
+    ///     let (head, tail) = arena.alloc(16).split_at_mut(9);
+    ///     let grown = arena.grow_last(head, 32).unwrap();
+    ///     tail[0] = 1; // would alias grown
+    ///     let _ = grown[9];
+    /// });
+    /// ```
     #[inline(always)]
-    pub fn grow_last(
+    pub unsafe fn grow_last(
         &mut self,
         buf: &'link mut [u8],
         len: usize,
     ) -> Result<&'link mut [u8], &'link mut [u8]> {
         debug_assert!(self.state.owns(self.storage));
-        self.state.grow_last(buf, len)
+        // SAFETY: the caller supplies the complete allocation and exclusive range.
+        unsafe { self.state.grow_last(buf, len) }
     }
 
     /// Copy bytes into a link-owned 8-byte-aligned buffer. Used for archive members,
@@ -329,8 +366,28 @@ impl<'link> LinkArena<'_, 'link> {
     /// This is the malloc-free equivalent of boxing one value and retaining it,
     /// used for per-file `ObjectFile`s that travel through the input pipeline
     /// while their enums stay pointer-sized.
+    /// Values must be `Send`: the last storage owner may drop on another thread.
+    /// ```compile_fail,E0277
+    /// use bald_input_storage::LinkStorage;
+    /// let storage = LinkStorage::new();
+    /// let local = std::rc::Rc::new(());
+    /// storage.with_arena(|arena| { arena.boxed(local); });
+    /// // Before the Send bound, this could drop `local` on another thread.
+    /// std::thread::spawn(move || drop(storage)).join().unwrap();
+    /// ```
+    #[doc = include_str!("../tests/retained_lifetime.txt")]
     #[inline(always)]
-    pub fn boxed<T: 'link>(&mut self, val: T) -> &'link mut T {
+    pub fn boxed<T: Send + 'static>(&mut self, val: T) -> &'link mut T {
+        // SAFETY: an owned 'static value cannot borrow expired stack data.
+        unsafe { self.boxed_borrowed(val) }
+    }
+
+    /// Move a value with link-owned borrows into the arena.
+    /// # Safety
+    /// Borrowed data accessed by T's destructor must remain live until the
+    /// storage's final clone is destroyed, regardless of the returned borrow.
+    #[inline(always)]
+    pub unsafe fn boxed_borrowed<T: Send + 'link>(&mut self, val: T) -> &'link mut T {
         const {
             assert!(
                 align_of::<T>() <= 8,
@@ -756,13 +813,18 @@ mod tests {
         storage.with_arena(|arena| {
             let buf = arena.alloc(13);
             buf.fill(0xff);
-            let buf = arena.grow_last(buf, 100).expect("room in the block");
+            // SAFETY: all resize inputs below are complete allocations with no
+            // tail borrows; only the first 13 bytes of buf were dirtied.
+            let buf = unsafe { arena.grow_last(buf, 100) }.expect("room in the block");
             assert_eq!(buf.len(), 100);
             assert!(buf[..13].iter().all(|&b| b == 0xff) && buf[13..].iter().all(|&b| b == 0));
-            let buf = arena.shrink_last(buf, 20, 20);
+            let buf = unsafe { arena.shrink_last(buf, 20, 20) };
             let next = arena.alloc(8);
-            assert!(arena.grow_last(buf, 40).is_err(), "no longer the latest");
-            assert!(arena.grow_last(next, 16).is_ok());
+            assert!(
+                unsafe { arena.grow_last(buf, 40) }.is_err(),
+                "no longer the latest"
+            );
+            assert!(unsafe { arena.grow_last(next, 16) }.is_ok());
         });
     }
 
@@ -902,5 +964,27 @@ mod tests {
             assert_eq!(drops.load(Ordering::Relaxed), 0);
         }
         assert_eq!(drops.load(Ordering::Relaxed), 1);
+    }
+
+    #[test]
+    fn arena_box_can_be_destroyed_by_a_different_thread() {
+        struct Probe(Arc<std::sync::Mutex<Option<std::thread::ThreadId>>>);
+        impl Drop for Probe {
+            fn drop(&mut self) {
+                *self.0.lock().unwrap() = Some(std::thread::current().id());
+            }
+        }
+        let dropped_on = Arc::new(std::sync::Mutex::new(None));
+        let storage = LinkStorage::new();
+        storage.with_arena(|arena| {
+            arena.boxed(Probe(dropped_on.clone()));
+        });
+        let thread = std::thread::spawn(move || {
+            drop(storage);
+            std::thread::current().id()
+        })
+        .join()
+        .unwrap();
+        assert_eq!(*dropped_on.lock().unwrap(), Some(thread));
     }
 }

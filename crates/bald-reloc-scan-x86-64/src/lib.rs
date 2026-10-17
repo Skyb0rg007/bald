@@ -307,6 +307,11 @@ impl RelocScan for X86<'_> {
             }
             return Ok(0);
         }
+        if !s.shared() && matches!(s.rtype(), R_X86_64_TLSGD | R_X86_64_TLSLD) {
+            // Only executable GD/LD rewrites consume the following call.
+            // Keep their state and validation out of unrelated scan paths.
+            return scan_tls_call(s.cx, s.rela, section, s.relas.get(s.index + 1), out);
+        }
         self.full(
             Full {
                 cx: s.cx,
@@ -315,7 +320,6 @@ impl RelocScan for X86<'_> {
                 si: s.si(),
                 gidx: s.gidx(),
                 flags: s.flags(),
-                last: s.index + 1 >= s.relas.len(),
             },
             section,
             out,
@@ -413,6 +417,83 @@ fn record_interposable_import(
     Ok(())
 }
 
+/// Scan only calls that an executable's GD/LD relaxation will remove.
+/// Check the instruction sequence and the relocation that resolves its call.
+#[inline(never)]
+fn scan_tls_call(
+    cx: &FileCx<'_>,
+    rela: &Rela,
+    section: &X86Section<'_>,
+    next: Option<&Rela>,
+    out: &mut Demands,
+) -> Result<usize> {
+    let si = rela.sym() as usize;
+    let gidx = cx.global(si);
+    let s = Full {
+        cx,
+        rela,
+        rtype: rela.rtype(),
+        si,
+        gidx,
+        flags: gidx.map_or(0, |global| cx.global_flags[global.index()]),
+    };
+    if let Some(global) = s.interposable() {
+        record_interposable_import(s, section, global, out)?;
+    }
+    let bytes = section.bytes;
+    let (distance, large, indirect) = if s.rtype == R_X86_64_TLSGD {
+        match tlsgd_form(bytes, s.rela.r_offset) {
+            Some(bald_reloc_scan::GdForm::Small) => {
+                (8, false, bytes[s.rela.r_offset as usize + 7] == 0x15)
+            }
+            Some(bald_reloc_scan::GdForm::Large) => (6, true, false),
+            None => bail!(
+                "{}: unrecognized TLSGD code sequence for {} (cannot relax)",
+                s.cx.obj.name,
+                symbol_name(s.cx.obj, s.rela)
+            ),
+        }
+    } else {
+        debug_assert_eq!(s.rtype, R_X86_64_TLSLD);
+        match tlsld_form(bytes, s.rela.r_offset) {
+            Some(bald_reloc_scan::LdForm::Direct) => (5, false, false),
+            Some(bald_reloc_scan::LdForm::Indirect) => (6, false, true),
+            Some(bald_reloc_scan::LdForm::Large) => (6, true, false),
+            None => bail!(
+                "{}: unrecognized TLSLD code sequence (cannot relax to LE)",
+                s.cx.obj.name
+            ),
+        }
+    };
+    let valid = next.is_some_and(|next| {
+        let kind = if large {
+            next.rtype() == R_X86_64_PLTOFF64
+        } else if indirect {
+            matches!(next.rtype(), R_X86_64_GOTPCREL | R_X86_64_GOTPCRELX)
+        } else {
+            matches!(next.rtype(), R_X86_64_PC32 | R_X86_64_PLT32)
+        };
+        kind && next.r_offset == s.rela.r_offset + distance
+            && next.r_addend == if large { 0 } else { -4 }
+            && s.cx
+                .obj
+                .symbols
+                .get(next.sym() as usize)
+                .is_some_and(|symbol| s.cx.obj.sym_name(symbol) == b"__tls_get_addr")
+    });
+    if !valid {
+        bail!(
+            "{}: {} has no matching __tls_get_addr resolver relocation",
+            s.cx.obj.name,
+            rtype_name(s.rtype)
+        );
+    }
+    if s.rtype == R_X86_64_TLSGD && s.interposable().is_some() {
+        out.got.push(GotEntry::TpOff(s.got_target()));
+    }
+    Ok(1)
+}
+
 /// A relocation on the full path, rebuilt from the loop's `Site` there and
 /// only there: passing the `Site` itself to these helpers would make every
 /// relocation, on the fast path too, spill it to the stack.
@@ -424,8 +505,6 @@ struct Full<'a> {
     si: usize,
     gidx: Option<GlobalId>,
     flags: u8,
-    /// No relocation follows this one in its section.
-    last: bool,
 }
 
 impl Full<'_> {
@@ -545,7 +624,6 @@ impl X86<'_> {
         let obj = s.cx.obj;
         let shared = s.shared();
         let interposable = s.interposable().is_some();
-        let last = s.last;
         match s.rtype {
             // An executable's load of a local thread-local's TP offset needs
             // no slot: the apply pass writes the constant into the rewritten
@@ -564,29 +642,14 @@ impl X86<'_> {
             | R_X86_64_CODE_4_GOTTPOFF
             | R_X86_64_CODE_5_GOTTPOFF
             | R_X86_64_CODE_6_GOTTPOFF => out.got.push(GotEntry::TpOff(s.got_target())),
-            R_X86_64_TLSGD if shared => out.got.push(GotEntry::TlsIndex(s.got_target())),
+            // Executable GD/LD uses scan_tls_call before the full path.
             R_X86_64_TLSGD => {
-                if tlsgd_form(section.bytes, relocation.r_offset).is_none() || last {
-                    bail!(
-                        "{}: unrecognized TLSGD code sequence for {} (cannot relax)",
-                        obj.name,
-                        symbol_name(obj, relocation)
-                    );
-                }
-                if interposable {
-                    out.got.push(GotEntry::TpOff(s.got_target()));
-                }
-                return Ok(Some(1));
+                debug_assert!(shared);
+                out.got.push(GotEntry::TlsIndex(s.got_target()));
             }
-            R_X86_64_TLSLD if shared => out.got.push(GotEntry::TlsLdIndex),
             R_X86_64_TLSLD => {
-                if tlsld_form(section.bytes, relocation.r_offset).is_none() || last {
-                    bail!(
-                        "{}: unrecognized TLSLD code sequence (cannot relax to LE)",
-                        obj.name
-                    );
-                }
-                return Ok(Some(1));
+                debug_assert!(shared);
+                out.got.push(GotEntry::TlsLdIndex);
             }
             R_X86_64_GOTPC32_TLSDESC
             | R_X86_64_CODE_4_GOTPC32_TLSDESC

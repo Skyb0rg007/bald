@@ -114,5 +114,8 @@ pub fn map_stubs<'link>(
     if symtab.local_idxs.len() == symtab.local_chunks.len() && !symtab.local_idxs.is_empty() {
         symtab.local_idxs.push(&[]);
     }
-    symtab.local_chunks.push(storage.retain(symbols).as_slice());
+    // SAFETY: metadata teardown drops owned containers without reading borrowed input.
+    symtab
+        .local_chunks
+        .push(unsafe { storage.retain_borrowed(symbols) }.as_slice());
 }

@@ -288,8 +288,9 @@ pub fn transcode<'link>(
     }
     let len = bald_input_ppc64_opd::prepare(out, data.len(), name)?;
     // Hand back the growth room prepare did not use; nothing has been
-    // allocated from this thread's arena since `out`.
-    Ok(storage.with_arena(|arena| &*arena.shrink_last(out, len, len)))
+    // allocated from this thread's arena since `out`. SAFETY: out is the
+    // complete allocation and prepare writes only its returned len-byte prefix.
+    Ok(storage.with_arena(|arena| unsafe { &*arena.shrink_last(out, len, len) }))
 }
 
 /// The image an archive member's symbol summary is read from: its symbol

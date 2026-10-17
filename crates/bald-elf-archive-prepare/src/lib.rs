@@ -331,10 +331,13 @@ fn prepare_population<'link, P: ArchivePopulation<'link>>(
     }
     for (object, &input) in files.iter_mut().zip(&file_indices) {
         if extracted[input] != 0 {
-            *object = storage.retain(bald_input_types::ObjectFile {
-                origin: object.origin.with_extraction_order(extracted[input]),
-                ..(**object).clone()
-            });
+            // SAFETY: metadata teardown drops owned containers without reading borrowed input.
+            *object = unsafe {
+                storage.retain_borrowed(bald_input_types::ObjectFile {
+                    origin: object.origin.with_extraction_order(extracted[input]),
+                    ..(**object).clone()
+                })
+            };
         }
     }
     Ok(PreparedLink {

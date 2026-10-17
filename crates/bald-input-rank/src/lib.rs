@@ -82,16 +82,25 @@ pub fn shifted<'link>(
     }
     let rank = rank.checked_add(shift)?;
     Some(storage.with_arena(|arena| match unit {
-        RawInput::Object(object) => RawInput::Object(arena.boxed(ObjectFile {
-            origin: object.origin.with_rank(rank),
-            ..*object
-        })),
-        RawInput::Lto(unit) => RawInput::Lto(arena.boxed(LtoUnit { rank, ..*unit })),
-        RawInput::Member(unit) => RawInput::Member(arena.boxed(MemberUnit {
-            rank,
-            read_until: rank.into(),
-            ..*unit
-        })),
+        // SAFETY: metadata teardown drops owned containers without reading borrowed input.
+        RawInput::Object(object) => RawInput::Object(unsafe {
+            arena.boxed_borrowed(ObjectFile {
+                origin: object.origin.with_rank(rank),
+                ..*object
+            })
+        }),
+        // SAFETY: metadata teardown drops owned containers without reading borrowed input.
+        RawInput::Lto(unit) => {
+            RawInput::Lto(unsafe { arena.boxed_borrowed(LtoUnit { rank, ..*unit }) })
+        }
+        // SAFETY: metadata teardown drops owned containers without reading borrowed input.
+        RawInput::Member(unit) => RawInput::Member(unsafe {
+            arena.boxed_borrowed(MemberUnit {
+                rank,
+                read_until: rank.into(),
+                ..*unit
+            })
+        }),
         unit => unit,
     }))
 }

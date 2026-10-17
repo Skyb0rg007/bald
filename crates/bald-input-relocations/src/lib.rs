@@ -222,7 +222,8 @@ pub fn parse<'link>(
     let lazy: &'link [LazyRelocations<'link>] = if lazy.is_empty() {
         &[]
     } else {
-        storage.retain(lazy).as_slice()
+        // SAFETY: metadata teardown drops owned containers without reading borrowed input.
+        unsafe { storage.retain_borrowed(lazy) }.as_slice()
     };
     let tables = tables.finish();
     Ok(Parsed {
