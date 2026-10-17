@@ -319,11 +319,9 @@ impl AlignArena {
     /// extra faults on a 20 ms link.
     #[cfg(unix)]
     fn huge_advice_min() -> usize {
-        const WIDE_WORKERS: usize = 4;
         // Off a pool there is no index, so this never starts the global pool.
-        let wide =
-            rayon::current_thread_index().is_some() && rayon::current_num_threads() >= WIDE_WORKERS;
-        if wide { 16 << 20 } else { 2 << 20 }
+        let workers = rayon::current_thread_index().map(|_| rayon::current_num_threads());
+        bald_memory_advice::arena_huge_min(workers)
     }
     pub const fn new() -> Self {
         let dangling = std::ptr::dangling_mut::<u64>().cast::<u8>();

@@ -256,6 +256,12 @@ pub fn start(
     let page_size = page_size();
     let started = std::time::Instant::now();
     let deferred = control.deferred_start.load(Ordering::Relaxed);
+    #[cfg(target_os = "linux")]
+    if deferred && !reused {
+        // Let the kernel use larger file-cache folios when supported. This
+        // hint neither faults pages nor changes the file's existing bytes.
+        let _ = map.advise(memmap2::Advice::HugePage);
+    }
     std::thread::spawn(move || {
         #[cfg(target_os = "linux")]
         if let reserve @ 1.. = control.reserve.load(Ordering::Acquire) {
