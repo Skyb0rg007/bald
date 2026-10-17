@@ -11,6 +11,32 @@ use bald_output_prepopulate::LayoutPrepopulate;
 use bald_pool_policy::PRODUCTION as POOL_POLICY;
 use rayon::prelude::*;
 
+/// Many input mappings take the process's mmap write lock; concurrent
+/// output faults need its read lock. Compact hosts leave that phase alone
+/// and hide output preparation under the later extraction and layout.
+pub fn defer_layout_prepopulate(inputs: usize) -> bool {
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    {
+        if inputs < 1024 || bald_pool_topology::linux_hybrid_host() {
+            return false;
+        }
+        let topology = bald_pool_topology::TopologySnapshot::current();
+        MEMORY_POLICY.defer_layout_prepopulate(
+            inputs,
+            topology
+                .logical_cpus()
+                .max(bald_pool_topology::inherited_cpus().map_or(0, <[usize]>::len)),
+            topology.logical_per_core(),
+            topology.performance_cores(),
+        )
+    }
+    #[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
+    {
+        let _ = inputs;
+        false
+    }
+}
+
 #[inline]
 pub fn compact_wide_arena(
     input_count: usize,

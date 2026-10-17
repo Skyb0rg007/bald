@@ -304,6 +304,21 @@ impl MemoryPolicy {
         if len <= 256 << 20 { len / 4 } else { len }
     }
 
+    /// Amortize deferred startup over at least 1,024 input mappings per
+    /// available CPU. Other topology classes retain their measured overlap.
+    pub fn defer_layout_prepopulate(
+        self,
+        inputs: usize,
+        cpus: usize,
+        siblings: usize,
+        performance: Option<usize>,
+    ) -> bool {
+        (1..=16).contains(&cpus)
+            && siblings == 1
+            && performance.is_none()
+            && inputs >= cpus.saturating_mul(1024)
+    }
+
     /// Where a GC link's larger, sub-giant reservation pauses until GC prices
     /// the live input, and how fast preparation must get there (bytes per
     /// second) to pause. TensorFlow release reserves 1.5 GiB for 738 MiB.
@@ -337,5 +352,25 @@ impl MemoryPolicy {
         } else {
             link_workers.min(8)
         }
+    }
+}
+
+#[cfg(test)]
+mod deferred_preparation_tests {
+    use super::PRODUCTION;
+
+    #[test]
+    fn mapping_density_defers_only_compact_homogeneous_hosts() {
+        for cpus in [1usize, 2, 4, 6, 8, 12, 16] {
+            assert!(!PRODUCTION.defer_layout_prepopulate(cpus * 1024 - 1, cpus, 1, None));
+            assert!(PRODUCTION.defer_layout_prepopulate(cpus * 1024, cpus, 1, None));
+            assert!(!PRODUCTION.defer_layout_prepopulate(usize::MAX, cpus, 2, None));
+            assert!(!PRODUCTION.defer_layout_prepopulate(usize::MAX, cpus, 1, Some(cpus)));
+        }
+        for cpus in [0, 17, 24, 32, 48, 64, 96] {
+            assert!(!PRODUCTION.defer_layout_prepopulate(usize::MAX, cpus, 1, None));
+        }
+        assert!(!PRODUCTION.defer_layout_prepopulate(6000, 8, 1, None));
+        assert!(PRODUCTION.defer_layout_prepopulate(19000, 8, 1, None));
     }
 }
