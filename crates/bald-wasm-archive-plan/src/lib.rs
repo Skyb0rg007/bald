@@ -1,4 +1,5 @@
 //! Retained ordered native archive closure with current object bodies.
+mod proof;
 use bald_relink_reuse::Key;
 use bald_wasm_archive_resolve::archive_resolve::{Resolved, ResolvedInputs};
 use bald_wasm_definitions::definitions::Definitions;
@@ -18,6 +19,7 @@ struct ObjectState {
     data: Vec<bool>,
     globals: Vec<bool>,
     tags: Vec<bool>,
+    custom: Vec<bool>,
 }
 #[derive(Serialize, Deserialize)]
 struct Record {
@@ -38,7 +40,7 @@ fn key(input: &ResolvedInputs<'_, '_>) -> Option<[u8; 16]> {
         return None;
     }
     let mut key = Key::default();
-    key.bytes(b"wasm-archive-plan-v2");
+    key.bytes(b"wasm-archive-plan-v3");
     for (name, bytes) in input.lto.raw_inputs() {
         key.bytes(name.as_bytes());
         key.bytes(bytes);
@@ -100,13 +102,18 @@ fn key(input: &ResolvedInputs<'_, '_>) -> Option<[u8; 16]> {
             key.word(u64::from(object.is_called_directly(symbol)));
         }
     }
-    key.bytes(
-        format!(
-            "{:?}|{:?}|{:?}",
-            input.input_names, input.lazy_positions, input.library_positions
-        )
-        .as_bytes(),
-    );
+    // Native selection uses member/eager coordinates. Physical names are
+    // consulted only for LTO input-order replay, whose module identities must
+    // remain exact; ordinary member offsets can move after code growth.
+    if input.lto.input_count() != 0
+        || input
+            .lazy
+            .iter()
+            .any(|m| bald_llvm_lto::is_bitcode(m.bytes))
+    {
+        key.bytes(format!("{:?}", input.input_names).as_bytes());
+    }
+    key.bytes(format!("{:?}", input.lazy_positions).as_bytes());
     let mut shared: Vec<_> = input.shared_definitions.iter().collect();
     shared.sort_by_key(|(name, _)| *name);
     let mut stubs: Vec<_> = input.stubs.iter().collect();
@@ -114,8 +121,15 @@ fn key(input: &ResolvedInputs<'_, '_>) -> Option<[u8; 16]> {
     key.bytes(format!("{shared:?}|{stubs:?}").as_bytes());
     key.word(input.lazy.len() as u64);
     for member in &input.lazy {
-        key.bytes(member.name.as_bytes());
-        key.bytes(member.bytes);
+        if bald_llvm_lto::is_bitcode(member.bytes) {
+            key.bytes(member.name.as_bytes());
+            key.bytes(member.bytes);
+        } else {
+            let (prefix, suffix) = bald_input_archive::display_name_parts(member.name);
+            key.bytes(prefix.as_bytes());
+            key.bytes(suffix.as_bytes());
+            key.bytes(&proof::native(member.bytes)?);
+        }
     }
     Some(key.finish())
 }
@@ -126,6 +140,7 @@ fn state(source: Source, object: &Object<'_>) -> ObjectState {
         data: object.data.iter().map(|c| c.discarded).collect(),
         globals: object.defined_globals.iter().map(|c| c.discarded).collect(),
         tags: object.discarded_tags.clone(),
+        custom: object.custom.iter().map(|c| c.chunk.discarded).collect(),
     }
 }
 fn matches(state: &ObjectState, object: &Object<'_>) -> bool {
@@ -133,6 +148,7 @@ fn matches(state: &ObjectState, object: &Object<'_>) -> bool {
         && state.data.len() == object.data.len()
         && state.globals.len() == object.defined_globals.len()
         && state.tags.len() == object.tags.len()
+        && state.custom.len() == object.custom.len()
 }
 fn apply(state: &ObjectState, object: &mut Object<'_>) {
     for (chunk, &discarded) in object.code.iter_mut().zip(&state.code) {
@@ -145,6 +161,9 @@ fn apply(state: &ObjectState, object: &mut Object<'_>) {
         chunk.discarded = discarded;
     }
     object.discarded_tags.clone_from(&state.tags);
+    for (custom, &discarded) in object.custom.iter_mut().zip(&state.custom) {
+        custom.chunk.discarded = discarded;
+    }
 }
 pub fn run<'ctx, 'a>(mut input: ResolvedInputs<'ctx, 'a>) -> anyhow::Result<Option<Resolved<'a>>> {
     let session = input

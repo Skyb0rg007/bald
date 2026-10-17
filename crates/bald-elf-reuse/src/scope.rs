@@ -199,7 +199,7 @@ impl Scope {
             scope.outputs.insert(output.index());
         }
         let mut metadata = Key::default();
-        metadata.bytes(b"elf-object-dependencies-v3");
+        metadata.bytes(b"elf-object-dependencies-v4");
         metadata.bytes(&special.finish());
         metadata.word(file as u64);
         metadata.word(object.e_machine as u64);
@@ -212,7 +212,6 @@ impl Scope {
             metadata.bytes(object.sym_name(symbol));
             for word in [
                 symbol.st_value,
-                symbol.st_size,
                 symbol.st_info as u64,
                 symbol.st_other as u64,
                 symbol.st_shndx as u64,
@@ -240,7 +239,18 @@ impl Scope {
         for &index in &scope.globals {
             if let Definition::Section(symbol) = r.globals.get(index)?.def {
                 let object = l.files.get(symbol.file.index())?;
-                metadata.bytes(bytemuck::bytes_of(object.symbols.get(symbol.sym.index())?));
+                let definition = object.symbols.get(symbol.sym.index())?;
+                metadata.bytes(object.sym_name(definition));
+                // SIZE forms prove their selected size separately. Ordinary
+                // address arithmetic observes these binding/position facts.
+                for word in [
+                    definition.st_value,
+                    definition.st_info as u64,
+                    definition.st_other as u64,
+                    definition.st_shndx as u64,
+                ] {
+                    metadata.word(word);
+                }
                 metadata.optional(
                     object
                         .sym_real_section(symbol.sym.index())

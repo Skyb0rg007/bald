@@ -7,14 +7,27 @@ type Resolved = (FxHashMap<NameId, Def>, FxHashSet<NameId>);
 type Rows = Vec<(Vec<u8>, Option<(usize, usize)>, u64, bool)>;
 fn key(objects: &[MachoObject<'_>]) -> [u8; 16] {
     let mut key = Key::default();
-    key.bytes(b"macho-definitions-v1");
+    key.bytes(b"macho-definitions-v2");
     key.word(objects.len() as u64);
     for o in objects {
         key.bytes(o.name.as_bytes());
-        key.bytes(bytemuck::cast_slice(o.symbols.as_ref()));
-        key.bytes(format!("{:?}", o.sym_sect).as_bytes());
-        for s in o.symbols.iter() {
+        let definitions = o.symbols.iter().enumerate().filter(|(_, s)| {
+            !s.is_stab() && s.is_ext() && (s.is_defined_sect() || s.is_absolute())
+        });
+        key.word(definitions.clone().count() as u64);
+        for (index, s) in definitions {
             key.bytes(o.sym_name(s));
+            key.word(s.n_value);
+            key.word(u64::from(s.is_absolute()));
+            if !s.is_absolute() {
+                key.word(o.sym_sect[index].index() as u64);
+            }
+            key.word(u64::from(s.is_weak_def()));
+            if s.is_weak_def() {
+                key.word(u64::from(
+                    s.is_private_ext() || s.n_desc & super::N_WEAK_REF != 0,
+                ));
+            }
         }
     }
     key.finish()

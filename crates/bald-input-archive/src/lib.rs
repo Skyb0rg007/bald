@@ -309,17 +309,29 @@ fn join_member_name<'link>(
 /// messages and reports; it disambiguates only LTO module identifiers. Any
 /// other name is returned as is.
 pub fn display_name(name: &str) -> Cow<'_, str> {
+    let (prefix, suffix) = display_name_parts(name);
+    if suffix.is_empty() {
+        Cow::Borrowed(prefix)
+    } else {
+        Cow::Owned([prefix, suffix].concat())
+    }
+}
+
+/// Borrowed pieces of the diagnostic spelling, omitting a unique member's
+/// physical archive offset. The ordered member coordinate keeps duplicates
+/// distinct when these pieces are used in a retained semantic proof.
+pub fn display_name_parts(name: &str) -> (&str, &str) {
     let mut from = 0;
     while let Some(found) = name[from..].find("(at ") {
         let open = from + found + 1;
         let rest = &name[open + 3..];
         let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
         if digits > 0 && rest.as_bytes().get(digits) == Some(&b':') && name.ends_with(')') {
-            return Cow::Owned([&name[..open], &rest[digits + 1..]].concat());
+            return (&name[..open], &rest[digits + 1..]);
         }
         from = open;
     }
-    Cow::Borrowed(name)
+    (name, "")
 }
 
 /// Bytes-to-str for member names: the overwhelmingly common ASCII case

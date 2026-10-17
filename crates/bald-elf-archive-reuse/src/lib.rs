@@ -29,7 +29,7 @@ impl Plan {
     ) -> Option<Self> {
         let session = Session::open_derived(cache, "elf-archives")?;
         let mut key = Key::default();
-        key.bytes(b"elf-archive-closure-v1");
+        key.bytes(b"elf-archive-closure-v2");
         key.word(args_identity(cache)?.args_hash());
         key.bytes(policy);
         // Root expressions, option files and shared libraries are inputs too.
@@ -53,16 +53,20 @@ impl Plan {
                 ExtractionView::Object(obj) => {
                     key.word(0);
                     key.bytes(obj.name.as_bytes());
-                    key.word(obj.first_global as u64);
+                    let symbols = obj.symbols.get(obj.first_global..)?;
+                    key.word(symbols.len() as u64);
                     for metadata in obj.gsym_meta_all() {
                         key.word(metadata.flags as u64);
                     }
-                    key.bytes(bytemuck::cast_slice(obj.symbols));
-                    key.bytes(obj.strtab);
-                    // Strong/weak definitions, visibility, section presence and grouping.
-                    key.bytes(bytemuck::cast_slice(obj.sections));
-                    for symbol in 0..obj.symbols.len() {
-                        key.optional(obj.sym_real_section(symbol).map(|s| s.index() as u64));
+                    // Extraction reads global definitions/references and their
+                    // binding classes. Addresses, sizes and local geometry are
+                    // consumed later by the current resolver and layout.
+                    for symbol in symbols {
+                        key.bytes(obj.sym_name(symbol));
+                        key.word(u64::from(symbol.st_info) | (u64::from(symbol.st_other) << 8));
+                        key.word(
+                            u64::from(symbol.is_undef()) | (u64::from(symbol.is_common()) << 1),
+                        );
                     }
                 }
                 ExtractionView::Summary {

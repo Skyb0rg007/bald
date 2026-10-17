@@ -149,16 +149,7 @@ pub fn key(l: RelocationLayout<'_, '_>, r: &Resolution<'_>, scope: &Scope) -> [u
             k.optional(d.plt_addr(l.outsecs, id));
         }
     }
-    k.word(l.unapplied.is_some() as u64);
-    if let Some(u) = l.unapplied {
-        k.word(u.relr as u64);
-        for site in u.abs64_sites[scope.file]
-            .iter()
-            .filter(|site| site.section() == scope.section.section())
-        {
-            k.word(site.relocation().index() as u64);
-        }
-    }
+    unapplied(&mut k, l, scope);
     for (name, value) in l.dead_reloc {
         k.bytes(name.as_bytes());
         k.word(*value);
@@ -173,4 +164,17 @@ pub fn key(l: RelocationLayout<'_, '_>, r: &Resolution<'_>, scope: &Scope) -> [u
         k.optional(g.value.get());
     }
     k.finish()
+}
+
+pub fn unapplied(k: &mut Key, l: RelocationLayout<'_, '_>, scope: &Scope) {
+    k.word(l.unapplied.is_some() as u64);
+    if let Some(u) = l.unapplied {
+        k.word(u.relr as u64);
+        for site in u.abs64_sites[scope.file]
+            .iter()
+            .filter(|site| site.section() == scope.section.section())
+        {
+            k.word(site.relocation().index() as u64);
+        }
+    }
 }

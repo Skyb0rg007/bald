@@ -15,14 +15,13 @@ impl<R: Fn((usize, usize)) -> (usize, usize), S: Fn(u64) -> bool> Patcher<'_, '_
         input: &[u8],
     ) -> [u8; 16] {
         let mut key = Key::default();
-        key.bytes(b"wasm-relocation-transform-v2");
+        key.bytes(b"wasm-relocation-transform-v3");
         key.bytes(input);
         key.word(u64::from(chunk.tls));
         key.optional(tombstone);
         key.optional(data.and_then(|di| self.data_addrs[oi][di]));
         for word in [
             self.address_limit,
-            self.tls_base,
             u64::from(self.opts.pic()),
             u64::from(self.opts.multithreaded()),
             u64::from(self.opts.import_dynamic),
@@ -31,6 +30,13 @@ impl<R: Fn((usize, usize)) -> (usize, usize), S: Fn(u64) -> bool> Patcher<'_, '_
             key.word(word);
         }
         for relocation in self.objects[oi].relocs(chunk) {
+            if matches!(relocation.kind, 21 | 25)
+                || tombstone.is_some()
+                    && self.opts.multithreaded()
+                    && matches!(relocation.kind, 5 | 16)
+            {
+                key.word(self.tls_base);
+            }
             if matches!(relocation.kind, 12 | 24) {
                 key.word(self.opts.table_base);
             }

@@ -12,7 +12,6 @@ mod state;
 
 pub struct Reuse {
     pub session: Arc<Session>,
-    config: u64,
 }
 impl Reuse {
     pub fn open(
@@ -20,14 +19,8 @@ impl Reuse {
         files: &[FileRef<'_>],
     ) -> Option<Self> {
         let session = Session::open_derived(cache, "elf")?;
-        let identity = bald_input_cache_state::args_identity(cache)?;
-        let config = if identity.churn_args_hash() != 0 {
-            identity.churn_args_hash()
-        } else {
-            identity.rename_args_hash()
-        };
         let _ = files;
-        Some(Self { session, config })
+        Some(Self { session })
     }
     pub fn replay(
         &self,
@@ -67,11 +60,10 @@ impl Reuse {
         let header = &object.sections[section];
         let placement = layout.placements[file][section];
         let mut key = Key::default();
-        key.bytes(b"elf-section-transform-v5");
+        key.bytes(b"elf-section-transform-v6");
         key.word(layout.arch as u64);
         key.bytes(source);
         key.bytes(relaxed);
-        key.word(self.config);
         key.word(job.output.len() as u64);
         key.bytes(object.section_name(header));
         key.bytes(&layout.outsecs[placement.out_sec.output_index()].name);
@@ -132,10 +124,10 @@ impl Reuse {
             layout.x86_relax as u64,
             layout.x86_call_nop.byte as u64,
             layout.x86_call_nop.suffix as u64,
-            layout.unapplied.is_some() as u64,
         ] {
             key.word(word);
         }
+        state::unapplied(&mut key, layout, &scope);
         if scope.needs.got {
             key.word(layout.got_addr);
             key.word(layout.got_base);
@@ -195,7 +187,6 @@ impl Reuse {
             }
             key.word(u64::from(sym.st_info));
             key.word(u64::from(sym.st_other));
-            key.word(sym.st_size);
             key.word(u64::from(sym.st_shndx));
             key.word(sym.st_value);
             if symbol >= object.first_global {

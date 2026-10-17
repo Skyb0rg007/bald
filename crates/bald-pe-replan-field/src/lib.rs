@@ -1,4 +1,5 @@
 //! Memoize PE relocation arithmetic and its loader relocation records.
+mod dependencies;
 use anyhow::Result;
 use bald_pe_write_reloc::{RelocInput, apply_reloc};
 use bald_relink_reuse::{Key, Session};
@@ -24,20 +25,9 @@ pub fn apply(
         return apply_reloc(file, input, records);
     }
     let mut key = Key::default();
-    key.bytes(b"pe-field-v2");
+    key.bytes(b"pe-field-v3");
     key.bytes(&source[..len]);
-    for word in [
-        input.target_absolute as u64,
-        input.machine as u64,
-        input.rtype as u64,
-        input.target_rva,
-        input.site_rva,
-        input.image_base,
-    ] {
-        key.word(word);
-    }
-    key.optional(input.target_section_offset);
-    key.optional(input.target_section_number.map(u64::from));
+    dependencies::append(&mut key, input);
     let key = key.finish();
     if let Some(saved) = reuse.probe(key) {
         let payload = saved.get(len..);
@@ -76,3 +66,7 @@ fn field_width(machine: u16, kind: u16) -> Option<usize> {
         _ => None,
     }
 }
+
+#[cfg(test)]
+#[path = "../tests/unit/dependencies.rs"]
+mod tests;
