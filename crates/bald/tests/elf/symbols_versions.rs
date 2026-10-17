@@ -3113,7 +3113,7 @@ fn script_group_upgrades_a_common_like_start_group() {
         assert_eq!(link(spelling, "GROUP(lib.a) GROUP(late.o)"), Some(0));
     }
     // A -T script with SECTIONS lists its files on the command line.
-    let sections = "SECTIONS { .text : { *(.text) } .data : { *(.data) } \
+    let sections = "SECTIONS { . = 0x200000; .text : { *(.text) } .data : { *(.data) } \
                     .bss : { *(.bss) *(COMMON) } }";
     for (files, code) in [("GROUP(lib.a late.o)", 9), ("INPUT(lib.a late.o)", 0)] {
         let script = format!("{files} {sections}");

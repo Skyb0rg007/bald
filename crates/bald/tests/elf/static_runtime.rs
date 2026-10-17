@@ -4,7 +4,7 @@
 
 use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host, output_ok, run};
 use bald_test_support_base::elf_libc::{
-    GCC_DIR, MUSL_DIR, bald_as_ld, compile_musl, fde_count, glibc_static_available,
+    MUSL_DIR, bald_as_ld, compile_musl, fde_count, gcc_dir, glibc_static_available,
     link_glibc_static, link_with_musl, musl_available,
 };
 use bald_test_support_base::elf_tools::readelf_stdout;
@@ -156,10 +156,10 @@ fn musl_real_unwinder_walks_our_eh_frame() {
         eprintln!("skipping: musl not installed");
         return;
     }
-    if !Path::new(GCC_DIR).join("libgcc_eh.a").exists() {
+    let Some(gcc) = gcc_dir().filter(|directory| directory.join("libgcc_eh.a").exists()) else {
         eprintln!("skipping: libgcc_eh.a not found");
         return;
-    }
+    };
     let t = TestDir::new();
     let src = t.path("unwind.c");
     std::fs::write(
@@ -229,7 +229,9 @@ int main(void) { level1(); return frames >= 4 ? 0 : 1; }
             .arg(format!("{MUSL_DIR}/crt1.o"))
             .arg(format!("{MUSL_DIR}/crti.o"))
             .arg(&obj)
-            .args(["-L", MUSL_DIR, "-L", GCC_DIR, "-lc", "-lgcc_eh", "-lgcc"])
+            .args(["-L", MUSL_DIR, "-L"])
+            .arg(gcc)
+            .args(["-lc", "-lgcc_eh", "-lgcc"])
             .arg(format!("{MUSL_DIR}/crtn.o")),
         "bald",
     );

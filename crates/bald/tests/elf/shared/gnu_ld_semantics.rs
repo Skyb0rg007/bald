@@ -541,7 +541,7 @@ fn mark_plt_tags_the_plt_and_names_each_entry_in_its_jump_slot() {
     );
     for (flags, ibt) in [
         (&["-fcf-protection=none"][..], false),
-        (&["-fcf-protection"][..], true),
+        (&["-fcf-protection", "-Wl,-z,ibt"][..], true),
     ] {
         let mut args = flags.to_vec();
         args.extend(["-O0", "-fno-builtin", "m.c", "-Wl,-z,mark-plt", "-o", "m"]);
