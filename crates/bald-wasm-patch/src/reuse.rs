@@ -14,7 +14,9 @@ impl<R: Fn((usize, usize)) -> (usize, usize), S: Fn(u64) -> bool> Patcher<'_, '_
         code: &Locations,
         input: &[u8],
     ) -> [u8; 16] {
-        let mut key = Key::default();
+        // The fixed header already grows a default key to 192 bytes. Reserve
+        // that same capacity up front and preserve its later growth sequence.
+        let mut key = Key::with_capacity(192);
         key.bytes(b"wasm-relocation-transform-v3");
         key.bytes(input);
         key.word(u64::from(chunk.tls));
