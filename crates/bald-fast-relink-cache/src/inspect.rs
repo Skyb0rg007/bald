@@ -93,15 +93,28 @@ fn read_candidate(
     observed: Option<MetadataIdentity>,
     reads: Reads,
 ) -> Option<(InputBytes, Option<NoteTime>)> {
-    if reads.map {
-        return map_candidate(&check.disk_path, observed, reads.limit);
-    }
-    let observed = match observed {
-        Some(observed) => observed,
-        None => bald_input_cache_io::stat_path(std::path::Path::new(check.disk_path.as_ref()))?.1,
+    let (data, time) = if reads.map {
+        map_candidate(&check.disk_path, observed, reads.limit)?
+    } else {
+        let observed = match observed {
+            Some(observed) => observed,
+            None => {
+                bald_input_cache_io::stat_path(std::path::Path::new(check.disk_path.as_ref()))?.1
+            }
+        };
+        let (data, time) = read_stable_patch_candidate(&check.disk_path, observed, reads.limit)?;
+        (InputBytes::Read(data), Some(time))
     };
-    let (data, time) = read_stable_patch_candidate(&check.disk_path, observed, reads.limit)?;
-    Some((InputBytes::Read(data), Some(time)))
+    // Equal thin-archive bytes in another directory can name different
+    // member files. The old manifest only proves the old member paths.
+    if check.renamed
+        && data.starts_with(b"!<thin>\n")
+        && std::path::Path::new(check.path).parent()
+            != std::path::Path::new(check.cache_path).parent()
+    {
+        return None;
+    }
+    Some((data, time))
 }
 
 /// Map a candidate as a full link maps its inputs. Its identity must be the

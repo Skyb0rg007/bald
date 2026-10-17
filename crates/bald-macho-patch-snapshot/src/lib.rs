@@ -8,6 +8,8 @@
 //! outside those rewritten windows, can then copy the new bytes into place.
 
 pub mod fingerprint;
+pub mod loading;
+pub mod providers;
 pub mod record;
 
 /// Everything a patch needs to know about the link that wrote the output.
@@ -31,6 +33,10 @@ pub struct MemberRecord {
     /// A hash of all its bytes, which spares a patch parsing members of a
     /// changed archive that did not change themselves.
     pub content: u64,
+    pub loading: loading::Loading,
+    /// Sorted definition hashes for an unselected member. They are only a
+    /// filter: a hit is checked against current archive symbols before use.
+    pub providers: providers::Providers,
     pub kind: MemberKind,
 }
 
@@ -66,44 +72,102 @@ pub struct AtomRecord {
     pub output: u64,
 }
 
-const MAGIC: &[u8; 8] = b"BMOPATC1";
+const MAGIC: &[u8; 8] = b"BMOPATC2";
 
 impl Snapshot {
     pub fn encode(&self) -> Vec<u8> {
-        let mut out = Writer(MAGIC.to_vec());
-        out.0.extend_from_slice(&self.uuid);
+        // Snapshots are saved on every patch. Reserve their final size once
+        // rather than repeatedly growing and copying the metadata buffer.
+        let size = 32
+            + self
+                .files
+                .iter()
+                .map(|file| {
+                    24 + file.path.len()
+                        + file
+                            .members
+                            .iter()
+                            .map(|member| {
+                                33 + member.name.len()
+                                    + match &member.kind {
+                                        MemberKind::Unlinked { .. } => {
+                                            16 + member.providers.as_slice().len() * 8
+                                        }
+                                        MemberKind::Linked(object) => {
+                                            16 + object
+                                                .sections
+                                                .iter()
+                                                .map(|s| 32 + s.atoms.len() * 24)
+                                                .sum::<usize>()
+                                        }
+                                    }
+                            })
+                            .sum::<usize>()
+                })
+                .sum::<usize>();
+        let mut out = Writer(Vec::with_capacity(size));
+        out.bytes(MAGIC);
+        out.bytes(&self.uuid);
         out.len(self.files.len());
         for file in &self.files {
             out.str(&file.path);
-            out.u64(u64::from(file.archive));
-            out.len(file.members.len());
+            out.bytes(
+                [u64::from(file.archive), file.members.len() as u64]
+                    .map(u64::to_le_bytes)
+                    .as_flattened(),
+            );
             for member in &file.members {
                 out.str(&member.name);
-                out.u64(member.content);
+                let mut header = [0u8; 25];
+                header[..8].copy_from_slice(&member.content.to_le_bytes());
+                header[8..16].copy_from_slice(&member.loading.fingerprint.to_le_bytes());
+                header[16] =
+                    u8::from(member.loading.objc) | (u8::from(member.loading.autolink) << 1);
+                header[17..].copy_from_slice(
+                    &u64::from(matches!(member.kind, MemberKind::Linked(_))).to_le_bytes(),
+                );
+                out.bytes(&header);
                 match &member.kind {
                     MemberKind::Unlinked { symbols } => {
-                        out.u64(0);
-                        out.u64(*symbols);
+                        out.bytes(
+                            [*symbols, member.providers.as_slice().len() as u64]
+                                .map(u64::to_le_bytes)
+                                .as_flattened(),
+                        );
+                        for &provider in member.providers.as_slice() {
+                            out.u64(provider);
+                        }
                     }
                     MemberKind::Linked(object) => {
-                        out.u64(1);
-                        out.u64(object.structure);
-                        out.len(object.sections.len());
+                        out.bytes(
+                            [object.structure, object.sections.len() as u64]
+                                .map(u64::to_le_bytes)
+                                .as_flattened(),
+                        );
                         for section in &object.sections {
-                            out.u64(section.content);
-                            out.u64(section.windows);
-                            out.u64(u64::from(section.patchable));
-                            out.len(section.atoms.len());
+                            out.bytes(
+                                [
+                                    section.content,
+                                    section.windows,
+                                    u64::from(section.patchable),
+                                    section.atoms.len() as u64,
+                                ]
+                                .map(u64::to_le_bytes)
+                                .as_flattened(),
+                            );
                             for atom in &section.atoms {
-                                out.u64(atom.start);
-                                out.u64(atom.size);
-                                out.u64(atom.output);
+                                out.bytes(
+                                    [atom.start, atom.size, atom.output]
+                                        .map(u64::to_le_bytes)
+                                        .as_flattened(),
+                                );
                             }
                         }
                     }
                 }
             }
         }
+        debug_assert_eq!(out.0.len(), size);
         out.0
     }
 
@@ -119,10 +183,29 @@ impl Snapshot {
             for _ in 0..members.capacity() {
                 let name = input.str()?;
                 let content = input.u64()?;
+                let fingerprint = input.u64()?;
+                let flags = input.take(1)?[0];
+                if flags > 3 {
+                    return None;
+                }
+                let loading = loading::Loading {
+                    fingerprint,
+                    objc: flags & 1 != 0,
+                    autolink: flags & 2 != 0,
+                };
+                let mut providers = providers::Providers::default();
                 let kind = match input.u64()? {
-                    0 => MemberKind::Unlinked {
-                        symbols: input.u64()?,
-                    },
+                    0 => {
+                        let symbols = input.u64()?;
+                        for _ in 0..input.len()? {
+                            let key = input.u64()?;
+                            if providers.as_slice().last().is_some_and(|&old| old >= key) {
+                                return None;
+                            }
+                            providers.push(key);
+                        }
+                        MemberKind::Unlinked { symbols }
+                    }
                     1 => {
                         let structure = input.u64()?;
                         let mut sections = Vec::with_capacity(input.len()?);
@@ -155,6 +238,8 @@ impl Snapshot {
                 members.push(MemberRecord {
                     name,
                     content,
+                    loading,
+                    providers,
                     kind,
                 });
             }
@@ -206,15 +291,18 @@ pub fn image_uuid(image: &[u8]) -> Option<[u8; 16]> {
 struct Writer(Vec<u8>);
 
 impl Writer {
+    fn bytes(&mut self, bytes: &[u8]) {
+        self.0.extend_from_slice(bytes);
+    }
     fn u64(&mut self, value: u64) {
-        self.0.extend_from_slice(&value.to_le_bytes());
+        self.bytes(&value.to_le_bytes());
     }
     fn len(&mut self, value: usize) {
         self.u64(value as u64);
     }
     fn str(&mut self, value: &str) {
         self.len(value.len());
-        self.0.extend_from_slice(value.as_bytes());
+        self.bytes(value.as_bytes());
     }
 }
 
@@ -257,6 +345,8 @@ mod tests {
                     MemberRecord {
                         name: "a.o".into(),
                         content: 8,
+                        loading: loading::Loading::UNKNOWN,
+                        providers: providers::Providers::default(),
                         kind: MemberKind::Linked(ObjectRecord {
                             structure: 1,
                             sections: vec![SectionRecord {
@@ -274,6 +364,8 @@ mod tests {
                     MemberRecord {
                         name: "lib.rmeta".into(),
                         content: 10,
+                        loading: loading::Loading::UNKNOWN,
+                        providers: providers::Providers::Many(vec![1, 2, 5]),
                         kind: MemberKind::Unlinked { symbols: 9 },
                     },
                 ],

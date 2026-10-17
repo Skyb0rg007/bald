@@ -196,10 +196,15 @@ fn patch_member(
     if content == record.content {
         return Ok(());
     }
+    if bald_macho_patch_snapshot::loading::Loading::of(data) != Some(record.loading) {
+        return Err(
+            "a changed input's architecture, Objective-C roots or autolink commands changed".into(),
+        );
+    }
     match &mut record.kind {
         MemberKind::Unlinked { symbols } => {
             // Selection reads only external names: the member stays out.
-            let now = selection_symbols(name, data);
+            let now = selection_symbols(name, data, None);
             if now == u64::MAX || now != *symbols {
                 return Err(
                     "an archive member the link left out now defines or needs other symbols".into(),
