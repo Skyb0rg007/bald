@@ -749,6 +749,7 @@ dependencies = [
  "bald-input-cache-state",
  "bald-input-storage",
  "bald-relink-reuse",
+ "memchr",
  "miniz_oxide",
  "rayon",
  "ruzstd",

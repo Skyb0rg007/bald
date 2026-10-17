@@ -15,6 +15,7 @@
 //! 0.4 s with zstd, against about 0.1 s for the rest of the link.
 
 pub mod reuse;
+mod store;
 
 use miniz_oxide::deflate::core::{
     CompressorOxide, TDEFLFlush, TDEFLStatus, compress_to_output, create_comp_flags_from_zip_params,

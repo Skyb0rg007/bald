@@ -46,7 +46,7 @@ fn compress(
     bytes: Vec<u8>,
     scheme: DebugCompress,
     format: Format,
-    compression: &bald_debug_compress::reuse::Cache,
+    compression: &bald_debug_compress::reuse::Cache<'_>,
 ) -> Result<(Vec<u8>, u64, u64)> {
     let stream = match scheme {
         DebugCompress::None => return Ok((bytes, 0, 4)),

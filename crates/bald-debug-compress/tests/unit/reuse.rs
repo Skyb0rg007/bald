@@ -4,8 +4,9 @@ use bald_input_cache_state::{CacheHandles, open_for_output};
 use bald_input_storage::LinkStorage;
 use bald_relink_reuse::Session;
 use std::path::Path;
+use std::sync::OnceLock;
 
-fn open(path: &Path) -> Cache {
+fn open(path: &Path) -> Cache<'static> {
     let storage = LinkStorage::new();
     let session = open_for_output(
         &storage,
@@ -18,10 +19,12 @@ fn open(path: &Path) -> Cache {
     )
     .unwrap();
     Cache {
-        session: Session::open_proven(
+        configuration: None,
+        minimum: 0,
+        session: OnceLock::from(Session::open_proven(
             CacheHandles::new(Some(&session)).recorder().read(),
             "compression-test",
-        ),
+        )),
         stats: false,
     }
 }
@@ -36,7 +39,7 @@ fn cached_shards_match_uncached_streams_across_boundaries_and_levels() {
         for warm in [false, true] {
             let cache = open(temp.path());
             if warm {
-                assert!(cache.session.as_ref().unwrap().warm);
+                assert!(cache.session.get().unwrap().as_ref().unwrap().warm);
             }
             for level in [0, 1, 6, 9] {
                 let cached = cache.zlib(&data, level);
@@ -87,8 +90,36 @@ fn repeated_edits_keep_only_the_current_compression_payloads() {
             .len();
         // Two keys, their lengths, and the sealed-store header, with margin.
         assert!(
-            bytes <= stream.len() as u64 + 128,
+            bytes <= stream.len() as u64 + 130,
             "cache grew to {bytes} bytes"
         );
     }
+}
+
+#[test]
+fn small_sections_do_not_open_a_persistent_store() {
+    let temp = tempfile::tempdir().unwrap();
+    let storage = LinkStorage::new();
+    let session = open_for_output(
+        &storage,
+        &CacheMode::Path(temp.path().join("cache")),
+        &temp.path().join("out"),
+        1,
+        1,
+        1,
+        true,
+    )
+    .unwrap();
+    let cache = Cache::new(
+        CacheHandles::new(Some(&session)).recorder().read(),
+        false,
+        "small",
+        true,
+    );
+    let data = payload(4096);
+    assert_eq!(cache.zlib(&data, 6), crate::zlib(&data, 6));
+    assert_eq!(cache.zstd(&data), crate::zstd(&data));
+    assert!(cache.session.get().is_none());
+    drop(cache);
+    assert!(!temp.path().join("cache.small-reuse").exists());
 }

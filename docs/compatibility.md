@@ -657,7 +657,9 @@ their own sections below.
 - Both compression options work under `--incremental`, including `-r`.
   Structural relinks reuse unchanged compression shards by their fully
   relocated contents and codec settings. Changed shards are recompressed;
-  ELF compression headers and section geometry are rebuilt.
+  ELF compression headers and section geometry are rebuilt. Sections below
+  8 KiB use direct compression to avoid cache I/O overhead. Cached streams
+  may reference proven input bytes instead of duplicating literal payloads.
 - `--debug-names` merges compiler-provided DWARF 5 `.debug_names`
   indexes, coalescing names and abbreviations, rebasing CU indices (and
   widening their fields), and updating parent-entry references. It works

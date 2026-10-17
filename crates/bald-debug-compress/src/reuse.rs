@@ -2,29 +2,47 @@
 use bald_input_cache_state::CacheRead;
 use bald_relink_reuse::{Key, Session};
 use rayon::prelude::*;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
-pub struct Cache {
-    session: Option<Arc<Session>>,
+pub struct Cache<'link> {
+    configuration: Option<(CacheRead<'link>, &'static str)>,
+    session: OnceLock<Option<Arc<Session>>>,
+    minimum: usize,
     stats: bool,
 }
-impl Cache {
+impl<'link> Cache<'link> {
     /// Enable by the caller's incremental option, independent of raw patch slots.
     /// Every key proves the complete transformed bytes and codec parameters.
-    pub fn new(cache: CacheRead<'_>, stats: bool, kind: &str, enabled: bool) -> Self {
+    pub fn new(cache: CacheRead<'link>, stats: bool, kind: &'static str, enabled: bool) -> Self {
         Self {
-            session: enabled.then(|| Session::open_proven(cache, kind)).flatten(),
+            configuration: enabled.then_some((cache, kind)),
+            session: OnceLock::new(),
+            minimum: 8192,
             stats,
         }
     }
     pub fn disabled() -> Self {
         Self {
-            session: None,
+            configuration: None,
+            session: OnceLock::new(),
+            minimum: 8192,
             stats: false,
         }
     }
+    fn for_data(&self, data: &[u8]) -> Option<&Arc<Session>> {
+        // At this size, recompression is cheaper than persistent cache I/O.
+        if data.len() < self.minimum {
+            return None;
+        }
+        self.session
+            .get_or_init(|| {
+                self.configuration
+                    .and_then(|(cache, kind)| Session::open_proven(cache, kind))
+            })
+            .as_ref()
+    }
     pub fn zlib(&self, data: &[u8], level: u8) -> Vec<u8> {
-        let Some(session) = &self.session else {
+        let Some(session) = self.for_data(data) else {
             return super::zlib(data, level);
         };
         let shards = if data.is_empty() {
@@ -38,11 +56,11 @@ impl Cache {
             .map(|(i, shard)| {
                 let finish = i + 1 == shards.len();
                 let mut key = Key::default();
-                key.bytes(b"zlib-shard-v1");
+                key.bytes(b"zlib-shard-v2");
                 key.word(u64::from(level));
                 key.word(u64::from(finish));
                 key.bytes(shard);
-                Self::piece(session, key.finish(), 5, || {
+                Self::piece(session, key.finish(), shard, 5, || {
                     let mut bytes = adler2::adler32_slice(shard).to_le_bytes().to_vec();
                     bytes.extend_from_slice(&super::raw_deflate(shard, level, finish));
                     bytes
@@ -61,7 +79,7 @@ impl Cache {
         out
     }
     pub fn zstd(&self, data: &[u8]) -> Vec<u8> {
-        let Some(session) = &self.session else {
+        let Some(session) = self.for_data(data) else {
             return super::zstd(data);
         };
         let shards = if data.is_empty() {
@@ -73,9 +91,11 @@ impl Cache {
             .par_iter()
             .map(|shard| {
                 let mut key = Key::default();
-                key.bytes(b"zstd-shard-v1");
+                key.bytes(b"zstd-shard-v2");
                 key.bytes(shard);
-                Self::piece(session, key.finish(), 1, || super::compress_frame(shard))
+                Self::piece(session, key.finish(), shard, 1, || {
+                    super::compress_frame(shard)
+                })
             })
             .collect();
         let mut out = Vec::with_capacity(frames.iter().map(|f| f.len()).sum());
@@ -87,24 +107,24 @@ impl Cache {
     fn piece(
         session: &Session,
         key: [u8; 16],
+        source: &[u8],
         minimum: usize,
         build: impl FnOnce() -> Vec<u8>,
     ) -> Arc<[u8]> {
-        if let Some(bytes) = session
-            .probe_plan("compression", key)
-            .filter(|b| b.len() >= minimum)
+        if let Some(stored) = session.probe_plan("compression", key)
+            && let Some(bytes) = super::store::unpack(source, &stored, minimum)
         {
-            session.accept_plan("compression", key, bytes.clone());
-            return bytes;
+            session.accept_plan("compression", key, stored);
+            return Arc::from(bytes);
         }
-        let bytes: Arc<[u8]> = Arc::from(build());
-        session.record_shared(key, bytes.clone());
-        bytes
+        let bytes = build();
+        session.record_shared(key, Arc::from(super::store::pack(source, &bytes)));
+        Arc::from(bytes)
     }
 }
-impl Drop for Cache {
+impl Drop for Cache<'_> {
     fn drop(&mut self) {
-        if let Some(session) = &self.session {
+        if let Some(Some(session)) = self.session.get() {
             session.save_current();
             if self.stats {
                 session.report_plans();

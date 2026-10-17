@@ -107,7 +107,7 @@ pub fn cached(
 fn compress_impl(
     image: &[u8],
     scheme: &Scheme<'_>,
-    compression: &bald_debug_compress::reuse::Cache,
+    compression: &bald_debug_compress::reuse::Cache<'_>,
 ) -> Result<Option<Vec<u8>>> {
     if image.len() < 0x34 || image[..4] != *b"\x7fELF" {
         bail!("relocatable output is not an ELF file");

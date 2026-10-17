@@ -7,6 +7,7 @@ edition.workspace = true
 bald-relink-reuse = { path = "../bald-relink-reuse" }
 bald-input-cache-state = { path = "../bald-input-cache-state" }
 adler2.workspace = true
+memchr.workspace = true
 miniz_oxide.workspace = true
 rayon.workspace = true
 ruzstd.workspace = true
