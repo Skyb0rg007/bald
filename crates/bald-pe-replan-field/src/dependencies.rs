@@ -18,6 +18,12 @@ pub fn append(key: &mut Key, input: RelocInput, source: &[u8]) {
     if kind == 0 {
         return;
     }
+    if !input.target_absolute && matches!((machine, kind), (0x8664, 3) | (0x14c, 7) | (0xaa64, 2)) {
+        // RVAs consume only the target RVA. Keep this frequent form out of
+        // the instruction and relative-displacement classifiers below.
+        key.word(input.target_rva);
+        return;
+    }
     if machine == 0xaa64 {
         if matches!(kind, 6 | 7) {
             key.word(input.target_rva & 0xfff);

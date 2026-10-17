@@ -28,15 +28,13 @@ pub fn apply(
     // Keep the established identity for unchanged forms. Besides retaining
     // compatible records, this avoids perturbing lookup order for hot RVA
     // fields when other relocation proofs change.
-    key.bytes(
-        if input.machine == 0xaa64 && matches!(input.rtype, 4 | 6 | 7 | 9..=11) {
-            b"pe-field-v4"
-        } else if dependencies::relative(input) {
-            b"pe-field-v5"
-        } else {
-            b"pe-field-v3"
-        },
-    );
+    key.bytes(match (input.machine, input.rtype) {
+        // The common AMD64 address/RVA forms keep their direct identity path.
+        (0x8664, 0..=3) => b"pe-field-v3",
+        (0xaa64, 4 | 6 | 7 | 9..=11) => b"pe-field-v4",
+        _ if dependencies::relative(input) => b"pe-field-v5",
+        _ => b"pe-field-v3",
+    });
     key.bytes(&source[..len]);
     dependencies::append(&mut key, input, &source[..len]);
     let key = key.finish();
