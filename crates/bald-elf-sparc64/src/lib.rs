@@ -249,8 +249,8 @@ pub fn merge_eflags(flags: impl IntoIterator<Item = u32>) -> Result<u32, &'stati
 
 /// ICF's view of a relocated field: its width and the mask of the bits
 /// relocation leaves alone (as a big-endian value). The instruction forms
-/// keep their opcode and registers; a TLS form the writer may replace with
-/// another instruction preserves nothing.
+/// keep their opcode and registers. Markers compare their whole instruction:
+/// shared libraries can keep it, and rewrites can consume its registers.
 pub fn icf_field(kind: u32) -> (usize, u64) {
     match r_type(kind) {
         R_SPARC_8 | R_SPARC_DISP8 => (1, 0),
@@ -259,7 +259,9 @@ pub fn icf_field(kind: u32) -> (usize, u64) {
         | R_SPARC_SIZE32 | R_SPARC_TLS_DTPOFF32 => (4, 0),
         R_SPARC_64 | R_SPARC_UA64 | R_SPARC_DISP64 | R_SPARC_PLT64 | R_SPARC_REGISTER
         | R_SPARC_TLS_DTPOFF64 | R_SPARC_SIZE64 => (8, 0),
-        R_SPARC_WDISP30 | R_SPARC_WPLT30 => (4, 0xc000_0000),
+        R_SPARC_WDISP30 | R_SPARC_WPLT30 | R_SPARC_TLS_GD_CALL | R_SPARC_TLS_LDM_CALL => {
+            (4, 0xc000_0000)
+        }
         R_SPARC_HI22
         | R_SPARC_22
         | R_SPARC_GOT22
@@ -289,6 +291,7 @@ pub fn icf_field(kind: u32) -> (usize, u64) {
         | R_SPARC_HM10
         | R_SPARC_PC_HM10
         | R_SPARC_M44
+        | R_SPARC_TLS_GD_LO10
         | R_SPARC_TLS_LDM_LO10
         | R_SPARC_TLS_LDO_LOX10
         | R_SPARC_TLS_IE_LO10 => (4, 0xffff_fc00),
@@ -306,9 +309,9 @@ pub fn icf_field(kind: u32) -> (usize, u64) {
         R_SPARC_5 => (4, 0xffff_ffe0),
         R_SPARC_WDISP19 => (4, 0xfff8_0000),
         R_SPARC_WDISP16 => (4, 0xffcf_c000),
-        // Replaced whole by a TLS relaxation.
-        R_SPARC_TLS_GD_LO10 | R_SPARC_TLS_GD_ADD | R_SPARC_TLS_GD_CALL | R_SPARC_TLS_LDM_ADD
-        | R_SPARC_TLS_LDM_CALL | R_SPARC_GOTDATA_OP => (4, 0),
+        // TLS/GOTDATA markers keep the original instruction in a shared
+        // library, and their executable rewrites still consume its registers.
+        // Compare the whole word, as for other markers without a field.
         _ => (0, 0),
     }
 }
