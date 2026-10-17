@@ -51,6 +51,11 @@ Planning now has persistent reuse at these boundaries:
   and successful folding partitions. `-why_live` requests use structural
   replanning and emit current reports on every invocation. Selected archive members are materialized
   from current bytes. Alias, common and import processing consumes current inputs.
+  Patch snapshots also prove input architecture, Objective-C/constant-string
+  forced roots and autolink commands, including unselected members. New imports
+  check current archive providers before binding to a dylib; cached definition
+  hashes avoid opening archives that cannot supply the name. Thin and autolinked
+  archives participate in this check too.
 * PE retains ordered archive selections, per-object symbol-address events,
   GC masks and successful folding partitions. Short imports and selected objects
   are materialized in their retained order. Selected thin members are checked
@@ -156,6 +161,8 @@ normalization enlarges the in-memory image. Chroot teardown checks the rooted
 source timestamps too; a host file with the same logical name cannot suppress
 its retained content digest. Capability inventories can require null links for
 unchanged controls as well as incremental strategies for edits.
+Moving a thin archive to another directory also replans: identical archive
+bytes can resolve relative member names to different files there.
 
 Archive extraction proofs exclude native body bytes and irrelevant symbol sizes
 or eager-object section geometry. Wasm validates native metadata with borrowed

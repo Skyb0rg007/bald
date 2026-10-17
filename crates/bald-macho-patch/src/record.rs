@@ -86,7 +86,22 @@ fn snapshot<'link>(
 ) -> Option<bald_macho_patch_snapshot::Snapshot> {
     let mut seen = std::collections::HashSet::new();
     let mut files = Vec::new();
-    for path in inputs.iter().filter(|path| seen.insert(*path)) {
+    // Autolinked archives participate in provider selection too, even though
+    // they were not among the driver's explicit input paths.
+    let mut archives: Vec<_> = original
+        .iter()
+        .filter(|(_, data)| {
+            data.starts_with(bald_ar::ARCHIVE_MAGIC) || data.starts_with(bald_ar::THIN_MAGIC)
+        })
+        .map(|(&name, _)| Path::new(name))
+        .collect();
+    archives.sort_unstable();
+    for path in inputs
+        .iter()
+        .map(PathBuf::as_path)
+        .chain(archives)
+        .filter(|path| seen.insert(*path))
+    {
         let data = *original.get(path.to_str()?)?;
         if let Some(file) = input_bytes(context, path, data) {
             files.push(file);
@@ -109,11 +124,12 @@ fn input_bytes<'link>(
             members: None,
         });
     }
-    if !data.starts_with(bald_ar::ARCHIVE_MAGIC) {
+    let thin = data.starts_with(bald_ar::THIN_MAGIC);
+    if !thin && !data.starts_with(bald_ar::ARCHIVE_MAGIC) {
         return None;
     }
     let name = context.storage().retain(name.to_owned()).as_str();
-    let members = bald_input_archive::parse_archive(context, name, data, false).ok()?;
+    let members = bald_input_archive::parse_archive(context, name, data, thin).ok()?;
     Some(InputFile {
         path: name.to_owned(),
         data,
