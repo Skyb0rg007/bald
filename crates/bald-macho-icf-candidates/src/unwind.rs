@@ -5,9 +5,8 @@
 use bald_binary_read::{read_u32_le, read_u64_le};
 use bald_macho_icf_types::RefinementTarget;
 use bald_macho_icf_types::metadata::{ExceptionTable, MetadataRange, UnwindRecord, UnwindRecords};
-use bald_macho_ids::{InputSectionId, InputSymbolId, ObjectId, SymbolId};
+use bald_macho_ids::{InputSectionId, ObjectId};
 use bald_macho_input::{MachoObject, MachoSection};
-use bald_macho_names::ObjectNames;
 use bald_macho_types::RelocationInfo;
 
 fn pointer(
@@ -45,7 +44,7 @@ pub(crate) fn scan(
     object: &MachoObject,
     code: &[usize],
     oi: ObjectId,
-    names: &ObjectNames,
+    names: super::Bindings<'_>,
     ids: &[u32],
     screened: bool,
 ) -> UnwindRecords {
@@ -262,7 +261,7 @@ pub(crate) fn target_count(object: &MachoObject, record: &UnwindRecord) -> usize
 pub(crate) fn append(
     object: &MachoObject,
     oi: ObjectId,
-    names: &ObjectNames,
+    names: super::Bindings<'_>,
     ids: &[u32],
     record: &UnwindRecord,
     index: u32,
@@ -301,27 +300,9 @@ pub(crate) fn append(
 pub(crate) fn table_target(
     object: &MachoObject,
     oi: ObjectId,
-    names: &ObjectNames,
+    names: super::Bindings<'_>,
     ids: &[u32],
     relocation: &RelocationInfo,
 ) -> Option<RefinementTarget> {
-    if relocation.is_extern() {
-        let symbol = SymbolId::from_raw(relocation.symbolnum());
-        let definition = object.symbols.get(symbol.index())?;
-        // Type-info definitions are weak and coalesce by name across
-        // objects. Code references still refine by the candidate's class.
-        if definition.is_absolute() {
-            return Some(RefinementTarget::Constant(definition.n_value));
-        }
-        if !definition.is_defined_sect()
-            || (definition.is_ext()
-                && definition.is_weak_def()
-                && ids[object.sym_sect[symbol.index()].index()] == u32::MAX)
-        {
-            return Some(RefinementTarget::Name(
-                names.get(InputSymbolId::new(oi, symbol)),
-            ));
-        }
-    }
     super::target_of(object, oi, names, ids, relocation)
 }

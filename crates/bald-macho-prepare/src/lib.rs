@@ -44,6 +44,7 @@ pub struct PrepareOptions<'a> {
     pub demangle: bool,
     pub order_file: Option<&'a [String]>,
     pub icf: bald_macho_atoms::IcfMode,
+    pub flat_namespace: bool,
     pub dead_strip: bool,
     pub undefined_dynamic: bool,
     /// `-U`: names left for dyld to find by flat lookup.
@@ -134,6 +135,7 @@ pub fn prepare<'link>(
     let mut names = NameTable::with_capacity(total_symbols / 2);
     let atom_options = atoms::AtomOptions {
         icf: opts.icf,
+        flat_namespace: opts.flat_namespace && dylib,
         dead_strip: opts.dead_strip,
         entry: opts.entry,
         init: opts.init,

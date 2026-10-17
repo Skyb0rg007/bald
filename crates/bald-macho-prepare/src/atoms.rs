@@ -11,6 +11,8 @@ pub struct Plan {
 #[derive(Clone, Copy)]
 pub struct AtomOptions<'a> {
     pub icf: IcfMode,
+    /// Exported targets may be rebound by dyld even when defined strongly.
+    pub flat_namespace: bool,
     pub dead_strip: bool,
     pub entry: &'a str,
     pub init: Option<&'a str>,
@@ -89,7 +91,7 @@ pub fn plan(
     let (mut folds, live) = rayon::join(
         || {
             let mut folds = if opts.icf.folds_code() {
-                bald_macho_icf::compute(objects_view, opts.icf, object_names)
+                bald_macho_icf::compute(objects_view, opts.icf, object_names, opts.flat_namespace)
             } else {
                 Folds::default()
             };

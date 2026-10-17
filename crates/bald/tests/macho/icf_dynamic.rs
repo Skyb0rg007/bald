@@ -1,7 +1,7 @@
 //! Mach-O backend tests: icf dynamic.
 
 use bald_test_support_macho::image::{
-    LC_LOAD_DYLIB, LC_RPATH, dylib_commands, load_commands, segments,
+    LC_LOAD_DYLIB, LC_RPATH, dylib_commands, le32, load_commands, read_at_vmaddr, segments,
 };
 use bald_test_support_macho::macho::{
     ARM64, Md, Sdk, can_execute_macho, exit_code, have_clangxx, have_tools, ld64, native_sdk, nm,
@@ -12,6 +12,210 @@ use std::{path::Path, process::Command};
 
 const FOLDABLE_BODY: &str =
     "(int x){ int a = x*7+3; for(int i=0;i<4;i++) a = a*31 ^ (a>>3); return a; }";
+
+/// Read the address an ARM64 ADRP/ADD pair actually computes.
+fn icf_address(image: &Path, symbol: &str) -> u64 {
+    let address = sym_addr(image, symbol);
+    let image = std::fs::read(image).unwrap();
+    let code = read_at_vmaddr(&image, address, 8).unwrap();
+    let page = bald_aarch64_encoding::adr_immediate(le32(&code, 0));
+    (address & !0xfff).wrapping_add_signed(page << 12) + u64::from((le32(&code, 4) >> 10) & 0xfff)
+}
+
+#[test]
+fn icf_relocation_targets_follow_overridden_weak_definitions() {
+    if !have_tools() {
+        return;
+    }
+    for arch in ["arm64", "x86_64"] {
+        let t = Md::new();
+        let (body, strong, branch) = if arch == "arm64" {
+            ("mov w0,#11\nret", "mov w0,#42\nret", "b")
+        } else {
+            ("mov $11,%eax\nret", "mov $42,%eax\nret", "jmp")
+        };
+        let object = t.compile(
+            &["clang", "-target", &format!("{arch}-apple-macos11")],
+            "weak.s",
+            &format!(
+                ".text\n.globl _weak\n.weak_definition _weak\n_weak:\n{body}\n\
+                 .globl _local\n.private_extern _local\n_local:\n{body}\n\
+                 .globl _caller_weak, _caller_local, _clone\n\
+                 .private_extern _caller_weak, _caller_local, _clone\n\
+                 _caller_weak:\n{branch} _weak\n_caller_local:\n{branch} _local\n\
+                 _clone:\n{branch} _weak\n.subsections_via_symbols\n"
+            ),
+            &[],
+        );
+        let override_object = t.compile(
+            &["clang", "-target", &format!("{arch}-apple-macos11")],
+            "strong.s",
+            &format!(".text\n.globl _weak\n_weak:\n{strong}\n.subsections_via_symbols\n"),
+            &[],
+        );
+        for threads in ["--threads=1", "--threads=4"] {
+            let image = t.link_ok(
+                &[&object, &override_object],
+                &["-dylib", "--icf=all", threads],
+            );
+            let weak = sym_addr(&image, "_caller_weak");
+            let local = sym_addr(&image, "_caller_local");
+            assert_ne!(
+                weak, local,
+                "{arch}: callers of different final definitions folded"
+            );
+            assert_eq!(weak, sym_addr(&image, "_clone"));
+            let bytes = std::fs::read(&image).unwrap();
+            for (caller, target) in [(weak, "_weak"), (local, "_local")] {
+                let code =
+                    read_at_vmaddr(&bytes, caller, if arch == "arm64" { 4 } else { 5 }).unwrap();
+                let actual = if arch == "arm64" {
+                    let delta = i64::from((le32(&code, 0) << 6) as i32 >> 6) << 2;
+                    caller.wrapping_add_signed(delta)
+                } else {
+                    assert_eq!(code[0], 0xe9);
+                    (caller + 5).wrapping_add_signed(i64::from(le32(&code, 1) as i32))
+                };
+                assert_eq!(
+                    actual,
+                    sym_addr(&image, target),
+                    "{arch}: wrong branch target"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn icf_relocation_addends_are_constants_rather_than_atom_ids() {
+    if !have_tools() {
+        return;
+    }
+    let t = Md::new();
+    // Addends 1 and 2 happen to name the two identical leading code atoms
+    // when misread as section ordinals. They must remain distinct values.
+    let mut source =
+        String::from(".text\n.globl _p,_q\n_p:\nmov w0,#11\nret\n_q:\nmov w0,#11\nret\n");
+    for (name, addend) in [("a", 1), ("b", 2), ("c", 1), ("d", 4097)] {
+        source.push_str(&format!(
+            ".globl _{name}\n_{name}:\nadrp x0,_data+({addend})@PAGE\n\
+             add x0,x0,_data+({addend})@PAGEOFF\nret\n"
+        ));
+    }
+    source.push_str(".data\n.globl _data\n_data:\n.space 8\n.subsections_via_symbols\n");
+    let object = t.compile(&["clang", "-target", ARM64], "addends.s", &source, &[]);
+    for threads in ["--threads=1", "--threads=4"] {
+        let image = t.link_ok(&[&object], &["-dylib", "--icf=all", threads]);
+        assert_eq!(sym_addr(&image, "_p"), sym_addr(&image, "_q"));
+        assert_eq!(sym_addr(&image, "_a"), sym_addr(&image, "_c"));
+        let data = sym_addr(&image, "_data");
+        for (name, addend) in [("_a", 1), ("_b", 2), ("_c", 1), ("_d", 4097)] {
+            assert_eq!(
+                icf_address(&image, name),
+                data.wrapping_add_signed(addend),
+                "{name}"
+            );
+        }
+    }
+}
+
+#[test]
+fn icf_relocation_absolute_symbols_compare_by_value() {
+    if !have_tools() {
+        return;
+    }
+    let t = Md::new();
+    let objects: Vec<_> = [("a", 11), ("b", 42), ("c", 11)]
+        .into_iter()
+        .map(|(name, value)| {
+            t.compile(
+                &["clang", "-target", ARM64],
+                &format!("{name}.s"),
+                &format!(
+                    ".text\n.globl _{name}\n_{name}:\nadrp x0,lvalue@PAGE\n\
+                     add x0,x0,lvalue@PAGEOFF\nret\n.set lvalue,{value}\n.subsections_via_symbols\n"
+                ),
+                &[],
+            )
+        })
+        .collect();
+    for threads in ["--threads=1", "--threads=4"] {
+        let image = t.link_ok(
+            &objects
+                .iter()
+                .map(|object| object.as_path())
+                .collect::<Vec<_>>(),
+            &["-dylib", "--icf=all", threads],
+        );
+        assert_eq!(sym_addr(&image, "_a"), sym_addr(&image, "_c"));
+        for (name, value) in [("_a", 11), ("_b", 42), ("_c", 11)] {
+            assert_eq!(icf_address(&image, name), value, "{name}");
+        }
+    }
+}
+
+#[test]
+fn icf_relocation_targets_keep_flat_namespace_bindings_distinct() {
+    if !have_tools() {
+        return;
+    }
+    for arch in ["arm64", "x86_64"] {
+        let t = Md::new();
+        let (body, branch) = if arch == "arm64" {
+            ("mov w0,#11\nret", "b")
+        } else {
+            ("mov $11,%eax\nret", "jmp")
+        };
+        let object = t.compile(
+            &["clang", "-target", &format!("{arch}-apple-macos11")],
+            "flat.s",
+            &format!(
+                ".text\n.globl _p,_q,_a,_b,_clone\n\
+                 .private_extern _a,_b,_clone\n_p:\n{body}\n_q:\n{body}\n\
+                 _a:\n{branch} _p\n_b:\n{branch} _q\n_clone:\n{branch} _p\n\
+                 .subsections_via_symbols\n"
+            ),
+            &[],
+        );
+        for mode in ["--icf=all", "-O1"] {
+            let image = t.link_ok(
+                &[&object],
+                &[
+                    "-dylib",
+                    "-flat_namespace",
+                    mode,
+                    "-dead_strip",
+                    "-u",
+                    "_a",
+                    "-u",
+                    "_b",
+                    "-u",
+                    "_clone",
+                ],
+            );
+            let a = sym_addr(&image, "_a");
+            let b = sym_addr(&image, "_b");
+            assert_ne!(a, b, "{arch}/{mode}: different dyld bindings folded");
+            assert_eq!(a, sym_addr(&image, "_clone"));
+            let bytes = std::fs::read(&image).unwrap();
+            let destination = |address| {
+                let code =
+                    read_at_vmaddr(&bytes, address, if arch == "arm64" { 4 } else { 5 }).unwrap();
+                if arch == "arm64" {
+                    address.wrapping_add_signed(i64::from((le32(&code, 0) << 6) as i32 >> 6) << 2)
+                } else {
+                    assert_eq!(code[0], 0xe9);
+                    (address + 5).wrapping_add_signed(i64::from(le32(&code, 1) as i32))
+                }
+            };
+            assert_ne!(
+                destination(a),
+                destination(b),
+                "{arch}/{mode}: same dyld stub"
+            );
+        }
+    }
+}
 
 /// The instructions of two catch clauses can match while their type tables
 /// differ. Only handlers whose code and exception metadata match may fold.

@@ -2,7 +2,9 @@ use bald_macho_atoms::{IcfMode, splittable};
 use bald_macho_ids::{AtomId, InputSectionId, InputSymbolId, ObjectId, SymbolId};
 use bald_macho_input::{MachoObject, MachoSection};
 use bald_macho_names::ObjectNames;
-use bald_macho_types::{MH_SUBSECTIONS_VIA_SYMBOLS, N_WEAK_REF, RelocationInfo};
+use bald_macho_types::{
+    ARM64_RELOC_ADDEND, CPU_TYPE_ARM64, MH_SUBSECTIONS_VIA_SYMBOLS, N_WEAK_REF, RelocationInfo,
+};
 use rayon::prelude::*;
 use rustc_hash::FxHashSet;
 
@@ -11,16 +13,27 @@ use bald_macho_icf_types::{Candidates, RefinementTarget, hash, hash_bytes};
 mod addrsig;
 mod unwind;
 
-/// What `r` points at. An undefined external is identified by name, since
-/// two objects naming it resolve to the same definition; anything else is a
-/// (section, offset) of this object, a candidate's if `ids` numbers it.
+#[derive(Clone, Copy)]
+pub(crate) struct Bindings<'a> {
+    names: &'a ObjectNames,
+    flat_namespace: bool,
+}
+
+/// What `r` points at. Undefined and weak externals bind by name; a weak
+/// definition in this object may be overridden elsewhere. Absolute symbols
+/// and ARM64 explicit addends are values. Other targets retain their local
+/// (section, offset) identity, a candidate's if `ids` numbers it. Flat lookup
+/// also binds public strong definitions by name, so dyld may interpose them.
 pub(crate) fn target_of(
     obj: &MachoObject,
     oi: ObjectId,
-    object_names: &ObjectNames,
+    bindings: Bindings<'_>,
     ids: &[u32],
     r: &RelocationInfo,
 ) -> Option<RefinementTarget> {
+    if obj.cputype == CPU_TYPE_ARM64 && r.r_type() == ARM64_RELOC_ADDEND {
+        return Some(RefinementTarget::Constant(r.arm64_addend() as u64));
+    }
     let local = |section: InputSectionId, offset| match ids
         .get(section.index())
         .filter(|&&id| id != u32::MAX)
@@ -36,13 +49,21 @@ pub(crate) fn target_of(
     }
     let symbol_id = SymbolId::from_raw(r.symbolnum());
     let sym = obj.symbols.get(symbol_id.index())?;
+    if sym.is_absolute() {
+        return Some(RefinementTarget::Constant(sym.n_value));
+    }
+    if sym.is_ext() && (sym.is_weak_def() || bindings.flat_namespace && !sym.is_private_ext()) {
+        return Some(RefinementTarget::Name(
+            bindings.names.get(InputSymbolId::new(oi, symbol_id)),
+        ));
+    }
     if sym.is_defined_sect() {
         let section = *obj.sym_sect.get(symbol_id.index())?;
         let sec = obj.sections.get(section.index())?;
         Some(local(section, sym.n_value.saturating_sub(sec.addr)))
     } else {
         Some(RefinementTarget::Name(
-            object_names.get(InputSymbolId::new(oi, symbol_id)),
+            bindings.names.get(InputSymbolId::new(oi, symbol_id)),
         ))
     }
 }
@@ -105,7 +126,12 @@ pub fn build(
     objects: &[MachoObject],
     object_names: &ObjectNames,
     mode: IcfMode,
+    flat_namespace: bool,
 ) -> Option<Candidates> {
+    let bindings = Bindings {
+        names: object_names,
+        flat_namespace,
+    };
     let significant =
         (mode == IcfMode::Safe).then(|| addrsig::significant_names(objects, object_names));
     // Candidates: code atoms out of objects that allowed splitting, each
@@ -185,7 +211,7 @@ pub fn build(
             );
             targets.extend(section.relocs.iter().map(|relocation| {
                 let ids = &ids[atom.object().index()];
-                let target = target_of(object, atom.object(), object_names, ids, relocation);
+                let target = target_of(object, atom.object(), bindings, ids, relocation);
                 target.unwrap_or(RefinementTarget::Missing)
             }));
             let shape = shape(object, section, &targets);
@@ -240,7 +266,7 @@ pub fn build(
                         object,
                         &per_object[oi],
                         ObjectId::from_usize_unchecked(oi),
-                        object_names,
+                        bindings,
                         &ids[oi],
                         false,
                     );
@@ -254,7 +280,7 @@ pub fn build(
                     object,
                     &code,
                     ObjectId::from_usize_unchecked(oi),
-                    object_names,
+                    bindings,
                     &ids[oi],
                     true,
                 )
@@ -298,7 +324,7 @@ pub fn build(
                     unwind::append(
                         object,
                         atom.object(),
-                        object_names,
+                        bindings,
                         &ids[atom.object().index()],
                         record,
                         (from + i) as u32,

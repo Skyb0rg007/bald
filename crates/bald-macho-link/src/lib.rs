@@ -86,6 +86,7 @@ pub fn link<'link>(
             demangle: opts.demangle,
             order_file: opts.order_file,
             icf: opts.icf,
+            flat_namespace: opts.flat_namespace,
             dead_strip: opts.dead_strip,
             undefined_dynamic: opts.undefined_dynamic,
             dynamic_lookup: opts.dynamic_lookup,
