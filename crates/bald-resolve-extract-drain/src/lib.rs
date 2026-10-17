@@ -156,6 +156,9 @@ where
     // Each late reference is decided once everything read before it has
     // settled, and what it extracts settles before the next one.
     for (entry, cause) in late {
+        if chosen.needs_restart() {
+            break;
+        }
         if entry.settled() && entry.in_group {
             // What defines the name may come after the group, where GNU
             // ld's next pass over it extracts the member first.
@@ -181,7 +184,9 @@ where
             speculation_min,
         )?;
     }
-    chosen.settle_unproved((lazy, members), queue, live);
+    if !chosen.needs_restart() {
+        chosen.settle_unproved((lazy, members), queue, live);
+    }
     Ok(())
 }
 
@@ -264,7 +269,7 @@ where
             on_extract,
         );
     }
-    while *head < queue.len() {
+    while *head < queue.len() && !chosen.needs_restart() {
         let end = queue.len();
         // COMMON upgrades are decided serially: their state may still rise
         // into the value that extracts them.
@@ -274,7 +279,7 @@ where
             .map_or(end, |offset| *head + offset);
         if segment_end - *head < speculation_min.max(1) {
             let stop = segment_end.max(*head + 1).min(end);
-            while *head < stop {
+            while *head < stop && !chosen.needs_restart() {
                 serial_step(
                     lazy, chosen, members, rename, want_why, queue, causes, live, *head, on_extract,
                 )?;
@@ -299,19 +304,12 @@ where
     Ok(())
 }
 
-/// Drain the queue from `head` in GNU ld's scan order: each reference
-/// extracts its member when the scan next visits the member's archive after
-/// reading or extracting the referrer, so the first reference to take a
-/// provider of a name more than one archive provides is the one GNU ld's
-/// scan meets first, and no member that only another provider pulls in is
-/// extracted. Within a visit GNU ld walks the archive's map in member
-/// order, again until a sweep extracts nothing, and extracts a member for
-/// a name still undefined then: a reference to a member before the one
-/// that made it waits for the next sweep, unless a member after it in the
-/// archive provides the name too, which the walk reaches first, and one to
-/// a name a member extracted in the visit defines extracts nothing (in any
-/// later visit too, where another member of the archive defines it).
-/// Serial, and `causes` name every reference's referrer.
+/// Drain serially in GNU ld's archive-map order, with referrers in `causes`.
+/// Each reference waits for the next visit to its provider's archive.
+/// Visits sweep members in order until no extraction occurs. A backward
+/// reference waits for the next sweep unless a later member also provides
+/// it. Names already defined when the map passes them stay skipped, even
+/// if a later COMMON would otherwise upgrade them.
 #[expect(clippy::too_many_arguments)]
 #[cold]
 #[inline(never)]

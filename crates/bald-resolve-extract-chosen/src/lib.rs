@@ -30,6 +30,9 @@ enum Claim {
 /// table entry, and how; kept across the drain's rounds.
 #[derive(Default)]
 pub struct Chosen {
+    /// The owner will discard a conflicted speculative selection and replay
+    /// it in order. Other drain callers still receive a complete selection.
+    pub restart_on_conflict: bool,
     pub map_walk: map_walk::MapWalk,
     weak_definers: FxHashMap<usize, usize>,
     weak_pairs: Vec<(usize, usize)>,
@@ -328,6 +331,16 @@ impl Chosen {
     /// GNU ld's scan order would: draining again `in_scan_order` decides.
     pub fn contested(&self) -> bool {
         self.contested.load(Ordering::Relaxed)
+    }
+
+    /// Stop speculation only when the owner guarantees an ordered replay.
+    pub fn needs_restart(&self) -> bool {
+        self.restart_on_conflict
+            && if self.lld_watch {
+                self.lld_conflict()
+            } else {
+                self.contested()
+            }
     }
 
     #[cold]

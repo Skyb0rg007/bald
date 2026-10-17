@@ -87,6 +87,14 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
     let recorded = why.as_ref().map_or(0, |records| records.len());
     let mut chosen = Chosen::default();
     chosen.lld_watch = ld_lld;
+    let topology = bald_pool_topology::TopologySnapshot::current();
+    chosen.restart_on_conflict = EXTRACTION.restart_on_conflict(
+        topology
+            .logical_cpus()
+            .max(bald_pool_topology::inherited_cpus().map_or(0, <[usize]>::len)),
+        topology.logical_per_core(),
+        topology.performance_cores(),
+    );
     let selected = extract(&link, &lazy, live, &mut chosen, why.as_deref_mut())?;
     // lld extracts in its own order, whatever GNU ld's scan would: depth
     // first, as it reads the inputs. That differs from the breadth-first
@@ -112,6 +120,7 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
         records.truncate(recorded);
     }
     let mut chosen = Chosen::in_scan_order(&lazy, files.len());
+    chosen.map_walk.track_commons(name_hash_keys, files, &lazy);
     extract(&link, &lazy, eager_inputs(files), &mut chosen, why)
 }
 
@@ -304,15 +313,17 @@ where
             },
             &mut worklist,
         )?;
-        if !release_needed_libraries(
-            name_hash_keys,
-            files,
-            &shadows,
-            want_why,
-            &mut held,
-            &mut scan,
-            &mut worklist,
-        ) {
+        if chosen.needs_restart()
+            || !release_needed_libraries(
+                name_hash_keys,
+                files,
+                &shadows,
+                want_why,
+                &mut held,
+                &mut scan,
+                &mut worklist,
+            )
+        {
             chosen.reorder_weaks(lazy.order(), &mut worklist.order);
             return Ok(Selection {
                 live: worklist.live,

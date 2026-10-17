@@ -1,9 +1,12 @@
 //! Entries GNU ld's archive map has already found defined stay skipped.
 use crate::MemberSymbols;
+use bald_input_name::NameHashKeys;
 use bald_input_types::LazySym;
 use bald_resolve_extract_queue::{REAL_DEF, WEAK_DEF};
+use bald_resolve_extract_types::{ExtractionInput, ExtractionView};
 use bald_resolve_lazy_table::{LazyTable, raise_definition_state};
 use bald_resolve_scan_order::Visit;
+use rayon::prelude::*;
 use rustc_hash::FxHashSet;
 use std::sync::atomic::AtomicU8;
 
@@ -12,9 +15,56 @@ pub struct MapWalk {
     at: Option<(Visit, u32, usize)>,
     skipped: FxHashSet<(usize, usize)>,
     read: usize,
+    /// Only COMMON upgrades consult the history. None keeps the full
+    /// history for callers that have not supplied all their inputs.
+    commons: Option<FxHashSet<usize>>,
 }
 
 impl MapWalk {
+    /// Find every name that can ask whether the archive map skipped its
+    /// provider. Include unselected members: extraction can reveal a COMMON
+    /// after the map has already passed that name's strong definition.
+    pub fn track_commons<'link, T: ExtractionInput<'link>>(
+        &mut self,
+        keys: &NameHashKeys,
+        files: &[T],
+        lazy: &LazyTable,
+    ) {
+        self.commons = Some(
+            files
+                .par_iter()
+                .fold(FxHashSet::default, |mut names, file| {
+                    let mut add = |name| {
+                        if let Some(entry) = lazy.entry_by_name(keys, name) {
+                            names.insert(entry.key());
+                        }
+                    };
+                    match file.extraction_view() {
+                        ExtractionView::Object(object) => {
+                            for symbol in &object.symbols[object.first_global..] {
+                                if symbol.is_common() {
+                                    add(object.sym_name(symbol));
+                                }
+                            }
+                        }
+                        ExtractionView::Summary { syms, .. } => {
+                            for symbol in syms {
+                                if let LazySym::Common(name) = symbol {
+                                    add(name);
+                                }
+                            }
+                        }
+                        ExtractionView::Dso(_) => {}
+                    }
+                    names
+                })
+                .reduce(FxHashSet::default, |mut left, right| {
+                    left.extend(right);
+                    left
+                }),
+        );
+    }
+
     pub fn skipped(&self, key: usize, member: usize) -> bool {
         self.skipped.contains(&(key, member))
     }
@@ -32,7 +82,11 @@ impl MapWalk {
         let same = self
             .at
             .is_some_and(|(old, pass, _)| old == visit && pass == sweep);
-        if !same && let Some((_, _, next)) = self.at {
+        let empty = self.commons.as_ref().is_some_and(FxHashSet::is_empty);
+        if !empty
+            && !same
+            && let Some((_, _, next)) = self.at
+        {
             let archive = order.archive_start(next - 1);
             for member in (next..order.inputs()).take_while(|&i| order.archive_start(i) == archive)
             {
@@ -44,6 +98,9 @@ impl MapWalk {
         {
             raise_definition_state(state, value);
             self.read += 1;
+        }
+        if empty {
+            return;
         }
         let start = if same {
             self.at.unwrap().2
@@ -66,6 +123,10 @@ impl MapWalk {
                     symbol,
                     LazySym::StrongDef(_) | LazySym::Def(_) | LazySym::Common(_)
                 ) && let Some(entry) = entry
+                    && self
+                        .commons
+                        .as_ref()
+                        .is_none_or(|names| names.contains(&entry.key()))
                     && matches!(entry.state_and_members().0, WEAK_DEF | REAL_DEF)
                 {
                     self.skipped.insert((entry.key(), member));

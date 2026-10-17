@@ -5,6 +5,9 @@ edition.workspace = true
 
 [dependencies]
 rustc-hash.workspace = true
+rayon.workspace = true
+bald-input-name = { path = "../bald-input-name" }
+bald-resolve-extract-types = { path = "../bald-resolve-extract-types" }
 bald-input-types = { path = "../bald-input-types" }
 bald-resolve-extract-queue = { path = "../bald-resolve-extract-queue" }
 bald-resolve-lazy-table = { path = "../bald-resolve-lazy-table" }

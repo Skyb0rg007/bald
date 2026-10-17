@@ -33,6 +33,20 @@ pub const PRODUCTION: ExtractionPolicy = ExtractionPolicy {
 };
 
 impl ExtractionPolicy {
+    /// On compact homogeneous physical-core hosts, discard known-invalid
+    /// speculation instead of competing with its mandatory ordered replay.
+    /// Wider, SMT and hybrid hosts retain the existing parsing warm-up: its
+    /// overlap needs separate cross-host qualification before cancellation.
+    #[inline]
+    pub fn restart_on_conflict(
+        self,
+        cpus: usize,
+        siblings: usize,
+        performance: Option<usize>,
+    ) -> bool {
+        (1..=16).contains(&cpus) && siblings == 1 && performance.is_none()
+    }
+
     #[inline]
     fn tiny_archive_members(
         self,
@@ -112,6 +126,18 @@ impl ExtractionPolicy {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn early_restart_preserves_wide_smt_and_hybrid_parsing() {
+        for cpus in [1, 2, 4, 6, 8, 10, 12, 16] {
+            assert!(PRODUCTION.restart_on_conflict(cpus, 1, None));
+            assert!(!PRODUCTION.restart_on_conflict(cpus, 2, None));
+            assert!(!PRODUCTION.restart_on_conflict(cpus, 1, Some(cpus)));
+        }
+        for cpus in [0, 17, 24, 32, 48, 64, 96] {
+            assert!(!PRODUCTION.restart_on_conflict(cpus, 1, None));
+        }
+    }
 
     #[test]
     fn extraction_routes_preserve_boundaries() {

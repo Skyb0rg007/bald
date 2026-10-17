@@ -8156,6 +8156,7 @@ dependencies = [
  "bald-input-types",
  "bald-parallel-write",
  "bald-performance-policy",
+ "bald-pool-topology",
  "bald-resolve-extract-chosen",
  "bald-resolve-extract-demand",
  "bald-resolve-extract-drain",
@@ -8173,10 +8174,13 @@ dependencies = [
 name = "bald-resolve-extract-chosen"
 version = "0.1.0"
 dependencies = [
+ "bald-input-name",
  "bald-input-types",
  "bald-resolve-extract-queue",
+ "bald-resolve-extract-types",
  "bald-resolve-lazy-table",
  "bald-resolve-scan-order",
+ "rayon",
  "rustc-hash",
 ]
 
