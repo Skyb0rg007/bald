@@ -544,8 +544,17 @@ Inputs are pinned to [Zenodo record 21882261](https://zenodo.org/records/2188226
 content inventory is `scripts/corpora/mold-readme.json.gz`; the files and the
 bundled container image stay outside Git. The 21 workload directories hold
 211,934 files and about 133.1 GiB. Upstream recommends 200 GiB of free ext4
-space and at least 64 GiB of RAM (128 GiB recommended). Prepare into a new
-empty destination; preparation extracts only the workload directories:
+space and at least 64 GiB of RAM (128 GiB recommended) for its benchmark
+setup. This is not a measured per-link minimum: a link can finish with less RAM
+while reclaiming input and output file pages. A successful constrained-memory
+link also does not establish warm-input timing conditions. The runner supports
+verified workload subsets, whose inputs can be removed after saving the report
+(see below). The [sequential 16 GiB resource audit](scripts/results/mold-readme-memory-2026-10-17-cloud/report.md)
+completed all 21 workloads with Bald, Mold and LLD using compressed inputs and
+one fresh output at a time on a 20 GiB scratch volume.
+
+Prepare into a new empty destination; preparation extracts only the workload
+directories:
 
 ```sh
 uv run --script scripts/prepare-large-cpp-corpus.py \
