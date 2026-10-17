@@ -1,7 +1,7 @@
 //! Ordinary Wasm definition selection retained independently of code bodies.
 #![forbid(unsafe_code)]
-use bald_relink_reuse::{Key, Session};
-use bald_wasm_definitions::definitions::Definitions;
+pub mod selection;
+use bald_relink_reuse::Key;
 use bald_wasm_object::object::Object;
 use bald_wasm_options::Options;
 pub fn key(
@@ -12,7 +12,7 @@ pub fn key(
     bitcode: impl Iterator<Item = impl AsRef<str>>,
 ) -> Option<[u8; 16]> {
     let mut k = Key::default();
-    k.bytes(b"wasm-definitions-v1");
+    k.bytes(b"wasm-archive-definitions-v2");
     for flag in [
         opts.allow_multiple_definition,
         opts.no_inhibit_exec,
@@ -53,9 +53,6 @@ pub fn key(
                 s.kind as u64,
                 s.flags as u64,
                 s.index as u64,
-                s.offset,
-                s.size,
-                s.alignment as u64,
                 (!s.undefined() && !s.local() && s.kind != 3 && o.discarded(s)) as u64,
             ] {
                 k.word(n);
@@ -63,37 +60,4 @@ pub fn key(
         }
     }
     Some(k.finish())
-}
-pub fn load<'a>(
-    session: &Session,
-    key: [u8; 16],
-    objects: &[Object<'a>],
-    active: &[bool],
-) -> Option<Definitions<'a>> {
-    let bytes = session.probe_plan("definitions", key)?;
-    let rows: Vec<(usize, usize)> = serde_json::from_slice(&bytes).ok()?;
-    let mut defs = Definitions::new();
-    for (oi, si) in rows {
-        if !*active.get(oi)? {
-            return None;
-        }
-        let s = objects.get(oi)?.symbols.get(si)?;
-        if s.undefined()
-            || s.local()
-            || s.kind == 3
-            || objects[oi].discarded(s)
-            || defs.insert(s.name, (oi, si)).is_some()
-        {
-            return None;
-        }
-    }
-    session.accept_plan("definitions", key, bytes);
-    Some(defs)
-}
-pub fn record(session: &Session, key: [u8; 16], defs: &Definitions<'_>) {
-    let mut rows: Vec<_> = defs.iter().map(|(_, r)| *r).collect();
-    rows.sort_unstable();
-    if let Ok(bytes) = serde_json::to_vec(&rows) {
-        session.record(key, &bytes);
-    }
 }

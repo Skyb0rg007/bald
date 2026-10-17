@@ -2187,6 +2187,7 @@ dependencies = [
  "bald-wasm-definitions",
  "bald-wasm-object",
  "bald-wasm-options",
+ "bald-wasm-resolution",
  "serde_json",
 ]
 

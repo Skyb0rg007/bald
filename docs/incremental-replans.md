@@ -163,10 +163,19 @@ section framing; selected members are still fully parsed from current bytes.
 Native member order distinguishes duplicate names while physical archive offsets
 may move. Bitcode identities, compiler replay and generated-byte checks remain
 exact. Mach-O definition selection proves external definitions and weak/hidden
-precedence without depending on local-only symbol edits.
+precedence without depending on local-only symbol edits, member filenames or
+symbol geometry. Winners are stored by eligible-definition ordinal and rebased
+to current symbol values and sections. Wasm ordinary selection likewise stores
+winner ordinals, ignoring local metadata and unrelated signatures; colliding
+function signatures are checked against current recursive types before reuse.
+Wasm archive linking metadata excludes data offsets, sizes and alignments while
+preserving symbol precedence, segment identity, constructors and COMDAT facts.
 
 Relocation proofs follow the fields their forms consume. Wasm direct calls do
-not observe the TLS base; TLS and threaded debug forms still prove it. PE RVAs
+not observe data placement, merge options or the TLS base; TLS and threaded
+debug forms still prove their actual environment. PE ARM64 page-relative and
+split-immediate fields prove the consumed page/low bits, including implicit
+addend carries and the full range checks. PE RVAs
 omit the image base for non-absolute targets, while absolute addresses and loader
 side writes retain their actual base/site dependencies. ELF ordinary calls omit
 callee size annotations; SIZE forms prove the selected size explicitly. ELF

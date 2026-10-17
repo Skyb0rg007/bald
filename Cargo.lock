@@ -7863,6 +7863,7 @@ name = "bald-pe-replan-field"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-aarch64-encoding",
  "bald-pe-write-reloc",
  "bald-relink-reuse",
 ]
@@ -9527,6 +9528,7 @@ dependencies = [
  "bald-wasm-definitions",
  "bald-wasm-object",
  "bald-wasm-options",
+ "bald-wasm-resolution",
  "serde_json",
 ]
 

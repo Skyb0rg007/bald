@@ -25,9 +25,18 @@ pub fn apply(
         return apply_reloc(file, input, records);
     }
     let mut key = Key::default();
-    key.bytes(b"pe-field-v3");
+    // Keep the established identity for unchanged forms. Besides retaining
+    // compatible records, this avoids perturbing lookup order for hot RVA
+    // fields when only ARM64 arithmetic dependencies changed.
+    key.bytes(
+        if input.machine == 0xaa64 && matches!(input.rtype, 4 | 6 | 7 | 9..=11) {
+            b"pe-field-v4"
+        } else {
+            b"pe-field-v3"
+        },
+    );
     key.bytes(&source[..len]);
-    dependencies::append(&mut key, input);
+    dependencies::append(&mut key, input, &source[..len]);
     let key = key.finish();
     if let Some(saved) = reuse.probe(key) {
         let payload = saved.get(len..);

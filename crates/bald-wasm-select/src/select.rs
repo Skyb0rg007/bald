@@ -70,7 +70,7 @@ pub fn definitions<'a>(
     BTreeMap<String, crate::variants::Resolution>,
 )> {
     let key = opts.replan.as_ref().and_then(|_| {
-        bald_wasm_definition_cache::key(
+        bald_wasm_definition_cache::selection::proof(
             objects,
             active,
             opts,
@@ -78,8 +78,8 @@ pub fn definitions<'a>(
             lto.winning_bitcode.iter(),
         )
     });
-    if let Some((session, key)) = opts.replan.as_deref().zip(key)
-        && let Some(defs) = bald_wasm_definition_cache::load(session, key, objects, active)
+    if let Some((session, key)) = opts.replan.as_deref().zip(key.as_ref())
+        && let Some(defs) = bald_wasm_definition_cache::selection::load(session, key, objects)
     {
         return Ok((defs, BTreeMap::new()));
     }
@@ -87,9 +87,9 @@ pub fn definitions<'a>(
     let result = definitions_fresh(objects, active, opts, warnings, lto, pool, first)?;
     if result.1.is_empty()
         && warnings.len() == before
-        && let Some((session, key)) = opts.replan.as_deref().zip(key)
+        && let Some((session, key)) = opts.replan.as_deref().zip(key.as_ref())
     {
-        bald_wasm_definition_cache::record(session, key, &result.0);
+        bald_wasm_definition_cache::selection::record(session, key, objects, &result.0);
     }
     Ok(result)
 }

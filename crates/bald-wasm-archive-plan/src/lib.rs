@@ -1,4 +1,5 @@
 //! Retained ordered native archive closure with current object bodies.
+mod linking;
 mod proof;
 mod variants;
 use bald_relink_reuse::Key;

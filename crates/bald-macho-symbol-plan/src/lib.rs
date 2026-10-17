@@ -93,7 +93,7 @@ fn defined_symbols(
     objects: &[MachoObject],
     object_names: &ObjectNames,
     demangle: bool,
-) -> Result<(FxHashMap<NameId, Def>, FxHashSet<NameId>)> {
+) -> Result<(FxHashMap<NameId, Def>, FxHashMap<NameId, bool>)> {
     use rayon::prelude::*;
     // Each object's external definitions, found in parallel; the merge
     // below stays in object order, so which definition wins is unchanged.
@@ -162,11 +162,7 @@ fn defined_symbols(
             }
         }
     }
-    let hidden_weak = (weak_defs.into_iter())
-        .filter(|&(_, hidden)| hidden)
-        .map(|(name, _)| name)
-        .collect();
-    Ok((globals, hidden_weak))
+    Ok((globals, weak_defs))
 }
 
 fn common_symbols(

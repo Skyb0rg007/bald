@@ -4,16 +4,22 @@ use bald_relink_reuse::Key;
 use bald_wasm_binary::binary::Reader;
 
 pub fn native(bytes: &[u8]) -> Option<[u8; 16]> {
-    build(bytes, None)
+    build(bytes, None, None)
 }
 pub fn object(object: &bald_wasm_object::object::Object<'_>) -> Option<[u8; 16]> {
     let mut calls = Vec::new();
     object.relocation_symbols(0, |index| calls.push(index as usize));
-    build(object.file, Some(calls))
+    build(
+        object.file,
+        Some(calls),
+        Some(
+            !object.data.is_empty() || object.symbols.iter().any(|s| s.kind == 1 && !s.undefined()),
+        ),
+    )
 }
-fn build(bytes: &[u8], prepared: Option<Vec<usize>>) -> Option<[u8; 16]> {
+fn build(bytes: &[u8], prepared: Option<Vec<usize>>, geometry: Option<bool>) -> Option<[u8; 16]> {
     let mut key = Key::with_capacity(512);
-    key.bytes(b"wasm-native-extraction-v3");
+    key.bytes(b"wasm-native-extraction-v4");
     let decode = prepared.is_none();
     let mut calls = prepared.unwrap_or_default();
     let mut targets = Vec::new();
@@ -71,7 +77,7 @@ fn build(bytes: &[u8], prepared: Option<Vec<usize>>) -> Option<[u8; 16]> {
                 // Symbols, COMDATs and constructors select members. Debug,
                 // producer/feature and ordinary custom payloads do not; the
                 // current selected object still parses/emits those payloads.
-                key.bytes(payload);
+                crate::linking::append(&mut key, payload, geometry)?;
             }
         } else {
             // Types, imports, globals, elements, exports and chunk dimensions.

@@ -2,13 +2,43 @@
 use bald_pe_write_reloc::RelocInput;
 use bald_relink_reuse::Key;
 
-pub fn append(key: &mut Key, input: RelocInput) {
+pub fn append(key: &mut Key, input: RelocInput, source: &[u8]) {
     let (machine, kind) = (input.machine, input.rtype);
     key.word(machine as u64);
     key.word(kind as u64);
     key.word(u64::from(input.target_absolute));
     if kind == 0 {
         return;
+    }
+    if machine == 0xaa64 {
+        if matches!(kind, 6 | 7) {
+            key.word(input.target_rva & 0xfff);
+            return;
+        }
+        if !input.target_absolute {
+            if kind == 4 {
+                let instruction = u32::from_le_bytes(source[..4].try_into().unwrap());
+                let addend = bald_aarch64_encoding::adr_immediate(instruction);
+                let pages = ((i128::from(input.target_rva) + i128::from(addend)) >> 12)
+                    - (i128::from(input.site_rva) >> 12);
+                key.word(pages as i64 as u64);
+                return;
+            }
+            if matches!(kind, 9 | 11) {
+                key.optional(input.target_section_offset.map(|offset| offset & 0xfff));
+                return;
+            }
+            if kind == 10 {
+                let instruction = u32::from_le_bytes(source[..4].try_into().unwrap());
+                let addend = u128::from((instruction >> 10) & 0xfff);
+                key.optional(
+                    input
+                        .target_section_offset
+                        .map(|offset| ((u128::from(offset) + addend) >> 12) as u64),
+                );
+                return;
+            }
+        }
     }
     // Number and offset forms consume section-relative coordinates, not VA/RVA.
     if !input.target_absolute {

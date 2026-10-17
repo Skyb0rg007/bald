@@ -14,24 +14,35 @@ impl<R: Fn((usize, usize)) -> (usize, usize), S: Fn(u64) -> bool> Patcher<'_, '_
         code: &Locations,
         input: &[u8],
     ) -> [u8; 16] {
-        // The fixed header already grows a default key to 192 bytes. Reserve
-        // that same capacity up front and preserve its later growth sequence.
+        // Reserve the common header and binding facts without small-buffer
+        // growth, preserving the established allocation policy.
         let mut key = Key::with_capacity(192);
-        key.bytes(b"wasm-relocation-transform-v3");
+        key.bytes(b"wasm-relocation-transform-v4");
         key.bytes(input);
-        key.word(u64::from(chunk.tls));
         key.optional(tombstone);
-        key.optional(data.and_then(|di| self.data_addrs[oi][di]));
-        for word in [
-            self.address_limit,
-            u64::from(self.opts.pic()),
-            u64::from(self.opts.multithreaded()),
-            u64::from(self.opts.import_dynamic),
-            u64::from(self.opts.merge_data_segments),
-        ] {
-            key.word(word);
-        }
+        key.word(chunk.relocs.len() as u64);
         for relocation in self.objects[oi].relocs(chunk) {
+            key.word(u64::from(relocation.kind));
+            key.word(relocation.offset as u64);
+            key.word(u64::from(relocation.index));
+            key.word(relocation.addend as u64);
+            if tombstone.is_none() && matches!(relocation.kind, 2 | 5 | 16 | 19) {
+                key.word(u64::from(self.opts.pic()));
+                key.word(u64::from(self.opts.import_dynamic));
+                key.word(u64::from(data.is_some()));
+                key.word(u64::from(chunk.tls));
+            }
+            if matches!(relocation.kind, 3..=5 | 11 | 14..=17 | 21 | 23 | 25 | 27) {
+                key.word(self.address_limit);
+            }
+            if matches!(relocation.kind, 23 | 27) {
+                key.optional(data.and_then(|di| self.data_addrs[oi][di]));
+            }
+            if tombstone.is_none() && matches!(relocation.kind, 21 | 25)
+                || tombstone.is_some() && matches!(relocation.kind, 5 | 16)
+            {
+                key.word(u64::from(self.opts.multithreaded()));
+            }
             if matches!(relocation.kind, 21 | 25)
                 || tombstone.is_some()
                     && self.opts.multithreaded()
@@ -42,10 +53,6 @@ impl<R: Fn((usize, usize)) -> (usize, usize), S: Fn(u64) -> bool> Patcher<'_, '_
             if matches!(relocation.kind, 12 | 24) {
                 key.word(self.opts.table_base);
             }
-            key.word(u64::from(relocation.kind));
-            key.word(relocation.offset as u64);
-            key.word(u64::from(relocation.index));
-            key.word(relocation.addend as u64);
             if relocation.kind == 6 {
                 key.word(u64::from(self.type_maps[oi][relocation.index()]));
                 continue;

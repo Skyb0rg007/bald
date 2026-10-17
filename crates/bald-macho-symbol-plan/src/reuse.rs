@@ -1,55 +1,91 @@
-//! Definition precedence depends on symbol tables and atom remapping, not bodies.
+//! Definition precedence retains winners; their current values are reconstructed.
 use super::{Def, MachoObject, NameId, NameTable, ObjectNames};
-use bald_macho_ids::{InputSectionId, ObjectId};
+use bald_macho_ids::{InputSectionId, InputSymbolId, ObjectId};
 use bald_relink_reuse::{Key, Session};
 use rustc_hash::{FxHashMap, FxHashSet};
 type Resolved = (FxHashMap<NameId, Def>, FxHashSet<NameId>);
-type Rows = Vec<(Vec<u8>, Option<(usize, usize)>, u64, bool)>;
-fn key(objects: &[MachoObject<'_>]) -> [u8; 16] {
-    let mut key = Key::default();
-    key.bytes(b"macho-definitions-v2");
+type Rows = Vec<(usize, usize, bool)>;
+struct Proof {
+    key: [u8; 16],
+    symbols: Vec<Vec<usize>>,
+}
+fn proof(objects: &[MachoObject<'_>]) -> Proof {
+    let mut key = Key::with_capacity(192);
+    key.bytes(b"macho-definition-winners-v3");
     key.word(objects.len() as u64);
-    for o in objects {
-        key.bytes(o.name.as_bytes());
-        let definitions = o.symbols.iter().enumerate().filter(|(_, s)| {
-            !s.is_stab() && s.is_ext() && (s.is_defined_sect() || s.is_absolute())
-        });
-        key.word(definitions.clone().count() as u64);
-        for (index, s) in definitions {
-            key.bytes(o.sym_name(s));
-            key.word(s.n_value);
-            key.word(u64::from(s.is_absolute()));
-            if !s.is_absolute() {
-                key.word(o.sym_sect[index].index() as u64);
-            }
-            key.word(u64::from(s.is_weak_def()));
-            if s.is_weak_def() {
+    let mut symbols = Vec::with_capacity(objects.len());
+    for object in objects {
+        let selected: Vec<_> = object
+            .symbols
+            .iter()
+            .enumerate()
+            .filter(|(_, s)| !s.is_stab() && s.is_ext() && (s.is_defined_sect() || s.is_absolute()))
+            .map(|(i, _)| i)
+            .collect();
+        key.word(selected.len() as u64);
+        for &index in &selected {
+            let symbol = &object.symbols[index];
+            key.compact_bytes(object.sym_name(symbol));
+            key.word(u64::from(symbol.is_weak_def()));
+            if symbol.is_weak_def() {
                 key.word(u64::from(
-                    s.is_private_ext() || s.n_desc & super::N_WEAK_REF != 0,
+                    symbol.is_private_ext() || symbol.n_desc & super::N_WEAK_REF != 0,
                 ));
             }
         }
+        symbols.push(selected);
     }
-    key.finish()
+    Proof {
+        key: key.finish(),
+        symbols,
+    }
 }
-fn decode(bytes: &[u8], objects: &[MachoObject<'_>], names: &NameTable<'_>) -> Option<Resolved> {
+fn current(object: usize, symbol: usize, objects: &[MachoObject<'_>]) -> Option<Def> {
+    let o = objects.get(object)?;
+    let s = o.symbols.get(symbol)?;
+    Some(if s.is_absolute() {
+        Def::Absolute { value: s.n_value }
+    } else {
+        let section = *o.sym_sect.get(symbol)?;
+        o.sections.get(section.index())?;
+        Def::Section {
+            obj: ObjectId::from_usize_unchecked(object),
+            sect: InputSectionId::from_usize_unchecked(section.index()),
+            value: s.n_value,
+        }
+    })
+}
+fn same(a: Def, b: Def) -> bool {
+    match (a, b) {
+        (Def::Absolute { value: a }, Def::Absolute { value: b }) => a == b,
+        (
+            Def::Section {
+                obj: a,
+                sect: sa,
+                value: va,
+            },
+            Def::Section {
+                obj: b,
+                sect: sb,
+                value: vb,
+            },
+        ) => a == b && sa == sb && va == vb,
+        _ => false,
+    }
+}
+fn decode(
+    bytes: &[u8],
+    proof: &Proof,
+    objects: &[MachoObject<'_>],
+    names: &NameTable<'_>,
+) -> Option<Resolved> {
     let rows: Rows = serde_json::from_slice(bytes).ok()?;
-    let mut globals = FxHashMap::default();
+    let mut globals = FxHashMap::with_capacity_and_hasher(rows.len(), Default::default());
     let mut hidden = FxHashSet::default();
-    for (name, section, value, weak) in rows {
-        let name = names.find(&name)?;
-        let def = match section {
-            None => Def::Absolute { value },
-            Some((object, section)) => {
-                objects.get(object)?.sections.get(section)?;
-                Def::Section {
-                    obj: ObjectId::from_usize_unchecked(object),
-                    sect: InputSectionId::from_usize_unchecked(section),
-                    value,
-                }
-            }
-        };
-        if globals.insert(name, def).is_some() {
+    for (oi, ordinal, weak) in rows {
+        let si = *proof.symbols.get(oi)?.get(ordinal)?;
+        let name = names.find(objects.get(oi)?.sym_name(objects[oi].symbols.get(si)?))?;
+        if globals.insert(name, current(oi, si, objects)?).is_some() {
             return None;
         }
         if weak {
@@ -65,39 +101,45 @@ pub fn defined(
     names: &NameTable<'_>,
     demangle: bool,
 ) -> anyhow::Result<Resolved> {
-    let key = session.map(|_| key(objects));
-    if let Some((session, key)) = session.zip(key)
-        && let Some(bytes) = session.probe_plan("definitions", key)
-        && let Some(result) = decode(&bytes, objects, names)
+    let proof = session.map(|_| proof(objects));
+    if let Some((session, proof)) = session.zip(proof.as_ref())
+        && let Some(bytes) = session.probe_plan("definitions", proof.key)
+        && let Some(result) = decode(&bytes, proof, objects, names)
     {
-        session.accept_plan("definitions", key, bytes);
+        session.accept_plan("definitions", proof.key, bytes);
         return Ok(result);
     }
-    let result = super::defined_symbols(objects, object_names, demangle)?;
-    if let Some((session, key)) = session.zip(key) {
-        let rows: Option<Rows> = result
-            .0
-            .iter()
-            .map(|(&name, &def)| {
-                let (section, value) = match def {
-                    Def::Absolute { value } => (None, value),
-                    Def::Section { obj, sect, value } => (Some((obj.index(), sect.index())), value),
-                    _ => return None,
-                };
-                Some((
-                    names[name].to_vec(),
-                    section,
-                    value,
-                    result.1.contains(&name),
-                ))
-            })
-            .collect();
-        if let Some(mut rows) = rows {
-            rows.sort_unstable_by(|a, b| a.0.cmp(&b.0));
-            if let Ok(bytes) = serde_json::to_vec(&rows) {
-                session.record(key, &bytes);
+    let (globals, weak) = super::defined_symbols(objects, object_names, demangle)?;
+    if let Some((session, proof)) = session.zip(proof.as_ref()) {
+        let mut rows = Vec::with_capacity(globals.len());
+        for (oi, symbols) in proof.symbols.iter().enumerate() {
+            for (ordinal, &si) in symbols.iter().enumerate() {
+                let symbol = &objects[oi].symbols[si];
+                let name = object_names.get(InputSymbolId::from_indices_unchecked(oi, si));
+                // Value-equal weak and strong aliases can share a coordinate.
+                // Only the selected strength can supply the retained winner.
+                if symbol.is_weak_def() == weak.contains_key(&name)
+                    && let Some(&chosen) = globals.get(&name)
+                    && current(oi, si, objects).is_some_and(|def| same(def, chosen))
+                {
+                    rows.push((
+                        name,
+                        (oi, ordinal, weak.get(&name).copied().unwrap_or(false)),
+                    ));
+                }
             }
         }
+        rows.sort_by_key(|(name, _)| *name);
+        rows.dedup_by_key(|(name, _)| *name);
+        let rows: Rows = rows.into_iter().map(|(_, row)| row).collect();
+        if let Ok(bytes) = serde_json::to_vec(&rows) {
+            session.record(proof.key, &bytes);
+        }
     }
-    Ok(result)
+    let hidden = weak
+        .into_iter()
+        .filter(|(_, hidden)| *hidden)
+        .map(|(name, _)| name)
+        .collect();
+    Ok((globals, hidden))
 }

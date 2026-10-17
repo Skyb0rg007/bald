@@ -3,6 +3,7 @@ name = "bald-pe-replan-field"
 version.workspace = true
 edition.workspace = true
 [dependencies]
+bald-aarch64-encoding = { path = "../bald-aarch64-encoding" }
 anyhow.workspace = true
 bald-relink-reuse = { path = "../bald-relink-reuse" }
 bald-pe-write-reloc = { path = "../bald-pe-write-reloc" }
