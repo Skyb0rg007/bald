@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-layout-sequence = { path = "../bald-layout-sequence" }
 bald-ragged-table = { path = "../bald-ragged-table" }
 bald-wasm-data-order = { path = "../bald-wasm-data-order" }
 bald-wasm-dwarf = { path = "../bald-wasm-dwarf" }

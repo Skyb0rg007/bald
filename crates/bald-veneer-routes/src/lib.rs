@@ -31,6 +31,18 @@ fn shard_of(site: u64) -> usize {
 }
 
 impl VeneerRoutes {
+    /// Deterministic binding proof, keeping aliased file offsets distinct.
+    pub fn dependencies(&self) -> Vec<(bool, u64, u64)> {
+        let mut rows: Vec<_> = self
+            .shards
+            .iter()
+            .flat_map(|s| s.iter().map(|(&a, &b)| (false, a, b)))
+            .chain(self.aliased.iter().map(|(&a, &b)| (true, a, b)))
+            .collect();
+        rows.sort_unstable();
+        rows
+    }
+
     /// Build from (site, veneer) pairs. A repeated site keeps its last pair,
     /// as sequential insertion would.
     pub fn from_pairs(pairs: &[(u64, u64)]) -> Self {

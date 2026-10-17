@@ -43,6 +43,7 @@ pub struct Session {
     hits: AtomicUsize,
     bytes: AtomicUsize,
     relocated: AtomicUsize,
+    planning: Mutex<BTreeMap<&'static str, (usize, usize)>>,
     pub warm: bool,
 }
 impl std::fmt::Debug for Session {
@@ -150,8 +151,27 @@ impl Session {
             hits: AtomicUsize::new(0),
             bytes: AtomicUsize::new(0),
             relocated: AtomicUsize::new(0),
+            planning: Mutex::default(),
             warm,
         }))
+    }
+    pub fn probe_plan(&self, phase: &'static str, key: [u8; 16]) -> Option<Arc<[u8]>> {
+        self.planning
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .entry(phase)
+            .or_default()
+            .1 += 1;
+        self.probe(key)
+    }
+    pub fn accept_plan(&self, phase: &'static str, key: [u8; 16], bytes: Arc<[u8]>) {
+        self.planning
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .entry(phase)
+            .or_default()
+            .0 += 1;
+        self.accept(key, bytes, false);
     }
     pub fn probe(&self, key: [u8; 16]) -> Option<Arc<[u8]>> {
         self.lookups.fetch_add(1, Ordering::Relaxed);
@@ -172,6 +192,45 @@ impl Session {
         destination.copy_from_slice(&bytes);
         self.accept(key, bytes, relocated);
         true
+    }
+    /// Replay a transformation and its disjoint side writes as one result.
+    /// All lengths and ranges are checked before any destination is modified.
+    pub fn reuse_ranges(
+        &self,
+        key: [u8; 16],
+        output: &mut [u8],
+        ranges: &[std::ops::Range<usize>],
+    ) -> bool {
+        let Some(len) = ranges.iter().try_fold(0usize, |len, r| {
+            output.get(r.clone())?;
+            len.checked_add(r.len())
+        }) else {
+            return false;
+        };
+        let Some(bytes) = self.probe(key).filter(|v| v.len() == len) else {
+            return false;
+        };
+        let mut at = 0;
+        for range in ranges {
+            let end = at + range.len();
+            output[range.clone()].copy_from_slice(&bytes[at..end]);
+            at = end;
+        }
+        self.accept(key, bytes, true);
+        true
+    }
+    pub fn record_ranges(&self, key: [u8; 16], output: &[u8], ranges: &[std::ops::Range<usize>]) {
+        let Some(len) = ranges.iter().try_fold(0usize, |len, r| {
+            output.get(r.clone())?;
+            len.checked_add(r.len()).filter(|&n| n <= LIMIT - 64)
+        }) else {
+            return;
+        };
+        let mut bytes = Vec::with_capacity(len);
+        for range in ranges {
+            bytes.extend_from_slice(&output[range.clone()]);
+        }
+        self.record(key, &bytes);
     }
     fn keep(&self, key: [u8; 16], bytes: Arc<[u8]>) {
         if bytes.is_empty() {
@@ -208,12 +267,34 @@ impl Session {
         bytes.extend(payload);
         let _ = bald_output_retain::side::save_bytes(&self.path, &bytes);
     }
+    pub fn report_phase(&self, phase: &str) {
+        if self.warm {
+            eprintln!(
+                "bald: incremental {phase}: reused {} groups, rebuilt {} groups",
+                self.hits.load(Ordering::Relaxed),
+                self.lookups
+                    .load(Ordering::Relaxed)
+                    .saturating_sub(self.hits.load(Ordering::Relaxed))
+            );
+        }
+    }
     pub fn report(&self) {
         if !self.warm {
             return;
         }
+        for (phase, (hits, probes)) in self
+            .planning
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+        {
+            eprintln!(
+                "bald: incremental {phase}: reused {hits} groups, rebuilt {} groups",
+                probes.saturating_sub(*hits)
+            );
+        }
         eprintln!(
-            "bald: incremental replan: reused {} chunks ({} bytes; {} relocated), rebuilt {} chunks; resolution and layout refreshed",
+            "bald: incremental replan: reused {} chunks ({} bytes; {} relocated), rebuilt {} chunks; planning dependencies checked",
             self.hits.load(Ordering::Relaxed),
             self.bytes.load(Ordering::Relaxed),
             self.relocated.load(Ordering::Relaxed),

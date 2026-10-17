@@ -4,6 +4,8 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-macho-symbol-plan = { path = "../bald-macho-symbol-plan" }
+bald-relink-reuse = { path = "../bald-relink-reuse" }
 bald-macho-aliases = { path = "../bald-macho-aliases" }
 bald-macho-why-live = { path = "../bald-macho-why-live" }
 bald-macho-dylib-plan = { path = "../bald-macho-dylib-plan" }

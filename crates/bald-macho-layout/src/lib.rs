@@ -1,3 +1,4 @@
+mod reuse;
 use anyhow::{Context, Result};
 use bald_macho_core::{
     ARM_THREAD_STATE64_COUNT, Arch, BUILD_VERSION_CMD_SIZE, DYLD_INFO_CMD_SIZE, DYSYMTAB_CMD_SIZE,
@@ -30,7 +31,7 @@ pub struct ImageLayout {
     pub linkedit_fileoff: u64,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub struct LayoutOptions<'a> {
     pub sectalign: &'a [(String, String, u32)],
     pub install_name: Option<&'a str>,
@@ -143,6 +144,14 @@ fn validate_output_segment_capacity(dylib: bool, data_segments: usize) -> Result
     )
     .context("Mach-O output-segment count exceeds u8")?;
     Ok(())
+}
+
+/// Reuse the address plan when its complete input geometry is unchanged.
+pub fn layout_reusing(
+    request: LayoutRequest<'_>,
+    session: Option<&bald_relink_reuse::Session>,
+) -> Result<ImageLayout> {
+    reuse::layout(request, session)
 }
 
 pub fn layout(request: LayoutRequest<'_>) -> Result<ImageLayout> {

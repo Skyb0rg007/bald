@@ -222,7 +222,7 @@ pub struct DylibUse {
 }
 
 /// Header flags and optional load commands chosen on the command line.
-#[derive(Clone, Default)]
+#[derive(Clone, Default, Debug)]
 pub struct HeaderOptions {
     /// `-application_extension`: MH_APP_EXTENSION_SAFE.
     pub app_extension_safe: bool,

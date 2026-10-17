@@ -12,15 +12,17 @@ pub fn key(
     si: InputSectionId,
     p: Placement,
 ) -> Option<[u8; 16]> {
-    // Range thunks write outside the atom. Those jobs must execute their routing
-    // side effects rather than replay an atom-only result.
-    if !c.thunks.is_empty() {
-        return None;
-    }
     let object = &c.objects[oi.index()];
     let sec = &object.sections[si.index()];
     let mut key = Key::default();
-    key.bytes(b"macho-atom-v1");
+    key.bytes(b"macho-atom-v2");
+    for (relocation, section, offset, writes) in
+        c.thunks.dependencies(AtomId::new(oi, si), sec.relocs.len())
+    {
+        key.word(relocation as u64);
+        key.word(c.out_secs[section.index()].addr + offset);
+        key.word(writes as u64);
+    }
     key.word(arch.cputype() as u64);
     key.bytes(object.section_bytes(sec));
     key.bytes(sec.segname.as_bytes());

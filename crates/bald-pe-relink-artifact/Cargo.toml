@@ -5,6 +5,9 @@ edition.workspace = true
 
 [dependencies]
 anyhow.workspace = true
+memmap2.workspace = true
+twox-hash.workspace = true
+bald-input-cache-io = { path = "../bald-input-cache-io" }
 bald-input-cache-state = { path = "../bald-input-cache-state" }
 bald-input-load = { path = "../bald-input-load" }
 bald-output-retain = { path = "../bald-output-retain" }

@@ -34,7 +34,11 @@ fn checked_pe_size(value: u64, field: &str) -> Result<()> {
 }
 
 /// `pe_offset`: where the PE header starts, after the DOS program.
-pub fn place_sections(prepared: &mut Prepared<'_>, pe_offset: usize) -> Result<ImageLayout> {
+pub fn place_sections(
+    prepared: &mut Prepared<'_>,
+    pe_offset: usize,
+    reuse: Option<&bald_relink_reuse::Session>,
+) -> Result<ImageLayout> {
     let nsec_hint = prepared
         .order
         .len()
@@ -58,17 +62,24 @@ pub fn place_sections(prepared: &mut Prepared<'_>, pe_offset: usize) -> Result<I
                 index.index()
             )
         })?;
-        section.rva = checked_align_up(rva, prepared.sect_align.max(section.align))?;
-        rva = section
-            .rva
-            .checked_add(section.size)
-            .context("PE virtual section layout overflows u64")?;
+        let (end, addresses) = bald_layout_sequence::place(
+            reuse,
+            b"pe-virtual",
+            rva,
+            &[(prepared.sect_align.max(section.align), section.size)],
+        )?;
+        section.rva = addresses[0];
+        rva = end;
         if section.has_raw {
-            section.file_off = checked_align_up(file_offset, prepared.file_align)?;
-            file_offset = section
-                .file_off
-                .checked_add(checked_align_up(section.size, prepared.file_align)?)
-                .context("PE file section layout overflows u64")?;
+            let size = checked_align_up(section.size, prepared.file_align)?;
+            let (end, addresses) = bald_layout_sequence::place(
+                reuse,
+                b"pe-file",
+                file_offset,
+                &[(prepared.file_align, size)],
+            )?;
+            section.file_off = addresses[0];
+            file_offset = end;
         } else {
             section.file_off = 0;
         }

@@ -70,9 +70,19 @@ impl SideOutputs {
         let Some(record) = path_proof(path, true) else {
             return false;
         };
-        if read_bounded(path, expected.len()).as_deref() != Some(expected)
-            || path_proof(path, true).as_ref() != Some(&record)
-        {
+        let matches = || -> Option<bool> {
+            let file = bald_input_cache_io::open_regular(path, false).ok()?;
+            if file.metadata().ok()?.len() != expected.len() as u64 {
+                return Some(false);
+            }
+            if expected.is_empty() {
+                return Some(true);
+            }
+            // SAFETY: read-only mapping held only while verifying this artifact.
+            let bytes = unsafe { memmap2::Mmap::map(&file).ok()? };
+            Some(bytes.as_ref() == expected)
+        };
+        if matches() != Some(true) || path_proof(path, true).as_ref() != Some(&record) {
             return false;
         }
         self.records[index] = record;

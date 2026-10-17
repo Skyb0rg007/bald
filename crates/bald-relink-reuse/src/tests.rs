@@ -11,6 +11,7 @@ fn session(path: PathBuf, previous: Entries) -> Session {
         hits: AtomicUsize::new(0),
         bytes: AtomicUsize::new(0),
         relocated: AtomicUsize::new(0),
+        planning: Mutex::default(),
     }
 }
 fn key(format: &[u8], source: &[u8], target: u64) -> [u8; 16] {
@@ -96,4 +97,27 @@ fn length_delimited_dependencies_do_not_alias() {
     let mut b = Key::default();
     b.optional(Some(0));
     assert_ne!(a.finish(), b.finish());
+}
+
+#[test]
+fn side_writes_replay_together_and_a_bad_range_never_partially_writes() {
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join("reuse");
+    let first = session(path.clone(), Entries::new());
+    let key = [42; 16];
+    let output = b"atom.....thunk";
+    let ranges = [0..4, 9..14];
+    first.record_ranges(key, output, &ranges);
+    first.save();
+    let next = session(
+        path.clone(),
+        decode(&std::fs::read(path).unwrap(), [7; 16]).unwrap(),
+    );
+    let mut output = [0; 14];
+    assert!(!next.reuse_ranges(key, &mut output, &[0..4, 9..15]));
+    assert_eq!(output, [0; 14]);
+    assert!(next.reuse_ranges(key, &mut output, &ranges));
+    assert_eq!(&output[..4], b"atom");
+    assert_eq!(&output[4..9], &[0; 5]);
+    assert_eq!(&output[9..], b"thunk");
 }

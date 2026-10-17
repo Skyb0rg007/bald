@@ -1,7 +1,7 @@
 use bald_macho_link_synthetics::common::Definition as CommonDefinition;
 mod atoms;
 mod sections;
-mod symbols;
+use bald_macho_symbol_plan as symbols;
 
 use anyhow::{Context, Result};
 use bald_macho_core::{Arch, Def, OutSec, OutputKind, OutputMode, validate_architecture};
@@ -39,6 +39,7 @@ pub struct Prepared<'link> {
 
 #[derive(Clone, Copy)]
 pub struct PrepareOptions<'a> {
+    pub reuse: Option<&'a bald_relink_reuse::Session>,
     pub kind: OutputKind,
     pub entry: &'a str,
     pub demangle: bool,
@@ -207,6 +208,7 @@ pub fn prepare<'link>(
         mut weak_imports,
         hidden_weak,
     } = symbols::resolve(symbols::ResolveInputs {
+        reuse: opts.reuse,
         aliases: opts.aliases,
         objects: &objects,
         base,

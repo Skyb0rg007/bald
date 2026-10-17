@@ -163,6 +163,10 @@ pub struct SectionDels {
 }
 
 impl SectionDels {
+    pub fn register_rebases(&self) -> &[(u32, u8)] {
+        &self.rebase
+    }
+
     /// Remap a relocation stream without searching the same deletion ranges
     /// repeatedly. Backward offsets retain the random-access mapping semantics.
     pub fn remapper(&self) -> SectionRemapper<'_> {

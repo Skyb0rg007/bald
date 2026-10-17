@@ -197,17 +197,22 @@ pub fn run<'link>(
             }
             Ok(result)
         };
+    let report_reuse = timer.prints_stats();
     let (resolve_arm, pre_core) = bald_join::join(
         rayon::current_num_threads() == 1,
         || -> anyhow::Result<ResolveArm<'link>> {
             let mid = bald_resolve_shards::resolve_mid(
+                input_context.cache_read(),
                 input_context.storage(),
                 files,
                 &discarded,
                 phase1,
-                resolve.allow_multiple_definitions,
-                resolve.lld_duplicates,
-                diagnostics.demangles(),
+                bald_resolve_shards::ResolvePolicy {
+                    allow_multiple_def: resolve.allow_multiple_definitions,
+                    lld_duplicates: resolve.lld_duplicates,
+                    demangle: diagnostics.demangles(),
+                    stats: report_reuse,
+                },
             );
             match gc_work {
                 GcWork::Ready(gc_pre) if overlap_gc => {

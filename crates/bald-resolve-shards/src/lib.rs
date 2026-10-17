@@ -1,5 +1,8 @@
 //! Parallel final ELF symbol resolution.
 
+use bald_resolve_shard_state::{
+    LOCAL_MASK, SHARD_SHIFT, ShardGlobalId, ShardOut, ShardedGlobalId, UnrebasedPositionalHistory,
+};
 use std::sync::atomic::{AtomicU8, Ordering};
 
 use anyhow::{Context, Result, bail};
@@ -10,13 +13,12 @@ use bald_cardinality::Cardinality;
 use bald_elf_types::{SHF_TLS, STB_WEAK, STT_NOTYPE, STT_TLS};
 use bald_input_name::NameHashKeys;
 use bald_input_storage::{ArenaAlloc, LinkStorage};
-use bald_input_types::{FileId, FileRef, GlobalId, InputSymbolId};
+use bald_input_types::{FileId, FileRef, InputSymbolId};
 use bald_parallel_write::{SharedMut, assume_init_prefix, prefetch_ahead, prefetch_read};
 use bald_resolve_types::{
-    Definition, FileOccurrences, Global, NSHARDS, Occ, OccName, PositionalHistory, RANK_COMMON,
-    RANK_STRONG, RANK_UNDEF, RANK_WEAK, Shard, ShardEntry, StrongReference, TLS_PLAIN_REFERENCE,
-    TLS_REFERENCE, WrappedOccurrence, build_wrap_rename, merge_visibility, name_confirm, name_hash,
-    shard_of_hash,
+    Definition, FileOccurrences, Global, NSHARDS, Occ, OccName, RANK_COMMON, RANK_STRONG,
+    RANK_UNDEF, RANK_WEAK, Shard, ShardEntry, StrongReference, TLS_PLAIN_REFERENCE, TLS_REFERENCE,
+    WrappedOccurrence, build_wrap_rename, merge_visibility, name_confirm, name_hash, shard_of_hash,
 };
 
 /// Phase 1 of resolution, split out so the caller can run it CONCURRENTLY
@@ -245,50 +247,6 @@ fn shard_offsets(counts: &[u32; NSHARDS]) -> [u32; NSHARDS + 1] {
     offsets
 }
 
-/// Per-shard phase-2 output, held between `resolve_mid` and
-/// `resolve_finish` so gc can peek at section definitions mid-resolution.
-pub struct ShardOut<'link> {
-    pub map: Shard,
-    pub globals: Vec<Global<'link>>,
-    pub errors: Vec<String>,
-    pub saw_common: bool,
-    pub positional_history: Vec<UnrebasedPositionalHistory>,
-    /// Shard-local indices of globals left undefined, gathered while this
-    /// shard's table is still in its worker's cache.
-    pub undefined: Vec<u32>,
-    /// Shard-local indices of defined globals with a TLS definition or
-    /// reference somewhere, deduplicated: the only names whose TLS types
-    /// can disagree.
-    pub tls_candidates: Vec<u32>,
-}
-
-/// Shard-local `PositionalHistory`, recorded before global-table
-/// concatenation so an unrebased index cannot escape as a `GlobalId`.
-#[derive(Clone, Copy)]
-pub enum UnrebasedPositionalHistory {
-    Demand { global: ShardGlobalId, file: FileId },
-    WeakDefinition { global: ShardGlobalId, file: FileId },
-    CommonDefinition { global: ShardGlobalId },
-}
-
-impl UnrebasedPositionalHistory {
-    pub fn rebase(self, base: u32) -> PositionalHistory {
-        match self {
-            Self::Demand { global, file } => PositionalHistory::Demand {
-                global: global.rebase(base),
-                file,
-            },
-            Self::WeakDefinition { global, file } => PositionalHistory::WeakDefinition {
-                global: global.rebase(base),
-                file,
-            },
-            Self::CommonDefinition { global } => PositionalHistory::CommonDefinition {
-                global: global.rebase(base),
-            },
-        }
-    }
-}
-
 /// Record the history a new winner displaces from `g`.
 fn record_displaced(
     history: &mut Vec<UnrebasedPositionalHistory>,
@@ -314,90 +272,6 @@ fn record_displaced(
         _ => {}
     }
 }
-
-const SHARD_SHIFT: u32 = 28;
-const LOCAL_MASK: u32 = (1 << SHARD_SHIFT) - 1;
-// A global reference packs (shard, index-within-shard) into one u32, so the
-// shard count must fit in the bits above SHARD_SHIFT. Raising NSHARDS without
-// lowering SHARD_SHIFT silently overwrites the index field — release builds
-// have only a debug_assert to catch it, and it manifests as an out-of-bounds
-// panic far from the cause. Fail the build instead.
-const _: () = assert!(
-    NSHARDS <= 1 << (32 - SHARD_SHIFT),
-    "NSHARDS exceeds the shard bits above SHARD_SHIFT: lower SHARD_SHIFT"
-);
-
-/// Index of a global within one resolution shard, before the shard tables
-/// are concatenated into the final global table.
-#[repr(transparent)]
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct ShardGlobalId(u32);
-
-impl ShardGlobalId {
-    #[inline(always)]
-    const fn from_u32(value: u32) -> Self {
-        Self(value)
-    }
-
-    /// Construct after the shard's occurrence-count bound has proved that
-    /// every distinct-name index fits below `LOCAL_MASK`.
-    #[inline(always)]
-    const fn from_usize_unchecked(value: usize) -> Self {
-        debug_assert!(value <= LOCAL_MASK as usize);
-        Self(value as u32)
-    }
-
-    #[inline(always)]
-    const fn get(self) -> u32 {
-        self.0
-    }
-
-    #[inline(always)]
-    const fn index(self) -> usize {
-        self.0 as usize
-    }
-
-    #[inline(always)]
-    const fn rebase(self, base: u32) -> GlobalId {
-        GlobalId::from_u32(base + self.0)
-    }
-}
-
-const _: [(); 4] = [(); std::mem::size_of::<ShardGlobalId>()];
-
-/// A shard-local global plus its resolution shard, packed into the per-file
-/// symbol map between phase 2 and the final prefix-sum rebase.
-#[repr(transparent)]
-#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
-pub struct ShardedGlobalId(u32);
-
-impl ShardedGlobalId {
-    #[inline(always)]
-    const fn new(shard: usize, local: ShardGlobalId) -> Self {
-        debug_assert!(shard < NSHARDS);
-        debug_assert!(local.get() <= LOCAL_MASK);
-        Self(((shard as u32) << SHARD_SHIFT) | local.get())
-    }
-
-    #[inline(always)]
-    const fn shard(self) -> usize {
-        (self.0 >> SHARD_SHIFT) as usize
-    }
-
-    #[inline(always)]
-    const fn local(self) -> ShardGlobalId {
-        ShardGlobalId(self.0 & LOCAL_MASK)
-    }
-
-    /// Rebase immediately before the backing slice is representation-cast to
-    /// `GlobalId`; this private phase type cannot escape into the resolution.
-    #[inline(always)]
-    pub fn rebase_in_place(&mut self, shard_base: &[u32; NSHARDS]) {
-        self.0 = self.local().rebase(shard_base[self.shard()]).get();
-    }
-}
-
-const _: [(); 4] = [(); std::mem::size_of::<ShardedGlobalId>()];
 
 /// Resolution state at the phase2/merge boundary. Every OBJECT-file
 /// definition is final here — the finish tail only refines undefined
@@ -593,15 +467,28 @@ impl<'a, 'link> Lookahead<'a, 'link> {
 /// per-file tables written shard-encoded. The merge and the classify tail
 /// live in `resolve_finish` so a gc mark can run between (and concurrent
 /// with) them.
+pub struct ResolvePolicy {
+    pub allow_multiple_def: bool,
+    pub lld_duplicates: bool,
+    pub demangle: bool,
+    pub stats: bool,
+}
+
 pub fn resolve_mid<'link>(
+    cache: bald_input_cache_state::CacheRead<'_>,
     storage: &'link LinkStorage,
     files: &[FileRef<'link>],
     discarded: &[Option<Vec<bool>>],
     phase1: Phase1<'link>,
-    allow_multiple_def: bool,
-    lld_duplicates: bool,
-    demangle: bool,
+    policy: ResolvePolicy,
 ) -> ResolveMid<'link> {
+    let ResolvePolicy {
+        allow_multiple_def,
+        lld_duplicates,
+        demangle,
+        stats,
+    } = policy;
+    let reuse = bald_relink_reuse::Session::open_derived(cache, "elf-resolution");
     let name_hash_keys = storage.name_hash().keys();
     let Phase1 {
         per_file,
@@ -640,6 +527,23 @@ pub fn resolve_mid<'link>(
     let shard_out: Vec<ShardOut<'link>> = (0..NSHARDS)
         .into_par_iter()
         .map(|s| {
+            let key = reuse.as_ref().map(|_| {
+                bald_resolve_shard_cache::key(
+                    files,
+                    &per_file,
+                    &wrapped,
+                    discarded,
+                    s,
+                    [allow_multiple_def, lld_duplicates, demangle],
+                )
+            });
+            if let Some((session, key)) = reuse.as_deref().zip(key)
+                && let Some(state) = bald_resolve_shard_cache::load(
+                    session, key, s, storage, files, &per_file, fg_out,
+                )
+            {
+                return state;
+            }
             // Exact occurrence count for THIS shard (hash imbalance made the
             // average-based capacity grow-and-rehash the unlucky shards).
             // The final input count and every per-file offset are u32-bounded,
@@ -892,7 +796,7 @@ pub fn resolve_mid<'link>(
             tls_touched.sort_unstable();
             tls_touched.dedup();
             tls_touched.retain(|&index| globals[index as usize].rank != RANK_UNDEF);
-            ShardOut {
+            let state = ShardOut {
                 map,
                 globals,
                 errors,
@@ -900,9 +804,19 @@ pub fn resolve_mid<'link>(
                 positional_history,
                 undefined,
                 tls_candidates: tls_touched,
+            };
+            if let Some((session, key)) = reuse.as_deref().zip(key) {
+                bald_resolve_shard_cache::record(session, key, s, &state, &per_file, fg_out);
             }
+            state
         })
         .collect();
+    if let Some(session) = reuse {
+        session.save();
+        if stats {
+            session.report_phase("resolution");
+        }
+    }
     ResolveMid {
         name_hash_keys,
         shard_out,

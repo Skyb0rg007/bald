@@ -4,6 +4,9 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-relink-reuse = { path = "../bald-relink-reuse" }
+bald-layout-builtin-reuse = { path = "../bald-layout-builtin-reuse" }
+
 bald-folded-sections = { path = "../bald-folded-sections" }
 bald-layout-bin-script = { path = "../bald-layout-bin-script" }
 bald-layout-script-input-order = { path = "../bald-layout-script-input-order" }

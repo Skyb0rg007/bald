@@ -4,6 +4,10 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-input-cache-state = { path = "../bald-input-cache-state" }
+bald-relink-reuse = { path = "../bald-relink-reuse" }
+bald-resolve-shard-cache = { path = "../bald-resolve-shard-cache" }
+bald-resolve-shard-state = { path = "../bald-resolve-shard-state" }
 bald-performance-policy = { path = "../bald-performance-policy" }
 bald-cardinality = { path = "../bald-cardinality" }
 bald-args-diagnostics = { path = "../bald-args-diagnostics" }

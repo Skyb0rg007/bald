@@ -17,7 +17,9 @@ use bald_macho_finish::{
 };
 use bald_macho_finish_emit::{EmitCommandOptions, EmitOptions, EmitSymbolOptions};
 use bald_macho_input::MachoObject;
-use bald_macho_layout::{ImageLayout, LayoutOptions, LayoutRequest, layout as layout_image};
+use bald_macho_layout::{
+    ImageLayout, LayoutOptions, LayoutRequest, layout_reusing as layout_image,
+};
 use bald_macho_patch_snapshot::record::{IncrementalSource, PatchSource};
 use bald_macho_prepare::{PrepareOptions, Prepared, prepare};
 
@@ -81,6 +83,7 @@ pub fn link<'link>(
         hidden_weak,
     } = prepare(
         PrepareOptions {
+            reuse: opts.replan.as_deref(),
             kind: opts.kind,
             entry: opts.entry,
             demangle: opts.demangle,
@@ -255,27 +258,30 @@ pub fn link<'link>(
         data_fileoff,
         data_segs,
         linkedit_fileoff,
-    } = layout_image(LayoutRequest {
-        output,
-        options: LayoutOptions {
-            sectalign: opts.sectalign,
-            install_name: opts.install_name,
-            chained_fixups: opts.chained_fixups,
-            rpaths: opts.rpaths,
-            headerpad: opts.headerpad,
-            headerpad_max: opts.headerpad_max,
-            segprot: opts.segprot,
-            header: &opts.header,
-            segments: &section_boundaries.segment_names(),
-            platform_version: opts.platform_version,
+    } = layout_image(
+        LayoutRequest {
+            output,
+            options: LayoutOptions {
+                sectalign: opts.sectalign,
+                install_name: opts.install_name,
+                chained_fixups: opts.chained_fixups,
+                rpaths: opts.rpaths,
+                headerpad: opts.headerpad,
+                headerpad_max: opts.headerpad_max,
+                segprot: opts.segprot,
+                header: &opts.header,
+                segments: &section_boundaries.segment_names(),
+                platform_version: opts.platform_version,
+            },
+            objects: &objects,
+            dylibs: &dylibs,
+            out_secs: &mut out_secs,
+            arch,
+            page,
+            mode,
         },
-        objects: &objects,
-        dylibs: &dylibs,
-        out_secs: &mut out_secs,
-        arch,
-        page,
-        mode,
-    })?;
+        opts.replan.as_deref(),
+    )?;
     // __PAGEZERO and __TEXT, then the data segments, for segment$ bounds.
     let mut segments: Vec<(&str, u64, u64)> = vec![("__TEXT", base, text_vmsize)];
     if !dylib && base > 0 {

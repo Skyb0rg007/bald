@@ -980,6 +980,7 @@ fn finish<'link>(
     bald_layout_placement::apply_folds(&mut bin.placements, inputs.folds);
     let mut layout = assign_addresses(
         bald_layout_assign::AssignInputs {
+            cache: cache.read(),
             storage: inputs.storage,
             diagnostics,
             files: inputs.files,

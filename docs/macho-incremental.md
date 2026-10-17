@@ -22,8 +22,8 @@ incremental patch is not: new and moved atoms land in reserved space, so
 the image matches a full link in behaviour, not in bytes.
 
 When either localized patch declines, [structural replanning](incremental-replans.md)
-refreshes the current layout and metadata while reusing proven atom relocation
-results. This also handles partial outputs, geometry-changing maps and implicit
+checks the current layout and metadata while reusing proven atom relocation
+results, including owned range-thunk side writes. This also handles partial outputs, geometry-changing maps and implicit
 assembler-resolved addresses. The patch refusals described below now proceed to
 that strategy before a cold/full link.
 

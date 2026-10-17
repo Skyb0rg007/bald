@@ -45,6 +45,7 @@ pub struct AssignOptions<'a> {
 }
 
 pub struct AssignInputs<'a, 'link> {
+    pub cache: bald_input_cache_state::CacheRead<'link>,
     pub storage: &'link LinkStorage,
     pub diagnostics: &'a Diagnostics,
     pub files: &'a [FileRef<'link>],
@@ -61,6 +62,7 @@ pub fn assign_addresses<'link>(
     shape: DynShape,
 ) -> Result<Layout<'link>> {
     let AssignInputs {
+        cache,
         storage,
         diagnostics,
         files,
@@ -74,12 +76,13 @@ pub fn assign_addresses<'link>(
         folds,
         files.iter().map(|file| file.sections.len()),
     );
+    let reuse = bald_relink_reuse::Session::open_derived(cache, "elf-layout");
     let Prepared {
         mut layout,
         symbols,
         emit_reloc_secs,
     } = prepare(
-        diagnostics,
+        (reuse.as_deref(), diagnostics),
         files,
         resolution,
         bin,
@@ -87,6 +90,9 @@ pub fn assign_addresses<'link>(
         options.sections,
         (&deletions, &icf_folded),
     )?;
+    if let Some(session) = reuse {
+        session.save();
+    }
     // A script's merged blocks move where the final replay put them.
     let sections = &mut layout.sections;
     bald_layout_script_merge::rebase(

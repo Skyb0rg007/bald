@@ -6,6 +6,7 @@ edition.workspace = true
 [dependencies]
 tempfile.workspace = true
 libc.workspace = true
+memmap2.workspace = true
 bald-input-cache-io = { path = "../bald-input-cache-io" }
 bald-input-name = { path = "../bald-input-name" }
 

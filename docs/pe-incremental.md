@@ -12,7 +12,7 @@ Mach-O. Its output matches a full link in behaviour, not in bytes. A link
 tries the in-place patch first, then this one, then a
 [structural replan](incremental-replans.md) that reuses proven relocation results.
 The patch refusals described below decline a localized strategy; structural
-replanning can regenerate current maps, PDBs and PE32 layouts. Missing bounded
+replanning can regenerate current maps, PDBs and PE32 layouts. Missing
 side outputs can also be restored from their sealed generation.
 
 ## The rule that keeps it local

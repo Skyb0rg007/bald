@@ -109,6 +109,14 @@ pub fn relocate(input: RelocateInput<'_>) -> Result<()> {
                 let destination =
                     sections[placement.out_sec.index()].offset as usize + placement.offset as usize;
                 let range = destination..destination + bytes.len();
+                let mut ranges = vec![range.clone()];
+                if reuse.is_some() {
+                    ranges.extend(thunks.output_ranges(
+                        AtomId::new(object_index, section_index),
+                        object.sections[section_index.index()].relocs.len(),
+                        sections,
+                    ));
+                }
                 let key = reuse.and_then(|_| {
                     bald_macho_replan_key::key(
                         &context,
@@ -119,7 +127,7 @@ pub fn relocate(input: RelocateInput<'_>) -> Result<()> {
                     )
                 });
                 if let Some((reuse, key)) = reuse.zip(key)
-                    && reuse.reuse(key, &mut output[range.clone()], true)
+                    && reuse.reuse_ranges(key, output, &ranges)
                 {
                     return Ok(());
                 }
@@ -137,7 +145,7 @@ pub fn relocate(input: RelocateInput<'_>) -> Result<()> {
                     ),
                 }?;
                 if let Some((reuse, key)) = reuse.zip(key) {
-                    reuse.record(key, &output[range]);
+                    reuse.record_ranges(key, output, &ranges);
                 }
                 Ok(())
             },

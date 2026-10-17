@@ -4,6 +4,9 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-input-cache-state = { path = "../bald-input-cache-state" }
+bald-relink-reuse = { path = "../bald-relink-reuse" }
+
 bald-args-common = { path = "../bald-args-common" }
 bald-layout-script-merge = { path = "../bald-layout-script-merge" }
 bald-layout-assign-locals = { path = "../bald-layout-assign-locals" }

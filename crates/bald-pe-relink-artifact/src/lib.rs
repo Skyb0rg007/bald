@@ -10,73 +10,13 @@ fn proof_path(cache: CacheRead<'_>) -> Option<PathBuf> {
     Some(path.into())
 }
 
-fn encode(maps: &[(PathBuf, Vec<u8>)], args_hash: u64) -> Option<Vec<u8>> {
-    let mut bytes = b"BPEMAP04".to_vec();
-    bytes.extend_from_slice(&args_hash.to_le_bytes());
-    bytes.extend_from_slice(&u32::try_from(maps.len()).ok()?.to_le_bytes());
-    for (path, data) in maps {
-        let name = path.to_str()?.as_bytes();
-        bytes.extend_from_slice(&u32::try_from(name.len()).ok()?.to_le_bytes());
-        bytes.extend_from_slice(name);
-        bytes.extend_from_slice(&u32::try_from(data.len()).ok()?.to_le_bytes());
-        bytes.extend_from_slice(data);
-        if bytes.len() > (64 << 20) - 56 {
-            return None;
-        }
-    }
-    Some(bytes)
-}
-
-fn capture(paths: &[PathBuf], maps: &[PathBuf]) -> Option<Vec<(PathBuf, Vec<u8>)>> {
-    let mut paths = paths.to_vec();
-    paths.sort_by_key(|path| !maps.contains(path));
-    let mut maps = Vec::new();
-    let mut total = 0usize;
-    for path in &paths {
-        let Some(bytes) = read_bounded(path, (64usize << 20).checked_sub(total)?) else {
-            continue;
-        };
-        total = total.checked_add(bytes.len())?;
-        maps.push((path.clone(), bytes));
-    }
-    Some(maps)
-}
-
-fn decode(mut bytes: &[u8], paths: &[&Path], args_hash: u64) -> Option<Vec<(PathBuf, Vec<u8>)>> {
-    fn take<'a>(bytes: &mut &'a [u8], len: usize) -> Option<&'a [u8]> {
-        let (head, tail) = bytes.split_at_checked(len)?;
-        *bytes = tail;
-        Some(head)
-    }
-    fn number(bytes: &mut &[u8]) -> Option<usize> {
-        Some(u32::from_le_bytes(take(bytes, 4)?.try_into().ok()?) as usize)
-    }
-    bytes = bytes.strip_prefix(b"BPEMAP04")?;
-    if take(&mut bytes, 8)? != args_hash.to_le_bytes() {
-        return None;
-    }
-    let count = number(&mut bytes)?;
-    if count > paths.len() {
-        return None;
-    }
-    let mut result = Vec::new();
-    for _ in 0..count {
-        let len = number(&mut bytes)?;
-        let name = std::str::from_utf8(take(&mut bytes, len)?).ok()?;
-        let path = paths.iter().copied().find(|p| p.to_str() == Some(name))?;
-        if result.iter().any(|(p, _)| p == path) {
-            return None;
-        }
-        let len = number(&mut bytes)?;
-        result.push((path.to_path_buf(), take(&mut bytes, len)?.to_vec()));
-    }
-    bytes.is_empty().then_some(result)
-}
+mod payload;
+use payload::{Artifact, capture, decode, encode};
 
 /// A verified generation and its optional, sealed map replay bytes.
 pub struct Proof {
     sides: SideOutputs,
-    maps: Vec<(PathBuf, Vec<u8>)>,
+    maps: Vec<(PathBuf, Artifact)>,
     rewrite_maps: bool,
     restore: Vec<PathBuf>,
     args_hash: u64,
@@ -91,20 +31,16 @@ impl Proof {
         let requested = request.side_outputs();
         let paths: Vec<&Path> = requested.iter().map(PathBuf::as_path).collect();
         let intact = old == sides.proof();
-        let maps = if let Some(data) =
-            bald_relink_artifact::load(cache).and_then(|bytes| decode(&bytes, &paths, args_hash))
-        {
+        let maps = if let Some(data) = bald_relink_artifact::load(cache).and_then(|bytes| {
+            decode(&bytes, &paths, args_hash, cache.cache_path()?, |path| {
+                request.map_files().contains(&path)
+                    || std::fs::symlink_metadata(path)
+                        .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+            })
+        }) {
             data
         } else if intact {
-            let captured = capture(
-                &requested,
-                &request
-                    .map_files()
-                    .into_iter()
-                    .map(Path::to_path_buf)
-                    .collect::<Vec<_>>(),
-            )
-            .unwrap_or_default();
+            let captured = capture(&requested, cache.cache_path()?).unwrap_or_default();
             if output_proof(&requested)? != sides.proof() {
                 return None;
             }
@@ -146,7 +82,13 @@ impl Proof {
             .iter()
             .filter(|(path, _)| self.restore.contains(path))
         {
-            bald_output_io::write_artifact(path, bytes, request.output_transaction)?;
+            bald_output_io::write_artifact(
+                path,
+                bytes
+                    .bytes()
+                    .ok_or_else(|| anyhow::anyhow!("unverified PE replay artifact"))?,
+                request.output_transaction,
+            )?;
         }
         Ok(())
     }
@@ -165,7 +107,9 @@ impl Proof {
                 .iter()
                 .filter(|(path, _)| self.restore.contains(path))
             {
-                valid &= self.sides.refresh_bytes(path, bytes);
+                valid &= bytes
+                    .bytes()
+                    .is_some_and(|data| self.sides.refresh_bytes(path, data));
             }
         }
         if pdb && let Some(path) = &request.options.pdb {
@@ -173,8 +117,13 @@ impl Proof {
             // A PDB patch changed the replay generation too. Never seal old
             // PDB bytes under the newly patched image's identity.
             if let Some((_, bytes)) = self.maps.iter_mut().find(|(p, _)| p == path) {
-                if let Some(current) = read_bounded(path, 64 << 20) {
-                    valid &= self.sides.refresh_bytes(path, &current);
+                if let Some(current) = cache
+                    .cache_path()
+                    .and_then(|base| bytes.recapture(path, base))
+                {
+                    valid &= current
+                        .bytes()
+                        .is_some_and(|data| self.sides.refresh_bytes(path, data));
                     *bytes = current;
                 } else {
                     valid = false;
@@ -225,15 +174,19 @@ pub fn record<'a>(
         return;
     }
     let (paths, output) = (paths.to_vec(), output.to_owned());
-    let maps = maps.to_vec();
+    let _ = maps;
     let manifest = bald_relink_artifact::input_manifest(cache.read());
     let args_hash = bald_input_cache_state::args_identity(cache.read()).map(|a| a.args_hash());
     let cache_path = cache.cache_path().map(Path::to_path_buf);
     transaction.after_publish(move || {
         let record = || -> Option<()> {
             let proof = output_proof(&paths)?;
-            let payload =
-                args_hash.and_then(|args| capture(&paths, &maps).and_then(|m| encode(&m, args)));
+            let payload = args_hash.and_then(|args| {
+                cache_path
+                    .as_deref()
+                    .and_then(|base| capture(&paths, base))
+                    .and_then(|m| encode(&m, args))
+            });
             if output_proof(&paths)? != proof {
                 return None;
             }
@@ -247,39 +200,4 @@ pub fn record<'a>(
             let _ = std::fs::remove_file(&path);
         }
     });
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn sparse_replay_payloads_bind_arguments_destinations_and_unique_paths() {
-        let a = PathBuf::from("a.pdb");
-        let b = PathBuf::from("b.map");
-        let payload = encode(&[(b.clone(), b"map".to_vec())], 42).unwrap();
-        assert_eq!(
-            decode(&payload, &[&a, &b], 42).unwrap(),
-            vec![(b.clone(), b"map".to_vec())]
-        );
-        assert!(decode(&payload, &[&a, &b], 43).is_none());
-        assert!(decode(&payload, &[&a], 42).is_none());
-        for end in 0..payload.len() {
-            assert!(decode(&payload[..end], &[&a, &b], 42).is_none());
-        }
-        let duplicate = encode(&[(b.clone(), vec![1]), (b.clone(), vec![2])], 42).unwrap();
-        assert!(decode(&duplicate, &[&a, &b], 42).is_none());
-    }
-    #[test]
-    fn oversized_pdb_does_not_displace_a_recoverable_map() {
-        let dir = tempfile::tempdir().unwrap();
-        let pdb = dir.path().join("large.pdb");
-        let map = dir.path().join("app.map");
-        std::fs::File::create(&pdb)
-            .unwrap()
-            .set_len(65 << 20)
-            .unwrap();
-        std::fs::write(&map, b"current map").unwrap();
-        let retained = capture(&[pdb, map.clone()], std::slice::from_ref(&map)).unwrap();
-        assert_eq!(retained, vec![(map, b"current map".to_vec())]);
-    }
 }

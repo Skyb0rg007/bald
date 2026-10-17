@@ -1091,6 +1091,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-layout-sequence"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-arithmetic",
+ "bald-relink-reuse",
+]
+
+[[package]]
 name = "bald-lld-lto-options"
 version = "0.1.0"
 dependencies = [
@@ -1376,6 +1385,7 @@ dependencies = [
  "bald-input-cache-io",
  "bald-input-name",
  "libc",
+ "memmap2",
  "tempfile",
 ]
 
@@ -2135,6 +2145,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-wasm-definition-cache"
+version = "0.1.0"
+dependencies = [
+ "bald-relink-reuse",
+ "bald-wasm-definitions",
+ "bald-wasm-object",
+ "bald-wasm-options",
+ "serde_json",
+]
+
+[[package]]
 name = "bald-wasm-definitions"
 version = "0.1.0"
 dependencies = [
@@ -2602,6 +2623,7 @@ name = "bald-wasm-memory-layout"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-layout-sequence",
  "bald-ragged-table",
  "bald-wasm-data-order",
  "bald-wasm-dwarf",
@@ -2910,6 +2932,7 @@ dependencies = [
  "bald-input-storage",
  "bald-pool",
  "bald-wasm-binary",
+ "bald-wasm-definition-cache",
  "bald-wasm-definitions",
  "bald-wasm-inputs",
  "bald-wasm-lto",

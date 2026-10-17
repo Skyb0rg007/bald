@@ -218,6 +218,7 @@ fn link_output<'a>(
     let image_layout = layout::place_sections(
         &mut prepared,
         bald_pe_write_headers::pe_offset(opts.dos_stub.as_deref()),
+        opts.replan.as_deref(),
     )?;
     let mut symbols = symbols::resolve(objects, opts, &prepared)?;
     let mut warnings = std::mem::take(&mut prepared.warnings);
