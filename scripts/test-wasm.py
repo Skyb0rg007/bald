@@ -4732,11 +4732,13 @@ counter:
         if not worker.is_file():self.skipTest('requires LLVM resolution worker')
         isolated=self.dir/'isolated';isolated.mkdir()
         executable=isolated/Path(BINARY).name
-        os.link(BINARY,executable)
+        # Installation fixtures must not change the tested executable's ctime:
+        # hard-link creation/removal invalidates concurrent derived-cache proofs.
+        shutil.copy2(BINARY,executable)
         # bald loads LTO libraries through the bald-dynamic host installed
         # beside it; bald-wasm loads them itself.
         host=Path(BINARY).with_name('bald-dynamic')
-        if host.is_file():os.link(host,isolated/host.name)
+        if host.is_file():shutil.copy2(host,isolated/host.name)
         wrong=isolated/'libbald-lto.so'
         wrong.write_bytes(b'invalid shared library')
         matching=self.dir/'matching';matching.mkdir()
@@ -4746,7 +4748,8 @@ counter:
         out=self.dir/'discovery.wasm'
         env=dict(os.environ,PATH=str(matching)+os.pathsep+os.environ['PATH'])
         env.pop('BALD_LTO_ADAPTER',None)
-        command=[executable,'--no-entry','--export=result','--lto-CGO2',obj,'-o',out]
+        command=[executable,*shlex.split(os.environ.get('BALD_WASM_ARGS','')),
+                 '--no-entry','--export=result','--lto-CGO2',obj,'-o',out]
         result=run(*command,env=env,ok=False)
         self.assertEqual(result.returncode,0,result.stderr)
         self.assertEqual(self.execute(out,'e.result()'),42)
