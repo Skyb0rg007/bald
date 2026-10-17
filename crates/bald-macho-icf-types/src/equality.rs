@@ -1,5 +1,5 @@
 use crate::RefinementTarget;
-use crate::metadata::UnwindRecords;
+use crate::metadata::ObjectUnwind;
 use bald_macho_ids::AtomId;
 use bald_macho_input::MachoObject;
 
@@ -12,7 +12,8 @@ use bald_macho_input::MachoObject;
 pub fn equivalent(
     objects: &[MachoObject],
     classes: &[u32],
-    unwind: &[UnwindRecords],
+    unwind: &[ObjectUnwind],
+    has_plain: bool,
     atoms: (AtomId, AtomId),
     targets: (&[RefinementTarget], &[RefinementTarget]),
 ) -> bool {
@@ -35,6 +36,12 @@ pub fn equivalent(
     if left_targets.len() != right_targets.len() {
         return false;
     }
+    if has_plain
+        && unwind[a.object().index()].plain(a.section().index())
+            != unwind[b.object().index()].plain(b.section().index())
+    {
+        return false;
+    }
     for (ra, rb) in asec.relocs.iter().zip(&bsec.relocs) {
         if ra.r_address != rb.r_address
             || ra.r_type() != rb.r_type()
@@ -54,8 +61,8 @@ pub fn equivalent(
             (RefinementTarget::Name(x), RefinementTarget::Name(y)) if x == y => {}
             (RefinementTarget::Constant(x), RefinementTarget::Constant(y)) if x == y => {}
             (RefinementTarget::Metadata(x), RefinementTarget::Metadata(y))
-                if unwind[a.object().index()].as_slice()[*x as usize].equivalent(
-                    &unwind[b.object().index()].as_slice()[*y as usize],
+                if unwind[a.object().index()].exceptions.as_slice()[*x as usize].equivalent(
+                    &unwind[b.object().index()].exceptions.as_slice()[*y as usize],
                     ao,
                     bo,
                 ) => {}

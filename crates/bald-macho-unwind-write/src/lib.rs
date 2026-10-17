@@ -3,7 +3,7 @@
 use anyhow::{Context, Result, bail};
 use bald_binary_read::{read_u32_le, read_u64_le};
 use rayon::prelude::*;
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use bald_macho_core::{Arch, Def, Imports, MachoPlacements, OutSec};
 use bald_macho_ids::{
@@ -140,6 +140,28 @@ fn is_empty(entry: &UnwindEntry) -> bool {
     entry.encoding == 0 && entry.lsda_off.is_none()
 }
 
+fn entry_key(entry: &UnwindEntry) -> u64 {
+    (u64::from(entry.func_off) << 1) | u64::from(is_empty(entry))
+}
+
+fn sort_entries(entries: &mut Vec<UnwindEntry>) {
+    // ICF can leave thousands of records for just a few addresses. Remove
+    // repeated keys before sorting, keeping exactly the first entry for each
+    // key, as the stable sort would. Sample first so ordinary lists pay only
+    // a bounded check instead of allocating a hash set for every function.
+    if entries.len() >= 1024 {
+        let mut seen = FxHashSet::default();
+        for entry in entries.iter().step_by(entries.len() / 256).take(256) {
+            seen.insert(entry_key(entry));
+        }
+        if seen.len() <= 192 {
+            seen.clear();
+            entries.retain(|entry| seen.insert(entry_key(entry)));
+        }
+    }
+    entries.sort_by_key(entry_key);
+}
+
 /// Every function's entry, sorted and one per address, from `entries` (the
 /// compact-unwind records' and the encoding-0 entries at their ends), and
 /// the new end offset.
@@ -213,7 +235,7 @@ pub fn complete_entries(
     // Folded functions share an address and each kept its own record; the
     // encoder needs strictly increasing offsets, and equivalent code has
     // equivalent unwind, so keep the first.
-    entries.sort_by_key(|entry| (entry.func_off, is_empty(entry)));
+    sort_entries(&mut entries);
     entries.dedup_by_key(|entry| entry.func_off);
     // Nothing follows the last function.
     entries.retain(|entry| entry.func_off < end_off || !is_empty(entry));
@@ -397,4 +419,41 @@ pub fn object_entries(inputs: &UnwindInfoInputs<'_>, oi: usize) -> Result<(Vec<U
         }
     }
     Ok((entries, end_off))
+}
+
+#[cfg(test)]
+mod ordering_tests {
+    use super::{is_empty, sort_entries};
+    use bald_macho_unwind::UnwindEntry;
+
+    #[test]
+    fn repeated_addresses_preserve_stable_first_wins_and_nonempty_priority() {
+        for count in [8, 1024, 8192] {
+            for distinct in [32, count] {
+                let make = || {
+                    (0..count)
+                        .map(|i| UnwindEntry {
+                            func_off: ((count - i - 1) % distinct) as u32,
+                            encoding: if i % 3 == 0 { 0 } else { i as u32 },
+                            // Encoding zero with an LSDA still counts as nonempty.
+                            lsda_off: (i % 5 == 0).then_some(i as u32),
+                        })
+                        .collect::<Vec<_>>()
+                };
+                let mut expected = make();
+                expected.sort_by_key(|entry| (entry.func_off, is_empty(entry)));
+                expected.dedup_by_key(|entry| entry.func_off);
+                let mut actual = make();
+                sort_entries(&mut actual);
+                actual.dedup_by_key(|entry| entry.func_off);
+                let values = |entries: Vec<UnwindEntry>| {
+                    entries
+                        .into_iter()
+                        .map(|entry| (entry.func_off, entry.encoding, entry.lsda_off))
+                        .collect::<Vec<_>>()
+                };
+                assert_eq!(values(actual), values(expected));
+            }
+        }
+    }
 }

@@ -217,6 +217,54 @@ pub struct UnwindRecord {
     pub lsda: ExceptionTable,
 }
 
+/// Ordinary frames have no graph dependencies. Keep their exact scalar
+/// identity in a dense table, avoiding a relocation-vector allocation per
+/// leaf function just to store an unwind record index.
+#[derive(Default, PartialEq, Eq)]
+pub enum PlainFrames {
+    #[default]
+    Empty,
+    One([u64; 2]),
+    Many(Vec<[u64; 2]>),
+}
+
+impl PlainFrames {
+    #[inline]
+    pub fn push(&mut self, frame: [u64; 2]) {
+        match self {
+            Self::Empty => *self = Self::One(frame),
+            Self::Many(frames) => frames.push(frame),
+            Self::One(_) => {
+                let Self::One(first) = std::mem::take(self) else {
+                    unreachable!()
+                };
+                *self = Self::Many(vec![first, frame]);
+            }
+        }
+    }
+    #[inline]
+    pub fn as_slice(&self) -> &[[u64; 2]] {
+        match self {
+            Self::Empty => &[],
+            Self::One(frame) => std::slice::from_ref(frame),
+            Self::Many(frames) => frames,
+        }
+    }
+}
+
+#[derive(Default)]
+pub struct ObjectUnwind {
+    pub plain: Vec<PlainFrames>,
+    pub exceptions: UnwindRecords,
+}
+
+impl ObjectUnwind {
+    #[inline]
+    pub fn plain(&self, section: usize) -> &[[u64; 2]] {
+        self.plain.get(section).map_or(&[], PlainFrames::as_slice)
+    }
+}
+
 impl UnwindRecord {
     pub fn personality(&self) -> Option<SymbolId> {
         match &self.lsda {

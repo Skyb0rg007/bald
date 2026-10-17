@@ -1,4 +1,4 @@
-use crate::metadata::UnwindRecords;
+use crate::metadata::ObjectUnwind;
 use bald_macho_ids::{AtomId, InputSectionId};
 use bald_macho_names::NameId;
 
@@ -37,6 +37,6 @@ pub enum RefinementTarget {
 
 pub struct Candidates {
     pub atoms: Vec<AtomId>,
-    pub unwind: Vec<UnwindRecords>,
+    pub unwind: Vec<ObjectUnwind>,
     pub prepared: Vec<(u64, Vec<RefinementTarget>)>,
 }

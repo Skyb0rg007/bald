@@ -10,7 +10,6 @@ use bald_elf_types::{
 };
 use bald_input_storage::LinkStorage;
 use bald_input_types::{FileRef, InputSectionId};
-use bald_layout_bin_merge_scan::is_mergeable;
 use bald_layout_bin_names::{
     OrphanNaming, SectionDisposition, decompressed_debug_suffix, incremental_pad_eligible,
     incremental_slot, is_eh_frame_section, is_gnu_property_section, is_linker_ir_section,
@@ -22,6 +21,7 @@ use bald_layout_bin_types::BinCore;
 use bald_layout_placement::{DROPPED, Deletions, EH_FRAME_SEC, MERGE_SEC, Placement};
 use bald_layout_script_types::OutSecs;
 use bald_layout_types::LinkWarning;
+use bald_merge_eligibility::is_mergeable;
 
 use crate::BinOptions;
 

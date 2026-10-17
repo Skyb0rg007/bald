@@ -1842,7 +1842,9 @@ dependencies = [
  "bald-icf-relocations",
  "bald-icf-types",
  "bald-input-types",
+ "bald-layout-bin-names",
  "bald-layout-dyn-common",
+ "bald-merge-eligibility",
  "bald-parallel-write",
  "bald-reloc",
  "bald-resolve-types",
@@ -1875,6 +1877,7 @@ dependencies = [
  "bald-icf-relocations",
  "bald-icf-types",
  "bald-input-types",
+ "bald-layout-bin-names",
  "bald-relink-reuse",
 ]
 
@@ -2807,6 +2810,7 @@ dependencies = [
  "bald-layout-bin-script",
  "bald-layout-placement",
  "bald-layout-types",
+ "bald-merge-eligibility",
  "bald-parallel-write",
  "bald-performance-policy",
  "bald-script-sections",
@@ -2837,6 +2841,7 @@ dependencies = [
  "bald-layout-script-types",
  "bald-layout-types",
  "bald-layout-zero-to-bss",
+ "bald-merge-eligibility",
  "bald-performance-policy",
  "bald-resolve-types",
  "bald-script-sections",
@@ -2921,6 +2926,7 @@ dependencies = [
  "bald-input-types",
  "bald-layout-bin-merge-core",
  "bald-layout-bin-names",
+ "bald-merge-eligibility",
  "bald-parallel-write",
  "bald-performance-policy",
  "bytemuck",
@@ -3613,6 +3619,7 @@ dependencies = [
  "bald-layout-merge-types",
  "bald-layout-placement",
  "bald-layout-script-types",
+ "bald-merge-eligibility",
  "bald-script-sections",
  "bytemuck",
  "hashbrown 0.15.5",
@@ -5460,6 +5467,14 @@ name = "bald-memory-advice"
 version = "0.1.0"
 dependencies = [
  "libc",
+]
+
+[[package]]
+name = "bald-merge-eligibility"
+version = "0.1.0"
+dependencies = [
+ "bald-elf-abi",
+ "bald-elf-types",
 ]
 
 [[package]]

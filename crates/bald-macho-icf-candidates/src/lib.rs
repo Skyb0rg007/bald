@@ -197,19 +197,26 @@ pub fn build_reusing(
         })
         .collect();
 
-    let exceptions: Vec<_> = objects
+    let metadata: Vec<_> = objects
         .iter()
         .map(|object| {
-            object.sections.iter().any(|section| {
-                section.sectname == "__compact_unwind"
-                    && section
-                        .relocs
-                        .iter()
-                        .any(|r| matches!(r.r_address % 32, 16 | 24))
-            })
+            let mut present = false;
+            let mut exceptions = false;
+            for section in object
+                .sections
+                .iter()
+                .filter(|section| section.sectname == "__compact_unwind")
+            {
+                present = true;
+                exceptions |= section
+                    .relocs
+                    .iter()
+                    .any(|r| matches!(r.r_address % 32, 16 | 24));
+            }
+            (present, exceptions)
         })
         .collect();
-    let has_metadata = exceptions.iter().any(|&present| present);
+    let has_metadata = metadata.iter().any(|&(present, _)| present);
     // Resolve relocation identities once. Refinement then visits dense class
     // arrays, as on ELF, without rehashing names or probing an atom map.
     let mut prepared: Vec<_> = atoms
@@ -218,7 +225,7 @@ pub fn build_reusing(
             let object = &objects[atom.object().index()];
             let section = &object.sections[atom.section().index()];
             let mut targets = Vec::with_capacity(
-                section.relocs.len() + usize::from(exceptions[atom.object().index()]),
+                section.relocs.len() + usize::from(metadata[atom.object().index()].1),
             );
             targets.extend(section.relocs.iter().map(|relocation| {
                 let ids = &ids[atom.object().index()];
@@ -262,14 +269,16 @@ pub fn build_reusing(
                     shared.insert(seed);
                 }
             }
+            // Metadata can only split code classes. With no repeated code
+            // hash, neither unwind scanning nor exact partitioning can fold.
+            if shared.is_empty() {
+                return None;
+            }
         }
         let unwind: Vec<_> = objects
             .par_iter()
             .enumerate()
             .map(|(oi, object)| {
-                if !exceptions[oi] {
-                    return bald_macho_icf_types::metadata::UnwindRecords::default();
-                }
                 if uniform
                     || per_object[oi]
                         .iter()
@@ -299,13 +308,20 @@ pub fn build_reusing(
                 )
             })
             .collect();
+        let has_plain = unwind.iter().any(|object| !object.plain.is_empty());
         prepared
             .par_iter_mut()
             .enumerate()
             .for_each(|(index, (seed, targets))| {
                 let atom = atoms[index];
                 let object = &objects[atom.object().index()];
-                let all = unwind[atom.object().index()].as_slice();
+                let metadata = &unwind[atom.object().index()];
+                if has_plain {
+                    for &[offset, encoding] in metadata.plain(atom.section().index()) {
+                        *seed = hash(*seed, hash(hash(0x0050_4c41_494e, offset), encoding));
+                    }
+                }
+                let all = metadata.exceptions.as_slice();
                 if all.is_empty() {
                     return;
                 }

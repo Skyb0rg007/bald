@@ -4,7 +4,9 @@
 
 use bald_binary_read::{read_u32_le, read_u64_le};
 use bald_macho_icf_types::RefinementTarget;
-use bald_macho_icf_types::metadata::{ExceptionTable, MetadataRange, UnwindRecord, UnwindRecords};
+use bald_macho_icf_types::metadata::{
+    ExceptionTable, MetadataRange, ObjectUnwind, PlainFrames, UnwindRecord, UnwindRecords,
+};
 use bald_macho_ids::{InputSectionId, ObjectId};
 use bald_macho_input::{MachoObject, MachoSection};
 use bald_macho_types::RelocationInfo;
@@ -47,11 +49,19 @@ pub(crate) fn scan(
     names: super::Bindings<'_>,
     ids: &[u32],
     screened: bool,
-) -> UnwindRecords {
-    let mut records = UnwindRecords::default();
+) -> ObjectUnwind {
+    let mut unwind = ObjectUnwind::default();
     if code.is_empty() {
-        return records;
+        return unwind;
     }
+    let records = &mut unwind.exceptions;
+    let selected = |function: InputSectionId| {
+        if screened {
+            code.binary_search(&function.index()).is_ok()
+        } else {
+            ids.get(function.index()).is_some_and(|&id| id != u32::MAX)
+        }
+    };
     let mut boundaries = Vec::new();
     let mut first_boundary = None;
     let mut orders = Vec::new();
@@ -60,16 +70,27 @@ pub(crate) fn scan(
         .iter()
         .filter(|s| s.sectname == "__compact_unwind")
     {
-        // Ordinary frames carry no personality or LSDA. Keep them on the
-        // existing code-only path without allocating per-record metadata.
-        if !section
-            .relocs
-            .iter()
-            .any(|r| matches!(r.r_address % 32, 16 | 24))
-        {
+        let bytes = object.section_bytes(section);
+        // Ordinary frames need just two exact scalars. Walk their function
+        // relocations directly, without building exception records or targets.
+        if section.relocs.iter().all(|r| r.r_address % 32 == 0) {
+            for &r in &section.relocs {
+                let Some((function, offset)) = pointer(object, section, r) else {
+                    continue;
+                };
+                if selected(function) {
+                    plain_frame(
+                        object,
+                        &mut unwind.plain,
+                        function,
+                        offset,
+                        bytes,
+                        r.r_address as usize,
+                    );
+                }
+            }
             continue;
         }
-        let bytes = object.section_bytes(section);
         let mut single = [[None; 3]];
         let mut multiple = Vec::new();
         let relocs = if bytes.len() == 32 {
@@ -99,18 +120,28 @@ pub(crate) fn scan(
                 .count();
             let capacity = count.min(code.len());
             if matches!(records, UnwindRecords::Empty) && capacity > 1 {
-                records = UnwindRecords::Many(Vec::with_capacity(capacity));
+                *records = UnwindRecords::Many(Vec::with_capacity(capacity));
             }
             boundaries.reserve(count);
         }
         for (index, [function, personality, lsda]) in relocs.iter().copied().enumerate() {
-            if personality.is_none() && lsda.is_none() {
-                continue;
-            }
             let Some((function, offset)) = function.and_then(|r| pointer(object, section, r))
             else {
                 continue;
             };
+            if personality.is_none() && lsda.is_none() {
+                if selected(function) {
+                    plain_frame(
+                        object,
+                        &mut unwind.plain,
+                        function,
+                        offset,
+                        bytes,
+                        index * 32,
+                    );
+                }
+                continue;
+            }
             let lsda = lsda.and_then(|r| pointer(object, section, r));
             if let Some((section, offset)) = lsda {
                 let boundary = (section.index(), offset);
@@ -122,9 +153,7 @@ pub(crate) fn scan(
                     boundaries.push(boundary);
                 }
             }
-            if (screened && code.binary_search(&function.index()).is_err())
-                || (!screened && ids[function.index()] == u32::MAX)
-            {
+            if !selected(function) {
                 continue;
             }
             let lsda = lsda.map(|(id, offset)| {
@@ -247,14 +276,32 @@ pub(crate) fn scan(
         }
     }
     records.as_mut_slice().sort_by_key(|record| record.function);
-    records
+    unwind
+}
+
+fn plain_frame(
+    object: &MachoObject,
+    frames: &mut Vec<PlainFrames>,
+    function: InputSectionId,
+    offset: u64,
+    bytes: &[u8],
+    record: usize,
+) {
+    let Some(encoding_length) = read_u64_le(bytes, record + 8) else {
+        return;
+    };
+    if frames.is_empty() {
+        frames.resize_with(object.sections.len(), PlainFrames::default);
+    }
+    frames[function.index()].push([offset, encoding_length]);
 }
 
 pub(crate) fn target_count(object: &MachoObject, record: &UnwindRecord) -> usize {
     match &record.lsda {
         ExceptionTable::Inline { .. } => 1,
         ExceptionTable::Borrowed { range, .. } => 2 + range.relocations(object).count(),
-        ExceptionTable::Absent(_) => 2,
+        ExceptionTable::Absent(None) => 1,
+        ExceptionTable::Absent(Some(_)) => 2,
     }
 }
 
@@ -268,7 +315,10 @@ pub(crate) fn append(
     targets: &mut Vec<RefinementTarget>,
 ) {
     targets.push(RefinementTarget::Metadata(index));
-    if matches!(record.lsda, ExceptionTable::Inline { .. }) {
+    if matches!(
+        record.lsda,
+        ExceptionTable::Inline { .. } | ExceptionTable::Absent(None)
+    ) {
         return;
     }
     targets.push(

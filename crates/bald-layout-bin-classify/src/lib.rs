@@ -9,7 +9,6 @@ use bald_arithmetic::align_up_pow2 as align_up;
 use bald_elf_types::{SHF_EXECINSTR, SHF_LINK_ORDER, SHF_MERGE, SHF_WRITE, SHT_NOBITS};
 use bald_input_storage::{LinkStorage, par_collect_ok};
 use bald_input_types::{FileId, FileRef, InputSectionId, ObjectFile, SectionId};
-use bald_layout_bin_merge_scan::is_mergeable;
 use bald_layout_bin_names::{
     DebugOutput, OrphanNaming, SectionDisposition, decompressed_debug_suffix,
     incremental_pad_eligible, incremental_slot, is_eh_frame_section, is_gnu_property_section,
@@ -18,6 +17,7 @@ use bald_layout_bin_names::{
 use bald_layout_bin_script::ContribRank;
 use bald_layout_placement::Deletions;
 use bald_layout_types::LinkWarning;
+use bald_merge_eligibility::is_mergeable;
 use bald_parallel_write::{assume_init_prefix, prefetch_ahead, prefetch_read};
 
 use bald_layout_bin_chunks::{Chunk, Chunks, PackedClass, SecClass};
