@@ -177,7 +177,13 @@ debug forms still prove their actual environment. PE ARM64 page-relative and
 split-immediate fields prove the consumed page/low bits, including implicit
 addend carries and the full range checks. PE RVAs
 omit the image base for non-absolute targets, while absolute addresses and loader
-side writes retain their actual base/site dependencies. ELF ordinary calls omit
+side writes retain their actual base/site dependencies. Non-absolute PE relative
+fields prove full signed displacements, including ARM64 branch addend wrapping,
+so moving a source and target together can retain the field without hiding range
+errors. Mach-O atom proofs use current bindings and the symbol properties the
+applier reads, excluding string-table offsets and external symbol numbers. Wasm
+relocation proofs likewise follow mapped types and resolved symbols rather than
+physical input indices, and omit flags the transformation does not consume. ELF ordinary calls omit
 callee size annotations; SIZE forms prove the selected size explicitly. ELF
 transforms prove their current semantic options instead of a blanket command-line
 hash, so an unrelated build-ID edit can retain them. Dynamic-place proofs cover

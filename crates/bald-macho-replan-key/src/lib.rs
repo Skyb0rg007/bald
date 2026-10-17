@@ -17,7 +17,7 @@ pub fn proof(
     let object = &c.objects[oi.index()];
     let sec = &object.sections[si.index()];
     let mut key = Key::default();
-    key.bytes(b"macho-atom-v3");
+    key.bytes(b"macho-atom-v4");
     for (relocation, section, offset, writes) in
         c.thunks.dependencies(AtomId::new(oi, si), sec.relocs.len())
     {
@@ -42,10 +42,17 @@ pub fn proof(
     };
     for &r in &sec.relocs {
         key.word(r.r_address as u64);
-        key.word(r.r_info as u64);
         if arch == Arch::Arm64 && r.r_type() == bald_macho_types::ARM64_RELOC_ADDEND {
+            key.word(u64::from(r.r_info));
             continue;
         }
+        // External symbol numbers are coordinates for the lookups below.
+        // Section ordinals and ADDEND payloads retain their actual meaning.
+        key.word(u64::from(if r.is_extern() {
+            r.r_info & 0xff00_0000
+        } else {
+            r.r_info
+        }));
         key.optional(reloc_target(&target, oi, r).ok());
         key.optional(own_reloc_target(&target, oi, r).ok());
         if !r.is_extern() {
@@ -60,7 +67,15 @@ pub fn proof(
         if r.is_extern() {
             let id = SymbolId::from_raw(r.symbolnum());
             let sym = object.symbols.get(id.index())?;
-            key.bytes(bytemuck::bytes_of(sym));
+            key.word(u64::from(sym.is_defined_sect()));
+            key.word(u64::from(sym.is_ext()));
+            key.word(u64::from(sym.is_weak_def()));
+            if arch == Arch::Arm64 && sym.is_defined_sect() && !(sym.is_weak_def() && sym.is_ext())
+            {
+                // symbol_plus looks up the input coordinate after adding an
+                // explicit or implicit addend; retain that query's origin.
+                key.word(sym.n_value);
+            }
             key.bytes(object.sym_name(sym));
             let input = InputSymbolId::new(oi, id);
             let name = c.object_names.get(input);

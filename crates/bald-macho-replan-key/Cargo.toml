@@ -9,6 +9,5 @@ bald-macho-reloc = { path = "../bald-macho-reloc" }
 bald-macho-reloc-target = { path = "../bald-macho-reloc-target" }
 bald-macho-ids = { path = "../bald-macho-ids" }
 bald-macho-types = { path = "../bald-macho-types" }
-bytemuck.workspace = true
 [lints]
 workspace = true

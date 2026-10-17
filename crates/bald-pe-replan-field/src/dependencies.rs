@@ -2,12 +2,38 @@
 use bald_pe_write_reloc::RelocInput;
 use bald_relink_reuse::Key;
 
+pub fn relative(input: RelocInput) -> bool {
+    !input.target_absolute
+        && matches!(
+            (input.machine, input.rtype),
+            (0x8664, 4..=9) | (0x14c, 20) | (0xaa64, 3 | 5 | 15..=17)
+        )
+}
+
 pub fn append(key: &mut Key, input: RelocInput, source: &[u8]) {
     let (machine, kind) = (input.machine, input.rtype);
     key.word(machine as u64);
     key.word(kind as u64);
     key.word(u64::from(input.target_absolute));
     if kind == 0 {
+        return;
+    }
+    if relative(input) {
+        let effective = if machine == 0xaa64
+            && let Some(bits) = bald_pe_write_reloc::arm64_branch_bits(kind)
+        {
+            let instruction = u32::from_le_bytes(source[..4].try_into().unwrap());
+            input
+                .target_rva
+                .wrapping_add_signed(bald_pe_write_reloc::arm64_branch_addend(instruction, bits))
+        } else {
+            input.target_rva
+        };
+        // Full signed precision preserves range failures. ARM branches wrap
+        // the implicit addend into the target before subtracting the site.
+        let delta = i128::from(effective) - i128::from(input.site_rva);
+        key.word(delta as u64);
+        key.word((delta >> 64) as u64);
         return;
     }
     if machine == 0xaa64 {

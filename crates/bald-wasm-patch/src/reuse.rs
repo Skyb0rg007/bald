@@ -17,7 +17,7 @@ impl<R: Fn((usize, usize)) -> (usize, usize), S: Fn(u64) -> bool> Patcher<'_, '_
         // Reserve the common header and binding facts without small-buffer
         // growth, preserving the established allocation policy.
         let mut key = Key::with_capacity(192);
-        key.bytes(b"wasm-relocation-transform-v4");
+        key.bytes(b"wasm-relocation-transform-v5");
         key.bytes(input);
         key.optional(tombstone);
         key.word(chunk.relocs.len() as u64);
@@ -25,7 +25,6 @@ impl<R: Fn((usize, usize)) -> (usize, usize), S: Fn(u64) -> bool> Patcher<'_, '_
         for relocation in self.objects[oi].relocs(chunk) {
             key.word(u64::from(relocation.kind));
             key.word(relocation.offset as u64);
-            key.word(u64::from(relocation.index));
             key.word(relocation.addend as u64);
             if tombstone.is_none()
                 && matches!(relocation.kind, 2 | 5 | 16 | 19)
@@ -71,7 +70,13 @@ impl<R: Fn((usize, usize)) -> (usize, usize), S: Fn(u64) -> bool> Patcher<'_, '_
             let symbol = &object.symbols[target.1];
             key.bytes(symbol.name.as_bytes());
             key.word(u64::from(symbol.kind));
-            key.word(u64::from(symbol.flags));
+            // Binding strength, visibility and symbol-table positions do not
+            // transform the field. Current resolution/maps above supply their
+            // result; only these symbol properties branch inside the applier.
+            key.word(
+                u64::from(symbol.flags & (0x10 | 0x100 | 0x200))
+                    | (u64::from(symbol.common()) << 32),
+            );
             key.word(symbol.offset);
             key.optional(self.values.get(&target).copied());
             key.optional(self.got.get(&target).map(|&v| u64::from(v)));

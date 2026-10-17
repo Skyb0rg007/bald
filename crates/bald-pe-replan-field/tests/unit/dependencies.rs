@@ -142,3 +142,85 @@ fn arm64_fields_reuse_across_changes_to_unconsumed_address_bits() {
         assert_eq!(proof(a, seed), proof(b, seed), "kind={rtype}");
     }
 }
+
+#[test]
+fn relative_fields_prove_displacements_and_preserve_range_checks() {
+    for (machine, kinds) in [
+        (0x8664, &[4, 5, 6, 7, 8, 9][..]),
+        (0x14c, &[20][..]),
+        (0xaa64, &[3, 5, 15, 16, 17][..]),
+    ] {
+        for &rtype in kinds {
+            let input = RelocInput {
+                target_absolute: false,
+                machine,
+                rtype,
+                field: 0,
+                target_rva: 0x2400,
+                site_rva: 0x2000,
+                image_base: 0x100000,
+                target_section_offset: Some(0x400),
+                target_section_number: Some(2),
+            };
+            for seed in [
+                0, 0x14000000, 0xb0000000, 0x10000000, 0x54000000, 0x36000000,
+            ] {
+                let Some(expected) = transform(input, seed) else {
+                    continue;
+                };
+                for shift in [4, 4096, 1 << 28, 1 << 32] {
+                    let moved = RelocInput {
+                        target_rva: input.target_rva + shift,
+                        site_rva: input.site_rva + shift,
+                        ..input
+                    };
+                    assert_eq!(
+                        transform(moved, seed),
+                        Some(expected.clone()),
+                        "machine={machine:x} kind={rtype}"
+                    );
+                    assert_eq!(
+                        proof(input, seed),
+                        proof(moved, seed),
+                        "machine={machine:x} kind={rtype}"
+                    );
+                }
+                let moved = RelocInput {
+                    target_rva: input.target_rva + (1 << 32),
+                    ..input
+                };
+                assert!(
+                    transform(moved, seed).is_none(),
+                    "machine={machine:x} kind={rtype}"
+                );
+                assert_ne!(proof(input, seed), proof(moved, seed));
+            }
+        }
+    }
+}
+
+#[test]
+fn arm64_relative_proofs_observe_implicit_target_wraparound() {
+    let input = RelocInput {
+        target_absolute: false,
+        machine: 0xaa64,
+        rtype: 3,
+        field: 0,
+        target_rva: u64::MAX - 3,
+        site_rva: u64::MAX - 0x103,
+        image_base: 0,
+        target_section_offset: None,
+        target_section_number: None,
+    };
+    let moved = RelocInput {
+        target_rva: input.target_rva.wrapping_add(0x200),
+        site_rva: input.site_rva.wrapping_add(0x200),
+        ..input
+    };
+    // Both unadjusted displacements are 0x100, but the implicit +8 wraps
+    // only the first target. A valid cached branch must not hide its error.
+    let seed = 0x14000002;
+    assert!(transform(input, seed).is_none());
+    assert!(transform(moved, seed).is_some());
+    assert_ne!(proof(input, seed), proof(moved, seed));
+}

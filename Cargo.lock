@@ -5339,7 +5339,6 @@ dependencies = [
  "bald-macho-reloc-target",
  "bald-macho-types",
  "bald-relink-reuse",
- "bytemuck",
 ]
 
 [[package]]
