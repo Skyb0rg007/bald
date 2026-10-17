@@ -5,6 +5,10 @@ fn state_round_trips() {
     let state = State {
         machine: 0x8664,
         image_base: 0x1_4000_0000,
+        code: bald_pe_incr_refs::CodeReferences {
+            entry: vec![0x1234, 0x5678],
+            retained: vec![0x9876],
+        },
         image_hash: [7; 16],
         outputs: vec![OutputState {
             name: b".text".to_vec(),
@@ -96,10 +100,12 @@ fn state_round_trips() {
     let encoded = state.encode();
     let mut decoded = State::decode(&encoded).unwrap();
     assert_eq!(decoded.encode(), encoded);
+    assert_eq!(decoded.code, state.code);
     assert_eq!(decoded.resolve(b"missing"), None,);
     // A patch's tail, spliced over the old one, decodes to its state.
     decoded.add(name_key(b"new"), Resolved::Address(0x40));
     decoded.outputs[0].cursor += 8;
+    decoded.code.retained.push(0xabcd);
     let (at, tail) = decoded.tail();
     let mut spliced = encoded[..at].to_vec();
     spliced.extend_from_slice(&tail);

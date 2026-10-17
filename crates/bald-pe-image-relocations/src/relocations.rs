@@ -9,14 +9,7 @@ use rayon::prelude::*;
 
 use bald_pe_image_layout::symbols::{ImportAddresses, Symbols};
 
-#[derive(Clone, Copy)]
-pub struct RelocationOptions<'a> {
-    pub reuse: Option<&'a bald_relink_reuse::Session>,
-    pub machine: u16,
-    pub image_base: u64,
-    /// Where to keep each copied section's data CRC, for a PDB.
-    pub data_crcs: Option<&'a bald_pe_write_prepare::data_crcs::DataCrcs>,
-}
+use bald_pe_incr_refs::RelocationOptions;
 
 struct SectionJob {
     object: usize,
@@ -172,6 +165,8 @@ fn apply_section(
         import_slot_rvas: &imports.slots,
         thunk_rvas: &imports.thunks,
     };
+    let roles = &prepared.comdats[job.object];
+    let mut proof = opts.proof(object, job.object, job.section, roles);
     for (reloc_index, reloc) in relocs.enumerate() {
         let site_rva = job
             .rva
@@ -195,6 +190,13 @@ fn apply_section(
             },
             target => target?,
         };
+        if let Some(proof) = &mut proof
+            && target.out.is_some_and(|out| {
+                prepared.outsecs[out.index()].chars & bald_coff_types::IMAGE_SCN_CNT_CODE != 0
+            })
+        {
+            proof.record(reloc, local_rvas[reloc.symbol.index()], target.rva);
+        }
         let (target_section_offset, target_section_number) =
             target_section(target, prepared, section_numbers)?;
         let (target_rva, target_absolute) = maybe_write_range_thunk(

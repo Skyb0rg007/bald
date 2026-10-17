@@ -385,6 +385,7 @@ fn finish(
     let numbers = bald_pe_incr_pdb::section_numbers(&state, tables.headers);
     phase("pe-replace-place");
     let mut bases = Vec::new();
+    let mut code = bald_pe_incr_refs::CodeReferences::default();
     let mut pdata = Vec::new();
     let mut removed = Vec::new();
     // Clear every freed slot before writing any: one object's data may take
@@ -395,12 +396,17 @@ fn finish(
     for ((_, object), layout) in objects.iter().zip(&layouts) {
         let emitted = emit::emit(&state, &numbers, object, layout, &mut image)?;
         bases.extend(emitted.bases);
+        code.append(emitted.code);
         pdata.extend(emitted.pdata);
         removed.extend(layout.old_ranges.iter().copied());
         for p in &layout.placed {
             let o = &state.outputs[p.out as usize];
             removed.push((o.rva + p.off, o.rva + p.off + p.capacity));
         }
+    }
+    if !code.entry.is_empty() || !code.retained.is_empty() {
+        state.code.append(code);
+        state.code.normalize();
     }
     for layout in &layouts {
         emit::jumps(&state, layout, &mut image)?;

@@ -22,6 +22,8 @@ pub struct Placed {
 
 pub struct Layout {
     pub placed: Vec<Placed>,
+    /// Contributions with external definitions that can be retained as COMDATs.
+    pub shared: Vec<bool>,
     /// `.pdata` sections, relocated into the image's sorted table.
     pub pdata: Vec<usize>,
     /// Each input section's output section, if placed.
@@ -206,7 +208,7 @@ pub fn place(
         .collect();
     let own: rustc_hash::FxHashSet<u128> = detail.pinned.iter().map(|p| p.key).collect();
     // Exports, aliases and other directives are the full link's to apply.
-    if bald_pe_incr_state::state::directives_digest(object) != state.objects[oi].directives {
+    if bald_pe_incr_refs::directives_digest(object) != state.objects[oi].directives {
         return Err(format!("{}'s directives changed", object.name).into());
     }
     if let Some(name) = chain_change(state, oi, object) {
@@ -501,12 +503,34 @@ pub fn place(
             actual[i] = state.outputs[p.out as usize].rva + p.off + u64::from(symbol.value);
         }
     }
+    // Section symbols can carry an interior displacement too. Preserve the
+    // whole old contribution if any recorded target lies inside it.
+    let mut blocked: Vec<(u64, u64)> = if state.code.entry.is_empty() {
+        Vec::new()
+    } else {
+        detail
+            .sections
+            .iter()
+            .filter_map(|slot| {
+                let base = state.outputs[slot.out as usize].rva + slot.off;
+                let at = state.code.entry.partition_point(|&rva| rva < base);
+                state
+                    .code
+                    .entry
+                    .get(at)
+                    .filter(|&&rva| rva - base < slot.capacity)
+                    .map(|_| (base, base + slot.capacity))
+            })
+            .collect()
+    };
+    blocked.sort_unstable();
     let mut public = actual.clone();
     let mut thunks = Vec::new();
     let mut new_names = Vec::new();
     let mut defined = rustc_hash::FxHashSet::default();
     // (section, actual, symbol, old pin if any)
     let mut externals = Vec::new();
+    let mut shared = vec![false; object.sections.len()];
     for (i, symbol) in object.symbols.iter().enumerate() {
         if symbol.storage_class != IMAGE_SYM_CLASS_EXTERNAL || actual[i] == NO_RVA {
             continue;
@@ -515,10 +539,18 @@ pub fn place(
         let name_key = key(name);
         let si = symbol.section_number as usize - 1;
         defined.insert(name_key);
+        shared[si] = keys[si].starts_with(b"\0c\0");
         match pinned.get(&name_key) {
             Some(pin) => {
                 if pin.rva != actual[i] {
-                    if !at[&si].code || pin.thunk_room < jump_len {
+                    if !at[&si].code
+                        || pin.thunk_room < jump_len
+                        || state.code.entry.binary_search(&pin.rva).is_ok()
+                        || blocked
+                            .partition_point(|range| range.0 <= pin.rva)
+                            .checked_sub(1)
+                            .is_some_and(|at| pin.rva < blocked[at].1)
+                    {
                         return Err(format!(
                             "{} would move `{}`, which other objects may reference",
                             object.name,
@@ -588,6 +620,23 @@ pub fn place(
             }
         }
     }
+    if !retained.is_empty()
+        && detail.sections.iter().any(|slot| {
+            let base = state.outputs[slot.out as usize].rva + slot.off;
+            let at = state.code.retained.partition_point(|&rva| rva < base);
+            state
+                .code
+                .retained
+                .get(at)
+                .is_some_and(|&rva| rva - base < slot.capacity)
+        })
+    {
+        return Err(format!(
+            "{} retains a COMDAT with private code dependencies",
+            object.name
+        )
+        .into());
+    }
     externals.sort_unstable_by_key(|e| (e.0, e.1));
     let mut new_pinned: Vec<Pinned> = externals
         .iter()
@@ -648,6 +697,7 @@ pub fn place(
         outs[p.section] = Some(p.out);
     }
     Ok(Layout {
+        shared,
         outs,
         placed,
         pdata,

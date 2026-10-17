@@ -7370,6 +7370,7 @@ dependencies = [
  "bald-parallel-write",
  "bald-pe-comdat",
  "bald-pe-image-layout",
+ "bald-pe-incr-refs",
  "bald-pe-range-thunks",
  "bald-pe-replan-field",
  "bald-pe-write-plan",
@@ -7430,6 +7431,7 @@ dependencies = [
  "bald-pe-incr-pdb",
  "bald-pe-incr-place",
  "bald-pe-incr-pull",
+ "bald-pe-incr-refs",
  "bald-pe-incr-state",
  "bald-pe-incr-tables",
  "bald-pe-names",
@@ -7536,6 +7538,7 @@ dependencies = [
  "bald-input-types",
  "bald-pe-comdat",
  "bald-pe-incr-record",
+ "bald-pe-incr-refs",
  "bald-pe-incr-state",
  "bald-pe-write-plan",
  "bald-relink-reason",
@@ -7567,12 +7570,28 @@ dependencies = [
  "bald-pdb-incremental-state",
  "bald-pe-comdat",
  "bald-pe-incr-image",
+ "bald-pe-incr-refs",
  "bald-pe-incr-state",
  "bald-pe-names",
  "bald-pe-write-plan",
  "bald-pe-write-prepare",
  "rayon",
  "rustc-hash",
+ "twox-hash",
+]
+
+[[package]]
+name = "bald-pe-incr-refs"
+version = "0.1.0"
+dependencies = [
+ "bald-binary-read",
+ "bald-cache-codec",
+ "bald-coff",
+ "bald-coff-types",
+ "bald-pe-comdat",
+ "bald-pe-write-plan",
+ "bald-pe-write-prepare",
+ "bald-relink-reuse",
  "twox-hash",
 ]
 
@@ -7593,6 +7612,7 @@ dependencies = [
  "bald-cache-codec",
  "bald-coff",
  "bald-coff-types",
+ "bald-pe-incr-refs",
  "bald-pe-write-plan",
  "rustc-hash",
  "twox-hash",
@@ -8007,6 +8027,7 @@ dependencies = [
  "bald-pe-image-relocations",
  "bald-pe-import",
  "bald-pe-incr-record",
+ "bald-pe-incr-refs",
  "bald-pe-incr-reserve",
  "bald-pe-incremental",
  "bald-pe-local-imports",

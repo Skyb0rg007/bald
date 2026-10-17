@@ -72,6 +72,7 @@ pub fn section_keys(
 
 pub struct Inputs<'r, 'a> {
     pub objects: &'r [CoffObject<'a>],
+    pub code: &'r bald_pe_incr_refs::CodeReferences,
     pub prepared: &'r Prepared<'a>,
     pub definitions: &'r bald_pe_names::names::NameMap<'a, Def>,
     pub absolutes: &'r FxHashMap<&'a [u8], u64>,
@@ -279,7 +280,7 @@ pub fn record(inputs: &Inputs<'_, '_>) -> State {
         .map(|(oi, (object, ranges))| ObjectState {
             name: object.name.clone(),
             digest: inputs.digests[oi],
-            directives: bald_pe_incr_state::state::directives_digest(object),
+            directives: bald_pe_incr_refs::directives_digest(object),
             detail: hot[oi].then(|| detail(inputs, oi, object)),
             ranges: if hot[oi] {
                 Vec::new()
@@ -301,6 +302,7 @@ pub fn record(inputs: &Inputs<'_, '_>) -> State {
         image_base: inputs.image_base,
         // A patch checks the output is this image: the state may outlive it.
         image_hash: bald_pe_incr_image::image::digest(inputs.image),
+        code: inputs.code.clone(),
         outputs,
         names,
         added: Vec::new(),

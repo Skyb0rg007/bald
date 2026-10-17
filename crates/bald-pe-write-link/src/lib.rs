@@ -257,6 +257,25 @@ fn link_output<'a>(
     let mut section_numbers = layout::section_numbers(&prepared)?;
     phase("pe-image-copy");
 
+    let entry_definition = symbols.definitions.get(opts.entry.as_bytes());
+    // A patch that defines an executable's missing entry would leave the
+    // entry point at its fallback: record no re-placing state, so the
+    // relink is in full. A DLL's entry is optional (none under /NOENTRY);
+    // a patch that defines a missing one links in full (`missing_entry`).
+    let record = opts.incremental
+        && opts.incremental_record
+        && prepared.merged.is_empty()
+        && (entry_definition.is_some() || opts.dll)
+        && !opts.icf.enabled()
+        && !opts.fixed
+        && !(opts.call_graph_profile_sort
+            && (!opts.call_graph_order.is_empty()
+                || objects.iter().any(|o| {
+                    (0..o.sections.len())
+                        .any(|si| o.section_name_at(si) == b".llvm.call-graph-profile")
+                })));
+    let interiors =
+        (record && !prepared.i386).then(|| bald_pe_incr_refs::InteriorTargets::new(objects.len()));
     // A PDB's contributions carry each input section's CRC, which the
     // relocation pass takes as it copies the section.
     let data_crcs = (prepared.debug_plan.as_ref())
@@ -265,11 +284,12 @@ fn link_output<'a>(
     let mut base_relocations = relocations::apply(
         &mut file,
         objects,
-        relocations::RelocationOptions {
+        bald_pe_incr_refs::RelocationOptions {
             reuse: opts.replan.as_deref(),
             machine: opts.machine,
             image_base: opts.image_base,
             data_crcs: data_crcs.as_ref(),
+            interiors: interiors.as_ref(),
         },
         &prepared,
         &symbols,
@@ -338,7 +358,6 @@ fn link_output<'a>(
     if let Some(definition) = symbols.definitions.get(tls_name) {
         metadata::set_tls_alignment(&mut file, objects, &prepared, definition, i386);
     }
-    let entry_definition = symbols.definitions.get(opts.entry.as_bytes());
     let entry_rva = match entry_definition {
         Some(definition) => definition.rva,
         None if opts.dll && !opts.require_entry => 0,
@@ -431,22 +450,9 @@ fn link_output<'a>(
     let image_writer = image_writer
         .filter(|(_, maximum)| file.len() <= *maximum)
         .map(|(writer, _)| writer);
-    // A patch that defines an executable's missing entry would leave the
-    // entry point at its fallback: record no re-placing state, so the
-    // relink is in full. A DLL's entry is optional (none under /NOENTRY);
-    // a patch that defines a missing one links in full (`missing_entry`).
-    let record = opts.incremental
-        && opts.incremental_record
-        && prepared.merged.is_empty()
-        && (entry_definition.is_some() || opts.dll)
-        && !opts.icf.enabled()
-        && !opts.fixed
-        && !(opts.call_graph_profile_sort
-            && (!opts.call_graph_order.is_empty()
-                || objects.iter().any(|o| {
-                    (0..o.sections.len())
-                        .any(|si| o.section_name_at(si) == b".llvm.call-graph-profile")
-                })));
+    let interiors = interiors
+        .map(bald_pe_incr_refs::InteriorTargets::into_targets)
+        .unwrap_or_default();
     let (pdb, recorded) = std::thread::scope(|scope| -> Result<_> {
         // The re-placing state needs the PDB only for its modules' type
         // states: record the rest while the PDB is written.
@@ -471,6 +477,7 @@ fn link_output<'a>(
                 let state = (!prepared.i386).then(|| {
                     bald_pe_incr_record::record(&bald_pe_incr_record::Inputs {
                         objects,
+                        code: &interiors,
                         prepared: &prepared,
                         definitions: &symbols.definitions,
                         absolutes: &symbols.absolutes,

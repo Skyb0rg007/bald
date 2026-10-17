@@ -1,0 +1,18 @@
+[package]
+name = "bald-pe-incr-refs"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bald-relink-reuse = { path = "../bald-relink-reuse" }
+bald-cache-codec = { path = "../bald-cache-codec" }
+bald-pe-write-plan = { path = "../bald-pe-write-plan" }
+bald-pe-comdat = { path = "../bald-pe-comdat" }
+bald-pe-write-prepare = { path = "../bald-pe-write-prepare" }
+bald-binary-read = { path = "../bald-binary-read" }
+bald-coff = { path = "../bald-coff" }
+bald-coff-types = { path = "../bald-coff-types" }
+twox-hash.workspace = true
+
+[lints]
+workspace = true
