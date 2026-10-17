@@ -16,3 +16,7 @@ tempfile.workspace = true
 
 [lints]
 workspace = true
+
+[target.'cfg(all(target_os = "linux", target_arch = "x86_64"))'.dependencies]
+bald-pool-topology = { path = "../bald-pool-topology" }
+rayon.workspace = true

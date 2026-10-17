@@ -292,6 +292,10 @@ impl LayoutPrepopulate {
         } else {
             workers.min(if len >= 2 << 30 { 4 } else { 2 })
         };
+        // Preparation overlaps foreground expansion and layout. Avoid
+        // oversubscribing the measured eight-core host with page-fault work.
+        #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+        let workers = compact_preparation_workers(workers, len, reused);
         // A reused output's length is already the previous image's.
         let limit = if reused { len } else { limit };
         let control = std::sync::Arc::new(match grow {
@@ -369,6 +373,50 @@ pub fn prepopulate_supported_on_file_system(file: &std::fs::File) -> bool {
         || prepopulate_supported_for_type(unsafe { information.assume_init() }.f_type as u64)
 }
 
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+fn compact_preparation_workers(workers: usize, len: usize, reused: bool) -> usize {
+    if reused || len > 256 << 20 || workers <= 2 || rayon::current_thread_index().is_none() {
+        return workers;
+    }
+    let foreground = rayon::current_num_threads();
+    if foreground.saturating_add(workers) <= 8 {
+        return workers;
+    }
+    let topology = bald_pool_topology::TopologySnapshot::current();
+    compact_worker_budget(
+        workers,
+        foreground,
+        len,
+        reused,
+        topology.logical_cpus(),
+        topology.logical_per_core(),
+        topology.performance_cores(),
+    )
+}
+
+#[cfg(all(target_os = "linux", any(test, target_arch = "x86_64")))]
+fn compact_worker_budget(
+    workers: usize,
+    foreground: usize,
+    len: usize,
+    reused: bool,
+    cpus: usize,
+    siblings: usize,
+    performance: Option<usize>,
+) -> usize {
+    if !reused
+        && len <= 256 << 20
+        && cpus == 8
+        && siblings == 1
+        && performance.is_none()
+        && foreground.saturating_add(workers) > cpus
+    {
+        workers.min(2)
+    } else {
+        workers
+    }
+}
+
 impl Drop for LayoutPrepopulate {
     fn drop(&mut self) {
         self.control.stop();
@@ -424,5 +472,37 @@ mod tests {
         assert!(!prepopulate_supported_for_type(TMPFS_MAGIC));
         assert!(prepopulate_supported_for_type(0xef53)); // ext2/3/4
         assert!(prepopulate_supported_for_type(0x5846_5342)); // XFS
+    }
+
+    #[test]
+    fn background_budget_preserves_host_and_workload_boundaries() {
+        for foreground in [1usize, 2, 4, 6, 8, 16] {
+            for workers in [1usize, 2, 4, 8, 16, 32] {
+                let budget = |len, reused, cpus, siblings, performance| {
+                    super::compact_worker_budget(
+                        workers,
+                        foreground,
+                        len,
+                        reused,
+                        cpus,
+                        siblings,
+                        performance,
+                    )
+                };
+                let expected = if foreground + workers > 8 {
+                    workers.min(2)
+                } else {
+                    workers
+                };
+                assert_eq!(budget(256 << 20, false, 8, 1, None), expected);
+                assert_eq!(budget((256 << 20) + 1, false, 8, 1, None), workers);
+                assert_eq!(budget(64 << 20, true, 8, 1, None), workers);
+                for cpus in [1, 2, 4, 7, 9, 16, 24, 32, 48, 96] {
+                    assert_eq!(budget(64 << 20, false, cpus, 1, None), workers);
+                }
+                assert_eq!(budget(64 << 20, false, 8, 2, None), workers);
+                assert_eq!(budget(64 << 20, false, 8, 1, Some(8)), workers);
+            }
+        }
     }
 }

@@ -6123,8 +6123,10 @@ dependencies = [
  "bald-output-io",
  "bald-output-populate",
  "bald-output-stage",
+ "bald-pool-topology",
  "libc",
  "memmap2",
+ "rayon",
  "tempfile",
 ]
 
