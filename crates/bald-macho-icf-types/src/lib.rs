@@ -1,5 +1,5 @@
 use crate::metadata::ObjectUnwind;
-use bald_macho_ids::{AtomId, InputSectionId};
+use bald_macho_ids::{AtomId, InputSectionId, InputSymbolId};
 use bald_macho_names::NameId;
 
 pub mod equality;
@@ -28,6 +28,8 @@ pub enum RefinementTarget {
     Candidate(usize, u64),
     Local(InputSectionId, u64),
     Name(NameId),
+    /// An object-local GOT slot, whose address differs even for aliases.
+    Slot(InputSymbolId),
     /// An absolute target value.
     Constant(u64),
     /// Compact-unwind identity and borrowed LSDA record, by per-object index.

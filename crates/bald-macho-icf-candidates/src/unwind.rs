@@ -265,8 +265,14 @@ pub(crate) fn scan(
                     },
                 )
                 && let Some(r) = range.relocations(object).next()
-                && let Some(RefinementTarget::Name(exception)) =
-                    table_target(object, oi, names, ids, r)
+                && let Some(RefinementTarget::Name(exception)) = super::target_of(
+                    object,
+                    oi,
+                    names,
+                    ids,
+                    r,
+                    Some(&object.sections[range.section.index()]),
+                )
             {
                 record.lsda = ExceptionTable::Inline {
                     words,
@@ -339,11 +345,17 @@ pub(crate) fn append(
             .unwrap_or(RefinementTarget::Constant(u64::MAX)),
     );
     if let ExceptionTable::Borrowed { range, .. } = &record.lsda {
-        targets.extend(
-            range.relocations(object).map(|r| {
-                table_target(object, oi, names, ids, r).unwrap_or(RefinementTarget::Missing)
-            }),
-        );
+        targets.extend(range.relocations(object).map(|r| {
+            super::target_of(
+                object,
+                oi,
+                names,
+                ids,
+                r,
+                Some(&object.sections[range.section.index()]),
+            )
+            .unwrap_or(RefinementTarget::Missing)
+        }));
     }
 }
 
@@ -354,5 +366,5 @@ pub(crate) fn table_target(
     ids: &[u32],
     relocation: &RelocationInfo,
 ) -> Option<RefinementTarget> {
-    super::target_of(object, oi, names, ids, relocation)
+    super::target_of(object, oi, names, ids, relocation, None)
 }

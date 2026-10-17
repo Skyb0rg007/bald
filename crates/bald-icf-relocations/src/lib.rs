@@ -35,6 +35,24 @@ use bald_elf_types::{
     R_X86_64_TLSDESC, R_X86_64_TLSDESC_CALL,
 };
 
+/// Relocations whose value is the symbol's size rather than its address.
+/// SPARC resolves these statically, unlike x86's loader-bound SIZE sites.
+#[inline(always)]
+pub fn size_value(arch: Arch, kind: u32) -> bool {
+    match arch {
+        Arch::X86_64 => matches!(
+            kind,
+            bald_elf_types::R_X86_64_SIZE32 | bald_elf_types::R_X86_64_SIZE64
+        ),
+        Arch::X86 => kind == bald_elf_types::R_386_SIZE32,
+        Arch::Sparc64 => matches!(
+            kind,
+            bald_elf_sparc64::R_SPARC_SIZE32 | bald_elf_sparc64::R_SPARC_SIZE64
+        ),
+        _ => false,
+    }
+}
+
 /// Field size and the mask of input bits that survive relocation application.
 pub fn field(arch: Arch, kind: u32) -> (usize, u64) {
     match arch {

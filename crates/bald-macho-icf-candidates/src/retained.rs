@@ -36,6 +36,11 @@ pub fn seed(
                 key.word(2);
                 key.word(name.index() as u64);
             }
+            RefinementTarget::Slot(symbol) => {
+                key.word(5);
+                key.word(symbol.object().index() as u64);
+                key.word(symbol.symbol().index() as u64);
+            }
             RefinementTarget::Constant(value) => {
                 key.word(3);
                 key.word(*value);

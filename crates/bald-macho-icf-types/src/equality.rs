@@ -59,6 +59,7 @@ pub fn equivalent(
             (RefinementTarget::Local(x, ox), RefinementTarget::Local(y, oy))
                 if a.object() == b.object() && x == y && ox == oy => {}
             (RefinementTarget::Name(x), RefinementTarget::Name(y)) if x == y => {}
+            (RefinementTarget::Slot(x), RefinementTarget::Slot(y)) if x == y => {}
             (RefinementTarget::Constant(x), RefinementTarget::Constant(y)) if x == y => {}
             (RefinementTarget::Metadata(x), RefinementTarget::Metadata(y))
                 if unwind[a.object().index()].exceptions.as_slice()[*x as usize].equivalent(

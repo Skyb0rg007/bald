@@ -6,7 +6,7 @@ use bald_elf_types::{
     Arch, SHF_ALLOC, SHF_EXECINSTR, SHF_MERGE, SHF_TLS, SHF_WRITE, SHT_PROGBITS, SHT_SYMTAB,
     SHT_X86_64_UNWIND, STT_GNU_IFUNC, STT_SECTION,
 };
-use bald_icf_relocations::{field, preserved};
+use bald_icf_relocations::{field, preserved, size_value};
 use bald_icf_types::{Cand, CandidateId, FdeRef, IcfMode, Target, fde_identity_end, h};
 use bald_input_types::{
     FileId, FileRef, InputSectionId, InputSymbolId, ObjectFile, SectionId, SymbolId,
@@ -639,7 +639,7 @@ pub fn relocation_target(
     let addend = rela.r_addend as u64;
     // SIZE fields use Z + A, independent of the symbol's address and of
     // whether its section can fold. Loader-bound sizes retain name identity.
-    if bald_reloc::size_site(context.arch, rela.rtype()) {
+    if size_value(context.arch, rela.rtype()) {
         if symbol_index >= obj.first_global {
             let id = context.resolution.file_globals[file.index()][symbol_index - obj.first_global];
             if matches!(

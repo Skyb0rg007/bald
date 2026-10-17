@@ -3,7 +3,8 @@ use bald_macho_ids::{AtomId, InputSectionId, InputSymbolId, ObjectId, SymbolId};
 use bald_macho_input::{MachoObject, MachoSection};
 use bald_macho_names::ObjectNames;
 use bald_macho_types::{
-    ARM64_RELOC_ADDEND, CPU_TYPE_ARM64, MH_SUBSECTIONS_VIA_SYMBOLS, N_WEAK_REF, RelocationInfo,
+    ARM64_RELOC_ADDEND, ARM64_RELOC_POINTER_TO_GOT, CPU_TYPE_ARM64, CPU_TYPE_X86_64,
+    MH_SUBSECTIONS_VIA_SYMBOLS, N_WEAK_REF, RelocationInfo, X86_64_RELOC_GOT,
 };
 use rayon::prelude::*;
 use rustc_hash::FxHashSet;
@@ -31,6 +32,7 @@ pub(crate) fn target_of(
     bindings: Bindings<'_>,
     ids: &[u32],
     r: &RelocationInfo,
+    source: Option<&MachoSection>,
 ) -> Option<RefinementTarget> {
     if obj.cputype == CPU_TYPE_ARM64 && r.r_type() == ARM64_RELOC_ADDEND {
         return Some(RefinementTarget::Constant(r.arm64_addend() as u64));
@@ -43,13 +45,36 @@ pub(crate) fn target_of(
         None => RefinementTarget::Local(section, offset),
     };
     if !r.is_extern() {
-        // A section-based relocation names a 1-based section of this object;
-        // the addend sits in the field, which the byte comparison covers.
+        // Fields compare byte-for-byte, but x86's local PC-relative field
+        // includes its input place. Retain the rebasing correction too:
+        // equal displacements at different places can name different data.
         let section_id = InputSectionId::from_macho_ordinal(r.symbolnum())?;
-        return Some(local(section_id, 0));
+        let correction = if obj.cputype == CPU_TYPE_X86_64 {
+            let place = if r.pcrel() {
+                source?.addr.wrapping_add(r.r_address as u32 as u64)
+            } else {
+                0
+            };
+            place.wrapping_sub(obj.sections.get(section_id.index())?.addr)
+        } else {
+            0
+        };
+        return Some(local(section_id, correction));
     }
     let symbol_id = SymbolId::from_raw(r.symbolnum());
     let sym = obj.symbols.get(symbol_id.index())?;
+    // These expressions expose the GOT slot itself. Its pointee's atom
+    // identity cannot distinguish two slots holding aliases of one address.
+    if (obj.cputype == CPU_TYPE_X86_64 && r.r_type() == X86_64_RELOC_GOT)
+        || (obj.cputype == CPU_TYPE_ARM64 && r.r_type() == ARM64_RELOC_POINTER_TO_GOT)
+    {
+        let symbol = InputSymbolId::new(oi, symbol_id);
+        return Some(if sym.is_defined_sect() && !sym.is_ext() {
+            RefinementTarget::Slot(symbol)
+        } else {
+            RefinementTarget::Name(bindings.names.get(symbol))
+        });
+    }
     if sym.is_absolute() {
         return Some(RefinementTarget::Constant(sym.n_value));
     }
@@ -229,7 +254,14 @@ pub fn build_reusing(
             );
             targets.extend(section.relocs.iter().map(|relocation| {
                 let ids = &ids[atom.object().index()];
-                let target = target_of(object, atom.object(), bindings, ids, relocation);
+                let target = target_of(
+                    object,
+                    atom.object(),
+                    bindings,
+                    ids,
+                    relocation,
+                    Some(section),
+                );
                 target.unwrap_or(RefinementTarget::Missing)
             }));
             let seed = retained::seed(reuse, object, section, atom.object(), &targets, || {
@@ -247,6 +279,10 @@ pub fn build_reusing(
                                 offset,
                             ),
                             RefinementTarget::Name(name) => hash(3, name.index() as u64),
+                            RefinementTarget::Slot(id) => hash(
+                                hash(6, id.object().index() as u64),
+                                id.symbol().index() as u64,
+                            ),
                             RefinementTarget::Constant(value) => hash(5, value),
                             RefinementTarget::Metadata(_) => unreachable!(),
                             RefinementTarget::Missing => 4,
@@ -373,6 +409,10 @@ pub fn build_reusing(
                                 offset,
                             ),
                             RefinementTarget::Name(name) => hash(3, name.index() as u64),
+                            RefinementTarget::Slot(id) => hash(
+                                hash(6, id.object().index() as u64),
+                                id.symbol().index() as u64,
+                            ),
                             RefinementTarget::Constant(value) => hash(5, value),
                             RefinementTarget::Metadata(index) => all[index as usize].shape(object),
                             RefinementTarget::Missing => 4,
