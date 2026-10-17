@@ -81,15 +81,12 @@ pub(crate) fn apply(dst: &mut [u8], input: ApplyInput<'_, '_>, kind: Kind) -> Re
             if rtype == bald_elf_types::R_X86_64_PLT32
                 && let Some(routes) = layout.branch_routes
             {
-                let section_symbol = obj.symbols[sym_idx].sym_type() == bald_elf_types::STT_SECTION;
-                let target = if section_symbol {
-                    sv.wrapping_add(a).wrapping_add(4)
-                } else {
-                    sv
-                };
+                // The relocation addend includes the field's -4 bias, even
+                // for a named symbol. Only the complete destination can be
+                // threaded: f+5 need not execute the jump at f.
+                let target = sv.wrapping_add(a).wrapping_add(4);
                 if let Some(destination) = routes.get(target as u64) {
-                    let adjusted = if section_symbol { -4 } else { a };
-                    let redirected = (destination as i64).wrapping_add(adjusted).wrapping_sub(p);
+                    let redirected = (destination as i64).wrapping_sub(4).wrapping_sub(p);
                     if check_i32(redirected).is_ok() {
                         v = redirected;
                     }

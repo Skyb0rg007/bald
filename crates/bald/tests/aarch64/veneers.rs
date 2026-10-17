@@ -393,6 +393,48 @@ fn shared_lib_call26_routes_through_plt() {
 }
 
 #[test]
+fn shared_branch_veneers_keep_plt_addends() {
+    if !tools() {
+        eprintln!("skipping: tools unavailable");
+        return;
+    }
+    let t = A::new();
+    for instruction in ["bl", "b"] {
+        let object = clang_object(
+            &t.path("addend.s"),
+            &format!(
+                ".text\n.globl func\n.type func,@function\nfunc: nop\nnop\nret\n\
+                 .space 256\n.globl caller\ncaller: {instruction} func+4\nret\n"
+            ),
+            AARCH64_PIC,
+        );
+        let image = t.path("addend.so");
+        let out = Command::new(env!("CARGO_BIN_EXE_bald"))
+            .args(["--no-fork", "-shared", "-o"])
+            .arg(&image)
+            .arg(&object)
+            .env("BALD_INTERNAL_TEST_AARCH64_BRANCH_RANGE", "64")
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{instruction}: {out:?}");
+        let sections = readelf_stdout(&["-SW"], &image);
+        let plt = sections
+            .lines()
+            .find_map(|line| {
+                let fields: Vec<_> = line.split_whitespace().collect();
+                let name = fields.iter().position(|field| *field == ".plt")?;
+                Some(u64::from_str_radix(fields[name + 2], 16).unwrap())
+            })
+            .expect("PLT");
+        let targets = veneers(&image);
+        assert!(
+            targets.values().any(|&target| target == plt + 36),
+            "{targets:?}"
+        );
+    }
+}
+
+#[test]
 fn dense_branch_batches_split_before_exhausting_thunk_space() {
     if !tools() {
         return;

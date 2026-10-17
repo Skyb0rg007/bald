@@ -546,3 +546,69 @@ syscall
         "{disassembly}"
     );
 }
+
+#[test]
+fn branch_chains_use_the_complete_plt32_destination() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    t.compile(
+        "entries.s",
+        r#"
+.section .text.start,"ax"
+.globl _start
+_start: xor %eax,%eax
+call trampoline@PLT+5
+cmp $42,%eax
+jne fail
+call alternate@PLT-11
+cmp $7,%eax
+jne fail
+xor %edi,%edi
+jmp exit
+fail: mov $1,%edi
+exit: mov $60,%eax
+syscall
+.section .text.trampoline,"ax"
+.globl trampoline,alternate
+.hidden trampoline,alternate
+trampoline: jmp answer
+mov $42,%eax
+ret
+alternate: ret
+.section .text.answer,"ax"
+.globl answer
+.hidden answer
+answer: mov $7,%eax
+ret
+"#,
+        &[],
+    );
+    for mode in ["--no-branch-to-branch", "--branch-to-branch"] {
+        let image = t.link_ok(&[mode, "--emit-relocs", "--no-fork"]);
+        assert_eq!(run(&image).status.code(), Some(0), "{mode}");
+        python_check(
+            r"
+import struct, sys
+b = open(sys.argv[1], 'rb').read()
+shoff = struct.unpack_from('<Q', b, 40)[0]
+shnum = struct.unpack_from('<H', b, 60)[0]
+s = [struct.unpack_from('<IIQQQQIIQQ', b, shoff+i*64) for i in range(shnum)]
+checked = 0
+for r in s:
+    if r[1] != 4: continue
+    target, symbols = s[r[7]], s[r[6]]
+    for p in range(r[4], r[4]+r[5], 24):
+        place, info, addend = struct.unpack_from('<QQq', b, p)
+        if info & 0xffffffff != 4: continue
+        value = struct.unpack_from('<Q', b, symbols[4]+(info>>32)*24+8)[0]
+        actual = struct.unpack_from('<I', b, target[4]+place-target[3])[0]
+        assert actual == (value+addend-place) & 0xffffffff
+        checked += 1
+assert checked >= 3, checked
+",
+            &image,
+        );
+    }
+}

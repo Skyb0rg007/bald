@@ -65,15 +65,9 @@ pub(super) fn rewrite(
                 else {
                     continue;
                 };
-                let section = file.symbols[sym].sym_type() == STT_SECTION
-                    || (x86 && rela.rtype() != R_X86_64_PLT32);
-                let key = if x86 && !section {
-                    value
-                } else {
-                    value
-                        .wrapping_add_signed(addend)
-                        .wrapping_add(if x86 { 4 } else { 0 })
-                };
+                let key = value
+                    .wrapping_add_signed(addend)
+                    .wrapping_add(if x86 { 4 } else { 0 });
                 let destination = match layout
                     .relocations
                     .branch_routes
@@ -84,11 +78,7 @@ pub(super) fn rewrite(
                     None if flip.is_some() => key,
                     None => continue,
                 };
-                let extra = if x86 {
-                    if section { -4 } else { addend }
-                } else {
-                    0
-                };
+                let extra = if x86 { -4 } else { 0 };
                 let place = base + rela.r_offset;
                 let displacement =
                     destination.wrapping_add_signed(extra).wrapping_sub(place) as i64;
