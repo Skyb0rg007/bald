@@ -164,6 +164,14 @@ README cells or of a later integrated main build. The linked record retains
 the independently accepted archive source fix and the cancelled follow-up
 confirmation without treating its partial samples as accepted evidence.
 
+The [archive-100 follow-up screen](scripts/results/archive100-sparse-screen-2026-10-17/README.md)
+rejected two further runtime experiments. Its one unchanged canonical run of
+the sparse-resolution prototype still left archive-100/Wild inconclusive at
+1.085 [0.970, 1.213]. Neither its noisy identical-copy controls nor its small
+instruction-count reduction established a source latency improvement. The
+prototype was restored out of the tree; its scorecard is not a main-build
+ranking.
+
 Wild `6a992814`, Reld `f9ca82ac` and Mold 3.0.0 `8de38c35` (all PGO; Mold
 with its default mimalloc and no LTO), against the PGO build of `2c2b86da` on
 the EPYC (2026-10-09) and of `35949f297` on the i9 (2026-10-07, the first
