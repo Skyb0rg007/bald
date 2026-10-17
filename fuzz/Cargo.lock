@@ -2061,7 +2061,6 @@ dependencies = [
  "bald-wasm-object",
  "bald-wasm-parse",
  "bald-wasm-reports",
- "bald-wasm-sections",
  "bald-wasm-variants",
  "serde",
  "serde_json",

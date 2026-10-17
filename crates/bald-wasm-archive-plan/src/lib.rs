@@ -6,6 +6,7 @@ use bald_wasm_archive_resolve::archive_resolve::{Resolved, ResolvedInputs};
 use bald_wasm_definitions::definitions::Definitions;
 use bald_wasm_object::object::Object;
 use serde::{Deserialize, Serialize};
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 #[derive(Serialize, Deserialize)]
 enum Source {
@@ -389,12 +390,24 @@ fn run_cached<'ctx, 'a>(
     let eager: Vec<_> = input
         .objects
         .iter()
-        .map(|o| (o.name.clone(), o.file.as_ptr() as usize, o.file.len()))
+        .map(|o| {
+            (
+                Cow::Owned(o.name.clone()),
+                o.file.as_ptr() as usize,
+                o.file.len(),
+            )
+        })
         .collect();
     let lazy: Vec<_> = input
         .lazy
         .iter()
-        .map(|m| (m.name.to_owned(), m.bytes.as_ptr() as usize, m.bytes.len()))
+        .map(|m| {
+            (
+                Cow::Borrowed(m.name),
+                m.bytes.as_ptr() as usize,
+                m.bytes.len(),
+            )
+        })
         .collect();
     let result = bald_wasm_archive_resolve::archive_resolve::run(input)?;
     if let Some((session, key)) = session.as_deref().zip(key)
@@ -406,8 +419,10 @@ fn run_cached<'ctx, 'a>(
             .objects
             .iter()
             .map(|o| {
-                let matches = |(name, ptr, len): &(String, usize, usize)| {
-                    *name == o.name && *ptr == o.file.as_ptr() as usize && *len == o.file.len()
+                let matches = |(name, ptr, len): &(Cow<'_, str>, usize, usize)| {
+                    *ptr == o.file.as_ptr() as usize
+                        && *len == o.file.len()
+                        && name.as_ref() == o.name
                 };
                 let source =
                     if let Some((index, _)) = eager

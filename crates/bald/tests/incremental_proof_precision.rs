@@ -577,3 +577,91 @@ fn wasm_archive_closures_keep_independent_native_call_variants() {
         fresh_equal(dir, &args);
     }
 }
+
+#[test]
+fn wasm_retained_closure_still_rejects_malformed_current_selected_bodies() {
+    let temp = fixture();
+    let dir = temp.path();
+    compile(
+        dir,
+        "wasm32",
+        "entry",
+        "int member(int); int fixed(int x){return member(x);}",
+        true,
+    );
+    compile(
+        dir,
+        "wasm32",
+        "member",
+        "int member(int x){return x+7;}",
+        true,
+    );
+    let args = [
+        "--wasm",
+        "--stats",
+        "--incremental",
+        "--no-entry",
+        "--print-gc-sections",
+        "--export=fixed",
+        "entry.o",
+        "lib.a",
+    ];
+    checked(
+        Command::new("llvm-ar")
+            .current_dir(dir)
+            .args(["rcs", "lib.a", "member.o"]),
+    );
+    link(dir, &args, false);
+    let mut bytes = std::fs::read(dir.join("member.o")).unwrap();
+    fn leb(bytes: &[u8], at: &mut usize) -> usize {
+        let mut value = 0;
+        let mut shift = 0;
+        loop {
+            let byte = bytes[*at];
+            *at += 1;
+            value |= usize::from(byte & 127) << shift;
+            if byte & 128 == 0 {
+                return value;
+            }
+            shift += 7;
+        }
+    }
+    let mut at = 8;
+    loop {
+        let id = bytes[at];
+        at += 1;
+        let size = leb(&bytes, &mut at);
+        if id == 10 {
+            assert_eq!(leb(&bytes, &mut at), 1);
+            // Keep section framing and selection metadata intact, but claim a
+            // body larger than the complete code section can contain.
+            bytes[at] = 127;
+            break;
+        }
+        at += size;
+    }
+    // Mutate the existing archive in place: llvm-ar itself rejects malformed
+    // bodies while constructing an archive, before the linker can inspect it.
+    let original = std::fs::read(dir.join("member.o")).unwrap();
+    let mut archive = std::fs::read(dir.join("lib.a")).unwrap();
+    let offset = archive
+        .windows(original.len())
+        .position(|w| w == original)
+        .unwrap();
+    archive[offset..offset + bytes.len()].copy_from_slice(&bytes);
+    std::fs::write(dir.join("lib.a"), archive).unwrap();
+    for cache in [dir.join("cache").into_os_string(), "0".into()] {
+        let output = Command::new(env!("CARGO_BIN_EXE_bald"))
+            .current_dir(dir)
+            .args(args)
+            .args(["-o", "out"])
+            .env("BALD_CACHE", cache)
+            .env("DEBUGINFOD_URLS", "")
+            .output()
+            .unwrap();
+        assert!(
+            !output.status.success(),
+            "malformed selected body was accepted"
+        );
+    }
+}

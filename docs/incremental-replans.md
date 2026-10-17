@@ -173,3 +173,14 @@ callee size annotations; SIZE forms prove the selected size explicitly. ELF
 transforms prove their current semantic options instead of a blanket command-line
 hash, so an unrelated build-ID edit can retain them. Dynamic-place proofs cover
 both the apply mode and current RELR/site membership.
+
+Wasm archive closures keep an exact-byte fast tier and independent semantic
+variants for the selected native members. Body and debug-payload edits can retain
+a closure while changes to provider selection or direct-call facts choose a new
+variant. Both tiers reference one stored result, and current selected objects
+are parsed before acceptance, including on a semantic hit. Proof framing skips
+body decoding and UTF-8 revalidation; bounded fields and names still participate
+in the dependency key. Cache-disabled links bypass retained-source snapshots.
+The bounded result-store writer reserves its known final size and encodes its
+framing and payload into one buffer, avoiding growth copies and a second payload
+copy. Performance-policy thresholds are unchanged.

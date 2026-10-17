@@ -2,7 +2,6 @@
 //! members are still fully parsed from current bytes before accepting a record.
 use bald_relink_reuse::Key;
 use bald_wasm_binary::binary::Reader;
-use bald_wasm_sections::Sections;
 
 pub fn native(bytes: &[u8]) -> Option<[u8; 16]> {
     build(bytes, None)
@@ -19,30 +18,45 @@ fn build(bytes: &[u8], prepared: Option<Vec<usize>>) -> Option<[u8; 16]> {
     let mut calls = prepared.unwrap_or_default();
     let mut targets = Vec::new();
     let mut lists = Vec::new();
-    for section in Sections::new(bytes).ok()? {
-        let section = section.ok()?;
-        key.word(u64::from(section.id));
+    // Bound every frame without reparsing code bodies or validating UTF-8 names.
+    // Selected objects are fully parsed from current bytes before acceptance;
+    // raw name bytes give the same proof as their already-validated strings.
+    let mut framing = Reader::new(bytes);
+    if framing.take(8).ok()? != b"\0asm\x01\0\0\0" {
+        return None;
+    }
+    while !framing.done() {
+        let id = framing.byte().ok()?;
+        let data = framing.blob().ok()?;
+        let custom = if id == 0 {
+            let mut reader = Reader::new(data);
+            let name = reader.blob().ok()?;
+            Some((name, &data[reader.pos..]))
+        } else {
+            None
+        };
+        key.word(u64::from(id));
         if decode {
             targets.push(
-                matches!(section.id, 6 | 10 | 11)
-                    || section.custom.is_some_and(|c| {
+                matches!(id, 6 | 10 | 11)
+                    || custom.is_some_and(|(name, _)| {
                         !matches!(
-                            c.name,
-                            "linking"
-                                | "name"
-                                | "producers"
-                                | "target_features"
-                                | "dylink"
-                                | "dylink.0"
-                        ) && !c.name.starts_with("reloc.")
+                            name,
+                            b"linking"
+                                | b"name"
+                                | b"producers"
+                                | b"target_features"
+                                | b"dylink"
+                                | b"dylink.0"
+                        ) && !name.starts_with(b"reloc.")
                     }),
             );
         }
-        if matches!(section.id, 10 | 11) {
+        if matches!(id, 10 | 11) {
             // Counts prove mask dimensions; selection does not consume bodies.
-            key.optional(section.count.map(u64::from));
-        } else if let Some(custom) = section.custom
-            && custom.name.starts_with("reloc.")
+            key.optional(Some(u64::from(Reader::new(data).u32().ok()?)));
+        } else if let Some((name, payload)) = custom
+            && name.starts_with(b"reloc.")
         {
             // Only FUNCTION_INDEX_LEB presence feeds signature/variant choice.
             // Physical relocation offsets and unrelated addends do not select
@@ -50,18 +64,18 @@ fn build(bytes: &[u8], prepared: Option<Vec<usize>>) -> Option<[u8; 16]> {
             if !decode {
                 continue;
             }
-            lists.push(custom.data);
-        } else if let Some(custom) = section.custom {
-            key.compact_bytes(custom.name.as_bytes());
-            if custom.name == "linking" {
+            lists.push(payload);
+        } else if let Some((name, payload)) = custom {
+            key.compact_bytes(name);
+            if name == b"linking" {
                 // Symbols, COMDATs and constructors select members. Debug,
                 // producer/feature and ordinary custom payloads do not; the
                 // current selected object still parses/emits those payloads.
-                key.bytes(custom.data);
+                key.bytes(payload);
             }
         } else {
             // Types, imports, globals, elements, exports and chunk dimensions.
-            key.bytes(section.data);
+            key.bytes(data);
         }
     }
     for bytes in lists {
