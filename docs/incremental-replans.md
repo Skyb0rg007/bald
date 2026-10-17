@@ -98,8 +98,9 @@ resolved definitions, input sections and output regions, including instruction
 remapping and merge maps. ELFv1 descriptor calls prove the actual code address
 read from the current callee descriptor. Nonallocated COMDAT references prove their current kept
 section twins and placements. These cases use the scoped proof too; there is
-no whole-link metadata fallback. Ordinary output extents and unrelated symbols,
-GOT/IPLT entries and veneer sites do not invalidate these transformations.
+no whole-link metadata fallback. Proofs hash referenced symbols, relevant
+GOT/IPLT bindings and veneer sites rather than whole-link tables; ordinary
+output extents are excluded.
 Mach-O atom results include their owned range-thunk side writes; shared-slot
 routing and destinations are part of the key.
 
