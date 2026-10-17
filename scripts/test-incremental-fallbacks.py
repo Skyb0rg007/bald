@@ -419,7 +419,7 @@ class Case:
             "null" if re.search(r"\bnull-link:", done.stderr) else (
                 "replan" if "bald: incremental replan:" in done.stderr else "full"))
         reasons = [line for line in done.stderr.splitlines()
-                   if "fell back" in line or "skipped:" in line or "not recorded" in line]
+                   if "declined:" in line or "fell back" in line or "skipped:" in line or "not recorded" in line]
         return verdict, reasons
 
     def behavior(self, path):

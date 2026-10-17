@@ -103,7 +103,7 @@ pub fn try_fast(
 ) -> bool {
     if side_effects(opts) {
         if opts.stats {
-            eprintln!("bald: fast relink fell back to full link: the link writes side outputs");
+            eprintln!("bald: fast relink declined: the link writes side outputs");
         }
         return false;
     }
@@ -113,9 +113,7 @@ pub fn try_fast(
         .map(|_| bald_relink_artifact::load(cache.read()));
     if matches!(map, Some(None)) {
         if opts.stats {
-            eprintln!(
-                "bald: fast relink fell back to full link: side-output contract: no valid recorded map"
-            );
+            eprintln!("bald: fast relink declined: side-output contract: no valid recorded map");
         }
         return false;
     }
@@ -178,16 +176,16 @@ pub fn try_fast(
                     }
                 }
                 Err(reason) if opts.stats => {
-                    eprintln!("bald: fast relink fell back to full link: {reason}");
+                    eprintln!("bald: fast relink declined: {reason}");
                 }
                 Err(_) => {}
             }
         }
         ForeignVerdict::Changed(_) if opts.stats => {
-            eprintln!("bald: fast relink fell back to full link: changed inputs are not patched");
+            eprintln!("bald: fast relink declined: changed inputs are not patched");
         }
         ForeignVerdict::Full(miss) if opts.stats => {
-            eprintln!("bald: fast relink fell back to full link: {miss}");
+            eprintln!("bald: fast relink declined: {miss}");
         }
         _ => {}
     }

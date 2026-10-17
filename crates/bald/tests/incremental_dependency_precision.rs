@@ -8,7 +8,14 @@ fn checked(command: &mut Command) -> String {
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
-    String::from_utf8(output.stderr).unwrap()
+    let log = String::from_utf8(output.stderr).unwrap();
+    if log.contains("incremental replan:") {
+        assert!(
+            !log.contains("fell back to full link"),
+            "intermediate refusal misreported the final strategy: {log}"
+        );
+    }
+    log
 }
 fn compile(dir: &Path, triple: &str, name: &str, source: &str) {
     std::fs::write(dir.join(format!("{name}.s")), source).unwrap();

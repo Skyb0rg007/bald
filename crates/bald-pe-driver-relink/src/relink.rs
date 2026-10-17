@@ -43,16 +43,14 @@ pub fn try_relink(
     }
     let Some(proof) = Proof::read(cache.read(), request) else {
         if stats {
-            eprintln!(
-                "bald: fast relink fell back to full link: PE side outputs changed or proof unavailable"
-            );
+            eprintln!("bald: fast relink declined: PE side outputs changed or proof unavailable");
         }
         return None;
     };
     // Without the full link's warnings, which a relink prints again, link in full.
     let Some(warned) = cache.cache_path().and_then(bald_pe_relink_warnings::load) else {
         if stats {
-            eprintln!("bald: fast relink fell back to full link: no recorded warnings");
+            eprintln!("bald: fast relink declined: no recorded warnings");
         }
         return None;
     };
@@ -94,7 +92,7 @@ pub fn try_relink(
                 grow_reserve(context, &miss.reason);
                 if stats {
                     eprintln!(
-                        "bald: incremental patch fell back to full link: {}",
+                        "bald: incremental patch declined: {}",
                         bald_relink_reason::Decline::new(miss.kind, &miss.reason)
                     );
                 }

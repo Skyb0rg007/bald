@@ -519,7 +519,7 @@ impl<'f> Session<'f> {
         let reasons: Vec<&str> = live
             .log
             .lines()
-            .filter_map(|line| line.split("fell back to full link: ").nth(1))
+            .filter_map(|line| line.split("declined: ").nth(1))
             .collect();
         self.log
             .push(format!("  live {:?} {reasons:?}", live.verdicts));

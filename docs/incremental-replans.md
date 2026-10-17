@@ -135,3 +135,19 @@ Missing artifacts can be replayed on unchanged links; an externally edited
 non-map artifact still invalidates reuse. Patched PDB bytes replace the retained
 PDB generation before its descriptor is sealed against the new image. Missing,
 truncated or corrupt retained files decline replay.
+
+Native `--chroot` links prove cached reads and failed searches through the
+current root, while preserving logical input paths in reports and cache keys.
+Mach-O atom proofs retain and revalidate the address lookups actually made,
+including cross-atom addends; unrelated local geometry is not a dependency.
+PE archive closures use current symbol/directive facts and member ordinals,
+so code growth can retain selection while materializing current member bytes.
+PE field records cover only the relocation's read/write width, including
+sequential overlap effects. Wasm direct calls do not depend on table-base
+settings. ELF ordinary relocations omit unused GOT/TLS environments and choose
+proof paths from the referenced sections and symbols rather than whole-link
+deletion/IPLT emptiness. ELF candidate proofs cover their code, relevant CFI and
+LSDA records and effective targets; Mach-O and PE also retain individual
+candidate content/shape analyses before current exact partition comparisons.
+Intermediate refusals say `declined`; they do not label a successful structural
+replan as a full link. Intentional performance-policy vetoes are unchanged.

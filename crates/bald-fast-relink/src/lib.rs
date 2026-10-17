@@ -9,7 +9,7 @@ use bald_timing::Timer;
 
 use bald_fast_relink_plan::FastVerdict;
 
-/// Finish a null/patch verdict, or return `None` when a full link is needed.
+/// Finish a null/patch verdict, or return `None` to try structural replanning.
 pub fn complete_fast_relink(
     cache: CacheCommit<'_>,
     verdict: FastVerdict,
@@ -55,7 +55,7 @@ pub fn complete_fast_relink(
                 }
                 Err(error) => {
                     if stats {
-                        eprintln!("bald: patch fell back to full link: {error}");
+                        eprintln!("bald: patch declined: {error}");
                     }
                     None
                 }
@@ -70,7 +70,7 @@ pub fn complete_fast_relink(
                 bald_input_cache_state::veto_replan(cache.read());
             }
             if stats {
-                eprintln!("bald: fast relink fell back to full link: {reason}");
+                eprintln!("bald: fast relink declined: {reason}");
             }
             None
         }

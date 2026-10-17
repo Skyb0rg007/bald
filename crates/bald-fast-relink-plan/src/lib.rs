@@ -3,7 +3,7 @@
 use bald_input_cache_patch::PatchPlan;
 
 pub enum FastVerdict {
-    /// The proof declined at a specific stage: run the full link.
+    /// The localized proof declined; structural replanning may still retain work.
     Full(FastRelinkMiss),
     /// The existing output is correct once these cache bookkeeping writes
     /// and the observable output-mtime bump are committed.

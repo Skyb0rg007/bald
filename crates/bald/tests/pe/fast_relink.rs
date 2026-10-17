@@ -3745,7 +3745,7 @@ fn shared_file_inspection_limit_still_tries_the_pe_backend() {
         }
         let out = link_nopdb(&t, &inputs);
         assert_patched(&out, "PE must retry after the shared 128-file ceiling");
-        assert!(!stderr(&out).contains("fast relink fell back to full link"));
+        assert!(!stderr(&out).contains("fast relink declined"));
         assert!(null(&link_nopdb(&t, &inputs)));
         assert_exit(&t, value);
         let scratch = Command::new(env!("CARGO_BIN_EXE_bald"))

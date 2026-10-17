@@ -322,13 +322,13 @@ fn link_inner(
                         return Ok(());
                     }
                     Err(reason) if stats => {
-                        eprintln!("bald: fast relink fell back to full link: {reason}");
+                        eprintln!("bald: fast relink declined: {reason}");
                     }
                     Err(_) => {}
                 }
             }
             ForeignVerdict::Full(miss) if stats => {
-                eprintln!("bald: fast relink fell back to full link: {miss}");
+                eprintln!("bald: fast relink declined: {miss}");
             }
             _ => {}
         }
