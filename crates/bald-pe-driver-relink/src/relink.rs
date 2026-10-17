@@ -3,8 +3,9 @@ use bald_fast_relink_plan::{FastRelinkMiss, FastVerdict};
 use bald_input_cache_io::stat_path;
 use bald_input_cache_state::{CacheCommit, veto_null};
 use bald_input_load::InputContext;
-use bald_output_retain::side::{output_proof, read_bounded, save_bytes};
+use bald_output_retain::side::{read_bounded, save_bytes};
 use bald_pe_driver_types::LinkRequest;
+use bald_pe_relink_artifact::Proof;
 use std::path::{Path, PathBuf};
 
 const PDB_KEPT: &str = ".pdb-output";
@@ -24,9 +25,6 @@ fn named_path(cache: bald_input_cache_state::CacheRead<'_>, suffix: &str) -> Opt
     Some(path.into())
 }
 
-fn proof_path(cache: CacheCommit<'_>) -> Option<PathBuf> {
-    named_path(cache.read(), ".pe-outputs")
-}
 /// Prove all PE side outputs before allowing the shared cache to reuse an image.
 pub fn try_relink(
     context: &InputContext<'_>,
@@ -43,18 +41,14 @@ pub fn try_relink(
     if let (Some(pdb), Some(cache_path)) = (&request.options.pdb, cache.cache_path()) {
         bald_output_retain::restore_side(pdb, cache_path, PDB_KEPT);
     }
-    let valid = proof_path(cache)
-        .and_then(|path| read_bounded(&path, 1 << 20))
-        .zip(output_proof(&request.side_outputs()))
-        .is_some_and(|(old, now)| old == now);
-    if !valid {
+    let Some(proof) = Proof::read(cache.read(), request) else {
         if stats {
             eprintln!(
                 "bald: fast relink fell back to full link: PE side outputs changed or proof unavailable"
             );
         }
         return None;
-    }
+    };
     // Without the full link's warnings, which a relink prints again, link in full.
     let Some(warned) = cache.cache_path().and_then(bald_pe_relink_warnings::load) else {
         if stats {
@@ -105,7 +99,7 @@ pub fn try_relink(
         context.record_cached_dependencies();
     }
     let relinked = !matches!(verdict, FastVerdict::Full(_));
-    let result = bald_fast_relink::complete_fast_relink(
+    let mut result = bald_fast_relink::complete_fast_relink(
         cache,
         verdict,
         request.output,
@@ -114,38 +108,19 @@ pub fn try_relink(
         timer,
     );
     if relinked && matches!(result, Some(Ok(()))) {
+        let replay = proof
+            .stage(request)
+            .and_then(|()| request.output_transaction.publish());
+        if let Err(error) = replay {
+            result = Some(Err(error));
+        } else if !proof.finish(cache.read(), request, false) {
+            veto_null(context.cache_recorder());
+        }
+    }
+    if relinked && matches!(result, Some(Ok(()))) {
         (warned.iter()).for_each(|w| request.diagnostics.warn(format_args!("{w}")));
     }
     result.map(|r| r.map_err(|e| bald_error::categorize(bald_error::ErrorKind::Environment, e)))
-}
-
-pub fn record_outputs<'a>(
-    context: &InputContext<'a>,
-    cache: CacheCommit<'a>,
-    transaction: &bald_output_io::OutputTransaction,
-    paths: &[PathBuf],
-) {
-    if !context.cache_read().is_enabled() {
-        return;
-    }
-    let Some(path) = proof_path(cache) else {
-        return;
-    };
-    // No proof until the outputs are published: a link that stops before
-    // then leaves the next one to link in full.
-    if std::fs::remove_file(&path).is_err() && path.exists() {
-        veto_null(context.cache_recorder());
-        return;
-    }
-    let paths = paths.to_vec();
-    transaction.after_publish(move || {
-        if output_proof(&paths)
-            .and_then(|bytes| save_bytes(&path, &bytes))
-            .is_none()
-        {
-            let _ = std::fs::remove_file(&path);
-        }
-    });
 }
 
 fn hot_path(cache: bald_input_cache_state::CacheRead<'_>) -> Option<PathBuf> {
@@ -257,6 +232,7 @@ pub fn state_path(cache: bald_input_cache_state::CacheRead<'_>) -> Option<PathBu
 /// Drop the re-placing state before a full link writes the image: should
 /// the link fail to write a new one, no patch reads the old.
 pub fn forget_state(context: &InputContext<'_>) {
+    bald_pe_relink_artifact::forget(context);
     (context.cache_read().cache_path().into_iter()).for_each(bald_pe_relink_warnings::forget);
     for path in state_path(context.cache_read())
         .into_iter()
@@ -786,14 +762,8 @@ fn commit(
     use bald_input_cache_io::{stat_file, write_all_at};
     const CACHE: &str = "the relink cache is unreadable";
     let request = c.request;
-    let mut side_outputs = bald_output_retain::side::SideOutputs::read(&request.side_outputs())
-        .ok_or("the side outputs are unreadable")?;
-    if !proof_path(c.cache)
-        .and_then(|p| read_bounded(&p, 1 << 20))
-        .is_some_and(|old| old == side_outputs.proof())
-    {
-        return Err("the side outputs changed during patch preparation".into());
-    }
+    let side_outputs = Proof::read(c.cache.read(), request)
+        .ok_or("the side outputs changed during patch preparation")?;
     // Open all destinations and recheck identities before modifying anything.
     let raced = "the output or PDB changed during the patch";
     let file = std::fs::OpenOptions::new()
@@ -824,6 +794,7 @@ fn commit(
         .and_then(|(path, loaded)| bald_input_cache_io::open_loaded_cache(path, loaded.file))
         .ok_or(CACHE)?;
     let result = (|| -> anyhow::Result<()> {
+        side_outputs.stage(request)?;
         // Invalidate both argument routes before mutation.
         for patch in [
             CacheHeader::args_hash_patch(0),
@@ -888,14 +859,7 @@ fn commit(
             valid &= write_all_at(&cache_file, bytes, *at as u64).is_ok();
         }
         valid &= bald_fast_relink_commit::reseal_notes(&cache_file);
-        // Certify the PDB we wrote, while retaining the verified identities
-        // of maps, import libraries and other untouched artifacts.
-        valid &= c
-            .pdb
-            .as_ref()
-            .is_none_or(|(p, _, _)| side_outputs.refresh(p));
-        valid &=
-            proof_path(c.cache).is_some_and(|p| save_bytes(&p, &side_outputs.proof()).is_some());
+        valid &= side_outputs.finish(c.cache.read(), request, c.pdb.is_some());
         timer.phase("pe-patch-proof");
         if valid && let Some((md, id)) = stat_path(request.output) {
             let identity_patch =

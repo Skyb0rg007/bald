@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-pe-relink-artifact = { path = "../bald-pe-relink-artifact" }
 bald-output-io = { path = "../bald-output-io" }
 bald-pe-driver-types = { path = "../bald-pe-driver-types" }
 bald-error = { path = "../bald-error" }
@@ -11,7 +12,6 @@ bald-input-cache-state = { path = "../bald-input-cache-state" }
 bald-input-load = { path = "../bald-input-load" }
 bald-pe-driver-finish = { path = "../bald-pe-driver-finish" }
 bald-pe-driver-load = { path = "../bald-pe-driver-load" }
-bald-pe-driver-relink = { path = "../bald-pe-driver-relink" }
 bald-pool = { path = "../bald-pool" }
 bald-timing = { path = "../bald-timing" }
 anyhow.workspace = true

@@ -106,6 +106,7 @@ class Scenario:
     pointer: bool = False
     pointer_addend: int = 0
     tail: bool = False
+    recover_maps: bool = False
 
 
 SCENARIOS = [
@@ -131,6 +132,7 @@ SCENARIOS = [
     Scenario("archive-added-function", (("helper", True),), archive=True),
     Scenario("icf", (("constant", 8),), option="icf"),
     Scenario("map", (("constant", 8),), option="map", intent="side-output-contract"),
+    Scenario("map-recovery", (("constant", 8), ("constant", 9)), option="map", intent="side-output-contract", recover_maps=True),
     Scenario("map-growth", (("steps", 80), ("steps", 160)), option="map", intent="side-output-contract"),
     Scenario("relocatable", (("constant", 8),), option="relocatable"),
     Scenario("content-build-id", (("constant", 8),), option="build-id"),
@@ -252,7 +254,10 @@ def classification(verdict, reasons, scenario):
         # The JSON names the controlled boundary and preserves the generic
         # diagnostic. A paired below-limit control is required in the report.
         return "performance-boundary-probe"
-    if scenario.intent == "side-output-contract":
+    # A map scenario can miss in the core patch proof before map handling.
+    # Classify the reported reason, rather than assuming the map caused it.
+    if any(s in text for s in ("side-output contract:", "PE side outputs changed",
+                               "map or base file", "a link map requires")):
         return "side-output-contract"
     if any(s in text for s in ("reserve", "slot", "room", "fit")):
         return "capacity-or-layout-limit"
@@ -437,10 +442,25 @@ class Case:
             label = f"{index}-{label}"
             self.set_state(state)
             (self.directory / f"{label}.c").write_text((self.directory / "a.c").read_text())
+            if self.scenario.recover_maps:
+                map_path = Path(f"{self.output}.map")
+                if index % 2:
+                    map_path.write_text("externally edited map\n")
+                else:
+                    map_path.unlink()
             verdict, reasons = self.link(label)
             validation = self.verify(label)
             rows.append({**self.row(label, verdict, reasons), **validation})
+            if self.scenario.recover_maps:
+                map_path = Path(f"{self.output}.map")
+                expected_map = map_path.read_bytes()
+                if index % 2:
+                    map_path.unlink()
+                else:
+                    map_path.write_text("external edit before unchanged link\n")
             follow, why = self.link(f"{label}-unchanged")
+            if self.scenario.recover_maps and map_path.read_bytes() != expected_map:
+                raise RuntimeError("unchanged relink did not restore the current map")
             rows.append(self.row(f"{label}-unchanged", follow, why))
         return rows
 

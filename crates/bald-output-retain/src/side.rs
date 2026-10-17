@@ -30,6 +30,34 @@ impl SideOutputs {
         }
         bytes
     }
+    /// Compare the recorded identities, allowing only named outputs to differ.
+    /// Parse the complete old record so malformed or reordered paths decline.
+    pub fn matches_except(&self, old: &[u8], allowed: &[&Path]) -> bool {
+        let parse = || -> Option<bool> {
+            let mut bytes = old.strip_prefix(b"BPEOUT\0\x01")?;
+            for (path, current) in self.paths.iter().zip(&self.records) {
+                let before = bytes;
+                let len = u32::from_le_bytes(bytes.get(..4)?.try_into().ok()?) as usize;
+                let name = bytes.get(4..4usize.checked_add(len)?)?;
+                if name != path.to_str()?.as_bytes() {
+                    return None;
+                }
+                bytes = bytes.get(4 + len..)?;
+                let size = match *bytes.first()? {
+                    0 => 1,
+                    1 => 41,
+                    _ => return None,
+                };
+                bytes = bytes.get(size..)?;
+                let record = before.get(..before.len() - bytes.len())?;
+                if record != current && !allowed.contains(&path.as_path()) {
+                    return Some(false);
+                }
+            }
+            Some(bytes.is_empty())
+        };
+        parse() == Some(true)
+    }
     pub fn refresh(&mut self, path: &Path) -> bool {
         let Some(index) = self.paths.iter().position(|p| p == path) else {
             return false;
@@ -88,6 +116,32 @@ pub fn read_bounded(path: &Path, maximum: usize) -> Option<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::{SideOutputs, output_proof};
+    #[test]
+    fn allowing_map_replay_keeps_every_other_side_output_proven() {
+        let directory = tempfile::tempdir().unwrap();
+        let map = directory.path().join("map");
+        let pdb = directory.path().join("pdb");
+        std::fs::write(&map, b"original map").unwrap();
+        std::fs::write(&pdb, b"original pdb").unwrap();
+        let paths = vec![map.clone(), pdb.clone()];
+        let original = SideOutputs::read(&paths).unwrap().proof();
+        std::fs::remove_file(&map).unwrap();
+        let now = SideOutputs::read(&paths).unwrap();
+        assert!(now.matches_except(&original, &[&map]));
+        assert!(!now.matches_except(&original, &[]));
+        assert!(!now.matches_except(&original, &[&pdb]));
+        assert!(!now.matches_except(&original[..original.len() - 1], &[&map]));
+        let mut trailing = original.clone();
+        trailing.push(0);
+        assert!(!now.matches_except(&trailing, &[&map]));
+        std::fs::write(&pdb, b"unrelated external edit").unwrap();
+        assert!(
+            !SideOutputs::read(&paths)
+                .unwrap()
+                .matches_except(&original, &[&map])
+        );
+    }
+
     #[test]
     fn refreshing_a_written_pdb_does_not_certify_a_concurrently_modified_map() {
         for initially_present in [false, true] {

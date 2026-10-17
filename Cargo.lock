@@ -6642,8 +6642,8 @@ dependencies = [
  "bald-output-io",
  "bald-pe-driver-finish",
  "bald-pe-driver-load",
- "bald-pe-driver-relink",
  "bald-pe-driver-types",
+ "bald-pe-relink-artifact",
  "bald-pool",
  "bald-timing",
  "rayon",
@@ -6813,6 +6813,7 @@ dependencies = [
  "bald-pe-incr",
  "bald-pe-incr-pdb",
  "bald-pe-incremental",
+ "bald-pe-relink-artifact",
  "bald-pe-relink-warnings",
  "bald-pe-write-plan",
  "bald-pool-policy",
@@ -7417,6 +7418,19 @@ dependencies = [
  "bald-pe-write-reloc",
  "bald-pe-write-types",
  "rustc-hash",
+]
+
+[[package]]
+name = "bald-pe-relink-artifact"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-input-cache-state",
+ "bald-input-load",
+ "bald-output-io",
+ "bald-output-retain",
+ "bald-pe-driver-types",
+ "bald-relink-artifact",
 ]
 
 [[package]]

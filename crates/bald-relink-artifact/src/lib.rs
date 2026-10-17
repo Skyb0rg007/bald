@@ -98,14 +98,29 @@ pub fn save(cache: &Path, output: &Path, map: &Path, manifest: u64) {
         if std::fs::metadata(map).ok()?.len() > (64 << 20) - 56 {
             return None;
         }
-        let mut payload = bald_input_cache_io::output_digest::take(output, None, None)?
+        let bytes = bald_input_cache_io::read_regular(map).ok()?;
+        save_payload(cache, output, &bytes, manifest)
+    };
+    if record().is_none() {
+        let _ = std::fs::remove_file(path(cache));
+    }
+}
+
+/// Retain a bounded artifact payload, sealed to image and input generation.
+/// The caller encodes any artifact paths or formats needed for replay.
+pub fn save_payload(cache: &Path, output: &Path, payload: &[u8], manifest: u64) -> Option<()> {
+    let record = || -> Option<()> {
+        if payload.len() > (64 << 20) - 56 {
+            return None;
+        }
+        let mut bytes = b"BRLMAP\0\x02".to_vec();
+        let mut sealed = bald_input_cache_io::output_digest::take(output, None, None)?
             .bytes()
             .to_vec();
-        payload.extend_from_slice(&manifest.to_le_bytes());
-        payload.extend(bald_input_cache_io::read_regular(map).ok()?);
-        let mut bytes = b"BRLMAP\0\x02".to_vec();
-        bytes.extend_from_slice(&bald_input_fingerprint::probe_hash(&payload).to_le_bytes());
-        bytes.extend(payload);
+        sealed.extend_from_slice(&manifest.to_le_bytes());
+        sealed.extend_from_slice(payload);
+        bytes.extend_from_slice(&bald_input_fingerprint::probe_hash(&sealed).to_le_bytes());
+        bytes.extend(sealed);
         let target = path(cache);
         let parent = target
             .parent()
@@ -116,9 +131,11 @@ pub fn save(cache: &Path, output: &Path, map: &Path, manifest: u64) {
         file.persist(target).ok()?;
         Some(())
     };
-    if record().is_none() {
+    let result = record();
+    if result.is_none() {
         let _ = std::fs::remove_file(path(cache));
     }
+    result
 }
 
 pub fn after_publish(

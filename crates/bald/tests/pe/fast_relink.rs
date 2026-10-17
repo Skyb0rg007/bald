@@ -3348,9 +3348,19 @@ fn link_maps_patch_only_with_fixed_contribution_and_symbol_geometry() {
         let initial = maps();
         assert!(null(&link_replacing(&t, &object, &flags)));
         fs::remove_file(t.path(&format!("{}.map", styles[0]))).unwrap();
-        assert_full(&link_replacing(&t, &object, &flags), "missing side output");
+        assert!(null(&link_replacing(&t, &object, &flags)));
         assert_eq!(maps(), initial);
         for value in [43, 44, 42, 43] {
+            // Recreate maps on the changed-input path too, including both
+            // map styles simultaneously and external edits of existing maps.
+            for (index, style) in styles.iter().enumerate() {
+                let path = t.path(&format!("{style}.map"));
+                if (value + index as i32) % 2 == 0 {
+                    fs::remove_file(path).unwrap();
+                } else {
+                    fs::write(path, b"externally edited map").unwrap();
+                }
+            }
             t.cc("entry.c", &format!("int entry(void){{return {value};}}"));
             let edited = link_replacing(&t, &object, &flags);
             assert_patched(&edited, "map content edit with re-placement enabled");
@@ -3389,7 +3399,83 @@ fn link_maps_patch_only_with_fixed_contribution_and_symbol_geometry() {
         assert_ne!(maps(), initial);
         assert!(null(&link_replacing(&t, &object, &flags)));
         scratch();
+        assert_full(&link_replacing(&t, &object, &flags), "scratch replaced PDB");
+        let cache = t.path("app.exe.bald-cache");
+        let retained = PathBuf::from(format!("{}.relink-map", cache.display()));
+        let original = fs::read(&retained).unwrap();
+        let mut broken = original.clone();
+        *broken.last_mut().unwrap() ^= 1;
+        fs::write(&retained, broken).unwrap();
+        fs::remove_file(t.path(&format!("{}.map", styles[0]))).unwrap();
+        assert_full(&link_replacing(&t, &object, &flags), "corrupt retained map");
+        assert!(null(&link_replacing(&t, &object, &flags)));
+        // A well-sealed payload from the earlier image cannot be replayed.
+        t.cc("entry.c", "int entry(void){return 44;}");
+        assert_full(&link_replacing(&t, &object, &flags), "geometry shrank");
+        fs::write(&retained, original).unwrap();
+        fs::remove_file(t.path(&format!("{}.map", styles[0]))).unwrap();
+        assert_full(&link_replacing(&t, &object, &flags), "old image generation");
+        assert_eq!(maps(), initial);
     }
+}
+
+/// Map recovery must not hide a PDB edit or accept bytes recorded for another
+/// map destination, even when the image itself has identical bytes.
+#[test]
+fn map_recovery_preserves_other_side_guards_and_binds_destination_paths() {
+    if !tools() {
+        return;
+    }
+    let t = P::new();
+    let object = t.cc("entry.c", "int entry(void){return 42;}");
+    let first = format!("/map:{}", t.path("first.map").display());
+    let second = format!("/map:{}", t.path("second.map").display());
+    assert_full(
+        &link_replacing(&t, &object, &[&first, "/export:entry"]),
+        "cold map",
+    );
+    let mut pdb = read(&t, "app.pdb");
+    *pdb.last_mut().unwrap() ^= 1;
+    fs::write(t.path("app.pdb"), pdb).unwrap();
+    fs::remove_file(t.path("first.map")).unwrap();
+    assert_full(
+        &link_replacing(&t, &object, &[&first, "/export:entry"]),
+        "PDB edit alongside missing map",
+    );
+    let artifact = t.path("app.exe.bald-cache.relink-map");
+    let old_destination = fs::read(&artifact).unwrap();
+    let image = read(&t, "app.exe");
+    assert_full(
+        &link_replacing(&t, &object, &[&second, "/export:entry"]),
+        "new map destination",
+    );
+    assert_eq!(read(&t, "app.exe"), image);
+    fs::write(&artifact, old_destination).unwrap();
+    fs::remove_file(t.path("second.map")).unwrap();
+    assert_full(
+        &link_replacing(&t, &object, &[&second, "/export:entry"]),
+        "record names another map path",
+    );
+    let without_exports = fs::read(&artifact).unwrap();
+    let previous_map = read(&t, "second.map");
+    let image = read(&t, "app.exe");
+    let options = [&*second, "/export:entry", "/mapinfo:exports"];
+    assert_full(
+        &link_replacing(&t, &object, &options),
+        "changed map options",
+    );
+    assert_eq!(read(&t, "app.exe"), image);
+    assert_ne!(read(&t, "second.map"), previous_map);
+    fs::write(&artifact, without_exports).unwrap();
+    fs::remove_file(t.path("second.map")).unwrap();
+    assert_full(
+        &link_replacing(&t, &object, &options),
+        "record belongs to old map options",
+    );
+    let expected = read(&t, "second.map");
+    fs::write(t.path("second.map"), b"external edit").unwrap();
+    assert!(null(&link_replacing(&t, &object, &options)));
+    assert_eq!(read(&t, "second.map"), expected);
 }
 
 #[test]
