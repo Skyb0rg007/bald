@@ -4,6 +4,9 @@ from __future__ import annotations
 
 import math
 import random
+import hashlib
+import json
+from collections import Counter
 
 from script_support import load_script
 
@@ -11,6 +14,25 @@ bench_stats = load_script("bench_stats.py")
 
 
 def main() -> None:
+    # Full frames balance immediate carryover as well as positions/precedence.
+    for n in range(2, 13):
+        arms = tuple(str(i) for i in range(n))
+        for key in ("copy-1", "copy-2"):
+            rows = bench_stats.balanced_arm_orders(arms, 2 * n, key)
+            for arm in arms:
+                assert all(sum(row[position] == arm for row in rows) == 2
+                           for position in range(n))
+            adjacent = Counter(pair for row in rows for pair in zip(row, row[1:]))
+            assert len(adjacent) == n * (n - 1)
+            assert set(adjacent.values()) == {2}
+            for a in arms:
+                for b in arms:
+                    if a != b:
+                        assert sum(row.index(a) < row.index(b) for row in rows) == n
+    legacy = [bench_stats.balanced_arm_orders(("bald", "wild", "mold"), i,
+                                            "canonical-unchanged") for i in range(1, 25)]
+    assert hashlib.sha256(json.dumps(legacy).encode()).hexdigest() == (
+        "e4bb5a24f9badcc768d9454a7fdbf9e1e8e3f499af95820b1aa990128d1c0afe")
     # Textbook Student-t quantiles.
     for probability, df, expected in [
         (0.975, 1, 12.706), (0.975, 3, 3.182), (0.995, 7, 3.499),
