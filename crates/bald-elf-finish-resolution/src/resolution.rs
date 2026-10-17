@@ -145,11 +145,12 @@ pub fn run<'link>(
         && resolve.defsyms.is_empty()
         && resolve.defsym_aliases.is_empty()
         && resolve.just_symbols.is_empty();
-    let gc_plan = (gc.enabled && resolve.just_symbols.is_empty())
+    let just_symbols = load_just_symbols(input_context, resolve.just_symbols)?;
+    let gc_plan = gc
+        .enabled
         .then(|| bald_elf_gc_reuse::Plan::open(input_context.cache_read(), files, &discarded))
         .flatten();
     let retained_gc = gc_plan.as_ref().and_then(|plan| plan.load(files));
-    let just_symbols = load_just_symbols(input_context, resolve.just_symbols)?;
     let mut script_symbols = resolve
         .script
         .map(|sections| sections.symbols())
@@ -227,7 +228,7 @@ pub fn run<'link>(
                 (GcWork::Ready(pre), Some(retained)) => {
                     Ok(ResolveArm::RetainedGc(mid, retained, pre))
                 }
-                (GcWork::Ready(gc_pre), None) if overlap_gc => {
+                (GcWork::Ready(gc_pre), None) if overlap_gc && gc_plan.is_none() => {
                     let mut early = bald_gc_mark::gc_early(
                         input_context.storage(),
                         files,
@@ -341,7 +342,7 @@ pub fn run<'link>(
                 (resolution, retained.roots)
             } else {
                 let dynamic_globals = &resolution.dso_name_globals;
-                let roots = bald_gc_mark::collect_after_resolve(
+                let roots = bald_gc_mark::collect_after_resolve_reusing(
                     input_context.storage(),
                     gc_pre,
                     gc_inputs(
@@ -352,6 +353,7 @@ pub fn run<'link>(
                         undefined,
                         dynamic_globals,
                     ),
+                    gc_plan.as_ref().map(|plan| plan.session()),
                 );
                 (resolution, roots)
             }
@@ -378,7 +380,7 @@ pub fn run<'link>(
             let mut resolution = finish(mid)?;
             timer.phase("resolve");
             let dynamic_globals = gc_dynamic_globals(gc, dsos, &resolution);
-            let merge_roots = bald_gc_mark::collect_after_resolve(
+            let merge_roots = bald_gc_mark::collect_after_resolve_reusing(
                 input_context.storage(),
                 gc_pre,
                 gc_inputs(
@@ -389,6 +391,7 @@ pub fn run<'link>(
                     undefined,
                     &dynamic_globals,
                 ),
+                gc_plan.as_ref().map(|plan| plan.session()),
             );
             resolution.dso_name_globals = dynamic_globals;
             (resolution, merge_roots)

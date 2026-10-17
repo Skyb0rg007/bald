@@ -26,7 +26,7 @@ use bald_icf_candidates::{
     AddressSignificance, CandidateContext, GlobalTargets, RelocationContext, build_candidate,
     collect_candidates, fde_index,
 };
-use bald_icf_refine::refine_classes;
+use bald_icf_refine::refine_classes_reusing;
 use bald_icf_types::{Cand, Folds, IcfMode};
 use bald_input_types::{FileRef, InputSectionId, SectionFold};
 use bald_resolve_types::Resolution;
@@ -123,7 +123,7 @@ pub fn compute(
             candidate
         })
         .collect();
-    let classes = refine_classes(files, &candidates, arch);
+    let classes = refine_classes_reusing(files, &candidates, arch, policy.reuse);
     // Millions of candidate records own small vectors; free them in parallel.
     rayon::spawn(move || candidates.into_par_iter().for_each(drop));
     Ok(classes

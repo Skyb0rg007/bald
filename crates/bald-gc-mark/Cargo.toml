@@ -4,6 +4,9 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-gc-state = { path = "../bald-gc-state" }
+bald-incremental-graph = { path = "../bald-incremental-graph" }
+bald-relink-reuse = { path = "../bald-relink-reuse" }
 bald-parallel-write = { path = "../bald-parallel-write" }
 bald-gc-edges = { path = "../bald-gc-edges" }
 bald-resolve-shards = { path = "../bald-resolve-shards" }

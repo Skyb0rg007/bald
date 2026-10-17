@@ -4,14 +4,12 @@ use bald_input_types::FileRef;
 use bald_output_apply_types::{Job, RelocationLayout};
 use bald_relink_reuse::{Key, Session};
 use bald_resolve_types::Resolution;
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 mod scope;
 mod state;
 
 pub struct Reuse {
     pub session: Arc<Session>,
-    world: [u8; 16],
-    planned: OnceLock<[u8; 16]>,
     config: u64,
 }
 impl Reuse {
@@ -26,53 +24,32 @@ impl Reuse {
         } else {
             identity.rename_args_hash()
         };
-        let mut world = Key::default();
-        world.bytes(b"elf-replanned-metadata-v2");
-        world.word(bald_input_cache_state::args_identity(cache)?.args_hash());
-        // Includes scripts, version lists and option files, not just objects.
-        let mut recorded = cache.recorded_inputs();
-        recorded.sort_by(|a, b| a.path.cmp(&b.path).then_with(|| a.data.cmp(b.data)));
-        world.word(recorded.len() as u64);
-        for input in recorded {
-            world.bytes(input.path.as_bytes());
-            // Selected object metadata is proved below. Archive/body bytes
-            // are no longer a dependency of every unrelated transformation.
-            if !input.data.starts_with(b"\x7fELF")
-                && !input.data.starts_with(b"!<arch>\n")
-                && !input.data.starts_with(b"!<thin>\n")
-            {
-                world.bytes(input.data);
-            }
+        let _ = files;
+        Some(Self { session, config })
+    }
+    pub fn replay(
+        &self,
+        job: &Job,
+        key: [u8; 16],
+        destination: &mut [u8],
+        layout: RelocationLayout<'_, '_>,
+        relocated: bool,
+    ) -> bool {
+        let hit = self.session.reuse(key, destination, relocated);
+        if relocated {
+            let header =
+                &layout.files[job.section.file().index()].sections[job.section.section().index()];
+            let phase = if header.sh_flags & SHF_ALLOC == 0 {
+                "elf-debug-relocations"
+            } else if layout.arch == Arch::Ppc64V1 {
+                "elf-v1-relocations"
+            } else {
+                "elf-relocations"
+            };
+            self.session
+                .account_plans(phase, usize::from(hit), usize::from(!hit));
         }
-        world.bytes(b"selected-object-metadata");
-        world.word(files.len() as u64);
-        for file in files {
-            world.bytes(file.name.as_bytes());
-            world.bytes(bytemuck::cast_slice(file.symbols));
-            world.bytes(file.strtab);
-            for symbol in 0..file.symbols.len() {
-                world.optional(file.sym_real_section(symbol).map(|s| s.index() as u64));
-            }
-            world.bytes(bytemuck::cast_slice(file.sections));
-            for (index, section) in file.sections.iter().enumerate() {
-                if section.sh_flags & bald_elf_types::SHF_MERGE != 0
-                    || file.section_name(section) == b".opd"
-                {
-                    world.bytes(file.section_bytes(index).ok()?);
-                }
-                // PPC64 ELFv1 descriptor reads can consume another section's
-                // relocations. Other relocation streams belong to their chunk.
-                if file.section_name(section) == b".opd" {
-                    world.bytes(bytemuck::cast_slice(file.relas_for(index).ok()?));
-                }
-            }
-        }
-        Some(Self {
-            session,
-            world: world.finish(),
-            config,
-            planned: OnceLock::new(),
-        })
+        hit
     }
     pub fn key(
         &self,
@@ -116,20 +93,8 @@ impl Reuse {
                 .all(|r| layout.merge_sym[file].get(r.sym() as usize) == Some(&false));
         key.word(u64::from(simple));
         if !simple {
-            if header.sh_flags & SHF_ALLOC != 0
-                && layout.arch != Arch::Ppc64V1
-                && let Some(scope) = scope::Scope::new(layout, resolution, job)
-            {
-                key.word(1);
-                key.bytes(&state::key(layout, resolution, Some(&scope)));
-            } else {
-                key.word(0);
-                key.bytes(&self.world);
-                key.bytes(
-                    self.planned
-                        .get_or_init(|| state::key(layout, resolution, None)),
-                );
-            }
+            let scope = scope::Scope::new(layout, resolution, job)?;
+            key.bytes(&state::key(layout, resolution, &scope));
             return Some(key.finish());
         }
         key.word(header.sh_flags);

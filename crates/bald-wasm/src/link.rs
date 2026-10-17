@@ -94,14 +94,11 @@ pub fn link(
         timer.phase("wasm-snapshot");
         if let Some(reuse) = &opts.archive_order_reuse {
             reuse.save();
-            if opts.stats {
-                reuse.report_plans();
-            }
         }
         if let Some(reuse) = &opts.replan {
             reuse.save();
             if opts.stats {
-                reuse.report();
+                reuse.report_with(opts.archive_order_reuse.as_deref());
             }
         }
     });
@@ -190,6 +187,7 @@ fn link_impl<'a>(
         shared_definitions,
         variants,
         wrapped,
+        lto_rounds: _,
     }) = bald_wasm_archive_plan::run(bald_wasm_archive_resolve::archive_resolve::ResolvedInputs {
         archive_pool,
         diagnostics,

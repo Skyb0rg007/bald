@@ -11,6 +11,25 @@ pub fn fold<'a>(
     unique: Option<&[Vec<bool>]>,
     phase: &mut dyn FnMut(&str),
 ) -> FxHashMap<InputSectionRef, InputSectionRef> {
+    fold_reusing(
+        objects,
+        roles,
+        kept,
+        shared_definitions,
+        unique,
+        phase,
+        None,
+    )
+}
+pub fn fold_reusing<'a>(
+    objects: &'a [CoffObject<'a>],
+    roles: &[Vec<Option<Comdat<'a>>>],
+    kept: &[Vec<bool>],
+    shared_definitions: Option<gc::Definitions<'a>>,
+    unique: Option<&[Vec<bool>]>,
+    phase: &mut dyn FnMut(&str),
+    reuse: Option<&bald_relink_reuse::Session>,
+) -> FxHashMap<InputSectionRef, InputSectionRef> {
     let Some(mut candidates) = bald_pe_icf_candidates::build(objects, roles, kept, unique, phase)
     else {
         return FxHashMap::default();
@@ -23,5 +42,11 @@ pub fn fold<'a>(
         &mut candidates,
         phase,
     );
-    bald_pe_icf_refine::fold(&candidates.nodes, &targets, candidates.classes, phase)
+    bald_pe_icf_refine::fold_reusing(
+        &candidates.nodes,
+        &targets,
+        candidates.classes,
+        phase,
+        reuse,
+    )
 }

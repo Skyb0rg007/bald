@@ -40,6 +40,7 @@ fn worker_threads(opts: &crate::Options, pool_width: usize) -> usize {
     opts.lto_threads.or(opts.threads).unwrap_or(pool_width)
 }
 
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct NativeDefinition {
     pub rank: u8,
     pub order: usize,
@@ -60,6 +61,7 @@ pub type NamedInput<'b, 'a> = (&'b str, &'b [(Cow<'a, [u8]>, u32)]);
 
 #[derive(Default)]
 pub struct Lto<'a> {
+    pub rounds: Vec<crate::replay::Round>,
     session: Option<Session>,
     metadata_reader: Option<bald_llvm_wasm_metadata::wasm_metadata::Reader>,
     compiler: Option<bald_llvm_lto_bridge::Compiler>,
@@ -277,6 +279,12 @@ impl<'a> Lto<'a> {
             .zip(self.inputs.iter().map(|(_, m)| m.symbols.as_slice()))
             .collect()
     }
+    pub fn raw_inputs(&self) -> impl Iterator<Item = (&str, &'a [u8])> {
+        self.names
+            .iter()
+            .zip(&self.inputs)
+            .map(|(n, (b, _))| (n.as_str(), *b))
+    }
     pub fn input_count(&self) -> usize {
         self.inputs.len()
     }
@@ -355,6 +363,30 @@ impl<'a> Lto<'a> {
         skipped: &[String],
         diagnostics: &bald_args_diagnostics::Diagnostics,
     ) -> Result<Vec<Vec<u8>>> {
+        let replay = opts
+            .archive_order_reuse
+            .as_ref()
+            .map(|_| crate::replay::Round {
+                inputs: self.names.clone(),
+                native: resolution
+                    .native
+                    .iter()
+                    .map(|(n, v)| (n.clone(), v.clone()))
+                    .collect(),
+                input_order: resolution
+                    .input_order
+                    .iter()
+                    .map(|(n, v)| (n.clone(), *v))
+                    .collect(),
+                first_met: resolution
+                    .first_met
+                    .iter()
+                    .map(|(n, v)| (n.clone(), *v))
+                    .collect(),
+                visible: resolution.visible.iter().cloned().collect(),
+                skipped: skipped.to_vec(),
+                generated: Vec::new(),
+            });
         self.winning_bitcode.clear();
         let output = {
             // Lookup-only tables: symbol/input traversal, not hash iteration,
@@ -510,6 +542,10 @@ impl<'a> Lto<'a> {
                 std::fs::write(&path, bytes)
                     .with_context(|| format!("writing LTO object {}", path.display()))?;
             }
+        }
+        if let Some(mut replay) = replay {
+            replay.generated = output.clone();
+            self.rounds.push(replay);
         }
         self.dirty = false;
         Ok(output)

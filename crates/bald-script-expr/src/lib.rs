@@ -109,6 +109,12 @@ impl From<String> for SectionRef {
 
 /// What an evaluator needs to answer about the link in progress.
 pub trait Env {
+    /// Restore every state mutation made by the note_data/relro hooks. A
+    /// speculative retained evaluation must roll back on both hit and miss.
+    fn effect_checkpoint(&self) -> Option<Box<dyn FnOnce() + '_>> {
+        None
+    }
+
     /// The location counter's current value.
     fn dot(&self) -> u64;
     /// A symbol's value, if it has one yet.

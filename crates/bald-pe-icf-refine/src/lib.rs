@@ -1,4 +1,3 @@
-use bald_icf_partition::refine_classes;
 use bald_pe_icf_types::{Node, Target};
 use bald_pe_write_types::InputSectionRef;
 use rustc_hash::{FxHashMap, FxHasher};
@@ -9,7 +8,16 @@ pub fn fold(
     classes: Vec<u32>,
     phase: &mut dyn FnMut(&str),
 ) -> FxHashMap<InputSectionRef, InputSectionRef> {
-    let classes = refine_classes(
+    fold_reusing(nodes, targets, classes, phase, None)
+}
+pub fn fold_reusing(
+    nodes: &[Node<'_>],
+    targets: &[Target<'_>],
+    classes: Vec<u32>,
+    phase: &mut dyn FnMut(&str),
+    reuse: Option<&bald_relink_reuse::Session>,
+) -> FxHashMap<InputSectionRef, InputSectionRef> {
+    let classes = bald_icf_partition::retained::refine(
         classes,
         |i| {
             targets[nodes[i].targets.clone()]
@@ -46,6 +54,8 @@ pub fn fold(
                     .map(|t| t.refined(classes))
                     .eq(nodes[b].children.iter().map(|t| t.refined(classes)))
         },
+        reuse,
+        "pe-icf-components",
     );
     phase("pe-icf-refine");
     nodes

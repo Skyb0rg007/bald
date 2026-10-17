@@ -315,6 +315,12 @@ impl Session {
             );
         }
     }
+    pub fn account_plans(&self, phase: &'static str, hits: usize, rebuilt: usize) {
+        let mut plans = self.planning.lock().unwrap_or_else(|e| e.into_inner());
+        let entry = plans.entry(phase).or_default();
+        entry.0 += hits;
+        entry.1 += hits + rebuilt;
+    }
     pub fn report_plans(&self) {
         if !self.warm {
             return;
@@ -332,18 +338,28 @@ impl Session {
         }
     }
     pub fn report(&self) {
-        if !self.warm {
+        self.report_with(None);
+    }
+    /// Combine independent planning and image generations into one summary.
+    pub fn report_with(&self, other: Option<&Self>) {
+        if !self.warm && other.is_none_or(|s| !s.warm) {
             return;
         }
         self.report_plans();
+        if let Some(other) = other {
+            other.report_plans();
+        }
+        let sum = |field: fn(&Self) -> &AtomicUsize| {
+            field(self).load(Ordering::Relaxed)
+                + other.map_or(0, |s| field(s).load(Ordering::Relaxed))
+        };
+        let hits = sum(|s| &s.hits);
         eprintln!(
             "bald: incremental replan: reused {} chunks ({} bytes; {} relocated), rebuilt {} chunks; planning dependencies checked",
-            self.hits.load(Ordering::Relaxed),
-            self.bytes.load(Ordering::Relaxed),
-            self.relocated.load(Ordering::Relaxed),
-            self.lookups
-                .load(Ordering::Relaxed)
-                .saturating_sub(self.hits.load(Ordering::Relaxed))
+            hits,
+            sum(|s| &s.bytes),
+            sum(|s| &s.relocated),
+            sum(|s| &s.lookups).saturating_sub(hits)
         );
     }
 }

@@ -124,13 +124,14 @@ pub fn plan(
                     &shape,
                     names.len(),
                     || {
-                        bald_macho_live::compute_with_edges(
+                        bald_macho_live::compute_reusing(
                             objects_view,
                             &roots,
                             dylib,
                             (names, object_names),
                             edges,
                             !opts.why_live.is_empty(),
+                            opts.reuse,
                         )
                     },
                 ))

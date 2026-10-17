@@ -1,0 +1,123 @@
+use bald_gc_pre::GcPre;
+use bald_input_types::{FileId, FileRef, InputSectionId, SectionId};
+use bald_layout_merge_types::MergeRoot;
+use rayon::prelude::*;
+use std::sync::atomic::{AtomicU64, Ordering};
+/// Flat per-section liveness bitmap with atomic test-and-set marking, so
+/// the fixpoint can fan a wide frontier across the worker pool. The final
+/// live SET is traversal-order independent (marking is monotone), so any
+/// interleaving yields the same answer as the serial chase.
+///
+/// BIT-packed, not byte-packed: the mark is the drain's hottest operation
+/// and its access pattern is random, so the working set's size decides
+/// how often it stalls — half a million sections is 500KB of AtomicBool
+/// bytes (cache-hostile) but ~60KB of bits (L2-resident).
+pub struct Live {
+    base: Vec<u32>,
+    bits: Vec<AtomicU64>,
+}
+
+impl Live {
+    pub fn new(files: &[FileRef]) -> Self {
+        let mut base = Vec::with_capacity(files.len() + 1);
+        let mut acc = 0u32;
+        for f in files {
+            base.push(acc);
+            acc += f.sections.len() as u32;
+        }
+        base.push(acc);
+        let mut bits = Vec::with_capacity(acc as usize / 64 + 1);
+        bits.resize_with(acc as usize / 64 + 1, || AtomicU64::new(0));
+        Live { base, bits }
+    }
+    #[inline]
+    fn word_and_bit(&self, section: InputSectionId) -> (&AtomicU64, u64) {
+        let f = section.file().index();
+        let s = section.section().get();
+        debug_assert!(f + 1 < self.base.len());
+        debug_assert!(s < self.base[f + 1] - self.base[f]);
+        // GC nodes come only from parsed section indices or resolved
+        // definitions, both of which are validated against their file. `new`
+        // established the parallel base/bitmap capacity once.
+        unsafe {
+            let index = (*self.base.get_unchecked(f) + s) as usize;
+            (self.bits.get_unchecked(index >> 6), 1u64 << (index & 63))
+        }
+    }
+
+    #[inline]
+    pub fn get(&self, section: InputSectionId) -> bool {
+        let (word, bit) = self.word_and_bit(section);
+        word.load(Ordering::Relaxed) & bit != 0
+    }
+    /// True if this call transitioned the section to live.
+    ///
+    /// Loads before the read-modify-write. Bits are only ever set, never
+    /// cleared, so a load that sees the bit is conclusive — and in a
+    /// reachability closure most edges point at a section that is already
+    /// live, where the plain load leaves the cache line shared instead of
+    /// taking it exclusive on every edge.
+    #[inline]
+    pub fn mark(&self, section: InputSectionId) -> bool {
+        let (word, bit) = self.word_and_bit(section);
+        if word.load(Ordering::Relaxed) & bit != 0 {
+            return false;
+        }
+        word.fetch_or(bit, Ordering::Relaxed) & bit == 0
+    }
+}
+
+/// Apply the precompute's sweep-eligibility bitmap: the work after the mark
+/// is only liveness probes and bit sets, with no section flags or names.
+pub fn sweep_pre(pre: &GcPre, live: &Live, files: &[FileRef], discarded: &mut [Option<Vec<bool>>]) {
+    discarded
+        .par_iter_mut()
+        .zip(pre.collectable.par_iter())
+        .enumerate()
+        .for_each(|(fi, (disc, candidates))| {
+            for (w, &word) in candidates.iter().enumerate() {
+                let mut bits = word;
+                while bits != 0 {
+                    let section_id =
+                        SectionId::from_usize_unchecked(w * 64 + bits.trailing_zeros() as usize);
+                    bits &= bits - 1;
+                    let section = InputSectionId::new(FileId::from_usize_unchecked(fi), section_id);
+                    if live.get(section) {
+                        continue;
+                    }
+                    disc.get_or_insert_with(|| vec![false; files[fi].sections.len()])
+                        [section_id.index()] = true;
+                }
+            }
+        });
+}
+
+/// Reuse the compact relocation graph as fragment-GC roots. Local merge
+/// references carry their target offset directly in the edge word. A global
+/// definition necessarily has a retained name and is already rooted by the
+/// merge symbol walk; ELF section symbols (the only references whose addend
+/// selects a fragment) are local, so no global resolution is needed here.
+/// Binning later filters the source section against final placements, after
+/// ICF has added its own discard decisions.
+pub fn merge_roots_from_pre(pre: &GcPre, discarded: &[Option<Vec<bool>>]) -> Vec<MergeRoot> {
+    // Per file in parallel (a large link has millions), flattened in file
+    // order.
+    let per_file: Vec<Vec<MergeRoot>> = pre
+        .merge_refs
+        .par_iter()
+        .enumerate()
+        .map(|(fi, refs)| {
+            let mask = discarded[fi].as_deref();
+            refs.iter()
+                .filter(|merge_ref| !mask.is_some_and(|mask| mask[merge_ref.source.index()]))
+                .map(|merge_ref| MergeRoot {
+                    file: FileId::from_usize_unchecked(fi),
+                    source_section: merge_ref.source,
+                    target_section: merge_ref.target_section,
+                    offset: merge_ref.offset,
+                })
+                .collect()
+        })
+        .collect();
+    bald_parallel_write::par_flatten(per_file)
+}

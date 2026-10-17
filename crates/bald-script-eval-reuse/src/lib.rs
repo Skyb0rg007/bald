@@ -8,6 +8,7 @@ use serde_json::Value;
 use std::cell::{Cell, RefCell};
 #[derive(Serialize, Deserialize)]
 struct Read {
+    effects: usize,
     method: u8,
     name: Option<String>,
     section: Option<SectionRef>,
@@ -38,13 +39,9 @@ impl Trace<'_> {
         section: Option<&SectionRef>,
         value: T,
     ) -> T {
-        // The supplied Env's effect recording can affect subsequent reads.
-        // Keep those evaluations fresh; replay only a trailing effect sequence.
-        if !self.effects.borrow().is_empty() {
-            self.reusable.set(false);
-        }
         match serde_json::to_value(&value) {
             Ok(encoded) => self.reads.borrow_mut().push(Read {
+                effects: self.effects.borrow().len(),
                 method,
                 name: name.map(str::to_owned),
                 section: section.cloned(),
@@ -162,7 +159,7 @@ pub fn eval_in_section(
         return bald_script_expr::eval::eval_in_section(expression, env, section);
     };
     let mut key = Key::default();
-    key.bytes(b"script-expression-v1");
+    key.bytes(b"script-expression-v2");
     key.bytes(format!("{expression:?}").as_bytes());
     key.bytes(format!("{section:?}").as_bytes());
     key.word(env.dot());
@@ -172,16 +169,10 @@ pub fn eval_in_section(
     let key = key.finish();
     if let Some(bytes) = session.probe_plan("script-expressions", key)
         && let Ok(record) = serde_json::from_slice::<Record>(&bytes)
-        && record
-            .reads
-            .iter()
-            .all(|read| matches(read, env) == Some(true))
+        && validate(&record, env)
     {
-        for effect in record.effects {
-            match effect {
-                Effect::Relro(raw, rounded) => env.note_relro_end(raw, rounded),
-                Effect::Data(address, page) => env.note_data_segment(address, page),
-            }
+        for effect in &record.effects {
+            apply(effect, env);
         }
         session.accept_plan("script-expressions", key, bytes);
         return Ok(record.result);
@@ -193,7 +184,10 @@ pub fn eval_in_section(
         reusable: Cell::new(true),
     };
     let result = bald_script_expr::eval::eval_in_section(expression, &trace, section)?;
-    if trace.reusable.get() {
+    if trace.reusable.get()
+        && (trace.reads.borrow().iter().all(|r| r.effects == 0)
+            || env.effect_checkpoint().is_some())
+    {
         let record = Record {
             reads: trace.reads.into_inner(),
             effects: trace.effects.into_inner(),
@@ -205,3 +199,38 @@ pub fn eval_in_section(
     }
     Ok(result)
 }
+
+fn apply(effect: &Effect, env: &dyn Env) {
+    match *effect {
+        Effect::Relro(raw, rounded) => env.note_relro_end(raw, rounded),
+        Effect::Data(address, page) => env.note_data_segment(address, page),
+    }
+}
+fn validate(record: &Record, env: &dyn Env) -> bool {
+    let stateful = record.reads.iter().any(|r| r.effects != 0);
+    let restore = if stateful {
+        let Some(restore) = env.effect_checkpoint() else {
+            return false;
+        };
+        Some(restore)
+    } else {
+        None
+    };
+    let mut at = 0;
+    let valid = record.reads.iter().all(|read| {
+        if read.effects < at || read.effects > record.effects.len() {
+            return false;
+        }
+        for effect in &record.effects[at..read.effects] {
+            apply(effect, env);
+        }
+        at = read.effects;
+        matches(read, env) == Some(true)
+    });
+    if let Some(restore) = restore {
+        restore();
+    }
+    valid
+}
+#[cfg(test)]
+mod tests;

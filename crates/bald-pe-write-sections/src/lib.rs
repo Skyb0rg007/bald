@@ -53,7 +53,14 @@ pub fn plan_with_security_timed<'a>(
     } else {
         let definitions = gc
             .map(|options| {
-                gc::retain_reachable(objects, &comdat_info, &mut comdat_kept, options, phase)
+                gc::retain_reachable_reusing(
+                    objects,
+                    &comdat_info,
+                    &mut comdat_kept,
+                    options,
+                    phase,
+                    icf.reuse,
+                )
             })
             .transpose()?;
         if let Some((session, key)) = icf.reuse.zip(gc_key) {
@@ -77,13 +84,14 @@ pub fn plan_with_security_timed<'a>(
             true,
         );
         bald_pe_section_reuse::folds(icf.reuse, key, objects, || {
-            icf::fold(
+            icf::fold_reusing(
                 objects,
                 &comdat_info,
                 &comdat_kept,
                 definitions,
                 unique.as_deref(),
                 phase,
+                icf.reuse,
             )
         })
     } else {

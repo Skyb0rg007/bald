@@ -1,8 +1,5 @@
 //! Shared linker-script layout state and expression environment.
-
 use anyhow::Result;
-use rustc_hash::FxHashMap;
-
 use bald_elf_types::SHN_ABS;
 use bald_input_types::{FileRef, GlobalId, InputSectionId};
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
@@ -14,7 +11,7 @@ use bald_resolve_types::{Definition, Resolution};
 use bald_script_expr::eval::SymbolSection;
 use bald_script_expr::{AssignId, Env};
 use bald_script_sections::Sections;
-
+use rustc_hash::FxHashMap;
 /// One output section's addresses from the previous convergence pass.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -23,7 +20,6 @@ pub struct SectionSnapshot {
     load_address: u64,
     size: u64,
 }
-
 impl SectionSnapshot {
     pub const fn new(address: u64, load_address: u64, size: u64) -> Self {
         Self {
@@ -33,9 +29,7 @@ impl SectionSnapshot {
         }
     }
 }
-
 const _: [(); 24] = [(); std::mem::size_of::<SectionSnapshot>()];
-
 /// What a script measures of sections that hold nothing. GNU ld drops an
 /// empty output section without moving `.`, but `ADDR` and `ALIGNOF` still
 /// read the address and alignment it would have had.
@@ -49,7 +43,6 @@ pub struct EmptySections {
     /// (address, alignment) where the walk passed them.
     pub listed: FxHashMap<Vec<u8>, (u64, u64)>,
 }
-
 impl EmptySections {
     /// The always-made sections of `arch` (GNU ld 2.42's x86 backends).
     pub fn made(arch: bald_elf_types::Arch) -> &'static [(&'static [u8], u64)] {
@@ -71,13 +64,11 @@ impl EmptySections {
             _ => &[],
         }
     }
-
     fn made_align(&self, name: &str) -> Option<u64> {
         let made = self.made.iter().find(|(made, _)| *made == name.as_bytes());
         made.map(|&(_, align)| align)
     }
 }
-
 pub struct LayoutEnv<'a> {
     pub sc: &'a Sections,
     pub dot: u64,
@@ -122,7 +113,6 @@ pub struct LayoutEnv<'a> {
     pub page: u64,
     pub empty: &'a EmptySections,
 }
-
 /// The symbols a script assigned: their values, and the section ld gives
 /// each.
 #[derive(Clone, Copy)]
@@ -130,7 +120,6 @@ pub struct ScriptSymbols<'a> {
     pub values: &'a FxHashMap<Vec<u8>, u64>,
     pub sections: &'a FxHashMap<Vec<u8>, SymbolSection>,
 }
-
 /// A symbol defined by the link, as the script sees it.
 #[derive(Clone, Copy)]
 pub enum ObjSym {
@@ -161,7 +150,6 @@ pub enum ObjSym {
         val: u64,
     },
 }
-
 impl ObjSym {
     fn value(&self, outsecs: &[OutputSection]) -> u64 {
         match *self {
@@ -174,7 +162,6 @@ impl ObjSym {
         }
     }
 }
-
 /// Collect only COMMON symbols mentioned by the script, using their allocated
 /// offsets. Replacing scripts keep these relative to the replayed COMMON block;
 /// INSERT scripts already have final offsets within the output section.
@@ -214,7 +201,6 @@ pub fn add_common_symbols(
         }
     }
 }
-
 /// Keep COMMON expression values in step with the preceding replay pass.
 pub fn refresh_common_symbols(
     symbols: &mut FxHashMap<Vec<u8>, ObjSym>,
@@ -231,7 +217,6 @@ pub fn refresh_common_symbols(
         }
     }
 }
-
 /// Re-read every section-relative symbol's offset from the current
 /// placements. Cheap: the map holds only the names a script's expressions
 /// mention.
@@ -252,7 +237,6 @@ pub fn refresh_objsyms(objsyms: &mut FxHashMap<Vec<u8>, ObjSym>, placements: &[&
         }
     }
 }
-
 /// A `MEMORY` region while the walk is spending it.
 pub struct Region {
     pub name: String,
@@ -262,7 +246,6 @@ pub struct Region {
     /// overlap discovered at run time.
     pub cursor: u64,
 }
-
 /// Evaluate the constant ORIGIN and LENGTH expressions for every MEMORY
 /// region. Layout and late data-command emission must use the same checked
 /// representation: substituting zero here can silently place bytes at the
@@ -294,7 +277,6 @@ pub fn evaluate_memory_regions(sections: &Sections, page: u64) -> Result<Vec<Reg
     }
     Ok(regions)
 }
-
 /// What a MEMORY region's expressions see: constants, and the regions
 /// declared before it.
 struct RegionEnv<'a> {
@@ -302,7 +284,6 @@ struct RegionEnv<'a> {
     sections: &'a Sections,
     earlier: &'a [Region],
 }
-
 impl Env for RegionEnv<'_> {
     fn dot(&self) -> u64 {
         self.constants.dot()
@@ -329,7 +310,6 @@ impl Env for RegionEnv<'_> {
         self.constants.common_page_size()
     }
 }
-
 impl LayoutEnv<'_> {
     fn placed_section(&self, name: &str) -> Option<&OutputSection> {
         self.outsecs
@@ -341,6 +321,14 @@ impl LayoutEnv<'_> {
 }
 
 impl Env for LayoutEnv<'_> {
+    fn effect_checkpoint(&self) -> Option<Box<dyn FnOnce() + '_>> {
+        let (relro, data) = (self.relro_end.get(), self.dataseg.get());
+        Some(Box::new(move || {
+            self.relro_end.set(relro);
+            self.dataseg.set(data);
+        }))
+    }
+
     fn dot(&self) -> u64 {
         self.dot
     }

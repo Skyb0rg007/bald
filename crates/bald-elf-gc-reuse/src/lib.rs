@@ -22,6 +22,9 @@ pub struct Plan {
     key: [u8; 16],
 }
 impl Plan {
+    pub fn session(&self) -> &Session {
+        &self.session
+    }
     pub fn open(
         cache: CacheRead<'_>,
         files: &[FileRef<'_>],
@@ -157,7 +160,7 @@ impl Plan {
         }
         self.session.save();
         if stats {
-            self.session.report_phase("gc");
+            self.session.report_plans();
         }
     }
 }

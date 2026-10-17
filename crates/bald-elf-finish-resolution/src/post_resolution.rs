@@ -178,6 +178,7 @@ fn compute_icf(
         reuse.save();
         if options.stats {
             reuse.report_phase("icf-candidates");
+            reuse.report_plans();
         }
     }
     if options.print_sections {

@@ -1,0 +1,15 @@
+[package]
+name = "bald-wasm-gc-graph"
+version.workspace = true
+edition.workspace = true
+[dependencies]
+bald-incremental-graph = { path = "../bald-incremental-graph" }
+bald-relink-reuse = { path = "../bald-relink-reuse" }
+bald-wasm-gc-reuse = { path = "../bald-wasm-gc-reuse" }
+bald-wasm-object = { path = "../bald-wasm-object" }
+bald-wasm-definitions = { path = "../bald-wasm-definitions" }
+bald-wasm-resolution = { path = "../bald-wasm-resolution" }
+bald-wasm-values = { path = "../bald-wasm-values" }
+hashbrown.workspace = true
+[lints]
+workspace = true

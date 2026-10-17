@@ -9,6 +9,7 @@ use std::collections::BTreeMap;
 enum Source {
     Eager(usize),
     Member(usize),
+    Generated(usize, usize),
 }
 #[derive(Serialize, Deserialize)]
 struct ObjectState {
@@ -20,6 +21,8 @@ struct ObjectState {
 }
 #[derive(Serialize, Deserialize)]
 struct Record {
+    rounds: Vec<bald_wasm_lto::replay::Round>,
+    generated: Vec<Vec<[u8; 16]>>,
     objects: Vec<ObjectState>,
     active: Vec<bool>,
     definitions: Vec<(String, (usize, usize))>,
@@ -31,21 +34,22 @@ struct Record {
     stubs: BTreeMap<String, Vec<String>>,
 }
 fn key(input: &ResolvedInputs<'_, '_>) -> Option<[u8; 16]> {
-    // Code generation has its own compiler cache and must observe its current
-    // runtime and side-output requests before native closure can be retained.
-    if input.lto.dirty
-        || !input.lto.generated.is_empty()
-        || !input.lto.winning_bitcode.is_empty()
-        || input.lto.input_count() != 0
-        || input
-            .lazy
-            .iter()
-            .any(|m| bald_llvm_lto::is_bitcode(m.bytes))
-    {
+    if input.opts.lto_adapter.index_only {
         return None;
     }
     let mut key = Key::default();
-    key.bytes(b"wasm-native-archive-plan-v1");
+    key.bytes(b"wasm-archive-plan-v2");
+    for (name, bytes) in input.lto.raw_inputs() {
+        key.bytes(name.as_bytes());
+        key.bytes(bytes);
+    }
+    key.bytes(
+        format!(
+            "{:?}|{:?}",
+            input.bitcode_positions, input.library_positions
+        )
+        .as_bytes(),
+    );
     let opts = input.opts;
     key.bytes(
         format!(
@@ -143,112 +147,161 @@ fn apply(state: &ObjectState, object: &mut Object<'_>) {
     object.discarded_tags.clone_from(&state.tags);
 }
 pub fn run<'ctx, 'a>(mut input: ResolvedInputs<'ctx, 'a>) -> anyhow::Result<Option<Resolved<'a>>> {
-    let session = input.opts.replan.clone();
+    let session = input
+        .opts
+        .archive_order_reuse
+        .clone()
+        .or_else(|| input.opts.replan.clone());
     let key = session.as_deref().and_then(|_| key(&input));
-    if let Some((session, key)) = session.as_deref().zip(key)
-        && let Some(bytes) = session.probe_plan("archive-closure", key)
-        && let Ok(record) = serde_json::from_slice::<Record>(&bytes)
-    {
-        let valid_sources = record.objects.iter().all(|state| match state.source {
-            Source::Eager(index) => input
-                .objects
-                .get(index)
-                .is_some_and(|object| matches(state, object)),
-            Source::Member(index) => input.lazy.get(index).is_some(),
-        });
-        let references =
-            record
-                .definitions
-                .iter()
-                .map(|(_, r)| *r)
-                .chain(record.variants.values().flat_map(|v| {
+    'candidate: {
+        if let Some((session, key)) = session.as_deref().zip(key)
+            && let Some(bytes) = session.probe_plan("archive-closure", key)
+            && let Ok(record) = serde_json::from_slice::<Record>(&bytes)
+        {
+            let valid_sources = record.objects.iter().all(|state| match state.source {
+                Source::Eager(index) => input
+                    .objects
+                    .get(index)
+                    .is_some_and(|object| matches(state, object)),
+                Source::Member(index) => input.lazy.get(index).is_some(),
+                Source::Generated(round, index) => {
+                    record.generated.get(round).is_some_and(|r| index < r.len())
+                }
+            });
+            let references = record.definitions.iter().map(|(_, r)| *r).chain(
+                record.variants.values().flat_map(|v| {
                     std::iter::once(v.selected).chain(
                         v.stubs
                             .iter()
                             .flat_map(|(r, refs)| std::iter::once(*r).chain(refs.iter().copied())),
                     )
-                }));
-        if valid_sources
-            && record.active.len() == record.objects.len()
-            && references.clone().all(|r| r.0 < record.objects.len())
-        {
-            let mut members = Vec::with_capacity(record.objects.len());
-            for state in &record.objects {
-                members.push(match state.source {
-                    Source::Eager(_) => None,
-                    Source::Member(index) => {
-                        let member = &input.lazy[index];
-                        let mut object = bald_wasm_parse::parse::parse_for_link(
-                            input.opts,
-                            member.name.to_owned(),
-                            member.bytes,
-                        )?;
-                        object.lazy = true;
-                        Some(object)
-                    }
-                });
-            }
-            let object_at = |index: usize| match record.objects[index].source {
-                Source::Eager(eager) => &input.objects[eager],
-                Source::Member(_) => members[index].as_ref().unwrap(),
-            };
-            if record
-                .objects
-                .iter()
-                .enumerate()
-                .all(|(index, state)| matches(state, object_at(index)))
-                && references
-                    .clone()
-                    .all(|r| r.1 < object_at(r.0).symbols.len())
+                }),
+            );
+            if valid_sources
+                && record.active.len() == record.objects.len()
+                && references.clone().all(|r| r.0 < record.objects.len())
             {
-                let mut seen = std::collections::BTreeSet::new();
-                let unique = record.objects.iter().all(|state| match state.source {
-                    Source::Eager(index) => seen.insert(index),
-                    Source::Member(_) => true,
-                });
-                if unique {
-                    let mut eager: Vec<_> = std::mem::take(&mut input.objects)
-                        .into_iter()
-                        .map(Some)
-                        .collect();
-                    let objects: Vec<_> = record
-                        .objects
-                        .iter()
-                        .enumerate()
-                        .map(|(index, state)| {
-                            let mut object = match state.source {
-                                Source::Eager(i) => eager[i].take().unwrap(),
-                                Source::Member(_) => {
-                                    let object = members[index].take().unwrap();
-                                    bald_wasm_reports::reports::parsed(input.opts, &object);
-                                    object
-                                }
-                            };
-                            apply(state, &mut object);
-                            object
-                        })
-                        .collect();
-                    let mut definitions = Definitions::new();
-                    for (name, reference) in record.definitions {
-                        let name = input.storage.retain(name);
-                        definitions.insert(name.as_str(), reference);
+                let sources: Vec<_> = input
+                    .lto
+                    .raw_inputs()
+                    .chain(input.lazy.iter().map(|m| (m.name, m.bytes)))
+                    .collect();
+                let width = input.archive_pool.as_ref().map_or_else(
+                    || bald_pool::threads(input.environment, input.opts.threads),
+                    |p| p.current_num_threads(),
+                );
+                let mut generated = Vec::new();
+                for round in &record.rounds {
+                    generated.push(round.compile(
+                        input.opts,
+                        &sources,
+                        width,
+                        input.diagnostics,
+                    )?);
+                    input.timer.phase("wasm-lto-replay");
+                }
+                let digest = |bytes: &[u8]| {
+                    let mut key = Key::default();
+                    key.bytes(bytes);
+                    key.finish()
+                };
+                let valid = generated
+                    .iter()
+                    .map(|round| round.iter().map(|bytes| digest(bytes)).collect::<Vec<_>>())
+                    .collect::<Vec<_>>()
+                    == record.generated;
+                if !valid {
+                    break 'candidate;
+                }
+                let mut members = Vec::with_capacity(record.objects.len());
+                for state in &record.objects {
+                    members.push(match state.source {
+                        Source::Eager(_) => None,
+                        Source::Generated(round, index) => {
+                            let bytes = input
+                                .storage
+                                .retain(std::mem::take(&mut generated[round][index]));
+                            Some(bald_wasm_parse::parse::parse_for_link(
+                                input.opts,
+                                format!("<LTO object {index}>"),
+                                bytes,
+                            )?)
+                        }
+                        Source::Member(index) => {
+                            let member = &input.lazy[index];
+                            let mut object = bald_wasm_parse::parse::parse_for_link(
+                                input.opts,
+                                member.name.to_owned(),
+                                member.bytes,
+                            )?;
+                            object.lazy = true;
+                            Some(object)
+                        }
+                    });
+                }
+                let object_at = |index: usize| match record.objects[index].source {
+                    Source::Eager(eager) => &input.objects[eager],
+                    Source::Member(_) | Source::Generated(_, _) => members[index].as_ref().unwrap(),
+                };
+                if record
+                    .objects
+                    .iter()
+                    .enumerate()
+                    .all(|(index, state)| matches(state, object_at(index)))
+                    && references
+                        .clone()
+                        .all(|r| r.1 < object_at(r.0).symbols.len())
+                {
+                    let mut seen = std::collections::BTreeSet::new();
+                    let unique = record.objects.iter().all(|state| match state.source {
+                        Source::Eager(index) => seen.insert(index),
+                        Source::Member(_) | Source::Generated(_, _) => true,
+                    });
+                    if unique {
+                        let mut eager: Vec<_> = std::mem::take(&mut input.objects)
+                            .into_iter()
+                            .map(Some)
+                            .collect();
+                        let objects: Vec<_> = record
+                            .objects
+                            .iter()
+                            .enumerate()
+                            .map(|(index, state)| {
+                                let mut object = match state.source {
+                                    Source::Eager(i) => eager[i].take().unwrap(),
+                                    Source::Member(_) | Source::Generated(_, _) => {
+                                        let object = members[index].take().unwrap();
+                                        bald_wasm_reports::reports::parsed(input.opts, &object);
+                                        object
+                                    }
+                                };
+                                apply(state, &mut object);
+                                object
+                            })
+                            .collect();
+                        let mut definitions = Definitions::new();
+                        for (name, reference) in record.definitions {
+                            let name = input.storage.retain(name);
+                            definitions.insert(name.as_str(), reference);
+                        }
+                        session.accept_plan("archive-closure", key, bytes);
+                        input.timer.phase("wasm-archive-reuse");
+                        return Ok(Some(Resolved {
+                            lto_rounds: record.rounds,
+                            objects,
+                            active: record.active,
+                            archive_pool: input.archive_pool,
+                            defs: definitions,
+                            variants: record.variants,
+                            duplicate_warnings: record.warnings,
+                            extraction_rows: record.rows,
+                            roots: record.roots,
+                            wrapped: record.wrapped,
+                            stubs: record.stubs.into_iter().collect(),
+                            lazy: input.lazy,
+                            shared_definitions: input.shared_definitions,
+                        }));
                     }
-                    session.accept_plan("archive-closure", key, bytes);
-                    input.timer.phase("wasm-archive-reuse");
-                    return Ok(Some(Resolved {
-                        objects,
-                        active: record.active,
-                        archive_pool: input.archive_pool,
-                        defs: definitions,
-                        variants: record.variants,
-                        duplicate_warnings: record.warnings,
-                        extraction_rows: record.rows,
-                        roots: record.roots,
-                        wrapped: record.wrapped,
-                        stubs: record.stubs.into_iter().collect(),
-                        lazy: input.lazy,
-                        shared_definitions: input.shared_definitions,
-                    }));
                 }
             }
         }
@@ -268,6 +321,7 @@ pub fn run<'ctx, 'a>(mut input: ResolvedInputs<'ctx, 'a>) -> anyhow::Result<Opti
         && let Some(result) = &result
     {
         let mut used = std::collections::BTreeSet::new();
+        let mut used_generated = std::collections::BTreeSet::new();
         let states: Option<Vec<_>> = result
             .objects
             .iter()
@@ -275,16 +329,36 @@ pub fn run<'ctx, 'a>(mut input: ResolvedInputs<'ctx, 'a>) -> anyhow::Result<Opti
                 let matches = |(name, ptr, len): &(String, usize, usize)| {
                     *name == o.name && *ptr == o.file.as_ptr() as usize && *len == o.file.len()
                 };
-                let source = if let Some((index, _)) = eager
-                    .iter()
-                    .enumerate()
-                    .find(|(index, source)| !used.contains(index) && matches(source))
-                {
-                    used.insert(index);
-                    Source::Eager(index)
-                } else {
-                    Source::Member(lazy.iter().position(matches)?)
-                };
+                let source =
+                    if let Some((index, _)) = eager
+                        .iter()
+                        .enumerate()
+                        .find(|(index, source)| !used.contains(index) && matches(source))
+                    {
+                        used.insert(index);
+                        Source::Eager(index)
+                    } else {
+                        match lazy.iter().position(matches) {
+                            Some(i) => Source::Member(i),
+                            None => {
+                                let (r, i) = result.lto_rounds.iter().enumerate().find_map(
+                                    |(r, round)| {
+                                        round
+                                            .generated
+                                            .iter()
+                                            .enumerate()
+                                            .find(|(i, b)| {
+                                                !used_generated.contains(&(r, *i))
+                                                    && b.as_slice() == o.file
+                                            })
+                                            .map(|(i, _)| (r, i))
+                                    },
+                                )?;
+                                used_generated.insert((r, i));
+                                Source::Generated(r, i)
+                            }
+                        }
+                    };
                 Some(state(source, o))
             })
             .collect();
@@ -300,6 +374,21 @@ pub fn run<'ctx, 'a>(mut input: ResolvedInputs<'ctx, 'a>) -> anyhow::Result<Opti
             {
                 let variants = result.variants.clone();
                 let record = Record {
+                    rounds: result.lto_rounds.clone(),
+                    generated: result
+                        .lto_rounds
+                        .iter()
+                        .map(|r| {
+                            r.generated
+                                .iter()
+                                .map(|bytes| {
+                                    let mut k = Key::default();
+                                    k.bytes(bytes);
+                                    k.finish()
+                                })
+                                .collect()
+                        })
+                        .collect(),
                     objects,
                     active: result.active.clone(),
                     definitions,

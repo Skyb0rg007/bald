@@ -4,6 +4,8 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-incremental-graph = { path = "../bald-incremental-graph" }
+bald-relink-reuse = { path = "../bald-relink-reuse" }
 bald-macho-live-state = { path = "../bald-macho-live-state" }
 rayon.workspace = true
 bald-eh-frame-read = { path = "../bald-eh-frame-read" }

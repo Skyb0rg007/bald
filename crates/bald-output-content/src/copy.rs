@@ -122,9 +122,11 @@ impl<'link> JobWriter<'_, 'link> {
                 .reuse
                 .and_then(|r| r.key(job, source, &relaxed, self.layout, self.resolution));
             if let Some((reuse, identity)) = self.reuse.zip(identity)
-                && reuse.session.reuse(
+                && reuse.replay(
+                    job,
                     identity,
                     destination,
+                    self.layout,
                     !object.relas_for(section_index)?.is_empty(),
                 )
             {

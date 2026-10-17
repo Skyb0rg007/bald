@@ -233,7 +233,13 @@ pub fn walk<'ctx, 'a>(prepared: Prepared<'ctx, 'a>) -> Result<Live<'a>> {
             }
         }
     }
-    let gc_key = opts.replan.as_deref().map(|_| {
+    // Reachability proves its entire semantic graph independently of the
+    // image generation, which LTO deliberately vetoes for null-link reuse.
+    let graph_reuse = opts
+        .archive_order_reuse
+        .as_deref()
+        .or(opts.replan.as_deref());
+    let gc_key = graph_reuse.map(|_| {
         let mut bounds: Vec<_> = section_bounds.iter().collect();
         bounds.sort_by_key(|(name, _)| *name);
         let policy = format!(
@@ -253,14 +259,48 @@ pub fn walk<'ctx, 'a>(prepared: Prepared<'ctx, 'a>) -> Result<Live<'a>> {
             policy.as_bytes(),
         )
     });
-    let retained = opts
-        .replan
-        .as_deref()
+    let retained = graph_reuse
         .zip(gc_key)
         .and_then(|(session, key)| {
             bald_wasm_gc_reuse::load(session, key, &objects, dense_reachability)
+        })
+        .or_else(|| {
+            graph_reuse.and_then(|session| {
+                bald_wasm_gc_graph::compute(
+                    &objects,
+                    &defs,
+                    &active,
+                    synthetic_object,
+                    &section_bounds,
+                    &queue,
+                    &pending,
+                    bald_wasm_gc_reuse::Seeds {
+                        code: &live_code,
+                        data: &live_data,
+                        globals: &live_globals,
+                        tags: &live_tags,
+                    },
+                    dense_reachability,
+                    session,
+                )
+            })
         });
+
     let (mut live_symbols, promoted) = if let Some(retained) = retained {
+        if let Some((session, key)) = graph_reuse.zip(gc_key) {
+            bald_wasm_gc_reuse::record(
+                session,
+                key,
+                bald_wasm_gc_reuse::Seeds {
+                    code: &retained.code,
+                    data: &retained.data,
+                    globals: &retained.globals,
+                    tags: &retained.tags,
+                },
+                &retained.symbols,
+                &retained.promoted,
+            );
+        }
         live_code = retained.code;
         live_data = retained.data;
         live_globals = retained.globals;
@@ -389,7 +429,7 @@ pub fn walk<'ctx, 'a>(prepared: Prepared<'ctx, 'a>) -> Result<Live<'a>> {
                 break;
             }
         }
-        if let Some((session, key)) = opts.replan.as_deref().zip(gc_key) {
+        if let Some((session, key)) = graph_reuse.zip(gc_key) {
             bald_wasm_gc_reuse::record(
                 session,
                 key,

@@ -3,6 +3,8 @@ name = "bald-macho-live-state"
 version.workspace = true
 edition.workspace = true
 [dependencies]
+bald-macho-input = { path = "../bald-macho-input" }
+bald-macho-names = { path = "../bald-macho-names" }
 bald-macho-ids = { path = "../bald-macho-ids" }
 bald-ragged-table = { path = "../bald-ragged-table" }
 bald-relink-reuse = { path = "../bald-relink-reuse" }

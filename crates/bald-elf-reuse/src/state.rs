@@ -1,5 +1,5 @@
-//! Planned semantic dependencies for the complex ELF transformation families.
-//! Object instruction/data bodies are supplied by the individual chunk key.
+//! Explicit planned dependencies for one ELF section's transformations.
+use crate::scope::Scope;
 use bald_layout_types::{GotEntry, GotTarget};
 use bald_output_apply_types::RelocationLayout;
 use bald_relink_reuse::Key;
@@ -17,16 +17,10 @@ fn target(k: &mut Key, target: GotTarget) {
         }
     }
 }
-pub fn key(
-    l: RelocationLayout<'_, '_>,
-    r: &Resolution<'_>,
-    scope: Option<&crate::scope::Scope>,
-) -> [u8; 16] {
+pub fn key(l: RelocationLayout<'_, '_>, r: &Resolution<'_>, scope: &Scope) -> [u8; 16] {
     let mut k = Key::default();
-    k.bytes(b"elf-relocation-state-v2");
-    if let Some(scope) = scope {
-        k.bytes(&scope.metadata);
-    }
+    k.bytes(b"elf-relocation-state-v4");
+    k.bytes(&scope.metadata);
     for n in [
         l.arch as u64,
         l.got_addr,
@@ -46,98 +40,59 @@ pub fn key(
     }
     k.optional(l.gp_addr);
     k.bytes(format!("{:?}", l.arm).as_bytes());
-    k.word(l.outsecs.len() as u64);
-    for (index, s) in l
-        .outsecs
-        .iter()
-        .enumerate()
-        .filter(|(index, _)| scope.is_none_or(|s| s.outputs.contains(index)))
-    {
-        k.word(index as u64);
+    for &i in &scope.outputs {
+        let s = &l.outsecs[i];
+        k.word(i as u64);
         k.bytes(&s.name);
-        for n in [
-            s.addr,
-            s.lma,
-            s.offset,
-            s.size,
-            s.align,
-            s.flags,
-            s.sh_type as u64,
-        ] {
-            k.word(n);
-        }
-    }
-    k.word(l.placements.len() as u64);
-    for (file, places) in l.placements.iter().enumerate() {
-        k.word(places.len() as u64);
-        for (section, p) in places.iter().enumerate().filter(|(section, _)| {
-            scope.is_none_or(|s| {
-                s.sections
-                    .contains(&bald_input_types::InputSectionId::from_usize_unchecked(
-                        file, *section,
-                    ))
-            })
-        }) {
-            k.word(section as u64);
-            k.bytes(format!("{:?}", p.out_sec).as_bytes());
-            k.word(p.offset);
-            let id = bald_input_types::InputSectionId::from_usize_unchecked(file, section);
-            k.word(l.deletions.ranges(id).len() as u64);
-            for &(start, count) in l.deletions.ranges(id) {
-                k.word(start as u64);
-                k.word(count as u64);
-            }
-            if let Some(d) = l.deletions.section(id) {
-                k.word(d.register_rebases().len() as u64);
-                for &(offset, register) in d.register_rebases() {
-                    k.word(offset as u64);
-                    k.word(register as u64);
-                }
-            } else {
-                k.word(0);
-            }
-            if let Some(flip) = l.x86_jump_flips.get(&id) {
-                k.word(1);
-                k.word(flip.offset);
-                k.word(flip.target_info);
-                k.word(flip.target_addend as u64);
-            } else {
-                k.word(0);
+        k.word(s.addr);
+        // Stub classification observes extents; ordinary relocation arithmetic
+        // observes an output address, not unrelated successors' geometry.
+        if matches!(s.name.as_ref(), b".plt" | b".iplt" | b".igot") {
+            for n in [s.size, s.align, s.flags, s.sh_type as u64] {
+                k.word(n);
             }
         }
     }
-    k.word(l.values.len() as u64);
-    for (_, values) in l
-        .values
-        .iter()
-        .enumerate()
-        .filter(|(file, _)| scope.is_none_or(|s| s.file == *file))
-    {
-        k.word(values.len() as u64);
-        for value in *values {
-            k.optional(value.get());
+    for &id in &scope.sections {
+        let p = l.placements[id.file().index()][id.section().index()];
+        k.word(id.file().get() as u64);
+        k.word(id.section().get() as u64);
+        k.bytes(format!("{:?}", p.out_sec).as_bytes());
+        k.word(p.offset);
+        k.word(l.deletions.ranges(id).len() as u64);
+        for &(start, count) in l.deletions.ranges(id) {
+            k.word(start as u64);
+            k.word(count as u64);
+        }
+        if let Some(d) = l.deletions.section(id) {
+            k.word(d.register_rebases().len() as u64);
+            for &(offset, register) in d.register_rebases() {
+                k.word(offset as u64);
+                k.word(register as u64);
+            }
+        } else {
+            k.word(0);
+        }
+        if let Some(flip) = l.x86_jump_flips.get(&id) {
+            k.word(1);
+            k.word(flip.offset);
+            k.word(flip.target_info);
+            k.word(flip.target_addend as u64);
+        } else {
+            k.word(0);
         }
     }
-    k.word(l.merge_sym.len() as u64);
-    for (_, merged) in l
-        .merge_sym
-        .iter()
-        .enumerate()
-        .filter(|(file, _)| scope.is_none_or(|s| s.file == *file))
-    {
-        k.word(merged.len() as u64);
-        for &b in *merged {
-            k.word(b as u64);
+    for &i in &scope.symbols {
+        k.word(i as u64);
+        k.optional(l.values[scope.file][i].get());
+        k.word(l.merge_sym[scope.file][i] as u64);
+        if i >= l.files[scope.file].first_global {
+            k.word(r.file_globals[scope.file][i - l.files[scope.file].first_global].index() as u64);
         }
     }
-    k.word(l.merge.len() as u64);
-    for (index, map) in l
-        .merge
-        .iter()
-        .enumerate()
-        .filter(|(index, _)| scope.is_none_or(|s| s.merges.contains(index)))
-    {
-        k.word(index as u64);
+    for &i in &scope.merges {
+        let map = &l.merge[i];
+        k.word(i as u64);
         k.word(map.outsec.index() as u64);
         k.word(map.fragment_count() as u64);
         for f in map.fragments() {
@@ -146,52 +101,53 @@ pub fn key(
             }
         }
     }
-    k.word(l.got.size);
-    k.word(l.got.word);
-    k.word(l.got.entries.len() as u64);
-    for &(entry, offset) in &l.got.entries {
-        let (kind, t) = match entry {
-            GotEntry::Addr(t) => (0, Some(t)),
-            GotEntry::TpOff(t) => (1, Some(t)),
-            GotEntry::NegTpOff(t) => (2, Some(t)),
-            GotEntry::TlsIndex(t) => (3, Some(t)),
-            GotEntry::TlsLdIndex => (4, None),
-            GotEntry::TlsDesc(t) => (5, Some(t)),
-        };
-        k.word(kind);
-        if let Some(t) = t {
-            target(&mut k, t);
-        }
-        k.word(offset);
-    }
-    k.word(l.got_addr_off_global.len() as u64);
-    for (index, off) in l
-        .got_addr_off_global
+    let targets: Vec<_> = scope
+        .globals
         .iter()
-        .enumerate()
-        .filter(|(index, _)| scope.is_none_or(|s| s.globals.contains(index)))
-    {
-        k.word(index as u64);
-        k.optional(off.map(|o| o.get() as u64));
-    }
-    k.word(l.iplt.keys.len() as u64);
-    for &t in &l.iplt.keys {
+        .map(|&g| GotTarget::Global(bald_input_types::GlobalId::from_usize_unchecked(g)))
+        .chain(
+            scope
+                .symbols
+                .iter()
+                .filter(|&&i| i < l.files[scope.file].first_global)
+                .map(|&i| {
+                    GotTarget::Local(
+                        bald_input_types::FileId::from_usize_unchecked(scope.file),
+                        bald_input_types::SymbolId::from_usize_unchecked(i),
+                    )
+                }),
+        )
+        .collect();
+    k.optional(l.got.offsets.get(&GotEntry::TlsLdIndex).copied());
+    for t in targets {
         target(&mut k, t);
-    }
-    k.word(l.iplt_resolvers.len() as u64);
-    for &address in l.iplt_resolvers {
-        k.word(address);
+        for kind in [
+            GotEntry::Addr as fn(_) -> _,
+            GotEntry::TpOff,
+            GotEntry::NegTpOff,
+            GotEntry::TlsIndex,
+            GotEntry::TlsDesc,
+        ] {
+            k.optional(l.got.offsets.get(&kind(t)).copied());
+        }
+        let slot = l.iplt.slots.get(&t).map(|s| s.index());
+        k.optional(slot.map(|s| s as u64));
+        k.optional(slot.and_then(|s| l.iplt_resolvers.get(s).copied()));
     }
     k.word(l.dynamic.is_some() as u64);
     if let Some(d) = l.dynamic {
-        k.word(d.shared as u64);
-        k.word(d.loader as u64);
-        k.word(d.plt_header_size);
-        k.word(d.plt_entry_size);
+        for n in [
+            d.shared as u64,
+            d.loader as u64,
+            d.plt_header_size,
+            d.plt_entry_size,
+        ] {
+            k.word(n);
+        }
         k.optional(d.plt_sec.map(|s| s.index() as u64));
-        for global in (0..r.globals.len()).filter(|id| scope.is_none_or(|s| s.globals.contains(id)))
-        {
-            let id = bald_input_types::GlobalId::from_usize_unchecked(global);
+        for &g in &scope.globals {
+            let id = bald_input_types::GlobalId::from_usize_unchecked(g);
+            k.word(g as u64);
             k.word(d.preemptible.contains(&id) as u64);
             k.optional(d.plt_addr(l.outsecs, id));
         }
@@ -199,51 +155,41 @@ pub fn key(
     k.word(l.unapplied.is_some() as u64);
     if let Some(u) = l.unapplied {
         k.word(u.relr as u64);
-        k.bytes(format!("{:?}", u.abs64_sites).as_bytes());
-        k.bytes(format!("{:?}", u.glob_dat).as_bytes());
+        for site in u.abs64_sites[scope.file]
+            .iter()
+            .filter(|site| site.section() == scope.section.section())
+        {
+            k.word(site.relocation().index() as u64);
+        }
     }
-    k.word(l.branch_routes.is_some() as u64);
-    if let Some(routes) = l.branch_routes {
-        k.bytes(format!("{:?}", routes.dependencies()).as_bytes());
+    // Shared branch-target canonicalization is consulted by allocated x86/A64
+    // calls. ELFv1 descriptors and debug twins have no dependency on this map.
+    if matches!(
+        l.arch,
+        bald_elf_types::Arch::X86_64
+            | bald_elf_types::Arch::Aarch64
+            | bald_elf_types::Arch::Aarch64Be
+    ) && l.files[scope.file].sections[scope.section.section().index()].sh_flags
+        & bald_elf_types::SHF_ALLOC
+        != 0
+    {
+        k.word(l.branch_routes.is_some() as u64);
+        if let Some(routes) = l.branch_routes {
+            k.bytes(format!("{:?}", routes.dependencies()).as_bytes());
+        }
     }
-    k.bytes(format!("{:?}", l.veneer_route.dependencies()).as_bytes());
-    k.word(l.dead_reloc.len() as u64);
     for (name, value) in l.dead_reloc {
         k.bytes(name.as_bytes());
         k.word(*value);
     }
-    for (index, &flags) in l
-        .global_flags
-        .iter()
-        .enumerate()
-        .filter(|(index, _)| scope.is_none_or(|s| s.globals.contains(index)))
-    {
-        k.word(index as u64);
-        k.word(flags as u64);
-    }
-    k.word(r.globals.len() as u64);
-    for (index, g) in r
-        .globals
-        .iter()
-        .enumerate()
-        .filter(|(index, _)| scope.is_none_or(|s| s.globals.contains(index)))
-    {
-        k.word(index as u64);
+    for &i in &scope.globals {
+        k.word(i as u64);
+        k.word(l.global_flags[i] as u64);
+        k.optional(l.got_addr_off_global[i].map(|o| o.get() as u64));
+        let g = &r.globals[i];
         k.bytes(g.name);
         k.bytes(format!("{:?}", g.def).as_bytes());
         k.optional(g.value.get());
-    }
-    k.word(r.file_globals.len() as u64);
-    for (_, globals) in r
-        .file_globals
-        .iter()
-        .enumerate()
-        .filter(|(file, _)| scope.is_none_or(|s| s.file == *file))
-    {
-        k.word(globals.len() as u64);
-        for g in globals.iter() {
-            k.word(g.index() as u64);
-        }
     }
     k.finish()
 }

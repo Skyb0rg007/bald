@@ -172,6 +172,7 @@ fn link_inner(
         && !macho_args.no_pie
         && !trace
         && !why_load
+        && macho_args.why_live.is_empty()
     {
         let verdict = cached_foreign_relink(input_context.cache_read(), inputs);
         // A renamed input the debug map names needs its new path there, as
@@ -565,7 +566,8 @@ fn link_inner(
         || macho_args.dependency_info.is_some()
         || macho_args.warn_unused_dylibs
         || macho_args.warn_duplicate_libraries
-        || macho_args.oso_prefix.is_some();
+        || macho_args.oso_prefix.is_some()
+        || !macho_args.why_live.is_empty();
     let mut options = MachoOpts {
         replan: bald_relink_reuse::Session::open_derived(input_context.cache_read(), "macho"),
         #[cfg(unix)]

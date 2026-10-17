@@ -4,6 +4,14 @@ use bald_icf_types::{Cand, FdeRef, Target, fde_identity_end, h, merge_fragment};
 use bald_input_types::{FileRef, ObjectFile, SectionId};
 
 pub fn refine_classes(files: &[FileRef], candidates: &[Option<Cand>], arch: Arch) -> Vec<u32> {
+    refine_classes_reusing(files, candidates, arch, None)
+}
+pub fn refine_classes_reusing(
+    files: &[FileRef],
+    candidates: &[Option<Cand>],
+    arch: Arch,
+    reuse: Option<&bald_relink_reuse::Session>,
+) -> Vec<u32> {
     // First compare actual bytes, relocation metadata and stable targets.
     // Candidate references start in one coarse class and are split below.
     let coarse = vec![0; candidates.len()];
@@ -18,7 +26,7 @@ pub fn refine_classes(files: &[FileRef], candidates: &[Option<Cand>], arch: Arch
                 }
         },
     );
-    bald_icf_partition::refine_classes(
+    bald_icf_partition::retained::refine(
         initial,
         |i| {
             candidates[i]
@@ -49,6 +57,8 @@ pub fn refine_classes(files: &[FileRef], candidates: &[Option<Cand>], arch: Arch
             }),
             _ => a == b,
         },
+        reuse,
+        "elf-icf-components",
     )
 }
 

@@ -1,5 +1,5 @@
 //! The input/definition sections and output regions this object's relocation
-//! stream can observe. Nonallocated COMDAT twins retain the broad proof.
+//! stream can observe, including COMDAT twins and ELFv1 descriptors.
 use bald_input_types::InputSectionId;
 use bald_output_apply_types::{Job, RelocationLayout};
 use bald_relink_reuse::Key;
@@ -7,6 +7,8 @@ use bald_resolve_types::{Definition, Resolution};
 use std::collections::BTreeSet;
 pub struct Scope {
     pub file: usize,
+    pub section: InputSectionId,
+    pub symbols: BTreeSet<usize>,
     pub sections: BTreeSet<InputSectionId>,
     pub outputs: BTreeSet<usize>,
     pub merges: BTreeSet<usize>,
@@ -19,36 +21,129 @@ impl Scope {
         let object = l.files.get(file)?;
         let mut scope = Self {
             file,
+            section: job.section,
+            symbols: BTreeSet::new(),
             sections: BTreeSet::new(),
             outputs: BTreeSet::new(),
             merges: BTreeSet::new(),
             globals: BTreeSet::new(),
             metadata: [0; 16],
         };
-        // Some architectures read an auxiliary section, e.g. PPC32 .got2,
-        // and SPARC TLS sequences read a symbol not named by their relocation.
-        // Retain this object's complete symbol/placement dependency set.
-        for section in 0..object.sections.len() {
+        scope.sections.insert(job.section);
+        for rela in object.relas_for(job.section.section().index()).ok()? {
+            scope.symbols.insert(rela.sym() as usize);
+        }
+        if let Some(flip) = l.x86_jump_flips.get(&job.section) {
+            scope.symbols.insert((flip.target_info >> 32) as usize);
+        }
+        if l.arch == bald_elf_types::Arch::Sparc64
+            && let Some(i) = object
+                .symbols
+                .iter()
+                .position(|s| object.sym_name(s) == b"__tls_get_addr")
+        {
+            scope.symbols.insert(i);
+        }
+        // PPC32 inline PLT arithmetic reads the object's .got2 placement.
+        if let Some(i) = object
+            .sections
+            .iter()
+            .position(|s| object.section_name(s) == b".got2")
+        {
             scope
                 .sections
-                .insert(InputSectionId::from_usize_unchecked(file, section));
+                .insert(InputSectionId::from_usize_unchecked(file, i));
         }
-        for global in l
-            .files
-            .get(file)
-            .and_then(|_| r.file_globals.get(file))?
-            .iter()
-        {
-            scope.globals.insert(global.index());
-            if let Definition::Section(symbol) = r.globals.get(global.index())?.def
-                && let Some(section) = l
-                    .files
-                    .get(symbol.file.index())?
-                    .sym_real_section(symbol.sym.index())
-            {
+        for &symbol in &scope.symbols {
+            if let Some(section) = object.sym_real_section(symbol) {
                 scope
                     .sections
-                    .insert(InputSectionId::new(symbol.file, section));
+                    .insert(InputSectionId::from_usize_unchecked(file, section.index()));
+            }
+            if let Some(index) = symbol.checked_sub(object.first_global) {
+                let global = *r.file_globals.get(file)?.get(index)?;
+                scope.globals.insert(global.index());
+                if let Definition::Section(def) = r.globals.get(global.index())?.def
+                    && let Some(section) = l
+                        .files
+                        .get(def.file.index())?
+                        .sym_real_section(def.sym.index())
+                {
+                    scope
+                        .sections
+                        .insert(InputSectionId::new(def.file, section));
+                }
+            }
+        }
+        let mut special = Key::default();
+        for rela in object.relas_for(job.section.section().index()).ok()? {
+            for off in [rela.r_offset, l.deletions.remap(job.section, rela.r_offset)] {
+                special.optional(l.veneer_route.get_at(job.addr.checked_add(off)?, || {
+                    job.output.start() as u64 + off
+                }));
+            }
+        }
+
+        if object.sections[job.section.section().index()].sh_flags & bald_elf_types::SHF_ALLOC == 0
+        {
+            let twins = l.debug_twins.get_or_init(|| {
+                bald_comdat_twins::twins(
+                    l.files,
+                    |o, i| {
+                        o.sections[i].sh_type == bald_elf_types::SHT_PROGBITS
+                            && o.sections[i].sh_flags & bald_elf_types::SHF_ALLOC == 0
+                    },
+                    |f, s| {
+                        l.placements[f]
+                            .get(s)
+                            .is_none_or(|p| p.out_sec == bald_layout_placement::DROPPED)
+                    },
+                )
+            });
+            let own: Vec<_> = scope.sections.iter().copied().collect();
+            for section in own {
+                special.word(section.section().get() as u64);
+                let twin = twins.get(&section);
+                special.word(u64::from(twin.is_some()));
+                if let Some(&twin) = twin {
+                    special.word(twin.file().get() as u64);
+                    special.word(twin.section().get() as u64);
+                    scope.sections.insert(twin);
+                }
+            }
+        }
+        if l.arch == bald_elf_types::Arch::Ppc64V1 {
+            let calls = bald_ppc64_calls::Calls::new(
+                r,
+                l.values,
+                l.global_flags,
+                l.shared,
+                l.outsecs,
+                None,
+                true,
+            )
+            .with_files(l.files);
+            for rela in object.relas_for(job.section.section().index()).ok()? {
+                if !matches!(
+                    rela.rtype(),
+                    bald_elf_ppc64::R_PPC64_REL24 | bald_elf_ppc64::R_PPC64_REL24_NOTOC
+                ) {
+                    continue;
+                }
+                // Match the call planner's actual cross-object descriptor read.
+                // Errors are deliberately re-evaluated by the current applier.
+                special.optional(
+                    calls
+                        .code_address(file, object, rela.sym() as usize, rela.r_addend)
+                        .ok()?,
+                );
+            }
+        }
+        if l.arch.is_ppc64() {
+            for (i, output) in l.outsecs.iter().enumerate() {
+                if matches!(output.name.as_ref(), b".igot" | b".iplt") {
+                    scope.outputs.insert(i);
+                }
             }
         }
         for &section in &scope.sections {
@@ -69,27 +164,43 @@ impl Scope {
             scope.outputs.insert(output.index());
         }
         let mut metadata = Key::default();
-        metadata.bytes(b"elf-object-dependencies-v1");
+        metadata.bytes(b"elf-object-dependencies-v2");
+        metadata.bytes(&special.finish());
         metadata.word(file as u64);
         metadata.word(object.e_machine as u64);
         metadata.word(object.e_flags as u64);
         metadata.word(u64::from(object.elf32));
         metadata.word(u64::from(object.big_endian));
-        metadata.bytes(bytemuck::cast_slice(object.symbols));
-        metadata.bytes(object.strtab);
-        metadata.bytes(bytemuck::cast_slice(object.sections));
-        metadata.bytes(object.shstrtab);
-        for symbol in 0..object.symbols.len() {
-            metadata.optional(object.sym_real_section(symbol).map(|s| s.index() as u64));
+        for &index in &scope.symbols {
+            let symbol = object.symbols.get(index)?;
+            metadata.word(index as u64);
+            metadata.bytes(object.sym_name(symbol));
+            for word in [
+                symbol.st_value,
+                symbol.st_size,
+                symbol.st_info as u64,
+                symbol.st_other as u64,
+                symbol.st_shndx as u64,
+            ] {
+                metadata.word(word);
+            }
+            metadata.optional(object.sym_real_section(index).map(|s| s.index() as u64));
         }
         for section in &scope.sections {
             let object = l.files.get(section.file().index())?;
             let index = section.section().index();
             metadata.word(section.file().get() as u64);
             metadata.word(section.section().get() as u64);
-            metadata.bytes(bytemuck::bytes_of(object.sections.get(index)?));
-            // Only ELFv1 descriptors can read another section's content;
-            // that architecture retains the broad dependency proof.
+            let section = object.sections.get(index)?;
+            metadata.bytes(object.section_name(section));
+            for word in [
+                section.sh_type as u64,
+                section.sh_flags,
+                section.sh_size,
+                section.sh_addralign,
+            ] {
+                metadata.word(word);
+            }
         }
         for &index in &scope.globals {
             if let Definition::Section(symbol) = r.globals.get(index)?.def {
@@ -102,7 +213,6 @@ impl Scope {
                 );
             }
         }
-        metadata.word(u64::from(l.deletions.is_empty()));
         scope.metadata = metadata.finish();
         Some(scope)
     }

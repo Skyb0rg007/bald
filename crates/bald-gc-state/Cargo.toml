@@ -1,0 +1,12 @@
+[package]
+name = "bald-gc-state"
+version.workspace = true
+edition.workspace = true
+[dependencies]
+bald-layout-merge-types = { path = "../bald-layout-merge-types" }
+bald-parallel-write = { path = "../bald-parallel-write" }
+rayon.workspace = true
+bald-gc-pre = { path = "../bald-gc-pre" }
+bald-input-types = { path = "../bald-input-types" }
+[lints]
+workspace = true

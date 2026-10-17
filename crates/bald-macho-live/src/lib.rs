@@ -1,46 +1,26 @@
 //! Dead-strip reachability for Mach-O atoms.
-
 mod graph;
+mod incremental;
 mod roots;
 mod unwind;
-
 use bald_macho_ids::AtomId;
 use bald_macho_input::MachoObject;
+use bald_macho_live_state::LiveSections;
+use bald_macho_live_state::index::names as index_names;
 use bald_macho_names::{NameTable, ObjectNames};
 use bald_ragged_table::RaggedTable;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-
-use bald_macho_live_state::LiveSections;
-
 pub fn compute(
     objects: &[MachoObject],
     root_candidates: &[&[u8]],
     keep_all_globals: bool,
 ) -> LiveSections {
     let (names, object_names) = index_names(objects);
-    compute_with_names(
-        objects,
-        root_candidates,
-        keep_all_globals,
-        &names,
-        &object_names,
-    )
-}
-
-/// Use the link's existing name index. Atom splitting may change section
-/// identities, but the index must still describe these objects' symbol lists.
-fn compute_with_names(
-    objects: &[MachoObject],
-    root_candidates: &[&[u8]],
-    keep_all_globals: bool,
-    names: &NameTable,
-    object_names: &ObjectNames,
-) -> LiveSections {
     compute_with_edges(
         objects,
         root_candidates,
         keep_all_globals,
-        (names, object_names),
+        (&names, &object_names),
         unwind_edges(objects),
         false,
     )
@@ -49,12 +29,10 @@ fn compute_with_names(
 /// The unwind-table edges liveness adds to relocations: each function keeps
 /// its LSDA. They need no names, so a caller may build them early.
 pub struct UnwindEdges(RaggedTable<Vec<AtomId>>);
-
 /// Build `UnwindEdges` for the objects' current (split) atoms.
 pub fn unwind_edges(objects: &[MachoObject]) -> UnwindEdges {
     UnwindEdges(graph::unwind_edges(objects))
 }
-
 /// `compute_with_names`, with `edges` from `unwind_edges` of these objects.
 pub fn compute_with_edges(
     objects: &[MachoObject],
@@ -63,6 +41,25 @@ pub fn compute_with_edges(
     (names, object_names): (&NameTable, &ObjectNames),
     UnwindEdges(edges): UnwindEdges,
     record_parents: bool,
+) -> LiveSections {
+    compute_reusing(
+        objects,
+        root_candidates,
+        keep_all_globals,
+        (names, object_names),
+        UnwindEdges(edges),
+        record_parents,
+        None,
+    )
+}
+pub fn compute_reusing(
+    objects: &[MachoObject],
+    root_candidates: &[&[u8]],
+    keep_all_globals: bool,
+    (names, object_names): (&NameTable, &ObjectNames),
+    UnwindEdges(edges): UnwindEdges,
+    record_parents: bool,
+    reuse: Option<&bald_relink_reuse::Session>,
 ) -> LiveSections {
     let definitions = graph::definitions(objects, object_names, names.len());
     let roots = roots::collect(
@@ -79,17 +76,30 @@ pub fn compute_with_edges(
             taken[name.index()].store(true, Ordering::Relaxed);
         }
     }
-    let mut live = reachable(
-        objects,
-        object_names,
-        &graph::Taken {
-            definitions: &definitions,
-            taken: Some(&taken),
-        },
-        &edges,
-        roots,
-        record_parents,
-    );
+    let mut live = if let Some(session) = reuse {
+        incremental::compute(
+            objects,
+            object_names,
+            &definitions,
+            &edges,
+            &roots,
+            &taken,
+            record_parents,
+            session,
+        )
+    } else {
+        reachable(
+            objects,
+            object_names,
+            &graph::Taken {
+                definitions: &definitions,
+                taken: Some(&taken),
+            },
+            &edges,
+            roots,
+            record_parents,
+        )
+    };
     live.names = (!keep_all_globals).then(|| {
         taken
             .iter()
@@ -98,27 +108,9 @@ pub fn compute_with_edges(
     });
     live
 }
-
-fn index_names(objects: &[MachoObject]) -> (NameTable<'static>, ObjectNames) {
-    let mut names = NameTable::default();
-    let mut object_names = ObjectNames::with_capacity(
-        objects.len(),
-        objects.iter().map(|object| object.symbols.len()).sum(),
-    );
-    for object in objects {
-        object_names.start_object();
-        for symbol in &object.symbols {
-            object_names.push(names.intern_unchecked(object.sym_name(symbol)));
-        }
-    }
-    object_names.finish();
-    (names, object_names)
-}
-
 fn not_taken(names: usize) -> Vec<AtomicBool> {
     (0..names).map(|_| AtomicBool::new(false)).collect()
 }
-
 /// Everything reachable from `roots`, a level at a time. The set does not
 /// depend on the order atoms are visited in, so each level's atoms find
 /// their dependencies in parallel, claiming atoms and names atomically.
@@ -206,7 +198,6 @@ fn reachable(
         }),
     }
 }
-
 #[cfg(test)]
 #[path = "../tests/unit/live.rs"]
 mod tests;

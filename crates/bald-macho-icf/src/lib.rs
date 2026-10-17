@@ -67,7 +67,11 @@ pub fn compute_reusing(
         session.accept_plan("icf", key, bytes);
         return folds;
     }
-    let folds = compute(objects, mode, names);
+    let folds = if let Some(candidates) = bald_macho_icf_candidates::build(objects, names, mode) {
+        bald_macho_icf_refine::fold_reusing(objects, candidates, reuse)
+    } else {
+        Folds::default()
+    };
     let mut rows: Vec<_> = folds
         .iter()
         .map(|(a, b)| {
