@@ -199,6 +199,13 @@ pub fn patch(
                     .into());
                 }
                 if !imports.is_empty() {
+                    bald_macho_incr_changed::check_archive_imports(
+                        request.context,
+                        &snapshot,
+                        changes,
+                        &archives,
+                        &imports,
+                    )?;
                     let optional = if header_flags & 0x80 == 0 {
                         state
                             .imports()
@@ -294,6 +301,20 @@ pub fn patch(
                 }
             }
         }
+    }
+    let newly_used: Vec<String> = uses
+        .iter()
+        .filter(|(index, (delta, _))| *delta > 0 && state.import_users(**index) == 0)
+        .map(|(&index, _)| state.import_at(index).name.to_owned())
+        .collect();
+    if !newly_used.is_empty() {
+        bald_macho_incr_changed::check_archive_imports(
+            request.context,
+            &snapshot,
+            changes,
+            &archives,
+            &newly_used,
+        )?;
     }
     for (&import, &(delta, strong_delta)) in &uses {
         if state.has_weak_import_refs {
@@ -590,6 +611,8 @@ fn update_snapshot(
                     MemberRecord {
                         name: member.name.clone(),
                         content: member.content,
+                        loading: member.loading,
+                        providers: member.providers.clone(),
                         kind,
                     }
                 })

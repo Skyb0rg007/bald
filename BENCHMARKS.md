@@ -29,6 +29,9 @@ in their runbooks under [scripts/](scripts/README.md).
 
 - Invoke each linker directly. Compiler-driver discovery and setup are outside
   the timed interval; linker-controlled LTO plugin and backend work is inside.
+  Prepare a small ready/go launcher before starting the clock. Replacing an
+  inherited Python driver image inside the sample adds driver-heap-dependent
+  work; the canonical runner shares `bench_exec.launch` to avoid that cost.
 - Cold links use a fresh output and `BALD_CACHE=0`. Warm null or patch relinks
   are a separate capability and never appear in a cold-link comparison.
 - Headline links read warm inputs. Any change to input mapping, advice,
@@ -138,46 +141,47 @@ PGO-trained and eight held out (C++ release with function sections, Rust
 release, shared-library, custom-output-section and archive-extraction cases).
 The custom-section row keeps 12,288 distinct allocated sections with GC
 disabled for every linker. Every row is a cold full link, fresh output on
-the checkout's disk (ext4; runs before 2026-10-07 used tmpfs), `BALD_CACHE=0`,
+the checkout's disk (ext4 on reference hosts, disk-backed OverlayFS on cloud;
+runs before 2026-10-07 used tmpfs), `BALD_CACHE=0`,
 warm inputs. Five representative workloads also record
 native-default thread policy and 1/4/all-CPU scaling as diagnostics. There is
 no incremental comparison because no rival has a compatible incremental mode.
 
-The [2026-10-17 cloud recovery check](scripts/results/archive-recovery-2026-10-17-cloud/followup/scorecard.md)
+The [2026-10-17 corrected-launcher check](scripts/results/archive100-launcher-2026-10-17/README.md)
 completed the full plain-build matrix on EPYC 9V74 (five visible CPUs,
 four-CPU quota, 16 GiB RAM, disk-backed OverlayFS). Its measured source is
-`0483a1464`: 27 individual wins, one inconclusive case (archive-100/Wild),
-and no individual losses. Correcting the scorecard's former raw-p-value,
-separate-direction family calculation establishes **14 suite-wide wins,
-zero losses, 14 not established**. Raw and corrected reports are retained;
-historical family labels need reanalysis before comparison with this method.
+`4f5bcab62`: **28 individual wins**, zero individual losses. Archive-100 now
+qualifies individually against Wild at **1.168 [1.061, 1.286]**, and against
+Mold at **1.615 [1.493, 1.747]** (96.5% intervals). The joint, look-adjusted
+suite calculation establishes **10 wins, zero losses, 18 not established**;
+archive-100/Wild is not established under that stricter suite adjustment.
 
 | Population | Wild/Bald | Mold/Bald |
 | --- | ---: | ---: |
-| Trained (6) | 1.726 [1.627, 1.833] | 1.968 [1.877, 2.060] |
-| Held out (8) | 1.532 [1.474, 1.596] | 1.815 [1.762, 1.871] |
+| Trained (6) | 1.683 [1.594, 1.765] | 2.036 [1.912, 2.159] |
+| Held out (8) | 1.584 [1.513, 1.674] | 1.966 [1.898, 2.035] |
 
 These are equal-workload geomeans with 95% conditional run-noise intervals.
-Overall point ratios across all 14 are 1.613 versus Wild and 1.879 versus
+Overall point ratios across all 14 are 1.625 versus Wild and 1.995 versus
 Mold. This is one cloud-host scorecard, not qualification of all 84 Mold
-README cells or of a later integrated main build. The linked record retains
-the independently accepted archive source fix and the cancelled follow-up
-confirmation without treating its partial samples as accepted evidence.
+README cells or of a later integrated main build. The accepted change corrects
+benchmark accounting; no new Rust optimization from these follow-ups was retained.
 
-The [archive-100 follow-up screen](scripts/results/archive100-sparse-screen-2026-10-17/README.md)
-rejected two further runtime experiments. Its one unchanged canonical run of
-the sparse-resolution prototype still left archive-100/Wild inconclusive at
-1.085 [0.970, 1.213]. Neither its noisy identical-copy controls nor its small
-instruction-count reduction established a source latency improvement. The
-prototype was restored out of the tree; its scorecard is not a main-build
-ranking.
+Earlier canonical runs replaced the Python driver image inside the timed
+interval. Their absolute times include that driver work and are not directly
+comparable with the corrected small-launcher method. A same-binary diagnostic
+and a failing-then-passing heap-boundary regression test are in the linked record.
+Historical family labels also need selected-look and joint-direction reanalysis.
+The earlier [recovery record](scripts/results/archive-recovery-2026-10-17-cloud/followup/README.md)
+and [rejected sparse-resolution screen](scripts/results/archive100-sparse-screen-2026-10-17/README.md)
+remain available with their original source, controls and protocol limits.
 
 Wild `6a992814`, Reld `f9ca82ac` and Mold 3.0.0 `8de38c35` (all PGO; Mold
 with its default mimalloc and no LTO), against the PGO build of `2c2b86da` on
 the EPYC (2026-10-09) and of `35949f297` on the i9 (2026-10-07, the first
 scorecard on ext4 and under the current statistics). One session per host.
-Bald wins all 42 headline comparisons on both hosts, individually and after
-Holm adjustment:
+Those archived runs reported 42 headline wins on each host, individually and
+under their then-current Holm adjustment:
 
 | Host | Population | `Wild/Bald` | `Reld/Bald` | `Mold/Bald` |
 |---|---|---:|---:|---:|

@@ -1,6 +1,7 @@
 //! Build a [`Snapshot`] from a finished link.
 
 use crate::fingerprint::{content, plain, structure, supported, window_bytes};
+use crate::providers::Providers;
 use crate::{
     AtomRecord, FileRecord, MemberKind, MemberRecord, ObjectRecord, SectionRecord, Snapshot,
 };
@@ -98,6 +99,7 @@ pub fn record(uuid: [u8; 16], files: &[InputFile<'_>], linked: &PatchSource<'_>)
         .flat_map(|(&atom, &representative)| [atom, representative])
         .collect();
     let member = |name: &str, member: String, data: &[u8]| -> MemberRecord {
+        let mut providers = Providers::default();
         let kind = match by_name.get(name) {
             Some(&Some(index)) => MemberKind::Linked(object_record(index, linked, &folded)),
             // One input name cannot identify multiple output contributions.
@@ -107,12 +109,14 @@ pub fn record(uuid: [u8; 16], files: &[InputFile<'_>], linked: &PatchSource<'_>)
                 sections: Vec::new(),
             }),
             None => MemberKind::Unlinked {
-                symbols: selection_symbols(name, data),
+                symbols: selection_symbols(name, data, Some(&mut providers)),
             },
         };
         MemberRecord {
             name: member,
             content: probe_hash(data),
+            loading: crate::loading::Loading::of(data).unwrap_or(crate::loading::Loading::UNKNOWN),
+            providers,
             kind,
         }
     };
@@ -146,15 +150,21 @@ pub fn member_name(archive: &str, full: &str) -> String {
 
 /// What archive selection reads of a member: its external names. A member
 /// the link left out stays out while these are unchanged.
-pub fn selection_symbols(name: &str, data: &[u8]) -> u64 {
+pub fn selection_symbols(name: &str, data: &[u8], mut providers: Option<&mut Providers>) -> u64 {
     let mut hash = 0x243F_6A88_85A3_08D3u64;
-    let mut add =
-        |bytes: &[u8]| hash = (hash ^ probe_hash(bytes)).wrapping_mul(0x0000_0100_0000_01B3);
+    let mut add = |bytes: &[u8]| {
+        let value = probe_hash(bytes);
+        hash = (hash ^ value).wrapping_mul(0x0000_0100_0000_01B3);
+        value
+    };
     match bald_macho_input::archive::scan_archive_symbols(name, data) {
         Ok(Some(symbols)) => {
             for defined in symbols.defined {
                 add(b"D");
-                add(defined);
+                let provider = add(defined);
+                if let Some(providers) = providers.as_mut() {
+                    providers.push(provider);
+                }
             }
             for undefined in symbols.undefined {
                 add(b"U");
@@ -166,12 +176,20 @@ pub fn selection_symbols(name: &str, data: &[u8]) -> u64 {
             Ok(object) => {
                 for symbol in object.symbols.iter().filter(|symbol| symbol.is_ext()) {
                     add(&[symbol.n_type, symbol.n_sect]);
-                    add(object.sym_name(symbol));
+                    let provider = add(object.sym_name(symbol));
+                    if (symbol.is_defined_sect() || symbol.is_common() || symbol.is_absolute())
+                        && let Some(providers) = providers.as_mut()
+                    {
+                        providers.push(provider);
+                    }
                 }
             }
             Err(_) => return u64::MAX,
         },
         Err(_) => return u64::MAX,
+    }
+    if let Some(providers) = providers {
+        providers.finish();
     }
     hash
 }

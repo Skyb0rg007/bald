@@ -5,6 +5,8 @@
 use bald_fast_relink_plan::ForeignChanges;
 use bald_input_load::InputContext;
 use bald_macho_incr_state::StateView;
+use bald_macho_patch_snapshot::loading::Loading;
+use bald_macho_patch_snapshot::providers::Providers;
 use bald_macho_patch_snapshot::record::{member_name, selection_symbols};
 use bald_macho_patch_snapshot::{MemberKind, Snapshot};
 
@@ -21,6 +23,8 @@ pub struct ArchiveMember {
     pub name: String,
     /// A hash of its bytes.
     pub content: u64,
+    pub loading: Loading,
+    pub providers: Providers,
     /// The recorded member it is, if any.
     pub recorded: Option<usize>,
     /// A new member the patch leaves out, as a full link would select no
@@ -62,6 +66,84 @@ pub struct Changes {
     pub unlinked_defines: rustc_hash::FxHashSet<String>,
     /// Members the archives gained, linked only once needed.
     pub candidates: Vec<Candidate>,
+}
+
+/// A new dylib import must not bypass an archive provider. This runs only
+/// when an edit introduces imports, using current bytes even for unchanged
+/// archives. Existing imports and ordinary body patches do not scan members.
+pub fn check_archive_imports(
+    context: &InputContext<'_>,
+    snapshot: &Snapshot,
+    changes: &ForeignChanges,
+    archives: &[(String, Vec<ArchiveMember>)],
+    imports: &[String],
+) -> Result<(), String> {
+    let wanted: Vec<u64> = imports
+        .iter()
+        .map(|name| bald_input_fingerprint::probe_hash(name.as_bytes()))
+        .collect();
+    for file in snapshot.files.iter().filter(|file| {
+        file.archive
+            && (file
+                .members
+                .iter()
+                .any(|m| matches!(m.kind, MemberKind::Unlinked { .. }))
+                || changes.files.iter().any(|c| c.cache_path == file.path))
+    }) {
+        let may_provide = |providers: &Providers| {
+            wanted
+                .iter()
+                .any(|key| providers.as_slice().binary_search(key).is_ok())
+        };
+        let possible = match archives.iter().find(|(path, _)| *path == file.path) {
+            Some((_, members)) => members.iter().any(|m| may_provide(&m.providers)),
+            None => file.members.iter().any(|m| may_provide(&m.providers)),
+        };
+        if !possible {
+            continue;
+        }
+        let data = if let Some(changed) = changes.files.iter().find(|c| c.cache_path == file.path) {
+            changed.data
+        } else {
+            let path = changes
+                .cache
+                .rename
+                .iter()
+                .flat_map(|r| &r.renamed)
+                .find(|(old, _)| *old == file.path)
+                .map_or(file.path.as_str(), |(_, new)| new.as_str());
+            bald_input_load::mmap_input(context, std::path::Path::new(path))
+                .map_err(|_| "an archive's current providers cannot be read")?
+        };
+        let path = context.storage().retain(file.path.clone());
+        let thin = data.starts_with(bald_ar::THIN_MAGIC);
+        let members = bald_input_archive::parse_archive(context, path, data, thin)
+            .map_err(|_| "an archive's current providers cannot be parsed")?;
+        for member in members {
+            let defined = bald_macho_input::archive::scan_archive_symbols(member.name, member.data)
+                .map_err(|_| "an archive's current symbols cannot be read")?;
+            let defines = |name: &[u8]| imports.iter().any(|i| i.as_bytes() == name);
+            let found = match defined {
+                Some(symbols) => symbols.defined.into_iter().any(defines),
+                None => {
+                    let object = bald_macho_input::parse_bytes(member.name.to_owned(), member.data)
+                        .map_err(|_| "an archive's current symbols cannot be parsed")?;
+                    object.symbols.iter().any(|s| {
+                        s.is_ext()
+                            && (s.is_defined_sect() || s.is_common() || s.is_absolute())
+                            && defines(object.sym_name(s))
+                    })
+                }
+            };
+            if found {
+                return Err(
+                    "a newly needed name has an archive provider; selection must be replanned"
+                        .into(),
+                );
+            }
+        }
+    }
+    Ok(())
 }
 
 /// The objects `changes` changed. Every recorded object is found by name
@@ -108,6 +190,9 @@ pub fn changed_objects(
             continue;
         };
         if !file.archive {
+            if file.members.len() != 1 || Loading::of(data) != Some(file.members[0].loading) {
+                return Err("a changed object's loading dependencies changed".into());
+            }
             let index = index_of(&changed.cache_path).ok_or("a changed object was not linked")?;
             objects.push(Changed {
                 index,
@@ -152,6 +237,11 @@ pub fn changed_objects(
                     .ok_or_else(|| "an archive member lies outside its archive".into())
             };
             let Some(recorded_index) = recorded else {
+                let loading = Loading::of(member.data)
+                    .ok_or("a new member's loading commands cannot be read")?;
+                if loading.autolink {
+                    return Err("a new archive member has autolink commands".into());
+                }
                 // A new member: a candidate the patch links once needed.
                 let defines: Vec<String> =
                     bald_macho_input::archive::scan_archive_symbols(member.name, member.data)
@@ -178,24 +268,32 @@ pub fn changed_objects(
                         data: bytes()?,
                     },
                     defines,
-                    selection_unknown: all_linked
-                        || member.data.windows(7).any(|window| window == b"__objc_"),
+                    selection_unknown: all_linked || loading.objc,
                     archive: archives.len(),
                     member: now_members.len(),
                 });
+                let mut providers = Providers::default();
+                let symbols = selection_symbols(member.name, member.data, Some(&mut providers));
                 now_members.push(ArchiveMember {
                     name: now,
                     content: hash,
+                    loading,
+                    providers,
                     recorded: None,
-                    unlinked: Some(selection_symbols(member.name, member.data)),
+                    unlinked: Some(symbols),
                 });
                 continue;
             };
             matched[recorded_index] = true;
             let recorded = &file.members[recorded_index];
+            if hash != recorded.content && Loading::of(member.data) != Some(recorded.loading) {
+                return Err("a changed archive member's loading dependencies changed".into());
+            }
             now_members.push(ArchiveMember {
                 name: now.clone(),
                 content: hash,
+                loading: recorded.loading,
+                providers: recorded.providers.clone(),
                 recorded: Some(recorded_index),
                 unlinked: None,
             });
@@ -210,7 +308,9 @@ pub fn changed_objects(
                 MemberKind::Unlinked { symbols } => {
                     // Selection reads only external names: the member stays
                     // out while it defines nothing the image still lacks.
-                    let now = selection_symbols(member.name, member.data);
+                    let mut providers = Providers::default();
+                    let now = selection_symbols(member.name, member.data, Some(&mut providers));
+                    now_members.last_mut().unwrap().providers = providers;
                     if now != *symbols {
                         let defined = bald_macho_input::archive::scan_archive_symbols(
                             member.name,
@@ -249,6 +349,9 @@ pub fn changed_objects(
         }
         // Linked members no member matches are gone.
         for (index, recorded) in file.members.iter().enumerate() {
+            if !matched[index] && recorded.loading.autolink {
+                return Err("a removed archive member had autolink commands".into());
+            }
             if !matched[index] && matches!(recorded.kind, MemberKind::Linked(_)) {
                 let old = format!("{}({})", changed.cache_path, recorded.name);
                 removed.push(index_of(&old).ok_or("a lost member was not linked")?);
