@@ -22,7 +22,7 @@ fn variant(
 }
 fn value(session: &Session, alias: &[u8]) -> Option<Retained> {
     let key = alias.try_into().ok()?;
-    Some((key, session.probe(key)?))
+    Some((key, session.retained(key)?))
 }
 pub fn exact(session: &Session, key: [u8; 16]) -> Option<Retained> {
     value(session, &session.probe_plan("archive-closure", key)?)
@@ -32,14 +32,14 @@ pub fn load(
     base: [u8; 16],
     fact: impl Fn(usize) -> Option<[u8; 16]>,
 ) -> Option<Retained> {
-    let variants: Reads = serde_json::from_slice(&session.probe(base)?).ok()?;
+    let variants: Reads = serde_json::from_slice(&session.retained(base)?).ok()?;
     let mut current = BTreeMap::new();
     for reads in variants {
         let key = variant(base, &reads, |index| {
             *current.entry(index).or_insert_with(|| fact(index))
         });
         if let Some(key) = key
-            && let Some(alias) = session.probe(key)
+            && let Some(alias) = session.retained(key)
             && let Some(record) = value(session, &alias)
         {
             return Some(record);

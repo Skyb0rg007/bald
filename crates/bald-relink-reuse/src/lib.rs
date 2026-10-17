@@ -209,6 +209,10 @@ impl Session {
     }
     pub fn probe(&self, key: [u8; 16]) -> Option<Arc<[u8]>> {
         self.lookups.fetch_add(1, Ordering::Relaxed);
+        self.retained(key)
+    }
+    /// Read a referenced record within an already-counted plan lookup.
+    pub fn retained(&self, key: [u8; 16]) -> Option<Arc<[u8]>> {
         self.previous.get(&key).cloned()
     }
     pub fn accept(&self, key: [u8; 16], bytes: Arc<[u8]>, relocated: bool) {
@@ -303,15 +307,19 @@ impl Session {
             }
         }
         self.retained.store(size, Ordering::Relaxed);
-        let mut payload = self.engine.to_vec();
-        for (key, bytes) in next.iter() {
-            payload.extend_from_slice(key);
-            payload.extend_from_slice(&(bytes.len() as u64).to_le_bytes());
-            payload.extend_from_slice(bytes);
+        // The bounded payload size is known. Writing its final framing in
+        // one buffer avoids reallocation and a second full-payload copy.
+        let mut bytes = Vec::with_capacity(size + 40);
+        bytes.extend_from_slice(b"BRUSE002");
+        bytes.extend_from_slice(&[0; 16]);
+        bytes.extend_from_slice(&self.engine);
+        for (key, value) in next.iter() {
+            bytes.extend_from_slice(key);
+            bytes.extend_from_slice(&(value.len() as u64).to_le_bytes());
+            bytes.extend_from_slice(value);
         }
-        let mut bytes = b"BRUSE002".to_vec();
-        bytes.extend_from_slice(&hash(&payload));
-        bytes.extend(payload);
+        let digest = hash(&bytes[24..]);
+        bytes[8..24].copy_from_slice(&digest);
         let _ = bald_output_retain::side::save_bytes(&self.path, &bytes);
     }
     pub fn report_phase(&self, phase: &str) {
