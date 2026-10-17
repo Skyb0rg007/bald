@@ -50,7 +50,7 @@ impl<'link> Cache<'link> {
         } else {
             data.chunks(super::SHARD).collect()
         };
-        let pieces: Vec<Arc<[u8]>> = shards
+        let pieces: Vec<Vec<u8>> = shards
             .par_iter()
             .enumerate()
             .map(|(i, shard)| {
@@ -61,8 +61,9 @@ impl<'link> Cache<'link> {
                 key.word(u64::from(finish));
                 key.bytes(shard);
                 Self::piece(session, key.finish(), shard, 5, || {
-                    let mut bytes = adler2::adler32_slice(shard).to_le_bytes().to_vec();
-                    bytes.extend_from_slice(&super::raw_deflate(shard, level, finish));
+                    let mut bytes = Vec::with_capacity(shard.len() / 2 + 68);
+                    bytes.extend_from_slice(&adler2::adler32_slice(shard).to_le_bytes());
+                    super::raw_deflate_into(shard, level, finish, &mut bytes);
                     bytes
                 })
             })
@@ -87,7 +88,7 @@ impl<'link> Cache<'link> {
         } else {
             data.chunks(super::SHARD).collect()
         };
-        let frames: Vec<Arc<[u8]>> = shards
+        let frames: Vec<Vec<u8>> = shards
             .par_iter()
             .map(|shard| {
                 let mut key = Key::default();
@@ -110,16 +111,16 @@ impl<'link> Cache<'link> {
         source: &[u8],
         minimum: usize,
         build: impl FnOnce() -> Vec<u8>,
-    ) -> Arc<[u8]> {
+    ) -> Vec<u8> {
         if let Some(stored) = session.probe_plan("compression", key)
             && let Some(bytes) = super::store::unpack(source, &stored, minimum)
         {
             session.accept_plan("compression", key, stored);
-            return Arc::from(bytes);
+            return bytes;
         }
         let bytes = build();
         session.record_shared(key, Arc::from(super::store::pack(source, &bytes)));
-        Arc::from(bytes)
+        bytes
     }
 }
 impl Drop for Cache<'_> {

@@ -69,9 +69,14 @@ fn compress_frame(shard: &[u8]) -> Vec<u8> {
 /// Raw deflate of one shard: a sync flush leaves it byte-aligned with no
 /// final block, so the next shard's blocks may follow it directly.
 fn raw_deflate(shard: &[u8], level: u8, finish: bool) -> Vec<u8> {
+    let mut out = Vec::with_capacity(shard.len() / 2 + 64);
+    raw_deflate_into(shard, level, finish, &mut out);
+    out
+}
+
+fn raw_deflate_into(shard: &[u8], level: u8, finish: bool, out: &mut Vec<u8>) {
     let flags = create_comp_flags_from_zip_params(level.into(), -15, 0);
     let mut compressor = CompressorOxide::new(flags);
-    let mut out = Vec::with_capacity(shard.len() / 2 + 64);
     let flush = if finish {
         TDEFLFlush::Finish
     } else {
@@ -83,7 +88,6 @@ fn raw_deflate(shard: &[u8], level: u8, finish: bool) -> Vec<u8> {
     });
     debug_assert_eq!(consumed, shard.len());
     debug_assert!(matches!(status, TDEFLStatus::Okay | TDEFLStatus::Done));
-    out
 }
 
 /// CMF 0x78 (deflate, 32 KiB window) and an FLG whose FLEVEL matches zlib's
