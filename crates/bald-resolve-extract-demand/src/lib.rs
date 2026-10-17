@@ -60,6 +60,7 @@ pub fn as_needed_libraries_demanded<'link, T: ExtractionInput<'link>>(
 /// The names some libraries define, keyed by keyed identity hash and length
 /// as the extraction table is, behind a Bloom filter: most symbols of the
 /// regular inputs die at one bit test.
+#[derive(Clone)]
 struct Interest {
     slots: FxHashMap<(u64, usize), usize>,
     bloom: Vec<u64>,
@@ -116,6 +117,7 @@ impl Interest {
 
 /// Where the live regular inputs first reference (strongly) and first
 /// define each name of interest.
+#[derive(Clone)]
 struct FirstSeen {
     reference: Vec<usize>,
     definition: Vec<usize>,
@@ -124,6 +126,7 @@ struct FirstSeen {
 /// One scan of the regular inputs for the names some --as-needed libraries
 /// define. A drain only makes more inputs live, so a later question about
 /// the same libraries scans just the members it extracted.
+#[derive(Clone)]
 pub struct DemandScan {
     libraries: Vec<usize>,
     interest: Interest,

@@ -1,7 +1,7 @@
 //! Background preparation of writable output pages without changing old bytes.
 use memmap2::MmapMut;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Condvar, Mutex};
 
 /// Shared with the preparing workers: when to stop, and how far they may go.
 ///
@@ -17,6 +17,10 @@ pub const GROWABLE_SPAN: usize = 64 << 30;
 
 pub struct Control {
     stop: AtomicBool,
+    deferred_start: AtomicBool,
+    /// Wait for the layout to release another range without polling. The
+    /// mutex pairs the predicate check with notification, preventing lost wakes.
+    progress: (Mutex<()>, Condvar),
     limit: AtomicUsize,
     /// See [`Self::hold_while_fast`]; `usize::MAX` when there is none.
     fast_hold: AtomicUsize,
@@ -39,6 +43,8 @@ impl Control {
     pub fn new(limit: usize) -> Self {
         Self {
             stop: AtomicBool::new(false),
+            deferred_start: AtomicBool::new(false),
+            progress: (Mutex::new(()), Condvar::new()),
             limit: AtomicUsize::new(limit),
             fast_hold: AtomicUsize::new(usize::MAX),
             fast_rate: AtomicUsize::new(0),
@@ -85,6 +91,7 @@ impl Control {
     pub fn grow_to(&self, bytes: impl FnOnce() -> usize) {
         if self.grow.is_some() {
             self.requested.fetch_max(bytes(), Ordering::AcqRel);
+            self.notify_progress();
         }
     }
 
@@ -118,6 +125,7 @@ impl Control {
             );
         }
         self.end.store(bytes, Ordering::Release);
+        self.notify_progress();
     }
 
     /// Reserve the file's first `bytes` before preparing any page, on the
@@ -135,6 +143,7 @@ impl Control {
 
     pub fn stop(&self) {
         self.stop.store(true, Ordering::Release);
+        self.notify_progress();
     }
 
     fn stopped(&self) -> bool {
@@ -146,6 +155,7 @@ impl Control {
     pub fn settle_at(&self, bytes: usize) {
         self.fast_hold.store(usize::MAX, Ordering::Release);
         self.limit.store(bytes, Ordering::Release);
+        self.notify_progress();
     }
 
     /// Pause a fresh output's preparation at `bytes` until it settles, but
@@ -156,6 +166,67 @@ impl Control {
     pub fn hold_while_fast(&self, bytes: usize, bytes_per_second: usize) {
         self.fast_rate.store(bytes_per_second, Ordering::Relaxed);
         self.fast_hold.store(bytes, Ordering::Release);
+        self.notify_progress();
+    }
+
+    /// Defer worker creation until `resume`; reserve the file first as usual.
+    /// Consuming the controller restricts this to its initialization.
+    pub fn with_deferred_start(self) -> Self {
+        self.deferred_start.store(true, Ordering::Relaxed);
+        self
+    }
+
+    pub fn resume(&self) {
+        if self.deferred_start.swap(false, Ordering::Release) {
+            self.notify_progress();
+        }
+    }
+
+    fn wait_for_start(&self) {
+        let guard = self
+            .progress
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let _guard = self
+            .progress
+            .1
+            .wait_while(guard, |_| {
+                self.deferred_start.load(Ordering::Acquire) && !self.stopped()
+            })
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+    }
+
+    fn notify_progress(&self) {
+        let _guard = self
+            .progress
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        self.progress.1.notify_all();
+    }
+
+    fn wait_for_progress(&self, off: usize, reused: bool) {
+        let guard = self
+            .progress
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let _guard = self
+            .progress
+            .1
+            .wait_while(guard, |_| {
+                let end = self.end.load(Ordering::Acquire);
+                let hold = if reused {
+                    usize::MAX
+                } else {
+                    self.fast_hold.load(Ordering::Acquire)
+                };
+                !self.stopped()
+                    && off >= self.limit.load(Ordering::Acquire).min(end).min(hold)
+                    && !(off >= end && self.requested.load(Ordering::Acquire) > end)
+            })
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
     }
 }
 
@@ -184,6 +255,7 @@ pub fn start(
 ) -> std::thread::JoinHandle<(std::fs::File, MmapMut)> {
     let page_size = page_size();
     let started = std::time::Instant::now();
+    let deferred = control.deferred_start.load(Ordering::Relaxed);
     std::thread::spawn(move || {
         #[cfg(target_os = "linux")]
         if let reserve @ 1.. = control.reserve.load(Ordering::Acquire) {
@@ -194,6 +266,17 @@ pub fn start(
                 return (file, map);
             }
         }
+        control.wait_for_start();
+        if control.stopped() {
+            return (file, map);
+        }
+        // Preserve the original rate clock for ordinary preparation. A
+        // deferred worker's throughput excludes its intentional startup wait.
+        let started = if deferred {
+            std::time::Instant::now()
+        } else {
+            started
+        };
         const CHUNK: usize = 2 << 20;
         let len = map.len();
         let address = map.as_mut_ptr() as usize;
@@ -227,10 +310,11 @@ pub fn start(
                             let rate = hold as f64 / started.elapsed().as_secs_f64();
                             if rate < control.fast_rate.swap(0, Ordering::Relaxed) as f64 {
                                 control.fast_hold.store(usize::MAX, Ordering::Release);
+                                control.notify_progress();
                             }
                         }
                         if off >= bound.min(if reused { usize::MAX } else { hold }) {
-                            std::thread::sleep(std::time::Duration::from_micros(200));
+                            control.wait_for_progress(off, reused);
                             continue;
                         }
                         if next
@@ -300,4 +384,78 @@ pub fn page_size() -> usize {
     let mut information = unsafe { std::mem::zeroed::<SYSTEM_INFO>() };
     unsafe { GetSystemInfo(&mut information) };
     (information.dwPageSize as usize).max(1)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    fn waiter(control: &Arc<Control>, off: usize, reused: bool) -> mpsc::Receiver<()> {
+        let control = Arc::clone(control);
+        let (done, receiver) = mpsc::channel();
+        std::thread::spawn(move || {
+            control.wait_for_progress(off, reused);
+            let _ = done.send(());
+        });
+        receiver
+    }
+
+    #[test]
+    fn paused_workers_wait_for_a_new_limit_and_wake_on_stop() {
+        let control = Arc::new(Control::new(0));
+        let receiver = waiter(&control, 0, false);
+        assert!(receiver.recv_timeout(Duration::from_millis(20)).is_err());
+        control.settle_at(4096);
+        receiver.recv_timeout(Duration::from_secs(2)).unwrap();
+        let receivers: Vec<_> = (0..8).map(|_| waiter(&control, 4096, false)).collect();
+        assert!(
+            receivers[0]
+                .recv_timeout(Duration::from_millis(20))
+                .is_err()
+        );
+        control.stop();
+        for receiver in receivers {
+            receiver.recv_timeout(Duration::from_secs(2)).unwrap();
+        }
+    }
+
+    #[test]
+    fn notification_before_or_during_wait_is_never_lost() {
+        for index in 0..100 {
+            let control = Arc::new(Control::new(0));
+            if index % 2 == 0 {
+                control.settle_at(4096);
+            }
+            let receiver = waiter(&control, 0, false);
+            control.settle_at(4096);
+            receiver.recv_timeout(Duration::from_secs(2)).unwrap();
+        }
+    }
+
+    #[test]
+    fn requested_growth_wakes_workers_at_the_old_file_end() {
+        let file = tempfile::tempfile().unwrap();
+        let control = Arc::new(Control::growable(8192, 0, file));
+        let receiver = waiter(&control, 0, false);
+        assert!(receiver.recv_timeout(Duration::from_millis(20)).is_err());
+        control.grow_to(|| 8192);
+        receiver.recv_timeout(Duration::from_secs(2)).unwrap();
+        control.extend();
+        assert_eq!(control.file_len(), Some(8192));
+    }
+
+    #[test]
+    fn fast_hold_requires_release_but_does_not_pause_reused_pages() {
+        let control = Arc::new(Control::new(8192));
+        control.hold_while_fast(4096, 1);
+        waiter(&control, 4096, true)
+            .recv_timeout(Duration::from_secs(2))
+            .unwrap();
+        let receiver = waiter(&control, 4096, false);
+        assert!(receiver.recv_timeout(Duration::from_millis(20)).is_err());
+        control.settle_at(8192);
+        receiver.recv_timeout(Duration::from_secs(2)).unwrap();
+    }
 }

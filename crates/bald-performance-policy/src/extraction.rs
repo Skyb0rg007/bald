@@ -117,8 +117,8 @@ impl ExtractionPolicy {
     }
 
     #[inline]
-    pub fn spawn_parsed_member(self, extracted_bytes: usize, member_bytes: usize) -> bool {
-        extracted_bytes >= self.parsed_spawn_min_extracted_bytes
+    pub fn spawn_parsed_member(self, archive_bytes: usize, member_bytes: usize) -> bool {
+        archive_bytes >= self.parsed_spawn_min_extracted_bytes
             && member_bytes >= self.parsed_spawn_min_member_bytes
     }
 }

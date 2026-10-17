@@ -8643,6 +8643,7 @@ dependencies = [
  "bald-resolve-extract-chosen",
  "bald-resolve-extract-demand",
  "bald-resolve-extract-drain",
+ "bald-resolve-extract-members",
  "bald-resolve-extract-queue",
  "bald-resolve-extract-seeds",
  "bald-resolve-extract-types",
@@ -8687,18 +8688,37 @@ name = "bald-resolve-extract-drain"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "bald-error",
  "bald-input-name",
  "bald-input-types",
  "bald-parallel-write",
  "bald-resolve-extract-chosen",
+ "bald-resolve-extract-members",
  "bald-resolve-extract-queue",
  "bald-resolve-extract-types",
+ "bald-resolve-extract-waiting",
  "bald-resolve-lazy-table",
  "bald-resolve-scan-order",
  "bald-resolve-types",
  "rayon",
  "rustc-hash",
+]
+
+[[package]]
+name = "bald-resolve-extract-members"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-error",
+ "bald-input-name",
+ "bald-input-types",
+ "bald-performance-policy",
+ "bald-resolve-extract-chosen",
+ "bald-resolve-extract-queue",
+ "bald-resolve-extract-seeds",
+ "bald-resolve-extract-types",
+ "bald-resolve-lazy-table",
+ "bald-resolve-types",
+ "rayon",
 ]
 
 [[package]]
@@ -8735,6 +8755,10 @@ dependencies = [
  "bald-dynamic",
  "bald-input-types",
 ]
+
+[[package]]
+name = "bald-resolve-extract-waiting"
+version = "0.1.0"
 
 [[package]]
 name = "bald-resolve-lazy-table"

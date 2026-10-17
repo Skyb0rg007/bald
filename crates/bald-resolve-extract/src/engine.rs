@@ -1,18 +1,20 @@
 use anyhow::{Context, Result};
 use rayon::prelude::*;
 use std::cell::Cell;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use bald_input_materialize::PreParsed;
 use bald_input_name::NameHashKeys;
 use bald_input_types::{FileId, GsymMeta, LazySym, ObjectFile};
 use bald_resolve_extract_demand::{DemandScan, as_needed_libraries_demanded};
+use bald_resolve_extract_members::{MemberResolver, ResolvedMembers, resolve_lazy_members};
 use bald_resolve_extract_seeds::shadows::{DsoShadows, dso_shadows};
 use bald_resolve_extract_seeds::{FileSeed, collect_eager_seeds};
-use bald_resolve_lazy_table::{EntryRef, LazyTable, build_lazy_table};
+use bald_resolve_lazy_table::{LazyTable, build_lazy_table};
 use bald_resolve_scan_order::ScanOrder;
 use bald_resolve_types::{name_confirm, name_hash};
 
-use crate::{LtoObjects, Roots, Selection};
+use crate::{Roots, Selection};
 use bald_performance_policy::extraction::PRODUCTION as EXTRACTION;
 use bald_resolve_extract_types::{ExtractionInput, ExtractionView, WhyExtract, WhyReferrer};
 
@@ -33,6 +35,8 @@ struct Worklist<'link, 'table> {
 
 struct Pipeline<'a, 'link> {
     pre: Option<&'a PreParsed<'link>>,
+    parsed_scheduled: &'a [AtomicBool],
+    archive_bytes: usize,
     on_parsed: Option<&'a (dyn Fn(usize, &'link ObjectFile<'link>) + Sync)>,
     why: Option<&'a mut Vec<WhyExtract<'link>>>,
     chosen: &'a mut Chosen,
@@ -72,29 +76,77 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
     if keep_commons {
         lazy.keep_commons();
     }
+    // Seed and lookup identities depend only on the input tables. Retain them
+    // across ordered replay; only definition, demand and liveness state resets.
+    let mut scan = DemandScan::for_candidates(name_hash_keys, files, &lazy);
+    let mut file_seeds = collect_eager_seeds(
+        name_hash_keys,
+        files,
+        &lazy,
+        &rename,
+        !wrap_rename.is_empty(),
+        why.is_some(),
+        scan.as_ref(),
+    );
+    if let Some(scan) = &mut scan {
+        let hits = file_seeds
+            .iter_mut()
+            .map(|seed| std::mem::take(&mut seed.demand_hits));
+        scan.absorb(hits, &live);
+    }
+    let shadows = dso_shadows(
+        name_hash_keys,
+        &lazy,
+        &file_seeds,
+        (lto.start..lto.start + lto.count, lto.references),
+        &rename,
+    );
+    let resolved = resolve_lazy_members(
+        files,
+        MemberResolver {
+            name_hash_keys,
+            lazy_metadata: &lazy_metadata,
+            lazy: &lazy,
+            rename: &rename,
+            has_wrap: !wrap_rename.is_empty(),
+            shadows: &shadows,
+        },
+    );
+    let parsed_scheduled: Vec<AtomicBool> =
+        (0..files.len()).map(|_| AtomicBool::new(false)).collect();
+    let archive_bytes = files.iter().fold(0usize, |total, file| {
+        total.saturating_add(match file.extraction_view() {
+            ExtractionView::Summary {
+                lazy: true, data, ..
+            } => data.len(),
+            _ => 0,
+        })
+    });
     let link = Link {
         storage,
         files,
         undefined,
-        lto: &lto,
         rename: &rename,
-        has_wrap: !wrap_rename.is_empty(),
-        lazy_metadata: &lazy_metadata,
+        file_seeds: &file_seeds,
+        shadows: &shadows,
+        resolved: &resolved,
+        scan: &scan,
         pre,
+        parsed_scheduled: &parsed_scheduled,
+        archive_bytes,
         on_parsed,
     };
     let mut why = why;
     let recorded = why.as_ref().map_or(0, |records| records.len());
-    let mut chosen = Chosen::default();
-    chosen.lld_watch = ld_lld;
     let topology = bald_pool_topology::TopologySnapshot::current();
-    chosen.restart_on_conflict = EXTRACTION.restart_on_conflict(
+    let compact = EXTRACTION.restart_on_conflict(
         topology
             .logical_cpus()
             .max(bald_pool_topology::inherited_cpus().map_or(0, <[usize]>::len)),
         topology.logical_per_core(),
         topology.performance_cores(),
     ) && !bald_pool_topology::linux_hybrid_host();
+    let mut chosen = initial_choice(ld_lld, compact);
     let selected = extract(&link, &lazy, live, &mut chosen, why.as_deref_mut())?;
     // lld extracts in its own order, whatever GNU ld's scan would: depth
     // first, as it reads the inputs. That differs from the breadth-first
@@ -122,6 +174,17 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
     let mut chosen = Chosen::in_scan_order(&lazy, files.len());
     chosen.map_walk.track_commons(name_hash_keys, files, &lazy);
     extract(&link, &lazy, eager_inputs(files), &mut chosen, why)
+}
+
+// Compact physical-core hosts settle LLD references once, depth first.
+// Wider hosts retain their speculative parsing warm-up. An ordered drain
+// must finish as-needed activation even if GNU COMMON tracking contests it.
+fn initial_choice(ld_lld: bool, compact: bool) -> Chosen {
+    let mut chosen = Chosen::default();
+    chosen.lld_order = ld_lld && compact;
+    chosen.lld_watch = ld_lld && !chosen.lld_order;
+    chosen.restart_on_conflict = compact && !chosen.lld_order;
+    chosen
 }
 
 /// The definitions each input makes after its name's first provider, in
@@ -154,23 +217,26 @@ fn eager_inputs<'link, T: ExtractionInput<'link>>(files: &[T]) -> Vec<bool> {
 }
 
 /// What extraction reads besides the table.
-struct Link<'a, 'link, T, R> {
+struct Link<'a, 'link, 'table, T, R> {
     storage: &'link bald_input_storage::LinkStorage,
     files: &'a [T],
     undefined: &'a [String],
-    lto: &'a LtoObjects<'a>,
     rename: &'a R,
-    has_wrap: bool,
-    lazy_metadata: &'a [(&'link [GsymMeta], usize)],
+    file_seeds: &'a [FileSeed<'link, 'table>],
+    shadows: &'a DsoShadows,
+    resolved: &'a ResolvedMembers<'a, 'link, 'table>,
+    scan: &'a Option<DemandScan>,
     pre: Option<&'a PreParsed<'link>>,
+    parsed_scheduled: &'a [AtomicBool],
+    archive_bytes: usize,
     on_parsed: Option<&'a (dyn Fn(usize, &'link ObjectFile<'link>) + Sync)>,
 }
 
 /// Select the live members from the eager inputs' references, choosing
 /// providers as `chosen` says.
-fn extract<'link, T, R>(
-    link: &Link<'_, 'link, T, R>,
-    lazy: &LazyTable,
+fn extract<'link, 'table, T, R>(
+    link: &Link<'_, 'link, 'table, T, R>,
+    lazy: &'table LazyTable,
     live: Vec<bool>,
     chosen: &mut Chosen,
     mut why: Option<&mut Vec<WhyExtract<'link>>>,
@@ -183,11 +249,14 @@ where
         storage,
         files,
         undefined,
-        lto,
         rename,
-        has_wrap,
-        lazy_metadata,
+        file_seeds,
+        shadows,
+        resolved,
+        scan,
         pre,
+        parsed_scheduled,
+        archive_bytes,
         on_parsed,
     } = link;
     let name_hash_keys = storage.name_hash().keys();
@@ -203,22 +272,7 @@ where
     };
     seed_command_line(storage, name_hash_keys, undefined, want_why, &mut worklist);
     let command_line_seeds = worklist.queue.len();
-    let mut scan = DemandScan::for_candidates(name_hash_keys, files, lazy);
-    let mut file_seeds = collect_eager_seeds(
-        name_hash_keys,
-        files,
-        worklist.lazy,
-        rename,
-        has_wrap,
-        want_why,
-        scan.as_ref(),
-    );
-    if let Some(scan) = &mut scan {
-        let hits = file_seeds
-            .iter_mut()
-            .map(|seed| std::mem::take(&mut seed.demand_hits));
-        scan.absorb(hits, &worklist.live);
-    }
+    let mut scan = (*scan).clone();
     for (file, seed) in file_seeds.iter().enumerate() {
         for &entry in &seed.strong_shadows {
             chosen.note_strong_definer(entry, file);
@@ -227,40 +281,20 @@ where
             (chosen.lld_shadowed).extend(seed.shadows.iter().map(|entry| entry.key()));
         }
     }
-    let shadows = dso_shadows(
-        name_hash_keys,
-        lazy,
-        &file_seeds,
-        (lto.start..lto.start + lto.count, lto.references),
-        rename,
-    );
     for (key, input, regular) in shadows.grouped(lazy.order()) {
         chosen.note_group_shadow(key, input, regular);
     }
-    apply_definitions(&file_seeds);
+    apply_definitions(file_seeds);
     let mut held = hold_unneeded_libraries(
         name_hash_keys,
         files,
         &worklist.live,
-        (&shadows, lazy.order()),
-        &mut file_seeds,
+        (shadows, lazy.order()),
+        file_seeds,
         &mut scan,
     );
-    // Resolve members once, including shared definitions that shadow their
-    // references. The drain then follows entries without extra DSO probes.
-    let resolved = resolve_lazy_members(
-        files,
-        MemberResolver {
-            name_hash_keys,
-            lazy_metadata,
-            lazy,
-            rename,
-            has_wrap,
-            shadows: &shadows,
-        },
-    );
     if chosen.lld_order {
-        worklist.read_definitions = read_definitions(&file_seeds);
+        worklist.read_definitions = read_definitions(file_seeds);
     }
     if file_seeds
         .iter()
@@ -285,9 +319,10 @@ where
         .collect();
     queue_file_seeds(
         file_seeds,
-        &shadows,
+        shadows,
         lazy.order(),
         want_why,
+        &held,
         &mut worklist.queue,
         &mut worklist.causes,
     );
@@ -302,11 +337,13 @@ where
         drain_with_pipeline(
             storage,
             files,
-            &resolved,
+            resolved,
             rename,
             want_why,
             Pipeline {
                 pre,
+                parsed_scheduled,
+                archive_bytes,
                 on_parsed,
                 why: why.as_deref_mut(),
                 chosen: &mut *chosen,
@@ -317,7 +354,7 @@ where
             || !release_needed_libraries(
                 name_hash_keys,
                 files,
-                &shadows,
+                shadows,
                 want_why,
                 &mut held,
                 &mut scan,
@@ -336,23 +373,23 @@ where
 /// The references of --as-needed libraries nothing before them needs yet,
 /// by library: GNU ld drops such a library with its references, so they
 /// extract nothing unless an extracted member turns out to need it.
-struct HeldReferences<'link, 'table> {
+struct HeldReferences<'a, 'link, 'table> {
     library: usize,
-    seed: FileSeed<'link, 'table>,
+    seed: &'a FileSeed<'link, 'table>,
 }
 
-fn hold_unneeded_libraries<'link, 'table, T: ExtractionInput<'link>>(
+fn hold_unneeded_libraries<'a, 'link, 'table, T: ExtractionInput<'link>>(
     name_hash_keys: &NameHashKeys,
     files: &[T],
     live: &[bool],
     (shadows, order): (&DsoShadows, &ScanOrder),
-    file_seeds: &mut [FileSeed<'link, 'table>],
+    file_seeds: &'a [FileSeed<'link, 'table>],
     scan: &mut Option<DemandScan>,
-) -> Vec<HeldReferences<'link, 'table>> {
+) -> Vec<HeldReferences<'a, 'link, 'table>> {
     // Only a library a reference of which would still extract something is
     // asked: every definition is applied, so the rest extract nothing.
-    let mut held: Vec<HeldReferences<'link, 'table>> = file_seeds
-        .iter_mut()
+    let mut held: Vec<_> = file_seeds
+        .iter()
         .enumerate()
         .filter(|(library, seed)| {
             seed.as_needed
@@ -361,14 +398,7 @@ fn hold_unneeded_libraries<'link, 'table, T: ExtractionInput<'link>>(
                     .iter()
                     .any(|entry| keeps_seed(entry) && !shadows.hides(entry, *library, order))
         })
-        .map(|(library, seed)| HeldReferences {
-            library,
-            seed: FileSeed {
-                queue: std::mem::take(&mut seed.queue),
-                names: std::mem::take(&mut seed.names),
-                ..FileSeed::default()
-            },
-        })
+        .map(|(library, seed)| HeldReferences { library, seed })
         .collect();
     if held.is_empty() {
         return held;
@@ -376,16 +406,7 @@ fn hold_unneeded_libraries<'link, 'table, T: ExtractionInput<'link>>(
     let libraries: Vec<usize> = held.iter().map(|library| library.library).collect();
     let demanded = as_needed_libraries_demanded(name_hash_keys, files, &libraries, live, scan);
     let mut demanded = demanded.into_iter();
-    held.retain_mut(|library| {
-        if demanded.next() != Some(true) {
-            return true;
-        }
-        // Give a demanded library its references back, in place.
-        let seed = &mut file_seeds[library.library];
-        seed.queue = std::mem::take(&mut library.seed.queue);
-        seed.names = std::mem::take(&mut library.seed.names);
-        false
-    });
+    held.retain(|_| demanded.next() != Some(true));
     held
 }
 
@@ -396,7 +417,7 @@ fn release_needed_libraries<'link, 'table, T: ExtractionInput<'link>>(
     files: &[T],
     shadows: &DsoShadows,
     want_why: bool,
-    held: &mut Vec<HeldReferences<'link, 'table>>,
+    held: &mut Vec<HeldReferences<'_, 'link, 'table>>,
     scan: &mut Option<DemandScan>,
     worklist: &mut Worklist<'link, 'table>,
 ) -> bool {
@@ -428,7 +449,10 @@ fn release_needed_libraries<'link, 'table, T: ExtractionInput<'link>>(
             if keeps_seed(entry) && !shadows.hides(entry, library.library, worklist.lazy.order()) {
                 worklist.queue.push(*entry);
                 if want_why {
-                    worklist.causes.push((library.seed.names[index], referrer));
+                    worklist.causes.push((
+                        library.seed.names.get(index).copied().unwrap_or_default(),
+                        referrer,
+                    ));
                 }
             }
         }
@@ -547,17 +571,32 @@ fn apply_definitions(file_seeds: &[FileSeed<'_, '_>]) {
 }
 
 fn queue_file_seeds<'link, 'table>(
-    file_seeds: Vec<FileSeed<'link, 'table>>,
+    file_seeds: &[FileSeed<'link, 'table>],
     shadows: &DsoShadows,
     order: &ScanOrder,
     want_why: bool,
+    held: &[HeldReferences<'_, 'link, 'table>],
     queue: &mut Vec<QueueEntry<'table>>,
     causes: &mut Vec<Cause<'link>>,
 ) {
-    let parallel = seed_merge_is_parallel(&file_seeds);
+    let queued = file_seeds
+        .iter()
+        .map(|file| file.definitions.len() + file.queue.len())
+        .sum::<usize>();
+    let held_seeds = held
+        .iter()
+        .map(|library| library.seed.queue.len())
+        .sum::<usize>();
+    let parallel = EXTRACTION.parallel_seed_merge(queued - held_seeds);
     // Queue seeds remain in file/symbol order: each file filters its own
     // after every definition.
     let filter = |file_index: usize, file: &FileSeed<'link, 'table>| {
+        if held
+            .binary_search_by_key(&file_index, |library| library.library)
+            .is_ok()
+        {
+            return (Vec::new(), Vec::new());
+        }
         let referrer = WhyReferrer::File(FileId::from_usize_unchecked(file_index));
         let mut entries = Vec::new();
         let mut file_causes = Vec::new();
@@ -566,7 +605,12 @@ fn queue_file_seeds<'link, 'table>(
             if keep {
                 entries.push(*entry);
                 if want_why {
-                    file_causes.push((file.names[symbol_index], referrer));
+                    // Internal replay needs the file ID; names are retained
+                    // only when --why-extract will actually report them.
+                    file_causes.push((
+                        file.names.get(symbol_index).copied().unwrap_or_default(),
+                        referrer,
+                    ));
                 }
             }
         }
@@ -606,175 +650,6 @@ fn keeps_seed(entry: &QueueEntry<'_>) -> bool {
     }
 }
 
-/// Every lazy member's symbols, resolved against the extraction table in
-/// symbol order. Undefined names are resolved after --wrap renaming. A large
-/// table resolves every member up front, in parallel; otherwise a member is
-/// resolved when the drain first scans it, so the many never extracted cost
-/// nothing.
-struct ResolvedMembers<'r, 'link, 'table> {
-    starts: Vec<usize>,
-    entries: Vec<Option<EntryRef<'table>>>,
-    on_demand: Option<OnDemand<'r, 'link, 'table>>,
-}
-
-struct OnDemand<'r, 'link, 'table> {
-    cells: Vec<std::sync::OnceLock<Box<[Option<EntryRef<'table>>]>>>,
-    syms: Vec<&'link [LazySym<'link>]>,
-    resolver: MemberResolver<'r, 'link, 'table>,
-}
-
-struct MemberResolver<'r, 'link, 'table> {
-    name_hash_keys: &'r NameHashKeys,
-    lazy_metadata: &'r [(&'link [GsymMeta], usize)],
-    lazy: &'table LazyTable,
-    rename: &'r (dyn Fn(&[u8]) -> Option<&'link [u8]> + Sync),
-    has_wrap: bool,
-    shadows: &'r DsoShadows,
-}
-
-impl<'link, 'table> MemberResolver<'_, 'link, 'table> {
-    fn resolve(
-        &self,
-        index: usize,
-        syms: &[LazySym<'link>],
-        slots: &mut [Option<EntryRef<'table>>],
-    ) {
-        // Static links keep the existing loop: no per-symbol shadow test.
-        if self.shadows.is_empty() {
-            self.resolve_with::<false>(index, syms, slots);
-        } else {
-            self.resolve_with::<true>(index, syms, slots);
-        }
-    }
-
-    fn resolve_with<const SHADOWS: bool>(
-        &self,
-        index: usize,
-        syms: &[LazySym<'link>],
-        slots: &mut [Option<EntryRef<'table>>],
-    ) {
-        let metadata = self.lazy_metadata[index].0;
-        for ((slot, symbol), meta) in slots.iter_mut().zip(syms).zip(metadata) {
-            *slot = match *symbol {
-                LazySym::WeakUndef(_) => None,
-                LazySym::StrongUndef(name) if self.has_wrap => match (self.rename)(name) {
-                    Some(renamed) => self.lazy.entry(
-                        name_hash(renamed),
-                        name_confirm(self.name_hash_keys, renamed),
-                        renamed.len(),
-                    ),
-                    None => self.lazy.entry(meta.h, meta.c, name.len()),
-                },
-                LazySym::StrongUndef(name)
-                | LazySym::Common(name)
-                | LazySym::Def(name)
-                | LazySym::StrongDef(name) => self.lazy.entry(meta.h, meta.c, name.len()),
-            };
-            if SHADOWS
-                && matches!(symbol, LazySym::StrongUndef(_))
-                && slot.is_some_and(|entry| {
-                    let reference = QueueEntry {
-                        local: meta.flags & GsymMeta::LOCAL_REFERENCE != 0,
-                        ..QueueEntry::picked(entry, self.lazy.pick(entry, index))
-                    };
-                    self.shadows.hides(&reference, index, self.lazy.order())
-                })
-            {
-                *slot = None;
-            }
-        }
-    }
-}
-
-impl<'table> ResolvedMembers<'_, '_, 'table> {
-    fn member(&self, index: usize) -> &[Option<EntryRef<'table>>] {
-        match &self.on_demand {
-            None => &self.entries[self.starts[index]..self.starts[index + 1]],
-            Some(on_demand) => on_demand.cells[index].get_or_init(|| {
-                let syms = on_demand.syms[index];
-                let mut slots = vec![None; syms.len()].into_boxed_slice();
-                on_demand.resolver.resolve(index, syms, &mut slots);
-                slots
-            }),
-        }
-    }
-}
-
-fn resolve_lazy_members<'r, 'link, 'table, T: ExtractionInput<'link>>(
-    files: &[T],
-    resolver: MemberResolver<'r, 'link, 'table>,
-) -> ResolvedMembers<'r, 'link, 'table> {
-    let total: usize = resolver
-        .lazy_metadata
-        .iter()
-        .map(|(metadata, _)| metadata.len())
-        .sum();
-    if EXTRACTION.eager_member_resolution(total) {
-        resolve_eagerly(files, resolver)
-    } else {
-        resolve_on_demand(files, resolver)
-    }
-}
-
-fn lazy_syms<'link, T: ExtractionInput<'link>>(file: &T) -> &'link [LazySym<'link>] {
-    match file.extraction_view() {
-        ExtractionView::Summary {
-            syms, lazy: true, ..
-        } => syms,
-        _ => &[],
-    }
-}
-
-fn resolve_on_demand<'r, 'link, 'table, T: ExtractionInput<'link>>(
-    files: &[T],
-    resolver: MemberResolver<'r, 'link, 'table>,
-) -> ResolvedMembers<'r, 'link, 'table> {
-    ResolvedMembers {
-        starts: Vec::new(),
-        entries: Vec::new(),
-        on_demand: Some(OnDemand {
-            cells: (0..files.len())
-                .map(|_| std::sync::OnceLock::new())
-                .collect(),
-            syms: files.iter().map(lazy_syms).collect(),
-            resolver,
-        }),
-    }
-}
-
-fn resolve_eagerly<'r, 'link, 'table, T: ExtractionInput<'link>>(
-    files: &[T],
-    resolver: MemberResolver<'r, 'link, 'table>,
-) -> ResolvedMembers<'r, 'link, 'table> {
-    let mut starts = Vec::with_capacity(files.len() + 1);
-    let mut total = 0usize;
-    for &(metadata, _) in resolver.lazy_metadata {
-        starts.push(total);
-        total += metadata.len();
-    }
-    starts.push(total);
-    let mut entries = vec![None; total];
-    let mut rest = entries.as_mut_slice();
-    let mut slots = Vec::with_capacity(files.len());
-    for &(metadata, _) in resolver.lazy_metadata {
-        let (head, tail) = std::mem::take(&mut rest).split_at_mut(metadata.len());
-        slots.push(head);
-        rest = tail;
-    }
-    slots
-        .into_par_iter()
-        .zip(files)
-        .enumerate()
-        .for_each(|(index, (slots, file))| {
-            resolver.resolve(index, lazy_syms(file), slots);
-        });
-    ResolvedMembers {
-        starts,
-        entries,
-        on_demand: None,
-    }
-}
-
 fn drain_with_pipeline<'link, 'table, T, R>(
     storage: &'link bald_input_storage::LinkStorage,
     files: &[T],
@@ -790,13 +665,14 @@ where
 {
     let Pipeline {
         pre,
+        parsed_scheduled,
+        archive_bytes,
         on_parsed,
         why,
         chosen,
     } = pipeline;
     match pre {
         Some(parsed) => rayon::scope(|scope| {
-            let mut extracted_bytes = 0usize;
             let spawned = Cell::new(false);
             drain(
                 files,
@@ -807,8 +683,14 @@ where
                 worklist,
                 &spawned,
                 |member, name, data| {
-                    extracted_bytes += data.len();
-                    if EXTRACTION.spawn_parsed_member(extracted_bytes, data.len()) {
+                    // Large archive sets have idle parse workers from the
+                    // first extraction. Schedule each member only once across
+                    // drains/replay, even if its slot was prefilled by a caller.
+                    if EXTRACTION.spawn_parsed_member(archive_bytes, data.len())
+                        && parsed_scheduled[member]
+                            .compare_exchange(false, true, Ordering::Relaxed, Ordering::Relaxed)
+                            .is_ok()
+                    {
                         spawned.set(true);
                         scope.spawn(move |_| {
                             if let Some(object) = parsed.fill(
