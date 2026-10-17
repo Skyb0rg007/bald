@@ -413,3 +413,152 @@ fn wasm_calls_follow_bindings_after_physical_symbol_reordering() {
         fresh_equal(dir, &args);
     }
 }
+
+fn macho_input_address(arm: bool) {
+    let temp = fixture();
+    let dir = temp.path();
+    let (triple, arch, body) = if arm {
+        ("arm64-apple-macos11", "arm64", "bl _target; ret")
+    } else {
+        ("x86_64-apple-macos11", "x86_64", "call _target; ret")
+    };
+    let args = [
+        "--no-fork",
+        "--stats",
+        "--incremental",
+        "-static",
+        "-dead_strip",
+        "-arch",
+        arch,
+        "-e",
+        "_entry",
+        "-why_live",
+        "_entry",
+        "-no_uuid",
+        "-no_adhoc_codesign",
+        "-platform_version",
+        "macos",
+        "11",
+        "11",
+        "entry.o",
+        "target.o",
+    ];
+    for step in 0..4 {
+        compile(
+            dir,
+            triple,
+            "entry",
+            &format!(
+                ".section __DATA,__unused\n.space {}\n.section __TEXT,__caller,regular,pure_instructions\n.globl _entry\n_entry: {body}\n",
+                step * 16
+            ),
+            false,
+        );
+        compile(
+            dir,
+            triple,
+            "target",
+            &format!(
+                ".text\n.space {}\n.globl _target\n_target: ret\n",
+                if step == 2 { 16 } else { 0 }
+            ),
+            false,
+        );
+        let log = link(dir, &args, false);
+        if step == 1 || step == 3 {
+            assert_eq!(relocated(&log), 1, "step={step}: {log}");
+        }
+        if step == 2 {
+            assert_eq!(relocated(&log), 0, "{log}");
+        }
+        fresh_equal(dir, &args);
+    }
+}
+#[test]
+fn macho_x86_external_calls_ignore_unused_input_addresses() {
+    macho_input_address(false);
+}
+#[test]
+fn macho_arm64_external_calls_ignore_unused_input_addresses() {
+    macho_input_address(true);
+}
+
+#[test]
+fn macho_x86_section_relative_fields_keep_the_input_pc() {
+    let temp = fixture();
+    let dir = temp.path();
+    compile(
+        dir,
+        "x86_64-apple-macos11",
+        "entry",
+        ".section __DATA,__target\nLtarget: .quad 0\n.section __TEXT,__caller,regular,pure_instructions\n.globl _entry\n_entry: leaq Ltarget(%rip), %rax; ret\n",
+        false,
+    );
+    let args = [
+        "--no-fork",
+        "--stats",
+        "--incremental",
+        "-static",
+        "-arch",
+        "x86_64",
+        "-e",
+        "_entry",
+        "-why_live",
+        "_entry",
+        "-no_uuid",
+        "-no_adhoc_codesign",
+        "-platform_version",
+        "macos",
+        "11",
+        "11",
+        "entry.o",
+    ];
+    link(dir, &args, false);
+    let before = std::fs::read(dir.join("out")).unwrap();
+    // Move only the source section coordinate and its symbols. Keep the input
+    // displacement and target coordinate fixed, so the input PC changes the
+    // relocated instruction even though its source bytes are identical.
+    let mut object = std::fs::read(dir.join("entry.o")).unwrap();
+    let u32_at = |bytes: &[u8], offset: usize| {
+        u32::from_le_bytes(bytes[offset..offset + 4].try_into().unwrap()) as usize
+    };
+    let u64_at = |bytes: &[u8], offset: usize| {
+        u64::from_le_bytes(bytes[offset..offset + 8].try_into().unwrap())
+    };
+    let mut command = 32;
+    let mut ordinal = 0;
+    let mut caller = 0;
+    let mut symbols = None;
+    for _ in 0..u32_at(&object, 16) {
+        match u32_at(&object, command) {
+            0x19 => {
+                for n in 0..u32_at(&object, command + 64) {
+                    ordinal += 1;
+                    let section = command + 72 + n * 80;
+                    if &object[section..section + 8] == b"__caller" {
+                        caller = ordinal;
+                        let address = u64_at(&object, section + 32) + 1;
+                        object[section + 32..section + 40].copy_from_slice(&address.to_le_bytes());
+                    }
+                }
+            }
+            2 => symbols = Some((u32_at(&object, command + 8), u32_at(&object, command + 12))),
+            _ => {}
+        }
+        command += u32_at(&object, command + 4);
+    }
+    assert_ne!(caller, 0);
+    let (offset, count) = symbols.unwrap();
+    for n in 0..count {
+        let symbol = offset + n * 16;
+        if usize::from(object[symbol + 5]) == caller {
+            let value = u64_at(&object, symbol + 8) + 1;
+            object[symbol + 8..symbol + 16].copy_from_slice(&value.to_le_bytes());
+        }
+    }
+    std::fs::write(dir.join("entry.o"), object).unwrap();
+    let log = link(dir, &args, false);
+    assert_eq!(relocated(&log), 0, "{log}");
+    fresh_equal(dir, &args);
+    assert_ne!(before, std::fs::read(dir.join("out")).unwrap());
+}

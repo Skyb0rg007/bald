@@ -3,6 +3,10 @@ use bald_macho_core::{Arch, Placement};
 use bald_macho_ids::{AtomId, InputSectionId, InputSymbolId, ObjectId, SymbolId};
 use bald_macho_reloc::RelocContext;
 use bald_macho_reloc_target::{RelocTargetContext, own_reloc_target, reloc_target};
+use bald_macho_types::{
+    X86_64_RELOC_BRANCH, X86_64_RELOC_GOT, X86_64_RELOC_GOT_LOAD, X86_64_RELOC_SIGNED,
+    X86_64_RELOC_SIGNED_1, X86_64_RELOC_SIGNED_2, X86_64_RELOC_SIGNED_4, X86_64_RELOC_TLV,
+};
 use bald_relink_reuse::{Key, Session};
 
 pub struct Proof([u8; 16]);
@@ -17,7 +21,7 @@ pub fn proof(
     let object = &c.objects[oi.index()];
     let sec = &object.sections[si.index()];
     let mut key = Key::default();
-    key.bytes(b"macho-atom-v4");
+    key.bytes(b"macho-atom-v5");
     for (relocation, section, offset, writes) in
         c.thunks.dependencies(AtomId::new(oi, si), sec.relocs.len())
     {
@@ -29,7 +33,6 @@ pub fn proof(
     key.bytes(object.section_bytes(sec));
     key.bytes(sec.segname.as_bytes());
     key.bytes(sec.sectname.as_bytes());
-    key.word(sec.addr);
     key.word(sec.flags as u64);
     key.word(c.out_secs[p.out_sec.index()].addr + p.offset);
     let target = RelocTargetContext {
@@ -40,6 +43,7 @@ pub fn proof(
         globals: c.globals,
         demangle: c.demangle,
     };
+    let mut source_address_recorded = false;
     for &r in &sec.relocs {
         key.word(r.r_address as u64);
         if arch == Arch::Arm64 && r.r_type() == bald_macho_types::ARM64_RELOC_ADDEND {
@@ -56,6 +60,25 @@ pub fn proof(
         key.optional(reloc_target(&target, oi, r).ok());
         key.optional(own_reloc_target(&target, oi, r).ok());
         if !r.is_extern() {
+            // Only x86 section-relative PC fields reconstruct their input PC.
+            // ARM64 and external-symbol fields do not read the source address.
+            if !source_address_recorded
+                && arch == Arch::X86_64
+                && matches!(
+                    r.r_type(),
+                    X86_64_RELOC_BRANCH
+                        | X86_64_RELOC_GOT
+                        | X86_64_RELOC_GOT_LOAD
+                        | X86_64_RELOC_SIGNED
+                        | X86_64_RELOC_SIGNED_1
+                        | X86_64_RELOC_SIGNED_2
+                        | X86_64_RELOC_SIGNED_4
+                        | X86_64_RELOC_TLV
+                )
+            {
+                key.word(sec.addr);
+                source_address_recorded = true;
+            }
             let section = object
                 .sections
                 .get(InputSectionId::from_macho_ordinal(r.symbolnum())?.index())?;
