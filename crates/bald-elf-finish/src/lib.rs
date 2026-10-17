@@ -660,6 +660,7 @@ pub fn finish_link_expanded<'link>(
     bald_elf_diagnostics::check(
         bald_elf_diagnostics::PostLayoutChecks {
             diagnostics,
+            cache: input_context.cache_recorder(),
             output_transaction,
             post_layout: bald_elf_diagnostics::PostLayoutOptions {
                 symbol_uses: bald_elf_diagnostics::SymbolUseOptions {
@@ -932,8 +933,7 @@ fn validate_elf_id_counts(
     }
     Ok(())
 }
-/// ARMv8-M Secure Gateway import libraries, read and written beside the
-/// image from its layout: generated local veneers bind as their entries do.
+/// Finish the ARMv8-M Secure Gateway import library from its generated veneers.
 fn cmse_import_library(
     args: &LinkArgs<'_, '_>,
     files: &[bald_input_types::FileRef<'_>],

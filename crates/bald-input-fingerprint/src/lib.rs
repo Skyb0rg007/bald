@@ -235,7 +235,13 @@ fn drift_eligible(sh_type: u32, sh_flags: u64, name: &[u8]) -> bool {
     )
         || sh_type >= 0x6000_0000 // OS/processor metadata: profiles, address significance, attributes
         || sh_flags & (SHF_MERGE | SHF_COMPRESSED) != 0
-        || name == b".eh_frame"
+        // The layout merges both the unsuffixed name and .eh_frame.*.
+        // Suffixed records have no linear copy job, so they must remain
+        // opaque rather than refreshing their hash without rewriting them.
+        || name == b".eh_frame" || name.starts_with(b".eh_frame.")
+        // These bytes are diagnostics, not an output contribution. Replaying
+        // yesterday's warnings after a payload edit loses the current message.
+        || name.starts_with(b".gnu.warning.")
         // Converted legacy arrays reverse their pointer entries. The patch
         // copier assumes linear input/output offsets, so edits need a full link.
         || matches!(name, b".ctors" | b".dtors")
@@ -424,19 +430,12 @@ pub fn aggregate_hash(secs: &[SecFp], member: impl Fn(usize) -> bool) -> u64 {
     h
 }
 
-/// FNV-style mixing a word at a time. Each step is a bijection of the
-/// state for a given word, so inputs differing in one word always differ.
-/// Byte-at-a-time FNV over every symbol, section header and relocation
-/// window was the costliest part of fingerprinting Chrome's debug objects.
-fn mix_bytes(mut h: u64, bytes: &[u8]) -> u64 {
-    const PRIME: u64 = 0x0000_0100_0000_01B3;
-    let (words, tail) = bytes.as_chunks::<8>();
-    for word in words {
-        h = (h ^ u64::from_le_bytes(*word)).wrapping_mul(PRIME);
-    }
-    let mut last = [0u8; 8];
-    last[..tail.len()].copy_from_slice(tail);
-    (h ^ u64::from_le_bytes(last) ^ (tail.len() as u64) << 59).wrapping_mul(PRIME)
+/// XXH3 keeps the ordered structural and relocation-window proofs
+/// sensitive to paired high-bit edits. Multiply/xor word mixing let those
+/// edits cancel exactly, even though the whole-file content hash differed.
+#[inline]
+fn mix_bytes(h: u64, bytes: &[u8]) -> u64 {
+    (h.rotate_left(27) ^ twox_hash::XxHash3_64::oneshot(bytes)).wrapping_mul(0x0000_0100_0000_01B3)
 }
 
 struct SectionView {
@@ -567,12 +566,29 @@ fn fingerprint_keeping(
         }
     }
     let mut size_relocations = false;
+    let mut eh = None;
+    let mut eh_count = 0;
     let mut secs = Vec::with_capacity(shnum);
     for (i, &rela_idx) in rela_for.iter().enumerate() {
         let sh = view.section(i)?;
         let section = sec_range(i)?;
         let bytes = bytes_of(section.body);
         let name = section_name_or_empty(view, sh);
+        // Reuse this name/body view instead of walking every section again
+        // after fingerprinting, including on large ordinary patch links.
+        if name == b".eh_frame" {
+            eh_count += 1;
+            if section.sh_type == SHT_PROGBITS
+                && !bytes.is_empty()
+                && let Some(records) = eh_records(bytes)
+            {
+                eh = Some(EhFp {
+                    shndx: SectionId::from_usize_unchecked(i),
+                    struct_hash: records.struct_hash,
+                    fdes: records.fdes,
+                });
+            }
+        }
         let eligible = drift_eligible(section.sh_type, section.flags, name)
             && !(arch == Arch::Ppc64 && name == b".opd");
         let debug = name.starts_with(b".debug_") || name.starts_with(b".zdebug_");
@@ -661,26 +677,6 @@ fn fingerprint_keeping(
         sh = mix_bytes(sh, &e[40..64]);
         if e[4..8] == SHT_NOBITS.to_le_bytes() {
             sh = mix_bytes(sh, &e[32..40]);
-        }
-    }
-    // The .eh_frame section (exactly one, named exactly): record layout.
-    let mut eh = None;
-    let mut eh_count = 0;
-    for i in 0..shnum {
-        let sh = view.section(i)?;
-        if section_name_or_empty(view, sh) == b".eh_frame" {
-            eh_count += 1;
-            let section = sec_range(i)?;
-            if section.sh_type != SHT_PROGBITS || section.body.len == 0 {
-                continue;
-            }
-            if let Some(records) = eh_records(bytes_of(section.body)) {
-                eh = Some(EhFp {
-                    shndx: SectionId::from_usize_unchecked(i),
-                    struct_hash: records.struct_hash,
-                    fdes: records.fdes,
-                });
-            }
         }
     }
     if eh_count > 1 {

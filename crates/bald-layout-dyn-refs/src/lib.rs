@@ -147,8 +147,7 @@ pub fn warn_missing_needed(
 pub fn replay_into(
     cache: bald_input_cache_state::CacheRecorder<'_>,
 ) -> impl Fn(usize, &str) + Sync + '_ {
-    move |order, text| {
-        let path = bald_input_cache_notes::replayed_warning_path(order, text);
-        bald_input_cache_state::note_miss(cache, std::path::Path::new(&path));
+    move |_order, text| {
+        bald_input_cache_state::note_warning(cache, text);
     }
 }
