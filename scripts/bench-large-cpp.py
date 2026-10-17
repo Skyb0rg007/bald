@@ -204,11 +204,21 @@ def family_verdicts(report, alpha=0.05):
     """Holm-adjust every comparison's win and loss tests together, so a
     suite-wide claim ("no losses") holds at family-wise error rate `alpha`
     rather than at 5% per comparison."""
-    comparisons = [
+    all_comparisons = [
         value for cell in report["cells"]
         for value in cell["rival_over_bald"].values() if "p" in value
     ]
+    comparisons = []
+    for value in all_comparisons:
+        if value.get("verdict") == "unqualified":
+            value["family_verdict"] = "unqualified"
+        else:
+            comparisons.append(value)
     if not comparisons:
+        report["family"] = {
+            "alpha": alpha, "comparisons": 0, "wins": 0, "losses": 0,
+            "not_established": 0, "unqualified": len(all_comparisons),
+        }
         return
     wins = holm([value["p"]["win"] for value in comparisons], alpha)
     losses = holm([value["p"]["loss"] for value in comparisons], alpha)
@@ -220,6 +230,7 @@ def family_verdicts(report, alpha=0.05):
         "wins": sum(wins),
         "losses": sum(losses),
         "not_established": len(comparisons) - sum(wins) - sum(losses),
+        "unqualified": len(all_comparisons) - len(comparisons),
     }
 
 

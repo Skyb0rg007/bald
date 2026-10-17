@@ -37,6 +37,20 @@ def elf(machine=62):
 AA_LINKS = 3 * (2 + 8 * 2)
 
 class MoldReadmeTests(unittest.TestCase):
+    def test_family_never_counts_unqualified_exports_as_wins(self):
+        runner = load_runner()
+        qualified = {"verdict": "win", "p": {"win": 0.001, "loss": 1.0}}
+        invalid = {"verdict": "unqualified", "p": {"win": 0.0001, "loss": 1.0}}
+        report = {"cells": [{"rival_over_bald": {"mold": qualified}},
+                            {"rival_over_bald": {"mold": invalid}}]}
+        runner.family_verdicts(report)
+        self.assertEqual(qualified["family_verdict"], "win")
+        self.assertEqual(invalid["family_verdict"], "unqualified")
+        self.assertEqual(report["family"]["comparisons"], 1)
+        self.assertEqual(report["family"]["wins"], 1)
+        self.assertEqual(report["family"]["unqualified"], 1)
+        runner.family_verdicts({"cells": [{"rival_over_bald": {"mold": invalid}}]})
+
     def test_extra_runtime_libraries_apply_to_non_blender_outputs(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
