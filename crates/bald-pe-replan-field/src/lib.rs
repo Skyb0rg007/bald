@@ -15,11 +15,16 @@ pub fn apply(
     let Some(source) = file.get(input.field..) else {
         return apply_reloc(file, input, records);
     };
-    // Every supported PE relocation reads/writes at most eight bytes. Include
-    // neighbouring bytes in the proof so overlapping fields replay in order.
-    let len = source.len().min(8);
+    // Replay exactly the field consumed by the applier. Each sequential
+    // relocation proves the current bytes, including preceding overlap writes.
+    let Some(len) = field_width(input.machine, input.rtype) else {
+        return apply_reloc(file, input, records);
+    };
+    if source.len() < len {
+        return apply_reloc(file, input, records);
+    }
     let mut key = Key::default();
-    key.bytes(b"pe-field-v1");
+    key.bytes(b"pe-field-v2");
     key.bytes(&source[..len]);
     for word in [
         input.target_absolute as u64,
@@ -58,4 +63,16 @@ pub fn apply(
     }
     reuse.record(key, &saved);
     Ok(())
+}
+
+// Widths of the forms supported by bald-pe-write-reloc. Unknown forms keep
+// using its diagnostic path and cannot accidentally retain a partial write.
+fn field_width(machine: u16, kind: u16) -> Option<usize> {
+    match (machine, kind) {
+        (_, 0) => Some(0),
+        (0x8664, 1) | (0xaa64, 14) => Some(8),
+        (0x8664 | 0x14c, 10) | (0xaa64, 13) => Some(2),
+        (0x8664, 2..=9 | 11) | (0xaa64, 1..=12 | 15..=17) | (0x14c, 6 | 7 | 11 | 20) => Some(4),
+        _ => None,
+    }
 }
