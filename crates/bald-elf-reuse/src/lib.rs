@@ -66,7 +66,7 @@ impl Reuse {
         let header = &object.sections[section];
         let placement = layout.placements[file][section];
         let mut key = Key::default();
-        key.bytes(b"elf-section-transform-v3");
+        key.bytes(b"elf-section-transform-v4");
         key.word(layout.arch as u64);
         key.bytes(source);
         key.bytes(relaxed);
@@ -80,6 +80,21 @@ impl Reuse {
             return Some(key.finish());
         }
         key.word(job.addr);
+        for rela in relas {
+            if bald_reloc::size_site(layout.arch, rela.rtype()) {
+                // SIZE consumes the selected definition's size, including a
+                // definition in another object, archive member or common pool.
+                key.word(bald_reloc::symbol_size(
+                    layout.files,
+                    object,
+                    resolution,
+                    bald_input_types::InputSymbolId::new(
+                        job.section.file(),
+                        bald_input_types::SymbolId::from_u32(rela.sym()),
+                    ),
+                ));
+            }
+        }
         key.bytes(&branches::key(layout, resolution, job)?);
         // These architectures consume section-local bytes and explicit symbol,
         // GOT, TLS and dynamic bindings. Merge fragments and instruction-deletion
