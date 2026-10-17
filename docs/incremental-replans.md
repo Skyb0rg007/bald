@@ -156,3 +156,20 @@ normalization enlarges the in-memory image. Chroot teardown checks the rooted
 source timestamps too; a host file with the same logical name cannot suppress
 its retained content digest. Capability inventories can require null links for
 unchanged controls as well as incremental strategies for edits.
+
+Archive extraction proofs exclude native body bytes and irrelevant symbol sizes
+or eager-object section geometry. Wasm validates native metadata with borrowed
+section framing; selected members are still fully parsed from current bytes.
+Native member order distinguishes duplicate names while physical archive offsets
+may move. Bitcode identities, compiler replay and generated-byte checks remain
+exact. Mach-O definition selection proves external definitions and weak/hidden
+precedence without depending on local-only symbol edits.
+
+Relocation proofs follow the fields their forms consume. Wasm direct calls do
+not observe the TLS base; TLS and threaded debug forms still prove it. PE RVAs
+omit the image base for non-absolute targets, while absolute addresses and loader
+side writes retain their actual base/site dependencies. ELF ordinary calls omit
+callee size annotations; SIZE forms prove the selected size explicitly. ELF
+transforms prove their current semantic options instead of a blanket command-line
+hash, so an unrelated build-ID edit can retain them. Dynamic-place proofs cover
+both the apply mode and current RELR/site membership.

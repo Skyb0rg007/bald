@@ -240,17 +240,14 @@ impl Scope {
             if let Definition::Section(symbol) = r.globals.get(index)?.def {
                 let object = l.files.get(symbol.file.index())?;
                 let definition = object.symbols.get(symbol.sym.index())?;
-                metadata.bytes(object.sym_name(definition));
-                // SIZE forms prove their selected size separately. Ordinary
-                // address arithmetic observes these binding/position facts.
-                for word in [
-                    definition.st_value,
-                    definition.st_info as u64,
-                    definition.st_other as u64,
-                    definition.st_shndx as u64,
-                ] {
-                    metadata.word(word);
-                }
+                // The state proof binds the selected global's name and
+                // coordinates. SIZE forms prove their selected size separately.
+                metadata.word(definition.st_value);
+                metadata.word(
+                    u64::from(definition.st_info)
+                        | (u64::from(definition.st_other) << 8)
+                        | (u64::from(definition.st_shndx) << 16),
+                );
                 metadata.optional(
                     object
                         .sym_real_section(symbol.sym.index())

@@ -6,7 +6,7 @@ use bald_wasm_sections::Sections;
 
 pub fn native(bytes: &[u8]) -> Option<[u8; 16]> {
     let mut key = Key::default();
-    key.bytes(b"wasm-native-extraction-v1");
+    key.bytes(b"wasm-native-extraction-v2");
     let mut calls = Vec::new();
     for section in Sections::new(bytes).ok()? {
         let section = section.ok()?;
@@ -39,9 +39,16 @@ pub fn native(bytes: &[u8]) -> Option<[u8; 16]> {
                 }
             }
             reader.finish().ok()?;
+        } else if let Some(custom) = section.custom {
+            key.bytes(custom.name.as_bytes());
+            if custom.name == "linking" {
+                // Symbols, COMDATs and constructors select members. Debug,
+                // producer/feature and ordinary custom payloads do not; the
+                // current selected object still parses/emits those payloads.
+                key.bytes(custom.data);
+            }
         } else {
-            // Includes types, imports, globals, elements, linking symbols,
-            // COMDAT groups, constructors, exports and native diagnostics.
+            // Types, imports, globals, elements, exports and chunk dimensions.
             key.bytes(section.data);
         }
     }

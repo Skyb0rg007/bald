@@ -19,7 +19,7 @@ fn target(k: &mut Key, target: GotTarget) {
 }
 pub fn key(l: RelocationLayout<'_, '_>, r: &Resolution<'_>, scope: &Scope) -> [u8; 16] {
     let mut k = Key::default();
-    k.bytes(b"elf-relocation-state-v6");
+    k.bytes(b"elf-relocation-state-v7");
     k.bytes(&scope.metadata);
     for n in [
         l.arch as u64,
@@ -176,5 +176,7 @@ pub fn unapplied(k: &mut Key, l: RelocationLayout<'_, '_>, scope: &Scope) {
         {
             k.word(site.relocation().index() as u64);
         }
+        // Indices are u32. Terminate the run without scanning it twice.
+        k.word(u64::MAX);
     }
 }

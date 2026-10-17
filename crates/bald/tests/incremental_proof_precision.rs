@@ -481,3 +481,45 @@ fn elf_dynamic_place_proofs_observe_apply_and_relr_modes() {
         fresh_equal(dir, &args);
     }
 }
+#[test]
+fn wasm_archive_body_edits_with_dwarf_retain_selection() {
+    let temp = fixture();
+    let dir = temp.path();
+    compile(
+        dir,
+        "wasm32",
+        "entry",
+        "int member(int); int fixed(int x){return member(x);}",
+        true,
+    );
+    let args = [
+        "--wasm",
+        "--stats",
+        "--incremental",
+        "--no-entry",
+        "--print-gc-sections",
+        "--export=fixed",
+        "entry.o",
+        "lib.a",
+    ];
+    for (i, expression) in ["x+7", "x*x+8", "x*x*x+9"].into_iter().enumerate() {
+        std::fs::write(
+            dir.join("member.c"),
+            format!("int member(int x){{return {expression};}}\n"),
+        )
+        .unwrap();
+        checked(Command::new("clang").current_dir(dir).args([
+            "-target", "wasm32", "-O1", "-g", "-c", "member.c", "-o", "member.o",
+        ]));
+        checked(
+            Command::new("llvm-ar")
+                .current_dir(dir)
+                .args(["rcs", "lib.a", "member.o"]),
+        );
+        let log = link(dir, &args, false);
+        if i > 0 {
+            assert!(hits(&log, "archive-closure") > 0, "{log}");
+        }
+        fresh_equal(dir, &args);
+    }
+}
