@@ -515,6 +515,8 @@ class Case:
         log = (self.directory / f"{step}.stderr").read_text()
         match = re.search(r"incremental replan: reused (\d+) chunks \((\d+) bytes; (\d+) relocated\), rebuilt (\d+)", log)
         reuse = dict(zip(("chunks", "bytes", "relocated_chunks", "rebuilt_chunks"), map(int, match.groups()))) if match else None
+        if self.args.require_incremental and step.endswith("unchanged") and verdict != "null":
+            raise RuntimeError(f"unchanged link did not reuse its image: {step}: {verdict}: {reasons}")
         if self.args.require_incremental and verdict == "full" and not step.endswith("unchanged"):
             raise RuntimeError(f"capability case fell back to full linking: {step}: {reasons}")
         return {"reuse": reuse, "target": self.target.name, "scenario": self.scenario.name, "step": step,

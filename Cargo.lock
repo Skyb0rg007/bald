@@ -2092,6 +2092,7 @@ name = "bald-input-cache-store"
 version = "0.1.0"
 dependencies = [
  "bald-cache-gc-codec",
+ "bald-chroot",
  "bald-elf-archive-patch",
  "bald-env",
  "bald-input-cache-fingerprint",

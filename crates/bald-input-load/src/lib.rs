@@ -507,10 +507,11 @@ fn mmap_input_meta_impl<'link>(
         mmap_opened_hinted(context, path, &file, known_len, meta.as_ref(), size_hint)?;
     // Null-link ledger: every file the link consumes, with the identity the
     // next invocation will re-check (see cache::try_null_link).
-    cache::note_input(
+    cache::note_input_with_size(
         context.cache_recorder(),
         &path.to_string_lossy(),
         data,
+        meta.as_ref().map_or(data.len() as u64, |m| m.len()),
         time,
         racy,
         content_hash,

@@ -613,6 +613,7 @@ dependencies = [
 name = "bald-fast-relink-cache"
 version = "0.1.0"
 dependencies = [
+ "bald-chroot",
  "bald-elf-archive-patch",
  "bald-fast-relink-plan",
  "bald-input-cache-check",
@@ -826,6 +827,7 @@ name = "bald-input-cache-store"
 version = "0.1.0"
 dependencies = [
  "bald-cache-gc-codec",
+ "bald-chroot",
  "bald-elf-archive-patch",
  "bald-input-cache-fingerprint",
  "bald-input-cache-format",

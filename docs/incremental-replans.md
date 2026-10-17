@@ -151,3 +151,8 @@ LSDA records and effective targets; Mach-O and PE also retain individual
 candidate content/shape analyses before current exact partition comparisons.
 Intermediate refusals say `declined`; they do not label a successful structural
 replan as a full link. Intentional performance-policy vetoes are unchanged.
+Cache-ledger identities use the original file size even when ELFv1 descriptor
+normalization enlarges the in-memory image. Chroot teardown checks the rooted
+source timestamps too; a host file with the same logical name cannot suppress
+its retained content digest. Capability inventories can require null links for
+unchanged controls as well as incremental strategies for edits.

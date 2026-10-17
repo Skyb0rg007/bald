@@ -667,3 +667,51 @@ fn elf_unrelated_ifunc_does_not_switch_the_plain_relocation_proof() {
         fresh_equal(dir,&args);
     }
 }
+
+#[test]
+fn elfv1_normalization_preserves_original_file_identity() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    std::fs::create_dir(dir.join("scratch")).unwrap();
+    let args = [
+        "--no-fork",
+        "--stats",
+        "--incremental",
+        "--no-relax",
+        "-e",
+        "edit",
+        "input.o",
+    ];
+    for (i, value) in [7, 7, 9, 9].into_iter().enumerate() {
+        if i == 0 || i == 2 {
+            std::fs::write(
+                dir.join("input.c"),
+                format!("int edit(void){{return {value};}}"),
+            )
+            .unwrap();
+            checked(Command::new("clang").current_dir(dir).args([
+                "-target",
+                "powerpc64-linux-gnu",
+                "-O1",
+                "-c",
+                "input.c",
+                "-o",
+                "input.o",
+            ]));
+        }
+        let log = link(dir, &args, false);
+        if i == 1 || i == 3 {
+            assert!(
+                log.contains("null-link:"),
+                "ELFv1 normalization changed the cached source identity: {log}"
+            );
+        }
+        if i == 2 {
+            assert!(
+                log.contains("incremental replan:") || log.contains("patch-link:"),
+                "{log}"
+            );
+        }
+        fresh_equal(dir, &args);
+    }
+}

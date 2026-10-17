@@ -176,3 +176,44 @@ fn racy_large_inputs_always_record_a_content_digest() {
         });
     }
 }
+
+#[test]
+fn teardown_hashes_the_rooted_source_instead_of_its_host_shadow() {
+    let links = Links::new("rooted-cache-notes");
+    let root = links.0.join("root");
+    let logical = links.0.join("input.o");
+    // This host file must not decide whether the rooted input is stable.
+    std::fs::write(&logical, b"different host contents").unwrap();
+    let actual = bald_chroot::resolve(Some(&root), &logical).into_owned();
+    std::fs::create_dir_all(actual.parent().unwrap()).unwrap();
+    let contents = b"rooted input";
+    std::fs::write(&actual, contents).unwrap();
+    let time = bald_input_name::note_time(&std::fs::metadata(&actual).unwrap());
+    let storage = LinkStorage::new();
+    let output = links.0.join("out");
+    let mode = CacheMode::Path(links.0.join("cache/out.bald-cache"));
+    let session = open_for_output(&storage, &mode, &output, 7, 8, 0, false)
+        .map(|session| session.with_chroot(Some(&root)));
+    let handles = CacheHandles::new(session.as_ref());
+    note_input(
+        handles.recorder(),
+        logical.to_str().unwrap(),
+        contents,
+        time,
+        false,
+        None,
+    );
+    let finalized = finish_recording(handles.commit(), Vec::new()).unwrap();
+    persist_best_effort(finalized, true);
+    finalize_output_best_effort(handles.commit());
+    links.link(|handles| {
+        let loaded = handles.recorder().read().loaded().unwrap();
+        let notes = DecodedCacheNotes::decode(loaded.notes, loaded.notes_off).unwrap();
+        let stored = { notes.cursor }.next_note().unwrap();
+        assert_eq!(
+            stored.content_hash,
+            bald_input_fingerprint::probe_hash(contents)
+        );
+        assert_eq!(stored.size, contents.len() as u64);
+    });
+}

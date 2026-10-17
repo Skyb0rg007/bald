@@ -497,10 +497,31 @@ pub fn note_input<'link>(
     racy: bool,
     content_hash: Option<u64>,
 ) {
+    note_input_with_size(
+        cache,
+        path,
+        data,
+        data.len() as u64,
+        time,
+        racy,
+        content_hash,
+    );
+}
+
+/// The ledger describes the source file even when its normalized image grows.
+pub fn note_input_with_size<'link>(
+    cache: CacheRecorder<'link>,
+    path: &str,
+    data: &'link [u8],
+    size: u64,
+    time: bald_input_name::NoteTime,
+    racy: bool,
+    content_hash: Option<u64>,
+) {
     if let Some(session) = cache.0 {
         session.recording.notes.lock_ignoring_poison().push(Note {
             path: path.to_owned(),
-            size: data.len() as u64,
+            size,
             time,
             racy,
             data,
