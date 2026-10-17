@@ -189,6 +189,16 @@ transforms prove their current semantic options instead of a blanket command-lin
 hash, so an unrelated build-ID edit can retain them. Dynamic-place proofs cover
 both the apply mode and current RELR/site membership.
 
+ELF field transplants also check loader relocation sites, including RELR bitmap
+entries. Moving a loader-written field requires structural replanning so the
+loader metadata follows it; ordinary body patches keep their fast path.
+PC-relative transplant arithmetic reads and writes the output's byte order,
+including 16-, 32- and 64-bit fields in big-endian AArch64 images. Unwind
+patch fingerprints prove each FDE's initial PC and empty-range status, which
+feed `.eh_frame_hdr`, while nonzero range and CFI edits remain patchable.
+Positional rename checks inspect input kinds through the current `--chroot`;
+a host-side object cannot certify a rooted DSO's name as irrelevant.
+
 Wasm archive closures keep an exact-byte fast tier and independent semantic
 variants for the selected native members. Body and debug-payload edits can retain
 a closure while changes to provider selection or direct-call facts choose a new

@@ -507,6 +507,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-eh-frame"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-args-diagnostics",
+ "bald-binary-read",
+ "bald-eh-frame-read",
+ "bald-elf-abi",
+ "bald-error",
+ "bald-input-types",
+ "bald-layout-placement",
+ "bald-layout-script-types",
+ "bald-layout-types",
+ "bald-parallel-write",
+ "bald-performance-policy",
+ "bald-resolve-types",
+ "rayon",
+ "rustc-hash",
+]
+
+[[package]]
 name = "bald-eh-frame-read"
 version = "0.1.0"
 dependencies = [
@@ -586,6 +607,10 @@ name = "bald-elf-sh4"
 version = "0.1.0"
 
 [[package]]
+name = "bald-elf-sparc64-plt"
+version = "0.1.0"
+
+[[package]]
 name = "bald-elf-types"
 version = "0.1.0"
 
@@ -655,6 +680,13 @@ dependencies = [
  "bald-input-cache-patch",
  "bald-input-name",
  "bald-relink-reason",
+]
+
+[[package]]
+name = "bald-folded-sections"
+version = "0.1.0"
+dependencies = [
+ "bald-input-types",
 ]
 
 [[package]]
@@ -886,6 +918,7 @@ name = "bald-input-fingerprint"
 version = "0.1.0"
 dependencies = [
  "bald-binary-read",
+ "bald-eh-frame",
  "bald-eh-frame-read",
  "bald-elf-abi",
  "bald-elf-crel",
@@ -1103,12 +1136,83 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-layout-merge-types"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-elf-types",
+ "bald-error",
+ "bald-id",
+ "bald-input-storage",
+ "bald-input-types",
+ "bald-merge-radix",
+ "bald-parallel-write",
+ "bytemuck",
+ "rayon",
+]
+
+[[package]]
+name = "bald-layout-placement"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-elf-types",
+ "bald-input-types",
+ "bald-layout-merge-types",
+ "bald-parallel-write",
+ "bytemuck",
+ "rayon",
+ "rustc-hash",
+]
+
+[[package]]
+name = "bald-layout-records"
+version = "0.1.0"
+
+[[package]]
+name = "bald-layout-script-types"
+version = "0.1.0"
+dependencies = [
+ "bald-elf-types",
+ "bald-id",
+ "bald-input-types",
+ "bald-layout-merge-types",
+ "bald-script-expr",
+ "bald-script-sections",
+ "rustc-hash",
+]
+
+[[package]]
 name = "bald-layout-sequence"
 version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-arithmetic",
  "bald-relink-reuse",
+]
+
+[[package]]
+name = "bald-layout-types"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-aarch64-errata-types",
+ "bald-args-elf",
+ "bald-elf-abi",
+ "bald-elf-sparc64-plt",
+ "bald-elf-types",
+ "bald-error",
+ "bald-folded-sections",
+ "bald-id",
+ "bald-input-types",
+ "bald-layout-merge-types",
+ "bald-layout-placement",
+ "bald-layout-records",
+ "bald-layout-script-types",
+ "bald-performance-policy",
+ "bald-sframe",
+ "bald-veneer-routes",
+ "rustc-hash",
 ]
 
 [[package]]
@@ -1343,6 +1447,14 @@ name = "bald-memory-advice"
 version = "0.1.0"
 dependencies = [
  "libc",
+]
+
+[[package]]
+name = "bald-merge-radix"
+version = "0.1.0"
+dependencies = [
+ "bald-input-storage",
+ "bytemuck",
 ]
 
 [[package]]
@@ -1736,6 +1848,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-resolve-types"
+version = "0.1.0"
+dependencies = [
+ "bald-elf-types",
+ "bald-input-name",
+ "bald-input-storage",
+ "bald-input-types",
+ "hashbrown 0.15.5",
+ "rustc-hash",
+]
+
+[[package]]
 name = "bald-response"
 version = "0.1.0"
 dependencies = [
@@ -1887,6 +2011,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-sframe"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-elf-types",
+ "bald-input-types",
+ "bald-layout-merge-types",
+ "bald-layout-placement",
+ "rayon",
+]
+
+[[package]]
 name = "bald-sha256"
 version = "0.1.0"
 dependencies = [
@@ -1928,6 +2064,14 @@ dependencies = [
  "bald-output-io",
  "libc",
  "windows-sys",
+]
+
+[[package]]
+name = "bald-veneer-routes"
+version = "0.1.0"
+dependencies = [
+ "rayon",
+ "rustc-hash",
 ]
 
 [[package]]

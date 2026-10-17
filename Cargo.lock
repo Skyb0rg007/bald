@@ -37,6 +37,7 @@ dependencies = [
  "bald-coff",
  "bald-elf",
  "bald-elf-types",
+ "bald-elf64-view",
  "bald-error",
  "bald-input-format",
  "bald-llvm-lto",
@@ -1646,6 +1647,7 @@ name = "bald-fast-relink-probe"
 version = "0.1.0"
 dependencies = [
  "bald-args-common",
+ "bald-chroot",
  "bald-fast-relink-cache",
  "bald-fast-relink-plan",
  "bald-input-cache-state",
@@ -2176,6 +2178,7 @@ name = "bald-input-fingerprint"
 version = "0.1.0"
 dependencies = [
  "bald-binary-read",
+ "bald-eh-frame",
  "bald-eh-frame-read",
  "bald-elf-abi",
  "bald-elf-crel",
