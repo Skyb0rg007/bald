@@ -187,9 +187,6 @@ pub fn resolved_target(
             && let Some(plt) = dynamic.plt_addr(layout.outsecs, global)
         {
             target = plt;
-            if layout.arch.is_aarch64() {
-                addend = 0;
-            }
         }
     }
     Some((target, addend))

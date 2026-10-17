@@ -540,7 +540,6 @@ fn apply_relocations_arch<
             )
         {
             s = address;
-            a = 0;
         }
         // Short branches need neither GOT/TLS selection nor veneer routing.
         if A64
@@ -549,11 +548,20 @@ fn apply_relocations_arch<
                 bald_elf_types::R_AARCH64_CONDBR19 | bald_elf_types::R_AARCH64_TSTBR14
             )
         {
-            let target = s + a;
+            // Like B/BL, an unresolved weak branch falls through when no
+            // PLT entry can bind it. This matches lld's P+4 treatment.
+            let displacement = if s == 0
+                && bald_output_apply_routing::undefined_weak(obj, resolution, job, sym_idx)
+                    .is_some()
+            {
+                4
+            } else {
+                s.wrapping_add(a).wrapping_sub(p)
+            };
             aarch64::short_branch(
                 dst,
                 off,
-                target - p,
+                displacement,
                 rtype == bald_elf_types::R_AARCH64_CONDBR19,
                 &|what| reloc_err(obj, rtype, sym_idx, what),
             )?;

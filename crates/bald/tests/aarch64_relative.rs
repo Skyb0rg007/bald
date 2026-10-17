@@ -87,9 +87,95 @@ fn dynamic_address(image: &Path, name: &str) -> u64 {
 fn branch_target(image: &Path, place: u64, bits: u32) -> u64 {
     let bytes = read_at_va(image, place, 4);
     let instruction = u32::from_le_bytes(bytes.try_into().unwrap());
-    let immediate = (instruction >> 5) & ((1 << bits) - 1);
+    let shift = if bits == 26 { 0 } else { 5 };
+    let immediate = (instruction >> shift) & ((1 << bits) - 1);
     let signed = ((immediate << (32 - bits)) as i32 >> (32 - bits)) as i64;
     (place as i64 + signed * 4) as u64
+}
+
+#[test]
+fn shared_branches_keep_addends_when_routed_through_the_plt() {
+    let Some(t) = Fixture::new() else { return };
+    for (rtype, instruction, bits) in [
+        ("R_AARCH64_CALL26", "0x94000000", 26),
+        ("R_AARCH64_JUMP26", "0x14000000", 26),
+        ("R_AARCH64_CONDBR19", "0x54000000", 19),
+        ("R_AARCH64_TSTBR14", "0x36000000", 14),
+    ] {
+        for addend in [-4, 0, 4, 8] {
+            let object = t.compile(
+                "addend",
+                &format!(
+                    ".section .text.start,\"ax\"\n.globl _start\n_start:\n\
+                 .reloc ., {rtype}, func+({addend})\n.inst {instruction}\n\
+                 .section .text.chain,\"ax\"\n.globl chain\n.hidden chain\n\
+                 chain: b func+({addend})\n\
+                 .section .text.routed,\"ax\"\n.globl routed\n.hidden routed\nrouted: b chain\n\
+                 .section .text.func,\"ax\"\n.globl func\n.type func,@function\n\
+                 func: nop\nnop\nret\n"
+                ),
+            );
+            for mode in ["--no-branch-to-branch", "--branch-to-branch"] {
+                let out = t.link(&[&object], &["-shared", mode]);
+                assert!(out.status.success(), "{rtype} {addend} {mode}: {out:?}");
+                let image = t.dir.path().join("out.elf");
+                let sections = readelf_stdout(&["-SW"], &image);
+                let plt = sections
+                    .lines()
+                    .find_map(|line| {
+                        let fields: Vec<_> = line.split_whitespace().collect();
+                        let name = fields.iter().position(|field| *field == ".plt")?;
+                        Some(u64::from_str_radix(fields[name + 2], 16).unwrap())
+                    })
+                    .expect("PLT");
+                let expected = (plt + 32).wrapping_add_signed(addend);
+                for (name, bits) in [("_start", bits), ("chain", 26)] {
+                    let target = branch_target(&image, sym_addr(&image, name), bits);
+                    assert_eq!(target, expected, "{rtype} {addend} {mode} {name}");
+                }
+                let routed = branch_target(&image, sym_addr(&image, "routed"), 26);
+                assert_eq!(
+                    routed,
+                    if mode == "--branch-to-branch" {
+                        expected
+                    } else {
+                        sym_addr(&image, "chain")
+                    },
+                    "{rtype} {addend} {mode} routed"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn unresolved_weak_short_branches_fall_through() {
+    let Some(t) = Fixture::new() else { return };
+    for (rtype, instruction, bits) in [
+        ("R_AARCH64_CONDBR19", "0x54000000", 19),
+        ("R_AARCH64_TSTBR14", "0x36000000", 14),
+    ] {
+        let object = t.compile(
+            "weak",
+            &format!(
+                ".text\n.globl _start\n.weak missing\n_start:\n\
+             .reloc ., {rtype}, missing\n.inst {instruction}\n\
+             mov w0,42\nmov x8,93\nsvc 0\n"
+            ),
+        );
+        let out = t.link(&[&object], &[]);
+        assert!(out.status.success(), "{rtype}: {out:?}");
+        let image = t.dir.path().join("out.elf");
+        let place = sym_addr(&image, "_start");
+        assert_eq!(branch_target(&image, place, bits), place + 4);
+        if bald_test_support_base::elf_tools::available("qemu-aarch64-static") {
+            let run = Command::new("qemu-aarch64-static")
+                .arg(image)
+                .output()
+                .unwrap();
+            assert_eq!(run.status.code(), Some(42), "{run:?}");
+        }
+    }
 }
 
 #[test]

@@ -287,8 +287,8 @@ pub fn file_calls(
     Ok(())
 }
 
-/// Where an aarch64 branch of file `file_idx` to its symbol `sym` lands: a
-/// branch to a PLT entry drops the addend (see `bald-output-apply`).
+/// Where an aarch64 branch of file `file_idx` to its symbol `sym` lands,
+/// including the addend when routed through a PLT entry.
 #[inline]
 pub fn aarch64_target(
     layout: VeneerLayout<'_, '_>,
@@ -302,7 +302,7 @@ pub fn aarch64_target(
         && layout.values[file_idx].get(sym)?.get().is_some()
         && let Some(entry) = shared_plt.entry(layout.outsecs, file_idx, sym - obj.first_global)
     {
-        return Some(entry);
+        return Some(entry.wrapping_add_signed(addend));
     }
     let value = layout.values[file_idx].get(sym)?.get()?;
     Some((value as i64 + addend) as u64)
