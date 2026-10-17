@@ -1307,6 +1307,7 @@ dependencies = [
  "bald-parallel-write",
  "bald-performance-policy",
  "bald-pool-policy",
+ "bald-pool-topology",
  "rayon",
 ]
 

@@ -9,7 +9,9 @@ use bald_elf_estimate::{InputEstimate, input_bytes_estimate};
 #[cfg(test)]
 use bald_elf_estimate::{archive_rescue_estimate, is_small_dynamic_link};
 use bald_elf_finish::finish_link_expanded;
-use bald_elf_memory::{build_primed_route_pool, compact_wide_arena, start_layout_prepopulate};
+use bald_elf_memory::{
+    build_primed_route_pool, compact_wide_arena, defer_layout_prepopulate, start_layout_prepopulate,
+};
 use bald_elf_prepare::prepare_link_expanded;
 use bald_elf_relink::{cached as cached_elf_relink, complete as complete_fast_relink};
 use bald_error::{ErrorKind, ResultExt as _};
@@ -352,17 +354,24 @@ fn link_full<'arg: 'link, 'link>(
         .then(|| bald_input_storage::CompactArena::install_current_pool(input_context.storage()))
         .flatten();
     let workers = rayon::current_num_threads();
-    let layout_prepopulate = start_layout_prepopulate(
-        &args.common.inputs,
-        runtime.primed_sizes,
-        output_transaction,
-        &args.common.output,
-        args.elf.output_kind.is_relocatable(),
-        args.elf.layout.gc_sections,
-        workers,
-        args.common.strip_debug || args.common.strip_all,
-    )?;
+    let start_preparation = || {
+        start_layout_prepopulate(
+            &args.common.inputs,
+            runtime.primed_sizes,
+            output_transaction,
+            &args.common.output,
+            args.elf.output_kind.is_relocatable(),
+            args.elf.layout.gc_sections,
+            workers,
+            args.common.strip_debug || args.common.strip_all,
+        )
+    };
+    let deferred = defer_layout_prepopulate(args.common.inputs.len());
+    let mut layout_prepopulate = if deferred { None } else { start_preparation()? };
     let mut expanded = expand_inputs(input_context, args, input_estimate.prefer_known_len)?;
+    if deferred {
+        layout_prepopulate = start_preparation()?;
+    }
     timer.phase("expand");
     let scripted = bald_args_script::implicit_script_args(args, &mut expanded.scripts)?;
     let scripted = scripted
@@ -533,16 +542,20 @@ fn link_full_two_stage<'arg: 'link, 'link>(
         }
         timer.phase("fast-relink");
     }
-    let layout_prepopulate = start_layout_prepopulate(
-        &args.common.inputs,
-        runtime.primed_sizes,
-        output_transaction,
-        &args.common.output,
-        args.elf.output_kind.is_relocatable(),
-        args.elf.layout.gc_sections,
-        plan.post_workers,
-        args.common.strip_debug || args.common.strip_all,
-    )?;
+    let start_preparation = || {
+        start_layout_prepopulate(
+            &args.common.inputs,
+            runtime.primed_sizes,
+            output_transaction,
+            &args.common.output,
+            args.elf.output_kind.is_relocatable(),
+            args.elf.layout.gc_sections,
+            plan.post_workers,
+            args.common.strip_debug || args.common.strip_all,
+        )
+    };
+    let deferred = defer_layout_prepopulate(args.common.inputs.len());
+    let mut layout_prepopulate = if deferred { None } else { start_preparation()? };
     let (_compact_arena, expanded) = bootstrap_pool.install(|| {
         let compact_arena = compact_wide_arena
             .then(|| {
@@ -553,6 +566,9 @@ fn link_full_two_stage<'arg: 'link, 'link>(
         (compact_arena, expanded)
     });
     let mut expanded = expanded?;
+    if deferred {
+        layout_prepopulate = start_preparation()?;
+    }
     let scripted = bald_args_script::implicit_script_args(args, &mut expanded.scripts)?;
     let scripted = scripted
         .as_ref()
