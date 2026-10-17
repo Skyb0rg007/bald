@@ -14,6 +14,11 @@ changed code has no relocation to redirect; a conservative scan declines those
 patches when functions need thunks, preserving function-pointer equality.
 The scan also declines addresses with addends outside the function's atom:
 without a relocation, the computed address cannot identify the original symbol.
+Relocations with nonzero symbol displacements also require the original code
+address: an entry jump cannot preserve `function+8`. The state records this
+constraint, including references introduced by a later patch. Moving such a
+function, or adding a displaced reference to an existing entry thunk, links in
+full. Zero-displacement calls and function pointers retain incremental moves.
 
 Without `--incremental`, a relink can still patch edits that keep every
 section's size, symbols and relocations (see `bald-macho-patch`): those

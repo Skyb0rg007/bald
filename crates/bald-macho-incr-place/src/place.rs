@@ -51,6 +51,8 @@ pub struct Mini {
     pub hidden_weak: FxHashSet<NameId>,
     /// Functions other objects reach at an address their code left.
     pub thunks: Vec<Thunk>,
+    /// Names whose new references need their code, not an entry thunk.
+    pub interior: FxHashSet<NameId>,
     pub placements: MachoPlacements,
     pub out_secs: Vec<OutSec>,
     /// Each placed atom's new state, by (object, atom).
@@ -638,6 +640,19 @@ pub fn prepare(
     // revisited. A function that must
     // move leaves a thunk there, which every reference but a direct call
     // from its own object then takes, so that its address stays one.
+    let interior = bald_macho_incr_refs::displaced(&objects, &object_names, |oi, si| {
+        placements
+            .get(AtomId::from_indices_unchecked(oi, si))
+            .is_some()
+    });
+    for &name in &interior {
+        if global_of(name).is_some_and(|g| g.flags & GlobalState::THUNK != 0) {
+            return fail(format!(
+                "{} has a displaced reference to an entry thunk",
+                text(name)
+            ));
+        }
+    }
     let mut thunks = Vec::new();
     for (&name, &def) in &globals {
         let Def::Section { obj, sect, .. } = def else {
@@ -657,6 +672,12 @@ pub fn prepare(
         // A name dead stripping dropped had no live reference to keep.
         if !held || addr == global.addr || global.addr == 0 {
             continue;
+        }
+        if global.flags & GlobalState::INTERIOR != 0 || interior.contains(&name) {
+            return fail(format!(
+                "{} has a displaced code reference that an entry thunk cannot preserve",
+                global.name
+            ));
         }
         let code = placements
             .get(AtomId::new(obj, sect))
@@ -706,6 +727,7 @@ pub fn prepare(
         weak_defs: weak.chosen,
         hidden_weak: weak.hidden,
         thunks,
+        interior,
         placements,
         out_secs,
         placed,
