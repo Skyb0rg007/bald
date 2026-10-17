@@ -4,9 +4,9 @@ use bald_relink_reuse::Key;
 use bald_wasm_binary::binary::Reader;
 use bald_wasm_sections::Sections;
 
-pub fn native(bytes: &[u8]) -> Option<[u8; 16]> {
+pub fn native(bytes: &[u8], calls_needed: bool) -> Option<[u8; 16]> {
     let mut key = Key::default();
-    key.bytes(b"wasm-native-extraction-v2");
+    key.bytes(b"wasm-native-extraction-v3");
     let mut calls = Vec::new();
     for section in Sections::new(bytes).ok()? {
         let section = section.ok()?;
@@ -20,6 +20,9 @@ pub fn native(bytes: &[u8]) -> Option<[u8; 16]> {
             // Only FUNCTION_INDEX_LEB presence feeds signature/variant choice.
             // Physical relocation offsets and unrelated addends do not select
             // archive members. Decode their framing without retaining them.
+            if !calls_needed {
+                continue;
+            }
             let mut reader = Reader::new(custom.data);
             reader.u32().ok()?; // current target section index
             for _ in 0..reader.u32().ok()? {

@@ -523,3 +523,57 @@ fn wasm_archive_body_edits_with_dwarf_retain_selection() {
         fresh_equal(dir, &args);
     }
 }
+
+#[test]
+fn wasm_archive_closures_keep_independent_native_call_variants() {
+    let temp = fixture();
+    let dir = temp.path();
+    compile(
+        dir,
+        "wasm32",
+        "entry",
+        "int member(int); int fixed(int x){return member(x);}",
+        true,
+    );
+    compile(
+        dir,
+        "wasm32",
+        "helper",
+        "int helper(int x){return x+17;}",
+        true,
+    );
+    let args = [
+        "--wasm",
+        "--stats",
+        "--incremental",
+        "--no-entry",
+        "--print-gc-sections",
+        "--export=fixed",
+        "entry.o",
+        "lib.a",
+    ];
+    for i in 0..5 {
+        let body = if i % 2 == 0 {
+            "helper(x)"
+        } else {
+            "(int)(unsigned long)&helper+x"
+        };
+        compile(
+            dir,
+            "wasm32",
+            "member",
+            &format!("int helper(int); int member(int x){{return {body};}}"),
+            true,
+        );
+        checked(
+            Command::new("llvm-ar")
+                .current_dir(dir)
+                .args(["rcs", "lib.a", "member.o", "helper.o"]),
+        );
+        let log = link(dir, &args, false);
+        if i >= 2 {
+            assert!(hits(&log, "archive-closure") > 0, "{i}: {log}");
+        }
+        fresh_equal(dir, &args);
+    }
+}

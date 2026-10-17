@@ -1,5 +1,6 @@
 //! Retained ordered native archive closure with current object bodies.
 mod proof;
+mod variants;
 use bald_relink_reuse::Key;
 use bald_wasm_archive_resolve::archive_resolve::{Resolved, ResolvedInputs};
 use bald_wasm_definitions::definitions::Definitions;
@@ -40,7 +41,7 @@ fn key(input: &ResolvedInputs<'_, '_>) -> Option<[u8; 16]> {
         return None;
     }
     let mut key = Key::default();
-    key.bytes(b"wasm-archive-plan-v3");
+    key.bytes(b"wasm-archive-plan-v4");
     for (name, bytes) in input.lto.raw_inputs() {
         key.bytes(name.as_bytes());
         key.bytes(bytes);
@@ -128,7 +129,7 @@ fn key(input: &ResolvedInputs<'_, '_>) -> Option<[u8; 16]> {
             let (prefix, suffix) = bald_input_archive::display_name_parts(member.name);
             key.bytes(prefix.as_bytes());
             key.bytes(suffix.as_bytes());
-            key.bytes(&proof::native(member.bytes)?);
+            key.bytes(&proof::native(member.bytes, false)?);
         }
     }
     Some(key.finish())
@@ -172,9 +173,25 @@ pub fn run<'ctx, 'a>(mut input: ResolvedInputs<'ctx, 'a>) -> anyhow::Result<Opti
         .clone()
         .or_else(|| input.opts.replan.clone());
     let key = session.as_deref().and_then(|_| key(&input));
+    let native = session.is_some()
+        && input
+            .lazy
+            .iter()
+            .any(|m| !bald_llvm_lto::is_bitcode(m.bytes));
+    let retained = session.as_deref().zip(key).and_then(|(session, key)| {
+        if native {
+            variants::load(session, key, |index| {
+                proof::native(input.lazy.get(index)?.bytes, true)
+            })
+        } else {
+            session
+                .probe_plan("archive-closure", key)
+                .map(|bytes| (key, bytes))
+        }
+    });
     'candidate: {
-        if let Some((session, key)) = session.as_deref().zip(key)
-            && let Some(bytes) = session.probe_plan("archive-closure", key)
+        if let Some(session) = session.as_deref()
+            && let Some((key, bytes)) = retained
             && let Ok(record) = serde_json::from_slice::<Record>(&bytes)
         {
             let valid_sources = record.objects.iter().all(|state| match state.source {
@@ -423,7 +440,21 @@ pub fn run<'ctx, 'a>(mut input: ResolvedInputs<'ctx, 'a>) -> anyhow::Result<Opti
                         .collect(),
                 };
                 if let Ok(bytes) = serde_json::to_vec(&record) {
-                    session.record(key, &bytes);
+                    if native {
+                        let reads = record
+                            .objects
+                            .iter()
+                            .filter_map(|state| match state.source {
+                                Source::Member(index) => Some(index),
+                                _ => None,
+                            })
+                            .collect();
+                        variants::record(session, key, reads, &bytes, |index| {
+                            proof::native(result.lazy.get(index)?.bytes, true)
+                        });
+                    } else {
+                        session.record(key, &bytes);
+                    }
                 }
             }
         }
