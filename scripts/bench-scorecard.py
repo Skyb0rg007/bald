@@ -728,9 +728,11 @@ class Runner:
             err.seek(0)
             stderr = err.read()
 
-        ok = rc == 0 and drained and peak_rss > 0 and verify_output(wl, out)
+        output_ok = rc == 0 and verify_output(wl, out)
+        ok = rc == 0 and drained and peak_rss > 0 and output_ok
         output_mib = out.stat().st_size / (1024 * 1024) if out.exists() else 0.0
-        bench_exec.remove_output(out)
+        if ok:
+            bench_exec.remove_output(out)
         try:
             remove_cgroup(cgroup)
         except RuntimeError as error:
@@ -738,6 +740,8 @@ class Runner:
         if not ok:
             rendered = shlex.join(argv)
             raise SystemExit(f"scorecard: {linker} {wl.name} failed verification\n"
+                             f"returncode={rc}, drained={drained}, "
+                             f"peak_rss={peak_rss}, output_verified={output_ok}\n"
                              f"command: {rendered}\n{stderr[-3000:]}")
         return Sample(
             wall_ms,

@@ -437,7 +437,10 @@ fi
 # --- W6 / W8: mold self-link response files -------------------------------
 # Capture the linker-level argv the compile driver would pass for mold's own
 # link, and store it as a response file usable from the mold build dir.
-if [ -x "$REF/mold/build/mold" ] && [ ! -f "$BENCH/mold-link.rsp" ]; then
+if [ -x "$REF/mold/build/mold" ] && {
+    [ ! -f "$BENCH/mold-link.rsp" ] \
+        || grep -q -E -- '^--dependency-file(=|$)' "$BENCH/mold-link.rsp"
+}; then
     log "W6/W8: capturing mold link command as response files"
     ( cd "$REF/mold/build" &&
       ninja -t commands mold | tail -1 \
@@ -447,14 +450,20 @@ if [ -x "$REF/mold/build/mold" ] && [ ! -f "$BENCH/mold-link.rsp" ]; then
         | uv run --managed-python --no-project python -c '
 import shlex, sys
 args = shlex.split(sys.stdin.read())
-# Drop the linker path itself and any LTO plugin arguments; keep -o (callers
-# append their own -o, which wins).
+# Drop the linker path, LTO plugin arguments, and CMake dependency outputs.
+# Replayed links must not rewrite build metadata that provenance hashes.
+# Keep -o (callers append their own -o, which wins).
 out = []
 skip = False
 for a in args[1:]:
     if skip: skip = False; continue
     if a.startswith("-plugin"): 
         if a == "-plugin": skip = True
+        continue
+    if a == "--dependency-file":
+        skip = True
+        continue
+    if a.startswith("--dependency-file="):
         continue
     out.append(a)
 print("\n".join(out))
