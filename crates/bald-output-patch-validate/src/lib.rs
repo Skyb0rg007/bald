@@ -1,5 +1,7 @@
 use std::ops::Range;
 
+mod loader;
+
 use anyhow::{Context, Result};
 use bald_elf_abi::{Ehdr, Shdr};
 use bald_elf_types::{
@@ -331,6 +333,7 @@ pub fn validate_patch_plan<'a>(
 ) -> Result<ValidatedPatchPlan<'a>> {
     use bald_input_cache_patch::{PatchMode, PatchReloc};
 
+    loader::check(map, plan)?;
     let mut destinations = Vec::<Range<usize>>::new();
     let mut operations = Vec::new();
     // Read only when some section is patched past its size.
@@ -625,10 +628,16 @@ fn compile_transplant(
         .context("old transplant range exceeds output")?;
     let delta = i64::try_from(old_offset).context("old transplant offset exceeds i64")?
         - i64::try_from(new_offset).context("new transplant offset exceeds i64")?;
+    let big = map.get(5) == Some(&ELFDATA2MSB);
     let value = match kind {
         PatchReloc::Pc(2) => {
             let bytes: [u8; 2] = old.try_into().context("invalid PC16 transplant width")?;
-            let adjusted = i64::from(i16::from_le_bytes(bytes)) + delta;
+            let old = if big {
+                i16::from_be_bytes(bytes)
+            } else {
+                i16::from_le_bytes(bytes)
+            };
+            let adjusted = i64::from(old) + delta;
             u64::from(
                 i16::try_from(adjusted)
                     .context("transplanted PC16 out of range")?
@@ -637,7 +646,12 @@ fn compile_transplant(
         }
         PatchReloc::Pc(4) => {
             let bytes: [u8; 4] = old.try_into().context("invalid PC32 transplant width")?;
-            let adjusted = i64::from(i32::from_le_bytes(bytes)) + delta;
+            let old = if big {
+                i32::from_be_bytes(bytes)
+            } else {
+                i32::from_le_bytes(bytes)
+            };
+            let adjusted = i64::from(old) + delta;
             u64::from(
                 i32::try_from(adjusted)
                     .context("transplanted PC32 out of range")?
@@ -646,9 +660,12 @@ fn compile_transplant(
         }
         PatchReloc::Pc(8) => {
             let bytes: [u8; 8] = old.try_into().context("invalid PC64 transplant width")?;
-            i64::from_le_bytes(bytes)
-                .wrapping_add(delta)
-                .cast_unsigned()
+            let old = if big {
+                i64::from_be_bytes(bytes)
+            } else {
+                i64::from_le_bytes(bytes)
+            };
+            old.wrapping_add(delta).cast_unsigned()
         }
         PatchReloc::Abs(2 | 4 | 8) => {
             let mut bytes = [0u8; 8];
@@ -663,12 +680,16 @@ fn compile_transplant(
     let output_end = output_start
         .checked_add(width)
         .context("new transplant output range overflows")?;
+    let mut bytes = value.to_le_bytes();
+    if big && matches!(kind, PatchReloc::Pc(_)) {
+        bytes[..width].reverse();
+    }
     Ok(ValidatedWrite {
         output: ValidatedRange {
             start: output_start,
             end: output_end,
         },
-        bytes: value.to_le_bytes(),
+        bytes,
     })
 }
 

@@ -105,7 +105,7 @@ fn leb_error(error: Leb128Error, kind: &str, max: &str) -> anyhow::Error {
 
 /// Parse a CIE's augmentation data and return the FDE pointer encoding.
 /// `absptr` is the target's word size, which an absolute pointer occupies.
-fn parse_cie_fde_enc(cie_bytes: &[u8], absptr: usize) -> Result<u8> {
+pub fn parse_cie_fde_enc(cie_bytes: &[u8], absptr: usize) -> Result<u8> {
     // Skip length (4) + CIE id (4).
     let body = cie_bytes
         .get(8..)
@@ -117,7 +117,7 @@ fn parse_cie_fde_enc(cie_bytes: &[u8], absptr: usize) -> Result<u8> {
             "eh_frame: unsupported CIE version {version}"
         )));
     }
-    let aug = r.skip_cstr()?.to_vec();
+    let aug = r.skip_cstr()?;
     r.uleb()?; // code alignment factor
     r.sleb()?; // data alignment factor
     if version == 1 {

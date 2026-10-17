@@ -58,6 +58,73 @@ fn relocated(log: &str) -> usize {
         .and_then(|v| v.parse().ok())
         .unwrap_or(0)
 }
+
+#[test]
+fn chroot_rename_checks_the_actual_input_kind() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let root = dir.join("root");
+    std::fs::create_dir(&root).unwrap();
+    std::fs::create_dir(dir.join("scratch")).unwrap();
+    compile(
+        dir,
+        "x86_64-linux-gnu",
+        "start",
+        ".text\n.globl _start\n_start: ret\n",
+    );
+    let old = dir.join("old.so");
+    let new = dir.join("new.so");
+    let rooted = |path: &Path| root.join(path.strip_prefix("/").unwrap());
+    std::fs::create_dir_all(rooted(&old).parent().unwrap()).unwrap();
+    checked(
+        Command::new(env!("CARGO_BIN_EXE_bald"))
+            .current_dir(dir)
+            .args(["--no-fork", "-shared", "start.o", "-o"])
+            .arg(rooted(&old))
+            .env("BALD_CACHE", "0"),
+    );
+    std::fs::copy(rooted(&old), rooted(&new)).unwrap();
+    // A host object must not certify the rooted DSO as name-independent.
+    std::fs::copy(dir.join("start.o"), &new).unwrap();
+    let root_option = format!("--chroot={}", root.display());
+    for library in [&old, &new, &old] {
+        let args = [
+            "--no-fork",
+            "--stats",
+            &root_option,
+            "--no-as-needed",
+            "start.o",
+            library.to_str().unwrap(),
+        ];
+        link(dir, &args, false);
+        link(dir, &args, true);
+        assert!(
+            std::fs::read(dir.join("out")).unwrap()
+                == std::fs::read(dir.join("scratch/out")).unwrap(),
+            "a renamed DSO must update DT_NEEDED through the current root"
+        );
+    }
+    // A genuine rooted object rename remains eligible for a null link even
+    // when neither logical path exists on the host.
+    let old = dir.join("old.o");
+    let new = dir.join("new.o");
+    for object in [&old, &new] {
+        std::fs::copy(dir.join("start.o"), rooted(object)).unwrap();
+    }
+    for (step, object) in [&old, &new].into_iter().enumerate() {
+        let args = [
+            "--no-fork",
+            "--stats",
+            &root_option,
+            object.to_str().unwrap(),
+        ];
+        let log = link(dir, &args, false);
+        if step == 1 {
+            assert!(log.contains("null-link:"), "{log}");
+        }
+        fresh_equal(dir, &args);
+    }
+}
 #[test]
 fn pe_neighbor_edits_reuse_only_the_actual_field() {
     for triple in [

@@ -338,7 +338,8 @@ pub struct FdeRec {
 pub struct EhFp {
     pub shndx: SectionId,
     /// Hash over the record STRUCTURE — kind, offset, and length of every
-    /// record, each FDE's CIE pointer, and each CIE's full bytes. FDE bodies
+    /// record, each FDE's CIE pointer, raw initial PC and empty-range status,
+    /// and each CIE's full bytes. Other FDE bodies
     /// may drift freely
     /// (pc_range, CFI advance deltas, padding): the patch copies them
     /// wholesale and restores the linker-written fields. Anything
@@ -363,6 +364,7 @@ const _: [(); std::mem::size_of::<(u64, Vec<FdeRec>)>()] = [(); std::mem::size_o
 pub fn eh_records(sec: &[u8]) -> Option<EhRecords> {
     let mut h = FNV_OFFSET;
     let mut fdes = Vec::new();
+    let mut encoding = None;
     for entry in bald_eh_frame_read::records(sec) {
         let record = match entry.ok()? {
             Entry::Terminator { .. } => break,
@@ -376,13 +378,33 @@ pub fn eh_records(sec: &[u8]) -> Option<EhRecords> {
         let in_off = u32::try_from(pos).ok()?;
         let record_len = u32::try_from(record.total_len()).ok()?;
         let is_cie = record.is_cie();
-        h = mix_bytes(
-            h ^ (pos as u64) ^ ((end as u64) << 32),
-            &record.bytes()[4..8],
-        );
+        h ^= (pos as u64) ^ ((end as u64) << 32);
         if is_cie {
+            h = mix_bytes(h, &record.bytes()[4..8]);
             h = mix_bytes(h, record.bytes());
         } else {
+            // The search table observes the initial PC and whether the range
+            // is empty. Nonzero range changes and CFI edits remain patchable.
+            let cie = record.id_offset().checked_sub(record.id() as usize)?;
+            let enc = match encoding {
+                Some((previous, enc)) if previous == cie => enc,
+                _ => {
+                    let enc = bald_eh_frame::parse_cie_fde_enc(sec.get(cie..)?, 8).ok()?;
+                    encoding = Some((cie, enc));
+                    enc
+                }
+            };
+            let width = match enc & 0x0f {
+                0 | 4 | 12 => 8,
+                3 | 11 => 4,
+                _ => return None,
+            };
+            let empty = record.body().get(width..width * 2)?.iter().all(|&b| b == 0);
+            let mut proof = [0u8; 13];
+            proof[..4].copy_from_slice(&record.bytes()[4..8]);
+            proof[4..4 + width].copy_from_slice(record.body().get(..width)?);
+            proof[4 + width] = u8::from(empty);
+            h = mix_bytes(h, &proof[..5 + width]);
             fdes.push(FdeRec {
                 in_off,
                 len: record_len,
