@@ -63,6 +63,41 @@ class MoldReadmeTests(unittest.TestCase):
         self.assertEqual(report["family"]["unqualified"], 1)
         runner.family_verdicts({"cells": [{"rival_over_bald": {"mold": invalid}}]})
 
+    def test_family_accounts_for_each_possible_stopping_look(self):
+        runner = load_runner()
+        for look, expected in [(4, "not established"), (8, "not established"), (12, "win")]:
+            with self.subTest(look=look):
+                value = {"verdict": "win", "p": {"win": 0.006, "loss": 1.0}}
+                cell = {"early_stop_round": look, "rival_over_bald": {"mold": value}}
+                report = {"cells": [cell]}
+                runner.family_verdicts(report)
+                self.assertEqual(value["family_verdict"], expected)
+                self.assertEqual(value["p"]["win"], 0.006, "retain raw fixed-n p-values")
+
+    def test_family_tests_win_and_loss_directions_together(self):
+        runner = load_runner()
+        # At the final look, .0098 / .7 = .014. Separate two-test families
+        # would accept both effects; one four-test family must accept neither.
+        win = {"verdict": "win", "p": {"win": 0.0098, "loss": 1.0}}
+        loss = {"verdict": "loss", "p": {"win": 1.0, "loss": 0.0098}}
+        report = {"cells": [{"rival_over_bald": {"mold": value}} for value in (win, loss)]}
+        runner.family_verdicts(report)
+        self.assertEqual(report["family"]["hypotheses"], 4)
+        self.assertEqual(report["family"]["wins"], 0)
+        self.assertEqual(report["family"]["losses"], 0)
+
+    def test_family_rejects_mismatched_stopping_metadata(self):
+        runner = load_runner()
+        value = {"verdict": "win", "p": {"win": 0.0, "loss": 1.0}}
+        report = {"cells": [{"early_stop_round": 4, "rival_over_bald": {"mold": value},
+                             "samples": [{"arm": "bald", "round": 0}]}]}
+        with self.assertRaisesRegex(ValueError, "sample count"):
+            runner.family_verdicts(report)
+        del report["cells"][0]["samples"]
+        report["cells"][0]["early_stop_round"] = 6
+        with self.assertRaisesRegex(ValueError, "predeclared looks"):
+            runner.family_verdicts(report)
+
     def test_failed_aa_control_cannot_pass_win_gate(self):
         for control in [(1.0, 0.98, 1.02), (1.03, 1.02, 1.04)]:
             with self.subTest(control=control):

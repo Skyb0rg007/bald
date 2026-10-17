@@ -189,7 +189,7 @@ def aa_control(report, workloads, bald, inputs, env, scratch, cap, save,
                 previous_ms = run(command(arm), cwd=cwd, environment=env, timeout=300)[0]
                 if discard_outputs:
                     (root / f"{arm}.out").unlink(missing_ok=True)
-            for order in balanced_arm_orders(tuple(arms), rounds, f"aa:{workload}"):
+            for pair, order in enumerate(balanced_arm_orders(tuple(arms), rounds, f"aa:{workload}"), 1):
                 for arm in order:
                     (root / f"{arm}.out").unlink(missing_ok=True)
                     settle(cap, previous_ms)
@@ -201,6 +201,8 @@ def aa_control(report, workloads, bald, inputs, env, scratch, cap, save,
                     times[arm].append(ms)
                     if discard_outputs:
                         (root / f"{arm}.out").unlink()
+                if rounds >= 64 and (pair % 64 == 0 or pair == rounds):
+                    print(f"A/A {workload}: completed {pair}/{rounds} fixed pairs", flush=True)
         finally:
             shutil.rmtree(root, ignore_errors=True)
         ratio = paired_ratio(times["bald"], times["bald-copy"], level=1 - FINAL_ALPHA)
@@ -212,36 +214,55 @@ def aa_control(report, workloads, bald, inputs, env, scratch, cap, save,
 
 
 def family_verdicts(report, alpha=0.05):
-    """Holm-adjust every comparison's win and loss tests together, so a
-    suite-wide claim ("no losses") holds at family-wise error rate `alpha`
-    rather than at 5% per comparison."""
-    all_comparisons = [
-        value for cell in report["cells"]
-        for value in cell["rival_over_bald"].values() if "p" in value
-    ]
+    """Adjust the selected look's p-values, then test both directions jointly.
+
+    Dividing by a look's predeclared budget share gives a conservative p-value
+    under any stopping rule: the union bound over looks is at most alpha.
+    Joint Holm then allows suite-wide claims without splitting the directions.
+    """
+    budgets = {int(k): v for k, v in report.get("interim_alpha", INTERIM_ALPHA).items()}
+    budgets[report.get("rounds", ROUNDS)] = report.get("final_alpha", FINAL_ALPHA)
+    total = sum(budgets.values())
+    if total <= 0 or any(value <= 0 for value in budgets.values()):
+        raise ValueError("family adjustment requires positive look budgets")
     comparisons = []
-    for value in all_comparisons:
-        if value.get("verdict") == "unqualified":
-            value["family_verdict"] = "unqualified"
-        else:
+    unqualified = 0
+    for cell in report["cells"]:
+        look = cell.get("early_stop_round", report.get("rounds", ROUNDS))
+        for value in cell["rival_over_bald"].values():
+            if "p" not in value:
+                continue
+            if value.get("verdict") == "unqualified":
+                value["family_verdict"] = "unqualified"
+                unqualified += 1
+                continue
+            if look not in budgets:
+                raise ValueError("case stopped outside its predeclared looks")
+            if "samples" in cell:
+                scored = sum(s["arm"] == "bald" and s["round"] >= 0
+                             for s in cell["samples"])
+                if scored != look:
+                    raise ValueError("case sample count differs from its stopping look")
+            value["family_p"] = {
+                direction: min(1.0, p * total / budgets[look])
+                for direction, p in value["p"].items()
+            }
             comparisons.append(value)
-    if not comparisons:
-        report["family"] = {
-            "alpha": alpha, "comparisons": 0, "wins": 0, "losses": 0,
-            "not_established": 0, "unqualified": len(all_comparisons),
-        }
-        return
-    wins = holm([value["p"]["win"] for value in comparisons], alpha)
-    losses = holm([value["p"]["loss"] for value in comparisons], alpha)
+    rejected = holm([value["family_p"][direction] for value in comparisons
+                     for direction in ("win", "loss")], alpha)
+    wins, losses = rejected[::2], rejected[1::2]
     for value, win, loss in zip(comparisons, wins, losses):
         value["family_verdict"] = "win" if win else "loss" if loss else "not established"
     report["family"] = {
         "alpha": alpha,
+        "method": "look-spending/joint-directions.v1",
+        "look_weights": {str(n): budget / total for n, budget in budgets.items()},
         "comparisons": len(comparisons),
+        "hypotheses": 2 * len(comparisons),
         "wins": sum(wins),
         "losses": sum(losses),
         "not_established": len(comparisons) - sum(wins) - sum(losses),
-        "unqualified": len(all_comparisons) - len(comparisons),
+        "unqualified": unqualified,
     }
 
 
