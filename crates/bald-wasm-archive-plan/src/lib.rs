@@ -20,13 +20,14 @@ struct ObjectState {
     data: Vec<bool>,
     globals: Vec<bool>,
     tags: Vec<bool>,
-    custom: Vec<bool>,
 }
 #[derive(Serialize, Deserialize)]
 struct Record {
     rounds: Vec<bald_wasm_lto::replay::Round>,
     generated: Vec<Vec<[u8; 16]>>,
     objects: Vec<ObjectState>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    custom: Vec<(usize, Vec<bool>)>,
     active: Vec<bool>,
     definitions: Vec<(String, (usize, usize))>,
     variants: BTreeMap<String, bald_wasm_variants::variants::Resolution>,
@@ -41,7 +42,7 @@ fn prefix(input: &ResolvedInputs<'_, '_>) -> Option<[u8; 16]> {
         return None;
     }
     let mut key = Key::default();
-    key.bytes(b"wasm-archive-plan-v5");
+    key.bytes(b"wasm-archive-plan-v6");
     for (name, bytes) in input.lto.raw_inputs() {
         key.bytes(name.as_bytes());
         key.bytes(bytes);
@@ -130,20 +131,18 @@ fn members(prefix: [u8; 16], input: &ResolvedInputs<'_, '_>, precise: bool) -> [
     for member in &input.lazy {
         let bitcode = bald_llvm_lto::is_bitcode(member.bytes);
         key.word(u64::from(bitcode));
-        if bitcode {
+        if bitcode || !precise {
+            // Exact hits keep the original bulk-byte proof, including physical
+            // names. Only the semantic path needs stable member identities.
             key.bytes(member.name.as_bytes());
             key.bytes(member.bytes);
         } else {
             let (prefix, suffix) = bald_input_archive::display_name_parts(member.name);
-            key.bytes(prefix.as_bytes());
-            key.bytes(suffix.as_bytes());
-            if precise {
-                key.word(member.definitions.len() as u64);
-                for name in &member.definitions {
-                    key.compact_bytes(name.as_bytes());
-                }
-            } else {
-                key.bytes(member.bytes);
+            key.compact_bytes(prefix.as_bytes());
+            key.compact_bytes(suffix.as_bytes());
+            key.word(member.definitions.len() as u64);
+            for name in &member.definitions {
+                key.compact_bytes(name.as_bytes());
             }
         }
     }
@@ -157,7 +156,6 @@ fn state(source: Source, object: &Object<'_>) -> ObjectState {
         data: object.data.iter().map(|c| c.discarded).collect(),
         globals: object.defined_globals.iter().map(|c| c.discarded).collect(),
         tags: object.discarded_tags.clone(),
-        custom: object.custom.iter().map(|c| c.chunk.discarded).collect(),
     }
 }
 fn matches(state: &ObjectState, object: &Object<'_>) -> bool {
@@ -165,7 +163,6 @@ fn matches(state: &ObjectState, object: &Object<'_>) -> bool {
         && state.data.len() == object.data.len()
         && state.globals.len() == object.defined_globals.len()
         && state.tags.len() == object.tags.len()
-        && state.custom.len() == object.custom.len()
 }
 fn apply(state: &ObjectState, object: &mut Object<'_>) {
     for (chunk, &discarded) in object.code.iter_mut().zip(&state.code) {
@@ -178,16 +175,25 @@ fn apply(state: &ObjectState, object: &mut Object<'_>) {
         chunk.discarded = discarded;
     }
     object.discarded_tags.clone_from(&state.tags);
-    for (custom, &discarded) in object.custom.iter_mut().zip(&state.custom) {
-        custom.chunk.discarded = discarded;
-    }
 }
-pub fn run<'ctx, 'a>(mut input: ResolvedInputs<'ctx, 'a>) -> anyhow::Result<Option<Resolved<'a>>> {
-    let session = input
+pub fn run<'ctx, 'a>(input: ResolvedInputs<'ctx, 'a>) -> anyhow::Result<Option<Resolved<'a>>> {
+    let Some(session) = input
         .opts
         .archive_order_reuse
         .clone()
-        .or_else(|| input.opts.replan.clone());
+        .or_else(|| input.opts.replan.clone())
+    else {
+        return bald_wasm_archive_resolve::archive_resolve::run(input);
+    };
+    run_cached(input, session)
+}
+// Cache-disabled links do not need retained-source snapshots or this frame.
+#[inline(never)]
+fn run_cached<'ctx, 'a>(
+    mut input: ResolvedInputs<'ctx, 'a>,
+    session: std::sync::Arc<bald_relink_reuse::Session>,
+) -> anyhow::Result<Option<Resolved<'a>>> {
+    let session = Some(session);
     let prefix = session.as_deref().and_then(|_| prefix(&input));
     let native = session.is_some()
         && input
@@ -305,6 +311,10 @@ pub fn run<'ctx, 'a>(mut input: ResolvedInputs<'ctx, 'a>) -> anyhow::Result<Opti
                     .iter()
                     .enumerate()
                     .all(|(index, state)| matches(state, object_at(index)))
+                    && record.custom.iter().all(|(index, mask)| {
+                        *index < record.objects.len()
+                            && mask.len() == object_at(*index).custom.len()
+                    })
                     && references
                         .clone()
                         .all(|r| r.1 < object_at(r.0).symbols.len())
@@ -319,7 +329,7 @@ pub fn run<'ctx, 'a>(mut input: ResolvedInputs<'ctx, 'a>) -> anyhow::Result<Opti
                             .into_iter()
                             .map(Some)
                             .collect();
-                        let objects: Vec<_> = record
+                        let mut objects: Vec<_> = record
                             .objects
                             .iter()
                             .enumerate()
@@ -336,6 +346,12 @@ pub fn run<'ctx, 'a>(mut input: ResolvedInputs<'ctx, 'a>) -> anyhow::Result<Opti
                                 object
                             })
                             .collect();
+                        for (index, mask) in &record.custom {
+                            for (custom, &discarded) in objects[*index].custom.iter_mut().zip(mask)
+                            {
+                                custom.chunk.discarded = discarded;
+                            }
+                        }
                         let mut definitions = Definitions::new();
                         for (name, reference) in record.definitions {
                             let name = input.storage.retain(name);
@@ -451,6 +467,18 @@ pub fn run<'ctx, 'a>(mut input: ResolvedInputs<'ctx, 'a>) -> anyhow::Result<Opti
                                     k.finish()
                                 })
                                 .collect()
+                        })
+                        .collect(),
+                    custom: result
+                        .objects
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, object)| object.custom.iter().any(|c| c.chunk.discarded))
+                        .map(|(index, object)| {
+                            (
+                                index,
+                                object.custom.iter().map(|c| c.chunk.discarded).collect(),
+                            )
                         })
                         .collect(),
                     objects,
