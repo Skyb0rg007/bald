@@ -528,19 +528,13 @@ pub fn rebuild(
     } else {
         bald_macho_dyld::encode_function_starts(starts)
     };
-    // Data in code: none in a changed object, and the old ones' go.
-    if mini
-        .objects
-        .iter()
-        .any(|object| object.data_in_code().next().is_some())
-    {
-        return Err("a changed object has data in code".into());
-    }
+    // Keep untouched entries, then map changed inputs through their current
+    // atom placements using exactly the full writer's translation.
     let dic_blob = blob(image.data_in_code);
     let old_files: Vec<(u64, u64)> = (old_ranges.iter())
         .filter_map(|&(from, to)| image.file_offset(from).map(|at| (at, at + (to - from))))
         .collect();
-    let data_in_code: Vec<u8> = (dic_blob.as_chunks::<8>().0.iter())
+    let mut data_in_code: Vec<u8> = (dic_blob.as_chunks::<8>().0.iter())
         .filter(|entry| {
             let offset = u64::from(u32::from_le_bytes(
                 entry[..4].try_into().unwrap_or_default(),
@@ -552,6 +546,21 @@ pub fn rebuild(
         .flatten()
         .copied()
         .collect();
+    let added =
+        bald_macho_finish_emit::data_in_code(&mini.objects, &mini.placements, &mini.out_secs);
+    if !added.is_empty() {
+        data_in_code.extend(added);
+        data_in_code
+            .as_chunks_mut::<8>()
+            .0
+            .sort_unstable_by_key(|entry| {
+                (
+                    u32::from_le_bytes(entry[..4].try_into().unwrap()),
+                    u16::from_le_bytes(entry[4..6].try_into().unwrap()),
+                    u16::from_le_bytes(entry[6..].try_into().unwrap()),
+                )
+            });
+    }
     // The export trie: the patch's new one, else the image's, read only to
     // move it.
     let (exports_old, exports_len_old) = export_trie(image);

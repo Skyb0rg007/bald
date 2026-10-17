@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
-const LIMIT: usize = 128 << 20;
+use bald_relink_store::{LIMIT, Store};
 type Entries = BTreeMap<[u8; 16], Arc<[u8]>>;
 #[inline(always)]
 fn hash(bytes: &[u8]) -> [u8; 16] {
@@ -50,7 +50,7 @@ impl Key {
 pub struct Session {
     path: PathBuf,
     engine: [u8; 16],
-    previous: Entries,
+    previous: Store,
     next: Mutex<Entries>,
     owned: Mutex<BTreeMap<[u8; 16], Arc<Vec<u8>>>>,
     retained: AtomicUsize,
@@ -67,33 +67,6 @@ impl std::fmt::Debug for Session {
             .field("warm", &self.warm)
             .finish_non_exhaustive()
     }
-}
-fn decode(bytes: &[u8], engine: [u8; 16]) -> Option<Entries> {
-    let payload = bytes.get(24..)?;
-    if bytes.get(..8)? != b"BRUSE002" || bytes.get(8..24)? != hash(payload) {
-        return None;
-    }
-    if payload.get(..16)? != engine {
-        return None;
-    }
-    let mut at = 16usize;
-    let mut entries = Entries::new();
-    while at < payload.len() {
-        let key = payload.get(at..at.checked_add(16)?)?.try_into().ok()?;
-        at += 16;
-        let len = usize::try_from(u64::from_le_bytes(
-            payload.get(at..at.checked_add(8)?)?.try_into().ok()?,
-        ))
-        .ok()?;
-        at += 8;
-        let end = at.checked_add(len)?;
-        let bytes = payload.get(at..end)?;
-        if entries.insert(key, Arc::from(bytes)).is_some() {
-            return None;
-        }
-        at = end;
-    }
-    Some(entries)
 }
 impl Session {
     pub fn open(cache: bald_input_cache_state::CacheRead<'_>, kind: &str) -> Option<Arc<Self>> {
@@ -158,10 +131,7 @@ impl Session {
         }
         let engine = engine.finish();
         let previous = compatible
-            .then(|| {
-                bald_output_retain::side::read_bounded(&path, LIMIT)
-                    .and_then(|bytes| decode(&bytes, engine))
-            })
+            .then(|| Store::open(&path, engine))
             .flatten()
             .unwrap_or_default();
         let warm = !previous.is_empty();
@@ -219,7 +189,7 @@ impl Session {
     }
     /// Read a referenced record within an already-counted plan lookup.
     pub fn retained(&self, key: [u8; 16]) -> Option<Arc<[u8]>> {
-        self.previous.get(&key).cloned()
+        self.previous.load(&key)
     }
     pub fn accept(&self, key: [u8; 16], bytes: Arc<[u8]>, relocated: bool) {
         self.hits.fetch_add(1, Ordering::Relaxed);
@@ -266,7 +236,7 @@ impl Session {
     pub fn record_ranges(&self, key: [u8; 16], output: &[u8], ranges: &[std::ops::Range<usize>]) {
         let Some(len) = ranges.iter().try_fold(0usize, |len, r| {
             output.get(r.clone())?;
-            len.checked_add(r.len()).filter(|&n| n <= LIMIT - 64)
+            len.checked_add(r.len()).filter(|&n| n <= LIMIT - 104)
         }) else {
             return;
         };
@@ -284,23 +254,23 @@ impl Session {
         if next.contains_key(&key) {
             return;
         }
-        let size = bytes.len().saturating_add(24);
+        let size = bytes.len().saturating_add(48);
         let total = self.retained.load(Ordering::Relaxed);
-        if size > LIMIT.saturating_sub(total).saturating_sub(40) {
+        if size > LIMIT.saturating_sub(total).saturating_sub(56) {
             return;
         }
         self.retained.store(total + size, Ordering::Relaxed);
         next.insert(key, bytes);
     }
     pub fn record(&self, key: [u8; 16], bytes: &[u8]) {
-        if bytes.len() > LIMIT - 64 {
+        if bytes.len() > LIMIT - 104 {
             return;
         }
         self.keep(key, Arc::from(bytes));
     }
     /// Retain an already-owned result without copying its payload again.
     pub fn record_shared(&self, key: [u8; 16], bytes: Arc<[u8]>) {
-        if bytes.len() <= LIMIT - 64 {
+        if bytes.len() <= LIMIT - 104 {
             self.keep(key, bytes);
         }
     }
@@ -312,12 +282,12 @@ impl Session {
         let bytes = Arc::new(bytes);
         let next = self.next.lock().unwrap_or_else(|e| e.into_inner());
         let mut owned = self.owned.lock().unwrap_or_else(|e| e.into_inner());
-        let size = bytes.len().saturating_add(24);
+        let size = bytes.len().saturating_add(48);
         let total = self.retained.load(Ordering::Relaxed);
         if !bytes.is_empty()
             && !next.contains_key(&key)
             && !owned.contains_key(&key)
-            && size <= LIMIT.saturating_sub(total).saturating_sub(40)
+            && size <= LIMIT.saturating_sub(total).saturating_sub(56)
         {
             self.retained.store(total + size, Ordering::Relaxed);
             owned.insert(key, bytes.clone());
@@ -327,102 +297,24 @@ impl Session {
     pub fn save(&self) {
         self.save_retaining_previous(true);
     }
-    /// Save only this generation without copying large payloads into a buffer.
+    /// Publish only current results, retaining no unreferenced history.
     pub fn save_current(&self) {
-        use std::io::{Error, ErrorKind, IoSlice, Write};
-        use twox_hash::xxhash3_128::{DEFAULT_SECRET_LENGTH, RawHasher, SecretBuffer};
+        self.save_retaining_previous(false);
+    }
+    fn save_retaining_previous(&self, retain_previous: bool) {
         let shared = self.next.lock().unwrap_or_else(|e| e.into_inner());
         let owned = self.owned.lock().unwrap_or_else(|e| e.into_inner());
-        let next: BTreeMap<_, &[u8]> = owned
+        let next = owned
             .iter()
             .map(|(key, bytes)| (*key, bytes.as_slice()))
             .chain(shared.iter().map(|(key, bytes)| (*key, bytes.as_ref())))
             .collect();
-        let secret = SecretBuffer::with_seed(0, [0; DEFAULT_SECRET_LENGTH])
-            .expect("fixed default secret length");
-        let mut digest = RawHasher::new(secret);
-        digest.write(&self.engine);
-        for (key, value) in next.iter() {
-            digest.write(key);
-            digest.write(&(value.len() as u64).to_le_bytes());
-            digest.write(value);
+        if let Some(size) = self
+            .previous
+            .publish(&self.path, self.engine, next, retain_previous)
+        {
+            self.retained.store(size, Ordering::Relaxed);
         }
-        let mut header = [0; 40];
-        header[..8].copy_from_slice(b"BRUSE002");
-        header[8..24].copy_from_slice(&digest.finish_128().to_le_bytes());
-        header[24..].copy_from_slice(&self.engine);
-        let _ = bald_output_retain::side::save_with(&self.path, |file| {
-            file.write_all(&header)?;
-            let mut entries = next.iter();
-            loop {
-                // Bound metadata and writev's slice count independently of cache size.
-                let batch: Vec<_> = entries.by_ref().take(256).collect();
-                if batch.is_empty() {
-                    break;
-                }
-                let lengths: Vec<_> = batch
-                    .iter()
-                    .map(|(_, value)| (value.len() as u64).to_le_bytes())
-                    .collect();
-                let mut slices = Vec::with_capacity(batch.len() * 3);
-                for ((key, value), length) in batch.iter().zip(&lengths) {
-                    slices.extend([
-                        IoSlice::new(*key),
-                        IoSlice::new(length),
-                        IoSlice::new(value),
-                    ]);
-                }
-                let mut remaining = slices.as_mut_slice();
-                while !remaining.is_empty() {
-                    let written = match file.write_vectored(remaining) {
-                        Ok(written) => written,
-                        Err(error) if error.kind() == ErrorKind::Interrupted => continue,
-                        Err(error) => return Err(error),
-                    };
-                    if written == 0 {
-                        return Err(Error::from(ErrorKind::WriteZero));
-                    }
-                    IoSlice::advance_slices(&mut remaining, written);
-                }
-            }
-            Ok(())
-        });
-    }
-    fn save_retaining_previous(&self, retain_previous: bool) {
-        let mut next = self.next.lock().unwrap_or_else(|e| e.into_inner());
-        let owned = self.owned.lock().unwrap_or_else(|e| e.into_inner());
-        for (key, bytes) in owned.iter() {
-            next.entry(*key)
-                .or_insert_with(|| Arc::from(bytes.as_slice()));
-        }
-        let mut size = next
-            .values()
-            .map(|bytes| bytes.len().saturating_add(24))
-            .sum::<usize>();
-        for (key, bytes) in &self.previous {
-            if retain_previous
-                && !next.contains_key(key)
-                && bytes.len().saturating_add(24) <= LIMIT.saturating_sub(size).saturating_sub(40)
-            {
-                size += bytes.len() + 24;
-                next.insert(*key, bytes.clone());
-            }
-        }
-        self.retained.store(size, Ordering::Relaxed);
-        // The bounded payload size is known. Writing its final framing in
-        // one buffer avoids reallocation and a second full-payload copy.
-        let mut bytes = Vec::with_capacity(size + 40);
-        bytes.extend_from_slice(b"BRUSE002");
-        bytes.extend_from_slice(&[0; 16]);
-        bytes.extend_from_slice(&self.engine);
-        for (key, value) in next.iter() {
-            bytes.extend_from_slice(key);
-            bytes.extend_from_slice(&(value.len() as u64).to_le_bytes());
-            bytes.extend_from_slice(value);
-        }
-        let digest = hash(&bytes[24..]);
-        bytes[8..24].copy_from_slice(&digest);
-        let _ = bald_output_retain::side::save_bytes(&self.path, &bytes);
     }
     pub fn report_phase(&self, phase: &str) {
         if self.warm {

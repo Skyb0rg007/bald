@@ -8357,6 +8357,19 @@ dependencies = [
  "bald-input-cache-state",
  "bald-input-name",
  "bald-output-retain",
+ "bald-relink-store",
+ "tempfile",
+ "twox-hash",
+]
+
+[[package]]
+name = "bald-relink-store"
+version = "0.1.0"
+dependencies = [
+ "bald-input-cache-io",
+ "bald-input-name",
+ "bald-output-retain",
+ "memmap2",
  "tempfile",
  "twox-hash",
 ]

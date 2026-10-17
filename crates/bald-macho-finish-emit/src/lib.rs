@@ -847,7 +847,7 @@ fn assign_indirect_starts(
 
 /// The inputs' data-in-code entries, at their output file offsets and in
 /// their order there; those in atoms dead stripping dropped go with them.
-fn data_in_code(
+pub fn data_in_code(
     objects: &[MachoObject],
     placements: &MachoPlacements,
     sections: &[OutSec],
