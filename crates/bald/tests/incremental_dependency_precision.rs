@@ -715,3 +715,64 @@ fn elfv1_normalization_preserves_original_file_identity() {
         fresh_equal(dir, &args);
     }
 }
+
+#[test]
+fn pe_archive_proof_does_not_dereference_an_unused_invalid_weak_fallback() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    std::fs::create_dir(dir.join("scratch")).unwrap();
+    compile(
+        dir,
+        "x86_64-pc-windows-msvc",
+        "entry",
+        ".text\n.globl entry\nentry: ret\n",
+    );
+    std::fs::write(
+        dir.join("unused.c"),
+        "__attribute__((weak)) int unused(void){return 7;}",
+    )
+    .unwrap();
+    checked(Command::new("clang").current_dir(dir).args([
+        "-target",
+        "x86_64-pc-windows-msvc",
+        "-c",
+        "unused.c",
+        "-o",
+        "unused.o",
+    ]));
+    let mut bytes = std::fs::read(dir.join("unused.o")).unwrap();
+    let table = u32::from_le_bytes(bytes[8..12].try_into().unwrap()) as usize;
+    let count = u32::from_le_bytes(bytes[12..16].try_into().unwrap()) as usize;
+    let mut i = 0;
+    let mut changed = false;
+    while i < count {
+        let at = table + i * 18;
+        let aux = bytes[at + 17] as usize;
+        if bytes[at + 16] == 105 && aux > 0 {
+            bytes[at + 18..at + 22].copy_from_slice(&u32::MAX.to_le_bytes());
+            changed = true;
+            break;
+        }
+        i += 1 + aux;
+    }
+    assert!(changed, "fixture has no weak auxiliary record");
+    std::fs::write(dir.join("unused.o"), bytes).unwrap();
+    checked(
+        Command::new("llvm-ar")
+            .current_dir(dir)
+            .args(["rcs", "lib.a", "unused.o"]),
+    );
+    let args = [
+        "--no-fork",
+        "--stats",
+        "/incremental",
+        "/release",
+        "/entry:entry",
+        "/subsystem:console",
+        "/nodefaultlib",
+        "entry.o",
+        "lib.a",
+    ];
+    link(dir, &args, false);
+    fresh_equal(dir, &args);
+}
