@@ -732,3 +732,230 @@ fn relocatable_wasm_relinks_keep_relocation_records_valid() {
         relink(&t, &[], "null");
     }
 }
+
+/// Read one section payload, excluding the section id and encoded length.
+fn wasm_section(bytes: &[u8], id: u8) -> &[u8] {
+    let mut input = bald_wasm_binary::binary::Reader::new(&bytes[8..]);
+    while !input.done() {
+        let kind = input.byte().unwrap();
+        let len = input.u32().unwrap();
+        let payload = input.take(len as usize).unwrap();
+        if kind == id {
+            return payload;
+        }
+    }
+    panic!("missing Wasm section {id}")
+}
+
+/// Emit the function-offset form, which LLVM's assembler emits only in custom
+/// sections. Other producers may use it in ordinary data too.
+fn function_offset_data(path: &Path, wide: bool) {
+    use bald_wasm_binary::binary::{Reader, section};
+    let bytes = std::fs::read(path).unwrap();
+    let mut input = Reader::new(&bytes[8..]);
+    let mut output = bytes[..8].to_vec();
+    let mut changed = false;
+    while !input.done() {
+        let kind = input.byte().unwrap();
+        let len = input.u32().unwrap();
+        let mut payload = input.take(len as usize).unwrap().to_vec();
+        if kind == 0 {
+            let mut custom = Reader::new(&payload);
+            let len = custom.u32().unwrap();
+            if custom.take(len as usize).unwrap() == b"reloc.DATA" {
+                custom.u32().unwrap(); // target section
+                assert_eq!(custom.u32().unwrap(), 1);
+                let at = custom.pos;
+                assert_eq!(custom.byte().unwrap(), if wide { 19 } else { 2 });
+                payload[at] = if wide { 22 } else { 8 };
+                payload.push(0); // signed addend
+                changed = true;
+            }
+        }
+        section(&mut output, kind, &payload);
+    }
+    assert!(changed);
+    std::fs::write(path, output).unwrap();
+}
+
+#[test]
+fn resized_code_keeps_function_offsets_in_unchanged_data_current() {
+    if skip() {
+        return;
+    }
+    let grow_source = ".functype grow () -> ()\n.section .text.grow,\"\",@\n.globl grow\n.type grow,@function\ngrow:\n.functype grow () -> ()\nGROW\nend_function\n";
+    let source = r#"
+.functype grow () -> ()
+.section .text.target,"",@
+.globl target
+.type target,@function
+target:
+.functype target () -> (i32)
+i32.const 7
+end_function
+.section .text.run,"",@
+.globl run
+.type run,@function
+run:
+.functype run () -> (i32)
+call grow
+i32.const ptr
+i32.load 0
+end_function
+.section .data.ptr,"",@
+.globl ptr
+.type ptr,@object
+ptr:
+.int32 target
+.size ptr,4
+"#;
+    for wide in [false, true] {
+        let mut t = Relink::new(&["--incremental", "--export=run", "--no-gc-sections"]);
+        t.add("grow.s", &grow_source.replace("GROW", ""), &[]);
+        t.add(
+            "offsets.s",
+            &if wide {
+                source
+                    .replace(".int32 target", ".int64 target")
+                    .replace(".size ptr,4", ".size ptr,8")
+            } else {
+                source.into()
+            },
+            &[],
+        );
+        function_offset_data(&t.path("offsets.o"), wide);
+        relink(&t, &[], "full");
+        // The reference-bearing object never changes. A small edit fits the
+        // same slot and must retain the fast patch path.
+        t.compile("grow.s", &grow_source.replace("GROW", "nop"), &[]);
+        relink(&t, &[], "patch");
+        t.compile(
+            "grow.s",
+            &grow_source.replace("GROW", &"nop\n".repeat(100)),
+            &[],
+        );
+        let linked = t.link("out.wasm", &[]);
+        verdict(&linked);
+        let image = std::fs::read(t.path("out.wasm")).unwrap();
+        let code = wasm_section(&image, 10);
+        let mut reader = bald_wasm_binary::binary::Reader::new(code);
+        reader.u32().unwrap(); // function count
+        let first = reader.u32().unwrap();
+        reader.take(first as usize).unwrap();
+        reader.u32().unwrap(); // target's body length
+        let expected = reader.pos;
+        if Command::new("node").arg("--version").output().is_ok() {
+            assert_eq!(run(&t.path("out.wasm")), Some(expected.to_string()));
+        }
+        relink(&t, &[], "null"); // compare cached output with a scratch link
+        assert_eq!(verdict(&linked), "full");
+    }
+}
+
+/// A valid reference-types object: the unused first function forces index
+/// remapping, and the declarative segment permits ref.func in run's body.
+fn reference_types_object(reference: bool) -> Vec<u8> {
+    use bald_wasm_binary::binary::{blob, name, section, uint};
+    let mut output = b"\0asm\x01\0\0\0".to_vec();
+    section(&mut output, 1, &[1, 0x60, 0, 1, 0x7f]);
+    section(&mut output, 3, &[3, 0, 0, 0]);
+    let mut exports = vec![1];
+    name(&mut exports, "run");
+    exports.extend([0, 1]);
+    section(&mut output, 7, &exports);
+    section(&mut output, 9, &[1, 3, 0, 1, 2]);
+    let mut code = vec![3];
+    blob(&mut code, &[0, 0x41, 1, 0x0b]);
+    let mut body = vec![
+        0,
+        if reference { 0xd2 } else { 0x10 },
+        0x82,
+        0x80,
+        0x80,
+        0x80,
+        0,
+    ];
+    if reference {
+        body.push(0xd1); // ref.is_null -> 0
+    }
+    body.push(0x0b);
+    uint(&mut code, body.len() as u32);
+    let operand = code.len() as u32 + 2;
+    code.extend(body);
+    blob(&mut code, &[0, 0x41, 42, 0x0b]);
+    section(&mut output, 10, &code);
+    let mut symbols = vec![3];
+    for (i, label) in ["unused", "run", "target"].into_iter().enumerate() {
+        symbols.extend([0, 0, i as u8]);
+        name(&mut symbols, label);
+    }
+    let mut linking = Vec::new();
+    name(&mut linking, "linking");
+    linking.push(2);
+    section(&mut linking, 8, &symbols);
+    section(&mut output, 0, &linking);
+    let mut relocs = Vec::new();
+    name(&mut relocs, "reloc.CODE");
+    relocs.extend([4, 1, 0]);
+    uint(&mut relocs, operand);
+    relocs.push(2);
+    section(&mut output, 0, &relocs);
+    let mut features = Vec::new();
+    name(&mut features, "target_features");
+    features.extend([1, b'+']);
+    name(&mut features, "reference-types");
+    section(&mut output, 0, &features);
+    output
+}
+
+#[test]
+fn reference_types_functions_remain_declared_after_final_and_partial_links() {
+    if Command::new("node").arg("--version").output().is_err() {
+        eprintln!("skipping: Node unavailable for reference-types validation");
+        return;
+    }
+    for partial in [false, true] {
+        let mut t = Relink::new(&[]);
+        let object = t.path("reference.o");
+        std::fs::write(&object, reference_types_object(true)).unwrap();
+        assert_eq!(run(&object).as_deref(), Some("0"), "input object must run");
+        t.inputs.push(object.to_string_lossy().into_owned());
+        if partial {
+            let linked = t.link("partial.o", &["-r"]);
+            verdict(&linked);
+            let path = t.path("partial.o");
+            assert_eq!(run(&path).as_deref(), Some("0"));
+            t.inputs = vec![path.to_string_lossy().into_owned()];
+        }
+        relink(&t, &[], "full");
+        assert_eq!(run(&t.path("out.wasm")).as_deref(), Some("0"));
+    }
+}
+
+#[test]
+fn reference_types_code_edits_refresh_function_declarations() {
+    if Command::new("node").arg("--version").output().is_err() {
+        eprintln!("skipping: Node unavailable for reference-types validation");
+        return;
+    }
+    let mut t = Relink::new(&["--incremental"]);
+    let object = t.path("reference.o");
+    std::fs::write(&object, reference_types_object(false)).unwrap();
+    t.inputs.push(object.to_string_lossy().into_owned());
+    relink(&t, &[], "full");
+    assert_eq!(run(&t.path("out.wasm")).as_deref(), Some("42"));
+    for reference in [true, false, true] {
+        std::fs::write(&object, reference_types_object(reference)).unwrap();
+        assert_eq!(
+            run(&object).as_deref(),
+            Some(if reference { "0" } else { "42" })
+        );
+        let linked = t.link("out.wasm", &[]);
+        verdict(&linked);
+        assert_eq!(
+            run(&t.path("out.wasm")).as_deref(),
+            Some(if reference { "0" } else { "42" })
+        );
+        relink(&t, &[], "null");
+    }
+}

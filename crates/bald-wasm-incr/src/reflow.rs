@@ -40,6 +40,9 @@ pub fn finish(
         writes.extend(bodies);
         return Ok(old_size);
     }
+    if snapshot.code_offsets {
+        return Err("capability: CODE resizing needs refreshed function-offset relocations".into());
+    }
     if map {
         return Err("side-output contract: CODE resizing requires a new link map".into());
     }

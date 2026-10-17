@@ -118,12 +118,17 @@ pub fn padded(object: &Object<'_>, incremental: bool) -> bool {
     incremental && (0..object.code.len()).all(|index| plain_code(object, index))
 }
 
-/// [`structure`], and whether the object's bodies are [`padded`]: a patch
-/// that would change that moves every one of them.
+/// [`structure`], whether the object's bodies are [`padded`], and whether
+/// its code needs function declarations. A patch cannot change these without
+/// moving bodies or rebuilding the element section.
 pub fn structure_for(object: &Object<'_>, incremental: bool) -> u64 {
     match structure(object) {
         0 => 0,
-        structure => mix(structure, 1 + u64::from(padded(object, incremental))).max(1),
+        structure => mix(
+            structure,
+            1 + u64::from(padded(object, incremental)) + 2 * u64::from(object.code_ref_funcs),
+        )
+        .max(1),
     }
 }
 

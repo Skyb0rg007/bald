@@ -261,7 +261,7 @@ pub fn emit(
         out.section(7, &p);
     }
     // Declare every function so ref.func initializers remain valid after remapping.
-    let declare_functions = live.iter().any(|(_, o)| o.modern_types());
+    let declare_functions = live.iter().any(|(_, o)| o.declares_functions());
     let declaration = (need_table || declare_functions) && counts[0] + functions.len() as u32 != 0;
     if declaration || !passive_elements.is_empty() {
         p.clear();

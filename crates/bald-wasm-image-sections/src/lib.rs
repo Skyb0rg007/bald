@@ -380,7 +380,7 @@ pub fn emit(input: Input<'_, '_>) -> Result<usize> {
     let declare_functions = objects
         .iter()
         .enumerate()
-        .any(|(i, o)| active[i] && o.modern_types());
+        .any(|(i, o)| active[i] && o.declares_functions());
     if !table_functions.is_empty() || declare_functions || !passive_elements.is_empty() {
         p.clear();
         uint(

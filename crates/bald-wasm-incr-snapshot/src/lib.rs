@@ -55,6 +55,8 @@ impl OutputStamp {
 pub struct Snapshot {
     /// The output as this snapshot left it: a patch refuses any other.
     pub output: OutputStamp,
+    /// Live code/data fields contain offsets into CODE and must follow resizing.
+    pub code_offsets: bool,
     pub files: Vec<FileRecord>,
 }
 
@@ -133,7 +135,7 @@ pub enum Place {
     At(u64),
 }
 
-const MAGIC: &[u8; 8] = b"BWAPATC3";
+const MAGIC: &[u8; 8] = b"BWAPATC4";
 const DEAD: u64 = u64::MAX;
 const FIXED: u64 = u64::MAX - 1;
 
@@ -143,6 +145,7 @@ impl Snapshot {
         for value in self.output.words() {
             out.u64(value);
         }
+        out.u64(u64::from(self.code_offsets));
         out.len(self.files.len());
         for file in &self.files {
             out.str(&file.path);
@@ -188,6 +191,11 @@ impl Snapshot {
             *word = input.u64()?;
         }
         let output = OutputStamp::from_words(words);
+        let code_offsets = match input.u64()? {
+            0 => false,
+            1 => true,
+            _ => return None,
+        };
         let mut files = Vec::with_capacity(input.len()?);
         for _ in 0..files.capacity() {
             let path = input.str()?;
@@ -247,7 +255,11 @@ impl Snapshot {
                 members,
             });
         }
-        input.0.is_empty().then_some(Self { output, files })
+        input.0.is_empty().then_some(Self {
+            output,
+            code_offsets,
+            files,
+        })
     }
 
     /// Replace the snapshot at `path` atomically.
@@ -365,6 +377,7 @@ mod tests {
         let chunk = |content, place| ChunkRecord { content, place };
         let snapshot = Snapshot {
             output: OutputStamp::from_words([1, 2, 3, 4, 5]),
+            code_offsets: true,
             files: vec![
                 FileRecord {
                     path: "lib.a".into(),
@@ -408,7 +421,13 @@ mod tests {
         };
         let bytes = snapshot.encode();
         let decoded = Snapshot::decode(&bytes).unwrap();
+        assert!(decoded.code_offsets);
         assert_eq!(decoded.encode(), bytes);
+        let mut invalid = bytes.clone();
+        invalid[48] = 2;
+        assert!(Snapshot::decode(&invalid).is_none());
+        invalid[48] = 0;
+        assert!(!Snapshot::decode(&invalid).unwrap().code_offsets);
         for cut in 0..bytes.len() {
             assert!(Snapshot::decode(&bytes[..cut]).is_none());
         }

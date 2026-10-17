@@ -193,6 +193,8 @@ pub struct Object<'a> {
     pub discarded_tags: Vec<bool>,
     pub functions: Vec<u32>,
     pub code: Vec<Chunk<'a>>,
+    /// A function-index relocation follows a ref.func opcode in code.
+    pub code_ref_funcs: bool,
     pub data: Vec<Chunk<'a>>,
     pub data_passive: Vec<bool>,
     pub runtime_data_segments: Vec<bool>,
@@ -251,6 +253,11 @@ impl<'a> Object<'a> {
                         "gc" | "typed-function-references" | "function-references"
                     )
             })
+    }
+    /// ref.func needs declarations even with only the reference-types feature,
+    /// independently of the GC/typed-reference data-segment policy.
+    pub fn declares_functions(&self) -> bool {
+        self.code_ref_funcs || self.modern_types()
     }
     /// Address-only declarations need not have the selected definition's type.
     /// Function-index LEB relocations require it for module validation, matching

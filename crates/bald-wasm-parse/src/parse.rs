@@ -683,7 +683,11 @@ fn parse_inner<'a>(name: String, bytes: &'a [u8], strip_debug: bool) -> Result<O
         .enumerate()
         .map(|(di, &passive)| passive && (modern || !addressable[di]))
         .collect();
-    if modern || o.runtime_data_segments.contains(&true) || o.elements.iter().any(Option::is_some) {
+    if modern
+        || o.code_ref_funcs
+        || o.runtime_data_segments.contains(&true)
+        || o.elements.iter().any(Option::is_some)
+    {
         let mut element_symbols = hashbrown::HashMap::new();
         for (si, s) in o
             .symbols

@@ -30,6 +30,7 @@ pub enum InputKind<'a> {
 pub struct Placed {
     pub name: String,
     pub structure: u64,
+    pub code_offsets: bool,
     pub code: Vec<PlacedCode>,
     pub data: Vec<(u64, Spot)>,
 }
@@ -63,9 +64,18 @@ pub fn place(
     // Only a fixed chunk's bytes are compared later, and only a placed
     // body's relocations are moved. Data at an address no segment holds
     // (zero-filled BSS) turns out fixed only once the output is read.
-    let hashed = |chunk, spot| match spot {
-        Spot::Fixed | Spot::Address(_) => (content(object, chunk), spot),
-        _ => (0, spot),
+    let mut code_offsets = false;
+    let mut hashed = |chunk, spot| {
+        if !matches!(spot, Spot::Dead) {
+            code_offsets |= object
+                .relocs(chunk)
+                .iter()
+                .any(|r| matches!(r.kind, 8 | 22));
+        }
+        match spot {
+            Spot::Fixed | Spot::Address(_) => (content(object, chunk), spot),
+            _ => (0, spot),
+        }
     };
     let code = (object.code.iter().enumerate())
         .map(|(index, chunk)| {
@@ -98,6 +108,7 @@ pub fn place(
     Placed {
         name: object.name.clone(),
         structure,
+        code_offsets,
         code,
         data,
     }
@@ -129,6 +140,7 @@ pub fn record(
     placed: Vec<Placed>,
 ) -> Option<Snapshot> {
     let layout = Layout::read(image)?;
+    let code_offsets = placed.iter().any(|placed| placed.code_offsets);
     // Placements match inputs by name. An input given twice, or a name two
     // objects share, cannot say which placement is whose: such inputs are
     // left opaque, so a change to one relinks in full.
@@ -220,6 +232,7 @@ pub fn record(
         .collect();
     Some(Snapshot {
         output: identity,
+        code_offsets,
         files,
     })
 }

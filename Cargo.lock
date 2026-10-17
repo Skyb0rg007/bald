@@ -61,6 +61,7 @@ dependencies = [
  "bald-test-support-relink",
  "bald-test-support-relink-program",
  "bald-wasm",
+ "bald-wasm-binary",
  "libc",
  "memmap2",
  "mold-mimalloc-sys",

@@ -8,6 +8,7 @@ pub fn parse_relocations(
     mut relocations: Vec<&[u8]>,
     strip_debug: bool,
 ) -> Result<()> {
+    object.code_ref_funcs = false;
     if strip_debug {
         discarded::filter(object, sections.len(), &mut relocations);
     }
@@ -161,6 +162,12 @@ fn decode_relocations<R: relocations::Representation>(
                 c.alignment_and_flags |= 0x80;
             }
             let offset = offset - c.start as usize;
+            // A valid ref.func operand is relocated just after opcode 0xd2.
+            // Classify it while its field is hot, avoiding another code scan
+            // for ordinary objects that only make direct calls.
+            if section == 10 && kind == 0 && offset != 0 && c.bytes[offset - 1] == 0xd2 {
+                o.code_ref_funcs = true;
+            }
             if width == 5 || width == 10 {
                 let field = &c.bytes[offset..offset + width];
                 ensure!(

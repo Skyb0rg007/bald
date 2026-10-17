@@ -26,6 +26,7 @@ bald-bumpalloc = { path = "../bald-bumpalloc" }
 bald-error = { path = "../bald-error" }
 
 [dev-dependencies]
+bald-wasm-binary = { path = "../bald-wasm-binary" }
 bald-elf-types = { path = "../bald-elf-types" }
 bald-llvm-lto-bridge = { path = "../bald-llvm-lto-bridge" }
 bald-llvm-lto-types = { path = "../bald-llvm-lto-types" }
