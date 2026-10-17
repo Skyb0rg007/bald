@@ -130,7 +130,7 @@ pub struct ApplyInput<'a, 'link> {
 pub fn apply(dst: &mut [u8], input: ApplyInput<'_, '_>) -> Result<bool> {
     // Every x86-64 arm writes at most 8 bytes. Only tail relocations need the
     // precise width lookup, keeping that table load off the hot path.
-    if input.off + 8 > dst.len() && input.off + reloc_width(input.rtype) > dst.len() {
+    if !field_fits(dst, input.off, input.rtype) {
         return Err(reloc_err(
             input.obj,
             input.rtype,
@@ -189,6 +189,17 @@ pub fn apply(dst: &mut [u8], input: ApplyInput<'_, '_>) -> Result<bool> {
     };
     Ok(consumed_tls_call)
 }
+
+#[inline(always)]
+fn field_fits(dst: &[u8], off: usize, rtype: u32) -> bool {
+    // A slice's length is at most isize::MAX. Once off is bounded by it,
+    // adding either write width cannot wrap; retain the hot loop's additions.
+    off <= dst.len() && (off + 8 <= dst.len() || off + reloc_width(rtype) <= dst.len())
+}
+
+#[cfg(test)]
+#[path = "../tests/support/bounds.rs"]
+mod bounds;
 
 #[inline(always)]
 fn apply_basic(dst: &mut [u8], input: ApplyInput<'_, '_>, kind: basic::Kind) -> Result<bool> {

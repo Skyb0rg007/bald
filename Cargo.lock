@@ -5484,6 +5484,9 @@ name = "bald-output-apply-merge"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-elf-abi",
+ "bald-input-parse",
+ "bald-input-storage",
  "bald-input-types",
  "bald-layout-merge-types",
  "bald-layout-placement",

@@ -144,11 +144,14 @@ fn apply_section<'link>(
     if layout.arch.is_riscv() {
         let merge_layout = merge_layout(layout);
         let state = std::cell::OnceCell::new();
-        let merged = |sym, addend| {
+        // SAFETY: architecture appliers request only validated merge symbols, in this fixed context.
+        let merged = |sym, addend| unsafe {
             state
-                .get_or_init(|| std::cell::RefCell::new(MergeState::new()))
+                .get_or_init(|| {
+                    std::cell::RefCell::new(MergeState::<false>::new(job, obj, &merge_layout))
+                })
                 .borrow_mut()
-                .resolve::<false>(job, obj, &merge_layout, sym, addend)
+                .resolve(job, obj, &merge_layout, sym, addend)
         };
         if layout.arch.big_endian() {
             return riscv64::apply_section::<true>(job, dst, obj, resolution, layout, src, merged);
@@ -165,19 +168,20 @@ fn apply_section<'link>(
     // r30-relative forms keep out of the shared loop the same way.
     if layout.arch == Arch::Ppc32 {
         let merge_layout = merge_layout(layout);
-        let mut merge_state = MergeState::new();
+        let mut merge_state = MergeState::<false>::new(job, obj, &merge_layout);
         return bald_output_apply_ppc32::apply_section(
             job,
             dst,
             obj,
             resolution,
             layout,
-            |sym, a| merge_state.resolve::<false>(job, obj, &merge_layout, sym, a),
+            // SAFETY: the applier requests only validated merge symbols, in this fixed context.
+            |sym, a| unsafe { merge_state.resolve(job, obj, &merge_layout, sym, a) },
         );
     }
     if layout.arch.is_loongarch() {
         let merge_layout = merge_layout(layout);
-        let mut merge_state = MergeState::new();
+        let mut merge_state = MergeState::<false>::new(job, obj, &merge_layout);
         return bald_output_apply_loongarch64::apply_section(
             job,
             dst,
@@ -185,21 +189,23 @@ fn apply_section<'link>(
             resolution,
             layout,
             src,
-            |sym, addend| merge_state.resolve::<false>(job, obj, &merge_layout, sym, addend),
+            // SAFETY: the applier requests only validated merge symbols, in this fixed context.
+            |sym, addend| unsafe { merge_state.resolve(job, obj, &merge_layout, sym, addend) },
         );
     }
     // SPARC applies a section backwards, as a unit: a relaxed TLS call takes
     // the instruction in its delay slot, which must be final by then.
     if layout.arch == Arch::Sparc64 {
         let merge_layout = merge_layout(layout);
-        let mut merge_state = MergeState::new();
+        let mut merge_state = MergeState::<false>::new(job, obj, &merge_layout);
         return bald_output_apply_sparc64::apply_section(
             job,
             dst,
             obj,
             resolution,
             layout,
-            |sym, addend| merge_state.resolve::<false>(job, obj, &merge_layout, sym, addend),
+            // SAFETY: the applier requests only validated merge symbols, in this fixed context.
+            |sym, addend| unsafe { merge_state.resolve(job, obj, &merge_layout, sym, addend) },
         );
     }
     // Monomorphize the per-relocation loop on the architecture, so the arch
@@ -310,7 +316,7 @@ fn apply_relocations_arch<
     let dtp = layout.tls_vaddr as i64;
     let merge_layout = merge_layout(layout);
 
-    let mut merge_state = MergeState::new();
+    let mut merge_state = MergeState::<MERGE_FIRST>::new(job, obj, &merge_layout);
     let section_deletions = layout.deletions.section(job.section);
     let jump_flip = layout.x86_jump_flips.get(&job.section);
     let arm_debug = ARM && obj.sections[shndx].sh_flags & bald_elf_types::SHF_ALLOC == 0;
@@ -399,7 +405,8 @@ fn apply_relocations_arch<
         // links retain the value-first loop; the large-fragment loop avoids a
         // value load and its deferred-value check on the merge-majority path.
         let (mut value, is_merge) =
-            merge::symbol_value::<MERGE_FIRST>(obj, values, merge_sym, sym_idx)?;
+            // SAFETY: the shared symbol-index guard above bounds all three tables.
+            unsafe { merge::symbol_value::<MERGE_FIRST>(obj, values, merge_sym, sym_idx)? };
         let mut a = rela.r_addend;
         if !A64
             && !X86
@@ -471,7 +478,8 @@ fn apply_relocations_arch<
         // for exactly this reason.) The predicate is precomputed per symbol
         // (`merge_sym`) so this common-case test is a single indexed load.
         if is_merge {
-            let merged = merge_state.resolve::<MERGE_FIRST>(job, obj, &merge_layout, sym_idx, a)?;
+            // SAFETY: this context is fixed; sym_idx is bounded and is_merge proves its placement.
+            let merged = unsafe { merge_state.resolve(job, obj, &merge_layout, sym_idx, a)? };
             // Debug-heavy merge jobs are almost entirely absolute 32-bit
             // references (W10: 98.8%). Finish that dominant arm here instead
             // of re-entering the generic PC calculation and relocation match.
@@ -489,7 +497,10 @@ fn apply_relocations_arch<
                         "out of range for R_X86_64_32",
                     ));
                 }
-                write32_at_off(dst, off, merged as u32);
+                unsafe {
+                    // SAFETY: the relocation dispatch checked the complete written field.
+                    write32_at_off(dst, off, merged as u32)
+                };
                 continue;
             }
             s = merged as i64;
@@ -502,7 +513,10 @@ fn apply_relocations_arch<
             if off + 8 > dst.len() {
                 return Err(reloc_err(obj, rtype, sym_idx, "has out-of-bounds offset"));
             }
-            write64_at_off(dst, off, (s + a) as u64);
+            unsafe {
+                // SAFETY: the relocation dispatch checked the complete written field.
+                write64_at_off(dst, off, (s + a) as u64)
+            };
             continue;
         }
         let p = (job.addr + off as u64) as i64;

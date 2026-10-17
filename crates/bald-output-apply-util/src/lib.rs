@@ -74,10 +74,17 @@ pub fn write16_be(dst: &mut [u8], off: usize, v: u16) {
 /// Unchecked store for `apply_relocations`' match arms that write exactly at
 /// `off`: the loop's guard proved `off + reloc_width(rtype) <= dst.len()`
 /// before dispatch (a unit test pins every 8-byte writer's width to 8).
+///
+/// # Safety
+/// `off` must start a complete four-byte field within `dst`.
+/// ```compile_fail,E0133
+/// bald_output_apply_util::write32_at_off(&mut [], 0, 0);
+/// ```
+///
 /// Relaxation rewrites that store at `off + N` must use the checked helpers:
 /// their own range checks cover less than the written span.
 #[inline(always)]
-pub fn write32_at_off(dst: &mut [u8], off: usize, v: u32) {
+pub unsafe fn write32_at_off(dst: &mut [u8], off: usize, v: u32) {
     debug_assert!(off + 4 <= dst.len());
     // SAFETY: `off + 4 <= dst.len()` per apply_relocations' width guard.
     unsafe {
@@ -88,9 +95,15 @@ pub fn write32_at_off(dst: &mut [u8], off: usize, v: u32) {
     }
 }
 
-/// See `write32_at_off`.
+/// Store an eight-byte relocation field without another bounds check.
+///
+/// # Safety
+/// `off` must start a complete eight-byte field within `dst`.
+/// ```compile_fail,E0133
+/// bald_output_apply_util::write64_at_off(&mut [], 0, 0);
+/// ```
 #[inline(always)]
-pub fn write64_at_off(dst: &mut [u8], off: usize, v: u64) {
+pub unsafe fn write64_at_off(dst: &mut [u8], off: usize, v: u64) {
     debug_assert!(off + 8 <= dst.len());
     // SAFETY: `off + 8 <= dst.len()` per apply_relocations' width guard.
     unsafe {

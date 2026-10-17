@@ -18,8 +18,17 @@ pub struct MergeLayout<'a, 'link> {
 /// Load a relocation's value and merge-section marker in the order selected
 /// for this job. Inline so `MERGE_FIRST` still produces the two benchmarked
 /// loop variants with no runtime branch.
+///
+/// # Safety
+/// `sym_idx` must index `obj.symbols`, `values`, and `merge_symbols`.
+/// ```compile_fail,E0133
+/// use bald_input_types::{ObjectFile, SymbolValue};
+/// fn unchecked(obj: &ObjectFile, values: &[SymbolValue], merge: &[bool]) {
+///     let _ = bald_output_apply_merge::symbol_value::<true>(obj, values, merge, usize::MAX);
+/// }
+/// ```
 #[inline(always)]
-pub fn symbol_value<const MERGE_FIRST: bool>(
+pub unsafe fn symbol_value<const MERGE_FIRST: bool>(
     obj: &ObjectFile,
     values: &[SymbolValue],
     merge_symbols: &[bool],
@@ -51,13 +60,34 @@ pub fn symbol_value<const MERGE_FIRST: bool>(
     Ok((value, is_merge))
 }
 
-impl Default for MergeState<'_> {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-pub struct MergeState<'link> {
+/// A cache borrowing one immutable object and layout, with one lookup mode.
+/// Its map pointer and prepared radix cannot outlive that layout. Context is
+/// passed explicitly to keep it in the caller's registers; reusing a cache
+/// with another context requires violating `resolve`'s safety contract.
+///
+/// Lookup mode belongs to the cache, so an ordinary lookup cannot publish a
+/// map pointer that a later prepared lookup mistakes for an installed radix.
+/// ```compile_fail,E0308
+/// use bald_output_apply_merge::MergeState;
+/// fn change_mode(state: &mut MergeState<'_, '_, false>) {
+///     let _: &mut MergeState<'_, '_, true> = state;
+/// }
+/// ```
+/// A cache also cannot escape a temporary layout, even when the input bytes
+/// themselves live longer:
+/// ```compile_fail,E0515
+/// use bald_input_types::ObjectFile;
+/// use bald_output_apply_merge::{MergeLayout, MergeState};
+/// use bald_output_apply_types::Job;
+/// fn escape<'a, 'link>(job: &'a Job, obj: &'a ObjectFile<'link>,
+///                     layout: &'a MergeLayout<'a, 'link>) -> MergeState<'a, 'link, true> {
+///     let maps = Vec::new();
+///     let temporary = MergeLayout { merge: &maps, ..*layout };
+///     MergeState::new(job, obj, &temporary)
+/// }
+/// ```
+pub struct MergeState<'a, 'link, const PREPARED: bool> {
+    context: std::marker::PhantomData<(&'a Job, &'a ObjectFile<'link>, &'a MergeLayout<'a, 'link>)>,
     last_shndx: CachedSection,
     last_map: *const FragMap<'link>,
     last_base: u64,
@@ -173,10 +203,15 @@ impl CachedSymbol {
     }
 }
 
-impl<'link> MergeState<'link> {
+impl<'a, 'link, const PREPARED: bool> MergeState<'a, 'link, PREPARED> {
     #[inline(always)]
-    pub fn new() -> Self {
+    pub fn new(
+        _job: &'a Job,
+        _obj: &'a ObjectFile<'link>,
+        _layout: &'a MergeLayout<'a, 'link>,
+    ) -> Self {
         Self {
+            context: std::marker::PhantomData,
             last_shndx: CachedSection::EMPTY,
             last_map: std::ptr::null(),
             last_base: 0,
@@ -189,12 +224,27 @@ impl<'link> MergeState<'link> {
     /// Resolve `symbol + addend` through its fragment map. Always inline this
     /// into the const-generic relocation loop so `PREPARED` erases the unused
     /// cache path in ordinary links.
+    ///
+    /// # Safety
+    /// `job`, `obj`, and `layout` must be the same immutable context supplied
+    /// to `new`, on every call through this cache.
+    /// `sym_idx` must identify a merge-section symbol in this object's symbol
+    /// table, and its placement must name a valid map in this layout.
+    /// ```compile_fail,E0133
+    /// use bald_input_types::ObjectFile;
+    /// use bald_output_apply_merge::{MergeLayout, MergeState};
+    /// use bald_output_apply_types::Job;
+    /// fn unchecked<'a, 'link>(state: &mut MergeState<'a, 'link, true>,
+    ///     job: &'a Job, obj: &'a ObjectFile<'link>, layout: &'a MergeLayout<'a, 'link>) {
+    ///     let _ = state.resolve(job, obj, layout, usize::MAX, 0);
+    /// }
+    /// ```
     #[inline(always)]
-    pub fn resolve<const PREPARED: bool>(
+    pub unsafe fn resolve(
         &mut self,
-        job: &Job,
-        obj: &ObjectFile<'link>,
-        layout: &MergeLayout<'_, 'link>,
+        job: &'a Job,
+        obj: &'a ObjectFile<'link>,
+        layout: &'a MergeLayout<'a, 'link>,
         sym_idx: usize,
         addend: i64,
     ) -> Result<u64> {

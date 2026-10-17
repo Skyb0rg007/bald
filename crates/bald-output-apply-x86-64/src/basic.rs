@@ -37,9 +37,12 @@ pub(crate) fn apply(dst: &mut [u8], input: ApplyInput<'_, '_>, kind: Kind) -> Re
         ..
     } = input;
 
+    // SAFETY for unchecked stores: apply validated the relocation field before dispatch.
     match kind {
-        Kind::Absolute64 => write64_at_off(dst, off, s.wrapping_add(a) as u64),
-        Kind::PcRelative64 => write64_at_off(dst, off, s.wrapping_add(a).wrapping_sub(p) as u64),
+        Kind::Absolute64 => unsafe { write64_at_off(dst, off, s.wrapping_add(a) as u64) },
+        Kind::PcRelative64 => unsafe {
+            write64_at_off(dst, off, s.wrapping_add(a).wrapping_sub(p) as u64)
+        },
         Kind::Absolute32 => {
             let v = s.wrapping_add(a);
             if v as u64 > u32::MAX as u64 {
@@ -50,13 +53,13 @@ pub(crate) fn apply(dst: &mut [u8], input: ApplyInput<'_, '_>, kind: Kind) -> Re
                     "out of range for R_X86_64_32",
                 ));
             }
-            write32_at_off(dst, off, v as u32);
+            unsafe { write32_at_off(dst, off, v as u32) };
         }
         Kind::Signed32 => {
             let v = s.wrapping_add(a);
             check_i32(v)
                 .map_err(|_| reloc_err(obj, rtype, sym_idx, "out of range for R_X86_64_32S"))?;
-            write32_at_off(dst, off, v as u32);
+            unsafe { write32_at_off(dst, off, v as u32) };
         }
         Kind::PcRelative32 => {
             // With no shared libraries a PLT is unnecessary: calls go
@@ -94,7 +97,7 @@ pub(crate) fn apply(dst: &mut [u8], input: ApplyInput<'_, '_>, kind: Kind) -> Re
             }
             check_i32(v)
                 .map_err(|_| reloc_err(obj, rtype, sym_idx, "out of range (target too far)"))?;
-            write32_at_off(dst, off, v as u32);
+            unsafe { write32_at_off(dst, off, v as u32) };
         }
         Kind::Absolute16 => {
             let v = s.wrapping_add(a);
@@ -150,13 +153,15 @@ pub(crate) fn apply(dst: &mut [u8], input: ApplyInput<'_, '_>, kind: Kind) -> Re
             let v = size(input).map_or(0, |size| (size as i64).wrapping_add(a));
             check_i32(v)
                 .map_err(|_| reloc_err(obj, rtype, sym_idx, "out of range for R_X86_64_SIZE32"))?;
-            write32_at_off(dst, off, v as u32);
+            unsafe { write32_at_off(dst, off, v as u32) };
         }
-        Kind::Size64 => write64_at_off(
-            dst,
-            off,
-            size(input).map_or(0, |size| size.wrapping_add_signed(a)),
-        ),
+        Kind::Size64 => unsafe {
+            write64_at_off(
+                dst,
+                off,
+                size(input).map_or(0, |size| size.wrapping_add_signed(a)),
+            )
+        },
     }
     Ok(())
 }

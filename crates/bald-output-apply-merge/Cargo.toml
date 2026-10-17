@@ -13,3 +13,8 @@ bald-output-apply-types = { path = "../bald-output-apply-types" }
 
 [lints]
 workspace = true
+
+[dev-dependencies]
+bald-elf-abi = { path = "../bald-elf-abi" }
+bald-input-parse = { path = "../bald-input-parse" }
+bald-input-storage = { path = "../bald-input-storage" }

@@ -43,31 +43,36 @@ pub(crate) fn apply(dst: &mut [u8], input: ApplyInput<'_, '_>, kind: Kind) -> Re
     } = input;
     let target = InputSymbolId::new(job.section.file(), SymbolId::from_usize_unchecked(sym_idx));
 
+    // SAFETY for unchecked stores: apply validated the relocation field before dispatch.
     match kind {
         Kind::GotPc32 => {
             let v = layout.got_addr as i64 + a - p;
             check_i32(v)
                 .map_err(|_| reloc_err(obj, rtype, sym_idx, "out of range for R_X86_64_GOTPC32"))?;
-            write32_at_off(dst, off, v as u32);
+            unsafe { write32_at_off(dst, off, v as u32) };
         }
         // Large code model (-mcmodel=large): 64-bit GOT-relative forms, no
         // range check (that is the whole point of the large model).
-        Kind::GotPc64 => write64_at_off(dst, off, (layout.got_addr as i64 + a - p) as u64),
-        Kind::GotOffset64 => write64_at_off(dst, off, (s + a - layout.got_addr as i64) as u64),
+        Kind::GotPc64 => unsafe {
+            write64_at_off(dst, off, (layout.got_addr as i64 + a - p) as u64)
+        },
+        Kind::GotOffset64 => unsafe {
+            write64_at_off(dst, off, (s + a - layout.got_addr as i64) as u64)
+        },
         // G + A: the slot's offset from the GOT base, as for `Got64`.
         Kind::Got32 => {
             let v = got_addr_offset(obj, resolution, layout, target)? as i64 + a;
             check_i32(v)
                 .map_err(|_| reloc_err(obj, rtype, sym_idx, "out of range for R_X86_64_GOT32"))?;
-            write32_at_off(dst, off, v as u32);
+            unsafe { write32_at_off(dst, off, v as u32) };
         }
         Kind::Got64 => {
             let slot = got_addr_offset(obj, resolution, layout, target)?;
-            write64_at_off(dst, off, (slot as i64 + a) as u64);
+            unsafe { write64_at_off(dst, off, (slot as i64 + a) as u64) };
         }
         Kind::GotPcRelative64 => {
             let slot = layout.got_addr + got_addr_offset(obj, resolution, layout, target)?;
-            write64_at_off(dst, off, (slot as i64 + a - p) as u64);
+            unsafe { write64_at_off(dst, off, (slot as i64 + a - p) as u64) };
         }
         Kind::PltOffset64 => {
             // L + A - GOT. L is the PLT entry; a preemptible export in a
@@ -81,7 +86,7 @@ pub(crate) fn apply(dst: &mut [u8], input: ApplyInput<'_, '_>, kind: Kind) -> Re
                 shared_dyn,
                 layout.outsecs,
             );
-            write64_at_off(dst, off, (sv + a - layout.got_addr as i64) as u64);
+            unsafe { write64_at_off(dst, off, (sv + a - layout.got_addr as i64) as u64) };
         }
         Kind::GotPcRelative => {
             // Must mirror the scan pass: only a target whose address is a
@@ -130,7 +135,7 @@ pub(crate) fn apply(dst: &mut [u8], input: ApplyInput<'_, '_>, kind: Kind) -> Re
                                 (s, a, p),
                             );
                         }
-                        write32_at_off(dst, off, v as u32);
+                        unsafe { write32_at_off(dst, off, v as u32) };
                     }
                     GotUse::RelaxCallToDirect => {
                         // One byte keeps the length at 6: GNU ld's `addr32`
@@ -146,7 +151,7 @@ pub(crate) fn apply(dst: &mut [u8], input: ApplyInput<'_, '_>, kind: Kind) -> Re
                         }
                         dst[pad] = nop.byte;
                         dst[call] = 0xe8;
-                        write32_at_off(dst, disp, v as u32);
+                        unsafe { write32_at_off(dst, disp, v as u32) };
                     }
                     GotUse::Slot => break 'relaxed true,
                 }
@@ -156,7 +161,7 @@ pub(crate) fn apply(dst: &mut [u8], input: ApplyInput<'_, '_>, kind: Kind) -> Re
                 let got_entry = layout.got_addr + got_addr_offset(obj, resolution, layout, target)?;
                 let v = got_entry as i64 + a - p;
                 check_i32(v).map_err(|_| reloc_err(obj, rtype, sym_idx, "GOT out of range"))?;
-                write32_at_off(dst, off, v as u32);
+                unsafe { write32_at_off(dst, off, v as u32) };
             }
         }
     }
@@ -177,14 +182,15 @@ fn rewrite_out_of_reach(
     (pic, absolute): (bool, bool),
     (s, a, p): (i64, i64, i64),
 ) -> bool {
+    // SAFETY: the original relocation field is still in bounds after opcode rewriting.
     match gotpcrel_reach(GotUse::RelaxMovToLea, pic, absolute, (s, a, p), 0) {
         GotReach::Immediate => {
             rewrite_mov_to_immediate(dst, off, rtype == R_X86_64_CODE_4_GOTPCRELX);
-            write32_at_off(dst, off, s as u32);
+            unsafe { write32_at_off(dst, off, s as u32) };
             true
         }
         GotReach::PcRelative => {
-            write32_at_off(dst, off, (s + a - p) as u32);
+            unsafe { write32_at_off(dst, off, (s + a - p) as u32) };
             true
         }
         GotReach::Slot => {

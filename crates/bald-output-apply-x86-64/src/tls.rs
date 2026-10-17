@@ -22,6 +22,7 @@ pub(crate) enum Kind {
 
 #[inline(always)]
 pub(crate) fn apply(dst: &mut [u8], input: ApplyInput<'_, '_>, kind: Kind) -> Result<bool> {
+    // SAFETY for unchecked stores: apply validated the relocation field before dispatch.
     match kind {
         Kind::TpOffset32 | Kind::TpOffset64 | Kind::DtpOffset32 | Kind::DtpOffset64 => {
             apply_offset(dst, input, kind)?;
@@ -62,7 +63,8 @@ fn got_entry(input: ApplyInput<'_, '_>, kind: fn(GotTarget) -> GotEntry) -> Resu
 #[inline(always)]
 fn put_i32(dst: &mut [u8], input: ApplyInput<'_, '_>, value: i64, what: &str) -> Result<()> {
     check_i32(value).map_err(|_| reloc_err(input.obj, input.rtype, input.sym_idx, what))?;
-    write32_at_off(dst, input.off, value as u32);
+    // SAFETY: apply validated this four-byte relocation field.
+    unsafe { write32_at_off(dst, input.off, value as u32) };
     Ok(())
 }
 
@@ -97,6 +99,7 @@ fn apply_offset(dst: &mut [u8], input: ApplyInput<'_, '_>, kind: Kind) -> Result
         dynamic_thread_pointer,
         ..
     } = input;
+    // SAFETY for unchecked stores: apply validated the relocation field before dispatch.
     match kind {
         Kind::TpOffset32 => put_i32(
             dst,
@@ -104,11 +107,13 @@ fn apply_offset(dst: &mut [u8], input: ApplyInput<'_, '_>, kind: Kind) -> Result
             symbol.wrapping_add(addend).wrapping_sub(thread_pointer),
             "TP offset out of range",
         )?,
-        Kind::TpOffset64 => write64_at_off(
-            dst,
-            off,
-            (symbol.wrapping_add(addend).wrapping_sub(thread_pointer)) as u64,
-        ),
+        Kind::TpOffset64 => unsafe {
+            write64_at_off(
+                dst,
+                off,
+                (symbol.wrapping_add(addend).wrapping_sub(thread_pointer)) as u64,
+            )
+        },
         Kind::DtpOffset32 => put_i32(
             dst,
             input,
@@ -117,13 +122,15 @@ fn apply_offset(dst: &mut [u8], input: ApplyInput<'_, '_>, kind: Kind) -> Result
                 .wrapping_sub(dynamic_thread_pointer),
             "DTP offset out of range",
         )?,
-        Kind::DtpOffset64 => write64_at_off(
-            dst,
-            off,
-            (symbol
-                .wrapping_add(addend)
-                .wrapping_sub(dynamic_thread_pointer)) as u64,
-        ),
+        Kind::DtpOffset64 => unsafe {
+            write64_at_off(
+                dst,
+                off,
+                (symbol
+                    .wrapping_add(addend)
+                    .wrapping_sub(dynamic_thread_pointer)) as u64,
+            )
+        },
         _ => unreachable!(),
     }
     Ok(())
