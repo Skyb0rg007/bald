@@ -909,6 +909,40 @@ def aggregate_speedup(rows: list[dict], population: str, competitor: str) -> dic
     return result
 
 
+def headline_family_verdicts(rows: list[dict], alpha: float = 0.05) -> dict:
+    """Spend across stopping looks and adjust both directions jointly."""
+    budgets = {**INTERIM_ALPHA, HEADLINE_ROUNDS: FINAL_ALPHA}
+    total = sum(budgets.values())
+    comparisons = []
+    for row in rows:
+        look = row["rounds"]
+        if row["max_rounds"] != HEADLINE_ROUNDS or look not in budgets:
+            raise ValueError("headline stopped outside its predeclared looks")
+        for value in row["comparisons"].values():
+            value["family_p"] = {
+                direction: min(1.0, p * total / budgets[look])
+                for direction, p in value["p"].items()
+            }
+            comparisons.append(value)
+    rejected = bench_stats.holm([
+        value["family_p"][direction]
+        for value in comparisons for direction in ("win", "loss")
+    ], alpha)
+    wins = losses = 0
+    for value, win, loss in zip(comparisons, rejected[::2], rejected[1::2]):
+        win = win and value["verdict"] == "win"
+        loss = loss and value["verdict"] == "loss"
+        value["family_verdict"] = "win" if win else "loss" if loss else "not established"
+        wins += win
+        losses += loss
+    return {
+        "alpha": alpha, "method": "look-spending/joint-directions.v1",
+        "look_weights": {str(n): budget / total for n, budget in budgets.items()},
+        "requires_individual_verdict": True,
+        "comparisons": len(comparisons), "wins": wins, "losses": losses,
+    }
+
+
 def main() -> int:
     if len(sys.argv) != 1:
         raise SystemExit("usage: scripts/bench-scorecard.py  (the canonical matrix has no options)")
@@ -1117,15 +1151,10 @@ def main() -> int:
     provenance["host_controls_end"] = host_controls()
     print(f"  load_average_end: {provenance['load_average_end']}")
     # Suite-wide claims ("wins every row") at a 5% family-wise error rate.
-    headline = [row["comparisons"][c] for row in standings for c in COMPETITORS]
-    wins = bench_stats.holm([c["p"]["win"] for c in headline])
-    losses = bench_stats.holm([c["p"]["loss"] for c in headline])
-    for comparison, win, loss in zip(headline, wins, losses):
-        comparison["family_verdict"] = "win" if win else "loss" if loss else "not established"
-    headline_family = {"alpha": 0.05, "comparisons": len(headline),
-                       "wins": sum(wins), "losses": sum(losses)}
-    print(f"family-wise (Holm, 5%): {sum(wins)} of {len(headline)} headline comparisons "
-          f"are wins, {sum(losses)} losses")
+    headline_family = headline_family_verdicts(standings)
+    print(f"family-wise (look spending + joint Holm, 5%): {headline_family['wins']} "
+          f"of {headline_family['comparisons']} headline comparisons are wins, "
+          f"{headline_family['losses']} losses")
     report = {"schema": "bald.performance-scorecard",
               "provenance": provenance, "standings": standings,
               "headline_family": headline_family,
