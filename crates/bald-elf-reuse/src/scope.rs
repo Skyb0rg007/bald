@@ -11,7 +11,6 @@ pub struct Scope {
     pub symbols: BTreeSet<usize>,
     pub sections: BTreeSet<InputSectionId>,
     pub outputs: BTreeSet<usize>,
-    pub merges: BTreeSet<usize>,
     pub globals: BTreeSet<usize>,
     pub metadata: [u8; 16],
 }
@@ -25,7 +24,6 @@ impl Scope {
             symbols: BTreeSet::new(),
             sections: BTreeSet::new(),
             outputs: BTreeSet::new(),
-            merges: BTreeSet::new(),
             globals: BTreeSet::new(),
             metadata: [0; 16],
         };
@@ -76,11 +74,46 @@ impl Scope {
             }
         }
         let mut special = Key::default();
+        let mut merge = bald_output_apply_merge::MergeState::new();
         for rela in object.relas_for(job.section.section().index()).ok()? {
             for off in [rela.r_offset, l.deletions.remap(job.section, rela.r_offset)] {
                 special.optional(l.veneer_route.get_at(job.addr.checked_add(off)?, || {
                     job.output.start() as u64 + off
                 }));
+            }
+            if l.deletions
+                .section(job.section)
+                .is_some_and(|d| d.erased(rela.r_offset))
+            {
+                continue;
+            }
+            let (symbol, addend) = match l
+                .x86_jump_flips
+                .get(&job.section)
+                .filter(|f| f.offset == rela.r_offset)
+            {
+                Some(f) => ((f.target_info >> 32) as usize, f.target_addend),
+                None => (rela.sym() as usize, rela.r_addend),
+            };
+            if *l.merge_sym.get(file)?.get(symbol)? {
+                // The applier resolves S+A through one current fragment. Other
+                // fragments may move without changing this transformation.
+                special.word(rela.r_offset);
+                special.word(
+                    merge
+                        .resolve::<false>(
+                            job,
+                            object,
+                            &bald_output_apply_merge::MergeLayout {
+                                placements: l.placements,
+                                merge: l.merge,
+                                outsecs: l.outsecs,
+                            },
+                            symbol,
+                            addend,
+                        )
+                        .ok()?,
+                );
             }
         }
 
@@ -156,7 +189,6 @@ impl Scope {
             }
             if placement.out_sec == bald_layout_placement::MERGE_SEC {
                 let map = placement.merge_map().index();
-                scope.merges.insert(map);
                 scope.outputs.insert(l.merge.get(map)?.outsec.index());
             }
         }
@@ -164,7 +196,7 @@ impl Scope {
             scope.outputs.insert(output.index());
         }
         let mut metadata = Key::default();
-        metadata.bytes(b"elf-object-dependencies-v2");
+        metadata.bytes(b"elf-object-dependencies-v3");
         metadata.bytes(&special.finish());
         metadata.word(file as u64);
         metadata.word(object.e_machine as u64);

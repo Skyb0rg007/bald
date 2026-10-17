@@ -1483,6 +1483,8 @@ dependencies = [
  "bald-input-types",
  "bald-layout-placement",
  "bald-layout-types",
+ "bald-output-apply-merge",
+ "bald-output-apply-routing",
  "bald-output-apply-types",
  "bald-ppc64-calls",
  "bald-relink-reuse",

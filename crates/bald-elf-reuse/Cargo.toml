@@ -13,6 +13,8 @@ bald-relink-reuse = { path = "../bald-relink-reuse" }
 bald-input-cache-state = { path = "../bald-input-cache-state" }
 bald-input-types = { path = "../bald-input-types" }
 bald-output-apply-types = { path = "../bald-output-apply-types" }
+bald-output-apply-routing = { path = "../bald-output-apply-routing" }
+bald-output-apply-merge = { path = "../bald-output-apply-merge" }
 bald-resolve-types = { path = "../bald-resolve-types" }
 bald-elf-types = { path = "../bald-elf-types" }
 

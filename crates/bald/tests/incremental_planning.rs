@@ -67,6 +67,358 @@ fn link(dir: &Path, shared: bool, scratch: bool) -> String {
     checked(command.output().unwrap())
 }
 #[test]
+fn elf_branch_route_changes_keep_unrelated_relocations_and_update_current_calls() {
+    for (triple, arm) in [
+        ("x86_64-linux-gnu", false),
+        ("aarch64-linux-gnu", true),
+        ("aarch64_be-linux-gnu", true),
+    ] {
+        for local_bridge in [false, true] {
+            let temp = tempfile::tempdir().unwrap();
+            let dir = temp.path();
+            std::fs::create_dir(dir.join("scratch")).unwrap();
+            let assemble = |name: &str, source: &str| {
+                std::fs::write(dir.join(format!("{name}.s")), source).unwrap();
+                checked(
+                    Command::new("clang")
+                        .current_dir(dir)
+                        .args([
+                            "-target",
+                            triple,
+                            "-c",
+                            &format!("{name}.s"),
+                            "-o",
+                            &format!("{name}.o"),
+                        ])
+                        .output()
+                        .unwrap(),
+                );
+            };
+            let (call, jump, returns, exit) = if arm {
+                (
+                    "bl",
+                    "b",
+                    "target_a: mov w0,#11\nret\ntarget_b: mov w0,#19\nret",
+                    "mov x8,#93\nsvc #0",
+                )
+            } else {
+                (
+                    "call",
+                    "jmp",
+                    "target_a: mov $11,%eax\nret\ntarget_b: mov $19,%eax\nret",
+                    "mov %eax,%edi\nmov $60,%eax\nsyscall",
+                )
+            };
+            assemble(
+                "targets",
+                &format!(
+                    ".text\n.globl target_a,target_b\n.hidden target_a,target_b\n{returns}\n.data\n.globl fixed_data\nfixed_data: .quad 7\n"
+                ),
+            );
+            assemble(
+                "fixed",
+                &format!(
+                    ".text\n.globl fixed\nfixed: {call} target_a\nret\n.data\n.quad fixed_data\n"
+                ),
+            );
+            let entry_target = if local_bridge { "bridge" } else { "edit_chain" };
+            let bridge = if local_bridge {
+                format!(".section .text.bridge,\"ax\"\nbridge: {jump} edit_chain\n")
+            } else {
+                String::new()
+            };
+            assemble(
+                "entry",
+                &format!(".text\n.globl _start\n_start: {call} {entry_target}\n{exit}\n{bridge}"),
+            );
+            let link = |scratch| {
+                let mut command = Command::new(env!("CARGO_BIN_EXE_bald"));
+                command.current_dir(dir).args([
+                    "--no-fork",
+                    "--stats",
+                    "--incremental",
+                    "--branch-to-branch",
+                    "--no-relax",
+                    "--build-id=sha1",
+                    "targets.o",
+                    "fixed.o",
+                    "entry.o",
+                    "edit.o",
+                    "-o",
+                    if scratch { "scratch/out" } else { "out" },
+                ]);
+                command.env(
+                    "BALD_CACHE",
+                    if scratch {
+                        "0".into()
+                    } else {
+                        dir.join("cache").into_os_string()
+                    },
+                );
+                checked(command.output().unwrap())
+            };
+            for (index, target) in [
+                None,
+                Some("target_b"),
+                Some("target_a"),
+                None,
+                Some("target_b"),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let body = match target {
+                    Some(target) => format!("{jump} {target}"),
+                    None if arm => "mov w0,#3\nret".into(),
+                    None => "mov $3,%eax\nret".into(),
+                };
+                assemble(
+                    "edit",
+                    &format!(
+                        ".text\n.globl edit_chain,target_a,target_b\n.hidden edit_chain,target_a,target_b\nedit_chain: {body}\n.space 16-(.-edit_chain),0\n"
+                    ),
+                );
+                let log = link(false);
+                if index > 0 {
+                    assert!(relocated_hits(&log) >= 2, "{triple}: {log}");
+                }
+                link(true);
+                assert!(
+                    std::fs::read(dir.join("out")).unwrap()
+                        == std::fs::read(dir.join("scratch/out")).unwrap(),
+                    "{triple}: {log}"
+                );
+                if !arm {
+                    let expected = match target {
+                        Some("target_a") => 11,
+                        Some(_) => 19,
+                        None => 3,
+                    };
+                    assert_eq!(
+                        Command::new(dir.join("out")).status().unwrap().code(),
+                        Some(expected)
+                    );
+                }
+            }
+        }
+    }
+}
+#[test]
+fn elf_report_and_lto_vetoes_keep_independently_proved_work() {
+    let plugin = Command::new("clang")
+        .arg("-print-file-name=LLVMgold.so")
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .and_then(|o| String::from_utf8(o.stdout).ok())
+        .map(|s| std::path::PathBuf::from(s.trim()))
+        .filter(|p| p.is_file());
+    for (partial, lto) in [(false, false), (true, false), (false, true)] {
+        if lto && plugin.is_none() {
+            eprintln!("skipping: ELF LTO incremental proof check requires clang's LLVMgold.so");
+            continue;
+        }
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path();
+        std::fs::create_dir(dir.join("scratch")).unwrap();
+        compile(
+            dir,
+            "x86_64-linux-gnu",
+            "fixed",
+            "volatile int data=7; int fixed(void){return data;}",
+        );
+        checked(
+            Command::new("llvm-ar")
+                .current_dir(dir)
+                .args(["crs", "lib.a", "fixed.o"])
+                .output()
+                .unwrap(),
+        );
+        let link = |scratch| {
+            let mut command = Command::new(env!("CARGO_BIN_EXE_bald"));
+            command.current_dir(dir).args([
+                "--no-fork",
+                "--stats",
+                "--incremental",
+                "--no-relax",
+                "--build-id=sha1",
+                "-e",
+                "edit",
+                "edit.o",
+                "member.o",
+                "lib.a",
+                "-o",
+                if scratch { "scratch/out" } else { "out" },
+            ]);
+            if partial {
+                command.arg("-r");
+            } else {
+                command.args(["--gc-sections", "--icf=all"]);
+            }
+            if lto {
+                command.arg("-plugin").arg(plugin.as_ref().unwrap());
+            } else {
+                command.arg("--print-map");
+            }
+            command.env(
+                "BALD_CACHE",
+                if scratch {
+                    "0".into()
+                } else {
+                    dir.join("cache").into_os_string()
+                },
+            );
+            let output = command.output().unwrap();
+            let report = output.stdout.clone();
+            (checked(output), report)
+        };
+        for (index, (edit, member)) in [(2, 9), (3, 9), (3, 11), (2, 9)].into_iter().enumerate() {
+            compile(
+                dir,
+                "x86_64-linux-gnu",
+                "edit",
+                &format!(
+                    "int fixed(void); int member(void); int edit(void){{return fixed()+member()+{edit};}}"
+                ),
+            );
+            std::fs::write(
+                dir.join("member.c"),
+                format!("int member(void){{return {member};}}"),
+            )
+            .unwrap();
+            let mut compiler = Command::new("clang");
+            compiler.current_dir(dir).args([
+                "--target=x86_64-linux-gnu",
+                "-O1",
+                "-c",
+                "member.c",
+                "-o",
+                "member.o",
+            ]);
+            if lto {
+                compiler.arg("-flto");
+            }
+            checked(compiler.output().unwrap());
+            let (log, report) = link(false);
+            if index > 0 {
+                assert!(
+                    relocated_hits(&log) > 0,
+                    "partial={partial}, lto={lto}: {log}"
+                );
+                assert!(log.contains("incremental resolution: reused "), "{log}");
+                if !partial {
+                    assert!(log.contains("incremental layout: reused 1 groups"), "{log}");
+                }
+            }
+            let (_, fresh_report) = link(true);
+            if !lto {
+                assert!(!report.is_empty());
+                assert_eq!(report, fresh_report);
+            }
+            assert!(
+                std::fs::read(dir.join("out")).unwrap()
+                    == std::fs::read(dir.join("scratch/out")).unwrap(),
+                "partial={partial}, lto={lto}: {log}"
+            );
+        }
+    }
+}
+
+#[test]
+fn elf_merge_proofs_follow_referenced_fragments_instead_of_whole_maps() {
+    for triple in [
+        "x86_64-linux-gnu",
+        "aarch64-linux-gnu",
+        "aarch64_be-linux-gnu",
+    ] {
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path();
+        std::fs::create_dir(dir.join("scratch")).unwrap();
+        let asm = |name: &str, text: &str| {
+            std::fs::write(dir.join(format!("{name}.s")), text).unwrap();
+            checked(
+                Command::new("clang")
+                    .current_dir(dir)
+                    .args([
+                        "-target",
+                        triple,
+                        "-c",
+                        &format!("{name}.s"),
+                        "-o",
+                        &format!("{name}.o"),
+                    ])
+                    .output()
+                    .unwrap(),
+            );
+        };
+        asm(
+            "fixed",
+            ".section .rodata.str1.1,\"aMS\",@progbits,1\n.Lkeep: .asciz \"KEEP\"\n.asciz \"tail\"\n.data\n.quad .Lkeep\n.text\n.globl _start\n_start: ret\n",
+        );
+        std::fs::write(dir.join("script"), "SECTIONS { .text 0x400000 : { *(.text) } .rodata 0x410000 : { *(.rodata*) } .data 0x420000 : { *(.data) } }").unwrap();
+        let link = |scratch| {
+            let mut c = Command::new(env!("CARGO_BIN_EXE_bald"));
+            c.current_dir(dir).args([
+                "--no-fork",
+                "--stats",
+                "--incremental",
+                "--no-relax",
+                "-T",
+                "script",
+                "fixed.o",
+                "edit.o",
+                "-o",
+                if scratch { "scratch/out" } else { "out" },
+            ]);
+            c.env(
+                "BALD_CACHE",
+                if scratch {
+                    "0".into()
+                } else {
+                    dir.join("cache").into_os_string()
+                },
+            );
+            checked(c.output().unwrap())
+        };
+        let mut old_pointer = None;
+        for (index, text) in ["Xtail", "XFAIL", "XXKEEP", "Xtail"]
+            .into_iter()
+            .enumerate()
+        {
+            asm(
+                "edit",
+                &format!(".section .rodata.str1.1,\"aMS\",@progbits,1\n.asciz \"{text}\"\n"),
+            );
+            let log = link(false);
+            if index == 1 {
+                assert_eq!(relocated_hits(&log), 1, "{triple}: {log}");
+            }
+            link(true);
+            assert!(
+                std::fs::read(dir.join("out")).unwrap()
+                    == std::fs::read(dir.join("scratch/out")).unwrap(),
+                "{triple}: {log}"
+            );
+            checked(
+                Command::new("llvm-objcopy")
+                    .current_dir(dir)
+                    .args(["--dump-section", ".data=pointer", "out"])
+                    .output()
+                    .unwrap(),
+            );
+            let pointer = std::fs::read(dir.join("pointer")).unwrap();
+            if index == 1 {
+                assert_eq!(old_pointer.as_ref(), Some(&pointer));
+            }
+            if index == 2 {
+                assert_ne!(old_pointer.as_ref(), Some(&pointer));
+            }
+            old_pointer = Some(pointer);
+        }
+    }
+}
+
+#[test]
 fn shared_got_and_tls_relocations_reuse_across_unrelated_body_edits() {
     for triple in ["x86_64-linux-gnu", "aarch64-linux-gnu", "riscv64-linux-gnu"] {
         let dir = tempfile::tempdir().unwrap();

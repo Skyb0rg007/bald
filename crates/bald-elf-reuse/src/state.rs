@@ -19,7 +19,7 @@ fn target(k: &mut Key, target: GotTarget) {
 }
 pub fn key(l: RelocationLayout<'_, '_>, r: &Resolution<'_>, scope: &Scope) -> [u8; 16] {
     let mut k = Key::default();
-    k.bytes(b"elf-relocation-state-v4");
+    k.bytes(b"elf-relocation-state-v5");
     k.bytes(&scope.metadata);
     for n in [
         l.arch as u64,
@@ -90,17 +90,6 @@ pub fn key(l: RelocationLayout<'_, '_>, r: &Resolution<'_>, scope: &Scope) -> [u
             k.word(r.file_globals[scope.file][i - l.files[scope.file].first_global].index() as u64);
         }
     }
-    for &i in &scope.merges {
-        let map = &l.merge[i];
-        k.word(i as u64);
-        k.word(map.outsec.index() as u64);
-        k.word(map.fragment_count() as u64);
-        for f in map.fragments() {
-            for n in [f.in_off as u64, f.out_off as u64, f.len as u64] {
-                k.word(n);
-            }
-        }
-    }
     let targets: Vec<_> = scope
         .globals
         .iter()
@@ -160,22 +149,6 @@ pub fn key(l: RelocationLayout<'_, '_>, r: &Resolution<'_>, scope: &Scope) -> [u
             .filter(|site| site.section() == scope.section.section())
         {
             k.word(site.relocation().index() as u64);
-        }
-    }
-    // Shared branch-target canonicalization is consulted by allocated x86/A64
-    // calls. ELFv1 descriptors and debug twins have no dependency on this map.
-    if matches!(
-        l.arch,
-        bald_elf_types::Arch::X86_64
-            | bald_elf_types::Arch::Aarch64
-            | bald_elf_types::Arch::Aarch64Be
-    ) && l.files[scope.file].sections[scope.section.section().index()].sh_flags
-        & bald_elf_types::SHF_ALLOC
-        != 0
-    {
-        k.word(l.branch_routes.is_some() as u64);
-        if let Some(routes) = l.branch_routes {
-            k.bytes(format!("{:?}", routes.dependencies()).as_bytes());
         }
     }
     for (name, value) in l.dead_reloc {

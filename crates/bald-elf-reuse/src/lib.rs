@@ -5,6 +5,7 @@ use bald_output_apply_types::{Job, RelocationLayout};
 use bald_relink_reuse::{Key, Session};
 use bald_resolve_types::Resolution;
 use std::sync::Arc;
+mod branches;
 mod scope;
 mod state;
 
@@ -65,7 +66,7 @@ impl Reuse {
         let header = &object.sections[section];
         let placement = layout.placements[file][section];
         let mut key = Key::default();
-        key.bytes(b"elf-section-transform-v2");
+        key.bytes(b"elf-section-transform-v3");
         key.word(layout.arch as u64);
         key.bytes(source);
         key.bytes(relaxed);
@@ -79,12 +80,12 @@ impl Reuse {
             return Some(key.finish());
         }
         key.word(job.addr);
+        key.bytes(&branches::key(layout, resolution, job)?);
         // These architectures consume section-local bytes and explicit symbol,
         // GOT, TLS and dynamic bindings. Merge fragments and instruction-deletion
-        // streams retain the broader proof until modelled independently.
+        // streams use the scoped section and placement proof below.
         let simple = matches!(layout.arch, Arch::X86_64 | Arch::Aarch64 | Arch::Aarch64Be)
             && layout.iplt.keys.is_empty()
-            && layout.branch_routes.is_none()
             && layout.deletions.is_empty()
             && !layout.x86_jump_flips.contains_key(&job.section)
             && header.sh_flags & SHF_ALLOC != 0

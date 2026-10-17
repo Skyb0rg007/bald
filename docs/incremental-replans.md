@@ -103,7 +103,14 @@ read from the current callee descriptor. Nonallocated COMDAT references prove th
 section twins and placements. These cases use the scoped proof too; there is
 no whole-link metadata fallback. Proofs hash referenced symbols, relevant
 GOT/IPLT bindings and veneer sites rather than whole-link tables; ordinary
-output extents are excluded.
+output extents are excluded. Branch-chain proofs include the destinations
+actually looked up by each section, including local section-symbol calls,
+PLT and weak routing, merge references and rewritten x86 branches. Adding,
+removing or editing an unrelated chain does not invalidate those proofs.
+Merge references prove the current fragment lookup for each symbol and addend,
+rather than hashing every fragment in the containing map. Unreferenced suffix
+folding changes can retain a transformation; moving its referenced fragment
+still invalidates it.
 Mach-O atom results include their owned range-thunk side writes; shared-slot
 routing and destinations are part of the key.
 
