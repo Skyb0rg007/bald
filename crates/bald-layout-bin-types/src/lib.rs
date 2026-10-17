@@ -244,6 +244,13 @@ pub enum PreLayout<'link> {
 }
 
 impl PreLayout<'_> {
+    pub fn merge_prescan(&self) -> Option<&Prescanned<'_>> {
+        match self {
+            Self::Pre(pre) => Some(&pre.merge),
+            Self::Core(_) => None,
+        }
+    }
+
     /// Deduplicated SHF_MERGE bytes already known before layout.
     pub fn merged_bytes(&self) -> u64 {
         match self {

@@ -37,6 +37,7 @@ use rayon::prelude::*;
 pub struct AddressPolicy<'a> {
     pub binding: bald_layout_dyn_common::binding::BindingPolicy<'a>,
     pub reuse: Option<&'a bald_relink_reuse::Session>,
+    pub merge_prescan: Option<&'a bald_layout_bin_merge_dedup::Prescanned<'a>>,
     /// --keep-unique: sections that must keep their own address, whatever
     /// they are identical to.
     pub keep_unique: &'a rustc_hash::FxHashSet<InputSectionId>,
@@ -94,12 +95,14 @@ pub fn compute(
         .map(|(obj, eh_frames)| fde_index(obj, eh_frames))
         .collect();
     let globals = GlobalTargets::new(resolution.globals.len());
+    let merges = bald_icf_merge_targets::MergeTargets::new(files.len(), policy.merge_prescan);
     let context = CandidateContext {
         relocations: RelocationContext {
             files,
             resolution,
             candidate_ids: &locations.ids,
             globals: &globals,
+            merges: &merges,
             arch,
             binding: policy.binding,
         },

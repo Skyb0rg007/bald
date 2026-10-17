@@ -4,6 +4,8 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-icf-merge-targets = { path = "../bald-icf-merge-targets" }
+bald-layout-bin-merge-dedup = { path = "../bald-layout-bin-merge-dedup" }
 bald-layout-dyn-common = { path = "../bald-layout-dyn-common" }
 bald-icf-reuse = { path = "../bald-icf-reuse" }
 bald-relink-reuse = { path = "../bald-relink-reuse" }

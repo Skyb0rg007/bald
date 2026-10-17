@@ -57,6 +57,7 @@ pub struct PreLayoutOptions<'a> {
     pub enabled: bool,
     pub strip_debug: bald_layout_bin_names::DebugOutput,
     pub prescan_merges: bool,
+    pub icf: bool,
     pub script: Option<&'a bald_script_sections::Sections>,
     /// `-z keep-text-section-prefix`: see `bald_layout_bin_names`.
     pub keep_text_section_prefix: bool,
@@ -258,6 +259,13 @@ pub fn run<'link>(
                 pre_layout.strip_debug,
                 pre_layout.script,
                 pre_layout.keep_text_section_prefix,
+                pre_layout.icf
+                    && files.iter().any(|file| {
+                        file.sections.iter().any(|s| {
+                            s.sh_flags & (bald_elf_types::SHF_MERGE | bald_elf_types::SHF_ALLOC)
+                                == bald_elf_types::SHF_MERGE | bald_elf_types::SHF_ALLOC
+                        })
+                    }),
             )?
             else {
                 return Ok(None);

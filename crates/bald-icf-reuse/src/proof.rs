@@ -1,14 +1,14 @@
 //! The section, unwind records and effective targets one candidate observes.
 use bald_elf_abi::Rela;
 use bald_icf_candidates::{CandidateContext, relocation_target};
-use bald_icf_types::{Target, merge_fragment};
+use bald_icf_types::Target;
 use bald_input_types::{InputSectionId, SectionId};
 use bald_relink_reuse::Key;
 use std::collections::BTreeSet;
 
 pub fn key(context: &CandidateContext<'_>, section: InputSectionId) -> Option<[u8; 16]> {
     let mut key = Key::default();
-    key.bytes(b"icf-candidate-inputs-v4");
+    key.bytes(b"icf-candidate-inputs-v5");
     key.word(context.relocations.arch as u64);
     key.word(section.file().get() as u64);
     key.word(section.section().get() as u64);
@@ -57,7 +57,7 @@ pub fn key(context: &CandidateContext<'_>, section: InputSectionId) -> Option<[u
             key.bytes(bytes.get(start..end)?);
             for rela in fde.relocations(relas, offset, len) {
                 // Unsorted records are scanned in full by the candidate builder.
-                relocation(context, section, rela, &mut key, &mut tables)?;
+                relocation(context, section, fde.eh_shndx, rela, &mut key, &mut tables)?;
             }
         }
     }
@@ -80,13 +80,14 @@ fn stream(
     let relas = object.relas_for(input.index()).ok()?;
     key.word(relas.len() as u64);
     for rela in relas {
-        relocation(context, section, rela, key, tables)?;
+        relocation(context, section, input, rela, key, tables)?;
     }
     Some(())
 }
 fn relocation(
     context: &CandidateContext<'_>,
     section: InputSectionId,
+    input: SectionId,
     rela: &Rela,
     key: &mut Key,
     tables: &mut BTreeSet<SectionId>,
@@ -97,7 +98,7 @@ fn relocation(
     key.word(rela.r_addend as u64);
     // FDE pc_begin consumes the input symbol value rather than its binding.
     key.word(object.symbols.get(rela.sym() as usize)?.st_value);
-    let target = relocation_target(&context.relocations, section.file(), object, rela)?;
+    let target = relocation_target(&context.relocations, section.file(), object, input, rela)?;
     match target {
         Target::Cand(id, offset) => {
             key.word(0);
@@ -114,12 +115,8 @@ fn relocation(
             key.word(id as u64);
             key.word(addend);
         }
-        Target::Section(id, offset) | Target::Merge(id, offset, _) => {
-            key.word(if matches!(target, Target::Merge(..)) {
-                4
-            } else {
-                3
-            });
+        Target::Section(id, offset) => {
+            key.word(3);
             key.word(id.file().get() as u64);
             key.word(id.section().get() as u64);
             key.word(offset);
@@ -130,15 +127,25 @@ fn relocation(
             if id.file() == section.file() && name.starts_with(b".gcc_except_table") {
                 tables.insert(id.section());
             }
-            if let Target::Merge(_, _, extra) = target {
-                key.word(extra);
-                let fragment = merge_fragment(owner, id.section(), offset);
-                key.word(u64::from(fragment.is_some()));
-                if let Some((bytes, delta)) = fragment {
-                    key.bytes(bytes);
-                    key.word(delta);
-                }
-            }
+        }
+        Target::Merge(namespace, offset, extra) => {
+            key.word(4);
+            key.word(namespace);
+            key.word(offset);
+            key.word(extra);
+        }
+        Target::Indirect(symbol, addend) => {
+            key.word(6);
+            key.word(symbol.file.get() as u64);
+            key.word(symbol.sym.get() as u64);
+            key.word(addend);
+        }
+        Target::UnmappedMerge(section, offset, extra) => {
+            key.word(7);
+            key.word(section.file().get() as u64);
+            key.word(section.section().get() as u64);
+            key.word(offset);
+            key.word(extra);
         }
         Target::Lsda(offset) => {
             key.word(5);

@@ -1,6 +1,6 @@
 //! Persistent ICF candidate analyses. Equality/refinement still verifies bytes.
 use bald_icf_types::{Cand, CandidateId, FdeRef, Target};
-use bald_input_types::{FileRef, InputSectionId, SectionId};
+use bald_input_types::{FileRef, InputSectionId, InputSymbolId, SectionId};
 use bald_relink_reuse::Session;
 mod proof;
 use serde::{Deserialize, Serialize};
@@ -70,7 +70,7 @@ impl<'ctx, 'a> Proof<'ctx, 'a> {
                             }
                             1 => Target::Absolute(t[1], t[2]),
                             2 => Target::Global(u32::try_from(t[1]).ok()?, t[2]),
-                            3 | 4 => {
+                            3 => {
                                 let object = files.get(usize::try_from(t[1]).ok()?)?;
                                 if t[2] >= object.sections.len() as u64 {
                                     return None;
@@ -79,13 +79,37 @@ impl<'ctx, 'a> Proof<'ctx, 'a> {
                                     t[1] as usize,
                                     t[2] as usize,
                                 );
-                                if t[0] == 3 {
-                                    Target::Section(id, t[3])
-                                } else {
-                                    Target::Merge(id, t[3], t[4])
-                                }
+                                Target::Section(id, t[3])
                             }
+                            4 => Target::Merge(t[1], t[2], t[3]),
                             5 => Target::Lsda(t[1]),
+                            6 => {
+                                let object = files.get(usize::try_from(t[1]).ok()?)?;
+                                if t[2] >= object.symbols.len() as u64 {
+                                    return None;
+                                }
+                                Target::Indirect(
+                                    InputSymbolId::from_usize_unchecked(
+                                        t[1] as usize,
+                                        t[2] as usize,
+                                    ),
+                                    t[3],
+                                )
+                            }
+                            7 => {
+                                let object = files.get(usize::try_from(t[1]).ok()?)?;
+                                if t[2] >= object.sections.len() as u64 {
+                                    return None;
+                                }
+                                Target::UnmappedMerge(
+                                    InputSectionId::from_usize_unchecked(
+                                        t[1] as usize,
+                                        t[2] as usize,
+                                    ),
+                                    t[3],
+                                    t[4],
+                                )
+                            }
                             _ => return None,
                         })
                     })
@@ -139,10 +163,19 @@ impl<'ctx, 'a> Proof<'ctx, 'a> {
                         0,
                         0,
                     ],
-                    Target::Merge(id, offset, extra) => [
-                        4,
-                        id.file().get() as u64,
-                        id.section().get() as u64,
+                    Target::Merge(namespace, offset, extra) => [4, namespace, offset, extra, 0, 0],
+                    Target::Indirect(symbol, addend) => [
+                        6,
+                        symbol.file.get() as u64,
+                        symbol.sym.get() as u64,
+                        addend,
+                        0,
+                        0,
+                    ],
+                    Target::UnmappedMerge(section, offset, extra) => [
+                        7,
+                        section.file().get() as u64,
+                        section.section().get() as u64,
                         offset,
                         extra,
                         0,

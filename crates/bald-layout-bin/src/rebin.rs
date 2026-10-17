@@ -76,6 +76,7 @@ impl<'a, 'link> CodeRebin<'a, 'link> {
             self.options.debug,
             self.options.script,
             self.options.keep_text_section_prefix,
+            false,
         )?;
         let core = bin_core(
             self.storage,
