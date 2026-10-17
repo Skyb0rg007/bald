@@ -63,6 +63,41 @@ class MoldReadmeTests(unittest.TestCase):
         self.assertEqual(report["family"]["unqualified"], 1)
         runner.family_verdicts({"cells": [{"rival_over_bald": {"mold": invalid}}]})
 
+    def test_failed_aa_control_cannot_pass_win_gate(self):
+        for control in [(1.0, 0.98, 1.02), (1.03, 1.02, 1.04)]:
+            with self.subTest(control=control):
+                code, report, _ = self.run_matrix(aa_ratio=control)
+                self.assertEqual(code, 2)
+                self.assertTrue(report["complete"])
+                self.assertEqual(report["family"]["wins"], 84)
+                self.assertFalse(report["aa_qualified"])
+                self.assertFalse(report["all_wins"])
+
+    def test_win_gate_requires_family_adjustment(self):
+        code, report, _ = self.run_matrix(win_p=0.01)
+        self.assertEqual(code, 2)
+        self.assertTrue(report["aa_qualified"])
+        self.assertTrue(all(value["verdict"] == "win" for cell in report["cells"]
+                            for value in cell["rival_over_bald"].values()))
+        self.assertEqual(report["family"]["wins"], 0)
+        self.assertFalse(report["all_wins"])
+
+    def test_predeclared_aa_rounds_are_recorded_and_fixed_on_resume(self):
+        code, report, seen = self.run_matrix(extra=("--aa-rounds", "12"))
+        self.assertEqual(code, 0)
+        self.assertTrue(report["aa_qualified"])
+        self.assertEqual(report["aa_rounds"], 12)
+        self.assertTrue(all(control["rounds"] == 12 for control in report["aa_control"].values()))
+        self.assertEqual(len(seen), 84 * 2 * 4 + 3 * (2 + 12 * 2))
+        with self.assertRaisesRegex(RuntimeError, "aa_rounds changed"):
+            load_runner().resume_report(dict(report, aa_rounds=8), report)
+
+    def test_legacy_implicit_eight_round_control_can_resume(self):
+        _, report, _ = self.run_matrix()
+        legacy = dict(report)
+        del legacy["aa_rounds"]
+        self.assertEqual(load_runner().resume_report(legacy, report)["aa_rounds"], 8)
+
     def test_extra_runtime_libraries_apply_to_non_blender_outputs(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -264,7 +299,7 @@ class MoldReadmeTests(unittest.TestCase):
                         validate_crel_support("reference", {})
 
     def run_matrix(self, failing=None, ratio=(2.0, 1.9, 2.1), atomic_replacement=False,
-                   resume=False, rerun=False, extra=()):
+                   resume=False, rerun=False, extra=(), aa_ratio=(1.0, 0.999, 1.001), win_p=0.0):
         runner = load_runner()
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -277,6 +312,7 @@ class MoldReadmeTests(unittest.TestCase):
                     "-z\nrelro\ninput.o\n")
             report_path = root / "report.json"
             seen = []
+            measuring_aa = False
 
             def link(command, **kwargs):
                 cwd = kwargs.get("cwd")
@@ -298,7 +334,9 @@ class MoldReadmeTests(unittest.TestCase):
                 return 0, "", [kwargs["cwd"] / "rsp"]
 
             def measure(command, **kwargs):
+                nonlocal measuring_aa
                 output = Path(command[command.index("-o") + 1])
+                measuring_aa = any(part.startswith("aa-") for part in output.parts)
                 if "--discard-fresh-outputs" in extra and output.stem in ("bald", "mold"):
                     other = "mold.out" if output.stem == "bald" else "bald.out"
                     self.assertFalse(output.with_name(other).exists())
@@ -322,9 +360,9 @@ class MoldReadmeTests(unittest.TestCase):
                     "assert_output_space": lambda *a: {},
                     "validate_crel_support": lambda *a: {"status": "passed"},
                     "output_controls": lambda *a: {},
-                    "paired_ratio": lambda *a, **k: ratio,
+                    "paired_ratio": lambda *a, **k: aa_ratio if measuring_aa else ratio,
                     "one_sided_p": lambda *a, **k: {
-                        "win": 0.0 if ratio[1] > 1.01 else 1.0,
+                        "win": win_p if ratio[1] > 1.01 else 1.0,
                         "loss": 0.0 if ratio[2] < 0.99 else 1.0,
                     },
                     "wait_for_quiet_host": lambda *a, **k: 0.0,
