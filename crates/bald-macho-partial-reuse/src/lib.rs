@@ -1,36 +1,17 @@
 //! Partial Mach-O field and relocation-record transformations.
 use bald_macho_types::RelocationInfo;
 use bald_relink_reuse::{Key, Session};
-#[expect(
-    clippy::too_many_arguments,
-    reason = "the proof records every field transformation input"
-)]
 pub fn field(
     bytes: &mut [u8],
     target_delta: u64,
     self_delta: u64,
     subtract: bool,
     pcrel: bool,
-    arch: i32,
     record: RelocationInfo,
     reuse: Option<&Session>,
 ) -> RelocationInfo {
-    let key = reuse.map(|_| {
-        let mut key = Key::default();
-        key.bytes(b"macho-partial-field-v1");
-        key.bytes(bytes);
-        key.bytes(bytemuck::bytes_of(&record));
-        for v in [
-            target_delta,
-            self_delta,
-            subtract as u64,
-            pcrel as u64,
-            arch as u64,
-        ] {
-            key.word(v);
-        }
-        key.finish()
-    });
+    let correction = correction(target_delta, self_delta, subtract, pcrel);
+    let key = reuse.map(|_| field_key(bytes, correction, record));
     if let Some((reuse, key)) = reuse.zip(key)
         && let Some(saved) = reuse.probe(key)
         && saved.len() == bytes.len() + 8
@@ -43,16 +24,7 @@ pub fn field(
     let mut word = [0u8; 8];
     word[..bytes.len()].copy_from_slice(bytes);
     let value = u64::from_le_bytes(word);
-    let value = if subtract {
-        value.wrapping_sub(target_delta)
-    } else {
-        value.wrapping_add(target_delta)
-    };
-    let value = if pcrel {
-        value.wrapping_sub(self_delta)
-    } else {
-        value
-    };
+    let value = value.wrapping_add(correction);
     bytes.copy_from_slice(&value.to_le_bytes()[..bytes.len()]);
     if let Some((reuse, key)) = reuse.zip(key) {
         let mut saved = bytes.to_vec();
@@ -67,14 +39,7 @@ pub fn external(
     address: i32,
     reuse: Option<&Session>,
 ) -> RelocationInfo {
-    let key = reuse.map(|_| {
-        let mut key = Key::default();
-        key.bytes(b"macho-partial-extern-v1");
-        key.bytes(bytemuck::bytes_of(&source));
-        key.word(symbol as u64);
-        key.word(address as u64);
-        key.finish()
-    });
+    let key = reuse.map(|_| external_key(source, symbol, address));
     if let Some((reuse, key)) = reuse.zip(key)
         && let Some(saved) = reuse.probe(key)
         && saved.len() == 8
@@ -92,3 +57,38 @@ pub fn external(
     }
     record
 }
+
+fn correction(target: u64, source: u64, subtract: bool, pcrel: bool) -> u64 {
+    let target = if subtract {
+        target.wrapping_neg()
+    } else {
+        target
+    };
+    if pcrel {
+        target.wrapping_sub(source)
+    } else {
+        target
+    }
+}
+fn field_key(bytes: &[u8], correction: u64, record: RelocationInfo) -> [u8; 16] {
+    let mut key = Key::with_capacity(80);
+    key.bytes(b"macho-partial-field-v2");
+    key.compact_bytes(bytes);
+    key.compact_bytes(bytemuck::bytes_of(&record));
+    // Plain integer fields observe the net correction modulo their width.
+    // Architecture/shape validation belongs to the caller before this point.
+    key.compact_bytes(&correction.to_le_bytes()[..bytes.len()]);
+    key.finish()
+}
+fn external_key(source: RelocationInfo, symbol: u32, address: i32) -> [u8; 16] {
+    let mut key = Key::with_capacity(48);
+    key.bytes(b"macho-partial-extern-v2");
+    // Only the high-byte shape survives remapping of input coordinates.
+    key.word(u64::from(source.r_info & 0xff00_0000));
+    key.word(u64::from(symbol));
+    key.word(address as u64);
+    key.finish()
+}
+#[cfg(test)]
+#[path = "../tests/unit/proofs.rs"]
+mod tests;
