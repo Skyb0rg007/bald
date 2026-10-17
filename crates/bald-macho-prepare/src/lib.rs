@@ -24,7 +24,7 @@ pub struct Prepared<'link> {
     pub objects: Vec<MachoObject<'link>>,
     pub dylibs: Vec<MachoDylib>,
     pub folds: bald_macho_atoms::Folds,
-    pub live: Option<bald_macho_live::LiveSections>,
+    pub live: Option<bald_macho_live_state::LiveSections>,
     pub out_secs: Vec<OutSec>,
     pub placements: bald_macho_core::MachoPlacements,
     pub globals: FxHashMap<NameId, Def>,
@@ -134,6 +134,7 @@ pub fn prepare<'link>(
     // distinct names without regrowing.
     let mut names = NameTable::with_capacity(total_symbols / 2);
     let atom_options = atoms::AtomOptions {
+        reuse: opts.reuse,
         icf: opts.icf,
         dead_strip: opts.dead_strip,
         entry: opts.entry,

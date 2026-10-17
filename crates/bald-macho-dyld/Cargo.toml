@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-relink-reuse = { path = "../bald-relink-reuse" }
 bald-macho-chain-encoding = { path = "../bald-macho-chain-encoding" }
 bald-binary-write = { path = "../bald-binary-write" }
 bald-macho-types = { path = "../bald-macho-types" }

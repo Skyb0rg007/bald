@@ -300,6 +300,7 @@ fn assign_addresses(
                     placements,
                     headers_size,
                     script_plans,
+                    reuse,
                 )?;
                 let replayed = settled.replayed;
                 replay_objects = settled.objects;
@@ -681,6 +682,7 @@ pub fn prepare<'link>(
         Some(sc) => {
             let assigned = script::assign(
                 script::AssignInputs {
+                    reuse,
                     sections: sc,
                     order: &order,
                     script_dots: script_aux.dots(),

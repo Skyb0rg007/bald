@@ -97,6 +97,7 @@ fn link_output<'a>(
         "/FIXED and /DYNAMICBASE:NO are not compatible with ARM64"
     );
     let prepare_options = PrepareOptions {
+        reuse: opts.replan.as_deref(),
         one_hop_alternates: opts.stdcall.msvc,
         duplicate_weak: opts.duplicate_weak,
         entry: &opts.entry,
@@ -306,6 +307,7 @@ fn link_output<'a>(
         &symbols,
         &import_addresses,
         opts.image_base,
+        opts.replan.as_deref(),
     )?;
     let base_file = opts.base_file.then(|| {
         let mut rvas: Vec<u64> = base_relocations.iter().map(|&(rva, _)| rva).collect();
@@ -319,7 +321,8 @@ fn link_output<'a>(
         &mut section_numbers,
         if opts.fixed { &[] } else { &base_relocations },
     )?;
-    let exception_directory = metadata::exception_directory(&mut file, &prepared)?;
+    let exception_directory =
+        metadata::exception_directory(&mut file, &prepared, opts.replan.as_deref())?;
     section_attributes::apply(objects, &mut prepared.outsecs)?;
     // IMAGE_TLS_DIRECTORY: 40 bytes, or 24 in a 32-bit x86 image, whose C
     // name for it has one more underscore.

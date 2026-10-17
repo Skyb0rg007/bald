@@ -532,6 +532,7 @@ pub fn load<'link>(
     let mut eager_entry_definitions = None;
     let (objects, imports) = loop {
         let (objects, imports) = extract_coff_inputs(
+            input_context.cache_read(),
             &paths,
             &datas,
             &entry,

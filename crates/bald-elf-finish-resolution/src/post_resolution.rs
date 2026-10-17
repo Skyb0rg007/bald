@@ -16,6 +16,8 @@ pub struct WhyLiveOptions<'a> {
 
 #[derive(Clone, Copy)]
 pub struct IcfOptions<'a> {
+    pub reuse: Option<&'a bald_relink_reuse::Session>,
+    pub stats: bool,
     pub mode: IcfArg,
     pub relocatable: bool,
     pub keep_unique: &'a [String],
@@ -163,13 +165,21 @@ fn compute_icf(
         })
         .collect::<rustc_hash::FxHashSet<_>>();
     let exported = exported_sections(options, files, dsos, resolution);
+    let reuse = options.reuse;
     let policy = bald_icf::AddressPolicy {
+        reuse,
         keep_unique: &keep_unique,
         exported: &exported,
         ignore_data_address_equality: options.ignore_data_address_equality,
         diagnostics,
     };
     let folds = bald_icf::compute(files, discarded, resolution, mode, arch, &policy)?;
+    if let Some(reuse) = reuse {
+        reuse.save();
+        if options.stats {
+            reuse.report_phase("icf-candidates");
+        }
+    }
     if options.print_sections {
         report_icf(files, &folds);
     }

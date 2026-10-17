@@ -81,7 +81,8 @@ fn build_gdb_index<'a>(
     (sources, zero_is_mapped, endian): (&'a [Cow<'a, [u8]>; 8], bool, Endian),
     input_pubs: Option<&InputPubs<'a>>,
     size_hint: &(dyn Fn(usize) + Sync),
-) -> Result<Option<gdb_index::Index<'a>>> {
+    reuse: Option<(std::sync::Arc<bald_relink_reuse::Session>, bool)>,
+) -> Result<Option<bald_output_gdb_reuse::Payload<'a>>> {
     let [
         info,
         abbrev,
@@ -120,7 +121,7 @@ fn build_gdb_index<'a>(
              (compile with -ggnu-pubnames); the index has no symbol table"
         ));
     }
-    gdb_index::prepare(&sections, input_pubs, size_hint)
+    bald_output_gdb_reuse::prepare(&sections, input_pubs, size_hint, reuse)
 }
 
 /// The end of an ELF image whose section-header table is its last part.
@@ -163,6 +164,7 @@ fn add_gdb_index_in_place(
     output: &std::path::Path,
     input_pubs: Option<&InputPubs<'_>>,
     build_id: Option<RetainedBuildId>,
+    reuse: Option<(std::sync::Arc<bald_relink_reuse::Session>, bool)>,
 ) -> Result<()> {
     let mut file = std::fs::OpenOptions::new()
         .read(true)
@@ -199,6 +201,7 @@ fn add_gdb_index_in_place(
         (&sources, mapped, format.endian),
         input_pubs,
         &size_hint,
+        reuse,
     );
     // The prepared pages stay in the page cache; the index is written to
     // them through the tail mapping below.
@@ -356,13 +359,16 @@ pub fn post_process_debug(
     output_transaction: &bald_output_io::OutputTransaction,
     input_pubs: Option<&InputPubs<'_>>,
     build_id: Option<RetainedBuildId>,
+    (cache, stats): (bald_input_cache_state::CacheRead<'_>, bool),
 ) -> Result<()> {
+    let reuse = bald_relink_reuse::Session::open_derived(cache, "elf-debug-index")
+        .map(|session| (session, stats));
     let add_gdb_index = args.diagnostics.gdb_index;
     let separate_debug_file = args.diagnostics.separate_debug_file.as_deref();
     // The output is still at its working file until the link publishes it.
     let output = &*output_transaction.resolve(output);
     if add_gdb_index && !args.diagnostics.debug_names && separate_debug_file.is_none() {
-        return add_gdb_index_in_place(diagnostics, output, input_pubs, build_id);
+        return add_gdb_index_in_place(diagnostics, output, input_pubs, build_id, reuse);
     }
     let mut image = std::fs::read(output)
         .with_context(|| format!("cannot re-read {} to post-process it", output.display()))?;
@@ -383,8 +389,9 @@ pub fn post_process_debug(
             ),
             input_pubs,
             &|_| {},
+            reuse,
         )?
-        .map(gdb_index::Index::into_vec)
+        .map(bald_output_gdb_reuse::Payload::into_vec)
     {
         image = debug_split::add_section(&image, GDB_INDEX_REPLACES, b".gdb_index", &index)?;
         rewritten = true;

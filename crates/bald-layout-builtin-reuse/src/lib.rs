@@ -130,26 +130,29 @@ pub fn layout(mut input: BuiltinLayout<'_, '_>, session: Option<&Session>) -> an
         return Ok(());
     }
     // Reborrow all destinations so the successful plan can be retained.
-    bald_layout_builtin_segments::layout(BuiltinLayout {
-        outsecs: input.outsecs,
-        order: input.order,
-        segments: input.segments,
-        section_start: input.section_start,
-        control: input.control,
-        magic: input.magic,
-        now: input.now,
-        base: input.base,
-        page: input.page,
-        relro_enabled: input.relro_enabled,
-        headerless: input.headerless,
-        separate: input.separate,
-        headers_apart: input.headers_apart,
-        ld_relro: input.ld_relro,
-        vaddr: input.vaddr,
-        off: input.off,
-        relro_start: input.relro_start,
-        relro_end: input.relro_end,
-    })?;
+    bald_layout_builtin_segments::layout_reusing(
+        BuiltinLayout {
+            outsecs: input.outsecs,
+            order: input.order,
+            segments: input.segments,
+            section_start: input.section_start,
+            control: input.control,
+            magic: input.magic,
+            now: input.now,
+            base: input.base,
+            page: input.page,
+            relro_enabled: input.relro_enabled,
+            headerless: input.headerless,
+            separate: input.separate,
+            headers_apart: input.headers_apart,
+            ld_relro: input.ld_relro,
+            vaddr: input.vaddr,
+            off: input.off,
+            relro_start: input.relro_start,
+            relro_end: input.relro_end,
+        },
+        session,
+    )?;
     if let Some((session, key)) = session.zip(key)
         && let Ok(bytes) = serde_json::to_vec(&snapshot(&input))
     {

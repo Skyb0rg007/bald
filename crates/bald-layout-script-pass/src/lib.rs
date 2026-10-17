@@ -45,6 +45,7 @@ struct SettledState {
 }
 
 pub struct AssignInputs<'a> {
+    pub reuse: Option<&'a bald_relink_reuse::Session>,
     pub sections: &'a Sections,
     pub order: &'a [OutputSectionId],
     pub script_dots: &'a [ScriptDot],
@@ -126,6 +127,7 @@ pub fn assign(
     arch: bald_elf_types::Arch,
 ) -> Result<Assigned> {
     let AssignInputs {
+        reuse,
         sections: sc,
         order,
         script_dots,
@@ -190,6 +192,7 @@ pub fn assign(
             outsecs,
             placements,
             &PassInputs {
+                reuse,
                 layout: ScriptLayoutInputs {
                     sections: sc,
                     order,
@@ -352,6 +355,7 @@ pub fn symbols(
     placements: &mut [&mut [Placement]],
     headers_size: u64,
     plans: &[ScriptSecPlan],
+    reuse: Option<&bald_relink_reuse::Session>,
 ) -> Result<InsertSymbols> {
     let dots = dot_offsets(inputs.script_dots);
     // The allocated image is final. Nonallocated bodies can still change
@@ -388,6 +392,7 @@ pub fn symbols(
             outsecs,
             placements,
             &PassInputs {
+                reuse,
                 layout: ScriptLayoutInputs {
                     object_symbols: &objects,
                     ..inputs

@@ -27,6 +27,7 @@ pub fn write_exports(
     symbols: &Symbols<'_>,
     imports: &ImportAddresses,
     image_base: u64,
+    reuse: Option<&bald_relink_reuse::Session>,
 ) -> Result<[u64; 2]> {
     let (Some(section_index), Some(plan)) = (prepared.edata_idx, &prepared.edata_plan) else {
         return Ok([0, 0]);
@@ -74,7 +75,23 @@ pub fn write_exports(
         }
     }
     let section = &prepared.outsecs[section_index.index()];
-    let bytes = export::write(plan, section.rva, &rvas)?;
+    let bytes = if let Some(session) = reuse {
+        let mut key = bald_relink_reuse::Key::default();
+        key.bytes(b"pe-exports-v1");
+        key.bytes(format!("{plan:?}").as_bytes());
+        key.word(section.rva);
+        let mut ordered: Vec<_> = rvas.iter().collect();
+        ordered.sort_by_key(|(name, _)| *name);
+        for (name, rva) in ordered {
+            key.bytes(name.as_bytes());
+            key.word(*rva);
+        }
+        session.generate("export-metadata", key.finish(), || {
+            export::write(plan, section.rva, &rvas)
+        })?
+    } else {
+        std::sync::Arc::from(export::write(plan, section.rva, &rvas)?)
+    };
     let at = usize::try_from(section.file_off).context("PE export file offset exceeds usize")?;
     let end = at
         .checked_add(bytes.len())
@@ -85,7 +102,11 @@ pub fn write_exports(
     Ok([section.rva, plan.size])
 }
 
-pub fn exception_directory(file: &mut [u8], prepared: &Prepared<'_>) -> Result<[u64; 2]> {
+pub fn exception_directory(
+    file: &mut [u8],
+    prepared: &Prepared<'_>,
+    reuse: Option<&bald_relink_reuse::Session>,
+) -> Result<[u64; 2]> {
     let record_size = if prepared.arm64 { 8usize } else { 12usize };
     let Some(&index) = prepared.out_index.get(b".pdata".as_slice()) else {
         return Ok([0, 0]);
@@ -113,10 +134,25 @@ pub fn exception_directory(file: &mut [u8], prepared: &Prepared<'_>) -> Result<[
         );
     }
     let records = &mut file[base..end.unwrap()];
+    let key = reuse.map(|_| {
+        let mut key = bald_relink_reuse::Key::default();
+        key.bytes(b"pe-exception-order-v1");
+        key.word(record_size as u64);
+        key.bytes(records);
+        key.finish()
+    });
+    if let Some((session, key)) = reuse.zip(key)
+        && session.reuse(key, records, false)
+    {
+        return Ok([section.rva, size]);
+    }
     if prepared.arm64 {
         sort_exception_records::<8>(records);
     } else {
         sort_exception_records::<12>(records);
+    }
+    if let Some((session, key)) = reuse.zip(key) {
+        session.record(key, records);
     }
     Ok([section.rva, size])
 }

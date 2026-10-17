@@ -1,0 +1,10 @@
+[package]
+name = "bald-macho-graph-key"
+version.workspace = true
+edition.workspace = true
+[dependencies]
+bytemuck.workspace = true
+bald-macho-input = { path = "../bald-macho-input" }
+bald-relink-reuse = { path = "../bald-relink-reuse" }
+[lints]
+workspace = true

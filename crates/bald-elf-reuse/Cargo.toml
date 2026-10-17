@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-layout-placement = { path = "../bald-layout-placement" }
 bytemuck.workspace = true
 bald-relink-reuse = { path = "../bald-relink-reuse" }
 bald-input-cache-state = { path = "../bald-input-cache-state" }

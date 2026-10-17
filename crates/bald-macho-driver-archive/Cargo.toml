@@ -4,6 +4,9 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-input-cache-state = { path = "../bald-input-cache-state" }
+bald-relink-reuse = { path = "../bald-relink-reuse" }
+serde_json = "1"
 bald-ar = { path = "../bald-ar" }
 bald-archive-extract = { path = "../bald-archive-extract" }
 bald-archive-providers = { path = "../bald-archive-providers" }

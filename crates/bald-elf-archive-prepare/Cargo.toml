@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-elf-archive-reuse = { path = "../bald-elf-archive-reuse" }
 bald-elf-archive-patch = { path = "../bald-elf-archive-patch" }
 bald-layout-bin-names = { path = "../bald-layout-bin-names" }
 bald-resolve-scan-order = { path = "../bald-resolve-scan-order" }

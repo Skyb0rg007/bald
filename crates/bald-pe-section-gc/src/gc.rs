@@ -10,7 +10,7 @@ use bald_pe_write_types::InputSectionRef;
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub struct GcOptions<'a> {
     pub entry: &'a str,
     /// Parsed exports with targets resolved to COFF spellings.

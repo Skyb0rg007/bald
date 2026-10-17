@@ -14,7 +14,6 @@ use bald_wasm_select::select::{
 use bald_wasm_wrap::wrap;
 use hashbrown::{HashMap, HashSet};
 use std::collections::BTreeMap;
-
 pub struct ResolvedInputs<'ctx, 'a> {
     pub archive_pool: Option<ArchivePool>,
     pub diagnostics: &'ctx bald_args_diagnostics::Diagnostics,
@@ -47,7 +46,6 @@ pub struct Resolved<'a> {
     /// The --wrap names wasm-ld wraps, in command-line order.
     pub wrapped: Vec<String>,
 }
-
 pub fn run<'ctx, 'a>(input: ResolvedInputs<'ctx, 'a>) -> Result<Option<Resolved<'a>>> {
     let ResolvedInputs {
         archive_pool,
@@ -178,7 +176,6 @@ pub fn run<'ctx, 'a>(input: ResolvedInputs<'ctx, 'a>) -> Result<Option<Resolved<
     // The name each selected member was selected for.
     let mut selected_for = vec![None; lazy.len()];
     let mut wraps = wrap::Wraps::default();
-
     let resolved = scoped(parse_pool.map(|pool| &**pool), |scope| {
         // Keep resolution on the caller while scoped jobs fill ordered slots.
         // Scope completion joins unused speculative work on every return path.
@@ -749,31 +746,34 @@ fn replay(
     for (name, &library) in shared.0 {
         libraries[library].1.extend(names.find(name));
     }
-    load_order::order(&load_order::Input {
-        eager,
-        positions,
-        definitions,
-        provider: &|id| match &providers.providers {
-            bald_archive_providers::IdProviders::Single(providers) => providers
-                .get(id)
-                .copied()
-                .filter(|&member| member != usize::MAX),
-            bald_archive_providers::IdProviders::Multiple(providers) => {
-                providers.get(id).and_then(|row| row.first().copied())
-            }
+    bald_wasm_load_order::reuse::order(
+        &load_order::Input {
+            eager,
+            positions,
+            definitions,
+            provider: &|id| match &providers.providers {
+                bald_archive_providers::IdProviders::Single(providers) => providers
+                    .get(id)
+                    .copied()
+                    .filter(|&member| member != usize::MAX),
+                bald_archive_providers::IdProviders::Multiple(providers) => {
+                    providers.get(id).and_then(|row| row.first().copied())
+                }
+            },
+            members,
+            symbols,
+            bitcode: &bitcode,
+            bitcode_positions,
+            bitcode_members,
+            selected_for,
+            roots: &roots,
+            generated,
+            active,
+            names: names.symbol_count() + spelled.map_or(0, |spelled| spelled.len()),
+            libraries: &libraries,
         },
-        members,
-        symbols,
-        bitcode: &bitcode,
-        bitcode_positions,
-        bitcode_members,
-        selected_for,
-        roots: &roots,
-        generated,
-        active,
-        names: names.symbol_count() + spelled.map_or(0, |spelled| spelled.len()),
-        libraries: &libraries,
-    })
+        opts.archive_order_reuse.as_deref(),
+    )
 }
 
 /// For each name that wasm-ld meets defined more than once, a bitcode file

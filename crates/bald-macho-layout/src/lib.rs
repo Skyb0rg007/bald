@@ -155,6 +155,12 @@ pub fn layout_reusing(
 }
 
 pub fn layout(request: LayoutRequest<'_>) -> Result<ImageLayout> {
+    layout_regions(request, None)
+}
+fn layout_regions(
+    request: LayoutRequest<'_>,
+    session: Option<&bald_relink_reuse::Session>,
+) -> Result<ImageLayout> {
     let LayoutRequest {
         output,
         options: opts,
@@ -427,11 +433,11 @@ pub fn layout(request: LayoutRequest<'_>) -> Result<ImageLayout> {
         let align = 1u64
             .checked_shl(out_secs[i].align_pow2)
             .context("Mach-O section alignment exponent is too large")?;
-        addr = checked_align_up(addr, align, "text-section address")?;
-        out_secs[i].addr = addr;
-        addr = addr
-            .checked_add(out_secs[i].size)
-            .context("Mach-O text-section addresses exceed u64")?;
+        let (end, addresses) =
+            bald_layout_sequence::place(session, b"macho-text", addr, &[(align, out_secs[i].size)])
+                .context("Mach-O text-section addresses exceed u64")?;
+        out_secs[i].addr = addresses[0];
+        addr = end;
     }
     let text_size = addr
         .checked_sub(base)
@@ -454,7 +460,14 @@ pub fn layout(request: LayoutRequest<'_>) -> Result<ImageLayout> {
             let align = 1u64
                 .checked_shl(out_secs[i].align_pow2)
                 .context("Mach-O section alignment exponent is too large")?;
-            addr = checked_align_up(addr, align, "data-section address")?;
+            let (end, addresses) = bald_layout_sequence::place(
+                session,
+                b"macho-data",
+                addr,
+                &[(align, out_secs[i].size)],
+            )
+            .context("Mach-O data-section addresses exceed u64")?;
+            addr = addresses[0];
             out_secs[i].addr = addr;
             if !out_secs[i].zerofill {
                 filesz = addr
@@ -462,9 +475,7 @@ pub fn layout(request: LayoutRequest<'_>) -> Result<ImageLayout> {
                     .and_then(|size| size.checked_add(out_secs[i].size))
                     .context("Mach-O data-segment file size exceeds u64")?;
             }
-            addr = addr
-                .checked_add(out_secs[i].size)
-                .context("Mach-O data-section addresses exceed u64")?;
+            addr = end;
         }
         let segment_size = addr
             .checked_sub(seg_start)

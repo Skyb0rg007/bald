@@ -53,6 +53,8 @@ pub fn link(
     }
     let mut planned_opts = opts.clone();
     planned_opts.replan = bald_relink_reuse::Session::open(cache.commit().read(), "wasm");
+    planned_opts.archive_order_reuse =
+        bald_relink_reuse::Session::open_proven(cache.commit().read(), "wasm-archive-order");
     let opts = &planned_opts;
     bald_relink_artifact::forget(&context);
     let mut files = Vec::new();
@@ -90,6 +92,12 @@ pub fn link(
             bald_relink_artifact::save(cache, &opts.output, map, manifest);
         }
         timer.phase("wasm-snapshot");
+        if let Some(reuse) = &opts.archive_order_reuse {
+            reuse.save();
+            if opts.stats {
+                reuse.report_plans();
+            }
+        }
         if let Some(reuse) = &opts.replan {
             reuse.save();
             if opts.stats {
@@ -182,25 +190,23 @@ fn link_impl<'a>(
         shared_definitions,
         variants,
         wrapped,
-    }) = bald_wasm_archive_resolve::archive_resolve::run(
-        bald_wasm_archive_resolve::archive_resolve::ResolvedInputs {
-            archive_pool,
-            diagnostics,
-            environment,
-            input_names,
-            lazy,
-            lazy_positions,
-            bitcode_positions,
-            library_positions,
-            lto,
-            objects,
-            opts,
-            shared_definitions,
-            storage,
-            stubs,
-            timer,
-        },
-    )?
+    }) = bald_wasm_archive_plan::run(bald_wasm_archive_resolve::archive_resolve::ResolvedInputs {
+        archive_pool,
+        diagnostics,
+        environment,
+        input_names,
+        lazy,
+        lazy_positions,
+        bitcode_positions,
+        library_positions,
+        lto,
+        objects,
+        opts,
+        shared_definitions,
+        storage,
+        stubs,
+        timer,
+    })?
     else {
         return Ok(Linked::new(Vec::new()));
     };

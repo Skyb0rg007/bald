@@ -37,24 +37,55 @@ pub fn plan_with_security_timed<'a>(
     phase("pe-comdat-select");
     // What selection kept, to tell collected COMDATs from rejected ones.
     let selected = gc.is_some().then(|| comdat_kept.clone());
-    let definitions = gc
-        .map(|options| {
-            gc::retain_reachable(objects, &comdat_info, &mut comdat_kept, options, phase)
-        })
-        .transpose()?;
+    let gc_key = icf.reuse.zip(gc).map(|(_, options)| {
+        bald_pe_section_reuse::key(
+            objects,
+            &comdat_kept,
+            format!("{options:?}").as_bytes(),
+            false,
+        )
+    });
+    let definitions = if let Some((session, key)) = icf.reuse.zip(gc_key)
+        && let Some(kept) = bald_pe_section_reuse::load_masks(session, key, objects)
+    {
+        comdat_kept = kept;
+        None
+    } else {
+        let definitions = gc
+            .map(|options| {
+                gc::retain_reachable(objects, &comdat_info, &mut comdat_kept, options, phase)
+            })
+            .transpose()?;
+        if let Some((session, key)) = icf.reuse.zip(gc_key) {
+            bald_pe_section_reuse::record_masks(session, key, &comdat_kept);
+        }
+        definitions
+    };
     phase("pe-gc");
     let folds = if icf.mode.enabled() {
         let unique = (icf.mode == IcfMode::Safe)
             .then(|| addrsig::keep_unique(objects, icf))
             .transpose()?;
-        icf::fold(
+        let key = bald_pe_section_reuse::key(
             objects,
-            &comdat_info,
             &comdat_kept,
-            definitions,
-            unique.as_deref(),
-            phase,
-        )
+            format!(
+                "{:?}|{:?}|{}|{:?}",
+                icf.mode, icf.exports, icf.export_all, icf.filter
+            )
+            .as_bytes(),
+            true,
+        );
+        bald_pe_section_reuse::folds(icf.reuse, key, objects, || {
+            icf::fold(
+                objects,
+                &comdat_info,
+                &comdat_kept,
+                definitions,
+                unique.as_deref(),
+                phase,
+            )
+        })
     } else {
         drop(definitions);
         FxHashMap::default()

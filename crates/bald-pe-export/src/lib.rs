@@ -36,13 +36,14 @@ pub struct Entry {
     pub forwarder: Option<String>,
 }
 
+#[derive(Debug)]
 struct NamePlan {
     name: Arc<str>,
     name_off: u64,
     ordinal_index: u16,
 }
 
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 struct FunctionPlan {
     name: Arc<str>,
     /// The key of its RVA, when not `name`.
@@ -52,6 +53,7 @@ struct FunctionPlan {
 }
 
 /// The offset layout of a planned `.edata`, RVA-independent until `write`.
+#[derive(Debug)]
 pub struct Edata {
     pub size: u64,
     dir_off: u64,

@@ -219,16 +219,19 @@ pub fn layout(r: LayoutRequest<'_>, session: Option<&Session>) -> anyhow::Result
         page,
         mode,
     } = r;
-    let result = super::layout(LayoutRequest {
-        output,
-        options,
-        objects,
-        dylibs,
-        out_secs,
-        arch,
-        page,
-        mode,
-    })?;
+    let result = super::layout_regions(
+        LayoutRequest {
+            output,
+            options,
+            objects,
+            dylibs,
+            out_secs,
+            arch,
+            page,
+            mode,
+        },
+        session,
+    )?;
     if let Some((session, key)) = session.zip(key)
         && let Ok(bytes) = serde_json::to_vec(&Plan::of(&result, out_secs))
     {

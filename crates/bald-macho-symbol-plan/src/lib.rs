@@ -33,7 +33,7 @@ pub struct ResolveInputs<'a, 'n> {
     pub object_names: &'a ObjectNames,
     pub demangle: bool,
     /// Dead-strip liveness, which drops commons nothing live names.
-    pub live: Option<&'a bald_macho_live::LiveSections>,
+    pub live: Option<&'a bald_macho_live_state::LiveSections>,
     /// See `MachoOpts::max_default_common_align`.
     pub max_default_common_align: u8,
 }

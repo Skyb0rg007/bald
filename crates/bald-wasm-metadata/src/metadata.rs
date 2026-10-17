@@ -10,6 +10,36 @@ pub fn append(
     features: BTreeMap<String, u8>,
     opts: &crate::Options,
 ) {
+    let Some(session) = opts.replan.as_deref() else {
+        return append_fresh(output, objects, active, features, opts);
+    };
+    let mut key = bald_relink_reuse::Key::default();
+    key.bytes(b"wasm-metadata-v1");
+    key.word(u64::from(opts.keep_metadata("producers")));
+    key.word(u64::from(opts.keep_metadata("target_features")));
+    key.bytes(format!("{features:?}").as_bytes());
+    for (object, active) in objects.iter().zip(active) {
+        if *active {
+            key.bytes(format!("{:?}", object.producers).as_bytes());
+        }
+    }
+    let bytes = session
+        .generate("metadata", key.finish(), || {
+            let mut bytes = Vec::new();
+            append_fresh(&mut bytes, objects, active, features, opts);
+            Ok::<_, std::convert::Infallible>(bytes)
+        })
+        .unwrap();
+    output.extend_from_slice(&bytes);
+}
+
+fn append_fresh(
+    output: &mut Vec<u8>,
+    objects: &[Object],
+    active: &[bool],
+    features: BTreeMap<String, u8>,
+    opts: &crate::Options,
+) {
     let mut p = vec![];
     if opts.keep_metadata("producers") {
         let mut producers = BTreeMap::<String, BTreeMap<String, String>>::new();
@@ -154,6 +184,50 @@ fn literal_name_map<S: AsRef<str>>(
 }
 
 pub fn names<S: AsRef<str> + Sync>(
+    output: &mut Vec<u8>,
+    opts: &crate::Options,
+    maps: &[(u8, Vec<Option<S>>)],
+    literal: &hashbrown::HashSet<(u8, u32)>,
+    pool: Option<&rayon::ThreadPool>,
+) {
+    let Some(session) = opts.replan.as_deref() else {
+        return names_fresh(output, opts, maps, literal, pool);
+    };
+    let mut key = bald_relink_reuse::Key::default();
+    key.bytes(b"wasm-names-v1");
+    key.word(u64::from(opts.keep_metadata("name")));
+    key.word(u64::from(opts.demangle));
+    key.bytes(opts.soname.as_deref().unwrap_or_default().as_bytes());
+    key.bytes(
+        opts.output
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or_default()
+            .as_bytes(),
+    );
+    key.word(maps.len() as u64);
+    for (kind, names) in maps {
+        key.word(*kind as u64);
+        key.word(names.len() as u64);
+        for (index, name) in names.iter().enumerate() {
+            key.word(u64::from(name.is_some()));
+            if let Some(name) = name {
+                key.bytes(name.as_ref().as_bytes());
+            }
+            key.word(u64::from(literal.contains(&(*kind, index as u32))));
+        }
+    }
+    let bytes = session
+        .generate("name-metadata", key.finish(), || {
+            let mut bytes = Vec::new();
+            names_fresh(&mut bytes, opts, maps, literal, pool);
+            Ok::<_, std::convert::Infallible>(bytes)
+        })
+        .unwrap();
+    output.extend_from_slice(&bytes);
+}
+
+fn names_fresh<S: AsRef<str> + Sync>(
     output: &mut Vec<u8>,
     opts: &crate::Options,
     maps: &[(u8, Vec<Option<S>>)],

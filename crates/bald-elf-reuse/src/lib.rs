@@ -5,6 +5,7 @@ use bald_output_apply_types::{Job, RelocationLayout};
 use bald_relink_reuse::{Key, Session};
 use bald_resolve_types::Resolution;
 use std::sync::{Arc, OnceLock};
+mod scope;
 mod state;
 
 pub struct Reuse {
@@ -29,7 +30,8 @@ impl Reuse {
         world.bytes(b"elf-replanned-metadata-v2");
         world.word(bald_input_cache_state::args_identity(cache)?.args_hash());
         // Includes scripts, version lists and option files, not just objects.
-        let recorded = cache.recorded_inputs();
+        let mut recorded = cache.recorded_inputs();
+        recorded.sort_by(|a, b| a.path.cmp(&b.path).then_with(|| a.data.cmp(b.data)));
         world.word(recorded.len() as u64);
         for input in recorded {
             world.bytes(input.path.as_bytes());
@@ -114,8 +116,20 @@ impl Reuse {
                 .all(|r| layout.merge_sym[file].get(r.sym() as usize) == Some(&false));
         key.word(u64::from(simple));
         if !simple {
-            key.bytes(&self.world);
-            key.bytes(self.planned.get_or_init(|| state::key(layout, resolution)));
+            if header.sh_flags & SHF_ALLOC != 0
+                && layout.arch != Arch::Ppc64V1
+                && let Some(scope) = scope::Scope::new(layout, resolution, job)
+            {
+                key.word(1);
+                key.bytes(&state::key(layout, resolution, Some(&scope)));
+            } else {
+                key.word(0);
+                key.bytes(&self.world);
+                key.bytes(
+                    self.planned
+                        .get_or_init(|| state::key(layout, resolution, None)),
+                );
+            }
             return Some(key.finish());
         }
         key.word(header.sh_flags);

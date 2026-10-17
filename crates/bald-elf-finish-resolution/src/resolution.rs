@@ -87,6 +87,11 @@ pub enum GcWork<'link> {
 }
 
 enum ResolveArm<'link> {
+    RetainedGc(
+        bald_resolve_shards::ResolveMid<'link>,
+        bald_elf_gc_reuse::Retained,
+        bald_gc_pre::GcPre<'link>,
+    ),
     WithoutGc(bald_resolve_shards::ResolveMid<'link>),
     GcAfterResolve(
         bald_resolve_shards::ResolveMid<'link>,
@@ -140,6 +145,10 @@ pub fn run<'link>(
         && resolve.defsyms.is_empty()
         && resolve.defsym_aliases.is_empty()
         && resolve.just_symbols.is_empty();
+    let gc_plan = (gc.enabled && resolve.just_symbols.is_empty())
+        .then(|| bald_elf_gc_reuse::Plan::open(input_context.cache_read(), files, &discarded))
+        .flatten();
+    let retained_gc = gc_plan.as_ref().and_then(|plan| plan.load(files));
     let just_symbols = load_just_symbols(input_context, resolve.just_symbols)?;
     let mut script_symbols = resolve
         .script
@@ -214,8 +223,11 @@ pub fn run<'link>(
                     stats: report_reuse,
                 },
             );
-            match gc_work {
-                GcWork::Ready(gc_pre) if overlap_gc => {
+            match (gc_work, retained_gc) {
+                (GcWork::Ready(pre), Some(retained)) => {
+                    Ok(ResolveArm::RetainedGc(mid, retained, pre))
+                }
+                (GcWork::Ready(gc_pre), None) if overlap_gc => {
                     let mut early = bald_gc_mark::gc_early(
                         input_context.storage(),
                         files,
@@ -230,8 +242,8 @@ pub fn run<'link>(
                         early,
                     })
                 }
-                GcWork::Ready(gc_pre) => Ok(ResolveArm::GcAfterResolve(mid, gc_pre)),
-                GcWork::Disabled => Ok(ResolveArm::WithoutGc(mid)),
+                (GcWork::Ready(gc_pre), None) => Ok(ResolveArm::GcAfterResolve(mid, gc_pre)),
+                (GcWork::Disabled, _) => Ok(ResolveArm::WithoutGc(mid)),
             }
         },
         || -> anyhow::Result<Option<bald_layout_bin_types::PreLayout<'link>>> {
@@ -317,6 +329,33 @@ pub fn run<'link>(
             &with_roots
         };
     let (mut resolution, merge_roots) = match resolve_arm {
+        ResolveArm::RetainedGc(mid, retained, gc_pre) => {
+            let mut resolution = finish(mid)?;
+            timer.phase("resolve");
+            resolution.dso_name_globals = gc_dynamic_globals(gc, dsos, &resolution);
+            if gc_plan
+                .as_ref()
+                .is_some_and(|plan| plan.compatible(&retained, &resolution))
+            {
+                discarded = retained.discarded;
+                (resolution, retained.roots)
+            } else {
+                let dynamic_globals = &resolution.dso_name_globals;
+                let roots = bald_gc_mark::collect_after_resolve(
+                    input_context.storage(),
+                    gc_pre,
+                    gc_inputs(
+                        gc,
+                        files,
+                        &resolution,
+                        &mut discarded,
+                        undefined,
+                        dynamic_globals,
+                    ),
+                );
+                (resolution, roots)
+            }
+        }
         ResolveArm::GcOverlapped { resolution, early } => {
             timer.phase("resolve");
             let dynamic_globals = gc_dynamic_globals(gc, dsos, &resolution);
@@ -360,6 +399,14 @@ pub fn run<'link>(
             (resolution, None)
         }
     };
+    if let Some(plan) = gc_plan {
+        plan.finish(
+            &discarded,
+            merge_roots.as_deref(),
+            &resolution,
+            report_reuse,
+        );
+    }
     if gc.enabled {
         bald_gc_start_stop::unbracket_collected(files, &discarded, &mut resolution);
     }
@@ -413,7 +460,7 @@ pub fn run<'link>(
     }
     if let Some(script) = resolve.script {
         resolution.absolute_assigned =
-            crate::absolute::absolute_assignments(script, files, &resolution);
+            bald_elf_absolute_assignments::absolute_assignments(script, files, &resolution);
         resolution.script_symbols = bald_script_symbol_types::script_symbols(
             script,
             files,

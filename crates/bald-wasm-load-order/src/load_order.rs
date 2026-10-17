@@ -26,7 +26,7 @@ const DEFINED: u8 = 2;
 
 /// A global symbol: its name ID, its index in its file and whether it is a
 /// definition (otherwise a strong reference).
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, serde::Serialize)]
 pub struct Symbol {
     pub id: u32,
     pub index: u32,
@@ -43,12 +43,15 @@ impl Symbol {
 }
 
 /// Files' global symbols in one allocation.
-#[derive(Default)]
+#[derive(Default, serde::Serialize)]
 pub struct Symbols {
     symbols: Vec<Symbol>,
     ranges: Vec<(u32, u32)>,
 }
 impl Symbols {
+    pub fn file_count(&self) -> usize {
+        self.ranges.len()
+    }
     /// Start recording `file`'s symbols again, discarding earlier ones.
     pub fn start(&mut self, file: usize) {
         if self.ranges.len() <= file {
@@ -112,6 +115,7 @@ pub type Library = ((usize, usize, usize), Vec<usize>);
 
 /// Object indices in wasm-ld's parse order, which selects COMDATs, and in its
 /// object list order, which lays out the output.
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Order {
     pub parse: Vec<usize>,
     pub list: Vec<usize>,

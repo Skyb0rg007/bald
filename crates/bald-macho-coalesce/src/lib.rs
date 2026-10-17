@@ -2,7 +2,7 @@
 
 use bald_macho_ids::{AtomId, InputSectionId, InputSymbolId, ObjectId, SymbolId};
 use bald_macho_input::MachoObject;
-use bald_macho_live::LiveSections;
+use bald_macho_live_state::LiveSections;
 use bald_macho_names::{NameTable, ObjectNames};
 use bald_macho_types::{ARM64_RELOC_ADDEND, CPU_TYPE_X86_64};
 

@@ -3,6 +3,7 @@ name = "bald-macho-symbol-plan"
 version.workspace = true
 edition.workspace = true
 [dependencies]
+bald-macho-live-state = { path = "../bald-macho-live-state" }
 anyhow.workspace = true
 rayon.workspace = true
 rustc-hash.workspace = true

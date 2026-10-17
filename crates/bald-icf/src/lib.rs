@@ -35,6 +35,7 @@ use rayon::prelude::*;
 /// What, beyond the inputs' own address-significance tables, decides which
 /// sections must keep an address of their own.
 pub struct AddressPolicy<'a> {
+    pub reuse: Option<&'a bald_relink_reuse::Session>,
     /// --keep-unique: sections that must keep their own address, whatever
     /// they are identical to.
     pub keep_unique: &'a rustc_hash::FxHashSet<InputSectionId>,
@@ -103,10 +104,24 @@ pub fn compute(
         fde_indexes: &fde_indexes,
         lsda_indexes: &locations.lsda_indexes,
     };
+    let proof = policy
+        .reuse
+        .map(|_| bald_icf_reuse::Proof::new(files, resolution, &locations.order, arch));
     let candidates: Vec<Option<Cand>> = locations
         .order
         .par_iter()
-        .map(|&section| build_candidate(&context, section))
+        .map(|&section| {
+            if let Some((session, proof)) = policy.reuse.zip(proof.as_ref())
+                && let Some(candidate) = proof.load(session, section, files)
+            {
+                return candidate;
+            }
+            let candidate = build_candidate(&context, section);
+            if let Some((session, proof)) = policy.reuse.zip(proof.as_ref()) {
+                proof.record(session, section, candidate.as_ref());
+            }
+            candidate
+        })
         .collect();
     let classes = refine_classes(files, &candidates, arch);
     // Millions of candidate records own small vectors; free them in parallel.

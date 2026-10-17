@@ -89,7 +89,7 @@ pub enum BinOp {
 
 /// A section name from a script, or the identity of an actual output section.
 /// Live output descriptions can share a name without sharing a relocation base.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum SectionRef {
     /// Rejected output descriptions have the undefined section as their base.
     Undefined,

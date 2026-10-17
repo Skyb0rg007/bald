@@ -23,7 +23,7 @@ struct Val {
 }
 
 /// The section GNU ld gives a symbol a script assigns.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum SymbolSection {
     Absolute,
     /// Absolute, but taken from `.`: ld gives it the section around that

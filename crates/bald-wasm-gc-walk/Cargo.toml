@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-wasm-gc-reuse = { path = "../bald-wasm-gc-reuse" }
 bald-wasm-gc-types = { path = "../bald-wasm-gc-types" }
 bald-wasm-object = { path = "../bald-wasm-object" }
 bald-wasm-reachability = { path = "../bald-wasm-reachability" }

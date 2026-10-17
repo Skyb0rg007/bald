@@ -319,6 +319,7 @@ pub fn finish_link_expanded<'link>(
             },
         )?;
     }
+    let icf_reuse = bald_relink_reuse::Session::open_derived(input_context.cache_read(), "elf-icf");
     let icf_folds = post_resolution::apply(
         diagnostics,
         post_resolution::PostResolutionRequest {
@@ -331,6 +332,8 @@ pub fn finish_link_expanded<'link>(
                 },
                 symbol_counts: args.elf.diagnostics.print_symbol_counts.as_deref(),
                 icf: post_resolution::IcfOptions {
+                    reuse: icf_reuse.as_deref(),
+                    stats: args.common.stats,
                     mode: args.common.icf,
                     relocatable: args.elf.output_kind.is_relocatable(),
                     keep_unique: &args.elf.layout.keep_unique,
@@ -392,7 +395,6 @@ pub fn finish_link_expanded<'link>(
     } else {
         opts
     };
-
     // -r/--relocatable: merge into one ET_REL object — bin sections
     // verbatim, keep the relocations, and stop before any address is
     // assigned.
@@ -427,16 +429,27 @@ pub fn finish_link_expanded<'link>(
             .script_sections
             .as_deref()
             .filter(|sc| sc.insert().is_none());
+        let script_reuse = bald_relink_reuse::Session::open_derived(
+            input_context.cache_read(),
+            "elf-partial-script",
+        );
         let script_symbols = match replacing {
-            Some(sc) => Some(bald_layout_script_relocatable::assign(
+            Some(sc) => Some(bald_layout_script_relocatable::assign_reusing(
                 sc,
                 &mut bin,
                 &resolution,
                 &files,
                 arch,
+                script_reuse.as_deref(),
             )?),
             None => None,
         };
+        if let Some(session) = script_reuse {
+            session.save();
+            if args.common.stats {
+                session.report_plans();
+            }
+        }
         timer.phase("layout");
         // Compression as GNU ld and lld apply it to -r output too: the
         // `.debug*` sections, then `--compress-sections` rules in order.
@@ -521,6 +534,7 @@ pub fn finish_link_expanded<'link>(
                 output_transaction,
                 None,
                 None,
+                (input_context.cache_read(), args.common.stats),
             )?;
             timer.phase("debug-split");
         }
@@ -616,7 +630,6 @@ pub fn finish_link_expanded<'link>(
     )
     .map_err(bald_error::Error::into_anyhow)?;
     timer.phase("layout");
-
     // After the objects' reports, which the property merge in layout gives.
     if arch.is_aarch64() {
         bald_gnu_properties::report_dynamic(
@@ -630,7 +643,6 @@ pub fn finish_link_expanded<'link>(
                 .map_or(0, |note| bald_gnu_properties::aarch64_features(&note.value)),
         )?;
     }
-
     if args.elf.linking.z_flags.no_copy_reloc
         && layout
             .dynamic
@@ -640,7 +652,6 @@ pub fn finish_link_expanded<'link>(
     {
         anyhow::bail!("-z nocopyreloc: input requires a COPY relocation; recompile with -fPIC");
     }
-
     bald_elf_diagnostics::check(
         bald_elf_diagnostics::PostLayoutChecks {
             diagnostics,
@@ -707,7 +718,6 @@ pub fn finish_link_expanded<'link>(
             },
         },
     )?;
-
     // Debug compression is the only post-layout operation that mutates
     // section geometry. Build blobs from an immutable snapshot, then expose
     // only the three fields the commit step rewrites.
@@ -750,7 +760,6 @@ pub fn finish_link_expanded<'link>(
         }
     }
     bald_pool_topology::TopologySnapshot::enter_output_placement();
-
     // Phase 4: parallel copy + relocate into the output mmap.
     let write_workers = output::streaming_write_workers(
         layout.image.file_data_end,
@@ -843,6 +852,7 @@ pub fn finish_link_expanded<'link>(
             output_transaction,
             input_pubs.as_ref(),
             retained_build_id.into_inner(),
+            (input_context.cache_read(), args.common.stats),
         )?;
         timer.phase("debug-split");
     }
@@ -856,17 +866,14 @@ pub fn finish_link_expanded<'link>(
             pending.join();
         }
     }
-
     if args.elf.linking.in_implib.is_some() || args.elf.linking.out_implib.is_some() {
         cmse_import_library(args, &files, &resolution, &layout)?;
     }
-
     // Let the plugin delete its temporary object files now the output exists.
     if let Some(plugin) = &mut lto {
         plugin.cleanup()?;
         timer.phase("lto-cleanup");
     }
-
     // The executable's one-link process uses exit as its bulk reclamation
     // boundary: walking thousands of per-file heap objects before notifying
     // the fork parent is measurable. Embedded/reusable callers select normal
@@ -874,10 +881,8 @@ pub fn finish_link_expanded<'link>(
     if input_context.storage().is_one_shot() {
         let _retained_link = ProcessLifetime::new((files, dsos, resolution, discarded, layout));
     }
-
     Ok(())
 }
-
 /// Prove the aggregate compact-ID bounds once, before GC, ICF, merge
 /// processing, and layout start constructing IDs in their hot loops.
 ///
@@ -897,14 +902,12 @@ fn validate_elf_id_capacities(
     let script_commands = script.map_or(0, |script| script.commands.len() as u64);
     validate_elf_id_counts(input_sections, script_commands, emit_relocs)
 }
-
 fn validate_elf_id_counts(
     input_sections: u64,
     script_commands: u64,
     emit_relocs: bool,
 ) -> Result<()> {
     const SYNTHETIC_OUTPUT_SECTION_RESERVE: u64 = 256;
-
     if u32::try_from(input_sections).is_err() {
         return Err(bald_error::unsupported(
             "aggregate input-section count exceeds u32",
@@ -926,7 +929,6 @@ fn validate_elf_id_counts(
     }
     Ok(())
 }
-
 /// ARMv8-M Secure Gateway import libraries, read and written beside the
 /// image from its layout (see `bald_arm_cmse`): the veneers are the
 /// generated object's local functions, bound as their entry functions are.
@@ -970,11 +972,9 @@ fn cmse_import_library(
     }
     Ok(())
 }
-
 #[cfg(test)]
 mod capacity_tests {
     use super::validate_elf_id_counts;
-
     fn category(error: anyhow::Error) -> bald_error::ErrorKind {
         bald_error::categorize(bald_error::ErrorKind::MalformedInput, error).kind()
     }

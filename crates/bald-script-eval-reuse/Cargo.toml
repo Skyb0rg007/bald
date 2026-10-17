@@ -1,0 +1,12 @@
+[package]
+name = "bald-script-eval-reuse"
+version.workspace = true
+edition.workspace = true
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+bald-error = { path = "../bald-error" }
+bald-script-expr = { path = "../bald-script-expr" }
+bald-relink-reuse = { path = "../bald-relink-reuse" }
+[lints]
+workspace = true

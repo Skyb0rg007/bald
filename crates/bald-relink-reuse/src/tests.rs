@@ -121,3 +121,48 @@ fn side_writes_replay_together_and_a_bad_range_never_partially_writes() {
     assert_eq!(&output[4..9], &[0; 5]);
     assert_eq!(&output[9..], b"thunk");
 }
+
+#[test]
+fn generated_metadata_skips_the_builder_and_never_retains_errors() {
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join("reuse");
+    let first = session(path.clone(), Entries::new());
+    let bytes = first
+        .generate("metadata", [1; 16], || Ok::<_, ()>(b"encoded".to_vec()))
+        .unwrap();
+    assert_eq!(&*bytes, b"encoded");
+    assert!(
+        first
+            .generate("metadata", [2; 16], || Err::<Vec<u8>, _>("failed"))
+            .is_err()
+    );
+    first.save();
+    let second = session(
+        path.clone(),
+        decode(&std::fs::read(&path).unwrap(), [7; 16]).unwrap(),
+    );
+    let bytes = second
+        .generate::<()>("metadata", [1; 16], || panic!("a hit must skip generation"))
+        .unwrap();
+    assert_eq!(&*bytes, b"encoded");
+    assert!(second.probe([2; 16]).is_none());
+}
+
+#[test]
+fn enclosing_plan_hit_preserves_nested_plans_for_a_later_geometry_edit() {
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join("reuse");
+    let first = session(path.clone(), Entries::new());
+    first.record([1; 16], b"parent");
+    first.record([2; 16], b"child");
+    first.save();
+    let second = session(
+        path.clone(),
+        decode(&std::fs::read(&path).unwrap(), [7; 16]).unwrap(),
+    );
+    assert!(second.reuse([1; 16], &mut [0; 6], false));
+    second.save();
+    assert_eq!(second.retained.load(Ordering::Relaxed), 59);
+    let entries = decode(&std::fs::read(&path).unwrap(), [7; 16]).unwrap();
+    assert_eq!(&*entries[&[2; 16]], b"child");
+}

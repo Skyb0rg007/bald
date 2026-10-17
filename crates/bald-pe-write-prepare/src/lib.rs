@@ -97,6 +97,7 @@ impl Prepared<'_> {
 
 #[derive(Clone, Copy)]
 pub struct PrepareOptions<'a> {
+    pub reuse: Option<&'a bald_relink_reuse::Session>,
     /// The objects an incremental layout gives growth slots, by name; `None`
     /// outside incremental links.
     pub slotted: Option<&'a rustc_hash::FxHashSet<String>>,
@@ -195,6 +196,7 @@ pub fn prepare_timed<'a>(
             imports: source_imports,
         }),
         IcfOptions {
+            reuse: opts.reuse,
             mode: opts.icf,
             exports: &export_requests,
             export_all: opts.exports.all_symbols,

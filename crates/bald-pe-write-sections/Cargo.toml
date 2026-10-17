@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-pe-section-reuse = { path = "../bald-pe-section-reuse" }
 bald-coff = { path = "../bald-coff" }
 bald-pe-comdat = { path = "../bald-pe-comdat" }
 bald-pe-section-discovery = { path = "../bald-pe-section-discovery" }

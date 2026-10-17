@@ -3,7 +3,7 @@ use bald_macho_atoms::Folds;
 use bald_macho_core::{MachoPlacements, OutSec, Placement, checked_align_up};
 use bald_macho_ids::{AtomId, InputSectionId, OutputSectionId};
 use bald_macho_input::MachoObject;
-use bald_macho_live::LiveSections;
+use bald_macho_live_state::LiveSections;
 use rustc_hash::FxHashMap;
 
 pub struct Plan {

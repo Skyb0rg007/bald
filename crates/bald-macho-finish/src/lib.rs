@@ -169,7 +169,8 @@ pub fn finish(input: FinishInput<'_>) -> Result<EmitOutput> {
         });
     }
     let (export, dyld) = std::thread::scope(|scope| {
-        let export = scope.spawn(|| bald_macho_dyld::encode_exports(exports));
+        let export =
+            scope.spawn(|| bald_macho_dyld::encode_exports_reusing(exports, context.replan));
         let dyld = (|| -> Result<_> {
             // Planning the dyld blobs reads only the layout, so it runs while
             // the image is relocated and its unwind info written; only the

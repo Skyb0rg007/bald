@@ -108,6 +108,15 @@ impl Session {
     ) -> Option<Arc<Self>> {
         Self::open_store(cache, kind, cache.loaded().is_some())
     }
+    /// For results whose keys prove every input independently of an output
+    /// generation, including compiler links that deliberately veto null reuse.
+    /// Callers must include their complete semantic input in every key.
+    pub fn open_proven(
+        cache: bald_input_cache_state::CacheRead<'_>,
+        kind: &str,
+    ) -> Option<Arc<Self>> {
+        Self::open_store(cache, kind, true)
+    }
     fn open_store(
         cache: bald_input_cache_state::CacheRead<'_>,
         kind: &str,
@@ -154,6 +163,21 @@ impl Session {
             planning: Mutex::default(),
             warm,
         }))
+    }
+    /// Retain a generated metadata payload; a hit skips its encoder entirely.
+    pub fn generate<E>(
+        &self,
+        phase: &'static str,
+        key: [u8; 16],
+        build: impl FnOnce() -> Result<Vec<u8>, E>,
+    ) -> Result<Arc<[u8]>, E> {
+        if let Some(bytes) = self.probe_plan(phase, key) {
+            self.accept_plan(phase, key, bytes.clone());
+            return Ok(bytes);
+        }
+        let bytes: Arc<[u8]> = Arc::from(build()?);
+        self.keep(key, bytes.clone());
+        Ok(bytes)
     }
     pub fn probe_plan(&self, phase: &'static str, key: [u8; 16]) -> Option<Arc<[u8]>> {
         self.planning
@@ -255,7 +279,20 @@ impl Session {
         self.keep(key, Arc::from(bytes));
     }
     pub fn save(&self) {
-        let next = self.next.lock().unwrap_or_else(|e| e.into_inner());
+        let mut next = self.next.lock().unwrap_or_else(|e| e.into_inner());
+        let mut size = next
+            .values()
+            .map(|bytes| bytes.len().saturating_add(24))
+            .sum::<usize>();
+        for (key, bytes) in &self.previous {
+            if !next.contains_key(key)
+                && bytes.len().saturating_add(24) <= LIMIT.saturating_sub(size).saturating_sub(40)
+            {
+                size += bytes.len() + 24;
+                next.insert(*key, bytes.clone());
+            }
+        }
+        self.retained.store(size, Ordering::Relaxed);
         let mut payload = self.engine.to_vec();
         for (key, bytes) in next.iter() {
             payload.extend_from_slice(key);
@@ -278,7 +315,7 @@ impl Session {
             );
         }
     }
-    pub fn report(&self) {
+    pub fn report_plans(&self) {
         if !self.warm {
             return;
         }
@@ -293,6 +330,12 @@ impl Session {
                 probes.saturating_sub(*hits)
             );
         }
+    }
+    pub fn report(&self) {
+        if !self.warm {
+            return;
+        }
+        self.report_plans();
         eprintln!(
             "bald: incremental replan: reused {} chunks ({} bytes; {} relocated), rebuilt {} chunks; planning dependencies checked",
             self.hits.load(Ordering::Relaxed),

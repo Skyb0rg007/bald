@@ -32,6 +32,7 @@ use bald_resolve_types::Resolution;
 
 #[derive(Clone, Copy)]
 pub struct AssignOptions<'a> {
+    pub stats: bool,
     pub sections: SectionOptions<'a>,
     pub finish: FinishOptions<'a>,
     pub relax_gp: bool,
@@ -92,6 +93,9 @@ pub fn assign_addresses<'link>(
     )?;
     if let Some(session) = reuse {
         session.save();
+        if options.stats {
+            session.report_plans();
+        }
     }
     // A script's merged blocks move where the final replay put them.
     let sections = &mut layout.sections;

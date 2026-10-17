@@ -41,6 +41,17 @@ pub fn assign(
     files: &[bald_input_types::FileRef<'_>],
     arch: bald_elf_types::Arch,
 ) -> Result<Symbols> {
+    assign_reusing(sc, bin, resolution, files, arch, None)
+}
+
+pub fn assign_reusing(
+    sc: &Sections,
+    bin: &mut Bin<'_>,
+    resolution: &Resolution<'_>,
+    files: &[bald_input_types::FileRef<'_>],
+    arch: bald_elf_types::Arch,
+    reuse: Option<&bald_relink_reuse::Session>,
+) -> Result<Symbols> {
     let page = arch.default_max_page_size();
     let address_mask = if arch.is_32bit() {
         u64::from(u32::MAX)
@@ -140,6 +151,7 @@ pub fn assign(
             outsecs,
             &mut bin.placements,
             &PassInputs {
+                reuse,
                 layout: ScriptLayoutInputs {
                     sections: sc,
                     order: &order,

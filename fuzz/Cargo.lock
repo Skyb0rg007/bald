@@ -1764,6 +1764,7 @@ dependencies = [
  "bald-arithmetic",
  "bald-error",
  "bald-id",
+ "serde",
 ]
 
 [[package]]
@@ -1955,6 +1956,7 @@ dependencies = [
  "bald-special-output",
  "bald-timing",
  "bald-wasm-archive",
+ "bald-wasm-archive-plan",
  "bald-wasm-archive-resolve",
  "bald-wasm-args",
  "bald-wasm-binary",
@@ -2029,6 +2031,24 @@ dependencies = [
  "bald-wasm-reports",
  "bald-wasm-select",
  "hashbrown 0.15.5",
+]
+
+[[package]]
+name = "bald-wasm-archive-plan"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-llvm-lto",
+ "bald-relink-reuse",
+ "bald-wasm-archive-resolve",
+ "bald-wasm-definition-cache",
+ "bald-wasm-definitions",
+ "bald-wasm-object",
+ "bald-wasm-parse",
+ "bald-wasm-reports",
+ "bald-wasm-variants",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -2258,6 +2278,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-wasm-gc-reuse"
+version = "0.1.0"
+dependencies = [
+ "bald-relink-reuse",
+ "bald-wasm-definitions",
+ "bald-wasm-object",
+ "bald-wasm-values",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "bald-wasm-gc-roots"
 version = "0.1.0"
 dependencies = [
@@ -2297,6 +2329,7 @@ name = "bald-wasm-gc-walk"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-wasm-gc-reuse",
  "bald-wasm-gc-types",
  "bald-wasm-object",
  "bald-wasm-reachability",
@@ -2586,6 +2619,9 @@ dependencies = [
 name = "bald-wasm-load-order"
 version = "0.1.0"
 dependencies = [
+ "bald-relink-reuse",
+ "serde",
+ "serde_json",
  "twox-hash",
 ]
 
@@ -2663,6 +2699,7 @@ dependencies = [
 name = "bald-wasm-metadata"
 version = "0.1.0"
 dependencies = [
+ "bald-relink-reuse",
  "bald-wasm-binary",
  "bald-wasm-object",
  "bald-wasm-options",
@@ -3043,6 +3080,7 @@ dependencies = [
  "bald-wasm-options",
  "bald-wasm-resolution",
  "hashbrown 0.15.5",
+ "serde",
 ]
 
 [[package]]
@@ -3462,6 +3500,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4148590afebada386688f18773da617792bf2ef03ffc1e4cbd2b1d45b023e0ba"
 dependencies = [
  "serde_core",
+ "serde_derive",
 ]
 
 [[package]]

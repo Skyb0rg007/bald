@@ -1,11 +1,10 @@
-use std::cell::{Cell, RefCell};
-
 use anyhow::{Context, Result};
 use bald_arithmetic::align_up_pow2 as align_up;
 use bald_elf_types::{SHF_ALLOC, SHF_EXECINSTR, SHF_TLS, SHF_WRITE, SHT_NOBITS};
 use bald_layout_bin_script::power_of_two;
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_placement::Placement;
+use bald_layout_script_order::events::events;
 use bald_layout_script_output::region_fits;
 use bald_layout_script_state::{
     DotSections, EmptySections, Event, LayoutEnv, Overlay, PassInputs, PassResult, Region,
@@ -14,15 +13,13 @@ use bald_layout_script_state::{
 use bald_layout_script_types::{
     LoadTracking, MemoryRegionUsage, ReplayOut, ScriptItem, region_slot,
 };
-use bald_script_expr::eval::{SymbolSection, eval_in_section};
+use bald_script_eval_reuse::eval_in_section;
+use bald_script_expr::eval::SymbolSection;
 use bald_script_expr::{AssignId, Expr, SectionRef};
 use bald_script_sections::{Command, SecCommand};
 use rustc_hash::FxHashMap;
-
-use bald_layout_script_order::events::events;
-
+use std::cell::{Cell, RefCell};
 type BodyAssignment<'a> = (Option<Vec<u8>>, &'a Expr);
-
 pub struct Walker<'pass, 'script, 'out, 'link> {
     outsecs: &'out mut [OutputSection],
     placements: &'out mut [&'link mut [Placement]],
@@ -562,7 +559,12 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                     page: inputs.layout.page,
                     empty,
                 };
-                let result = match eval_in_section(expression, &environment, Some(&section_name)) {
+                let result = match eval_in_section(
+                    expression,
+                    &environment,
+                    Some(&section_name),
+                    inputs.reuse,
+                ) {
                     Ok(result) => result,
                     Err(message) => {
                         eval_error = Some(message);
@@ -824,7 +826,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
             page: self.inputs.layout.page,
             empty: &self.empty,
         };
-        eval_in_section(expression, &environment, section)
+        eval_in_section(expression, &environment, section, self.inputs.reuse)
             .map_err(|message| anyhow::anyhow!("linker script: {message}"))
     }
 

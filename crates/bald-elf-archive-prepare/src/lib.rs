@@ -233,11 +233,27 @@ fn prepare_population<'link, P: ArchivePopulation<'link>>(
             pipeline.fill(storage, cache, idx, object);
         }
     };
+    let policy = format!(
+        "{:?}|{:?}|{}|{}|{}|{}|{:?}",
+        options.roots.undefined,
+        options.roots.wrap,
+        options.roots.ld_lld,
+        options.roots.keep_commons,
+        options.roots.lto.start,
+        options.roots.lto.count,
+        options.roots.lto.references
+    );
+    let closure =
+        bald_elf_archive_reuse::Plan::open(cache.read(), population.units(), policy.as_bytes());
+    let retained = closure
+        .as_ref()
+        .and_then(|plan| plan.load(storage, population.units().len()));
     let mut why_records = Vec::new();
-    let mut why = (options.reports.why_extract.is_some()
+    let want_why = closure.is_some()
+        || options.reports.why_extract.is_some()
         || options.reports.map
-        || options.reports.backrefs.is_some())
-    .then_some(&mut why_records);
+        || options.reports.backrefs.is_some();
+    let mut why = want_why.then_some(&mut why_records);
     let undefined = expand_undefined_globs(
         options.roots.undefined,
         options.roots.undefined_glob,
@@ -268,7 +284,13 @@ fn prepare_population<'link, P: ArchivePopulation<'link>>(
     // Eager objects are already parsed. Their edge scan shares the extraction
     // window, whose serial reachability drain would otherwise leave workers
     // idle. Both population adapters expose only their eager object variant.
-    let resolve::Selection { live, order } = if let Some(pipeline) = gc_pipeline.as_ref() {
+    let resolve::Selection { live, order } = if let Some(retained) = retained {
+        why_records = retained.why;
+        resolve::Selection {
+            live: retained.live,
+            order: retained.order,
+        }
+    } else if let Some(pipeline) = gc_pipeline.as_ref() {
         rayon::join(select, || {
             population
                 .units()
@@ -284,6 +306,9 @@ fn prepare_population<'link, P: ArchivePopulation<'link>>(
     } else {
         select()?
     };
+    if let Some(closure) = closure {
+        closure.finish(&live, &order, &why_records, timer.prints_stats());
+    }
     let name_of =
         |index: bald_input_types::FileId| P::unit_name(&population.units()[index.index()]);
     if let Some(diagnostics) = options.reports.backrefs {

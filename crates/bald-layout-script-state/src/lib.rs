@@ -656,6 +656,7 @@ pub enum Event {
 }
 
 pub struct PassInputs<'a> {
+    pub reuse: Option<&'a bald_relink_reuse::Session>,
     pub layout: ScriptLayoutInputs<'a>,
     pub plans: &'a [ScriptSecPlan],
     /// Per output section, the script command an orphan sits after (see
