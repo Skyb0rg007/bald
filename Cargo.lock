@@ -9700,6 +9700,7 @@ name = "bald-wasm-gc-reuse"
 version = "0.1.0"
 dependencies = [
  "bald-relink-reuse",
+ "bald-wasm-const-expr",
  "bald-wasm-definitions",
  "bald-wasm-object",
  "bald-wasm-values",

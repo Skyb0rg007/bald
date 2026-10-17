@@ -37,7 +37,7 @@ pub fn key(
     policy: &[u8],
 ) -> [u8; 16] {
     let mut key = Key::default();
-    key.bytes(b"wasm-gc-closure-v1");
+    key.bytes(b"wasm-gc-closure-v2");
     key.bytes(policy);
     key.bytes(&serde_json::to_vec(active).unwrap());
     key.bytes(&serde_json::to_vec(&seeds.code.iter().collect::<Vec<_>>()).unwrap());
@@ -46,36 +46,63 @@ pub fn key(
     key.bytes(&serde_json::to_vec(seeds.tags).unwrap());
     let mut definitions: Vec<_> = defs.iter().collect();
     definitions.sort_by_key(|(name, _)| *name);
-    key.bytes(format!("{definitions:?}").as_bytes());
+    key.word(definitions.len() as u64);
+    for (name, &(object, symbol)) in definitions {
+        key.bytes(name.as_bytes());
+        key.word(object as u64);
+        key.word(symbol as u64);
+    }
     key.word(objects.len() as u64);
     for object in objects {
         key.bytes(object.name.as_bytes());
         key.word(u64::from(object.lazy));
-        key.bytes(format!("{:?}", object.symbols).as_bytes());
-        key.bytes(format!("{:?}", object.constructors).as_bytes());
-        key.bytes(format!("{:?}", object.global_refs).as_bytes());
-        key.bytes(format!("{:?}", object.data_names).as_bytes());
-        key.bytes(format!("{:?}", object.discarded_tags).as_bytes());
+        // The ordered walk reads symbol classification and item identity,
+        // never data addresses, sizes or alignment. Resolution and diagnostic
+        // names still participate; current layout consumes geometry later.
+        key.word(object.symbols.len() as u64);
+        for symbol in &object.symbols {
+            key.word(u64::from(symbol.kind));
+            key.word(u64::from(symbol.flags));
+            key.word(u64::from(symbol.index));
+            key.bytes(symbol.name.as_bytes());
+        }
+        key.word(u64::from(!object.comdats.is_empty()));
+        key.word(object.constructors.len() as u64);
+        for &(_, symbol) in &object.constructors {
+            key.word(symbol as u64);
+        }
+        key.word(object.global_refs.len() as u64);
+        for references in &object.global_refs {
+            for reference in references.iter().filter(|r| r.kind != 6) {
+                // Initializer lookup uses kind/index; encoded positions and
+                // type-only operands do not introduce reachability edges.
+                key.word(u64::from(reference.kind));
+                key.word(u64::from(reference.index));
+            }
+            key.word(u64::MAX);
+        }
+        key.word(object.data_names.len() as u64);
+        for name in &object.data_names {
+            key.bytes(name.as_bytes());
+        }
+        key.word(object.discarded_tags.len() as u64);
+        for &discarded in &object.discarded_tags {
+            key.word(u64::from(discarded));
+        }
         key.word(object.imports.len() as u64);
         key.word(object.globals.len() as u64);
         key.word(object.tag_imports.len() as u64);
-        key.bytes(
-            format!(
-                "{:?}|{:?}|{:?}|{:?}",
-                object.code_data_refs,
-                object.code_element_refs,
-                object.runtime_data_segments,
-                object.runtime_element_segments
-            )
-            .as_bytes(),
-        );
+        key.word(object.tags.len() as u64);
         for chunks in [&object.code, &object.data, &object.defined_globals] {
             key.word(chunks.len() as u64);
             for chunk in chunks {
                 key.word(u64::from(chunk.discarded));
                 key.word(u64::from(chunk.retain));
-                for relocation in object.relocs(chunk) {
-                    key.bytes(format!("{relocation:?}").as_bytes());
+                // Preserve edge order and duplicates for sparse/PIC discovery.
+                // Type relocations are not edges; all other kinds enqueue the
+                // same symbol regardless of byte offset, addend or encoding.
+                for relocation in object.relocs(chunk).iter().filter(|r| r.kind != 6) {
+                    key.word(u64::from(relocation.index));
                 }
                 key.word(u64::MAX);
             }
@@ -160,3 +187,7 @@ pub fn record(
         session.record(key, &bytes);
     }
 }
+
+#[cfg(test)]
+#[path = "../tests/unit/proofs.rs"]
+mod tests;

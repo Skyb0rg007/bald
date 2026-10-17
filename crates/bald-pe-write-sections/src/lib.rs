@@ -73,17 +73,19 @@ pub fn plan_with_security_timed<'a>(
         let unique = (icf.mode == IcfMode::Safe)
             .then(|| addrsig::keep_unique(objects, icf))
             .transpose()?;
-        let key = bald_pe_section_reuse::key(
-            objects,
-            &comdat_kept,
-            format!(
-                "{:?}|{:?}|{}|{:?}",
-                icf.mode, icf.exports, icf.export_all, icf.filter
+        let key = icf.reuse.map(|_| {
+            bald_pe_section_reuse::key(
+                objects,
+                &comdat_kept,
+                format!(
+                    "{:?}|{:?}|{}|{:?}",
+                    icf.mode, icf.exports, icf.export_all, icf.filter
+                )
+                .as_bytes(),
+                true,
             )
-            .as_bytes(),
-            true,
-        );
-        bald_pe_section_reuse::folds(icf.reuse, key, objects, || {
+        });
+        bald_pe_section_reuse::folds(icf.reuse, key.unwrap_or_default(), objects, || {
             icf::fold_reusing(
                 objects,
                 &comdat_info,
