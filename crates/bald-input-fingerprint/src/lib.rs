@@ -648,12 +648,16 @@ fn fingerprint_keeping(
     // own size and every later section's file offset — doesn't change the
     // hash. Sizes are compared explicitly per section instead; everything
     // else (names, types, flags, links, alignments, entsizes, the section
-    // COUNT) must still match exactly.
+    // COUNT) must still match exactly. NOBITS sizes have no file body to
+    // compare, so keep their full memory sizes in this structural hash.
     let mut sh = mix_bytes(FNV_OFFSET, &data[..24]);
     sh = mix_bytes(sh, &data[48..52]);
     for e in view.section_table_bytes().as_chunks::<64>().0 {
         sh = mix_bytes(sh, &e[0..24]);
         sh = mix_bytes(sh, &e[40..64]);
+        if e[4..8] == SHT_NOBITS.to_le_bytes() {
+            sh = mix_bytes(sh, &e[32..40]);
+        }
     }
     // The .eh_frame section (exactly one, named exactly): record layout.
     let mut eh = None;
