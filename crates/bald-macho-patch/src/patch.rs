@@ -232,6 +232,19 @@ fn patch_object(
         if now == recorded.content {
             continue;
         }
+        // These inputs feed generated tables even when they have no placed
+        // atoms: compact unwind is consumed, frames may be pruned, and all
+        // but the first Objective-C image-info record are coalesced away.
+        // Their edits must run the corresponding planner and validation.
+        if matches!(
+            section.sectname.as_str(),
+            "__compact_unwind" | "__eh_frame" | "__objc_imageinfo"
+        ) {
+            return Err(format!(
+                "changed {} metadata needs regenerated tables",
+                section.sectname
+            ));
+        }
         let windows_now = window_bytes(object, section);
         // A section with no placed atoms (debug info, dead code) never
         // reaches the output.

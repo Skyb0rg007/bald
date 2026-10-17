@@ -22,6 +22,7 @@ pub fn record(uuid: [u8; 16], source: &PatchSource<'_>) -> Option<IncrState> {
     let folded: FxHashSet<AtomId> = source.folds.keys().copied().collect();
     let mut cursor = vec![0u64; link.sections.len()];
     let mut states = Vec::with_capacity(objects.len());
+    let mut names = FxHashSet::with_capacity_and_hasher(objects.len(), Default::default());
     // The frames the layout weighed, to slot them as it did.
     let frames: u64 = (objects.iter().enumerate())
         .flat_map(|(object_index, object)| {
@@ -36,6 +37,11 @@ pub fn record(uuid: [u8; 16], source: &PatchSource<'_>) -> Option<IncrState> {
         .sum();
     let frames_slack = bald_macho_core::eh_frame_slack(frames);
     for (object_index, object) in objects.iter().enumerate() {
+        // Changed-object lookup is by name. A repeated input would otherwise
+        // replace just one of its contributions and certify the stale others.
+        if !names.insert(object.name.as_str()) {
+            return None;
+        }
         let mut atoms = Vec::new();
         let by_atom = atom_symbols(object);
         let mut ranks: FxHashMap<(&str, &str), usize> = FxHashMap::default();
