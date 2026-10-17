@@ -2,8 +2,8 @@ use bald_macho_ids::{AtomId, InputSectionId, InputSymbolId, ObjectId, SymbolId};
 use bald_macho_input::{MachoObject, MachoSection};
 use bald_macho_names::ObjectNames;
 use bald_macho_types::{
-    ARM64_RELOC_ADDEND, ARM64_RELOC_SUBTRACTOR, CPU_TYPE_X86_64, RelocationInfo,
-    X86_64_RELOC_SUBTRACTOR,
+    ARM64_RELOC_ADDEND, ARM64_RELOC_SUBTRACTOR, ARM64_RELOC_UNSIGNED, CPU_TYPE_X86_64,
+    RelocationInfo, X86_64_RELOC_SUBTRACTOR,
 };
 use bald_ragged_table::RaggedTable;
 
@@ -142,7 +142,7 @@ pub fn add_dependencies(
             source.object(),
             definitions,
             object_names,
-            &section.relocs,
+            section,
             dependencies,
         ),
     }
@@ -203,7 +203,7 @@ fn add_section_dependencies(
     object_index: ObjectId,
     definitions: &Taken<'_>,
     object_names: &ObjectNames,
-    relocations: &[RelocationInfo],
+    source: &MachoSection,
     dependencies: &mut Vec<AtomId>,
 ) {
     let arm64 = object.cputype != CPU_TYPE_X86_64;
@@ -211,7 +211,7 @@ fn add_section_dependencies(
     // entry's addend in the field a section-based relocation uses for its
     // section, and must not be read as a section ordinal.
     let mut addend = 0;
-    for reloc in relocations {
+    for (index, reloc) in source.relocs.iter().enumerate() {
         if arm64 && reloc.r_type() == ARM64_RELOC_ADDEND {
             addend = reloc.arm64_addend();
             continue;
@@ -230,30 +230,13 @@ fn add_section_dependencies(
                 && section.index() < object.sections.len()
             {
                 dependencies.push(AtomId::new(object_index, section));
-                // rustc and clang name data by a local label plus an
-                // addend, such as `ltmp2 + 35`; the atom holding that
-                // address is the target, and splitting keeps a section's
-                // atoms consecutive and in address order.
-                if offset != 0 && !symbol.is_ext() {
-                    let target = symbol.n_value.saturating_add_signed(offset);
-                    let first = &object.sections[section.index()];
-                    let holder = (section.index()..object.sections.len())
-                        .take_while(|&index| {
-                            let atom = &object.sections[index];
-                            atom.sectname == first.sectname
-                                && atom.segname == first.segname
-                                && atom.addr <= target
-                        })
-                        .find(|&index| {
-                            let atom = &object.sections[index];
-                            target < atom.addr + atom.size
-                        });
-                    if let Some(index) = holder
-                        && index != section.index()
-                    {
-                        dependencies
-                            .push(AtomId::from_indices_unchecked(object_index.index(), index));
-                    }
+                if (offset != 0 || arm64 && reloc.r_type() == ARM64_RELOC_UNSIGNED)
+                    && !symbol.is_ext()
+                    && let Some(target) = bald_macho_reloc_target::liveness::additional_target(
+                        object, source, index, offset,
+                    )
+                {
+                    dependencies.push(AtomId::new(object_index, target));
                 }
             }
             let name = object_names.get(InputSymbolId::new(object_index, symbol_id));

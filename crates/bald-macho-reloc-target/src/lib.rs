@@ -1,5 +1,7 @@
 //! Mach-O relocation target address resolution.
 
+pub mod liveness;
+
 use anyhow::{Result, bail};
 use bald_macho_core::{Def, MachoPlacements, OutSec};
 use bald_macho_ids::{AtomId, InputSectionId, InputSymbolId, ObjectId, SymbolId};
