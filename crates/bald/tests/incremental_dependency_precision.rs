@@ -326,3 +326,67 @@ fn chroot_reuses_native_foreign_formats() {
         }
     }
 }
+
+#[test]
+fn pe_archive_body_growth_retains_selection_and_materializes_current_members() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    std::fs::create_dir(dir.join("scratch")).unwrap();
+    let triple = "x86_64-pc-windows-msvc";
+    compile(
+        dir,
+        triple,
+        "entry",
+        ".text\n.globl entry\nentry: call first; call second; ret\n",
+    );
+    compile(
+        dir,
+        triple,
+        "second",
+        ".text\n.globl second\nsecond: mov $19,%eax; ret\n",
+    );
+    compile(
+        dir,
+        triple,
+        "third",
+        ".text\n.globl third\nthird: mov $23,%eax; ret\n",
+    );
+    let args = [
+        "--no-fork",
+        "--stats",
+        "/incremental",
+        "/release",
+        "/timestamp:0",
+        "/entry:entry",
+        "/subsystem:console",
+        "/nodefaultlib",
+        "entry.o",
+        "lib.a",
+    ];
+    for (i, size) in [8, 96, 32, 8].into_iter().enumerate() {
+        let body = if i == 3 {
+            "call third".to_string()
+        } else {
+            format!("mov ${},%eax", 7 + i)
+        };
+        compile(
+            dir,
+            triple,
+            "first",
+            &format!(".text\n.globl first\nfirst: {body}; ret\n.space {size}\n"),
+        );
+        checked(
+            Command::new("llvm-ar")
+                .current_dir(dir)
+                .args(["rcs", "lib.a", "first.o", "second.o", "third.o"]),
+        );
+        let log = link(dir, &args, false);
+        if i == 1 || i == 2 {
+            assert!(log.contains("pe-archive-reuse:"), "{log}");
+        }
+        if i == 3 {
+            assert!(!log.contains("pe-archive-reuse:"), "{log}");
+        }
+        fresh_equal(dir, &args);
+    }
+}

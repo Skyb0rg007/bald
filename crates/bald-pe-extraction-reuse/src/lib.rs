@@ -7,17 +7,18 @@ use bald_relink_reuse::{Key, Session};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+mod proof;
 type Location = (usize, u64);
 type Selected<'a> = (Vec<ParsedCoff<'a>>, Vec<ShortImport>);
 #[derive(Serialize, Deserialize)]
 struct Record {
     objects: Vec<Location>,
     imports: Vec<Location>,
-    thin: Vec<(Location, [u8; 16])>,
 }
 pub struct Plan {
     session: Arc<Session>,
     key: [u8; 16],
+    locations: Vec<Vec<u64>>,
 }
 fn member<'s, 'a>(cache: &'s ExtractionCache<'a>, loc: Location) -> Option<&'s Member<'a>> {
     let members = &cache.archives.get(&loc.0)?.members;
@@ -33,12 +34,33 @@ fn thin_path(paths: &[PathBuf], loc: Location, name: &str) -> Option<PathBuf> {
             .join(name),
     )
 }
-fn digest(bytes: &[u8]) -> [u8; 16] {
-    let mut key = Key::default();
-    key.bytes(bytes);
-    key.finish()
-}
 impl Plan {
+    fn encode(&self, (input, offset): Location) -> Option<Location> {
+        if offset == u64::MAX {
+            return Some((input, offset));
+        }
+        Some((
+            input,
+            self.locations.get(input)?.binary_search(&offset).ok()? as u64,
+        ))
+    }
+    fn decode(&self, (input, ordinal): Location) -> Option<Location> {
+        if ordinal == u64::MAX {
+            return Some((input, ordinal));
+        }
+        Some((
+            input,
+            *self
+                .locations
+                .get(input)?
+                .get(usize::try_from(ordinal).ok()?)?,
+        ))
+    }
+
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "selection proves the complete current archive graph"
+    )]
     pub fn open(
         cache: CacheRead<'_>,
         paths: &[PathBuf],
@@ -46,53 +68,28 @@ impl Plan {
         eager: &[ParsedCoff<'_>],
         policy: &[u8],
         lazy: &[bool],
+        inputs: &ExtractionCache<'_>,
+        lto: &mut Lto<'_, '_>,
     ) -> Option<Self> {
         let session = Session::open_derived(cache, "pe-archives")?;
         let mut key = Key::default();
-        key.bytes(b"pe-archive-selection-v1");
+        key.bytes(b"pe-archive-selection-v2");
         key.word(args_identity(cache)?.args_hash());
         key.bytes(policy);
         key.word(paths.len() as u64);
-        for (index, (path, data)) in paths.iter().zip(datas).enumerate() {
-            key.bytes(path.as_os_str().as_encoded_bytes());
-            // Loose-object code bodies do not determine extraction. Archive
-            // indexes and nonnative payloads retain their complete proof.
-            if !bald_coff::is_coff(data) || lazy.get(index).copied().unwrap_or(false) {
-                key.bytes(data);
-            }
-        }
-        key.word(eager.len() as u64);
-        for object in eager {
-            key.bytes(object.name.as_bytes());
-            key.word(object.header.machine as u64);
-            key.word(object.symbols.len() as u64);
-            for (index, symbol) in object.symbols.iter().enumerate() {
-                key.bytes(object.symbol_name(symbol));
-                for n in [
-                    symbol.value as u64,
-                    symbol.section_number as u64,
-                    symbol.sym_type as u64,
-                    symbol.storage_class as u64,
-                ] {
-                    key.word(n);
-                }
-                key.optional(
-                    object
-                        .weak_fallback_index(bald_coff_types::SymbolId::from_usize_unchecked(index))
-                        .map(|s| s.index() as u64),
-                );
-            }
-            for (directive, argument) in object.directives() {
-                key.bytes(directive);
-                key.word(u64::from(argument.is_some()));
-                if let Some(argument) = argument {
-                    key.bytes(argument);
-                }
-            }
-        }
+        let locations: Vec<Vec<u64>> = (0..paths.len())
+            .map(|i| {
+                inputs
+                    .archives
+                    .get(&i)
+                    .map_or_else(Vec::new, |a| a.members.iter().map(|m| m.0).collect())
+            })
+            .collect();
+        proof::inputs(&mut key, paths, datas, eager, lazy, inputs, lto, &locations)?;
         Some(Self {
             session,
             key: key.finish(),
+            locations,
         })
     }
     pub fn load<'a>(
@@ -102,7 +99,10 @@ impl Plan {
         lto: &mut Lto<'_, 'a>,
     ) -> Option<Selected<'a>> {
         let bytes = self.session.probe_plan("archive-closure", self.key)?;
-        let record: Record = serde_json::from_slice(&bytes).ok()?;
+        let mut record: Record = serde_json::from_slice(&bytes).ok()?;
+        for location in record.objects.iter_mut().chain(&mut record.imports) {
+            *location = self.decode(*location)?;
+        }
         // Validate all locations and external thin inputs before LTO parsing
         // can add a selected module to its current invocation.
         for &loc in &record.objects {
@@ -114,14 +114,6 @@ impl Plan {
         }
         for &loc in &record.imports {
             if !matches!(member(cache, loc)?, Member::Import(_)) {
-                return None;
-            }
-        }
-        for &(loc, expected) in &record.thin {
-            let Member::Thin(name) = member(cache, loc)? else {
-                return None;
-            };
-            if digest(lto.load_thin(&thin_path(paths, loc, name)?).ok()?) != expected {
                 return None;
             }
         }
@@ -176,9 +168,9 @@ impl Plan {
     }
     pub fn record(
         &self,
-        paths: &[PathBuf],
+        _paths: &[PathBuf],
         cache: &ExtractionCache<'_>,
-        lto: &mut Lto<'_, '_>,
+        _lto: &mut Lto<'_, '_>,
         selected: (&[ParsedCoff<'_>], &[ShortImport]),
     ) {
         let mut locations: Vec<_> = cache
@@ -201,23 +193,22 @@ impl Plan {
         let Some(objects) = objects else {
             return;
         };
-        let mut thin = Vec::new();
-        for &loc in &objects {
-            if let Some(Member::Thin(name)) = member(cache, loc) {
-                let Some(path) = thin_path(paths, loc, name) else {
-                    return;
-                };
-                let Ok(bytes) = lto.load_thin(&path) else {
-                    return;
-                };
-                thin.push((loc, digest(bytes)));
-            }
-        }
-        let record = Record {
-            objects,
-            imports: selected.1.iter().map(|import| import.member).collect(),
-            thin,
+        let Some(objects) = objects
+            .into_iter()
+            .map(|loc| self.encode(loc))
+            .collect::<Option<Vec<_>>>()
+        else {
+            return;
         };
+        let Some(imports) = selected
+            .1
+            .iter()
+            .map(|i| self.encode(i.member))
+            .collect::<Option<Vec<_>>>()
+        else {
+            return;
+        };
+        let record = Record { objects, imports };
         if let Ok(bytes) = serde_json::to_vec(&record) {
             self.session.record(self.key, &bytes);
             self.session.save();

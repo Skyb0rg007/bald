@@ -41,6 +41,8 @@ pub fn extract_coff_inputs<'a>(
                 &objects,
                 policy.as_bytes(),
                 lazy,
+                cache,
+                lto,
             );
             if let Some(selected) = retained
                 .as_ref()
