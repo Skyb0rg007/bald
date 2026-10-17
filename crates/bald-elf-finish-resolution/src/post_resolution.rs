@@ -16,6 +16,7 @@ pub struct WhyLiveOptions<'a> {
 
 #[derive(Clone, Copy)]
 pub struct IcfOptions<'a> {
+    pub binding: bald_layout_dyn_common::binding::BindingPolicy<'a>,
     pub mode: IcfArg,
     pub relocatable: bool,
     pub keep_unique: &'a [String],
@@ -164,6 +165,7 @@ fn compute_icf(
         .collect::<rustc_hash::FxHashSet<_>>();
     let exported = exported_sections(options, files, dsos, resolution);
     let policy = bald_icf::AddressPolicy {
+        binding: options.binding,
         keep_unique: &keep_unique,
         exported: &exported,
         ignore_data_address_equality: options.ignore_data_address_equality,

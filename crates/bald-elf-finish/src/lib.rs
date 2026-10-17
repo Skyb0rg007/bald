@@ -12,6 +12,7 @@ use bald_elf_memory::{
 use bald_elf_post::post_process_debug;
 use bald_input_load::InputContext;
 use bald_layout as layout;
+use bald_layout_dyn_common::binding::BindingPolicy;
 use bald_output as output;
 use bald_output_io::OutputTransaction;
 use bald_output_prepopulate::LayoutPrepopulate;
@@ -332,6 +333,7 @@ pub fn finish_link_expanded<'link>(
                 },
                 symbol_counts: args.elf.diagnostics.print_symbol_counts.as_deref(),
                 icf: post_resolution::IcfOptions {
+                    binding: BindingPolicy::from_args(args.elf, &excluded_lto_symbols),
                     mode: args.common.icf,
                     relocatable: args.elf.output_kind.is_relocatable(),
                     keep_unique: &args.elf.layout.keep_unique,

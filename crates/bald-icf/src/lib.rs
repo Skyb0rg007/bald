@@ -35,6 +35,7 @@ use rayon::prelude::*;
 /// What, beyond the inputs' own address-significance tables, decides which
 /// sections must keep an address of their own.
 pub struct AddressPolicy<'a> {
+    pub binding: bald_layout_dyn_common::binding::BindingPolicy<'a>,
     /// --keep-unique: sections that must keep their own address, whatever
     /// they are identical to.
     pub keep_unique: &'a rustc_hash::FxHashSet<InputSectionId>,
@@ -99,6 +100,7 @@ pub fn compute(
             candidate_ids: &locations.ids,
             globals: &globals,
             arch,
+            binding: policy.binding,
         },
         fde_indexes: &fde_indexes,
         lsda_indexes: &locations.lsda_indexes,

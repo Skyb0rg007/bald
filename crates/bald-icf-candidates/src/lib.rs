@@ -8,7 +8,9 @@ use bald_icf_relocations::{field, preserved};
 use bald_icf_types::{
     Cand, CandidateId, FdeRef, IcfMode, Target, fde_identity_end, h, merge_fragment,
 };
-use bald_input_types::{FileId, FileRef, InputSectionId, ObjectFile, SectionId, SymbolId};
+use bald_input_types::{
+    FileId, FileRef, InputSectionId, InputSymbolId, ObjectFile, SectionId, SymbolId,
+};
 use bald_resolve_types::{Definition, Resolution};
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet, FxHasher};
@@ -462,6 +464,7 @@ pub struct CandidateContext<'a> {
 
 #[derive(Clone, Copy)]
 pub struct RelocationContext<'a> {
+    pub binding: bald_layout_dyn_common::binding::BindingPolicy<'a>,
     pub files: &'a [FileRef<'a>],
     pub resolution: &'a Resolution<'a>,
     pub candidate_ids: &'a CandidateIds,
@@ -526,7 +529,13 @@ fn decode_section(tag: u64) -> InputSectionId {
 /// A reference to `global` (index `id`) before its addend, as a target
 /// record: kind tag and value.
 fn resolve_global(context: &RelocationContext<'_>, id: usize) -> (u64, u64) {
-    let global = KIND_GLOBAL << KIND_SHIFT;
+    let global = (KIND_GLOBAL << KIND_SHIFT) | READY;
+    if context
+        .binding
+        .preemptible_definition(context.files, context.resolution, id)
+    {
+        return (global, 0);
+    }
     let Definition::Section(reference) = context.resolution.globals[id].def else {
         return (global, 0);
     };
@@ -621,6 +630,30 @@ fn relocation_target(
     let symbol_index = SymbolId::from_u32(rela.sym()).index();
     let symbol = obj.symbols.get(symbol_index)?;
     let addend = rela.r_addend as u64;
+    // SIZE fields use Z + A, independent of the symbol's address and of
+    // whether its section can fold. Loader-bound sizes retain name identity.
+    if bald_reloc::size_site(context.arch, rela.rtype()) {
+        if symbol_index >= obj.first_global {
+            let id = context.resolution.file_globals[file.index()][symbol_index - obj.first_global];
+            if matches!(
+                context.resolution.globals[id.index()].def,
+                Definition::Dynamic { .. } | Definition::WeakUndef | Definition::DeferredUndef
+            ) || context.binding.preemptible_definition(
+                context.files,
+                context.resolution,
+                id.index(),
+            ) {
+                return Some(Target::Global(id.get(), addend));
+            }
+        }
+        let size = bald_reloc::symbol_size(
+            context.files,
+            obj,
+            context.resolution,
+            InputSymbolId::new(file, SymbolId::from_u32(rela.sym())),
+        );
+        return Some(Target::Absolute(size, addend));
+    }
     if symbol_index >= obj.first_global {
         let global = context.resolution.file_globals[file.index()][symbol_index - obj.first_global];
         return Some(global_target(context, global.index(), addend));

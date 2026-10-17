@@ -3,6 +3,7 @@ use bald_elf_hash::{elf_hash, gnu_hash};
 use bald_input_types::DsoId;
 use rustc_hash::FxHashSet;
 
+pub mod binding;
 pub mod needed;
 
 /// O(1) name tag for the auto-export Bloom prescreen: length plus the

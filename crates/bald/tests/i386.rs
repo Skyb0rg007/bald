@@ -2383,3 +2383,39 @@ fn elf32_compressed_debug_sections_are_read() {
         assert!(has_debug_info(&again), "{target}");
     }
 }
+
+#[test]
+fn icf_size32_uses_symbol_sizes_even_for_address_aliases() {
+    if !tools() {
+        eprintln!("skipping: host cannot build/run i386 ELF");
+        return;
+    }
+    let mut t = T::new();
+    t.cc(
+        "sizes.s",
+        r#"
+.text
+.globl _start
+_start: call f; mov %eax,%esi; call g; sub %esi,%eax; mov %eax,%ebx; mov $1,%eax; int $0x80
+.section .text.f,"ax",@progbits
+.globl f
+f: mov $a@SIZE,%eax; ret
+.section .text.g,"ax",@progbits
+.globl g
+g: mov $b@SIZE,%eax; ret
+.data
+.globl a,b
+.type a,@object
+.type b,@object
+a:
+b: .space 2
+.size a,1
+.size b,2
+"#,
+        false,
+    );
+    for mode in ["--icf=none", "--icf=all"] {
+        let exe = t.link_ok("sizes", &[mode]);
+        assert_eq!(run(&exe).status.code(), Some(1), "{mode}");
+    }
+}

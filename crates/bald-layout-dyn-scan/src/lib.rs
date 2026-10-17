@@ -5,7 +5,7 @@ use anyhow::Result;
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use bald_elf_types::{Arch, SHT_NOBITS, STB_WEAK, STT_GNU_IFUNC, STT_OBJECT};
+use bald_elf_types::{Arch, SHT_NOBITS, STT_OBJECT};
 use bald_input_origin::archive_member_is_excluded;
 use bald_input_storage::par_collect_ok;
 use bald_input_types::{DsoId, FileId, FileRef, GlobalId, InputSectionId, SectionFold};
@@ -535,85 +535,19 @@ pub fn scan_prepare(
         }
     }
 
-    // Preemptibility. An exported definition in a shared library can be
-    // interposed at load time (LD_PRELOAD, link order), so references to it
-    // must stay loader-mediated: calls through a PLT, GOT slots as GLOB_DAT,
-    // 64-bit data references as symbolic dynamic relocations. IFUNCs always
-    // bind directly (their canonical-stub protocol is module-internal).
-    //
-    // Symbolic binding opts back into direct binding for every export except
-    // an exception list: -Bsymbolic has none, -Bsymbolic-functions exempts
-    // data, and a --dynamic-list* names its own, which replaces the data
-    // exemption rather than adding to it (settled in `dynamic_data`).
-    // --export-dynamic-symbol* names exceptions without switching symbolic
-    // binding on, so a library given only those keeps interposable exports.
-    let symbolic_all = bsymbolic != bald_args_elf::Bsymbolic::Off || dynamic_list_symbolic;
-    // -Bsymbolic-non-weak(-functions) leave WEAK definitions interposable,
-    // as lld does: being overridable is what weak means.
-    let weak_interposable = matches!(
+    let binding = bald_layout_dyn_common::binding::BindingPolicy {
+        shared,
         bsymbolic,
-        bald_args_elf::Bsymbolic::NonWeak | bald_args_elf::Bsymbolic::NonWeakFunctions
-    );
-    let ifunc_interposable = dynamic_list.is_none()
-        && matches!(
-            bsymbolic,
-            bald_args_elf::Bsymbolic::Functions | bald_args_elf::Bsymbolic::NonWeakFunctions
-        );
-    let listed = |gidx: GlobalId, is_data: bool| {
-        (dynamic_data && is_data)
-            || dynamic_list
-                .is_some_and(|list| list.matches(resolution.globals[gidx.index()].name, is_data))
+        dynamic_list,
+        dynamic_list_symbolic,
+        dynamic_data,
+        version_script,
+        exclude_libs,
+        excluded_lto_symbols,
     };
-    let preemptible = if shared
-        && (!symbolic_all || dynamic_list.is_some() || dynamic_data || weak_interposable)
-    {
-        let classify = |&gidx: &GlobalId| {
-            let (is_ifunc, is_protected) = match resolution.globals[gidx.index()].def {
-                Definition::Section(r) => {
-                    let s = &files[r.file.index()].symbols[r.sym.index()];
-                    (
-                        s.sym_type() == STT_GNU_IFUNC,
-                        resolution.globals[gidx.index()].visibility() == 3,
-                    )
-                }
-                _ => (false, false),
-            };
-            // Protected symbols cannot be interposed, so they bind directly
-            // within the module — never preemptible. A listed symbol is the
-            // exception to symbolic binding, but not to visibility: a
-            // protected or hidden definition stays non-interposable however
-            // the list names it.
-            // An IFUNC is interposable like any default-visibility export, as
-            // in GNU ld: the library reaches it through its GOT and exports
-            // the resolver; only a protected one binds here.
-            if is_protected {
-                return false;
-            }
-            // -Bsymbolic-functions binds STT_FUNC only, as in lld: an IFUNC
-            // stays interposable so its address is the same in every module.
-            if is_ifunc && ifunc_interposable {
-                return true;
-            }
-            // --dynamic-list-data names data symbols, which is STT_OBJECT and
-            // COMMON — not merely "everything that is not a function".
-            let is_data = match resolution.globals[gidx.index()].def {
-                Definition::Section(r) => {
-                    files[r.file.index()].symbols[r.sym.index()].sym_type() == STT_OBJECT
-                }
-                Definition::Common { .. } | Definition::DiscardedCommon { .. } => true,
-                _ => false,
-            };
-            if listed(gidx, is_data) {
-                return true;
-            }
-            if weak_interposable
-                && let Definition::Section(r) = resolution.globals[gidx.index()].def
-                && files[r.file.index()].symbols[r.sym.index()].binding() == STB_WEAK
-            {
-                return true;
-            }
-            !symbolic_all
-        };
+    let preemptible = if binding.may_preempt() {
+        let classify =
+            |&gidx: &GlobalId| binding.preemptible_export(files, &resolution.globals[gidx.index()]);
         let indices: Vec<GlobalId> =
             if bald_performance_policy::symbols::PRODUCTION.parallel_export_filter(exports.len()) {
                 exports.par_iter().copied().filter(classify).collect()

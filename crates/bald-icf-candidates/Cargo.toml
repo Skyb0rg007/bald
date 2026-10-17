@@ -4,6 +4,8 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-reloc = { path = "../bald-reloc" }
+bald-layout-dyn-common = { path = "../bald-layout-dyn-common" }
 bald-parallel-write = { path = "../bald-parallel-write" }
 bald-binary-read = { path = "../bald-binary-read" }
 bald-eh-frame-read = { path = "../bald-eh-frame-read" }

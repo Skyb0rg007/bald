@@ -1,0 +1,127 @@
+//! Symbolic binding shared by relocation scanning and identical-code folding.
+use bald_args_elf::Bsymbolic;
+use bald_elf_types::{STB_WEAK, STT_GNU_IFUNC, STT_OBJECT};
+use bald_input_origin::archive_member_is_excluded;
+use bald_input_types::FileRef;
+use bald_resolve_types::{Definition, Global, Resolution};
+use bald_version_script::{DynamicList, VersionScript};
+use rustc_hash::FxHashSet;
+
+#[derive(Clone, Copy)]
+pub struct BindingPolicy<'a> {
+    pub shared: bool,
+    pub bsymbolic: Bsymbolic,
+    pub dynamic_list: Option<&'a DynamicList>,
+    pub dynamic_list_symbolic: bool,
+    pub dynamic_data: bool,
+    pub version_script: Option<&'a VersionScript>,
+    pub exclude_libs: &'a [String],
+    pub excluded_lto_symbols: &'a FxHashSet<Vec<u8>>,
+}
+
+impl<'a> BindingPolicy<'a> {
+    pub fn from_args(
+        args: &'a bald_args_elf::ElfArgs,
+        excluded_lto_symbols: &'a FxHashSet<Vec<u8>>,
+    ) -> Self {
+        Self {
+            shared: args.output_kind.is_shared(),
+            bsymbolic: args.dynamic.bsymbolic,
+            dynamic_list: args.dynamic.dynamic_list.as_ref(),
+            dynamic_list_symbolic: args.dynamic.dynamic_list_symbolic,
+            dynamic_data: args.dynamic.dynamic_data,
+            version_script: args.dynamic.version_script.as_ref(),
+            exclude_libs: &args.dynamic.exclude_libs,
+            excluded_lto_symbols,
+        }
+    }
+
+    /// Whether any export can remain interposable under this policy.
+    pub fn may_preempt(&self) -> bool {
+        self.shared
+            && (!(self.bsymbolic != Bsymbolic::Off || self.dynamic_list_symbolic)
+                || self.dynamic_list.is_some()
+                || self.dynamic_data
+                || matches!(
+                    self.bsymbolic,
+                    Bsymbolic::NonWeak | Bsymbolic::NonWeakFunctions
+                ))
+    }
+
+    /// Classify a symbol already selected for the output's export table.
+    pub fn preemptible_export(&self, files: &[FileRef], global: &Global<'_>) -> bool {
+        let symbol = match global.def {
+            Definition::Section(reference) => {
+                if global.visibility() == 3 {
+                    return false; // Protected definitions bind within the module.
+                }
+                Some(&files[reference.file.index()].symbols[reference.sym.index()])
+            }
+            _ => None,
+        };
+        // -Bsymbolic-functions binds STT_FUNC, leaving IFUNCs interposable.
+        if symbol.is_some_and(|symbol| symbol.sym_type() == STT_GNU_IFUNC)
+            && self.dynamic_list.is_none()
+            && matches!(
+                self.bsymbolic,
+                Bsymbolic::Functions | Bsymbolic::NonWeakFunctions
+            )
+        {
+            return true;
+        }
+        let is_data = symbol.is_some_and(|symbol| symbol.sym_type() == STT_OBJECT)
+            || matches!(
+                global.def,
+                Definition::Common { .. } | Definition::DiscardedCommon { .. }
+            );
+        if (self.dynamic_data && is_data)
+            || self
+                .dynamic_list
+                .is_some_and(|list| list.matches(global.name, is_data))
+        {
+            return true;
+        }
+        if matches!(
+            self.bsymbolic,
+            Bsymbolic::NonWeak | Bsymbolic::NonWeakFunctions
+        ) && symbol.is_some_and(|symbol| symbol.binding() == STB_WEAK)
+        {
+            return true;
+        }
+        self.bsymbolic == Bsymbolic::Off && !self.dynamic_list_symbolic
+    }
+
+    /// Classify a resolved definition before the export table exists. ICF
+    /// must compare loader-bound references by symbol, even when their local
+    /// definitions happen to occupy the same address or fold into one class.
+    pub fn preemptible_definition(
+        &self,
+        files: &[FileRef],
+        resolution: &Resolution<'_>,
+        id: usize,
+    ) -> bool {
+        if !self.may_preempt() {
+            return false;
+        }
+        let global = &resolution.globals[id];
+        if global.visibility() != 0 || !self.preemptible_export(files, global) {
+            return false;
+        }
+        if let Definition::Section(reference) = global.def {
+            let object = &files[reference.file.index()];
+            if archive_member_is_excluded(
+                object.name,
+                object.origin.archive_name_len(),
+                self.exclude_libs,
+            ) || self.excluded_lto_symbols.contains(global.name)
+            {
+                return false;
+            }
+        }
+        !self.version_script.is_some_and(|script| {
+            script
+                .classify_global(&resolution.globals, id, global.name, false)
+                .is_none()
+        })
+    }
+}
