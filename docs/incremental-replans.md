@@ -217,3 +217,19 @@ fields prove the target/source displacement. Equivalent segment and symbol
 coordinates can retain a result while checked address-overflow states remain
 distinct. Current symbol and relocation tables are still emitted from the new
 plan. Cache-disabled ELF and Mach-O partial links skip cache-key construction.
+
+Native partial relocation proofs use current output coordinates too. ELF records
+ignore replaced input offsets and symbol indices, combine section/GOT2 addend
+adjustments with checked arithmetic, and omit operands of discarded null
+records. Mach-O external records prove their retained shape and mapped symbol
+and offset; local integer fields prove the net correction modulo field width.
+Absolute fields do not consume the source delta. Current relocation-shape
+validation and sequential overlapping-field writes still run normally.
+
+Wasm whole-GC closures prove ordered symbol edges without depending on data
+symbol geometry, relocation byte positions/addends or initializer operand
+positions. Type-only operands are not reachability edges; current target and
+root changes still invalidate the closure. Constructors use their current
+priorities after reachability. Runtime segment positions are handled by current
+layout and emission rather than the retained closure. PE links with caching
+disabled skip the whole-ICF cache-key scan while still running current folding.

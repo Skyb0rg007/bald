@@ -227,7 +227,6 @@ fn rewrite_section(
         self_delta,
         is_subtractor(arch, relocation_type),
         relocation.pcrel(),
-        arch.cputype(),
         RelocationInfo {
             r_address,
             r_info: (relocation.r_info & 0xff00_0000) | out_number[target.out_sec.index()],

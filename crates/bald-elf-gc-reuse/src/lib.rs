@@ -29,10 +29,11 @@ impl Plan {
         cache: CacheRead<'_>,
         files: &[FileRef<'_>],
         discarded: &[Option<Vec<bool>>],
+        pre: &bald_gc_pre::GcPre<'_>,
     ) -> Option<Self> {
         let session = Session::open_derived(cache, "elf-gc")?;
         let mut key = Key::default();
-        key.bytes(b"elf-gc-closure-v2");
+        key.bytes(b"elf-gc-closure-v3");
         key.word(args_identity(cache)?.args_hash());
         let mut recorded = cache.recorded_inputs();
         recorded.sort_by(|a, b| a.path.cmp(&b.path).then_with(|| a.data.cmp(b.data)));
@@ -51,28 +52,77 @@ impl Plan {
             }
         }
         key.word(files.len() as u64);
-        for (file, mask) in files.iter().zip(discarded) {
+        for (fi, (file, mask)) in files.iter().zip(discarded).enumerate() {
             key.bytes(file.name.as_bytes());
             key.word(file.origin.extraction_order() as u64);
             key.word(file.e_machine as u64);
             key.word(file.e_flags as u64);
             key.word(u64::from(file.elf32));
             key.word(u64::from(file.big_endian));
-            key.bytes(bytemuck::cast_slice(file.symbols));
+            let symbols: Vec<_> =
+                file.symbols
+                    .iter()
+                    .enumerate()
+                    .map(|(index, symbol)| {
+                        let mut symbol = *symbol;
+                        symbol.st_size = 0;
+                        // Fragment roots consume merge-symbol coordinates. Ordinary
+                        // section reachability consumes the section identity only.
+                        if file.sym_real_section(index).is_some_and(|section| {
+                            file.sections[section.index()].sh_flags & 0x10 == 0
+                        }) {
+                            symbol.st_value = 0;
+                        }
+                        symbol
+                    })
+                    .collect();
+            key.word(file.first_global as u64);
+            key.bytes(bytemuck::cast_slice(&symbols));
             key.bytes(file.strtab);
-            key.bytes(bytemuck::cast_slice(file.sections));
+            let sections: Vec<_> = file
+                .sections
+                .iter()
+                .map(|section| {
+                    let mut section = *section;
+                    section.sh_addr = 0;
+                    section.sh_offset = 0;
+                    section.sh_size = 0;
+                    section.sh_addralign = 0;
+                    section
+                })
+                .collect();
+            key.bytes(bytemuck::cast_slice(&sections));
             key.bytes(&serde_json::to_vec(mask).ok()?);
             for symbol in 0..file.symbols.len() {
                 key.optional(file.sym_real_section(symbol).map(|id| id.index() as u64));
             }
-            for (index, section) in file.sections.iter().enumerate() {
+            for section in file.sections {
                 key.bytes(file.section_name(section));
-                key.bytes(bytemuck::cast_slice(file.relas_for(index).ok()?));
-                let name = file.section_name(section);
-                if name == b".eh_frame" || name.starts_with(b".eh_frame.") {
-                    key.bytes(file.section_bytes(index).ok()?);
-                }
             }
+            // This current precompute is already available before resolution.
+            // Prove exactly its graph, FDE skeleton and merge-root outputs,
+            // rather than physical relocation/CFI byte coordinates.
+            key.bytes(bytemuck::cast_slice(pre.per_file[fi].edges()));
+            key.bytes(bytemuck::cast_slice(pre.per_file[fi].offsets()));
+            key.bytes(bytemuck::cast_slice(pre.referenced[fi]));
+            key.bytes(bytemuck::cast_slice(pre.rank[fi]));
+            key.bytes(bytemuck::cast_slice(pre.collectable[fi]));
+            key.word(pre.fdes[fi].len() as u64);
+            for (function, targets) in &pre.fdes[fi] {
+                key.word(function.index() as u64);
+                key.bytes(bytemuck::cast_slice(targets));
+            }
+            key.word(pre.merge_refs[fi].len() as u64);
+            for root in &pre.merge_refs[fi] {
+                key.word(root.source.index() as u64);
+                key.word(root.target_section.index() as u64);
+                key.word(u64::from(root.offset));
+            }
+        }
+        key.word(pre.pinned.len() as u64);
+        for root in &pre.pinned {
+            key.word(root.file().index() as u64);
+            key.word(root.section().index() as u64);
         }
         Some(Self {
             session,

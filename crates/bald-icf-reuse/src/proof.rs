@@ -1,14 +1,14 @@
 //! The section, unwind records and effective targets one candidate observes.
 use bald_elf_abi::Rela;
 use bald_icf_candidates::{CandidateContext, relocation_target};
-use bald_icf_types::Target;
+use bald_icf_types::{Target, fde_identity_end};
 use bald_input_types::{InputSectionId, SectionId};
 use bald_relink_reuse::Key;
 use std::collections::BTreeSet;
 
 pub fn key(context: &CandidateContext<'_>, section: InputSectionId) -> Option<[u8; 16]> {
     let mut key = Key::default();
-    key.bytes(b"icf-candidate-inputs-v5");
+    key.bytes(b"icf-candidate-inputs-v6");
     key.word(context.relocations.arch as u64);
     key.word(section.file().get() as u64);
     key.word(section.section().get() as u64);
@@ -35,29 +35,41 @@ pub fn key(context: &CandidateContext<'_>, section: InputSectionId) -> Option<[u
         .get(section.section());
     key.word(fdes.len() as u64);
     for fde in fdes {
-        for n in [
-            fde.eh_shndx.get(),
-            fde.off,
-            fde.len,
-            fde.cie_off,
-            fde.cie_len,
-            fde.fde_relas.0,
-            fde.fde_relas.1,
-            fde.cie_relas.0,
-            fde.cie_relas.1,
-            u32::from(fde.relocations_sorted),
-        ] {
-            key.word(n as u64);
-        }
+        key.word(fde.eh_shndx.get() as u64);
         let bytes = object.section_bytes(fde.eh_shndx.index()).ok()?;
         let relas = object.relas_for(fde.eh_shndx.index()).ok()?;
-        for (offset, len) in [(fde.off, fde.len), (fde.cie_off, fde.cie_len)] {
+        for (cie, offset, len) in [(false, fde.off, fde.len), (true, fde.cie_off, fde.cie_len)] {
             let start = offset as usize;
             let end = start.checked_add(len as usize)?;
-            key.bytes(bytes.get(start..end)?);
-            for rela in fde.relocations(relas, offset, len) {
-                // Unsorted records are scanned in full by the candidate builder.
-                relocation(context, section, fde.eh_shndx, rela, &mut key, &mut tables)?;
+            // FDE lengths and self-relative CIE pointers encode placement,
+            // which the candidate builder excludes from fold identity.
+            let contents = if cie { start } else { start.checked_add(8)? };
+            let records = fde.record_relocations(relas, cie);
+            let records = records
+                .iter()
+                .filter(|rela| rela.r_offset >= offset as u64 && rela.r_offset < end as u64);
+            let identity_end = if cie {
+                end
+            } else {
+                let floor = records.clone().fold(contents, |floor, rela| {
+                    floor.max(
+                        rela.r_offset as usize
+                            + bald_icf_relocations::field(context.relocations.arch, rela.rtype()).0,
+                    )
+                });
+                fde_identity_end(bytes, floor, end)
+            };
+            key.bytes(bytes.get(contents..identity_end)?);
+            key.word(records.clone().count() as u64);
+            for rela in records {
+                key.word(rela.r_offset - offset as u64);
+                if !cie && rela.r_offset == offset as u64 + 8 {
+                    key.word(rela.rtype() as u64);
+                    let symbol = object.symbols.get(rela.sym() as usize)?;
+                    key.word(symbol.st_value.wrapping_add(rela.r_addend as u64));
+                } else {
+                    relocation(context, section, fde.eh_shndx, rela, &mut key, &mut tables)?;
+                }
             }
         }
     }
@@ -80,6 +92,7 @@ fn stream(
     let relas = object.relas_for(input.index()).ok()?;
     key.word(relas.len() as u64);
     for rela in relas {
+        key.word(rela.r_offset);
         relocation(context, section, input, rela, key, tables)?;
     }
     Some(())
@@ -93,7 +106,6 @@ fn relocation(
     tables: &mut BTreeSet<SectionId>,
 ) -> Option<()> {
     let object = context.relocations.files[section.file().index()];
-    key.word(rela.r_offset);
     key.word(rela.rtype() as u64);
     key.word(rela.r_addend as u64);
     // FDE pc_begin consumes the input symbol value rather than its binding.

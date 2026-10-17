@@ -7,7 +7,8 @@ use bald_pe_write_types::InputSectionRef;
 use rustc_hash::FxHasher;
 use std::hash::{Hash, Hasher};
 mod retained;
-fn eligible(object: &CoffObject<'_>, si: usize, role: &Option<Comdat<'_>>) -> bool {
+/// Whether this selected contribution can participate in ICF candidate analysis.
+pub fn eligible(object: &CoffObject<'_>, si: usize, role: &Option<Comdat<'_>>) -> bool {
     let chars = object.sections[si].characteristics;
     if role.is_none() || object.is_droppable_section(si) || chars & IMAGE_SCN_MEM_WRITE != 0 {
         return false;

@@ -1,5 +1,5 @@
 //! Persistent ICF candidate analyses. Equality/refinement still verifies bytes.
-use bald_icf_types::{Cand, CandidateId, FdeRef, Target};
+use bald_icf_types::{Cand, CandidateId, Target};
 use bald_input_types::{FileRef, InputSectionId, InputSymbolId, SectionId};
 use bald_relink_reuse::Session;
 mod proof;
@@ -8,7 +8,6 @@ use serde::{Deserialize, Serialize};
 struct Record {
     seed: u64,
     lsda: Option<u32>,
-    fdes: Vec<[u32; 10]>,
     targets: Vec<[u64; 6]>,
 }
 pub struct Proof<'ctx, 'a> {
@@ -41,25 +40,12 @@ impl<'ctx, 'a> Proof<'ctx, 'a> {
                         ((id as usize) < obj.sections.len()).then_some(SectionId::from_u32(id))
                     })
                     .transpose_option()?;
-                let fdes = r
-                    .fdes
-                    .into_iter()
-                    .map(|f| {
-                        if f[0] as usize >= obj.sections.len() || f[9] > 1 {
-                            return None;
-                        }
-                        Some(FdeRef {
-                            eh_shndx: SectionId::from_u32(f[0]),
-                            off: f[1],
-                            len: f[2],
-                            cie_off: f[3],
-                            cie_len: f[4],
-                            fde_relas: (f[5], f[6]),
-                            cie_relas: (f[7], f[8]),
-                            relocations_sorted: f[9] != 0,
-                        })
-                    })
-                    .collect::<Option<Vec<_>>>()?;
+                // The proof identifies unwind contents, not their position in
+                // .eh_frame. Rebind the current checked record coordinates.
+                let fdes = self.context.fde_indexes[section.file().index()]
+                    .as_ref()?
+                    .get(section.section())
+                    .to_vec();
                 let targets = r
                     .targets
                     .into_iter()
@@ -130,24 +116,6 @@ impl<'ctx, 'a> Proof<'ctx, 'a> {
         let record = cand.map(|c| Record {
             seed: c.seed,
             lsda: c.lsda.map(SectionId::get),
-            fdes: c
-                .fdes
-                .iter()
-                .map(|f| {
-                    [
-                        f.eh_shndx.get(),
-                        f.off,
-                        f.len,
-                        f.cie_off,
-                        f.cie_len,
-                        f.fde_relas.0,
-                        f.fde_relas.1,
-                        f.cie_relas.0,
-                        f.cie_relas.1,
-                        u32::from(f.relocations_sorted),
-                    ]
-                })
-                .collect(),
             targets: c
                 .targets
                 .iter()

@@ -11,5 +11,6 @@ bald-input-cache-state = { path = "../bald-input-cache-state" }
 bald-input-types = { path = "../bald-input-types" }
 bald-layout-merge-types = { path = "../bald-layout-merge-types" }
 bald-relink-reuse = { path = "../bald-relink-reuse" }
+bald-gc-pre = { path = "../bald-gc-pre" }
 [lints]
 workspace = true

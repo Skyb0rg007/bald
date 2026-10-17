@@ -1,8 +1,9 @@
 //! The address plan depends on geometry, options and load-command names, not
 //! instruction bytes. Reuse leaves the current input-to-output parts intact.
 use super::{ImageLayout, LayoutRequest};
-use bald_macho_core::{OutSec, SegOut};
+use bald_macho_core::{Arch, OutSec, SegOut};
 use bald_macho_ids::OutputSectionId;
+use bald_macho_types::CPU_SUBTYPE_ARM64E;
 use bald_relink_reuse::{Key, Session};
 use serde::{Deserialize, Serialize};
 
@@ -110,15 +111,18 @@ struct Plan {
 }
 fn proof(r: &LayoutRequest<'_>) -> Option<[u8; 16]> {
     let mut k = Key::default();
-    k.bytes(b"macho-layout-v1");
+    k.bytes(b"macho-layout-v2");
     k.bytes(format!("{:?}", r.options).as_bytes());
     k.bytes(r.output.to_str()?.as_bytes());
     k.word(r.arch.cputype() as u64);
     k.word(r.page);
     k.word(r.mode as u64);
-    for o in r.objects {
-        k.word(o.cpusubtype as u64);
-    }
+    k.word(u64::from(
+        r.arch == Arch::Arm64
+            && r.objects
+                .iter()
+                .any(|object| object.cpusubtype & 0x00ff_ffff == CPU_SUBTYPE_ARM64E),
+    ));
     k.word(r.dylibs.len() as u64);
     for d in r.dylibs {
         k.bytes(d.install_name.as_bytes());
@@ -126,12 +130,8 @@ fn proof(r: &LayoutRequest<'_>) -> Option<[u8; 16]> {
     k.word(r.out_secs.len() as u64);
     for s in r.out_secs.iter() {
         k.bytes(&serde_json::to_vec(&Section::of(s)).ok()?);
-        k.word(s.parts.len() as u64);
-        for (atom, offset) in &s.parts {
-            k.word(atom.object().index() as u64);
-            k.word(atom.section().index() as u64);
-            k.word(*offset);
-        }
+        // Current part associations remain in the request and are never
+        // restored from this plan. Only output section geometry is consumed.
     }
     Some(k.finish())
 }

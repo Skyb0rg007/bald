@@ -11,3 +11,6 @@ bald-wasm-definitions = { path = "../bald-wasm-definitions" }
 bald-wasm-values = { path = "../bald-wasm-values" }
 [lints]
 workspace = true
+
+[dev-dependencies]
+bald-wasm-const-expr = { path = "../bald-wasm-const-expr" }
