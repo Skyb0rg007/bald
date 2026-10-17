@@ -161,7 +161,7 @@ fn unchanged_relinks_leave_the_output_alone() {
     assert_ne!(verdict(&t.link("out.wasm", &[])), "null");
     relink(&t, &[], "null");
     t.compile("value.c", VALUE_C, &["-O1", "-DVALUE=1000"]);
-    assert_eq!(verdict(&t.link("out.wasm", &[])), "full");
+    relink(&t, &[], "patch");
     relink(&t, &[], "null");
 }
 
@@ -450,7 +450,7 @@ fn incremental_bodies_grow_and_shrink_in_place() {
     grow(&t, &"a = a * 3 + x;".repeat(12));
     relink(&t, &[], "patch");
     relink(&t, &[], "null");
-    // Without --incremental, the same growth relinks in full.
+    // A named cache can also reframe unpadded bodies without --incremental.
     let mut t = Relink::new(&[]);
     t.add("main.c", MAIN_C, &["-O1"]);
     grow(&t, "");
@@ -458,7 +458,7 @@ fn incremental_bodies_grow_and_shrink_in_place() {
         .push(t.path("value.o").to_string_lossy().into_owned());
     relink(&t, &[], "full");
     grow(&t, "a += x;");
-    relink(&t, &[], "full");
+    relink(&t, &[], "patch");
 }
 
 /// Without `--incremental` or a named cache, a link keeps no cache: a
@@ -528,7 +528,7 @@ fn inputs_given_twice_relink_in_full() {
 /// `--emit-relocs` lists each relocation's output offset, so a body may
 /// change only where its relocations stay put.
 #[test]
-fn emitted_relocations_pin_their_offsets() {
+fn emitted_relocations_follow_their_moved_fields() {
     if skip() {
         return;
     }
@@ -541,7 +541,7 @@ fn emitted_relocations_pin_their_offsets() {
     // Growth before the call moves its relocation.
     let moved = GROW_C.replace("helper(x) + 40", "helper(x * 3) + 40");
     t.compile("value.c", &moved.replace("GROW", "a ^= 5;"), &["-O1"]);
-    relink(&t, &[], "full");
+    relink(&t, &[], "patch");
     // Growth after it does not.
     t.compile(
         "value.c",
@@ -730,6 +730,189 @@ fn relocatable_wasm_relinks_keep_relocation_records_valid() {
         t.compile("value.c", VALUE_C, &["-O1", &format!("-DVALUE={value}")]);
         relink(&t, &[], "patch");
         relink(&t, &[], "null");
+    }
+}
+
+#[test]
+fn maps_follow_code_reframing_and_are_retained_after_resizing() {
+    if skip() {
+        return;
+    }
+    let mut t = Relink::new(&["--incremental", "--build-id=sha1", "--export=table"]);
+    // Volatile asm prevents LLVM from folding an arithmetic growth fixture
+    // back into a few operations. This crosses body and CODE LEB boundaries.
+    let nops = |count| format!("__asm__ volatile(\"{}\");", "nop\\n".repeat(count));
+    t.add("value.c", &GROW_C.replace("GROW", &nops(0)), &["-O1"]);
+    t.add(
+        "main.c",
+        &MAIN_C.replace("return x * 2;", &format!("{} return x * 2;", nops(0))),
+        &["-O1"],
+    );
+    t.add("data.c", "volatile int table[3] = {1, 2, 3};", &["-O1"]);
+    let map = t.path("actual.map");
+    let flag = format!("--Map={}", map.display());
+    let scratch = format!("--Map={}", t.path("scratch.map").display());
+    assert_eq!(verdict(&t.link("out.wasm", &[&flag])), "full");
+    let initial_image = std::fs::read(t.path("out.wasm")).unwrap();
+    let node = Command::new("node")
+        .arg("--version")
+        .output()
+        .is_ok_and(|o| o.status.success());
+    if !node {
+        eprintln!("skipping: Node unavailable for the optional Wasm execution check");
+    }
+    for count in [1, 80, 160, 0, 12_000, 0] {
+        grow(&t, &nops(count));
+        let helper = format!("{} return x * 2;", nops(count / 2));
+        t.compile(
+            "main.c",
+            &MAIN_C.replace("return x * 2;", &helper),
+            &["-O1"],
+        );
+        t.compile(
+            "data.c",
+            &format!("volatile int table[3] = {{{}, 2, 3}};", count + 1),
+            &["-O1"],
+        );
+        assert_eq!(verdict(&t.link("out.wasm", &[&flag])), "patch");
+        let written = std::fs::read(&map).unwrap();
+        let image = std::fs::read(t.path("out.wasm")).unwrap();
+        if count == 12_000 {
+            assert!(image.len() > initial_image.len() + 12_000);
+        }
+        if count == 0 {
+            assert_eq!(image, initial_image);
+        }
+        if node {
+            assert_eq!(run(&t.path("out.wasm")).as_deref(), Some("50"));
+        }
+        assert_eq!(verdict(&t.link("scratch/out.wasm", &[&scratch])), "full");
+        assert_eq!(
+            std::fs::read(t.path("out.wasm")).unwrap(),
+            std::fs::read(t.path("scratch/out.wasm")).unwrap()
+        );
+        assert_eq!(written, std::fs::read(t.path("scratch.map")).unwrap());
+        std::fs::remove_file(&map).unwrap();
+        assert_eq!(verdict(&t.link("out.wasm", &[&flag])), "null");
+        assert_eq!(std::fs::read(&map).unwrap(), written);
+    }
+}
+
+#[test]
+fn emitted_and_partial_relocations_follow_reframed_code_and_moved_fields() {
+    if skip() {
+        return;
+    }
+    for options in [
+        vec!["--incremental", "--emit-relocs", "--build-id=sha1"],
+        vec!["-r"],
+        vec![],
+    ] {
+        let mut t = Relink::new(&options);
+        let source = |count| {
+            format!(
+                "int helper(int); int value(int x) {{ __asm__ volatile(\"{}\"); return helper(x) + 40; }}",
+                "nop\\n".repeat(count)
+            )
+        };
+        t.add("value.c", &source(0), &["-O1"]);
+        t.add("main.c", MAIN_C, &["-O1"]);
+        let map = t.path("actual.map");
+        let actual = format!("--Map={}", map.display());
+        let scratch = format!("--Map={}", t.path("scratch.map").display());
+        assert_eq!(verdict(&t.link("out.wasm", &[&actual])), "full");
+        for count in [1, 80, 160, 0, 12_000, 0] {
+            t.compile("value.c", &source(count), &["-O1"]);
+            assert_eq!(verdict(&t.link("out.wasm", &[&actual])), "patch");
+            assert_eq!(verdict(&t.link("scratch/out.wasm", &[&scratch])), "full");
+            assert_eq!(
+                std::fs::read(t.path("out.wasm")).unwrap(),
+                std::fs::read(t.path("scratch/out.wasm")).unwrap()
+            );
+            let expected = std::fs::read(t.path("scratch.map")).unwrap();
+            assert_eq!(std::fs::read(&map).unwrap(), expected);
+            std::fs::remove_file(&map).unwrap();
+            assert_eq!(verdict(&t.link("out.wasm", &[&actual])), "null");
+            assert_eq!(std::fs::read(&map).unwrap(), expected);
+            if options.contains(&"-r") {
+                let out = Command::new(env!("CARGO_BIN_EXE_bald"))
+                    .args(["--wasm", "--no-entry", "-o"])
+                    .arg(t.path("linked.wasm"))
+                    .arg(t.path("out.wasm"))
+                    .env("BALD_CACHE", "0")
+                    .output()
+                    .unwrap();
+                assert!(
+                    out.status.success(),
+                    "{}",
+                    String::from_utf8_lossy(&out.stderr)
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn structural_replans_reuse_bindings_and_rebuild_current_metadata() {
+    if skip() {
+        return;
+    }
+    let mut t = Relink::new(&["--incremental", "--emit-relocs", "--build-id=sha1"]);
+    t.add("anchor.c", "__attribute__((noinline)) int fixed(int x){return x+1;} __attribute__((export_name(\"anchor\"))) int anchor(int x){return fixed(x)+2;}", &["-O1", "-g"]);
+    let source = |added: bool, size: usize, call: bool| {
+        format!(
+            "int helper(int); volatile int table[{size}]={{1,2}}; {} int value(int x){{return helper(x)+40+table[x&1]{};}}",
+            if added {
+                "__attribute__((export_name(\"added\"))) int added(int x){return x+3;}"
+            } else {
+                ""
+            },
+            if call { "+added(x)" } else { "" }
+        )
+    };
+    t.add("value.c", &source(false, 2, false), &["-O1", "-g"]);
+    t.add("main.c", MAIN_C, &["-O1", "-g"]);
+    relink(&t, &[], "full");
+    for (added, size, call) in [
+        (true, 2, false),
+        (true, 16, true),
+        (false, 16, false),
+        (false, 2, false),
+    ] {
+        t.compile("value.c", &source(added, size, call), &["-O1", "-g"]);
+        let output = t.link("out.wasm", &[]);
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains("bald: incremental replan:"),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let diagnostic = String::from_utf8_lossy(&output.stderr);
+        let relocated = diagnostic
+            .split(" bytes; ")
+            .nth(1)
+            .unwrap()
+            .split(' ')
+            .next()
+            .unwrap()
+            .parse::<usize>()
+            .unwrap();
+        assert!(relocated > 0, "{diagnostic}");
+        assert_eq!(verdict(&t.link("scratch/out.wasm", &[])), "full");
+        assert_eq!(
+            std::fs::read(t.path("out.wasm")).unwrap(),
+            std::fs::read(t.path("scratch/out.wasm")).unwrap()
+        );
+        assert_eq!(
+            run(&t.path("out.wasm"))
+                .as_deref()
+                .unwrap_or(if call { "60" } else { "52" }),
+            if call { "60" } else { "52" }
+        );
     }
 }
 

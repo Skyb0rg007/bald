@@ -1,7 +1,7 @@
 use anyhow::{Result, bail, ensure};
 use bald_coff::CoffObject;
-use bald_coff_types::{IMAGE_SYM_ABSOLUTE, IMAGE_SYM_CLASS_EXTERNAL};
 use bald_pe_names::names::NameMap;
+use bald_pe_symbol_events::Definition;
 use bald_pe_write_plan::{Def, NO_RVA};
 use bald_pe_write_prepare::Prepared;
 use rayon::prelude::*;
@@ -47,64 +47,13 @@ pub fn resolve<'a>(
     let warn_multiple = options.force_multiple;
     let allow_multiple_definition = options.allow_multiple_definition || warn_multiple;
     let mut warnings = Vec::new();
-    enum Definition<'a> {
-        Input(&'a [u8], Def, usize),
-        /// A definition in a COMDAT that /OPT:REF collected: never chosen,
-        /// but still a duplicate of any other definition.
-        Collected(&'a [u8]),
-        Absolute(&'a [u8], u64),
-        Error(anyhow::Error),
-    }
-    // Computing local addresses touches every COFF symbol. Only the compact
-    // external-definition events need the ordered, first-definition merge.
-    // Errors are events too, retaining scalar diagnostic precedence.
+    // Every object owns its local symbol slots; the ordered merge below
+    // still resolves precedence and reproduces duplicate diagnostics.
     let pending: Vec<_> = objects
         .par_iter()
         .enumerate()
-        .map(|(object_index, object)| {
-            let mut local = vec![NO_RVA; object.symbols.len()];
-            let mut events = Vec::new();
-            for (symbol_index, symbol) in object.symbols.iter().enumerate() {
-                if symbol.section_number <= 0 {
-                    if symbol.section_number == IMAGE_SYM_ABSOLUTE
-                        && symbol.storage_class == IMAGE_SYM_CLASS_EXTERNAL
-                    {
-                        events.push(Definition::Absolute(
-                            object.symbol_name(symbol),
-                            u64::from(symbol.value),
-                        ));
-                    }
-                    continue;
-                }
-                let section_index = symbol.section_number as usize - 1;
-                let Some(placement) = prepared.placements[object_index].get(section_index) else {
-                    events.push(Definition::Error(anyhow::anyhow!(
-                        "{}: symbol {symbol_index} names section {} but the object has {}",
-                        object.name,
-                        symbol.section_number,
-                        prepared.placements[object_index].len()
-                    )));
-                    break;
-                };
-                if placement.dropped {
-                    if placement.collected && symbol.storage_class == IMAGE_SYM_CLASS_EXTERNAL {
-                        events.push(Definition::Collected(object.symbol_name(symbol)));
-                    }
-                    continue;
-                }
-                let rva = prepared.outsecs[placement.out.index()].rva
-                    + placement.off
-                    + symbol.value as u64;
-                local[symbol_index] = rva;
-                if symbol.storage_class == IMAGE_SYM_CLASS_EXTERNAL {
-                    events.push(Definition::Input(
-                        object.symbol_name(symbol),
-                        Def::from_input(rva, placement.out, object_index, symbol_index),
-                        symbol_index,
-                    ));
-                }
-            }
-            (local, events)
+        .map(|(index, object)| {
+            bald_pe_symbol_events::events(options.replan.as_deref(), index, object, prepared)
         })
         .collect();
     let groups: Vec<Vec<_>> = pending

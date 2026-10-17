@@ -1,0 +1,13 @@
+[package]
+name = "bald-resolve-shard-cache"
+version.workspace = true
+edition.workspace = true
+[dependencies]
+bald-resolve-shard-state = { path = "../bald-resolve-shard-state" }
+bald-resolve-types = { path = "../bald-resolve-types" }
+bald-input-types = { path = "../bald-input-types" }
+bald-input-storage = { path = "../bald-input-storage" }
+bald-relink-reuse = { path = "../bald-relink-reuse" }
+bald-parallel-write = { path = "../bald-parallel-write" }
+[lints]
+workspace = true

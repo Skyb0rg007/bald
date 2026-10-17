@@ -51,6 +51,14 @@ pub fn link(
     if crate::relink::try_fast(opts, &context, cache.commit(), &mut timer) {
         return Ok(());
     }
+    let mut planned_opts = opts.clone();
+    // Every retained transform and planner proves its current inputs. Reports,
+    // LTO and an externally replaced image must still run, but none invalidates
+    // these independent derived results.
+    planned_opts.replan = bald_relink_reuse::Session::open_proven(cache.commit().read(), "wasm");
+    planned_opts.archive_order_reuse =
+        bald_relink_reuse::Session::open_proven(cache.commit().read(), "wasm-archive-order");
+    let opts = &planned_opts;
     bald_relink_artifact::forget(&context);
     let mut files = Vec::new();
     let result = crate::relink::note_side_inputs(&context, opts)
@@ -87,6 +95,15 @@ pub fn link(
             bald_relink_artifact::save(cache, &opts.output, map, manifest);
         }
         timer.phase("wasm-snapshot");
+        if let Some(reuse) = &opts.archive_order_reuse {
+            reuse.save();
+        }
+        if let Some(reuse) = &opts.replan {
+            reuse.save();
+            if opts.stats {
+                reuse.report_with(opts.archive_order_reuse.as_deref());
+            }
+        }
     });
     timer.phase("wasm-finish");
     if let Some(path) = &opts.time_trace {
@@ -173,25 +190,24 @@ fn link_impl<'a>(
         shared_definitions,
         variants,
         wrapped,
-    }) = bald_wasm_archive_resolve::archive_resolve::run(
-        bald_wasm_archive_resolve::archive_resolve::ResolvedInputs {
-            archive_pool,
-            diagnostics,
-            environment,
-            input_names,
-            lazy,
-            lazy_positions,
-            bitcode_positions,
-            library_positions,
-            lto,
-            objects,
-            opts,
-            shared_definitions,
-            storage,
-            stubs,
-            timer,
-        },
-    )?
+        lto_rounds: _,
+    }) = bald_wasm_archive_plan::run(bald_wasm_archive_resolve::archive_resolve::ResolvedInputs {
+        archive_pool,
+        diagnostics,
+        environment,
+        input_names,
+        lazy,
+        lazy_positions,
+        bitcode_positions,
+        library_positions,
+        lto,
+        objects,
+        opts,
+        shared_definitions,
+        storage,
+        stubs,
+        timer,
+    })?
     else {
         return Ok(Linked::new(Vec::new()));
     };

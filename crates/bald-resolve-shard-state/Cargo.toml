@@ -1,0 +1,10 @@
+[package]
+name = "bald-resolve-shard-state"
+version.workspace = true
+edition.workspace = true
+[dependencies]
+bald-input-types = { path = "../bald-input-types" }
+bald-resolve-types = { path = "../bald-resolve-types" }
+bytemuck.workspace = true
+[lints]
+workspace = true

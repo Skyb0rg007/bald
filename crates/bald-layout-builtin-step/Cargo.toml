@@ -1,0 +1,12 @@
+[package]
+name = "bald-layout-builtin-step"
+version.workspace = true
+edition.workspace = true
+[dependencies]
+bald-args-elf = { path = "../bald-args-elf" }
+bald-arithmetic = { path = "../bald-arithmetic" }
+bald-elf-types = { path = "../bald-elf-types" }
+bald-layout-merge-types = { path = "../bald-layout-merge-types" }
+bald-relink-reuse = { path = "../bald-relink-reuse" }
+[lints]
+workspace = true

@@ -1,7 +1,7 @@
 use bald_macho_link_synthetics::common::Definition as CommonDefinition;
 mod atoms;
 mod sections;
-mod symbols;
+use bald_macho_symbol_plan as symbols;
 
 use anyhow::{Context, Result};
 use bald_macho_core::{Arch, Def, OutSec, OutputKind, OutputMode, validate_architecture};
@@ -24,7 +24,7 @@ pub struct Prepared<'link> {
     pub objects: Vec<MachoObject<'link>>,
     pub dylibs: Vec<MachoDylib>,
     pub folds: bald_macho_atoms::Folds,
-    pub live: Option<bald_macho_live::LiveSections>,
+    pub live: Option<bald_macho_live_state::LiveSections>,
     pub out_secs: Vec<OutSec>,
     pub placements: bald_macho_core::MachoPlacements,
     pub globals: FxHashMap<NameId, Def>,
@@ -39,6 +39,7 @@ pub struct Prepared<'link> {
 
 #[derive(Clone, Copy)]
 pub struct PrepareOptions<'a> {
+    pub reuse: Option<&'a bald_relink_reuse::Session>,
     pub kind: OutputKind,
     pub entry: &'a str,
     pub demangle: bool,
@@ -134,6 +135,7 @@ pub fn prepare<'link>(
     // distinct names without regrowing.
     let mut names = NameTable::with_capacity(total_symbols / 2);
     let atom_options = atoms::AtomOptions {
+        reuse: opts.reuse,
         icf: opts.icf,
         flat_namespace: opts.flat_namespace && dylib,
         dead_strip: opts.dead_strip,
@@ -209,6 +211,7 @@ pub fn prepare<'link>(
         mut weak_imports,
         hidden_weak,
     } = symbols::resolve(symbols::ResolveInputs {
+        reuse: opts.reuse,
         aliases: opts.aliases,
         objects: &objects,
         base,

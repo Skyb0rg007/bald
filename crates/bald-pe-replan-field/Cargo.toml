@@ -1,0 +1,10 @@
+[package]
+name = "bald-pe-replan-field"
+version.workspace = true
+edition.workspace = true
+[dependencies]
+anyhow.workspace = true
+bald-relink-reuse = { path = "../bald-relink-reuse" }
+bald-pe-write-reloc = { path = "../bald-pe-write-reloc" }
+[lints]
+workspace = true

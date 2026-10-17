@@ -13,125 +13,7 @@ use bald_layout_merge_types::MergeRoot;
 use bald_parallel_write::prefetch_read;
 use bald_resolve_types::{Definition, Resolution};
 
-/// Flat per-section liveness bitmap with atomic test-and-set marking, so
-/// the fixpoint can fan a wide frontier across the worker pool. The final
-/// live SET is traversal-order independent (marking is monotone), so any
-/// interleaving yields the same answer as the serial chase.
-///
-/// BIT-packed, not byte-packed: the mark is the drain's hottest operation
-/// and its access pattern is random, so the working set's size decides
-/// how often it stalls — half a million sections is 500KB of AtomicBool
-/// bytes (cache-hostile) but ~60KB of bits (L2-resident).
-struct Live {
-    base: Vec<u32>,
-    bits: Vec<AtomicU64>,
-}
-
-impl Live {
-    fn new(files: &[FileRef]) -> Self {
-        let mut base = Vec::with_capacity(files.len() + 1);
-        let mut acc = 0u32;
-        for f in files {
-            base.push(acc);
-            acc += f.sections.len() as u32;
-        }
-        base.push(acc);
-        let mut bits = Vec::with_capacity(acc as usize / 64 + 1);
-        bits.resize_with(acc as usize / 64 + 1, || AtomicU64::new(0));
-        Live { base, bits }
-    }
-    #[inline]
-    fn word_and_bit(&self, section: InputSectionId) -> (&AtomicU64, u64) {
-        let f = section.file().index();
-        let s = section.section().get();
-        debug_assert!(f + 1 < self.base.len());
-        debug_assert!(s < self.base[f + 1] - self.base[f]);
-        // GC nodes come only from parsed section indices or resolved
-        // definitions, both of which are validated against their file. `new`
-        // established the parallel base/bitmap capacity once.
-        unsafe {
-            let index = (*self.base.get_unchecked(f) + s) as usize;
-            (self.bits.get_unchecked(index >> 6), 1u64 << (index & 63))
-        }
-    }
-
-    #[inline]
-    fn get(&self, section: InputSectionId) -> bool {
-        let (word, bit) = self.word_and_bit(section);
-        word.load(Ordering::Relaxed) & bit != 0
-    }
-    /// True if this call transitioned the section to live.
-    ///
-    /// Loads before the read-modify-write. Bits are only ever set, never
-    /// cleared, so a load that sees the bit is conclusive — and in a
-    /// reachability closure most edges point at a section that is already
-    /// live, where the plain load leaves the cache line shared instead of
-    /// taking it exclusive on every edge.
-    #[inline]
-    fn mark(&self, section: InputSectionId) -> bool {
-        let (word, bit) = self.word_and_bit(section);
-        if word.load(Ordering::Relaxed) & bit != 0 {
-            return false;
-        }
-        word.fetch_or(bit, Ordering::Relaxed) & bit == 0
-    }
-}
-
-/// Apply the precompute's sweep-eligibility bitmap: the work after the mark
-/// is only liveness probes and bit sets, with no section flags or names.
-fn sweep_pre(pre: &GcPre, live: &Live, files: &[FileRef], discarded: &mut [Option<Vec<bool>>]) {
-    discarded
-        .par_iter_mut()
-        .zip(pre.collectable.par_iter())
-        .enumerate()
-        .for_each(|(fi, (disc, candidates))| {
-            for (w, &word) in candidates.iter().enumerate() {
-                let mut bits = word;
-                while bits != 0 {
-                    let section_id =
-                        SectionId::from_usize_unchecked(w * 64 + bits.trailing_zeros() as usize);
-                    bits &= bits - 1;
-                    let section = InputSectionId::new(FileId::from_usize_unchecked(fi), section_id);
-                    if live.get(section) {
-                        continue;
-                    }
-                    disc.get_or_insert_with(|| vec![false; files[fi].sections.len()])
-                        [section_id.index()] = true;
-                }
-            }
-        });
-}
-
-/// Reuse the compact relocation graph as fragment-GC roots. Local merge
-/// references carry their target offset directly in the edge word. A global
-/// definition necessarily has a retained name and is already rooted by the
-/// merge symbol walk; ELF section symbols (the only references whose addend
-/// selects a fragment) are local, so no global resolution is needed here.
-/// Binning later filters the source section against final placements, after
-/// ICF has added its own discard decisions.
-fn merge_roots_from_pre(pre: &GcPre, discarded: &[Option<Vec<bool>>]) -> Vec<MergeRoot> {
-    // Per file in parallel (a large link has millions), flattened in file
-    // order.
-    let per_file: Vec<Vec<MergeRoot>> = pre
-        .merge_refs
-        .par_iter()
-        .enumerate()
-        .map(|(fi, refs)| {
-            let mask = discarded[fi].as_deref();
-            refs.iter()
-                .filter(|merge_ref| !mask.is_some_and(|mask| mask[merge_ref.source.index()]))
-                .map(|merge_ref| MergeRoot {
-                    file: FileId::from_usize_unchecked(fi),
-                    source_section: merge_ref.source,
-                    target_section: merge_ref.target_section,
-                    offset: merge_ref.offset,
-                })
-                .collect()
-        })
-        .collect();
-    bald_parallel_write::par_flatten(per_file)
-}
-
+use bald_gc_state::{Live, merge_roots_from_pre, sweep_pre};
 /// One .eh_frame FDE's conditional edge: a live function keeps its LSDA
 /// (and what the LSDA references) alive, but never the reverse.
 struct Fde {
@@ -769,34 +651,33 @@ pub fn gc_drain(early: &mut GcEarly<'_>, files: &[FileRef<'_>]) {
     let pre: &GcPre = pre;
     let graph = GcGraphView::new(pre, targets, rings, files);
     let (armed, ()) = rayon::join(
-        || {
-            let tof = |file: FileId, symbol: SymbolId| -> Option<InputSectionId> {
-                let obj = &files[file.index()];
-                let i = symbol.index();
-                obj.symbols.get(i)?;
-                if i < obj.first_global {
-                    return obj
-                        .sym_real_section(i)
-                        .map(|section| InputSectionId::new(file, section));
-                }
-                // FDE skeletons carry RAW symbol indices; the table is
-                // dense, so translate through the referenced-bit rank.
-                let f = file.index();
-                let di = dense_idx(pre.referenced[f], pre.rank[f], i) as usize;
-                targets[f].get(di).and_then(|target| target.section())
-            };
-            let mut armed = arm_fdes(pre, files, &tof);
-            armed.groups.extend(link_order_edges(files));
-            armed
-        },
-        || {
-            drain_pre(graph, live, worklist);
-        },
+        || arm(pre, targets, files),
+        || drain_pre(graph, live, worklist),
     );
     *fdes = armed;
     fde_fixpoint(graph, live, fdes, worklist);
 }
 
+fn arm(pre: &GcPre<'_>, targets: &[&[GcTarget]], files: &[FileRef<'_>]) -> ArmedFdes {
+    let tof = |file: FileId, symbol: SymbolId| -> Option<InputSectionId> {
+        let obj = &files[file.index()];
+        let i = symbol.index();
+        obj.symbols.get(i)?;
+        if i < obj.first_global {
+            return obj
+                .sym_real_section(i)
+                .map(|section| InputSectionId::new(file, section));
+        }
+        // FDE skeletons carry RAW symbol indices; the table is
+        // dense, so translate through the referenced-bit rank.
+        let f = file.index();
+        let di = dense_idx(pre.referenced[f], pre.rank[f], i) as usize;
+        targets[f].get(di).and_then(|target| target.section())
+    };
+    let mut armed = arm_fdes(pre, files, &tof);
+    armed.groups.extend(link_order_edges(files));
+    armed
+}
 /// SHF_LINK_ORDER sections (`__patchable_function_entries`, 32-bit ARM's
 /// `.ARM.exidx`) hang off the section they describe the way an LSDA hangs
 /// off an FDE: a live section keeps its dependents (and what they refer
@@ -872,6 +753,14 @@ pub fn collect_after_resolve<'link>(
     pre: GcPre<'link>,
     inputs: GcInputs<'_, 'link>,
 ) -> Option<Vec<MergeRoot>> {
+    collect_after_resolve_reusing(storage, pre, inputs, None)
+}
+pub fn collect_after_resolve_reusing<'link>(
+    storage: &'link LinkStorage,
+    pre: GcPre<'link>,
+    inputs: GcInputs<'_, 'link>,
+    reuse: Option<&bald_relink_reuse::Session>,
+) -> Option<Vec<MergeRoot>> {
     let files = inputs.files;
     let resolution = inputs.resolution;
     let keys = resolution.globals.len();
@@ -882,8 +771,12 @@ pub fn collect_after_resolve<'link>(
         let def = &resolution.globals.get(global_index.index())?.def;
         Some((global_index.index(), def))
     });
-    gc_drain(&mut early, files);
-    gc_finish(early, inputs)
+    if reuse.is_some() {
+        early.fdes = arm(&early.pre, &early.targets, files);
+    } else {
+        gc_drain(&mut early, files);
+    }
+    gc_finish_reusing(early, inputs, reuse)
 }
 
 /// Stage 3 of the staged gc, after `resolve_finish`: apply the roots only
@@ -894,6 +787,13 @@ pub fn collect_after_resolve<'link>(
 pub fn gc_finish<'link>(
     early: GcEarly<'link>,
     inputs: GcInputs<'_, 'link>,
+) -> Option<Vec<MergeRoot>> {
+    gc_finish_reusing(early, inputs, None)
+}
+fn gc_finish_reusing<'link>(
+    early: GcEarly<'link>,
+    inputs: GcInputs<'_, 'link>,
+    reuse: Option<&bald_relink_reuse::Session>,
 ) -> Option<Vec<MergeRoot>> {
     let GcInputs {
         files,
@@ -979,6 +879,23 @@ pub fn gc_finish<'link>(
         rings,
         mut fdes,
     } = early;
+    if let Some(session) = reuse {
+        if let Some(group) = start_stop_edges {
+            fdes.groups.push(group);
+        }
+        incremental(
+            session,
+            files,
+            &pre,
+            &targets,
+            &rings,
+            &fdes,
+            &live,
+            &late_roots,
+        );
+        sweep_pre(&pre, &live, files, discarded);
+        return Some(merge_roots_from_pre(&pre, discarded));
+    }
     let mut changed = false;
     if let Some(group) = start_stop_edges.filter(|group| !group.fdes.is_empty()) {
         fdes.groups.push(group);
@@ -997,4 +914,70 @@ pub fn gc_finish<'link>(
     }
     sweep_pre(&pre, &live, files, discarded);
     Some(merge_roots_from_pre(&pre, discarded))
+}
+
+#[expect(clippy::too_many_arguments)]
+fn incremental(
+    session: &bald_relink_reuse::Session,
+    files: &[FileRef<'_>],
+    pre: &GcPre<'_>,
+    targets: &[&[GcTarget]],
+    rings: &[Vec<u32>],
+    fdes: &ArmedFdes,
+    live: &Live,
+    late: &[InputSectionId],
+) {
+    let mut starts = vec![0];
+    let mut ids = Vec::new();
+    let mut roots = Vec::new();
+    for (f, file) in files.iter().enumerate() {
+        for s in 0..file.sections.len() {
+            ids.push(bald_incremental_graph::identity(file.name.as_bytes(), s));
+            roots.push(live.get(InputSectionId::from_usize_unchecked(f, s)));
+        }
+        starts.push(ids.len());
+    }
+    let index = |s: InputSectionId| starts[s.file().index()] + s.section().index();
+    for &s in late {
+        roots[index(s)] = true;
+    }
+    let graph = GcGraphView::new(pre, targets, rings, files);
+    let mut edges = vec![Vec::new(); ids.len()];
+    for (f, file) in files.iter().enumerate() {
+        for s in 0..file.sections.len() {
+            let section = InputSectionId::from_usize_unchecked(f, s);
+            let (raw, target) = graph.section(section);
+            for edge in raw {
+                let to = match edge.target() {
+                    GcEdgeTarget::Global(i) => target.get(i).and_then(|t| t.section()),
+                    GcEdgeTarget::Local(s) => Some(InputSectionId::new(section.file(), s)),
+                };
+                if let Some(to) = to {
+                    edges[index(section)].push(index(to));
+                }
+            }
+            if let Some(&next) = rings[f].get(s)
+                && next != u32::MAX
+            {
+                edges[index(section)].push(starts[f] + next as usize);
+            }
+        }
+    }
+    for group in &fdes.groups {
+        for fde in &group.fdes {
+            for &target in
+                &group.lsdas[fde.lsda_start as usize..(fde.lsda_start + fde.lsda_len) as usize]
+            {
+                edges[index(fde.func)].push(index(target));
+            }
+        }
+    }
+    let result = bald_incremental_graph::solve(Some(session), "elf-gc-nodes", &ids, &edges, &roots);
+    for (f, file) in files.iter().enumerate() {
+        for s in 0..file.sections.len() {
+            if result.live[starts[f] + s] {
+                live.mark(InputSectionId::from_usize_unchecked(f, s));
+            }
+        }
+    }
 }

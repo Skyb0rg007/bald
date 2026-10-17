@@ -14,7 +14,6 @@ use bald_wasm_select::select::{
 use bald_wasm_wrap::wrap;
 use hashbrown::{HashMap, HashSet};
 use std::collections::BTreeMap;
-
 pub struct ResolvedInputs<'ctx, 'a> {
     pub archive_pool: Option<ArchivePool>,
     pub diagnostics: &'ctx bald_args_diagnostics::Diagnostics,
@@ -40,6 +39,7 @@ pub struct Resolved<'a> {
     pub duplicate_warnings: Vec<String>,
     pub extraction_rows: Vec<(String, String, String)>,
     pub lazy: Vec<Lazy<'a>>,
+    pub lto_rounds: Vec<bald_wasm_lto::replay::Round>,
     pub objects: Vec<Object<'a>>,
     pub roots: Vec<String>,
     pub shared_definitions: HashMap<String, usize>,
@@ -47,7 +47,6 @@ pub struct Resolved<'a> {
     /// The --wrap names wasm-ld wraps, in command-line order.
     pub wrapped: Vec<String>,
 }
-
 pub fn run<'ctx, 'a>(input: ResolvedInputs<'ctx, 'a>) -> Result<Option<Resolved<'a>>> {
     let ResolvedInputs {
         archive_pool,
@@ -178,7 +177,6 @@ pub fn run<'ctx, 'a>(input: ResolvedInputs<'ctx, 'a>) -> Result<Option<Resolved<
     // The name each selected member was selected for.
     let mut selected_for = vec![None; lazy.len()];
     let mut wraps = wrap::Wraps::default();
-
     let resolved = scoped(parse_pool.map(|pool| &**pool), |scope| {
         // Keep resolution on the caller while scoped jobs fill ordered slots.
         // Scope completion joins unused speculative work on every return path.
@@ -595,6 +593,7 @@ pub fn run<'ctx, 'a>(input: ResolvedInputs<'ctx, 'a>) -> Result<Option<Resolved<
         return Ok(None);
     };
     Ok(Some(Resolved {
+        lto_rounds: lto.rounds,
         stubs,
         active,
         archive_pool,
@@ -609,7 +608,6 @@ pub fn run<'ctx, 'a>(input: ResolvedInputs<'ctx, 'a>) -> Result<Option<Resolved<
         wrapped: wraps.wrapped,
     }))
 }
-
 struct Reorder<'x, 'a> {
     opts: &'x Options,
     objects: &'x mut Vec<Object<'a>>,
@@ -636,11 +634,9 @@ struct Reorder<'x, 'a> {
     unreached: &'x mut Vec<usize>,
     wrapped: &'x [String],
 }
-
 /// Names shared libraries define, each with the first library to define it,
 /// and where each library is among the inputs.
 type Shared<'x> = (&'x HashMap<String, usize>, &'x [(usize, usize, usize)]);
-
 /// What wasm-ld's load order replays, as archive resolution has it.
 struct Sources<'x, 'a> {
     opts: &'x Options,
@@ -659,7 +655,6 @@ struct Sources<'x, 'a> {
     shared: Shared<'x>,
     wrapped: &'x [String],
 }
-
 /// Replay wasm-ld's load order, with `generated` LTO objects last.
 fn replay(
     sources: &Sources<'_, '_>,
@@ -749,33 +744,35 @@ fn replay(
     for (name, &library) in shared.0 {
         libraries[library].1.extend(names.find(name));
     }
-    load_order::order(&load_order::Input {
-        eager,
-        positions,
-        definitions,
-        provider: &|id| match &providers.providers {
-            bald_archive_providers::IdProviders::Single(providers) => providers
-                .get(id)
-                .copied()
-                .filter(|&member| member != usize::MAX),
-            bald_archive_providers::IdProviders::Multiple(providers) => {
-                providers.get(id).and_then(|row| row.first().copied())
-            }
+    bald_wasm_load_order::reuse::order(
+        &load_order::Input {
+            eager,
+            positions,
+            definitions,
+            provider: &|id| match &providers.providers {
+                bald_archive_providers::IdProviders::Single(providers) => providers
+                    .get(id)
+                    .copied()
+                    .filter(|&member| member != usize::MAX),
+                bald_archive_providers::IdProviders::Multiple(providers) => {
+                    providers.get(id).and_then(|row| row.first().copied())
+                }
+            },
+            members,
+            symbols,
+            bitcode: &bitcode,
+            bitcode_positions,
+            bitcode_members,
+            selected_for,
+            roots: &roots,
+            generated,
+            active,
+            names: names.symbol_count() + spelled.map_or(0, |spelled| spelled.len()),
+            libraries: &libraries,
         },
-        members,
-        symbols,
-        bitcode: &bitcode,
-        bitcode_positions,
-        bitcode_members,
-        selected_for,
-        roots: &roots,
-        generated,
-        active,
-        names: names.symbol_count() + spelled.map_or(0, |spelled| spelled.len()),
-        libraries: &libraries,
-    })
+        opts.archive_order_reuse.as_deref(),
+    )
 }
-
 /// For each name that wasm-ld meets defined more than once, a bitcode file
 /// taking part, the file defining it first: an LTO input, or None for an
 /// object. Between equally weak definitions LTO keeps that one, as wasm-ld
@@ -797,7 +794,6 @@ fn first_met(sources: Sources<'_, '_>) -> (HashMap<String, Option<usize>>, load_
         .collect();
     (first, order)
 }
-
 /// Activate the selected members' objects wasm-ld extracts and deactivate
 /// the others.
 fn extract_as_wasm_ld(active: &mut [bool], members: &[Option<usize>], unreached: &[usize]) {
@@ -810,7 +806,6 @@ fn extract_as_wasm_ld(active: &mut [bool], members: &[Option<usize>], unreached:
         }
     }
 }
-
 /// Put the objects in the order wasm-ld lists them, with COMDATs selected in
 /// its parse order. Returns the old index of each object when the order
 /// changed.
@@ -939,7 +934,6 @@ fn wasm_ld_order(input: Reorder<'_, '_>) -> Option<Vec<usize>> {
     }
     Some(order.list)
 }
-
 /// Move the recorded definitions to the new object indices. When a name was
 /// defined twice, record them again in the new order instead, where equally
 /// strong ones keep the first; the recorded IDs make that a cheap replay.

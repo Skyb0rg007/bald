@@ -111,6 +111,37 @@ pub fn layout<'ctx, 'a>(input: MemoryInputs<'ctx, 'a>) -> Result<LaidOut<'ctx, '
             .unwrap_or(0);
         memory_end = align(memory_end, alignment)?;
         let start = memory_end;
+        // Ordinary segments depend on lengths and alignments, so body edits
+        // preserve their address plan. String pools retain their content proof.
+        if segment
+            .iter()
+            .all(|&(oi, di)| !objects[oi].data_strings[di] || strings.pool((oi, di)).is_none())
+        {
+            let shape: Vec<_> = segment
+                .iter()
+                .map(|&(oi, di)| {
+                    let d = &objects[oi].data[di];
+                    (1u64 << d.alignment(), d.bytes.len() as u64)
+                })
+                .collect();
+            let (end, addresses) = bald_layout_sequence::place(
+                opts.replan.as_deref(),
+                b"wasm-data",
+                memory_end,
+                &shape,
+            )?;
+            for (&(oi, di), address) in segment.iter().zip(addresses) {
+                data_addrs[oi][di] = Some(address);
+            }
+            memory_end = end;
+            if segment
+                .first()
+                .is_some_and(|&(oi, di)| objects[oi].data[di].tls)
+            {
+                tls_bounds = Some((start, memory_end, alignment));
+            }
+            continue;
+        }
         for &(i, di) in segment {
             let d = &objects[i].data[di];
             // Native string pools only admit segments carrying the string flag.

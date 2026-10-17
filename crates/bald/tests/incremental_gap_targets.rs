@@ -1,6 +1,5 @@
 //! The additional target paths must patch ordinary edits and agree with a
-//! scratch link. Code that the conservative PPC64 proof treats as opaque
-//! must still fall back, rather than silently retaining stale instructions.
+//! scratch link, including ordinary PPC64LE code edits.
 use std::path::Path;
 use std::process::{Command, Output};
 
@@ -66,30 +65,20 @@ fn link(dir: &Path, pe: bool, scratch: bool) -> String {
 
 #[test]
 fn additional_targets_patch_code_or_data_with_scratch_equivalence() {
-    for (triple, pe, opaque_code) in [
-        ("i386-linux-gnu", false, false),
-        ("aarch64_be-linux-gnu", false, false),
-        ("powerpc64le-linux-gnu", false, true),
-        ("i686-pc-windows-msvc", true, false),
+    for (triple, pe) in [
+        ("i386-linux-gnu", false),
+        ("aarch64_be-linux-gnu", false),
+        ("powerpc64le-linux-gnu", false),
+        ("i686-pc-windows-msvc", true),
     ] {
         let dir = tempfile::tempdir().unwrap();
         let dir = dir.path();
         compile(dir, triple, 11, 7);
         assert!(!link(dir, pe, false).contains("patch-link:"));
-        for (edit, (data, constant)) in [(12, 7), (13, 7), (11, 7), (11, 8), (11, 7)]
-            .into_iter()
-            .enumerate()
-        {
+        for (data, constant) in [(12, 7), (13, 7), (11, 7), (11, 8), (11, 7)] {
             compile(dir, triple, data, constant);
             let result = link(dir, pe, false);
-            if !opaque_code || edit < 3 {
-                assert!(result.contains("patch-link:"), "{triple}: {result}");
-            } else {
-                assert!(
-                    result.contains("fell back to full link"),
-                    "{triple}: {result}"
-                );
-            }
+            assert!(result.contains("patch-link:"), "{triple}: {result}");
             link(dir, pe, true);
             // PE timestamps are zero by default, so these in-place paths
             // have the same complete image, including base relocations.
@@ -161,6 +150,9 @@ fn writable_data_edits_preserve_elf_icf_but_candidate_edits_recompute_it() {
         compile(value, other);
         let result = link(false);
         assert_eq!(result.contains("patch-link:"), patch, "{result}");
+        if !patch {
+            assert!(result.contains("incremental replan:"), "{result}");
+        }
         link(true);
         assert_eq!(
             std::fs::read(dir.join("out")).unwrap(),

@@ -177,6 +177,7 @@ pub struct ScriptOptions<'a> {
 /// The groups mirror independent layout concerns and make phase dependencies
 /// explicit without adding indirection or changing ownership.
 pub struct Options<'a> {
+    pub stats: bool,
     pub target: TargetOptions,
     pub image: ImageOptions<'a>,
     pub sections: SectionOptions<'a>,

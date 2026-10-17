@@ -1,0 +1,10 @@
+[package]
+name = "bald-layout-sequence"
+version.workspace = true
+edition.workspace = true
+[dependencies]
+anyhow.workspace = true
+bald-arithmetic = { path = "../bald-arithmetic" }
+bald-relink-reuse = { path = "../bald-relink-reuse" }
+[lints]
+workspace = true

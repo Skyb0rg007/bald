@@ -83,6 +83,15 @@ pub fn build(
     demangle: bool,
     discard_locals: bool,
 ) -> Result<Vec<u8>> {
+    build_reusing(objects, platform_version, demangle, discard_locals, None)
+}
+pub fn build_reusing(
+    objects: &mut [MachoObject],
+    platform_version: (u32, u32, u32),
+    demangle: bool,
+    discard_locals: bool,
+    reuse: Option<&bald_relink_reuse::Session>,
+) -> Result<Vec<u8>> {
     validate_id_capacities(objects)?;
     let arch = validate_architecture(
         objects
@@ -120,6 +129,7 @@ pub fn build(
         &mut layout.out,
         &layout.out_number,
         &sym_map,
+        reuse,
     )?;
     bald_macho_rel_support::eh_frame::extern_eh_frame_pairs(
         arch,

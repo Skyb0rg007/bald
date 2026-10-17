@@ -143,6 +143,10 @@ fn resource_usage() -> ResourceUsage {
 }
 
 impl Timer {
+    pub fn prints_stats(&self) -> bool {
+        self.print
+    }
+
     pub fn new(
         print: bool,
         trace: bool,

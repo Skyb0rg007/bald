@@ -70,6 +70,12 @@ pub struct BuiltinLayout<'a, 'opts> {
 }
 
 pub fn layout(inputs: BuiltinLayout<'_, '_>) -> Result<()> {
+    layout_reusing(inputs, None)
+}
+pub fn layout_reusing(
+    inputs: BuiltinLayout<'_, '_>,
+    session: Option<&bald_relink_reuse::Session>,
+) -> Result<()> {
     let BuiltinLayout {
         outsecs,
         order,
@@ -291,50 +297,24 @@ pub fn layout(inputs: BuiltinLayout<'_, '_>) -> Result<()> {
             let mut wrote_writable = false;
             for &sec in &order[seg.first..=seg.last] {
                 let section = &mut outsecs[sec.index()];
-                if magic == Magic::NMagic && !wrote_writable && section.flags & SHF_WRITE != 0 {
-                    wrote_writable = true;
-                    let aligned = align_up(*vaddr, page);
-                    *off += aligned - *vaddr;
-                    *vaddr = aligned;
-                }
-                // A `.tbss` takes no room, so it neither ends nor starts a run.
-                if section.flags & SHF_TLS != 0 && section.is_nobits() {
-                    section.addr = align_up(*vaddr, section.align);
-                    section.lma = section.addr;
-                    section.offset = *off;
-                    continue;
-                }
-                // An empty one (a static `.got` that only anchors
-                // `_GLOBAL_OFFSET_TABLE_`) starts no run either, as the
-                // program-header count planned.
-                let this_relro =
-                    relro_enabled && in_relro(section, now) && (section.size > 0 || prev_relro);
-                if prev_relro && !this_relro {
-                    let aligned = align_up(*vaddr, page);
-                    *off += aligned - *vaddr;
-                    *vaddr = aligned;
-                    *relro_end = *vaddr;
-                }
-                prev_relro = this_relro;
-                let pad = align_up(*vaddr, section.align) - *vaddr;
-                *vaddr += pad;
-                section.addr = *vaddr;
-                section.lma = *vaddr;
-                if section.is_nobits() {
-                    section.offset = *off;
-                } else {
-                    // Contents after a NOBITS section in the same segment (an
-                    // INSERT AFTER .bss) still sit at the offset their address
-                    // maps from; the bytes it skipped are zeros in the file.
-                    *off = (*off + pad).max(seg_off + (*vaddr - seg_vaddr));
-                    section.offset = *off;
-                    *off += section.size;
-                }
-                *vaddr += section.size;
-                if this_relro {
-                    relro_start.get_or_insert(section.addr);
-                    *relro_end = *vaddr;
-                }
+                let relro = relro_enabled && in_relro(section, now);
+                bald_layout_builtin_step::place(
+                    bald_layout_builtin_step::Step {
+                        section,
+                        magic,
+                        page,
+                        relro,
+                        segment_address: seg_vaddr,
+                        segment_offset: seg_off,
+                        address: vaddr,
+                        offset: off,
+                        relro_start,
+                        relro_end,
+                        previous_relro: &mut prev_relro,
+                        wrote_writable: &mut wrote_writable,
+                    },
+                    session,
+                );
             }
             // A terminal RELRO run still protects a whole page. Map its
             // padding even without a following writable section: otherwise

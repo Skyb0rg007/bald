@@ -1,5 +1,5 @@
 //! One automatic-export predicate shared by GC, safe ICF and export emission.
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Debug, Default)]
 pub struct AutoExportFilter<'a> {
     pub symbols: &'a [String],
     pub libraries: &'a [String],

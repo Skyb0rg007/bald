@@ -1,0 +1,247 @@
+//! The input/definition sections and output regions this object's relocation
+//! stream can observe, including COMDAT twins and ELFv1 descriptors.
+use bald_input_types::InputSectionId;
+use bald_output_apply_types::{Job, RelocationLayout};
+use bald_relink_reuse::Key;
+use bald_resolve_types::{Definition, Resolution};
+use std::collections::BTreeSet;
+pub struct Scope {
+    pub file: usize,
+    pub section: InputSectionId,
+    pub symbols: BTreeSet<usize>,
+    pub sections: BTreeSet<InputSectionId>,
+    pub outputs: BTreeSet<usize>,
+    pub globals: BTreeSet<usize>,
+    pub metadata: [u8; 16],
+}
+impl Scope {
+    pub fn new(l: RelocationLayout<'_, '_>, r: &Resolution<'_>, job: &Job) -> Option<Self> {
+        let file = job.section.file().index();
+        let object = l.files.get(file)?;
+        let mut scope = Self {
+            file,
+            section: job.section,
+            symbols: BTreeSet::new(),
+            sections: BTreeSet::new(),
+            outputs: BTreeSet::new(),
+            globals: BTreeSet::new(),
+            metadata: [0; 16],
+        };
+        scope.sections.insert(job.section);
+        for rela in object.relas_for(job.section.section().index()).ok()? {
+            scope.symbols.insert(rela.sym() as usize);
+        }
+        if let Some(flip) = l.x86_jump_flips.get(&job.section) {
+            scope.symbols.insert((flip.target_info >> 32) as usize);
+        }
+        if l.arch == bald_elf_types::Arch::Sparc64
+            && let Some(i) = object
+                .symbols
+                .iter()
+                .position(|s| object.sym_name(s) == b"__tls_get_addr")
+        {
+            scope.symbols.insert(i);
+        }
+        // PPC32 inline PLT arithmetic reads the object's .got2 placement.
+        if let Some(i) = object
+            .sections
+            .iter()
+            .position(|s| object.section_name(s) == b".got2")
+        {
+            scope
+                .sections
+                .insert(InputSectionId::from_usize_unchecked(file, i));
+        }
+        for &symbol in &scope.symbols {
+            if let Some(section) = object.sym_real_section(symbol) {
+                scope
+                    .sections
+                    .insert(InputSectionId::from_usize_unchecked(file, section.index()));
+            }
+            if let Some(index) = symbol.checked_sub(object.first_global) {
+                let global = *r.file_globals.get(file)?.get(index)?;
+                scope.globals.insert(global.index());
+                if let Definition::Section(def) = r.globals.get(global.index())?.def
+                    && let Some(section) = l
+                        .files
+                        .get(def.file.index())?
+                        .sym_real_section(def.sym.index())
+                {
+                    scope
+                        .sections
+                        .insert(InputSectionId::new(def.file, section));
+                }
+            }
+        }
+        let mut special = Key::default();
+        let merge_layout = bald_output_apply_merge::MergeLayout {
+            placements: l.placements,
+            merge: l.merge,
+            outsecs: l.outsecs,
+        };
+        let mut merge =
+            bald_output_apply_merge::MergeState::<false>::new(job, object, &merge_layout);
+        for rela in object.relas_for(job.section.section().index()).ok()? {
+            for off in [rela.r_offset, l.deletions.remap(job.section, rela.r_offset)] {
+                special.optional(l.veneer_route.get_at(job.addr.checked_add(off)?, || {
+                    job.output.start() as u64 + off
+                }));
+            }
+            if l.deletions
+                .section(job.section)
+                .is_some_and(|d| d.erased(rela.r_offset))
+            {
+                continue;
+            }
+            let (symbol, addend) = match l
+                .x86_jump_flips
+                .get(&job.section)
+                .filter(|f| f.offset == rela.r_offset)
+            {
+                Some(f) => ((f.target_info >> 32) as usize, f.target_addend),
+                None => (rela.sym() as usize, rela.r_addend),
+            };
+            if *l.merge_sym.get(file)?.get(symbol)? {
+                // The applier resolves S+A through one current fragment. Other
+                // fragments may move without changing this transformation.
+                special.word(rela.r_offset);
+                // SAFETY: only this original immutable context reaches the
+                // cache; the validated merge marker identifies a mapped symbol.
+                special.word(
+                    unsafe { merge.resolve(job, object, &merge_layout, symbol, addend) }.ok()?,
+                );
+            }
+        }
+
+        if object.sections[job.section.section().index()].sh_flags & bald_elf_types::SHF_ALLOC == 0
+        {
+            let twins = l.debug_twins.get_or_init(|| {
+                bald_comdat_twins::twins(
+                    l.files,
+                    |o, i| {
+                        o.sections[i].sh_type == bald_elf_types::SHT_PROGBITS
+                            && o.sections[i].sh_flags & bald_elf_types::SHF_ALLOC == 0
+                    },
+                    |f, s| {
+                        l.placements[f]
+                            .get(s)
+                            .is_none_or(|p| p.out_sec == bald_layout_placement::DROPPED)
+                    },
+                )
+            });
+            let own: Vec<_> = scope.sections.iter().copied().collect();
+            for section in own {
+                special.word(section.section().get() as u64);
+                let twin = twins.get(&section);
+                special.word(u64::from(twin.is_some()));
+                if let Some(&twin) = twin {
+                    special.word(twin.file().get() as u64);
+                    special.word(twin.section().get() as u64);
+                    scope.sections.insert(twin);
+                }
+            }
+        }
+        if l.arch == bald_elf_types::Arch::Ppc64V1 {
+            let calls = bald_ppc64_calls::Calls::new(
+                r,
+                l.values,
+                l.global_flags,
+                l.shared,
+                l.outsecs,
+                None,
+                true,
+            )
+            .with_files(l.files);
+            for rela in object.relas_for(job.section.section().index()).ok()? {
+                if !matches!(
+                    rela.rtype(),
+                    bald_elf_ppc64::R_PPC64_REL24 | bald_elf_ppc64::R_PPC64_REL24_NOTOC
+                ) {
+                    continue;
+                }
+                // Match the call planner's actual cross-object descriptor read.
+                // Errors are deliberately re-evaluated by the current applier.
+                special.optional(
+                    calls
+                        .code_address(file, object, rela.sym() as usize, rela.r_addend)
+                        .ok()?,
+                );
+            }
+        }
+        if l.arch.is_ppc64() {
+            for (i, output) in l.outsecs.iter().enumerate() {
+                if matches!(output.name.as_ref(), b".igot" | b".iplt") {
+                    scope.outputs.insert(i);
+                }
+            }
+        }
+        for &section in &scope.sections {
+            let placement = l
+                .placements
+                .get(section.file().index())?
+                .get(section.section().index())?;
+            if let Some(output) = placement.out_sec.output_section() {
+                scope.outputs.insert(output.index());
+            }
+            if placement.out_sec == bald_layout_placement::MERGE_SEC {
+                let map = placement.merge_map().index();
+                scope.outputs.insert(l.merge.get(map)?.outsec.index());
+            }
+        }
+        if let Some(output) = l.dynamic.and_then(|d| d.plt_sec) {
+            scope.outputs.insert(output.index());
+        }
+        let mut metadata = Key::default();
+        metadata.bytes(b"elf-object-dependencies-v3");
+        metadata.bytes(&special.finish());
+        metadata.word(file as u64);
+        metadata.word(object.e_machine as u64);
+        metadata.word(object.e_flags as u64);
+        metadata.word(u64::from(object.elf32));
+        metadata.word(u64::from(object.big_endian));
+        for &index in &scope.symbols {
+            let symbol = object.symbols.get(index)?;
+            metadata.word(index as u64);
+            metadata.bytes(object.sym_name(symbol));
+            for word in [
+                symbol.st_value,
+                symbol.st_size,
+                symbol.st_info as u64,
+                symbol.st_other as u64,
+                symbol.st_shndx as u64,
+            ] {
+                metadata.word(word);
+            }
+            metadata.optional(object.sym_real_section(index).map(|s| s.index() as u64));
+        }
+        for section in &scope.sections {
+            let object = l.files.get(section.file().index())?;
+            let index = section.section().index();
+            metadata.word(section.file().get() as u64);
+            metadata.word(section.section().get() as u64);
+            let section = object.sections.get(index)?;
+            metadata.bytes(object.section_name(section));
+            for word in [
+                section.sh_type as u64,
+                section.sh_flags,
+                section.sh_size,
+                section.sh_addralign,
+            ] {
+                metadata.word(word);
+            }
+        }
+        for &index in &scope.globals {
+            if let Definition::Section(symbol) = r.globals.get(index)?.def {
+                let object = l.files.get(symbol.file.index())?;
+                metadata.bytes(bytemuck::bytes_of(object.symbols.get(symbol.sym.index())?));
+                metadata.optional(
+                    object
+                        .sym_real_section(symbol.sym.index())
+                        .map(|s| s.index() as u64),
+                );
+            }
+        }
+        scope.metadata = metadata.finish();
+        Some(scope)
+    }
+}

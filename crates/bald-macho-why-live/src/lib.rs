@@ -4,7 +4,7 @@
 
 use bald_macho_ids::AtomId;
 use bald_macho_input::MachoObject;
-use bald_macho_live::LiveSections;
+use bald_macho_live_state::LiveSections;
 
 /// The report for `wanted`, given liveness that recorded parents. A name
 /// nothing defines, or whose definition is dead, reports nothing.

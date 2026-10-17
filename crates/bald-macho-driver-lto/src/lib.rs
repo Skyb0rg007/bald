@@ -4,7 +4,7 @@ use anyhow::{Context, Result};
 use bald_input_load::{InputContext, mmap_input};
 use bald_llvm_lto::native::{NativeInput, NativeLink};
 use bald_llvm_lto::{ModuleSymbolKind, Session};
-use bald_macho_driver_archive::extract_archive_members;
+use bald_macho_driver_archive::extract_archive_members_cached;
 use bald_macho_driver_paths::default_lto_library;
 use bald_macho_input as macho_input;
 use bald_macho_load_types::{LoadRequest, LoadedState};
@@ -60,7 +60,8 @@ pub fn run_lto<'link>(
         select_bitcode_archive_members(state, roots, &lto)?;
         let native_count = state.objects.len();
         if state.bitcode.is_empty() {
-            state.archive_members = extract_archive_members(
+            state.archive_members = extract_archive_members_cached(
+                input_context.cache_read(),
                 &mut state.objects,
                 std::mem::take(&mut state.archive_members),
                 request.why_load,
@@ -185,7 +186,8 @@ pub fn run_lto<'link>(
             );
         }
         let generated_end = state.objects.len();
-        state.archive_members = extract_archive_members(
+        state.archive_members = extract_archive_members_cached(
+            input_context.cache_read(),
             &mut state.objects,
             std::mem::take(&mut state.archive_members),
             request.why_load,

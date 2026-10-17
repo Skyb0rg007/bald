@@ -852,6 +852,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-elf-absolute-assignments"
+version = "0.1.0"
+dependencies = [
+ "bald-input-types",
+ "bald-resolve-types",
+ "bald-script-expr",
+ "bald-script-rejected",
+ "bald-script-sections",
+ "rustc-hash",
+]
+
+[[package]]
 name = "bald-elf-arch-dynamic"
 version = "0.1.0"
 dependencies = [
@@ -890,6 +902,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-elf-archive-patch",
+ "bald-elf-archive-reuse",
  "bald-elf-driver-inputs",
  "bald-elf-driver-state",
  "bald-elf-reports",
@@ -909,6 +922,20 @@ dependencies = [
  "bald-resolve-scan-order",
  "bald-timing",
  "rayon",
+]
+
+[[package]]
+name = "bald-elf-archive-reuse"
+version = "0.1.0"
+dependencies = [
+ "bald-input-cache-state",
+ "bald-input-storage",
+ "bald-input-types",
+ "bald-relink-reuse",
+ "bald-resolve-extract-types",
+ "bytemuck",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -1100,6 +1127,7 @@ dependencies = [
  "bald-elf-link-options",
  "bald-elf-memory",
  "bald-elf-post",
+ "bald-elf-replan",
  "bald-elf-reports",
  "bald-elf-section-edits",
  "bald-elf-types",
@@ -1139,6 +1167,7 @@ dependencies = [
  "bald-pool-topology",
  "bald-process-lifetime",
  "bald-relative-report",
+ "bald-relink-reuse",
  "bald-resolve-comdat",
  "bald-resolve-run",
  "bald-resolve-shards",
@@ -1158,8 +1187,10 @@ dependencies = [
  "bald-args-diagnostics",
  "bald-args-elf",
  "bald-dynamic",
+ "bald-elf-absolute-assignments",
  "bald-elf-common-policy",
  "bald-elf-driver-inputs",
+ "bald-elf-gc-reuse",
  "bald-elf-reports",
  "bald-elf-section-edits",
  "bald-elf-types",
@@ -1169,6 +1200,7 @@ dependencies = [
  "bald-gc-why-live",
  "bald-icf",
  "bald-icf-types",
+ "bald-input-cache-state",
  "bald-input-load",
  "bald-input-types",
  "bald-join",
@@ -1184,6 +1216,7 @@ dependencies = [
  "bald-layout-merge-types",
  "bald-layout-placement",
  "bald-output-io",
+ "bald-relink-reuse",
  "bald-resolve-run",
  "bald-resolve-shards",
  "bald-resolve-types",
@@ -1195,6 +1228,20 @@ dependencies = [
  "bald-version-script",
  "rayon",
  "rustc-hash",
+]
+
+[[package]]
+name = "bald-elf-gc-reuse"
+version = "0.1.0"
+dependencies = [
+ "bald-input-cache-state",
+ "bald-input-types",
+ "bald-layout-merge-types",
+ "bald-relink-reuse",
+ "bald-resolve-types",
+ "bytemuck",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -1280,6 +1327,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-elf-partial-reuse"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-elf-abi",
+ "bald-relink-reuse",
+ "bytemuck",
+]
+
+[[package]]
 name = "bald-elf-post"
 version = "0.1.0"
 dependencies = [
@@ -1290,14 +1347,17 @@ dependencies = [
  "bald-debug-compress",
  "bald-elf-section-table",
  "bald-elf-types",
+ "bald-input-cache-state",
  "bald-input-decompress",
  "bald-output-debug-names",
  "bald-output-debug-split",
  "bald-output-gdb-index",
  "bald-output-gdb-inputs",
+ "bald-output-gdb-reuse",
  "bald-output-io",
  "bald-output-patch",
  "bald-output-populate",
+ "bald-relink-reuse",
  "bald-symbol-pattern",
  "memmap2",
 ]
@@ -1387,6 +1447,16 @@ name = "bald-elf-relr"
 version = "0.1.0"
 
 [[package]]
+name = "bald-elf-replan"
+version = "0.1.0"
+dependencies = [
+ "bald-elf-reuse",
+ "bald-error",
+ "bald-output",
+ "bald-output-unmap",
+]
+
+[[package]]
 name = "bald-elf-reports"
 version = "0.1.0"
 dependencies = [
@@ -1403,6 +1473,27 @@ dependencies = [
  "bald-symbol-pattern",
  "rayon",
  "rustc-hash",
+]
+
+[[package]]
+name = "bald-elf-reuse"
+version = "0.1.0"
+dependencies = [
+ "bald-comdat-twins",
+ "bald-elf-ppc64",
+ "bald-elf-types",
+ "bald-input-cache-state",
+ "bald-input-types",
+ "bald-layout-placement",
+ "bald-layout-types",
+ "bald-output-apply-merge",
+ "bald-output-apply-routing",
+ "bald-output-apply-types",
+ "bald-ppc64-calls",
+ "bald-relink-reuse",
+ "bald-reloc",
+ "bald-resolve-types",
+ "bytemuck",
 ]
 
 [[package]]
@@ -1543,6 +1634,7 @@ version = "0.1.0"
 dependencies = [
  "bald-input-cache-patch",
  "bald-input-name",
+ "bald-relink-reason",
 ]
 
 [[package]]
@@ -1581,10 +1673,13 @@ dependencies = [
  "bald-gc-edges",
  "bald-gc-pre",
  "bald-gc-start-stop",
+ "bald-gc-state",
+ "bald-incremental-graph",
  "bald-input-storage",
  "bald-input-types",
  "bald-layout-merge-types",
  "bald-parallel-write",
+ "bald-relink-reuse",
  "bald-resolve-shards",
  "bald-resolve-types",
  "bald-script-sections",
@@ -1624,6 +1719,17 @@ dependencies = [
  "bald-input-types",
  "bald-parallel-write",
  "bald-resolve-types",
+ "rayon",
+]
+
+[[package]]
+name = "bald-gc-state"
+version = "0.1.0"
+dependencies = [
+ "bald-gc-pre",
+ "bald-input-types",
+ "bald-layout-merge-types",
+ "bald-parallel-write",
  "rayon",
 ]
 
@@ -1713,9 +1819,11 @@ dependencies = [
  "bald-elf-types",
  "bald-icf-candidates",
  "bald-icf-refine",
+ "bald-icf-reuse",
  "bald-icf-types",
  "bald-input-types",
  "bald-layout-dyn-common",
+ "bald-relink-reuse",
  "bald-resolve-types",
  "rayon",
  "rustc-hash",
@@ -1744,9 +1852,15 @@ dependencies = [
 name = "bald-icf-partition"
 version = "0.1.0"
 dependencies = [
+ "bald-env",
+ "bald-input-cache-state",
+ "bald-input-storage",
  "bald-parallel-write",
+ "bald-relink-reuse",
  "rayon",
  "rustc-hash",
+ "serde_json",
+ "tempfile",
 ]
 
 [[package]]
@@ -1759,6 +1873,7 @@ dependencies = [
  "bald-icf-relocations",
  "bald-icf-types",
  "bald-input-types",
+ "bald-relink-reuse",
 ]
 
 [[package]]
@@ -1781,6 +1896,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-icf-reuse"
+version = "0.1.0"
+dependencies = [
+ "bald-elf-types",
+ "bald-icf-types",
+ "bald-input-types",
+ "bald-relink-reuse",
+ "bald-resolve-types",
+ "bytemuck",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "bald-icf-types"
 version = "0.1.0"
 dependencies = [
@@ -1793,6 +1922,15 @@ dependencies = [
 [[package]]
 name = "bald-id"
 version = "0.1.0"
+
+[[package]]
+name = "bald-incremental-graph"
+version = "0.1.0"
+dependencies = [
+ "bald-relink-reuse",
+ "serde",
+ "serde_json",
+]
 
 [[package]]
 name = "bald-input"
@@ -2021,6 +2159,7 @@ dependencies = [
  "bald-eh-frame-read",
  "bald-elf-abi",
  "bald-elf-crel",
+ "bald-elf-ppc64",
  "bald-elf-types",
  "bald-elf64-view",
  "bald-input-types",
@@ -2370,6 +2509,7 @@ dependencies = [
  "bald-elf-abi",
  "bald-elf-types",
  "bald-folded-sections",
+ "bald-input-cache-state",
  "bald-input-storage",
  "bald-input-types",
  "bald-layout-assign-finish",
@@ -2386,6 +2526,7 @@ dependencies = [
  "bald-layout-script-merge",
  "bald-layout-types",
  "bald-performance-policy",
+ "bald-relink-reuse",
  "bald-resolve-types",
  "bald-script-expr",
  "bald-version-script",
@@ -2489,6 +2630,7 @@ dependencies = [
  "bald-layout-bin-names",
  "bald-layout-bin-script",
  "bald-layout-bin-types",
+ "bald-layout-builtin-reuse",
  "bald-layout-builtin-segments",
  "bald-layout-control",
  "bald-layout-dyn",
@@ -2504,6 +2646,7 @@ dependencies = [
  "bald-layout-segments",
  "bald-layout-types",
  "bald-layout-user-placement",
+ "bald-relink-reuse",
  "bald-resolve-types",
  "bald-script-expr",
  "bald-script-sections",
@@ -2914,6 +3057,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-layout-builtin-reuse"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-layout-builtin-segments",
+ "bald-layout-placement",
+ "bald-relink-reuse",
+ "serde_json",
+]
+
+[[package]]
 name = "bald-layout-builtin-segments"
 version = "0.1.0"
 dependencies = [
@@ -2922,11 +3076,24 @@ dependencies = [
  "bald-arithmetic",
  "bald-elf-types",
  "bald-error",
+ "bald-layout-builtin-step",
  "bald-layout-control",
  "bald-layout-merge-types",
  "bald-layout-placement",
  "bald-layout-user-placement",
+ "bald-relink-reuse",
  "bald-script-decls",
+]
+
+[[package]]
+name = "bald-layout-builtin-step"
+version = "0.1.0"
+dependencies = [
+ "bald-args-elf",
+ "bald-arithmetic",
+ "bald-elf-types",
+ "bald-layout-merge-types",
+ "bald-relink-reuse",
 ]
 
 [[package]]
@@ -3508,6 +3675,7 @@ dependencies = [
  "bald-layout-script-state",
  "bald-layout-script-types",
  "bald-layout-script-walk",
+ "bald-relink-reuse",
  "bald-script-expr",
  "bald-script-sections",
  "rustc-hash",
@@ -3531,6 +3699,7 @@ dependencies = [
  "bald-layout-script-state",
  "bald-layout-script-types",
  "bald-layout-script-walk",
+ "bald-relink-reuse",
  "bald-resolve-types",
  "bald-script-expr",
  "bald-script-sections",
@@ -3576,6 +3745,7 @@ dependencies = [
  "bald-layout-placement",
  "bald-layout-script-bounds",
  "bald-layout-script-types",
+ "bald-relink-reuse",
  "bald-resolve-types",
  "bald-script-expr",
  "bald-script-sections",
@@ -3612,6 +3782,7 @@ dependencies = [
  "bald-layout-script-segments",
  "bald-layout-script-state",
  "bald-layout-script-types",
+ "bald-script-eval-reuse",
  "bald-script-expr",
  "bald-script-rejected",
  "bald-script-sections",
@@ -3636,6 +3807,15 @@ dependencies = [
  "bald-layout-script-types",
  "bald-layout-types",
  "bald-script-sections",
+]
+
+[[package]]
+name = "bald-layout-sequence"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-arithmetic",
+ "bald-relink-reuse",
 ]
 
 [[package]]
@@ -4019,6 +4199,7 @@ dependencies = [
  "bald-macho-ids",
  "bald-macho-input",
  "bald-macho-live",
+ "bald-macho-live-state",
  "bald-macho-names",
  "bald-macho-types",
  "rayon",
@@ -4049,6 +4230,7 @@ dependencies = [
  "bald-macho-names",
  "bald-macho-types",
  "bald-ragged-table",
+ "bald-relink-reuse",
  "bald-symbol-pattern",
  "bytemuck",
  "rustc-hash",
@@ -4072,6 +4254,7 @@ dependencies = [
  "bald-macho-input",
  "bald-macho-link-synthetics",
  "bald-macho-live",
+ "bald-macho-live-state",
  "bald-macho-names",
  "bald-macho-types",
  "rayon",
@@ -4119,6 +4302,8 @@ dependencies = [
  "bald-output-retain",
  "bald-output-stage",
  "bald-relink-artifact",
+ "bald-relink-reason",
+ "bald-relink-reuse",
  "bald-timing",
  "rayon",
  "rustc-hash",
@@ -4134,6 +4319,7 @@ dependencies = [
  "bald-archive-providers",
  "bald-error",
  "bald-input-archive",
+ "bald-input-cache-state",
  "bald-input-load",
  "bald-input-storage",
  "bald-llvm-lto",
@@ -4141,8 +4327,10 @@ dependencies = [
  "bald-macho-load-types",
  "bald-macho-names",
  "bald-performance-policy",
+ "bald-relink-reuse",
  "rayon",
  "rustc-hash",
+ "serde_json",
 ]
 
 [[package]]
@@ -4249,6 +4437,7 @@ dependencies = [
  "bald-macho-chain-encoding",
  "bald-macho-ids",
  "bald-macho-types",
+ "bald-relink-reuse",
  "rayon",
 ]
 
@@ -4336,6 +4525,7 @@ dependencies = [
  "bald-macho-link-synthetics",
  "bald-macho-names",
  "bald-macho-thunks",
+ "bald-relink-reuse",
  "rayon",
  "rustc-hash",
 ]
@@ -4398,14 +4588,25 @@ dependencies = [
  "bald-macho-names",
  "bald-macho-reloc",
  "bald-macho-reloc-target",
+ "bald-macho-replan-key",
  "bald-macho-thunks",
  "bald-macho-types",
  "bald-macho-unwind",
  "bald-macho-unwind-write",
  "bald-output-field",
  "bald-parallel-write",
+ "bald-relink-reuse",
  "rayon",
  "rustc-hash",
+]
+
+[[package]]
+name = "bald-macho-graph-key"
+version = "0.1.0"
+dependencies = [
+ "bald-macho-input",
+ "bald-relink-reuse",
+ "bytemuck",
 ]
 
 [[package]]
@@ -4413,10 +4614,14 @@ name = "bald-macho-icf"
 version = "0.1.0"
 dependencies = [
  "bald-macho-atoms",
+ "bald-macho-graph-key",
  "bald-macho-icf-candidates",
  "bald-macho-icf-refine",
+ "bald-macho-ids",
  "bald-macho-input",
  "bald-macho-names",
+ "bald-relink-reuse",
+ "serde_json",
 ]
 
 [[package]]
@@ -4443,6 +4648,7 @@ dependencies = [
  "bald-macho-icf-types",
  "bald-macho-ids",
  "bald-macho-input",
+ "bald-relink-reuse",
 ]
 
 [[package]]
@@ -4494,6 +4700,7 @@ dependencies = [
  "bald-output-io",
  "bald-output-retain",
  "bald-performance-policy",
+ "bald-relink-reason",
  "memmap2",
  "rayon",
  "rustc-hash",
@@ -4627,6 +4834,7 @@ dependencies = [
  "bald-macho-patch-snapshot",
  "bald-macho-reloc-target",
  "bald-macho-types",
+ "bald-relink-reason",
  "rayon",
  "rustc-hash",
 ]
@@ -4715,11 +4923,15 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-arithmetic",
+ "bald-layout-sequence",
  "bald-macho-core",
  "bald-macho-dylib",
  "bald-macho-ids",
  "bald-macho-input",
  "bald-macho-types",
+ "bald-relink-reuse",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -4825,12 +5037,28 @@ name = "bald-macho-live"
 version = "0.1.0"
 dependencies = [
  "bald-eh-frame-read",
+ "bald-incremental-graph",
  "bald-macho-ids",
  "bald-macho-input",
+ "bald-macho-live-state",
  "bald-macho-names",
  "bald-macho-types",
  "bald-ragged-table",
+ "bald-relink-reuse",
  "rayon",
+]
+
+[[package]]
+name = "bald-macho-live-state"
+version = "0.1.0"
+dependencies = [
+ "bald-macho-ids",
+ "bald-macho-input",
+ "bald-macho-names",
+ "bald-ragged-table",
+ "bald-relink-reuse",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -4886,6 +5114,15 @@ dependencies = [
  "bald-name-table",
  "cpp_demangle",
  "hashbrown 0.15.5",
+]
+
+[[package]]
+name = "bald-macho-partial-reuse"
+version = "0.1.0"
+dependencies = [
+ "bald-macho-types",
+ "bald-relink-reuse",
+ "bytemuck",
 ]
 
 [[package]]
@@ -4947,15 +5184,19 @@ dependencies = [
  "bald-macho-dylib",
  "bald-macho-dylib-plan",
  "bald-macho-eh-prune",
+ "bald-macho-graph-key",
  "bald-macho-icf",
  "bald-macho-ids",
  "bald-macho-input",
  "bald-macho-link-synthetics",
  "bald-macho-literal-fold",
  "bald-macho-live",
+ "bald-macho-live-state",
  "bald-macho-names",
+ "bald-macho-symbol-plan",
  "bald-macho-types",
  "bald-macho-why-live",
+ "bald-relink-reuse",
  "rayon",
  "rustc-hash",
 ]
@@ -4983,10 +5224,12 @@ dependencies = [
  "bald-macho-ids",
  "bald-macho-input",
  "bald-macho-literal-fold",
+ "bald-macho-partial-reuse",
  "bald-macho-rel-support",
  "bald-macho-rel-symbols",
  "bald-macho-types",
  "bald-ragged-table",
+ "bald-relink-reuse",
  "rustc-hash",
 ]
 
@@ -5054,6 +5297,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-macho-replan-key"
+version = "0.1.0"
+dependencies = [
+ "bald-macho-core",
+ "bald-macho-ids",
+ "bald-macho-reloc",
+ "bald-macho-reloc-target",
+ "bald-macho-types",
+ "bald-relink-reuse",
+ "bytemuck",
+]
+
+[[package]]
 name = "bald-macho-sign"
 version = "0.1.0"
 dependencies = [
@@ -5072,6 +5328,27 @@ dependencies = [
  "bald-parallel-write",
  "rayon",
  "rustc-hash",
+]
+
+[[package]]
+name = "bald-macho-symbol-plan"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-macho-aliases",
+ "bald-macho-core",
+ "bald-macho-ids",
+ "bald-macho-input",
+ "bald-macho-link-synthetics",
+ "bald-macho-live",
+ "bald-macho-live-state",
+ "bald-macho-names",
+ "bald-macho-types",
+ "bald-relink-reuse",
+ "bytemuck",
+ "rayon",
+ "rustc-hash",
+ "serde_json",
 ]
 
 [[package]]
@@ -5129,6 +5406,7 @@ dependencies = [
  "bald-macho-ids",
  "bald-macho-input",
  "bald-macho-live",
+ "bald-macho-live-state",
 ]
 
 [[package]]
@@ -5293,6 +5571,7 @@ dependencies = [
  "bald-arithmetic",
  "bald-cache-metadata-types",
  "bald-elf-abi",
+ "bald-elf-reuse",
  "bald-elf-types",
  "bald-error",
  "bald-input-cache-io",
@@ -5312,6 +5591,7 @@ dependencies = [
  "bald-output-content",
  "bald-output-digest",
  "bald-output-dyn",
+ "bald-output-header-layout",
  "bald-output-image-edits",
  "bald-output-io",
  "bald-output-patch",
@@ -5743,6 +6023,7 @@ dependencies = [
  "anyhow",
  "bald-elf-arm",
  "bald-elf-code-fill",
+ "bald-elf-reuse",
  "bald-elf-types",
  "bald-error",
  "bald-folded-sections",
@@ -5967,6 +6248,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-output-gdb-reuse"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-output-gdb-index",
+ "bald-output-gdb-inputs",
+ "bald-relink-reuse",
+]
+
+[[package]]
 name = "bald-output-gdb-symbols"
 version = "0.1.0"
 dependencies = [
@@ -5978,6 +6269,15 @@ dependencies = [
  "hashbrown 0.15.5",
  "rayon",
  "rustc-hash",
+]
+
+[[package]]
+name = "bald-output-header-layout"
+version = "0.1.0"
+dependencies = [
+ "bald-elf-types",
+ "bald-layout-types",
+ "bald-output-patch",
 ]
 
 [[package]]
@@ -6163,6 +6463,7 @@ dependencies = [
  "bald-elf-byteorder",
  "bald-elf-code-fill",
  "bald-elf-types",
+ "bald-input-cache-state",
  "bald-input-storage",
  "bald-input-types",
  "bald-layout-bin-types",
@@ -6176,6 +6477,7 @@ dependencies = [
  "bald-output-rel-compress",
  "bald-output-rel-metadata",
  "bald-output-rel-plan",
+ "bald-relink-reuse",
  "bald-resolve-types",
  "bald-script-sections",
  "bytemuck",
@@ -6225,6 +6527,7 @@ dependencies = [
  "anyhow",
  "bald-comdat-twins",
  "bald-elf-abi",
+ "bald-elf-partial-reuse",
  "bald-elf-ppc32",
  "bald-elf-types",
  "bald-icf-relocations",
@@ -6236,6 +6539,7 @@ dependencies = [
  "bald-layout-script-state",
  "bald-layout-types",
  "bald-output-rel-metadata",
+ "bald-relink-reuse",
  "bald-resolve-types",
  "bald-script-expr",
  "bald-script-rejected",
@@ -6250,6 +6554,8 @@ dependencies = [
  "bald-input-cache-io",
  "bald-input-name",
  "libc",
+ "memmap2",
+ "tempfile",
 ]
 
 [[package]]
@@ -6655,8 +6961,8 @@ dependencies = [
  "bald-output-io",
  "bald-pe-driver-finish",
  "bald-pe-driver-load",
- "bald-pe-driver-relink",
  "bald-pe-driver-types",
+ "bald-pe-relink-artifact",
  "bald-pool",
  "bald-timing",
  "rayon",
@@ -6679,10 +6985,12 @@ dependencies = [
  "bald-coff",
  "bald-coff-archive",
  "bald-coff-types",
+ "bald-input-cache-state",
  "bald-pe-driver-lto",
  "bald-pe-extract-load",
  "bald-pe-extract-traverse",
  "bald-pe-extract-types",
+ "bald-pe-extraction-reuse",
  "rustc-hash",
 ]
 
@@ -6720,6 +7028,7 @@ dependencies = [
  "bald-pe-write-link",
  "bald-pe-write-plan",
  "bald-pe-write-types",
+ "bald-relink-reuse",
  "bald-response",
  "bald-timing",
  "rayon",
@@ -6826,14 +7135,15 @@ dependencies = [
  "bald-pe-incr",
  "bald-pe-incr-pdb",
  "bald-pe-incremental",
+ "bald-pe-relink-artifact",
  "bald-pe-relink-warnings",
  "bald-pe-write-plan",
  "bald-pool-policy",
+ "bald-relink-reason",
  "bald-timing",
  "memmap2",
  "rayon",
  "rustc-hash",
- "tempfile",
 ]
 
 [[package]]
@@ -6921,6 +7231,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-pe-extraction-reuse"
+version = "0.1.0"
+dependencies = [
+ "bald-coff",
+ "bald-coff-archive",
+ "bald-coff-types",
+ "bald-input-cache-state",
+ "bald-pe-driver-lto",
+ "bald-pe-extract-types",
+ "bald-relink-reuse",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "bald-pe-gnu-defaults"
 version = "0.1.0"
 dependencies = [
@@ -6961,6 +7286,7 @@ dependencies = [
  "bald-icf-partition",
  "bald-pe-icf-types",
  "bald-pe-write-types",
+ "bald-relink-reuse",
  "rustc-hash",
 ]
 
@@ -6995,13 +7321,16 @@ dependencies = [
  "bald-coff",
  "bald-coff-archive",
  "bald-coff-types",
+ "bald-layout-sequence",
  "bald-pe-directory-merge",
  "bald-pe-names",
+ "bald-pe-symbol-events",
  "bald-pe-write-headers",
  "bald-pe-write-plan",
  "bald-pe-write-prepare",
  "bald-pe-write-reloc",
  "bald-pe-write-types",
+ "bald-relink-reuse",
  "rayon",
  "rustc-hash",
 ]
@@ -7025,6 +7354,7 @@ dependencies = [
  "bald-pe-write-prepare",
  "bald-pe-write-reloc",
  "bald-pe-write-types",
+ "bald-relink-reuse",
  "rayon",
  "rustc-hash",
 ]
@@ -7041,10 +7371,12 @@ dependencies = [
  "bald-pe-comdat",
  "bald-pe-image-layout",
  "bald-pe-range-thunks",
+ "bald-pe-replan-field",
  "bald-pe-write-plan",
  "bald-pe-write-prepare",
  "bald-pe-write-reloc",
  "bald-pe-write-types",
+ "bald-relink-reuse",
  "rayon",
  "rustc-hash",
 ]
@@ -7106,6 +7438,7 @@ dependencies = [
  "bald-pe-write-plan",
  "bald-pe-write-reloc",
  "bald-pe-write-types",
+ "bald-relink-reason",
  "memmap2",
  "rustc-hash",
  "twox-hash",
@@ -7205,6 +7538,7 @@ dependencies = [
  "bald-pe-incr-record",
  "bald-pe-incr-state",
  "bald-pe-write-plan",
+ "bald-relink-reason",
  "rustc-hash",
 ]
 
@@ -7289,6 +7623,7 @@ dependencies = [
  "bald-pe-write-plan",
  "bald-pe-write-prepare",
  "bald-pe-write-types",
+ "bald-relink-reason",
  "rayon",
  "rustc-hash",
  "twox-hash",
@@ -7434,6 +7769,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-pe-relink-artifact"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-input-cache-io",
+ "bald-input-cache-state",
+ "bald-input-load",
+ "bald-output-io",
+ "bald-output-retain",
+ "bald-pe-driver-types",
+ "bald-relink-artifact",
+ "memmap2",
+ "tempfile",
+ "twox-hash",
+]
+
+[[package]]
 name = "bald-pe-relink-warnings"
 version = "0.1.0"
 dependencies = [
@@ -7442,6 +7794,15 @@ dependencies = [
  "bald-coff-types",
  "bald-input-cache-io",
  "tempfile",
+]
+
+[[package]]
+name = "bald-pe-replan-field"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-pe-write-reloc",
+ "bald-relink-reuse",
 ]
 
 [[package]]
@@ -7480,11 +7841,13 @@ dependencies = [
  "bald-coff",
  "bald-coff-archive",
  "bald-coff-types",
+ "bald-incremental-graph",
  "bald-pe-comdat",
  "bald-pe-export-request",
  "bald-pe-names",
  "bald-pe-write-plan",
  "bald-pe-write-types",
+ "bald-relink-reuse",
  "rayon",
  "rustc-hash",
 ]
@@ -7505,6 +7868,7 @@ dependencies = [
  "bald-pe-section-gc",
  "bald-pe-write-plan",
  "bald-pe-write-types",
+ "bald-relink-reuse",
  "rustc-hash",
 ]
 
@@ -7549,6 +7913,32 @@ dependencies = [
  "bald-pe-write-plan",
  "bald-pe-write-types",
  "rustc-hash",
+]
+
+[[package]]
+name = "bald-pe-section-reuse"
+version = "0.1.0"
+dependencies = [
+ "bald-coff",
+ "bald-pe-write-types",
+ "bald-relink-reuse",
+ "bytemuck",
+ "rustc-hash",
+ "serde_json",
+]
+
+[[package]]
+name = "bald-pe-symbol-events"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-coff",
+ "bald-coff-types",
+ "bald-pe-write-plan",
+ "bald-pe-write-prepare",
+ "bald-pe-write-types",
+ "bald-relink-reuse",
+ "serde_json",
 ]
 
 [[package]]
@@ -7651,6 +8041,7 @@ dependencies = [
  "bald-pe-import",
  "bald-pe-names",
  "bald-pe-write-types",
+ "bald-relink-reuse",
  "rayon",
  "rustc-hash",
  "twox-hash",
@@ -7681,6 +8072,7 @@ dependencies = [
  "bald-pe-write-sections",
  "bald-pe-write-symbols",
  "bald-pe-write-types",
+ "bald-relink-reuse",
  "rustc-hash",
 ]
 
@@ -7712,6 +8104,7 @@ dependencies = [
  "bald-pe-section-order",
  "bald-pe-section-placement",
  "bald-pe-section-plan",
+ "bald-pe-section-reuse",
  "bald-pe-write-plan",
  "rayon",
  "rustc-hash",
@@ -7861,6 +8254,22 @@ dependencies = [
  "bald-input-storage",
  "bald-output-io",
  "tempfile",
+]
+
+[[package]]
+name = "bald-relink-reason"
+version = "0.1.0"
+
+[[package]]
+name = "bald-relink-reuse"
+version = "0.1.0"
+dependencies = [
+ "bald-input-cache-io",
+ "bald-input-cache-state",
+ "bald-input-name",
+ "bald-output-retain",
+ "tempfile",
+ "twox-hash",
 ]
 
 [[package]]
@@ -8287,6 +8696,7 @@ dependencies = [
  "bald-layout-script-flags",
  "bald-parallel-write",
  "bald-resolve-defsym",
+ "bald-resolve-shard-state",
  "bald-resolve-shards",
  "bald-resolve-symver",
  "bald-resolve-tls",
@@ -8306,6 +8716,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-resolve-shard-cache"
+version = "0.1.0"
+dependencies = [
+ "bald-input-storage",
+ "bald-input-types",
+ "bald-parallel-write",
+ "bald-relink-reuse",
+ "bald-resolve-shard-state",
+ "bald-resolve-types",
+]
+
+[[package]]
+name = "bald-resolve-shard-state"
+version = "0.1.0"
+dependencies = [
+ "bald-input-types",
+ "bald-resolve-types",
+ "bytemuck",
+]
+
+[[package]]
 name = "bald-resolve-shards"
 version = "0.1.0"
 dependencies = [
@@ -8313,11 +8744,15 @@ dependencies = [
  "bald-args-diagnostics",
  "bald-cardinality",
  "bald-elf-types",
+ "bald-input-cache-state",
  "bald-input-name",
  "bald-input-storage",
  "bald-input-types",
  "bald-parallel-write",
  "bald-performance-policy",
+ "bald-relink-reuse",
+ "bald-resolve-shard-cache",
+ "bald-resolve-shard-state",
  "bald-resolve-types",
  "bytemuck",
  "hashbrown 0.15.5",
@@ -8424,12 +8859,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-script-eval-reuse"
+version = "0.1.0"
+dependencies = [
+ "bald-error",
+ "bald-relink-reuse",
+ "bald-script-expr",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "bald-script-expr"
 version = "0.1.0"
 dependencies = [
  "bald-arithmetic",
  "bald-error",
  "bald-id",
+ "serde",
 ]
 
 [[package]]
@@ -8789,11 +9236,13 @@ dependencies = [
  "bald-loader-host",
  "bald-output-io",
  "bald-relink-artifact",
+ "bald-relink-reuse",
  "bald-reproduce",
  "bald-response",
  "bald-special-output",
  "bald-timing",
  "bald-wasm-archive",
+ "bald-wasm-archive-plan",
  "bald-wasm-archive-resolve",
  "bald-wasm-args",
  "bald-wasm-binary",
@@ -8868,6 +9317,26 @@ dependencies = [
  "bald-wasm-reports",
  "bald-wasm-select",
  "hashbrown 0.15.5",
+]
+
+[[package]]
+name = "bald-wasm-archive-plan"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-llvm-lto",
+ "bald-pool",
+ "bald-relink-reuse",
+ "bald-wasm-archive-resolve",
+ "bald-wasm-definition-cache",
+ "bald-wasm-definitions",
+ "bald-wasm-lto",
+ "bald-wasm-object",
+ "bald-wasm-parse",
+ "bald-wasm-reports",
+ "bald-wasm-variants",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -8986,6 +9455,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-wasm-definition-cache"
+version = "0.1.0"
+dependencies = [
+ "bald-relink-reuse",
+ "bald-wasm-definitions",
+ "bald-wasm-object",
+ "bald-wasm-options",
+ "serde_json",
+]
+
+[[package]]
 name = "bald-wasm-definitions"
 version = "0.1.0"
 dependencies = [
@@ -9091,6 +9571,32 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-wasm-gc-graph"
+version = "0.1.0"
+dependencies = [
+ "bald-incremental-graph",
+ "bald-relink-reuse",
+ "bald-wasm-definitions",
+ "bald-wasm-gc-reuse",
+ "bald-wasm-object",
+ "bald-wasm-resolution",
+ "bald-wasm-values",
+ "hashbrown 0.15.5",
+]
+
+[[package]]
+name = "bald-wasm-gc-reuse"
+version = "0.1.0"
+dependencies = [
+ "bald-relink-reuse",
+ "bald-wasm-definitions",
+ "bald-wasm-object",
+ "bald-wasm-values",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "bald-wasm-gc-roots"
 version = "0.1.0"
 dependencies = [
@@ -9130,6 +9636,8 @@ name = "bald-wasm-gc-walk"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-wasm-gc-graph",
+ "bald-wasm-gc-reuse",
  "bald-wasm-gc-types",
  "bald-wasm-object",
  "bald-wasm-reachability",
@@ -9309,8 +9817,10 @@ dependencies = [
  "bald-input-name",
  "bald-output-io",
  "bald-output-stage",
+ "bald-relink-reason",
  "bald-wasm-binary",
  "bald-wasm-incr-fingerprint",
+ "bald-wasm-incr-reframe",
  "bald-wasm-incr-snapshot",
  "bald-wasm-object",
  "bald-wasm-options",
@@ -9324,6 +9834,18 @@ dependencies = [
  "bald-input-fingerprint",
  "bald-wasm-archive",
  "bald-wasm-object",
+]
+
+[[package]]
+name = "bald-wasm-incr-reframe"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-wasm-binary",
+ "bald-wasm-emit",
+ "bald-wasm-object",
+ "bald-wasm-options",
+ "bald-wasm-parse",
 ]
 
 [[package]]
@@ -9407,6 +9929,9 @@ dependencies = [
 name = "bald-wasm-load-order"
 version = "0.1.0"
 dependencies = [
+ "bald-relink-reuse",
+ "serde",
+ "serde_json",
  "twox-hash",
 ]
 
@@ -9427,6 +9952,7 @@ dependencies = [
  "bald-wasm-names",
  "bald-wasm-options",
  "hashbrown 0.15.5",
+ "serde",
 ]
 
 [[package]]
@@ -9444,6 +9970,7 @@ name = "bald-wasm-memory-layout"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-layout-sequence",
  "bald-ragged-table",
  "bald-wasm-data-order",
  "bald-wasm-dwarf",
@@ -9483,6 +10010,7 @@ dependencies = [
 name = "bald-wasm-metadata"
 version = "0.1.0"
 dependencies = [
+ "bald-relink-reuse",
  "bald-wasm-binary",
  "bald-wasm-object",
  "bald-wasm-options",
@@ -9516,6 +10044,7 @@ name = "bald-wasm-options"
 version = "0.1.0"
 dependencies = [
  "bald-llvm-lto-adapter",
+ "bald-relink-reuse",
  "bald-wasm-binary",
 ]
 
@@ -9573,6 +10102,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-binary-write",
+ "bald-relink-reuse",
  "bald-wasm-binary",
  "bald-wasm-emit",
  "bald-wasm-metadata",
@@ -9592,6 +10122,7 @@ name = "bald-wasm-partial-patch"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-relink-reuse",
  "bald-wasm-binary",
  "bald-wasm-compress",
  "bald-wasm-object",
@@ -9645,6 +10176,7 @@ dependencies = [
  "anyhow",
  "bald-input-archive",
  "bald-ragged-table",
+ "bald-relink-reuse",
  "bald-wasm-compress",
  "bald-wasm-object",
  "bald-wasm-options",
@@ -9750,6 +10282,7 @@ dependencies = [
  "bald-input-storage",
  "bald-pool",
  "bald-wasm-binary",
+ "bald-wasm-definition-cache",
  "bald-wasm-definitions",
  "bald-wasm-inputs",
  "bald-wasm-lto",
@@ -9864,6 +10397,7 @@ dependencies = [
  "bald-wasm-options",
  "bald-wasm-resolution",
  "hashbrown 0.15.5",
+ "serde",
 ]
 
 [[package]]

@@ -204,6 +204,7 @@ pub struct ArchiveRecord {
 }
 
 pub struct PeOptions {
+    pub replan: Option<std::sync::Arc<bald_relink_reuse::Session>>,
     pub auto_import: bool,
     /// `/IGNORE:4217`: no LNK4217 warning for a locally defined import.
     pub ignore_local_imports: bool,
@@ -365,6 +366,7 @@ pub struct PeOptions {
 impl Default for PeOptions {
     fn default() -> Self {
         PeOptions {
+            replan: None,
             auto_import: false,
             ignore_local_imports: false,
             runtime_pseudo_reloc: true,

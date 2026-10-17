@@ -74,6 +74,65 @@ g: jmp bar@PLT
 "#;
 
 #[test]
+fn retained_candidates_observe_current_dynamic_binding_policy() {
+    if !x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    t.compile("library.s", LIBRARY, &[]);
+    let output = t.path("libwrappers.so");
+    let cache = t.path("cache");
+    let link = |fresh| {
+        let mut command = Command::new(bald_executable());
+        command
+            .current_dir(t.dir.path())
+            .args([
+                "--no-fork",
+                "--stats",
+                "--incremental",
+                "-shared",
+                "--icf=all",
+                "-Bsymbolic",
+                "--dynamic-list=dynamic.list",
+                "-o",
+            ])
+            .arg(&output)
+            .args(&t.objects);
+        if fresh {
+            command.env("BALD_CACHE", "0");
+        } else {
+            command.env("BALD_CACHE", &cache);
+        }
+        output_ok(&mut command, "link retained shared wrappers")
+    };
+    for (index, (symbol, folded)) in [
+        ("unused", true),
+        ("foo", false),
+        ("bar", false),
+        ("unused", true),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        std::fs::write(t.path("dynamic.list"), format!("{{ {symbol}; }};")).unwrap();
+        let linked = link(false);
+        if index > 0 {
+            assert!(
+                String::from_utf8_lossy(&linked.stderr).contains("incremental icf-candidates:")
+            );
+        }
+        let addresses = sym_addrs(&output, &["f", "g"]);
+        assert_eq!(addresses[0] == addresses[1], folded, "{symbol}");
+        let retained = std::fs::read(&output).unwrap();
+        link(true);
+        assert!(
+            retained == std::fs::read(&output).unwrap(),
+            "{symbol}: retained candidates differ from fresh linking"
+        );
+    }
+}
+
+#[test]
 fn shared_wrappers_keep_independently_interposable_targets() {
     if !x86_64_host() {
         return;

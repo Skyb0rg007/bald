@@ -57,6 +57,7 @@ pub fn subsystem_id(name: &str) -> Option<u16> {
 
 /// Format-neutral inputs the PE backend shares with the other drivers.
 pub struct LinkRequest<'view, 'arg> {
+    pub stats: bool,
     pub worker_route: Option<bald_pool_policy::PeRoute>,
     pub inputs: &'view [Input<'arg>],
     pub lib_dirs: &'view [std::path::PathBuf],

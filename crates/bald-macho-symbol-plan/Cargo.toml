@@ -1,0 +1,22 @@
+[package]
+name = "bald-macho-symbol-plan"
+version.workspace = true
+edition.workspace = true
+[dependencies]
+bald-macho-live-state = { path = "../bald-macho-live-state" }
+anyhow.workspace = true
+rayon.workspace = true
+rustc-hash.workspace = true
+bytemuck.workspace = true
+serde_json = "1"
+bald-relink-reuse = { path = "../bald-relink-reuse" }
+bald-macho-core = { path = "../bald-macho-core" }
+bald-macho-ids = { path = "../bald-macho-ids" }
+bald-macho-input = { path = "../bald-macho-input" }
+bald-macho-link-synthetics = { path = "../bald-macho-link-synthetics" }
+bald-macho-names = { path = "../bald-macho-names" }
+bald-macho-types = { path = "../bald-macho-types" }
+bald-macho-live = { path = "../bald-macho-live" }
+bald-macho-aliases = { path = "../bald-macho-aliases" }
+[lints]
+workspace = true

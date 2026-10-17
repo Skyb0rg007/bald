@@ -70,6 +70,10 @@ impl<'link> CacheHandles<'link> {
 }
 
 impl<'link> CacheRead<'link> {
+    pub fn replan_allowed(self) -> bool {
+        self.0
+            .is_some_and(|s| s.status.replan_allowed.load(Ordering::Relaxed))
+    }
     #[inline]
     pub fn is_enabled(self) -> bool {
         self.0.is_some()
@@ -269,6 +273,7 @@ pub fn recorded_build_id(cache: CacheRead<'_>) -> Option<BuildIdRecord> {
 
 /// Flags that really can change from multiple link workers.
 struct CacheStatus {
+    replan_allowed: AtomicBool,
     null_allowed: AtomicBool,
     /// Cleared when the output depends on direct inputs' names in a way the
     /// arguments cannot show (see `veto_rename`).
@@ -396,6 +401,7 @@ impl<'link> CacheSession<'link> {
                 finished: AtomicBool::new(false),
             },
             status: CacheStatus {
+                replan_allowed: AtomicBool::new(true),
                 null_allowed: AtomicBool::new(true),
                 rename_allowed: AtomicBool::new(true),
                 fast_relink_committed: AtomicBool::new(false),
@@ -527,6 +533,12 @@ pub fn needs_direct_inputs(cache: CacheCommit<'_>) -> bool {
         })
 }
 
+/// Preserve an intentional full-link performance decision for this invocation.
+pub fn veto_replan(cache: CacheRead<'_>) {
+    if let Some(s) = cache.0 {
+        s.status.replan_allowed.store(false, Ordering::Relaxed);
+    }
+}
 pub fn veto_null(cache: CacheRecorder<'_>) {
     if let Some(session) = cache.0 {
         session.status.null_allowed.store(false, Ordering::Relaxed);

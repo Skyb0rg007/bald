@@ -4,6 +4,8 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-macho-replan-key = { path = "../bald-macho-replan-key" }
+bald-relink-reuse = { path = "../bald-relink-reuse" }
 bald-macho-reloc-target = { path = "../bald-macho-reloc-target" }
 bald-macho-loh = { path = "../bald-macho-loh" }
 anyhow.workspace = true

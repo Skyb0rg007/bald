@@ -1,3 +1,4 @@
+mod reuse;
 use anyhow::{Result, bail};
 use bald_macho_core::Def;
 use bald_macho_ids::{DylibOrdinal, InputSymbolId, ObjectId};
@@ -20,6 +21,7 @@ pub struct Plan {
 }
 
 pub struct ResolveInputs<'a, 'n> {
+    pub reuse: Option<&'a bald_relink_reuse::Session>,
     pub aliases: &'a [(String, String)],
     pub objects: &'a [MachoObject<'a>],
     pub base: u64,
@@ -31,13 +33,14 @@ pub struct ResolveInputs<'a, 'n> {
     pub object_names: &'a ObjectNames,
     pub demangle: bool,
     /// Dead-strip liveness, which drops commons nothing live names.
-    pub live: Option<&'a bald_macho_live::LiveSections>,
+    pub live: Option<&'a bald_macho_live_state::LiveSections>,
     /// See `MachoOpts::max_default_common_align`.
     pub max_default_common_align: u8,
 }
 
 pub fn resolve(input: ResolveInputs<'_, '_>) -> Result<Plan> {
     let ResolveInputs {
+        reuse,
         aliases,
         objects,
         base,
@@ -53,7 +56,7 @@ pub fn resolve(input: ResolveInputs<'_, '_>) -> Result<Plan> {
     // Weak imports read only the objects' references, so they are found
     // while definitions resolve.
     let (globals, weak_imports) = rayon::join(
-        || defined_symbols(objects, object_names, demangle),
+        || reuse::defined(reuse, objects, object_names, names, demangle),
         || weak_imports(objects, dylib_uses, import_ordinal, object_names),
     );
     let (mut globals, hidden_weak) = globals?;
@@ -222,7 +225,7 @@ fn common_symbols(
     commons
 }
 
-pub(super) fn weak_imports(
+pub fn weak_imports(
     objects: &[MachoObject],
     dylib_uses: &[bald_macho_core::DylibUse],
     import_ordinal: &FxHashMap<NameId, DylibOrdinal>,

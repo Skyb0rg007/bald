@@ -34,7 +34,7 @@ pub fn patch(
     request: &PatchRequest<'_, '_, '_>,
     changes: &ForeignChanges,
     phase: &mut dyn FnMut(&str),
-) -> Result<(), String> {
+) -> Result<(), bald_relink_reason::Decline> {
     let cache_path = request.cache.cache_path().ok_or("no relink cache")?;
     let state_path = bald_macho_incr_state::path_beside(cache_path);
     let snapshot_path = bald_macho_patch_snapshot::path_beside(cache_path);
@@ -90,9 +90,12 @@ pub fn patch(
     if !bald_performance_policy::macho::PRODUCTION
         .incremental_patch_pays(changed_bytes, state.object_bytes)
     {
-        return Err(format!(
-            "the edit changes {changed_bytes} of {} object bytes, more than a patch pays for",
-            state.object_bytes
+        return Err(bald_relink_reason::Decline::new(
+            bald_relink_reason::Kind::Performance,
+            format!(
+                "the edit changes {changed_bytes} of {} object bytes, more than a patch pays for",
+                state.object_bytes
+            ),
         ));
     }
     // The changed objects' old atoms and the symbol table are read later:
@@ -125,7 +128,7 @@ pub fn patch(
     // front; another round finds any this misses.
     let refusal = |refusal| match refusal {
         bald_macho_incr_place::place::Refusal::Fail(reason) => reason,
-        _ => "the changed objects cannot be parsed".to_owned(),
+        _ => bald_relink_reason::Decline::proof("the changed objects cannot be parsed"),
     };
     // Weak names this image exports (MH_WEAK_DEFINES) may have been
     // coalesced with by other images; its own references to weak names
@@ -192,7 +195,8 @@ pub fn patch(
                 if let Some(name) = imports.iter().find(|name| unlinked_defines.contains(*name)) {
                     return Err(format!(
                         "{name} is newly needed, and a member the link left out defines it"
-                    ));
+                    )
+                    .into());
                 }
                 if !imports.is_empty() {
                     let optional = if header_flags & 0x80 == 0 {
@@ -253,7 +257,8 @@ pub fn patch(
         return Err(format!(
             "whether a full link selects {}, which nothing needs, is not known",
             candidate.object.name
-        ));
+        )
+        .into());
     }
     let added_optional = if !new_imports.is_empty() {
         bald_macho_incr_imports::policy::prepare(
@@ -285,7 +290,7 @@ pub fn patch(
                 let weak = weak_refs.binary_search(&name).is_ok();
                 delta.1 += i64::from(!weak);
                 if weak && !state.has_weak_import_refs {
-                    return Err(format!("{name} adds a weak import declaration"));
+                    return Err(format!("{name} adds a weak import declaration").into());
                 }
             }
         }
@@ -294,17 +299,17 @@ pub fn patch(
         if state.has_weak_import_refs {
             let before = i64::from(state.strong_import_users(import));
             if (before == 0) != (before + strong_delta == 0) {
-                return Err(format!(
-                    "{} changes import strength",
-                    state.import_at(import).name
-                ));
+                return Err(
+                    format!("{} changes import strength", state.import_at(import).name).into(),
+                );
             }
         }
         if delta < 0 && i64::from(state.import_users(import)) + delta <= 0 {
             return Err(format!(
                 "nothing uses {} any more, which the image imports",
                 state.import_at(import).name
-            ));
+            )
+            .into());
         }
     }
     let slots = bald_macho_incr_slots::allocate(&mut mini, &|name| {

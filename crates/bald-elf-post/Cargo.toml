@@ -4,6 +4,9 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-output-gdb-reuse = { path = "../bald-output-gdb-reuse" }
+bald-input-cache-state = { path = "../bald-input-cache-state" }
+bald-relink-reuse = { path = "../bald-relink-reuse" }
 bald-args-elf = { path = "../bald-args-elf" }
 bald-debug-compress = { path = "../bald-debug-compress" }
 bald-output-debug-names = { path = "../bald-output-debug-names" }

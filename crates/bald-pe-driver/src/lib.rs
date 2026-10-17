@@ -2,7 +2,6 @@
 use anyhow::Result;
 use bald_error::{ErrorKind, ResultExt as _};
 use bald_input_load::InputContext;
-use bald_pe_driver_relink::relink;
 use bald_pe_driver_types::LinkRequest;
 /// Link `request`'s COFF inputs into a PE image. On success the side outputs
 /// (PDB, import library, .def) are recorded for later fast relinks.
@@ -13,16 +12,24 @@ pub fn link<'link>(
     timer: &mut bald_timing::Timer,
 ) -> bald_error::Result<()> {
     let side_outputs = request.side_outputs();
+    let maps: Vec<_> = request
+        .map_files()
+        .into_iter()
+        .map(std::path::Path::to_path_buf)
+        .collect();
+    let output = request.output;
     let output_transaction = request.output_transaction;
     bald_input_cache_state::mark_cache_stale(input_context.cache_recorder());
     let result = link_inner(input_context, request, timer).with_kind(ErrorKind::MalformedInput);
     // `/lldemit` writes no image for a later link to relink.
     if result.as_ref().is_ok_and(|&linked| linked) {
-        relink::record_outputs(
+        bald_pe_relink_artifact::record(
             input_context,
             cache_commit,
             output_transaction,
             &side_outputs,
+            &maps,
+            output,
         );
     }
     timer.phase("pe-cleanup");

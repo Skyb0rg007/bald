@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-relink-reuse = { path = "../bald-relink-reuse" }
 bald-wasm-binary = { path = "../bald-wasm-binary" }
 bald-wasm-compress = { path = "../bald-wasm-compress" }
 bald-wasm-object = { path = "../bald-wasm-object" }

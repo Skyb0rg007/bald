@@ -172,7 +172,11 @@ fn chain_change(state: &State, oi: usize, object: &CoffObject<'_>) -> Option<Str
         .map(|_| "a name it no longer mentions".to_string())
 }
 
-pub fn place(state: &mut State, oi: usize, object: &CoffObject<'_>) -> Result<Layout, String> {
+pub fn place(
+    state: &mut State,
+    oi: usize,
+    object: &CoffObject<'_>,
+) -> Result<Layout, bald_relink_reason::Decline> {
     let roles = bald_pe_comdat::comdat_info(object).map_err(|e| e.to_string())?;
     let keys = bald_pe_incr_record::section_keys(object, &roles);
     let detail = state.objects[oi]
@@ -203,20 +207,22 @@ pub fn place(state: &mut State, oi: usize, object: &CoffObject<'_>) -> Result<La
     let own: rustc_hash::FxHashSet<u128> = detail.pinned.iter().map(|p| p.key).collect();
     // Exports, aliases and other directives are the full link's to apply.
     if bald_pe_incr_state::state::directives_digest(object) != state.objects[oi].directives {
-        return Err(format!("{}'s directives changed", object.name));
+        return Err(format!("{}'s directives changed", object.name).into());
     }
     if let Some(name) = chain_change(state, oi, object) {
         return Err(format!(
             "{} changes whether {name}, which an /ALTERNATENAME names, is referenced or defined",
             object.name,
-        ));
+        )
+        .into());
     }
     if let Some(name) = alias_over_member(state, oi, object) {
         return Err(format!(
             "{} gives `{}` a weak alias, which an archive member defines",
             object.name,
             String::from_utf8_lossy(name)
-        ));
+        )
+        .into());
     }
     // The image's headers point at these; their data cannot move or change.
     for name in [b"_load_config_used".as_slice(), b"_tls_used"] {
@@ -229,7 +235,8 @@ pub fn place(state: &mut State, oi: usize, object: &CoffObject<'_>) -> Result<La
                 "{} defines {}, which the image's headers describe",
                 object.name,
                 String::from_utf8_lossy(name)
-            ));
+            )
+            .into());
         }
     }
     if let Some(name) = (object.symbols.iter()).find_map(|s| {
@@ -250,7 +257,8 @@ pub fn place(state: &mut State, oi: usize, object: &CoffObject<'_>) -> Result<La
             "{} newly refers to `{}`, a local import a full link warns of (LNK4217)",
             object.name,
             String::from_utf8_lossy(name)
-        ));
+        )
+        .into());
     }
     if let Some(entry) = state.missing_entry
         && (object.symbols.iter()).any(|s| {
@@ -259,17 +267,14 @@ pub fn place(state: &mut State, oi: usize, object: &CoffObject<'_>) -> Result<La
                 && key(object.symbol_name(s)) == entry
         })
     {
-        return Err(format!(
-            "{} defines the entry point the image lacks",
-            object.name
-        ));
+        return Err(format!("{} defines the entry point the image lacks", object.name).into());
     }
     // A COMDAT kept by comparing contents might now select another copy.
     if roles.iter().any(|role| {
         matches!(role, Some(Comdat::Leader { selection, .. })
             if !matches!(*selection, bald_coff_types::IMAGE_COMDAT_SELECT_ANY | bald_coff_types::IMAGE_COMDAT_SELECT_NODUPLICATES))
     }) {
-        return Err(format!("{} has a COMDAT selected by its contents", object.name));
+        return Err(format!("{} has a COMDAT selected by its contents", object.name).into());
     }
     let keep = selection(object, &roles, &keys, &old, &own, state);
     let jump_len = state.jump_len();
@@ -347,7 +352,8 @@ pub fn place(state: &mut State, oi: usize, object: &CoffObject<'_>) -> Result<La
                 "{} has no output section for {}",
                 object.name,
                 String::from_utf8_lossy(name)
-            ));
+            )
+            .into());
         }
         // A section stays put only if its pinned definitions do: a jump at an
         // old address cannot share a slot with the code that replaced it.
@@ -421,20 +427,24 @@ pub fn place(state: &mut State, oi: usize, object: &CoffObject<'_>) -> Result<La
                     "{} would move its {} entry, which must keep its place in its table",
                     object.name,
                     String::from_utf8_lossy(name)
-                ));
+                )
+                .into());
             }
             _ => {
                 let output = &state.outputs[out as usize];
                 if output.reserve.1 == 0 {
-                    return Err(format!(
-                        "{} outgrew its place in {}, which has no reserve ({}: {size} bytes, {})",
-                        object.name,
-                        String::from_utf8_lossy(&output.name),
-                        String::from_utf8_lossy(name),
-                        previous.map_or("no old slot".into(), |p| format!(
-                            "{} before at {:#x}",
-                            p.capacity, p.off
-                        )),
+                    return Err(bald_relink_reason::Decline::new(
+                        bald_relink_reason::Kind::Capacity,
+                        format!(
+                            "{} outgrew its place in {}, which has no reserve ({}: {size} bytes, {})",
+                            object.name,
+                            String::from_utf8_lossy(&output.name),
+                            String::from_utf8_lossy(name),
+                            previous.map_or("no old slot".into(), |p| format!(
+                                "{} before at {:#x}",
+                                p.capacity, p.off
+                            )),
+                        ),
                     ));
                 }
                 let at = cursors[out as usize].next_multiple_of(align);
@@ -447,12 +457,15 @@ pub fn place(state: &mut State, oi: usize, object: &CoffObject<'_>) -> Result<La
                     _ => bald_input_types::incremental_slot_of(size),
                 };
                 if at + capacity > output.reserve.1 {
-                    return Err(format!(
-                        "the reserve of {} is full ({:#x} of {:#x} used, {} needs {capacity:#x})",
-                        String::from_utf8_lossy(&output.name),
-                        at - output.reserve.0,
-                        output.reserve.1 - output.reserve.0,
-                        String::from_utf8_lossy(name),
+                    return Err(bald_relink_reason::Decline::new(
+                        bald_relink_reason::Kind::Capacity,
+                        format!(
+                            "the reserve of {} is full ({:#x} of {:#x} used, {} needs {capacity:#x})",
+                            String::from_utf8_lossy(&output.name),
+                            at - output.reserve.0,
+                            output.reserve.1 - output.reserve.0,
+                            String::from_utf8_lossy(name),
+                        ),
                     ));
                 }
                 cursors[out as usize] = at + capacity;
@@ -510,7 +523,8 @@ pub fn place(state: &mut State, oi: usize, object: &CoffObject<'_>) -> Result<La
                             "{} would move `{}`, which other objects may reference",
                             object.name,
                             String::from_utf8_lossy(name)
-                        ));
+                        )
+                        .into());
                     }
                     thunks.push((pin.rva, actual[i]));
                 }
@@ -522,7 +536,8 @@ pub fn place(state: &mut State, oi: usize, object: &CoffObject<'_>) -> Result<La
                         "{} now defines `{}`, which another object defines",
                         object.name,
                         String::from_utf8_lossy(name)
-                    ));
+                    )
+                    .into());
                 }
                 new_names.push((
                     name.to_vec(),
@@ -552,7 +567,8 @@ pub fn place(state: &mut State, oi: usize, object: &CoffObject<'_>) -> Result<La
                 return Err(format!(
                     "{} reuses the place a name it gave up had, at {:#x}",
                     object.name, gone.rva
-                ));
+                )
+                .into());
             }
             continue;
         }
@@ -567,7 +583,8 @@ pub fn place(state: &mut State, oi: usize, object: &CoffObject<'_>) -> Result<La
                 return Err(format!(
                     "{} no longer defines the name it had at {:#x}, which something else uses",
                     object.name, gone.rva
-                ));
+                )
+                .into());
             }
         }
     }
@@ -624,10 +641,7 @@ pub fn place(state: &mut State, oi: usize, object: &CoffObject<'_>) -> Result<La
                 .iter()
                 .any(|r| r.0 <= old && old + jump_len <= r.1)
     }) {
-        return Err(format!(
-            "{} has no room for a jump at {old:#x}",
-            object.name
-        ));
+        return Err(format!("{} has no room for a jump at {old:#x}", object.name).into());
     }
     let mut outs = vec![None; object.sections.len()];
     for p in &placed {

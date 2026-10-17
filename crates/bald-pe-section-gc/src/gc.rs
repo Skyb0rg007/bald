@@ -10,7 +10,7 @@ use bald_pe_write_types::InputSectionRef;
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub struct GcOptions<'a> {
     pub entry: &'a str,
     /// Parsed exports with targets resolved to COFF spellings.
@@ -125,6 +125,16 @@ pub fn retain_reachable<'a>(
     options: GcOptions<'_>,
     phase: &mut dyn FnMut(&str),
 ) -> Result<Definitions<'a>> {
+    retain_reachable_reusing(objects, roles, kept, options, phase, None)
+}
+pub fn retain_reachable_reusing<'a>(
+    objects: &'a [CoffObject<'a>],
+    roles: &[Vec<Option<Comdat>>],
+    kept: &mut [Vec<bool>],
+    options: GcOptions<'_>,
+    phase: &mut dyn FnMut(&str),
+    reuse: Option<&bald_relink_reuse::Session>,
+) -> Result<Definitions<'a>> {
     // COMDAT selection propagates winners to associative metadata too.
     // Debug records must never keep code or data alive through their
     // relocations. Kept DWARF stays as selected, as GNU ld keeps debug
@@ -215,8 +225,9 @@ pub fn retain_reachable<'a>(
     // Temporary per-symbol targets are dropped by each worker after its graph
     // is complete; the walk then reads only object-qualified section IDs.
     let total_symbols: usize = objects.iter().map(|object| object.symbols.len()).sum();
-    let graphs: Option<Vec<RelocationGraph>> =
-        (total_symbols >= 16384 && rayon::current_num_threads() > 1).then(|| {
+    let graphs: Option<Vec<RelocationGraph>> = (reuse.is_some()
+        || (total_symbols >= 16384 && rayon::current_num_threads() > 1))
+        .then(|| {
             objects
                 .par_iter()
                 .enumerate()
@@ -297,7 +308,50 @@ pub fn retain_reachable<'a>(
         }
     }
     phase("pe-gc-roots");
-    if let Some(graphs) = graphs {
+    if let Some(session) = reuse {
+        let graphs = graphs.as_ref().expect("retained reachability has graphs");
+        let mut ids = Vec::new();
+        let mut starts = vec![0];
+        for object in objects {
+            ids.extend(
+                (0..object.sections.len())
+                    .map(|s| bald_incremental_graph::identity(object.name.as_bytes(), s)),
+            );
+            starts.push(ids.len());
+        }
+        let index = |s: InputSectionRef| starts[s.object().index()] + s.section().index();
+        let mut edges = vec![Vec::new(); ids.len()];
+        for (o, graph) in graphs.iter().enumerate() {
+            for s in 0..objects[o].sections.len() {
+                edges[starts[o] + s].extend(
+                    graph.targets[graph.offsets[s]..graph.offsets[s + 1]]
+                        .iter()
+                        .copied()
+                        .map(index),
+                );
+                let mut child = first[o][s];
+                while child != u32::MAX {
+                    edges[starts[o] + s].push(starts[o] + child as usize);
+                    child = next[o][child as usize];
+                }
+            }
+        }
+        let roots: Vec<_> = live.iter().flatten().copied().collect();
+        let result =
+            bald_incremental_graph::solve(Some(session), "pe-gc-nodes", &ids, &edges, &roots);
+        for (o, row) in live.iter_mut().enumerate() {
+            for (s, marked) in row.iter_mut().enumerate() {
+                *marked = result.live[starts[o] + s];
+                if *marked {
+                    match graphs[o].invalid[s] {
+                        0 => {}
+                        1 => anyhow::bail!("COFF relocation target names a missing input section"),
+                        _ => anyhow::bail!("COFF relocation symbol is outside the symbol table"),
+                    }
+                }
+            }
+        }
+    } else if let Some(graphs) = graphs {
         use std::sync::atomic::{AtomicBool, Ordering};
         let marked: Vec<Vec<_>> = live
             .iter()

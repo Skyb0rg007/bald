@@ -753,7 +753,12 @@ fn output_edits_before_a_forked_teardown_relink() {
                 // Past the forked link's teardown.
                 std::thread::sleep(std::time::Duration::from_millis(1500));
                 let (exe, out) = t.link(&args(&["--no-fork", "--stats"]));
-                assert_eq!(relink_verdict(&out), want, "{case}");
+                assert_eq!(
+                    relink_verdict(&out),
+                    want,
+                    "{case}: {}",
+                    String::from_utf8_lossy(&out.stderr)
+                );
                 std::fs::read(exe).unwrap()
             };
             // Untouched, the output a forked link released still null-links.

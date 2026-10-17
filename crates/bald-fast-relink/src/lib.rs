@@ -62,6 +62,13 @@ pub fn complete_fast_relink(
             }
         }
         FastVerdict::Full(reason) => {
+            if matches!(
+                reason,
+                bald_fast_relink_plan::FastRelinkMiss::InspectionBytePolicy { .. }
+                    | bald_fast_relink_plan::FastRelinkMiss::InspectionFilePolicy { .. }
+            ) {
+                bald_input_cache_state::veto_replan(cache.read());
+            }
             if stats {
                 eprintln!("bald: fast relink fell back to full link: {reason}");
             }

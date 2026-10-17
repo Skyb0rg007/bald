@@ -3,9 +3,7 @@ use bald_coff::CoffObject;
 use bald_parallel_write::SharedMut;
 use bald_pe_write_plan::Placement;
 use bald_pe_write_prepare::Prepared;
-use bald_pe_write_reloc::{
-    RelocInput, RelocTargetContext, apply_reloc, arm64_branch_bits, resolve_target,
-};
+use bald_pe_write_reloc::{RelocInput, RelocTargetContext, arm64_branch_bits, resolve_target};
 use bald_pe_write_types::RelocationSite;
 use rayon::prelude::*;
 
@@ -13,6 +11,7 @@ use bald_pe_image_layout::symbols::{ImportAddresses, Symbols};
 
 #[derive(Clone, Copy)]
 pub struct RelocationOptions<'a> {
+    pub reuse: Option<&'a bald_relink_reuse::Session>,
     pub machine: u16,
     pub image_base: u64,
     /// Where to keep each copied section's data CRC, for a PDB.
@@ -234,7 +233,7 @@ fn apply_section(
         } else {
             (target_rva, target_absolute)
         };
-        apply_reloc(
+        bald_pe_replan_field::apply(
             file,
             RelocInput {
                 target_absolute,
@@ -248,6 +247,7 @@ fn apply_section(
                 image_base: opts.image_base,
             },
             base_relocations,
+            opts.reuse,
         )?;
     }
     Ok(())

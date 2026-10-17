@@ -4,6 +4,8 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-incremental-graph = { path = "../bald-incremental-graph" }
+bald-relink-reuse = { path = "../bald-relink-reuse" }
 bald-pe-export-request = { path = "../bald-pe-export-request" }
 bald-coff-types = { path = "../bald-coff-types" }
 bald-pe-comdat = { path = "../bald-pe-comdat" }

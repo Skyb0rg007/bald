@@ -5,11 +5,12 @@ use bald_macho_names::{NameTable, ObjectNames};
 
 pub struct Plan {
     pub folds: Folds,
-    pub live: Option<bald_macho_live::LiveSections>,
+    pub live: Option<bald_macho_live_state::LiveSections>,
 }
 
 #[derive(Clone, Copy)]
 pub struct AtomOptions<'a> {
+    pub reuse: Option<&'a bald_relink_reuse::Session>,
     pub icf: IcfMode,
     /// Exported targets may be rebound by dyld even when defined strongly.
     pub flat_namespace: bool,
@@ -91,7 +92,13 @@ pub fn plan(
     let (mut folds, live) = rayon::join(
         || {
             let mut folds = if opts.icf.folds_code() {
-                bald_macho_icf::compute(objects_view, opts.icf, object_names, opts.flat_namespace)
+                bald_macho_icf::compute_reusing(
+                    objects_view,
+                    opts.icf,
+                    object_names,
+                    opts.flat_namespace,
+                    opts.reuse,
+                )
             } else {
                 Folds::default()
             };
@@ -117,13 +124,32 @@ pub fn plan(
                 }
                 roots.extend(opts.aliases.iter().map(|(real, _)| real.as_bytes()));
                 roots.extend(opts.undefined.iter().map(|name| name.as_bytes()));
-                Some(bald_macho_live::compute_with_edges(
-                    objects_view,
-                    &roots,
-                    dylib,
-                    (names, object_names),
-                    edges,
+                let policy = format!(
+                    "{roots:?}|{dylib}|{}|{}",
                     !opts.why_live.is_empty(),
+                    names.len()
+                );
+                let key = bald_macho_graph_key::key(objects_view, policy.as_bytes(), false);
+                let shape: Vec<_> = objects_view
+                    .iter()
+                    .map(|object| object.sections.len())
+                    .collect();
+                Some(bald_macho_live_state::LiveSections::retained(
+                    opts.reuse,
+                    key,
+                    &shape,
+                    names.len(),
+                    || {
+                        bald_macho_live::compute_reusing(
+                            objects_view,
+                            &roots,
+                            dylib,
+                            (names, object_names),
+                            edges,
+                            !opts.why_live.is_empty(),
+                            opts.reuse,
+                        )
+                    },
                 ))
             }
             None if !opts.dead_strip => {
@@ -169,7 +195,7 @@ pub fn plan(
 /// whose representative is not live (a discarded weak copy, or a dead
 /// stripped atom) needs a live member to stand in for it, or every live
 /// member would be left without an address.
-fn rehome_folds(folds: &mut Folds, live: &bald_macho_live::LiveSections) {
+fn rehome_folds(folds: &mut Folds, live: &bald_macho_live_state::LiveSections) {
     let is_live = |atom: AtomId| live.get(atom).unwrap_or(true);
     let mut classes: rustc_hash::FxHashMap<AtomId, Vec<AtomId>> = Default::default();
     for (&atom, &representative) in folds.iter() {

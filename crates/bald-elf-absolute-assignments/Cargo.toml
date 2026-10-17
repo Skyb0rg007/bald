@@ -1,0 +1,13 @@
+[package]
+name = "bald-elf-absolute-assignments"
+version.workspace = true
+edition.workspace = true
+[dependencies]
+rustc-hash.workspace = true
+bald-script-rejected = { path = "../bald-script-rejected" }
+bald-input-types = { path = "../bald-input-types" }
+bald-resolve-types = { path = "../bald-resolve-types" }
+bald-script-expr = { path = "../bald-script-expr" }
+bald-script-sections = { path = "../bald-script-sections" }
+[lints]
+workspace = true

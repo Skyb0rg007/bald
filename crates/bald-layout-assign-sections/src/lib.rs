@@ -165,6 +165,7 @@ fn report_orphans(
     Ok(())
 }
 struct AddressInputs<'a, 'opts, 'link> {
+    reuse: Option<&'a bald_relink_reuse::Session>,
     script: Option<&'opts Sections>,
     section_start: &'opts [(String, u64)],
     control: &'opts LayoutControl,
@@ -184,7 +185,6 @@ struct AddressInputs<'a, 'opts, 'link> {
     ld_relro: bool,
     relro_enabled: bool,
 }
-
 struct AssignedAddresses {
     /// Where the headers ended up, when not at the base asked for.
     headers_addr: Option<u64>,
@@ -201,7 +201,6 @@ struct AssignedAddresses {
     relro_offset: u64,
     relro_size: u64,
 }
-
 fn assign_addresses(
     inputs: AddressInputs<'_, '_, '_>,
     outsecs: &mut [OutputSection],
@@ -212,6 +211,7 @@ fn assign_addresses(
     mut script_fills: Vec<ScriptWrite>,
 ) -> Result<AssignedAddresses> {
     let AddressInputs {
+        reuse,
         script,
         section_start,
         control,
@@ -246,7 +246,6 @@ fn assign_addresses(
     let mut script_relro = None;
     let mut block_bases = Default::default();
     let mut replay_objects = None;
-
     let (script_syms, script_sym_sections) = if let Some(plan) = script_plan {
         segments = plan.segments;
         off = plan.file_off;
@@ -259,26 +258,29 @@ fn assign_addresses(
         block_bases = plan.replayed.bases;
         (plan.symbols, plan.symbol_sections)
     } else {
-        bald_layout_builtin_segments::layout(BuiltinLayout {
-            outsecs,
-            order,
-            segments: &mut segments,
-            section_start,
-            control,
-            magic,
-            now,
-            base: &mut base,
-            page,
-            relro_enabled,
-            headerless,
-            separate,
-            headers_apart,
-            ld_relro,
-            vaddr: &mut vaddr,
-            off: &mut off,
-            relro_start: &mut relro_start,
-            relro_end: &mut relro_end,
-        })?;
+        bald_layout_builtin_reuse::layout(
+            BuiltinLayout {
+                outsecs,
+                order,
+                segments: &mut segments,
+                section_start,
+                control,
+                magic,
+                now,
+                base: &mut base,
+                page,
+                relro_enabled,
+                headerless,
+                separate,
+                headers_apart,
+                ld_relro,
+                vaddr: &mut vaddr,
+                off: &mut off,
+                relro_start: &mut relro_start,
+                relro_end: &mut relro_end,
+            },
+            reuse,
+        )?;
         match script {
             Some(sc) => {
                 let settled = script::symbols(
@@ -298,6 +300,7 @@ fn assign_addresses(
                     placements,
                     headers_size,
                     script_plans,
+                    reuse,
                 )?;
                 let replayed = settled.replayed;
                 replay_objects = settled.objects;
@@ -312,7 +315,6 @@ fn assign_addresses(
             None => Default::default(),
         }
     };
-
     if let Some(sc) = script {
         script_fills.extend(data_writes(
             sc,
@@ -343,7 +345,6 @@ fn assign_addresses(
         })
         .map(|section| section.offset + (relro_addr - section.addr))
         .unwrap_or(relro_addr.saturating_sub(base));
-
     layout_non_allocated_sections(outsecs, order, &mut off);
     if script_plans
         .first()
@@ -351,7 +352,6 @@ fn assign_addresses(
     {
         bald_layout_bin_names::refresh_metadata_offsets(script_plans, outsecs);
     }
-
     Ok(AssignedAddresses {
         headers_addr: (base != inputs_base).then_some(base),
         segments,
@@ -368,7 +368,6 @@ fn assign_addresses(
         relro_size,
     })
 }
-
 fn ordered_layout(
     opts: &SectionOptions<'_>,
     order: &[OutputSectionId],
@@ -395,7 +394,6 @@ fn ordered_layout(
         outsecs,
     )
 }
-
 fn ordered_addresses(
     ordered: user_placement::order::OrderedLayout,
     outsecs: &mut [OutputSection],
@@ -424,7 +422,6 @@ fn ordered_addresses(
         relro_size,
     }
 }
-
 fn layout_non_allocated_sections(
     outsecs: &mut [OutputSection],
     order: &[OutputSectionId],
@@ -444,9 +441,8 @@ fn layout_non_allocated_sections(
         *off += section.size;
     }
 }
-
 pub fn prepare<'link>(
-    diagnostics: &Diagnostics,
+    (reuse, diagnostics): (Option<&bald_relink_reuse::Session>, &Diagnostics),
     files: &[FileRef<'link>],
     resolution: &Resolution<'link>,
     bin: Bin<'link>,
@@ -552,7 +548,6 @@ pub fn prepare<'link>(
         (deletions, folded),
         &script_plans,
     )?;
-
     user_placement::validate(
         opts.control,
         opts.script.is_some_and(|sc| sc.insert().is_none()),
@@ -593,7 +588,6 @@ pub fn prepare<'link>(
         opts.control,
         opts.section_start,
     )?;
-
     let has_tls = outsecs.iter().any(|s| s.flags & SHF_TLS != 0);
     // RELRO is a page-granular region the linker inserts padding to create.
     // A replacing script owns the addresses, so the linker cannot pad one
@@ -688,6 +682,7 @@ pub fn prepare<'link>(
         Some(sc) => {
             let assigned = script::assign(
                 script::AssignInputs {
+                    reuse,
                     sections: sc,
                     order: &order,
                     script_dots: script_aux.dots(),
@@ -795,6 +790,7 @@ pub fn prepare<'link>(
         Some(ordered) => ordered_addresses(ordered, &mut outsecs, &order),
         None => assign_addresses(
             AddressInputs {
+                reuse,
                 script: opts.script,
                 section_start: opts.section_start,
                 control: opts.control,

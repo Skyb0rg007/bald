@@ -17,6 +17,7 @@ use std::collections::BTreeMap;
 /// Why a patch cannot apply, and the changed objects the next full link
 /// should record in detail.
 pub struct Miss {
+    pub kind: bald_relink_reason::Kind,
     pub reason: String,
     pub cold: Vec<String>,
 }
@@ -24,6 +25,7 @@ pub struct Miss {
 impl From<String> for Miss {
     fn from(reason: String) -> Self {
         Miss {
+            kind: bald_relink_reason::Kind::Proof,
             reason,
             cold: Vec::new(),
         }
@@ -33,6 +35,7 @@ impl From<String> for Miss {
 impl From<expand::Refusal> for Miss {
     fn from(refusal: expand::Refusal) -> Self {
         Miss {
+            kind: bald_relink_reason::Kind::Proof,
             reason: refusal.reason,
             cold: refusal.cold,
         }
@@ -103,7 +106,11 @@ pub fn patch<D: AsRef<[u8]>>(
         state.machine,
         bald_coff_types::IMAGE_FILE_MACHINE_AMD64 | bald_coff_types::IMAGE_FILE_MACHINE_ARM64
     ) {
-        return Err("re-placing patches support x64 images only".into());
+        return Err(bald_relink_reason::Decline::new(
+            bald_relink_reason::Kind::Capability,
+            "re-placing patches support x64 images only",
+        )
+        .into());
     }
     phase("pe-replace-state");
     let empty = empty_object(state.machine);
@@ -181,6 +188,7 @@ pub fn patch<D: AsRef<[u8]>>(
     for (index, object) in &objects {
         if state.objects[*index].detail.is_none() {
             let rebuilt = cold::detail(&state, *index, object).map_err(|reason| Miss {
+                kind: bald_relink_reason::Kind::Proof,
                 reason,
                 cold: cold.clone(),
             })?;
@@ -197,7 +205,11 @@ pub fn patch<D: AsRef<[u8]>>(
     // names they gave up that something else still uses.
     let (mut given_up, comdats) = pull::given_up(&state, &objects);
     if let Err(reason) = pull::provide::stand_ins(&mut state, &objects, &comdats) {
-        return Err(Miss { reason, cold });
+        return Err(Miss {
+            kind: bald_relink_reason::Kind::Proof,
+            reason,
+            cold,
+        });
     }
     given_up.extend(cold_given_up.into_iter().map(|pin| (pin.key, pin)));
     if pull::needed(&state, &objects, &given_up) {
@@ -251,7 +263,11 @@ pub fn patch<D: AsRef<[u8]>>(
     }
     // Members a full link would drop now, if dropping one may matter.
     if let Some(reason) = pull::drop::dropped(&state, &objects) {
-        return Err(Miss { reason, cold });
+        return Err(Miss {
+            kind: bald_relink_reason::Kind::Proof,
+            reason,
+            cold,
+        });
     }
     // A given-up name some object defines now keeps its old address, as a
     // jump to its new place or, for data, its new place in the old slot.
@@ -266,6 +282,7 @@ pub fn patch<D: AsRef<[u8]>>(
         });
         let Some(&(index, _)) = owner else {
             return Err(Miss {
+                kind: bald_relink_reason::Kind::Proof,
                 reason: format!(
                     "a changed object no longer defines the name it had at {:#x}, which something else uses",
                     pin.rva
@@ -284,6 +301,7 @@ pub fn patch<D: AsRef<[u8]>>(
     // order, where a new codegen unit or member need not come last.
     if pdb.is_none() && state.guid_imports.is_some() && state.objects.len() > known {
         return Err(Miss {
+            kind: bald_relink_reason::Kind::Proof,
             reason: "a new object changes the build ID a full link hashes".into(),
             cold,
         });
@@ -449,4 +467,14 @@ fn finish(
         pdb,
         state: state.tail(),
     })
+}
+
+impl From<bald_relink_reason::Decline> for Miss {
+    fn from(reason: bald_relink_reason::Decline) -> Self {
+        Self {
+            kind: reason.kind,
+            reason: reason.detail,
+            cold: Vec::new(),
+        }
+    }
 }

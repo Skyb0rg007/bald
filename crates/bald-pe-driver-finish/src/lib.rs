@@ -63,6 +63,7 @@ pub fn finish<'link>(
         discard_locals,
         retain_symbols,
         omagic,
+        stats,
         ..
     } = request;
     let LoadedInputs {
@@ -227,6 +228,7 @@ pub fn finish<'link>(
     // A MinGW link auto-imports where a reference needed it.
     let auto_import = pe_args.auto_import || !auto_import_names.is_empty();
     let mut opts = PeOptions {
+        replan: bald_relink_reuse::Session::open_derived(input_context.cache_read(), "pe"),
         auto_import,
         ignore_local_imports: pe_args.ignore_local_imports,
         runtime_pseudo_reloc: pe_args.runtime_pseudo_reloc,
@@ -511,6 +513,12 @@ pub fn finish<'link>(
         })
     })?;
     timer.phase("pe-link");
+    if let Some(reuse) = &opts.replan {
+        reuse.save();
+        if stats {
+            reuse.report();
+        }
+    }
     let warnings: Vec<String> = warnings
         .into_iter()
         .chain(linked.warnings.clone())

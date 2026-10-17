@@ -120,6 +120,13 @@ fn reached_names_expand_once_without_consuming_unreached_names() {
     }
     let live = compute(&objects, &[], false);
     assert!(live.sections.iter().flatten().all(|&value| !value));
-    let live = compute_with_names(&objects, &[b"imported_only"], false, &names, &object_names);
+    let live = compute_with_edges(
+        &objects,
+        &[b"imported_only"],
+        false,
+        (&names, &object_names),
+        unwind_edges(&objects),
+        false,
+    );
     assert!(live.sections.iter().flatten().all(|&value| !value));
 }

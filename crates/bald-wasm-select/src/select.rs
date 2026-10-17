@@ -69,6 +69,43 @@ pub fn definitions<'a>(
     Definitions<'a>,
     BTreeMap<String, crate::variants::Resolution>,
 )> {
+    let key = opts.replan.as_ref().and_then(|_| {
+        bald_wasm_definition_cache::key(
+            objects,
+            active,
+            opts,
+            &lto.generated,
+            lto.winning_bitcode.iter(),
+        )
+    });
+    if let Some((session, key)) = opts.replan.as_deref().zip(key)
+        && let Some(defs) = bald_wasm_definition_cache::load(session, key, objects, active)
+    {
+        return Ok((defs, BTreeMap::new()));
+    }
+    let before = warnings.len();
+    let result = definitions_fresh(objects, active, opts, warnings, lto, pool, first)?;
+    if result.1.is_empty()
+        && warnings.len() == before
+        && let Some((session, key)) = opts.replan.as_deref().zip(key)
+    {
+        bald_wasm_definition_cache::record(session, key, &result.0);
+    }
+    Ok(result)
+}
+
+fn definitions_fresh<'a>(
+    objects: &[Object<'a>],
+    active: &[bool],
+    opts: &Options,
+    warnings: &mut Vec<String>,
+    lto: &crate::lto::Lto,
+    pool: Option<&rayon::ThreadPool>,
+    first: &[Ref],
+) -> Result<(
+    Definitions<'a>,
+    BTreeMap<String, crate::variants::Resolution>,
+)> {
     if let Some(pool) = pool.filter(|pool| {
         pool.current_num_threads() > 1
             && !opts.relocatable

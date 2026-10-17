@@ -4,6 +4,8 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-elf-reuse = { path = "../bald-elf-reuse" }
+
 bald-sframe = { path = "../bald-sframe" }
 bald-folded-sections = { path = "../bald-folded-sections" }
 bald-elf-code-fill = { path = "../bald-elf-code-fill" }

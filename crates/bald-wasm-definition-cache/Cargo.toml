@@ -1,0 +1,12 @@
+[package]
+name = "bald-wasm-definition-cache"
+version.workspace = true
+edition.workspace = true
+[dependencies]
+bald-wasm-object = { path = "../bald-wasm-object" }
+bald-wasm-definitions = { path = "../bald-wasm-definitions" }
+bald-wasm-options = { path = "../bald-wasm-options" }
+bald-relink-reuse = { path = "../bald-relink-reuse" }
+serde_json = "1"
+[lints]
+workspace = true

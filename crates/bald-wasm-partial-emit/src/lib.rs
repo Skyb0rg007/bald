@@ -85,6 +85,7 @@ pub fn emit(
         "relocatable output data exceeds 4 GiB"
     );
     let patcher = Patcher {
+        replan: opts.replan.as_deref(),
         objects,
         resolution: &resolution,
         symbol_ids: &symbol_ids,

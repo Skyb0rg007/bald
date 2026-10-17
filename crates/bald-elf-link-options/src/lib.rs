@@ -554,6 +554,7 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
         sort_common: args.elf.linking.sort_common,
     };
     Ok(Options {
+        stats: args.common.stats,
         target,
         image,
         sections,

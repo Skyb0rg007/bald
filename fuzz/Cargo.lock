@@ -571,6 +571,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-elf-ppc64"
+version = "0.1.0"
+dependencies = [
+ "bald-elf-ppc64-abi",
+]
+
+[[package]]
 name = "bald-elf-ppc64-abi"
 version = "0.1.0"
 
@@ -646,6 +653,7 @@ version = "0.1.0"
 dependencies = [
  "bald-input-cache-patch",
  "bald-input-name",
+ "bald-relink-reason",
 ]
 
 [[package]]
@@ -696,6 +704,15 @@ dependencies = [
 [[package]]
 name = "bald-id"
 version = "0.1.0"
+
+[[package]]
+name = "bald-incremental-graph"
+version = "0.1.0"
+dependencies = [
+ "bald-relink-reuse",
+ "serde",
+ "serde_json",
+]
 
 [[package]]
 name = "bald-input-archive"
@@ -869,6 +886,7 @@ dependencies = [
  "bald-eh-frame-read",
  "bald-elf-abi",
  "bald-elf-crel",
+ "bald-elf-ppc64",
  "bald-elf-types",
  "bald-elf64-view",
  "bald-input-types",
@@ -1079,6 +1097,15 @@ name = "bald-layout-control"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+]
+
+[[package]]
+name = "bald-layout-sequence"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-arithmetic",
+ "bald-relink-reuse",
 ]
 
 [[package]]
@@ -1367,6 +1394,8 @@ dependencies = [
  "bald-input-cache-io",
  "bald-input-name",
  "libc",
+ "memmap2",
+ "tempfile",
 ]
 
 [[package]]
@@ -1609,6 +1638,7 @@ dependencies = [
  "bald-pe-import",
  "bald-pe-names",
  "bald-pe-write-types",
+ "bald-relink-reuse",
  "rayon",
  "rustc-hash",
  "twox-hash",
@@ -1676,6 +1706,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-relink-reason"
+version = "0.1.0"
+
+[[package]]
+name = "bald-relink-reuse"
+version = "0.1.0"
+dependencies = [
+ "bald-input-cache-io",
+ "bald-input-cache-state",
+ "bald-input-name",
+ "bald-output-retain",
+ "twox-hash",
+]
+
+[[package]]
 name = "bald-reproduce"
 version = "0.1.0"
 dependencies = [
@@ -1728,6 +1773,7 @@ dependencies = [
  "bald-arithmetic",
  "bald-error",
  "bald-id",
+ "serde",
 ]
 
 [[package]]
@@ -1913,11 +1959,13 @@ dependencies = [
  "bald-loader-host",
  "bald-output-io",
  "bald-relink-artifact",
+ "bald-relink-reuse",
  "bald-reproduce",
  "bald-response",
  "bald-special-output",
  "bald-timing",
  "bald-wasm-archive",
+ "bald-wasm-archive-plan",
  "bald-wasm-archive-resolve",
  "bald-wasm-args",
  "bald-wasm-binary",
@@ -1992,6 +2040,26 @@ dependencies = [
  "bald-wasm-reports",
  "bald-wasm-select",
  "hashbrown 0.15.5",
+]
+
+[[package]]
+name = "bald-wasm-archive-plan"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-llvm-lto",
+ "bald-pool",
+ "bald-relink-reuse",
+ "bald-wasm-archive-resolve",
+ "bald-wasm-definition-cache",
+ "bald-wasm-definitions",
+ "bald-wasm-lto",
+ "bald-wasm-object",
+ "bald-wasm-parse",
+ "bald-wasm-reports",
+ "bald-wasm-variants",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -2108,6 +2176,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-wasm-definition-cache"
+version = "0.1.0"
+dependencies = [
+ "bald-relink-reuse",
+ "bald-wasm-definitions",
+ "bald-wasm-object",
+ "bald-wasm-options",
+ "serde_json",
+]
+
+[[package]]
 name = "bald-wasm-definitions"
 version = "0.1.0"
 dependencies = [
@@ -2210,6 +2289,32 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-wasm-gc-graph"
+version = "0.1.0"
+dependencies = [
+ "bald-incremental-graph",
+ "bald-relink-reuse",
+ "bald-wasm-definitions",
+ "bald-wasm-gc-reuse",
+ "bald-wasm-object",
+ "bald-wasm-resolution",
+ "bald-wasm-values",
+ "hashbrown 0.15.5",
+]
+
+[[package]]
+name = "bald-wasm-gc-reuse"
+version = "0.1.0"
+dependencies = [
+ "bald-relink-reuse",
+ "bald-wasm-definitions",
+ "bald-wasm-object",
+ "bald-wasm-values",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "bald-wasm-gc-roots"
 version = "0.1.0"
 dependencies = [
@@ -2249,6 +2354,8 @@ name = "bald-wasm-gc-walk"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-wasm-gc-graph",
+ "bald-wasm-gc-reuse",
  "bald-wasm-gc-types",
  "bald-wasm-object",
  "bald-wasm-reachability",
@@ -2428,8 +2535,10 @@ dependencies = [
  "bald-input-name",
  "bald-output-io",
  "bald-output-stage",
+ "bald-relink-reason",
  "bald-wasm-binary",
  "bald-wasm-incr-fingerprint",
+ "bald-wasm-incr-reframe",
  "bald-wasm-incr-snapshot",
  "bald-wasm-object",
  "bald-wasm-options",
@@ -2443,6 +2552,18 @@ dependencies = [
  "bald-input-fingerprint",
  "bald-wasm-archive",
  "bald-wasm-object",
+]
+
+[[package]]
+name = "bald-wasm-incr-reframe"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-wasm-binary",
+ "bald-wasm-emit",
+ "bald-wasm-object",
+ "bald-wasm-options",
+ "bald-wasm-parse",
 ]
 
 [[package]]
@@ -2524,6 +2645,9 @@ dependencies = [
 name = "bald-wasm-load-order"
 version = "0.1.0"
 dependencies = [
+ "bald-relink-reuse",
+ "serde",
+ "serde_json",
  "twox-hash",
 ]
 
@@ -2544,6 +2668,7 @@ dependencies = [
  "bald-wasm-names",
  "bald-wasm-options",
  "hashbrown 0.15.5",
+ "serde",
 ]
 
 [[package]]
@@ -2561,6 +2686,7 @@ name = "bald-wasm-memory-layout"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-layout-sequence",
  "bald-ragged-table",
  "bald-wasm-data-order",
  "bald-wasm-dwarf",
@@ -2600,6 +2726,7 @@ dependencies = [
 name = "bald-wasm-metadata"
 version = "0.1.0"
 dependencies = [
+ "bald-relink-reuse",
  "bald-wasm-binary",
  "bald-wasm-object",
  "bald-wasm-options",
@@ -2633,6 +2760,7 @@ name = "bald-wasm-options"
 version = "0.1.0"
 dependencies = [
  "bald-llvm-lto-adapter",
+ "bald-relink-reuse",
  "bald-wasm-binary",
 ]
 
@@ -2689,6 +2817,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-binary-write",
+ "bald-relink-reuse",
  "bald-wasm-binary",
  "bald-wasm-emit",
  "bald-wasm-metadata",
@@ -2708,6 +2837,7 @@ name = "bald-wasm-partial-patch"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-relink-reuse",
  "bald-wasm-binary",
  "bald-wasm-compress",
  "bald-wasm-object",
@@ -2761,6 +2891,7 @@ dependencies = [
  "anyhow",
  "bald-input-archive",
  "bald-ragged-table",
+ "bald-relink-reuse",
  "bald-wasm-compress",
  "bald-wasm-object",
  "bald-wasm-options",
@@ -2865,6 +2996,7 @@ dependencies = [
  "bald-input-storage",
  "bald-pool",
  "bald-wasm-binary",
+ "bald-wasm-definition-cache",
  "bald-wasm-definitions",
  "bald-wasm-inputs",
  "bald-wasm-lto",
@@ -2975,6 +3107,7 @@ dependencies = [
  "bald-wasm-options",
  "bald-wasm-resolution",
  "hashbrown 0.15.5",
+ "serde",
 ]
 
 [[package]]
@@ -3026,9 +3159,9 @@ dependencies = [
 
 [[package]]
 name = "bytemuck_derive"
-version = "1.12.0"
+version = "1.12.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "fc0e56a716f1e132ff6bf4bdac1c944a3fcdc1cae65f70a4a2a1ac3b401d2d1f"
+checksum = "6a1f896587b6f2c069c73d2f0913e2d590c3990285cd2f0b6aa02b786b4c679c"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -3037,9 +3170,9 @@ dependencies = [
 
 [[package]]
 name = "cc"
-version = "1.4.4"
+version = "1.8.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0ad534f4357a5264cce5019c989cf66a4f0dc4e0d1b1d15f8aacec0ff7360273"
+checksum = "6651c9ed80effdc7db0ff72512157f901af5e3549e341e24b1dd4887d836d838"
 dependencies = [
  "find-msvc-tools",
  "jobserver",
@@ -3049,9 +3182,9 @@ dependencies = [
 
 [[package]]
 name = "cfg-if"
-version = "1.0.4"
+version = "1.0.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9330f8b2ff13f34540b44e946ef35111825727b38d33286ef986142615121801"
+checksum = "4e7648175b45a9a48536d676f68d918270699102aa8dab5496df06904c914600"
 
 [[package]]
 name = "const-oid"
@@ -3088,9 +3221,9 @@ dependencies = [
 
 [[package]]
 name = "crossbeam-deque"
-version = "0.8.7"
+version = "0.8.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5181e0de7b61eb03a81e347d6dd8797bae9da5146707b51077e2d71a54ec0ceb"
+checksum = "622f3fc73690be383c7214310406f28a90e6edeadc3cea882f9d71e495b9711a"
 dependencies = [
  "crossbeam-epoch",
  "crossbeam-utils",
@@ -3098,18 +3231,18 @@ dependencies = [
 
 [[package]]
 name = "crossbeam-epoch"
-version = "0.9.20"
+version = "0.9.21"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2d6914041f254d6e9176c01941b21115dcfb7089e55135a35411081bd106ef3f"
+checksum = "dc74980687109a3b14c72fd458107bf0baa1da1a1a805e178d15501ba9b86d9d"
 dependencies = [
  "crossbeam-utils",
 ]
 
 [[package]]
 name = "crossbeam-utils"
-version = "0.8.22"
+version = "0.8.23"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "61803da095bee82a81bb1a452ecc25d3b2f1416d1897eb86430c6159ef717c17"
+checksum = "a31eee39dddec8330830986fcd7625edb5a24ec90ea038215273bbc3adb08ac6"
 
 [[package]]
 name = "crypto-common"
@@ -3167,9 +3300,9 @@ checksum = "da7c62ceae207dd37ea5b845da6a0696c799f85e97da1ab5b7910be3c1c80223"
 
 [[package]]
 name = "find-msvc-tools"
-version = "0.1.11"
+version = "0.1.14"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d45db016d36b838f563236e9193d0ee6ce38f3f68b6c94e914b4929c96bbb890"
+checksum = "aedcfb3409746eddb02b9e19ebda1c3394f759a152e48ee875a0844d1b955484"
 
 [[package]]
 name = "foldhash"
@@ -3367,9 +3500,9 @@ checksum = "6b1e7f9a428571be2dc5bc0505c13fb6bf936822b894ec87abf8a08a4e51742d"
 
 [[package]]
 name = "rustix"
-version = "1.1.4"
+version = "1.1.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b6fe4565b9518b83ef4f91bb47ce29620ca828bd32cb7e408f0062e9930ba190"
+checksum = "891efababe418670775f199f0d233d84843c227a0949a883ce15b37c78d6629d"
 dependencies = [
  "bitflags",
  "errno",
@@ -3394,6 +3527,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4148590afebada386688f18773da617792bf2ef03ffc1e4cbd2b1d45b023e0ba"
 dependencies = [
  "serde_core",
+ "serde_derive",
 ]
 
 [[package]]
@@ -3418,9 +3552,9 @@ dependencies = [
 
 [[package]]
 name = "serde_json"
-version = "1.0.151"
+version = "1.0.154"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c841b55ecdae098c80dcae9cf767f6f8a0c2cdb3416bbef72181df4d0fe73f14"
+checksum = "e7e9cc8b1b85264074fbcc02a88680c4096b1e47df8f739dceb03bf482f04bd6"
 dependencies = [
  "itoa",
  "memchr",
@@ -3448,9 +3582,9 @@ checksum = "f8fadd59c855ef2080decdef8ff161eb6661b86933c9d82e5ba29dc602a55aba"
 
 [[package]]
 name = "syn"
-version = "3.0.4"
+version = "3.0.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e6275cddf4610d1775e6d1fe9469b2e77d0f39fd98fb7450901b821e0c53649f"
+checksum = "d78c8dee4c7bf0e14673097256fed6142ce9d3b85a408189d07482442145823b"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -3484,9 +3618,9 @@ checksum = "b6f5e870be6c3b371b77fe0ee0bafb859fa4964b4404c27de1d380043c4dda20"
 
 [[package]]
 name = "unicode-ident"
-version = "1.0.24"
+version = "1.0.27"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e6e4313cd5fcd3dad5cafa179702e2b244f760991f45397d14d4ebf38247da75"
+checksum = "a2c754d6c33795a1c324727428e5a7dedb5b06195f9890bdbcba760d3e246563"
 
 [[package]]
 name = "wasm-encoder"

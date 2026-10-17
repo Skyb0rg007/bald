@@ -86,6 +86,7 @@ pub fn bin_finish_options<'opts>(
 
 fn assign_options<'opts>(opts: &Options<'opts>) -> bald_layout_assign::AssignOptions<'opts> {
     bald_layout_assign::AssignOptions {
+        stats: opts.stats,
         sections: bald_layout_assign_sections::SectionOptions {
             arch: opts.target.arch,
             pie: opts.image.pie,

@@ -9,6 +9,10 @@ use bald_ragged_table::RaggedTable;
 
 use crate::reachability::Reachability;
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "partial relocation dependencies remain explicit"
+)]
 pub(super) fn rewrite(
     objects: &[MachoObject],
     arch: Arch,
@@ -17,6 +21,7 @@ pub(super) fn rewrite(
     out: &mut [OutSect],
     out_number: &[u32],
     symbol_map: &RaggedTable<Option<OutputSymbolId>>,
+    reuse: Option<&bald_relink_reuse::Session>,
 ) -> Result<()> {
     for (object_index, object) in objects.iter().enumerate() {
         for (section_index, section) in object.sections.iter().enumerate() {
@@ -55,6 +60,7 @@ pub(super) fn rewrite(
                         r_address,
                         symbol_map,
                         &mut out[placement.out_sec.index()],
+                        reuse,
                     )?;
                     continue;
                 }
@@ -75,6 +81,7 @@ pub(super) fn rewrite(
                     place,
                     out_number,
                     out,
+                    reuse,
                 )?;
             }
         }
@@ -82,6 +89,10 @@ pub(super) fn rewrite(
     Ok(())
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the current symbol mapping and cache are independent inputs"
+)]
 fn rewrite_external(
     object: &MachoObject,
     object_index: ObjectId,
@@ -90,6 +101,7 @@ fn rewrite_external(
     r_address: i32,
     symbol_map: &RaggedTable<Option<OutputSymbolId>>,
     output: &mut OutSect,
+    reuse: Option<&bald_relink_reuse::Session>,
 ) -> Result<()> {
     let symbol_id = SymbolId::from_raw(relocation.symbolnum());
     let Some(new) = symbol_map[object_index.index()]
@@ -109,10 +121,12 @@ fn rewrite_external(
     if new > 0x00ff_ffff {
         bail!("-r output has more than 2^24 symbols");
     }
-    output.relocs.push(RelocationInfo {
+    output.relocs.push(bald_macho_partial_reuse::external(
+        *relocation,
+        new,
         r_address,
-        r_info: (relocation.r_info & 0xff00_0000) | new,
-    });
+        reuse,
+    ));
     Ok(())
 }
 
@@ -135,6 +149,7 @@ fn rewrite_section(
     place: &MachoPlacements,
     out_number: &[u32],
     out: &mut [OutSect],
+    reuse: Option<&bald_relink_reuse::Session>,
 ) -> Result<()> {
     let SectionRelocation {
         object,
@@ -206,19 +221,19 @@ fn rewrite_section(
             section.sectname,
         );
     }
-    let mut value = bald_macho_core::read_field(&out[output_index.index()].bytes, field, width);
-    if is_subtractor(arch, relocation_type) {
-        value = value.wrapping_sub(target_delta);
-    } else {
-        value = value.wrapping_add(target_delta);
-    }
-    if relocation.pcrel() {
-        value = value.wrapping_sub(self_delta);
-    }
-    bald_macho_core::write_field(&mut out[output_index.index()].bytes, field, width, value);
-    out[output_index.index()].relocs.push(RelocationInfo {
-        r_address,
-        r_info: (relocation.r_info & 0xff00_0000) | out_number[target.out_sec.index()],
-    });
+    let record = bald_macho_partial_reuse::field(
+        &mut out[output_index.index()].bytes[field..field + width],
+        target_delta,
+        self_delta,
+        is_subtractor(arch, relocation_type),
+        relocation.pcrel(),
+        arch.cputype(),
+        RelocationInfo {
+            r_address,
+            r_info: (relocation.r_info & 0xff00_0000) | out_number[target.out_sec.index()],
+        },
+        reuse,
+    );
+    out[output_index.index()].relocs.push(record);
     Ok(())
 }

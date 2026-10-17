@@ -10,6 +10,7 @@ use bald_wasm_binary::Ref;
 use hashbrown::HashMap;
 use std::collections::BTreeMap;
 
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct Resolution {
     pub selected: Ref,
     /// The references to each other variant, after the symbol that stands

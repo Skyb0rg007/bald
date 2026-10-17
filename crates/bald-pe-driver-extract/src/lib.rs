@@ -14,6 +14,7 @@ pub mod stdcall;
     reason = "each round of default-library discovery passes the whole input set"
 )]
 pub fn extract_coff_inputs<'a>(
+    persistent: bald_input_cache_state::CacheRead<'_>,
     paths: &[std::path::PathBuf],
     datas: &[&'a [u8]],
     entry: &str,
@@ -29,7 +30,26 @@ pub fn extract_coff_inputs<'a>(
             exports.i386 |= objects
                 .iter()
                 .any(|object| object.header.machine == bald_coff_types::IMAGE_FILE_MACHINE_I386);
-            bald_pe_extract_traverse::extract(bald_pe_extract_traverse::Input {
+            let policy = format!(
+                "{entry}|{:?}|{}|{}|{}|{}|{lazy:?}",
+                exports.requests, exports.i386, exports.msvc, exports.mingw, exports.fixup
+            );
+            let retained = bald_pe_extraction_reuse::Plan::open(
+                persistent,
+                paths,
+                datas,
+                &objects,
+                policy.as_bytes(),
+                lazy,
+            );
+            if let Some(selected) = retained
+                .as_ref()
+                .and_then(|plan| plan.load(paths, cache, lto))
+            {
+                phase("pe-archive-reuse");
+                return Ok(selected);
+            }
+            let selected = bald_pe_extract_traverse::extract(bald_pe_extract_traverse::Input {
                 paths,
                 entry,
                 exports,
@@ -37,7 +57,11 @@ pub fn extract_coff_inputs<'a>(
                 cache,
                 lto,
                 phase,
-            })
+            })?;
+            if let Some(plan) = retained {
+                plan.record(paths, cache, lto, (&selected.0, &selected.1));
+            }
+            Ok(selected)
         }
     }
 }

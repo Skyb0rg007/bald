@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-relink-reason = { path = "../bald-relink-reason" }
 bald-pdb-uses = { path = "../bald-pdb-uses" }
 bald-pdb-globals = { path = "../bald-pdb-globals" }
 memmap2.workspace = true

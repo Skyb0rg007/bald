@@ -4,6 +4,8 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-layout-builtin-step = { path = "../bald-layout-builtin-step" }
+bald-relink-reuse = { path = "../bald-relink-reuse" }
 anyhow.workspace = true
 bald-args-elf = { path = "../bald-args-elf" }
 bald-arithmetic = { path = "../bald-arithmetic" }

@@ -26,6 +26,7 @@ pub struct FinishInput<'a> {
 }
 
 pub struct FinishContext<'a> {
+    pub replan: Option<&'a bald_relink_reuse::Session>,
     pub output: &'a Path,
     pub early_output: Option<&'a std::fs::File>,
     pub phase: &'a mut dyn FnMut(&str),
@@ -168,7 +169,8 @@ pub fn finish(input: FinishInput<'_>) -> Result<EmitOutput> {
         });
     }
     let (export, dyld) = std::thread::scope(|scope| {
-        let export = scope.spawn(|| bald_macho_dyld::encode_exports(exports));
+        let export =
+            scope.spawn(|| bald_macho_dyld::encode_exports_reusing(exports, context.replan));
         let dyld = (|| -> Result<_> {
             // Planning the dyld blobs reads only the layout, so it runs while
             // the image is relocated and its unwind info written; only the
@@ -176,6 +178,7 @@ pub fn finish(input: FinishInput<'_>) -> Result<EmitOutput> {
             let (written, plan) = rayon::join(
                 || -> Result<()> {
                     relocate(RelocateInput {
+                        reuse: context.replan,
                         output: &mut image.out,
                         sections: &image.out_secs,
                         placements: context.link.placements,

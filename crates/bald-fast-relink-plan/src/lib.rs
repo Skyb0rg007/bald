@@ -37,6 +37,25 @@ pub enum FastRelinkMiss {
     EndbrRewrite,
 }
 
+impl FastRelinkMiss {
+    pub fn kind(self) -> bald_relink_reason::Kind {
+        use bald_relink_reason::Kind;
+        match self {
+            Self::InspectionBytePolicy { .. } | Self::InspectionFilePolicy { .. } => {
+                Kind::Performance
+            }
+            Self::CacheDisabled | Self::CacheUnavailable | Self::ManifestMissing => Kind::State,
+            Self::OrderingInputsChanged
+            | Self::ErratumCodeChanged
+            | Self::GdbIndexChanged
+            | Self::CompressedOutputChanged
+            | Self::FoldingInputsChanged
+            | Self::EndbrRewrite
+            | Self::MapNeedsRebuild => Kind::Capability,
+            _ => Kind::Proof,
+        }
+    }
+}
 impl std::fmt::Display for FastRelinkMiss {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
@@ -54,6 +73,7 @@ impl std::fmt::Display for FastRelinkMiss {
             }
             _ => {}
         }
+        write!(f, "{}: ", self.kind())?;
         f.write_str(match self {
             Self::CacheDisabled => "the cache is disabled for this link",
             Self::CacheUnavailable => "no compatible cache is available",
@@ -74,9 +94,7 @@ impl std::fmt::Display for FastRelinkMiss {
             Self::MapNeedsRebuild => {
                 "side-output contract: the link map needs a new layout or a valid recorded map"
             }
-            Self::PatchProofFailed => {
-                "capability or safety proof: changed inputs are not safely patchable"
-            }
+            Self::PatchProofFailed => "changed inputs are not safely patchable",
             Self::InspectionBytePolicy { .. } | Self::InspectionFilePolicy { .. } => unreachable!(),
         })
     }

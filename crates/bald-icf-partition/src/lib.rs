@@ -1,4 +1,5 @@
 //! Exact, deterministic partition refinement shared by native ICF backends.
+pub mod retained;
 use bald_parallel_write::SharedMut;
 use rayon::prelude::*;
 use rustc_hash::FxHashMap;

@@ -21,7 +21,7 @@ use bald_output_digest::{
 use bald_output_dyn::{DynamicLayout, write_dynamic};
 use bald_output_image_edits::ImageEdits;
 use bald_output_io::OutputTransaction;
-use bald_output_patch::{DynamicHeaderSections, ElfHeaderLayout, RelroSegment, write_elf_headers};
+use bald_output_patch::write_elf_headers;
 use bald_output_policy::output::{PRODUCTION as OUTPUT_POLICY, StreamingWriteRoute};
 use bald_output_prepare::{
     MapRequest, MappedOutput, OpenPlan, OpenPlanRequest, Population, map_output, open_and_plan,
@@ -31,52 +31,6 @@ use bald_output_prepopulate::LayoutPrepopulate;
 use bald_resolve_types::Resolution;
 use rayon::prelude::*;
 use std::path::Path;
-
-fn elf_header_layout<'a>(layout: &'a Layout<'_>) -> ElfHeaderLayout<'a> {
-    ElfHeaderLayout {
-        arch: layout.target.arch,
-        gnu_osabi: layout.target.gnu_osabi,
-        pie: layout.image.pie,
-        entry_addr: layout.image.entry_addr,
-        e_flags: layout.target.e_flags,
-        phnum: layout.image.phnum,
-        spare_program_headers: layout.image.spare_program_headers,
-        script_phdrs: layout.script.script_phdrs.as_deref(),
-        dynamic: layout
-            .dynamic
-            .info
-            .as_ref()
-            .map(|dynamic| DynamicHeaderSections {
-                interp: dynamic.layout.interp_phdr,
-                dynamic: dynamic.layout.dynamic_sec,
-            }),
-        base: layout.image.base,
-        outsecs: &layout.sections.outsecs,
-        segments: &layout.image.segments,
-        load_align: layout.image.load_align,
-        relro: (layout.dynamic.relro_size > 0).then_some(RelroSegment {
-            offset: layout.dynamic.relro_offset,
-            addr: layout.dynamic.relro_addr,
-            size: layout.dynamic.relro_size,
-        }),
-        gnu_property_sec: layout
-            .metadata
-            .gnu_property
-            .as_ref()
-            .map(|metadata| metadata.section)
-            .filter(|section| {
-                layout.sections.order.contains(section)
-                    && layout.sections.outsecs[section.index()].flags & bald_elf_types::SHF_ALLOC
-                        != 0
-            }),
-        note_segments: &layout.image.note_segs,
-        eh_hdr_sec: layout.synthetic.eh_hdr_sec,
-        sframe_sec: layout.metadata.sframe.as_ref().map(|sframe| sframe.section),
-        tls: layout.synthetic.tls,
-        stack_exec: layout.image.stack_exec,
-        gnu_stack: layout.image.gnu_stack,
-    }
-}
 
 #[inline]
 fn streaming_route(
@@ -176,6 +130,7 @@ fn symbol_metadata(symtab: &SymtabPlan<'_>, serial: bool) -> SymbolMetadata {
 }
 
 struct ParallelWriteInputs<'a, 'link> {
+    reuse: Option<&'a bald_elf_reuse::Reuse>,
     cache: cache::CacheRecorder<'link>,
     files: &'a [FileRef<'link>],
     resolution: &'a Resolution<'link>,
@@ -230,6 +185,7 @@ fn write_parallel(request: ParallelWriteRequest<'_, '_>) -> Result<ParallelWrite
         out,
         inputs:
             ParallelWriteInputs {
+                reuse,
                 cache,
                 files,
                 resolution,
@@ -315,6 +271,7 @@ fn write_parallel(request: ParallelWriteRequest<'_, '_>) -> Result<ParallelWrite
             bald_output_content::ContentRequest {
                 copy: bald_output_content::CopyRequest {
                     inputs: bald_output_content::CopyInputs {
+                        reuse,
                         cache,
                         files,
                         resolution,
@@ -430,7 +387,7 @@ fn write_parallel(request: ParallelWriteRequest<'_, '_>) -> Result<ParallelWrite
             if hash_id
                 && content_res.is_ok()
                 && let Err(error) =
-                    write_elf_headers(content, elf_header_layout(layout), shoff, shnum)
+                    write_elf_headers(content, bald_output_header_layout::of(layout), shoff, shnum)
             {
                 content_res = Err(error);
             }
@@ -586,10 +543,20 @@ fn write_build_id(request: BuildIdRequest<'_, '_>) {
 pub fn write(
     request: WriteRequest<'_, '_>,
 ) -> bald_error::Result<Option<bald_output_unmap::PendingUnmap>> {
-    write_inner(request).with_kind(ErrorKind::InternalInvariant)
+    write_reusing(request, None)
 }
 
-fn write_inner(request: WriteRequest<'_, '_>) -> Result<Option<bald_output_unmap::PendingUnmap>> {
+pub fn write_reusing(
+    request: WriteRequest<'_, '_>,
+    reuse: Option<&bald_elf_reuse::Reuse>,
+) -> bald_error::Result<Option<bald_output_unmap::PendingUnmap>> {
+    write_inner(request, reuse).with_kind(ErrorKind::InternalInvariant)
+}
+
+fn write_inner(
+    request: WriteRequest<'_, '_>,
+    reuse: Option<&bald_elf_reuse::Reuse>,
+) -> Result<Option<bald_output_unmap::PendingUnmap>> {
     let WriteRequest {
         output_transaction,
         storage,
@@ -826,6 +793,7 @@ fn write_inner(request: WriteRequest<'_, '_>) -> Result<Option<bald_output_unmap
     } = write_parallel(ParallelWriteRequest {
         out,
         inputs: ParallelWriteInputs {
+            reuse,
             cache,
             files,
             resolution,
@@ -885,7 +853,7 @@ fn write_inner(request: WriteRequest<'_, '_>) -> Result<Option<bald_output_unmap
     }
 
     if !hash_id {
-        write_elf_headers(out, elf_header_layout(layout), shoff, shnum)?;
+        write_elf_headers(out, bald_output_header_layout::of(layout), shoff, shnum)?;
     }
 
     // The descriptor is the final write because hash IDs cover everything

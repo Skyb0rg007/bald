@@ -222,7 +222,7 @@ pub struct DylibUse {
 }
 
 /// Header flags and optional load commands chosen on the command line.
-#[derive(Clone, Default)]
+#[derive(Clone, Default, Debug)]
 pub struct HeaderOptions {
     /// `-application_extension`: MH_APP_EXTENSION_SAFE.
     pub app_extension_safe: bool,
@@ -307,6 +307,7 @@ impl HeaderOptions {
 }
 
 pub struct MachoOpts<'a> {
+    pub replan: Option<std::sync::Arc<bald_relink_reuse::Session>>,
     pub kind: OutputKind,
     pub warn_unused_dylibs: bool,
     pub entry: &'a str,

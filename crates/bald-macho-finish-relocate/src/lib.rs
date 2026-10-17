@@ -14,6 +14,7 @@ use bald_macho_unwind::Fde;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 pub struct RelocateInput<'a> {
+    pub reuse: Option<&'a bald_relink_reuse::Session>,
     pub output: &'a mut [u8],
     pub sections: &'a [OutSec],
     pub placements: &'a MachoPlacements,
@@ -36,6 +37,7 @@ pub struct RelocateInput<'a> {
 
 pub fn relocate(input: RelocateInput<'_>) -> Result<()> {
     let RelocateInput {
+        reuse,
         output,
         sections,
         placements,
@@ -106,7 +108,30 @@ pub fn relocate(input: RelocateInput<'_>) -> Result<()> {
                 let bytes = object.section_bytes(&object.sections[section_index.index()]);
                 let destination =
                     sections[placement.out_sec.index()].offset as usize + placement.offset as usize;
-                output[destination..destination + bytes.len()].copy_from_slice(bytes);
+                let range = destination..destination + bytes.len();
+                let mut ranges = vec![range.clone()];
+                if reuse.is_some() {
+                    ranges.extend(thunks.output_ranges(
+                        AtomId::new(object_index, section_index),
+                        object.sections[section_index.index()].relocs.len(),
+                        sections,
+                    ));
+                }
+                let key = reuse.and_then(|_| {
+                    bald_macho_replan_key::key(
+                        &context,
+                        arch,
+                        object_index,
+                        section_index,
+                        placement,
+                    )
+                });
+                if let Some((reuse, key)) = reuse.zip(key)
+                    && reuse.reuse_ranges(key, output, &ranges)
+                {
+                    return Ok(());
+                }
+                output[range.clone()].copy_from_slice(bytes);
                 match arch {
                     Arch::Arm64 => {
                         apply_relocs_arm64(output, &context, object_index, section_index, placement)
@@ -118,7 +143,11 @@ pub fn relocate(input: RelocateInput<'_>) -> Result<()> {
                         section_index,
                         placement,
                     ),
+                }?;
+                if let Some((reuse, key)) = reuse.zip(key) {
+                    reuse.record_ranges(key, output, &ranges);
                 }
+                Ok(())
             },
         )?;
     }

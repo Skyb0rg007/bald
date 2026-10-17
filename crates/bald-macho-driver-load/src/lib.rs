@@ -5,7 +5,7 @@ use bald_input_load::{InputContext, mmap_input_meta};
 use bald_input_storage::par_collect_ok;
 use bald_llvm_lto::native::NativeInput;
 use bald_macho_core::Arch;
-use bald_macho_driver_archive::{extract_archive_members, load_archive};
+use bald_macho_driver_archive::{extract_archive_members_cached, load_archive};
 use bald_macho_driver_lto::run_lto;
 use bald_macho_driver_paths::{Search, find_framework, find_lib, macho_target_cputype};
 use bald_macho_fat::{fat_slice, is_fat};
@@ -73,7 +73,8 @@ pub fn load<'link>(
     let mut roots = archive_link_roots(&entries, request.init, &request.options.aliases);
     roots.extend(request.undefined.iter().map(|name| name.as_bytes()));
     run_lto(input_context, &mut state, &request, &roots, phase)?;
-    extract_archive_members(
+    extract_archive_members_cached(
+        input_context.cache_read(),
         &mut state.objects,
         state.archive_members,
         request.why_load,

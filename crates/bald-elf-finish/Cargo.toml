@@ -5,6 +5,9 @@ edition.workspace = true
 
 [dependencies]
 bald-layout-dyn-common = { path = "../bald-layout-dyn-common" }
+bald-relink-reuse = { path = "../bald-relink-reuse" }
+bald-elf-replan = { path = "../bald-elf-replan" }
+
 bald-args-elf-formats = { path = "../bald-args-elf-formats" }
 bald-join = { path = "../bald-join" }
 bald-layout-common-storage = { path = "../bald-layout-common-storage" }

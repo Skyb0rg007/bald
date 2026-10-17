@@ -5,7 +5,7 @@ use anyhow::{Context, Result, bail};
 use bald_coff::CoffObject;
 use bald_pe_write_types::ExportRenames;
 
-#[derive(Clone, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct ExportRequest {
     /// The export's name: what the DLL export table lists unless
     /// `export_as` renames it, and what import libraries name their

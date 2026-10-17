@@ -1,0 +1,22 @@
+[package]
+name = "bald-pe-relink-artifact"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+memmap2.workspace = true
+twox-hash.workspace = true
+bald-input-cache-io = { path = "../bald-input-cache-io" }
+bald-input-cache-state = { path = "../bald-input-cache-state" }
+bald-input-load = { path = "../bald-input-load" }
+bald-output-retain = { path = "../bald-output-retain" }
+bald-output-io = { path = "../bald-output-io" }
+bald-pe-driver-types = { path = "../bald-pe-driver-types" }
+bald-relink-artifact = { path = "../bald-relink-artifact" }
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

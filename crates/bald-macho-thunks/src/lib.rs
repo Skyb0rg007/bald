@@ -67,6 +67,37 @@ pub struct BranchThunks {
 }
 
 impl BranchThunks {
+    /// Routing dependencies in relocation order, including shared slots.
+    pub fn dependencies(
+        &self,
+        atom: AtomId,
+        relocations: usize,
+    ) -> Vec<(u32, OutputSectionId, u64, bool)> {
+        (0..relocations)
+            .filter_map(|r| {
+                let s = self.sites.get(&(atom, r as u32))?;
+                Some((r as u32, s.out_sec, s.offset, s.writes))
+            })
+            .collect()
+    }
+
+    /// Disjoint thunk ranges owned by this atom, in relocation order.
+    pub fn output_ranges(
+        &self,
+        atom: AtomId,
+        relocations: usize,
+        sections: &[OutSec],
+    ) -> Vec<std::ops::Range<usize>> {
+        self.dependencies(atom, relocations)
+            .into_iter()
+            .filter(|(_, _, _, writes)| *writes)
+            .map(|(_, section, offset, _)| {
+                let start = (u64::from(sections[section.index()].offset) + offset) as usize;
+                start..start + THUNK_SIZE as usize
+            })
+            .collect()
+    }
+
     pub fn is_empty(&self) -> bool {
         self.sites.is_empty()
     }
@@ -282,6 +313,63 @@ pub fn route(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn owned_thunks_and_shared_routes_have_distinct_replay_dependencies() {
+        let atom = AtomId::from_indices_unchecked(0, 0);
+        let mut thunks = BranchThunks::default();
+        let section = OutputSectionId::from_usize_unchecked(0);
+        thunks.sites.insert(
+            (atom, 0),
+            Slot {
+                out_sec: section,
+                offset: 8,
+                writes: true,
+            },
+        );
+        thunks.sites.insert(
+            (atom, 2),
+            Slot {
+                out_sec: section,
+                offset: 8,
+                writes: false,
+            },
+        );
+        let sections = vec![OutSec {
+            segname: "__TEXT".into(),
+            sectname: "__text".into(),
+            flags: 0,
+            align_pow2: 2,
+            size: 20,
+            addr: 0x1000,
+            offset: 32,
+            zerofill: false,
+            reserved1: 0,
+            reserved2: 0,
+            parts: vec![],
+        }];
+        assert_eq!(thunks.output_ranges(atom, 3, &sections), vec![40..52]);
+        let dependencies = thunks.dependencies(atom, 3);
+        assert_eq!(dependencies.len(), 2);
+        assert_eq!(dependencies[0], (0, section, 8, true));
+        assert_eq!(dependencies[1], (2, section, 8, false));
+        let mut output = [0u8; 52];
+        route(&mut output, &sections, &thunks, (atom, 0), 0x1000, 0x2000).unwrap();
+        assert_eq!(&output[40..52], &code(0x1008, 0x2000).unwrap());
+        assert_eq!(
+            route(
+                &mut output,
+                &sections,
+                &thunks,
+                (atom, 2),
+                0x1000,
+                0x2000_0000
+            )
+            .unwrap(),
+            0x1008
+        );
+        assert_eq!(&output[40..52], &code(0x1008, 0x2000).unwrap());
+    }
 
     #[test]
     fn thunks_branch_directly_or_through_x16() {

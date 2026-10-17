@@ -5,6 +5,10 @@ use std::path::PathBuf;
 #[derive(Clone, Debug)]
 pub struct Options {
     pub output: PathBuf,
+    /// Link-owned dependency-keyed relocation results for structural relinks.
+    pub replan: Option<std::sync::Arc<bald_relink_reuse::Session>>,
+    /// Archive-order graphs proved independently of whole-output reuse.
+    pub archive_order_reuse: Option<std::sync::Arc<bald_relink_reuse::Session>>,
     pub reproduce: Option<PathBuf>,
     pub command_line: Vec<String>,
     pub aux_files: Vec<PathBuf>,
@@ -154,6 +158,8 @@ impl Options {
 impl Default for Options {
     fn default() -> Self {
         Self {
+            replan: None,
+            archive_order_reuse: None,
             output: "a.out.wasm".into(),
             reproduce: None,
             command_line: vec![],

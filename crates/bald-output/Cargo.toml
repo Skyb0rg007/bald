@@ -4,6 +4,9 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-elf-reuse = { path = "../bald-elf-reuse" }
+bald-output-header-layout = { path = "../bald-output-header-layout" }
+
 bald-join = { path = "../bald-join" }
 bald-output-prepopulate = { path = "../bald-output-prepopulate" }
 bald-output-synthetic = { path = "../bald-output-synthetic" }

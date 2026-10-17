@@ -1,0 +1,21 @@
+[package]
+name = "bald-wasm-archive-plan"
+version.workspace = true
+edition.workspace = true
+[dependencies]
+bald-wasm-lto = { path = "../bald-wasm-lto" }
+bald-pool = { path = "../bald-pool" }
+anyhow.workspace = true
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+bald-wasm-archive-resolve = { path = "../bald-wasm-archive-resolve" }
+bald-wasm-definition-cache = { path = "../bald-wasm-definition-cache" }
+bald-wasm-definitions = { path = "../bald-wasm-definitions" }
+bald-wasm-object = { path = "../bald-wasm-object" }
+bald-wasm-parse = { path = "../bald-wasm-parse" }
+bald-wasm-reports = { path = "../bald-wasm-reports" }
+bald-wasm-variants = { path = "../bald-wasm-variants" }
+bald-relink-reuse = { path = "../bald-relink-reuse" }
+bald-llvm-lto = { path = "../bald-llvm-lto" }
+[lints]
+workspace = true

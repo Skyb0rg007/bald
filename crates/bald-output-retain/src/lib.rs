@@ -8,6 +8,8 @@
 //! keeps its identity, and a patch writes through to the uplifted copy cargo
 //! is about to replace with the same bytes anyway.
 
+pub mod side;
+
 use std::path::{Path, PathBuf};
 
 /// Where the copy of the output a cache describes is kept.

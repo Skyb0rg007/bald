@@ -250,6 +250,35 @@ struct TrieNode<'a> {
     offset: usize,
 }
 
+pub fn encode_exports_reusing(
+    exports: Vec<Export<'_>>,
+    reuse: Option<&bald_relink_reuse::Session>,
+) -> Vec<u8> {
+    let Some(session) = reuse else {
+        return encode_exports(exports);
+    };
+    let mut key = bald_relink_reuse::Key::default();
+    key.bytes(b"macho-export-trie-v1");
+    key.word(exports.len() as u64);
+    for export in &exports {
+        key.bytes(export.name);
+        key.word(export.addr);
+        key.word(u64::from(export.weak));
+        key.word(u64::from(export.thread_local));
+        key.word(u64::from(export.absolute));
+        key.word(u64::from(export.reexport.is_some()));
+        if let Some(name) = export.reexport {
+            key.bytes(name);
+        }
+    }
+    session
+        .generate("export-metadata", key.finish(), || {
+            Ok::<_, std::convert::Infallible>(encode_exports(exports))
+        })
+        .unwrap()
+        .to_vec()
+}
+
 pub fn encode_exports(exports: Vec<Export<'_>>) -> Vec<u8> {
     if exports.is_empty() {
         return Vec::new();

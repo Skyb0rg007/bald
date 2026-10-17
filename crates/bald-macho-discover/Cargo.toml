@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-macho-live-state = { path = "../bald-macho-live-state" }
 bald-macho-link-synthetics = { path = "../bald-macho-link-synthetics" }
 rayon.workspace = true
 rustc-hash.workspace = true

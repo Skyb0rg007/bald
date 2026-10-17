@@ -16,6 +16,24 @@ pub fn extract_archive_members<'link>(
     demangle: bool,
     link_roots: &[&[u8]],
 ) -> Result<Vec<ArchiveMember<'link>>> {
+    extract_archive_members_cached(
+        bald_input_cache_state::CacheRecorder::disabled().read(),
+        objects,
+        members,
+        why_load,
+        demangle,
+        link_roots,
+    )
+}
+
+pub fn extract_archive_members_cached<'link>(
+    cache: bald_input_cache_state::CacheRead<'_>,
+    objects: &mut Vec<macho_input::MachoObject<'link>>,
+    members: Vec<ArchiveMember<'link>>,
+    why_load: bool,
+    demangle: bool,
+    link_roots: &[&[u8]],
+) -> Result<Vec<ArchiveMember<'link>>> {
     if members.is_empty() {
         return Ok(members);
     }
@@ -81,26 +99,76 @@ pub fn extract_archive_members<'link>(
                     .flat_map(|(_, undefined)| undefined.iter().copied()),
             )
             .collect();
-        archive_extract::extract_ids_lookup(
-            names.len(),
-            object_ids
-                .iter()
-                .flat_map(|(defined, _)| defined.iter().copied()),
-            roots,
-            |id| definers.get(id).copied(),
-            |member, &id| {
-                if why_load {
-                    println!(
-                        "'{}' caused load of {}",
-                        diagnostic_symbol(names[id].bytes, demangle),
-                        members[member].name()
-                    );
+        let session = bald_relink_reuse::Session::open_derived(cache, "macho-archives");
+        let mut key = bald_relink_reuse::Key::default();
+        key.bytes(b"macho-archive-closure-v1");
+        key.word(names.len() as u64);
+        for name in &names {
+            key.bytes(name.bytes);
+        }
+        key.bytes(&serde_json::to_vec(&definers).unwrap());
+        key.bytes(&serde_json::to_vec(&object_ids).unwrap());
+        key.bytes(&serde_json::to_vec(&roots).unwrap());
+        for summary in member_ids.iter().flatten() {
+            key.bytes(&serde_json::to_vec(&summary.defined).unwrap());
+            key.bytes(&serde_json::to_vec(&summary.undefined).unwrap());
+        }
+        let key = key.finish();
+        type Retained = (Vec<usize>, Vec<(usize, usize)>);
+        let retained = session.as_deref().and_then(|session| {
+            let bytes = session.probe_plan("archive-closure", key)?;
+            let (pulled, causes): Retained = serde_json::from_slice(&bytes).ok()?;
+            if pulled.iter().any(|&id| id >= members.len())
+                || causes.len() != pulled.len()
+                || causes
+                    .iter()
+                    .any(|&(member, reason)| !pulled.contains(&member) || reason >= names.len())
+            {
+                return None;
+            }
+            session.accept_plan("archive-closure", key, bytes);
+            Some((pulled.into_iter().collect(), causes))
+        });
+        let (pulled, causes) = if let Some(retained) = retained {
+            retained
+        } else {
+            let mut causes = Vec::new();
+            let pulled = archive_extract::extract_ids_lookup(
+                names.len(),
+                object_ids
+                    .iter()
+                    .flat_map(|(defined, _)| defined.iter().copied()),
+                roots,
+                |id| definers.get(id).copied(),
+                |member, &id| {
+                    causes.push((member, id));
+                    member_ids[member].take().ok_or_else(|| {
+                        anyhow::anyhow!("archive member {} extracted twice", members[member].name())
+                    })
+                },
+            )?;
+            if let Some(session) = &session {
+                let mut ordered: Vec<usize> = pulled.iter().copied().collect();
+                ordered.sort_unstable();
+                if let Ok(bytes) = serde_json::to_vec(&(ordered, &causes)) {
+                    session.record(key, &bytes);
                 }
-                member_ids[member].take().ok_or_else(|| {
-                    anyhow::anyhow!("archive member {} extracted twice", members[member].name())
-                })
-            },
-        )?
+            }
+            (pulled, causes)
+        };
+        if why_load {
+            for (member, reason) in causes {
+                println!(
+                    "'{}' caused load of {}",
+                    diagnostic_symbol(names[reason].bytes, demangle),
+                    members[member].name()
+                );
+            }
+        }
+        if let Some(session) = session {
+            session.save();
+        }
+        pulled
     };
     // Materialize selected members in parallel, retaining archive order.
     let mut selected = Vec::new();

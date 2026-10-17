@@ -75,7 +75,7 @@ pub struct Thunk {
 /// Why the changed objects cannot be placed as they are.
 pub enum Refusal {
     /// The link must run in full, for this reason.
-    Fail(String),
+    Fail(bald_relink_reason::Decline),
     /// The changed objects need more: `pull`, recorded objects that define
     /// names the image dropped, to place too; and `imports`, names the image
     /// does not import, whose dylibs to find. Then try again.
@@ -87,7 +87,7 @@ pub enum Refusal {
 
 impl From<String> for Refusal {
     fn from(message: String) -> Self {
-        Self::Fail(message)
+        Self::Fail(message.into())
     }
 }
 
@@ -98,7 +98,7 @@ impl From<&str> for Refusal {
 }
 
 fn fail<T>(message: impl Into<String>) -> Result<T, Refusal> {
-    Err(Refusal::Fail(message.into()))
+    Err(Refusal::Fail(bald_relink_reason::Decline::proof(message)))
 }
 
 /// The changed objects, parsed, in parallel: [`prepare`] takes them.
@@ -107,7 +107,7 @@ pub fn parse(changed: &[Changed]) -> Result<Vec<MachoObject<'static>>, Refusal> 
     let objects: Vec<MachoObject<'static>> = (changed.par_iter())
         .map(|object| bald_macho_input::parse_bytes(object.name.clone(), object.data))
         .collect::<Result<_, _>>()
-        .map_err(|error| Refusal::Fail(error.to_string()))?;
+        .map_err(|error| Refusal::Fail(error.to_string().into()))?;
     Ok(objects)
 }
 
@@ -250,7 +250,7 @@ pub fn prepare(
                 .find(name)
                 .is_some_and(|name| weak_copies.contains_key(&name))
         })
-        .map_err(Refusal::Fail)?;
+        .map_err(Refusal::from)?;
     let weak = bald_macho_incr_live::weak::choose_weak(
         &objects,
         weak_copies,
@@ -262,7 +262,7 @@ pub fn prepare(
             global_index(name).map_or_else(Default::default, |global| copies.outside(state, global))
         },
     )
-    .map_err(Refusal::Fail)?;
+    .map_err(Refusal::from)?;
     globals.extend(weak.globals.iter().copied());
     let dropped: FxHashSet<(usize, usize)> = weak.dropped.iter().copied().collect();
     let defined: FxHashSet<usize> = globals
@@ -595,10 +595,10 @@ pub fn prepare(
                     let section = &out_secs[out];
                     let addr = (section.addr + cursors[out]).next_multiple_of(align);
                     if addr + need > section.addr + section.size {
-                        return fail(format!(
-                            "{},{} has no room left",
-                            section.segname, section.sectname
-                        ));
+                        return Err(Refusal::Fail(bald_relink_reason::Decline::new(
+                            bald_relink_reason::Kind::Capacity,
+                            format!("{},{} has no room left", section.segname, section.sectname),
+                        )));
                     }
                     cursors[out] = addr + need - section.addr;
                     if is_literal && let Some(index) = literals.get_mut(&out) {

@@ -17,7 +17,8 @@ use bald_resolve_types::{
     tls_mismatch, visibility_name,
 };
 
-use bald_resolve_shards::{ResolveMid, ShardOut};
+use bald_resolve_shard_state::ShardOut;
+use bald_resolve_shards::ResolveMid;
 
 /// `--just-symbols` names, values and whether each is absolute, and
 /// whether they collide with the link's definitions (GNU ld).

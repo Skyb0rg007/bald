@@ -233,128 +233,223 @@ pub fn walk<'ctx, 'a>(prepared: Prepared<'ctx, 'a>) -> Result<Live<'a>> {
             }
         }
     }
-    let mut live_symbols = Reachable::new(
-        objects.iter().map(|object| object.symbols.len()),
-        dense_reachability,
-    );
-    if let Some(pool) = archive_pool
+    // Reachability proves its entire semantic graph independently of the
+    // image generation, which LTO deliberately vetoes for null-link reuse.
+    let graph_reuse = opts
+        .archive_order_reuse
         .as_deref()
-        .filter(|pool| opts.gc && dense_reachability && pool.current_num_threads() > 1)
-    {
-        // Parallel prefill has resolved every selected symbol. Freeze the
-        // entries while workers share them, then retain the cache for layout.
-        let frozen = resolution_cache.freeze();
-        let complete = reachability::mark(
-            &objects,
-            &active,
-            &defs,
-            &frozen,
-            synthetic_object,
-            &section_bounds,
-            &queue,
-            pool,
-            &mut live_symbols,
-            &mut live_code,
-            &mut live_data,
-            &mut live_globals,
-            &mut live_tags,
+        .or(opts.replan.as_deref());
+    let gc_key = graph_reuse.map(|_| {
+        let mut bounds: Vec<_> = section_bounds.iter().collect();
+        bounds.sort_by_key(|(name, _)| *name);
+        let policy = format!(
+            "{queue:?}|{pending:?}|{bounds:?}|{synthetic_object}|{}|{dense_reachability}",
+            opts.gc
         );
-        resolution_cache = frozen.thaw();
-        if complete {
-            queue.clear();
+        bald_wasm_gc_reuse::key(
+            &objects,
+            &defs,
+            &active,
+            bald_wasm_gc_reuse::Seeds {
+                code: &live_code,
+                data: &live_data,
+                globals: &live_globals,
+                tags: &live_tags,
+            },
+            policy.as_bytes(),
+        )
+    });
+    let retained = graph_reuse
+        .zip(gc_key)
+        .and_then(|(session, key)| {
+            bald_wasm_gc_reuse::load(session, key, &objects, dense_reachability)
+        })
+        .or_else(|| {
+            graph_reuse.and_then(|session| {
+                bald_wasm_gc_graph::compute(
+                    &objects,
+                    &defs,
+                    &active,
+                    synthetic_object,
+                    &section_bounds,
+                    &queue,
+                    &pending,
+                    bald_wasm_gc_reuse::Seeds {
+                        code: &live_code,
+                        data: &live_data,
+                        globals: &live_globals,
+                        tags: &live_tags,
+                    },
+                    dense_reachability,
+                    session,
+                )
+            })
+        });
+
+    let (mut live_symbols, promoted) = if let Some(retained) = retained {
+        if let Some((session, key)) = graph_reuse.zip(gc_key) {
+            bald_wasm_gc_reuse::record(
+                session,
+                key,
+                bald_wasm_gc_reuse::Seeds {
+                    code: &retained.code,
+                    data: &retained.data,
+                    globals: &retained.globals,
+                    tags: &retained.tags,
+                },
+                &retained.symbols,
+                &retained.promoted,
+            );
         }
-    }
-    // Failed proofs leave the roots and memberships intact, so the ordered
-    // walk still reports the first diagnostic deterministically.
+        live_code = retained.code;
+        live_data = retained.data;
+        live_globals = retained.globals;
+        live_tags = retained.tags;
+        (retained.symbols, retained.promoted)
+    } else {
+        let mut live_symbols = Reachable::new(
+            objects.iter().map(|object| object.symbols.len()),
+            dense_reachability,
+        );
+        if let Some(pool) = archive_pool
+            .as_deref()
+            .filter(|pool| opts.gc && dense_reachability && pool.current_num_threads() > 1)
+        {
+            // Parallel prefill has resolved every selected symbol. Freeze the
+            // entries while workers share them, then retain the cache for layout.
+            let frozen = resolution_cache.freeze();
+            let complete = reachability::mark(
+                &objects,
+                &active,
+                &defs,
+                &frozen,
+                synthetic_object,
+                &section_bounds,
+                &queue,
+                pool,
+                &mut live_symbols,
+                &mut live_code,
+                &mut live_data,
+                &mut live_globals,
+                &mut live_tags,
+            );
+            resolution_cache = frozen.thaw();
+            if complete {
+                queue.clear();
+            }
+        }
+        // Failed proofs leave the roots and memberships intact, so the ordered
+        // walk still reports the first diagnostic deterministically.
+        let resolve = |r| {
+            resolution_cache.resolve(r, || {
+                bald_wasm_resolution::link::resolve(&objects, &defs, r)
+            })
+        };
+        let mut promoted = vec![false; objects.len()];
+        loop {
+            while let Some(r) = queue.pop() {
+                let r = resolve(r);
+                if !live_symbols.insert(r) {
+                    continue;
+                }
+                let o = &objects[r.0];
+                let s = &o.symbols[r.1];
+                if s.undefined() {
+                    continue;
+                }
+                ensure!(
+                    !o.discarded(s),
+                    "reference to discarded COMDAT local symbol {}",
+                    s.name
+                );
+                if r.0 == synthetic_object
+                    && let Some(section) = section_bounds.get(s.name)
+                {
+                    for (oi, object) in objects.iter().enumerate().filter(|(i, _)| active[*i]) {
+                        for (di, name) in object.data_names.iter().enumerate() {
+                            let chunk = &object.data[di];
+                            if name == section && !chunk.discarded && live_data.insert((oi, di)) {
+                                push_relocs(&mut queue, object, oi, chunk);
+                            }
+                        }
+                    }
+                }
+                if s.common() || s.absolute() {
+                    continue;
+                }
+                let chunk = match s.kind {
+                    0 => {
+                        let ci = s.index as usize - o.imports.len();
+                        if !live_code.insert((r.0, ci)) {
+                            continue;
+                        }
+                        &o.code[ci]
+                    }
+                    1 => {
+                        let di = s.index as usize;
+                        if !live_data.insert((r.0, di)) {
+                            continue;
+                        }
+                        &o.data[di]
+                    }
+                    4 => {
+                        live_tags.insert((r.0, s.index as usize - o.tag_imports.len()));
+                        continue;
+                    }
+                    2 => {
+                        let gi = s.index as usize - o.globals.len();
+                        if !live_globals.insert((r.0, gi)) {
+                            continue;
+                        }
+                        for reference in &o.global_refs[gi] {
+                            if reference.kind != 6 {
+                                queue.push((r.0, o.initializer_symbol(reference)?));
+                            }
+                        }
+                        &o.defined_globals[gi]
+                    }
+                    5 => continue,
+                    _ => bail!("unsupported live symbol {}", s.name),
+                };
+                push_relocs(&mut queue, o, r.0, chunk);
+            }
+            // A deferred archive member with a live definition roots the rest.
+            let waiting = pending.len();
+            pending.retain(|&oi| {
+                let o = &objects[oi];
+                let live = (o.symbols.iter().enumerate())
+                    .any(|(si, s)| !s.undefined() && live_symbols.contains(&(oi, si)));
+                if live {
+                    promoted[oi] = true;
+                    root_file(&mut queue, &mut live_data, o, oi);
+                }
+                !live
+            });
+            if pending.len() == waiting {
+                break;
+            }
+        }
+        if let Some((session, key)) = graph_reuse.zip(gc_key) {
+            bald_wasm_gc_reuse::record(
+                session,
+                key,
+                bald_wasm_gc_reuse::Seeds {
+                    code: &live_code,
+                    data: &live_data,
+                    globals: &live_globals,
+                    tags: &live_tags,
+                },
+                &live_symbols,
+                &promoted,
+            );
+        }
+        (live_symbols, promoted)
+    };
     let resolve = |r| {
         resolution_cache.resolve(r, || {
             bald_wasm_resolution::link::resolve(&objects, &defs, r)
         })
     };
-    let mut promoted = vec![false; objects.len()];
-    loop {
-        while let Some(r) = queue.pop() {
-            let r = resolve(r);
-            if !live_symbols.insert(r) {
-                continue;
-            }
-            let o = &objects[r.0];
-            let s = &o.symbols[r.1];
-            if s.undefined() {
-                continue;
-            }
-            ensure!(
-                !o.discarded(s),
-                "reference to discarded COMDAT local symbol {}",
-                s.name
-            );
-            if r.0 == synthetic_object
-                && let Some(section) = section_bounds.get(s.name)
-            {
-                for (oi, object) in objects.iter().enumerate().filter(|(i, _)| active[*i]) {
-                    for (di, name) in object.data_names.iter().enumerate() {
-                        let chunk = &object.data[di];
-                        if name == section && !chunk.discarded && live_data.insert((oi, di)) {
-                            push_relocs(&mut queue, object, oi, chunk);
-                        }
-                    }
-                }
-            }
-            if s.common() || s.absolute() {
-                continue;
-            }
-            let chunk = match s.kind {
-                0 => {
-                    let ci = s.index as usize - o.imports.len();
-                    if !live_code.insert((r.0, ci)) {
-                        continue;
-                    }
-                    &o.code[ci]
-                }
-                1 => {
-                    let di = s.index as usize;
-                    if !live_data.insert((r.0, di)) {
-                        continue;
-                    }
-                    &o.data[di]
-                }
-                4 => {
-                    live_tags.insert((r.0, s.index as usize - o.tag_imports.len()));
-                    continue;
-                }
-                2 => {
-                    let gi = s.index as usize - o.globals.len();
-                    if !live_globals.insert((r.0, gi)) {
-                        continue;
-                    }
-                    for reference in &o.global_refs[gi] {
-                        if reference.kind != 6 {
-                            queue.push((r.0, o.initializer_symbol(reference)?));
-                        }
-                    }
-                    &o.defined_globals[gi]
-                }
-                5 => continue,
-                _ => bail!("unsupported live symbol {}", s.name),
-            };
-            push_relocs(&mut queue, o, r.0, chunk);
-        }
-        // A deferred archive member with a live definition roots the rest.
-        let waiting = pending.len();
-        pending.retain(|&oi| {
-            let o = &objects[oi];
-            let live = (o.symbols.iter().enumerate())
-                .any(|(si, s)| !s.undefined() && live_symbols.contains(&(oi, si)));
-            if live {
-                promoted[oi] = true;
-                root_file(&mut queue, &mut live_data, o, oi);
-            }
-            !live
-        });
-        if pending.len() == waiting {
-            break;
-        }
-    }
     // Constructors run in input order within a priority, as in wasm-ld.
     let mut constructors = Vec::new();
     for (i, o) in objects.iter().enumerate().filter(|(i, _)| active[*i]) {

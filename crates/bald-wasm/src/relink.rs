@@ -119,8 +119,11 @@ pub fn try_fast(
         }
         return false;
     }
-    let replay_map = || -> bool {
-        let Some((path, bytes)) = opts.map.as_ref().zip(map.as_ref().and_then(|v| v.as_ref()))
+    let replay_map = |replacement: Option<&[u8]>| -> bool {
+        let Some((path, bytes)) = opts
+            .map
+            .as_ref()
+            .zip(replacement.or_else(|| map.as_ref().and_then(|v| v.as_deref())))
         else {
             return true;
         };
@@ -130,6 +133,15 @@ pub fn try_fast(
             .is_ok()
     };
     let verdict = bald_fast_relink_cache::foreign_relink(cache.read(), &Vec::new);
+    if matches!(
+        &verdict,
+        ForeignVerdict::Full(
+            bald_fast_relink_plan::FastRelinkMiss::InspectionBytePolicy { .. }
+                | bald_fast_relink_plan::FastRelinkMiss::InspectionFilePolicy { .. }
+        )
+    ) {
+        bald_input_cache_state::veto_replan(cache.read());
+    }
     match verdict {
         ForeignVerdict::Null(plan) => {
             let before = cache.read().loaded().map(|loaded| OutputStamp {
@@ -145,16 +157,22 @@ pub fn try_fast(
                 if let Some(before) = before {
                     bald_wasm_incr::follow_null(cache, &opts.output, before);
                 }
-                if replay_map() {
+                if replay_map(None) {
                     timer.phase("null-link");
                     return true;
                 }
             }
         }
         ForeignVerdict::Changed(changes) if opts.record_patch => {
-            match bald_wasm_incr::patch(context, cache, opts, &changes) {
-                Ok(()) => {
-                    if replay_map() {
+            match bald_wasm_incr::patch(
+                context,
+                cache,
+                opts,
+                &changes,
+                map.as_ref().and_then(|v| v.as_deref()),
+            ) {
+                Ok(replacement) => {
+                    if replay_map(replacement.as_deref()) {
                         timer.phase("patch-link");
                         return true;
                     }
