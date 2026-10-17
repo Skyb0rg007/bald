@@ -22,15 +22,23 @@ const REACH: u64 = 1 << 27;
 
 /// The code of a thunk at `at` to `target`: `b` when it reaches, else
 /// `adrp`, `add` and `br` through x16, which a call may clobber.
-pub fn code(at: u64, target: u64) -> [u8; THUNK_SIZE as usize] {
-    let distance = target as i64 - at as i64;
-    let words: [u32; 3] = if (-(REACH as i64)..REACH as i64).contains(&distance) {
+/// Reject unaligned addresses and targets outside ADRP's signed page reach.
+pub fn code(at: u64, target: u64) -> Result<[u8; THUNK_SIZE as usize]> {
+    if (at | target) & 3 != 0 {
+        bail!("ARM64 branch thunk at {at:#x} has an unaligned target {target:#x}");
+    }
+    let distance = i128::from(target) - i128::from(at);
+    let words: [u32; 3] = if (-i128::from(REACH)..i128::from(REACH)).contains(&distance) {
         let imm26 = ((distance >> 2) as u32) & 0x03ff_ffff;
         [0x1400_0000 | imm26, 0xd420_0000, 0xd420_0000]
     } else {
-        let pages = ((target & !0xfff) as i64 - (at & !0xfff) as i64) >> 12;
+        // ADRP counts pages: a byte-distance check loses the edge pages.
+        let pages = (i128::from(target & !0xfff) - i128::from(at & !0xfff)) >> 12;
+        if !(-(1 << 20)..(1 << 20)).contains(&pages) {
+            bail!("ARM64 branch thunk at {at:#x} cannot reach {target:#x}");
+        }
         [
-            bald_aarch64_encoding::patch_adr(0x9000_0010, pages),
+            bald_aarch64_encoding::patch_adr(0x9000_0010, pages as i64),
             0x9100_0210 | (((target & 0xfff) as u32) << 10),
             0xd61f_0200,
         ]
@@ -39,7 +47,7 @@ pub fn code(at: u64, target: u64) -> [u8; THUNK_SIZE as usize] {
     for (index, word) in words.into_iter().enumerate() {
         bytes[index * 4..][..4].copy_from_slice(&word.to_le_bytes());
     }
-    bytes
+    Ok(bytes)
 }
 
 /// A branch's thunk: its offset in its output section, and whether this
@@ -262,11 +270,7 @@ pub fn route(
         let field = usize::try_from(u64::from(section.offset) + slot.offset)?;
         let bytes = (out.get_mut(field..field + THUNK_SIZE as usize))
             .context("an ARM64 branch thunk lies outside the image")?;
-        let distance = i128::from(target) - i128::from(thunk);
-        if !(-(1i128 << 32)..(1i128 << 32)).contains(&distance) {
-            bail!("ARM64 branch thunk at {thunk:#x} cannot reach {target:#x}");
-        }
-        bytes.copy_from_slice(&code(thunk, target));
+        bytes.copy_from_slice(&code(thunk, target)?);
     }
     let distance = i128::from(target) - i128::from(place);
     if distance & 3 == 0 && (-i128::from(REACH)..i128::from(REACH)).contains(&distance) {
@@ -281,16 +285,67 @@ mod tests {
 
     #[test]
     fn thunks_branch_directly_or_through_x16() {
-        let near = code(0x1000, 0x2000);
+        let near = code(0x1000, 0x2000).unwrap();
         assert_eq!(
             u32::from_le_bytes(near[..4].try_into().unwrap()),
             0x1400_0400
         );
-        let far = code(0x1_0000_1000, 0x1_2000_2abc);
+        let far = code(0x1_0000_1000, 0x1_2000_2abc).unwrap();
         let word = |index: usize| u32::from_le_bytes(far[index * 4..][..4].try_into().unwrap());
         assert_eq!(word(0) & 0x9f00_001f, 0x9000_0010);
         assert_eq!(bald_aarch64_encoding::adr_immediate(word(0)), 0x2_0001);
         assert_eq!(word(1), 0x9100_0210 | (0xabc << 10));
         assert_eq!(word(2), 0xd61f_0200);
+    }
+
+    fn routed_thunk(at: u64, target: u64) -> Result<[u8; 12]> {
+        let atom = AtomId::from_indices_unchecked(0, 0);
+        let section = OutSec {
+            segname: "__TEXT".into(),
+            sectname: "__text".into(),
+            flags: 0,
+            align_pow2: 2,
+            size: 12,
+            addr: at,
+            offset: 0,
+            zerofill: false,
+            reserved1: 0,
+            reserved2: 0,
+            parts: Vec::new(),
+        };
+        let thunks = BranchThunks {
+            sites: [(
+                (atom, 0),
+                Slot {
+                    out_sec: OutputSectionId::from_usize_unchecked(0),
+                    offset: 0,
+                    writes: true,
+                },
+            )]
+            .into_iter()
+            .collect(),
+        };
+        let mut output = [0; 12];
+        route(&mut output, &[section], &thunks, (atom, 0), at - 4, target)?;
+        Ok(output)
+    }
+
+    #[test]
+    fn forward_thunk_range_is_measured_in_pages() {
+        // Fewer than 4 GiB of bytes, but 2^20 pages: ADRP cannot encode it.
+        let at = 0x1_0000_1ffc;
+        let target = 0x2_0000_1ff8;
+        assert!(target - at < 1 << 32);
+        assert!(routed_thunk(at, target).is_err());
+    }
+
+    #[test]
+    fn backward_thunk_range_includes_the_whole_last_page() {
+        let at = 0x2_0000_1ffc;
+        let target = 0x1_0000_1000;
+        assert!(at - target > 1 << 32);
+        let bytes = routed_thunk(at, target).unwrap();
+        let adrp = u32::from_le_bytes(bytes[..4].try_into().unwrap());
+        assert_eq!(bald_aarch64_encoding::adr_immediate(adrp), -(1 << 20));
     }
 }

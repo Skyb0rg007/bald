@@ -20,7 +20,9 @@ pub fn code(arch: bald_macho_core::Arch, at: u64, target: u64) -> Result<Vec<u8>
         return Ok(code);
     }
     const _: () = assert!(bald_macho_thunks::THUNK_SIZE == THUNK_SIZE);
-    Ok(bald_macho_thunks::code(at, target).to_vec())
+    bald_macho_thunks::code(at, target)
+        .map(|bytes| bytes.to_vec())
+        .map_err(|error| error.to_string())
 }
 
 /// Send each changed object's references to a thunked function it defines
@@ -153,8 +155,7 @@ pub fn redirect(
             match r_type {
                 ARM64_RELOC_PAGE21 => {
                     let target = thunk.wrapping_add_signed(pending);
-                    let pages = ((target & !0xfff) as i64 - (place & !0xfff) as i64) >> 12;
-                    let insn = bald_aarch64_encoding::patch_adr(word(buffer)?, pages);
+                    let insn = redirect_page21(word(buffer)?, place, target)?;
                     buffer[field..field + 4].copy_from_slice(&insn.to_le_bytes());
                 }
                 ARM64_RELOC_PAGEOFF12 => {
@@ -224,4 +225,46 @@ fn reject_implicit_addresses(mini: &Mini) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+/// Redirect an ADRP to the public thunk without truncating its page distance.
+fn redirect_page21(instruction: u32, place: u64, target: u64) -> Result<u32, String> {
+    let pages = (i128::from(target & !0xfff) - i128::from(place & !0xfff)) >> 12;
+    if !(-(1 << 20)..(1 << 20)).contains(&pages) {
+        return Err(format!(
+            "an ARM64 thunk reference at {place:#x} cannot reach {target:#x}"
+        ));
+    }
+    Ok(bald_aarch64_encoding::patch_adr(instruction, pages as i64))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{code, redirect_page21};
+    use bald_macho_core::Arch;
+
+    #[test]
+    fn incremental_thunks_refuse_unencodable_page_distances() {
+        assert!(code(Arch::Arm64, 0x1_0000_1ffc, 0x2_0000_1ff8).is_err());
+        let bytes = code(Arch::Arm64, 0x2_0000_1ffc, 0x1_0000_1000).unwrap();
+        let instruction = u32::from_le_bytes(bytes[..4].try_into().unwrap());
+        assert_eq!(
+            bald_aarch64_encoding::adr_immediate(instruction),
+            -(1 << 20)
+        );
+    }
+
+    #[test]
+    fn redirected_page_references_do_not_wrap() {
+        let instruction = 0x9000_0008; // ADRP X8
+        assert!(redirect_page21(instruction, 0x1_0000_1ffc, 0x2_0000_1ff8).is_err());
+        assert!(redirect_page21(instruction, 4, (1 << 63) + 4).is_err());
+        for pages in [-(1i64 << 20), -1, 0, 1, (1 << 20) - 1] {
+            let place = 0x2_0000_0000u64;
+            let target = place.wrapping_add_signed(pages << 12) + 0xfff;
+            let patched = redirect_page21(instruction, place + 0xffc, target).unwrap();
+            assert_eq!(patched & 0x9f00_001f, instruction);
+            assert_eq!(bald_aarch64_encoding::adr_immediate(patched), pages);
+        }
+    }
 }

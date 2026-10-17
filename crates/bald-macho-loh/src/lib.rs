@@ -278,6 +278,15 @@ fn fold_pageoff_into_memory(instruction: u32, target: u64, is_load: bool) -> Opt
     if instruction_is_load != is_load {
         return None;
     }
+    // Removing a nonzero ADD changes Xn's value. An integer store that also
+    // reads Xn/Wn as data must keep it; SIMD registers have a separate bank.
+    if !is_load
+        && target & 0xfff != 0
+        && instruction & (1 << 26) == 0
+        && instruction & 31 == (instruction >> 5) & 31
+    {
+        return None;
+    }
     let existing = u64::from((instruction >> 10) & 0xfff) << scale;
     let offset = (target & 0xfff).checked_add(existing)?;
     let alignment = 1u64 << scale;
