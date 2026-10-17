@@ -17,7 +17,7 @@ impl<R: Fn((usize, usize)) -> (usize, usize), S: Fn(u64) -> bool> Patcher<'_, '_
         // Reserve the common header and binding facts without small-buffer
         // growth, preserving the established allocation policy.
         let mut key = Key::with_capacity(192);
-        key.bytes(b"wasm-relocation-transform-v5");
+        key.bytes(b"wasm-relocation-transform-v6");
         key.bytes(input);
         key.optional(tombstone);
         key.word(chunk.relocs.len() as u64);
@@ -77,7 +77,9 @@ impl<R: Fn((usize, usize)) -> (usize, usize), S: Fn(u64) -> bool> Patcher<'_, '_
                 u64::from(symbol.flags & (0x10 | 0x100 | 0x200))
                     | (u64::from(symbol.common()) << 32),
             );
-            key.word(symbol.offset);
+            // Input data offsets are coordinates, not independent operands.
+            // Ordinary fields use the resolved value; merged strings below
+            // prove the lookup at offset + addend by its current result.
             key.optional(self.values.get(&target).copied());
             key.optional(self.got.get(&target).map(|&v| u64::from(v)));
             key.optional(self.dynamic_got.get(&target).map(|&v| u64::from(v)));
