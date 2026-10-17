@@ -9,10 +9,10 @@ use rustc_hash::FxHashMap;
 /// Retained relocations name the destination's output section and offset.
 /// Re-derive decisions from input records: retained locals may already have
 /// been rewritten to section symbols, which changes PLT32 addend interpretation.
-pub(super) fn rewrite(
-    files: &[FileRef],
+pub(super) fn rewrite<'link>(
+    files: &[FileRef<'link>],
     resolution: &Resolution,
-    layout: &mut Layout,
+    layout: &mut Layout<'link>,
 ) -> Result<()> {
     if layout.relocations.emit_relocs.is_empty()
         || (layout.relocations.branch_routes.is_empty()
@@ -20,7 +20,7 @@ pub(super) fn rewrite(
     {
         return Ok(());
     }
-    let view = RelocationLayout::from_layout(layout);
+    let view = RelocationLayout::from_layout(layout, files);
     let mut sites = FxHashMap::default();
     for (fi, file) in files.iter().enumerate() {
         for (si, placement) in view.placements[fi].iter().enumerate() {

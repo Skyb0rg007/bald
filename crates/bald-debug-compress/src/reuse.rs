@@ -59,6 +59,10 @@ impl<'link> Cache<'link> {
         let Some(session) = self.for_data(data) else {
             return super::zlib(data, level);
         };
+        Self::cached_zlib(data, level, session)
+    }
+    #[inline(never)]
+    fn cached_zlib(data: &[u8], level: u8, session: &Session) -> Vec<u8> {
         let shards = if data.is_empty() {
             vec![data]
         } else {
@@ -97,6 +101,10 @@ impl<'link> Cache<'link> {
         let Some(session) = self.for_data(data) else {
             return super::zstd(data);
         };
+        Self::cached_zstd(data, session)
+    }
+    #[inline(never)]
+    fn cached_zstd(data: &[u8], session: &Session) -> Vec<u8> {
         let shards = if data.is_empty() {
             vec![data]
         } else {

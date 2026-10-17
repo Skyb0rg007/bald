@@ -259,3 +259,67 @@ fn debug_relocations_follow_symbol_movement_inside_fixed_sections() {
         }
     }
 }
+
+#[test]
+fn compressed_debug_observes_symbol_size_only_edits_in_another_object() {
+    for incremental in [false, true] {
+        for scheme in ["zlib", "zstd"] {
+            let temp = fixture();
+            let dir = temp.path();
+            compile(
+                dir,
+                "x86_64-linux-gnu",
+                "debug",
+                ".section .debug_blob,\"\",@progbits\n.long target@SIZE\n.fill 32768,1,7\n",
+                false,
+            );
+            let flag = format!("--compress-debug-sections={scheme}");
+            let mut args = vec![
+                "--no-fork",
+                "--threads=1",
+                "--stats",
+                "--build-id=none",
+                "-e",
+                "entry",
+                &flag,
+                "entry.o",
+                "debug.o",
+            ];
+            if incremental {
+                args.push("--incremental");
+            }
+            for size in [1u32, 2, 3] {
+                compile(
+                    dir,
+                    "x86_64-linux-gnu",
+                    "entry",
+                    &format!(
+                        ".text\n.globl entry,target\nentry: ret\ntarget: ret\n.size target,{size}\n.section .rodata,\"a\",@progbits\n.space 4096\n"
+                    ),
+                    false,
+                );
+                link(dir, &args, false);
+                fresh_equal(dir, &args);
+                let dump = Command::new("readelf")
+                    .current_dir(dir)
+                    .args(["-z", "-x", ".debug_blob", "out"])
+                    .output()
+                    .unwrap();
+                assert!(
+                    dump.status.success(),
+                    "{}",
+                    String::from_utf8_lossy(&dump.stderr)
+                );
+                let dump = String::from_utf8(dump.stdout).unwrap();
+                let word = dump
+                    .lines()
+                    .find(|line| line.trim_start().starts_with("0x00000000 "))
+                    .unwrap()
+                    .split_whitespace()
+                    .nth(1)
+                    .unwrap();
+                assert_eq!(word, format!("{size:02x}000000"), "{dump}");
+            }
+        }
+    }
+}

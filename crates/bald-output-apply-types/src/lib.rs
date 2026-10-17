@@ -277,9 +277,8 @@ pub struct RelocationLayout<'a, 'link> {
     /// does not answer (ppc64: is the call bound through a stub, and where
     /// is the local entry point).
     pub global_flags: &'a [u8],
-    /// The input objects, for a ppc64 ELFv1 call, which reads its callee's
-    /// descriptor in the file that defines it. Empty unless the writer of
-    /// allocated sections set it.
+    /// Input objects for symbol-size relocations and ppc64 ELFv1 callee
+    /// descriptors. Each relocation-application caller must supply them.
     pub files: &'a [FileRef<'link>],
     /// A position-independent executable (`shared` says library).
     pub pie: bool,
@@ -302,7 +301,7 @@ pub struct RelocationLayout<'a, 'link> {
 
 impl<'a, 'link> RelocationLayout<'a, 'link> {
     /// Snapshot the exact immutable state relocation application consumes.
-    pub fn from_layout(layout: &'a Layout<'link>) -> Self {
+    pub fn from_layout(layout: &'a Layout<'link>, files: &'a [FileRef<'link>]) -> Self {
         Self {
             arch: layout.target.arch,
             outsecs: &layout.sections.outsecs,
@@ -343,7 +342,7 @@ impl<'a, 'link> RelocationLayout<'a, 'link> {
                 layout.sections.outsecs[dynamic.layout.dynamic_sec.index()].addr
             }),
             global_flags: &layout.relocations.global_flags,
-            files: &[],
+            files,
             pie: layout.image.pie,
             x86_call_nop: layout.target.x86_call_nop,
             x86_relax: layout.target.x86_relax,
@@ -356,7 +355,7 @@ impl<'a, 'link> RelocationLayout<'a, 'link> {
         }
     }
 
-    /// The same, with the input objects a ppc64 ELFv1 call reads.
+    /// Supply the defining objects for size relocations and ELFv1 descriptors.
     pub fn with_files(self, files: &'a [FileRef<'link>]) -> Self {
         Self { files, ..self }
     }

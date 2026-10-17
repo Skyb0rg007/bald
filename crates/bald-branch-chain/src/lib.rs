@@ -141,10 +141,10 @@ fn resolve_chains(edges: VeneerRoutes) -> VeneerRoutes {
     VeneerRoutes::from_pairs(&pairs)
 }
 
-pub fn optimize(
-    files: &[FileRef],
+pub fn optimize<'link>(
+    files: &[FileRef<'link>],
     resolution: &Resolution,
-    layout: &mut bald_layout_types::Layout,
+    layout: &mut bald_layout_types::Layout<'link>,
     enabled: bool,
 ) -> Result<()> {
     if enabled {
@@ -152,7 +152,7 @@ pub fn optimize(
         layout.relocations.branch_routes = collect(
             files,
             resolution,
-            &RelocationLayout::from_layout(layout),
+            &RelocationLayout::from_layout(layout, files),
             &sites,
         )?;
     }

@@ -60,7 +60,7 @@ impl<'a, 'link> ContentLayout<'a, 'link> {
         files: &'a [FileRef<'link>],
         apply_dynamic_relocs: bool,
     ) -> Self {
-        let mut relocation = RelocationLayout::from_layout(layout).with_files(files);
+        let mut relocation = RelocationLayout::from_layout(layout, files);
         relocation.unapplied = UnappliedPlaces::of(layout).filter(|_| !apply_dynamic_relocs);
         Self {
             relocation,

@@ -59,6 +59,10 @@ pub fn compress_sections<'link>(
     rules: &[(bald_symbol_pattern::Pattern, bald_args_elf::DebugCompress)],
     cache: (cache::CacheRead<'_>, bool, bool),
 ) -> Result<Vec<DebugBlob>> {
+    let layout = CompressionLayout {
+        relocation: layout.relocation.with_files(files),
+        ..layout
+    };
     let compression =
         bald_debug_compress::reuse::Cache::new(cache.0, cache.1, "elf-compression", cache.2);
     // What to do with one output section: `--compress-debug-sections` speaks

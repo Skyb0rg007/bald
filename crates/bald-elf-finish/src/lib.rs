@@ -741,7 +741,7 @@ pub fn finish_link_expanded<'link>(
                     deletions: &layout.relocations.deletions,
                     linker_contents: &[],
                 },
-                relocation: bald_output_apply_types::RelocationLayout::from_layout(&layout),
+                relocation: bald_output_apply_types::RelocationLayout::from_layout(&layout, &files),
                 merge_inputs: &layout.sections.merge_inputs,
             },
             opts.sections.compress_debug,

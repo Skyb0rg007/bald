@@ -15,13 +15,13 @@ pub struct Plan {
     pub flips: FxHashMap<InputSectionId, X86JumpFlip>,
 }
 
-pub fn plan(
-    files: &[FileRef],
+pub fn plan<'link>(
+    files: &[FileRef<'link>],
     resolution: &Resolution,
-    layout: &Layout,
+    layout: &Layout<'link>,
     folds: &[SectionFold],
 ) -> Result<Plan> {
-    let view = RelocationLayout::from_layout(layout);
+    let view = RelocationLayout::from_layout(layout, files);
     let aliases: FxHashMap<_, _> = folds
         .iter()
         .map(|fold| (fold.removed(), fold.representative()))
