@@ -7,6 +7,7 @@ use std::sync::{Arc, OnceLock};
 enum Piece {
     Owned(Vec<u8>),
     Shared(Arc<[u8]>),
+    Buffered(Arc<Vec<u8>>),
 }
 impl std::ops::Deref for Piece {
     type Target = [u8];
@@ -14,6 +15,7 @@ impl std::ops::Deref for Piece {
         match self {
             Self::Owned(bytes) => bytes,
             Self::Shared(bytes) => bytes,
+            Self::Buffered(bytes) => bytes,
         }
     }
 }
@@ -180,9 +182,7 @@ impl<'link> Cache<'link> {
             session.record_shared(reference, Arc::from(stored));
             Piece::Owned(bytes)
         } else {
-            let bytes: Arc<[u8]> = Arc::from(bytes);
-            session.record_shared(key, bytes.clone());
-            Piece::Shared(bytes)
+            Piece::Buffered(session.record_owned(key, bytes))
         }
     }
 }

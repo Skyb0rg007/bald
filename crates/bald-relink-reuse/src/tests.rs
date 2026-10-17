@@ -27,7 +27,7 @@ fn source_binding_and_format_changes_miss_and_successful_hits_survive_publicatio
     let path = tmp.path().join("reuse");
     let a = key(b"elf", b"call", 42);
     let original = session(path.clone(), Entries::new());
-    original.record(a, b"relocated");
+    original.record_owned(a, b"relocated".to_vec());
     original.save();
     let stored = std::fs::read(&path).unwrap();
     let next = session(path.clone(), decode(&stored, [7; 16]).unwrap());

@@ -8,6 +8,19 @@ use std::sync::{Arc, Mutex};
 
 const LIMIT: usize = 128 << 20;
 type Entries = BTreeMap<[u8; 16], Arc<[u8]>>;
+enum Record {
+    Shared(Arc<[u8]>),
+    Owned(Arc<Vec<u8>>),
+}
+impl std::ops::Deref for Record {
+    type Target = [u8];
+    fn deref(&self) -> &[u8] {
+        match self {
+            Self::Shared(bytes) => bytes,
+            Self::Owned(bytes) => bytes,
+        }
+    }
+}
 fn hash(bytes: &[u8]) -> [u8; 16] {
     twox_hash::XxHash3_128::oneshot(bytes).to_le_bytes()
 }
@@ -50,7 +63,7 @@ pub struct Session {
     path: PathBuf,
     engine: [u8; 16],
     previous: Entries,
-    next: Mutex<Entries>,
+    next: Mutex<BTreeMap<[u8; 16], Record>>,
     retained: AtomicUsize,
     lookups: AtomicUsize,
     hits: AtomicUsize,
@@ -274,6 +287,9 @@ impl Session {
         self.record(key, &bytes);
     }
     fn keep(&self, key: [u8; 16], bytes: Arc<[u8]>) {
+        self.keep_record(key, Record::Shared(bytes));
+    }
+    fn keep_record(&self, key: [u8; 16], bytes: Record) {
         if bytes.is_empty() {
             return;
         }
@@ -301,12 +317,21 @@ impl Session {
             self.keep(key, bytes);
         }
     }
+    /// Keep an encoder's allocation intact while sharing it with its consumer.
+    pub fn record_owned(&self, key: [u8; 16], mut bytes: Vec<u8>) -> Arc<Vec<u8>> {
+        if bytes.capacity() > bytes.len().saturating_mul(2).saturating_add(4096) {
+            bytes.shrink_to_fit();
+        }
+        let bytes = Arc::new(bytes);
+        self.keep_record(key, Record::Owned(bytes.clone()));
+        bytes
+    }
     pub fn save(&self) {
         self.save_retaining_previous(true);
     }
     /// Save only this generation without copying large payloads into a buffer.
     pub fn save_current(&self) {
-        use std::io::{BufWriter, Write};
+        use std::io::{Error, ErrorKind, IoSlice, Write};
         use twox_hash::xxhash3_128::{DEFAULT_SECRET_LENGTH, RawHasher, SecretBuffer};
         let next = self.next.lock().unwrap_or_else(|e| e.into_inner());
         let secret = SecretBuffer::with_seed(0, [0; DEFAULT_SECRET_LENGTH])
@@ -323,14 +348,40 @@ impl Session {
         header[8..24].copy_from_slice(&digest.finish_128().to_le_bytes());
         header[24..].copy_from_slice(&self.engine);
         let _ = bald_output_retain::side::save_with(&self.path, |file| {
-            let mut out = BufWriter::with_capacity(65536, file);
-            out.write_all(&header)?;
-            for (key, value) in next.iter() {
-                out.write_all(key)?;
-                out.write_all(&(value.len() as u64).to_le_bytes())?;
-                out.write_all(value)?;
+            file.write_all(&header)?;
+            let mut entries = next.iter();
+            loop {
+                // Bound metadata and writev's slice count independently of cache size.
+                let batch: Vec<_> = entries.by_ref().take(256).collect();
+                if batch.is_empty() {
+                    break;
+                }
+                let lengths: Vec<_> = batch
+                    .iter()
+                    .map(|(_, value)| (value.len() as u64).to_le_bytes())
+                    .collect();
+                let mut slices = Vec::with_capacity(batch.len() * 3);
+                for ((key, value), length) in batch.iter().zip(&lengths) {
+                    slices.extend([
+                        IoSlice::new(*key),
+                        IoSlice::new(length),
+                        IoSlice::new(value),
+                    ]);
+                }
+                let mut remaining = slices.as_mut_slice();
+                while !remaining.is_empty() {
+                    let written = match file.write_vectored(remaining) {
+                        Ok(written) => written,
+                        Err(error) if error.kind() == ErrorKind::Interrupted => continue,
+                        Err(error) => return Err(error),
+                    };
+                    if written == 0 {
+                        return Err(Error::from(ErrorKind::WriteZero));
+                    }
+                    IoSlice::advance_slices(&mut remaining, written);
+                }
             }
-            out.flush()
+            Ok(())
         });
     }
     fn save_retaining_previous(&self, retain_previous: bool) {
@@ -345,7 +396,7 @@ impl Session {
                 && bytes.len().saturating_add(24) <= LIMIT.saturating_sub(size).saturating_sub(40)
             {
                 size += bytes.len() + 24;
-                next.insert(*key, bytes.clone());
+                next.insert(*key, Record::Shared(bytes.clone()));
             }
         }
         self.retained.store(size, Ordering::Relaxed);
