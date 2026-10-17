@@ -62,11 +62,8 @@ AA_ROUNDS = 8
 
 
 def bald_as(binary, flavor, directory):
-    """`binary`, a Bald, run under the name of the linker the workload was
-    captured for (`captured_flavor`): Bald picks its driver from argv[0], and
-    a GNU-style link of an ld.lld response file applies GNU ld's rules (its
-    DT_NEEDED loading among them) where the build expected ld.lld's. The
-    link sits in `directory` with bald-dynamic beside it, for LTO."""
+    """Run Bald under the selected driver name: argv[0] selects its archive
+    and DT_NEEDED policy. The link sits beside bald-dynamic for LTO."""
     if flavor == "ld":
         return str(binary)
     directory.mkdir(parents=True, exist_ok=True)
@@ -95,7 +92,7 @@ def resume_report(previous, current):
     for key in ("schema", "suite", "workloads", "expected_cells", "reference",
                 "input_manifest_sha256", "inputs", "host", "rounds", "interim_alpha",
                 "final_alpha", "practical_margin", "settle_s", "settle_rule", "filesystem",
-                "cache", "binaries"):
+                "cache", "binaries", "bald_flavor"):
         if previous.get(key) != current.get(key):
             raise RuntimeError(f"cannot resume: {key} changed")
     arms = set(current["binaries"])
@@ -149,7 +146,7 @@ def settle(cap, previous_ms):
     return busy if busy <= 1.0 else wait_for_quiet_host()
 
 
-def aa_control(report, workloads, bald, inputs, env, scratch, cap, save):
+def aa_control(report, workloads, bald, inputs, env, scratch, cap, save, flavor_override="auto"):
     """The run's own false-verdict check: Bald against a byte-identical copy
     of itself, fresh and without fork, on a few workloads spread through the
     suite. Its verdicts should be parity; anything else flags the run."""
@@ -173,6 +170,8 @@ def aa_control(report, workloads, bald, inputs, env, scratch, cap, save):
         root = scratch / f"aa-{workload}"
         root.mkdir(exist_ok=True)
         flavor, _ = captured_flavor(cwd / "rsp")
+        if flavor_override != "auto":
+            flavor = flavor_override
         arms = {arm: bald_as(path, flavor, root / f"as-{arm}") for arm, path in binaries.items()}
         command = lambda arm: [arms[arm], "@rsp", "-o", str(root / f"{arm}.out"), "--no-fork"]
         times = {arm: [] for arm in arms}
@@ -238,6 +237,10 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--inputs", type=Path, required=True)
     parser.add_argument("--bald", type=Path, required=True)
+    parser.add_argument("--bald-flavor", choices=("auto", "ld", "ld.lld"), default="auto",
+                        help="Bald driver policy, including Bald rivals and A/A controls; "
+                        "auto infers from options, whose absence does not prove GNU origin. "
+                        "Use ld.lld for a matched archive-policy comparison with Mold/LLD")
     parser.add_argument("--rival", action="append", required=True, metavar="NAME=PATH")
     parser.add_argument("--output-root", type=Path, default=Path("/tmp"))
     parser.add_argument("--filesystem", choices=["ext4", "tmpfs"], default="ext4")
@@ -342,6 +345,7 @@ def main():
         "settle_rule": "min(settle_s, previous link's wall time)",
         "filesystem": args.filesystem,
         "cache": "off",
+        "bald_flavor": args.bald_flavor,
         "reuse_semantics": "output path exists; each linker's normal inode policy is recorded",
         "runtime_library_dirs": [
             {"path": str(d.resolve()),
@@ -449,6 +453,8 @@ def main():
                 root.mkdir()
                 cwd = inputs / workload
                 flavor, evidence = captured_flavor(cwd / "rsp")
+                if args.bald_flavor != "auto":
+                    flavor = args.bald_flavor
                 report.setdefault("linker_flavors", {})[workload] = {
                     "flavor": flavor, "evidence": evidence,
                     "bald_arms": sorted(bald_arms),
@@ -738,7 +744,8 @@ def main():
                 # Failed multi-gigabyte outputs must not fill storage while the
                 # remaining workloads run. This directory contains only our outputs.
                 shutil.rmtree(suite_root / workload, ignore_errors=True)
-        aa_control(report, workloads, bins["bald"], inputs, env, suite_root, args.settle, save)
+        aa_control(report, workloads, bins["bald"], inputs, env, suite_root, args.settle, save,
+                   args.bald_flavor)
     family_verdicts(report)
     started = time.monotonic()
     if verify_inventory(inputs, args.suite) != manifest_hash:

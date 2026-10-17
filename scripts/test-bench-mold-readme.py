@@ -37,6 +37,18 @@ def elf(machine=62):
 AA_LINKS = 3 * (2 + 8 * 2)
 
 class MoldReadmeTests(unittest.TestCase):
+    def test_explicit_driver_applies_to_matrix_and_controls(self):
+        code, report, seen = self.run_matrix(extra=("--bald-flavor", "ld.lld"))
+        self.assertEqual(code, 0)
+        self.assertEqual(report["bald_flavor"], "ld.lld")
+        self.assertTrue(all(value["flavor"] == "ld.lld"
+                            for value in report["linker_flavors"].values()))
+        self.assertTrue(all(Path(command[0]).name == "ld.lld"
+                            for _, command in seen if command[0] != sys.executable))
+        runner = load_runner()
+        with self.assertRaisesRegex(RuntimeError, "bald_flavor changed"):
+            runner.resume_report(dict(report, bald_flavor="auto"), report)
+
     def test_family_never_counts_unqualified_exports_as_wins(self):
         runner = load_runner()
         qualified = {"verdict": "win", "p": {"win": 0.001, "loss": 1.0}}

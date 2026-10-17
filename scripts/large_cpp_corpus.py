@@ -30,15 +30,16 @@ PINNED_MANIFEST = Path(__file__).parent / "corpora/large-cpp.json.gz"
 # Options GNU ld 2.42 rejects that ld.lld takes. The corpus was captured
 # with mold's --reproduce, which keeps the build's arguments and accepts both
 # dialects, so a response file holding one of these comes from a build that
-# linked with ld.lld (Chromium's do); the others come from GNU-style links.
+# linked with ld.lld (Chromium's do). Absence of these options does not
+# establish the original linker: GNU-compatible options work with both.
 LLD_ONLY_OPTIONS = ("-mllvm", "--color-diagnostics", "--icf=", "--pack-dyn-relocs=",
                     "--lto-", "--thinlto-", "--call-graph-profile-sort",
                     "--no-call-graph-profile-sort", "--gdb-index")
 
 
 def captured_flavor(rsp):
-    """The linker a response file was captured for: ("ld.lld", evidence) when
-    it holds options only ld.lld takes, else ("ld", [])."""
+    """Infer a default driver: ("ld.lld", evidence) for LLD-only options,
+    otherwise ("ld", []). The fallback does not prove the original driver."""
     evidence = sorted({
         option for argument in Path(rsp).read_text(errors="replace").split()
         for option in LLD_ONLY_OPTIONS
