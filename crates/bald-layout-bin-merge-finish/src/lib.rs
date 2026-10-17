@@ -873,7 +873,9 @@ pub fn finish_merge_dedup<'link, const SHARDS: usize, const OFFSETS: usize>(
                     None,
                 ),
             };
-            // SAFETY: metadata teardown drops owned containers without reading borrowed input.
+            // SAFETY: the validated nonempty scan expands to scan.0.len()
+            // fragments; expand_ordered builds its radix from those same
+            // offsets and indices. Metadata teardown does not read input.
             FinishedTable::Lazy(unsafe {
                 storage.retain_borrowed(LazyFrags::new(scan.0.len(), first, finish))
             })

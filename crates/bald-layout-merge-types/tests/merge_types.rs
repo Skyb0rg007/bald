@@ -1,9 +1,21 @@
 use bald_input_storage::LinkStorage;
 use bald_layout_merge_types::{
-    FragMap, MergeFrag, MergeWrite, MergeWritePlanBuilder, OutputSectionId,
+    FragMap, LazyFrags, MergeFrag, MergeWrite, MergeWritePlanBuilder, OutputSectionId,
 };
 
 static BYTES: [u8; 8] = [0; 8];
+
+#[test]
+fn a_panicking_lazy_initializer_never_publishes_an_empty_table_on_retry() {
+    // SAFETY: this initializer never returns, so it cannot publish an invalid table.
+    let lazy = unsafe { LazyFrags::new(1, None, || panic!("initializer failed")) };
+    for _ in 0..2 {
+        assert!(
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| lazy.get())).is_err(),
+            "a failed initializer must keep failing rather than publish an empty table"
+        );
+    }
+}
 
 #[test]
 fn merge_write_coalescing_preserves_input_boundaries_and_gaps() {

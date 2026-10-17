@@ -263,3 +263,58 @@ fn an_unwritable_directory_falls_back_to_writing_in_place() {
     committed.unwrap();
     assert_eq!(std::fs::read(&path).unwrap(), b"replacement");
 }
+
+#[cfg(unix)]
+#[test]
+fn concurrent_transactions_with_parent_aliases_keep_distinct_working_files() {
+    use std::os::unix::fs::symlink;
+
+    let directory = tempfile::tempdir().unwrap();
+    let real = directory.path().join("real");
+    let alias = directory.path().join("alias");
+    fs::create_dir(&real).unwrap();
+    symlink(&real, &alias).unwrap();
+    let first = OutputTransaction::default();
+    let second = OutputTransaction::default();
+    let output = real.join("output");
+    let alias_output = alias.join("output");
+    write_artifact(&output, b"first link", &first).unwrap();
+    write_artifact(&alias_output, b"second link", &second).unwrap();
+
+    first.publish().unwrap();
+    assert_eq!(fs::read(&output).unwrap(), b"first link");
+    second.publish().unwrap();
+    assert_eq!(fs::read(&output).unwrap(), b"second link");
+    // The earlier transaction cannot roll back a newer link's output.
+    assert!(first.rollback().is_err());
+    second.rollback().unwrap();
+    assert_eq!(fs::read(&output).unwrap(), b"first link");
+}
+
+#[cfg(unix)]
+#[test]
+fn rollback_preserves_an_unrelated_dangling_symlink() {
+    use std::os::unix::fs::symlink;
+
+    let directory = tempfile::tempdir().unwrap();
+    let output = directory.path().join("output");
+    fs::write(&output, b"previous report").unwrap();
+    let transaction = OutputTransaction::default();
+    write_artifact(&output, b"new report", &transaction).unwrap();
+    transaction.publish().unwrap();
+    fs::remove_file(&output).unwrap();
+    let target = directory.path().join("missing");
+    symlink(&target, &output).unwrap();
+
+    let error = transaction.rollback().unwrap_err().to_string();
+    assert!(error.contains("occupied"), "{error}");
+    assert_eq!(fs::read_link(&output).unwrap(), target);
+    // Keep the saved predecessor available for recovery.
+    let previous: Vec<_> = fs::read_dir(directory.path())
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| path != &output)
+        .collect();
+    assert_eq!(previous.len(), 1);
+    assert_eq!(fs::read(&previous[0]).unwrap(), b"previous report");
+}

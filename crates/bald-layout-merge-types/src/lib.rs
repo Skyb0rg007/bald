@@ -576,7 +576,18 @@ pub type FinishedFrags<'link> = (&'link [MergeFrag], Option<PreparedOffsetMap<'l
 type FinishFrags<'link> = Box<dyn FnOnce() -> FinishedFrags<'link> + Send + 'link>;
 
 impl<'link> LazyFrags<'link> {
-    pub fn new(
+    /// Defer a fragment table and its optional prebuilt lookup radix.
+    ///
+    /// # Safety
+    /// `finish` must return a nonempty fragment table of `len` entries. Any
+    /// prebuilt radix must be nonempty and map each bucket to an in-bounds
+    /// fragment index in that same table; compact bases must cover all fine
+    /// slots. Lookups trust these invariants without checking them again.
+    /// ```compile_fail,E0133
+    /// use bald_layout_merge_types::LazyFrags;
+    /// let invalid = LazyFrags::new(0, None, || (&[], None));
+    /// ```
+    pub unsafe fn new(
         len: usize,
         first: Option<MergeFrag>,
         finish: impl FnOnce() -> FinishedFrags<'link> + Send + 'link,
@@ -596,9 +607,11 @@ impl<'link> LazyFrags<'link> {
 
     fn finished(&self) -> FinishedFrags<'link> {
         *self.frags.get_or_init(|| {
-            let finish = self.finish.lock().ok().and_then(|mut slot| slot.take());
+            let finish = self.finish.lock().unwrap().take();
             // `OnceLock` admits one initializer, which takes the only closure.
-            finish.map_or((&[], None), |finish| finish())
+            // If it panics, a retry must not publish an empty table: lookups
+            // rely on a nonempty table when making unchecked accesses.
+            finish.expect("merge fragment initializer previously failed")()
         })
     }
 }

@@ -56,6 +56,13 @@ pub struct OutputTransaction {
 }
 
 impl OutputTransaction {
+    fn path_key(&self, path: &Path) -> Result<PathBuf> {
+        self.staging
+            .claimed_path(path)
+            .map(Ok)
+            .unwrap_or_else(|| path_key(path))
+    }
+
     fn state(&self) -> std::sync::MutexGuard<'_, TransactionState> {
         self.state
             .lock()
@@ -91,7 +98,7 @@ impl OutputTransaction {
         if self.state().touched.is_empty() {
             return Ok(());
         }
-        let key = path_key(path)?;
+        let key = self.path_key(path)?;
         let state = self.state();
         if state.touched.iter().any(|output| output.key == key) {
             bail!(
@@ -119,7 +126,7 @@ impl OutputTransaction {
             .with_context(|| format!("cannot inspect opened output file {}", path.display()))?;
         let identity = bald_output_stage::file_identity(file, &metadata)
             .with_context(|| format!("cannot identify opened output file {}", path.display()))?;
-        let key = path_key(path)?;
+        let key = self.path_key(path)?;
         let mut state = self.state();
         if state.status != TransactionStatus::Open {
             return Err(bald_error::internal(
@@ -147,7 +154,7 @@ impl OutputTransaction {
     /// be torn, so it is removed, and a full link may then open the path
     /// afresh in this transaction.
     pub fn discard(&self, path: &Path) -> Result<()> {
-        let key = path_key(path)?;
+        let key = self.path_key(path)?;
         let output = {
             let mut state = self.state();
             let Some(index) = state.touched.iter().position(|output| output.key == key) else {
@@ -244,7 +251,9 @@ impl OutputTransaction {
             }
         }
         for old in displaced.into_iter().rev() {
-            if old.original.exists() {
+            // A dangling symlink still occupies the name and may belong to
+            // another writer. Following it would mistake that name for empty.
+            if old.original.symlink_metadata().is_ok() {
                 failures.push(format!(
                     "cannot restore previous output {}: the output path is occupied (saved as {})",
                     old.original.display(),

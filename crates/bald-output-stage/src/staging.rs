@@ -28,7 +28,7 @@ pub struct Staging(Arc<State>);
 
 #[derive(Default)]
 struct State {
-    /// Final path to working file, for every name this link claimed.
+    /// Final spelling to canonical working-file key, for every claimed name.
     claims: Mutex<Vec<(PathBuf, PathBuf)>>,
     /// Outputs being written, from final path to working file.
     staged: Mutex<Vec<(PathBuf, PathBuf)>>,
@@ -43,21 +43,35 @@ impl Staging {
     pub fn working_path(&self, path: &Path) -> Option<PathBuf> {
         let mut claims = lock(&self.0.claims);
         if let Some((_, working)) = claims.iter().find(|(claimed, _)| claimed == path) {
-            return Some(working.clone());
+            return Some(path.with_file_name(working.file_name()?));
         }
         let pid = std::process::id();
-        let first = crate::working_path_of(path, pid)?;
+        // Claims identify directory entries, not the spelling of a path:
+        // relative paths and symlinked parents can name the same working file.
+        // Canonicalize only the parent, since the working file may not exist.
+        let parent = path.parent().filter(|p| !p.as_os_str().is_empty());
+        let parent = std::fs::canonicalize(parent.unwrap_or_else(|| Path::new("."))).ok()?;
+        let path_key = parent.join(path.file_name()?);
+        let first = crate::working_path_of(&path_key, pid)?;
         let mut taken = lock(&CLAIMED);
         let working = if taken.contains(&first) {
             (1u32..)
-                .filter_map(|n| crate::suffixed(path, &format!(".bald-{pid}-{n}")))
+                .filter_map(|n| crate::suffixed(&path_key, &format!(".bald-{pid}-{n}")))
                 .find(|candidate| !taken.contains(candidate))?
         } else {
             first
         };
         taken.push(working.clone());
         claims.push((path.to_owned(), working.clone()));
-        Some(working)
+        Some(path.with_file_name(working.file_name()?))
+    }
+
+    /// The canonical final path established when this link claimed a working
+    /// name. Output tracking can reuse it without resolving the parent again.
+    pub fn claimed_path(&self, path: &Path) -> Option<PathBuf> {
+        let claims = lock(&self.0.claims);
+        let (_, working) = claims.iter().find(|(claimed, _)| claimed == path)?;
+        Some(working.with_file_name(path.file_name()?))
     }
 
     /// Before writing `path` at `working`, a name from `working_path`: put
@@ -153,32 +167,5 @@ impl Drop for State {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn concurrent_links_of_one_output_get_their_own_working_files() {
-        let directory = tempfile::tempdir().unwrap();
-        let path = directory.path().join("out");
-        let (first, second) = (Staging::default(), Staging::default());
-        let a = first.working_path(&path).unwrap();
-        let b = second.working_path(&path).unwrap();
-        assert_ne!(a, b);
-        assert_eq!(first.working_path(&path).unwrap(), a);
-        let pid = std::process::id();
-        assert_eq!(b, directory.path().join(format!(".out.bald-{pid}-1")));
-
-        // Each link resolves only its own staged outputs.
-        first.stage(&path, &a);
-        assert_eq!(first.resolve(&path), a.as_path());
-        assert_eq!(second.resolve(&path), path.as_path());
-        second.reuse_in_place_only_when_unused();
-        assert!(second.0.only_when_unused.load(Ordering::Relaxed));
-        assert!(!first.0.only_when_unused.load(Ordering::Relaxed));
-
-        // A finished link releases its name for the next one.
-        drop(first);
-        let third = Staging::default();
-        assert_eq!(third.working_path(&path).unwrap(), a);
-    }
-}
+#[path = "../tests/support/staging.rs"]
+mod tests;
