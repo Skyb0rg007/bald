@@ -79,16 +79,23 @@ pub fn try_relink(
         }
         return None;
     }
+    if matches!(&verdict, FastVerdict::Full(miss) if miss.kind() == bald_relink_reason::Kind::Performance)
+    {
+        bald_input_cache_state::veto_replan(context.cache_read());
+    }
     if patchable {
         match patch(context, cache, request, timer, stats, &warned) {
             Ok(result) => return Some(result),
             Err(miss) => {
+                if miss.kind == bald_relink_reason::Kind::Performance {
+                    bald_input_cache_state::veto_replan(context.cache_read());
+                }
                 mark_hot(context, &miss.changed);
                 grow_reserve(context, &miss.reason);
                 if stats {
                     eprintln!(
                         "bald: incremental patch fell back to full link: {}",
-                        miss.reason
+                        bald_relink_reason::Decline::new(miss.kind, &miss.reason)
                     );
                 }
                 return None;
@@ -429,7 +436,11 @@ fn patch(
         const BUDGET: u64 = 4 << 30;
         budget = budget.saturating_add(id.size);
         if budget > BUDGET {
-            return Err("more than 4 GiB of inputs changed".into());
+            return Err(bald_relink_reason::Decline::new(
+                bald_relink_reason::Kind::Performance,
+                "more than 4 GiB of inputs changed",
+            )
+            .into());
         }
         // Map large inputs (rebuilt Debug libraries): the patches compare
         // their objects' digests, so their whole-file hash is not needed.
@@ -542,6 +553,7 @@ fn patch(
         let mut changed = miss.changed;
         changed.extend(replace_miss.changed.iter().cloned());
         incremental::Miss {
+            kind: replace_miss.kind,
             reason: format!("{}; in place: {}", replace_miss.reason, miss.reason),
             changed,
         }
@@ -680,6 +692,7 @@ fn replace(
         timer.phase(name)
     })
     .map_err(|miss| bald_pe_incremental::incremental::Miss {
+        kind: miss.kind,
         reason: format!("re-placing: {}", miss.reason),
         changed: miss.cold,
     })?;

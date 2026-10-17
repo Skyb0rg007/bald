@@ -1,0 +1,10 @@
+[package]
+name = "bald-macho-partial-reuse"
+version.workspace = true
+edition.workspace = true
+[dependencies]
+bald-relink-reuse = { path = "../bald-relink-reuse" }
+bald-macho-types = { path = "../bald-macho-types" }
+bytemuck.workspace = true
+[lints]
+workspace = true

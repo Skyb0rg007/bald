@@ -1,0 +1,15 @@
+[package]
+name = "bald-elf-reuse"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bald-relink-reuse = { path = "../bald-relink-reuse" }
+bald-input-cache-state = { path = "../bald-input-cache-state" }
+bald-input-types = { path = "../bald-input-types" }
+bald-output-apply-types = { path = "../bald-output-apply-types" }
+bald-resolve-types = { path = "../bald-resolve-types" }
+bald-elf-types = { path = "../bald-elf-types" }
+
+[lints]
+workspace = true

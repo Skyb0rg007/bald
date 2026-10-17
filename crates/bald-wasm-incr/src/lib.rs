@@ -30,7 +30,7 @@ pub fn patch(
     opts: &Options,
     changes: &ForeignChanges,
     map: Option<&[u8]>,
-) -> Result<Option<Vec<u8>>, String> {
+) -> Result<Option<Vec<u8>>, bald_relink_reason::Decline> {
     let cache_path = cache
         .cache_path()
         .ok_or_else(|| String::from("no relink cache"))?;
@@ -54,12 +54,14 @@ pub fn patch(
     }
     let mut writes = Writes::new();
     let mut bodies = std::collections::BTreeMap::new();
+    let mut fields = bald_wasm_incr_reframe::Fields::new();
     let mut patch = Patch {
         opts,
         output: &mut file,
         size: identity.identity.size,
         writes: &mut writes,
         bodies: &mut bodies,
+        fields: &mut fields,
     };
     for changed in &changes.files {
         let mut found = false;
@@ -76,7 +78,8 @@ pub fn patch(
         &mut snapshot,
         bodies,
         &mut writes,
-        opts.emit_relocs,
+        fields,
+        opts,
         map,
     )?;
     let output_size = reframed.size;
@@ -155,6 +158,7 @@ struct Patch<'a> {
     size: u64,
     writes: &'a mut Writes,
     bodies: &'a mut std::collections::BTreeMap<u64, Vec<u8>>,
+    fields: &'a mut bald_wasm_incr_reframe::Fields,
 }
 
 impl Patch<'_> {
@@ -313,13 +317,6 @@ fn patch_code(
     } else {
         len
     };
-    let fits = (patch.opts.incremental && !patch.opts.relocatable) || span == recorded.span;
-    if !fits {
-        return Err(format!(
-            "a function in {} no longer fits its {}-byte place ({len} bytes)",
-            object.name, recorded.span
-        ));
-    }
     if !plain_code(object, index) {
         return Err(format!(
             "{} has code whose segment indices the link renumbers",
@@ -333,17 +330,6 @@ fn patch_code(
             object.name
         ));
     }
-    // --emit-relocs writes each relocation's output offset, which a moved
-    // field would leave stale.
-    if (patch.opts.emit_relocs || patch.opts.relocatable)
-        && (moved.iter().zip(&recorded.offsets))
-            .any(|(relocation, &old)| relocation.offset != old as usize)
-    {
-        return Err(format!(
-            "a function in {} moved relocations --emit-relocs lists",
-            object.name
-        ));
-    }
     let span = usize::try_from(span).map_err(|_| String::from("a span is too large"))?;
     let mut body = vec![0x01; span];
     let (head, end) = bytes.split_at(bytes.len().saturating_sub(1));
@@ -353,6 +339,9 @@ fn patch_code(
     body[..head.len()].copy_from_slice(head);
     body[span - 1] = 0x0b;
     for (relocation, &old) in moved.iter().zip(&recorded.offsets) {
+        patch
+            .fields
+            .insert(output + u64::from(old), (output, relocation.offset as u64));
         let width = Reloc::width_for(relocation.kind);
         let field = patch.read(output + u64::from(old), width)?;
         body.get_mut(relocation.offset..relocation.offset + width)

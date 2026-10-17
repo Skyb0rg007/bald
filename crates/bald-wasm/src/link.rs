@@ -51,6 +51,9 @@ pub fn link(
     if crate::relink::try_fast(opts, &context, cache.commit(), &mut timer) {
         return Ok(());
     }
+    let mut planned_opts = opts.clone();
+    planned_opts.replan = bald_relink_reuse::Session::open(cache.commit().read(), "wasm");
+    let opts = &planned_opts;
     bald_relink_artifact::forget(&context);
     let mut files = Vec::new();
     let result = crate::relink::note_side_inputs(&context, opts)
@@ -87,6 +90,12 @@ pub fn link(
             bald_relink_artifact::save(cache, &opts.output, map, manifest);
         }
         timer.phase("wasm-snapshot");
+        if let Some(reuse) = &opts.replan {
+            reuse.save();
+            if opts.stats {
+                reuse.report();
+            }
+        }
     });
     timer.phase("wasm-finish");
     if let Some(path) = &opts.time_trace {

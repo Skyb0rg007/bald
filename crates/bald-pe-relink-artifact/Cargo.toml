@@ -14,3 +14,6 @@ bald-relink-artifact = { path = "../bald-relink-artifact" }
 
 [lints]
 workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

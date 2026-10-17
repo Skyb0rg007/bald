@@ -441,6 +441,7 @@ pub struct Plan {
 /// Why a patch cannot apply, and the objects it found changed: the full
 /// link that follows should record those in detail.
 pub struct Miss {
+    pub kind: bald_relink_reason::Kind,
     pub reason: String,
     pub changed: Vec<String>,
 }
@@ -448,6 +449,7 @@ pub struct Miss {
 impl From<String> for Miss {
     fn from(reason: String) -> Self {
         Miss {
+            kind: bald_relink_reason::Kind::Proof,
             reason,
             changed: Vec::new(),
         }
@@ -486,6 +488,7 @@ fn prepare_impl<D: AsRef<[u8]>>(
 ) -> Result<Plan, Miss> {
     let mut touched = Vec::new();
     prepare_recorded(encoded, changed, image, fixed_geometry, &mut touched).map_err(|reason| Miss {
+        kind: bald_relink_reason::Kind::Proof,
         reason,
         changed: touched,
     })
@@ -964,4 +967,14 @@ fn prepare_pdb_recorded(
         writes,
         len: bytes.len(),
     })
+}
+
+impl From<bald_relink_reason::Decline> for Miss {
+    fn from(reason: bald_relink_reason::Decline) -> Self {
+        Self {
+            kind: reason.kind,
+            reason: reason.detail,
+            changed: Vec::new(),
+        }
+    }
 }

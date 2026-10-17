@@ -1,0 +1,17 @@
+[package]
+name = "bald-relink-reuse"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bald-input-cache-state = { path = "../bald-input-cache-state" }
+bald-input-cache-io = { path = "../bald-input-cache-io" }
+bald-input-name = { path = "../bald-input-name" }
+bald-output-retain = { path = "../bald-output-retain" }
+twox-hash.workspace = true
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

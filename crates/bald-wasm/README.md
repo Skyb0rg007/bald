@@ -417,6 +417,12 @@ are rejected. Dynamic TLS requires `--shared-memory`.
   `--verbose`, `--time-trace`, `--reproduce`, `--lto-obj-path`,
   `--build-id=uuid`), links that warned, and links with bitcode inputs always
   run. `--stats` says which way a relink went and why.
+- **Structural replans.** When a localized patch declines, the linker refreshes
+  resolution, layout, index bindings and metadata, reusing dependency-keyed chunk
+  transformations before relocation application. This handles added functions,
+  new data, changed debug/custom metadata and partial outputs. `--stats` reports
+  actual reused chunks, reused relocated chunks and rebuilt chunks separately.
+  See [structural incremental relinking](../../docs/incremental-replans.md).
 - **Patches.** A caching full link also records, in
   `<cache>.wasm-patch`, where each live function body and data payload
   landed. When changed
@@ -428,22 +434,22 @@ are rejected. Dynamic TLS requires `--shared-memory`.
   not depend on their position). The result is the output a full link
   writes. Unlike a full link, which replaces the output, a patch writes it
   in place, so an output that is a symlink or has other hard links relinks
-  in full. Without `--incremental`, a body must keep its size.
+  in full. A named cache also permits unpadded body reframing.
   `--incremental` pads each body with `nop`s before its `end` to its length
   plus half plus 24 bytes, rounded up a 1-1.5-2 ladder from 32, and a body
   may grow or shrink. A new canonical slot reframes CODE, retains unchanged
   relocated bodies, and shifts following data and snapshot offsets. Resizing
-  with emitted relocations or opaque/address-bearing custom sections still
-  requires a full link. File maps are reframed from the same proven function
+  also updates emitted relocation offsets and partial-output framing. Opaque
+  address-bearing custom metadata proceeds to structural replanning. File maps are reframed from the same proven function
   placements, including CODE sizes and following data/custom-section offsets.
   The code section grew 62% on the benchmark below. Edits that move DWARF,
-  as most size changes in `-g` builds do, relink in full. Data is patched where it
+  as most size changes in `-g` builds do, use structural replanning. Data is patched where it
   sits in an active segment (including a PIC module's segment at
   `__memory_base`); TLS, passive and pooled-string data, bodies whose data or
   element segment indices are renumbered, and GC/typed-reference objects
-  relink in full. An archive member the link left out may change if it
-  defines the same names. Partial (`-r`) links support same-size edits with
-  their emitted relocation offsets fixed. No patch is recorded for
+  use structural replanning. An archive member the link left out may change if it
+  defines the same names. Partial (`-r`) links also reframe growing code and
+  update emitted relocation offsets. No patch is recorded for
   `--compress-relocations`. Content-derived `--build-id=fast` and `sha1`
   regenerate their identifiers over the proven patched image, using the normal
   writer's LLVM-compatible chunk-tree hashing; this reads and hashes the whole

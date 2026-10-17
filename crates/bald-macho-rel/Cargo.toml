@@ -4,6 +4,8 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-macho-partial-reuse = { path = "../bald-macho-partial-reuse" }
+bald-relink-reuse = { path = "../bald-relink-reuse" }
 bald-macho-literal-fold = { path = "../bald-macho-literal-fold" }
 bald-arithmetic = { path = "../bald-arithmetic" }
 anyhow.workspace = true

@@ -45,6 +45,15 @@ class Target:
 
 
 TARGETS = [
+    Target("elf-arm", "elf", "armv7-linux-gnueabihf", "arm"),
+    Target("elf-armeb", "elf", "armeb-linux-gnueabi", "armeb"),
+    Target("elf-riscv32", "elf", "riscv32-linux-gnu", "riscv32"),
+    Target("elf-loongarch64", "elf", "loongarch64-linux-gnu", "loongarch64"),
+    Target("elf-s390x", "elf", "s390x-linux-gnu", "s390x"),
+    Target("elf-sparc64", "elf", "sparcv9-linux-gnu", "sparc64"),
+    Target("elf-m68k", "elf", "m68k-linux-gnu", "m68k"),
+    Target("elf-ppc32", "elf", "powerpc-linux-gnu", "ppc32"),
+    Target("elf-ppc64be", "elf", "powerpc64-linux-gnu", "ppc64be"),
     Target("elf-x64", "elf", "x86_64-linux-gnu", "x86_64"),
     Target("elf-arm64", "elf", "aarch64-linux-gnu", "arm64"),
     Target("elf-riscv64", "elf", "riscv64-linux-gnu", "riscv64"),
@@ -65,6 +74,9 @@ BASE = {"constant": 7, "steps": 0, "array": 2, "data": 11,
 
 
 def source(state):
+    if state.get("fold_candidate"):
+        return (f'__attribute__((noinline)) int candidate(int x){{return x*3+{state["constant"]-7};}} '
+                'int stable(int); int run(int x){return candidate(x)+stable(x);}')
     if state.get("pure"):
         nops = "nop\\n" * state["steps"]
         if state.get("pointer_addend"):
@@ -107,9 +119,16 @@ class Scenario:
     pointer_addend: int = 0
     tail: bool = False
     recover_maps: bool = False
+    fold_candidate: bool = False
 
 
 SCENARIOS = [
+    Scenario("partial-growth", (("steps", 80), ("steps", 160)), option="relocatable"),
+    Scenario("partial-added-function", (("helper", True),), option="relocatable"),
+    Scenario("partial-data-growth", (("array", 8), ("array", 16)), option="relocatable"),
+    Scenario("emitted-reloc-growth", (("steps", 80), ("steps", 160)), option="emit-relocs"),
+    Scenario("emitted-reloc-added-call", (("call", True),), option="emit-relocs"),
+    Scenario("icf-fold-unfold", (("constant", 8), ("constant", 9)), option="icf", fold_candidate=True),
     Scenario("constant", (("constant", 8), ("constant", 9))),
     Scenario("data", (("data", 12), ("data", 13))),
     Scenario("small-growth", (("steps", 1), ("steps", 2))),
@@ -247,6 +266,9 @@ def classification(verdict, reasons, scenario):
     text = " ".join(reasons)
     if "performance policy:" in text or "more than a patch pays for" in text:
         return "performance-policy"
+    for prefix, category in [("capacity:", "capacity-limit"), ("capability:", "capability-limit"), ("proof:", "proof-limit"), ("state:", "state-limit")]:
+        if prefix in text:
+            return category
     if any(s in text for s in ("no compatible cache", "existing output changed", "command line changed",
                                 "input manifest", "no incremental state", "no patch snapshot")):
         return "proof-or-state-limit"
@@ -284,6 +306,9 @@ class Case:
         elif scenario.pointer:
             ballast += "int run(int); int (*volatile callback)(int) = run;"
         self.compile("b", ballast + "int stable(int x) { return x * 3; } int other(int x) { return x + 19; }")
+        if target.arch == "m68k":
+            self.compile("runtime", "__attribute__((optnone)) unsigned __mulsi3(unsigned a,unsigned b){unsigned r=0;while(b){if(b&1)r+=a;a<<=1;b>>=1;}return r;}")
+            self.inputs.append(directory / "runtime.o")
         entry = "int run(int); int entry(void) { return run(4); }"
         if target.kind == "pe":
             entry = ("int run(int); int (*volatile audit_function)(int) = run; "
@@ -316,7 +341,7 @@ class Case:
 
     def set_state(self, state):
         contents = source({**state, "pure": self.scenario.pure, "pointer": self.scenario.pointer,
-                           "pointer_addend": self.scenario.pointer_addend})
+                           "pointer_addend": self.scenario.pointer_addend, "fold_candidate": self.scenario.fold_candidate})
         if self.scenario.payload_mib:
             contents = (f"volatile const char audit_payload[{self.scenario.payload_mib} * 1024 * 1024] "
                         f"= {{{state['constant']}}};\n" + contents.replace(
@@ -342,34 +367,47 @@ class Case:
         common = [self.args.linker, "--no-fork", "--stats"]
         if target.kind == "elf":
             flags = ["--incremental", "-e", "entry", "-o", out]
+            if target.arch == "armeb" and scenario.option != "relocatable":
+                flags += ["--be8"]
             flags += {"icf": ["--icf=all"], "map": [f"-Map={out}.map"],
                       "relocatable": ["-r"], "build-id": ["--build-id=sha1"]}.get(scenario.option, [])
         elif target.kind == "macho":
             flags = ["--incremental", "-dylib", "-arch", target.arch,
                      "-platform_version", "macos", "11.0", "11.0", "-o", out,
                      "-install_name", "/audit.dylib"]
-            flags += {"classic": ["-no_fixup_chains"], "map": ["-map", f"{out}.map"], "relocatable": ["-r"]}.get(scenario.option, [])
+            flags += {"icf": ["--icf=all"], "classic": ["-no_fixup_chains"], "map": ["-map", f"{out}.map"], "relocatable": ["-r"]}.get(scenario.option, [])
             if scenario.option == "relocatable":
                 flags.remove("-dylib")
         elif target.kind == "pe":
             flags = ["/incremental", "/entry:entry", "/subsystem:console", "/nodefaultlib", f"/out:{out}"]
             flags += {"icf": ["/opt:icf"], "map": [f"/map:{out}.map"]}.get(scenario.option, [])
             if scenario.debug:
-                flags += ["/debug:full", f"/pdb:{out}.pdb"]
+                flags += ["/debug:full", f"/pdb:{out}.pdb", "/pdbaltpath:audit.pdb"]
         else:
             common = [self.args.linker, "--wasm", "--stats"]
             flags = ["--incremental", "--no-entry", "--export=entry", "-o", out]
             if target.arch == "wasm64":
                 flags += ["-mwasm64"]
             flags += {"map": [f"--Map={out}.map"], "relocatable": ["-r"],
-                      "build-id": ["--build-id=sha1"]}.get(scenario.option, [])
+                      "build-id": ["--build-id=sha1"], "emit-relocs": ["--emit-relocs"]}.get(scenario.option, [])
         return [*common, *flags, *self.inputs]
 
-    def link(self, label, scratch=False):
+    def link(self, label, scratch=False, policy=False):
         command = self.command(scratch)
         env = {key: value for key, value in os.environ.items()
                if not key.startswith(("BALD_", "WILD_", "RELD_"))}
         env["BALD_CACHE"] = "0" if scratch else str(self.cache)
+        if policy:
+            # A fresh cache has no reusable image or transformations. Transfer
+            # only the adaptive layout policy so its cold plan is comparable.
+            fresh = self.directory / "scratch" / "policy-cache"
+            for old in fresh.parent.glob("policy-cache*"):
+                old.unlink()
+            for suffix in (".pe-hot", ".pe-reserve"):
+                source = Path(f"{self.cache}{suffix}")
+                if source.exists():
+                    shutil.copyfile(source, Path(f"{fresh}{suffix}"))
+            env["BALD_CACHE"] = str(fresh)
         with self.commands.open("a") as f:
             f.write(json.dumps({"argv": list(map(str, command)), "BALD_CACHE": env["BALD_CACHE"]}) + "\n")
         done = subprocess.run(list(map(str, command)), env=env, cwd=self.directory,
@@ -378,7 +416,8 @@ class Case:
         if done.returncode:
             raise RuntimeError(f"link failed: {command}\n{done.stderr}")
         verdict = "patch" if re.search(r"\bpatch-link:", done.stderr) else (
-            "null" if re.search(r"\bnull-link:", done.stderr) else "full")
+            "null" if re.search(r"\bnull-link:", done.stderr) else (
+                "replan" if "bald: incremental replan:" in done.stderr else "full"))
         reasons = [line for line in done.stderr.splitlines()
                    if "fell back" in line or "skipped:" in line or "not recorded" in line]
         return verdict, reasons
@@ -403,8 +442,16 @@ class Case:
         scratch = self.directory / "scratch" / "app"
         identical = self.output.read_bytes() == scratch.read_bytes()
         # Re-placing Mach-O/PE patches intentionally have a different layout.
-        if self.target.kind in ("elf", "wasm") and not identical:
-            raise RuntimeError("relink differs from scratch bytes")
+        relink_log = (self.directory / f"{label}.stderr").read_text()
+        replanned = "bald: incremental replan:" in relink_log
+        policy_identical = identical
+        if replanned and self.target.kind == "pe" and not identical:
+            verdict, _ = self.link(f"{label}-policy-scratch", scratch=True, policy=True)
+            if verdict != "full":
+                raise RuntimeError("fresh policy reference unexpectedly reused linking work")
+            policy_identical = self.output.read_bytes() == scratch.read_bytes()
+        if (self.target.kind in ("elf", "wasm") and not identical) or (replanned and not policy_identical):
+            raise RuntimeError("relink differs from scratch bytes under the same layout policy")
         if self.scenario.option == "map":
             actual_map = Path(f"{self.output}.map").read_text()
             expected_map = Path(f"{scratch}.map").read_text().replace(str(scratch), str(self.output))
@@ -416,7 +463,7 @@ class Case:
         if actual is None and self.target.kind in ("pe", "macho") and not identical:
             raise RuntimeError("different images without a behavioral oracle")
         shutil.copyfile(self.output, self.directory / f"{label}.image")
-        return {"byte_identical": identical, "behavior": actual,
+        return {"byte_identical": identical, "same_policy_byte_identical": policy_identical, "behavior": actual,
                 "validation": "scratch-bytes-and-execution" if actual is not None and identical else (
                     "scratch-execution" if actual is not None else "scratch-bytes")}
 
@@ -465,13 +512,20 @@ class Case:
         return rows
 
     def row(self, step, verdict, reasons):
-        return {"target": self.target.name, "scenario": self.scenario.name, "step": step,
+        log = (self.directory / f"{step}.stderr").read_text()
+        match = re.search(r"incremental replan: reused (\d+) chunks \((\d+) bytes; (\d+) relocated\), rebuilt (\d+)", log)
+        reuse = dict(zip(("chunks", "bytes", "relocated_chunks", "rebuilt_chunks"), map(int, match.groups()))) if match else None
+        if self.args.require_incremental and verdict == "full" and not step.endswith("unchanged"):
+            raise RuntimeError(f"capability case fell back to full linking: {step}: {reasons}")
+        return {"reuse": reuse, "target": self.target.name, "scenario": self.scenario.name, "step": step,
                 "verdict": verdict, "category": classification(verdict, reasons, self.scenario),
                 "reasons": reasons, "evidence": str(self.directory),
                 "object_sizes": {p.name: p.stat().st_size for p in self.directory.glob("*.o")}}
 
 
 def applicable(target, scenario):
+    if scenario.option == "emit-relocs" and target.kind != "wasm":
+        return False
     if scenario.tail and target.kind != "macho":
         return False
     if scenario.pointer_addend and target.name != "macho-x64":
@@ -480,7 +534,7 @@ def applicable(target, scenario):
         return False
     if target.kind == "pe" and scenario.option in ("relocatable", "build-id"):
         return False
-    if target.kind == "macho" and scenario.option in ("icf", "build-id"):
+    if target.kind == "macho" and scenario.option == "build-id":
         return False
     if target.kind == "wasm" and scenario.option == "icf":
         return False
@@ -489,7 +543,7 @@ def applicable(target, scenario):
 
 def summary(rows, errors):
     lines = ["Deterministic incremental-link coverage inventory (not a workload fallback rate).",
-             "P = patched, F = full link, N = unchanged/null link; sequences include edit, revert, repeat.",
+             "P = patched, R = structural replan, F = full link, N = unchanged/null link; sequences include edit, revert, repeat.",
              "Controls are reported separately. Cold links and scratch links are not counted.", "",
              "target\tscenario\tedit/revert/repeat outcomes\tunchanged controls\tfull-link categories"]
     groups = {}
@@ -501,7 +555,7 @@ def summary(rows, errors):
         edits = [r for r in group if not r["step"].endswith("unchanged")]
         counts = Counter(r["verdict"] for r in controls)
         categories = Counter(r["category"] for r in edits if r["verdict"] == "full")
-        sequence = "".join({"patch": "P", "full": "F", "null": "N"}[r["verdict"]] for r in edits)
+        sequence = "".join({"patch": "P", "replan": "R", "full": "F", "null": "N"}[r["verdict"]] for r in edits)
         lines.append(f"{target}\t{scenario}\t{sequence}\t{dict(counts)}\t{dict(categories)}")
     lines += ["", f"Recorded outcomes: {dict(Counter(r['verdict'] for r in rows))}",
               f"Errors: {len(errors)}"]
@@ -514,6 +568,7 @@ def main():
     parser.add_argument("--work", required=True, type=Path, help="new directory; never overwritten")
     parser.add_argument("--target", action="append", choices=[t.name for t in TARGETS])
     parser.add_argument("--scenario", action="append", choices=[s.name for s in SCENARIOS + POLICIES])
+    parser.add_argument("--require-incremental", action="store_true", help="fail if an ordinary edit falls back to full linking")
     parser.add_argument("--policy-boundaries", action="store_true", help="run paired policy-limit probes only")
     parser.add_argument("--clang", default="clang")
     parser.add_argument("--ar", default="llvm-ar")

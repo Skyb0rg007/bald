@@ -206,6 +206,10 @@ fn link_inner(
             }
             verdict => verdict,
         };
+        if matches!(&verdict, ForeignVerdict::Full(miss) if miss.kind() == bald_relink_reason::Kind::Performance)
+        {
+            bald_input_cache_state::veto_replan(input_context.cache_read());
+        }
         match verdict {
             ForeignVerdict::Null(plan) => {
                 // chmod changes ctime, not the output identity used by the
@@ -287,7 +291,14 @@ fn link_inner(
                         },
                         &changes,
                     )
+                    .map_err(bald_relink_reason::Decline::proof)
                 };
+                if patched
+                    .as_ref()
+                    .is_err_and(|r| r.kind == bald_relink_reason::Kind::Performance)
+                {
+                    bald_input_cache_state::veto_replan(input_context.cache_read());
+                }
                 if patched.is_err() {
                     // Staged and possibly torn: the full link starts afresh.
                     let _ = output_transaction.discard(output);
@@ -411,13 +422,22 @@ fn link_inner(
             macho_args.exported_symbols.as_deref(),
             macho_args.unexported_symbols.as_deref(),
         );
-        let image = bald_macho_rel::build(
+        let reuse =
+            bald_relink_reuse::Session::open_derived(input_context.cache_read(), "macho-partial");
+        let image = bald_macho_rel::build_reusing(
             &mut objects,
             macho_args.platform_version,
             macho_args.demangle,
             discard_locals,
+            reuse.as_deref(),
         )?;
         write_file(output, &image, output_transaction, OutputMode::Regular)?;
+        if let Some(reuse) = reuse {
+            reuse.save();
+            if stats {
+                reuse.report();
+            }
+        }
         timer.phase("write");
         return Ok(());
     }
@@ -547,6 +567,7 @@ fn link_inner(
         || macho_args.warn_duplicate_libraries
         || macho_args.oso_prefix.is_some();
     let mut options = MachoOpts {
+        replan: bald_relink_reuse::Session::open_derived(input_context.cache_read(), "macho"),
         #[cfg(unix)]
         early_output: Some(&output_file),
         #[cfg(not(unix))]
@@ -704,6 +725,12 @@ fn link_inner(
         Some(pool) => pool.install(run),
         None => run(),
     }?;
+    if let Some(reuse) = &options.replan {
+        reuse.save();
+        if stats {
+            reuse.report();
+        }
+    }
     for name in &linked.unused_dylibs {
         if explicit_install_names.contains(name) {
             diagnostics.warn(format_args!(

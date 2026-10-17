@@ -64,6 +64,7 @@ pub fn relocate(mini: &Mini, image: &OutputImage) -> Result<Relocated, String> {
             .insert(thunk.name, bald_macho_core::Def::Common { addr: thunk.at });
     }
     bald_macho_finish_relocate::relocate(bald_macho_finish_relocate::RelocateInput {
+        reuse: None,
         output: &mut buffer,
         sections: &mini.out_secs,
         placements: &mini.placements,

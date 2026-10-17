@@ -133,6 +133,15 @@ pub fn try_fast(
             .is_ok()
     };
     let verdict = bald_fast_relink_cache::foreign_relink(cache.read(), &Vec::new);
+    if matches!(
+        &verdict,
+        ForeignVerdict::Full(
+            bald_fast_relink_plan::FastRelinkMiss::InspectionBytePolicy { .. }
+                | bald_fast_relink_plan::FastRelinkMiss::InspectionFilePolicy { .. }
+        )
+    ) {
+        bald_input_cache_state::veto_replan(cache.read());
+    }
     match verdict {
         ForeignVerdict::Null(plan) => {
             let before = cache.read().loaded().map(|loaded| OutputStamp {

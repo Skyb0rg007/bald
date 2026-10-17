@@ -65,6 +65,7 @@ impl ValidatedOutput {
 }
 
 struct JobWriter<'a, 'link> {
+    reuse: Option<&'a bald_elf_reuse::Reuse>,
     files: &'a [FileRef<'link>],
     resolution: &'a Resolution<'link>,
     layout: RelocationLayout<'a, 'link>,
@@ -116,13 +117,23 @@ impl<'link> JobWriter<'_, 'link> {
                 Some(source) => source,
                 None => object.section_bytes(section_index)?,
             };
+            let relaxed = self.layout.deletions.relaxed(job.section, source);
+            let identity = self
+                .reuse
+                .and_then(|r| r.key(job, source, &relaxed, self.layout, self.resolution));
+            if let Some((reuse, identity)) = self.reuse.zip(identity)
+                && reuse.session.reuse(
+                    identity,
+                    destination,
+                    !object.relas_for(section_index)?.is_empty(),
+                )
+            {
+                return Ok(());
+            }
             // SAFETY: the caller proved the job length. Immutable deletion
             // ranges and checked totals preserve it when materializing bytes.
             unsafe {
-                copy_section_bytes(
-                    destination,
-                    &self.layout.deletions.relaxed(job.section, source),
-                );
+                copy_section_bytes(destination, &relaxed);
             }
             apply_relocations(
                 job,
@@ -140,6 +151,9 @@ impl<'link> JobWriter<'_, 'link> {
                 &output.name,
             )? {
                 array.reverse(destination);
+            }
+            if let Some((reuse, identity)) = self.reuse.zip(identity) {
+                reuse.session.record(identity, destination);
             }
             Ok(())
         })();
@@ -372,6 +386,7 @@ pub(super) fn run<'a>(
     );
     let layout = request.inputs.layout;
     let writer = JobWriter {
+        reuse: request.inputs.reuse,
         files: request.inputs.files,
         resolution: request.inputs.resolution,
         layout: layout.relocation,

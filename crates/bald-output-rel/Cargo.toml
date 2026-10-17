@@ -4,6 +4,8 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-input-cache-state = { path = "../bald-input-cache-state" }
+bald-relink-reuse = { path = "../bald-relink-reuse" }
 bald-output-rel-metadata = { path = "../bald-output-rel-metadata" }
 bald-output-rel-compress = { path = "../bald-output-rel-compress" }
 bald-elf-byteorder = { path = "../bald-elf-byteorder" }

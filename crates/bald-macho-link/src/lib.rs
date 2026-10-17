@@ -377,6 +377,7 @@ pub fn link<'link>(
         .then(|| (PatchSource::sections(&out_secs), imports.clone()));
     let emitted = finish(FinishInput {
         context: FinishContext {
+            replan: opts.replan.as_deref(),
             output,
             early_output: opts.early_output,
             phase,

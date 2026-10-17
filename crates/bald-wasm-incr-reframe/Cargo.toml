@@ -1,0 +1,15 @@
+[package]
+name = "bald-wasm-incr-reframe"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+bald-wasm-binary = { path = "../bald-wasm-binary" }
+bald-wasm-object = { path = "../bald-wasm-object" }
+bald-wasm-options = { path = "../bald-wasm-options" }
+bald-wasm-parse = { path = "../bald-wasm-parse" }
+bald-wasm-emit = { path = "../bald-wasm-emit" }
+
+[lints]
+workspace = true

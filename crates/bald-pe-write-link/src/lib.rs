@@ -264,6 +264,7 @@ fn link_output<'a>(
         &mut file,
         objects,
         relocations::RelocationOptions {
+            reuse: opts.replan.as_deref(),
             machine: opts.machine,
             image_base: opts.image_base,
             data_crcs: data_crcs.as_ref(),

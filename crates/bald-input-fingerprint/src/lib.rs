@@ -1,3 +1,5 @@
+mod ppc;
+
 use bald_elf_types::{
     Arch, ET_REL, GRP_COMDAT, R_386_32, R_386_NONE, R_386_PC32, R_386_PLT32, R_AARCH64_ABS16,
     R_AARCH64_ABS32, R_AARCH64_ABS64, R_AARCH64_NONE, R_AARCH64_PREL16, R_AARCH64_PREL32,
@@ -170,7 +172,9 @@ fn windows_of(
         }
         let riscv_alloc = alloc && arch == Arch::Riscv64;
         if alloc && arch == Arch::Ppc64 {
-            windows.push((0, section_len));
+            if let Some(window) = ppc::window(rtype, offset, section_len) {
+                windows.push(window);
+            }
             continue;
         }
         let width = if riscv_alloc {
@@ -453,8 +457,8 @@ fn fingerprint_keeping(
     let view = Elf64View::parse(data).ok()?;
     let arch = Arch::from_machine(view.machine())?;
     // Transcoded tables retain their target payload bytes. New width/order
-    // paths are checked for same-size edits by the patch planner; ppc64 code
-    // and descriptor sections remain opaque because their rewrites are broader.
+    // paths are checked for same-size edits by the patch planner. PPC64 code
+    // protects relocated instructions; descriptor sections remain opaque.
     if view.object_type() != ET_REL
         || !matches!(
             arch,
@@ -544,7 +548,7 @@ fn fingerprint_keeping(
         let bytes = bytes_of(section.body);
         let name = section_name_or_empty(view, sh);
         let eligible = drift_eligible(section.sh_type, section.flags, name)
-            && !(arch == Arch::Ppc64 && (section.flags & SHF_EXECINSTR != 0 || name == b".opd"));
+            && !(arch == Arch::Ppc64 && name == b".opd");
         let debug = name.starts_with(b".debug_") || name.starts_with(b".zdebug_");
         let check = match placed {
             None => SectionCheck::Hashed,

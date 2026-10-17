@@ -4,6 +4,8 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-elf-partial-reuse = { path = "../bald-elf-partial-reuse" }
+bald-relink-reuse = { path = "../bald-relink-reuse" }
 bald-output-rel-metadata = { path = "../bald-output-rel-metadata" }
 bald-icf-relocations = { path = "../bald-icf-relocations" }
 bald-layout-merge-types = { path = "../bald-layout-merge-types" }

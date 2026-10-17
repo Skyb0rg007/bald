@@ -1,0 +1,12 @@
+[package]
+name = "bald-output-header-layout"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bald-layout-types = { path = "../bald-layout-types" }
+bald-output-patch = { path = "../bald-output-patch" }
+bald-elf-types = { path = "../bald-elf-types" }
+
+[lints]
+workspace = true

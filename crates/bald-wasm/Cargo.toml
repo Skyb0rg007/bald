@@ -17,6 +17,7 @@ path = "src/lto_main.rs"
 fuzzing = []
 
 [dependencies]
+bald-relink-reuse = { path = "../bald-relink-reuse" }
 bald-relink-artifact = { path = "../bald-relink-artifact" }
 bald-special-output = { path = "../bald-special-output" }
 bald-wasm-memory-types = { path = "../bald-wasm-memory-types" }

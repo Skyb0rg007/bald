@@ -2081,3 +2081,50 @@ fn rebuilt_archives_patch_members_and_reject_selection_changes() {
         assert_verdict(&link(false).1, "full");
     }
 }
+
+#[test]
+fn structural_replans_skip_proven_relocations_and_match_scratch() {
+    if !x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    t.compile("anchor.s", ".section .text.fixed,\"ax\",@progbits\n.globl fixed\nfixed: ret\n.section .text.anchor,\"ax\",@progbits\n.globl anchor\nanchor: call fixed\nret\n", &[]);
+    let source = |added| {
+        format!(
+            ".section .text.value,\"ax\",@progbits\n.globl value\nvalue: mov $42,%eax\nret\n{}",
+            if added {
+                ".section .text.extra,\"ax\",@progbits\n.globl extra\nextra: ret\n"
+            } else {
+                ""
+            }
+        )
+    };
+    t.compile("value.s", &source(false), &[]);
+    t.compile("start.s", FAST_START_ASM, &[]);
+    let args = ["--no-fork", "--incremental", "--stats", "--build-id=sha1"];
+    assert_success(&t.link(&args).1);
+    for added in [true, false, true, false] {
+        t.obj("value.s", &source(added), &[]);
+        let (image, output) = t.link(&args);
+        assert_success(&output);
+        let diagnostic = String::from_utf8_lossy(&output.stderr);
+        assert!(diagnostic.contains("incremental replan:"), "{diagnostic}");
+        let relocated = diagnostic
+            .split(" bytes; ")
+            .nth(1)
+            .unwrap()
+            .split(' ')
+            .next()
+            .unwrap()
+            .parse::<usize>()
+            .unwrap();
+        assert!(relocated > 0, "{diagnostic}");
+        assert_eq!(run(&image).status.code(), Some(42));
+        let scratch = link_image(&t, "scratch", &args, UNCACHED);
+        assert!(
+            std::fs::read(&image).unwrap() == scratch,
+            "replan differs from scratch"
+        );
+        assert_verdict(&t.link(&args).1, "null");
+    }
+}

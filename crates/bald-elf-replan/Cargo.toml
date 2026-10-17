@@ -1,0 +1,13 @@
+[package]
+name = "bald-elf-replan"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bald-elf-reuse = { path = "../bald-elf-reuse" }
+bald-output = { path = "../bald-output" }
+bald-output-unmap = { path = "../bald-output-unmap" }
+bald-error = { path = "../bald-error" }
+
+[lints]
+workspace = true

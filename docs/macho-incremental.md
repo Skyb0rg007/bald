@@ -4,7 +4,7 @@
 and records the link's state beside the relink cache. A later link whose
 inputs changed then re-places only the changed objects' atoms in that
 room, re-relocates only them, and regenerates the image's global tables.
-Its cost is proportional to the change, not to the link.
+The localized patch limits work to changed objects and regenerated tables.
 
 Both arm64 and x86-64 use this path, including newly needed stub/GOT entries,
 archive edits and moved functions. Import lookup, relocation and jump encoding
@@ -20,6 +20,12 @@ section's size, symbols and relocations (see `bald-macho-patch`): those
 copy new bytes in place and are byte-identical to a full link. An
 incremental patch is not: new and moved atoms land in reserved space, so
 the image matches a full link in behaviour, not in bytes.
+
+When either localized patch declines, [structural replanning](incremental-replans.md)
+refreshes the current layout and metadata while reusing proven atom relocation
+results. This also handles partial outputs, geometry-changing maps and implicit
+assembler-resolved addresses. The patch refusals described below now proceed to
+that strategy before a cold/full link.
 
 ## The rule that keeps it local
 

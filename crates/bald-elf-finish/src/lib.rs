@@ -19,7 +19,6 @@ use bald_process_lifetime::{LinkLifetime, ProcessLifetime};
 use bald_resolve_comdat::dedup_comdats;
 use bald_resolve_shards::resolve_phase1;
 use bald_timing::Timer;
-
 pub fn finish_link_expanded<'link>(
     input_context: &InputContext<'link>,
     diagnostics: &bald_args_diagnostics::Diagnostics,
@@ -353,7 +352,6 @@ pub fn finish_link_expanded<'link>(
             discarded: &mut discarded,
         },
     )?;
-
     let opts = if (!args.elf.output_kind.is_relocatable() || args.elf.linking.force_common)
         && !args.elf.linking.no_define_common
         && resolution.has_common
@@ -467,6 +465,8 @@ pub fn finish_link_expanded<'link>(
         bald_output_rel::write(
             input_context.storage(),
             bald_output_rel::RelocatableOutput {
+                cache: input_context.cache_read(),
+                stats: args.common.stats,
                 path: &args.common.output,
                 compress: compress.then_some(&scheme as &bald_output_rel_compress::Scheme<'_>),
                 transaction: output_transaction,
@@ -489,8 +489,7 @@ pub fn finish_link_expanded<'link>(
             arch,
             e_flags,
         )?;
-        // A relocatable link's map too: glibc reads one to learn which
-        // archive members its dynamic loader pulls in.
+        // glibc uses partial-link maps for its dynamic loader.
         if args.common.map_file.is_some() || args.elf.diagnostics.print_map {
             let order: Vec<_> = (0..bin.outsecs.secs.len())
                 .map(bald_layout_merge_types::OutputSectionId::from_usize_unchecked)
@@ -760,39 +759,41 @@ pub fn finish_link_expanded<'link>(
             .as_ref()
             .is_some_and(LayoutPrepopulate::streaming_supported),
     );
-    // The index step rehashes only what it changes to give a build ID that
-    // covers .gdb_index, as a patch's does.
+    // Hash only the index step's edits so the build ID covers .gdb_index.
     let retained_build_id = std::sync::OnceLock::new();
     let write = || {
-        output::write(output::WriteRequest {
-            image_edits: bald_output_image_edits::ImageEdits {
-                rewrite_endbr: args.elf.linking.z_flags.cet.rewrite_endbr,
-                arm_exidx: arch.is_arm(),
-                // Link options allow a big-endian ARM image only as BE8.
-                arm_be8: arch == bald_elf_types::Arch::ArmBe,
+        bald_elf_replan::write(
+            output::WriteRequest {
+                image_edits: bald_output_image_edits::ImageEdits {
+                    rewrite_endbr: args.elf.linking.z_flags.cet.rewrite_endbr,
+                    arm_exidx: arch.is_arm(),
+                    // Link options allow a big-endian ARM image only as BE8.
+                    arm_be8: arch == bald_elf_types::Arch::ArmBe,
+                },
+                apply_dynamic_relocs: bald_elf_link_options::apply_dynamic_relocs(args, arch),
+                output_transaction,
+                storage: input_context.storage(),
+                cache: input_context.cache_recorder(),
+                path: &args.common.output,
+                files: &files,
+                resolution: &resolution,
+                layout: &layout,
+                strip_all: args.common.strip_all,
+                dynamic_linker: &args.elf.layout.dynamic_linker,
+                debug_blobs: &debug_blobs,
+                prepared_output: layout_prepopulate,
+                tail_follows: bald_elf_link_options::omit_gnu_pubnames(args, arch),
+                retained_build_id: Some(&retained_build_id),
+                final_bytes: bald_elf_link_options::output_final_at_write(args),
+                // Closing a large mapped output on macOS writes it back first;
+                // a fork parent need not wait for that. Without one, exit would
+                // pay it later and slower.
+                defer_close: cfg!(target_os = "macos")
+                    && args.common.fork
+                    && input_context.storage().is_one_shot(),
             },
-            apply_dynamic_relocs: bald_elf_link_options::apply_dynamic_relocs(args, arch),
-            output_transaction,
-            storage: input_context.storage(),
-            cache: input_context.cache_recorder(),
-            path: &args.common.output,
-            files: &files,
-            resolution: &resolution,
-            layout: &layout,
-            strip_all: args.common.strip_all,
-            dynamic_linker: &args.elf.layout.dynamic_linker,
-            debug_blobs: &debug_blobs,
-            prepared_output: layout_prepopulate,
-            tail_follows: bald_elf_link_options::omit_gnu_pubnames(args, arch),
-            retained_build_id: Some(&retained_build_id),
-            final_bytes: bald_elf_link_options::output_final_at_write(args),
-            // Closing a large mapped output on macOS writes it back first;
-            // a fork parent need not wait for that. Without one, exit would
-            // pay it later and slower.
-            defer_close: cfg!(target_os = "macos")
-                && args.common.fork
-                && input_context.storage().is_one_shot(),
-        })
+            args.common.stats,
+        )
     };
     // Pubnames omitted from the output are read from the inputs while the
     // image is written; they need only final symbol values.

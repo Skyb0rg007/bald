@@ -4,6 +4,8 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-elf-replan = { path = "../bald-elf-replan" }
+
 bald-args-elf-formats = { path = "../bald-args-elf-formats" }
 bald-join = { path = "../bald-join" }
 bald-layout-common-storage = { path = "../bald-layout-common-storage" }

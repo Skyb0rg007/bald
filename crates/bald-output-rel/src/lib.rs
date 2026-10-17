@@ -361,7 +361,9 @@ fn layout_output(
 /// The path and ownership capability for one relocatable output, and the
 /// linker script whose data commands and fills it carries.
 #[derive(Clone, Copy)]
-pub struct RelocatableOutput<'a> {
+pub struct RelocatableOutput<'a, 'cache> {
+    pub cache: bald_input_cache_state::CacheRead<'cache>,
+    pub stats: bool,
     pub path: &'a Path,
     /// `--compress-debug-sections`/`--compress-sections`: the
     /// `ELFCOMPRESS_*` type for a section name, if it is to be compressed.
@@ -374,7 +376,7 @@ pub struct RelocatableOutput<'a> {
 }
 
 fn create_output(
-    output: &RelocatableOutput<'_>,
+    output: &RelocatableOutput<'_, '_>,
     size: u64,
 ) -> Result<(std::fs::File, memmap2::MmapMut)> {
     let (file, reused) = bald_output_io::open_regular_output(output.path, output.transaction)?;
@@ -841,15 +843,25 @@ fn write_section_headers(
 
 pub fn write<'link>(
     storage: &'link LinkStorage,
-    output: RelocatableOutput<'_>,
+    output: RelocatableOutput<'_, '_>,
     files: &[FileRef<'link>],
     resolution: &Resolution<'link>,
     bin: &Bin<'link>,
     arch: Arch,
     e_flags: u32,
 ) -> Result<()> {
+    let reuse = bald_relink_reuse::Session::open_derived(output.cache, "elf-partial");
+    let stats = output.stats;
     let (symbols, options) = (output.script_symbols, output.symbols);
-    let mut plan = plan_relocatable(storage, files, resolution, bin, symbols, options)?;
+    let mut plan = plan_relocatable(
+        storage,
+        files,
+        resolution,
+        bin,
+        symbols,
+        options,
+        reuse.as_deref(),
+    )?;
     let layout = layout_output(&bin.outsecs.secs, &mut plan, arch)?;
     let (script, compress, note_offsets) = (output.script, output.compress, output.note_offsets);
     let (mut file, mut output) = create_output(&output, layout.tables.total)?;
@@ -911,6 +923,12 @@ pub fn write<'link>(
         file.set_len(image.len() as u64)?;
         file.seek(std::io::SeekFrom::Start(0))?;
         file.write_all(&image)?;
+    }
+    if let Some(reuse) = reuse {
+        reuse.save();
+        if stats {
+            reuse.report();
+        }
     }
     Ok(())
 }

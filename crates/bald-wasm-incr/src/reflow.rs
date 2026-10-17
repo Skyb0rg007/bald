@@ -28,7 +28,8 @@ pub fn finish(
     snapshot: &mut Snapshot,
     bodies: BTreeMap<u64, Vec<u8>>,
     writes: &mut super::Writes,
-    emit_relocs: bool,
+    fields: bald_wasm_incr_reframe::Fields,
+    opts: &bald_wasm_options::Options,
     map: Option<&[u8]>,
 ) -> Result<Reflow, String> {
     let old_size = file.metadata().map_err(|e| e.to_string())?.len();
@@ -41,15 +42,15 @@ pub fn finish(
             _ => false,
         })
     });
-    if !resized {
+    let moved_fields = fields
+        .iter()
+        .any(|(&old, &(body, relative))| old != body + relative);
+    if !resized && !moved_fields {
         writes.extend(bodies);
         return Ok(Reflow {
             size: old_size,
             map: None,
         });
-    }
-    if emit_relocs {
-        return Err("capability: resizing CODE requires rebuilt emitted relocation offsets".into());
     }
     let mut image = Vec::new();
     file.seek(SeekFrom::Start(0))
@@ -85,7 +86,8 @@ pub fn finish(
             if !matches!(
                 name,
                 b"name" | b"producers" | b"target_features" | b"build_id"
-            ) {
+            ) && !(opts.emit_relocs || opts.relocatable)
+            {
                 return Err(
                     "capability: CODE resizing needs rewritten custom-section addresses".into(),
                 );
@@ -95,7 +97,7 @@ pub fn finish(
         }
         at = end;
     }
-    let (start, payload, end) = code.ok_or("missing CODE section")?;
+    let (_start, payload, end) = code.ok_or("missing CODE section")?;
     let mut cursor = payload;
     let count = uleb(&image[..end], &mut cursor)?;
     let mut framed = Vec::new();
@@ -128,28 +130,16 @@ pub fn finish(
     if cursor != end || used != bodies.len() {
         return Err("a recorded function is outside CODE".into());
     }
-    let mut rebuilt = image[..start].to_vec();
-    rebuilt.push(10);
-    uint(
-        &mut rebuilt,
-        u32::try_from(framed.len()).map_err(|_| "CODE size overflow")?,
-    );
-    let base = rebuilt.len() as u64;
-    rebuilt.extend_from_slice(&framed);
-    let new_end = rebuilt.len() as u64;
-    rebuilt.extend_from_slice(&image[end..]);
+    let (rebuilt, layout) = bald_wasm_incr_reframe::rebuild(&image, &framed, places, fields, opts)
+        .map_err(|e| e.to_string())?;
     let map = map
-        .map(|bytes| super::map::rewrite(bytes, start as u64, end as u64, new_end, base, &places))
+        .map(|bytes| super::map::rewrite(bytes, &layout))
         .transpose()?;
     let shift = |place: &mut Place| -> Result<(), String> {
         if let Place::At(at) = place {
-            if *at >= end as u64 {
-                *at = new_end
-                    .checked_add(*at - end as u64)
-                    .ok_or("offset overflow")?;
-            } else if *at >= start as u64 {
-                *at = base + places.get(at).ok_or("invalid CODE placement")?.0;
-            }
+            *at = layout
+                .offset(*at)
+                .ok_or("a recorded placement is outside retained sections")?;
         }
         Ok(())
     };
@@ -159,7 +149,7 @@ pub fn finish(
         };
         for code in &mut object.code {
             if let Place::At(at) = code.chunk.place
-                && let Some(&(_, size, _)) = places.get(&at)
+                && let Some(&(_, size, _)) = layout.bodies.get(&at)
             {
                 code.span = size;
             }

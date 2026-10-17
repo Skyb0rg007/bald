@@ -1,0 +1,11 @@
+[package]
+name = "bald-elf-partial-reuse"
+version.workspace = true
+edition.workspace = true
+[dependencies]
+anyhow.workspace = true
+bytemuck.workspace = true
+bald-elf-abi = { path = "../bald-elf-abi" }
+bald-relink-reuse = { path = "../bald-relink-reuse" }
+[lints]
+workspace = true

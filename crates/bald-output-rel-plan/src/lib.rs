@@ -85,6 +85,7 @@ pub fn plan<'link>(
     bin: &Bin<'link>,
     script_symbols: Option<ScriptSymbols<'_>>,
     options: SymbolOptions,
+    reuse: Option<&bald_relink_reuse::Session>,
 ) -> Result<RelPlan> {
     let outsecs = &bin.outsecs.secs;
     let placements = &bin.placements;
@@ -874,35 +875,15 @@ pub fn plan<'link>(
                 } else {
                     0
                 };
-                let relocation = match target {
-                    Some((new_sym, extra_addend)) => Rela {
-                        r_offset,
-                        r_info: ((new_sym as u64) << 32) | (rela.rtype() as u64),
-                        r_addend: rela
-                            .r_addend
-                            .checked_add(extra_addend + got2)
-                            .context("relocation addend overflows i64")?,
-                    },
-                    None => {
-                        if input_section.sh_flags & SHF_ALLOC == 0 {
-                            let value = u64::from(matches!(
-                                obj.section_name(input_section),
-                                b".debug_ranges" | b".debug_loc"
-                            ));
-                            tombstones.push((
-                                p.out_sec.output_index(),
-                                r_offset,
-                                rela.rtype(),
-                                value,
-                            ));
-                        }
-                        Rela {
-                            r_offset,
-                            r_info: R_X86_64_NONE as u64,
-                            r_addend: 0,
-                        }
-                    }
-                };
+                if target.is_none() && input_section.sh_flags & SHF_ALLOC == 0 {
+                    let value = u64::from(matches!(
+                        obj.section_name(input_section),
+                        b".debug_ranges" | b".debug_loc"
+                    ));
+                    tombstones.push((p.out_sec.output_index(), r_offset, rela.rtype(), value));
+                }
+                let relocation =
+                    bald_elf_partial_reuse::rewrite(*rela, r_offset, target, got2, reuse)?;
                 out_relas[p.out_sec.output_index()].push(relocation);
             }
         }

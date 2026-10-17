@@ -172,7 +172,7 @@ fn null_touch_changed_input_and_side_output_recovery() {
         fs::remove_file(t.path(name)).unwrap();
         // Windows restores a deleted image or PDB from the copy kept beside
         // the cache (see deleted_outputs_are_restored_from_the_kept_copies).
-        let restored = cfg!(windows) && (name.ends_with(".exe") || name.ends_with(".pdb"));
+        let restored = name.ends_with(".pdb") || (cfg!(windows) && name.ends_with(".exe"));
         assert_eq!(null(&link(&t, &o, &[])), restored, "missing {name}");
         assert_eq!(read(&t, "app.exe"), image);
         assert_eq!(read(&t, "app.pdb"), pdb);
@@ -3764,4 +3764,69 @@ fn shared_file_inspection_limit_still_tries_the_pe_backend() {
         assert_ok(&scratch);
         assert_eq!(read(&t, "app.exe"), read(&t, "scratch.exe"));
     }
+}
+
+#[test]
+fn missing_nonmap_artifacts_replay_the_current_generation_after_pdb_patches() {
+    if !tools() {
+        return;
+    }
+    let t = P::new();
+    let source = |value| {
+        format!(
+            "__attribute__((noinline)) int helper(void){{return {value};}} int entry(void){{return helper();}}"
+        )
+    };
+    let object = cv(&t, "entry.c", &source(42));
+    let flags = [
+        "/manifest".to_owned(),
+        "/export:entry".to_owned(),
+        "/pdbaltpath:app.pdb".to_owned(),
+        format!("/implib:{}", t.path("out.lib").display()),
+        "--output-def".to_owned(),
+        t.path("out.def").to_string_lossy().into_owned(),
+    ];
+    let flags: Vec<_> = flags.iter().map(String::as_str).collect();
+    assert_full(&link_replacing(&t, &object, &flags), "cold");
+    for (index, value) in [42, 43, 44, 42, 43].into_iter().enumerate() {
+        if index != 0 {
+            cv(&t, "entry.c", &source(value));
+            let linked = link_replacing(&t, &object, &flags);
+            assert!(
+                patched(&linked) || stderr(&linked).contains("incremental replan:"),
+                "{}",
+                stderr(&linked)
+            );
+        }
+        for name in ["app.pdb", "app.exe.manifest", "out.lib", "out.def"] {
+            let expected = read(&t, name);
+            fs::remove_file(t.path(name)).unwrap();
+            let restored = link_replacing(&t, &object, &flags);
+            assert!(null(&restored), "missing {name}: {}", stderr(&restored));
+            assert_eq!(read(&t, name), expected, "{name}");
+            assert!(null(&link_replacing(&t, &object, &flags)));
+        }
+    }
+    let expected = read(&t, "out.def");
+    fs::write(t.path("out.def"), b"external edit").unwrap();
+    assert!(!null(&link_replacing(&t, &object, &flags)));
+    assert_eq!(read(&t, "out.def"), expected);
+    let image = read(&t, "app.exe");
+    let pdb = read(&t, "app.pdb");
+    assert_ok(
+        &incremental(&t, "app")
+            .arg(&object)
+            .args(&flags)
+            .env("BALD_CACHE", "0")
+            .output()
+            .unwrap(),
+    );
+    assert!(
+        read(&t, "app.exe") == image,
+        "recovery differs from scratch image"
+    );
+    assert!(
+        read(&t, "app.pdb") == pdb,
+        "recovery differs from scratch PDB"
+    );
 }

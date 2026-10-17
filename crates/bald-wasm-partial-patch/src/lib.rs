@@ -1,3 +1,5 @@
+mod reuse;
+
 use anyhow::{Context, Result, ensure};
 use bald_wasm_binary::Ref;
 use bald_wasm_compress::compress::Location;
@@ -7,6 +9,7 @@ use bald_wasm_values::values::IndexedValues;
 use hashbrown::HashMap;
 
 pub struct Patcher<'view, 'a> {
+    pub replan: Option<&'view bald_relink_reuse::Session>,
     pub objects: &'view [Object<'a>],
     pub resolution: &'view Resolution<'a>,
     pub symbol_ids: &'view IndexedValues<u32>,
@@ -73,6 +76,16 @@ impl Patcher<'_, '_> {
             }
         }
         edits.sort_by_key(|(r, _)| r.offset);
+        let key = self
+            .replan
+            .map(|_| self.reuse_key(oi, chunk, debug, place, &edits));
+        if let Some((session, key)) = self.replan.zip(key)
+            && let Some(payload) = session.probe(key)
+            && let Some(result) = reuse::decode(&payload)
+        {
+            session.accept(key, payload, !edits.is_empty());
+            return Ok(result);
+        }
         let mut bytes = vec![];
         let mut relocs = vec![];
         let mut previous = 0;
@@ -140,6 +153,9 @@ impl Patcher<'_, '_> {
             relocs.push(rel);
         }
         bytes.extend_from_slice(&chunk.bytes[previous..]);
+        if let Some((session, key)) = self.replan.zip(key) {
+            session.record(key, &reuse::encode(&bytes, &relocs));
+        }
         Ok((bytes, relocs))
     }
 
