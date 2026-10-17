@@ -117,8 +117,8 @@ pub fn relocate(input: RelocateInput<'_>) -> Result<()> {
                         sections,
                     ));
                 }
-                let key = reuse.and_then(|_| {
-                    bald_macho_replan_key::key(
+                let proof = reuse.and_then(|_| {
+                    bald_macho_replan_key::proof(
                         &context,
                         arch,
                         object_index,
@@ -126,26 +126,44 @@ pub fn relocate(input: RelocateInput<'_>) -> Result<()> {
                         placement,
                     )
                 });
+                let key = reuse
+                    .zip(proof.as_ref())
+                    .and_then(|(reuse, proof)| proof.key(reuse, &context));
                 if let Some((reuse, key)) = reuse.zip(key)
                     && reuse.reuse_ranges(key, output, &ranges)
                 {
                     return Ok(());
                 }
+                let tracked = reuse.map(|_| context.sections.tracking());
+                let current_context = bald_macho_reloc::RelocContext {
+                    sections: tracked.as_ref().unwrap_or(context.sections),
+                    ..context
+                };
                 output[range.clone()].copy_from_slice(bytes);
                 match arch {
-                    Arch::Arm64 => {
-                        apply_relocs_arm64(output, &context, object_index, section_index, placement)
-                    }
+                    Arch::Arm64 => apply_relocs_arm64(
+                        output,
+                        &current_context,
+                        object_index,
+                        section_index,
+                        placement,
+                    ),
                     Arch::X86_64 => apply_relocs_x86_64(
                         output,
-                        &context,
+                        &current_context,
                         object_index,
                         section_index,
                         placement,
                     ),
                 }?;
-                if let Some((reuse, key)) = reuse.zip(key) {
-                    reuse.record_ranges(key, output, &ranges);
+                if let Some((reuse, proof)) = reuse.zip(proof.as_ref()) {
+                    proof.record(
+                        reuse,
+                        &context,
+                        &current_context.sections.queries(),
+                        output,
+                        &ranges,
+                    );
                 }
                 Ok(())
             },

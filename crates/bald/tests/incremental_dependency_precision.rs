@@ -390,3 +390,56 @@ fn pe_archive_body_growth_retains_selection_and_materializes_current_members() {
         fresh_equal(dir, &args);
     }
 }
+
+#[test]
+fn macho_unrelated_local_geometry_keeps_call_transformations() {
+    for (triple, arch, instruction) in [
+        ("x86_64-apple-macos11", "x86_64", "callq _target"),
+        ("aarch64-apple-macos11", "arm64", "bl _target"),
+    ] {
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path();
+        std::fs::create_dir(dir.join("scratch")).unwrap();
+        compile(
+            dir,
+            triple,
+            "target",
+            ".text\n.globl _target\n_target: ret\n",
+        );
+        let args = [
+            "--no-fork",
+            "--stats",
+            "--incremental",
+            "-static",
+            "-arch",
+            arch,
+            "-e",
+            "_edit",
+            "-why_live",
+            "_edit",
+            "-no_uuid",
+            "-no_adhoc_codesign",
+            "-platform_version",
+            "macos",
+            "11",
+            "11",
+            "target.o",
+            "edit.o",
+        ];
+        for (i, size) in [8, 16, 32].into_iter().enumerate() {
+            compile(
+                dir,
+                triple,
+                "edit",
+                &format!(
+                    ".section __TEXT,__text,regular,pure_instructions\n.globl _edit\n_edit: {instruction}; ret\n.section __DATA,__audit\n.space {size}\n"
+                ),
+            );
+            let log = link(dir, &args, false);
+            if i > 0 {
+                assert!(relocated(&log) > 0, "{triple}: {log}");
+            }
+            fresh_equal(dir, &args);
+        }
+    }
+}

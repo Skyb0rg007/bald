@@ -7,6 +7,9 @@ use bald_macho_input::MachoObject;
 use bald_macho_names::{NameId, ObjectNames, diagnostic_symbol};
 use bald_macho_types::RelocationInfo;
 use rustc_hash::FxHashMap;
+use std::sync::{Arc, Mutex, OnceLock};
+type AddressRanges = Arc<Vec<OnceLock<Vec<(u64, u64, usize)>>>>;
+type AddressQueries = Arc<Mutex<Vec<(ObjectId, u64)>>>;
 
 pub fn final_addr(
     out_secs: &[OutSec],
@@ -41,16 +44,34 @@ pub fn section_out_addr(
 /// Each object's nonempty sections as `(start, end, index)`, by address,
 /// built on the object's first lookup. An object's sections never overlap,
 /// so a value lies in at most one.
+#[derive(Clone)]
 pub struct SectionIndex<'a> {
     objects: &'a [MachoObject<'a>],
-    ranges: Vec<std::sync::OnceLock<Vec<(u64, u64, usize)>>>,
+    ranges: AddressRanges,
+    queries: Option<AddressQueries>,
 }
 
 impl<'a> SectionIndex<'a> {
+    /// A job-local query ledger sharing the immutable interval index.
+    pub fn tracking(&self) -> Self {
+        Self {
+            queries: Some(std::sync::Arc::default()),
+            ..self.clone()
+        }
+    }
+    pub fn queries(&self) -> Vec<(ObjectId, u64)> {
+        self.queries.as_ref().map_or_else(Vec::new, |q| {
+            q.lock().unwrap_or_else(|e| e.into_inner()).clone()
+        })
+    }
+
     pub fn new(objects: &'a [MachoObject<'a>]) -> Self {
         Self {
             objects,
-            ranges: objects.iter().map(|_| std::sync::OnceLock::new()).collect(),
+            ranges: std::sync::Arc::new(
+                objects.iter().map(|_| std::sync::OnceLock::new()).collect(),
+            ),
+            queries: None,
         }
     }
 
@@ -63,6 +84,12 @@ impl<'a> SectionIndex<'a> {
         oi: ObjectId,
         value: u64,
     ) -> Option<u64> {
+        if let Some(queries) = &self.queries {
+            queries
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .push((oi, value));
+        }
         let ranges = self.ranges.get(oi.index())?.get_or_init(|| {
             let object = &self.objects[oi.index()];
             let mut ranges: Vec<_> = (object.sections.iter().enumerate())
