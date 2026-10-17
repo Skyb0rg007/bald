@@ -4833,6 +4833,7 @@ dependencies = [
  "bald-macho-ids",
  "bald-macho-incr-changed",
  "bald-macho-incr-live",
+ "bald-macho-incr-refs",
  "bald-macho-incr-state",
  "bald-macho-input",
  "bald-macho-names",
@@ -4841,6 +4842,21 @@ dependencies = [
  "bald-macho-types",
  "bald-relink-reason",
  "rayon",
+ "rustc-hash",
+]
+
+[[package]]
+name = "bald-macho-incr-refs"
+version = "0.1.0"
+dependencies = [
+ "bald-macho-core",
+ "bald-macho-ids",
+ "bald-macho-incr-state",
+ "bald-macho-input",
+ "bald-macho-names",
+ "bald-macho-patch-snapshot",
+ "bald-macho-reloc-target",
+ "bald-macho-types",
  "rustc-hash",
 ]
 

@@ -1,11 +1,8 @@
 //! Build an [`IncrState`] from a finished `--incremental` link.
 
-use bald_macho_core::Def;
-use bald_macho_ids::{AtomId, InputSymbolId, ObjectId, SymbolId};
+use bald_macho_ids::{AtomId, InputSymbolId};
 use bald_macho_incr_live::{atom_key, atom_symbols};
-use bald_macho_incr_state::{
-    AtomState, GlobalState, ImportState, IncrState, ObjectState, SectionState,
-};
+use bald_macho_incr_state::{AtomState, ImportState, IncrState, ObjectState, SectionState};
 use bald_macho_names::NameId;
 use bald_macho_patch_snapshot::record::{IncrementalSource, PatchSource};
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -149,7 +146,7 @@ pub fn record(uuid: [u8; 16], source: &PatchSource<'_>) -> Option<IncrState> {
         strings_used: 0,
         object_bytes: objects.iter().map(|object| object.data.len() as u64).sum(),
         sections,
-        globals: globals(source, link),
+        globals: bald_macho_incr_refs::globals(source, link),
         imports: imports(link),
         local_got: (link.imports.local_got.iter())
             .map(|(&name, &slot)| (name_string(link, name), slot))
@@ -160,86 +157,6 @@ pub fn record(uuid: [u8; 16], source: &PatchSource<'_>) -> Option<IncrState> {
 
 fn name_string(link: &IncrementalSource<'_>, name: NameId) -> String {
     String::from_utf8_lossy(link.names.get(name)).into_owned()
-}
-
-fn globals(source: &PatchSource<'_>, link: &IncrementalSource<'_>) -> Vec<GlobalState> {
-    // The object defining each absolute name, which its definition does
-    // not carry.
-    let absolute: FxHashMap<NameId, u32> = (source.objects.iter().enumerate())
-        .flat_map(|(object_index, object)| {
-            (object.symbols.iter().enumerate())
-                .filter(|(_, symbol)| symbol.is_ext() && symbol.is_absolute())
-                .map(move |(symbol_index, _)| {
-                    let name = link.object_names.get(InputSymbolId::new(
-                        ObjectId::from_usize_unchecked(object_index),
-                        SymbolId::from_usize_unchecked(symbol_index),
-                    ));
-                    (name, object_index as u32)
-                })
-        })
-        .collect();
-    // Which object defines each name, and which names another object uses.
-    let definer = |name: NameId, def: &Def| match def {
-        Def::Section { obj, .. } => obj.index() as u32,
-        Def::Absolute { .. } => absolute.get(&name).copied().unwrap_or(u32::MAX),
-        Def::Common { .. } => u32::MAX,
-    };
-    let mut seen_outside: FxHashSet<NameId> = FxHashSet::default();
-    for (object_index, object) in source.objects.iter().enumerate() {
-        for (symbol_index, symbol) in object.symbols.iter().enumerate() {
-            if symbol.is_stab() || !symbol.is_ext() {
-                continue;
-            }
-            let name = link.object_names.get(InputSymbolId::new(
-                ObjectId::from_usize_unchecked(object_index),
-                SymbolId::from_usize_unchecked(symbol_index),
-            ));
-            if link
-                .globals
-                .get(&name)
-                .is_some_and(|def| definer(name, def) != object_index as u32)
-            {
-                seen_outside.insert(name);
-            }
-        }
-    }
-    let mut globals: Vec<GlobalState> = (link.globals.iter())
-        .map(|(&name, &def)| {
-            let weak = match def {
-                Def::Section { obj, sect, value } => {
-                    let object = &source.objects[obj.index()];
-                    object.symbols.iter().enumerate().any(|(index, symbol)| {
-                        symbol.is_weak_def()
-                            && symbol.n_value == value
-                            && object.sym_sect[index] == sect
-                    })
-                }
-                Def::Common { .. } | Def::Absolute { .. } => false,
-            };
-            GlobalState {
-                name: name_string(link, name),
-                addr: bald_macho_reloc_target::final_addr(
-                    &link.sections,
-                    &source.placements,
-                    &source.objects,
-                    def,
-                ),
-                definer: definer(name, &def),
-                flags: if seen_outside.contains(&name) {
-                    GlobalState::SEEN_OUTSIDE
-                } else {
-                    0
-                } | if weak { GlobalState::WEAK } else { 0 }
-                    | if matches!(def, Def::Absolute { .. }) {
-                        GlobalState::ABSOLUTE
-                    } else {
-                        0
-                    },
-            }
-        })
-        .collect();
-    globals.sort_unstable_by(|left, right| left.name.cmp(&right.name));
-    globals
 }
 
 fn imports(link: &IncrementalSource<'_>) -> Vec<ImportState> {
