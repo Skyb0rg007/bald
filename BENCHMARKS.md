@@ -309,7 +309,8 @@ cases are fresh Chromium debug outputs; all three A/A controls gave no
 false win or loss. Wild could not link these pinned ARM inputs. This is one
 session on three workloads, not a qualification of the full 21-workload suite.
 
-Under the current statistics, against Mold 3.0.0 `8de38c35`: the PGO build
+Historical results under the then-used statistics, against Mold 3.0.0
+`8de38c35`: the PGO build
 of `2c2b86da` on the EPYC (2026-10-09), of `35949f297` on the i9
 (2026-10-07). Published results need two sessions on the reference host; the i9 runs one as a cross-host check and leaves out
 TensorFlow debug, whose reused-output links are swap-bound there.
@@ -320,7 +321,17 @@ TensorFlow debug, whose reused-output links are swap-bound there.
 | | 2 | 84 | 84 | 0 | 0 | 1.632 | |
 | Intel Core i9-14900K, Linux 6.17 | 1 | 80 | 79 | 0 | 1 | 1.295 | [2026-10-07](scripts/results/mold-qualification-2026-10-07-i9/README.md) |
 
-Every win holds after Holm adjustment across the suite. No EPYC case changed
+The [Oct 17 plain-release Ryzen run](scripts/results/mold-readme-2026-10-17-ryzen/report.txt)
+completed 84 cells with descriptive labels of 19 wins, 35 losses, 18 unclear
+and 12 export-unqualified. Its A/A controls failed the current +/-1%
+equivalence requirement; the historical PGO runs above also did not establish
+that stronger control requirement. These are different source/build/host
+comparisons. The [loss investigation](scripts/results/mold-losses-2026-10-17-cloud/report.md)
+maps all 35 losses, compares the older winning source with a plain build on
+the same cloud host, and links the accepted archive and mapping-overlap
+fixes. Their source confirmations do not replace the full 84-cell ranking.
+
+Each historical win above holds after Holm adjustment across its suite. No EPYC case changed
 verdict between sessions, but 19 of 84 first-session estimates lie outside
 the second session's interval (a median shift of 1%, up to 29% for one case):
 read one session's intervals as within-session noise, not the whole
@@ -331,8 +342,8 @@ control (Bald against a copy of itself) measured 0.982 [0.969, 0.995] on one
 workload: about 2% of order or position effect survives there, which the 1%
 margin keeps from becoming a verdict.
 
-The two hosts differ because the EPYC's 96 threads favour Bald's scaling,
-while on the i9's 24 hybrid cores both linkers saturate the same cores. On the
+The EPYC has 96 threads, while the i9 has 24 hybrid cores. These separate-source
+runs do not isolate topology as the cause of the difference. On the
 i9, Blender's missing `libjack.so.0` is supplied through
 `--runtime-library-dir`, and each link waits as long as the previous one ran,
 up to 1.5 s, against the clock drop that follows a wide Mold link there
