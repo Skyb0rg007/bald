@@ -73,7 +73,9 @@ in their runbooks under [scripts/](scripts/README.md).
   uses 96.5%. Looks fall at the end of an order-balanced block.
 - Suite-wide claims ("no losses", "wins every row") use Holm-adjusted
   verdicts across all comparisons (`family_verdict`), at a 5% family-wise
-  error rate.
+  error rate. Adjust selected-look p-values for the predeclared stopping
+  budgets, and test win/loss directions in one joint family. Report individual
+  interval verdicts separately from these stricter suite-wide conclusions.
 - Every large-C++ run includes an A/A control: Bald against a byte-identical
   copy of itself on three workloads. Its verdicts should all be parity;
   report them with the run, and treat any other verdict as a flaw in the run.
@@ -140,6 +142,27 @@ the checkout's disk (ext4; runs before 2026-10-07 used tmpfs), `BALD_CACHE=0`,
 warm inputs. Five representative workloads also record
 native-default thread policy and 1/4/all-CPU scaling as diagnostics. There is
 no incremental comparison because no rival has a compatible incremental mode.
+
+The [2026-10-17 cloud recovery check](scripts/results/archive-recovery-2026-10-17-cloud/followup/scorecard.md)
+completed the full plain-build matrix on EPYC 9V74 (five visible CPUs,
+four-CPU quota, 16 GiB RAM, disk-backed OverlayFS). Its measured source is
+`0483a1464`: 27 individual wins, one inconclusive case (archive-100/Wild),
+and no individual losses. Correcting the scorecard's former raw-p-value,
+separate-direction family calculation establishes **14 suite-wide wins,
+zero losses, 14 not established**. Raw and corrected reports are retained;
+historical family labels need reanalysis before comparison with this method.
+
+| Population | Wild/Bald | Mold/Bald |
+| --- | ---: | ---: |
+| Trained (6) | 1.726 [1.627, 1.833] | 1.968 [1.877, 2.060] |
+| Held out (8) | 1.532 [1.474, 1.596] | 1.815 [1.762, 1.871] |
+
+These are equal-workload geomeans with 95% conditional run-noise intervals.
+Overall point ratios across all 14 are 1.613 versus Wild and 1.879 versus
+Mold. This is one cloud-host scorecard, not qualification of all 84 Mold
+README cells or of a later integrated main build. The linked record retains
+the independently accepted archive source fix and the cancelled follow-up
+confirmation without treating its partial samples as accepted evidence.
 
 Wild `6a992814`, Reld `f9ca82ac` and Mold 3.0.0 `8de38c35` (all PGO; Mold
 with its default mimalloc and no LTO), against the PGO build of `2c2b86da` on
