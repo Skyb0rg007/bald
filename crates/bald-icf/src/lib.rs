@@ -106,16 +106,9 @@ pub fn compute(
         fde_indexes: &fde_indexes,
         lsda_indexes: &locations.lsda_indexes,
     };
-    let proof = policy.reuse.map(|_| {
-        bald_icf_reuse::Proof::new(
-            files,
-            resolution,
-            &locations.order,
-            arch,
-            (0..resolution.globals.len())
-                .map(|i| policy.binding.preemptible_definition(files, resolution, i)),
-        )
-    });
+    let proof = policy
+        .reuse
+        .map(|_| bald_icf_reuse::Proof::new(&context, locations.order.len()));
     let candidates: Vec<Option<Cand>> = locations
         .order
         .par_iter()

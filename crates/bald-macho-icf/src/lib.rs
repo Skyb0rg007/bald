@@ -80,7 +80,7 @@ pub fn compute_reusing(
         return folds;
     }
     let folds = if let Some(candidates) =
-        bald_macho_icf_candidates::build(objects, names, mode, flat_namespace)
+        bald_macho_icf_candidates::build_reusing(objects, names, mode, flat_namespace, reuse)
     {
         bald_macho_icf_refine::fold_reusing(objects, candidates, reuse)
     } else {

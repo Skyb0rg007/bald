@@ -165,7 +165,7 @@ pub struct FdeIndex {
 }
 
 impl FdeIndex {
-    fn get(&self, section: SectionId) -> &[FdeRef] {
+    pub fn get(&self, section: SectionId) -> &[FdeRef] {
         let key = section.index() as u32;
         let start = self.sections.partition_point(|&s| s < key);
         let end = start + self.sections[start..].partition_point(|&s| s == key);
@@ -621,7 +621,7 @@ fn slow_global_target(context: &RelocationContext<'_>, id: usize, addend: u64) -
 // dominate: a second caller (the unwind records') would otherwise leave
 // them calls there.
 #[inline(always)]
-fn relocation_target(
+pub fn relocation_target(
     context: &RelocationContext<'_>,
     file: FileId,
     obj: &ObjectFile,

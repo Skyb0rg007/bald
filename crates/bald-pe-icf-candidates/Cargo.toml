@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-relink-reuse = { path = "../bald-relink-reuse" }
 bald-coff = { path = "../bald-coff" }
 bald-coff-types = { path = "../bald-coff-types" }
 bald-icf-partition = { path = "../bald-icf-partition" }

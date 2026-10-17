@@ -13,6 +13,7 @@ pub struct Scope {
     pub outputs: BTreeSet<usize>,
     pub globals: BTreeSet<usize>,
     pub metadata: [u8; 16],
+    pub needs: crate::needs::Needs,
 }
 impl Scope {
     pub fn new(l: RelocationLayout<'_, '_>, r: &Resolution<'_>, job: &Job) -> Option<Self> {
@@ -26,10 +27,12 @@ impl Scope {
             outputs: BTreeSet::new(),
             globals: BTreeSet::new(),
             metadata: [0; 16],
+            needs: crate::needs::Needs::default(),
         };
         scope.sections.insert(job.section);
         for rela in object.relas_for(job.section.section().index()).ok()? {
             scope.symbols.insert(rela.sym() as usize);
+            scope.needs.include(l.arch, rela.rtype());
         }
         if let Some(flip) = l.x86_jump_flips.get(&job.section) {
             scope.symbols.insert((flip.target_info >> 32) as usize);
@@ -46,7 +49,7 @@ impl Scope {
         if let Some(i) = object
             .sections
             .iter()
-            .position(|s| object.section_name(s) == b".got2")
+            .position(|s| scope.needs.got && object.section_name(s) == b".got2")
         {
             scope
                 .sections
@@ -188,7 +191,11 @@ impl Scope {
                 scope.outputs.insert(l.merge.get(map)?.outsec.index());
             }
         }
-        if let Some(output) = l.dynamic.and_then(|d| d.plt_sec) {
+        if let Some(output) = l
+            .dynamic
+            .and_then(|d| d.plt_sec)
+            .filter(|_| scope.needs.got)
+        {
             scope.outputs.insert(output.index());
         }
         let mut metadata = Key::default();

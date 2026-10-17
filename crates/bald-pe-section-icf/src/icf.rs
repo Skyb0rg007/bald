@@ -30,7 +30,8 @@ pub fn fold_reusing<'a>(
     phase: &mut dyn FnMut(&str),
     reuse: Option<&bald_relink_reuse::Session>,
 ) -> FxHashMap<InputSectionRef, InputSectionRef> {
-    let Some(mut candidates) = bald_pe_icf_candidates::build(objects, roles, kept, unique, phase)
+    let Some(mut candidates) =
+        bald_pe_icf_candidates::build_reusing(objects, roles, kept, unique, phase, reuse)
     else {
         return FxHashMap::default();
     };

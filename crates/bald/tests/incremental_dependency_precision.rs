@@ -443,3 +443,220 @@ fn macho_unrelated_local_geometry_keeps_call_transformations() {
         }
     }
 }
+
+fn plan_hits(log: &str, phase: &str) -> usize {
+    log.lines()
+        .filter_map(|line| line.split(&format!("incremental {phase}: reused ")).nth(1))
+        .filter_map(|line| line.split_whitespace().next()?.parse::<usize>().ok())
+        .sum()
+}
+#[test]
+fn elf_candidate_proofs_ignore_unused_symbol_metadata() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    std::fs::create_dir(dir.join("scratch")).unwrap();
+    compile(
+        dir,
+        "x86_64-linux-gnu",
+        "fixed",
+        ".section .text.one,\"ax\"\n.globl one\none: mov $7,%eax; ret\n.section .text.two,\"ax\"\n.globl two\ntwo: mov $7,%eax; ret\n",
+    );
+    let args = [
+        "--no-fork",
+        "--stats",
+        "--incremental",
+        "--icf=all",
+        "-t",
+        "-e",
+        "edit",
+        "fixed.o",
+        "edit.o",
+    ];
+    for (i, name) in ["", "unused_one", "unused_two"].into_iter().enumerate() {
+        let metadata = if name.is_empty() {
+            String::new()
+        } else {
+            format!(".local {name}\n.set {name},17\n")
+        };
+        compile(
+            dir,
+            "x86_64-linux-gnu",
+            "edit",
+            &format!(".text\n.globl edit\nedit: mov $9,%eax; ret\n{metadata}"),
+        );
+        let log = link(dir, &args, false);
+        if i > 0 {
+            assert!(plan_hits(&log, "icf-candidates") >= 3, "{log}");
+        }
+        fresh_equal(dir, &args);
+    }
+}
+#[test]
+fn native_candidate_analyses_survive_an_independent_body_edit() {
+    for macho in [false, true] {
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path();
+        std::fs::create_dir(dir.join("scratch")).unwrap();
+        let triple = if macho {
+            "aarch64-apple-macos11"
+        } else {
+            "x86_64-pc-windows-msvc"
+        };
+        for (i, value) in [7, 9, 11].into_iter().enumerate() {
+            for (name, source) in [
+                (
+                    "fixed",
+                    "int one(int x){return x+7;} int two(int x){return x+7;}".to_string(),
+                ),
+                (
+                    "edit",
+                    format!("int one(int); int edit(int x){{return one(x)+{value};}}"),
+                ),
+            ] {
+                if i > 0 && name == "fixed" {
+                    continue;
+                }
+                std::fs::write(dir.join(format!("{name}.c")), source).unwrap();
+                checked(Command::new("clang").current_dir(dir).args([
+                    "-target",
+                    triple,
+                    "-O1",
+                    "-fvisibility=hidden",
+                    "-ffunction-sections",
+                    "-c",
+                    &format!("{name}.c"),
+                    "-o",
+                    &format!("{name}.o"),
+                ]));
+            }
+            let args = if macho {
+                vec![
+                    "--no-fork",
+                    "--stats",
+                    "--incremental",
+                    "--icf=all",
+                    "-static",
+                    "-arch",
+                    "arm64",
+                    "-e",
+                    "_edit",
+                    "-why_live",
+                    "_edit",
+                    "-no_uuid",
+                    "-no_adhoc_codesign",
+                    "-platform_version",
+                    "macos",
+                    "11",
+                    "11",
+                    "fixed.o",
+                    "edit.o",
+                ]
+            } else {
+                vec![
+                    "--no-fork",
+                    "--stats",
+                    "/incremental",
+                    "/release",
+                    "/opt:icf",
+                    "/timestamp:0",
+                    "/entry:edit",
+                    "/subsystem:console",
+                    "/nodefaultlib",
+                    "fixed.o",
+                    "edit.o",
+                ]
+            };
+            let log = link(dir, &args, false);
+            if i > 0 {
+                assert!(plan_hits(&log, "icf-candidates") >= 2, "{triple}: {log}");
+            }
+            fresh_equal(dir, &args);
+        }
+    }
+}
+
+#[test]
+fn elf_plain_data_transform_does_not_observe_an_unrelated_got() {
+    for (triple, got_instruction, initial) in [
+        (
+            "x86_64-linux-gnu",
+            "mov target@GOTPCREL(%rip),%rax",
+            "mov $9,%rax",
+        ),
+        (
+            "aarch64-linux-gnu",
+            "adrp x0,:got:target; ldr x0,[x0,:got_lo12:target]",
+            "mov x0,#9",
+        ),
+    ] {
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path();
+        std::fs::create_dir(dir.join("scratch")).unwrap();
+        compile(
+            dir,
+            triple,
+            "fixed",
+            ".data\n.globl target,pointer\ntarget: .quad 123\npointer: .quad target\n",
+        );
+        std::fs::write(dir.join("script"),"SECTIONS { .text 0x400000 : { *(.text*) } .data 0x410000 : { *(.data*) } .got 0x420000 : { *(.got*) } /DISCARD/ : { *(.eh_frame*) } }").unwrap();
+        let args = [
+            "--no-fork",
+            "--stats",
+            "--incremental",
+            "--no-relax",
+            "--build-id=none",
+            "-e",
+            "edit",
+            "-T",
+            "script",
+            "fixed.o",
+            "edit.o",
+        ];
+        for (i, instruction) in [initial, got_instruction, initial].into_iter().enumerate() {
+            compile(
+                dir,
+                triple,
+                "edit",
+                &format!(".text\n.globl edit\nedit: {instruction}; ret\n"),
+            );
+            let log = link(dir, &args, false);
+            if i == 1 {
+                assert!(relocated(&log) > 0, "{triple}: {log}");
+            }
+            fresh_equal(dir, &args);
+        }
+    }
+}
+
+#[test]
+fn elf_unrelated_ifunc_does_not_switch_the_plain_relocation_proof() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    std::fs::create_dir(dir.join("scratch")).unwrap();
+    compile(
+        dir,
+        "x86_64-linux-gnu",
+        "fixed",
+        ".data\n.globl target,pointer\ntarget: .quad 123\npointer: .quad target\n",
+    );
+    std::fs::write(dir.join("script"),"SECTIONS { .text 0x400000 : { *(.text*) *(.iplt*) } .data 0x410000 : { *(.data*) } .got 0x420000 : { *(.got*) *(.igot*) } /DISCARD/ : { *(.eh_frame*) } }").unwrap();
+    let args = [
+        "--no-fork",
+        "--stats",
+        "--incremental",
+        "--no-relax",
+        "--build-id=none",
+        "-e",
+        "edit",
+        "-T",
+        "script",
+        "fixed.o",
+        "edit.o",
+    ];
+    for (i,body) in ["mov $9,%rax; ret", "call indirect; ret\n.globl indirect\n.type indirect,@gnu_indirect_function\n.set indirect,resolver\nresolver: lea actual(%rip),%rax; ret\nactual: mov $9,%rax; ret"].into_iter().enumerate() {
+        compile(dir,"x86_64-linux-gnu","edit",&format!(".text\n.globl edit\nedit: {body}\n"));
+        let log=link(dir,&args,false);
+        if i>0 {assert!(relocated(&log)>0,"{log}");}
+        fresh_equal(dir,&args);
+    }
+}

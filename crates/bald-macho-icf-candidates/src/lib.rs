@@ -11,6 +11,7 @@ use rustc_hash::FxHashSet;
 use bald_macho_icf_types::{Candidates, RefinementTarget, hash, hash_bytes};
 
 mod addrsig;
+mod retained;
 mod unwind;
 
 #[derive(Clone, Copy)]
@@ -128,6 +129,16 @@ pub fn build(
     mode: IcfMode,
     flat_namespace: bool,
 ) -> Option<Candidates> {
+    build_reusing(objects, object_names, mode, flat_namespace, None)
+}
+
+pub fn build_reusing(
+    objects: &[MachoObject],
+    object_names: &ObjectNames,
+    mode: IcfMode,
+    flat_namespace: bool,
+    reuse: Option<&bald_relink_reuse::Session>,
+) -> Option<Candidates> {
     let bindings = Bindings {
         names: object_names,
         flat_namespace,
@@ -214,25 +225,27 @@ pub fn build(
                 let target = target_of(object, atom.object(), bindings, ids, relocation);
                 target.unwrap_or(RefinementTarget::Missing)
             }));
-            let shape = shape(object, section, &targets);
-            let seed = targets.iter().fold(shape, |h, t| {
-                hash(
-                    h,
-                    match *t {
-                        RefinementTarget::Candidate(_, offset) => hash(1, offset),
-                        RefinementTarget::Local(section, offset) => hash(
-                            hash(
-                                hash(2, atom.object().index() as u64),
-                                section.index() as u64,
+            let seed = retained::seed(reuse, object, section, atom.object(), &targets, || {
+                let shape = shape(object, section, &targets);
+                targets.iter().fold(shape, |h, t| {
+                    hash(
+                        h,
+                        match *t {
+                            RefinementTarget::Candidate(_, offset) => hash(1, offset),
+                            RefinementTarget::Local(section, offset) => hash(
+                                hash(
+                                    hash(2, atom.object().index() as u64),
+                                    section.index() as u64,
+                                ),
+                                offset,
                             ),
-                            offset,
-                        ),
-                        RefinementTarget::Name(name) => hash(3, name.index() as u64),
-                        RefinementTarget::Constant(value) => hash(5, value),
-                        RefinementTarget::Metadata(_) => unreachable!(),
-                        RefinementTarget::Missing => 4,
-                    },
-                )
+                            RefinementTarget::Name(name) => hash(3, name.index() as u64),
+                            RefinementTarget::Constant(value) => hash(5, value),
+                            RefinementTarget::Metadata(_) => unreachable!(),
+                            RefinementTarget::Missing => 4,
+                        },
+                    )
+                })
             });
             (seed, targets)
         })

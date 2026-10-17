@@ -6,6 +6,7 @@ use bald_pe_icf_types::{Candidates, Node};
 use bald_pe_write_types::InputSectionRef;
 use rustc_hash::FxHasher;
 use std::hash::{Hash, Hasher};
+mod retained;
 fn eligible(object: &CoffObject<'_>, si: usize, role: &Option<Comdat<'_>>) -> bool {
     let chars = object.sections[si].characteristics;
     if role.is_none() || object.is_droppable_section(si) || chars & IMAGE_SCN_MEM_WRITE != 0 {
@@ -24,6 +25,17 @@ pub fn build<'a>(
     kept: &[Vec<bool>],
     unique: Option<&[Vec<bool>]>,
     phase: &mut dyn FnMut(&str),
+) -> Option<Candidates<'a>> {
+    build_reusing(objects, roles, kept, unique, phase, None)
+}
+
+pub fn build_reusing<'a>(
+    objects: &'a [CoffObject<'a>],
+    roles: &[Vec<Option<Comdat<'a>>>],
+    kept: &[Vec<bool>],
+    unique: Option<&[Vec<bool>]>,
+    phase: &mut dyn FnMut(&str),
+    reuse: Option<&bald_relink_reuse::Session>,
 ) -> Option<Candidates<'a>> {
     let mut ids: Vec<Vec<u32>> = objects
         .iter()
@@ -73,16 +85,25 @@ pub fn build<'a>(
             .relocs(input.section().index())
             .map(|r| (r.virtual_address, r.rtype))
     };
+    let seeds: Vec<u64> = nodes
+        .iter()
+        .map(|node| {
+            let input = node.input;
+            let object = &objects[input.object().index()];
+            retained::seed(reuse, object, input.section().index(), || {
+                let i = ids[input.object().index()][input.section().index()] as usize;
+                let mut h = FxHasher::default();
+                base(i).hash(&mut h);
+                for r in relocs(i) {
+                    r.hash(&mut h);
+                }
+                h.finish()
+            })
+        })
+        .collect();
     let (classes, class_count) = partition(
         nodes.len(),
-        |i| {
-            let mut h = FxHasher::default();
-            base(i).hash(&mut h);
-            for r in relocs(i) {
-                r.hash(&mut h);
-            }
-            h.finish()
-        },
+        |i| seeds[i],
         |a, b| base(a) == base(b) && relocs(a).eq(relocs(b)),
     );
     phase("pe-icf-base");

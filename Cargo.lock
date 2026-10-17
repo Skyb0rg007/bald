@@ -1900,7 +1900,9 @@ dependencies = [
 name = "bald-icf-reuse"
 version = "0.1.0"
 dependencies = [
+ "bald-elf-abi",
  "bald-elf-types",
+ "bald-icf-candidates",
  "bald-icf-types",
  "bald-input-types",
  "bald-relink-reuse",
@@ -4636,6 +4638,7 @@ dependencies = [
  "bald-macho-input",
  "bald-macho-names",
  "bald-macho-types",
+ "bald-relink-reuse",
  "rayon",
  "rustc-hash",
 ]
@@ -7277,6 +7280,7 @@ dependencies = [
  "bald-pe-comdat",
  "bald-pe-icf-types",
  "bald-pe-write-types",
+ "bald-relink-reuse",
  "rustc-hash",
 ]
 

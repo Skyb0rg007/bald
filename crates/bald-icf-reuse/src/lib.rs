@@ -1,8 +1,8 @@
 //! Persistent ICF candidate analyses. Equality/refinement still verifies bytes.
 use bald_icf_types::{Cand, CandidateId, FdeRef, Target};
 use bald_input_types::{FileRef, InputSectionId, SectionId};
-use bald_relink_reuse::{Key, Session};
-use bald_resolve_types::Resolution;
+use bald_relink_reuse::Session;
+mod proof;
 use serde::{Deserialize, Serialize};
 #[derive(Serialize, Deserialize)]
 struct Record {
@@ -11,72 +11,16 @@ struct Record {
     fdes: Vec<[u32; 10]>,
     targets: Vec<[u64; 6]>,
 }
-pub struct Proof {
-    files: Vec<[u8; 16]>,
+pub struct Proof<'ctx, 'a> {
+    context: &'ctx bald_icf_candidates::CandidateContext<'a>,
     count: usize,
 }
-impl Proof {
-    pub fn new(
-        files: &[FileRef<'_>],
-        resolution: &Resolution<'_>,
-        order: &[InputSectionId],
-        arch: bald_elf_types::Arch,
-        preemptible: impl IntoIterator<Item = bool>,
-    ) -> Self {
-        let mut k = Key::default();
-        k.bytes(b"icf-candidates-v2");
-        for flag in preemptible {
-            k.word(u64::from(flag));
-        }
-        k.word(arch as u64);
-        k.word(order.len() as u64);
-        for id in order {
-            k.word(id.file().get() as u64);
-            k.word(id.section().get() as u64);
-        }
-        k.word(resolution.globals.len() as u64);
-        for g in &resolution.globals {
-            k.bytes(g.name);
-            k.bytes(format!("{:?}", g.def).as_bytes());
-        }
-        for globals in &resolution.file_globals {
-            k.bytes(bytemuck::cast_slice(globals));
-        }
-        for file in files {
-            k.bytes(bytemuck::cast_slice(file.symbols));
-            k.bytes(bytemuck::cast_slice(file.sections));
-            for symbol in 0..file.symbols.len() {
-                k.optional(file.sym_real_section(symbol).map(|s| s.index() as u64));
-            }
-            // Candidate hashing follows merge references into other objects.
-            for (index, section) in file.sections.iter().enumerate() {
-                if section.sh_flags & bald_elf_types::SHF_MERGE != 0
-                    && let Ok(bytes) = file.section_bytes(index)
-                {
-                    k.bytes(bytes);
-                }
-            }
-        }
-        let world = k.finish();
-        Self {
-            count: order.len(),
-            files: files
-                .iter()
-                .map(|file| {
-                    let mut k = Key::default();
-                    k.bytes(&world);
-                    k.bytes(file.data);
-                    k.finish()
-                })
-                .collect(),
-        }
+impl<'ctx, 'a> Proof<'ctx, 'a> {
+    pub fn new(context: &'ctx bald_icf_candidates::CandidateContext<'a>, count: usize) -> Self {
+        Self { context, count }
     }
-    pub fn key(&self, section: InputSectionId) -> [u8; 16] {
-        let mut k = Key::default();
-        k.bytes(&self.files[section.file().index()]);
-        k.word(section.file().get() as u64);
-        k.word(section.section().get() as u64);
-        k.finish()
+    pub fn key(&self, section: InputSectionId) -> Option<[u8; 16]> {
+        proof::key(self.context, section)
     }
     pub fn load(
         &self,
@@ -84,7 +28,7 @@ impl Proof {
         section: InputSectionId,
         files: &[FileRef<'_>],
     ) -> Option<Option<Cand>> {
-        let key = self.key(section);
+        let key = self.key(section)?;
         let bytes = session.probe_plan("icf-candidates", key)?;
         let record: Option<Record> = serde_json::from_slice(&bytes).ok()?;
         let cand = match record {
@@ -207,8 +151,10 @@ impl Proof {
                 })
                 .collect(),
         });
-        if let Ok(bytes) = serde_json::to_vec(&record) {
-            session.record(self.key(section), &bytes);
+        if let Ok(bytes) = serde_json::to_vec(&record)
+            && let Some(key) = self.key(section)
+        {
+            session.record(key, &bytes);
         }
     }
 }

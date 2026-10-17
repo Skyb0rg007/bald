@@ -6,6 +6,7 @@ use bald_relink_reuse::{Key, Session};
 use bald_resolve_types::Resolution;
 use std::sync::Arc;
 mod branches;
+mod needs;
 mod scope;
 mod state;
 
@@ -66,7 +67,7 @@ impl Reuse {
         let header = &object.sections[section];
         let placement = layout.placements[file][section];
         let mut key = Key::default();
-        key.bytes(b"elf-section-transform-v4");
+        key.bytes(b"elf-section-transform-v5");
         key.word(layout.arch as u64);
         key.bytes(source);
         key.bytes(relaxed);
@@ -99,9 +100,21 @@ impl Reuse {
         // These architectures consume section-local bytes and explicit symbol,
         // GOT, TLS and dynamic bindings. Merge fragments and instruction-deletion
         // streams use the scoped section and placement proof below.
+        let scope = scope::Scope::new(layout, resolution, job)?;
         let simple = matches!(layout.arch, Arch::X86_64 | Arch::Aarch64 | Arch::Aarch64Be)
-            && layout.iplt.keys.is_empty()
-            && layout.deletions.is_empty()
+            && scope
+                .sections
+                .iter()
+                .all(|&id| layout.deletions.section(id).is_none())
+            && scope.symbols.iter().all(|&symbol| {
+                let target = bald_input_types::InputSymbolId::new(
+                    job.section.file(),
+                    bald_input_types::SymbolId::from_usize_unchecked(symbol),
+                );
+                bald_reloc::got_target(object, resolution, target)
+                    .ok()
+                    .is_none_or(|t| !layout.iplt.slots.contains_key(&t))
+            })
             && !layout.x86_jump_flips.contains_key(&job.section)
             && header.sh_flags & SHF_ALLOC != 0
             && relas
@@ -109,16 +122,11 @@ impl Reuse {
                 .all(|r| layout.merge_sym[file].get(r.sym() as usize) == Some(&false));
         key.word(u64::from(simple));
         if !simple {
-            let scope = scope::Scope::new(layout, resolution, job)?;
             key.bytes(&state::key(layout, resolution, &scope));
             return Some(key.finish());
         }
         key.word(header.sh_flags);
         for word in [
-            layout.got_addr,
-            layout.got_base,
-            layout.tp_addr,
-            layout.tls_vaddr,
             layout.shared as u64,
             layout.pie as u64,
             layout.x86_relax as u64,
@@ -127,6 +135,14 @@ impl Reuse {
             layout.unapplied.is_some() as u64,
         ] {
             key.word(word);
+        }
+        if scope.needs.got {
+            key.word(layout.got_addr);
+            key.word(layout.got_base);
+        }
+        if scope.needs.tls {
+            key.word(layout.tp_addr);
+            key.word(layout.tls_vaddr);
         }
         key.word(layout.dynamic.is_some() as u64);
         if let Some(d) = layout.dynamic {
@@ -145,21 +161,25 @@ impl Reuse {
                 bald_input_types::SymbolId::from_u32(r.sym()),
             );
             let got = bald_reloc::got_target(object, resolution, target).ok();
-            for kind in [
-                bald_layout_types::GotEntry::Addr as fn(_) -> _,
-                bald_layout_types::GotEntry::TpOff,
-                bald_layout_types::GotEntry::TlsIndex,
-                bald_layout_types::GotEntry::TlsDesc,
-            ] {
-                key.optional(got.and_then(|target| layout.got.offsets.get(&kind(target)).copied()));
+            if scope.needs.got {
+                for kind in [
+                    bald_layout_types::GotEntry::Addr as fn(_) -> _,
+                    bald_layout_types::GotEntry::TpOff,
+                    bald_layout_types::GotEntry::TlsIndex,
+                    bald_layout_types::GotEntry::TlsDesc,
+                ] {
+                    key.optional(
+                        got.and_then(|target| layout.got.offsets.get(&kind(target)).copied()),
+                    );
+                }
+                key.optional(
+                    layout
+                        .got
+                        .offsets
+                        .get(&bald_layout_types::GotEntry::TlsLdIndex)
+                        .copied(),
+                );
             }
-            key.optional(
-                layout
-                    .got
-                    .offsets
-                    .get(&bald_layout_types::GotEntry::TlsLdIndex)
-                    .copied(),
-            );
             let place = job.addr.checked_add(r.r_offset)?;
             key.optional(
                 layout
@@ -182,12 +202,14 @@ impl Reuse {
                 let global = resolution.file_globals[file].get(symbol - object.first_global)?;
                 key.word(u64::from(*layout.global_flags.get(global.index())?));
                 key.bytes(format!("{:?}", resolution.globals.get(global.index())?.def).as_bytes());
-                key.optional(
-                    layout
-                        .got_addr_off_global
-                        .get(global.index())?
-                        .map(|o| o.get() as u64),
-                );
+                if scope.needs.got {
+                    key.optional(
+                        layout
+                            .got_addr_off_global
+                            .get(global.index())?
+                            .map(|o| o.get() as u64),
+                    );
+                }
                 if let Some(d) = layout.dynamic {
                     key.word(d.preemptible.contains(global) as u64);
                     key.optional(d.plt_addr(layout.outsecs, *global));

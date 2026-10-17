@@ -19,24 +19,25 @@ fn target(k: &mut Key, target: GotTarget) {
 }
 pub fn key(l: RelocationLayout<'_, '_>, r: &Resolution<'_>, scope: &Scope) -> [u8; 16] {
     let mut k = Key::default();
-    k.bytes(b"elf-relocation-state-v5");
+    k.bytes(b"elf-relocation-state-v6");
     k.bytes(&scope.metadata);
     for n in [
         l.arch as u64,
-        l.got_addr,
-        l.got_base,
-        l.tp_addr,
-        l.tls_vaddr,
         l.shared as u64,
         l.pie as u64,
-        l.dynamic_addr,
-        l.igot_addr,
         l.x86_relax as u64,
         l.x86_call_nop.byte as u64,
         l.x86_call_nop.suffix as u64,
-        l.many_merge_frags as u64,
     ] {
         k.word(n);
+    }
+    if scope.needs.got {
+        k.word(l.got_addr);
+        k.word(l.got_base);
+    }
+    if scope.needs.tls {
+        k.word(l.tp_addr);
+        k.word(l.tls_vaddr);
     }
     k.optional(l.gp_addr);
     k.bytes(format!("{:?}", l.arm).as_bytes());
@@ -107,20 +108,27 @@ pub fn key(l: RelocationLayout<'_, '_>, r: &Resolution<'_>, scope: &Scope) -> [u
                 }),
         )
         .collect();
-    k.optional(l.got.offsets.get(&GotEntry::TlsLdIndex).copied());
+    if scope.needs.got {
+        k.optional(l.got.offsets.get(&GotEntry::TlsLdIndex).copied());
+    }
     for t in targets {
         target(&mut k, t);
-        for kind in [
-            GotEntry::Addr as fn(_) -> _,
-            GotEntry::TpOff,
-            GotEntry::NegTpOff,
-            GotEntry::TlsIndex,
-            GotEntry::TlsDesc,
-        ] {
-            k.optional(l.got.offsets.get(&kind(t)).copied());
+        if scope.needs.got {
+            for kind in [
+                GotEntry::Addr as fn(_) -> _,
+                GotEntry::TpOff,
+                GotEntry::NegTpOff,
+                GotEntry::TlsIndex,
+                GotEntry::TlsDesc,
+            ] {
+                k.optional(l.got.offsets.get(&kind(t)).copied());
+            }
         }
         let slot = l.iplt.slots.get(&t).map(|s| s.index());
         k.optional(slot.map(|s| s as u64));
+        if slot.is_some() {
+            k.word(l.igot_addr);
+        }
         k.optional(slot.and_then(|s| l.iplt_resolvers.get(s).copied()));
     }
     k.word(l.dynamic.is_some() as u64);
