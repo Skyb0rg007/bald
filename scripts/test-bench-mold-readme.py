@@ -5,6 +5,7 @@ import contextlib
 import gzip
 import io
 import json
+import os
 from pathlib import Path
 import struct
 import subprocess
@@ -17,7 +18,10 @@ from large_cpp_corpus import (
     ARTICLE_WORKLOADS, MOLD_WORKLOADS as WORKLOADS,
     PINNED_MANIFEST as ARTICLE_MANIFEST, MOLD_MANIFEST as PINNED_MANIFEST,
 )
-from large_cpp_validate import elf_identity, smoke, optional_reference_exports, validate_reused_bytes
+from large_cpp_validate import (
+    elf_identity, smoke, optional_reference_exports, validate_reused_bytes,
+    runtime_environment,
+)
 from script_support import load_script
 
 
@@ -33,6 +37,22 @@ def elf(machine=62):
 AA_LINKS = 3 * (2 + 8 * 2)
 
 class MoldReadmeTests(unittest.TestCase):
+    def test_extra_runtime_libraries_apply_to_non_blender_outputs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            extra = [root / "first", root / "second"]
+            for workload in ("chrome-debug-x86_64", "clang-release", "blender-release"):
+                env = runtime_environment(workload, root, root, extra)
+                paths = env["LD_LIBRARY_PATH"].split(os.pathsep)
+                self.assertEqual(paths[-2:], list(map(str, extra)))
+                if workload.startswith("blender"):
+                    self.assertEqual(paths[0], str(root / (workload + "-libs")))
+
+    def test_unspecified_runtime_libraries_do_not_inherit_ambient_tuning(self):
+        with patch.dict("os.environ", {"LD_LIBRARY_PATH": "/ambient"}):
+            env = runtime_environment("chrome-debug-x86_64", Path("."), Path("."))
+        self.assertNotIn("LD_LIBRARY_PATH", env)
+
     def test_atomic_output_replacement_preserves_bytes_but_is_reported(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -140,6 +160,7 @@ class MoldReadmeTests(unittest.TestCase):
             output = root / "lib.so"
             output.write_bytes(elf())
             with patch("large_cpp_validate.platform.machine", return_value="x86_64"), \
+                 patch("large_cpp_validate.shutil.which", return_value="/usr/bin/qemu"), \
                  patch("large_cpp_validate.subprocess.run") as execute:
                 result = smoke("firefox-debug", output, {}, root)
                 self.assertEqual(result["status"], "not-run")

@@ -62,6 +62,7 @@ def elf_identity(output):
 
 def runtime_environment(workload, cwd, root, library_dirs=()):
     env = controlled_environment()
+    paths = list(map(str, library_dirs))
     if workload.startswith("blender"):
         libraries = root / (workload + "-libs")
         libraries.mkdir(exist_ok=True)
@@ -83,7 +84,9 @@ def runtime_environment(workload, cwd, root, library_dirs=()):
                         link.symlink_to(library.resolve())
         # Host libraries the corpus does not bundle (libjack.so.0 on a host
         # without the JACK package) come after the workload's own.
-        env["LD_LIBRARY_PATH"] = os.pathsep.join([str(libraries), *map(str, library_dirs)])
+        paths.insert(0, str(libraries))
+    if paths:
+        env["LD_LIBRARY_PATH"] = os.pathsep.join(paths)
     return env
 
 
