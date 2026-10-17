@@ -10,6 +10,32 @@ pub fn relative(input: RelocInput) -> bool {
         )
 }
 
+/// Forms whose absolute-symbol arithmetic deliberately truncates to 32 bits.
+/// ARM instruction forms retain their separate alignment, range and MOVZ proofs.
+pub fn absolute_u32(input: RelocInput) -> Option<u32> {
+    if !input.target_absolute {
+        return None;
+    }
+    let rva = input.target_rva.wrapping_sub(input.image_base);
+    match (input.machine, input.rtype) {
+        (0x8664, 3) | (0x14c, 7) | (0xaa64, 2) => Some(rva as u32),
+        (0x8664, 4..=9) | (0x14c, 20) => {
+            let extra = if input.machine == 0x8664 {
+                u64::from(input.rtype - 4)
+            } else {
+                0
+            };
+            // Keep malformed sites on the original path: debug overflow in
+            // the applier's next-PC calculation must not be hidden by reuse.
+            input.site_rva.checked_add(4 + extra)?;
+            // The kind and original field already prove the fixed PC bias
+            // and implicit addend. Only this wrapping difference can vary.
+            Some(rva.wrapping_sub(input.site_rva) as u32)
+        }
+        _ => None,
+    }
+}
+
 pub fn append(key: &mut Key, input: RelocInput, source: &[u8]) {
     let (machine, kind) = (input.machine, input.rtype);
     key.word(machine as u64);
@@ -53,6 +79,10 @@ pub fn append(key: &mut Key, input: RelocInput, source: &[u8]) {
                 return;
             }
         }
+    }
+    if let Some(value) = absolute_u32(input) {
+        key.word(u64::from(value));
+        return;
     }
     if relative(input) {
         let effective = if machine == 0xaa64

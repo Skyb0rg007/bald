@@ -30,9 +30,16 @@ pub fn apply(
     // fields when other relocation proofs change.
     key.bytes(match (input.machine, input.rtype) {
         // The common AMD64 address/RVA forms keep their direct identity path.
-        (0x8664, 0..=3) => b"pe-field-v3",
+        (0x8664, 0..=3) => {
+            if input.rtype == 3 && input.target_absolute {
+                b"pe-field-v6"
+            } else {
+                b"pe-field-v3"
+            }
+        }
         (0xaa64, 4 | 6 | 7 | 9..=11) => b"pe-field-v4",
         _ if dependencies::relative(input) => b"pe-field-v5",
+        _ if dependencies::absolute_u32(input).is_some() => b"pe-field-v6",
         _ => b"pe-field-v3",
     });
     key.bytes(&source[..len]);

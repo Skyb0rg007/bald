@@ -224,3 +224,95 @@ fn arm64_relative_proofs_observe_implicit_target_wraparound() {
     assert!(transform(moved, seed).is_some());
     assert_ne!(proof(input, seed), proof(moved, seed));
 }
+
+#[test]
+fn absolute_u32_fields_prove_wrapping_differences() {
+    for (machine, kinds) in [
+        (0x8664, &[3, 4, 5, 6, 7, 8, 9][..]),
+        (0x14c, &[7, 20][..]),
+        (0xaa64, &[2][..]),
+    ] {
+        for &rtype in kinds {
+            for target_rva in [0, 0x10002000, u64::MAX - 7] {
+                for image_base in [0, 0x10000000, u64::MAX - 0xffff] {
+                    for site_rva in [0, 0x1000, 0xffff_ff00] {
+                        let input = RelocInput {
+                            target_absolute: true,
+                            machine,
+                            rtype,
+                            field: 0,
+                            target_rva,
+                            site_rva,
+                            image_base,
+                            target_section_offset: None,
+                            target_section_number: None,
+                        };
+                        for seed in [0, 1, 0x7fff_ffff, 0xffff_ffff] {
+                            let expected = transform(input, seed).unwrap();
+                            for shift in [4, 0x10000, 1 << 32, 1 << 48] {
+                                let changed = [
+                                    RelocInput {
+                                        target_rva: target_rva.wrapping_add(shift),
+                                        image_base: image_base.wrapping_add(shift),
+                                        ..input
+                                    },
+                                    RelocInput {
+                                        target_rva: target_rva.wrapping_add(1 << 32),
+                                        ..input
+                                    },
+                                    RelocInput {
+                                        image_base: image_base.wrapping_add(1 << 32),
+                                        ..input
+                                    },
+                                ];
+                                for changed in changed {
+                                    assert_eq!(proof(input, seed), proof(changed, seed));
+                                    assert_eq!(transform(changed, seed), Some(expected.clone()));
+                                }
+                                if matches!((machine, rtype), (0x8664, 4..=9) | (0x14c, 20)) {
+                                    let changed = RelocInput {
+                                        target_rva: target_rva.wrapping_add(shift),
+                                        site_rva: site_rva + shift,
+                                        ..input
+                                    };
+                                    assert_eq!(proof(input, seed), proof(changed, seed));
+                                    assert_eq!(transform(changed, seed), Some(expected.clone()));
+                                }
+                            }
+                            let changed = RelocInput {
+                                target_rva: target_rva.wrapping_add(1),
+                                ..input
+                            };
+                            assert_ne!(proof(input, seed), proof(changed, seed));
+                            assert_ne!(transform(changed, seed), Some(expected));
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn absolute_relative_proofs_keep_malformed_next_pcs_distinct() {
+    for (machine, rtype) in [(0x8664, 4), (0x8664, 9), (0x14c, 20)] {
+        let input = RelocInput {
+            target_absolute: true,
+            machine,
+            rtype,
+            field: 0,
+            target_rva: 0x2000,
+            site_rva: 0x1000,
+            image_base: 0,
+            target_section_offset: None,
+            target_section_number: None,
+        };
+        let changed = RelocInput {
+            site_rva: u64::MAX,
+            ..input
+        };
+        assert!(crate::dependencies::absolute_u32(input).is_some());
+        assert!(crate::dependencies::absolute_u32(changed).is_none());
+        assert_ne!(proof(input, 0), proof(changed, 0));
+    }
+}
