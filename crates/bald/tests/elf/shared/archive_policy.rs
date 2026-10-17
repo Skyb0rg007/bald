@@ -158,3 +158,96 @@ fn public_archive_provider_changes_implementation_without_changing_exports() {
 fn earlier_archive_and_later_dso_follow_driver_policy() {
     audit_archive_policy(true, "default");
 }
+
+/// Nested immediate references must precede an already pending sibling.
+/// Taking a before b causes a strong-definition collision; correct LLD order
+/// takes b's a, with the same extraction causes for both execution modes.
+#[test]
+fn ld_lld_nested_members_preserve_depth_first_causes() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: requires x86-64 Linux assembly and execution");
+        return;
+    }
+    let mut t = TestDir::new();
+    let sources = [
+        ("a.s", ".globl a\na: mov $1, %eax\nret\n"),
+        ("b.s", ".globl b, a\nb: ret\na: mov $2, %eax\nret\n"),
+        ("x.s", ".globl x\nx: mov $3, %eax\nret\n"),
+        ("d.s", ".globl d\nd: call b\njmp x\n"),
+        ("c.s", ".globl c\nc: call d\njmp a\n"),
+    ];
+    for (name, text) in sources {
+        t.obj(
+            name,
+            &format!(".text\n{text}.section .note.GNU-stack,\"\",@progbits\n"),
+            &[],
+        );
+    }
+    t.archive(
+        "nested.a",
+        &[
+            &t.path("a.o"),
+            &t.path("b.o"),
+            &t.path("x.o"),
+            &t.path("d.o"),
+            &t.path("c.o"),
+        ],
+        "rcs",
+    );
+    t.obj("main.s", ".text\n.globl _start\n_start: call c\nmov %eax,%edi\nmov $60,%eax\nsyscall\n.section .note.GNU-stack,\"\",@progbits\n", &[]);
+    let bald_lld = t.path("ld.lld");
+    bald_test_support_base::fs::make_file_link(bald_executable(), &bald_lld).unwrap();
+    let main_name = t.path("main.o").display().to_string();
+    let archive_name = t.path("nested.a").display().to_string();
+    let mut expected = vec![
+        format!("{main_name}\t{archive_name}(c.o)\tc"),
+        format!("{archive_name}(c.o)\t{archive_name}(d.o)\td"),
+        format!("{archive_name}(d.o)\t{archive_name}(b.o)\tb"),
+        format!("{archive_name}(d.o)\t{archive_name}(x.o)\tx"),
+    ];
+    expected.sort_unstable();
+    let mut bald_causes = None;
+    for (index, (linker, no_fork)) in [
+        (reference_lld_path(Flavor::LdLld), false),
+        (bald_lld.clone(), false),
+        (bald_lld, true),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mut command = Command::new(linker);
+        command
+            .current_dir(t.path(""))
+            .env("BALD_CACHE", "off")
+            .args([
+                "-static",
+                "-e",
+                "_start",
+                "--why-extract=why.txt",
+                "-o",
+                "out",
+            ])
+            .arg(t.path("main.o"))
+            .arg(t.path("nested.a"));
+        if no_fork {
+            command.arg("--no-fork");
+        }
+        checked(&mut command);
+        assert_eq!(run(&t.path("out")).status.code(), Some(2));
+        let causes = std::fs::read_to_string(t.path("why.txt")).unwrap();
+        let mut lines = causes.lines();
+        assert_eq!(lines.next(), Some("reference\textracted\tsymbol"));
+        // LLD emits recursive causes in postorder. The extraction causes
+        // agree even when the diagnostic rows have a different order.
+        let mut rows: Vec<_> = lines.map(str::to_owned).collect();
+        rows.sort_unstable();
+        assert_eq!(rows, expected);
+        if index != 0 {
+            if let Some(previous) = &bald_causes {
+                assert_eq!(&causes, previous, "fork changed why-extract row order");
+            } else {
+                bald_causes = Some(causes);
+            }
+        }
+    }
+}

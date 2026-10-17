@@ -851,11 +851,15 @@ fn a_relaxed_tls_call_keeps_its_import_under_gc_sections() {
     let mut targets = vec![("-m64", "__tls_get_addr")];
     let m32 = Command::new("gcc")
         .current_dir(t.dir.path())
-        .args(["-m32", "-fPIC", "-c", "tls.c", "-o", "tls32.o"])
+        // The check below links an executable, so object-only support is
+        // insufficient on hosts missing the 32-bit startup files or libc.
+        .args(["-m32", "-fPIC", "tls.c", "-pie", "-o", "tls32-probe"])
         .output()
         .is_ok_and(|out| out.status.success());
     if m32 {
         targets.push(("-m32", "___tls_get_addr"));
+    } else {
+        eprintln!("skipping 32-bit TLS import check: no 32-bit link toolchain/runtime");
     }
     for (bits, name) in targets {
         for linker in [Linker::Bald, Linker::Bfd, Linker::BaldLld, Linker::Lld] {
