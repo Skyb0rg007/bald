@@ -13,6 +13,101 @@ use std::{path::Path, process::Command};
 const FOLDABLE_BODY: &str =
     "(int x){ int a = x*7+3; for(int i=0;i<4;i++) a = a*31 ^ (a>>3); return a; }";
 
+#[test]
+fn folded_functions_and_strings_keep_the_strictest_live_alignment() {
+    if !have_tools() {
+        return;
+    }
+    for arch in ["arm64", "x86_64"] {
+        let t = Md::new();
+        let body = if arch == "arm64" {
+            "mov w0,#42\nret"
+        } else {
+            "mov $42,%eax\nret"
+        };
+        let low = t.compile(
+            &["clang", "-target", &format!("{arch}-apple-macos11")],
+            "low.s",
+            &format!(
+                ".text\n.globl _pad,_low\n.private_extern _low\n_pad:\nnop\n_low:\n{body}\n\
+                 .section __TEXT,__cstring,cstring_literals\n.globl _prefix,_lowstr\n\
+                 _prefix:\n.asciz \"x\"\n_lowstr:\n.asciz \"hello\"\n.subsections_via_symbols\n"
+            ),
+            &[],
+        );
+        let high = t.compile(
+            &["clang", "-target", &format!("{arch}-apple-macos11")],
+            "high.s",
+            &format!(
+                ".text\n.p2align 6\n.globl _high\n.private_extern _high\n_high:\n{body}\n\
+                 .section __TEXT,__cstring,cstring_literals\n.p2align 6\n.globl _highstr\n\
+                 _highstr:\n.asciz \"hello\"\n.subsections_via_symbols\n"
+            ),
+            &[],
+        );
+        let weak = t.compile(
+            &["clang", "-target", &format!("{arch}-apple-macos11")],
+            "discarded.s",
+            &format!(".text\n.globl _discarded\n.weak_definition _discarded\n_discarded:\n{body}\n.subsections_via_symbols\n"),
+            &[],
+        );
+        let replacement = t.compile(
+            &["clang", "-target", &format!("{arch}-apple-macos11")],
+            "replacement.s",
+            ".text\n.globl _discarded\n_discarded:\nret\n.subsections_via_symbols\n",
+            &[],
+        );
+        for mode in ["--icf=none", "--icf=all", "-O1"] {
+            for dead_strip in [false, true] {
+                for (reverse, coalesced) in [(false, false), (true, false), (false, true)] {
+                    let mut inputs = if reverse {
+                        vec![high.as_path(), low.as_path()]
+                    } else {
+                        vec![low.as_path(), high.as_path()]
+                    };
+                    if coalesced {
+                        // ICF's first representative is an overridden weak
+                        // copy. Its live stand-in must inherit the alignment.
+                        inputs.insert(0, weak.as_path());
+                        inputs.push(replacement.as_path());
+                    }
+                    let mut flags = vec![
+                        "-dylib",
+                        "--deduplicate-strings",
+                        mode,
+                        "-u",
+                        "_low",
+                        "-u",
+                        "_high",
+                    ];
+                    if dead_strip {
+                        flags.push("-dead_strip");
+                    }
+                    let image = t.link_ok(&inputs, &flags);
+                    let high = sym_addr(&image, "_high");
+                    let string = sym_addr(&image, "_highstr");
+                    assert_eq!(
+                        high % 64,
+                        0,
+                        "{arch}/{mode}/{dead_strip}: code alignment lost"
+                    );
+                    assert_eq!(
+                        string % 64,
+                        0,
+                        "{arch}/{mode}/{dead_strip}: string alignment lost"
+                    );
+                    if mode != "--icf=none" {
+                        assert_eq!(high, sym_addr(&image, "_low"), "functions did not fold");
+                    }
+                    assert_eq!(string, sym_addr(&image, "_lowstr"), "strings did not fold");
+                    let bytes = std::fs::read(&image).unwrap();
+                    assert_eq!(read_at_vmaddr(&bytes, string, 6).unwrap(), b"hello\0");
+                }
+            }
+        }
+    }
+}
+
 /// Read the address an ARM64 ADRP/ADD pair actually computes.
 fn icf_address(image: &Path, symbol: &str) -> u64 {
     let address = sym_addr(image, symbol);

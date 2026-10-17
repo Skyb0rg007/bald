@@ -95,10 +95,18 @@ pub fn plan(
             } else {
                 Folds::default()
             };
-            for (atom, representative) in split.literal_folds {
-                folds.entry(atom).or_insert(representative);
+            // Keep the larger allocation: string-heavy links already have
+            // a complete map, often with no code folds to merge into it.
+            let mut literals = split.literal_folds;
+            if folds.len() < literals.len() {
+                literals.extend(folds);
+                literals
+            } else {
+                for (atom, representative) in literals {
+                    folds.entry(atom).or_insert(representative);
+                }
+                folds
             }
-            folds
         },
         || match split.unwind_edges {
             Some(edges) => {
@@ -133,6 +141,26 @@ pub fn plan(
         }
         bald_macho_eh_prune::prune_eh_frame(objects, |atom| live.get(atom).unwrap_or(true));
         rehome_folds(&mut folds, live);
+    }
+    // Every live alias inherits its representative's placement. Retain the
+    // strongest alignment even when the more aligned atom was folded away.
+    // Do this after rehoming so a discarded representative cannot lose it.
+    for (&atom, &representative) in &folds {
+        if live
+            .as_ref()
+            .is_some_and(|live| live.get(atom) == Some(false))
+        {
+            continue;
+        }
+        let align = objects[atom.object().index()].sections[atom.section().index()].align_pow2;
+        if align == 0 {
+            continue;
+        }
+        let kept = &mut objects[representative.object().index()].sections
+            [representative.section().index()];
+        if align > kept.align_pow2 {
+            kept.align_pow2 = align;
+        }
     }
     Plan { folds, live }
 }
