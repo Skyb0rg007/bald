@@ -23,7 +23,13 @@ fn object(key: &mut Key, object: &CoffObject<'_>) {
             object.weak_fallback_index(bald_coff_types::SymbolId::from_usize_unchecked(index));
         key.word(u64::from(fallback.is_some()));
         if let Some(fallback) = fallback {
-            key.bytes(object.symbol_name_at(fallback));
+            // Unselected members may contain an out-of-range weak auxiliary
+            // target. Selection ignores that target; proving it must do so too.
+            let target = object.symbols.get(fallback.index());
+            key.word(u64::from(target.is_some()));
+            if let Some(target) = target {
+                key.bytes(object.symbol_name(target));
+            }
             if let Some(aux) = object.first_aux_record(index) {
                 key.bytes(aux);
             }

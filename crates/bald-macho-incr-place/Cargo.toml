@@ -5,6 +5,7 @@ edition.workspace = true
 
 [dependencies]
 bald-relink-reason = { path = "../bald-relink-reason" }
+bald-macho-incr-refs = { path = "../bald-macho-incr-refs" }
 bald-macho-incr-changed = { path = "../bald-macho-incr-changed" }
 rayon.workspace = true
 bald-input-types = { path = "../bald-input-types" }

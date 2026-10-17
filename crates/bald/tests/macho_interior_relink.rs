@@ -1,0 +1,287 @@
+//! A function-entry thunk cannot preserve an address inside its old body.
+use bald_test_support_base::bald_executable;
+use bald_test_support_macho::image::{le32, le64, segments};
+use bald_test_support_macho::macho::{Md, assert_success, have_tools, sym_addr};
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+struct Project {
+    t: Md,
+    arch: &'static str,
+    chained: bool,
+}
+
+impl Project {
+    fn new(arch: &'static str, chained: bool) -> Self {
+        Self {
+            t: Md::new(),
+            arch,
+            chained,
+        }
+    }
+
+    fn object(&self, name: &str, source: &str) {
+        self.t.cc_for(
+            if self.arch == "arm64" {
+                "arm64-apple-macos11"
+            } else {
+                "x86_64-apple-macos11"
+            },
+            name,
+            source,
+        );
+    }
+
+    fn helper(&self, grow: bool, own_offset: Option<u32>) {
+        let body = if self.arch == "arm64" {
+            "nop\nnop\nmov w0,#42\nret\n".to_owned()
+        } else {
+            "nop\n".repeat(8) + "mov $42,%eax\nretq\n"
+        };
+        let pointer = own_offset.map_or_else(String::new, |offset| {
+            format!(".data\n.globl _own\n_own: .quad _helper+{offset}\n")
+        });
+        self.object(
+            "helper.s",
+            &format!(
+                ".text\n.globl _helper\n_helper:\n{body}{}{pointer}.subsections_via_symbols\n",
+                if grow {
+                    "nop\n".repeat(160)
+                } else {
+                    String::new()
+                },
+            ),
+        );
+    }
+
+    fn caller(&self, offset: u32, pointer: bool) {
+        let jump = if self.arch == "arm64" { "b" } else { "jmp" };
+        self.object("caller.s", &format!(
+            ".text\n.globl _caller\n_caller:\n{jump} _helper+{}\n.data\n.globl _ptr\n_ptr: .quad _helper+{}\n.subsections_via_symbols\n",
+            if pointer { 0 } else { offset }, if pointer { offset } else { 0 },
+        ));
+    }
+
+    fn anchor(&self) {
+        self.object(
+            "anchor.s",
+            &format!(
+                ".text\n.globl _anchor\n_anchor:\n{}\n.subsections_via_symbols\n",
+                if self.arch == "arm64" { "ret" } else { "retq" },
+            ),
+        );
+    }
+
+    fn link(&self, fresh: bool) -> (PathBuf, String) {
+        let dir = self.t.path(if fresh { "fresh" } else { "cached" });
+        std::fs::create_dir_all(&dir).unwrap();
+        let out = dir.join("app.dylib");
+        let version = if self.chained { "14" } else { "11" };
+        let result = Command::new(bald_executable())
+            .args([
+                "--no-fork",
+                "--stats",
+                "--incremental",
+                "-dylib",
+                "-arch",
+                self.arch,
+                "-install_name",
+                "/usr/lib/interior.dylib",
+                "-platform_version",
+                "macos",
+                version,
+                version,
+            ])
+            .arg(if self.chained {
+                "-fixup_chains"
+            } else {
+                "-no_fixup_chains"
+            })
+            .args(["-o"])
+            .arg(&out)
+            .args([
+                self.t.path("helper.o"),
+                self.t.path("anchor.o"),
+                self.t.path("caller.o"),
+            ])
+            .env(
+                "BALD_CACHE",
+                if fresh {
+                    PathBuf::from("0")
+                } else {
+                    self.t.path("cache")
+                },
+            )
+            .output()
+            .unwrap();
+        assert_success(&result, "incremental interior-reference link");
+        (out, String::from_utf8_lossy(&result.stderr).into_owned())
+    }
+
+    fn verify(&self, image: &Path, pointer: bool, own: bool) {
+        let bytes = std::fs::read(image).unwrap();
+        let at = |address: u64| {
+            segments(&bytes)
+                .into_iter()
+                .find_map(|segment| {
+                    (address >= segment.vmaddr && address - segment.vmaddr < segment.filesize)
+                        .then(|| (segment.fileoff + address - segment.vmaddr) as usize)
+                })
+                .unwrap()
+        };
+        let target = if pointer || own {
+            // Classic images hold absolute pointers; chained pointers hold
+            // an image-relative target in their low 36 bits.
+            let value = le64(
+                &bytes,
+                at(sym_addr(image, if own { "_own" } else { "_ptr" })),
+            );
+            if self.chained {
+                let base = segments(&bytes)
+                    .iter()
+                    .find(|s| s.name == "__TEXT")
+                    .unwrap()
+                    .vmaddr;
+                base + (value & ((1 << 36) - 1))
+            } else {
+                value
+            }
+        } else {
+            let site = sym_addr(image, "_caller");
+            let field = at(site);
+            if self.arch == "arm64" {
+                let delta = (le32(&bytes, field) << 6) as i32 >> 4;
+                site.wrapping_add_signed(i64::from(delta))
+            } else {
+                assert_eq!(bytes[field], 0xe9);
+                site.wrapping_add_signed(5 + i64::from(le32(&bytes, field + 1) as i32))
+            }
+        };
+        let expected = if self.arch == "arm64" {
+            0x5280_0540u32.to_le_bytes().to_vec()
+        } else {
+            vec![0xb8, 42, 0, 0, 0]
+        };
+        assert_eq!(
+            &bytes[at(target)..at(target) + expected.len()],
+            expected,
+            "{}: displaced reference targets {target:#x}",
+            self.arch
+        );
+    }
+
+    fn full_matches(&self, pointer: bool, own: bool) {
+        let (image, stats) = self.link(false);
+        assert!(
+            !stats.contains("patch-link"),
+            "unsafe incremental move: {stats}"
+        );
+        self.verify(&image, pointer, own);
+        let (fresh, _) = self.link(true);
+        assert!(
+            std::fs::read(image).unwrap() == std::fs::read(fresh).unwrap(),
+            "full fallback differs from a fresh link: {stats}"
+        );
+    }
+}
+
+fn projects(mut test: impl FnMut(Project)) {
+    if !have_tools() {
+        eprintln!("skipping: LLVM Mach-O tools unavailable");
+        return;
+    }
+    for arch in ["x86_64", "arm64"] {
+        for chained in [false, true] {
+            test(Project::new(arch, chained));
+        }
+    }
+}
+
+#[test]
+fn unchanged_displaced_references_prevent_entry_thunks() {
+    for pointer in [false, true] {
+        projects(|p| {
+            p.helper(false, None);
+            p.anchor();
+            p.caller(8, pointer);
+            let (image, _) = p.link(false);
+            p.verify(&image, pointer, false);
+            p.helper(true, None);
+            p.full_matches(pointer, false);
+        });
+    }
+}
+
+#[test]
+fn adding_a_displaced_reference_to_an_existing_thunk_relinks() {
+    for pointer in [false, true] {
+        projects(|p| {
+            p.helper(false, None);
+            p.anchor();
+            p.caller(0, pointer);
+            p.link(false);
+            p.helper(true, None);
+            let (_, stats) = p.link(false);
+            assert!(
+                stats.contains("patch-link"),
+                "ordinary entry reference: {stats}"
+            );
+            p.caller(8, pointer);
+            p.full_matches(pointer, false);
+        });
+    }
+}
+
+#[test]
+fn offsets_added_by_a_patch_pin_the_body_in_later_patches() {
+    for pointer in [false, true] {
+        projects(|p| {
+            p.helper(false, None);
+            p.anchor();
+            p.caller(0, pointer);
+            p.link(false);
+            p.caller(8, pointer);
+            let (image, stats) = p.link(false);
+            assert!(
+                stats.contains("patch-link"),
+                "reference to an unmoved body: {stats}"
+            );
+            p.verify(&image, pointer, false);
+            p.helper(true, None);
+            p.full_matches(pointer, false);
+        });
+    }
+}
+
+#[test]
+fn new_own_displaced_references_prevent_entry_thunks() {
+    projects(|p| {
+        p.helper(false, Some(0));
+        p.anchor();
+        p.caller(0, false);
+        p.link(false);
+        p.helper(true, Some(8));
+        p.full_matches(false, true);
+    });
+}
+
+#[test]
+fn entry_references_with_trailing_immediates_still_allow_thunks() {
+    if !have_tools() {
+        return;
+    }
+    for chained in [false, true] {
+        let p = Project::new("x86_64", chained);
+        p.helper(false, None);
+        p.anchor();
+        // SIGNED_1 carries an implicit -1 for the trailing immediate.
+        p.object("caller.s", ".text\n.globl _caller\n_caller:\ncmpb $0,_helper(%rip)\njmp _helper\n.data\n.globl _ptr\n_ptr: .quad _helper\n.subsections_via_symbols\n");
+        p.link(false);
+        p.helper(true, None);
+        let (_, stats) = p.link(false);
+        assert!(
+            stats.contains("patch-link"),
+            "zero displacement became an interior reference: {stats}"
+        );
+    }
+}

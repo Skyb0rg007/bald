@@ -63,6 +63,9 @@ impl GlobalState {
     pub const THUNK: u8 = 4;
     /// An `N_ABS` symbol: `addr` is its value, which no slide moves.
     pub const ABSOLUTE: u8 = 8;
+    /// A retained relocation uses a nonzero displacement from this address.
+    /// Its code must remain here: an entry thunk cannot preserve that offset.
+    pub const INTERIOR: u8 = 16;
 }
 
 /// A name bound to a dylib, with the image's slots for it (0 for none).
@@ -108,7 +111,7 @@ pub struct AtomState {
     pub shared: bool,
 }
 
-const MAGIC: &[u8; 8] = b"BMOINC12";
+const MAGIC: &[u8; 8] = b"BMOINC13";
 /// The XXH3-128 of everything before it ends the file.
 const CHECKSUM: usize = 16;
 const HEADER: usize = 8 + 16 + 24 + 16 * (TABLES + 1);

@@ -162,6 +162,17 @@ pub fn next_state(
             flags,
         });
     }
+    if !mini.interior.is_empty() {
+        for global in &mut globals {
+            if mini
+                .names
+                .find(global.name.as_bytes())
+                .is_some_and(|name| mini.interior.contains(&name))
+            {
+                global.flags |= GlobalState::INTERIOR;
+            }
+        }
+    }
     // A slot keeps its name while the image defines it: one a patch stops
     // defining holds an address the next patch must not trust, so a later
     // definition takes a new slot.

@@ -3170,10 +3170,12 @@ fn check_x86_64_self_addresses(tail: bool) {
         let (_, stats) = link(false);
         assert_eq!(patched(&stats), tail, "{stats}");
         if !tail {
-            assert!(
-                stats.contains("assembler-resolved address reference"),
-                "{stats}"
-            );
+            let reason = if addend.is_some_and(|value| value != 0) {
+                "displaced code reference"
+            } else {
+                "assembler-resolved address reference"
+            };
+            assert!(stats.contains(reason), "{stats}");
         }
         // Full fallbacks can use the retained hot-object ordering. The audit
         // checks behavior against scratch rather than assuming identical layout.
