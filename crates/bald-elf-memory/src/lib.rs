@@ -65,6 +65,7 @@ pub fn start_layout_prepopulate(
     gc_sections: bool,
     link_workers: usize,
     strip_debug: bool,
+    early_liveness: bool,
 ) -> Result<Option<LayoutPrepopulate>> {
     if !cfg!(target_os = "linux") || relocatable {
         return Ok(None);
@@ -145,7 +146,10 @@ pub fn start_layout_prepopulate(
     } else {
         len / 4
     };
-    let held = (len, held_mib.map_or(hold, |mib| mib << 20));
+    let mut held = (len, held_mib.map_or(hold, |mib| mib << 20));
+    if let Some(bound) = compact_output_hold(len, output, early_liveness) {
+        held.1 = held.1.min(bound);
+    }
     let prepared = LayoutPrepopulate::start(
         output_transaction.staging(),
         output,
@@ -160,6 +164,50 @@ pub fn start_layout_prepopulate(
         prepared.hold_while_fast(hold);
     }
     Ok(prepared)
+}
+
+/// Bound unpriced output faults on compact disk-backed links. Existing
+/// settle_at calls release the budget after COMDAT selection or section GC.
+/// Worker counts, reservation safety and growth requests are unchanged.
+fn compact_output_hold(
+    len: usize,
+    output: &std::path::Path,
+    early_liveness: bool,
+) -> Option<usize> {
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    {
+        if len < 1 << 30 {
+            return None;
+        }
+        let topology = bald_pool_topology::TopologySnapshot::current();
+        let bound = MEMORY_POLICY.speculative_output_hold(
+            len,
+            topology
+                .logical_cpus()
+                .max(bald_pool_topology::inherited_cpus().map_or(0, <[usize]>::len)),
+            topology.logical_per_core(),
+            topology.performance_cores(),
+            early_liveness,
+        )?;
+        // Leave unrepresented topology classes before probing the filesystem.
+        // Existing output paths retain their adaptive preparation holds.
+        if bald_pool_topology::linux_hybrid_host() || std::fs::symlink_metadata(output).is_ok() {
+            return None;
+        }
+        // tmpfs has a separately measured preparation route. A fresh working
+        // file lives in this directory even when the final spelling is a link.
+        let parent = output
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or_else(|| std::path::Path::new("."));
+        let directory = std::fs::File::open(parent).ok()?;
+        bald_output_prepopulate::prepopulate_supported_on_file_system(&directory).then_some(bound)
+    }
+    #[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
+    {
+        let _ = (len, output, early_liveness);
+        None
+    }
 }
 
 /// A small command can still hide a substantial output behind either Rust's
@@ -397,5 +445,11 @@ mod tests {
                 "bytes={bytes}, workers={workers}"
             );
         }
+    }
+    #[test]
+    fn an_existing_output_path_keeps_its_preparation_policy() {
+        let existing = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
+        assert!(existing.is_file());
+        assert_eq!(compact_output_hold(1 << 30, &existing, true), None);
     }
 }

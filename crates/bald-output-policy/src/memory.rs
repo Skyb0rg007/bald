@@ -304,6 +304,27 @@ impl MemoryPolicy {
         if len <= 256 << 20 { len / 4 } else { len }
     }
 
+    /// Bound speculative faults until liveness prices a large estimate.
+    /// Known existing outputs are already priced and retain their overlap.
+    /// The caller releases this budget after COMDAT selection or section GC.
+    pub fn speculative_output_hold(
+        self,
+        len: usize,
+        cpus: usize,
+        siblings: usize,
+        performance: Option<usize>,
+        early_liveness: bool,
+    ) -> Option<usize> {
+        // Growing reservations need their first chunk ready before extending.
+        // Hold them only when COMDAT selection can price the image early.
+        (len >= 1 << 30
+            && (len < 2 << 30 || early_liveness)
+            && (1..=16).contains(&cpus)
+            && siblings == 1
+            && performance.is_none())
+        .then(|| cpus.saturating_mul(32 << 20).min(len))
+    }
+
     /// Amortize deferred startup over at least 1,024 input mappings per
     /// available CPU. Other topology classes retain their measured overlap.
     pub fn defer_layout_prepopulate(
