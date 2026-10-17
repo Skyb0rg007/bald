@@ -69,6 +69,19 @@ reference keeps its address:
   member's last references may go in separate patches. Likewise a patch
   after which nothing refers to an import links in full: a fresh link
   would not import it (the full link records every user of an import).
+* Changed objects must still match the output machine. An incompatible
+  replacement takes the ordinary full-link diagnostic path.
+* Absolute definitions, common-symbol sizes and COFF weak-alias fallbacks
+  are proved independently of contribution bytes. Changing these bindings
+  requires structural replanning so unchanged callers and common storage
+  follow current resolution. Unchanged bindings still permit body patches
+  and function growth.
+* Contribution permissions and content flags are retained by output section.
+  A replacement proves that the existing image headers still describe the
+  current contributions. A changed per-object summary triggers a combined
+  check; another surviving contribution may still supply the same flags.
+  Ordinary body edits do not scan the other objects' summaries. An output
+  with no remaining input contributions may keep its retired storage.
 * Sections whose place in their output section is their meaning
   (`.CRT$*` initializer tables, `.rtc$*`, `.tls$*`, GNU-style `.ctors`,
   `.dtors`, `.init_array` and `.fini_array` lists, and any data section

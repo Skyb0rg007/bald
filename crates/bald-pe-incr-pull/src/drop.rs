@@ -153,7 +153,7 @@ pub fn dropped(state: &State, objects: &[(usize, CoffObject<'_>)]) -> Option<Str
     let effects = (0..state.objects.len()).any(|index| {
         let object = &state.objects[index];
         member(index)
-            && (object.directives != 0
+            && (object.has_directives
                 || object.ranges.iter().any(|r| r.0 & FIXED_RUN != 0)
                 || object
                     .detail

@@ -3,6 +3,7 @@
 //! base relocations and exception table are rebuilt around them. See
 //! docs/pe-incremental.md.
 pub mod emit;
+mod policy;
 
 use bald_pe_incr_directories::{guard, guid, imports};
 use bald_pe_incr_expand as expand;
@@ -123,7 +124,9 @@ pub fn patch<D: AsRef<[u8]>>(
             state.objects.push(bald_pe_incr_state::state::ObjectState {
                 name: name.clone(),
                 digest: [0; 16],
-                directives: 0,
+                invariants: 0,
+                has_directives: false,
+                section_flags: Default::default(),
                 detail: Some(bald_pe_incr_state::state::ObjectDetail {
                     sections: Vec::new(),
                     pinned: Vec::new(),
@@ -248,7 +251,9 @@ pub fn patch<D: AsRef<[u8]>>(
                 state.objects.push(bald_pe_incr_state::state::ObjectState {
                     name,
                     digest: bald_pe_write_plan::coff_content_digest(&object),
-                    directives: 0,
+                    invariants: 0,
+                    has_directives: false,
+                    section_flags: Default::default(),
                     detail: Some(bald_pe_incr_state::state::ObjectDetail {
                         sections: Vec::new(),
                         pinned: Vec::new(),
@@ -372,6 +377,7 @@ fn finish(
         }
         layouts.push(layout);
     }
+    policy::check(&mut state, &objects, &layouts)?;
     let at = tables.headers.directory_at(1);
     let directory = |image: &image::Image<'_>| image.read(at, 8).map(|d| d.into_owned());
     let before = directory(&image);

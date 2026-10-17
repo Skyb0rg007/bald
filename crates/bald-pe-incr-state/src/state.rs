@@ -2,7 +2,7 @@
 //! rewritten by each patch: `<cache>.pe-incr`.
 use bald_cache_codec::{Cursor, write_blob as blob, write_usize as put};
 
-const MAGIC: &[u8; 8] = b"BPEINCRG";
+const MAGIC: &[u8; 8] = b"BPEINCRH";
 
 /// Set in a recorded run's output index when the run holds only sections
 /// whose place in their output section is their meaning (`fixed_position`).
@@ -120,9 +120,10 @@ pub struct Pinned {
 pub struct ObjectState {
     pub name: String,
     pub digest: [u8; 16],
-    /// Its directives' digest (`directives_digest`): a patch cannot apply
-    /// changed exports, aliases or other directives.
-    pub directives: u64,
+    /// Fixed bindings and directives that placement cannot update.
+    pub invariants: u64,
+    pub has_directives: bool,
+    pub section_flags: bald_pe_incr_refs::policy::SectionFlags,
     /// Only for hot objects: a patch may lay these out again.
     pub detail: Option<ObjectDetail>,
     /// For other objects: where their contributions lie, as runs of
@@ -200,6 +201,8 @@ pub struct State {
     pub vacated: Vec<(u64, u32, u64, u64)>,
     /// Where `tail` starts in the encoded state (set by `decode`).
     pub rest_at: usize,
+    /// Previous encoded tail size: reserve it when rewriting a patch state.
+    pub rest_capacity: usize,
     /// Sorted: the COMDATs whose old copies in the image stand for another
     /// object's since their objects stopped providing them, each with the
     /// object found to provide it.
@@ -651,7 +654,8 @@ impl State {
     }
 
     fn encode_rest(&self) -> Vec<u8> {
-        let mut out = Vec::new();
+        let mut out =
+            Vec::with_capacity(bald_pe_incr_refs::policy::tail_capacity(self.rest_capacity));
         put(&mut out, usize::from(self.machine));
         put(&mut out, self.image_base as usize);
         out.extend_from_slice(&self.image_hash);
@@ -689,7 +693,9 @@ impl State {
         for object in &self.objects {
             blob(&mut out, object.name.as_bytes());
             out.extend_from_slice(&object.digest);
-            out.extend_from_slice(&object.directives.to_le_bytes());
+            out.extend_from_slice(&object.invariants.to_le_bytes());
+            put(&mut out, usize::from(object.has_directives));
+            bald_pe_incr_refs::policy::write_flags(&mut out, &object.section_flags);
             let Some(detail) = &object.detail else {
                 put(&mut out, 0);
                 put(&mut out, object.ranges.len());
@@ -868,7 +874,9 @@ impl State {
         for _ in 0..count {
             let name = std::str::from_utf8(c.blob()?).ok()?.to_owned();
             let digest = c.array::<16>()?;
-            let directives = u64::from_le_bytes(c.array::<8>()?);
+            let invariants = u64::from_le_bytes(c.array::<8>()?);
+            let has_directives = c.flag()?;
+            let section_flags = bald_pe_incr_refs::policy::read_flags(&mut c)?;
             let detail = if c.flag()? {
                 let n = c.count(40)?;
                 let mut sections = Vec::with_capacity(n);
@@ -909,7 +917,9 @@ impl State {
             objects.push(ObjectState {
                 name,
                 digest,
-                directives,
+                invariants,
+                has_directives,
+                section_flags,
                 detail,
                 ranges,
             });
@@ -963,6 +973,7 @@ impl State {
             moved: Default::default(),
             vacated: Vec::new(),
             rest_at,
+            rest_capacity: bytes.len() - rest_at,
             stand_ins,
             kept_aliases,
             weak_defaults,
