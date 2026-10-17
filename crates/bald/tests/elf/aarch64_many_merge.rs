@@ -223,3 +223,74 @@ fn many_fragment_aarch64_rejects_unknown_codes_that_alias_x86_absolute_relocatio
         }
     }
 }
+
+fn absolute_input(be: bool, rtype: u32, addend: i64) -> Vec<u8> {
+    let mut elf = object(be, rtype);
+    let shoff = read64(&elf, 40, be) as usize;
+    let symbols = read64(&elf, shoff + 5 * 64 + 24, be) as usize;
+    // The target is a local absolute zero, rather than a merge-section symbol.
+    elf[symbols + 24 + 4] = 0;
+    put16(&mut elf, symbols + 24 + 6, 0xfff1, be); // SHN_ABS
+    put64(&mut elf, symbols + 24 + 8, 0, be);
+    let relas = read64(&elf, shoff + 4 * 64 + 24, be) as usize;
+    for index in 0..2 {
+        put64(&mut elf, relas + index * 24 + 16, addend as u64, be);
+    }
+    elf
+}
+
+#[test]
+fn absolute_fields_preserve_signed_boundaries_and_byte_order() {
+    for be in [false, true] {
+        for rtype in [257, 258] {
+            for value in [i64::from(i32::MIN), -1, 0, i64::from(u32::MAX)] {
+                let dir = tempfile::tempdir().unwrap();
+                let input = dir.path().join("input.o");
+                let output = dir.path().join("output");
+                std::fs::write(&input, absolute_input(be, rtype, value)).unwrap();
+                let result = Command::new(bald_executable())
+                    .env("BALD_CACHE", "off")
+                    .args(["--no-fork", "-static", "-e", "_start", "-o"])
+                    .arg(&output)
+                    .arg(input)
+                    .output()
+                    .unwrap();
+                assert!(
+                    result.status.success(),
+                    "{}",
+                    String::from_utf8_lossy(&result.stderr)
+                );
+                let elf = std::fs::read(output).unwrap();
+                let info = section(&elf, b".debug_info", be);
+                for at in [0, 8] {
+                    if rtype == 257 {
+                        assert_eq!(read64(info, at, be), value as u64);
+                    } else {
+                        assert_eq!(read32(info, at, be), value as u32);
+                        assert_eq!(&info[at + 4..at + 8], &[0; 4]);
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn absolute_fields_reject_values_beyond_both_32_bit_bounds() {
+    for be in [false, true] {
+        for value in [i64::from(i32::MIN) - 1, i64::from(u32::MAX) + 1] {
+            let dir = tempfile::tempdir().unwrap();
+            let input = dir.path().join("input.o");
+            std::fs::write(&input, absolute_input(be, 258, value)).unwrap();
+            let result = Command::new(bald_executable())
+                .env("BALD_CACHE", "off")
+                .args(["--no-fork", "-static", "-e", "_start", "-o"])
+                .arg(dir.path().join("output"))
+                .arg(input)
+                .output()
+                .unwrap();
+            assert!(!result.status.success(), "accepted ABS32 {value} (be={be})");
+            assert!(String::from_utf8_lossy(&result.stderr).contains("out of range for ABS32"));
+        }
+    }
+}
