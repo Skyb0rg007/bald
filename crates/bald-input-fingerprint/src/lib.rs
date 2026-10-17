@@ -1,3 +1,4 @@
+mod branches;
 mod ppc;
 
 use bald_elf_types::{
@@ -398,6 +399,8 @@ pub struct Fingerprint {
     pub arch: Arch,
     /// A symbol-size edit requires reapplying relocations across the link.
     pub size_relocations: bool,
+    /// Jump edges and the discovery gate read by branch-to-branch optimization.
+    pub branch_hash: u64,
     pub shdr_hash: u64,
     pub strtab_hash: u64,
     /// Symtab hash excluding compact st_size values, compared per symbol.
@@ -512,6 +515,7 @@ fn fingerprint_keeping(
     let mut masked_symtab_hash = 0u64;
     let mut symtab_idx = None;
     let mut sym_sizes: Vec<u32> = Vec::new();
+    let mut branch_target = false;
     for i in 0..shnum {
         let sh = view.section(i)?;
         if sh.section_type() == SHT_SYMTAB {
@@ -520,10 +524,36 @@ fn fingerprint_keeping(
             if link < shnum {
                 strtab_hash = probe_hash(bytes_of(sec_range(link)?.body));
             }
+            let extended = std::cell::LazyCell::new(|| {
+                (0..shnum).find_map(|index| {
+                    let section = view.section(index)?;
+                    (section.section_type() == bald_elf_types::SHT_SYMTAB_SHNDX
+                        && section.link() as usize == i)
+                        .then(|| Some(bytes_of(sec_range(index)?.body)))
+                        .flatten()
+                })
+            });
             let mut h = FNV_OFFSET;
-            for e in bytes_of(sec_range(i)?.body).as_chunks::<24>().0 {
+            for (index, e) in bytes_of(sec_range(i)?.body)
+                .as_chunks::<24>()
+                .0
+                .iter()
+                .enumerate()
+            {
                 h = mix_bytes(h, &e[0..16]); // name, info, other, shndx, value
                 let size = rd_u64(e, 16)?;
+                if !branch_target && size <= 8 && matches!(arch, Arch::X86_64 | Arch::Aarch64) {
+                    let section = u16::from_le_bytes([e[6], e[7]]);
+                    let section = if section == bald_elf_types::SHN_XINDEX {
+                        bald_binary_read::read_u32_le((*extended)?, index.checked_mul(4)?)? as usize
+                    } else if section >= bald_elf_types::SHN_LORESERVE {
+                        usize::MAX
+                    } else {
+                        section as usize
+                    };
+                    branch_target =
+                        branches::target(view, data, arch, section, e[4] & 15, rd_u64(e, 8)?)?;
+                }
                 // Sizes beyond the compact table stay immutable: saturation
                 // must not hide edits to their full 64-bit values.
                 if size > u64::from(u32::MAX) {
@@ -566,6 +596,7 @@ fn fingerprint_keeping(
         }
     }
     let mut size_relocations = false;
+    let mut branch_hash = FNV_OFFSET;
     let mut eh = None;
     let mut eh_count = 0;
     let mut secs = Vec::with_capacity(shnum);
@@ -623,9 +654,33 @@ fn fingerprint_keeping(
                     .iter()
                     .map(|r| Some((r.r_offset, r.r_info as u32, r.r_addend as u64)));
                 let windows = windows_of(arch, pairs, len, alloc, &mut size_relocations)?;
+                branch_hash = branches::extend(
+                    branch_hash,
+                    arch,
+                    i,
+                    section.flags,
+                    bytes,
+                    relas.iter().copied(),
+                );
                 rela = keep_decoded.then(|| RelaRecords::from_crel(&relas));
                 windows
             } else {
+                branch_hash = branches::extend(
+                    branch_hash,
+                    arch,
+                    i,
+                    section.flags,
+                    bytes,
+                    bytes_of(table.body)
+                        .as_chunks::<24>()
+                        .0
+                        .iter()
+                        .map(|r| Rela {
+                            r_offset: rd_u64(r, 0).unwrap(),
+                            r_info: rd_u64(r, 8).unwrap(),
+                            r_addend: rd_u64(r, 16).unwrap() as i64,
+                        }),
+                );
                 rela = Some(RelaRecords::File(table.body));
                 relocation_windows_tracking(
                     arch,
@@ -685,6 +740,7 @@ fn fingerprint_keeping(
     let aggregate_hash = aggregate_hash(&secs, |i| secs[i].check == SectionCheck::Aggregate);
     Some(Fingerprint {
         size_relocations,
+        branch_hash: mix_bytes(branch_hash, &[u8::from(branch_target)]),
         aggregate_hash,
         arch,
         shdr_hash: sh,
