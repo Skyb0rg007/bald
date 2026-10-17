@@ -280,7 +280,17 @@ pub fn record(inputs: &Inputs<'_, '_>) -> State {
         .map(|(oi, (object, ranges))| ObjectState {
             name: object.name.clone(),
             digest: inputs.digests[oi],
-            directives: bald_pe_incr_refs::directives_digest(object),
+            invariants: bald_pe_incr_refs::policy::invariants_digest(object),
+            has_directives: (0..object.sections.len())
+                .any(|si| object.section_name_at(si) == b".drectve"),
+            section_flags: bald_pe_incr_refs::policy::section_flags(
+                object
+                    .sections
+                    .iter()
+                    .zip(&p.placements[oi])
+                    .filter(|(_, place)| !place.dropped)
+                    .map(|(s, place)| (place.out.index() as u32, s.characteristics)),
+            ),
             detail: hot[oi].then(|| detail(inputs, oi, object)),
             ranges: if hot[oi] {
                 Vec::new()
@@ -351,6 +361,7 @@ pub fn record(inputs: &Inputs<'_, '_>) -> State {
         moved: Default::default(),
         vacated: Vec::new(),
         rest_at: 0,
+        rest_capacity: 0,
     }
 }
 

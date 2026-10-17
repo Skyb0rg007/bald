@@ -46,7 +46,11 @@ fn state_round_trips() {
             ObjectState {
                 name: "a.lib(m.obj)".into(),
                 digest: [2; 16],
-                directives: 0x1234,
+                invariants: 0x1234,
+                has_directives: true,
+                section_flags: bald_pe_incr_refs::policy::section_flags(
+                    [(0, 0x6000_0020), (1, 0xc000_0040)].into_iter(),
+                ),
                 detail: Some(ObjectDetail {
                     sections: vec![SectionState {
                         key: b".text\0#0".to_vec(),
@@ -67,7 +71,9 @@ fn state_round_trips() {
             ObjectState {
                 name: "b.obj".into(),
                 digest: [3; 16],
-                directives: 0,
+                invariants: 0,
+                has_directives: false,
+                section_flags: Default::default(),
                 detail: None,
                 ranges: vec![(0, 0x100, 0x40), (1, 8, 16)],
             },
@@ -86,6 +92,7 @@ fn state_round_trips() {
         referencer_objects: vec![3],
         in_patch: Default::default(),
         rest_at: 0,
+        rest_capacity: 0,
         stand_ins: vec![(7, 1)],
         kept_aliases: vec![(1, 9)],
         weak_defaults: vec![3],

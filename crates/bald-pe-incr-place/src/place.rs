@@ -179,6 +179,9 @@ pub fn place(
     oi: usize,
     object: &CoffObject<'_>,
 ) -> Result<Layout, bald_relink_reason::Decline> {
+    if object.header.machine != state.machine {
+        return Err(format!("{} changes COFF machine", object.name).into());
+    }
     let roles = bald_pe_comdat::comdat_info(object).map_err(|e| e.to_string())?;
     let keys = bald_pe_incr_record::section_keys(object, &roles);
     let detail = state.objects[oi]
@@ -207,10 +210,6 @@ pub fn place(
         .map(|p| (p.key, p))
         .collect();
     let own: rustc_hash::FxHashSet<u128> = detail.pinned.iter().map(|p| p.key).collect();
-    // Exports, aliases and other directives are the full link's to apply.
-    if bald_pe_incr_refs::directives_digest(object) != state.objects[oi].directives {
-        return Err(format!("{}'s directives changed", object.name).into());
-    }
     if let Some(name) = chain_change(state, oi, object) {
         return Err(format!(
             "{} changes whether {name}, which an /ALTERNATENAME names, is referenced or defined",
@@ -225,6 +224,10 @@ pub fn place(
             String::from_utf8_lossy(name)
         )
         .into());
+    }
+    // Exports, aliases and other directives are the full link's to apply.
+    if bald_pe_incr_refs::policy::invariants_digest(object) != state.objects[oi].invariants {
+        return Err(format!("{}'s fixed bindings or directives changed", object.name).into());
     }
     // The image's headers point at these; their data cannot move or change.
     for name in [b"_load_config_used".as_slice(), b"_tls_used"] {

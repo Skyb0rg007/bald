@@ -1,6 +1,8 @@
 //! Input proofs for PE incremental placement and relocation.
 #![forbid(unsafe_code)]
 
+pub mod policy;
+
 use bald_binary_read::{read_u32_le, read_u64_le};
 use bald_coff_types::{
     IMAGE_FILE_MACHINE_ARM64, IMAGE_REL_AMD64_ABSOLUTE, IMAGE_REL_AMD64_ADDR64,
@@ -227,25 +229,6 @@ pub fn unwind(name: &[u8]) -> bool {
         name.strip_prefix(*prefix)
             .is_some_and(|tail| tail.is_empty() || tail[0] == b'$')
     })
-}
-
-/// A digest of an object's `.drectve` sections, 0 when it has none.
-pub fn directives_digest(object: &bald_coff::CoffObject<'_>) -> u64 {
-    let mut bytes = Vec::new();
-    let mut any = false;
-    for (si, header) in object.sections.iter().enumerate() {
-        if object.section_name_at(si) == b".drectve" {
-            let data = object.section_data(header);
-            bytes.extend_from_slice(&(data.len() as u64).to_le_bytes());
-            bytes.extend_from_slice(data);
-            any = true;
-        }
-    }
-    if any {
-        (twox_hash::XxHash3_128::oneshot(&bytes) as u64).max(1)
-    } else {
-        0
-    }
 }
 
 #[cfg(test)]
