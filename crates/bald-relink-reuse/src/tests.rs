@@ -6,6 +6,7 @@ fn session(path: PathBuf, previous: Entries) -> Session {
         warm: !previous.is_empty(),
         previous,
         next: Mutex::default(),
+        owned: Mutex::default(),
         retained: AtomicUsize::new(0),
         lookups: AtomicUsize::new(0),
         hits: AtomicUsize::new(0),

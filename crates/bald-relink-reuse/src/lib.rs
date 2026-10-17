@@ -8,19 +8,6 @@ use std::sync::{Arc, Mutex};
 
 const LIMIT: usize = 128 << 20;
 type Entries = BTreeMap<[u8; 16], Arc<[u8]>>;
-enum Record {
-    Shared(Arc<[u8]>),
-    Owned(Arc<Vec<u8>>),
-}
-impl std::ops::Deref for Record {
-    type Target = [u8];
-    fn deref(&self) -> &[u8] {
-        match self {
-            Self::Shared(bytes) => bytes,
-            Self::Owned(bytes) => bytes,
-        }
-    }
-}
 fn hash(bytes: &[u8]) -> [u8; 16] {
     twox_hash::XxHash3_128::oneshot(bytes).to_le_bytes()
 }
@@ -63,7 +50,8 @@ pub struct Session {
     path: PathBuf,
     engine: [u8; 16],
     previous: Entries,
-    next: Mutex<BTreeMap<[u8; 16], Record>>,
+    next: Mutex<Entries>,
+    owned: Mutex<BTreeMap<[u8; 16], Arc<Vec<u8>>>>,
     retained: AtomicUsize,
     lookups: AtomicUsize,
     hits: AtomicUsize,
@@ -181,6 +169,7 @@ impl Session {
             engine,
             previous,
             next: Mutex::default(),
+            owned: Mutex::default(),
             retained: AtomicUsize::new(0),
             lookups: AtomicUsize::new(0),
             hits: AtomicUsize::new(0),
@@ -287,9 +276,6 @@ impl Session {
         self.record(key, &bytes);
     }
     fn keep(&self, key: [u8; 16], bytes: Arc<[u8]>) {
-        self.keep_record(key, Record::Shared(bytes));
-    }
-    fn keep_record(&self, key: [u8; 16], bytes: Record) {
         if bytes.is_empty() {
             return;
         }
@@ -323,7 +309,18 @@ impl Session {
             bytes.shrink_to_fit();
         }
         let bytes = Arc::new(bytes);
-        self.keep_record(key, Record::Owned(bytes.clone()));
+        let next = self.next.lock().unwrap_or_else(|e| e.into_inner());
+        let mut owned = self.owned.lock().unwrap_or_else(|e| e.into_inner());
+        let size = bytes.len().saturating_add(24);
+        let total = self.retained.load(Ordering::Relaxed);
+        if !bytes.is_empty()
+            && !next.contains_key(&key)
+            && !owned.contains_key(&key)
+            && size <= LIMIT.saturating_sub(total).saturating_sub(40)
+        {
+            self.retained.store(total + size, Ordering::Relaxed);
+            owned.insert(key, bytes.clone());
+        }
         bytes
     }
     pub fn save(&self) {
@@ -333,7 +330,13 @@ impl Session {
     pub fn save_current(&self) {
         use std::io::{Error, ErrorKind, IoSlice, Write};
         use twox_hash::xxhash3_128::{DEFAULT_SECRET_LENGTH, RawHasher, SecretBuffer};
-        let next = self.next.lock().unwrap_or_else(|e| e.into_inner());
+        let shared = self.next.lock().unwrap_or_else(|e| e.into_inner());
+        let owned = self.owned.lock().unwrap_or_else(|e| e.into_inner());
+        let next: BTreeMap<_, &[u8]> = owned
+            .iter()
+            .map(|(key, bytes)| (*key, bytes.as_slice()))
+            .chain(shared.iter().map(|(key, bytes)| (*key, bytes.as_ref())))
+            .collect();
         let secret = SecretBuffer::with_seed(0, [0; DEFAULT_SECRET_LENGTH])
             .expect("fixed default secret length");
         let mut digest = RawHasher::new(secret);
@@ -386,6 +389,11 @@ impl Session {
     }
     fn save_retaining_previous(&self, retain_previous: bool) {
         let mut next = self.next.lock().unwrap_or_else(|e| e.into_inner());
+        let owned = self.owned.lock().unwrap_or_else(|e| e.into_inner());
+        for (key, bytes) in owned.iter() {
+            next.entry(*key)
+                .or_insert_with(|| Arc::from(bytes.as_slice()));
+        }
         let mut size = next
             .values()
             .map(|bytes| bytes.len().saturating_add(24))
@@ -396,7 +404,7 @@ impl Session {
                 && bytes.len().saturating_add(24) <= LIMIT.saturating_sub(size).saturating_sub(40)
             {
                 size += bytes.len() + 24;
-                next.insert(*key, Record::Shared(bytes.clone()));
+                next.insert(*key, bytes.clone());
             }
         }
         self.retained.store(size, Ordering::Relaxed);
