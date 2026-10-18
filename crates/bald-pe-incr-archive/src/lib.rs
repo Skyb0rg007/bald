@@ -9,8 +9,8 @@ pub fn member_key(name: &str) -> u64 {
     twox_hash::XxHash3_128::oneshot(name.as_bytes()) as u64
 }
 
-/// An archive's imports-and-bitcode digest, and its symbol index as
-/// (member key, digest of the names it defines), sorted by member.
+/// An archive's imports/bitcode/duplicate-provider-order digest, and its index
+/// as (member key, digest of the names it defines), in archive member order.
 pub type Selection = ([u8; 16], Vec<(u64, u64)>);
 
 /// An archive's digest (`bald_pe_incremental::incremental::archive_digest_of`)
@@ -22,6 +22,18 @@ pub type Selection = ([u8; 16], Vec<(u64, u64)>);
 pub fn digest_and_selection(
     archive: &bald_coff_archive::Archive<'_>,
 ) -> (Option<[u8; 16]>, Option<Selection>) {
+    prove::<true>(archive)
+}
+
+/// The complete index/import/bitcode digest, without allocating selection
+/// metadata. Body-only archive edits need no more detailed proof.
+pub fn digest(archive: &bald_coff_archive::Archive<'_>) -> Option<[u8; 16]> {
+    prove::<false>(archive).0
+}
+
+fn prove<const SELECT: bool>(
+    archive: &bald_coff_archive::Archive<'_>,
+) -> (Option<[u8; 16]>, Option<Selection>) {
     use bald_coff_archive::Member;
     use twox_hash::XxHash3_128;
     let has_objects = archive
@@ -29,20 +41,46 @@ pub fn digest_and_selection(
         .iter()
         .any(|(_, member)| matches!(member, Member::Coff(_)));
     let mut digest = (!(archive.index.is_empty() && has_objects)).then(XxHash3_128::new);
-    let mut by_member: Option<Vec<Option<XxHash3_128>>> = (!archive
-        .members
-        .iter()
-        .any(|(_, member)| matches!(member, Member::Thin(_))))
+    let mut by_member: Option<Vec<Option<XxHash3_128>>> = (SELECT
+        && !archive
+            .members
+            .iter()
+            .any(|(_, member)| matches!(member, Member::Thin(_))))
     .then(|| (0..archive.members.len()).map(|_| None).collect());
     let length = |len: usize| (len as u64).to_le_bytes();
+    let mut rest = XxHash3_128::new();
+    // Index order chooses the first provider even if physical member order
+    // stays fixed. Unique names may come and go independently; only duplicate
+    // provider chains are an additional selection dependency.
+    let mut first = rustc_hash::FxHashMap::with_capacity_and_hasher(
+        if SELECT { archive.index.len() } else { 0 },
+        Default::default(),
+    );
+    let mut location = None;
     for &(symbol, offset) in &archive.index {
-        let Ok(at) = archive
-            .members
-            .binary_search_by_key(&offset, |(offset, _)| *offset)
-        else {
-            return (None, None);
+        // Compiler archives group many symbols per member. Reuse that
+        // lookup while still accepting arbitrary index order.
+        let at = match location {
+            Some((previous, at)) if previous == offset => at,
+            _ => {
+                let Ok(at) = archive.members.binary_search_by_key(&offset, |m| m.0) else {
+                    return (None, None);
+                };
+                location = Some((offset, at));
+                at
+            }
         };
         let name = archive.names.get(at).map_or("", |name| name.as_ref());
+        if SELECT {
+            let previous = first.entry(symbol).or_insert(name);
+            if *previous != name {
+                rest.write(&[0]);
+                for bytes in [symbol, previous.as_bytes(), name.as_bytes()] {
+                    rest.write(&length(bytes.len()));
+                    rest.write(bytes);
+                }
+            }
+        }
         if let Some(digest) = &mut digest {
             digest.write(&length(symbol.len()));
             digest.write(symbol);
@@ -66,7 +104,6 @@ pub fn digest_and_selection(
     }
     // What a link reads of members it has no object for: import records
     // and bitcode.
-    let mut rest = XxHash3_128::new();
     for (_, member) in &archive.members {
         let body = match member {
             Member::Import(body) => body,
@@ -78,13 +115,18 @@ pub fn digest_and_selection(
             }
             _ => continue,
         };
-        for hasher in digest.iter_mut().chain([&mut rest]) {
-            hasher.write(&length(body.len()));
-            hasher.write(body);
+        if let Some(digest) = &mut digest {
+            digest.write(&length(body.len()));
+            digest.write(body);
+        }
+        if SELECT {
+            rest.write(&[1]);
+            rest.write(&length(body.len()));
+            rest.write(body);
         }
     }
     let selection = by_member.map(|by_member| {
-        let mut members: Vec<(u64, u64)> = by_member
+        let members: Vec<(u64, u64)> = by_member
             .iter()
             .enumerate()
             .filter_map(|(at, names)| {
@@ -94,7 +136,6 @@ pub fn digest_and_selection(
                 ))
             })
             .collect();
-        members.sort_unstable();
         (rest.finish_128().to_le_bytes(), members)
     });
     (
@@ -248,6 +289,25 @@ mod tests {
         // An archive without an index (a Rust facade crate's rlib) offers a
         // link nothing: its selection is empty.
         let mut rest = Vec::new();
+        for (i, &(symbol, offset)) in archive.index.iter().enumerate() {
+            let first = archive.index[..i].iter().find(|&&(name, _)| name == symbol);
+            if let Some(&(_, previous)) = first {
+                let name_at = |offset| {
+                    let at = archive
+                        .members
+                        .binary_search_by_key(&offset, |m| m.0)
+                        .unwrap();
+                    archive.names[at].as_bytes()
+                };
+                if name_at(previous) != name_at(offset) {
+                    rest.push(0);
+                    for bytes in [symbol, name_at(previous), name_at(offset)] {
+                        rest.extend_from_slice(&(bytes.len() as u64).to_le_bytes());
+                        rest.extend_from_slice(bytes);
+                    }
+                }
+            }
+        }
         for (_, member) in &archive.members {
             let body = match member {
                 bald_coff_archive::Member::Import(body) => body,
@@ -260,6 +320,7 @@ mod tests {
                 bald_coff_archive::Member::Thin(_) => return None,
                 _ => continue,
             };
+            rest.push(1);
             rest.extend_from_slice(&(body.len() as u64).to_le_bytes());
             rest.extend_from_slice(body);
         }
@@ -276,7 +337,7 @@ mod tests {
             entries.push((at, symbol));
         }
         entries.sort_by_key(|entry| entry.0);
-        let mut members: Vec<(u64, u64)> = entries
+        let members: Vec<(u64, u64)> = entries
             .chunk_by(|a, b| a.0 == b.0)
             .map(|group| {
                 let mut names = Vec::new();
@@ -290,7 +351,6 @@ mod tests {
                 )
             })
             .collect();
-        members.sort_unstable();
         Some((
             twox_hash::XxHash3_128::oneshot(&rest).to_le_bytes(),
             members,
@@ -340,6 +400,7 @@ mod tests {
         let archive = bald_coff_archive::Archive::parse(&data).unwrap();
         assert!(!archive.index.is_empty());
         let (digest, selection) = digest_and_selection(&archive);
+        assert_eq!(super::digest(&archive), digest);
         assert_eq!(
             digest,
             bald_pe_incremental::incremental::archive_digest_of(&archive)

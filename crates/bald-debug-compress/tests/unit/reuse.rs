@@ -79,19 +79,33 @@ fn edits_growth_shrinkage_and_algorithm_switches_preserve_streams() {
 fn repeated_edits_keep_only_the_current_compression_payloads() {
     let temp = tempfile::tempdir().unwrap();
     let mut data = payload((1 << 20) + 113);
+    let mut keys = Vec::new();
     for step in 0..12 {
         data[17] = step;
         let cache = open(temp.path());
+        let session = cache.session.get().unwrap().as_ref().unwrap();
+        if let Some((&current, discarded)) = keys.split_last() {
+            assert!(
+                session.retained(current).is_some()
+                    || session.retained(Cache::reference_key(current)).is_some()
+            );
+            for &key in discarded {
+                assert!(session.retained(key).is_none());
+                assert!(session.retained(Cache::reference_key(key)).is_none());
+            }
+        }
+        keys.push(Cache::zstd_key(&data[..crate::SHARD]));
         let stream = cache.zstd(&data);
         assert_eq!(stream, crate::zstd(&data));
         drop(cache);
         let bytes = std::fs::metadata(temp.path().join("cache.compression-test-reuse"))
             .unwrap()
             .len();
-        // Two keys, their lengths, and the sealed-store header, with margin.
+        // The indexed store may append between compactions. Bound physical
+        // history too, allowing index/footer overhead without fixing its ABI.
         assert!(
-            bytes <= stream.len() as u64 + 130,
-            "cache grew to {bytes} bytes"
+            bytes <= 2 * (stream.len() as u64 + 256),
+            "step {step}: cache grew to {bytes} bytes"
         );
     }
 }

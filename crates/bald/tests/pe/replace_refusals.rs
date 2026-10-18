@@ -732,7 +732,13 @@ fn weak_aliases_of_a_member_moved_by_the_same_patch_link_in_full() {
         "int g(int x){__asm__ volatile(\".fill 8192,1,0x90\"); return x+2;}",
         "int k(int x){return x+5;} __attribute__((weak)) int g(int x){return 100;}",
     );
-    assert_full(&link(&t, &inputs), "alias", "gives `g` a weak alias");
+    // The added provider changes the index proof, so selection now declines
+    // before either member moves or the weak-alias ownership check runs.
+    assert_full(
+        &link(&t, &inputs),
+        "alias",
+        "may now select different members",
+    );
 }
 
 /// lld-link warns of each object that imports a symbol the link defines

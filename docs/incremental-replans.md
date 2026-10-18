@@ -178,6 +178,14 @@ function signatures are checked against current recursive types before reuse.
 Wasm archive linking metadata excludes data offsets, sizes and alignments while
 preserving symbol precedence, segment identity, constructors and COMDAT facts.
 
+Localized Mach-O and PE patches also prove retained archive-member order.
+Reordering members can change lazy providers, weak winners or initializer order
+even when every member's bytes are unchanged. A new Mach-O provider that
+competes with an existing definition replans selection. PE separately proves
+duplicate-provider priority in the archive index, which can change without
+moving any member. Independent additions and ordinary body edits still patch;
+an unchanged complete PE index digest skips the detailed selection proof.
+
 Relocation proofs follow the fields their forms consume. Wasm direct calls do
 not observe data placement, merge options or the TLS base; TLS and threaded
 debug forms still prove their actual environment. PE ARM64 page-relative and

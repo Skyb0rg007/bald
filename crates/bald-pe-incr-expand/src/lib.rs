@@ -49,8 +49,11 @@ pub fn changed_objects<'d, D: AsRef<[u8]>>(
         }
         let archive = bald_coff_archive::Archive::parse(data)
             .map_err(|_| format!("{path} is no longer a readable archive"))?;
-        let (new_digest, new_selection) = bald_pe_incr_archive::digest_and_selection(&archive);
+        // Ordinary body edits preserve the complete index digest. Only an
+        // index edit needs the more detailed member/order proof.
+        let new_digest = bald_pe_incr_archive::digest(&archive);
         if new_digest != Some(*digest) {
+            let (_, new_selection) = bald_pe_incr_archive::digest_and_selection(&archive);
             match state.indexes.iter().find(|(recorded, ..)| recorded == path) {
                 Some((_, rest, index)) => {
                     let (members, selection) = new_selection
@@ -201,32 +204,31 @@ fn index_changes(
     if new_rest != *rest {
         return None;
     }
-    let (mut old, mut new) = (index.iter().peekable(), new_index.iter().peekable());
+    let old: rustc_hash::FxHashMap<_, _> = index.iter().copied().collect();
+    let new: rustc_hash::FxHashMap<_, _> = new_index.iter().copied().collect();
+    // Added/removed members do not renumber this proof. Retained members
+    // must keep their relative order: it affects selection and ordered data
+    // such as initializer lists, even when every member's bytes are equal.
+    if !index
+        .iter()
+        .filter(|(key, _)| new.contains_key(key))
+        .map(|m| m.0)
+        .eq(new_index
+            .iter()
+            .filter(|(key, _)| old.contains_key(key))
+            .map(|m| m.0))
+    {
+        return None;
+    }
     let mut members = rustc_hash::FxHashSet::default();
-    loop {
-        match (old.peek(), new.peek()) {
-            (None, None) => break,
-            (Some(a), Some(b)) if a == b => {
-                old.next();
-                new.next();
-            }
-            (Some(a), Some(b)) if a.0 == b.0 => {
-                members.insert(a.0);
-                old.next();
-                new.next();
-            }
-            (Some(a), Some(b)) if a.0 < b.0 => {
-                members.insert(a.0);
-                old.next();
-            }
-            (Some(a), None) => {
-                members.insert(a.0);
-                old.next();
-            }
-            (_, Some(b)) => {
-                members.insert(b.0);
-                new.next();
-            }
+    for (&key, &digest) in &old {
+        if new.get(&key) != Some(&digest) {
+            members.insert(key);
+        }
+    }
+    for &key in new.keys() {
+        if !old.contains_key(&key) {
+            members.insert(key);
         }
     }
     Some((members, (new_rest, new_index)))
