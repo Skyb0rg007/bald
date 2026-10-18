@@ -118,6 +118,8 @@ const _: [(); 16] = [(); std::mem::size_of::<EffectiveDynamic>()];
 pub struct DynamicSelection {
     pub used_dsos: FxHashSet<DsoId>,
     pub dso_identities: Vec<DsoId>,
+    /// Direct loader scope in resolution order, with duplicate identities removed.
+    pub retained_dsos: Vec<DsoId>,
     pub participating_naked: Vec<GlobalId>,
     pub effective_dynamic: FxHashMap<GlobalId, EffectiveDynamic>,
 }
@@ -182,6 +184,7 @@ pub fn select_dynamic_inputs<'link>(
     Ok(DynamicSelection {
         used_dsos,
         dso_identities,
+        retained_dsos: loader_scope.retained_dsos,
         participating_naked: loader_scope.participating_naked,
         effective_dynamic,
     })

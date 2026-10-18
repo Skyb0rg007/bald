@@ -11,6 +11,7 @@ use bald_resolve_types::Resolution;
 
 pub struct DynamicInputs {
     pub exports: Vec<GlobalId>,
+    pub dso_name_globals: Vec<Option<GlobalId>>,
     /// Where `exports` turns to what only a shared library asked for.
     pub library_exports: usize,
     pub export_node: bald_version_script::ExportNodes,
@@ -49,6 +50,7 @@ pub fn collect(
     };
     let ScanPre {
         exports,
+        dso_name_globals,
         library_exports,
         export_node,
         explicit_ver,
@@ -118,6 +120,7 @@ pub fn collect(
 
     Ok(DynamicInputs {
         exports,
+        dso_name_globals,
         library_exports,
         export_node,
         explicit_ver,
