@@ -1,0 +1,8 @@
+{
+  "name": "bald-code-analysis",
+  "private": true,
+  "description": "Pinned native duplicate-code scanner",
+  "devDependencies": {
+    "jscpd": "5.4.1"
+  }
+}
