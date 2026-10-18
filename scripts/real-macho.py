@@ -431,6 +431,12 @@ int main(void) {
     return t
 
 
+def apple_tool(name):
+    return subprocess.run(
+        ["xcrun", "--find", name], capture_output=True, text=True, check=True
+    ).stdout.strip()
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--keep", action="store_true")
@@ -458,18 +464,9 @@ def main():
         ["sw_vers", "-productVersion"], capture_output=True, text=True, check=True
     ).stdout.strip()
     native_macos_min = native_macos_version.split(".", 1)[0] + ".0"
-    apple_ld = subprocess.run(
-        ["xcrun", "--find", "ld"], capture_output=True, text=True, check=True
-    ).stdout.strip()
-    apple_clang = subprocess.run(
-        ["xcrun", "--find", "clang"], capture_output=True, text=True, check=True
-    ).stdout.strip()
-    apple_clangxx = subprocess.run(
-        ["xcrun", "--find", "clang++"], capture_output=True, text=True, check=True
-    ).stdout.strip()
-    apple_swiftc = subprocess.run(
-        ["xcrun", "--find", "swiftc"], capture_output=True, text=True, check=True
-    ).stdout.strip()
+    apple_ld, apple_clang, apple_clangxx, apple_swiftc = map(
+        apple_tool, ("ld", "clang", "clang++", "swiftc")
+    )
 
     work = tempfile.mkdtemp(prefix="bald-realmacho-")
     module_cache = os.path.join(work, "module-cache")

@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import subprocess
 import tempfile
+from wasm_dylink_support import prepare_tools
 
 p=argparse.ArgumentParser(description=__doc__)
 p.add_argument('--sdk',required=True,type=Path)
@@ -15,14 +16,9 @@ p.add_argument('--symbolic',action='store_true')
 p.add_argument('--dependency',action='store_true')
 a=p.parse_args()
 sdk,linker=a.sdk.resolve(),a.linker.resolve()
-env=dict(os.environ,EMCC_CORES='2',RAYON_NUM_THREADS='2',EMCC_SKIP_SANITY_CHECK='1')
-if a.partial:
-    env['BALD_REAL_LINKER']=str(linker)
-    linker=Path(__file__).with_name('wasm-partial-driver.py').resolve()
 with tempfile.TemporaryDirectory(prefix='bald-dylink-tls-') as tmp:
-    d=Path(tmp);tools=d/'llvm';tools.mkdir()
-    for tool in (sdk/'upstream/bin').iterdir():
-        (tools/tool.name).symlink_to(linker if tool.name=='wasm-ld' else tool)
+    d=Path(tmp)
+    tools,env=prepare_tools(d,sdk,linker,partial=a.partial)
     (d/'side.c').write_text('''
 _Thread_local volatile int value=42;
 _Thread_local volatile int zero __attribute__((aligned(64)));
