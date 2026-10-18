@@ -22,6 +22,8 @@ pub struct Split {
     pub all: bool,
     /// Only atoms something live reaches are kept (`-dead_strip`).
     pub dead_strip: bool,
+    /// Public definitions root dylibs and bundles, including newly added names.
+    pub keep_all_globals: bool,
     /// The image exports weak names (MH_WEAK_DEFINES), which another
     /// image may have coalesced with: they keep their address.
     pub weak_exports: bool,
@@ -115,8 +117,8 @@ pub fn parse(changed: &[Changed]) -> Result<Vec<MachoObject<'static>>, Refusal> 
 
 /// `old_bytes(address, len)` reads the image as it is; `new_imports` are
 /// the dylib ordinals of names the image does not import yet; `linker_held`
-/// says whether the image's own tables name a global's address (its entry
-/// point, its `-init`), which a patch does not rewrite.
+/// identifies address consumers in image metadata; `required` identifies
+/// names that must remain defined, whose values may still change.
 #[expect(clippy::too_many_arguments)]
 pub fn prepare(
     arch: bald_macho_core::Arch,
@@ -127,7 +129,8 @@ pub fn prepare(
     old_bytes: &dyn Fn(u64, usize) -> Option<Vec<u8>>,
     new_imports: &FxHashMap<String, i64>,
     removed: &[usize],
-    linker_held: &dyn Fn(&str) -> bool,
+    linker_held: &(dyn Fn(&str) -> bool + Sync),
+    required: &(dyn Fn(&str) -> bool + Sync),
 ) -> Result<Mini, Refusal> {
     let mut objects = parsed;
     if objects
@@ -298,9 +301,9 @@ pub fn prepare(
     }
     for index in old_all.iter().flat_map(|&object| state.defines(object)) {
         let global = state.global_at(index);
-        if !defined.contains(&index) && used(index) {
+        if !defined.contains(&index) && (used(index) || required(global.name)) {
             return fail(format!(
-                "{} is no longer defined, and other objects use it",
+                "{} is no longer defined, and retained consumers require it",
                 global.name
             ));
         }
@@ -416,14 +419,20 @@ pub fn prepare(
     let mut live = live_atoms(
         &objects,
         &globals,
+        &names,
         &object_names,
         &symbols_by_atom,
         &keys,
         &dropped,
-        &|name| global_of(name).is_some_and(|global| global.addr != 0),
+        &|name| {
+            global_of(name).is_some_and(|global| global.addr != 0)
+                || std::str::from_utf8(names.get(name)).is_ok_and(required)
+        },
         state,
         &old,
         split.dead_strip,
+        split.keep_all_globals,
+        &weak.chosen,
     );
     // Each object keeps the frames of its live functions, as the full link
     // keeps them; its pruned `__eh_frame` is then live if anything is left.

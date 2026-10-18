@@ -138,9 +138,14 @@ By name bytes, since name IDs are per link:
    import no object uses (a full link drops it, and a patch would keep its
    binds and undefined symbol); the state counts each import's users for
    that.
-3. Liveness within the changed objects: roots are their atoms that were
-   live, plus atoms an unchanged object references; follow their
-   relocations. A reference to an atom the image does not hold falls back.
+3. Liveness within the changed objects uses the full link's current root
+   and dependency rules, including new exports, `no_dead_strip` annotations,
+   unwind dependencies and `live_support` sections. Previously live atoms
+   and names retained consumers require remain roots too. A required name
+   (`-init`, `-u`, an alias target or the entry) disappearing links in full,
+   so the full linker resolves it again or reports the missing definition.
+   A new definition changing which entry candidate wins also links in full.
+   A reference to an atom the image does not hold falls back.
 4. Place each atom in its old slot if it fits, else at its section's
    reserve cursor. An atom's old slot is the one where a name it defines
    was, even in another changed object when the compiler moved the name

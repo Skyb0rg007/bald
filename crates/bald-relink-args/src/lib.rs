@@ -182,6 +182,19 @@ pub fn argument_hashes<'a>(
         stable: stable ^ aux_hash,
         churn: churn ^ aux_hash,
     };
+    // A null link keeps the existing mode, whereas a full link creates it
+    // under this process's mask. Startup already read and cached the mask.
+    #[cfg(unix)]
+    for byte in bald_output_stage::umask().to_le_bytes() {
+        for key in [
+            &mut hashes.strict,
+            &mut hashes.rename,
+            &mut hashes.stable,
+            &mut hashes.churn,
+        ] {
+            hash_byte(key, byte);
+        }
+    }
     if !stable_names {
         (hashes.stable, hashes.churn) = (0, 0);
     }

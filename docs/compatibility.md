@@ -1242,7 +1242,9 @@ their own sections below.
   mtime within the same clock tick as the link's last write, usually a
   millisecond, still matches; bald does not wait the tick out on every
   link to close that window) and
-  stops. On a filesystem with coarse timestamps (FAT's two seconds, whole
+  stops. On Unix, the process umask is part of the command identity, so a
+  changed mask creates a new output with the current permissions.
+  On a filesystem with coarse timestamps (FAT's two seconds, whole
   seconds on HFS+, ext4 with 128-byte inodes and many FUSE mounts, told by
   the trailing zeros of the output's times), a same-size edit later in the
   second the output was recorded in moves none of them, so there the cache

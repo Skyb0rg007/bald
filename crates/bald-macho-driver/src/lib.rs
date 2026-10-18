@@ -242,13 +242,17 @@ fn link_inner(
             }
             #[cfg(unix)]
             ForeignVerdict::Changed(changes) => {
-                // An empty entry names `_main`, as ld64 has it.
-                let entry = (!shared && !macho_args.bundle).then_some(if entry.is_empty() {
-                    "_main"
-                } else {
-                    entry
-                });
-                let held: Vec<&str> = entry.into_iter().chain(init).collect();
+                let entry = (!shared && !macho_args.bundle).then_some(entry);
+                let entries = entry
+                    .map(bald_macho_core::entry_candidates)
+                    .unwrap_or_default();
+                let required: Vec<&str> = entries
+                    .iter()
+                    .map(String::as_str)
+                    .chain(init)
+                    .chain(undefined.iter().map(String::as_str))
+                    .chain(macho_args.aliases.iter().map(|(real, _)| real.as_str()))
+                    .collect();
                 let patched = if incremental && map_file.is_none() {
                     bald_macho_incr::patch::patch(
                         &bald_macho_incr::patch::PatchRequest {
@@ -260,6 +264,7 @@ fn link_inner(
                                 // An incremental link splits every symbol.
                                 all: true,
                                 dead_strip: macho_args.dead_strip,
+                                keep_all_globals: shared || macho_args.bundle,
                                 weak_exports: false,
                                 binds_to_weak: false,
                             },
@@ -277,7 +282,7 @@ fn link_inner(
                                 syslibroot: &macho_args.syslibroot,
                                 overrides: &macho_args.dylib_files,
                             },
-                            held: &held,
+                            required: &required,
                             entry,
                             init,
                         },

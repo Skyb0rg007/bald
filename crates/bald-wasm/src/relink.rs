@@ -51,6 +51,8 @@ fn args_hash(argv: &[&str]) -> u64 {
         }
     };
     mix(b"wasm\0");
+    #[cfg(unix)]
+    mix(&bald_output_stage::umask().to_le_bytes());
     for arg in argv {
         mix(arg.as_bytes());
         mix(&[0]);

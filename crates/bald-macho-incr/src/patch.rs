@@ -24,9 +24,9 @@ pub struct PatchRequest<'a, 'link, 'cache> {
     pub symbols: SymbolOptions<'a>,
     pub dylibs: bald_macho_incr_imports::DylibSearch<'a>,
     pub no_weak_imports: bool,
-    /// Names whose address the image's own tables hold: its entry point
-    /// and `-init` function.
-    pub held: &'a [&'a str],
+    /// Names command-line roots require to remain defined. Their values may
+    /// change when no retained address consumer prevents it.
+    pub required: &'a [&'a str],
     pub entry: Option<&'a str>,
     pub init: Option<&'a str>,
 }
@@ -80,6 +80,24 @@ pub fn patch(
     if uuid != snapshot.uuid {
         return Err("the patch snapshot describes another image".into());
     }
+    // Use the same candidate spelling and order as the full writer. The
+    // command may name `foo` while the selected symbol is `_foo`.
+    let entry = request
+        .entry
+        .map(|name| {
+            bald_macho_core::entry_candidates(name)
+                .into_iter()
+                .find(|name| {
+                    state.global(name).is_some_and(|g| {
+                        g.addr != 0 || g.flags & bald_macho_incr_state::GlobalState::ABSOLUTE != 0
+                    })
+                })
+                .ok_or("the recorded entry definition is missing")
+        })
+        .transpose()?;
+    let roots = crate::roots::Roots::new(request.symbols.aliases, request.required);
+    let entry_target = entry.as_deref().map(|name| roots.target(name));
+    let init_target = request.init.map(|name| roots.target(name));
     phase("patch-load");
     let Changes {
         objects: mut changed,
@@ -186,7 +204,8 @@ pub fn patch(
             &old_bytes,
             &new_imports,
             &removed,
-            &|name| request.held.contains(&name),
+            &|name| entry_target == Some(name) || init_target == Some(name),
+            &|name| roots.requires(name),
         ) {
             Ok(mini) => break mini,
             Err(bald_macho_incr_place::place::Refusal::Fail(reason)) => return Err(reason),
@@ -273,6 +292,20 @@ pub fn patch(
         .into());
     }
     bald_macho_incr_objc::prepare(&mut mini, &state, &new_imports)?;
+    if let Some((requested, selected)) = request.entry.zip(entry.as_deref()) {
+        for name in bald_macho_core::entry_candidates(requested) {
+            if name == selected {
+                break;
+            }
+            if mini
+                .names
+                .find(name.as_bytes())
+                .is_some_and(|name| mini.globals.contains_key(&name))
+            {
+                return Err("a newly defined symbol changes entry-point selection".into());
+            }
+        }
+    }
     let added_optional = if !new_imports.is_empty() {
         bald_macho_incr_imports::policy::prepare(
             (request.context, &request.dylibs, &flat_providers),
@@ -362,8 +395,8 @@ pub fn patch(
         &image,
         &file,
         &mut relocated,
-        request.entry,
-        request.init,
+        entry_target,
+        init_target,
     )?;
     replaced_fixups.extend(
         slots

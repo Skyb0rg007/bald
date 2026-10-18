@@ -18,6 +18,10 @@ pub struct Definitions {
 }
 
 impl Definitions {
+    pub fn from_selected(targets: Vec<Option<(AtomId, bool)>>) -> Self {
+        Self { targets }
+    }
+
     fn push(&mut self, name: usize, atom: AtomId, weak: bool) {
         match self.targets[name] {
             None => self.targets[name] = Some((atom, weak)),

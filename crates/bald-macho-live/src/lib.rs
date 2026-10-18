@@ -111,6 +111,66 @@ pub fn compute_reusing(
 fn not_taken(names: usize) -> Vec<AtomicBool> {
     (0..names).map(|_| AtomicBool::new(false)).collect()
 }
+
+/// Reachability for a localized patch: use the current root and edge rules,
+/// with resolution's selected definitions and the image's retained roots.
+pub fn compute_selected(
+    objects: &[MachoObject],
+    names: &NameTable,
+    object_names: &ObjectNames,
+    selected: Vec<Option<(AtomId, bool)>>,
+    retained_roots: Vec<AtomId>,
+    keep_all_globals: bool,
+    external_live: impl Fn(bald_macho_names::NameId) -> bool,
+) -> LiveSections {
+    // The patch already resolved original object order and weak winners.
+    // Take its table directly instead of scanning and allocating it again.
+    let definitions = graph::Definitions::from_selected(selected);
+    let mut roots = roots::collect(
+        objects,
+        &[],
+        keep_all_globals,
+        &definitions,
+        names,
+        object_names,
+    );
+    roots.extend(retained_roots);
+    // A localized link has no atom for an unchanged external definition.
+    // Such an edge still activates a live_support contribution.
+    for atom in roots::live_support(objects) {
+        if objects[atom.object().index()].sections[atom.section().index()]
+            .relocs
+            .iter()
+            .any(|r| {
+                r.is_extern()
+                    && objects[atom.object().index()]
+                        .symbols
+                        .get(r.symbolnum() as usize)
+                        .is_some()
+                    && external_live(object_names.get(
+                        bald_macho_ids::InputSymbolId::from_indices_unchecked(
+                            atom.object().index(),
+                            r.symbolnum() as usize,
+                        ),
+                    ))
+            })
+        {
+            roots.push(atom);
+        }
+    }
+    let taken = not_taken(names.len());
+    reachable(
+        objects,
+        object_names,
+        &graph::Taken {
+            definitions: &definitions,
+            taken: Some(&taken),
+        },
+        &graph::unwind_edges(objects),
+        roots,
+        false,
+    )
+}
 /// Everything reachable from `roots`, a level at a time. The set does not
 /// depend on the order atoms are visited in, so each level's atoms find
 /// their dependencies in parallel, claiming atoms and names atomically.

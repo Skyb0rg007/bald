@@ -5040,6 +5040,7 @@ dependencies = [
  "bald-macho-ids",
  "bald-macho-incr-state",
  "bald-macho-input",
+ "bald-macho-live",
  "bald-macho-names",
  "bald-macho-types",
  "rayon",
@@ -8988,6 +8989,7 @@ name = "bald-relink-args"
 version = "0.1.0"
 dependencies = [
  "bald-input-name",
+ "bald-output-stage",
 ]
 
 [[package]]
@@ -10125,6 +10127,7 @@ dependencies = [
  "bald-loader-host",
  "bald-lto-build",
  "bald-output-io",
+ "bald-output-stage",
  "bald-relink-artifact",
  "bald-relink-reuse",
  "bald-reproduce",

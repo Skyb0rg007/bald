@@ -7,11 +7,10 @@ pub mod placement;
 pub mod weak;
 
 use bald_macho_core::Def;
-use bald_macho_ids::InputSectionId;
+use bald_macho_ids::AtomId;
 use bald_macho_incr_state::{StateView, key};
 use bald_macho_input::MachoObject;
-use bald_macho_names::{NameId, ObjectNames};
-use bald_macho_types::ARM64_RELOC_ADDEND;
+use bald_macho_names::{NameId, NameTable, ObjectNames};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 /// Each atom's defined symbols, by index, in symbol-table order.
@@ -72,13 +71,12 @@ pub fn atom_keys(object: &MachoObject, symbols_by_atom: &[Vec<usize>]) -> Vec<u6
         .collect()
 }
 
-/// Which atoms of the changed objects are live: under dead stripping,
-/// those that were live before or define a name the image holds, and what
-/// they reach; else all of them.
+/// Current Mach-O reachability, seeded with the image's retained atoms.
 #[expect(clippy::too_many_arguments)]
 pub fn live_atoms(
     objects: &[MachoObject<'static>],
     globals: &FxHashMap<NameId, Def>,
+    names: &NameTable,
     object_names: &ObjectNames,
     symbols_by_atom: &[Vec<Vec<usize>>],
     keys: &[Vec<u64>],
@@ -87,161 +85,75 @@ pub fn live_atoms(
     state: &StateView<'_>,
     old: &[usize],
     dead_strip: bool,
+    keep_all_globals: bool,
+    weak: &FxHashSet<NameId>,
 ) -> Vec<Vec<bool>> {
-    // Weak copies that lost resolution are never placed.
-    let mut live: Vec<Vec<bool>> = (objects.iter().enumerate())
-        .map(|(object_index, object)| {
-            (0..object.sections.len())
-                .map(|atom| !dead_strip && !dropped.contains(&(object_index, atom)))
-                .collect()
-        })
-        .collect();
     if !dead_strip {
-        return live;
-    }
-    use rayon::prelude::*;
-    // Roots, per object: atoms that were live before or define a name the
-    // image holds.
-    let mut queues: Vec<Vec<usize>> = (objects.par_iter().enumerate())
-        .zip(live.par_iter_mut())
-        .map(|((object_index, object), live)| {
-            let old_keys: FxHashSet<u64> = state
-                .atoms(old[object_index])
-                .map(|atom| atom.key)
-                .collect();
-            let mut queue = Vec::new();
-            for atom_index in 0..object.sections.len() {
-                let symbols = &symbols_by_atom[object_index][atom_index];
-                // `holds(name)`: the image holds the name, so the atom stays.
-                let defines_held_name = (symbols.iter()).any(|&index| {
-                    object.symbols[index].is_ext()
-                        && holds(object_names.get(
-                            bald_macho_ids::InputSymbolId::from_indices_unchecked(
-                                object_index,
-                                index,
-                            ),
-                        ))
-                });
-                if (defines_held_name || old_keys.contains(&keys[object_index][atom_index]))
-                    && !dropped.contains(&(object_index, atom_index))
-                {
-                    live[atom_index] = true;
-                    queue.push(atom_index);
-                }
-            }
-            queue
-        })
-        .collect();
-    let lsda: Vec<FxHashMap<usize, Vec<usize>>> = objects.par_iter().map(lsda_edges).collect();
-    // Each object's walk runs on its own; what it reaches in other objects
-    // seeds their next walk, until nothing new is reached.
-    loop {
-        let reached: Vec<Vec<(usize, usize)>> = (objects.par_iter().enumerate())
-            .zip(live.par_iter_mut().zip(queues.par_iter_mut()))
-            .map(|((object_index, object), (live, queue))| {
-                let mut elsewhere = Vec::new();
-                let reach = |atom_index: usize, live: &mut Vec<bool>, queue: &mut Vec<usize>| {
-                    if let Some(flag) = live.get_mut(atom_index)
-                        && !*flag
-                        && !dropped.contains(&(object_index, atom_index))
-                    {
-                        *flag = true;
-                        queue.push(atom_index);
-                    }
-                };
-                while let Some(atom_index) = queue.pop() {
-                    for relocation in &object.sections[atom_index].relocs {
-                        if relocation.r_type() == ARM64_RELOC_ADDEND {
-                            continue;
-                        }
-                        if !relocation.is_extern() {
-                            if let Some(target) =
-                                InputSectionId::from_macho_ordinal(relocation.symbolnum())
-                            {
-                                reach(target.index(), live, queue);
-                            }
-                            continue;
-                        }
-                        let symbol_index = relocation.symbolnum() as usize;
-                        let Some(symbol) = object.symbols.get(symbol_index) else {
-                            continue;
-                        };
-                        // A weak copy reaches the copy resolution chose.
-                        if symbol.is_defined_sect() && !(symbol.is_weak_def() && symbol.is_ext()) {
-                            reach(object.sym_sect[symbol_index].index(), live, queue);
-                            continue;
-                        }
-                        let name = object_names.get(
-                            bald_macho_ids::InputSymbolId::from_indices_unchecked(
-                                object_index,
-                                symbol_index,
-                            ),
-                        );
-                        if let Some(Def::Section { obj, sect, .. }) = globals.get(&name) {
-                            if obj.index() == object_index {
-                                reach(sect.index(), live, queue);
-                            } else {
-                                elsewhere.push((obj.index(), sect.index()));
-                            }
-                        }
-                    }
-                    for &lsda_atom in lsda[object_index].get(&atom_index).into_iter().flatten() {
-                        reach(lsda_atom, live, queue);
-                    }
-                }
-                elsewhere
+        return objects
+            .iter()
+            .enumerate()
+            .map(|(oi, object)| {
+                (0..object.sections.len())
+                    .map(|ai| !dropped.contains(&(oi, ai)))
+                    .collect()
             })
             .collect();
-        let mut more = false;
-        for (object_index, atom_index) in reached.into_iter().flatten() {
-            if let Some(flag) = live
-                .get_mut(object_index)
-                .and_then(|atoms| atoms.get_mut(atom_index))
-                && !*flag
-                && !dropped.contains(&(object_index, atom_index))
-            {
-                *flag = true;
-                queues[object_index].push(atom_index);
-                more = true;
-            }
-        }
-        if !more {
-            return live;
+    }
+    let mut selected = vec![None; names.len()];
+    for (&name, &definition) in globals {
+        if let Def::Section { obj, sect, .. } = definition {
+            selected[name.index()] = Some((AtomId::new(obj, sect), weak.contains(&name)));
         }
     }
-}
-
-/// Each function atom's exception tables, from its `__compact_unwind`
-/// records.
-fn lsda_edges(object: &MachoObject<'static>) -> FxHashMap<usize, Vec<usize>> {
-    let mut edges: FxHashMap<usize, Vec<usize>> = FxHashMap::default();
-    for section in &object.sections {
-        if section.sectname != "__compact_unwind" {
-            continue;
-        }
-        let by_field: FxHashMap<i32, &bald_macho_types::RelocationInfo> = (section.relocs.iter())
-            .rev()
-            .map(|relocation| (relocation.r_address, relocation))
-            .collect();
-        let target = |field: i32| -> Option<usize> {
-            let relocation = by_field.get(&field)?;
-            if relocation.is_extern() {
-                let index = relocation.symbolnum() as usize;
-                object
-                    .symbols
-                    .get(index)?
-                    .is_defined_sect()
-                    .then(|| object.sym_sect[index].index())
-            } else {
-                InputSectionId::from_macho_ordinal(relocation.symbolnum())
-                    .map(InputSectionId::index)
+    use rayon::prelude::*;
+    let retained: Vec<Vec<AtomId>> = objects
+        .par_iter()
+        .enumerate()
+        .map(|(oi, object)| {
+            let mut roots = Vec::new();
+            let old_keys: FxHashSet<u64> = state.atoms(old[oi]).map(|atom| atom.key).collect();
+            for ai in 0..object.sections.len() {
+                let held = symbols_by_atom[oi][ai].iter().any(|&si| {
+                    object.symbols[si].is_ext()
+                        && holds(object_names.get(
+                            bald_macho_ids::InputSymbolId::from_indices_unchecked(oi, si),
+                        ))
+                });
+                if (held || old_keys.contains(&keys[oi][ai])) && !dropped.contains(&(oi, ai)) {
+                    roots.push(AtomId::from_indices_unchecked(oi, ai));
+                }
             }
-        };
-        for record in 0..(section.size / 32) as i32 {
-            if let (Some(function), Some(lsda)) = (target(record * 32), target(record * 32 + 24)) {
-                edges.entry(function).or_default().push(lsda);
-            }
-        }
-    }
-    edges
+            roots
+        })
+        .collect();
+    let live = bald_macho_live::compute_selected(
+        objects,
+        names,
+        object_names,
+        selected,
+        retained.into_iter().flatten().collect(),
+        keep_all_globals,
+        |name| {
+            matches!(globals.get(&name), Some(Def::Common { addr }) if *addr != 0)
+                && std::str::from_utf8(names.get(name))
+                    .ok()
+                    .and_then(|name| state.global(name))
+                    .is_some_and(|g| {
+                        g.definer != u32::MAX
+                            && g.flags
+                                & (bald_macho_incr_state::GlobalState::ABSOLUTE
+                                    | bald_macho_incr_state::GlobalState::COMMON)
+                                == 0
+                    })
+        },
+    );
+    objects
+        .iter()
+        .enumerate()
+        .map(|(oi, object)| {
+            (0..object.sections.len())
+                .map(|ai| live.sections[oi][ai] && !dropped.contains(&(oi, ai)))
+                .collect()
+        })
+        .collect()
 }

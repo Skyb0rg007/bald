@@ -64,6 +64,7 @@ bald-llvm-lto = { path = "../bald-llvm-lto" }
 bald-response = { path = "../bald-response" }
 bald-reproduce = { path = "../bald-reproduce" }
 bald-output-io = { path = "../bald-output-io" }
+bald-output-stage = { path = "../bald-output-stage" }
 tempfile.workspace = true
 bald-timing = { path = "../bald-timing" }
 

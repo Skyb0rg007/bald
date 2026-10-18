@@ -5,6 +5,7 @@ edition.workspace = true
 
 [dependencies]
 bald-input-name = { path = "../bald-input-name" }
+bald-output-stage = { path = "../bald-output-stage" }
 
 [lints]
 workspace = true
