@@ -28,6 +28,12 @@ class OrderedGroups(unittest.TestCase):
     def test_callback_only_growth_preserves_tls_geometry(self):
         self.exercise('callbacks')
 
+    def test_bss_callback_array_can_gain_initialized_pointers(self):
+        self.exercise('bss-callbacks')
+
+    def test_bss_callback_array_updates_pdb_section_headers(self):
+        self.exercise('bss-callbacks', artifact='pdb')
+
     def test_body_only_edits_reuse_ordered_geometry(self):
         self.exercise('body')
 
@@ -121,6 +127,11 @@ class OrderedGroups(unittest.TestCase):
                     if kind=='new-callbacks' and stage==0:
                         text=re.sub(r'\.section \.CRT\$XL[^\n]*\n(?:(?!\.section ).)*(?=\.section |\Z)','',text,flags=re.S)
                         text=text.replace(f',callbacks+{width}',',0')
+                    if kind=='bss-callbacks' and (name!='edit' or stage==0):
+                        def zero_callbacks(match):
+                            block=match[0].replace(',"dr"',',"bw"')
+                            return re.sub(re.escape(word)+r' [^\n]+',f'.zero {width}',block)
+                        text=re.sub(r'\.section \.CRT\$XL[^\n]*\n(?:(?!\.section ).)*(?=\.section |\Z)',zero_callbacks,text,flags=re.S)
                     if comdat:
                         for symbol,section in [(pre+'foo','.tls$M'),(pre+'bar','.tls$N')]:
                             text=text.replace(f'.section {section},"dw"',f'.section {section},"dw",discard,{symbol}')
@@ -155,7 +166,7 @@ class OrderedGroups(unittest.TestCase):
                     extra=kind in ['combined','callbacks','new-callbacks'] and step%3==1;late=kind in ['combined','callbacks','new-callbacks'] and step%3==2
                     extra_tls=kind in ['combined','tls'] and step%3==1
                     tls_step=step if kind in ['combined','tls','bss','bss-template'] else 0
-                    callback_step=step if kind not in ['tls','bss-flat'] else 0
+                    callback_step=step if kind not in ['tls','bss-flat','bss-callbacks'] else 0
                     text=callback('callback_a',callback_step+1,callback_step*8)+callback('callback_extra',8)+callback('callback_late',9)
                     text+=f'.section .tls$M,"dw"\n.p2align {2+tls_step%3}\n.globl {pre}foo\n{pre}foo:.long {100+step}\n.zero {8*(tls_step%4)}\n.section .CRT$XLC,"dr"\n.p2align {2 if x86 else 3}\n{word} {pre}callback_a\n'
                     if extra_tls:text+='.section .tls$L,"dw"\n.long 7\n'
@@ -197,6 +208,7 @@ class OrderedGroups(unittest.TestCase):
                     run([CONTROL,*fresh_flags,'/out:scratch/control.exe'],True)
                     tags=([8] if extra else [])+[callback_step+1,2]+([9] if late else [])
                     if kind=='new-callbacks' and step==0:tags=[]
+                    if kind=='bss-callbacks':tags=[] if step==0 else [1]
                     value=0
                     for tag in tags:value=value*10+tag
                     for path in [d/'out.exe',d/'scratch/control.exe']:

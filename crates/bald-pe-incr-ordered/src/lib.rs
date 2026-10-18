@@ -5,7 +5,7 @@ pub mod content;
 use bald_coff::CoffObject;
 use bald_coff_types::{IMAGE_SCN_CNT_UNINITIALIZED_DATA, align_of_characteristics};
 use bald_pe_incr_model::{SectionState, keys::section_keys};
-use bald_pe_incr_ordered_state::{Owner, Row, TLS, group};
+use bald_pe_incr_ordered_state::{CALLBACKS, Owner, Row, TLS, group};
 use bald_pe_incr_state::state::State;
 use bald_relink_reason::{Decline, Kind};
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -276,10 +276,11 @@ pub fn project(
             ),
         };
         rows[id].sort_by(|a, b| (&a.name, a.owner, a.ordinal).cmp(&(&b.name, b.owner, b.ordinal)));
+        let rva = out.rva;
         let place = |rows: &mut [Row], start: u64| -> u64 {
             let mut at = start;
             for row in rows {
-                at = (out.rva + at).next_multiple_of(u64::from(row.alignment)) - out.rva;
+                at = (rva + at).next_multiple_of(u64::from(row.alignment)) - rva;
                 row.output = output;
                 row.offset = at;
                 at += row.len;
@@ -287,6 +288,24 @@ pub fn project(
             at
         };
         let mut end = place(&mut rows[id], start);
+        if id == CALLBACKS {
+            let current = updated.as_ref().unwrap_or(headers);
+            let number = current
+                .sections
+                .iter()
+                .position(|h| u64::from(h.rva) == out.rva)
+                .ok_or("callback output header is absent")?;
+            let initialized = objects.iter().any(|(_, object)| {
+                object.sections.iter().enumerate().any(|(si, h)| {
+                    group(object.section_name_at(si)) == Some(CALLBACKS)
+                        && h.characteristics & IMAGE_SCN_CNT_UNINITIALIZED_DATA == 0
+                        && h.size_of_raw_data != 0
+                })
+            });
+            if let Some(backed) = backing::ensure(out, current, number, end, initialized, image)? {
+                updated = Some(backed);
+            }
+        }
         if id == TLS {
             if end > barrier {
                 return Err(Decline::new(
@@ -343,6 +362,7 @@ pub fn project(
                 next.sections[number].virtual_size = virtual_size as u32;
             }
         } else if end > old_end {
+            let current_headers = updated.as_ref().unwrap_or(headers);
             if out.reserve.1 != 0 {
                 let at = out.cursor;
                 end = place(&mut rows[id], at);
@@ -358,7 +378,7 @@ pub fn project(
                 out.cursor = at + capacity;
                 extents[id] = Some((output, at, capacity));
             } else {
-                let (number, header) = headers
+                let (number, header) = current_headers
                     .sections
                     .iter()
                     .enumerate()
@@ -367,8 +387,8 @@ pub fn project(
                 let at = out.size;
                 end = place(&mut rows[id], at);
                 let mapped = u64::from(header.virtual_size)
-                    .next_multiple_of(u64::from(headers.section_alignment.max(1)));
-                let next = headers
+                    .next_multiple_of(u64::from(current_headers.section_alignment.max(1)));
+                let next = current_headers
                     .sections
                     .iter()
                     .filter(|h| h.rva > header.rva)
