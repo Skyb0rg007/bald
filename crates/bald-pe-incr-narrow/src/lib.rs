@@ -31,6 +31,27 @@ pub fn patch<D: AsRef<[u8]>>(
     if !plan.is_shallow() {
         return None;
     }
+    // Header-owned fields include synthetic TLS alignment and dependent-load
+    // flags. Let general replacement refresh them after copying their owners.
+    let at = pe.checked_add(24 + 96 + 9 * 8)?;
+    if output.get(at..at.checked_add(16)?)? != [0; 16] {
+        let headers = bald_pe_incr_tables::headers::Headers::parse(output)?;
+        for index in [9, 10] {
+            let (rva, size) = headers.directory(output, index)?;
+            if rva == 0 || size == 0 {
+                continue;
+            }
+            let start = usize::try_from(headers.file_offset(u64::from(rva))?).ok()?;
+            let end = start.checked_add(size as usize)?;
+            if plan
+                .writes
+                .iter()
+                .any(|(at, bytes)| *at < end && start < at.saturating_add(bytes.len()))
+            {
+                return None;
+            }
+        }
+    }
     let mut state = State::decode(encoded)?;
     if state.machine != bald_coff_types::IMAGE_FILE_MACHINE_I386
         || snapshot.get(48..64)? != state.image_hash

@@ -85,6 +85,8 @@ fn fixture() -> State {
             },
         ],
         guard_sources: None,
+        tls_alignments: Vec::new(),
+        dependent_load_flags: None,
         pdata: Some((0, 24)),
         merges: vec![(b".CRT".to_vec(), 1)],
         groups: vec![b".rdata$reg".to_vec()],
@@ -204,4 +206,18 @@ fn actual_current_pe32_state_remains_packable_and_round_trips() {
     let mut previous = bytes;
     previous[..8].copy_from_slice(b"BPEINCRK");
     assert!(bald_pe_incr_container::pack(&previous, b"snapshot", None, 0).is_none());
+}
+
+#[test]
+fn loader_facts_preserve_full_width_flags_and_validate_provider_ownership() {
+    let mut state = fixture();
+    state.tls_alignments = vec![(0, 8192)];
+    state.dependent_load_flags = Some(u16::MAX);
+    let decoded = State::decode(&state.encode()).unwrap();
+    assert_eq!(decoded.tls_alignments, state.tls_alignments);
+    assert_eq!(decoded.dependent_load_flags, Some(u16::MAX));
+    for providers in [vec![(0, 3)], vec![(0, 16), (0, 32)], vec![(u32::MAX, 16)]] {
+        state.tls_alignments = providers;
+        assert!(State::decode(&state.encode()).is_none());
+    }
 }

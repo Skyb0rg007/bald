@@ -33,6 +33,8 @@ pub struct State {
     pub outputs: Vec<OutputState>,
     /// Original input table VAs, retained after Guard tables move to reserve.
     pub guard_sources: Option<[u64; 4]>,
+    pub tls_alignments: Vec<(u32, u16)>,
+    pub dependent_load_flags: Option<u16>,
     /// Sorted by key: the full link's names, which patches leave alone.
     pub names: Vec<(u128, Resolved)>,
     /// Sorted by key: names patches have defined since.
@@ -579,6 +581,16 @@ impl State {
         for root in self.guard_sources.iter().flatten() {
             out.extend_from_slice(&root.to_le_bytes());
         }
+        put(&mut out, self.tls_alignments.len());
+        for (object, alignment) in &self.tls_alignments {
+            out.extend_from_slice(&object.to_le_bytes());
+            out.extend_from_slice(&alignment.to_le_bytes());
+        }
+        put(
+            &mut out,
+            self.dependent_load_flags
+                .map_or(0, |flags| usize::from(flags) + 1),
+        );
         put_names(&mut out, &self.added);
         put(&mut out, self.referenced.len());
         for (key, object) in &self.referenced {
@@ -770,6 +782,19 @@ impl State {
         } else {
             None
         };
+        let mut tls_alignments = Vec::new();
+        for _ in 0..c.count(6)? {
+            let object = u32::from_le_bytes(c.array()?);
+            let alignment = u16::from_le_bytes(c.array()?);
+            if !alignment.is_power_of_two() || alignment > 8192 {
+                return None;
+            }
+            tls_alignments.push((object, alignment));
+        }
+        let dependent_load_flags = match c.num()? {
+            0 => None,
+            flags => Some(u16::try_from(flags - 1).ok()?),
+        };
         let added = read_names(&mut c)?;
         let mut referenced = Vec::new();
         for _ in 0..c.count(20)? {
@@ -850,6 +875,13 @@ impl State {
                 ranges,
             });
         }
+        if tls_alignments
+            .iter()
+            .any(|&(oi, _)| oi as usize >= objects.len())
+            || tls_alignments.windows(2).any(|rows| rows[0].0 >= rows[1].0)
+        {
+            return None;
+        }
         let pdata = if c.flag()? {
             Some((u32::try_from(c.num()?).ok()?, num(&mut c)?))
         } else {
@@ -886,6 +918,8 @@ impl State {
             code,
             outputs,
             guard_sources,
+            tls_alignments,
+            dependent_load_flags,
             names,
             added,
             used,

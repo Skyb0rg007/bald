@@ -2,7 +2,7 @@
 //! Fixed prefix capacities let ordinary patches keep the immutable name table
 //! and update counts without moving it. Oversized counts spill to side files.
 /// Raw state version shared by the encoder and its optional PE32 container.
-pub const STATE_MAGIC: &[u8; 8] = b"BPEINCRL";
+pub const STATE_MAGIC: &[u8; 8] = b"BPEINCRM";
 const MAGIC: &[u8; 8] = b"BPEBNDL1";
 const HEADER: usize = 72;
 fn number(bytes: &[u8], at: usize) -> Option<usize> {

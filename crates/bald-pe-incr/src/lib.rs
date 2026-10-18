@@ -316,9 +316,12 @@ pub fn patch<D: AsRef<[u8]>>(
             cold,
         });
     }
+    let tls_headers =
+        bald_pe_incr_metadata::template::prepare(&mut state, &headers, &objects, &mut image)?;
+    let headers = tls_headers.as_ref().unwrap_or(&headers);
     let updated_headers =
-        bald_pe_incr_sections::prepare(&mut state, &objects, &mut image, &headers)?;
-    let headers = updated_headers.as_ref().unwrap_or(&headers);
+        bald_pe_incr_sections::prepare(&mut state, &objects, &mut image, headers)?;
+    let headers = updated_headers.as_ref().unwrap_or(headers);
     bald_pe_incr_symtab::refresh_bounds(&mut state);
     let tables = Tables {
         headers,
@@ -455,7 +458,16 @@ fn finish(
     }
     phase("pe-replace-emit");
     let removed = merged(removed);
-    if guard::enabled(&state) {
+    let guarded = guard::enabled(&state);
+    bald_pe_incr_metadata::rewrite(
+        &mut state,
+        tables.headers,
+        &objects,
+        &layouts,
+        &mut image,
+        guarded,
+    )?;
+    if guarded {
         guard::rewrite(
             &mut state, &objects, &layouts, &removed, &mut image, &mut bases,
         )?;
