@@ -34,7 +34,6 @@ pub const LDPO_PIE: c_int = 3;
 /// ld_plugin_level: the severity of a plugin message. An error fails the
 /// link once the plugin returns; a fatal message ends it on the spot, because
 /// the plugin does not expect control back.
-pub const LDPL_INFO: c_int = 0;
 pub const LDPL_WARNING: c_int = 1;
 pub const LDPL_ERROR: c_int = 2;
 pub const LDPL_FATAL: c_int = 3;

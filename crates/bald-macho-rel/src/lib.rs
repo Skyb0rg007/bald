@@ -77,14 +77,6 @@ pub fn hide_unexported(
     }
 }
 
-pub fn build(
-    objects: &mut [MachoObject],
-    platform_version: (u32, u32, u32),
-    demangle: bool,
-    discard_locals: bool,
-) -> Result<Vec<u8>> {
-    build_reusing(objects, platform_version, demangle, discard_locals, None)
-}
 pub fn build_reusing(
     objects: &mut [MachoObject],
     platform_version: (u32, u32, u32),

@@ -32,18 +32,8 @@ impl Symbols {
 }
 
 /// Address the output sections of `bin` as ld's `-r` walk does, replay the
-/// script's section bodies there, and evaluate its symbols. `address_mask`
-/// truncates the values to the output's address size, as ld writes them.
-pub fn assign(
-    sc: &Sections,
-    bin: &mut Bin<'_>,
-    resolution: &Resolution<'_>,
-    files: &[bald_input_types::FileRef<'_>],
-    arch: bald_elf_types::Arch,
-) -> Result<Symbols> {
-    assign_reusing(sc, bin, resolution, files, arch, None)
-}
-
+/// script's section bodies there, and evaluate its symbols. Values are
+/// truncated to the output's address size, as ld writes them.
 pub fn assign_reusing(
     sc: &Sections,
     bin: &mut Bin<'_>,

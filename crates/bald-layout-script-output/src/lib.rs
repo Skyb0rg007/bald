@@ -403,12 +403,6 @@ pub fn region_fits(r: &Region, section: &[u8]) -> Result<()> {
     Ok(())
 }
 
-/// The script command describing an output section of this name.
-pub fn match_cmd(cmds: &[Command], name: &[u8]) -> Option<usize> {
-    cmds.iter()
-        .position(|c| matches!(c, Command::Output(os) if os.name.as_bytes() == name))
-}
-
 /// The smallest file offset that is at least `min` and congruent to `addr`
 /// modulo the page size — the condition the loader places on every mapping.
 pub fn congruent(min: u64, addr: u64, page: u64) -> u64 {

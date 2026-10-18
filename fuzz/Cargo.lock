@@ -434,6 +434,10 @@ name = "bald-chroot"
 version = "0.1.0"
 
 [[package]]
+name = "bald-code-rewrite"
+version = "0.1.0"
+
+[[package]]
 name = "bald-codeview-types"
 version = "0.1.0"
 dependencies = [
@@ -835,6 +839,7 @@ name = "bald-input-cache-patch"
 version = "0.1.0"
 dependencies = [
  "bald-binary-read",
+ "bald-code-rewrite",
  "bald-elf-types",
  "bald-elf64-view",
  "bald-input-cache-fingerprint",
@@ -1833,7 +1838,6 @@ version = "0.1.0"
 name = "bald-relink-reuse"
 version = "0.1.0"
 dependencies = [
- "bald-input-cache-io",
  "bald-input-cache-state",
  "bald-input-name",
  "bald-output-retain",

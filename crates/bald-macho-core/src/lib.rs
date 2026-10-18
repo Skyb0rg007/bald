@@ -2,7 +2,7 @@
 //! sections and placements, import tables, stub emission, and the
 //! byte-level read/write helpers every Mach-O crate shares.
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use bald_macho_ids::{AtomId, InputSectionId, InputSymbolId, ObjectId, OutputSectionId};
@@ -852,14 +852,6 @@ pub fn command_string_size(value: &str, header_size: u32, field: &str) -> Result
         .checked_add(7)
         .map(|size| size & !7)
         .with_context(|| format!("Mach-O {field} command size exceeds u32"))
-}
-
-pub fn check_i32(v: i64) -> Result<()> {
-    if (i32::MIN as i64..=i32::MAX as i64).contains(&v) {
-        Ok(())
-    } else {
-        bail!("value {v} out of range for a 32-bit field")
-    }
 }
 
 /// One LC_LOAD_DYLIB, LC_LOAD_WEAK_DYLIB (the dependency may be missing at

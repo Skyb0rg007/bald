@@ -547,12 +547,6 @@ fn write_build_id(request: BuildIdRequest<'_, '_>) {
     }
 }
 
-pub fn write(
-    request: WriteRequest<'_, '_>,
-) -> bald_error::Result<Option<bald_output_unmap::PendingUnmap>> {
-    write_reusing(request, None)
-}
-
 pub fn write_reusing(
     request: WriteRequest<'_, '_>,
     reuse: Option<&bald_elf_reuse::Reuse>,

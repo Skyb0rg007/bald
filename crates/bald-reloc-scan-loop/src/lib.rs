@@ -142,12 +142,6 @@ impl<'a> FileCx<'a> {
         }
     }
 
-    /// Whether the output is a shared library.
-    #[inline(always)]
-    pub fn shared(&self) -> bool {
-        self.shared
-    }
-
     /// The global symbol `si` names: `None` for a local or an out-of-range
     /// index.
     #[inline(always)]
@@ -162,12 +156,6 @@ impl<'a> FileCx<'a> {
     #[inline(always)]
     pub fn with_flag(&self, global: Option<GlobalId>, flag: u8) -> Option<GlobalId> {
         global.filter(|g| self.global_flags[g.index()] & flag != 0)
-    }
-
-    /// The global symbol `si` names, if it is defined in a shared library.
-    #[inline]
-    pub fn dso_global(&self, si: usize) -> Option<GlobalId> {
-        self.with_flag(self.global(si), GF_DYNAMIC)
     }
 
     /// Symbol `si`'s name, for diagnostics.

@@ -900,15 +900,6 @@ impl Sections {
         })
     }
 
-    /// Whether `MEMORY` declared an attribute-based placement policy. When
-    /// it did, an allocated section with no matching region is an error; it
-    /// must not quietly inherit the previous region.
-    pub fn has_implicit_regions(&self) -> bool {
-        self.regions
-            .iter()
-            .any(|region| region.attributes.is_some())
-    }
-
     /// The region a name refers to, following `REGION_ALIAS`.
     pub fn region_of<'a>(&'a self, name: &'a str) -> &'a str {
         let mut name = name;

@@ -12,7 +12,6 @@ use bald_elf_types::{
 };
 
 pub const EHDR_SIZE: usize = 64;
-pub const PHDR_SIZE: usize = 56;
 pub const SHDR_SIZE: usize = 64;
 
 /// One section header, with its name read out of the name table.

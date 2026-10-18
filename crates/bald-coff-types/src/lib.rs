@@ -16,14 +16,10 @@ pub const IMAGE_FILE_MACHINE_I386: u16 = 0x14C;
 
 // --- i386 relocation types --------------------------------------------------
 pub const IMAGE_REL_I386_ABSOLUTE: u16 = 0x0000;
-pub const IMAGE_REL_I386_DIR16: u16 = 0x0001;
-pub const IMAGE_REL_I386_REL16: u16 = 0x0002;
 pub const IMAGE_REL_I386_DIR32: u16 = 0x0006;
 pub const IMAGE_REL_I386_DIR32NB: u16 = 0x0007;
 pub const IMAGE_REL_I386_SECTION: u16 = 0x000A;
 pub const IMAGE_REL_I386_SECREL: u16 = 0x000B;
-pub const IMAGE_REL_I386_TOKEN: u16 = 0x000C;
-pub const IMAGE_REL_I386_SECREL7: u16 = 0x000D;
 pub const IMAGE_REL_I386_REL32: u16 = 0x0014;
 
 /// Embedded CodeView types, including the precompiled-header provider stream.

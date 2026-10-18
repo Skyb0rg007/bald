@@ -2,14 +2,6 @@ use bald_pe_icf_types::{Node, Target};
 use bald_pe_write_types::InputSectionRef;
 use rustc_hash::{FxHashMap, FxHasher};
 use std::hash::{Hash, Hasher};
-pub fn fold(
-    nodes: &[Node<'_>],
-    targets: &[Target<'_>],
-    classes: Vec<u32>,
-    phase: &mut dyn FnMut(&str),
-) -> FxHashMap<InputSectionRef, InputSectionRef> {
-    fold_reusing(nodes, targets, classes, phase, None)
-}
 pub fn fold_reusing(
     nodes: &[Node<'_>],
     targets: &[Target<'_>],

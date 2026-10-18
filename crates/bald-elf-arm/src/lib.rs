@@ -14,7 +14,6 @@ pub mod names;
 use anyhow::Result;
 
 pub const R_ARM_NONE: u32 = 0;
-pub const R_ARM_PC24: u32 = 1;
 pub const R_ARM_REL32: u32 = 3;
 pub const R_ARM_ABS16: u32 = 5;
 pub const R_ARM_ABS8: u32 = 8;
@@ -41,7 +40,6 @@ pub const R_ARM_THM_MOVT_PREL: u32 = 50;
 pub const R_ARM_THM_JUMP19: u32 = 51;
 pub const R_ARM_TLS_GOTDESC: u32 = 90;
 pub const R_ARM_TLS_CALL: u32 = 91;
-pub const R_ARM_TLS_DESCSEQ: u32 = 92;
 pub const R_ARM_THM_TLS_CALL: u32 = 93;
 pub const R_ARM_GOT_PREL: u32 = 96;
 pub const R_ARM_THM_JUMP11: u32 = 102;
@@ -51,11 +49,8 @@ pub const R_ARM_TLS_LDM32: u32 = 105;
 pub const R_ARM_TLS_LDO32: u32 = 106;
 pub const R_ARM_TLS_IE32: u32 = 107;
 pub const R_ARM_TLS_LE32: u32 = 108;
-pub const R_ARM_THM_TLS_DESCSEQ16: u32 = 129;
 pub const R_ARM_THM_TLS_DESCSEQ32: u32 = 130;
 pub const R_ARM_THM_ALU_ABS_G0_NC: u32 = 132;
-pub const R_ARM_THM_ALU_ABS_G1_NC: u32 = 133;
-pub const R_ARM_THM_ALU_ABS_G2_NC: u32 = 134;
 pub const R_ARM_THM_ALU_ABS_G3_NC: u32 = 135;
 
 /// The unwind index table: 8-byte (function, unwind) pairs, SHF_LINK_ORDER

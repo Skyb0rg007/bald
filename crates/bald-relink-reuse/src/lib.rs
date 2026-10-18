@@ -69,25 +69,6 @@ impl std::fmt::Debug for Session {
     }
 }
 impl Session {
-    pub fn open(cache: bald_input_cache_state::CacheRead<'_>, kind: &str) -> Option<Arc<Self>> {
-        if !cache.is_enabled() {
-            return None;
-        }
-        // Reuse only while the shared cache's output generation remains valid.
-        // A cold/incompatible cache or an externally edited image starts afresh.
-        let compatible = cache
-            .loaded()
-            .zip(cache.output_path())
-            .is_some_and(|(loaded, output)| {
-                bald_input_cache_io::stat_path(output).is_some_and(|(md, now)| {
-                    let old = loaded.output();
-                    now == old.identity()
-                        && bald_input_name::change_time_ns(&md) == old.ctime_ns()
-                        && bald_input_cache_io::output_digest::matches(old, output, None)
-                })
-            });
-        Self::open_store(cache, kind, compatible)
-    }
     /// Derived results are sealed and keyed by all transformation inputs;
     /// this path is usable after output prepopulation has displaced the image.
     pub fn open_derived(

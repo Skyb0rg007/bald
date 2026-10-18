@@ -213,22 +213,10 @@ impl<'a> InputContext<'a> {
         }
     }
 
-    pub fn chroot(&self) -> Option<&Path> {
-        self.chroot.as_deref()
-    }
-
     /// Where the filesystem finds the logical `path` (see `bald_chroot`).
     #[inline]
     pub fn resolve<'p>(&self, path: &'p Path) -> std::borrow::Cow<'p, Path> {
         bald_chroot::resolve(self.chroot.as_deref(), path)
-    }
-
-    /// Resolve a target-system absolute path without consulting host libraries.
-    pub fn system_path(&self, path: &Path) -> PathBuf {
-        match (&self.sysroot, path.strip_prefix("/")) {
-            (Some(root), Ok(relative)) => root.join(relative),
-            _ => path.to_path_buf(),
-        }
     }
 
     /// Absolute INPUT/GROUP names in scripts inside the sysroot are rooted there.

@@ -225,7 +225,7 @@ pub struct Sdk {
     pub path: String,
     lib_dir: String,
     /// The stand-in's directory, removed with it.
-    stand_in: Option<tempfile::TempDir>,
+    _stand_in: Option<tempfile::TempDir>,
 }
 
 impl Sdk {
@@ -234,7 +234,7 @@ impl Sdk {
         sdk_path().map(|path| Sdk {
             lib_dir: format!("{path}/usr/lib"),
             path,
-            stand_in: None,
+            _stand_in: None,
         })
     }
     /// The SDK, or a skip notice.
@@ -308,7 +308,7 @@ impl Sdk {
         Sdk {
             lib_dir: format!("{path}/usr/lib"),
             path,
-            stand_in: Some(dir),
+            _stand_in: Some(dir),
         }
     }
 
@@ -316,11 +316,6 @@ impl Sdk {
     /// link, so they run on hosts without Xcode too.
     pub fn or_stand_in() -> Sdk {
         Sdk::probe().unwrap_or_else(Sdk::stand_in)
-    }
-
-    /// Whether this is [`Sdk::stand_in`], which links but cannot run.
-    pub fn is_stand_in(&self) -> bool {
-        self.stand_in.is_some()
     }
 }
 
