@@ -55,8 +55,29 @@ impl Lookup for () {
 
 /// A zero-sized choice that borrows its lookup once in the section prologue.
 pub trait Backend: Copy {
+    fn absolute_fields(self) -> bool {
+        false
+    }
+    fn compact_absolute(self) -> bool {
+        false
+    }
     type Routes<'a>: Lookup;
     fn prepare<'a>(self, calls: &'a CallRoutes) -> Option<Self::Routes<'a>>;
+}
+
+/// Select the data-only loop while preserving the underlying route lookup.
+#[derive(Clone, Copy)]
+pub struct Absolute<B>(pub B);
+impl<B: Backend> Backend for Absolute<B> {
+    type Routes<'a> = B::Routes<'a>;
+    #[inline(always)]
+    fn absolute_fields(self) -> bool {
+        true
+    }
+    #[inline(always)]
+    fn prepare(self, calls: &CallRoutes) -> Option<Self::Routes<'_>> {
+        self.0.prepare(calls)
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -98,6 +119,10 @@ struct RankedBackend;
 
 #[cfg(any(test, all(target_os = "linux", target_arch = "x86_64")))]
 impl Backend for RankedBackend {
+    #[inline(always)]
+    fn compact_absolute(self) -> bool {
+        true
+    }
     type Routes<'a> = RankedLookup<'a>;
     #[inline(always)]
     fn prepare(self, calls: &CallRoutes) -> Option<RankedLookup<'_>> {
