@@ -1,8 +1,9 @@
 use super::*;
 
-#[test]
-fn state_round_trips() {
-    let state = State {
+fn fixture() -> State {
+    State {
+        generation: [0; 16],
+        overflow_users: Vec::new(),
         symbol_shapes: Vec::new(),
         symtab_policy: Vec::new(),
         machine: 0x8664,
@@ -106,7 +107,12 @@ fn state_round_trips() {
         guid_imports: Some(vec![b"dll".to_vec()]),
         owners: Default::default(),
         placed_owners: Vec::new(),
-    };
+    }
+}
+
+#[test]
+fn state_round_trips() {
+    let state = fixture();
     let encoded = state.encode();
     let mut decoded = State::decode(&encoded).unwrap();
     assert_eq!(decoded.encode(), encoded);
@@ -125,4 +131,54 @@ fn state_round_trips() {
     assert_eq!(again.outputs[0].cursor, decoded.outputs[0].cursor);
     assert_eq!(again.guard_sources, decoded.guard_sources);
     assert_eq!(again.encode(), decoded.encode());
+}
+
+#[test]
+fn many_users_can_retire_without_losing_roots_or_current_users() {
+    let mut state = fixture();
+    state.objects = (0..24).map(|_| fixture().objects.remove(1)).collect();
+    state.names = vec![(1, Resolved::Address(0x1010))];
+    state.used = vec![1];
+    state.referenced.clear();
+    state.referencers.clear();
+    state.referencer_objects.clear();
+    let users: Vec<u32> = (0..24).collect();
+    state.overflow_users = bald_pe_incr_dependencies::encode(vec![(0, false, users.clone())]);
+    let decoded = State::decode(&state.encode()).unwrap();
+    assert_eq!(decoded.overflow_users, state.overflow_users);
+    assert!(!decoded.movable(1));
+    assert!(!state.movable(1));
+    state.in_patch.extend(0..23);
+    assert!(!state.movable(1));
+    state.in_patch.insert(23);
+    assert!(state.movable(1));
+    // Retired original references disappear, but an unchanged patched user
+    // with a current reference still pins the target.
+    state.in_patch.remove(&23);
+    state.referenced = vec![(PATCHED, 23)];
+    assert!(state.movable(1));
+    state.referenced.push((1, 23));
+    assert!(!state.movable(1));
+    state.in_patch.insert(23);
+    assert!(state.movable(1));
+    state.overflow_users = bald_pe_incr_dependencies::encode(vec![(0, true, users)]);
+    assert!(!state.movable(1));
+    state.overflow_users.truncate(17);
+    assert!(!state.movable(1));
+}
+
+#[test]
+fn few_users_also_retire_after_their_references_are_replaced() {
+    let mut state = fixture();
+    state.names = vec![(1, Resolved::Address(0x1010))];
+    state.used = vec![1];
+    state.referencers = vec![(0, 0)];
+    state.referencer_objects = vec![0, 1];
+    state.referenced.clear();
+    state.in_patch.insert(0);
+    assert!(!state.movable(1));
+    state.referenced.push((PATCHED, 1));
+    assert!(state.movable(1));
+    state.referenced.push((1, 1));
+    assert!(!state.movable(1));
 }

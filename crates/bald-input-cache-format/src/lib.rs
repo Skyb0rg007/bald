@@ -17,7 +17,8 @@ const MAGIC: &[u8; 8] = b"BALDHCD\0";
 /// Cache header: [0..8] magic, [8..12] entry len, [12..16] GsymMeta size,
 /// [16..24] entry count, [24..32] total file len, [32..40] args hash
 /// (0 = null path disabled), [40..44] the notes blob's `blob_check`,
-/// rewritten with every note field, [44..72] reserved, [72..80] notes
+/// rewritten with every note field, [44..60] full-record generation,
+/// [60..72] reserved, [72..80] notes
 /// blob offset, [80..88] notes blob len, [88..96] build-id descriptor
 /// offset in the output, [96..100] its length, [100..101] its kind,
 /// [101..102] incremental mode, [102..103] recent fast-relink hint,
@@ -30,6 +31,7 @@ const MAGIC: &[u8; 8] = b"BALDHCD\0";
 /// as a commit marker; a null link rewrites the two times).
 const HEADER_LEN: usize = 200;
 const HEADER_ARGS: usize = 32;
+const HEADER_GENERATION: usize = 44;
 const HEADER_OUT_SIZE: usize = 120;
 const HEADER_OUT_MTIME: usize = 128;
 const HEADER_OUT_CTIME: usize = 136;
@@ -238,6 +240,7 @@ impl CacheOutputIdentity {
 /// crate; writers and in-place repair code use the encoding and patch APIs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CacheHeader {
+    pub generation: [u8; 16],
     pub entry_count: usize,
     pub args_hash: u64,
     pub rename_args_hash: u64,
@@ -271,6 +274,10 @@ impl CacheHeader {
             return None;
         }
         let header = Self {
+            generation: data
+                .get(HEADER_GENERATION..HEADER_GENERATION + 16)?
+                .try_into()
+                .ok()?,
             entry_count: usize::try_from(rd_u64(data, 16)?).ok()?,
             args_hash: rd_u64(data, HEADER_ARGS)?,
             rename_args_hash: rd_u64(data, HEADER_RENAME_ARGS)?,
@@ -306,6 +313,7 @@ impl CacheHeader {
     pub fn encode_into(self, name_hash_keys: &NameHashKeys, data: &mut [u8]) {
         debug_assert!(data.len() >= ENTRIES_OFFSET);
         data[..8].copy_from_slice(MAGIC);
+        data[HEADER_GENERATION..HEADER_GENERATION + 16].copy_from_slice(&self.generation);
         put_u32(data, 8, ENTRY_LEN as u32);
         put_u32(data, 12, size_of::<GsymMeta>() as u32);
         put_u64(data, 16, self.entry_count as u64);
@@ -325,6 +333,10 @@ impl CacheHeader {
         for (i, key) in name_hash_keys.words().iter().enumerate() {
             put_u64(data, HEADER_LEN + i * 8, *key);
         }
+    }
+
+    pub fn generation_patch(value: [u8; 16]) -> CacheHeaderPatch<16> {
+        CacheHeaderPatch::new(HEADER_GENERATION, value)
     }
 
     pub fn args_hash_patch(value: u64) -> CacheHeaderPatch<8> {
@@ -622,6 +634,7 @@ pub struct EntryView<'link> {
 }
 
 pub struct Loaded<'link> {
+    pub generation: [u8; 16],
     pub index: FxHashMap<&'link [u8], EntryView<'link>>,
     /// The NH key material: cached confirm hashes are functions of it.
     pub keys: &'link [u8],
@@ -828,6 +841,7 @@ pub fn load<'link>(storage: &'link LinkStorage, path: &Path) -> Option<Loaded<'l
         );
     }
     Some(Loaded {
+        generation: header.generation,
         file: identity,
         index,
         keys: data.get(HEADER_LEN..ENTRIES_OFFSET)?,
@@ -897,6 +911,7 @@ mod wire_format_tests {
         let data_offset = CacheHeader::data_offset(1).unwrap();
         let mut data = vec![0u8; data_offset + 64];
         let header = CacheHeader {
+            generation: [0x19; 16],
             entry_count: 1,
             args_hash: 0x11,
             rename_args_hash: 0x22,

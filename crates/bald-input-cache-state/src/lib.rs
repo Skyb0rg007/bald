@@ -105,6 +105,15 @@ impl<'link> CacheRead<'link> {
 }
 
 impl<'link> CacheRecorder<'link> {
+    /// Identity for this full recording, shared with its format-specific proofs.
+    pub fn next_generation(self) -> [u8; 16] {
+        self.0.map_or([0; 16], |s| {
+            *s.recording
+                .generation
+                .get_or_init(bald_cache_generation::fresh)
+        })
+    }
+
     #[inline]
     pub const fn disabled() -> Self {
         Self(None)
@@ -236,6 +245,7 @@ struct CacheConfiguration<'link> {
 
 /// Parallel full-link recording, consumed once by the teardown child.
 struct CacheRecording<'link> {
+    generation: std::sync::OnceLock<[u8; 16]>,
     pending_records: Mutex<PendingRecords<'link>>,
     notes: Mutex<Vec<Note<'link>>>,
     /// Library-search probes that found nothing. A file appearing at one of
@@ -402,6 +412,7 @@ impl<'link> CacheSession<'link> {
                 chroot: None,
             },
             recording: CacheRecording {
+                generation: std::sync::OnceLock::new(),
                 pending_records: Mutex::new(PendingRecords::default()),
                 notes: Mutex::new(Vec::new()),
                 misses: Mutex::new(Vec::new()),
@@ -811,6 +822,7 @@ pub fn validate_recording(cache: CacheCommit<'_>) -> Result<(), CacheInvariantEr
 
 /// Owned teardown payload.
 pub struct PendingCacheData<'link> {
+    pub generation: [u8; 16],
     pub records: Vec<Record<'link>>,
     pub notes: Vec<Note<'link>>,
     pub misses: Vec<String>,
@@ -839,6 +851,7 @@ pub fn finish_recording<'link>(
         return Ok(FinalizedCache {
             cache,
             pending: PendingCacheData {
+                generation: [0; 16],
                 records: Vec::new(),
                 notes: Vec::new(),
                 misses: Vec::new(),
@@ -868,6 +881,11 @@ pub fn finish_recording<'link>(
     Ok(FinalizedCache {
         cache,
         pending: PendingCacheData {
+            generation: if fast_relink_committed(cache.read()) {
+                [0; 16]
+            } else {
+                CacheRecorder(Some(session)).next_generation()
+            },
             records,
             notes,
             misses,

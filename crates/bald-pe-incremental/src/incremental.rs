@@ -13,7 +13,12 @@ use bald_pe_incremental_proof::{DebugSlot, Slot, shape, write_slot};
 use bald_pe_write_plan::{GuidHash, coff_content_digest};
 use bald_pe_write_prepare::Prepared;
 use std::collections::BTreeMap;
-const MAGIC: &[u8; 8] = b"BPEPTCH3";
+const MAGIC: &[u8; 8] = b"BPEPTCH4";
+/// A complete recording's identity; checked before either patch strategy.
+pub fn recorded_generation(bytes: &[u8]) -> Option<[u8; 16]> {
+    (bytes.get(..8)? == MAGIC).then_some(())?;
+    bytes.get(64..80)?.try_into().ok()
+}
 fn hash(bytes: &[u8]) -> u128 {
     twox_hash::XxHash3_128::oneshot_with_seed(0, bytes)
 }
@@ -130,6 +135,7 @@ pub fn record(
     out.extend_from_slice(
         &image_digest.unwrap_or_else(|| bald_pe_incr_image::image::digest(image)),
     );
+    out.extend_from_slice(&options.incremental_generation);
     // A GUID `--build-id` fixed stays as it is across relinks, in the image
     // and the PDB.
     put(&mut out, usize::from(options.build_id_guid.is_some()));
@@ -451,12 +457,14 @@ fn prepare_recorded<D: AsRef<[u8]>>(
     if image_hash != bald_pe_incr_image::image::digest(image) {
         return Err("the output changed since the last link".into());
     }
+    let generation = cur.array::<16>().ok_or(CORRUPT)?;
     let fixed_guid = cur.flag().ok_or(CORRUPT)?;
     let mut snapshot = MAGIC.to_vec();
     snapshot.extend_from_slice(&[0; 16]);
     put(&mut snapshot, guid_offset);
     snapshot.extend_from_slice(&old_guid);
     snapshot.extend_from_slice(&image_hash);
+    snapshot.extend_from_slice(&generation);
     put(&mut snapshot, usize::from(fixed_guid));
     // A changed archive contributes its changed members, by object name, if
     // it still selects the same members.

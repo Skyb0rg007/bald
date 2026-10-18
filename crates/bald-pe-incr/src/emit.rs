@@ -29,8 +29,9 @@ fn section_relative(arm64: bool, rtype: u16) -> bool {
         matches!(rtype, IMAGE_REL_AMD64_SECTION | IMAGE_REL_AMD64_SECREL)
     }
 }
+use bald_pe_incr_model::Resolved;
 use bald_pe_incr_place::place::Layout;
-use bald_pe_incr_state::state::{Resolved, State};
+use bald_pe_incr_state::state::State;
 use bald_pe_write_plan::NO_RVA;
 use bald_pe_write_reloc::{RelocInput, apply_reloc};
 

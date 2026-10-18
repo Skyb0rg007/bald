@@ -1,0 +1,15 @@
+[package]
+name = "bald-pe-incr-model"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bald-coff = { path = "../bald-coff" }
+bald-coff-types = { path = "../bald-coff-types" }
+bald-pe-comdat = { path = "../bald-pe-comdat" }
+rustc-hash.workspace = true
+twox-hash.workspace = true
+bald-pe-incr-refs = { path = "../bald-pe-incr-refs" }
+
+[lints]
+workspace = true

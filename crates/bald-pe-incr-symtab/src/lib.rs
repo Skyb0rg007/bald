@@ -3,8 +3,9 @@
 use bald_coff::CoffObject;
 use bald_coff_types::{IMAGE_SYM_CLASS_EXTERNAL, IMAGE_SYM_CLASS_STATIC};
 use bald_pe_incr_image::image::Image;
+use bald_pe_incr_model::Resolved;
 use bald_pe_incr_place::place::Layout;
-use bald_pe_incr_state::state::{Resolved, State, name_key};
+use bald_pe_incr_state::state::{State, name_key};
 use bald_pe_incr_tables::headers::Headers;
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -82,7 +83,7 @@ pub fn prepare<'a>(
 }
 
 fn geometry_fixed(
-    old: Option<&bald_pe_incr_state::state::ObjectDetail>,
+    old: Option<&bald_pe_incr_model::ObjectDetail>,
     object: &CoffObject<'_>,
     layout: &Layout,
 ) -> bool {
@@ -92,7 +93,7 @@ fn geometry_fixed(
     let Ok(roles) = bald_pe_comdat::comdat_info(object) else {
         return false;
     };
-    let keys = bald_pe_incr_record::section_keys(object, &roles);
+    let keys = bald_pe_incr_model::keys::section_keys(object, &roles);
     object
         .symbols
         .iter()
@@ -201,8 +202,7 @@ fn old_owners(state: &State) -> Vec<(u64, u64, usize)> {
             if len == 0 {
                 return;
             }
-            let start =
-                state.outputs[(out & !bald_pe_incr_state::state::FIXED_RUN) as usize].rva + off;
+            let start = state.outputs[(out & !bald_pe_incr_model::FIXED_RUN) as usize].rva + off;
             ranges.push((start, start + len.max(1), owner));
         };
         if let Some(detail) = &object.detail {
@@ -424,7 +424,7 @@ pub fn retire_bounds(
                     .sections
                     .iter()
                     .filter(|s| s.len != 0)
-                    .map(|s| s.out & !bald_pe_incr_state::state::FIXED_RUN),
+                    .map(|s| s.out & !bald_pe_incr_model::FIXED_RUN),
             );
         } else {
             live.extend(
@@ -432,7 +432,7 @@ pub fn retire_bounds(
                     .ranges
                     .iter()
                     .filter(|r| r.2 != 0)
-                    .map(|r| r.0 & !bald_pe_incr_state::state::FIXED_RUN),
+                    .map(|r| r.0 & !bald_pe_incr_model::FIXED_RUN),
             );
         }
     }

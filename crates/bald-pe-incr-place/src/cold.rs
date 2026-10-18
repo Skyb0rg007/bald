@@ -7,13 +7,14 @@
 use bald_coff::CoffObject;
 use bald_coff_types::{IMAGE_SCN_CNT_CODE, IMAGE_SYM_CLASS_EXTERNAL};
 use bald_pe_comdat::Comdat;
+use bald_pe_incr_model::{FIXED_RUN, ObjectDetail, Pinned, Resolved, SectionState};
 use bald_pe_incr_refs::policy::fixed_position;
-use bald_pe_incr_state::state::{FIXED_RUN, ObjectDetail, Pinned, Resolved, SectionState, State};
+use bald_pe_incr_state::state::State;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 pub fn detail(state: &State, oi: usize, object: &CoffObject<'_>) -> Result<Cold, String> {
     let roles = bald_pe_comdat::comdat_info(object).map_err(|e| e.to_string())?;
-    let keys = bald_pe_incr_record::section_keys(object, &roles);
+    let keys = bald_pe_incr_model::keys::section_keys(object, &roles);
     // Runs as (output, start RVA, end RVA), sorted, and which of them hold
     // only sections that may never move.
     let mut runs: Vec<(u32, u64, u64)> = Vec::new();

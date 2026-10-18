@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-pe-incr-state = { path = "../bald-pe-incr-state" }
 bald-pe-incr-files = { path = "../bald-pe-incr-files" }
 bald-pe-incr-container = { path = "../bald-pe-incr-container" }
 bald-pe-incr-narrow = { path = "../bald-pe-incr-narrow" }

@@ -263,8 +263,7 @@ fn unlinked_changes_select_alike<D: AsRef<[u8]>>(
             continue;
         }
         let place = |out: u32, off: u64, len: u64| {
-            let rva =
-                state.outputs[(out & !bald_pe_incr_state::state::FIXED_RUN) as usize].rva + off;
+            let rva = state.outputs[(out & !bald_pe_incr_model::FIXED_RUN) as usize].rva + off;
             (rva, rva + len.max(1))
         };
         match &object.detail {
@@ -283,7 +282,7 @@ fn unlinked_changes_select_alike<D: AsRef<[u8]>>(
         }
     }
     let released = |key: u128| match state.resolve_key(key) {
-        Some(bald_pe_incr_state::state::Resolved::Defined { rva, .. }) => released
+        Some(bald_pe_incr_model::Resolved::Defined { rva, .. }) => released
             .iter()
             .any(|&(start, end)| (start..end).contains(&rva)),
         _ => false,

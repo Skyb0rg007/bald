@@ -212,6 +212,7 @@ pub struct PeOptions {
     pub auto_import_symbols: Vec<String>,
     pub incremental: bool,
     pub incremental_record: bool,
+    pub incremental_generation: [u8; 16],
     /// Objects eligible for changed-object patches, by name: loose inputs
     /// and archive members (`archive(member)`).
     pub incremental_inputs: Option<FxHashSet<String>>,
@@ -373,6 +374,7 @@ impl Default for PeOptions {
             auto_import_symbols: Vec::new(),
             incremental: false,
             incremental_record: false,
+            incremental_generation: [0; 16],
             incremental_inputs: None,
             incremental_archives: None,
             incremental_reserve_scales: Vec::new(),

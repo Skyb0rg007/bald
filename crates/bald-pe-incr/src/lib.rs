@@ -11,7 +11,8 @@ use bald_pe_incr_image::image;
 use bald_pe_incr_place::{cold, place};
 use bald_pe_incr_pull as pull;
 
-use bald_pe_incr_state::state::{Resolved, State, name_key};
+use bald_pe_incr_model::Resolved;
+use bald_pe_incr_state::state::{State, name_key};
 use bald_pe_incr_tables::headers::Headers;
 use std::collections::BTreeMap;
 
@@ -123,13 +124,13 @@ pub fn patch<D: AsRef<[u8]>>(
             && !state.objects.iter().any(|o| &o.name == name)
             && !state.archives.iter().any(|(path, _)| path == name)
         {
-            state.objects.push(bald_pe_incr_state::state::ObjectState {
+            state.objects.push(bald_pe_incr_model::ObjectState {
                 name: name.clone(),
                 digest: [0; 16],
                 invariants: 0,
                 has_directives: false,
                 section_flags: Default::default(),
-                detail: Some(bald_pe_incr_state::state::ObjectDetail {
+                detail: Some(bald_pe_incr_model::ObjectDetail {
                     sections: Vec::new(),
                     pinned: Vec::new(),
                     pdb_state: Vec::new(),
@@ -250,13 +251,13 @@ pub fn patch<D: AsRef<[u8]>>(
                 if pull::has_directives(&object) {
                     return Err(format!("{name} would be pulled in with directives").into());
                 }
-                state.objects.push(bald_pe_incr_state::state::ObjectState {
+                state.objects.push(bald_pe_incr_model::ObjectState {
                     name,
                     digest: bald_pe_write_plan::coff_content_digest(&object),
                     invariants: 0,
                     has_directives: false,
                     section_flags: Default::default(),
-                    detail: Some(bald_pe_incr_state::state::ObjectDetail {
+                    detail: Some(bald_pe_incr_model::ObjectDetail {
                         sections: Vec::new(),
                         pinned: Vec::new(),
                         pdb_state: Vec::new(),

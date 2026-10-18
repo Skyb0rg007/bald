@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-cache-generation = { path = "../bald-cache-generation" }
 bald-cache-gc-codec = { path = "../bald-cache-gc-codec" }
 bald-cache-metadata-types = { path = "../bald-cache-metadata-types" }
 bald-env = { path = "../bald-env" }

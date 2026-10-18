@@ -372,6 +372,17 @@ fn patch(
             "the patch snapshot is missing or larger than 128 MiB".into(),
         ));
     };
+    if loaded.generation == [0; 16]
+        || incremental::recorded_generation(encoded) != Some(loaded.generation)
+    {
+        return Err(both(
+            bald_relink_reason::Decline::new(
+                bald_relink_reason::Kind::State,
+                "the patch snapshot belongs to another cache generation",
+            )
+            .into(),
+        ));
+    }
     let (mut image, _) = request
         .output
         .to_str()
@@ -456,6 +467,23 @@ fn replace(
     }) else {
         return Err("the re-placing state is missing".into());
     };
+    let generation = c
+        .context
+        .cache_read()
+        .loaded()
+        .map(|loaded| loaded.generation)
+        .filter(|g| *g != [0; 16])
+        .ok_or("the cache generation is unavailable")?;
+    if bald_pe_incr_state::state::State::recorded_generation(&state) != Some(generation) {
+        return Err(bald_relink_reason::Decline::new(
+            bald_relink_reason::Kind::State,
+            "the re-placing state belongs to another cache generation",
+        )
+        .into());
+    }
+    let snapshot = snapshot.filter(|bytes| {
+        bald_pe_incremental::incremental::recorded_generation(bytes) == Some(generation)
+    });
     // Map the output and PDB: a patch reads only what it changes. The maps
     // close before the commit, which may resize the files.
     let map = |path: &Path, id: bald_input_name::MetadataIdentity| -> Option<memmap2::Mmap> {

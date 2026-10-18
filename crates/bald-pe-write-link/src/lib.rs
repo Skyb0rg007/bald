@@ -476,6 +476,7 @@ fn link_output<'a>(
                 let state = Some({
                     bald_pe_incr_record::record(&bald_pe_incr_record::Inputs {
                         objects,
+                        options: opts,
                         symtab_policy: &bald_pe_incr_symbol_policy::encode(opts),
                         code: &interiors,
                         prepared: &prepared,
@@ -490,8 +491,6 @@ fn link_output<'a>(
                         importable: &archives.importable,
                         digests: &digests,
                         pdb_states: &[],
-                        machine: opts.machine,
-                        image_base: opts.image_base,
                         image: &file,
                         entry: &opts.entry,
                         ignore_local_imports: opts.ignore_local_imports,

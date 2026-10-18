@@ -3,7 +3,8 @@
 use bald_coff::CoffObject;
 use bald_coff_types::IMAGE_SCN_MEM_DISCARDABLE;
 use bald_pe_incr_image::image::Image;
-use bald_pe_incr_state::state::{OutputState, State};
+use bald_pe_incr_model::OutputState;
+use bald_pe_incr_state::state::State;
 use bald_pe_incr_tables::headers::{Headers, SectionHeader};
 
 fn read32(image: &Image<'_>, at: usize) -> Result<u32, String> {

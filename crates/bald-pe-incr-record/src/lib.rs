@@ -4,75 +4,18 @@ use bald_coff::CoffObject;
 use bald_coff_types::{
     IMAGE_SCN_CNT_CODE, IMAGE_SCN_CNT_UNINITIALIZED_DATA, IMAGE_SYM_CLASS_EXTERNAL,
 };
-use bald_pe_incr_refs::policy::fixed_position;
-use bald_pe_incr_state::state::{
-    FIXED_RUN, ObjectDetail, ObjectState, OutputState, Pinned, Resolved, SectionState, State,
-    name_key,
+use bald_pe_incr_model::{
+    FIXED_RUN, ObjectDetail, ObjectState, OutputState, Pinned, Resolved, SectionState,
 };
+use bald_pe_incr_refs::policy::fixed_position;
+use bald_pe_incr_state::state::{State, name_key};
 use bald_pe_write_plan::{Def, NO_RVA};
 use bald_pe_write_prepare::Prepared;
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 
-/// A section's identity across edits of its object: its name, then its
-/// COMDAT leader, its associative parent's identity, or its ordinal among
-/// the object's other sections of that name.
-pub fn section_keys(
-    object: &CoffObject<'_>,
-    comdats: &[Option<bald_pe_comdat::Comdat<'_>>],
-) -> Vec<Vec<u8>> {
-    use bald_pe_comdat::Comdat;
-    let mut ordinals: FxHashMap<&[u8], usize> = FxHashMap::default();
-    let mut keys: Vec<Vec<u8>> = (0..object.sections.len())
-        .map(|si| {
-            let name = object.section_name_at(si);
-            let mut key = name.to_vec();
-            match comdats.get(si).copied().flatten() {
-                // Only a COMDAT another object may share is marked one; one
-                // with no duplicates is a plain definition by another name.
-                Some(Comdat::Leader {
-                    key: leader,
-                    selection,
-                }) => {
-                    if selection == bald_coff_types::IMAGE_COMDAT_SELECT_NODUPLICATES {
-                        key.extend_from_slice(b"\0u\0");
-                    } else {
-                        key.extend_from_slice(b"\0c\0");
-                    }
-                    key.extend_from_slice(leader);
-                }
-                Some(Comdat::Associative { .. }) => {}
-                _ => {
-                    let ordinal = ordinals.entry(name).or_default();
-                    key.extend_from_slice(format!("\0#{ordinal}").as_bytes());
-                    *ordinal += 1;
-                }
-            }
-            key
-        })
-        .collect();
-    for si in 0..keys.len() {
-        if let Some(Some(Comdat::Associative { parent })) = comdats.get(si) {
-            let parent = keys[parent.index()].clone();
-            keys[si].extend_from_slice(b"\0a\0");
-            keys[si].extend_from_slice(&parent);
-        }
-    }
-    // A COMDAT's key holds its long leader name: keep a hash of it, with
-    // the mark that says it is one.
-    for key in &mut keys {
-        for mark in [b"\0c\0", b"\0u\0"] {
-            if key.windows(3).any(|w| w == mark) {
-                let hash = twox_hash::XxHash3_128::oneshot(key).to_le_bytes();
-                *key = [mark.as_slice(), &hash].concat();
-                break;
-            }
-        }
-    }
-    keys
-}
-
 pub struct Inputs<'r, 'a> {
+    pub options: &'r bald_pe_write_plan::PeOptions,
     pub symtab_policy: &'r [u8],
     pub objects: &'r [CoffObject<'a>],
     pub code: &'r bald_pe_incr_refs::CodeReferences,
@@ -89,8 +32,6 @@ pub struct Inputs<'r, 'a> {
     pub digests: &'r [[u8; 16]],
     /// Per object, its PDB type-merge state, if recorded.
     pub pdb_states: &'r [Vec<u8>],
-    pub machine: u16,
-    pub image_base: u64,
     pub image: &'r [u8],
     /// The entry point's name.
     pub entry: &'r str,
@@ -102,7 +43,7 @@ pub struct Inputs<'r, 'a> {
 
 pub fn record(inputs: &Inputs<'_, '_>) -> State {
     if inputs.objects.len() <= 16
-        && (inputs.machine == bald_coff_types::IMAGE_FILE_MACHINE_I386
+        && (inputs.options.machine == bald_coff_types::IMAGE_FILE_MACHINE_I386
             || inputs.definitions.len() <= 256)
     {
         // Enter the pool once: the short parallel passes otherwise hand off
@@ -273,10 +214,19 @@ fn record_inner(inputs: &Inputs<'_, '_>) -> State {
     let mut used = vec![0u64; order.len().div_ceil(64)];
     let mut referencers = Vec::new();
     let mut referencer_objects = Vec::new();
+    let mut overflow = Vec::new();
     for (at, &(_, index)) in order.iter().enumerate() {
         let (start, count) = names[index].2;
         if count != 0 {
             used[at / 64] |= 1 << (at % 64);
+        }
+        if count == MANY && index < direct_names && refs[start as usize].1 != u32::MAX {
+            let start = start as usize;
+            let hash = refs[start].0;
+            let group = refs[start..].iter().take_while(|r| r.0 == hash);
+            let objects: Vec<u32> = group.map(|r| r.1).collect();
+            let rooted = objects.contains(&u32::MAX);
+            overflow.push((at as u32, rooted, objects));
         }
         if count != 0 && count != MANY {
             referencers.push((at as u32, referencer_objects.len() as u32));
@@ -368,10 +318,12 @@ fn record_inner(inputs: &Inputs<'_, '_>) -> State {
         Vec::new()
     };
     State {
+        generation: inputs.options.incremental_generation,
+        overflow_users: bald_pe_incr_dependencies::encode(overflow),
         symbol_shapes,
         symtab_policy,
-        machine: inputs.machine,
-        image_base: inputs.image_base,
+        machine: inputs.options.machine,
+        image_base: inputs.options.image_base,
         // A patch checks the output is this image: the state may outlive it.
         image_hash: bald_pe_incr_image::image::digest(inputs.image),
         code: inputs.code.clone(),
@@ -802,7 +754,7 @@ fn exception_records(name: &[u8]) -> bool {
 
 fn detail(inputs: &Inputs<'_, '_>, oi: usize, object: &CoffObject<'_>) -> ObjectDetail {
     let p = inputs.prepared;
-    let keys = section_keys(object, &p.comdats[oi]);
+    let keys = bald_pe_incr_model::keys::section_keys(object, &p.comdats[oi]);
     let mut sections = Vec::new();
     for (si, placement) in p.placements[oi].iter().enumerate() {
         if placement.dropped || placement.folded || exception_records(object.section_name_at(si)) {

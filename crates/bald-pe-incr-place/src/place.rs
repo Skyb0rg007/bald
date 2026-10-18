@@ -7,7 +7,8 @@ use bald_coff_types::{
     align_of_characteristics,
 };
 use bald_pe_comdat::Comdat;
-use bald_pe_incr_state::state::{ObjectDetail, Pinned, SectionState, State};
+use bald_pe_incr_model::{ObjectDetail, Pinned, SectionState};
+use bald_pe_incr_state::state::State;
 use bald_pe_write_plan::NO_RVA;
 use rustc_hash::FxHashMap;
 
@@ -126,8 +127,7 @@ fn alias_over_member<'o>(state: &State, oi: usize, object: &'o CoffObject<'_>) -
     (0..object.symbols.len()).find_map(|index| {
         object.weak_fallback_index(bald_coff_types::SymbolId::from_usize_unchecked(index))?;
         let name = object.symbol_name(&object.symbols[index]);
-        let Some(bald_pe_incr_state::state::Resolved::Defined { rva, .. }) = state.resolve(name)
-        else {
+        let Some(bald_pe_incr_model::Resolved::Defined { rva, .. }) = state.resolve(name) else {
             return None;
         };
         if (state.kept_aliases)
@@ -187,7 +187,7 @@ pub fn place(
         return Err(format!("{} changes COFF machine", object.name).into());
     }
     let roles = bald_pe_comdat::comdat_info(object).map_err(|e| e.to_string())?;
-    let keys = bald_pe_incr_record::section_keys(object, &roles);
+    let keys = bald_pe_incr_model::keys::section_keys(object, &roles);
     let detail = state.objects[oi]
         .detail
         .as_ref()
@@ -301,7 +301,7 @@ pub fn place(
     };
     let guard = matches!(
         state.resolve(guard_name),
-        Some(bald_pe_incr_state::state::Resolved::Absolute(flags)) if flags & 0x400 != 0
+        Some(bald_pe_incr_model::Resolved::Absolute(flags)) if flags & 0x400 != 0
     );
 
     // Each section's pinned definitions: (offset in the section, old address).

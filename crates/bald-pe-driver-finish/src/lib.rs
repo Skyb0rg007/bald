@@ -218,7 +218,6 @@ pub fn finish<'link>(
     .unzip();
     // A patch would leave the checksum, hashed timestamp, function order and
     // hot-patch padding stale: these links are always full.
-    // PE32 records in-place proofs; re-placement remains x64/ARM64-only.
     let incremental = incremental
         && !release
         && !pe_args.repro
@@ -234,6 +233,7 @@ pub fn finish<'link>(
         auto_import_symbols: auto_import_names,
         incremental,
         incremental_record: input_context.cache_read().is_enabled() && !auto_import,
+        incremental_generation: input_context.cache_recorder().next_generation(),
         // Loose objects, and the archive members recent patches found
         // changed, get growth slots and patch records.
         incremental_inputs: incremental.then(|| {

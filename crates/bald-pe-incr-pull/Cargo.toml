@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-pe-incr-model = { path = "../bald-pe-incr-model" }
 bald-pe-incr-refs = { path = "../bald-pe-incr-refs" }
 bald-coff = { path = "../bald-coff" }
 bald-coff-archive = { path = "../bald-coff-archive" }

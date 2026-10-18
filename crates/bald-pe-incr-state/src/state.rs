@@ -1,12 +1,11 @@
 //! The re-placing patch's state, recorded by a full incremental link and
 //! rewritten by each patch: `<cache>.pe-incr`.
 use bald_cache_codec::{Cursor, write_blob as blob, write_usize as put};
+use bald_pe_incr_model::{
+    FIXED_RUN, ObjectDetail, ObjectState, OutputState, Pinned, Resolved, SectionState,
+};
 
-const MAGIC: &[u8; 8] = b"BPEINCRJ";
-
-/// Set in a recorded run's output index when the run holds only sections
-/// whose place in their output section is their meaning (`fixed_position`).
-pub const FIXED_RUN: u32 = 1 << 31;
+const MAGIC: &[u8; 8] = b"BPEINCRK";
 
 /// `State::referenced`'s key for the entry that marks an object patches
 /// laid out.
@@ -41,79 +40,10 @@ pub fn name_key(name: &[u8]) -> u128 {
 /// An archive member with export directives (`State::exporters`).
 pub type Exporter = (u32, Vec<u128>, Option<Vec<u32>>);
 
-/// How a name resolves, as the full link resolved it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Resolved {
-    /// A definition at `rva`, in output section `out`.
-    Defined { rva: u64, out: u32 },
-    /// An absolute value.
-    Absolute(u64),
-    /// An address outside any input section: an import slot or thunk, or a
-    /// linker-made table.
-    Address(u64),
-    /// A name a patch's object stopped defining, which nothing else used:
-    /// it no longer resolves.
-    Gone,
-}
-
-pub struct OutputState {
-    pub name: Vec<u8>,
-    pub chars: u32,
-    pub rva: u64,
-    pub file_off: u64,
-    pub size: u64,
-    /// The tail reserve, as offsets in the section: [start, end).
-    pub reserve: (u64, u64),
-    /// The next free offset in the reserve.
-    pub cursor: u64,
-}
-
-/// One placed input section of a hot object.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct SectionState {
-    /// The section's name and its COMDAT key or ordinal, stable across edits.
-    pub key: Vec<u8>,
-    pub out: u32,
-    pub off: u64,
-    pub len: u64,
-    pub capacity: u64,
-}
-
-/// An external definition other objects may reference, so it keeps its address.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Pinned {
-    /// Its name's key (`name_key`).
-    pub key: u128,
-    pub rva: u64,
-    /// Whether a moved definition may leave a jump at `rva`, and how many
-    /// bytes it has there (0 for data).
-    pub thunk_room: u64,
-}
-
-pub struct ObjectState {
-    pub name: String,
-    pub digest: [u8; 16],
-    /// Fixed bindings and directives that placement cannot update.
-    pub invariants: u64,
-    pub has_directives: bool,
-    pub section_flags: bald_pe_incr_refs::policy::SectionFlags,
-    /// Only for hot objects: a patch may lay these out again.
-    pub detail: Option<ObjectDetail>,
-    /// For other objects: where their contributions lie, as runs of
-    /// (output section, offset, length) no other object's contribution
-    /// interrupts. A patch rebuilds a detail from them (`cold`).
-    pub ranges: Vec<(u32, u64, u64)>,
-}
-
-pub struct ObjectDetail {
-    pub sections: Vec<SectionState>,
-    pub pinned: Vec<Pinned>,
-    /// The PDB type-merge state of its module (`bald_pdb_incremental`),
-    /// empty without a PDB.
-    pub pdb_state: Vec<u8>,
-}
-
 pub struct State {
+    pub generation: [u8; 16],
+    /// Delta-coded exact users of names exceeding the small inline limit.
+    pub overflow_users: Vec<u8>,
     pub symbol_shapes: Vec<[u8; 16]>,
     pub symtab_policy: Vec<u8>,
     pub machine: u16,
@@ -343,6 +273,13 @@ fn read_importable(c: &mut Cursor<'_>) -> Option<bald_pe_write_plan::Importable>
 }
 
 impl State {
+    /// The immutable full-record generation, including bundled states.
+    pub fn recorded_generation(bytes: &[u8]) -> Option<[u8; 16]> {
+        let (bytes, _) = bald_pe_incr_container::payload(bytes)?;
+        (bytes.get(..8)? == MAGIC).then_some(())?;
+        bytes.get(16..32)?.try_into().ok()
+    }
+
     /// The slot of an object's that holds `rva`: one reaching over it, else
     /// an empty one at it (an empty section and the next share an address).
     pub fn slot_of<'a>(&self, detail: &'a ObjectDetail, rva: u64) -> Option<&'a SectionState> {
@@ -471,21 +408,26 @@ impl State {
         if !used_then {
             return patched;
         }
+        if !patched {
+            return false;
+        }
+        let retired =
+            |&object: &u32| self.in_patch.contains(&(object as usize)) || self.superseded(object);
         let at = at as u32;
-        patched
-            && self
-                .referencers
-                .binary_search_by_key(&at, |r| r.0)
-                .is_ok_and(|i| {
-                    let start = self.referencers[i].1 as usize;
-                    let end = self
-                        .referencers
-                        .get(i + 1)
-                        .map_or(self.referencer_objects.len(), |next| next.1 as usize);
-                    self.referencer_objects[start..end]
-                        .iter()
-                        .all(|&o| self.in_patch.contains(&(o as usize)))
-                })
+        match self.referencers.binary_search_by_key(&at, |r| r.0) {
+            Ok(i) => {
+                let start = self.referencers[i].1 as usize;
+                let end = self
+                    .referencers
+                    .get(i + 1)
+                    .map_or(self.referencer_objects.len(), |next| next.1 as usize);
+                self.referencer_objects[start..end].iter().all(retired)
+            }
+            Err(_) => {
+                bald_pe_incr_dependencies::users(&self.overflow_users, at, self.objects.len())
+                    .is_some_and(|users| !users.rooted && users.objects.iter().all(retired))
+            }
+        }
     }
 
     /// Note where the patch under way laid an object out: `owner_of`
@@ -554,6 +496,8 @@ impl State {
     /// The whole state, as a full link records it.
     pub fn encode(&self) -> Vec<u8> {
         let mut fixed = Vec::new();
+        fixed.extend_from_slice(&self.generation);
+        blob(&mut fixed, &self.overflow_users);
         blob(&mut fixed, &self.symtab_policy);
         put_names(&mut fixed, &self.names);
         put(&mut fixed, self.used.len());
@@ -742,6 +686,8 @@ impl State {
         let body = bytes.strip_prefix(MAGIC)?;
         let len = usize::try_from(u64::from_le_bytes(body.get(..8)?.try_into().ok()?)).ok()?;
         let mut fixed = Cursor::new(body.get(8..8usize.checked_add(len)?)?);
+        let generation = fixed.array::<16>()?;
+        let overflow_users = fixed.blob()?.to_vec();
         let symtab_policy = fixed.blob()?.to_vec();
         let names = read_names(&mut fixed)?;
         let mut used = Vec::new();
@@ -948,6 +894,8 @@ impl State {
         let symbol_shapes =
             bald_pe_incr_symbol_policy::read_shapes(&mut c, &symtab_policy, objects.len())?;
         c.is_done().then_some(State {
+            generation,
+            overflow_users,
             symbol_shapes,
             symtab_policy,
             machine,

@@ -41,7 +41,7 @@ pub fn patch<D: AsRef<[u8]>>(
         let index = state.objects.iter().position(|o| &o.name == name)?;
         let object = CoffObject::parse(name, data.as_ref()).ok()?;
         let roles = bald_pe_comdat::comdat_info(&object).ok()?;
-        let keys = bald_pe_incr_record::section_keys(&object, &roles);
+        let keys = bald_pe_incr_model::keys::section_keys(&object, &roles);
         for slot in &state.objects[index].detail.as_ref()?.sections {
             let si = keys.iter().position(|key| key == &slot.key)?;
             if slot.len != u64::from(object.sections[si].size_of_raw_data) {

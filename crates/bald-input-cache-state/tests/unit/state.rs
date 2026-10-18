@@ -125,3 +125,21 @@ fn worker_invariant_is_reported_at_the_join_boundary() {
         ))
     );
 }
+
+#[test]
+fn full_recording_generation_is_shared_and_disabled_recordings_do_not_mint_one() {
+    assert_eq!(CacheRecorder::disabled().next_generation(), [0; 16]);
+    let names = bald_input_name::NameHashContext::default();
+    let session = CacheSession::new(
+        PathBuf::from("cache"),
+        PathBuf::from("output"),
+        names.keys(),
+        None,
+        ArgumentIdentity::new(1, 1, 0),
+        false,
+    );
+    let handles = CacheHandles::new(Some(&session));
+    let generation = handles.recorder().next_generation();
+    assert_ne!(generation, [0; 16]);
+    assert_eq!(generation, handles.recorder().next_generation());
+}

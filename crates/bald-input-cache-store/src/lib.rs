@@ -465,11 +465,19 @@ fn try_persist(
         || stored.is_none_or(|l| l.args_hash != eff_args || (l.notes.is_empty() && eff_args != 0))
         || stored.is_some_and(|l| notes_moved(l.notes, l.notes_off, &pending.notes));
     if !needs_rewrite {
+        if let Some(loaded) = stored {
+            let file = open_loaded_cache(path, loaded.file).ok_or_else(|| {
+                std::io::Error::other("cache changed before generation publication")
+            })?;
+            let patch = CacheHeader::generation_patch(pending.generation);
+            write_at(&file, patch.bytes(), patch.offset() as u64)?;
+        }
         // Nothing structural changed; output finalization (called by teardown
         // right after) re-stamps the output identity in place.
         return Ok(());
     }
     let PendingCacheData {
+        generation,
         mut records,
         mut notes,
         mut misses,
@@ -638,6 +646,7 @@ fn try_persist(
     let build_id_len = build_id.map_or(0, |record| record.descriptor_len());
     let build_id_kind = build_id.map_or(0, |record| record.wire_kind());
     CacheHeader {
+        generation,
         entry_count: count,
         args_hash: eff_args,
         rename_args_hash: eff_rename_args,

@@ -4,8 +4,9 @@
 use bald_coff::CoffObject;
 use bald_coff_types::IMAGE_SYM_CLASS_EXTERNAL;
 use bald_pe_incr_image::image::Image;
+use bald_pe_incr_model::Resolved;
 use bald_pe_incr_place::place::Layout;
-use bald_pe_incr_state::state::{Resolved, State, name_key};
+use bald_pe_incr_state::state::{State, name_key};
 use bald_pe_incr_tables::headers::Headers;
 use bald_pe_incr_tables::imports;
 

@@ -4,7 +4,8 @@
 //! link would select. With no such object, a full link leaves the name
 //! undefined; when a changed object provides one, its copy may differ.
 use bald_coff::CoffObject;
-use bald_pe_incr_state::state::{Pinned, State};
+use bald_pe_incr_model::Pinned;
+use bald_pe_incr_state::state::State;
 use rustc_hash::FxHashSet;
 
 use crate::defined_keys;

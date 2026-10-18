@@ -377,7 +377,7 @@ fn stale_re_placing_states_are_refused() {
     // The in-place patch, whose snapshot proves the output, may still apply.
     let out = link(&t, &[&pad, &main, &a]);
     assert!(
-        stderr(&out).contains("re-placing: the re-placing state does not describe the output"),
+        stderr(&out).contains("the re-placing state belongs to another cache generation"),
         "{}",
         stderr(&out)
     );
