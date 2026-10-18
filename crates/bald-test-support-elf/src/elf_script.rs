@@ -98,18 +98,25 @@ pub fn symbol_value(exe: &Path, want: &str) -> Option<u64> {
     })
 }
 
-/// GNU ld (or any `ld` that reads the same scripts), for the differential
-/// checks. Absent on a bare container, where those tests skip.
+/// GNU ld for differential checks (CI uses binutils 2.42). An explicit
+/// reference avoids comparing layout policies from different binutils releases.
+/// A missing default ld skips tests; a broken explicit reference is an error.
 pub fn system_ld() -> Option<&'static str> {
-    static PICK: std::sync::OnceLock<Option<&'static str>> = std::sync::OnceLock::new();
-    *PICK.get_or_init(|| {
-        Command::new("ld")
+    static PICK: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+    PICK.get_or_init(|| {
+        let configured = std::env::var("BALD_REFERENCE_GNU_LD").ok();
+        let program = configured.as_deref().unwrap_or("ld");
+        let ready = Command::new(program)
             .arg("--version")
             .output()
-            .ok()
-            .filter(|o| o.status.success())
-            .map(|_| "ld")
+            .is_ok_and(|output| output.status.success());
+        assert!(
+            configured.is_none() || ready,
+            "BALD_REFERENCE_GNU_LD={program} is not executable"
+        );
+        ready.then(|| program.to_owned())
     })
+    .as_deref()
 }
 
 /// The LOAD segments of an image: (vaddr, paddr, filesz, memsz).

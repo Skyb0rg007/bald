@@ -237,9 +237,11 @@ fn data_pointers_in_writable_data_are_bound_by_name() {
     if !x86_64_host() {
         return;
     }
+    // Some x86-64 kernels cannot execute i386 code even with multilib installed.
+    let i386_qemu = std::env::var("BALD_TEST_I386_QEMU").unwrap_or_default();
     let targets: [(&[&str], &str, &str); 7] = [
         (&["gcc"], "", ""),
-        (&["gcc", "-m32"], "", ""),
+        (&["gcc", "-m32"], i386_qemu.as_str(), ""),
         (&["aarch64-linux-gnu-gcc"], AARCH64[1], AARCH64[2]),
         (&["riscv64-linux-gnu-gcc"], RISCV64[1], RISCV64[2]),
         (&["arm-linux-gnueabihf-gcc"], ARM[1], ARM[2]),
