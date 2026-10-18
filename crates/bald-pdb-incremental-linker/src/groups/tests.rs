@@ -1,0 +1,77 @@
+use super::{S_COFFGROUP, S_SECTION, group_of, kind, merge};
+use bald_codeview_types::u16_at;
+use bald_pdb_model::{CoffGroup, put32};
+
+fn slow(records: &mut Vec<Vec<u8>>, group: &CoffGroup) {
+    let key = (group.name.as_slice(), group.characteristics);
+    let mut insert = None;
+    for (i, record) in records.iter_mut().enumerate() {
+        match kind(record) {
+            S_SECTION if u16_at(record, 4).unwrap() == group.section => insert = Some(i + 1),
+            S_COFFGROUP => {
+                let (section, name, chars, offset, size) = group_of(record).unwrap();
+                if section != group.section {
+                    continue;
+                }
+                if (name, chars) == key {
+                    let start = offset.min(group.offset);
+                    let end = (offset + size).max(group.offset + group.size);
+                    put32(record, 12, start);
+                    put32(record, 4, end - start);
+                    return;
+                }
+                if (name, chars) < key {
+                    insert = Some(i + 1);
+                }
+            }
+            _ => {}
+        }
+    }
+    if let Some(at) = insert {
+        let mut record = Vec::new();
+        bald_pdb_linker::group_record(&mut record, group).unwrap();
+        records.insert(at, record);
+    }
+}
+fn section(number: u16) -> Vec<u8> {
+    let mut record = vec![0; 20];
+    record[..2].copy_from_slice(&18u16.to_le_bytes());
+    record[2..4].copy_from_slice(&S_SECTION.to_le_bytes());
+    record[4..6].copy_from_slice(&number.to_le_bytes());
+    record
+}
+#[test]
+fn indexed_merge_matches_sequential_insertion_with_duplicates_and_unordered_records() {
+    let mut random = 51u64;
+    let mut next = || {
+        random = random.wrapping_mul(6364136223846793005).wrapping_add(1);
+        (random >> 32) as u32
+    };
+    for case in 0..256 {
+        let mut records = vec![section(1), section(2)];
+        let mut groups = Vec::new();
+        for _ in 0..64 {
+            let group = CoffGroup {
+                name: format!(".text${}", next() % 24).into_bytes(),
+                section: 1 + (next() % 3) as u16,
+                characteristics: next() % 2,
+                offset: next() % 512,
+                size: next() % 24,
+            };
+            if next() % 3 == 0 {
+                let mut record = Vec::new();
+                bald_pdb_linker::group_record(&mut record, &group).unwrap();
+                let at = next() as usize % (records.len() + 1);
+                records.insert(at, record);
+            } else {
+                groups.push(group);
+            }
+        }
+        let mut expected = records.clone();
+        for group in &groups {
+            slow(&mut expected, group);
+        }
+        merge(&mut records, &groups).unwrap();
+        assert_eq!(records, expected, "case {case}");
+    }
+}
