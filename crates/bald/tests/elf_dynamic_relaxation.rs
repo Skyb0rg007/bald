@@ -279,7 +279,8 @@ fn dynamic_relocation_sites_follow_deleted_instructions_and_recheck_relr_alignme
             link_riscv(
                 &t,
                 &format!(
-                    ".option norvc\n.section code,\"awx\",@progbits\n.balign 8\n\
+                    ".option norvc\n.section code,\"awx\",@progbits\n\
+                 .option push\n.option norelax\n.balign 8\n.option pop\n\
                  .globl _start\n_start:\n{}\n\
                  .globl target\ntarget: ret\ncallee: ret\n\
                  .space {padding}\n.globl pointer\npointer: .quad target\n\
