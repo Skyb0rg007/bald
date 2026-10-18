@@ -297,6 +297,14 @@ equivalence. Cold-input and native correctness checks pass. The small-input
 guard remains statistically inconclusive. This is two modes of one workload,
 not an updated 84-cell ranking or a Chrome ARM debug fix.
 
+A [focused cloud confirmation of shared version-script searches](scripts/results/version-script-literal-set-2026-10-18-cloud/report.md)
+compares measured main `c25ad0349` with the frozen source patch. TensorFlow
+release fresh/no-fork and fresh/fork establish Mold/Bald ratios **1.128** and
+**1.176**, and baseline/Bald **1.025** and **1.034**. All four joint-family
+comparisons win; 528 fixed A/A pairs establish +/-1% equivalence. Native
+loader and ELF checks pass. Cold-input and small-input guards are inconclusive.
+These two cases do not update the full suite or the deferred Chrome loss.
+
 A [Linux ARM prefetch follow-up](scripts/results/arm-prefetch-2026-10-12/README.md)
 reduces LibreOffice release fresh/fork time another **2.7% against incumbent
 Bald**; the same-session Mold/Bald ratio is **1.225** (18.4% less time).
