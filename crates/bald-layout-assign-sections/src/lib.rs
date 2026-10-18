@@ -980,15 +980,14 @@ pub fn prepare<'link>(
     })
 }
 
-fn provided_syms(sc: &Sections, resolution: &Resolution) -> FxHashSet<Vec<u8>> {
-    sc.symbols()
-        .iter()
-        .filter(|(_, provide, _)| *provide)
-        .filter(|(name, _, _)| {
+fn provided_syms(sc: &Sections, resolution: &Resolution) -> FxHashSet<bald_script_expr::AssignId> {
+    sc.effective_assignments()
+        .filter(|a| a.provide)
+        .filter(|a| {
             resolution
-                .lookup(name.as_bytes())
+                .lookup(a.name.as_bytes())
                 .is_some_and(|g| matches!(g.def, Definition::LinkerDefined))
         })
-        .map(|(name, _, _)| name.as_bytes().to_vec())
+        .map(|a| a.id)
         .collect()
 }

@@ -527,7 +527,7 @@ pub struct ScriptLayoutInputs<'a> {
     // nothing else defined them. A PROVIDE nobody needs is never evaluated,
     // as in ld — which is what lets a script write `PROVIDE(a = b)` where `b`
     // does not exist in this configuration.
-    pub provided_symbols: &'a rustc_hash::FxHashSet<Vec<u8>>,
+    pub provided_symbols: &'a rustc_hash::FxHashSet<bald_script_expr::AssignId>,
     pub base: u64,
     pub page: u64,
     /// Code gets LOAD segments of its own (`-z separate-code`).
@@ -862,10 +862,7 @@ impl PassInputs<'_> {
     pub fn unused_provide(&self, assignment: &bald_script_expr::Assign) -> bool {
         assignment.provide
             && (self.layout.provided_symbols.is_empty()
-                || !self
-                    .layout
-                    .provided_symbols
-                    .contains(assignment.name.as_bytes()))
+                || !self.layout.provided_symbols.contains(&assignment.id))
     }
     pub fn stripped_reference(
         &self,

@@ -50,7 +50,7 @@ pub struct AssignInputs<'a> {
     pub order: &'a [OutputSectionId],
     pub script_dots: &'a [ScriptDot],
     pub object_symbols: FxHashMap<Vec<u8>, ObjSym>,
-    pub provided_symbols: &'a rustc_hash::FxHashSet<Vec<u8>>,
+    pub provided_symbols: &'a rustc_hash::FxHashSet<bald_script_expr::AssignId>,
     pub base: u64,
     pub page: u64,
     pub separate_code: bool,

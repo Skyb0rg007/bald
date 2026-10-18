@@ -223,9 +223,17 @@ fn locally_bound_script_ifunc_aliases_call_the_implementation() {
         "compile IFUNC loader",
     );
     let linkers = linkers(&t);
-    for script in ["alias = value;\n", "alias = middle; middle = value;\n"] {
+    for script in [
+        "alias = value;\n",
+        "alias = middle; middle = value;\n",
+        "alias = 1 ? value : get;\n",
+    ] {
         std::fs::write(t.path("symbols.ld"), script).unwrap();
         for linker in &linkers {
+            // LLD intentionally copies a type only for a bare symbol.
+            if linker == &linkers[1] && script.contains('?') {
+                continue;
+            }
             for threads in ["--threads=1", "--threads=8"] {
                 for strip in ["--strip-all", "--discard-none"] {
                     let library =
@@ -237,6 +245,49 @@ fn locally_bound_script_ifunc_aliases_call_the_implementation() {
                     let relocations = readelf_stdout(&["-rW"], &library);
                     assert!(relocations.contains("IRELATIVE"), "{relocations}");
                 }
+            }
+        }
+    }
+}
+
+#[test]
+fn conditional_script_aliases_use_only_the_evaluated_type_sources() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: x86-64 ELF compiler required");
+        return;
+    }
+    let mut t = TestDir::new();
+    tls_object(&mut t);
+    t.compile(
+        "other.s",
+        ".data\n.globl other\n.type other,@object\nother: .long 9\n\
+        .section .note.GNU-stack,\"\",@progbits\n",
+        &[],
+    );
+    let loader = loader(&t, true);
+    // GNU copies the type of symbols actually evaluated, including the
+    // condition. DEFINED itself is not a symbol-value read.
+    for expr in [
+        "1 ? value : other",
+        "0 ? other : value",
+        "DEFINED(value) ? value : other",
+        "!DEFINED(missing) ? value : other",
+        "1 ? (0 ? other : value) : other",
+    ] {
+        std::fs::write(t.path("symbols.ld"), format!("alias = {expr};\n")).unwrap();
+        for threads in ["--threads=1", "--threads=8"] {
+            let library = link(&t, &bald_executable(), &[threads, "--gc-sections"]);
+            output_ok(
+                Command::new(&loader).arg(&library),
+                "load conditional TLS alias",
+            );
+            for table in ["--dyn-syms", "--syms"] {
+                let symbols = readelf_stdout(&[table, "-W"], &library);
+                let alias = symbols
+                    .lines()
+                    .find(|line| line.split_whitespace().last() == Some("alias"))
+                    .unwrap();
+                assert_eq!(alias.split_whitespace().nth(3), Some("TLS"), "{symbols}");
             }
         }
     }

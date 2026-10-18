@@ -16,7 +16,7 @@
 use bald_input_types::FileRef;
 use bald_resolve_types::{Definition, Resolution};
 use bald_script_expr::{Env, Expr};
-use bald_script_sections::{Command, Sections};
+use bald_script_sections::{Command, SecCommand, Sections};
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::cell::RefCell;
 
@@ -26,7 +26,7 @@ const PROBE: u64 = 0x10_0000;
 /// How far the second evaluation moves every address.
 const SHIFT: u64 = 0x1_0000_0000;
 
-/// The globals a script's top-level assignments give a value that does not
+/// The globals a script's assignments give a value that does not
 /// move with the image, ascending.
 pub fn absolute_assignments(
     script: &Sections,
@@ -34,11 +34,39 @@ pub fn absolute_assignments(
     resolution: &Resolution<'_>,
 ) -> Vec<bald_input_types::GlobalId> {
     // The last assignment to a name is the one that counts.
+    let effective: FxHashSet<_> = script
+        .effective_assignments()
+        .filter(|a| a.provide)
+        .filter(|a| {
+            resolution
+                .lookup(a.name.as_bytes())
+                .is_some_and(|g| matches!(g.def, Definition::LinkerDefined))
+        })
+        .map(|a| a.id)
+        .collect();
     let mut assigned: FxHashMap<&str, &Expr> = FxHashMap::default();
-    for command in &script.commands {
-        if let Command::Assign(assign) = command
-            && !assign.is_dot()
+    let mut nodes = Vec::new();
+    let mut history: FxHashMap<&str, Vec<usize>> = FxHashMap::default();
+    for (command_index, command) in script.commands.iter().enumerate() {
+        let (top, body, section) = match command {
+            Command::Assign(a) => (Some(a), &[][..], None),
+            Command::Output(o) if !script.dropped(command_index) => {
+                (None, o.body.as_slice(), Some(o.name.as_str()))
+            }
+            _ => continue,
+        };
+        for assign in top
+            .into_iter()
+            .chain(body.iter().filter_map(|item| match item {
+                SecCommand::Assign(a) => Some(a),
+                _ => None,
+            }))
         {
+            if assign.is_dot() || (assign.provide && !effective.contains(&assign.id)) {
+                continue;
+            }
+            history.entry(&assign.name).or_default().push(nodes.len());
+            nodes.push((&assign.expr, section));
             assigned.insert(&assign.name, &assign.expr);
         }
     }
@@ -47,28 +75,54 @@ pub fn absolute_assignments(
     } else {
         bald_script_rejected::extend_absolute(script, resolution, &mut assigned)
     };
+    // Rejected descriptions may replace a top-level assignment. Keep their
+    // final expression as a node too, without losing earlier assignments.
+    for (&name, &expr) in &assigned {
+        if history
+            .get(name)
+            .and_then(|h| h.last())
+            .is_none_or(|&i| !std::ptr::eq(nodes[i].0, expr))
+        {
+            history.entry(name).or_default().push(nodes.len());
+            nodes.push((expr, None));
+        }
+    }
     let probe = |base| Probe {
         script,
         files,
         resolution,
-        assigned: &assigned,
+        nodes: &nodes,
+        history: &history,
         base,
-        values: RefCell::default(),
+        values: RefCell::new(vec![None; nodes.len()]),
     };
     let (low, high) = (probe(PROBE), probe(PROBE + SHIFT));
+    // Seed preceding assignments in document order: a long sequence of x=x+1
+    // reads cached values instead of recursively traversing its whole history.
+    for index in 0..nodes.len() {
+        low.value(index);
+        high.value(index);
+    }
     let mut absolute: Vec<_> = (assigned.keys())
         .filter(|name| {
             !rejected.contains(**name)
                 || matches!(
                     bald_script_expr::eval::eval_in_section(
                         assigned[*name],
-                        &low,
+                        &At {
+                            probe: &low,
+                            index: usize::MAX
+                        },
                         Some(&bald_script_expr::SectionRef::Undefined)
                     ),
                     Ok((_, bald_script_expr::eval::SymbolSection::Absolute))
                 )
         })
-        .filter(|name| low.value(name).is_some_and(|v| Some(v) == high.value(name)))
+        .filter(|name| {
+            let index = *history[*name].last().unwrap();
+            low.value(index)
+                .is_some_and(|v| Some(v) == high.value(index))
+        })
         .filter_map(|name| resolution.lookup_idx(name.as_bytes()))
         .filter(|g| matches!(resolution.globals[g.index()].def, Definition::LinkerDefined))
         .collect();
@@ -100,62 +154,93 @@ struct Probe<'a, 'link> {
     script: &'a Sections,
     files: &'a [FileRef<'link>],
     resolution: &'a Resolution<'link>,
-    assigned: &'a FxHashMap<&'a str, &'a Expr>,
+    nodes: &'a [(&'a Expr, Option<&'a str>)],
+    history: &'a FxHashMap<&'a str, Vec<usize>>,
     base: u64,
-    /// Each assigned name's value, None while it is being worked out or
-    /// when it has none (a cycle, or an error the real evaluation reports):
-    /// such a name counts as moving, as every script symbol did before.
-    values: RefCell<FxHashMap<String, Option<u64>>>,
+    /// Each assignment's value: None until visited, Some(None) while being
+    /// evaluated or on error. Cycles remain conservatively movable.
+    values: RefCell<Vec<Option<Option<u64>>>>,
 }
 
 impl Probe<'_, '_> {
-    fn value(&self, name: &str) -> Option<u64> {
-        if let Some(&known) = self.values.borrow().get(name) {
+    fn value(&self, index: usize) -> Option<u64> {
+        if let Some(known) = self.values.borrow()[index] {
             return known;
         }
-        self.values.borrow_mut().insert(name.to_string(), None);
-        let value = bald_script_expr::eval(self.assigned[name], self).ok();
-        self.values.borrow_mut().insert(name.to_string(), value);
+        self.values.borrow_mut()[index] = Some(None);
+        let (expr, section) = self.nodes[index];
+        let value = bald_script_expr::eval::eval_in(expr, &At { probe: self, index }, section)
+            .ok()
+            .map(|(value, _)| value);
+        self.values.borrow_mut()[index] = Some(value);
         value
     }
 }
 
-impl Env for Probe<'_, '_> {
+struct At<'a, 'script, 'link> {
+    probe: &'a Probe<'script, 'link>,
+    index: usize,
+}
+
+impl Env for At<'_, '_, '_> {
     fn dot(&self) -> u64 {
-        self.base
+        self.probe.base
     }
     fn symbol(&self, name: &str) -> Option<u64> {
-        if self.assigned.contains_key(name) {
-            return self.value(name);
+        if let Some(indices) = self.probe.history.get(name) {
+            // A read sees the preceding assignment, or a forward definition
+            // if none precedes it. In particular x=x reads the earlier x.
+            let before = indices.partition_point(|&i| i < self.index);
+            let index = indices[if before == 0 {
+                indices.len() - 1
+            } else {
+                before - 1
+            }];
+            return self.probe.value(index).or_else(|| {
+                // Preserve the fixedness of a final defining seed in a
+                // forward cycle. Only movement matters here, not the
+                // provisional numeric answer for the cycle.
+                let last = *indices.last().unwrap();
+                (last != index).then(|| self.probe.value(last)).flatten()
+            });
         }
-        match self.resolution.lookup(name.as_bytes())?.def {
+        match self.probe.resolution.lookup(name.as_bytes())?.def {
             Definition::Section(r) => {
-                let symbol = &self.files[r.file.index()].symbols[r.sym.index()];
+                let symbol = &self.probe.files[r.file.index()].symbols[r.sym.index()];
                 Some(match symbol.is_abs() {
                     true => symbol.st_value,
-                    false => self.base,
+                    false => self.probe.base,
                 })
             }
             Definition::Absolute(value) => Some(value),
             Definition::DiscardedCommon { .. } => Some(0),
             Definition::WeakUndef | Definition::DeferredUndef => None,
-            _ => Some(self.base),
+            _ => Some(self.probe.base),
         }
     }
     fn sane_expr(&self) -> bool {
-        self.script.sane_expr()
+        self.probe.script.sane_expr()
+    }
+    fn defined(&self, name: &str) -> bool {
+        if let Some(indices) = self.probe.history.get(name) {
+            return indices[0] < self.index;
+        }
+        self.probe
+            .resolution
+            .lookup(name.as_bytes())
+            .is_some_and(|g| !matches!(g.def, Definition::WeakUndef | Definition::DeferredUndef))
     }
     fn section(&self, _: &str) -> Option<(u64, u64)> {
-        Some((self.base, PROBE))
+        Some((self.probe.base, PROBE))
     }
     // A region's origin and a segment's start are addresses in the image,
     // so they move with it: `__executable_start =
     // SEGMENT_START("text-segment", 0)` needs its RELATIVE in a PIE.
     fn region(&self, _: &str) -> Option<(u64, u64)> {
-        Some((self.base, PROBE))
+        Some((self.probe.base, PROBE))
     }
     fn segment_start(&self, _: &str) -> Option<u64> {
-        Some(self.base)
+        Some(self.probe.base)
     }
     fn headers_size(&self) -> u64 {
         PROBE
