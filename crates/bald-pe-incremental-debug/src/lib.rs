@@ -644,7 +644,7 @@ fn decode(bytes: &[u8]) -> Option<Context> {
     let proof = c.array::<16>()?;
     let image_base = c.num()? as u64;
     let state = c.blob()?.to_vec();
-    let source_path = std::str::from_utf8(c.blob()?).ok()?.to_owned();
+    let source_path = c.string()?;
     let n = c.count(64)?;
     let mut outputs = Vec::with_capacity(n);
     let mut numbers = Vec::with_capacity(n);
@@ -686,19 +686,12 @@ fn decode(bytes: &[u8]) -> Option<Context> {
             ))
         });
     }
-    let n = c.count(8)?;
-    let mut publics = Vec::with_capacity(n);
-    for _ in 0..n {
+    let publics = c.list(8, |c| {
         let i = c.num()?;
-        if i >= locals.len() {
-            return None;
-        }
-        publics.push(i);
-    }
+        (i < locals.len()).then_some(i)
+    })?;
     let code_publics = c.flag()?;
-    let n = c.count(96)?;
-    let mut sections = Vec::with_capacity(n);
-    for _ in 0..n {
+    let sections = c.list(96, |c| {
         let out = c.num()?;
         if out >= outputs.len() {
             return None;
@@ -721,14 +714,8 @@ fn decode(bytes: &[u8]) -> Option<Context> {
         if !matches!(fill, 0 | 0xcccccccc | 0xd4200020) {
             return None;
         }
-        let n = c.count(24)?;
-        let mut chunks = Vec::with_capacity(n);
-        for _ in 0..n {
-            chunks.push((c.num()?, c.num()?, c.num()?));
-        }
-        let n = c.count(56)?;
-        let mut relocs = Vec::with_capacity(n);
-        for _ in 0..n {
+        let chunks = c.list(24, |c| Some((c.num()?, c.num()?, c.num()?)))?;
+        let relocs = c.list(56, |c| {
             let symbol = c.num()?;
             if symbol >= locals.len() {
                 return None;
@@ -739,7 +726,7 @@ fn decode(bytes: &[u8]) -> Option<Context> {
             let rva = c.num()? as u64;
             let offset = c.num()?;
             let number = c.num()?;
-            relocs.push(Reloc {
+            Some(Reloc {
                 call,
                 symbol,
                 kind,
@@ -751,11 +738,11 @@ fn decode(bytes: &[u8]) -> Option<Context> {
                 } else {
                     Some(u16::try_from(number).ok()?)
                 },
-            });
-        }
+            })
+        })?;
         let protected = c.ranges(len)?;
         let proof = c.array::<16>()?;
-        sections.push(Section {
+        Some(Section {
             placement,
             len,
             capacity,
@@ -766,8 +753,8 @@ fn decode(bytes: &[u8]) -> Option<Context> {
             relocs,
             protected,
             proof,
-        });
-    }
+        })
+    })?;
     if !c.is_done() {
         return None;
     }

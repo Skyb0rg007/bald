@@ -2860,6 +2860,7 @@ name = "bald-wasm-incr-snapshot"
 version = "0.1.0"
 dependencies = [
  "bald-atomic-write",
+ "bald-cache-codec",
  "bald-input-cache-io",
  "bald-input-fingerprint",
  "bald-input-name",

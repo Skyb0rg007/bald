@@ -5403,6 +5403,7 @@ version = "0.1.0"
 dependencies = [
  "bald-atomic-write",
  "bald-binary-read",
+ "bald-cache-codec",
  "bald-input-fingerprint",
  "bald-macho-atoms",
  "bald-macho-core",
@@ -10554,6 +10555,7 @@ name = "bald-wasm-incr-snapshot"
 version = "0.1.0"
 dependencies = [
  "bald-atomic-write",
+ "bald-cache-codec",
  "bald-input-cache-io",
  "bald-input-fingerprint",
  "bald-input-name",
