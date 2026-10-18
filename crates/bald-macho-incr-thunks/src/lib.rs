@@ -3,8 +3,8 @@
 
 use bald_macho_incr_place::place::{Mini, THUNK_SIZE};
 use bald_macho_types::{
-    ARM64_RELOC_ADDEND, ARM64_RELOC_PAGE21, ARM64_RELOC_PAGEOFF12, ARM64_RELOC_SUBTRACTOR,
-    ARM64_RELOC_UNSIGNED,
+    ARM64_RELOC_ADDEND, ARM64_RELOC_AUTHENTICATED_POINTER, ARM64_RELOC_PAGE21,
+    ARM64_RELOC_PAGEOFF12, ARM64_RELOC_SUBTRACTOR, ARM64_RELOC_UNSIGNED,
 };
 use rustc_hash::FxHashMap;
 
@@ -170,12 +170,22 @@ pub fn redirect(
                     let insn = bald_aarch64_encoding::patch_field(insn, 10, 12, offset >> shift);
                     buffer[field..field + 4].copy_from_slice(&insn.to_le_bytes());
                 }
-                ARM64_RELOC_UNSIGNED if relocation.length() == 3 && !relocation.pcrel() => {
-                    // An extern pointer's addend is in the field.
+                ARM64_RELOC_UNSIGNED | ARM64_RELOC_AUTHENTICATED_POINTER
+                    if relocation.length() == 3 && !relocation.pcrel() =>
+                {
+                    // Authenticated fields encode the signing scheme above a
+                    // signed 32-bit addend. The fixup pass retains that scheme
+                    // from the input; its target comes from these output bytes.
                     let bytes = object.section_bytes(atom);
-                    let implicit = bytes.get(offset..offset + 8).map_or(0, |field| {
-                        i64::from_le_bytes(field.try_into().unwrap_or_default())
-                    });
+                    let raw = bytes
+                        .get(offset..offset + 8)
+                        .ok_or("a pointer lies outside its atom")?;
+                    let raw = u64::from_le_bytes(raw.try_into().unwrap());
+                    let implicit = if r_type == ARM64_RELOC_AUTHENTICATED_POINTER {
+                        i64::from(raw as i32)
+                    } else {
+                        raw as i64
+                    };
                     let value = thunk.wrapping_add_signed(implicit);
                     buffer
                         .get_mut(field..field + 8)

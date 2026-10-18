@@ -116,6 +116,8 @@ Merge references prove the current fragment lookup for each symbol and addend,
 rather than hashing every fragment in the containing map. Unreferenced suffix
 folding changes can retain a transformation; moving its referenced fragment
 still invalidates it.
+Named x86-64 branch lookups include their addends and the PC bias, so edits to
+a chain reached through `function + offset` invalidate its callers' results.
 Mach-O atom results include their owned range-thunk side writes; shared-slot
 routing and destinations are part of the key.
 
@@ -145,6 +147,9 @@ Native `--chroot` links prove cached reads and failed searches through the
 current root, while preserving logical input paths in reports and cache keys.
 Mach-O atom proofs retain and revalidate the address lookups actually made,
 including cross-atom addends; unrelated local geometry is not a dependency.
+Assembler-resolved ARM64 ADR self-addresses keep a moved function's consumers
+with its physical body. Authenticated pointers in the defining object follow
+entry thunks while retaining their key, diversity and address-diversity bits.
 PE archive closures use current symbol/directive facts and member ordinals,
 so code growth can retain selection while materializing current member bytes.
 PE field records cover only the relocation's read/write width, including

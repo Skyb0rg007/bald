@@ -10,7 +10,7 @@ use bald_resolve_types::{Definition, Resolution};
 
 pub fn key(l: RelocationLayout<'_, '_>, r: &Resolution<'_>, job: &Job) -> Option<[u8; 16]> {
     let mut key = Key::default();
-    key.bytes(b"elf-branch-lookups-v1");
+    key.bytes(b"elf-branch-lookups-v2");
     if !matches!(l.arch, Arch::X86_64 | Arch::Aarch64 | Arch::Aarch64Be) {
         return Some(key.finish());
     }
@@ -117,13 +117,11 @@ pub fn key(l: RelocationLayout<'_, '_>, r: &Resolution<'_>, job: &Job) -> Option
             key.optional(None);
             continue;
         }
-        let lookup = if x86 && symbol.sym_type() != STT_SECTION {
-            value
-        } else {
-            value
-                .wrapping_add_signed(addend)
-                .wrapping_add(if x86 { 4 } else { 0 })
-        };
+        // The applier threads the complete destination even for named
+        // symbols: PLT32's addend includes the displacement field's -4 bias.
+        let lookup = value
+            .wrapping_add_signed(addend)
+            .wrapping_add(if x86 { 4 } else { 0 });
         key.optional(routes.get(lookup));
     }
     Some(key.finish())
