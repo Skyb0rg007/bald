@@ -954,7 +954,3 @@ impl State {
         })
     }
 }
-
-#[cfg(test)]
-#[path = "../tests/support/state_tests.rs"]
-mod tests;

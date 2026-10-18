@@ -84,5 +84,4 @@ fn field_width(machine: u16, kind: u16) -> Option<usize> {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/dependencies.rs"]
 mod tests;

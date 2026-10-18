@@ -413,5 +413,4 @@ pub fn extract(bytes: &[u8]) -> Result<Tables<'_>> {
 }
 
 #[cfg(test)]
-#[path = "../tests/support/bitstream.rs"]
 pub(crate) mod tests;

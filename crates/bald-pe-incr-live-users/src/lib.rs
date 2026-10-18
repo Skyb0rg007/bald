@@ -79,5 +79,4 @@ pub fn users(state: &State, key: u128) -> Option<Users> {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/users.rs"]
 mod tests;

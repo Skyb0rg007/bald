@@ -1,7 +1,5 @@
+use bald_test_support_wasm_dso as support;
 use bald_wasm_binary::binary;
-use bald_wasm_types::types;
-#[path = "../tests/support/mod.rs"]
-mod support;
 use std::{hint::black_box, path::Path, time::Instant};
 fn main() {
     for (case, n) in [

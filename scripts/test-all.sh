@@ -34,6 +34,11 @@ echo "== Wildcard-import guard =="
 uv run --managed-python --script scripts/check-wildcard-imports.py || exit 1
 echo
 
+echo "== Rust path-attribute guard =="
+uv run --managed-python --script scripts/test-check-path-attributes.py || exit 1
+uv run --managed-python --script scripts/check-path-attributes.py || exit 1
+echo
+
 echo "== Git file-size guard =="
 uv run --managed-python --script scripts/check-git-size.py || exit 1
 echo

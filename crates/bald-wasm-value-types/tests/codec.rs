@@ -1,4 +1,4 @@
-mod support;
+use bald_test_support_wasm_value_types as support;
 use bald_wasm_binary::binary::Reader;
 use bald_wasm_value_types::{
     concrete, read_global, read_value, remap_value, validate_value, write_global, write_value,

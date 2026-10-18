@@ -9,8 +9,7 @@ anyhow.workspace = true
 bald-wasm-binary = { path = "../bald-wasm-binary" }
 
 [dev-dependencies]
-wasmparser = { version = "0.258.0", default-features = false, features = ["features", "simd"] }
-wasm-encoder = { version = "0.258.0", default-features = false, features = ["wasmparser"] }
+bald-test-support-wasm-value-types = { path = "../bald-test-support-wasm-value-types" }
 
 [[bench]]
 name = "values"

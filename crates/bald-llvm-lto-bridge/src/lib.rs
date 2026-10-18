@@ -2,12 +2,11 @@
 mod abi;
 mod comdat;
 mod inputs;
-mod native;
+use bald_llvm_lto_policy::{native, resolution};
 mod orchestration;
-use bald_llvm_lto_output as outputs;
-mod resolution;
 use anyhow::{Result, ensure};
 use bald_dynamic_library::library::DynamicLibrary;
+use bald_llvm_lto_output as outputs;
 use bald_llvm_lto_types::Module;
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -231,5 +230,4 @@ impl Output {
 }
 
 #[cfg(test)]
-#[path = "../tests/support/collection.rs"]
 mod collection_tests;

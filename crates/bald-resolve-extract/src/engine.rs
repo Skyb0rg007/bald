@@ -787,5 +787,4 @@ where
 }
 
 #[cfg(test)]
-#[path = "../tests/support/engine.rs"]
 mod tests;

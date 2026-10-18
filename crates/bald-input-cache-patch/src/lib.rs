@@ -22,6 +22,7 @@ use bald_input_cache_fingerprint::{PatchBlobView, decode_patch_blob};
 use bald_input_fingerprint::{
     Fingerprint, SecFp, SectionCheck, aggregate_hash, fingerprint, relocation_windows,
 };
+use bald_input_patch_spans::{GapCopy, PatchWindow, gap_copies, merged_windows};
 use bald_input_types::{SectionId, SymbolId, incremental_slot_of};
 
 /// How one drifted section is patched.
@@ -58,69 +59,6 @@ pub enum PatchMode {
         snapshot_file_off: usize,
         new_rela: Vec<u8>,
     },
-}
-
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct PatchWindow {
-    pub start: usize,
-    pub end: usize,
-}
-
-impl PatchWindow {
-    #[inline]
-    fn from_pair((start, end): (usize, usize)) -> Self {
-        Self { start, end }
-    }
-}
-
-const _: [(); std::mem::size_of::<(usize, usize)>()] = [(); std::mem::size_of::<PatchWindow>()];
-
-/// New input bytes `input_start..input_end` (section-relative) belong at
-/// `output_start` in the section's relaxed output.
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct GapCopy {
-    pub input_start: usize,
-    pub input_end: usize,
-    pub output_start: usize,
-}
-
-/// The spans outside merged `windows` of a `len`-byte section, placed past
-/// the bytes `deletions` removed before them. `None` unless every deletion
-/// lies inside one window, which is what keeps the gaps verbatim.
-fn gap_copies(
-    windows: &[PatchWindow],
-    deletions: &[(u32, u32)],
-    len: usize,
-) -> Option<Vec<GapCopy>> {
-    let mut copies = Vec::with_capacity(windows.len() + 1);
-    let (mut at, mut removed, mut next) = (0usize, 0usize, 0usize);
-    for window in windows.iter().chain([&PatchWindow {
-        start: len,
-        end: len,
-    }]) {
-        if window.start > at {
-            copies.push(GapCopy {
-                input_start: at,
-                input_end: window.start,
-                output_start: at.checked_sub(removed)?,
-            });
-        }
-        while let Some(&(start, count)) = deletions.get(next) {
-            let (start, end) = (start as usize, start as usize + count as usize);
-            if start >= window.end && window.end < len {
-                break;
-            }
-            if start < window.start || end > window.end {
-                return None;
-            }
-            removed += count as usize;
-            next += 1;
-        }
-        at = at.max(window.end);
-    }
-    Some(copies)
 }
 
 /// Whether a placed section's new bytes equal the output's outside its
@@ -198,20 +136,6 @@ fn matches_relaxed_output(
         out.get(copy.output_start..copy.output_start + span)
             == Some(&input[copy.input_start..copy.input_end])
     }))
-}
-
-/// Merge sorted restore windows. Relocations closer than a window apart
-/// share one: every window restores the old output's bytes, so restoring
-/// their union is the same patch.
-fn merged_windows(sorted: Vec<(usize, usize)>) -> Vec<PatchWindow> {
-    let mut windows: Vec<PatchWindow> = Vec::with_capacity(sorted.len());
-    for (start, end) in sorted {
-        match windows.last_mut() {
-            Some(last) if start <= last.end => last.end = last.end.max(end),
-            _ => windows.push(PatchWindow::from_pair((start, end))),
-        }
-    }
-    windows
 }
 
 #[repr(C)]
@@ -988,7 +912,3 @@ pub fn build_patch_file(
         verified_time,
     })
 }
-
-#[cfg(test)]
-#[path = "../tests/unit/patch.rs"]
-mod tests;

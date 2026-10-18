@@ -12,9 +12,9 @@ bald-wasm-sections = { path = "../bald-wasm-sections" }
 bald-wasm-instructions = { path = "../bald-wasm-instructions" }
 
 [dev-dependencies]
+bald-test-support-wasm-dso = { path = "../bald-test-support-wasm-dso" }
 bald-binary-write = { path = "../bald-binary-write" }
 wasmparser = { version = "0.258.0", default-features = false, features = ["validate", "features", "simd", "hash-collections"] }
-wasm-encoder = { version = "0.258.0", default-features = false, features = ["wasmparser"] }
 
 [[bench]]
 name = "interface"

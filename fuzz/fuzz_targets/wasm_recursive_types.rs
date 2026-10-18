@@ -1,9 +1,5 @@
 #![no_main]
-use bald_wasm_binary::binary;
-#[path = "../../crates/bald-wasm-types/tests/support/structured.rs"]
-mod structured;
-#[path = "../../crates/bald-wasm-types/tests/support/mod.rs"]
-mod support;
+use bald_test_support_wasm_types::{self as support, structured};
 use libfuzzer_sys::fuzz_target;
 fuzz_target!(|bytes: &[u8]| {
     // Bound the differential oracle's all-pairs comparisons and allocation.

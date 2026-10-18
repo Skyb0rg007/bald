@@ -1,11 +1,10 @@
 //! Group GDB pubnames by symbol without serializing all name hashing.
 
-pub mod cu_vector;
 pub mod table;
 pub mod units;
 use anyhow::{Result, bail};
+use bald_output_gdb_cu_vector::CuVector;
 use bald_parallel_write::{in_ordinal_order, prefetch_read};
-use cu_vector::CuVector;
 use hashbrown::HashTable;
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHasher};
@@ -377,5 +376,4 @@ pub fn collect<'a, U: Units<'a> + ?Sized>(
 }
 
 #[cfg(test)]
-#[path = "../tests/support/collect.rs"]
 mod tests;

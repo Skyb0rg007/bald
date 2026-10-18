@@ -805,5 +805,4 @@ pub fn key(name: &[u8]) -> u64 {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/state.rs"]
 mod tests;

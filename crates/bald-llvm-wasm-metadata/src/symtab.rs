@@ -103,5 +103,4 @@ pub(super) fn read<'a>(
 }
 
 #[cfg(test)]
-#[path = "../tests/support/symtab.rs"]
 mod tests;

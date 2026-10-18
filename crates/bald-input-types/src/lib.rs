@@ -424,12 +424,6 @@ pub struct SectionNameLength(u32);
 impl SectionNameLength {
     pub const LAZY: Self = Self(0);
 
-    #[inline]
-    #[cfg(test)]
-    fn try_known(length: usize) -> Option<Self> {
-        Some(Self(u32::try_from(length).ok()?.checked_add(1)?))
-    }
-
     /// Constructs a length derived from a string table whose total size was
     /// accepted by the compact-name phase-entry check.
     #[inline(always)]
@@ -904,10 +898,6 @@ impl<'link> ObjectFile<'link> {
             .map(|index| &self.lazy_relas[index])
     }
 }
-
-#[cfg(all(test, target_pointer_width = "64"))]
-#[path = "../tests/support/lib_tests.rs"]
-mod tests;
 
 /// An input file: eagerly parsed object, an archive member that stays a
 /// cheap symbol summary until the reachability fixpoint extracts it, or a

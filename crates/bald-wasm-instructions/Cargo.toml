@@ -9,8 +9,7 @@ bald-wasm-binary = { path = "../bald-wasm-binary" }
 bald-wasm-value-types = { path = "../bald-wasm-value-types" }
 
 [dev-dependencies]
-wasmparser = { version = "0.258.0", default-features = false, features = ["features", "simd"] }
-wasm-encoder = { version = "0.258.0", default-features = false, features = ["wasmparser"] }
+bald-test-support-wasm-instructions = { path = "../bald-test-support-wasm-instructions" }
 
 [[bench]]
 name = "scan"

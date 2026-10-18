@@ -57,5 +57,4 @@ fn pair(first: u8, second: u8) -> usize {
 }
 
 #[cfg(test)]
-#[path = "../tests/support/filter.rs"]
 mod tests;

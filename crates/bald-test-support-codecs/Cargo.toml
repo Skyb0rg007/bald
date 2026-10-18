@@ -1,0 +1,13 @@
+[package]
+name = "bald-test-support-codecs"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[dependencies]
+bald-binary-read = { path = "../bald-binary-read" }
+bald-binary-write = { path = "../bald-binary-write" }
+bald-cache-codec = { path = "../bald-cache-codec" }
+
+[lints]
+workspace = true

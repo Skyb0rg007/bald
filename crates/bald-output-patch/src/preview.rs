@@ -120,5 +120,4 @@ fn padding(arch: Arch, bytes: &mut [u8], at: usize, whole: Range<usize>) -> Opti
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/preview.rs"]
 mod tests;

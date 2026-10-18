@@ -204,7 +204,7 @@ path = "tests/elf/options.rs"
 
 [[test]]
 name = "elf_output_content"
-path = "tests/elf/output_content.rs"
+path = "tests/elf/output_content/main.rs"
 
 [[test]]
 name = "elf_layout_control"
@@ -372,7 +372,7 @@ path = "tests/pe/runtime.rs"
 
 [[test]]
 name = "pe_icf"
-path = "tests/pe/icf.rs"
+path = "tests/pe/icf/main.rs"
 
 [[test]]
 name = "pe_compat"

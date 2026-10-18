@@ -77,7 +77,7 @@ pub struct Index<'a> {
     /// The header and the unit tables, already serialized.
     units: Vec<u8>,
     address_batches: Vec<Vec<(u64, u64, u32)>>,
-    symbols: Vec<(&'a [u8], bald_output_gdb_symbols::cu_vector::CuVector)>,
+    symbols: Vec<(&'a [u8], bald_output_gdb_cu_vector::CuVector)>,
     plan: table::Plan,
     sym_offset: usize,
     pool_offset: usize,
@@ -322,9 +322,9 @@ pub fn prepare_reusing<'a>(
 mod tests {
     use super::*;
     use bald_dwarf_read::{DW_AT_LOW_PC, DW_FORM_ADDR};
+    use bald_output_gdb_cu_vector::dedup_cu_vector;
     use bald_output_gdb_hash::symbol_hash;
     use bald_output_gdb_inputs::PubUnit;
-    use bald_output_gdb_symbols::cu_vector::dedup_cu_vector;
     use bald_output_gdb_units::{read_ranges, unit_ranges};
 
     fn decode_pubs(section: &[u8]) -> Result<()> {

@@ -1,8 +1,7 @@
+use bald_test_support_wasm_types as support;
+use bald_test_support_wasm_types::structured;
 use bald_wasm_binary::binary;
 use bald_wasm_types::types::InputTypes;
-#[path = "support/structured.rs"]
-mod structured;
-mod support;
 use structured::structured;
 
 fn accepts(bytes: &[u8]) -> bool {

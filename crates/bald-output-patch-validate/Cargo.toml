@@ -16,3 +16,6 @@ bald-layout-types = { path = "../bald-layout-types" }
 
 [lints]
 workspace = true
+
+[dev-dependencies]
+bald-input-patch-spans = { path = "../bald-input-patch-spans" }

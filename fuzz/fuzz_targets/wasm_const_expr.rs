@@ -1,10 +1,5 @@
 #![no_main]
-#[path = "../../crates/bald-wasm-const-expr/tests/support/differential.rs"]
-mod differential;
-#[path = "../../crates/bald-wasm-const-expr/tests/support/global.rs"]
-mod previous_global;
-#[path = "../../crates/bald-wasm-const-expr/tests/support/mod.rs"]
-mod support;
+use bald_test_support_wasm_const_expr::{differential, global as previous_global};
 use libfuzzer_sys::fuzz_target;
 fuzz_target!(|bytes: &[u8]| {
     previous_global::compare(bytes);

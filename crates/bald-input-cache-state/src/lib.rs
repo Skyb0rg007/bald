@@ -1,4 +1,5 @@
 use bald_cache_gc_codec::GcPreParts;
+use bald_cache_output_metadata::{OutputMetadata, OutputMetadataSnapshot, ensure_recording};
 use bald_env::CacheMode;
 use bald_input_cache_format::{CacheHeader, CacheOutputIdentity, Loaded, MergeScanSec, load};
 use bald_input_cache_io::output_digest::OutputDigests;
@@ -13,9 +14,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, MutexGuard};
 
-use bald_cache_metadata_types::{
-    ArgumentIdentity, BuildIdRecord, CacheInvariantError, OutputMetadataKind,
-};
+use bald_cache_metadata_types::{ArgumentIdentity, BuildIdRecord, CacheInvariantError};
 
 /// Poison is not propagated here: a poisoned lock means another thread
 /// already panicked; take the guard and let that error surface.
@@ -192,41 +191,6 @@ const _: [(); std::mem::size_of::<Option<&CacheSession<'_>>>()] =
 const _: [(); std::mem::size_of::<Option<&CacheSession<'_>>>()] =
     [(); std::mem::size_of::<CacheCommit<'_>>()];
 
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub struct OutputSymbolTables {
-    symtab_offset: Option<u64>,
-    dynsym_offset: Option<u64>,
-}
-
-/// Output facts captured together when cache recording enters its finished
-/// phase. Individual fields remain optional because stripped output, static
-/// output, and links without a build ID are all valid states.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub struct OutputMetadataSnapshot {
-    build_id: Option<BuildIdRecord>,
-    symbol_tables: OutputSymbolTables,
-}
-
-impl OutputMetadataSnapshot {
-    pub fn build_id(self) -> Option<BuildIdRecord> {
-        self.build_id
-    }
-
-    pub fn symbol_tables(self) -> OutputSymbolTables {
-        self.symbol_tables
-    }
-}
-
-impl OutputSymbolTables {
-    pub fn symtab_offset(self) -> Option<u64> {
-        self.symtab_offset
-    }
-
-    pub fn dynsym_offset(self) -> Option<u64> {
-        self.dynsym_offset
-    }
-}
-
 pub struct Record<'link> {
     pub path: &'link str,
     pub size: u64,
@@ -325,66 +289,6 @@ struct CacheStatus {
     /// The output's identity, recorded before the build system was released.
     settled_output: std::sync::OnceLock<CacheOutputIdentity>,
     digests: OutputDigests,
-}
-
-/// Output facts published by independent write tasks. They share one small
-/// state object so teardown takes one coherent post-write snapshot instead
-/// of consulting independently initialized cells.
-#[derive(Default)]
-struct OutputMetadata {
-    state: Mutex<OutputMetadataSnapshot>,
-}
-
-impl OutputMetadata {
-    /// Publish one output fact; `set` returns whether it was already set.
-    fn publish(
-        &self,
-        finished: &AtomicBool,
-        kind: OutputMetadataKind,
-        set: impl FnOnce(&mut OutputMetadataSnapshot) -> bool,
-    ) -> Result<(), CacheInvariantError> {
-        let mut state = self.state.lock_ignoring_poison();
-        ensure_recording(finished)?;
-        if set(&mut state) {
-            return Err(CacheInvariantError::DuplicateOutputMetadata(kind));
-        }
-        Ok(())
-    }
-
-    fn record_build_id(
-        &self,
-        finished: &AtomicBool,
-        record: BuildIdRecord,
-    ) -> Result<(), CacheInvariantError> {
-        self.publish(finished, OutputMetadataKind::BuildId, |state| {
-            state.build_id.replace(record).is_some()
-        })
-    }
-
-    fn record_symtab(&self, finished: &AtomicBool, offset: u64) -> Result<(), CacheInvariantError> {
-        self.publish(finished, OutputMetadataKind::SymbolTable, |state| {
-            state.symbol_tables.symtab_offset.replace(offset).is_some()
-        })
-    }
-
-    fn record_dynsym(&self, finished: &AtomicBool, offset: u64) -> Result<(), CacheInvariantError> {
-        self.publish(finished, OutputMetadataKind::DynamicSymbolTable, |state| {
-            state.symbol_tables.dynsym_offset.replace(offset).is_some()
-        })
-    }
-
-    fn snapshot(&self) -> OutputMetadataSnapshot {
-        *self.state.lock_ignoring_poison()
-    }
-}
-
-#[inline]
-fn ensure_recording(finished: &AtomicBool) -> Result<(), CacheInvariantError> {
-    if finished.load(Ordering::Acquire) {
-        Err(CacheInvariantError::RecordingAlreadyFinished)
-    } else {
-        Ok(())
-    }
 }
 
 /// Link-owned cache context. Its configuration is immutable, parallel
@@ -982,5 +886,4 @@ pub fn set_recent_fast_relink_best_effort(cache: CacheCommit<'_>, value: bool) {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/state.rs"]
 mod tests;

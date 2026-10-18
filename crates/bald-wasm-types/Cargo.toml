@@ -13,9 +13,7 @@ bald-wasm-rec-types = { path = "../bald-wasm-rec-types" }
 bald-wasm-type-check = { path = "../bald-wasm-type-check" }
 
 [dev-dependencies]
-# Previous implementation, retained only for differential tests and benchmarks.
-wasmparser = { version = "0.258.0", default-features = false, features = ["validate", "features", "simd", "hash-collections"] }
-wasm-encoder = { version = "0.258.0", default-features = false, features = ["wasmparser"] }
+bald-test-support-wasm-types = { path = "../bald-test-support-wasm-types" }
 
 [[bench]]
 name = "recursive"

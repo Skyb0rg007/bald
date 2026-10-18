@@ -1,6 +1,5 @@
 #![no_main]
-#[path = "../../crates/bald-wasm-instructions/tests/support/mod.rs"]
-mod previous;
+use bald_test_support_wasm_instructions as previous;
 use libfuzzer_sys::fuzz_target;
 fuzz_target!(|bytes: &[u8]| {
     previous::compare(bytes);

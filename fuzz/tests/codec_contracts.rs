@@ -1,5 +1,4 @@
-#[path = "../fuzz_targets/codecs/contracts.rs"]
-mod contracts;
+use bald_test_support_codecs as contracts;
 
 #[test]
 fn integer_boundaries_and_truncation() {

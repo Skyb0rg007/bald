@@ -100,5 +100,4 @@ pub(super) fn unpack(source: &[u8], bytes: &[u8], minimum: usize) -> Option<Vec<
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/store.rs"]
 mod tests;

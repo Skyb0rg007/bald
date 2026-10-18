@@ -204,5 +204,4 @@ pub fn extend(blob: &mut Vec<u8>, requests: &[Request<'_>]) -> Result<Vec<u32>, 
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/imports.rs"]
 mod tests;

@@ -610,5 +610,4 @@ fn link_output<'a>(
 }
 
 #[cfg(test)]
-#[path = "../tests/support/lib_tests.rs"]
 mod tests;
