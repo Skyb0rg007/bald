@@ -92,7 +92,7 @@ pub fn apply(
             )
         })?;
     }
-    compute_icf(
+    let folds = compute_icf(
         diagnostics,
         options.icf,
         files,
@@ -100,7 +100,11 @@ pub fn apply(
         resolution,
         discarded,
         arch,
-    )
+    )?;
+    if options.icf.mode != IcfArg::None && !options.icf.relocatable {
+        timer.phase("icf");
+    }
+    Ok(folds)
 }
 
 fn report_why_live(
