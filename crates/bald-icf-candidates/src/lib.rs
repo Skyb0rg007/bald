@@ -99,18 +99,15 @@ impl AddressSignificance {
     fn slot(&self, section: InputSectionId) -> usize {
         self.starts[section.file().index()] + section.section().index()
     }
-
     fn mark(&self, section: InputSectionId) {
         let slot = self.slot(section);
         self.bits[slot / 64].fetch_or(1 << (slot % 64), Ordering::Relaxed);
     }
-
     pub fn contains(&self, section: InputSectionId) -> bool {
         let slot = self.slot(section);
         self.bits[slot / 64].load(Ordering::Relaxed) & 1 << (slot % 64) != 0
     }
 }
-
 enum Addrsig {
     /// The symbol indexes the table lists.
     Symbols(Vec<usize>),
@@ -120,7 +117,6 @@ enum Addrsig {
     /// No table, or one that does not decode.
     Missing,
 }
-
 /// A file's SHT_LLVM_ADDRSIG table. Without a usable one nothing in the file
 /// is provably address-insignificant.
 fn addrsig_symbols(obj: &ObjectFile) -> Addrsig {
@@ -156,20 +152,26 @@ fn addrsig_symbols(obj: &ObjectFile) -> Addrsig {
     }
     Addrsig::Symbols(symbols)
 }
-
 /// A file's FDEs grouped by the section they describe, in record order.
 /// One sorted table replaces a small vector allocation per function.
 pub struct FdeIndex {
     sections: Vec<u32>,
     fdes: Vec<FdeRef>,
 }
-
 impl FdeIndex {
     pub fn get(&self, section: SectionId) -> &[FdeRef] {
+        self.records(&self.span(section))
+    }
+    /// Record range for a section, retaining the table's stable FDE order.
+    pub fn span(&self, section: SectionId) -> std::ops::Range<u32> {
         let key = section.index() as u32;
         let start = self.sections.partition_point(|&s| s < key);
         let end = start + self.sections[start..].partition_point(|&s| s == key);
-        &self.fdes[start..end]
+        start as u32..end as u32
+    }
+    /// Resolve a range obtained from this index.
+    pub fn records(&self, span: &std::ops::Range<u32>) -> &[FdeRef] {
+        &self.fdes[span.start as usize..span.end as usize]
     }
 }
 
@@ -260,6 +262,7 @@ pub fn fde_index(obj: &ObjectFile, eh_frames: &[SectionId]) -> Option<FdeIndex> 
     }
     // Stable: each section keeps its FDEs in record order.
     map.sort_by_key(|&(section, _)| section);
+    u32::try_from(map.len()).ok()?;
     let (sections, fdes) = map.into_iter().unzip();
     Some(FdeIndex { sections, fdes })
 }
@@ -718,8 +721,7 @@ fn merge_target(
     }
 }
 
-/// Content hashes only route exact ICF comparisons. Hash contiguous bytes in
-/// machine-word blocks instead of running the scalar avalanche for every byte.
+/// Route exact ICF checks by hashing contiguous bytes in machine-word blocks.
 fn hash_bytes(seed: &mut u64, bytes: &[u8]) {
     if !bytes.is_empty() {
         let mut hash = FxHasher::default();
@@ -889,10 +891,8 @@ pub fn build_candidate(context: &CandidateContext<'_>, section: InputSectionId) 
         None if name == b".text" && *has_bare_lsda => return None,
         None => None,
     };
-    let fdes = context.fde_indexes[file.index()]
-        .as_ref()?
-        .get(input)
-        .to_vec();
+    let fde_index = context.fde_indexes[file.index()].as_ref()?;
+    let fdes = fde_index.span(input);
     let mut seed = h(0xB0_1D, 0);
     // Executable, read-only and RELRO candidates land in different output
     // sections and must never share a class.
@@ -905,7 +905,7 @@ pub fn build_candidate(context: &CandidateContext<'_>, section: InputSectionId) 
         section,
         lsda,
         find_lsda,
-        &fdes,
+        fde_index.records(&fdes),
         &mut seed,
         &mut targets,
     )?;

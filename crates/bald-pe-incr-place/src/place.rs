@@ -52,12 +52,7 @@ pub struct Layout {
 /// The output section a new section joins: the one named like it, `$`
 /// suffix removed.
 pub fn output_named(state: &State, name: &[u8]) -> Option<u32> {
-    let base = name.split(|&b| b == b'$').next().unwrap_or(name);
-    if let Some((_, out)) = state.merges.iter().find(|(merged, _)| merged == base) {
-        return Some(*out);
-    }
-    let index = state.outputs.iter().position(|o| o.name == base)?;
-    u32::try_from(index).ok()
+    bald_pe_incr_model::output_named(&state.outputs, &state.merges, name)
 }
 
 /// A weak alias of the object's for a name another object's archive member
@@ -351,9 +346,24 @@ pub fn place(
                 });
                 (!code && !fixed && fits && holds).then_some((off, capacity))
             });
+        let projected = state.ordered.as_ref().and_then(|g| {
+            g.projected
+                .iter()
+                .find(|r| r.owner as usize == oi && r.key == keys[si])
+        });
         let (off, capacity) = match previous {
+            _ if projected.is_some() => {
+                let row = projected.unwrap();
+                if row.output != out {
+                    return Err("ordered contribution changed output section".into());
+                }
+                if previous.is_some_and(|p| p.off == row.offset && p.capacity == row.len) {
+                    reused.insert(keys[si].clone());
+                }
+                (row.offset, row.len)
+            }
             // An empty section needs only an address.
-            _ if size == 0 => (0, 0),
+            _ if size == 0 => previous.map_or((0, 0), |p| (p.off, 0)),
             Some(p)
                 if p.out == out
                     && size <= p.capacity

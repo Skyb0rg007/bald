@@ -1,0 +1,11 @@
+[package]
+name = "bald-pe-incr-ordered-state"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bald-cache-codec = { path = "../bald-cache-codec" }
+twox-hash.workspace = true
+
+[lints]
+workspace = true

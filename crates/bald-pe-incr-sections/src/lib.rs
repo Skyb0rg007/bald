@@ -44,12 +44,27 @@ pub fn prepare(
                 b".xdata",
                 b".pdata",
                 b".bss",
+                b".tls",
+                b".CRT",
             ]
             .contains(&name)
                 || state.outputs.iter().any(|o| o.name == name && o.rva != 0)
             {
                 continue;
             }
+            let alignment = objects
+                .iter()
+                .flat_map(|(_, o)| {
+                    o.sections
+                        .iter()
+                        .enumerate()
+                        .filter(move |(si, _)| {
+                            o.section_name_at(*si).split(|&b| b == b'$').next() == Some(name)
+                        })
+                        .map(|(_, s)| bald_coff_types::align_of_characteristics(s.characteristics))
+                })
+                .max()
+                .unwrap_or(1);
             let next = changed.get_or_insert_with(|| headers.clone());
             create(
                 state,
@@ -57,6 +72,7 @@ pub fn prepare(
                 next,
                 name,
                 section.size_of_raw_data.max(section.virtual_size),
+                alignment,
             )?;
         }
     }
@@ -110,6 +126,7 @@ fn create(
     headers: &mut Headers,
     name: &[u8],
     needed: u32,
+    alignment: u64,
 ) -> Result<(), bald_relink_reason::Decline> {
     let first = headers
         .sections
@@ -133,8 +150,11 @@ fn create(
     }
     reserve_reloc(state, image, headers)?;
     let bss = name == b".bss";
-    let size =
-        narrow((u64::from(needed) + u64::from(needed) / 16 + (320 << 10)).next_multiple_of(4096))?;
+    let size = if matches!(name, b".tls" | b".CRT") {
+        narrow(u64::from(needed).max(alignment).next_multiple_of(4096))?
+    } else {
+        narrow((u64::from(needed) + u64::from(needed) / 16 + (320 << 10)).next_multiple_of(4096))?
+    };
     let rva = narrow(
         headers
             .sections
@@ -142,7 +162,7 @@ fn create(
             .map(|s| u64::from(s.rva) + u64::from(s.virtual_size.max(s.raw_size)))
             .max()
             .unwrap_or(limit as u64)
-            .next_multiple_of(u64::from(headers.section_alignment.max(1))),
+            .next_multiple_of(u64::from(headers.section_alignment.max(1)).max(alignment)),
     )?;
     let raw_size = if bss {
         0
@@ -161,6 +181,12 @@ fn create(
     )?;
     let chars = if bss {
         0xc000_0080
+    } else if name == b".tls" {
+        state
+            .outputs
+            .iter()
+            .find(|o| o.name == name)
+            .map_or(0xc000_0040, |o| o.chars)
     } else if name == b".data" {
         0xc000_0040
     } else {

@@ -13,6 +13,14 @@ use bald_pe_incr_state::state::State;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 pub fn detail(state: &State, oi: usize, object: &CoffObject<'_>) -> Result<Cold, String> {
+    let ordered: Vec<_> = state
+        .ordered
+        .as_ref()
+        .into_iter()
+        .flat_map(|g| &g.previous)
+        .filter(|r| r.owner as usize == oi)
+        .collect();
+    let ordered_key = |key: &[u8]| ordered.iter().any(|r| r.key == key);
     let roles = bald_pe_comdat::comdat_info(object).map_err(|e| e.to_string())?;
     let keys = bald_pe_incr_model::keys::section_keys(object, &roles);
     // Runs as (output, start RVA, end RVA), sorted, and which of them hold
@@ -38,6 +46,7 @@ pub fn detail(state: &State, oi: usize, object: &CoffObject<'_>) -> Result<Cold,
     let mut starts: FxHashMap<usize, Option<u64>> = FxHashMap::default();
     let mut pinned: Vec<(usize, u64, &[u8])> = Vec::new();
     let mut claimed = FxHashSet::default();
+    let mut ordered_claimed = FxHashSet::default();
     for symbol in &object.symbols {
         if symbol.storage_class != IMAGE_SYM_CLASS_EXTERNAL || symbol.section_number <= 0 {
             continue;
@@ -46,10 +55,22 @@ pub fn detail(state: &State, oi: usize, object: &CoffObject<'_>) -> Result<Cold,
         let Some(Resolved::Defined { rva, .. }) = state.resolve(name) else {
             continue;
         };
+        let si = symbol.section_number as usize - 1;
+        let name_key = bald_pe_incr_state::state::name_key(name);
+        if let Some(row) = ordered.iter().find(|r| r.key == keys[si]) {
+            if row
+                .definitions
+                .binary_search_by_key(&name_key, |d| d.0)
+                .is_ok()
+            {
+                ordered_claimed.insert(name_key);
+                pinned.push((si, rva, name));
+            }
+            continue;
+        }
         if run_of(rva).is_none() {
             continue;
         }
-        let si = symbol.section_number as usize - 1;
         let start = rva.checked_sub(u64::from(symbol.value));
         let entry = starts.entry(si).or_insert(start);
         if *entry != start {
@@ -58,11 +79,29 @@ pub fn detail(state: &State, oi: usize, object: &CoffObject<'_>) -> Result<Cold,
         claimed.insert(rva);
         pinned.push((si, rva, name));
     }
+    let mut ordered_owners = FxHashMap::default();
+    if let Some(groups) = &state.ordered {
+        for row in &groups.previous {
+            for &(key, _) in &row.definitions {
+                if ordered_owners
+                    .insert(key, row.owner as usize)
+                    .is_some_and(|old| old != row.owner as usize)
+                {
+                    return Err("ordered definition has ambiguous ownership".into());
+                }
+            }
+        }
+    }
     let mut gone = Vec::new();
     for &(key, resolved) in &state.names {
+        let named_owner = ordered_owners.get(&key).copied();
         if let Resolved::Defined { rva, .. } = resolved
-            && run_of(rva).is_some()
-            && !claimed.contains(&rva)
+            && (named_owner == Some(oi) || named_owner.is_none() && run_of(rva).is_some())
+            && if named_owner == Some(oi) {
+                !ordered_claimed.contains(&key)
+            } else {
+                !claimed.contains(&rva)
+            }
             && state.resolve_key(key).is_some()
         {
             gone.push((key, rva));
@@ -98,8 +137,10 @@ pub fn detail(state: &State, oi: usize, object: &CoffObject<'_>) -> Result<Cold,
             // A definition that changed sections (zero-filled data turned
             // read-only) keeps no slot in an output its section avoids.
             run_of(start).is_some_and(|run| {
-                crate::place::output_named(state, name).is_none_or(|out| out == runs[run].0)
+                bald_pe_incr_model::output_named(&state.outputs, &state.merges, name)
+                    .is_none_or(|out| out == runs[run].0)
             }) && !fixed_position(name)
+                && !ordered_key(&keys[si])
         })
         .collect();
     let mut bounds: Vec<(u64, usize)> = anchored.iter().map(|&(si, start)| (start, si)).collect();
@@ -115,6 +156,17 @@ pub fn detail(state: &State, oi: usize, object: &CoffObject<'_>) -> Result<Cold,
     };
     let mut sections = Vec::new();
     let mut covered: Vec<(u64, u64)> = Vec::new();
+    for row in &ordered {
+        let base = state.outputs[row.output as usize].rva + row.offset;
+        sections.push(SectionState {
+            key: row.key.clone(),
+            out: row.output,
+            off: row.offset,
+            len: row.len,
+            capacity: row.len,
+        });
+        covered.push((base, base + row.len));
+    }
     for &(si, start) in &anchored {
         let run = runs[run_of(start).unwrap()];
         let end = next_bound(start, si, run.2);
@@ -132,15 +184,58 @@ pub fn detail(state: &State, oi: usize, object: &CoffObject<'_>) -> Result<Cold,
     // in the runs the full link gave them alone, in the order it placed
     // them: by name, then input order. They must fill those runs exactly.
     let mut fixed: Vec<(&[u8], usize)> = (0..object.sections.len())
-        .filter(|&si| fixed_position(object.section_name_at(si)) && roles[si].is_none())
+        .filter(|&si| {
+            fixed_position(object.section_name_at(si))
+                && roles[si].is_none()
+                && !state.ordered.as_ref().is_some_and(|g| {
+                    g.active
+                        & (1 << bald_pe_incr_ordered_state::group(object.section_name_at(si))
+                            .unwrap_or(7))
+                        != 0
+                })
+        })
         .map(|si| (object.section_name_at(si), si))
         .collect();
     fixed.sort();
-    let mut next = fixed.iter().peekable();
+    let mut available = Vec::new();
     for &(out, start, end) in &fixed_runs {
+        let mut at = start;
+        let mut occupied: Vec<_> = ordered
+            .iter()
+            .filter(|r| r.output == out && r.len != 0)
+            .map(|r| {
+                let base = state.outputs[out as usize].rva + r.offset;
+                (base, base + r.len)
+            })
+            .collect();
+        occupied.sort_unstable();
+        for (begin, stop) in occupied {
+            if begin >= end || stop <= at {
+                continue;
+            }
+            if begin > at {
+                available.push((out, at, begin.min(end)));
+            }
+            at = at.max(stop);
+        }
+        if at < end {
+            available.push((out, at, end));
+        }
+    }
+    let mut next = fixed.iter().peekable();
+    for &(out, start, end) in &available {
         let o = &state.outputs[out as usize];
         let mut at = start;
         while let Some(&&(_, si)) = next.peek() {
+            if bald_pe_incr_model::output_named(
+                &state.outputs,
+                &state.merges,
+                object.section_name_at(si),
+            )
+            .is_some_and(|named| named != out)
+            {
+                break;
+            }
             let header = &object.sections[si];
             let align = bald_coff_types::align_of_characteristics(header.characteristics);
             let begin = at.next_multiple_of(align.max(1));
@@ -186,12 +281,11 @@ pub fn detail(state: &State, oi: usize, object: &CoffObject<'_>) -> Result<Cold,
         .iter()
         .map(|&(si, rva, name)| {
             let code = object.sections[si].characteristics & IMAGE_SCN_CNT_CODE != 0;
-            let run = runs[run_of(rva).unwrap()];
             Pinned {
                 key: bald_pe_incr_state::state::name_key(name),
                 rva,
                 thunk_room: if code {
-                    next_bound(rva, usize::MAX, run.2) - rva
+                    next_bound(rva, usize::MAX, runs[run_of(rva).unwrap()].2) - rva
                 } else {
                     0
                 },
@@ -201,13 +295,14 @@ pub fn detail(state: &State, oi: usize, object: &CoffObject<'_>) -> Result<Cold,
     let given_up = given_up
         .iter()
         .map(|&(key, rva)| {
-            let run = runs[run_of(rva).unwrap()];
-            let code = state.outputs[run.0 as usize].chars & IMAGE_SCN_CNT_CODE != 0;
+            let run = run_of(rva).map(|at| runs[at]);
+            let code =
+                run.is_some_and(|r| state.outputs[r.0 as usize].chars & IMAGE_SCN_CNT_CODE != 0);
             Pinned {
                 key,
                 rva,
                 thunk_room: if code {
-                    next_bound(rva, usize::MAX, run.2) - rva
+                    next_bound(rva, usize::MAX, run.unwrap().2) - rva
                 } else {
                     0
                 },

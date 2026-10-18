@@ -575,12 +575,17 @@ pub fn write_checksum(file: &mut [u8]) {
 /// The permissions are the inputs' (or /SECTION's) as they stand, as in
 /// lld-link: adding any here would undo a /SECTION that removed them.
 fn section_flags(os: &OutSec) -> u32 {
-    let mut f = os.chars & 0xFF00_0000; // MEM_* perms
-    let code = os.chars & IMAGE_SCN_CNT_CODE;
+    section_characteristics(os.chars)
+}
+
+/// Canonical PE header flags for accumulated contribution content/permissions.
+pub fn section_characteristics(chars: u32) -> u32 {
+    let mut f = chars & 0xFF00_0000; // MEM_* perms
+    let code = chars & IMAGE_SCN_CNT_CODE;
     f |= code;
-    if os.chars & IMAGE_SCN_CNT_UNINITIALIZED_DATA != 0 {
+    if chars & IMAGE_SCN_CNT_UNINITIALIZED_DATA != 0 {
         f |= IMAGE_SCN_CNT_UNINITIALIZED_DATA;
-    } else if code == 0 || os.chars & IMAGE_SCN_CNT_INITIALIZED_DATA != 0 {
+    } else if code == 0 || chars & IMAGE_SCN_CNT_INITIALIZED_DATA != 0 {
         f |= IMAGE_SCN_CNT_INITIALIZED_DATA;
     }
     f

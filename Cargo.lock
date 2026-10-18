@@ -2035,6 +2035,7 @@ version = "0.1.0"
 dependencies = [
  "bald-elf-abi",
  "bald-elf-types",
+ "bald-icf-candidates",
  "bald-icf-partition",
  "bald-icf-relocations",
  "bald-icf-types",
@@ -7837,6 +7838,7 @@ dependencies = [
  "bald-pdb-incremental-state",
  "bald-pdb-model",
  "bald-pdb-uses",
+ "bald-pe-incr-cold",
  "bald-pe-incr-directories",
  "bald-pe-incr-emit",
  "bald-pe-incr-expand",
@@ -7845,6 +7847,7 @@ dependencies = [
  "bald-pe-incr-live-users",
  "bald-pe-incr-metadata",
  "bald-pe-incr-model",
+ "bald-pe-incr-ordered",
  "bald-pe-incr-pdb",
  "bald-pe-incr-place",
  "bald-pe-incr-pull",
@@ -7880,6 +7883,20 @@ dependencies = [
  "rayon",
  "rustc-hash",
  "twox-hash",
+]
+
+[[package]]
+name = "bald-pe-incr-cold"
+version = "0.1.0"
+dependencies = [
+ "bald-coff",
+ "bald-coff-types",
+ "bald-pe-comdat",
+ "bald-pe-incr-model",
+ "bald-pe-incr-ordered-state",
+ "bald-pe-incr-refs",
+ "bald-pe-incr-state",
+ "rustc-hash",
 ]
 
 [[package]]
@@ -8021,6 +8038,7 @@ dependencies = [
  "bald-coff-types",
  "bald-pe-comdat",
  "bald-pe-incr-refs",
+ "bald-pe-write-types",
  "rustc-hash",
  "twox-hash",
 ]
@@ -8045,6 +8063,50 @@ dependencies = [
  "bald-pe-incremental",
  "bald-pe-pdb",
  "bald-pe-write-plan",
+]
+
+[[package]]
+name = "bald-pe-incr-ordered"
+version = "0.1.0"
+dependencies = [
+ "bald-cache-codec",
+ "bald-coff",
+ "bald-coff-types",
+ "bald-pe-comdat",
+ "bald-pe-incr-image",
+ "bald-pe-incr-model",
+ "bald-pe-incr-ordered-state",
+ "bald-pe-incr-select",
+ "bald-pe-incr-state",
+ "bald-pe-incr-tables",
+ "bald-pe-write-headers",
+ "bald-relink-reason",
+ "rustc-hash",
+ "twox-hash",
+]
+
+[[package]]
+name = "bald-pe-incr-ordered-record"
+version = "0.1.0"
+dependencies = [
+ "bald-cache-codec",
+ "bald-coff",
+ "bald-coff-types",
+ "bald-pe-incr-model",
+ "bald-pe-incr-ordered-state",
+ "bald-pe-incr-refs",
+ "bald-pe-write-plan",
+ "bald-pe-write-prepare",
+ "rayon",
+ "twox-hash",
+]
+
+[[package]]
+name = "bald-pe-incr-ordered-state"
+version = "0.1.0"
+dependencies = [
+ "bald-cache-codec",
+ "twox-hash",
 ]
 
 [[package]]
@@ -8084,6 +8146,7 @@ dependencies = [
  "bald-input-types",
  "bald-pe-comdat",
  "bald-pe-incr-model",
+ "bald-pe-incr-ordered-state",
  "bald-pe-incr-refs",
  "bald-pe-incr-select",
  "bald-pe-incr-state",
@@ -8122,6 +8185,8 @@ dependencies = [
  "bald-pe-incr-dependencies",
  "bald-pe-incr-image",
  "bald-pe-incr-model",
+ "bald-pe-incr-ordered-record",
+ "bald-pe-incr-ordered-state",
  "bald-pe-incr-refs",
  "bald-pe-incr-state",
  "bald-pe-incr-symbol-policy",
@@ -8195,6 +8260,7 @@ dependencies = [
  "bald-pe-incr-container",
  "bald-pe-incr-dependencies",
  "bald-pe-incr-model",
+ "bald-pe-incr-ordered-state",
  "bald-pe-incr-refs",
  "bald-pe-incr-symbol-policy",
  "bald-pe-incr-synthetic",

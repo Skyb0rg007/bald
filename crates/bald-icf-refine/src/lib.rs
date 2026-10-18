@@ -1,10 +1,12 @@
 use bald_elf_types::{Arch, SHF_EXECINSTR, SHF_WRITE};
+use bald_icf_candidates::FdeIndex;
 use bald_icf_relocations::{field, preserved};
 use bald_icf_types::{Cand, FdeRef, Target, fde_identity_end, h};
 use bald_input_types::{FileRef, ObjectFile, SectionId};
 
 pub fn refine_classes_reusing(
     files: &[FileRef],
+    fde_indexes: &[Option<FdeIndex>],
     candidates: &[Option<Cand>],
     arch: Arch,
     reuse: Option<&bald_relink_reuse::Session>,
@@ -18,7 +20,7 @@ pub fn refine_classes_reusing(
         |a, b| {
             a == b
                 || match (&candidates[a], &candidates[b]) {
-                    (Some(a), Some(b)) => candidates_equal(files, &coarse, arch, a, b),
+                    (Some(a), Some(b)) => candidates_equal(files, fde_indexes, &coarse, arch, a, b),
                     _ => false,
                 }
         },
@@ -228,6 +230,7 @@ fn targets_equal(classes: &[u32], left: &Target, right: &Target) -> bool {
 
 fn candidates_equal(
     files: &[FileRef],
+    fde_indexes: &[Option<FdeIndex>],
     classes: &[u32],
     arch: Arch,
     left: &Cand,
@@ -259,10 +262,18 @@ fn candidates_equal(
     {
         return false;
     }
-    if left.fdes.len() != right.fdes.len() {
+    let (Some(left_index), Some(right_index)) = (
+        &fde_indexes[left.section.file().index()],
+        &fde_indexes[right.section.file().index()],
+    ) else {
+        return false;
+    };
+    let left_fdes = left_index.records(&left.fdes);
+    let right_fdes = right_index.records(&right.fdes);
+    if left_fdes.len() != right_fdes.len() {
         return false;
     }
-    for (left_fde, right_fde) in left.fdes.iter().zip(&right.fdes) {
+    for (left_fde, right_fde) in left_fdes.iter().zip(right_fdes) {
         if !cfi_records_equal(
             left_object,
             left_fde,

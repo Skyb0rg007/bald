@@ -42,8 +42,7 @@ impl<'ctx, 'a> Proof<'ctx, 'a> {
                 // .eh_frame. Rebind the current checked record coordinates.
                 let fdes = self.context.fde_indexes[section.file().index()]
                     .as_ref()?
-                    .get(section.section())
-                    .to_vec();
+                    .span(section.section());
                 let targets = r
                     .targets
                     .into_iter()

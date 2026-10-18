@@ -1,0 +1,88 @@
+//! Claim file storage without moving an ordered group's virtual addresses.
+use bald_pe_incr_image::image::Image;
+use bald_pe_incr_model::OutputState;
+use bald_pe_incr_tables::headers::Headers;
+use bald_relink_reason::{Decline, Kind};
+
+pub fn ensure(
+    out: &mut OutputState,
+    headers: &Headers,
+    number: usize,
+    needed: u64,
+    initialized: bool,
+    image: &mut Image<'_>,
+) -> Result<Option<Headers>, Decline> {
+    let header = &headers.sections[number];
+    if !initialized || needed <= u64::from(header.raw_size) {
+        return Ok(None);
+    }
+    let mapped = u64::from(header.virtual_size.max(header.raw_size).max(1))
+        .next_multiple_of(u64::from(headers.section_alignment.max(1)));
+    let next = headers
+        .sections
+        .iter()
+        .filter(|h| h.rva > header.rva)
+        .map(|h| u64::from(h.rva - header.rva))
+        .min()
+        .unwrap_or(u64::MAX);
+    let capacity = mapped.min(next);
+    if needed > capacity {
+        return Err(Decline::new(
+            Kind::Capacity,
+            "ordered TLS exceeds its virtual output capacity",
+        ));
+    }
+    let align = u64::from(headers.file_alignment.max(1));
+    let size = capacity.next_multiple_of(align);
+    if size > capacity {
+        return Err("TLS backing cannot meet PE file alignment".into());
+    }
+    let at = (image.len() as u64).next_multiple_of(align);
+    let end = at
+        .checked_add(size)
+        .filter(|&n| n <= u64::from(u32::MAX))
+        .ok_or("TLS file backing exceeds PE limits")?;
+    let old = image
+        .read(header.raw_offset as usize, header.raw_size as usize)
+        .ok_or("TLS source backing is outside the image")?
+        .into_owned();
+    image.resize(end as usize);
+    image.write(at as usize, &old)?;
+    out.file_off = at;
+    image.write(header.at + 16, &(size as u32).to_le_bytes())?;
+    image.write(header.at + 20, &(at as u32).to_le_bytes())?;
+    let mut updated = headers.clone();
+    updated.sections[number].raw_size = size as u32;
+    updated.sections[number].raw_offset = at as u32;
+    // Debug directory pointers are file offsets; ordinary relocations and
+    // loader directories use the unchanged RVAs. Repair both coordinates.
+    let directory = image
+        .read(headers.directory_at(6), 8)
+        .ok_or("debug directory is unreadable")?;
+    let rva = u32::from_le_bytes(directory[..4].try_into().unwrap());
+    let size = u32::from_le_bytes(directory[4..].try_into().unwrap());
+    if rva != 0 && size != 0 {
+        if !size.is_multiple_of(28) {
+            return Err("debug directory has an invalid extent".into());
+        }
+        let base = updated
+            .file_offset(u64::from(rva))
+            .ok_or("debug directory is unmapped")?;
+        for entry in (0..u64::from(size)).step_by(28) {
+            let at =
+                usize::try_from(base + entry).map_err(|_| "debug file offset exceeds usize")?;
+            let address = image
+                .read(at + 20, 4)
+                .ok_or("debug payload address is unreadable")?;
+            let rva = u32::from_le_bytes(address.as_ref().try_into().unwrap());
+            if rva != 0 {
+                let pointer = updated
+                    .file_offset(u64::from(rva))
+                    .and_then(|n| u32::try_from(n).ok())
+                    .ok_or("debug payload is unmapped")?;
+                image.write(at + 24, &pointer.to_le_bytes())?;
+            }
+        }
+    }
+    Ok(Some(updated))
+}

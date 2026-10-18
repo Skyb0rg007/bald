@@ -260,9 +260,16 @@ in full.
    from the new placement (pinned ones at their old address except from
    `.pdata`/`.xdata`), others from the recorded tables. A name in none of
    them may pull in a recorded archive/import provider. Ordinary moved data
-   bindings replay their exact unchanged users. Ordered TLS and CRT layout
-   changes still need a full link; bounded sole-template TLS changes and
-   loader-directory repairs are supported.
+   bindings replay their exact unchanged users. TLS templates and CRT callback
+   arrays use indexed contributor proofs: geometry changes reopen only their
+   recorded contributors, sort by subsection and input order, and replay the
+   exact unchanged consumers of moved bindings. Body-only edits retain their
+   existing layout. First templates, new callback arrays, initialized/zero-fill
+   transitions, archive members, and associative COMDAT contributions use this
+   path too. Callback storage is reused across repeated growth and shrink.
+   File backing can grow within the existing virtual extent; exhausted owned
+   space takes the capacity fallback. External rooted bindings still require
+   their separate root semantics to be proved.
    A name whose first definer, in link order, is an archive member the
    image lacks pulls that member in as a new object, placed in the
    reserves, and what it needs in turn; so does a name a changed object

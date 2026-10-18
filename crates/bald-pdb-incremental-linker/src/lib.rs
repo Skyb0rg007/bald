@@ -1,6 +1,7 @@
 //! A patch's edits of what a PDB records for the linker itself: the
 //! `* Linker *` module's `S_SECTION` and `S_COFFGROUP` records and its
 //! contributions, and the `Import:<dll>` modules of import thunks.
+mod groups;
 pub mod modules;
 use anyhow::{Context, Result, ensure};
 use bald_codeview_types::{u16_at, u32_at};
@@ -139,9 +140,7 @@ pub fn linker_stream(
             headers, seen,
         )?);
     }
-    for group in groups {
-        merge_group(&mut new, group)?;
-    }
+    groups::merge(&mut new, groups)?;
     if new == old {
         return Ok(None);
     }
@@ -152,41 +151,6 @@ pub fn linker_stream(
     let size = u32::try_from(out.len())?;
     out.extend_from_slice(&stream[symbols_size..]);
     Ok(Some((out, size)))
-}
-
-/// Grow the group of `group`'s section, name and characteristics to cover
-/// it, or add it after its section's record, in name order.
-fn merge_group(records: &mut Vec<Vec<u8>>, group: &CoffGroup) -> Result<()> {
-    let key = (group.name.as_slice(), group.characteristics);
-    let mut insert = None;
-    for (i, record) in records.iter_mut().enumerate() {
-        match kind(record) {
-            S_SECTION if u16_at(record, 4)? == group.section => insert = Some(i + 1),
-            S_COFFGROUP => {
-                let (section, name, characteristics, offset, size) = group_of(record)?;
-                if section != group.section {
-                    continue;
-                }
-                if (name, characteristics) == key {
-                    let start = offset.min(group.offset);
-                    let end = (offset + size).max(group.offset + group.size);
-                    put32(record, 12, start);
-                    put32(record, 4, end - start);
-                    return Ok(());
-                }
-                if (name, characteristics) < key {
-                    insert = Some(i + 1);
-                }
-            }
-            _ => {}
-        }
-    }
-    if let Some(at) = insert {
-        let mut record = Vec::new();
-        bald_pdb_linker::group_record(&mut record, group)?;
-        records.insert(at, record);
-    }
-    Ok(())
 }
 
 /// `thunks`' records of an `Import:<dll>` module, placed at `base` in its

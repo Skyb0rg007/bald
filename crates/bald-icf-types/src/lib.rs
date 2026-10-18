@@ -69,9 +69,9 @@ pub struct Cand {
     /// LSDA is part of the identity: its bytes and relocation targets
     /// join the digest, the refinement, and the exact verify.
     pub lsda: Option<SectionId>,
-    /// FDEs attributed to this section (usually one). Their CFI opcodes
-    /// and CIE join the digest and the exact verify.
-    pub fdes: Vec<FdeRef>,
+    /// Range in this file's FdeIndex for the section (usually one FDE).
+    /// Its CFI opcodes and CIE join the digest and exact verification.
+    pub fdes: std::ops::Range<u32>,
     /// Masked-content + structure digest (round-0 class seed).
     pub seed: u64,
     /// One entry per relocation: the function's, then each FDE's and its
