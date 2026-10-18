@@ -454,7 +454,10 @@ pub fn incremental_section(segname: &str, sectname: &str, flags: u32) -> bool {
                 || THREAD_LOCAL.contains(&kind))
             && !(sectname.starts_with("__objc")
                 || sectname.starts_with("__swift")
-                || matches!(sectname, "__cfstring" | "__unwind_info"))
+                || matches!(
+                    sectname,
+                    "__cfstring" | "__unwind_info" | "__const_objcinfo"
+                ))
 }
 
 /// The room an incremental image gives an atom of `size` bytes from a
@@ -495,7 +498,7 @@ pub fn incremental_atom_slot(
 /// so that an incremental image keeps room in them: a first static, string
 /// or constant then patches instead of needing a new section.
 pub fn add_incremental_sections(sections: &mut Vec<OutSec>) {
-    const COMMON: [(&str, &str, u32, u32); 9] = [
+    const COMMON: [(&str, &str, u32, u32); 10] = [
         ("__TEXT", "__const", 0x0, 4),
         ("__TEXT", "__cstring", 0x2, 0),
         ("__TEXT", "__literal4", 0x3, 2),
@@ -503,13 +506,22 @@ pub fn add_incremental_sections(sections: &mut Vec<OutSec>) {
         ("__TEXT", "__literal16", 0xe, 4),
         ("__TEXT", "__gcc_except_tab", 0x0, 2),
         ("__DATA", "__data", 0x0, 3),
+        ("__DATA", "__objc_selrefs", 0x1000_0005, 3),
         ("__DATA", "__const", 0x0, 3),
         ("__DATA", "__bss", 0x1, 3),
     ];
     // A first initialised thread-local beside zero-filled ones.
     let tlv = ("__DATA", "__thread_data", 0x11, 3);
     let thread_data = (sections.iter().any(|s| s.flags & 0xff == 0x12)).then_some(tlv);
-    for (segname, sectname, flags, align_pow2) in COMMON.into_iter().chain(thread_data) {
+    let objc_info = (!sections.iter().any(|s| s.sectname == "__objc_imageinfo")).then_some((
+        "__DATA",
+        "__const_objcinfo",
+        0,
+        2,
+    ));
+    for (segname, sectname, flags, align_pow2) in
+        COMMON.into_iter().chain(thread_data).chain(objc_info)
+    {
         if !(sections.iter())
             .any(|section| section.segname == segname && section.sectname == sectname)
         {

@@ -3,13 +3,11 @@
 //! are newly loaded through the GOT, taken from the tables' reserves as the
 //! full link would have made them.
 
+mod local;
 use bald_macho_core::ImportRef;
 use bald_macho_incr_place::place::Mini;
 use bald_macho_names::NameId;
-use bald_macho_types::{
-    ARM64_RELOC_ADDEND, ARM64_RELOC_TLVP_LOAD_PAGE21, ARM64_RELOC_TLVP_LOAD_PAGEOFF12,
-    X86_64_RELOC_TLV,
-};
+
 use rustc_hash::FxHashSet;
 
 /// An import that gained a stub or GOT entry in this patch.
@@ -27,12 +25,25 @@ pub struct NewSlots {
     /// For a GOT entry of a name this image defines, the address it holds:
     /// rebased, not bound, and named LOCAL in the indirect table.
     pub local: Option<u64>,
+    pub local_owner: Option<u32>,
+    pub local_new: bool,
+    pub tlv: bool,
+    pub rebased: bool,
+    pub objc: Option<bald_macho_incr_objc::Added>,
 }
 
 /// Give each import a placed atom calls or loads through the GOT the
 /// entries it lacks. `known(name)` says whether the image imports it.
-pub fn allocate(mini: &mut Mini, known: &dyn Fn(&[u8]) -> bool) -> Result<Vec<NewSlots>, String> {
+pub fn allocate(
+    mini: &mut Mini,
+    state: &bald_macho_incr_state::StateView<'_>,
+    known: &dyn Fn(&[u8]) -> bool,
+) -> Result<Vec<NewSlots>, String> {
+    let mut added = local::allocate(mini, state)?;
     let (mut calls, mut loads, mut local_loads) = (Vec::new(), Vec::new(), Vec::new());
+    let mut tlv_loads = Vec::new();
+    let mut seen_tlv = FxHashSet::default();
+    let mut objc_calls = Vec::new();
     let (mut seen_calls, mut seen_loads) = (FxHashSet::default(), FxHashSet::default());
     for (object_index, object) in mini.objects.iter().enumerate() {
         for (atom_index, atom) in object.sections.iter().enumerate() {
@@ -43,7 +54,8 @@ pub fn allocate(mini: &mut Mini, known: &dyn Fn(&[u8]) -> bool) -> Result<Vec<Ne
             for relocation in &atom.relocs {
                 let r_type = relocation.r_type();
                 if !relocation.is_extern()
-                    || (mini.arch == bald_macho_core::Arch::Arm64 && r_type == ARM64_RELOC_ADDEND)
+                    || (mini.arch == bald_macho_core::Arch::Arm64
+                        && r_type == bald_macho_types::ARM64_RELOC_ADDEND)
                 {
                     continue;
                 }
@@ -68,31 +80,39 @@ pub fn allocate(mini: &mut Mini, known: &dyn Fn(&[u8]) -> bool) -> Result<Vec<Ne
                     && !mini.imports.local_got.contains_key(&name)
                 {
                     if symbol.is_defined_sect() && !symbol.is_ext() {
-                        return Err("a changed object loads a local symbol through the GOT".into());
+                        continue;
                     }
                     if mini.globals.contains_key(&name) && seen_loads.insert(name) {
                         local_loads.push(name);
                     }
                     continue;
                 }
-                if symbol.is_defined_sect() || !mini.imports.names.contains(&name) {
+                if symbol.is_defined_sect()
+                    || (!mini.imports.names.contains(&name)
+                        && !mini.imports.objc_stub.contains_key(&name))
+                {
                     continue;
                 }
                 let imports = &mini.imports;
-                if (match mini.arch {
-                    bald_macho_core::Arch::Arm64 => matches!(
-                        r_type,
-                        ARM64_RELOC_TLVP_LOAD_PAGE21 | ARM64_RELOC_TLVP_LOAD_PAGEOFF12
-                    ),
-                    bald_macho_core::Arch::X86_64 => r_type == X86_64_RELOC_TLV,
-                }) && !imports.tlv.contains_key(&name)
-                {
-                    return Err("a changed object reaches a new thread-local import".into());
+                if bald_macho_core::is_tlvp_reloc(mini.arch, r_type) {
+                    if !imports.tlv.contains_key(&name) && seen_tlv.insert(name) {
+                        tlv_loads.push(name);
+                    }
+                    continue;
                 }
                 match bald_macho_core::import_ref_kind(mini.arch, r_type) {
                     Some(ImportRef::Call) if !imports.stub.contains_key(&name) => {
-                        if mini.names.get(name).starts_with(b"_objc_msgSend$") {
-                            return Err("a changed object needs a new Objective-C stub".into());
+                        if mini.imports.objc_stub.contains_key(&name) {
+                            if mini
+                                .imports
+                                .objc_stub
+                                .get(&name)
+                                .is_none_or(|&stub| stub == 0)
+                                && seen_calls.insert(name)
+                            {
+                                objc_calls.push(name);
+                            }
+                            continue;
                         }
                         if seen_calls.insert(name) {
                             calls.push(name);
@@ -108,8 +128,22 @@ pub fn allocate(mini: &mut Mini, known: &dyn Fn(&[u8]) -> bool) -> Result<Vec<Ne
             }
         }
     }
-    if calls.is_empty() && loads.is_empty() && local_loads.is_empty() {
-        return Ok(Vec::new());
+    if !objc_calls.is_empty() {
+        let root = mini
+            .names
+            .find(b"_objc_msgSend")
+            .ok_or("selector stubs have no runtime name")?;
+        if !mini.imports.got.contains_key(&root) && seen_loads.insert(root) {
+            loads.push(root);
+        }
+    }
+    if calls.is_empty()
+        && loads.is_empty()
+        && local_loads.is_empty()
+        && tlv_loads.is_empty()
+        && objc_calls.is_empty()
+    {
+        return Ok(added);
     }
     let section = |name: &str| {
         (mini.out_secs.iter())
@@ -117,7 +151,6 @@ pub fn allocate(mini: &mut Mini, known: &dyn Fn(&[u8]) -> bool) -> Result<Vec<Ne
             .ok_or_else(|| format!("the image has no {name}"))
     };
     let (stubs, got) = (section("__stubs")?, section("__got")?);
-    let mut added: Vec<NewSlots> = Vec::new();
     for (name, wants_stub) in
         (calls.iter().map(|&name| (name, true))).chain(loads.iter().map(|&name| (name, false)))
     {
@@ -151,6 +184,42 @@ pub fn allocate(mini: &mut Mini, known: &dyn Fn(&[u8]) -> bool) -> Result<Vec<Ne
             got: got_slot,
             new_got,
             local: None,
+            local_owner: None,
+            local_new: false,
+            tlv: false,
+            rebased: true,
+            objc: None,
+        });
+    }
+    // TLVP relocations need a cell holding a descriptor pointer. Dyld binds
+    // that pointer normally; its descriptor/template, not the cell's section,
+    // drives TLS initialization. Use the existing GOT reserve to avoid adding
+    // a segment, table or page merely for the first TLV reference.
+    for name in tlv_loads {
+        let (slot, new_got) = match mini.imports.got.get(&name) {
+            Some(&slot) => (slot, false),
+            None => (take(mini, got, 8)?, true),
+        };
+        mini.imports.tlv.insert(name, slot);
+        mini.imports.got.entry(name).or_insert(slot);
+        let spelled = mini.names.get(name).to_vec();
+        added.push(NewSlots {
+            known: known(&spelled),
+            name: spelled,
+            ordinal: mini
+                .import_ordinal
+                .get(&name)
+                .map_or(0, |ordinal| ordinal.raw()),
+            weak: mini.weak_imports.contains(&name),
+            stub: None,
+            got: slot,
+            new_got,
+            local: None,
+            local_owner: None,
+            local_new: false,
+            tlv: true,
+            rebased: true,
+            objc: None,
         });
     }
     for name in local_loads {
@@ -178,6 +247,28 @@ pub fn allocate(mini: &mut Mini, known: &dyn Fn(&[u8]) -> bool) -> Result<Vec<Ne
             new_got: true,
             known: true,
             local: Some(target),
+            local_owner: None,
+            local_new: false,
+            tlv: false,
+            rebased: true,
+            objc: None,
+        });
+    }
+    for objc in bald_macho_incr_objc::allocate(mini, &objc_calls)? {
+        added.push(NewSlots {
+            known: known(&objc.name),
+            name: objc.name.clone(),
+            ordinal: 0,
+            weak: false,
+            stub: None,
+            got: 0,
+            new_got: false,
+            local: None,
+            local_owner: None,
+            local_new: false,
+            tlv: false,
+            rebased: false,
+            objc: Some(objc),
         });
     }
     Ok(added)

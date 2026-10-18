@@ -392,7 +392,7 @@ fn write_objc(
 
 /// An x86-64 selector stub, as ld64.lld writes it: load the selector
 /// reference into %rsi, then jump through `_objc_msgSend`'s GOT slot.
-fn write_objc_stub_x86_64(out: &mut [u8], stub: u64, selref: u64, msg_send_slot: u64) {
+pub fn write_objc_stub_x86_64(out: &mut [u8], stub: u64, selref: u64, msg_send_slot: u64) {
     out[..3].copy_from_slice(&[0x48, 0x8b, 0x35]);
     out[7..9].copy_from_slice(&[0xff, 0x25]);
     let rip_relative =

@@ -350,6 +350,11 @@ pub fn prepare(
                 if import.weak {
                     weak_imports.insert(name);
                 }
+            } else if spelled.starts_with("_objc_msgSend$")
+                && state.import("_objc_msgSend").is_some()
+            {
+                imports.names.insert(name);
+                import_ordinal.insert(name, DylibOrdinal::from_raw(0));
             } else if let Some(&ordinal) = new_imports.get(&spelled) {
                 imports.names.insert(name);
                 import_ordinal.insert(name, DylibOrdinal::from_raw(ordinal));
@@ -432,7 +437,7 @@ pub fn prepare(
                 segname: section.segname,
                 sectname: section.sectname,
                 flags: section.flags,
-                align_pow2: 0,
+                align_pow2: section.align_pow2,
                 size: section.size,
                 addr: section.addr,
                 offset: section.offset as u32,

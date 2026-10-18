@@ -285,6 +285,7 @@ pub fn patch(
         )
         .into());
     }
+    bald_macho_incr_objc::prepare(&mut mini, &state, &new_imports)?;
     let added_optional = if !new_imports.is_empty() {
         bald_macho_incr_imports::policy::prepare(
             (request.context, &request.dylibs, &flat_providers),
@@ -351,13 +352,24 @@ pub fn patch(
             .into());
         }
     }
-    let slots = bald_macho_incr_slots::allocate(&mut mini, &|name| {
+    let slots = bald_macho_incr_slots::allocate(&mut mini, &state, &|name| {
         std::str::from_utf8(name).is_ok_and(|name| state.import(name).is_some())
     })?;
+    let selector_delta = bald_macho_incr_next::selector_deltas(&mini, &state);
+    if selector_delta.values().any(|&delta| delta < 0) {
+        for selector in state.objc_slots() {
+            if selector_delta
+                .get(&selector.stub)
+                .is_some_and(|&delta| i64::from(selector.users as u32) + delta <= 0)
+            {
+                return Err("a selector stub is no longer used".into());
+            }
+        }
+    }
     phase("patch-place");
     let mut relocated = bald_macho_incr_tables::relocate::relocate(&mini, &image)?;
     let (writes, fixups) = bald_macho_incr_imports::contents(&slots, &image)?;
-    let replaced_fixups = bald_macho_incr_body::repair(
+    let mut replaced_fixups = bald_macho_incr_body::repair(
         &mini,
         &state,
         &image,
@@ -366,6 +378,12 @@ pub fn patch(
         request.entry,
         request.init,
     )?;
+    replaced_fixups.extend(
+        slots
+            .iter()
+            .filter(|slot| slot.local_owner.is_some())
+            .map(|slot| (slot.got, slot.got + 8)),
+    );
     let fixup_ranges = if replaced_fixups.is_empty() {
         std::borrow::Cow::Borrowed(&mini.old_ranges)
     } else {
@@ -373,6 +391,11 @@ pub fn patch(
         ranges.extend(replaced_fixups);
         std::borrow::Cow::Owned(ranges)
     };
+    if slots.iter().any(|slot| slot.objc.is_some()) {
+        relocated
+            .writes
+            .extend(bald_macho_incr_objc::emit::geometry(&mini, &image)?);
+    }
     relocated.writes.extend(writes);
     relocated.fixups.extend(fixups);
     relocated.fixups.sort_unstable_by_key(|&(at, _)| at);

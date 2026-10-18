@@ -1,0 +1,21 @@
+[package]
+name = "bald-macho-incr-objc"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bald-binary-read = { path = "../bald-binary-read" }
+bald-macho-core = { path = "../bald-macho-core" }
+bald-macho-incr-image = { path = "../bald-macho-incr-image" }
+bald-macho-incr-place = { path = "../bald-macho-incr-place" }
+bald-macho-incr-state = { path = "../bald-macho-incr-state" }
+bald-macho-incr-tables = { path = "../bald-macho-incr-tables" }
+bald-macho-ids = { path = "../bald-macho-ids" }
+bald-macho-link-image = { path = "../bald-macho-link-image" }
+bald-macho-link-synthetics = { path = "../bald-macho-link-synthetics" }
+bald-macho-names = { path = "../bald-macho-names" }
+bald-macho-types = { path = "../bald-macho-types" }
+rustc-hash.workspace = true
+
+[lints]
+workspace = true

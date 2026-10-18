@@ -2,7 +2,7 @@
 
 use bald_macho_ids::{AtomId, InputSymbolId};
 use bald_macho_incr_live::{atom_key, atom_symbols};
-use bald_macho_incr_state::{AtomState, ImportState, IncrState, ObjectState, SectionState};
+use bald_macho_incr_state::{AtomState, IncrState, ObjectState, SectionState};
 use bald_macho_names::NameId;
 use bald_macho_patch_snapshot::record::{IncrementalSource, PatchSource};
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -72,13 +72,16 @@ pub fn record(uuid: [u8; 16], source: &PatchSource<'_>) -> Option<IncrState> {
             });
         }
         let mut seen = FxHashSet::default();
-        let (refs, weak_refs) = bald_macho_incr_live::imports::references(
+        let (mut refs, mut weak_refs) = bald_macho_incr_live::imports::references(
             object,
             |symbol_index| {
                 let name = link.object_names.get(InputSymbolId::from_indices_unchecked(
                     object_index,
                     symbol_index,
                 ));
+                if link.imports.objc_stub.contains_key(&name) {
+                    return None;
+                }
                 ((link.globals.contains_key(&name)
                     || link.import_ordinal.contains_key(&name)
                     || link.imports.names.contains(&name))
@@ -87,7 +90,20 @@ pub fn record(uuid: [u8; 16], source: &PatchSource<'_>) -> Option<IncrState> {
             },
             false,
         );
+        let selector_refs = bald_macho_incr_refs::slots::selectors(
+            objects,
+            &source.placements,
+            &link.object_names,
+            &link.imports.objc_stub,
+            object_index,
+        );
+        bald_macho_incr_refs::slots::objc_references(
+            &mut refs,
+            &mut weak_refs,
+            !selector_refs.is_empty(),
+        );
         states.push(ObjectState {
+            selector_refs,
             name: object.name.clone(),
             atoms,
             refs,
@@ -136,11 +152,24 @@ pub fn record(uuid: [u8; 16], source: &PatchSource<'_>) -> Option<IncrState> {
             .max()
             .unwrap_or(0);
     }
+    let mut objc = bald_macho_incr_refs::slots::objc(
+        link,
+        &cursor,
+        objects
+            .first()
+            .and_then(|o| bald_macho_core::Arch::from_cputype(o.cputype)),
+    );
+    objc.count(
+        states
+            .iter()
+            .flat_map(|object| object.selector_refs.values()),
+    );
     let sections = (link.sections.iter().zip(cursor))
         .map(|(section, cursor)| SectionState {
             segname: section.segname.clone(),
             sectname: section.sectname.clone(),
             flags: section.flags,
+            align_pow2: section.align_pow2,
             addr: section.addr,
             offset: u64::from(section.offset),
             size: section.size,
@@ -155,49 +184,15 @@ pub fn record(uuid: [u8; 16], source: &PatchSource<'_>) -> Option<IncrState> {
         object_bytes: objects.iter().map(|object| object.data.len() as u64).sum(),
         sections,
         globals: bald_macho_incr_refs::globals(source, link),
-        imports: imports(link),
+        imports: bald_macho_incr_refs::slots::imports(link, &objc),
         local_got: (link.imports.local_got.iter())
             .map(|(&name, &slot)| (name_string(link, name), slot))
             .collect(),
+        local_symbol_slots: bald_macho_incr_refs::slots::record(link)?,
         objects: states,
     })
 }
 
 fn name_string(link: &IncrementalSource<'_>, name: NameId) -> String {
     String::from_utf8_lossy(link.names.get(name)).into_owned()
-}
-
-fn imports(link: &IncrementalSource<'_>) -> Vec<ImportState> {
-    let slots = &link.imports;
-    // Every name a linked dylib exports, used or not: a patch that needs a
-    // new import finds its dylib here.
-    let names: FxHashSet<NameId> = (slots.names.iter().copied())
-        .chain(link.import_ordinal.keys().copied())
-        .chain(slots.stub.keys().copied())
-        .chain(slots.got.keys().copied())
-        .chain(slots.tlv.keys().copied())
-        .chain(slots.objc_stub.keys().copied())
-        .collect();
-    let mut imports: Vec<ImportState> = (names.into_iter())
-        .map(|name| ImportState {
-            name: name_string(link, name),
-            ordinal: link.import_ordinal.get(&name).map_or_else(
-                || {
-                    if slots.names.contains(&name) {
-                        i64::from(bald_macho_types::BIND_SPECIAL_DYLIB_FLAT_LOOKUP)
-                    } else {
-                        0
-                    }
-                },
-                |ordinal| ordinal.raw(),
-            ),
-            weak: link.weak_imports.contains(&name),
-            stub: slots.stub.get(&name).copied().unwrap_or(0),
-            got: slots.got.get(&name).copied().unwrap_or(0),
-            tlv: slots.tlv.get(&name).copied().unwrap_or(0),
-            objc_stub: slots.objc_stub.get(&name).copied().unwrap_or(0),
-        })
-        .collect();
-    imports.sort_unstable_by(|left, right| left.name.cmp(&right.name));
-    imports
 }

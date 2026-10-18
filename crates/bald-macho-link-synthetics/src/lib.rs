@@ -177,6 +177,16 @@ pub fn add(request: SyntheticRequest<'_>) -> Result<SyntheticSections> {
             u64::try_from(unwind_size).context("Mach-O unwind section exceeds u64")?,
         ),
     );
+    if !objc_stub_names.is_empty()
+        && !out_secs
+            .iter()
+            .any(|section| section.sectname == "__objc_imageinfo")
+    {
+        push_section(
+            out_secs,
+            section("__DATA", "__objc_imageinfo", S_REGULAR, 2, 8),
+        );
+    }
     let objc_methname_size = objc_stub_names.iter().try_fold(0usize, |total, &name| {
         let selector = names[name]
             .strip_prefix(b"_objc_msgSend$")

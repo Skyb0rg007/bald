@@ -1,6 +1,8 @@
 //! Address requirements that a function-entry thunk cannot preserve.
 #![forbid(unsafe_code)]
 
+pub mod slots;
+
 use bald_macho_core::Def;
 use bald_macho_ids::{AtomId, InputSymbolId, ObjectId, SymbolId};
 use bald_macho_incr_state::GlobalState;

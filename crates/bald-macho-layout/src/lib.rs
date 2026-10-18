@@ -79,7 +79,11 @@ fn const_data(data_const: Option<bool>, data_const_default: bool, sec: &OutSec) 
         "__objc_protolist",
         "__objc_imageinfo",
     ];
-    let name = sec.sectname.as_str();
+    let name = if sec.sectname == "__const_objcinfo" {
+        "__const"
+    } else {
+        sec.sectname.as_str()
+    };
     sec.segname == "__DATA_CONST"
         || match data_const {
             None if !data_const_default => matches!(name, "__got" | "__auth_got"),
@@ -188,8 +192,24 @@ fn layout_regions(
     // An incremental image keeps room at the end of the sections a later
     // link may write into (docs/macho-incremental.md).
     if opts.header.incremental {
+        let selector_align = out_secs
+            .iter()
+            .filter(|s| s.sectname == "__objc_selrefs")
+            .map(|s| s.align_pow2)
+            .max()
+            .unwrap_or(3)
+            .max(3);
         for os in out_secs.iter_mut() {
             os.size += bald_macho_core::incremental_reserve(os);
+            if os.segname == "__DATA" && os.sectname == "__data" {
+                os.align_pow2 = os.align_pow2.max(selector_align);
+                os.size = checked_align_up(
+                    os.size,
+                    1u64.checked_shl(selector_align)
+                        .context("selector alignment exceeds u64")?,
+                    "selector reserve",
+                )?;
+            }
         }
     }
 
@@ -233,7 +253,11 @@ fn layout_regions(
             seg_rank(&s.segname),
             group,
             u32::from(ty == S_THREAD_LOCAL_ZEROFILL), // initialised before zerofill
-            s.sectname.clone(),
+            if opts.header.incremental && s.sectname == "__objc_selrefs" {
+                ("__data".to_owned(), 1u8)
+            } else {
+                (s.sectname.clone(), 0)
+            },
         )
     });
 

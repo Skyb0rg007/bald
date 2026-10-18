@@ -187,6 +187,18 @@ By name bytes, since name IDs are per link:
    A changed atom must retain its output section's type. A type change
    links in full: zero-fill versus file-backed data and initializer-pointer
    sections have different loader semantics even under the same name.
+   New local GOT and local/imported TLV pointer cells use existing reserves.
+   Local identities include their source object, so equal local names in different
+   objects remain distinct. A changed object can reuse its own cells because all
+   its local references are relocated together; unchanged owners retain compact
+   encoded ownership runs.
+   New `_objc_msgSend$selector` references allocate actual selector strings,
+   runtime selector cells and architecture-specific stubs. Selector cells grow
+   backward into unused `__data` reserve, preserving existing runtime-array
+   addresses and alignment. An inactive section becomes real `__objc_imageinfo`
+   only when Objective-C metadata first appears. Numeric selector dependencies use compact address runs; metadata fits in
+   unused fields of existing synthetic-import rows. Unrelated edits avoid
+   rebuilding selector-name ledgers or writing a second metadata table. Last-use retirement remains with weak/import transitions.
 6. Fixups support ordinary and authenticated ARM64e pointers, mixed auth schemes,
    all three chained import-record formats, wide ordinals and out-of-line addends.
    Adding a segment's first fixup or a later page grows its start directory only

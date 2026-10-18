@@ -282,6 +282,12 @@ pub fn rebuild(
         .filter_map(|section| {
             (mini.out_secs.iter())
                 .position(|out| out.segname == section.segname && out.sectname == section.sectname)
+                .or_else(|| {
+                    (0..state.section_count()).find(|&index| {
+                        let old = state.section(index);
+                        old.segname == section.segname && old.sectname == section.sectname
+                    })
+                })
                 .map(OutputSectionId::from_usize_unchecked)
         })
         .collect();
@@ -398,6 +404,9 @@ pub fn rebuild(
     // bound only from data, and ones no object used before.
     let unnamed: Vec<(Vec<u8>, i64, bool)> = (mini.imports.names.iter())
         .filter_map(|&name| {
+            if mini.imports.objc_stub.contains_key(&name) {
+                return None;
+            }
             let bytes = mini.names.get(name);
             let text = std::str::from_utf8(bytes).ok()?;
             let known = state
@@ -407,7 +416,11 @@ pub fn rebuild(
             (!known).then(|| (bytes.to_vec(), ordinal, mini.weak_imports.contains(&name)))
         })
         .collect();
-    if !unnamed.is_empty() || slots.iter().any(|slot| slot.local.is_none()) {
+    if !unnamed.is_empty()
+        || slots
+            .iter()
+            .any(|slot| slot.local.is_none() && slot.objc.is_none())
+    {
         for (index, symbol) in undefined.iter().enumerate() {
             let name = string(overlay, symbol.n_strx).ok_or("an import's name cannot be read")?;
             undefined_index.insert(name, index as u32);
@@ -416,7 +429,9 @@ pub fn rebuild(
     // An import the image recorded may have no symbol yet, when nothing
     // live referred to it: it gets one as a new import does.
     let missing: Vec<&NewSlots> = (slots.iter())
-        .filter(|slot| slot.local.is_none() && !undefined_index.contains_key(&slot.name))
+        .filter(|slot| {
+            slot.local.is_none() && slot.objc.is_none() && !undefined_index.contains_key(&slot.name)
+        })
         .collect();
     let missing: Vec<(Vec<u8>, i64, bool)> = (missing.into_iter())
         .map(|slot| (slot.name.clone(), slot.ordinal, slot.weak))
@@ -489,7 +504,10 @@ pub fn rebuild(
             .iter()
             .find(|section| section.sectname == name)
     };
-    for slot in slots.iter().filter(|slot| slot.local.is_none()) {
+    for slot in slots
+        .iter()
+        .filter(|slot| slot.local.is_none() && slot.objc.is_none())
+    {
         let symbol = undefined_index
             .get(&slot.name)
             .ok_or("a new import's symbol is missing")?

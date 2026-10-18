@@ -4727,6 +4727,7 @@ dependencies = [
  "bald-macho-incr-imports",
  "bald-macho-incr-linkedit",
  "bald-macho-incr-next",
+ "bald-macho-incr-objc",
  "bald-macho-incr-place",
  "bald-macho-incr-slots",
  "bald-macho-incr-state",
@@ -4830,6 +4831,7 @@ dependencies = [
  "bald-macho-dylib",
  "bald-macho-ids",
  "bald-macho-incr-image",
+ "bald-macho-incr-objc",
  "bald-macho-incr-place",
  "bald-macho-incr-slots",
  "bald-macho-incr-state",
@@ -4885,9 +4887,29 @@ dependencies = [
  "bald-macho-incr-changed",
  "bald-macho-incr-live",
  "bald-macho-incr-place",
+ "bald-macho-incr-refs",
  "bald-macho-incr-slots",
+ "bald-macho-incr-slots-state",
  "bald-macho-incr-state",
  "bald-macho-reloc-target",
+ "rustc-hash",
+]
+
+[[package]]
+name = "bald-macho-incr-objc"
+version = "0.1.0"
+dependencies = [
+ "bald-binary-read",
+ "bald-macho-core",
+ "bald-macho-ids",
+ "bald-macho-incr-image",
+ "bald-macho-incr-place",
+ "bald-macho-incr-state",
+ "bald-macho-incr-tables",
+ "bald-macho-link-image",
+ "bald-macho-link-synthetics",
+ "bald-macho-names",
+ "bald-macho-types",
  "rustc-hash",
 ]
 
@@ -4920,6 +4942,7 @@ version = "0.1.0"
 dependencies = [
  "bald-macho-core",
  "bald-macho-ids",
+ "bald-macho-incr-slots-state",
  "bald-macho-incr-state",
  "bald-macho-input",
  "bald-macho-names",
@@ -4935,7 +4958,10 @@ version = "0.1.0"
 dependencies = [
  "bald-macho-core",
  "bald-macho-ids",
+ "bald-macho-incr-objc",
  "bald-macho-incr-place",
+ "bald-macho-incr-slots-state",
+ "bald-macho-incr-state",
  "bald-macho-names",
  "bald-macho-reloc-target",
  "bald-macho-types",
@@ -4943,9 +4969,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-macho-incr-slots-state"
+version = "0.1.0"
+dependencies = [
+ "rustc-hash",
+]
+
+[[package]]
 name = "bald-macho-incr-state"
 version = "0.1.0"
 dependencies = [
+ "bald-macho-incr-slots-state",
  "rustc-hash",
  "tempfile",
  "twox-hash",

@@ -190,7 +190,13 @@ fn find_providers(
     let needed = names
         .iter()
         .chain(optional)
-        .map(|name| name.as_bytes())
+        .map(|name| {
+            if name.starts_with("_objc_msgSend$") {
+                b"_objc_msgSend".as_slice()
+            } else {
+                name.as_bytes()
+            }
+        })
         .collect();
     let libraries: Vec<Exports> = (image.dylibs.iter())
         .map(|install| {
@@ -201,7 +207,11 @@ fn find_providers(
     let mut found = FxHashMap::default();
     'names: for (index, name) in names.iter().chain(optional).enumerate() {
         let required = index < names.len();
-        let bytes = name.as_bytes();
+        let bytes = if name.starts_with("_objc_msgSend$") {
+            b"_objc_msgSend".as_slice()
+        } else {
+            name.as_bytes()
+        };
         let mut chosen = None;
         let mut weak_choice = false;
         // Use the full link's two passes: every direct export, then every
@@ -263,10 +273,24 @@ pub fn resolve(
     names: &[String],
     optional: &[String],
 ) -> Result<Resolution, String> {
-    let found = find_providers(context, image, search, names, optional)?;
+    let mut found = find_providers(context, image, search, names, optional)?;
+    let root = names
+        .iter()
+        .find(|name| name.starts_with("_objc_msgSend$"))
+        .and_then(|name| found.get(name))
+        .copied();
+    if let Some(ordinal) = root {
+        found.insert("_objc_msgSend".into(), ordinal);
+        for name in names
+            .iter()
+            .filter(|name| name.starts_with("_objc_msgSend$"))
+        {
+            found.insert(name.clone(), 0);
+        }
+    }
     let flags = u32::from_le_bytes(image.head[24..28].try_into().unwrap_or_default());
     if flags & 0x80 == 0 {
-        let imports = names
+        let mut imports: FxHashMap<_, _> = names
             .iter()
             .map(|name| {
                 (
@@ -275,6 +299,18 @@ pub fn resolve(
                 )
             })
             .collect();
+        if root.is_some() {
+            imports.insert(
+                "_objc_msgSend".into(),
+                i64::from(bald_macho_types::BIND_SPECIAL_DYLIB_FLAT_LOOKUP),
+            );
+            for name in names
+                .iter()
+                .filter(|name| name.starts_with("_objc_msgSend$"))
+            {
+                imports.insert(name.clone(), 0);
+            }
+        }
         Ok(Resolution {
             imports,
             providers: found,
@@ -295,6 +331,12 @@ pub fn contents(
 ) -> Result<Contents, String> {
     let (mut writes, mut fixups) = (Vec::new(), Vec::new());
     for slot in slots {
+        if let Some(objc) = &slot.objc {
+            let (code, pointers) = bald_macho_incr_objc::emit::contents(objc, image)?;
+            writes.extend(code);
+            fixups.extend(pointers);
+            continue;
+        }
         let got = slot.got;
         if let Some(stub) = slot.stub {
             let mut code = vec![0; image.arch.stub_size()];
@@ -315,6 +357,9 @@ pub fn contents(
         // An entry for a name this image defines holds its address.
         if let Some(target) = slot.local {
             writes.push((at, target.to_le_bytes().to_vec()));
+            if !slot.rebased {
+                continue;
+            }
             fixups.push((
                 got,
                 Fixup::Rebase {
