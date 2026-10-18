@@ -1,4 +1,4 @@
-use bald_elf_drift::{Facts, Member};
+use bald_elf_drift::Member;
 use bald_input_cache_patch::{PatchFile, PatchPlan};
 use bald_input_types::SectionId;
 
@@ -27,7 +27,6 @@ fn object() -> Vec<u8> {
 fn archive_selectors_use_each_members_own_path_names_flags_and_ids() {
     let member = object();
     let sections = vec![SectionId::from_u32(1)];
-    let facts = Facts::classify(&member, &sections);
     let mut data = b"!<arch>\n".to_vec();
     data.extend_from_slice(&member);
     let mut plan = PatchPlan {
@@ -36,7 +35,6 @@ fn archive_selectors_use_each_members_own_path_names_flags_and_ids() {
         code_rewrites: Vec::new(),
         build_id: None,
         files: vec![PatchFile {
-            facts,
             member_drifts: Some(
                 vec![Member {
                     data: 8..data.len(),

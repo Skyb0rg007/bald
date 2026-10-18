@@ -146,7 +146,7 @@ fn prove(cache: input_cache::CacheRead<'_>, args: &LinkArgs<'_, '_>) -> FastVerd
                     .output
                     .files
                     .iter()
-                    .any(|file| file.facts.non_alloc_content()))
+                    .any(|file| file.facts().non_alloc_content()))
                 || (args.elf.layout.compress_debug != DebugCompress::None
                     && (args.elf.output_kind.is_relocatable()
                         || plan.output.changes_debug_sections())) =>

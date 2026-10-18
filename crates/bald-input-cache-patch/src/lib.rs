@@ -218,8 +218,6 @@ impl PatchSec {
 }
 
 pub struct PatchFile {
-    /// Composable facts derived before archive members are combined.
-    pub facts: bald_elf_drift::Facts,
     pub member_drifts: Option<Box<[bald_elf_drift::Member]>>,
     /// The current jump graph or its discovery gate changed.
     pub branches_changed: bool,
@@ -284,6 +282,22 @@ pub fn is_gdb_index_source(name: &[u8]) -> bool {
 }
 
 impl PatchFile {
+    /// Option-specific facts are needed only by the corresponding ELF guard.
+    /// Ordinary edits and every null link avoid classification entirely.
+    pub fn facts(&self) -> bald_elf_drift::Facts {
+        let Some(members) = self.member_drifts.as_deref() else {
+            return bald_elf_drift::Facts::classify(&self.data, &self.drifted);
+        };
+        let mut facts = bald_elf_drift::Facts::default();
+        for member in members {
+            let Some(data) = self.data.get(member.data.clone()) else {
+                return bald_elf_drift::Facts::unknown();
+            };
+            facts.merge(bald_elf_drift::Facts::classify(data, &member.sections));
+        }
+        facts
+    }
+
     /// Preserve file selectors and section ids for every changed archive member.
     fn drifts(&self, matches: impl Fn(&str, &[u8], u64) -> bool) -> bool {
         match self.member_drifts.as_deref() {
@@ -326,7 +340,7 @@ impl PatchPlan {
     /// are written from blobs rather than copy jobs, so a patch would leave
     /// them stale.
     pub fn changes_debug_sections(&self) -> bool {
-        self.files.iter().any(|file| file.facts.debug())
+        self.files.iter().any(|file| file.facts().debug())
     }
 
     /// Whether the plan resizes a section in its slot, which moves the
@@ -892,7 +906,6 @@ pub fn build_patch_file(
         ));
     }
     Some(PatchFile {
-        facts: bald_elf_drift::Facts::classify(&data, &drifted),
         member_drifts: None,
         branches_changed: fp.branch_hash != pb.branch_hash,
         // The caller, which holds the blob, computes it (see

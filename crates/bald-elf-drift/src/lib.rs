@@ -23,6 +23,9 @@ const GDB_SOURCES: [&[u8]; 8] = [
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Facts(u8);
 impl Facts {
+    pub const fn unknown() -> Self {
+        Self(15)
+    }
     /// Classify while the individual member's section ids still have meaning.
     /// This is transient plan metadata; ordinary cache generations need no
     /// additional records, allocations, input reads or serialization.

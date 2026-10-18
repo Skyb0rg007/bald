@@ -5,5 +5,5 @@ pub fn unchanged(plan: &FastPatchPlan) -> bool {
     plan.output
         .files
         .iter()
-        .all(|file| file.symsize_commits.is_empty() && file.facts.icf_data_only())
+        .all(|file| file.symsize_commits.is_empty() && file.facts().icf_data_only())
 }
