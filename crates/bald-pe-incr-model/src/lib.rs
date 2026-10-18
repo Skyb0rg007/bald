@@ -97,3 +97,16 @@ pub fn tail_hint(objects: &[ObjectState]) -> usize {
         })
         .sum::<usize>()
 }
+
+/// Resolve an input section's `$` base through the recorded output merges.
+pub fn output_named(
+    outputs: &[OutputState],
+    merges: &[(Vec<u8>, u32)],
+    name: &[u8],
+) -> Option<u32> {
+    let base = name.split(|&b| b == b'$').next().unwrap_or(name);
+    if let Some((_, out)) = merges.iter().find(|(merged, _)| merged == base) {
+        return Some(*out);
+    }
+    u32::try_from(outputs.iter().position(|o| o.name == base)?).ok()
+}

@@ -13,7 +13,7 @@ pub const PATCHED: u128 = 0;
 
 /// A 128-bit hash of a symbol name: names are not stored, only looked up.
 pub fn name_key(name: &[u8]) -> u128 {
-    twox_hash::XxHash3_128::oneshot_with_seed(0x5045_494e, name)
+    bald_pe_incr_ordered_state::symbol_key(name)
 }
 
 /// An archive member with export directives (`State::exporters`).
@@ -33,6 +33,7 @@ pub struct State<'a> {
     pub code: bald_pe_incr_refs::CodeReferences,
     pub outputs: Vec<OutputState>,
     /// Canonical generator tables and binding ownership, separate from configs.
+    pub ordered: Option<Box<bald_pe_incr_ordered_state::Groups<'a>>>,
     pub guard: Option<Box<bald_pe_incr_synthetic::Guard<'a>>>,
     pub tls_alignments: Vec<(u32, u16)>,
     pub dependent_load_flags: Option<u16>,
@@ -556,6 +557,10 @@ impl<'proof> State<'proof> {
             &mut fixed,
             self.guard.as_ref().map_or(&[], |guard| guard.proof.bytes()),
         );
+        blob(
+            &mut fixed,
+            self.ordered.as_ref().map_or(&[], |g| g.proof.bytes()),
+        );
         let prefix = (fixed.len() - 16) as u64;
         fixed[8..16].copy_from_slice(&prefix.to_le_bytes());
         fixed.reserve(bald_pe_incr_model::tail_hint(&self.objects).min(fixed.capacity()));
@@ -686,6 +691,7 @@ impl<'proof> State<'proof> {
         }
         blob(out, &self.code.encode());
         bald_pe_incr_symbol_policy::write_shapes(out, &self.symtab_policy, &self.symbol_shapes);
+        bald_pe_incr_ordered_state::Groups::encode_option(self.ordered.as_deref(), out);
     }
 
     pub fn decode(bytes: &'proof [u8]) -> Option<Self> {
@@ -762,6 +768,7 @@ impl<'proof> State<'proof> {
             exporters.push((object, keys, users));
         }
         let guard_seed = fixed.blob()?;
+        let ordered_seed = fixed.blob()?;
         if !fixed.is_done() {
             return None;
         }
@@ -895,11 +902,7 @@ impl<'proof> State<'proof> {
         {
             return None;
         }
-        if tls_alignments
-            .iter()
-            .any(|&(oi, _)| oi as usize >= objects.len())
-            || tls_alignments.windows(2).any(|rows| rows[0].0 >= rows[1].0)
-        {
+        if !bald_pe_incr_ordered_state::valid_alignments(&tls_alignments, objects.len()) {
             return None;
         }
         let pdata = if c.flag()? {
@@ -927,7 +930,10 @@ impl<'proof> State<'proof> {
         let code = bald_pe_incr_refs::CodeReferences::decode(c.blob()?)?;
         let symbol_shapes =
             bald_pe_incr_symbol_policy::read_shapes(&mut c, &symtab_policy, objects.len())?;
+        let ordered =
+            bald_pe_incr_ordered_state::Groups::decode_option(ordered_seed, &mut c, objects.len())?;
         c.is_done().then_some(State {
+            ordered,
             generation,
             revision,
             overflow_users,

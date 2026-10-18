@@ -1,13 +1,8 @@
 //! Record the re-placing patch's state at the end of a full incremental link.
 pub mod fallback;
 use bald_coff::CoffObject;
-use bald_coff_types::{
-    IMAGE_SCN_CNT_CODE, IMAGE_SCN_CNT_UNINITIALIZED_DATA, IMAGE_SYM_CLASS_EXTERNAL,
-};
-use bald_pe_incr_model::{
-    FIXED_RUN, ObjectDetail, ObjectState, OutputState, Pinned, Resolved, SectionState,
-};
-use bald_pe_incr_refs::policy::fixed_position;
+use bald_coff_types::{IMAGE_SCN_CNT_CODE, IMAGE_SYM_CLASS_EXTERNAL};
+use bald_pe_incr_model::{ObjectDetail, ObjectState, OutputState, Pinned, Resolved, SectionState};
 use bald_pe_incr_state::state::{State, name_key};
 use bald_pe_write_plan::{Def, NO_RVA};
 use bald_pe_write_prepare::Prepared;
@@ -271,7 +266,7 @@ fn record_inner(inputs: &Inputs<'_, '_>) -> State<'static> {
         .iter()
         .map(|object| inputs.hot.contains(&object.name))
         .collect();
-    let mut ranges = runs(inputs, &hot);
+    let (mut ranges, ordered) = bald_pe_incr_ordered_record::record(inputs.objects, p, &hot);
     let objects = inputs
         .objects
         .par_iter()
@@ -327,6 +322,8 @@ fn record_inner(inputs: &Inputs<'_, '_>) -> State<'static> {
         Vec::new()
     };
     State {
+        ordered: (!ordered.bytes().is_empty())
+            .then(|| Box::new(bald_pe_incr_ordered_state::Groups::new(ordered))),
         generation: inputs.options.incremental_generation,
         revision: inputs.options.incremental_generation,
         overflow_users: bald_pe_incr_dependencies::encode(overflow),
@@ -706,70 +703,6 @@ fn groups(inputs: &Inputs<'_, '_>) -> Vec<Vec<u8>> {
 
 /// Each object's contributions as runs no other object's interrupts:
 /// (output section, offset, length).
-fn runs(inputs: &Inputs<'_, '_>, hot: &[bool]) -> Vec<Vec<(u32, u64, u64)>> {
-    let p = inputs.prepared;
-    // Every contribution as (output, offset, end, object, never moves),
-    // sorted by place.
-    let mut all: Vec<(u32, u64, u64, u32, bool)> = inputs
-        .objects
-        .par_iter()
-        .zip(&p.placements)
-        .enumerate()
-        .flat_map_iter(|(oi, (object, placements))| {
-            placements
-                .iter()
-                .enumerate()
-                .filter_map(move |(si, placement)| {
-                    if placement.dropped
-                        || placement.folded
-                        || exception_records(object.section_name_at(si))
-                    {
-                        return None;
-                    }
-                    let header = &object.sections[si];
-                    let size = if hot[oi] {
-                        bald_pe_write_plan::incremental_slot(object, si)
-                    } else if header.characteristics & IMAGE_SCN_CNT_UNINITIALIZED_DATA != 0 {
-                        u64::from(header.size_of_raw_data.max(header.virtual_size))
-                    } else {
-                        u64::from(header.size_of_raw_data)
-                    };
-                    (size != 0).then(|| {
-                        (
-                            placement.out.index() as u32,
-                            placement.off,
-                            placement.off + size,
-                            oi as u32,
-                            fixed_position(object.section_name_at(si)),
-                        )
-                    })
-                })
-        })
-        .collect();
-    all.par_sort_unstable_by_key(|c| (c.0, c.1));
-    let mut runs = vec![Vec::new(); inputs.objects.len()];
-    let mut i = 0;
-    while i < all.len() {
-        let (out, start, mut end, oi, fixed) = all[i];
-        let mut j = i + 1;
-        // Alignment padding between one object's contributions is its own.
-        // Sections that may never move get runs of their own.
-        while j < all.len()
-            && all[j].0 == out
-            && all[j].3 == oi
-            && all[j].4 == fixed
-            && all[j].1 <= end + 64
-        {
-            end = end.max(all[j].2);
-            j += 1;
-        }
-        let out = out | if fixed { FIXED_RUN } else { 0 };
-        runs[oi as usize].push((out, start, end - start));
-        i = j;
-    }
-    runs
-}
-
 /// `.pdata` sections: a patch sorts the image's exception table again, so
 /// their records have no place an object keeps, and freeing one by its old
 /// offset would wipe other objects' records.

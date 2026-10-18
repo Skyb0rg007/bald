@@ -86,6 +86,7 @@ fn fixture() -> State<'static> {
             },
         ],
         guard: None,
+        ordered: None,
         tls_alignments: Vec::new(),
         dependent_load_flags: None,
         pdata: Some((0, 24)),

@@ -4,6 +4,8 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-pe-incr-ordered-state = { path = "../bald-pe-incr-ordered-state" }
+bald-pe-incr-ordered-record = { path = "../bald-pe-incr-ordered-record" }
 bald-pe-incr-synthetic = { path = "../bald-pe-incr-synthetic" }
 bald-pe-incr-dependencies = { path = "../bald-pe-incr-dependencies" }
 bald-pe-incr-model = { path = "../bald-pe-incr-model" }

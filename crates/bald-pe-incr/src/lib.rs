@@ -6,11 +6,12 @@ pub mod replay;
 use bald_pe_incr_emit as emit;
 mod policy;
 
+use bald_pe_incr_cold as cold;
 use bald_pe_incr_directories::{guid, imports};
 use bald_pe_incr_expand as expand;
 use bald_pe_incr_guard as guard;
 use bald_pe_incr_image::image;
-use bald_pe_incr_place::{cold, place};
+use bald_pe_incr_place::place;
 use bald_pe_incr_pull as pull;
 
 use bald_pe_incr_model::Resolved;
@@ -210,6 +211,20 @@ fn once<D: AsRef<[u8]>>(
         state.objects[index].name = "<removed>".into();
     }
     state.in_patch = objects.iter().map(|(index, _)| *index).collect();
+    let ordered_users = bald_pe_incr_ordered::affected(&mut state, &objects)?;
+    if !ordered_users.is_empty() {
+        let mut miss = Miss::from("ordered contributors need their current sources");
+        miss.replay = Some(
+            ordered_users
+                .into_iter()
+                .map(|oi| {
+                    bald_pe_incr_live_users::source::Input::recorded(&state, oi)
+                        .ok_or("ordered contributor has no recorded source")
+                })
+                .collect::<Result<_, _>>()?,
+        );
+        return Err(miss);
+    }
     // An object's first edit: rebuild its detail from where it lies. If
     // that fails, the full link records it in detail.
     let cold: Vec<String> = objects
@@ -349,9 +364,15 @@ fn once<D: AsRef<[u8]>>(
             replay: None,
         });
     }
-    let tls_headers =
-        bald_pe_incr_metadata::template::prepare(&mut state, &headers, &objects, &mut image)?;
-    let headers = tls_headers.as_ref().unwrap_or(&headers);
+    let ordered_headers =
+        bald_pe_incr_ordered::project(&mut state, &objects, &headers, &mut image)?;
+    let headers = ordered_headers.as_ref().unwrap_or(&headers);
+    let tls_headers = if state.ordered.as_ref().is_some_and(|g| g.active & 1 != 0) {
+        None
+    } else {
+        bald_pe_incr_metadata::template::prepare(&mut state, headers, &objects, &mut image)?
+    };
+    let headers = tls_headers.as_ref().unwrap_or(headers);
     let updated_headers =
         bald_pe_incr_sections::prepare(&mut state, &objects, &mut image, headers)?;
     let headers = updated_headers.as_ref().unwrap_or(headers);
@@ -427,6 +448,7 @@ fn finish(
         layouts.push(layout);
     }
     policy::check(&mut state, &objects, &layouts)?;
+    bald_pe_incr_ordered::clear(&state, tables.headers, &mut image)?;
     bald_pe_incr_symtab::retire_bounds(&mut state, &objects, &layouts)?;
     let removed = merged(
         layouts

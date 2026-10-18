@@ -4,6 +4,8 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-pe-incr-cold = { path = "../bald-pe-incr-cold" }
+bald-pe-incr-ordered = { path = "../bald-pe-incr-ordered" }
 bald-cache-generation = { path = "../bald-cache-generation" }
 bald-pe-incr-guard = { path = "../bald-pe-incr-guard" }
 bald-pe-incr-emit = { path = "../bald-pe-incr-emit" }

@@ -1,0 +1,105 @@
+use bald_pe_incr_ordered_state::{CALLBACKS, Owner, Proof, Row, TLS};
+
+#[test]
+fn empty_markers_duplicate_names_and_large_offsets_round_trip() {
+    let rows: Vec<Row> = (0..257)
+        .map(|i| Row {
+            definitions: Vec::new(),
+            owner: i % 17,
+            ordinal: i,
+            output: 3,
+            alignment: 16,
+            offset: (1u64 << 40) + u64::from(i) * 32,
+            len: if i == 256 { 0 } else { 4 },
+            key: format!(".tls$M\0#{i}").into_bytes(),
+            name: b".tls$M".to_vec(),
+        })
+        .collect();
+    let owners: Vec<Owner> = (0..17)
+        .map(|id| Owner {
+            id,
+            groups: 1,
+            shapes: [[id as u8; 16], [0; 16]],
+        })
+        .collect();
+    let proof = Proof::record([&rows, &[]], &owners);
+    let borrowed = Proof::borrowed(proof.bytes()).unwrap();
+    let mut ordered = rows.clone();
+    ordered.sort_by_key(|r| r.owner);
+    assert_eq!(borrowed.rows(TLS), Some(ordered));
+    for id in 0..17 {
+        assert_eq!(
+            borrowed.owner_rows(id, TLS),
+            Some(rows.iter().filter(|r| r.owner == id).cloned().collect())
+        );
+    }
+    for owner in &owners {
+        assert_eq!(borrowed.owner(owner.id), Some(Some(*owner)));
+    }
+    assert_eq!(borrowed.owner(17), Some(None));
+    assert_eq!(borrowed.rows(CALLBACKS), Some(Vec::new()));
+    assert_eq!(borrowed.rows(2), None);
+    for end in 1..proof.bytes().len() {
+        assert!(Proof::borrowed(&proof.bytes()[..end]).is_none());
+    }
+    let mut corrupt = proof.bytes().to_vec();
+    corrupt[8 + 8 + owners.len() * 72 + 16 + 8 + 8] ^= 1;
+    let corrupted = Proof::borrowed(&corrupt).unwrap();
+    assert!(corrupted.rows(TLS).is_none());
+    assert_eq!(corrupted.rows(CALLBACKS), Some(Vec::new()));
+}
+
+#[test]
+fn owner_retirement_new_owners_and_return_to_original_shape_are_sparse() {
+    use bald_cache_codec::Cursor;
+    use bald_pe_incr_ordered_state::Groups;
+    let original = Owner {
+        id: 0,
+        groups: 1,
+        shapes: [[3; 16], [0; 16]],
+    };
+    let proof = Proof::record([&[], &[]], &[original]);
+    let mut groups = Groups::new(Proof::borrowed(proof.bytes()).unwrap());
+    groups
+        .note(Owner {
+            groups: 0,
+            shapes: [[0; 16]; 2],
+            ..original
+        })
+        .unwrap();
+    groups
+        .note(Owner {
+            id: 1,
+            groups: 2,
+            shapes: [[0; 16], [7; 16]],
+        })
+        .unwrap();
+    let mut bytes = Vec::new();
+    groups.encode_updates(&mut bytes);
+    let restored = Groups::decode_updates(
+        Proof::borrowed(proof.bytes()).unwrap(),
+        &mut Cursor::new(&bytes),
+        2,
+    )
+    .unwrap();
+    assert_eq!(restored.owner(0).unwrap().unwrap().groups, 0);
+    assert_eq!(restored.owner(1).unwrap().unwrap().groups, 2);
+    assert!(restored.projected.is_empty());
+    assert!(
+        Groups::decode_updates(
+            Proof::borrowed(proof.bytes()).unwrap(),
+            &mut Cursor::new(&bytes),
+            1
+        )
+        .is_none()
+    );
+    groups.note(original).unwrap();
+    groups
+        .note(Owner {
+            id: 1,
+            groups: 0,
+            shapes: [[0; 16]; 2],
+        })
+        .unwrap();
+    assert!(groups.updates.is_empty());
+}
