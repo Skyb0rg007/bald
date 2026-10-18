@@ -561,6 +561,7 @@ fn finish(
     }
     phase("pe-replace-emit");
     bald_pe_incr_metadata::rewrite(&mut state, tables.headers, &objects, &layouts, &mut image)?;
+    bald_pe_incr_metadata::guard::rewrite(&state, tables.headers, &mut image)?;
     bald_pe_incr_directories::pdata::rewrite(
         &mut state,
         tables.headers,

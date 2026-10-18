@@ -289,6 +289,9 @@ in full.
    unchanged consumers; sparse contributor proofs preserve shared targets
    and retire only the last user. Growing tables use owned `.rdata` reserve.
    Input definitions are restored when a generated table becomes empty.
+   Custom load-config tables are sorted after relocation as complete rows,
+   retaining their per-target metadata when private functions move. Generated
+   tables bypass this scan, and already ordered custom tables need no writes.
    External rooted binding transitions retain their explicit safe decline.
 6. `.reloc`: rebuild from the image's own blocks less the changed
    objects' old ranges, plus their new sites; the section and
