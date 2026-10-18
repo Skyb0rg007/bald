@@ -220,7 +220,7 @@ fn start_scheduled_preparation(
     allow_tmpfs: bool,
     foreground: usize,
 ) -> Result<Option<LayoutPrepopulate>> {
-    let deferred = defer_fresh_until_inputs(foreground);
+    let deferred = defer_output_until_inputs(foreground);
     let start = if deferred {
         LayoutPrepopulate::start_deferred
     } else {
@@ -229,7 +229,7 @@ fn start_scheduled_preparation(
     start(transaction.staging(), output, span, workers, allow_tmpfs)
 }
 
-fn defer_fresh_until_inputs(foreground: usize) -> bool {
+fn defer_output_until_inputs(foreground: usize) -> bool {
     #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
     {
         if bald_pool_topology::linux_hybrid_host() {
@@ -238,7 +238,7 @@ fn defer_fresh_until_inputs(foreground: usize) -> bool {
         let topology = bald_pool_topology::TopologySnapshot::current();
         let available = topology.logical_cpus();
         let inherited = bald_pool_topology::inherited_cpus().map_or(available, <[usize]>::len);
-        MEMORY_POLICY.defer_fresh_until_inputs(
+        MEMORY_POLICY.defer_output_until_inputs(
             foreground,
             available,
             inherited.max(available),

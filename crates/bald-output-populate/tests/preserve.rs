@@ -121,33 +121,79 @@ fn a_failed_reservation_prepares_nothing() {
 }
 
 #[test]
-fn deferred_preparation_waits_for_resume_before_faulting_pages() {
+fn deferred_preparation_waits_for_resume_and_preserves_existing_pages() {
+    use std::io::Write as _;
     const MIB: usize = 1 << 20;
-    let file = tempfile::tempfile().unwrap();
-    file.set_len((8 * MIB) as u64).unwrap();
-    let mut map = unsafe { memmap2::MmapMut::map_mut(&file).unwrap() };
-    let address = map.as_mut_ptr() as usize;
-    let control = Arc::new(Control::new(8 * MIB).with_deferred_start());
-    let handle = bald_output_populate::start(file, map, control.clone(), 4, false);
-    std::thread::sleep(std::time::Duration::from_millis(20));
-    assert_eq!(resident_pages(address, 8 * MIB), 0);
-    control.resume();
-    wait_for(|| resident_pages(address, 8 * MIB) == 8 * MIB / 4096);
-    control.stop();
-    let (_, map) = handle.join().unwrap();
-    assert!(map.iter().all(|&b| b == 0));
+    for reused in [false, true] {
+        let mut file = tempfile::tempfile().unwrap();
+        let expected: Vec<_> = (0..8 * MIB)
+            .map(|n| if reused { (n % 251) as u8 } else { 0 })
+            .collect();
+        if reused {
+            file.write_all(&expected).unwrap();
+        } else {
+            file.set_len(expected.len() as u64).unwrap();
+        }
+        let mut map = unsafe { memmap2::MmapMut::map_mut(&file).unwrap() };
+        let address = map.as_mut_ptr() as usize;
+        let control = Arc::new(Control::new(expected.len()).with_deferred_start());
+        let handle = bald_output_populate::start(file, map, control.clone(), 4, reused);
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        assert_eq!(resident_pages(address, expected.len()), 0);
+        control.resume();
+        wait_for(|| resident_pages(address, expected.len()) == expected.len() / 4096);
+        control.stop();
+        let (file, map) = handle.join().unwrap();
+        assert_eq!(file.metadata().unwrap().len(), expected.len() as u64);
+        assert_eq!(&*map, expected);
+    }
 }
 
 #[test]
-fn stopping_a_deferred_preparation_does_not_require_resume() {
-    let file = tempfile::tempfile().unwrap();
-    file.set_len(8192).unwrap();
-    let mut map = unsafe { memmap2::MmapMut::map_mut(&file).unwrap() };
-    let address = map.as_mut_ptr() as usize;
-    let control = Arc::new(Control::new(8192).with_deferred_start());
-    let handle = bald_output_populate::start(file, map, control.clone(), 4, false);
-    control.stop();
-    let (_, map) = handle.join().unwrap();
-    assert_eq!(resident_pages(address, 8192), 0);
-    assert!(map.iter().all(|&b| b == 0));
+fn stopping_fresh_or_reused_deferred_preparation_does_not_require_resume() {
+    use std::io::Write as _;
+    for reused in [false, true] {
+        let mut file = tempfile::tempfile().unwrap();
+        let expected = vec![if reused { 0xa5 } else { 0 }; 8192];
+        file.write_all(&expected).unwrap();
+        let mut map = unsafe { memmap2::MmapMut::map_mut(&file).unwrap() };
+        let address = map.as_mut_ptr() as usize;
+        let control = Arc::new(Control::new(expected.len()).with_deferred_start());
+        let handle = bald_output_populate::start(file, map, control.clone(), 4, reused);
+        control.stop();
+        let (file, map) = handle.join().unwrap();
+        assert_eq!(resident_pages(address, expected.len()), 0);
+        assert_eq!(file.metadata().unwrap().len(), expected.len() as u64);
+        assert_eq!(&*map, expected);
+    }
+}
+
+#[test]
+fn reused_prefix_waits_for_release_or_cancellation_and_preserves_partial_tail() {
+    use std::io::Write as _;
+    const MIB: usize = 1 << 20;
+    for release in [false, true] {
+        let mut file = tempfile::tempfile().unwrap();
+        let bytes: Vec<_> = (0..8 * MIB + 17).map(|n| (n % 251) as u8).collect();
+        file.write_all(&bytes).unwrap();
+        let mut map = unsafe { memmap2::MmapMut::map_mut(&file).unwrap() };
+        let address = map.as_mut_ptr() as usize;
+        let control = Arc::new(Control::new(2 * MIB));
+        let handle = bald_output_populate::start(file, map, control.clone(), 4, true);
+        wait_for(|| resident_pages(address, 2 * MIB) == 2 * MIB / 4096);
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        let mapped = bytes.len().next_multiple_of(4096);
+        assert_eq!(resident_pages(address + 2 * MIB, mapped - 2 * MIB), 0);
+        if release {
+            control.settle_at(bytes.len());
+            wait_for(|| resident_pages(address, mapped) == mapped / 4096);
+        }
+        control.stop();
+        let (file, map) = handle.join().unwrap();
+        if !release {
+            assert_eq!(resident_pages(address + 2 * MIB, mapped - 2 * MIB), 0);
+        }
+        assert_eq!(file.metadata().unwrap().len(), bytes.len() as u64);
+        assert_eq!(&*map, bytes.as_slice());
+    }
 }

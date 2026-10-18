@@ -56,8 +56,8 @@ impl LayoutPrepopulate {
         )
     }
 
-    /// Reserve a fresh output now but start faulting pages after `resume`.
-    /// An existing reusable output keeps ordinary early advice.
+    /// Reserve an output now but start faulting pages after `resume`.
+    /// Small and giant reused outputs retain ordinary early overlap.
     pub fn start_deferred(
         staging: &Staging,
         path: &Path,
@@ -338,7 +338,11 @@ impl LayoutPrepopulate {
             Some(file) => bald_output_populate::Control::growable(limit, len, file),
             None => bald_output_populate::Control::new(limit),
         };
-        let control = std::sync::Arc::new(if deferred && !reused {
+        // The caller defers only a fully occupied compact host. Mid-sized
+        // reused maps contend with input mappings; giant maps need the lead
+        // time and small maps retain ordinary overlap.
+        let reused_window = (512 << 20..bald_output_populate::GROWABLE_MIN).contains(&len);
+        let control = std::sync::Arc::new(if deferred && (!reused || reused_window) {
             control.with_deferred_start()
         } else {
             control
