@@ -593,16 +593,19 @@ pub fn set_tls_alignment(
     prepared: &Prepared<'_>,
     directory: &bald_pe_write_plan::Def,
     i386: bool,
-) {
+    record: bool,
+) -> Vec<(u32, u16)> {
+    let mut providers = Vec::new();
     let Some(_) = prepared.out_index.get(b".tls".as_slice()) else {
-        return;
+        return providers;
     };
     let align = prepared
         .placements
         .iter()
         .zip(objects)
-        .flat_map(|(placements, object)| {
-            placements
+        .enumerate()
+        .map(|(oi, (placements, object))| {
+            let alignment = placements
                 .iter()
                 .zip(&object.sections)
                 .enumerate()
@@ -615,6 +618,13 @@ pub fn set_tls_alignment(
                 .map(|(_, (_, header))| {
                     bald_coff_types::align_of_characteristics(header.characteristics)
                 })
+                .max()
+                .unwrap_or(0)
+                .min(8192);
+            if record && alignment != 0 {
+                providers.push((oi as u32, alignment as u16));
+            }
+            alignment
         })
         .max()
         .unwrap_or(0)
@@ -624,10 +634,10 @@ pub fn set_tls_alignment(
         .checked_sub(section.rva)
         .and_then(|offset| usize::try_from(section.file_off + offset).ok())
     else {
-        return;
+        return providers;
     };
     let Some(field) = file.get_mut(at..at + 4) else {
-        return;
+        return providers;
     };
     let bits = if align == 0 {
         0
@@ -637,6 +647,7 @@ pub fn set_tls_alignment(
     let value = u32::from_le_bytes(field.try_into().unwrap());
     let value = (value & !bald_coff_types::IMAGE_SCN_ALIGN_MASK) | bits;
     field.copy_from_slice(&value.to_le_bytes());
+    providers
 }
 
 #[cfg(test)]

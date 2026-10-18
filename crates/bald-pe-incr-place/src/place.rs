@@ -173,26 +173,6 @@ pub fn place(
     if bald_pe_incr_refs::policy::invariants_digest(object) != state.objects[oi].invariants {
         return Err(format!("{}'s fixed bindings or directives changed", object.name).into());
     }
-    // The image's headers point at these; their data cannot move or change.
-    for name in [
-        b"_load_config_used".as_slice(),
-        b"__load_config_used",
-        b"_tls_used",
-        b"__tls_used",
-    ] {
-        if object
-            .symbols
-            .iter()
-            .any(|s| s.section_number > 0 && object.symbol_name(s) == name)
-        {
-            return Err(format!(
-                "{} defines {}, which the image's headers describe",
-                object.name,
-                String::from_utf8_lossy(name)
-            )
-            .into());
-        }
-    }
     if let Some(name) = (object.symbols.iter()).find_map(|s| {
         let name = object.symbol_name(s);
         let k = key(name);

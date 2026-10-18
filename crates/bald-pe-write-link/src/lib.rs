@@ -354,9 +354,12 @@ fn link_output<'a>(
         .definitions
         .get(tls_name)
         .map_or([0, 0], |definition| [definition.rva, tls_size]);
-    if let Some(definition) = symbols.definitions.get(tls_name) {
-        metadata::set_tls_alignment(&mut file, objects, &prepared, definition, i386);
-    }
+    let tls_alignments = symbols
+        .definitions
+        .get(tls_name)
+        .map_or_else(Vec::new, |definition| {
+            metadata::set_tls_alignment(&mut file, objects, &prepared, definition, i386, record)
+        });
     let entry_rva = match entry_definition {
         Some(definition) => definition.rva,
         None if opts.dll && !opts.require_entry => 0,
@@ -479,6 +482,7 @@ fn link_output<'a>(
                         options: opts,
                         symtab_policy: &bald_pe_incr_symbol_policy::encode(opts),
                         code: &interiors,
+                        tls_alignments: &tls_alignments,
                         prepared: &prepared,
                         definitions: &symbols.definitions,
                         absolutes: &symbols.absolutes,

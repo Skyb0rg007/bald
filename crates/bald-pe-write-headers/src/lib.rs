@@ -507,6 +507,21 @@ pub fn write_reproducible_timestamp(file: &mut [u8], debug_entries: &[usize]) {
     }
 }
 
+pub const MISSING_LOAD_CONFIG_WARNING: &str =
+    "_load_config_used not found, /dependentloadflag will have no effect";
+pub const SMALL_LOAD_CONFIG_WARNING: &str =
+    "'_load_config_used' structure too small to include DependentLoadFlags";
+
+pub fn dependent_load_warning(size: Option<u32>, pe32: bool) -> Option<String> {
+    match size {
+        None => Some(MISSING_LOAD_CONFIG_WARNING.into()),
+        Some(size) if size < if pe32 { 0x38 } else { 0x50 } => {
+            Some(SMALL_LOAD_CONFIG_WARNING.into())
+        }
+        Some(_) => None,
+    }
+}
+
 /// `/DEPENDENTLOADFLAG`: set the load configuration's DependentLoadFlags
 /// (offset 0x4E, or 0x36 in a 32-bit image's), given the structure's file
 /// offset. Returns lld-link's warning when there is nothing to set it in.
@@ -517,7 +532,7 @@ pub fn write_dependent_load_flags(
     pe32: bool,
 ) -> Option<String> {
     let Some(at) = load_config else {
-        return Some("_load_config_used not found, /dependentloadflag will have no effect".into());
+        return dependent_load_warning(None, pe32);
     };
     let size = file
         .get(at..at + 4)
@@ -528,7 +543,7 @@ pub fn write_dependent_load_flags(
             field.copy_from_slice(&flags.to_le_bytes());
             None
         }
-        _ => Some("'_load_config_used' structure too small to include DependentLoadFlags".into()),
+        _ => dependent_load_warning(Some(0), pe32),
     }
 }
 

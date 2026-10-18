@@ -118,7 +118,16 @@ pub fn try_relink(
         }
     }
     if relinked && matches!(result, Some(Ok(()))) {
-        (warned.iter()).for_each(|w| request.diagnostics.warn(format_args!("{w}")));
+        match bald_pe_relink_warnings::refresh_dependent(
+            &warned,
+            request.options.dependent_load_flags.is_some(),
+            request.output,
+        ) {
+            Ok(warnings) => warnings
+                .iter()
+                .for_each(|w| request.diagnostics.warn(format_args!("{w}"))),
+            Err(error) => result = Some(Err(error.into())),
+        }
     }
     result.map(|r| r.map_err(|e| bald_error::categorize(bald_error::ErrorKind::Environment, e)))
 }
@@ -792,12 +801,19 @@ fn commit(
         c.context.record_cached_dependencies();
         bald_input_cache_state::mark_fast_relink_committed(c.cache);
         timer.phase("pe-patch-cache");
+        let warnings = bald_pe_relink_warnings::refresh_dependent(
+            &c.warnings,
+            request.options.dependent_load_flags.is_some(),
+            request.output,
+        )?;
         if let Some(cache_path) = c.cache.cache_path() {
             retain_outputs(request.output, request.options.pdb.as_deref(), cache_path);
-            bald_pe_relink_warnings::save(cache_path, &c.warnings);
+            bald_pe_relink_warnings::save(cache_path, &warnings);
         }
         timer.phase("patch-link");
-        (c.warnings.iter()).for_each(|w| request.diagnostics.warn(format_args!("{w}")));
+        warnings
+            .iter()
+            .for_each(|w| request.diagnostics.warn(format_args!("{w}")));
         Ok(())
     })();
     Ok(result.map_err(|e| bald_error::categorize(bald_error::ErrorKind::Environment, e)))

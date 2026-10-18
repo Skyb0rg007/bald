@@ -7713,6 +7713,7 @@ dependencies = [
  "bald-pe-incr-directories",
  "bald-pe-incr-expand",
  "bald-pe-incr-image",
+ "bald-pe-incr-metadata",
  "bald-pe-incr-model",
  "bald-pe-incr-pdb",
  "bald-pe-incr-place",
@@ -7820,6 +7821,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-pe-incr-metadata"
+version = "0.1.0"
+dependencies = [
+ "bald-coff",
+ "bald-coff-types",
+ "bald-pe-comdat",
+ "bald-pe-incr-image",
+ "bald-pe-incr-model",
+ "bald-pe-incr-place",
+ "bald-pe-incr-state",
+ "bald-pe-incr-tables",
+ "bald-relink-reason",
+]
+
+[[package]]
 name = "bald-pe-incr-model"
 version = "0.1.0"
 dependencies = [
@@ -7840,10 +7856,13 @@ dependencies = [
  "bald-pdb-uses",
  "bald-pe-comdat",
  "bald-pe-incr",
+ "bald-pe-incr-directories",
  "bald-pe-incr-image",
+ "bald-pe-incr-metadata",
  "bald-pe-incr-model",
  "bald-pe-incr-pdb",
  "bald-pe-incr-state",
+ "bald-pe-incr-tables",
  "bald-pe-incremental",
  "bald-pe-pdb",
  "bald-pe-write-plan",
@@ -8245,6 +8264,7 @@ dependencies = [
  "bald-coff",
  "bald-coff-types",
  "bald-input-cache-io",
+ "bald-pe-write-headers",
 ]
 
 [[package]]
