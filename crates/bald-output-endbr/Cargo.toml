@@ -4,6 +4,10 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-layout-bin-names = { path = "../bald-layout-bin-names" }
+bald-relink-reuse = { path = "../bald-relink-reuse" }
+bald-input-cache-state = { path = "../bald-input-cache-state" }
+bald-elf-incr-endbr = { path = "../bald-elf-incr-endbr" }
 anyhow.workspace = true
 rayon.workspace = true
 bald-elf-types = { path = "../bald-elf-types" }

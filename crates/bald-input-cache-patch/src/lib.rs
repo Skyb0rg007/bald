@@ -374,6 +374,10 @@ impl PatchFile {
 }
 
 pub struct PatchPlan {
+    /// Pre-transformation code bytes needed by relocation-window restoration.
+    pub originals: Vec<FieldWrite>,
+    /// Code transformations applied after copying and before the build-id.
+    pub code_rewrites: Vec<std::sync::Arc<bald_code_rewrite::LandingPads>>,
     pub files: Vec<PatchFile>,
     /// Present only for content-hash style ids, which must be recomputed
     /// after a patch.

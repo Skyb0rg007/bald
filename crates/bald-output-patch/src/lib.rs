@@ -505,6 +505,11 @@ pub fn patch_output_mode(
     let mut dirty = Vec::with_capacity(operations.len() * 2 + 1);
     for operation in &operations {
         match operation {
+            ValidatedPatchOperation::CodeRewrites(rewrite) => {
+                rewrite
+                    .apply(&mut map)
+                    .context("code transformation was already applied or exceeded the output")?;
+            }
             ValidatedPatchOperation::Window(patch) => {
                 let saved: Vec<_> = patch
                     .windows()
@@ -539,6 +544,19 @@ pub fn patch_output_mode(
                     dirty.push(write.output().as_range());
                 }
             }
+        }
+    }
+    for operation in &operations {
+        if let ValidatedPatchOperation::CodeRewrites(rewrite) = operation {
+            rewrite
+                .apply_observed(&mut map)
+                .context("landing-pad observations were unavailable")?;
+            dirty.extend(
+                rewrite
+                    .sites
+                    .iter()
+                    .map(|&(at, _)| at as usize..at as usize + 4),
+            );
         }
     }
     if let Some(range) = build_id_range {

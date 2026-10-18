@@ -475,12 +475,12 @@ fn icf_relinks_refold_instead_of_patching() {
 }
 
 #[test]
-fn rewrite_endbr_relinks_never_patch() {
+fn rewrite_endbr_relinks_preserve_the_landing_pad_transformation() {
     if !x86_64_host() {
         return;
     }
-    // f's address is never taken, so its endbr64 becomes a NOP. A patch
-    // would copy the edited function back with the instruction intact.
+    // f's address is never taken: replacing its bytes must retain the NOP
+    // transformation and publish the current pre-transformation facts.
     const IBT: &str = ".section .note.gnu.property,\"a\"\n.p2align 3\n.long 4, 16, 5\n\
         .asciz \"GNU\"\n.long 0xc0000002, 4, 3\n.p2align 3\n";
     let function = |value: &str| {
@@ -502,7 +502,7 @@ fn rewrite_endbr_relinks_never_patch() {
 
     t.obj("f.s", &function("0x2b"), &[]);
     let (exe, out) = t.link(&args);
-    assert_verdict(&out, "full");
+    assert_verdict(&out, "patch");
     assert_eq!(run(&exe).status.code(), Some(0x2b));
     assert_eq!(
         std::fs::read(&exe).unwrap(),

@@ -98,9 +98,15 @@ impl<'link> CacheRead<'link> {
 
     /// The original reads, for deferred proofs that must not reopen inputs.
     pub fn recorded_inputs(self) -> Vec<Note<'link>> {
-        self.0.map_or_else(Vec::new, |session| {
-            session.recording.notes.lock_ignoring_poison().clone()
-        })
+        self.with_recorded_inputs(<[Note<'link>]>::to_vec)
+    }
+
+    /// Inspect settled input reads without cloning path strings or reopening files.
+    pub fn with_recorded_inputs<R>(self, read: impl FnOnce(&[Note<'link>]) -> R) -> R {
+        match self.0 {
+            Some(session) => read(&session.recording.notes.lock_ignoring_poison()),
+            None => read(&[]),
+        }
     }
 }
 
@@ -112,6 +118,17 @@ impl<'link> CacheRecorder<'link> {
                 .generation
                 .get_or_init(bald_cache_generation::fresh)
         })
+    }
+
+    /// Placement facts captured by completed copy planning, without cloning jobs.
+    pub fn with_record_jobs<R>(
+        self,
+        id: bald_input_types::CacheRecordId,
+        read: impl FnOnce(&[SectionCopyRecord]) -> R,
+    ) -> Option<R> {
+        let session = self.0?;
+        let records = session.recording.pending_records.lock_ignoring_poison();
+        Some(read(&records.entries.get(id.index())?.jobs))
     }
 
     #[inline]

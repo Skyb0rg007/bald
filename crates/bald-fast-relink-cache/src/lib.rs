@@ -76,6 +76,8 @@ pub fn fast_relink<'arg>(
     }
     FastVerdict::Patch(FastPatchPlan {
         output: PatchPlan {
+            originals: Vec::new(),
+            code_rewrites: Vec::new(),
             files: patch_files,
             build_id: (loaded.bid_kind == 1).then_some(BuildIdDescriptor {
                 output_offset: loaded.bid_off,

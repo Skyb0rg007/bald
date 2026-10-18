@@ -2,6 +2,8 @@
 //! fingerprints. The archive index is deliberately irrelevant: ELF expands
 //! all members and resolves them itself. Thin archives remain separate files.
 
+mod thin;
+
 use bald_input_cache_check::{blob_check, rewritten_blob_check};
 use bald_input_cache_format::{CacheEntryRecord, Loaded};
 use bald_input_cache_patch::{CachedPatch, PatchCandidate, PatchFile, PatchMode};
@@ -135,6 +137,8 @@ fn object(
     key: &str,
 ) -> Option<PatchFile> {
     let input_size = data.len() as u64;
+    let aarch64_be =
+        data.get(..6) == Some(b"\x7fELF\x02\x02") && data.get(18..20) == Some(&[0, 183]);
     let transcoded = bald_input_elf32::needs_transcoding(&data);
     let data = if transcoded {
         let storage = bald_input_storage::LinkStorage::new();
@@ -151,9 +155,9 @@ fn object(
     if transcoded || data.get(18..20) == Some(&21u16.to_le_bytes()) {
         let old = bald_input_cache_fingerprint::decode_patch_blob(entry.patch)?;
         let new = bald_input_fingerprint::fingerprint(&data)?;
-        // The new target paths are in-place only. Symbol-size repairs and
-        // resize transplants still encode ELF64 little-endian output fields.
-        if old.incremental && old.sym_sizes != new.sym_sizes {
+        // Other transcoded targets retain the existing in-place proof.
+        // AArch64 BE uses raw ABS/PREL fields and explicit BE size repairs.
+        if !aarch64_be && old.incremental && old.sym_sizes != new.sym_sizes {
             return None;
         }
         if let Some(section) = old.eh_shndx
@@ -161,13 +165,15 @@ fn object(
         {
             return None;
         }
-        if new.secs.iter().enumerate().any(|(i, s)| {
-            matches!(
-                old.check(bald_input_types::SectionId::from_usize_unchecked(i)),
-                bald_input_fingerprint::SectionCheck::Hashed
-                    | bald_input_fingerprint::SectionCheck::Output
-            ) && old.sizes.get(i).copied() != Some(s.body.len as u32)
-        }) {
+        if !aarch64_be
+            && new.secs.iter().enumerate().any(|(i, s)| {
+                matches!(
+                    old.check(bald_input_types::SectionId::from_usize_unchecked(i)),
+                    bald_input_fingerprint::SectionCheck::Hashed
+                        | bald_input_fingerprint::SectionCheck::Output
+                ) && old.sizes.get(i).copied() != Some(s.body.len as u32)
+            })
+        {
             return None;
         }
     }
@@ -186,6 +192,18 @@ fn object(
         output,
     )?;
     file.input_size = input_size;
+    if output.get(4..6) == Some(&[2, 2]) {
+        for section in &mut file.secs {
+            if let PatchMode::FieldWrites { writes } = &mut section.mode {
+                for write in writes {
+                    if write.width != 8 {
+                        return None;
+                    }
+                    write.value = u64::from_le_bytes(write.value.to_be_bytes());
+                }
+            }
+        }
+    }
     let mut writes: Vec<(usize, Vec<u8>)> = file
         .symsize_commits
         .iter()
@@ -299,15 +317,18 @@ pub fn record_members<'a>(
     if !cache.is_enabled() {
         return;
     }
+    let mut thin_sources = None;
     for file in files {
         if file.cache_record.is_some() || file.origin.archive_name_len() == 0 {
             continue;
         }
+        let sources = thin_sources.get_or_insert_with(|| thin::sources(cache, storage));
+        let identity = sources.get(&(file.data.as_ptr() as usize, file.data.len()));
         let record = Record {
-            path: file.name,
-            size: file.data.len() as u64,
-            mtime_ns: 0,
-            stamp: 0,
+            path: identity.map_or(file.name, |identity| identity.path),
+            size: identity.map_or(file.data.len() as u64, |identity| identity.size),
+            mtime_ns: identity.map_or(0, |identity| identity.time.mtime_ns),
+            stamp: identity.map_or(0, |identity| identity.time.stamp),
             nsyms: file.symbols.len() as u32,
             first_global: file.first_global as u32,
             strtab_len: file.strtab.len() as u64,

@@ -35,6 +35,7 @@ pub enum FastRelinkMiss {
     CompressedOutputChanged,
     FoldingInputsChanged,
     EndbrRewrite,
+    LandingPadState,
 }
 
 impl FastRelinkMiss {
@@ -44,7 +45,10 @@ impl FastRelinkMiss {
             Self::InspectionBytePolicy { .. } | Self::InspectionFilePolicy { .. } => {
                 Kind::Performance
             }
-            Self::CacheDisabled | Self::CacheUnavailable | Self::ManifestMissing => Kind::State,
+            Self::CacheDisabled
+            | Self::CacheUnavailable
+            | Self::ManifestMissing
+            | Self::LandingPadState => Kind::State,
             Self::OrderingInputsChanged
             | Self::ErratumCodeChanged
             | Self::GdbIndexChanged
@@ -91,6 +95,7 @@ impl std::fmt::Display for FastRelinkMiss {
             Self::CompressedOutputChanged => "changed inputs reach a compressed output section",
             Self::FoldingInputsChanged => "changed sections can fold or unfold under --icf",
             Self::EndbrRewrite => "-z rewrite-endbr must revisit changed code",
+            Self::LandingPadState => "landing-pad facts are missing for this source generation",
             Self::MapNeedsRebuild => {
                 "side-output contract: the link map needs a new layout or a valid recorded map"
             }

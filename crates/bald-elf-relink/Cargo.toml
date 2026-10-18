@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-elf-incr-endbr = { path = "../bald-elf-incr-endbr" }
 bald-elf-types = { path = "../bald-elf-types" }
 bald-elf64-view = { path = "../bald-elf64-view" }
 bald-input-cache-patch = { path = "../bald-input-cache-patch" }

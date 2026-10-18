@@ -818,6 +818,7 @@ impl<'link> ObjectFile<'link> {
 
     /// Output-relevant (size, alignment) of section `idx`: the decompressed
     /// geometry for SHF_COMPRESSED sections, the header's otherwise.
+    #[inline]
     pub fn section_geometry(&self, idx: usize) -> (u64, u64) {
         if let Some(m) = self.decompressed
             && let Some(&(bytes, align)) = m.get(&(idx as u32))

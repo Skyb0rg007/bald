@@ -67,7 +67,13 @@ fn referenced(layout: EndbrLayout<'_, '_>) -> Vec<usize> {
 
 /// Rewrite unreachable landing pads in `out`, the whole output image;
 /// `kept` is what `referenced` found.
-fn rewrite(out: &mut [u8], layout: EndbrLayout<'_, '_>, kept: &[usize]) -> Result<()> {
+fn rewrite(
+    out: &mut [u8],
+    layout: EndbrLayout<'_, '_>,
+    kept: &[usize],
+    cache: bald_input_cache_state::CacheRecorder<'_>,
+    reuse: Option<&bald_relink_reuse::Session>,
+) -> Result<()> {
     let (pad, nop) = match layout.arch {
         Arch::X86_64 => (ENDBR64, NOPL),
         Arch::Aarch64 | Arch::Aarch64Be => (BTI_C, NOP_A64),
@@ -75,33 +81,103 @@ fn rewrite(out: &mut [u8], layout: EndbrLayout<'_, '_>, kept: &[usize]) -> Resul
     };
     let image: &[u8] = out;
     // Every global function head that holds a landing pad nothing needs.
-    let unreached: Vec<usize> = layout
+    let record = reuse.is_some();
+    let potential = record && bald_input_cache_state::incremental_enabled(cache.read());
+    let rows: Vec<_> = layout
         .files
         .par_iter()
         .enumerate()
-        .flat_map_iter(|(file, object)| {
+        .map(|(file, object)| {
             let mut found = Vec::new();
+            let mut source = record.then(|| {
+                let (path, member) = object.origin.file_names(object.name);
+                bald_elf_incr_endbr::Source {
+                    path: path.to_owned(),
+                    member: member.unwrap_or("").to_owned(),
+                    data: object.data,
+                    record: object.cache_record,
+                    heads: Vec::with_capacity(object.symbols.len() - object.first_global),
+                }
+            });
             for index in object.first_global..object.symbols.len() {
                 let symbol = &object.symbols[index];
                 if symbol.sym_type() != STT_FUNC || symbol.binding() == STB_LOCAL {
                     continue;
                 }
-                if let Some(offset) = code_offset(
+                let Some(section) = object.sym_real_section(index) else {
+                    continue;
+                };
+                let Some(offset) = code_offset_min(
                     layout,
                     file,
-                    object.sym_real_section(index),
+                    Some(section),
                     symbol.st_value,
-                ) && image.get(offset..offset + 4) == Some(&pad[..])
-                    && kept.binary_search(&offset).is_err()
-                {
+                    if potential { 0 } else { 4 },
+                ) else {
+                    continue;
+                };
+                if kept.binary_search(&offset).is_ok() {
+                    continue;
+                }
+                let Some(original) = image
+                    .get(offset..offset + 4)
+                    .and_then(|bytes| <[u8; 4]>::try_from(bytes).ok())
+                else {
+                    continue;
+                };
+                let enabled = symbol
+                    .st_value
+                    .checked_add(4)
+                    .is_some_and(|end| end <= object.section_geometry(section.index()).0);
+                let rewritten = enabled && original == pad;
+                if let Some(source) = &mut source {
+                    if !enabled {
+                        let header = &object.sections[section.index()];
+                        let grows = potential
+                            && header.sh_size != 0
+                            && object.section_name(header).starts_with(b".text")
+                            && placed(layout, file, section.index()).is_some_and(|(out, off)| {
+                                bald_layout_bin_names::incremental_pad_eligible(
+                                    header.sh_type,
+                                    header.sh_flags,
+                                    &out.name,
+                                ) && off
+                                    .checked_add(symbol.st_value)
+                                    .and_then(|at| at.checked_add(4))
+                                    .is_some_and(|end| end <= out.size)
+                            });
+                        if !grows {
+                            continue;
+                        }
+                    }
+                    source.heads.push(bald_elf_incr_endbr::codec::Head {
+                        offset: offset as u64,
+                        section: section.index() as u32,
+                        value: symbol.st_value,
+                        rewritten,
+                    });
+                } else if rewritten {
                     found.push(offset);
                 }
             }
-            found
+            (found, source)
         })
         .collect();
-    for offset in unreached {
-        out[offset..offset + 4].copy_from_slice(&nop);
+    let mut sources = Vec::new();
+    for (found, source) in rows {
+        for offset in found {
+            out[offset..offset + 4].copy_from_slice(&nop);
+        }
+        if let Some(source) = source {
+            for head in source.heads.iter().filter(|head| head.rewritten) {
+                let at = head.offset as usize;
+                out[at..at + 4].copy_from_slice(&nop);
+            }
+            sources.push(source);
+        }
+    }
+    if record {
+        bald_elf_incr_endbr::record(cache, sources, reuse);
     }
     Ok(())
 }
@@ -186,9 +262,21 @@ fn code_offset(
     section: Option<SectionId>,
     value: u64,
 ) -> Option<usize> {
+    code_offset_min(layout, file, section, value, 4)
+}
+#[inline]
+fn code_offset_min(
+    layout: EndbrLayout<'_, '_>,
+    file: usize,
+    section: Option<SectionId>,
+    value: u64,
+    minimum: u64,
+) -> Option<usize> {
     let section = section?.index();
     let header = layout.files[file].sections.get(section)?;
-    if header.sh_flags & SHF_EXECINSTR == 0 || value.checked_add(4)? > header.sh_size {
+    if header.sh_flags & SHF_EXECINSTR == 0
+        || value.checked_add(minimum)? > layout.files[file].section_geometry(section).0
+    {
         return None;
     }
     let (output, offset) = placed(layout, file, section)?;
@@ -250,8 +338,10 @@ pub fn rewrite_image<'link>(
     resolution: &Resolution<'link>,
     layout: &bald_layout_types::Layout<'link>,
     kept: &[usize],
+    cache: bald_input_cache_state::CacheRecorder<'_>,
+    reuse: Option<&bald_relink_reuse::Session>,
 ) -> Result<()> {
-    rewrite(out, view(files, resolution, layout), kept)
+    rewrite(out, view(files, resolution, layout), kept, cache, reuse)
 }
 
 fn view<'a, 'link>(

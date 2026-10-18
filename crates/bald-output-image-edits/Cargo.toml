@@ -4,6 +4,8 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-relink-reuse = { path = "../bald-relink-reuse" }
+bald-input-cache-state = { path = "../bald-input-cache-state" }
 bald-arm-be8 = { path = "../bald-arm-be8" }
 anyhow.workspace = true
 bald-arm-exidx = { path = "../bald-arm-exidx" }

@@ -1,0 +1,23 @@
+[package]
+name = "bald-elf-incr-endbr"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bald-input-cache-fingerprint = { path = "../bald-input-cache-fingerprint" }
+bald-input-types = { path = "../bald-input-types" }
+bald-ar = { path = "../bald-ar" }
+bald-cache-codec = { path = "../bald-cache-codec" }
+bald-code-rewrite = { path = "../bald-code-rewrite" }
+bald-elf-types = { path = "../bald-elf-types" }
+bald-fast-relink-plan = { path = "../bald-fast-relink-plan" }
+bald-input-cache-io = { path = "../bald-input-cache-io" }
+bald-input-cache-patch = { path = "../bald-input-cache-patch" }
+bald-input-cache-state = { path = "../bald-input-cache-state" }
+bald-input-fingerprint = { path = "../bald-input-fingerprint" }
+bald-relink-reuse = { path = "../bald-relink-reuse" }
+memmap2.workspace = true
+rustc-hash.workspace = true
+
+[lints]
+workspace = true

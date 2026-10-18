@@ -676,6 +676,10 @@ name = "bald-chroot"
 version = "0.1.0"
 
 [[package]]
+name = "bald-code-rewrite"
+version = "0.1.0"
+
+[[package]]
 name = "bald-codeview-reindex"
 version = "0.1.0"
 dependencies = [
@@ -1270,6 +1274,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-elf-incr-endbr"
+version = "0.1.0"
+dependencies = [
+ "bald-ar",
+ "bald-cache-codec",
+ "bald-code-rewrite",
+ "bald-elf-types",
+ "bald-fast-relink-plan",
+ "bald-input-cache-fingerprint",
+ "bald-input-cache-io",
+ "bald-input-cache-patch",
+ "bald-input-cache-state",
+ "bald-input-fingerprint",
+ "bald-input-types",
+ "bald-relink-reuse",
+ "memmap2",
+ "rustc-hash",
+]
+
+[[package]]
 name = "bald-elf-link-options"
 version = "0.1.0"
 dependencies = [
@@ -1427,6 +1451,7 @@ dependencies = [
  "anyhow",
  "bald-args-common",
  "bald-args-elf",
+ "bald-elf-incr-endbr",
  "bald-elf-types",
  "bald-elf64-view",
  "bald-fast-relink",
@@ -2096,6 +2121,7 @@ name = "bald-input-cache-patch"
 version = "0.1.0"
 dependencies = [
  "bald-binary-read",
+ "bald-code-rewrite",
  "bald-elf-types",
  "bald-elf64-view",
  "bald-input-cache-fingerprint",
@@ -6344,11 +6370,15 @@ name = "bald-output-endbr"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-elf-incr-endbr",
  "bald-elf-types",
+ "bald-input-cache-state",
  "bald-input-types",
+ "bald-layout-bin-names",
  "bald-layout-merge-types",
  "bald-layout-placement",
  "bald-layout-types",
+ "bald-relink-reuse",
  "bald-resolve-types",
  "rayon",
 ]
@@ -6456,9 +6486,11 @@ dependencies = [
  "anyhow",
  "bald-arm-be8",
  "bald-arm-exidx",
+ "bald-input-cache-state",
  "bald-input-types",
  "bald-layout-types",
  "bald-output-endbr",
+ "bald-relink-reuse",
  "bald-resolve-types",
 ]
 
@@ -6511,6 +6543,7 @@ name = "bald-output-patch-validate"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-code-rewrite",
  "bald-elf-abi",
  "bald-elf-types",
  "bald-error",

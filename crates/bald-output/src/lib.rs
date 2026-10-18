@@ -359,7 +359,14 @@ fn write_parallel(request: ParallelWriteRequest<'_, '_>) -> Result<ParallelWrite
                 && content_res.is_ok()
                 && dyn_eh_res.is_ok()
             {
-                content_res = image_edits.apply(content, files, resolution, layout, &prepared);
+                content_res = image_edits.apply(
+                    content,
+                    files,
+                    resolution,
+                    layout,
+                    &prepared,
+                    (cache, reuse.map(|reuse| reuse.session.as_ref())),
+                );
                 let redo = image_edits
                     .redigest(layout)
                     .filter(|_| early_digest_discard);

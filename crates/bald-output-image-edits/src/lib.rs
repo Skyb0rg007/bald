@@ -67,10 +67,15 @@ impl ImageEdits {
         resolution: &Resolution<'link>,
         layout: &Layout<'link>,
         prepared: &Prepared,
+        recording: (
+            bald_input_cache_state::CacheRecorder<'_>,
+            Option<&bald_relink_reuse::Session>,
+        ),
     ) -> Result<()> {
+        let (cache, reuse) = recording;
         if self.rewrite_endbr {
             let kept = &prepared.endbr_kept;
-            bald_output_endbr::rewrite_image(out, files, resolution, layout, kept)?;
+            bald_output_endbr::rewrite_image(out, files, resolution, layout, kept, cache, reuse)?;
         }
         if self.arm_exidx {
             let sections = &layout.sections;

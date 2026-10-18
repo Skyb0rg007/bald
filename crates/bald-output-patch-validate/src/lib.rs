@@ -220,6 +220,7 @@ impl<'a> ValidatedWindowPatch<'a> {
     }
 }
 
+#[derive(Clone)]
 pub struct ValidatedWrite {
     output: ValidatedRange,
     bytes: [u8; 8],
@@ -308,6 +309,7 @@ impl<'a> ValidatedGapsPatch<'a> {
 }
 
 pub enum ValidatedPatchOperation<'a> {
+    CodeRewrites(&'a bald_code_rewrite::LandingPads),
     Window(ValidatedWindowPatch<'a>),
     Gaps(ValidatedGapsPatch<'a>),
     FieldWrite(ValidatedWrite),
@@ -335,7 +337,43 @@ pub fn validate_patch_plan<'a>(
 
     loader::check(map, plan)?;
     let mut destinations = Vec::<Range<usize>>::new();
-    let mut operations = Vec::new();
+    let originals = code_writes(map, &plan.originals)?;
+    let sites: Vec<_> = plan
+        .code_rewrites
+        .iter()
+        .flat_map(|rewrite| {
+            rewrite
+                .sites
+                .iter()
+                .map(|&(offset, _)| bald_input_cache_patch::FieldWrite {
+                    output_offset: offset,
+                    width: 4,
+                    value: 0,
+                })
+        })
+        .collect();
+    let post_writes = code_writes_inner(map, &sites, true)?;
+    if !plan.code_rewrites.is_empty() {
+        let (arch, _) = patched_exec_ranges(map)?;
+        for rewrite in &plan.code_rewrites {
+            anyhow::ensure!(
+                matches!(
+                    (rewrite.kind, arch),
+                    (bald_code_rewrite::Kind::X64, Arch::X86_64)
+                        | (
+                            bald_code_rewrite::Kind::Arm64,
+                            Arch::Aarch64 | Arch::Aarch64Be
+                        )
+                ),
+                "landing-pad architecture mismatch"
+            );
+        }
+    }
+    let mut operations: Vec<_> = originals
+        .iter()
+        .cloned()
+        .map(ValidatedPatchOperation::FieldWrite)
+        .collect();
     // Read only when some section is patched past its size.
     let mut slotted: Option<Vec<Range<usize>>> = None;
     let mut check_slot = |slot: Range<usize>| -> Result<()> {
@@ -546,6 +584,7 @@ pub fn validate_patch_plan<'a>(
                         }
                         writes.push(compile_transplant(
                             map,
+                            &originals,
                             output_offset,
                             old_offset,
                             new_offset,
@@ -594,6 +633,20 @@ pub fn validate_patch_plan<'a>(
     {
         anyhow::bail!("patch output ranges overlap");
     }
+    if let Some(id) = build_id {
+        anyhow::ensure!(
+            originals.iter().chain(&post_writes).all(|write| {
+                let range = write.output();
+                range.end() <= id.start || range.start >= id.end()
+            }),
+            "code repair overlaps the build-id"
+        );
+    }
+    operations.extend(
+        plan.code_rewrites
+            .iter()
+            .map(|rewrite| ValidatedPatchOperation::CodeRewrites(rewrite)),
+    );
     Ok(ValidatedPatchPlan {
         operations,
         build_id,
@@ -607,8 +660,54 @@ fn checked_end(start: usize, len: usize, limit: usize, label: &str) -> Result<us
         .with_context(|| format!("{label} out of bounds"))
 }
 
+fn code_writes(
+    map: &[u8],
+    writes: &[bald_input_cache_patch::FieldWrite],
+) -> Result<Vec<ValidatedWrite>> {
+    code_writes_inner(map, writes, false)
+}
+fn code_writes_inner(
+    map: &[u8],
+    writes: &[bald_input_cache_patch::FieldWrite],
+    overlaps: bool,
+) -> Result<Vec<ValidatedWrite>> {
+    if writes.is_empty() {
+        return Ok(Vec::new());
+    }
+    let (_, executable) = patched_exec_ranges(map)?;
+    let mut result = Vec::with_capacity(writes.len());
+    for write in writes {
+        let width = usize::from(write.width);
+        anyhow::ensure!((1..=8).contains(&width), "invalid code repair width");
+        let start = usize::try_from(write.output_offset)
+            .context("code repair offset exceeds address space")?;
+        let end = checked_end(start, width, map.len(), "code repair")?;
+        anyhow::ensure!(
+            executable.iter().any(|&(a, b)| a <= start && end <= b),
+            "code repair exceeds executable sections"
+        );
+        result.push(ValidatedWrite {
+            output: ValidatedRange { start, end },
+            bytes: write.value.to_le_bytes(),
+        });
+    }
+    result.sort_unstable_by_key(|write| write.output.start);
+    result.dedup_by(|a, b| {
+        a.output.start == b.output.start && a.output.end == b.output.end && a.bytes == b.bytes
+    });
+    anyhow::ensure!(
+        overlaps
+            || result
+                .windows(2)
+                .all(|pair| pair[0].output.end() <= pair[1].output.start),
+        "code repairs overlap"
+    );
+    Ok(result)
+}
+
 fn compile_transplant(
     map: &[u8],
+    originals: &[ValidatedWrite],
     output_offset: usize,
     old_offset: usize,
     new_offset: usize,
@@ -623,9 +722,23 @@ fn compile_transplant(
     let end = start
         .checked_add(width)
         .context("old transplant range overflows")?;
-    let old = map
+    let source = map
         .get(start..end)
         .context("old transplant range exceeds output")?;
+    let mut restored = [0; 8];
+    anyhow::ensure!(width <= restored.len(), "invalid transplant width");
+    restored[..width].copy_from_slice(source);
+    let first = originals.partition_point(|write| write.output.end() <= start);
+    for write in originals[first..]
+        .iter()
+        .take_while(|write| write.output.start < end)
+    {
+        let a = start.max(write.output.start);
+        let b = end.min(write.output.end());
+        restored[a - start..b - start]
+            .copy_from_slice(&write.bytes()[a - write.output.start..b - write.output.start]);
+    }
+    let old = &restored[..width];
     let delta = i64::try_from(old_offset).context("old transplant offset exceeds i64")?
         - i64::try_from(new_offset).context("new transplant offset exceeds i64")?;
     let big = map.get(5) == Some(&ELFDATA2MSB);
@@ -694,67 +807,9 @@ fn compile_transplant(
 }
 
 #[cfg(test)]
-mod section_table_tests {
-    use super::patched_exec_ranges;
-    use bald_elf_types::Arch;
+#[path = "../tests/unit/section_table.rs"]
+mod section_table_tests;
 
-    fn fixture(wide: bool, be: bool, machine: u16) -> Vec<u8> {
-        let mut bytes = vec![0; 0x210];
-        bytes[..7].copy_from_slice(&[
-            0x7f,
-            b'E',
-            b'L',
-            b'F',
-            if wide { 2 } else { 1 },
-            if be { 2 } else { 1 },
-            1,
-        ]);
-        let mut put = |at: usize, width: usize, value: u64| {
-            let value = if be {
-                value.to_be_bytes()
-            } else {
-                value.to_le_bytes()
-            };
-            bytes[at..at + width].copy_from_slice(if be {
-                &value[8 - width..]
-            } else {
-                &value[..width]
-            });
-        };
-        put(18, 2, u64::from(machine));
-        let (shoff, word, stride) = if wide { (64, 8, 64) } else { (52, 4, 40) };
-        put(if wide { 40 } else { 32 }, word, shoff as u64);
-        put(if wide { 58 } else { 46 }, 2, stride as u64);
-        put(if wide { 60 } else { 48 }, 2, 2);
-        let section = shoff + stride;
-        put(section + 4, 4, 1);
-        put(section + 8, word, 4);
-        put(section + if wide { 24 } else { 16 }, word, 0x200);
-        put(section + if wide { 32 } else { 20 }, word, 16);
-        bytes
-    }
-
-    #[test]
-    fn ranges_use_original_file_offsets_for_each_width_and_byte_order() {
-        for (wide, be, machine, arch) in [
-            (false, false, 3, Arch::X86),
-            (true, false, 62, Arch::X86_64),
-            (true, true, 183, Arch::Aarch64Be),
-            (true, false, 21, Arch::Ppc64),
-        ] {
-            let bytes = fixture(wide, be, machine);
-            let (actual, ranges) = patched_exec_ranges(&bytes).unwrap();
-            assert_eq!(actual, arch);
-            assert_eq!(ranges, [(0x200, 0x210)]);
-            for len in 0..bytes.len() {
-                assert!(
-                    patched_exec_ranges(&bytes[..len]).is_err(),
-                    "truncation {len}"
-                );
-            }
-            let mut invalid = bytes;
-            invalid[if wide { 60 } else { 48 }..if wide { 62 } else { 50 }].fill(0xff);
-            assert!(patched_exec_ranges(&invalid).is_err());
-        }
-    }
-}
+#[cfg(test)]
+#[path = "../tests/unit/code_repairs.rs"]
+mod code_repairs_tests;

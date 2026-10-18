@@ -16,11 +16,22 @@ pub struct Plan {
     verdict: FastVerdict,
     map: Option<Vec<u8>>,
     mode: bald_output_io::OutputMode,
+    endbr: Option<bald_elf_incr_endbr::Pending>,
 }
 
 pub fn cached(context: &InputContext<'_>, args: &LinkArgs<'_, '_>) -> Plan {
     let cache = context.cache_read();
     let mut verdict = prove(cache, args);
+    let mut endbr = None;
+    if args.elf.linking.z_flags.cet.rewrite_endbr
+        && !args.elf.output_kind.is_relocatable()
+        && let FastVerdict::Patch(plan) = &mut verdict
+    {
+        endbr = bald_elf_incr_endbr::prepare(cache, plan);
+        if endbr.is_none() {
+            verdict = FastVerdict::Full(FastRelinkMiss::LandingPadState);
+        }
+    }
     let mut map = None;
     if args.common.map_file.is_some() && !matches!(verdict, FastVerdict::Full(_)) {
         map = bald_relink_artifact::load(cache).and_then(|bytes| match &verdict {
@@ -37,6 +48,7 @@ pub fn cached(context: &InputContext<'_>, args: &LinkArgs<'_, '_>) -> Plan {
     }
     Plan {
         verdict,
+        endbr,
         map,
         mode: if args.elf.output_kind.is_relocatable() {
             bald_output_io::OutputMode::Regular
@@ -85,9 +97,6 @@ fn prove(cache: input_cache::CacheRead<'_>, args: &LinkArgs<'_, '_>) -> FastVerd
         // Identical code folding is decided by section contents.
         FastVerdict::Patch(plan) if args.common.icf != IcfArg::None && !icf::unchanged(&plan) => {
             FastVerdict::Full(FastRelinkMiss::FoldingInputsChanged)
-        }
-        FastVerdict::Patch(_) if args.elf.linking.z_flags.cet.rewrite_endbr => {
-            FastVerdict::Full(FastRelinkMiss::EndbrRewrite)
         }
         // Compressed output sections are written from blobs, not patched.
         FastVerdict::Patch(plan)
@@ -138,6 +147,15 @@ pub fn complete(
         timer,
     )?;
     Some(result.and_then(|()| {
+        if let Some(pending) = plan.endbr {
+            if stats {
+                eprintln!(
+                    "bald: incremental landing-pads: checked {} heads",
+                    pending.checked_heads()
+                );
+            }
+            let _ = pending.save();
+        }
         if let Some(map) = map {
             bald_relink_artifact::replay(
                 cache.read(),
