@@ -2,8 +2,8 @@
 use bald_args_elf::Bsymbolic;
 use bald_elf_types::{STB_WEAK, STT_GNU_IFUNC, STT_OBJECT, STT_TLS};
 use bald_input_origin::archive_member_is_excluded;
-use bald_input_types::FileRef;
-use bald_resolve_types::{Definition, Global, Resolution};
+use bald_input_types::{FileRef, GlobalId};
+use bald_resolve_types::{Definition, Resolution};
 use bald_version_script::{DynamicList, VersionScript};
 use rustc_hash::FxHashSet;
 
@@ -49,7 +49,13 @@ impl<'a> BindingPolicy<'a> {
     }
 
     /// Classify a symbol already selected for the output's export table.
-    pub fn preemptible_export(&self, files: &[FileRef], global: &Global<'_>) -> bool {
+    pub fn preemptible_export(
+        &self,
+        files: &[FileRef],
+        resolution: &Resolution<'_>,
+        id: GlobalId,
+    ) -> bool {
+        let global = &resolution.globals[id.index()];
         // Protection applies to every definition, including COMMON whose
         // storage has not yet been assigned to an input section.
         if global.visibility() == 3 {
@@ -61,22 +67,28 @@ impl<'a> BindingPolicy<'a> {
             }
             _ => None,
         };
+        // Script assignments can inherit OBJECT/TLS/IFUNC too. Their emitted
+        // type determines binding just as an input symbol's does; they have
+        // no backing input record to inspect.
+        let sym_type = symbol.map(|symbol| symbol.sym_type()).or_else(|| {
+            matches!(global.def, Definition::LinkerDefined)
+                .then(|| resolution.script_symbol(id).map(|symbol| symbol.sym_type))
+                .flatten()
+        });
         // Function-only binding leaves TLS interposable even when an
         // explicit list replaces its ordinary data exemption. IFUNCs also
         // retain their established implicit exemption.
         if matches!(
             self.bsymbolic,
             Bsymbolic::Functions | Bsymbolic::NonWeakFunctions
-        ) && symbol.is_some_and(|symbol| {
-            symbol.sym_type() == STT_TLS
-                || (symbol.sym_type() == STT_GNU_IFUNC && self.dynamic_list.is_none())
+        ) && sym_type.is_some_and(|sym_type| {
+            sym_type == STT_TLS || (sym_type == STT_GNU_IFUNC && self.dynamic_list.is_none())
         }) {
             return true;
         }
         // TLS data must keep loader lookup too: binding its module/offset
         // locally under -Bsymbolic-functions would bypass interposition.
-        let is_data = symbol
-            .is_some_and(|symbol| matches!(symbol.sym_type(), STT_OBJECT | STT_TLS))
+        let is_data = sym_type.is_some_and(|sym_type| matches!(sym_type, STT_OBJECT | STT_TLS))
             || matches!(
                 global.def,
                 Definition::Common { .. } | Definition::DiscardedCommon { .. }
@@ -113,7 +125,9 @@ impl<'a> BindingPolicy<'a> {
             return false;
         }
         let global = &resolution.globals[id];
-        if global.visibility() != 0 || !self.preemptible_export(files, global) {
+        if global.visibility() != 0
+            || !self.preemptible_export(files, resolution, GlobalId::from_usize_unchecked(id))
+        {
             return false;
         }
         if let Definition::Section(reference) = global.def {

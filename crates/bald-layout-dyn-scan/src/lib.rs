@@ -545,8 +545,7 @@ pub fn scan_prepare(
         excluded_lto_symbols,
     };
     let preemptible = if binding.may_preempt() {
-        let classify =
-            |&gidx: &GlobalId| binding.preemptible_export(files, &resolution.globals[gidx.index()]);
+        let classify = |&gidx: &GlobalId| binding.preemptible_export(files, resolution, gidx);
         let indices: Vec<GlobalId> =
             if bald_performance_policy::symbols::PRODUCTION.parallel_export_filter(exports.len()) {
                 exports.par_iter().copied().filter(classify).collect()

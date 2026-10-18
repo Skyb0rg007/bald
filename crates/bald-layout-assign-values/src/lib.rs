@@ -664,11 +664,31 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
             Definition::LinkerDefined => {
                 let value = self.linker_value(global.name);
                 reserved_check(global.name, value)?;
+                // Script-defined IFUNCs name resolvers too. References use
+                // their canonical stubs; final assembly keeps the evaluator's
+                // raw value for the corresponding IRELATIVE record.
+                let stub = iplt
+                    .slots
+                    .get(&GotTarget::global(GlobalId::from_usize_unchecked(
+                        global_index,
+                    )));
+                let value = stub.map_or(value, |&slot| {
+                    self.prep.ifunc_address(
+                        slot,
+                        self.layout.synthetic.iplt_addr,
+                        self.layout.synthetic.igot_addr,
+                    )
+                });
                 global.value = SymbolValue::resolved(value);
                 let original = self
                     .rejected
                     .get(&GlobalId::from_usize_unchecked(global_index));
-                let (shndx, index) = self.script_symbol_shndx(global.name, value);
+                let (shndx, index) = if stub.is_some() {
+                    self.section_of_value(value)
+                        .map_or((SHN_ABS, 0), symbol_section)
+                } else {
+                    self.script_symbol_shndx(global.name, value)
+                };
                 let emit = shndx != SHN_UNDEF
                     || original.is_some_and(|o| {
                         (!o.hidden && o.original.is_some() && self.shared)

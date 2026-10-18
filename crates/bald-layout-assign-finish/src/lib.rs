@@ -60,6 +60,8 @@ pub struct FinishInputs<'a, 'link> {
     pub values: Vec<&'link [SymbolValue]>,
     pub merge_sym: Vec<&'link [bool]>,
     pub gp_addr: Option<u64>,
+    /// Raw values evaluated before IFUNC symbols acquire canonical stubs.
+    pub script_syms: &'a FxHashMap<Vec<u8>, u64>,
 }
 
 pub fn finish<'link>(inputs: FinishInputs<'_, 'link>) -> Result<Layout<'link>> {
@@ -80,6 +82,7 @@ pub fn finish<'link>(inputs: FinishInputs<'_, 'link>) -> Result<Layout<'link>> {
         values,
         merge_sym,
         gp_addr,
+        script_syms,
     } = inputs;
     let PreparedLayout {
         sections:
@@ -167,6 +170,12 @@ pub fn finish<'link>(inputs: FinishInputs<'_, 'link>) -> Result<Layout<'link>> {
             let origin = match *key {
                 GotTarget::Global(gidx) => match resolution.globals[gidx.index()].def {
                     Definition::Section(origin) => origin,
+                    Definition::LinkerDefined => {
+                        return script_syms
+                            .get(resolution.globals[gidx.index()].name)
+                            .copied()
+                            .context("script IFUNC without an evaluated resolver");
+                    }
                     _ => {
                         return Err(bald_error::internal("ifunc symbol without a definition"));
                     }

@@ -25,6 +25,7 @@ use bald_layout_types::CopyRelocation;
 use bald_layout_types::DynStringOffset;
 use bald_layout_types::GlobalSet;
 use bald_layout_types::PltSlotId;
+use bald_layout_types::{GotTarget, IpltTable};
 use bald_resolve_types::{Definition, Resolution, ScriptSection};
 use rayon::prelude::*;
 use rustc_hash::FxHashMap;
@@ -46,6 +47,7 @@ pub struct SymbolLayout<'a, 'link> {
 
 /// Dynamic-table facts needed specifically for `.dynsym` and `.dynstr`.
 pub struct DynamicSymbols<'a> {
+    pub iplt: &'a IpltTable,
     pub interp_sec: Option<OutputSectionId>,
     pub dynstr_sec: OutputSectionId,
     pub dynstr: &'a [u8],
@@ -301,7 +303,15 @@ pub fn write_symbols<'link>(
                         STT_OBJECT
                     } else {
                         // A script assignment's, as in .symtab.
-                        resolution.script_symbol(gidx).map_or(STT_NOTYPE, |s| s.sym_type)
+                        resolution.script_symbol(gidx).map_or(STT_NOTYPE, |s| {
+                            if s.sym_type == STT_GNU_IFUNC
+                                && dynamic.iplt.slots.contains_key(&GotTarget::global(gidx))
+                            {
+                                STT_FUNC
+                            } else {
+                                s.sym_type
+                            }
+                        })
                     },
                 // Only synthesized markers take their section from their
                 // spelling. Explicit aliases and script assignments can
@@ -322,6 +332,13 @@ pub fn write_symbols<'link>(
                     // assigned in an output section, or from an address)
                     // belongs to the section it falls in, so the loader
                     // relocates it; only a fixed value is absolute.
+                    None if resolution
+                        .script_symbol(gidx)
+                        .is_some_and(|s| s.sym_type == STT_GNU_IFUNC)
+                        && dynamic.iplt.slots.contains_key(&GotTarget::global(gidx)) =>
+                    {
+                        section_of_value(g.value.resolved_value()).unwrap_or(SHN_ABS)
+                    }
                     None if resolution.undefined_assigned.binary_search(&gidx).is_ok() => SHN_UNDEF,
                     // Placed as in .symtab: absolute, or where ld.lld puts
                     // `f + 1` (in `f`'s section).
