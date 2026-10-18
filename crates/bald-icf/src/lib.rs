@@ -129,7 +129,7 @@ pub fn compute(
             candidate
         })
         .collect();
-    let classes = refine_classes_reusing(files, &candidates, arch, policy.reuse);
+    let classes = refine_classes_reusing(files, &fde_indexes, &candidates, arch, policy.reuse);
     // Millions of candidate records own small vectors; free them in parallel.
     rayon::spawn(move || candidates.into_par_iter().for_each(drop));
     Ok(classes
