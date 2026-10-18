@@ -328,7 +328,7 @@ impl MemoryPolicy {
     /// On a fully occupied compact host, avoid output faults while input
     /// mapping and archive parsing take the mmap write lock. Wide, SMT,
     /// hybrid and explicitly narrow foreground pools keep their overlap.
-    pub fn defer_fresh_until_inputs(
+    pub fn defer_output_until_inputs(
         self,
         foreground: usize,
         available: usize,
@@ -422,13 +422,13 @@ mod input_phase_tests {
     #[test]
     fn fresh_faults_wait_only_when_a_compact_budget_is_fully_occupied() {
         for cpus in [1usize, 2, 4, 8, 16] {
-            assert!(PRODUCTION.defer_fresh_until_inputs(cpus, cpus, cpus, 1, None));
-            assert!(!PRODUCTION.defer_fresh_until_inputs(cpus - 1, cpus, cpus, 1, None));
-            assert!(!PRODUCTION.defer_fresh_until_inputs(cpus, cpus, cpus, 2, None));
-            assert!(!PRODUCTION.defer_fresh_until_inputs(cpus, cpus, cpus, 1, Some(cpus)));
+            assert!(PRODUCTION.defer_output_until_inputs(cpus, cpus, cpus, 1, None));
+            assert!(!PRODUCTION.defer_output_until_inputs(cpus - 1, cpus, cpus, 1, None));
+            assert!(!PRODUCTION.defer_output_until_inputs(cpus, cpus, cpus, 2, None));
+            assert!(!PRODUCTION.defer_output_until_inputs(cpus, cpus, cpus, 1, Some(cpus)));
         }
-        assert!(PRODUCTION.defer_fresh_until_inputs(4, 4, 5, 1, None));
-        assert!(!PRODUCTION.defer_fresh_until_inputs(4, 4, 32, 1, None));
-        assert!(!PRODUCTION.defer_fresh_until_inputs(0, 0, 0, 1, None));
+        assert!(PRODUCTION.defer_output_until_inputs(4, 4, 5, 1, None));
+        assert!(!PRODUCTION.defer_output_until_inputs(4, 4, 32, 1, None));
+        assert!(!PRODUCTION.defer_output_until_inputs(0, 0, 0, 1, None));
     }
 }
