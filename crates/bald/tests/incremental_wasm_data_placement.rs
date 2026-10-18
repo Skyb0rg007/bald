@@ -189,3 +189,46 @@ fn bss_zero_checks_observe_retained_relocation_values() {
     bss(false, true, &[], true);
     bss(false, false, &[], true);
 }
+
+#[test]
+fn imported_bss_initializers_follow_raw_zero_transitions() {
+    for wide in [false, true] {
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path();
+        std::fs::create_dir(dir.join("scratch")).unwrap();
+        compile(
+            dir,
+            wide,
+            "fixed",
+            "extern int value; int a(void){return value;} int b(void){return value;}",
+        );
+        for (step, value) in [7, 9, 0, 11, 0].into_iter().enumerate() {
+            // The relocation's applied address is nonzero even when every raw
+            // byte becomes zero. Imported-memory initializer planning reads raw bytes.
+            std::fs::write(dir.join("edit.s"), format!(
+                ".section .data.target,\"\",@\n.type target,@object\ntarget: .int32 42\n.size target,4\n.section .bss.value,\"\",@\n.p2align 2\n.globl value\n.type value,@object\nvalue: .int32 target\n.int32 {value}\n.size value,8\n"
+            )).unwrap();
+            checked(Command::new("clang").current_dir(dir).args([
+                "-target",
+                if wide { "wasm64" } else { "wasm32" },
+                "-matomics",
+                "-mbulk-memory",
+                "-c",
+                "edit.s",
+                "-o",
+                "edit.o",
+            ]));
+            let log = link(dir, false, false, &["--import-memory"]);
+            link(dir, false, true, &["--import-memory"]);
+            assert!(
+                std::fs::read(dir.join("out")).unwrap()
+                    == std::fs::read(dir.join("scratch/out")).unwrap(),
+                "wide={wide}, value={value}: {log}"
+            );
+            if step == 1 {
+                assert!(log.contains("patch-link:"), "{log}");
+            }
+            assert!(link(dir, false, false, &["--import-memory"]).contains("null-link"));
+        }
+    }
+}

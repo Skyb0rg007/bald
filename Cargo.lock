@@ -10408,6 +10408,7 @@ dependencies = [
  "bald-input-fingerprint",
  "bald-wasm-archive",
  "bald-wasm-object",
+ "bald-wasm-options",
 ]
 
 [[package]]
@@ -10436,6 +10437,7 @@ dependencies = [
  "bald-wasm-incr-fingerprint",
  "bald-wasm-incr-state",
  "bald-wasm-object",
+ "bald-wasm-options",
  "memmap2",
 ]
 

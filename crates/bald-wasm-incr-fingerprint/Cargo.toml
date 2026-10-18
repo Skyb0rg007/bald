@@ -7,6 +7,7 @@ edition.workspace = true
 bald-input-fingerprint = { path = "../bald-input-fingerprint" }
 bald-wasm-archive = { path = "../bald-wasm-archive" }
 bald-wasm-object = { path = "../bald-wasm-object" }
+bald-wasm-options = { path = "../bald-wasm-options" }
 
 [lints]
 workspace = true

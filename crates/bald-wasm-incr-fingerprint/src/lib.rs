@@ -144,15 +144,36 @@ pub fn padded(object: &Object<'_>, incremental: bool) -> bool {
 
 /// [`structure`], whether the object's bodies are [`padded`], and whether
 /// its code needs function declarations. A patch cannot change these without
-/// moving bodies or rebuilding the element section.
-pub fn structure_for(object: &Object<'_>, incremental: bool) -> u64 {
+/// moving bodies or rebuilding the element section. Imported-memory links
+/// also prove raw zero-fill classification where relocations can obscure it.
+pub fn structure_for(object: &Object<'_>, opts: &bald_wasm_options::Options) -> u64 {
     match structure(object) {
         0 => 0,
-        structure => mix(
-            structure,
-            1 + u64::from(padded(object, incremental)) + 2 * u64::from(object.code_ref_funcs),
-        )
-        .max(1),
+        structure => {
+            let mut structure = mix(
+                structure,
+                1 + u64::from(padded(object, opts.incremental && !opts.relocatable))
+                    + 2 * u64::from(object.code_ref_funcs),
+            );
+            if !opts.relocatable
+                && opts.import_memory.is_some()
+                && !opts.emit_relocs
+                && !opts.shared_memory
+            {
+                // Imported-memory initializer planning reads raw BSS bytes,
+                // before relocations make an otherwise zero payload nonzero.
+                // Prove this separately from the emitted segment's zero test.
+                for (di, chunk) in object.data.iter().enumerate() {
+                    if !chunk.relocs.is_empty()
+                        && !object.runtime_data(di)
+                        && object.data_names[di].starts_with(".bss")
+                    {
+                        structure = mix(structure, u64::from(chunk.bytes.iter().all(|&b| b == 0)));
+                    }
+                }
+            }
+            structure.max(1)
+        }
     }
 }
 

@@ -62,7 +62,7 @@ pub enum Spot {
 /// code section's bodies, `data` a live payload's spot.
 pub fn place_mapped(
     object: &Object<'_>,
-    incremental: bool,
+    opts: &bald_wasm_options::Options,
     body: impl Fn(usize) -> Option<u32>,
     data: impl Fn(usize) -> Spot,
     index: impl FnMut(bool, usize) -> Option<u32>,
@@ -71,7 +71,7 @@ pub fn place_mapped(
 ) -> Placed {
     let segments =
         bald_wasm_incr_state::segments::Plan::record(object, |ci| body(ci).is_some(), index);
-    let structure = structure_for(object, incremental);
+    let structure = structure_for(object, opts);
     // Only a fixed chunk's bytes are compared later, and only a placed
     // body's relocations are moved. Data at an address no segment holds
     // (zero-filled BSS) turns out fixed only once the output is read.
