@@ -2,7 +2,6 @@
 //! shared output proof runs first; this sealed record binds the map to that
 //! exact output generation. Resizing/re-placement must regenerate the map.
 use bald_input_cache_state::CacheRead;
-use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
 fn path(cache: &Path) -> PathBuf {
@@ -121,15 +120,7 @@ pub fn save_payload(cache: &Path, output: &Path, payload: &[u8], manifest: u64) 
         sealed.extend_from_slice(payload);
         bytes.extend_from_slice(&bald_input_fingerprint::probe_hash(&sealed).to_le_bytes());
         bytes.extend(sealed);
-        let target = path(cache);
-        let parent = target
-            .parent()
-            .filter(|p| !p.as_os_str().is_empty())
-            .unwrap_or(Path::new("."));
-        let mut file = tempfile::NamedTempFile::new_in(parent).ok()?;
-        file.write_all(&bytes).ok()?;
-        file.persist(target).ok()?;
-        Some(())
+        bald_atomic_write::replace(&path(cache), &bytes).ok()
     };
     let result = record();
     if result.is_none() {

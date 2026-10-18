@@ -3,7 +3,6 @@
 //! prints them again, as the full link it stands for would.
 use bald_cache_codec::{Cursor, write_blob, write_usize};
 use bald_coff_types::IMAGE_SYM_CLASS_EXTERNAL;
-use std::io::Write;
 use std::path::{Path, PathBuf};
 
 const MAGIC: &[u8; 8] = b"BPEWARN1";
@@ -29,13 +28,8 @@ pub fn save(cache: &Path, warnings: &[String]) {
         write_blob(&mut bytes, warning.as_bytes());
     }
     let path = path(cache);
-    let saved = (|| {
-        let parent = path.parent().filter(|p| !p.as_os_str().is_empty());
-        let mut file = tempfile::NamedTempFile::new_in(parent.unwrap_or(Path::new("."))).ok()?;
-        file.write_all(&bytes).ok()?;
-        file.persist(&path).ok()
-    })();
-    if saved.is_none() {
+    let saved = bald_atomic_write::replace(&path, &bytes);
+    if saved.is_err() {
         let _ = std::fs::remove_file(&path);
     }
 }

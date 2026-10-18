@@ -255,13 +255,7 @@ impl Snapshot {
     /// Replace the snapshot at `path` atomically.
     pub fn save(&self, path: &std::path::Path) -> Option<()> {
         use std::io::Write as _;
-        let parent = (path.parent())
-            .filter(|parent| !parent.as_os_str().is_empty())
-            .unwrap_or(std::path::Path::new("."));
-        let mut file = tempfile::NamedTempFile::new_in(parent).ok()?;
-        file.write_all(&self.encode()).ok()?;
-        file.persist(path).ok()?;
-        Some(())
+        bald_atomic_write::replace_with(path, |file| file.write_all(&self.encode())).ok()
     }
 }
 

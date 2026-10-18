@@ -134,10 +134,7 @@ pub fn save_with(
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or(Path::new("."));
     std::fs::create_dir_all(parent).ok()?;
-    let mut file = tempfile::NamedTempFile::new_in(parent).ok()?;
-    write(file.as_file_mut()).ok()?;
-    file.persist(path).ok()?;
-    Some(())
+    bald_atomic_write::replace_with(path, write).ok()
 }
 
 pub fn read_bounded(path: &Path, maximum: usize) -> Option<Vec<u8>> {
