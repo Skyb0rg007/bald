@@ -162,6 +162,8 @@ pub struct ApplyInput {
     pub got_addr: u64,
 }
 
+// Keep per-site argument setup and field checks fused into the writing loop.
+#[inline(always)]
 pub fn apply<const BE: bool>(
     dst: &mut [u8],
     input: ApplyInput,

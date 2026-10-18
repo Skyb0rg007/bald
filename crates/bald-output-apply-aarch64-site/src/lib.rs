@@ -32,6 +32,7 @@ pub fn apply_site<const BE: bool>(
     dst: &mut [u8],
     site: Site<'_, '_>,
     err: &dyn Fn(&str) -> Error,
+    routes: impl bald_veneer_routes::calls::Lookup,
 ) -> Result<bool> {
     let Site {
         job,
@@ -148,8 +149,7 @@ pub fn apply_site<const BE: bool>(
         branch_symbol = target as i64;
         branch_addend = 0;
     } else if branch
-        && let Some(veneer) =
-            (layout.veneer_route).get_at(place as u64, || (job.output.start() + off) as u64)
+        && let Some(veneer) = routes.get_at(place as u64, || (job.output.start() + off) as u64)
     {
         branch_symbol = veneer as i64;
         branch_addend = 0;

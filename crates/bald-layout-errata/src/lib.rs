@@ -31,7 +31,7 @@ pub struct ErrataLayout<'view, 'link> {
     placements: &'view [&'link mut [Placement]],
     /// Symbol values and thunk routes, for the Cortex-A8 scan's targets.
     values: &'view [&'link [bald_input_types::SymbolValue]],
-    veneer_route: &'view bald_veneer_routes::VeneerRoutes,
+    veneer_route: &'view bald_veneer_routes::calls::CallRoutes,
     /// ICF-folded sections share their representative's bytes and address.
     icf_folded: &'view bald_folded_sections::FoldedSections,
     /// Big-endian ARM: input code is BE32.

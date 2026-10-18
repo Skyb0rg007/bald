@@ -5865,6 +5865,7 @@ dependencies = [
  "bald-reloc",
  "bald-resolve-types",
  "bald-symbol-pattern",
+ "bald-veneer-routes",
 ]
 
 [[package]]
@@ -5894,6 +5895,7 @@ dependencies = [
  "bald-output-apply-types",
  "bald-reloc",
  "bald-resolve-types",
+ "bald-veneer-routes",
 ]
 
 [[package]]
@@ -8620,6 +8622,7 @@ name = "bald-pool-topology"
 version = "0.1.0"
 dependencies = [
  "libc",
+ "tempfile",
 ]
 
 [[package]]
@@ -9697,6 +9700,7 @@ dependencies = [
 name = "bald-veneer-routes"
 version = "0.1.0"
 dependencies = [
+ "bald-pool-topology",
  "rayon",
  "rustc-hash",
 ]
