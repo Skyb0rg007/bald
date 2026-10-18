@@ -52,7 +52,38 @@ class OrderedGroups(unittest.TestCase):
     def test_bss_only_tls_can_gain_file_backing(self):
         self.exercise('bss-template')
 
-    def exercise(self, kind, steps=8, artifact=None, archive=False, merge=False):
+    def test_clang_tls_replays_section_offsets_and_codeview_records(self):
+        for arch in ['i686','x86_64','aarch64']:
+            with self.subTest(arch=arch), tempfile.TemporaryDirectory(prefix='bald-clang-tls-') as directory:
+                d=Path(directory);(d/'scratch').mkdir();pre='_' if arch=='i686' else '';word='.long' if pre else '.quad'
+                def run(args,fresh=False):
+                    result=subprocess.run(args,cwd=d,env=dict(os.environ,BALD_CACHE='0' if fresh else str(d/'cache'),RAYON_NUM_THREADS='1',DEBUGINFOD_URLS=''),capture_output=True,timeout=90)
+                    self.assertEqual(result.returncode,0,result.stderr.decode());return result.stderr.decode()
+                def cc(name,text):
+                    (d/(name+'.c')).write_text(text);run(['clang','-target',arch+'-pc-windows-msvc','-O1','-g','-gcodeview','-c',name+'.c','-o',name+'.obj'])
+                cc('fixed','extern __declspec(thread) int foo; extern __declspec(thread) int bar; int entry(void){return foo+bar;}')
+                cc('peer','__declspec(thread) int bar=40;')
+                metadata=f'.data\n.globl {pre}_tls_index\n{pre}_tls_index:.long 0\n.section .tls,"dw"\n.p2align 4\n.globl tls_start\ntls_start:\n.section .tls$ZZZ,"dw"\n.globl tls_end\ntls_end:\n.section .rdata$tls,"dr"\n.p2align 3\n.globl {pre}_tls_used\n{pre}_tls_used:{word} tls_start,tls_end,{pre}_tls_index,0\n.long 0,0\n'
+                metadata+=f'.globl __tls_array\n.set __tls_array,{0x2c if pre else 0x58}\n.section .tls$AAG,"dw"\n.globl __tls_guard,___tls_guard\n__tls_guard:___tls_guard:.byte 1\n.text\n.globl __dyn_tls_on_demand_init,___dyn_tls_on_demand_init\n__dyn_tls_on_demand_init:___dyn_tls_on_demand_init:ret\n'
+                (d/'metadata.s').write_text(metadata);run(['clang','-target',arch+'-pc-windows-msvc','-c','metadata.s','-o','metadata.obj'])
+                flags=['--no-fork','--threads=1','--stats','/incremental','/nodefaultlib','/entry:entry','/subsystem:console','/safeseh:no','/opt:noref','/debug:full','/pdb:out.pdb','/pdbaltpath:out.pdb','metadata.obj','fixed.obj','edit.obj','peer.obj']
+                for step,padding in enumerate([1,40,1024,16,64,1]):
+                    cc('edit',f'__declspec(thread) int foo={100+step}; __declspec(thread) char padding[{padding}];')
+                    log=run([BINARY,*flags,'/out:out.exe'])
+                    if step:self.assertIn('patch-link:',log,(arch,step,log))
+                    run([CONTROL,*['/pdb:scratch/control.pdb' if f.startswith('/pdb:') else f for f in flags],'/out:scratch/control.exe'],True)
+                    for name in ['out.exe','scratch/control.exe']:
+                        for rebased in [False,True]:
+                            result=pe.run(d/name,relocate=rebased);self.assertIsNone(result.fault,result);self.assertEqual(result.exit_code,140+step,result)
+                    dump=subprocess.check_output(['llvm-pdbutil','dump','-globals','out.pdb'],cwd=d,text=True)
+                    self.assertIn('S_GTHREAD32',dump,dump)
+                    self.assertIn('`foo`',dump,dump);self.assertIn('`bar`',dump,dump)
+                    self.assertIn('null-link:',run([BINARY,*flags,'/out:out.exe']))
+
+    def test_comdat_tls_and_associative_callback_groups(self):
+        self.exercise('combined', comdat=True)
+
+    def exercise(self, kind, steps=8, artifact=None, archive=False, merge=False, comdat=False):
         for arch in ['i686','x86_64','aarch64']:
             with self.subTest(arch=arch),tempfile.TemporaryDirectory(prefix='bald-pe-ordered-') as directory:
                 d=Path(directory);(d/'scratch').mkdir();x86=arch=='i686';arm=arch=='aarch64';pre='_' if x86 else '';word='.long' if x86 else '.quad';width=4 if x86 else 8
@@ -60,6 +91,12 @@ class OrderedGroups(unittest.TestCase):
                     r=subprocess.run(args,cwd=d,env=dict(os.environ,BALD_CACHE='0' if fresh else str(d/'cache'),RAYON_NUM_THREADS='1',DEBUGINFOD_URLS=''),capture_output=True,timeout=90)
                     self.assertEqual(r.returncode,0,r.stderr.decode(errors='replace'));return r.stderr.decode(errors='replace')
                 def asm(name,text):
+                    if comdat:
+                        for symbol,section in [(pre+'foo','.tls$M'),(pre+'bar','.tls$N')]:
+                            text=text.replace(f'.section {section},"dw"',f'.section {section},"dw",discard,{symbol}')
+                        for callback_name,suffix in [('callback_a','XLC'),('callback_b','XLD'),('callback_extra','XLB'),('callback_late','XLY')]:
+                            text=text.replace(f'.section .text${callback_name},"xr"',f'.section .text${callback_name},"xr",discard,{pre}{callback_name}')
+                            text=text.replace(f'.section .CRT${suffix},"dr"',f'.section .CRT${suffix},"dr",associative,{pre}{callback_name}')
                     if kind=='bss-template' and name=='peer':text=text.replace('.section .tls$N,"dw"','.section .tls$N,"bw"').replace(pre+'bar:.long 40',pre+'bar:.zero 4')
                     (d/(name+'.s')).write_text(text);run(['clang','-target',arch+'-pc-windows-msvc','-c',name+'.s','-o',name+'.obj'])
                 def callback(name,tag,padding=0):
