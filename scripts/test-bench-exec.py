@@ -64,6 +64,19 @@ class DarwinDrainTests(unittest.TestCase):
 
 
 class OutputVerificationTests(unittest.TestCase):
+    def test_verified_run_requires_both_success_and_drained_descendants(self):
+        for code, drained, valid, expected in [(0, True, True, True), (1, True, True, False),
+                                               (0, False, True, False), (0, True, False, False)]:
+            with self.subTest(code=code, drained=drained, valid=valid), \
+                    mock.patch.object(bench_exec, "run", return_value=(2.5, code, drained, None)), \
+                    mock.patch.object(bench_exec, "verify_output", return_value=valid) as verify, \
+                    mock.patch.object(bench_exec, "remove_output") as remove:
+                result = bench_exec.verified_run(["linker"], Path("output"), 17,
+                                                 cwd=Path.cwd(), environment={})
+                self.assertEqual(result, (2.5, expected))
+                self.assertEqual(verify.called, code == 0 and drained)
+                remove.assert_called_once_with(Path("output"))
+
     def test_executes_fixture_with_arguments_and_environment(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             output = Path(directory) / "linked output"

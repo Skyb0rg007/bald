@@ -64,6 +64,17 @@ def update_linker_script(
             update_file(digest, selected, seen)
 
 
+def option_value(tokens, index, short, long):
+    token = tokens[index]
+    if token in (short, long) and index + 1 < len(tokens):
+        return tokens[index + 1], index + 1
+    if token.startswith(short) and len(token) > len(short):
+        return token[len(short):], index
+    if token.startswith(long + "="):
+        return token.partition("=")[2], index
+    return None, index
+
+
 def update_response(digest, response: Path, cwd: Path, seen: set[Path]) -> None:
     update_file(digest, response, seen)
     tokens = shlex.split(response.read_text(errors="replace"))
@@ -84,17 +95,7 @@ def update_response(digest, response: Path, cwd: Path, seen: set[Path]) -> None:
             static = True
         elif token in ("-Bdynamic", "-dy", "-call_shared"):
             static = False
-        directory_text = None
-        if token == "-L" and index + 1 < len(tokens):
-            index += 1
-            directory_text = tokens[index]
-        elif token.startswith("-L") and len(token) > 2:
-            directory_text = token[2:]
-        elif token == "--library-path" and index + 1 < len(tokens):
-            index += 1
-            directory_text = tokens[index]
-        elif token.startswith("--library-path="):
-            directory_text = token.partition("=")[2]
+        directory_text, index = option_value(tokens, index, "-L", "--library-path")
         if directory_text is not None:
             directory = Path(directory_text)
             if not directory.is_absolute():
@@ -110,17 +111,7 @@ def update_response(digest, response: Path, cwd: Path, seen: set[Path]) -> None:
                     digest.update(entry.name.encode(errors="surrogateescape") + b"\0")
             index += 1
             continue
-        library = None
-        if token == "-l" and index + 1 < len(tokens):
-            index += 1
-            library = tokens[index]
-        elif token.startswith("-l") and len(token) > 2:
-            library = token[2:]
-        elif token == "--library" and index + 1 < len(tokens):
-            index += 1
-            library = tokens[index]
-        elif token.startswith("--library="):
-            library = token.partition("=")[2]
+        library, index = option_value(tokens, index, "-l", "--library")
         if library is not None:
             names = (
                 [library[1:]]

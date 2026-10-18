@@ -287,19 +287,20 @@ def run_crash_command(command, *, cleanup=(), cwd=None, encoded_signals=True):
     return None, stderr
 
 
-def mutate_bytes(data, structured):
+def mutate_bytes(data, structured, *, min_size=64, cutoffs=(0.30, 0.45, 0.55),
+                 max_flips=12, max_zero=128):
     """Shared byte-noise distribution; the remaining arm is format-specific."""
     b = bytearray(data)
-    if len(b) < 64:
+    if len(b) < min_size:
         return bytes(b)
     r = random.random()
-    if r < 0.30:
-        for _ in range(random.randint(1, 12)):
+    if r < cutoffs[0]:
+        for _ in range(random.randint(1, max_flips)):
             b[random.randrange(len(b))] = random.randrange(256)
-    elif r < 0.45:
+    elif r < cutoffs[1]:
         b = b[:random.randrange(1, len(b))]
-    elif r < 0.55:
-        i = random.randrange(len(b)); j = min(len(b), i + random.randrange(1, 128))
+    elif r < cutoffs[2]:
+        i = random.randrange(len(b)); j = min(len(b), i + random.randrange(1, max_zero))
         for k in range(i, j):
             b[k] = 0
     else:
@@ -315,14 +316,10 @@ def run_mutations(seeds, mutate, classify, modes, crash_dir, work, budget):
         m = mutate(seeds[random.choice(names)])
         verdict, err = classify(random.choice(modes), m)
         n += 1
-        if verdict:
-            key = (verdict, err[:80])
-            if key not in seen:
-                sig = hashlib.sha1(m).hexdigest()[:12]
-                seen[key] = sig
-                fn = os.path.join(crash_dir, f"{verdict}_{sig}.bin")
-                Path(fn).write_bytes(m)
-                print(f"[{n}] {verdict}: {fn}\n     {err[:120]!r}")
+        sig = record_crash(seen, verdict, err, data=m, directory=crash_dir)
+        if sig is not None:
+            fn = os.path.join(crash_dir, f"{verdict}_{sig}.bin")
+            print(f"[{n}] {verdict}: {fn}\n     {err[:120]!r}")
     print(f"\n{n} runs in {budget:.0f}s, {len(seen)} distinct findings")
     if not seen:
         print("clean: no crashes, panics, or hangs")
@@ -358,3 +355,64 @@ def make_case_runner(finding_error, harness_error):
             return preserve_failure(case, failures, seed, index, error, kind=kind)
         return 0
     return run_case
+
+
+def mutation_settings(bald, argv):
+    """Parse the byte-fuzzer budget and seed, checking the candidate exists."""
+    budget = float(argv[1]) if len(argv) > 1 else 60.0
+    random.seed(int(argv[2]) if len(argv) > 2 else 0)
+    if not os.path.exists(bald):
+        raise SystemExit(f"build the release binary first ({bald} missing)")
+    return budget
+
+
+def record_crash(seen, verdict, stderr, *, data=None, directory=None, key_bytes=80):
+    """Deduplicate a crash diagnostic and optionally retain its reproducer."""
+    if not verdict:
+        return None
+    key = (verdict, stderr[:key_bytes])
+    if key in seen:
+        return None
+    digest = hashlib.sha1(str(key).encode() if data is None else data).hexdigest()[:12]
+    seen[key] = digest
+    if directory is not None:
+        Path(directory, f"{verdict}_{digest}.bin").write_bytes(data)
+    return digest
+
+
+def finish_mutations(cases, seen, work):
+    print(f"\n{cases} runs, {len(seen)} findings" + (" — clean" if not seen else ""))
+    shutil.rmtree(work, ignore_errors=True)
+    return 1 if seen else 0
+
+
+def run_covered_cases(prefix, budget, seed, action, finding_error, harness_error, record_name):
+    """Collect reached coverage after each successful semantic case."""
+    covered = {}
+
+    def fuzz_one(case, rng):
+        action(case, rng)
+        add_coverage(covered, case / record_name)
+
+    status, cases = run_cases(prefix, budget, seed, fuzz_one, finding_error, harness_error)
+    return status, cases, covered
+
+
+def run_gc_cases(label, prefix, budget, seed, bald, action, finding_error, harness_error):
+    """Run semantic symbol cases and report the ordinary/GC split."""
+    if not semantic_tools_available(label, bald, ("cc", "ar", "ld", "readelf")):
+        return 0
+    gc_cases = 0
+
+    def fuzz_one(case, rng):
+        nonlocal gc_cases
+        action(case, bald, rng)
+        manifest = json.loads((case / "manifest.json").read_text(encoding="utf-8"))
+        gc_cases += int(manifest["gc_sections"])
+
+    status, cases = run_cases(prefix, budget, seed, fuzz_one, finding_error, harness_error)
+    if status:
+        return status
+    print(f"{cases} {label} cases "
+          f"({gc_cases} gc-sections, {cases - gc_cases} ordinary) — clean")
+    return 0

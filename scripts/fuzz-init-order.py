@@ -31,12 +31,12 @@ import shutil
 import sys
 
 from fuzz_support import (
-    add_coverage,
+    linker_driver_directory,
+    run_covered_cases,
     coverage_summary,
     make_argument_parser,
     make_runner,
     make_success_checker,
-    run_cases,
 )
 
 
@@ -198,12 +198,7 @@ def generate(case, rng):
 
 
 def link(case, linker, name, shape, *, candidate=False):
-    directory = case / f"driver-{name}"
-    directory.mkdir(exist_ok=True)
-    driver = directory / "ld"
-    if not driver.exists():
-        target = Path(linker)
-        driver.symlink_to(target if target.is_absolute() else shutil.which(linker))
+    directory = linker_driver_directory(case, linker, name)
     base = ["gcc", f"-B{directory}", "-O1", "-Werror=attributes"]
 
     inputs = []
@@ -287,14 +282,9 @@ def main():
     if not bald.exists():
         raise SystemExit(f"build the release binary first ({bald} missing)")
 
-    covered = {}
-
-    def fuzz_one(case, case_rng):
-        fuzz_case(case, bald, case_rng)
-        add_coverage(covered, case / "shape.json")
-
-    status, cases = run_cases(
-        "bald-init-order-", budget, seed, fuzz_one, Finding, HarnessError
+    status, cases, covered = run_covered_cases(
+        "bald-init-order-", budget, seed, lambda case, rng: fuzz_case(case, bald, rng),
+        Finding, HarnessError, "shape.json",
     )
     if status:
         return status

@@ -18,15 +18,10 @@ def run(n, tag):
     out = f"{OUTD}/o.{n}.{tag}"
     argv = rwargs.argv(RW, L[n], out)
     environment = bench_env.cold_link_environment()
-    ms, returncode, drained, _ = bench_exec.run(
-        argv,
-        cwd=os.getcwd(),
-        environment=environment,
+    return bench_exec.verified_run(
+        argv, out, "version", cwd=os.getcwd(), environment=environment,
     )
-    ok = (returncode == 0 and drained
-          and bench_exec.verify_output(out, "version", environment))
-    bench_exec.remove_output(out)
-    return ms, ok
+
 res = {n: [] for n in names}
 for n in names:
     _, ok = run(n, "warm")

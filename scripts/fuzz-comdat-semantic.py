@@ -17,14 +17,13 @@ import re
 import sys
 
 from fuzz_support import (
+    run_gc_cases,
     make_argument_parser,
     make_assembler,
     make_executor,
     make_partial_linker,
     make_runner,
     make_success_checker,
-    run_cases,
-    semantic_tools_available,
     write_text as write,
 )
 
@@ -381,27 +380,10 @@ parse_args = make_argument_parser(DEFAULT_BALD, __doc__)
 
 def main():
     budget, seed, bald = parse_args(sys.argv)
-    if not semantic_tools_available("semantic COMDAT", bald, ("cc", "ar", "ld", "readelf")):
-        return 0
-
-    gc_cases = 0
-
-    def fuzz_one(case, case_rng):
-        nonlocal gc_cases
-        fuzz_case(case, bald, case_rng)
-        manifest = json.loads((case / "manifest.json").read_text(encoding="utf-8"))
-        gc_cases += int(manifest["gc_sections"])
-
-    status, cases = run_cases(
-        "bald-comdat-semantic-", budget, seed, fuzz_one, Finding, HarnessError
+    return run_gc_cases(
+        "semantic COMDAT", "bald-comdat-semantic-", budget, seed, bald,
+        fuzz_case, Finding, HarnessError,
     )
-    if status:
-        return status
-    print(
-        f"{cases} semantic COMDAT cases "
-        f"({gc_cases} gc-sections, {cases - gc_cases} ordinary) — clean"
-    )
-    return 0
 
 
 if __name__ == "__main__":
