@@ -44,9 +44,8 @@ pub struct GcOptions<'a> {
     pub start_stop_gc: bool,
     pub print_collected_sections: bool,
     pub script: Option<&'a bald_script_sections::Sections>,
-    /// Symbols the output's header names besides the entry, which must
-    /// survive collection: ppc64 ELFv1's DT_INIT and DT_FINI descriptors.
-    pub roots: &'a [String],
+    /// Symbols named by DT_INIT/DT_FINI, which must survive collection.
+    pub roots: &'a [&'a str],
     /// The libraries GNU ld loads for the DT_NEEDED of those on the line,
     /// whose names an executable exports too.
     pub needed: &'a [bald_dynamic::SharedObject<'a>],
@@ -325,22 +324,23 @@ pub fn run<'link>(
     // its value comes from the section that defines it.
     let script_refs = gc.script.map(Sections::symbol_refs).unwrap_or_default();
     let with_roots: Vec<String>;
-    let undefined =
-        if gc.roots.is_empty() && script_refs.is_empty() && resolve.defsym_aliases.is_empty() {
-            undefined
-        } else {
-            with_roots = (undefined.iter().chain(gc.roots).map(String::as_str))
-                .chain(script_refs)
-                .chain(
-                    resolve
-                        .defsym_aliases
-                        .iter()
-                        .map(|(_, target)| target.as_str()),
-                )
-                .map(str::to_string)
-                .collect();
-            &with_roots
-        };
+    let undefined = if script_refs.is_empty() && resolve.defsym_aliases.is_empty() {
+        undefined
+    } else {
+        with_roots = undefined
+            .iter()
+            .map(String::as_str)
+            .chain(script_refs)
+            .chain(
+                resolve
+                    .defsym_aliases
+                    .iter()
+                    .map(|(_, target)| target.as_str()),
+            )
+            .map(str::to_string)
+            .collect();
+        &with_roots
+    };
     let (mut resolution, merge_roots) = match resolve_arm {
         ResolveArm::RetainedGc(mid, retained, gc_pre) => {
             let mut resolution = finish(mid)?;
@@ -433,7 +433,9 @@ pub fn run<'link>(
             bald_elf_common_policy::Roots {
                 entry: gc.entry,
                 undefined,
+                header_roots: gc.roots,
                 keep_exported: gc.keep_exported,
+                dynamic_list: gc.dynamic_list,
                 script: gc.script,
                 version_script: gc.version_script,
             },
@@ -598,6 +600,7 @@ fn gc_inputs<'a, 'link>(
         discarded,
         entry: options.entry,
         undefined,
+        header_roots: options.roots,
         keep_exported: options.keep_exported,
         dynamic_globals,
         version_script: options.version_script,

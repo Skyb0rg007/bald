@@ -731,6 +731,8 @@ pub struct GcInputs<'a, 'link> {
     pub discarded: &'a mut [Option<Vec<bool>>],
     pub entry: &'a str,
     pub undefined: &'a [String],
+    /// Symbols the output names through DT_INIT/DT_FINI, including ELFv1 descriptors.
+    pub header_roots: &'a [&'a str],
     pub keep_exported: bool,
     /// The globals named by what input shared libraries reference or
     /// define. Without `keep_exported`, their regular definitions are the
@@ -794,6 +796,7 @@ fn gc_finish_reusing<'link>(
         discarded,
         entry,
         undefined,
+        header_roots,
         keep_exported,
         dynamic_globals,
         version_script,
@@ -848,7 +851,10 @@ fn gc_finish_reusing<'link>(
     // -u/--undefined/--require-defined is both an archive-extraction request
     // and a GC root. Extraction happens before this phase; retain the selected
     // definition and everything reachable from it just like the entry point.
-    for name in std::iter::once(entry).chain(undefined.iter().map(String::as_str)) {
+    for name in std::iter::once(entry)
+        .chain(undefined.iter().map(String::as_str))
+        .chain(header_roots.iter().copied())
+    {
         if let Some(g) = resolution.lookup(name.as_bytes())
             && let Definition::Section(r) = g.def
             && let Some(x) = files[r.file.index()].sym_real_section(r.sym.index())

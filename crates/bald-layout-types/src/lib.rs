@@ -487,13 +487,9 @@ pub struct DynamicLayout {
     pub rela_plt_sec: Option<OutputSectionId>,
     pub plt: DynamicPlt,
     pub dynamic_sec: OutputSectionId,
-    /// Init/fini sections for DT_INIT/DT_FINI/DT_INIT_ARRAY/DT_FINI_ARRAY.
-    pub init_sec: Option<OutputSectionId>,
-    pub fini_sec: Option<OutputSectionId>,
-    /// -init/-fini symbol overriding the section address (defined symbols
-    /// only; the writer resolves the value from the resolution).
-    pub init_name: Option<Vec<u8>>,
-    pub fini_name: Option<Vec<u8>>,
+    /// Defined DT_INIT/DT_FINI symbols; their values settle after layout.
+    pub init_symbol: Option<GlobalId>,
+    pub fini_symbol: Option<GlobalId>,
     pub init_array_sec: Option<OutputSectionId>,
     pub fini_array_sec: Option<OutputSectionId>,
     pub preinit_array_sec: Option<OutputSectionId>,

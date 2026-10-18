@@ -1,4 +1,4 @@
-use anyhow::{Context, Result};
+use anyhow::Result;
 
 use bald_elf_abi::{Dyn, Dyn32};
 use bald_elf_ppc32::DT_PPC_GOT;
@@ -11,6 +11,7 @@ use bald_elf_types::{
     DT_RELRENT, DT_RELRSZ, DT_RELSZ, DT_RUNPATH, DT_SONAME, DT_STRSZ, DT_STRTAB, DT_SYMENT,
     DT_SYMTAB, DT_TEXTREL, DT_VERDEF, DT_VERDEFNUM, DT_VERNEED, DT_VERNEEDNUM, DT_VERSYM,
 };
+use bald_input_types::GlobalId;
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_types::DynStringOffset;
 use bald_resolve_types::Resolution;
@@ -21,8 +22,6 @@ pub struct TableSections {
     pub dynstr: OutputSectionId,
     pub hash: Option<OutputSectionId>,
     pub gnu_hash: Option<OutputSectionId>,
-    pub init: Option<OutputSectionId>,
-    pub fini: Option<OutputSectionId>,
     pub init_array: Option<OutputSectionId>,
     pub fini_array: Option<OutputSectionId>,
     pub preinit_array: Option<OutputSectionId>,
@@ -51,16 +50,16 @@ pub struct LoaderNames<'a> {
 }
 
 #[derive(Clone, Copy)]
-pub struct Lifecycle<'a> {
-    pub init_name: Option<&'a [u8]>,
-    pub fini_name: Option<&'a [u8]>,
+pub struct Lifecycle {
+    pub init_symbol: Option<GlobalId>,
+    pub fini_symbol: Option<GlobalId>,
 }
 
 #[derive(Clone, Copy)]
 pub struct TableLayout<'a> {
     pub sections: TableSections,
     pub names: LoaderNames<'a>,
-    pub lifecycle: Lifecycle<'a>,
+    pub lifecycle: Lifecycle,
     pub dynstr_len: usize,
     pub relacount: u64,
     pub verneed_count: usize,
@@ -163,25 +162,19 @@ pub fn write(
             layout.relacount,
         );
     }
-    match (layout.lifecycle.init_name, layout.sections.init) {
-        (Some(name), _) => {
-            let global = resolution.lookup(name).context("-init symbol vanished")?;
-            push(&mut entries, DT_INIT, global.value.resolved_value());
-        }
-        (None, Some(section_index)) => {
-            push(&mut entries, DT_INIT, section(section_index).addr);
-        }
-        (None, None) => {}
+    if let Some(id) = layout.lifecycle.init_symbol {
+        push(
+            &mut entries,
+            DT_INIT,
+            resolution.globals[id.index()].value.resolved_value(),
+        );
     }
-    match (layout.lifecycle.fini_name, layout.sections.fini) {
-        (Some(name), _) => {
-            let global = resolution.lookup(name).context("-fini symbol vanished")?;
-            push(&mut entries, DT_FINI, global.value.resolved_value());
-        }
-        (None, Some(section_index)) => {
-            push(&mut entries, DT_FINI, section(section_index).addr);
-        }
-        (None, None) => {}
+    if let Some(id) = layout.lifecycle.fini_symbol {
+        push(
+            &mut entries,
+            DT_FINI,
+            resolution.globals[id.index()].value.resolved_value(),
+        );
     }
     if let Some(section_index) = layout.sections.preinit_array {
         push(&mut entries, DT_PREINIT_ARRAY, section(section_index).addr);

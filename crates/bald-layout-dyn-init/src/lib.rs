@@ -2,20 +2,19 @@
 //! their arrays, and DT_FLAGS/DT_FLAGS_1.
 
 use bald_elf_types::{
-    Arch, DF_1_INITFIRST, DF_1_NODELETE, DF_1_NOOPEN, DF_1_NOW, DF_1_PIE, DF_BIND_NOW,
-    DF_STATIC_TLS, DF_SYMBOLIC,
+    DF_1_INITFIRST, DF_1_NODELETE, DF_1_NOOPEN, DF_1_NOW, DF_1_PIE, DF_BIND_NOW, DF_STATIC_TLS,
+    DF_SYMBOLIC,
 };
+use bald_input_types::GlobalId;
 use bald_layout_merge_types::OutputSectionId;
 use bald_layout_script_types::OutSecs;
 use bald_layout_types::{GotEntry, GotTable};
-use bald_resolve_types::{Definition, Resolution};
+use bald_resolve_types::{Definition, RANK_UNDEF, Resolution};
 
 /// The sections and symbols DT_INIT, DT_FINI and their arrays name.
 pub struct InitFiniLayout {
-    pub init: Option<OutputSectionId>,
-    pub fini: Option<OutputSectionId>,
-    pub init_name: Option<Vec<u8>>,
-    pub fini_name: Option<Vec<u8>>,
+    pub init_symbol: Option<GlobalId>,
+    pub fini_symbol: Option<GlobalId>,
     pub init_array: Option<OutputSectionId>,
     pub fini_array: Option<OutputSectionId>,
     /// An executable's `.preinit_array`; a shared library may not have one.
@@ -25,53 +24,45 @@ pub struct InitFiniLayout {
 impl InitFiniLayout {
     /// How many `.dynamic` entries these take.
     pub fn tag_count(&self) -> u64 {
-        u64::from(self.init_name.is_some() || self.init.is_some())
-            + u64::from(self.fini_name.is_some() || self.fini.is_some())
+        u64::from(self.init_symbol.is_some())
+            + u64::from(self.fini_symbol.is_some())
             + u64::from(self.init_array.is_some()) * 2
             + u64::from(self.fini_array.is_some()) * 2
             + u64::from(self.preinit_array.is_some()) * 2
     }
 }
 
-/// DT_INIT and DT_FINI name the `-init`/`-fini` symbols when given (and are
-/// left out if nothing defines them), else the `.init`/`.fini` sections. ppc64 ELFv1's loader calls
-/// them through descriptors, so there they name `_init`'s and `_fini`'s by
-/// default, as GNU ld and mold do, and never a section, whose first bytes
-/// are code.
+/// DT_INIT and DT_FINI name the `-init`/`-fini` symbols, defaulting to
+/// `_init`/`_fini`, as in GNU ld and lld. A section with the conventional
+/// name need not begin at that symbol, or define it at all. ELFv1's symbols
+/// name function descriptors rather than code, with the same lookup rule.
 pub fn configure_init_fini(
     outsecs: &OutSecs,
     resolution: &Resolution,
     init: Option<&str>,
     fini: Option<&str>,
-    arch: Arch,
 ) -> InitFiniLayout {
-    let v1 = arch == Arch::Ppc64V1;
-    let (init, fini) = (
-        init.or(v1.then_some("_init")),
-        fini.or(v1.then_some("_fini")),
-    );
     let find = |name: &[u8]| outsecs.by_name.get(name).copied();
-    let init_sec = find(b".init").filter(|_| !v1);
-    let fini_sec = find(b".fini").filter(|_| !v1);
     let init_array = find(b".init_array");
     let fini_array = find(b".fini_array");
     let preinit_array = find(b".preinit_array");
 
-    let defined_symbol = |name: Option<&str>| {
-        let name = name?;
-        matches!(
-            resolution.lookup(name.as_bytes())?.def,
-            Definition::Section(_) | Definition::Absolute(_)
-        )
-        .then(|| name.as_bytes().to_vec())
+    let defined_symbol = |name: &str| {
+        let id = resolution.lookup_idx(name.as_bytes())?;
+        let global = &resolution.globals[id.index()];
+        // Script assignments and --defsym aliases receive their addresses
+        // during layout. Their ranked definitions already have stable IDs.
+        (match global.def {
+            Definition::Section(_) | Definition::Absolute(_) => true,
+            Definition::LinkerDefined => global.rank != RANK_UNDEF,
+            _ => false,
+        })
+        .then_some(id)
     };
-    // `-init`/`-fini` naming a symbol nothing defines leaves the tag out,
-    // as GNU ld and lld do, rather than falling back to `.init`/`.fini`.
+    // An undefined hook leaves the tag out, including the default spelling.
     InitFiniLayout {
-        init: init_sec.filter(|_| init.is_none()),
-        fini: fini_sec.filter(|_| fini.is_none()),
-        init_name: defined_symbol(init),
-        fini_name: defined_symbol(fini),
+        init_symbol: defined_symbol(init.unwrap_or("_init")),
+        fini_symbol: defined_symbol(fini.unwrap_or("_fini")),
         init_array,
         fini_array,
         preinit_array,
