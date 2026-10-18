@@ -13,10 +13,10 @@
 //! 32-bit position-independent code addresses anything at all, since the
 //! instruction set has no PC-relative data addressing.
 
+use bald_binary_write::write_u32_le as write32;
 pub mod site;
 
 use anyhow::Result;
-use bald_output_apply_util::write32;
 
 use bald_elf_types::{
     R_386_8, R_386_16, R_386_32, R_386_GOT32, R_386_GOT32X, R_386_GOTOFF, R_386_GOTPC, R_386_NONE,

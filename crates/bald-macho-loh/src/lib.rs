@@ -2,9 +2,10 @@
 //! instruction helpers the relocation and link crates share.
 
 use anyhow::{Context, Result};
+use bald_binary_write::write_u32_le as write32;
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use bald_macho_core::{MachoPlacements, OutSec, read_field, read32, write32};
+use bald_macho_core::{MachoPlacements, OutSec, read_field, read32};
 use bald_macho_ids::{DylibOrdinal, InputSectionId, ObjectId, SymbolId};
 use bald_macho_input::MachoObject;
 use bald_macho_names::NameId;

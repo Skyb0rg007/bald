@@ -1,6 +1,7 @@
 //! Rebuild and relocate ELF exception-frame sections.
 
 use anyhow::{Context, Result, bail};
+use bald_binary_write::{write_u32_le as write32, write_u64_le as write64};
 use bald_elf_abi::Rela;
 use bald_elf_types::{
     Arch, R_386_32, R_386_PC32, R_386_PLT32, R_AARCH64_ABS32, R_AARCH64_ABS64, R_AARCH64_PREL32,
@@ -15,7 +16,6 @@ use bald_input_types::{FileRef, InputSectionId, ObjectFile, SymbolValue};
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_script_types::{EhFrames, Frag};
 use bald_layout_types::Layout;
-use bald_output_apply_util::{write32, write64};
 use bald_reloc_scan::GF_DYNAMIC;
 use bald_resolve_types::Resolution;
 use rayon::prelude::*;

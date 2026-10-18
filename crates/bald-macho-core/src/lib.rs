@@ -3,6 +3,7 @@
 //! byte-level read/write helpers every Mach-O crate shares.
 
 use anyhow::{Context, Result};
+use bald_binary_write::write_u32_le as write32;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use bald_macho_ids::{AtomId, InputSectionId, InputSymbolId, ObjectId, OutputSectionId};
@@ -932,9 +933,6 @@ pub fn put(out: &mut [u8], off: &mut usize, bytes: &[u8]) {
 
 pub fn read32(out: &[u8], off: usize) -> u32 {
     u32::from_le_bytes(out[off..off + 4].try_into().unwrap())
-}
-pub fn write32(out: &mut [u8], off: usize, v: u32) {
-    out[off..off + 4].copy_from_slice(&v.to_le_bytes());
 }
 pub fn read_field(out: &[u8], off: usize, width: usize) -> u64 {
     match width {

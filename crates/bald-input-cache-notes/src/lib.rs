@@ -3,17 +3,8 @@
 //! missed, then its direct inputs in order.
 
 use bald_binary_read::{read_u32_le as rd_u32, read_u64_le as rd_u64};
+use bald_binary_write::{write_u32_le as put_u32, write_u64_le as put_u64};
 use bald_input_name::NoteTime;
-
-#[inline]
-fn put_u32(data: &mut [u8], offset: usize, value: u32) {
-    data[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
-}
-
-#[inline]
-fn put_u64(data: &mut [u8], offset: usize, value: u64) {
-    data[offset..offset + 8].copy_from_slice(&value.to_le_bytes());
-}
 
 const NOTES_HEADER_LEN: usize = 16;
 const NOTE_RECORD_HEADER_LEN: usize = 32;

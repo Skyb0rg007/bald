@@ -1,6 +1,7 @@
 use anyhow::Result;
 use anyhow::{Context, bail};
-use bald_macho_core::{Arch, Def, Imports, OutSec, write_objc_stub, write_stub, write32};
+use bald_binary_write::write_u32_le as write32;
+use bald_macho_core::{Arch, Def, Imports, OutSec, write_objc_stub, write_stub};
 use bald_macho_input::MachoObject;
 use bald_macho_link_synthetics::common::Symbol as CommonSymbol;
 use bald_macho_reloc_target::final_addr;

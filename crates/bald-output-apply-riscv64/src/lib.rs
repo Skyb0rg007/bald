@@ -17,8 +17,9 @@
 //! relocations' fields follow the target's byte order (`BE`).
 
 use anyhow::{Result, bail};
+use bald_binary_write::write_u32_le as write32;
 use bald_elf_byteorder::{get16, get32, get64, put16, put32, put64};
-use bald_output_apply_util::{read32, write32};
+use bald_output_apply_util::read32;
 use bald_ragged_table::dense::DenseRange;
 use bald_riscv_encoding::{
     is_pcrel_hi20, padding_alignment, patch_hi20 as set_hi20, patch_lo12_i as set_lo12_i,

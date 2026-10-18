@@ -1,7 +1,8 @@
 use anyhow::Result;
+use bald_binary_write::write_u32_le as write32;
 use bald_input_types::{InputSymbolId, SymbolId};
 use bald_layout_types::{GotEntry, GotTarget};
-use bald_output_apply_util::{check_i32, write32, write32_at_off, write64_at_off};
+use bald_output_apply_util::{check_i32, write32_at_off, write64_at_off};
 use bald_reloc::got_target;
 use bald_reloc_scan::{GdForm, LdForm, tlsdesc_relaxable, tlsgd_form, tlsld_form};
 

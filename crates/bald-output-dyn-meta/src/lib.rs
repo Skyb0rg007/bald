@@ -1,6 +1,7 @@
 //! ELF dynamic hash and symbol-version table emission.
 
 use anyhow::{Context, Result, bail};
+use bald_binary_write::write_u32_le as write32;
 use bald_elf_abi::Sym;
 use bald_elf_abi::{Verdaux, Verdef, Vernaux, Verneed};
 use bald_elf_hash::{GNU_HASH_SHIFT2, GnuHashShape, elf_hash, gnu_hash_cstr};
@@ -8,7 +9,6 @@ use bald_elf_types::Arch;
 use bald_input_types::DynamicSymbolId;
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_types::{DynamicSymbolHash, VerDef, VerNeed};
-use bald_output_apply_util::write32;
 
 #[derive(Clone, Copy)]
 pub struct HashLayout<'a> {
