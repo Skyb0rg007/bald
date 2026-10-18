@@ -386,38 +386,29 @@ pub fn validate_patch_plan<'a>(
         for section in &patch_file.secs {
             match &section.mode {
                 PatchMode::Window { windows, zero_to } => {
-                    let Some(output_offset) = section.out_off else {
+                    let Some(output) = section_output(section.out_off, section.size, map.len())?
+                    else {
                         continue;
                     };
-                    let output_offset = usize::try_from(output_offset)
-                        .context("patch output offset exceeds address space")?;
-                    let size = usize::try_from(section.size)
-                        .context("patch section size exceeds address space")?;
-                    let output_end =
-                        checked_end(output_offset, size, map.len(), "patch output range")?;
                     let input_end = checked_end(
                         section.src_off,
-                        size,
+                        output.len(),
                         patch_file.data.len(),
                         "patch input range",
                     )?;
-                    let zero_to = usize::try_from(*zero_to)
-                        .context("patch slot size exceeds address space")?;
-                    let owned_len = size.max(zero_to);
-                    let owned_end =
-                        checked_end(output_offset, owned_len, map.len(), "patch slot range")?;
-                    if zero_to > size {
-                        check_slot(output_offset..owned_end)?;
+                    let slot = section_slot(output, *zero_to, map.len())?;
+                    if slot.end > output.end {
+                        check_slot(slot.as_range())?;
                     }
-                    if owned_len > 0 {
-                        destinations.push(output_offset..owned_end);
+                    if !slot.is_empty() {
+                        destinations.push(slot.as_range());
                     }
                     let mut previous_end = 0usize;
                     let mut validated_windows = Vec::with_capacity(windows.len());
                     for window in windows {
                         if window.start < previous_end
                             || window.end < window.start
-                            || window.end > size
+                            || window.end > output.len()
                         {
                             anyhow::bail!(
                                 "patch relocation windows overlap or exceed their section"
@@ -425,46 +416,28 @@ pub fn validate_patch_plan<'a>(
                         }
                         previous_end = window.end;
                         validated_windows.push(ValidatedRange {
-                            start: output_offset + window.start,
-                            end: output_offset + window.end,
+                            start: output.start + window.start,
+                            end: output.start + window.end,
                         });
                     }
                     operations.push(ValidatedPatchOperation::Window(ValidatedWindowPatch {
-                        output: ValidatedRange {
-                            start: output_offset,
-                            end: output_end,
-                        },
+                        output,
                         input: &patch_file.data[section.src_off..input_end],
                         windows: validated_windows,
-                        slot: ValidatedRange {
-                            start: output_offset,
-                            end: owned_end,
-                        },
+                        slot,
                     }));
                 }
                 PatchMode::Gaps { copies, zero_to } => {
-                    let Some(output_offset) = section.out_off else {
+                    let Some(output) = section_output(section.out_off, section.size, map.len())?
+                    else {
                         continue;
                     };
-                    let output_offset = usize::try_from(output_offset)
-                        .context("patch output offset exceeds address space")?;
-                    let size = usize::try_from(section.size)
-                        .context("patch section size exceeds address space")?;
-                    let output_end =
-                        checked_end(output_offset, size, map.len(), "patch output range")?;
-                    let zero_to = usize::try_from(*zero_to)
-                        .context("patch slot size exceeds address space")?;
-                    let owned_end = checked_end(
-                        output_offset,
-                        size.max(zero_to),
-                        map.len(),
-                        "patch slot range",
-                    )?;
-                    if zero_to > size {
-                        check_slot(output_offset..owned_end)?;
+                    let slot = section_slot(output, *zero_to, map.len())?;
+                    if slot.end > output.end {
+                        check_slot(slot.as_range())?;
                     }
-                    if owned_end > output_offset {
-                        destinations.push(output_offset..owned_end);
+                    if !slot.is_empty() {
+                        destinations.push(slot.as_range());
                     }
                     let (mut previous_input, mut previous_output) = (0usize, 0usize);
                     let mut validated_copies = Vec::with_capacity(copies.len());
@@ -473,12 +446,13 @@ pub fn validate_patch_plan<'a>(
                             .input_end
                             .checked_sub(copy.input_start)
                             .context("patch gap copy has a reversed input range")?;
-                        let output_end = checked_end(copy.output_start, len, size, "gap copy")?;
+                        let copy_end =
+                            checked_end(copy.output_start, len, output.len(), "gap copy")?;
                         if copy.input_start < previous_input || copy.output_start < previous_output
                         {
                             anyhow::bail!("patch gap copies overlap or are out of order");
                         }
-                        (previous_input, previous_output) = (copy.input_end, output_end);
+                        (previous_input, previous_output) = (copy.input_end, copy_end);
                         let input_start = section
                             .src_off
                             .checked_add(copy.input_start)
@@ -487,22 +461,16 @@ pub fn validate_patch_plan<'a>(
                             checked_end(input_start, len, patch_file.data.len(), "gap input")?;
                         validated_copies.push(ValidatedCopy {
                             output: ValidatedRange {
-                                start: output_offset + copy.output_start,
-                                end: output_offset + output_end,
+                                start: output.start + copy.output_start,
+                                end: output.start + copy_end,
                             },
                             input: &patch_file.data[input_start..input_end],
                         });
                     }
                     operations.push(ValidatedPatchOperation::Gaps(ValidatedGapsPatch {
-                        output: ValidatedRange {
-                            start: output_offset,
-                            end: output_end,
-                        },
+                        output,
                         copies: validated_copies,
-                        slot: ValidatedRange {
-                            start: output_offset,
-                            end: owned_end,
-                        },
+                        slot,
                     }));
                 }
                 PatchMode::FieldWrites { writes } => {
@@ -650,6 +618,32 @@ pub fn validate_patch_plan<'a>(
     Ok(ValidatedPatchPlan {
         operations,
         build_id,
+    })
+}
+
+/// Validate a placed section once, before mode-specific input checks.
+fn section_output(offset: Option<u64>, size: u64, limit: usize) -> Result<Option<ValidatedRange>> {
+    let Some(offset) = offset else {
+        return Ok(None);
+    };
+    let start = usize::try_from(offset).context("patch output offset exceeds address space")?;
+    let size = usize::try_from(size).context("patch section size exceeds address space")?;
+    let end = checked_end(start, size, limit, "patch output range")?;
+    Ok(Some(ValidatedRange { start, end }))
+}
+
+/// A same-size patch owns its contents and any previously reserved tail.
+fn section_slot(output: ValidatedRange, zero_to: u64, limit: usize) -> Result<ValidatedRange> {
+    let zero_to = usize::try_from(zero_to).context("patch slot size exceeds address space")?;
+    let end = checked_end(
+        output.start,
+        output.len().max(zero_to),
+        limit,
+        "patch slot range",
+    )?;
+    Ok(ValidatedRange {
+        start: output.start,
+        end,
     })
 }
 
@@ -813,3 +807,7 @@ mod section_table_tests;
 #[cfg(test)]
 #[path = "../tests/unit/code_repairs.rs"]
 mod code_repairs_tests;
+
+#[cfg(test)]
+#[path = "../tests/unit/same_size.rs"]
+mod same_size_tests;
