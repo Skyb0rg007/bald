@@ -26,6 +26,8 @@ pub enum PrintRequest {
 
 #[derive(Default)]
 pub struct ParseState<'arg> {
+    /// Original argv tokens parsed as output-independent options.
+    pub relink_ignored_args: bald_args_common::IgnoredArgs<'arg>,
     pub input: InputState<'arg>,
     pub common: CommonState,
     pub elf_layout: ElfLayoutState,

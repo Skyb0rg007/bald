@@ -274,16 +274,14 @@ pub fn run<'link>(
             };
             if pre_layout.prescan_merges {
                 let merge = match merge_pipeline {
-                    Some(pipeline) if pipeline.has_scans() => {
-                        bald_layout_bin_merge_dedup::prescan_merge_pipelined(
-                            input_context.storage(),
-                            input_context.cache_recorder(),
-                            files,
-                            &pre,
-                            file_indices,
-                            pipeline,
-                        )?
-                    }
+                    Some(pipeline) => bald_layout_bin_merge_dedup::prescan_merge_pipelined(
+                        input_context.storage(),
+                        input_context.cache_recorder(),
+                        files,
+                        &pre,
+                        file_indices,
+                        pipeline,
+                    )?,
                     _ => bald_layout_bin_merge_dedup::prescan_merge(
                         input_context.storage(),
                         input_context.cache_recorder(),
@@ -295,9 +293,8 @@ pub fn run<'link>(
                     bald_layout_bin_types::PreLayoutPrescan { class: pre, merge },
                 ))))
             } else {
-                let merge = merge_pipeline
-                    .filter(|scans| scans.has_scans())
-                    .map(|scans| bald_layout_bin_core::MergePreparation::Pipeline {
+                let merge =
+                    merge_pipeline.map(|scans| bald_layout_bin_core::MergePreparation::Pipeline {
                         loaded_indices: file_indices,
                         scans,
                     });
