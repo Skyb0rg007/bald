@@ -1,0 +1,16 @@
+[package]
+name = "bald-icf-prefilter"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bald-elf-abi = { path = "../bald-elf-abi" }
+bald-elf-types = { path = "../bald-elf-types" }
+bald-icf-relocations = { path = "../bald-icf-relocations" }
+bald-input-types = { path = "../bald-input-types" }
+bald-parallel-write = { path = "../bald-parallel-write" }
+rayon.workspace = true
+rustc-hash.workspace = true
+
+[lints]
+workspace = true

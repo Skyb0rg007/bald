@@ -1954,6 +1954,7 @@ dependencies = [
  "bald-elf-abi",
  "bald-elf-types",
  "bald-icf-merge-targets",
+ "bald-icf-prefilter",
  "bald-icf-relocations",
  "bald-icf-types",
  "bald-input-types",
@@ -1989,6 +1990,19 @@ dependencies = [
  "rustc-hash",
  "serde_json",
  "tempfile",
+]
+
+[[package]]
+name = "bald-icf-prefilter"
+version = "0.1.0"
+dependencies = [
+ "bald-elf-abi",
+ "bald-elf-types",
+ "bald-icf-relocations",
+ "bald-input-types",
+ "bald-parallel-write",
+ "rayon",
+ "rustc-hash",
 ]
 
 [[package]]

@@ -83,6 +83,7 @@ pub fn compute(
         files,
         discarded,
         mode,
+        arch,
         policy.keep_unique,
         significant.as_ref(),
     );
