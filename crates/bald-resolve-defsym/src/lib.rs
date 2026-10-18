@@ -5,7 +5,7 @@ use bald_input_storage::LinkStorage;
 use bald_input_types::GlobalId;
 use bald_resolve_types::{
     Definition, Global, RANK_STRONG, RANK_UNDEF, Shard, intern_extra, lookup_gidx,
-    start_stop_target,
+    merge_visibility, start_stop_target,
 };
 
 /// The `--defsym alias=target` pairs, whether the link is `-r`, and
@@ -15,6 +15,9 @@ pub struct DefsymAliases<'a> {
     pub aliases: &'a [(String, String)],
     pub relocatable: bool,
     pub allocate_common: bool,
+    /// GNU aliases inherit their target's visibility; ld.lld keeps the
+    /// alias's own visibility instead.
+    pub inherit_visibility: bool,
 }
 
 /// Aliases of names the linker makes, as `(alias, target)`.
@@ -31,6 +34,7 @@ pub fn resolve_defsym_aliases<'link>(
         aliases,
         relocatable,
         allocate_common,
+        inherit_visibility,
     }: DefsymAliases<'_>,
     shards: &mut [Shard],
     globals: &mut Vec<Global<'link>>,
@@ -48,9 +52,9 @@ pub fn resolve_defsym_aliases<'link>(
                 let (alias, target) = &aliases[index];
                 let found = lookup_gidx(shards, name_hash_keys, target.as_bytes()).map(|target| {
                     let global = &globals[target.index()];
-                    (global.def, global.value, global.rank)
+                    (global.def, global.value, global.rank, global.visibility())
                 });
-                let Some((definition, value, rank)) = found else {
+                let Some((definition, value, rank, visibility)) = found else {
                     unresolved.push(index);
                     continue;
                 };
@@ -81,6 +85,9 @@ pub fn resolve_defsym_aliases<'link>(
                 };
                 global.value = value;
                 global.rank = RANK_STRONG;
+                if inherit_visibility {
+                    global.visibility = merge_visibility(global.visibility(), visibility);
+                }
                 if matches!(definition, Definition::LinkerDefined)
                     && start_stop_target(name).is_some()
                 {

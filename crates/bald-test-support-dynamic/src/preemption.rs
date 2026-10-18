@@ -57,13 +57,14 @@ pub fn check_preemptible_references(dir: &Path, target: &Target<'_>, references:
                  .protected pdat\n.hidden hdat\n.type dat, %object\n.type pdat, %object\n\
                  .type hdat, %object\n.size dat, 4\n.size pdat, 4\n.size hdat, 4\n\
                  dat:\npdat:\nhdat:\n.long 0\n\
+                 .protected cdat\n.comm cdat,4,4\n\
                  .section .text.fn, \"ax\"\n.globl fn\n.type fn, %function\nfn:\n{ret}\n"
             ),
         ))
     };
     let out = dir.join("out");
     for reference in references {
-        for sym in ["dat", "ext", "pdat", "hdat"] {
+        for sym in ["dat", "ext", "pdat", "hdat", "cdat"] {
             let name = format!("{}-{sym}", reference.name);
             let obj = object(&name, &reference.body.replace("SYM", sym));
             let link = |args: &[&str]| bald(&[&["-e", "f"], args].concat(), &[&obj, &libext], &out);

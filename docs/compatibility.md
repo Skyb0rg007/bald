@@ -521,7 +521,12 @@ their own sections below.
   `__stop_foo`, `__ehdr_start`, `_end`, ...) though nothing else names it,
   and takes its value, as in GNU ld; a shared library exports it, as GNU
   ld and lld do, and `-r`, which makes no such symbols, refuses it (both
-  refuse it). Under `--gc-sections` a
+  refuse it). A bare-symbol alias inherits its target's visibility under
+  the GNU drivers; run as ld.lld it keeps its own visibility, as lld does.
+  An alias of a weak definition is GLOBAL, including for the
+  `-Bsymbolic-non-weak` binding policies. Function-only binding uses its
+  inherited function type too; LLD 23 can leave such an alias interposable
+  because it assigns the type later. Under `--gc-sections` a
   `__start_`/`__stop_` target keeps the sections it bounds (GNU ld and lld
   refuse the link). An expression may read one too, as in GNU ld and lld
   (`--defsym top=_end+0x1000`, or a script's `n = (__stop_foo -

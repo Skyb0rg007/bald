@@ -169,10 +169,12 @@ _start:
 .globl api
 .type api, @function
 api:
+  push %rbx
   call helper_a
   mov %eax, %ebx
   call helper_b
   add %ebx, %eax
+  pop %rbx
   ret
 .size api, .-api
 """,
@@ -204,7 +206,9 @@ int main(int argc, char **argv) {
 
 def link_pair(case, fixtures, bald, args, *, shared=False):
     output = "case.so" if shared else "program"
-    common = ["--build-id=none", "-o", output, *args]
+    # Assembly fixtures need no executable stack. Current glibc refuses to
+    # dlopen legacy objects that leave their stack requirement unspecified.
+    common = ["--build-id=none", "-z", "noexecstack", "-o", output, *args]
     write(case / "args.txt", " ".join(common) + "\n")
     reference = run(["ld", *common], cwd=fixtures)
     require_success(reference, "GNU ld link")

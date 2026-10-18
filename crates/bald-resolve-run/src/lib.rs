@@ -900,13 +900,13 @@ pub fn resolve_finish<'link>(
             aliases: defsym_aliases,
             relocatable,
             allocate_common,
+            inherit_visibility: !symbols.ld_lld,
         },
         &mut shards,
         &mut globals,
         &mut start_stop_defined,
         &mut errors,
     );
-
     tls_candidates.extend(dynamic_tls_candidates);
     if !tls_candidates.is_empty() {
         bald_resolve_tls::diagnose_tls_mismatches(
