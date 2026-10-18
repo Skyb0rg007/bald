@@ -284,6 +284,29 @@ fn remember_inherited() {
     });
 }
 
+/// Logical CPUs and physical cores in the kernel affinity mask, without
+/// CPU-quota capping. Unknown topology remains distinct from a measured mask.
+pub fn affinity_topology() -> Option<(usize, usize)> {
+    #[cfg(target_os = "linux")]
+    {
+        let current = CpuMask::current()?;
+        mask_topology(&current, thread_siblings)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        None
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn mask_topology(
+    current: &CpuMask,
+    siblings: impl FnMut(usize) -> Option<CpuMask>,
+) -> Option<(usize, usize)> {
+    let cores = distinct_core_mask(current, usize::MAX, siblings)?;
+    Some((current.count(), cores.count()))
+}
+
 /// The CPUs the process was started with, if bald has since narrowed its
 /// own affinity (to the performance cores, say). Compilers and other tools
 /// it starts should run on these, not inherit bald's own placement.
@@ -640,6 +663,24 @@ mod tests {
         assert_eq!(capped.logical_cpus(), 2);
         assert_eq!(capped.performance_cores(), Some(2));
         assert_eq!(snapshot.capped(64).logical_cpus(), 32);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn affinity_shape_preserves_wide_and_partly_paired_masks() {
+        let snapshot = TopologySnapshot::new(96, 2, None, PerformancePlacement::NotAttempted);
+        assert_eq!(snapshot.capped(32).logical_cpus(), 32);
+        for (cpus, expected) in [
+            ("0-95", (96, 48)),
+            ("0-31", (32, 16)),
+            ("0-23,32,34,36,38,40,42,44,46", (32, 20)),
+        ] {
+            let current = parse_cpu_list(cpus).unwrap();
+            let shape = mask_topology(&current, |cpu| {
+                parse_cpu_list(&format!("{}-{}", cpu & !1, (cpu & !1) + 1))
+            });
+            assert_eq!(shape, Some(expected));
+        }
     }
 
     #[cfg(target_os = "linux")]
