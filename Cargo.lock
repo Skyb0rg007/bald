@@ -2025,6 +2025,7 @@ version = "0.1.0"
 dependencies = [
  "bald-elf-abi",
  "bald-elf-types",
+ "bald-icf-candidates",
  "bald-icf-partition",
  "bald-icf-relocations",
  "bald-icf-types",
