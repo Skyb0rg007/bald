@@ -215,7 +215,9 @@ overlay directly. Only the changed objects need this proof; unrelated symbol
 records are not parsed. The state records linker-defined exceptions rather
 than duplicating every source identity. Images without COFF symbols omit
 per-object symbol-shape facts. The re-placing state version is BPEINCRJ;
-older states require the existing checked replay or a fresh record.
+older states require the existing checked replay or a fresh record. Private
+symbols without recorded contribution ownership still require a full link;
+those remaining ownership proofs are tracked with directive/export/alias work.
 
 ## Patch
 
