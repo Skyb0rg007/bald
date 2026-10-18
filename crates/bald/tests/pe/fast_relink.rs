@@ -1792,10 +1792,8 @@ fn re_placing_away_the_last_base_relocation_drops_reloc() {
     assert!(headers("app.exe").contains("BaseRelocationTableSize: 0xC"));
 }
 
-/// Re-placing refuses what it cannot keep consistent: data the headers
-/// describe, COMDATs selected by contents, and a damaged state.
 #[test]
-fn re_placing_refuses_header_data_content_comdats_and_damaged_state() {
+fn re_placing_refreshes_load_config_size_in_headers() {
     if !tools() {
         return;
     }
@@ -1808,15 +1806,40 @@ fn re_placing_refuses_header_data_content_comdats_and_damaged_state() {
     };
     let o = t.cc("entry.c", &config(16, 1));
     link_replacing(&t, &o, &[]);
-    t.cc("entry.c", &config(24, 2));
-    let out = link_replacing(&t, &o, &[]);
-    assert_full(&out, "load config");
-    assert!(
-        stderr(&out).contains("_load_config_used"),
-        "{}",
-        stderr(&out)
-    );
+    for (size, value) in [(24, 2), (16, 3)] {
+        t.cc("entry.c", &config(size, value));
+        assert_patched(&link_replacing(&t, &o, &[]), "load config");
+        let image = t.path("app.exe");
+        let (rva, actual_size) = pe_data_directory(&image, 10);
+        assert_eq!(actual_size, size);
+        let config_bytes = read_at_rva(&image, u64::from(rva), size as usize);
+        assert_eq!(read_u32(&config_bytes, 0), size);
+        assert_pdb_matches(&t);
+        assert!(null(&link_replacing(&t, &o, &[])));
+        assert_ok(
+            &incremental(&t, "fresh")
+                .arg(&o)
+                .env("BALD_CACHE", "0")
+                .output()
+                .unwrap(),
+        );
+        let fresh = t.path("fresh.exe");
+        let (fresh_rva, fresh_size) = pe_data_directory(&fresh, 10);
+        assert_eq!(actual_size, fresh_size);
+        assert_eq!(
+            config_bytes,
+            read_at_rva(&fresh, u64::from(fresh_rva), fresh_size as usize)
+        );
+        assert_exit(&t, value as i32);
+    }
+}
 
+/// Re-placing refuses COMDATs selected by contents and a damaged state.
+#[test]
+fn re_placing_refuses_content_comdats_and_damaged_state() {
+    if !tools() {
+        return;
+    }
     let t = P::new();
     let exact = |value: u32| {
         t.cc(
@@ -2277,10 +2300,10 @@ fn first_edits_of_cold_members_re_place() {
 }
 
 /// What nothing else uses need not keep its address or exist: a dropped
-/// function and a grown array only its own object uses re-place, while
-/// data another object uses keeps its address.
+/// function and a grown array re-place. An unchanged user follows moving
+/// data when the linker replays its recorded relocations.
 #[test]
-fn unused_definitions_may_move_or_go() {
+fn unused_definitions_move_and_unchanged_users_follow_data() {
     if !tools() {
         return;
     }
@@ -2309,7 +2332,7 @@ fn unused_definitions_may_move_or_go() {
         "grown unused data, dropped unused function",
     );
     assert_exit(&t, 42);
-    // Now entry.c uses `table`, so it stays pinned from here on.
+    // Now entry.c uses `table`; a later move must replay this unchanged user.
     let entry2 = cv(
         &t,
         "entry.c",
@@ -2318,12 +2341,19 @@ fn unused_definitions_may_move_or_go() {
     assert_eq!(entry, entry2);
     assert_patched(&link(&t, &object, &extra), "new user of table");
     assert_exit(&t, 42);
-    // Growing far past its slot would move it under entry.c.
-    helper("int table[8192]={1,2,3,5};int helper(void){return 32+table[3]+5;}");
+    // Grow past its slot and change the first element so a stale reference
+    // would read the old value and return 42 instead of 48.
+    helper("int table[8192]={7,2,3,5};int helper(void){return 32+table[3]+5;}");
     let out = link(&t, &object, &extra);
-    assert_full(&out, "grown data another object uses");
-    assert!(stderr(&out).contains("`table`"), "{}", stderr(&out));
-    assert_exit(&t, 42);
+    assert_patched(&out, "grown data with a replayed unchanged user");
+    assert!(
+        stderr(&out).contains("pe-replay-users:"),
+        "{}",
+        stderr(&out)
+    );
+    assert_pdb_matches(&t);
+    assert_exit(&t, 48);
+    assert!(null(&link(&t, &object, &extra)));
 }
 
 /// A cold member's first edit may drop a definition nothing else uses.
