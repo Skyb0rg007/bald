@@ -368,6 +368,7 @@ fn patch(
                 renamed,
                 old_args_hash: loaded.args_hash,
                 args,
+                warnings_changed: warnings != warned,
                 warnings: warnings.clone(),
             },
             &changed,
@@ -478,6 +479,7 @@ fn patch(
             renamed,
             old_args_hash: loaded.args_hash,
             args,
+            warnings_changed: warnings != warned,
             warnings: warnings.clone(),
         },
         timer,
@@ -729,6 +731,7 @@ struct Commit<'r, 'c, 'k, 'v, 'a> {
     old_args_hash: u64,
     args: bald_cache_metadata_types::ArgumentIdentity,
     warnings: Vec<String>, // The full link's warnings that still hold.
+    warnings_changed: bool,
 }
 
 /// Write a prepared patch: the cache is invalidated first, so a crash
@@ -885,7 +888,12 @@ fn commit(
         )?;
         if let Some(cache_path) = c.cache.cache_path() {
             retain_outputs(request.output, request.options.pdb.as_deref(), cache_path);
-            bald_pe_relink_warnings::save(cache_path, &warnings);
+            // Reuse the verified ledger when neither input replay nor metadata
+            // changed its contents. A failed previous write leaves an absent
+            // ledger, which the next attempt already rejects before patching.
+            if c.warnings_changed || warnings.as_ref() != c.warnings {
+                bald_pe_relink_warnings::save(cache_path, &warnings);
+            }
         }
         timer.phase("patch-link");
         warnings
