@@ -133,7 +133,7 @@ fn state_round_trips() {
     decoded.add(name_key(b"new"), Resolved::Address(0x40));
     decoded.outputs[0].cursor += 8;
     decoded.code.retained.push(0xabcd);
-    decoded.guard = Some(bald_pe_incr_synthetic::Guard::default());
+    decoded.guard = Some(Box::new(bald_pe_incr_synthetic::Guard::default()));
     let (at, tail) = decoded.tail();
     let mut spliced = encoded[..at].to_vec();
     spliced.extend_from_slice(&tail);

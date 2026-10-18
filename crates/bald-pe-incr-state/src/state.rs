@@ -33,7 +33,7 @@ pub struct State<'a> {
     pub code: bald_pe_incr_refs::CodeReferences,
     pub outputs: Vec<OutputState>,
     /// Canonical generator tables and binding ownership, separate from configs.
-    pub guard: Option<bald_pe_incr_synthetic::Guard<'a>>,
+    pub guard: Option<Box<bald_pe_incr_synthetic::Guard<'a>>>,
     pub tls_alignments: Vec<(u32, u16)>,
     pub dependent_load_flags: Option<u16>,
     /// Sorted by key: the full link's names, which patches leave alone.
@@ -600,7 +600,7 @@ impl<'proof> State<'proof> {
                 put(out, n as usize);
             }
         }
-        bald_pe_incr_synthetic::Guard::encode_option(self.guard.as_ref(), out);
+        bald_pe_incr_synthetic::Guard::encode_option(self.guard.as_deref(), out);
         put(out, self.tls_alignments.len());
         for (object, alignment) in &self.tls_alignments {
             out.extend_from_slice(&object.to_le_bytes());
@@ -938,7 +938,7 @@ impl<'proof> State<'proof> {
             image_hash,
             code,
             outputs,
-            guard,
+            guard: guard.map(Box::new),
             tls_alignments,
             dependent_load_flags,
             names,

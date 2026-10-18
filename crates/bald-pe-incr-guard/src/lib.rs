@@ -118,7 +118,10 @@ pub fn prepare(
         return Ok(Vec::new());
     }
     let pe32 = state.machine == bald_coff_types::IMAGE_FILE_MACHINE_I386;
-    let mut guard = state.guard.take().unwrap_or_else(|| initial(state));
+    let mut guard = state
+        .guard
+        .take()
+        .unwrap_or_else(|| Box::new(initial(state)));
     for (i, origin) in guard.origins.iter_mut().enumerate() {
         if let Some((owner, _, _)) = *origin
             && let Some((at, (_, object))) = objects

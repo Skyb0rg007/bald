@@ -350,7 +350,7 @@ fn record_inner(inputs: &Inputs<'_, '_>) -> State<'static> {
                 users.sort_unstable();
                 users.dedup();
             }
-            guard
+            Box::new(guard)
         }),
         tls_alignments: inputs.tls_alignments.to_vec(),
         dependent_load_flags: inputs.options.dependent_load_flags,
