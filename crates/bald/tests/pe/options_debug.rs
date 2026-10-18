@@ -1313,6 +1313,17 @@ fn insert_timestamp_reads_source_date_epoch_as_gnu_ld() {
     }
 }
 
+// LLVM 22 switched the GUID display from raw bytes to canonical notation.
+fn has_fixed_build_id(text: &str) -> bool {
+    text.lines().any(|line| {
+        matches!(
+            line.trim(),
+            "PDBGUID: (00 00 34 12 00 00 00 00 00 00 00 00 00 00 00 00)"
+                | "PDBGUID: {12340000-0000-0000-0000-000000000000}"
+        )
+    })
+}
+
 /// GNU ld's `--build-id` (any spelling) writes a debug directory with a
 /// CodeView record and no PDB name, in `.buildid`; `0x<hex>` fixes the GUID
 /// as GNU ld reads it, and `none` writes nothing.
@@ -1351,10 +1362,7 @@ fn gnu_build_id_writes_a_codeview_record() {
         );
     }
     let text = debug("--build-id=0x1234");
-    assert!(
-        text.contains("PDBGUID: (00 00 34 12 00 00 00 00 00 00 00 00 00 00 00 00)"),
-        "{text}"
-    );
+    assert!(has_fixed_build_id(&text), "{text}");
     let text = debug("--build-id=none");
     assert!(
         !text.contains("CodeView") && !text.contains(".buildid"),
@@ -1387,10 +1395,7 @@ fn gnu_build_id_guid_survives_incremental_pdb_relinks() {
                 .env_remove("BALD_CACHE")
                 .env("BALD_INTERNAL_TEST_PE_REPLACE", replace));
             let text = readobj(&["--coff-debug-directory"], &image);
-            assert!(
-                text.contains("PDBGUID: (00 00 34 12 00 00 00 00 00 00 00 00 00 00 00 00)"),
-                "{replace} {src}: {text}"
-            );
+            assert!(has_fixed_build_id(&text), "{replace} {src}: {text}");
             let summary = pdbutil(&["dump", "-summary"], &pdb);
             assert!(
                 summary.contains("GUID: {12340000-0000-0000-0000-000000000000}"),
@@ -1445,7 +1450,7 @@ fn gnu_build_id_guid_after_replacing_patches_matches_a_fresh_link() {
             let patched = guid(&t.path("q.exe"));
             assert_eq!(patched, guid(&t.path("fresh.exe")), "{style} {n}");
             if style != "--build-id" {
-                assert!(patched.contains("(00 00 34 12 00 00"), "{patched}");
+                assert!(has_fixed_build_id(&patched), "{patched}");
             }
         }
     }

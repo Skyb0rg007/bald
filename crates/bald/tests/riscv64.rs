@@ -2483,7 +2483,14 @@ fn undefined_weak_references_from_high_code_resolve_to_zero() {
         )
         .into_owned();
         assert!(code.contains("lui\ta0, 0x0"), "{code}");
-        assert!(code.contains("e7 00 00 00  \tjalr\tzero"), "{code}");
+        // LLVM 22 prints RISC-V raw instructions as words rather than bytes.
+        assert!(
+            code.lines().any(|line| {
+                line.contains("jalr\tzero")
+                    && (line.contains("e7 00 00 00") || line.contains("000000e7"))
+            }),
+            "{code}"
+        );
         // The `lla` yields 0, so the program skips the call and exits 0.
         if let Some((_, qemu)) = cross() {
             let status = Command::new(qemu).arg(&image).status().unwrap();
