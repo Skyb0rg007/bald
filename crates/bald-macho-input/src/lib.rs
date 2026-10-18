@@ -128,6 +128,9 @@ pub struct MachoSection {
     /// Alignment as a power-of-two exponent (e.g. 4 ⇒ 16-byte).
     pub align_pow2: u32,
     pub flags: u32,
+    /// Original section identity, preserved when this section splits into atoms.
+    /// Atoms from one original section share an output segment and section name.
+    pub input_section: InputSectionId,
     pub relocs: Vec<RelocationInfo>,
     /// Bytes that REPLACE the object's own, when the linker has rewritten the
     /// section. `__eh_frame` pruning is the only user: dropping the FDEs of
@@ -135,6 +138,10 @@ pub struct MachoSection {
     /// used, so the section can no longer be a window onto the input file.
     pub rewritten: Option<Vec<u8>>,
 }
+
+// The original-section identity occupies existing padding on 64-bit hosts.
+#[cfg(target_pointer_width = "64")]
+const _: [(); 128] = [(); std::mem::size_of::<MachoSection>()];
 
 #[derive(Clone, Copy, Debug)]
 pub struct MachoLoh {
@@ -411,6 +418,9 @@ fn parse_bytes_impl(name: String, data: &[u8]) -> Result<MachoObject<'_>> {
                         offset: sc.offset,
                         align_pow2: sc.align,
                         flags: sc.flags,
+                        input_section: InputSectionId::from_u32(
+                            u32::try_from(sections.len()).context("too many Mach-O sections")?,
+                        ),
                         relocs,
                         rewritten: None,
                     });

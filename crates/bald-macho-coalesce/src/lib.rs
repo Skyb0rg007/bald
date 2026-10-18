@@ -101,10 +101,17 @@ fn coalesced_row(
     // records describe the copy they sit beside, and go with it; debug
     // sections are not linked, and name every function they describe.
     let arm64 = object.cputype != CPU_TYPE_X86_64;
-    let kept = live.clone();
-    for (atom, section) in object.sections.iter().enumerate() {
-        if !kept[atom]
-            || section.segname == "__DWARF"
+    let mut pending = Vec::new();
+    // Visit initial survivors without putting the ordinary all-live population
+    // in a queue. Only copies newly reached by a local edge need another pass.
+    let initial = live.clone();
+    let mut roots = initial
+        .iter()
+        .enumerate()
+        .filter_map(|(atom, &kept)| kept.then_some(atom));
+    while let Some(atom) = pending.pop().or_else(|| roots.next()) {
+        let section = &object.sections[atom];
+        if section.segname == "__DWARF"
             || matches!(section.sectname.as_str(), "__compact_unwind" | "__eh_frame")
         {
             continue;
@@ -123,8 +130,9 @@ fn coalesced_row(
             } else {
                 InputSectionId::from_macho_ordinal(reloc.symbolnum()).map(|id| id.index())
             };
-            if let Some(target) = target.filter(|&target| target < live.len()) {
+            if let Some(target) = target.filter(|&target| target < live.len() && !live[target]) {
                 live[target] = true;
+                pending.push(target);
             }
         }
     }

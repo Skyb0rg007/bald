@@ -17,7 +17,8 @@ fn reached_names_expand_once_without_consuming_unreached_names() {
     object.strtab_off = 32;
     object.strtab_len = strings.len();
     object.sections = (0..6)
-        .map(|_| MachoSection {
+        .map(|index| MachoSection {
+            input_section: InputSectionId::from_usize_unchecked(index),
             segname: "__TEXT".into(),
             sectname: "__text".into(),
             addr: 0,
@@ -62,7 +63,8 @@ fn reached_names_expand_once_without_consuming_unreached_names() {
     other.strtab_off = 32;
     other.strtab_len = strings.len();
     other.sections = (0..2)
-        .map(|_| MachoSection {
+        .map(|index| MachoSection {
+            input_section: InputSectionId::from_usize_unchecked(index),
             segname: "__TEXT".into(),
             sectname: "__text".into(),
             addr: 0,
