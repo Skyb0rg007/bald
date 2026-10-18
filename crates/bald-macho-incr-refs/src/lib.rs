@@ -113,6 +113,45 @@ fn field(r: RelocationInfo, bytes: &[u8]) -> Option<i64> {
     }
 }
 
+/// Whether an x86 atom contains a possible assembler-resolved RIP-relative
+/// address. False positives only enlarge the dependency closure; bytes are
+/// never decoded or modified on the strength of this conservative scan.
+pub fn implicit_addresses(object: &MachoObject<'_>) -> bool {
+    object.sections.iter().any(|atom| {
+        atom.flags & bald_macho_types::S_ATTR_PURE_INSTRUCTIONS != 0
+            && object
+                .section_bytes(atom)
+                .windows(6)
+                .enumerate()
+                .any(|(offset, field)| {
+                    field[0] == 0x8d
+                        && field[1] & 0xc7 == 0x05
+                        && !atom
+                            .relocs
+                            .iter()
+                            .any(|r| r.r_address as usize == offset + 2)
+                })
+    })
+}
+
+/// Objects whose source references must be relocated when a public address
+/// follows its physical body. Losing weak copies are consumers as well.
+pub fn consumers(
+    state: &bald_macho_incr_state::StateView<'_>,
+    replaced: &FxHashSet<u32>,
+    globals: &FxHashSet<usize>,
+) -> Vec<usize> {
+    (0..state.object_count())
+        .filter(|&index| {
+            !replaced.contains(&(index as u32))
+                && (state.refs(index).any(|global| globals.contains(&global))
+                    || state
+                        .weak_copies(index)
+                        .any(|(global, _)| globals.contains(&global)))
+        })
+        .collect()
+}
+
 /// Record each global and the constraints its retained references require.
 pub fn globals(source: &PatchSource<'_>, link: &IncrementalSource<'_>) -> Vec<GlobalState> {
     // The object defining each absolute name, which its definition does
@@ -201,6 +240,31 @@ pub fn globals(source: &PatchSource<'_>, link: &IncrementalSource<'_>) -> Vec<Gl
         .collect();
     globals.sort_unstable_by(|left, right| left.name.cmp(&right.name));
     globals
+}
+
+/// Stable public entries and their command-line aliases. Physical source
+/// addresses remain in placements for unwind, debug and function-start tables.
+pub fn public_entries<'a>(
+    names: &'a bald_macho_names::NameTable<'_>,
+    thunks: impl Iterator<Item = (NameId, u64)>,
+    aliases: &'a [(String, String)],
+) -> FxHashMap<&'a [u8], u64> {
+    let mut result: FxHashMap<&[u8], u64> =
+        thunks.map(|(name, at)| (names.get(name), at)).collect();
+    if !result.is_empty() {
+        loop {
+            let before = result.len();
+            for (real, alias) in aliases {
+                if let Some(&at) = result.get(real.as_bytes()) {
+                    result.insert(alias.as_bytes(), at);
+                }
+            }
+            if result.len() == before {
+                break;
+            }
+        }
+    }
+    result
 }
 
 #[cfg(test)]

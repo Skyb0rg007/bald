@@ -1426,26 +1426,26 @@ fn incremental_patches_keep_the_entry_and_init_and_trap_freed_code() {
     assert!(patched(&stats), "{stats}");
     let new_main = bald_test_support_macho::macho::sym_addr(&out, "_main");
     let new_setup = bald_test_support_macho::macho::sym_addr(&out, "_setup");
-    assert_ne!(
+    assert_eq!(
         (new_main, new_setup),
         (old_main, old_setup),
-        "nothing moved"
+        "public addresses moved"
     );
-    for (offset, target) in [(entry_of(&out), new_main), (init_of(&out), new_setup)] {
-        let at = BASE + offset;
-        let reached = if at == target {
-            Some(target)
-        } else {
-            branch_target(at, word_at(&out, offset))
-        };
+    let mut moved = 0;
+    for (offset, public) in [(entry_of(&out), new_main), (init_of(&out), new_setup)] {
         assert_eq!(
-            reached,
-            Some(target),
-            "{offset:#x} does not reach {target:#x}"
+            BASE + offset,
+            public,
+            "image metadata lost the public entry"
         );
+        if let Some(body) = branch_target(public, word_at(&out, public - BASE)) {
+            assert_ne!(body, public, "the function branches to itself");
+            moved += 1;
+        }
     }
-    // `main`'s old code past its thunk traps.
-    if old_main != new_main {
+    assert_ne!(moved, 0, "no function moved");
+    // A function may also grow into its section tail without a thunk.
+    if branch_target(old_main, word_at(&out, old_main - BASE)).is_some() {
         for at in (12..64).step_by(4) {
             assert_eq!(word_at(&out, old_main - BASE + at), 0, "old main + {at}");
         }
@@ -3092,7 +3092,7 @@ fn incremental_executable_weak_references_check_dependency_identity() {
 }
 
 #[test]
-fn x86_64_thunks_decline_assembler_resolved_self_addresses() {
+fn x86_64_self_addresses_pull_unchanged_consumers() {
     check_x86_64_self_addresses(false);
 }
 
@@ -3168,15 +3168,7 @@ fn check_x86_64_self_addresses(tail: bool) {
         assert!(link(false).1.contains("null-link"));
         t.compile(&compiler, "self.c", &body(160), &flags);
         let (_, stats) = link(false);
-        assert_eq!(patched(&stats), tail, "{stats}");
-        if !tail {
-            let reason = if addend.is_some_and(|value| value != 0) {
-                "displaced code reference"
-            } else {
-                "assembler-resolved address reference"
-            };
-            assert!(stats.contains(reason), "{stats}");
-        }
+        assert!(patched(&stats), "{stats}");
         // Full fallbacks can use the retained hot-object ordering. The audit
         // checks behavior against scratch rather than assuming identical layout.
         let (_, scratch_stats) = link(true);

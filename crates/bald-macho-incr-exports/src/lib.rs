@@ -36,7 +36,7 @@ type Terminal = (u64, u64);
 pub fn rewrite(request: &Request<'_>) -> Result<Option<Vec<u8>>, String> {
     let mini = request.mini;
     let no_weak = FxHashSet::default();
-    let collected = bald_macho_exports::collect(&ExportInputs {
+    let mut collected = bald_macho_exports::collect(&ExportInputs {
         objects: &mini.objects,
         placements: &mini.placements,
         sections: &mini.out_secs,
@@ -54,6 +54,16 @@ pub fn rewrite(request: &Request<'_>) -> Result<Option<Vec<u8>>, String> {
         mode: OutputMode::Dylib,
         base: request.base,
     });
+    let public = bald_macho_incr_refs::public_entries(
+        &mini.names,
+        mini.thunks.iter().map(|thunk| (thunk.name, thunk.at)),
+        request.aliases,
+    );
+    for export in &mut collected.exports {
+        if let Some(&at) = public.get(export.name) {
+            export.addr = at - request.base;
+        }
+    }
     let wanted: FxHashMap<&[u8], Terminal> = (collected.exports.iter())
         .map(|export| (export.name, terminal(export)))
         .collect();

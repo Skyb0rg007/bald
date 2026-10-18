@@ -142,6 +142,7 @@ pub fn next_state(
         }
         // A thunked function keeps its address, which the thunk holds.
         let thunk = mini.thunks.iter().find(|thunk| thunk.name == name);
+        flags &= !GlobalState::THUNK;
         if thunk.is_some() {
             flags |= GlobalState::THUNK;
         }

@@ -8,17 +8,21 @@ The localized patch limits work to changed objects and regenerated tables.
 
 Both arm64 and x86-64 use this path, including newly needed stub/GOT entries,
 archive edits and moved functions. Import lookup, relocation and jump encoding
-follow the image's architecture. A moved x86-64 function leaves a relative
-jump at its public address. An assembler-resolved RIP-relative address inside
-changed code has no relocation to redirect; a conservative scan declines those
-patches when functions need thunks, preserving function-pointer equality.
-The scan also declines addresses with addends outside the function's atom:
-without a relocation, the computed address cannot identify the original symbol.
-Relocations with nonzero symbol displacements also require the original code
-address: an entry jump cannot preserve `function+8`. The state records this
-constraint, including references introduced by a later patch. Moving such a
-function, or adding a displaced reference to an existing entry thunk, links in
-full. Zero-displacement calls and function pointers retain incremental moves.
+follow the image's architecture. A moved function normally leaves a jump at its public address.
+When an assembler-resolved x86 RIP-relative address or a nonzero symbol
+displacement needs the physical body instead, the patch pulls in the source
+objects that refer to the moved names and re-relocates those consumers. The public
+names then follow their bodies. The conservative scan never rewrites bytes on the
+assumption that they are instructions, and arbitrary address addends are preserved
+by the assembler's own output. GOT cells, entry commands and synthetic initializer
+offsets are retargeted by exact symbol identity; aliases may separate.
+
+Dependencies expand monotonically without an arbitrary round cap. Each expansion
+is checked against the existing patch cost policy; an expensive closure can still
+intentionally link in full. Independent weak/flat coalescing restrictions apply.
+Active thunks remain the public symbol/export addresses, while unwind, debug and
+function-start metadata describe physical code. Retiring a thunk replaces all
+recorded source consumers and clears its state flag.
 
 Without `--incremental`, a relink can still patch edits that keep every
 section's size, symbols and relocations (see `bald-macho-patch`): those

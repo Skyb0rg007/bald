@@ -198,19 +198,24 @@ pub fn rebuild(
             })
             .collect::<Result<_, String>>()?
     };
-    // An absolute name the changed objects defined, which no address
-    // places, goes by name: they write it again if they still define it.
+    // Absolute definitions and public thunks can lie outside their object's
+    // physical atom ranges. Replace their old symbols by name as well.
     let mut absolute: FxHashSet<&[u8]> = (mini.old.iter().chain(&mini.removed))
         .flat_map(|&object| state.defines(object))
         .map(|index| state.global_at(index))
-        .filter(|global| global.flags & bald_macho_incr_state::GlobalState::ABSOLUTE != 0)
+        .filter(|global| {
+            global.flags
+                & (bald_macho_incr_state::GlobalState::ABSOLUTE
+                    | bald_macho_incr_state::GlobalState::THUNK)
+                != 0
+        })
         .map(|global| global.name.as_bytes())
         .collect();
     bald_macho_aliases::expand_names(&mut absolute, options.aliases);
     let stale = |symbol: &Nlist64, overlay: &mut Overlay<'_>| -> Result<bool, String> {
         Ok(match symbol.n_type & N_TYPE {
-            N_SECT => in_old(symbol.n_value),
-            N_ABS
+            N_SECT if in_old(symbol.n_value) => true,
+            N_ABS | N_SECT
                 if !absolute.is_empty()
                     && symbol.n_type & (bald_macho_types::N_EXT | bald_macho_types::N_PEXT)
                         != 0 =>
@@ -330,14 +335,37 @@ pub fn rebuild(
             .collect::<Result<_, _>>()
             .map_err(|error| error.to_string())?
     };
+    let public = bald_macho_incr_refs::public_entries(
+        &mini.names,
+        mini.thunks.iter().map(|thunk| (thunk.name, thunk.at)),
+        options.aliases,
+    );
+    let retarget = |name: &[u8], symbol: &mut Nlist64| {
+        if let Some(&at) = public.get(name) {
+            symbol.n_value = at;
+            if let Some(section) = image
+                .sections
+                .iter()
+                .find(|section| section.addr <= at && at < section.addr + section.size)
+            {
+                symbol.n_sect = section.number;
+            }
+        }
+    };
     for built in built {
-        alias_targets.extend(built.alias_targets);
+        alias_targets.extend(built.alias_targets.into_iter().map(|(name, mut symbol)| {
+            retarget(&name, &mut symbol);
+            (name, symbol)
+        }));
         for (target, entries) in [
             (&mut new_maps, built.debug_map),
             (&mut new_locals, built.locals),
             (&mut defined, built.defined),
         ] {
             for (name, mut symbol) in entries {
+                if symbol.n_type & bald_macho_types::N_TYPE == bald_macho_types::N_SECT {
+                    retarget(&name, &mut symbol);
+                }
                 symbol.n_strx = intern(name);
                 target.push(symbol);
             }

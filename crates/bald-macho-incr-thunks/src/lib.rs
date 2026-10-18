@@ -32,9 +32,6 @@ pub fn redirect(
     buffer: &mut [u8],
     file_offset: &dyn Fn(usize, usize) -> Option<usize>,
 ) -> Result<(), String> {
-    if mini.arch == bald_macho_core::Arch::X86_64 {
-        reject_implicit_addresses(mini)?;
-    }
     let thunked: FxHashMap<_, u64> = (mini.thunks.iter())
         .map(|thunk| (thunk.name, thunk.at))
         .collect();
@@ -187,41 +184,6 @@ pub fn redirect(
                 }
                 _ => {}
             }
-        }
-    }
-    Ok(())
-}
-
-/// An assembler can resolve `lea function(%rip), reg` inside the same
-/// atom, leaving no relocation. Moving that atom preserves the displacement
-/// to its body, but pointers held elsewhere still name its public thunk.
-/// The expression can include an arbitrary addend, so a target outside the
-/// atom cannot prove that the address is unrelated to a thunked function.
-/// Without an instruction decoder we cannot rewrite those fields safely.
-/// Scan conservatively: false positives only decline a patch, never edit
-/// bytes which might be an immediate or inline data rather than an opcode.
-fn reject_implicit_addresses(mini: &Mini) -> Result<(), String> {
-    for &(object_index, atom_index, _) in &mini.placed {
-        let object = &mini.objects[object_index];
-        let atom = &object.sections[atom_index];
-        if atom.flags & bald_macho_types::S_ATTR_PURE_INSTRUCTIONS == 0 {
-            continue;
-        }
-        let bytes = object.section_bytes(atom);
-        for (offset, field) in bytes.windows(6).enumerate() {
-            if field[0] != 0x8d || field[1] & 0xc7 != 0x05 {
-                continue;
-            }
-            if atom
-                .relocs
-                .iter()
-                .any(|r| r.r_address as usize == offset + 2)
-            {
-                continue;
-            }
-            return Err(
-                "a moved x86-64 function has an assembler-resolved address reference".into(),
-            );
         }
     }
     Ok(())

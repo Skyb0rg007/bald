@@ -278,6 +278,8 @@ fn link_inner(
                                 overrides: &macho_args.dylib_files,
                             },
                             held: &held,
+                            entry,
+                            init,
                         },
                         &changes,
                         &mut |name| timer.phase(name),

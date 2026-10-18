@@ -645,15 +645,9 @@ pub fn prepare(
             .get(AtomId::from_indices_unchecked(oi, si))
             .is_some()
     });
-    for &name in &interior {
-        if global_of(name).is_some_and(|g| g.flags & GlobalState::THUNK != 0) {
-            return fail(format!(
-                "{} has a displaced reference to an entry thunk",
-                text(name)
-            ));
-        }
-    }
     let mut thunks = Vec::new();
+    let mut body_users = FxHashSet::default();
+    let mut implicit = vec![None; objects.len()];
     for (&name, &def) in &globals {
         let Def::Section { obj, sect, .. } = def else {
             continue;
@@ -673,9 +667,22 @@ pub fn prepare(
         if !held || addr == global.addr || global.addr == 0 {
             continue;
         }
-        if global.flags & GlobalState::INTERIOR != 0 || interior.contains(&name) {
+        let body_address = global.flags & GlobalState::INTERIOR != 0
+            || interior.contains(&name)
+            || (arch == bald_macho_core::Arch::X86_64
+                && *implicit[obj.index()].get_or_insert_with(|| {
+                    bald_macho_incr_refs::implicit_addresses(&objects[obj.index()])
+                }));
+        if body_address {
+            if used(index) {
+                body_users.insert(index);
+                continue;
+            }
+            if !exported_weak {
+                continue;
+            }
             return fail(format!(
-                "{} has a displaced code reference that an entry thunk cannot preserve",
+                "{} has a displaced address held by image metadata",
                 global.name
             ));
         }
@@ -703,6 +710,16 @@ pub fn prepare(
             name,
             at: global.addr,
             target: addr,
+        });
+    }
+    if !body_users.is_empty() {
+        let pull = bald_macho_incr_refs::consumers(state, &old_set, &body_users);
+        if pull.is_empty() {
+            return fail("a moved body's consumers are absent from the reference ledger");
+        }
+        return Err(Refusal::More {
+            pull,
+            imports: Vec::new(),
         });
     }
     // Functions closer than a thunk apart cannot both keep theirs.

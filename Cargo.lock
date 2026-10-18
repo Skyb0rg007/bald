@@ -4720,6 +4720,7 @@ dependencies = [
  "bald-input-name",
  "bald-macho-core",
  "bald-macho-ids",
+ "bald-macho-incr-body",
  "bald-macho-incr-changed",
  "bald-macho-incr-exports",
  "bald-macho-incr-image",
@@ -4740,6 +4741,21 @@ dependencies = [
  "bald-relink-reason",
  "memmap2",
  "rayon",
+ "rustc-hash",
+]
+
+[[package]]
+name = "bald-macho-incr-body"
+version = "0.1.0"
+dependencies = [
+ "bald-binary-read",
+ "bald-macho-core",
+ "bald-macho-incr-image",
+ "bald-macho-incr-place",
+ "bald-macho-incr-state",
+ "bald-macho-incr-tables",
+ "bald-macho-reloc-target",
+ "bald-macho-types",
  "rustc-hash",
 ]
 
@@ -4788,6 +4804,7 @@ dependencies = [
  "bald-macho-dyld",
  "bald-macho-exports",
  "bald-macho-incr-place",
+ "bald-macho-incr-refs",
  "bald-macho-incr-state",
  "rustc-hash",
 ]
@@ -4833,6 +4850,7 @@ dependencies = [
  "bald-macho-ids",
  "bald-macho-incr-image",
  "bald-macho-incr-place",
+ "bald-macho-incr-refs",
  "bald-macho-incr-slots",
  "bald-macho-incr-state",
  "bald-macho-linkedit",

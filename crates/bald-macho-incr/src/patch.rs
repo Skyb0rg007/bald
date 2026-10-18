@@ -27,6 +27,8 @@ pub struct PatchRequest<'a, 'link, 'cache> {
     /// Names whose address the image's own tables hold: its entry point
     /// and `-init` function.
     pub held: &'a [&'a str],
+    pub entry: Option<&'a str>,
+    pub init: Option<&'a str>,
 }
 
 /// `phase` names each finished stage, for `--stats`.
@@ -98,6 +100,7 @@ pub fn patch(
             ),
         ));
     }
+    let mut costed_objects = changed.len();
     // The changed objects' old atoms and the symbol table are read later:
     // have the system fetch them meanwhile.
     let mut ahead: Vec<(u64, u64)> = (changed.iter())
@@ -147,10 +150,26 @@ pub fn patch(
         changed.extend(loaded);
     }
     let mut parsed = Some(parsed);
-    let mut rounds = 0;
+
     let mut flat_providers = rustc_hash::FxHashMap::default();
     let mut new_imports = rustc_hash::FxHashMap::default();
     let mut mini = loop {
+        if changed.len() != costed_objects {
+            let changed_bytes: u64 = changed.iter().map(|object| object.data.len() as u64).sum();
+            if !bald_performance_policy::macho::PRODUCTION
+                .incremental_patch_pays(changed_bytes, state.object_bytes)
+            {
+                return Err(bald_relink_reason::Decline::new(
+                    bald_relink_reason::Kind::Performance,
+                    format!(
+                        "the dependency closure changes {changed_bytes} of {} object bytes, more than a patch pays for",
+                        state.object_bytes
+                    ),
+                ));
+            }
+            costed_objects = changed.len();
+        }
+        let before = (changed.len(), new_imports.len());
         let objects = match parsed.take() {
             Some(objects) => objects,
             None => bald_macho_incr_place::place::parse(&changed).map_err(refusal)?,
@@ -169,10 +188,6 @@ pub fn patch(
             Ok(mini) => break mini,
             Err(bald_macho_incr_place::place::Refusal::Fail(reason)) => return Err(reason),
             Err(bald_macho_incr_place::place::Refusal::More { pull, mut imports }) => {
-                rounds += 1;
-                if rounds > 4 {
-                    return Err("the changed objects keep needing more".into());
-                }
                 // A member an archive gained is selected by what it defines.
                 for candidate in &mut candidates {
                     if candidate.object.index != usize::MAX
@@ -255,6 +270,9 @@ pub fn patch(
                     &pull,
                     &renamed,
                 )?);
+                if (changed.len(), new_imports.len()) == before {
+                    return Err("the dependency closure made no progress".into());
+                }
             }
         }
     };
@@ -339,6 +357,22 @@ pub fn patch(
     phase("patch-place");
     let mut relocated = bald_macho_incr_tables::relocate::relocate(&mini, &image)?;
     let (writes, fixups) = bald_macho_incr_imports::contents(&slots, &image)?;
+    let replaced_fixups = bald_macho_incr_body::repair(
+        &mini,
+        &state,
+        &image,
+        &file,
+        &mut relocated,
+        request.entry,
+        request.init,
+    )?;
+    let fixup_ranges = if replaced_fixups.is_empty() {
+        std::borrow::Cow::Borrowed(&mini.old_ranges)
+    } else {
+        let mut ranges = mini.old_ranges.clone();
+        ranges.extend(replaced_fixups);
+        std::borrow::Cow::Owned(ranges)
+    };
     relocated.writes.extend(writes);
     relocated.fixups.extend(fixups);
     relocated.fixups.sort_unstable_by_key(|&(at, _)| at);
@@ -416,7 +450,7 @@ pub fn patch(
                 &image,
                 &read(info.rebase)?,
                 &read(info.bind)?,
-                &mini.old_ranges,
+                &fixup_ranges,
                 &relocated.fixups,
             )?;
             bald_macho_incr_linkedit::linkedit::Dyld::Classic { rebase, bind }
@@ -432,7 +466,7 @@ pub fn patch(
                 &mut chained,
                 &image,
                 &mut overlay,
-                &mini.old_ranges,
+                &fixup_ranges,
                 &relocated.fixups,
             )?;
             bald_macho_incr_linkedit::linkedit::Dyld::Chained(chained)
