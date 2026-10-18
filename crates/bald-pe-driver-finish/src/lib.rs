@@ -1,6 +1,7 @@
 use bald_pe_driver_directives as directives;
 use bald_pe_driver_relink::relink;
 use bald_pe_driver_types::LinkRequest;
+use bald_pe_incr_files as relink_files;
 use bald_pe_resources::resources;
 
 use anyhow::{Context, Result, ensure};
@@ -168,10 +169,8 @@ pub fn finish<'link>(
         objects.push(coff::CoffObject::parse("<resources>", data)?);
     }
     // Spare initializer-table entries a patch may give a new static
-    // initializer: null entries, which the CRT's table walk skips. Patches
-    // know no 32-bit image (see below).
+    // initializer: null entries, which the CRT's table walk skips.
     let spare_data = (incremental
-        && !i386
         && objects.iter().any(|object| {
             (0..object.sections.len()).any(|si| object.section_name_at(si).starts_with(b".CRT$XC"))
         }))
@@ -244,7 +243,7 @@ pub fn finish<'link>(
                     bald_input_name::stable_input_name(&path.display().to_string()).into_owned()
                 })
                 .collect();
-            let hot = relink::hot_objects(input_context);
+            let hot = relink_files::hot_objects(input_context);
             // Every loose object recorded in detail, with growth slots, costs
             // tens of KiB of state and image each: Chromium links 20,000.
             // Past a few thousand only the objects recent patches changed
@@ -261,7 +260,7 @@ pub fn finish<'link>(
         }),
         incremental_archives: archive_receiver.map(std::sync::Mutex::new),
         incremental_reserve_scales: if incremental {
-            relink::reserve_scales(input_context)
+            relink_files::reserve_scales(input_context)
         } else {
             Vec::new()
         },
@@ -482,7 +481,7 @@ pub fn finish<'link>(
             }
         }
     }
-    relink::forget_state(input_context);
+    relink_files::forget_state(input_context);
     let linked = std::thread::scope(|scope| -> Result<_> {
         if let Some(sender) = archive_sender {
             let (paths, datas, delay_load) = (&paths, &datas, &pe_args.delay_load);
@@ -605,13 +604,24 @@ pub fn finish<'link>(
     if let Some(digests) = bald_input_cache_state::output_digests(input_context.cache_read()) {
         digests.note_written(output, &[&linked.image]);
     }
-    if let Some(bytes) = &linked.incremental_state
-        && let Err(why) = relink::save_state(input_context, bytes, linked.incremental_uses.as_ref())
-    {
-        diagnostics.warn(format_args!("{why}"));
-    }
+    let packed = linked.incremental_state.as_deref().is_some_and(|bytes| {
+        match relink_files::save_state(
+            input_context,
+            bytes,
+            linked.incremental_uses.as_ref(),
+            linked.incremental.as_deref(),
+        ) {
+            Ok(packed) => packed,
+            Err(why) => {
+                diagnostics.warn(format_args!("{why}"));
+                false
+            }
+        }
+    });
     if let Some(bytes) = &linked.incremental {
-        relink::save_patch(input_context, bytes);
+        if !packed {
+            relink_files::save_patch(input_context, bytes);
+        }
         // Once committed, keep the outputs for a relink after rustc deletes them.
         if let Some(cache) = input_context.cache_read().cache_path() {
             let (output, pdb, cache) = (
@@ -630,13 +640,14 @@ pub fn finish<'link>(
 /// `.CRT$XCU`, before the table's end), of 32 null entries.
 fn spare_initializers(machine: u16) -> Vec<u8> {
     const ENTRIES: u32 = 32;
-    let raw = ENTRIES * 8;
+    let i386 = machine == bald_coff_types::IMAGE_FILE_MACHINE_I386;
+    let raw = ENTRIES * if i386 { 4 } else { 8 };
     let mut out = Vec::new();
     out.extend_from_slice(&machine.to_le_bytes());
     out.extend_from_slice(&1u16.to_le_bytes());
     out.extend_from_slice(&0u32.to_le_bytes());
     out.extend_from_slice(&(60 + raw).to_le_bytes());
-    out.extend_from_slice(&0u32.to_le_bytes());
+    out.extend_from_slice(&u32::from(i386).to_le_bytes());
     out.extend_from_slice(&0u16.to_le_bytes());
     out.extend_from_slice(&0u16.to_le_bytes());
     out.extend_from_slice(b".CRT$XCV");
@@ -644,9 +655,16 @@ fn spare_initializers(machine: u16) -> Vec<u8> {
         out.extend_from_slice(&value.to_le_bytes());
     }
     out.extend_from_slice(&0u32.to_le_bytes());
-    // Initialized read-only data, 8-byte aligned.
-    out.extend_from_slice(&0x4040_0040u32.to_le_bytes());
+    // Initialized read-only pointer cells, aligned to their word size.
+    out.extend_from_slice(&(if i386 { 0x4030_0040u32 } else { 0x4040_0040 }).to_le_bytes());
     out.resize(out.len() + raw as usize, 0);
+    if i386 {
+        out.extend_from_slice(b"@feat.00");
+        out.extend_from_slice(&1u32.to_le_bytes());
+        out.extend_from_slice(&0xffffu16.to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out.extend_from_slice(&[3, 0]);
+    }
     out.extend_from_slice(&4u32.to_le_bytes());
     out
 }

@@ -135,10 +135,9 @@ pub fn linker_stream(
         }
     }
     if let Some(headers) = headers {
-        ensure!(
-            seen == 0 || seen >= headers.len() / 40,
-            "the image gained a section"
-        );
+        new.extend(bald_pdb_incremental_edits::sections::added_sections(
+            headers, seen,
+        )?);
     }
     for group in groups {
         merge_group(&mut new, group)?;

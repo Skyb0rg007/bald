@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-pe-incr-sections = { path = "../bald-pe-incr-sections" }
 bald-relink-reason = { path = "../bald-relink-reason" }
 bald-pe-incr-refs = { path = "../bald-pe-incr-refs" }
 bald-pdb-uses = { path = "../bald-pdb-uses" }

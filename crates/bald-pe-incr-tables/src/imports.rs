@@ -30,7 +30,8 @@ pub fn descriptors(directory: &[u8]) -> &[u8] {
 }
 
 /// Lay out the directory at `rva`, keeping `existing` descriptors first.
-pub fn directory(existing: &[u8], added: &[Added<'_>], rva: u64) -> Option<Directory> {
+pub fn directory(existing: &[u8], added: &[Added<'_>], rva: u64, pe32: bool) -> Option<Directory> {
+    let width = if pe32 { 4 } else { 8 };
     let mut dlls: Vec<&str> = Vec::new();
     for import in added {
         if !dlls.contains(&import.dll) {
@@ -38,16 +39,16 @@ pub fn directory(existing: &[u8], added: &[Added<'_>], rva: u64) -> Option<Direc
         }
     }
     let size = existing.len() + (dlls.len() + 1) * 20;
-    let mut bytes = vec![0; size.next_multiple_of(8)];
+    let mut bytes = vec![0; size.next_multiple_of(width)];
     bytes[..existing.len()].copy_from_slice(existing);
     let mut slots = vec![0; added.len()];
-    // Lookup and address tables first, 8-byte entries each with a null end.
+    // Lookup and address tables first, pointer-sized entries with a null end.
     let mut tables = Vec::new();
     for dll in &dlls {
         let entries = added.iter().filter(|i| i.dll == *dll).count();
         let lookup = bytes.len();
-        bytes.resize(lookup + (entries + 1) * 16, 0);
-        tables.push((lookup, lookup + (entries + 1) * 8));
+        bytes.resize(lookup + (entries + 1) * width * 2, 0);
+        tables.push((lookup, lookup + (entries + 1) * width));
     }
     // Hint/name entries and DLL names.
     let at = |offset: usize| u32::try_from(rva + offset as u64).ok();
@@ -64,13 +65,13 @@ pub fn directory(existing: &[u8], added: &[Added<'_>], rva: u64) -> Option<Direc
                     bytes.push(0);
                     u64::from(at(hint_name)?)
                 }
-                None => 1 << 63 | u64::from(import.hint),
+                None => 1 << (width * 8 - 1) | u64::from(import.hint),
             };
             for table in [lookup, address] {
-                bytes[table + entry * 8..table + entry * 8 + 8]
-                    .copy_from_slice(&value.to_le_bytes());
+                bytes[table + entry * width..table + entry * width + width]
+                    .copy_from_slice(&value.to_le_bytes()[..width]);
             }
-            slots[i] = rva + (address + entry * 8) as u64;
+            slots[i] = rva + (address + entry * width) as u64;
         }
         let name = bytes.len();
         bytes.extend_from_slice(dll.as_bytes());
@@ -111,7 +112,7 @@ mod tests {
                 hint: 6,
             },
         ];
-        let d = directory(&existing, &added, 0x1000).unwrap();
+        let d = directory(&existing, &added, 0x1000, false).unwrap();
         assert_eq!(d.size, 80);
         assert_eq!(&d.bytes[..20], &existing);
         assert!(d.bytes[60..80].iter().all(|&b| b == 0));

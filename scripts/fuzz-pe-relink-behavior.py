@@ -593,6 +593,8 @@ class Session:
             compiler = "clang++" if name.endswith(".cpp") else "clang"
             command = [compiler, f"--target={self.arch['triple']}", "-c", "-fno-builtin", opt,
                        "-I", self.root / "src", self.root / "src" / name, "-o", obj]
+            if self.args.debug:
+                command += ["-g", "-gcodeview"]
             if compiler == "clang++":
                 command[3:3] = ["-fno-exceptions", "-fno-rtti", "-fno-threadsafe-statics"]
             if self.run(command).returncode:
@@ -622,6 +624,8 @@ class Session:
             env["BALD_INTERNAL_TEST_PE_REPLACE"] = "0"
         command = [self.args.bald, "--no-fork", "--stats", "/incremental", "/entry:entry",
                    "/subsystem:console", "/nodefaultlib", f"/out:{out / 'prog.exe'}"]
+        if self.args.debug:
+            command += ["/debug:full", "/pdbaltpath:prog.pdb", f"/pdb:{out / 'prog.pdb'}"]
         command += self.objects()
         command += [self.root / "aux" / "kernel32.lib", self.root / "aux" / "msvcrt.lib"]
         result = self.run(command, env)
@@ -653,6 +657,11 @@ class Session:
                     f"incremental: {live_err[-2000:]}\nscratch: {scratch_err[-2000:]}")
         self.verdicts[verdict] = self.verdicts.get(verdict, 0) + 1
         live, scratch = self.root / "live" / "prog.exe", self.root / "scratch" / "prog.exe"
+        if self.args.debug:
+            for path in (live, scratch):
+                result = self.run(["llvm-pdbutil", "dump", "-summary", "-section-headers", "-symbols", str(path.with_suffix(".pdb"))])
+                if result.returncode:
+                    return f"PDB after a {verdict} link is unreadable: {result.stderr}"
         expected = self.behaviour(scratch)
         if expected["fault"]:
             return f"the scratch link faults (a generator or emulator gap): {expected['fault']}"
@@ -778,6 +787,7 @@ def main():
     parser.add_argument("--seconds", type=float, default=None, help="start no seed after this long")
     parser.add_argument("--work", type=Path, default=None, help="working directory (default: a new temporary one)")
     parser.add_argument("--keep", action="store_true", help="keep every seed's directory")
+    parser.add_argument("--debug", action="store_true", help="compile CodeView, update PDBs and validate them with llvm-pdbutil")
     parser.add_argument("--max-insns", type=int, default=20_000_000)
     args = parser.parse_args()
     for tool in ("clang", "clang++", "llvm-dlltool"):

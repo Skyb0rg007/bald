@@ -1,0 +1,17 @@
+[package]
+name = "bald-pe-incr-files"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bald-input-cache-io = { path = "../bald-input-cache-io" }
+bald-pe-incr-container = { path = "../bald-pe-incr-container" }
+bald-input-cache-state = { path = "../bald-input-cache-state" }
+bald-input-load = { path = "../bald-input-load" }
+bald-output-retain = { path = "../bald-output-retain" }
+bald-pe-relink-artifact = { path = "../bald-pe-relink-artifact" }
+bald-pe-relink-warnings = { path = "../bald-pe-relink-warnings" }
+rustc-hash.workspace = true
+
+[lints]
+workspace = true

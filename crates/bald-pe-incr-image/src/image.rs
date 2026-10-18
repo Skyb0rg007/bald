@@ -17,7 +17,11 @@ fn hash(bytes: &[u8]) -> u128 {
 
 /// Each chunk's hash, for `digest_of` and `Image::digest`.
 pub fn chunk_hashes(bytes: &[u8]) -> Vec<u128> {
-    bytes.par_chunks(CHUNK).map(hash).collect()
+    if bytes.len() <= CHUNK {
+        bytes.chunks(CHUNK).map(hash).collect()
+    } else {
+        bytes.par_chunks(CHUNK).map(hash).collect()
+    }
 }
 
 /// An image's digest from its length and chunk hashes: what binds a
@@ -153,31 +157,63 @@ impl<'a> Image<'a> {
         self.len = len;
     }
 
+    /// Writes that restored the original page need neither hashing nor I/O.
+    pub fn discard_unchanged_pages(&mut self) {
+        let (base, len) = (self.base, self.len);
+        self.pages.retain(|&index, page| {
+            let start = index * PAGE;
+            let end = (start + PAGE).min(len);
+            base.get(start..end) != Some(&page[..end - start])
+        });
+    }
+
+    /// Hash disjoint base spans and changed pages without copying a whole
+    /// digest chunk into a temporary allocation for a small edit.
+    fn patched_chunk_hash(&self, start: usize, end: usize) -> u128 {
+        let mut hasher =
+            twox_hash::xxhash3_128::RawHasher::new(twox_hash::xxhash3_128::SecretBuffer::default());
+        let mut at = start;
+        for (&index, page) in self.pages.range(start / PAGE..end.div_ceil(PAGE)) {
+            let from = (index * PAGE).max(start);
+            if at < from {
+                hasher.write(&self.base[at..from]);
+            }
+            let limit = ((index + 1) * PAGE).min(end);
+            hasher.write(&page[from - index * PAGE..limit - index * PAGE]);
+            at = limit;
+        }
+        if at < end {
+            hasher.write(&self.base[at..end]);
+        }
+        hasher.finish_128()
+    }
+
     /// The patched image's digest (`digest_of`), given the unpatched
     /// file's chunk hashes: only chunks the patch changed are read.
     pub fn digest(&self, base_chunks: &[u128]) -> [u8; 16] {
         let count = self.len.div_ceil(CHUNK);
-        let chunks: Vec<u128> = (0..count)
-            .into_par_iter()
-            .map(|index| {
-                let start = index * CHUNK;
-                let end = (start + CHUNK).min(self.len);
-                let same_extent = end <= self.base.len()
-                    && (start + CHUNK).min(self.base.len()) == end
-                    && base_chunks.len() > index;
-                let untouched = self
-                    .pages
-                    .range(start / PAGE..end.div_ceil(PAGE))
-                    .next()
-                    .is_none();
-                if same_extent && untouched {
-                    base_chunks[index]
-                } else {
-                    self.read(start, end - start)
-                        .map_or(0, |bytes| hash(&bytes))
-                }
-            })
-            .collect();
+        let chunk = |index: usize| {
+            let start = index * CHUNK;
+            let end = (start + CHUNK).min(self.len);
+            let same_extent = end <= self.base.len()
+                && (start + CHUNK).min(self.base.len()) == end
+                && base_chunks.len() > index;
+            let untouched = self
+                .pages
+                .range(start / PAGE..end.div_ceil(PAGE))
+                .next()
+                .is_none();
+            if same_extent && untouched {
+                base_chunks[index]
+            } else {
+                self.patched_chunk_hash(start, end)
+            }
+        };
+        let chunks: Vec<u128> = if count <= 1 {
+            (0..count).map(chunk).collect()
+        } else {
+            (0..count).into_par_iter().map(chunk).collect()
+        };
         digest_of(self.len, &chunks)
     }
 
@@ -232,6 +268,42 @@ mod tests {
         expected[4090..4100].fill(0xaa);
         expected[10_000..10_003].fill(0xbb);
         assert_eq!(out, expected);
+    }
+
+    #[test]
+    fn small_and_boundary_chunks_match_the_patched_file() {
+        for len in [0, 1, 17, 239, 240, 241, 4095, 4096, 4097, CHUNK - 1, CHUNK] {
+            let base: Vec<u8> = (0..len).map(|i| i.wrapping_mul(71) as u8).collect();
+            let hashes = chunk_hashes(&base);
+            assert_eq!(
+                hashes,
+                base.chunks(CHUNK).map(super::hash).collect::<Vec<_>>()
+            );
+            let mut image = Image::new(&base);
+            let mut expected = base.clone();
+            if len != 0 {
+                image.write(len / 2, &[17]).unwrap();
+                expected[len / 2] = 17;
+            }
+            assert_eq!(image.digest(&hashes), digest(&expected), "length {len}");
+        }
+    }
+
+    #[test]
+    fn restored_pages_do_not_produce_writes() {
+        let base = vec![17; 20_000];
+        let mut image = Image::new(&base);
+        image.write(10, &[99; 3]).unwrap();
+        image.write(10, &base[10..13]).unwrap();
+        image.write(8192, &[22; 3]).unwrap();
+        image.discard_unchanged_pages();
+        let mut expected = base.clone();
+        expected[8192..8195].fill(22);
+        assert_eq!(image.digest(&chunk_hashes(&base)), digest(&expected));
+        let (writes, len) = image.into_writes();
+        assert_eq!(len, base.len());
+        assert_eq!(writes.len(), 1);
+        assert_eq!(writes[0].0, 8192);
     }
 
     #[test]

@@ -736,6 +736,7 @@ impl State {
     }
 
     pub fn decode(bytes: &[u8]) -> Option<State> {
+        let (bytes, prefix) = bald_pe_incr_container::payload(bytes)?;
         let body = bytes.strip_prefix(MAGIC)?;
         let len = usize::try_from(u64::from_le_bytes(body.get(..8)?.try_into().ok()?)).ok()?;
         let mut fixed = Cursor::new(body.get(8..8usize.checked_add(len)?)?);
@@ -967,7 +968,7 @@ impl State {
             spare_used,
             moved: Default::default(),
             vacated: Vec::new(),
-            rest_at,
+            rest_at: rest_at + prefix,
             rest_capacity: bytes.len() - rest_at,
             stand_ins,
             kept_aliases,

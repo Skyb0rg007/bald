@@ -14,7 +14,7 @@ pub fn rewrite(
     image: &mut image::Image<'_>,
     removed: &[(u64, u64)],
     added: &[(u64, u16)],
-) -> Result<(), String> {
+) -> Result<(), bald_relink_reason::Decline> {
     let (rva, size) = headers
         .directory(image.base(), DIRECTORY_BASERELOC)
         .ok_or("unreadable headers")?;
@@ -22,7 +22,13 @@ pub fn rewrite(
         return if added.is_empty() {
             Ok(())
         } else {
-            Err("the image has no base relocations".into())
+            if let Some(section) = headers.sections.iter().find(|s| &s.name == b".reloc\0\0") {
+                let table = tables::rebuild_relocs(&[], &[], added)
+                    .ok_or("cannot encode base relocations")?;
+                crate::new_relocs::bounded(headers, section, image, &table)
+            } else {
+                crate::new_relocs::create(headers, image, added).map_err(Into::into)
+            }
         };
     }
     let section = headers
@@ -34,9 +40,6 @@ pub fn rewrite(
         .sections
         .iter()
         .all(|s| s.rva <= section.rva && s.raw_offset <= section.raw_offset);
-    if !last {
-        return Err("the base relocations are not the image's last section".into());
-    }
     let start = section.raw_offset as usize;
     let old = image
         .read(start, size as usize)
@@ -44,6 +47,9 @@ pub fn rewrite(
     let sites = tables::parse_relocs(&old).ok_or("the base relocations are malformed")?;
     let table =
         tables::rebuild_relocs(&sites, removed, added).ok_or("cannot encode base relocations")?;
+    if !last {
+        return crate::new_relocs::bounded(headers, section, image, &table);
+    }
     // `.reloc` counts towards the initialized data, by its file size.
     let initialized_at = headers.optional + 8;
     let initialized = |image: &image::Image<'_>| -> Result<u32, String> {
@@ -55,8 +61,8 @@ pub fn rewrite(
     let others = initialized(image)?.saturating_sub(section.raw_size);
     if table.is_empty() {
         // No base relocations left: a full link writes no `.reloc` at all,
-        // and no directory for it. A later patch that needs one links in
-        // full.
+        // and no directory for it. The spare header remains available to
+        // a later patch that adds its first base relocation again.
         let coff_sections_at = headers.optional - 18;
         let count = u16::try_from(headers.sections.len() - 1).map_err(|_| "too many sections")?;
         image.write(coff_sections_at, &count.to_le_bytes())?;

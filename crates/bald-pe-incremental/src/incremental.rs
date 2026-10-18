@@ -5,14 +5,15 @@ use bald_cache_codec::{Cursor, write_blob as blob, write_usize as put};
 use bald_coff::CoffObject;
 use bald_coff_archive::ShortImport;
 use bald_coff_types::{
-    IMAGE_COMDAT_SELECT_ANY, IMAGE_SCN_CNT_CODE, IMAGE_SCN_CNT_UNINITIALIZED_DATA,
-    IMAGE_SCN_MEM_DISCARDABLE,
+    IMAGE_COMDAT_SELECT_ANY, IMAGE_COMDAT_SELECT_NODUPLICATES, IMAGE_SCN_CNT_CODE,
+    IMAGE_SCN_CNT_UNINITIALIZED_DATA, IMAGE_SCN_MEM_DISCARDABLE,
 };
 use bald_pe_incremental_debug as advanced;
+use bald_pe_incremental_proof::{DebugSlot, Slot, shape, write_slot};
 use bald_pe_write_plan::{GuidHash, coff_content_digest};
 use bald_pe_write_prepare::Prepared;
 use std::collections::BTreeMap;
-const MAGIC: &[u8; 8] = b"BPEPTCH2";
+const MAGIC: &[u8; 8] = b"BPEPTCH3";
 fn hash(bytes: &[u8]) -> u128 {
     twox_hash::XxHash3_128::oneshot_with_seed(0, bytes)
 }
@@ -37,112 +38,6 @@ fn seal(mut bytes: Vec<u8>) -> Vec<u8> {
     let digest = hash(&bytes[24..]);
     bytes[8..24].copy_from_slice(&digest.to_le_bytes());
     bytes
-}
-#[derive(Clone)]
-struct Slot {
-    section: usize,
-    output: usize,
-    len: usize,
-    capacity: usize,
-    fill: u32,
-    windows: Vec<(usize, usize)>,
-    /// The section's data CRC in the PDB, and where the DBI stream keeps
-    /// it (`bald_pdb_dbi::crc_positions`; 0 for none).
-    crc: u32,
-    crc_at: [usize; 2],
-}
-struct DebugSlot {
-    range: bald_pdb_model::C13Patch,
-    digest: [u8; 16],
-}
-fn shape(object: &CoffObject<'_>, slots: &[Slot], debug: &[DebugSlot]) -> Option<[u8; 16]> {
-    let mut proof = Vec::new();
-    let mut by_section = vec![None; object.sections.len()];
-    for slot in slots {
-        let entry = by_section.get_mut(slot.section)?;
-        if entry.replace(slot).is_some() {
-            return None;
-        }
-    }
-    let mut debug_sections = vec![Vec::new(); object.sections.len()];
-    for slot in debug {
-        debug_sections
-            .get_mut(slot.range.section)?
-            .push(&slot.range);
-    }
-    for ranges in &mut debug_sections {
-        ranges.sort_unstable_by_key(|r| r.input);
-    }
-    advanced::prove_header(&mut proof, object);
-    for (si, sh) in object.sections.iter().enumerate() {
-        blob(&mut proof, object.section_name_at(si));
-        let slot = by_section[si];
-        let bytes = object.section_data(sh);
-        let size = if let Some(slot) = slot {
-            if bald_pe_write_plan::incremental_slot(object, si) as usize != slot.capacity {
-                return None;
-            }
-            for &(a, b) in &slot.windows {
-                proof.extend_from_slice(&hash(bytes.get(a..b)?).to_le_bytes());
-            }
-            slot.capacity
-        } else {
-            let ranges = &debug_sections[si];
-            let mut at = 0;
-            for range in ranges {
-                if object.section_name_at(si) != b".debug$S" || range.input < at {
-                    return None;
-                }
-                proof.extend_from_slice(&hash(bytes.get(at..range.input)?).to_le_bytes());
-                put(&mut proof, range.input);
-                put(&mut proof, range.len);
-                at = range.input.checked_add(range.len)?;
-            }
-            proof.extend_from_slice(&hash(bytes.get(at..)?).to_le_bytes());
-            sh.size_of_raw_data as usize
-        };
-        advanced::prove_section(&mut proof, sh, size);
-        let relocations = object.relocs(si);
-        put(&mut proof, relocations.len());
-        for reloc in relocations {
-            put(&mut proof, reloc.virtual_address as usize);
-            put(&mut proof, reloc.symbol.index());
-            put(&mut proof, reloc.rtype as usize);
-        }
-    }
-    // A section definition's length and checksum may change with a patched
-    // slot or C13 range.
-    advanced::prove_symbols(&mut proof, object, |section, aux| {
-        if let Some(slot) = by_section.get(section).copied().flatten() {
-            aux.get_mut(..4)?
-                .copy_from_slice(&(slot.capacity as u32).to_le_bytes());
-            aux.get_mut(8..12)?.fill(0);
-        }
-        if debug_sections.get(section).is_some_and(|r| !r.is_empty()) {
-            aux.get_mut(8..12)?.fill(0);
-        }
-        Some(())
-    })?;
-    Some(hash(&proof).to_le_bytes())
-}
-fn write_slot(out: &mut Vec<u8>, slot: &Slot) {
-    for n in [
-        slot.section,
-        slot.output,
-        slot.len,
-        slot.capacity,
-        slot.fill as usize,
-        slot.windows.len(),
-    ] {
-        put(out, n);
-    }
-    for &(a, b) in &slot.windows {
-        put(out, a);
-        put(out, b);
-    }
-    for n in [slot.crc as usize, slot.crc_at[0], slot.crc_at[1]] {
-        put(out, n);
-    }
 }
 /// What decides which of an archive's members a link selects, and what it
 /// reads from members it has no object for: its symbol index (by member
@@ -204,7 +99,10 @@ pub fn record(
     image: &[u8],
     protected: Option<usize>,
     debug_ranges: &[Vec<bald_pdb_model::C13Patch>],
-    inputs: Option<&rustc_hash::FxHashSet<String>>,
+    inputs: (
+        Option<&rustc_hash::FxHashSet<String>>,
+        Option<&rustc_hash::FxHashSet<String>>,
+    ),
     archives: &[(String, [u8; 16])],
     symbols: &crate::symbols::Symbols<'_>,
     imports_at: &crate::symbols::ImportAddresses,
@@ -212,6 +110,8 @@ pub fn record(
     options: &bald_pe_write_plan::PeOptions,
     states: &[Vec<u8>],
     crcs: &[Vec<(usize, u32, [usize; 2])>],
+    digests: &[[u8; 16]],
+    image_digest: Option<[u8; 16]>,
 ) -> Vec<u8> {
     use rayon::prelude::*;
     let mut out = MAGIC.to_vec();
@@ -227,7 +127,9 @@ pub fn record(
     } else {
         out.extend_from_slice(&[0; 16]);
     }
-    out.extend_from_slice(&hash(image).to_le_bytes());
+    out.extend_from_slice(
+        &image_digest.unwrap_or_else(|| bald_pe_incr_image::image::digest(image)),
+    );
     // A GUID `--build-id` fixed stays as it is across relinks, in the image
     // and the PDB.
     put(&mut out, usize::from(options.build_id_guid.is_some()));
@@ -257,6 +159,7 @@ pub fn record(
                 options,
                 states,
                 crcs.get(oi).map_or(&[], Vec::as_slice),
+                digests.get(oi).copied(),
             );
             out
         })
@@ -291,22 +194,31 @@ fn record_object(
     image: &[u8],
     protected: Option<usize>,
     debug_ranges: &[Vec<bald_pdb_model::C13Patch>],
-    inputs: Option<&rustc_hash::FxHashSet<String>>,
+    inputs: (
+        Option<&rustc_hash::FxHashSet<String>>,
+        Option<&rustc_hash::FxHashSet<String>>,
+    ),
     symbols: &crate::symbols::Symbols<'_>,
     imports_at: &crate::symbols::ImportAddresses,
     numbers: &[u16],
     options: &bald_pe_write_plan::PeOptions,
     states: &[Vec<u8>],
     crcs: &[(usize, u32, [usize; 2])],
+    digest: Option<[u8; 16]>,
 ) {
     blob(out, object.name.as_bytes());
-    let digest = prepared
-        .debug_plan
-        .as_ref()
-        .and_then(|plan| plan.object_digests.get(oi).copied());
+    let digest = digest.or_else(|| {
+        prepared
+            .debug_plan
+            .as_ref()
+            .and_then(|plan| plan.object_digests.get(oi).copied())
+    });
     out.extend_from_slice(&digest.unwrap_or_else(|| coff_content_digest(object)));
     out.extend_from_slice(&report_geometry(object));
-    if inputs.is_some_and(|inputs| !inputs.contains(&object.name)) {
+    if inputs
+        .0
+        .is_some_and(|inputs| !inputs.contains(&object.name))
+    {
         // Keep its GUID digest, but no contribution proof: no changed input
         // can name this object.
         out.extend_from_slice(&[0; 16]);
@@ -316,9 +228,11 @@ fn record_object(
         return;
     }
     let mut slots = Vec::new();
+    let unique =
+        object.header.machine == bald_coff_types::IMAGE_FILE_MACHINE_I386 && image.len() <= 1 << 20;
     for (si, sh) in object.sections.iter().enumerate() {
         let placement = prepared.placements[oi][si];
-        if matches!(prepared.comdats[oi][si], Some(bald_pe_comdat::Comdat::Leader { selection, .. }) if selection != IMAGE_COMDAT_SELECT_ANY)
+        if matches!(prepared.comdats[oi][si], Some(bald_pe_comdat::Comdat::Leader { selection, .. }) if selection != IMAGE_COMDAT_SELECT_ANY && !(unique && selection == IMAGE_COMDAT_SELECT_NODUPLICATES))
         {
             continue;
         }
@@ -397,19 +311,25 @@ fn record_object(
         write_slot(out, &slot);
     }
     write_debug(out, &debug);
-    let broad = advanced::record(
-        oi,
-        object,
-        prepared,
-        symbols,
-        imports_at,
-        numbers,
-        options,
-        image,
-        protected,
-        states.get(oi).map_or(&[], Vec::as_slice),
-    )
-    .unwrap_or_default();
+    let broad = inputs
+        .1
+        .is_none_or(|hot| hot.contains(&object.name))
+        .then(|| {
+            advanced::record(
+                oi,
+                object,
+                prepared,
+                symbols,
+                imports_at,
+                numbers,
+                options,
+                image,
+                protected,
+                states.get(oi).map_or(&[], Vec::as_slice),
+            )
+        })
+        .flatten()
+        .unwrap_or_default();
     blob(out, &broad);
 }
 fn write_debug(out: &mut Vec<u8>, slots: &[DebugSlot]) {
@@ -435,7 +355,7 @@ pub struct Plan {
     advanced: Vec<advanced::Change>,
     state_ranges: Vec<(usize, usize, usize)>,
     old_guid: [u8; 16],
-    guid: [u8; 16],
+    pub guid: [u8; 16],
     pub snapshot: Vec<u8>,
 }
 /// Why a patch cannot apply, and the objects it found changed: the full
@@ -463,6 +383,11 @@ impl From<&str> for Miss {
 }
 
 /// Plan a patch of `image` for the `changed` inputs, or say why it must link in full.
+impl Plan {
+    pub fn is_shallow(&self) -> bool {
+        self.advanced.is_empty()
+    }
+}
 pub fn prepare<D: AsRef<[u8]>>(
     encoded: &[u8],
     changed: &BTreeMap<String, D>,
@@ -523,7 +448,7 @@ fn prepare_recorded<D: AsRef<[u8]>>(
         return Err("the output's debug GUID differs from the snapshot".into());
     }
     let image_hash = cur.array::<16>().ok_or(CORRUPT)?;
-    if image_hash != hash(image).to_le_bytes() {
+    if image_hash != bald_pe_incr_image::image::digest(image) {
         return Err("the output changed since the last link".into());
     }
     let fixed_guid = cur.flag().ok_or(CORRUPT)?;
@@ -832,8 +757,12 @@ fn sort_disjoint(writes: &mut [(usize, Vec<u8>)]) -> Option<()> {
     Some(())
 }
 
-pub fn finish_snapshot(mut snapshot: Vec<u8>, image: &[u8]) -> Vec<u8> {
-    snapshot[48..64].copy_from_slice(&hash(image).to_le_bytes());
+pub fn finish_snapshot(snapshot: Vec<u8>, image: &[u8]) -> Vec<u8> {
+    finish_snapshot_digest(snapshot, bald_pe_incr_image::image::digest(image))
+}
+/// Finish with the digest of a fully prepared page overlay.
+pub fn finish_snapshot_digest(mut snapshot: Vec<u8>, digest: [u8; 16]) -> Vec<u8> {
+    snapshot[48..64].copy_from_slice(&digest);
     seal(snapshot)
 }
 

@@ -79,21 +79,39 @@ pub fn symbols(
     out.push(0);
     finish_symbol_record(&mut out, record)?;
     for section in sections(image)? {
-        // S_SECTION, 4 KiB aligned as lld writes it.
-        let record = begin_symbol_record(&mut out, 0x1136);
-        push16(&mut out, section.number);
-        out.extend_from_slice(&[12, 0]);
-        push32(&mut out, section.rva);
-        push32(&mut out, section.length);
-        push32(&mut out, section.characteristics);
-        out.extend_from_slice(&section.name);
-        out.push(0);
-        finish_symbol_record(&mut out, record)?;
+        section_record(
+            &mut out,
+            section.number,
+            section.rva,
+            section.length,
+            section.characteristics,
+            &section.name,
+        )?;
         for group in groups.iter().filter(|g| g.section == section.number) {
             group_record(&mut out, group)?;
         }
     }
     Ok(out)
+}
+
+/// S_SECTION, 4 KiB aligned as lld writes it.
+pub fn section_record(
+    out: &mut Vec<u8>,
+    number: u16,
+    rva: u32,
+    length: u32,
+    characteristics: u32,
+    name: &[u8],
+) -> Result<()> {
+    let record = begin_symbol_record(out, 0x1136);
+    push16(out, number);
+    out.extend_from_slice(&[12, 0]);
+    for value in [rva, length, characteristics] {
+        push32(out, value);
+    }
+    out.extend_from_slice(name);
+    out.push(0);
+    finish_symbol_record(out, record)
 }
 
 /// S_COFFGROUP.

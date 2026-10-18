@@ -174,6 +174,10 @@ fn chain_change(state: &State, oi: usize, object: &CoffObject<'_>) -> Option<Str
         .map(|_| "a name it no longer mentions".to_string())
 }
 
+fn aligned_offset(base: u64, offset: u64, align: u64) -> u64 {
+    (base + offset).next_multiple_of(align) - base
+}
+
 pub fn place(
     state: &mut State,
     oi: usize,
@@ -230,7 +234,12 @@ pub fn place(
         return Err(format!("{}'s fixed bindings or directives changed", object.name).into());
     }
     // The image's headers point at these; their data cannot move or change.
-    for name in [b"_load_config_used".as_slice(), b"_tls_used"] {
+    for name in [
+        b"_load_config_used".as_slice(),
+        b"__load_config_used",
+        b"_tls_used",
+        b"__tls_used",
+    ] {
         if object
             .symbols
             .iter()
@@ -285,8 +294,13 @@ pub fn place(
     let jump_len = state.jump_len();
     let spare = state.spare_initializers();
     let mut spare_used = state.spare_used;
+    let guard_name: &[u8] = if state.machine == bald_coff_types::IMAGE_FILE_MACHINE_I386 {
+        b"___guard_flags"
+    } else {
+        b"__guard_flags"
+    };
     let guard = matches!(
-        state.resolve(b"__guard_flags"),
+        state.resolve(guard_name),
         Some(bald_pe_incr_state::state::Resolved::Absolute(flags)) if flags & 0x400 != 0
     );
 
@@ -395,7 +409,7 @@ pub fn place(
                 let fits = slot_out == out
                     && off >= slot_off
                     && off + size <= slot_off + slot_capacity
-                    && off.is_multiple_of(align);
+                    && (state.outputs[out as usize].rva + off).is_multiple_of(align);
                 let capacity = slot_off + slot_capacity - off;
                 let start = state.outputs[out as usize].rva + off;
                 let holds = section_pins[&si].iter().all(|&(value, rva)| {
@@ -409,7 +423,7 @@ pub fn place(
             Some(p)
                 if p.out == out
                     && size <= p.capacity
-                    && p.off.is_multiple_of(align)
+                    && (state.outputs[out as usize].rva + p.off).is_multiple_of(align)
                     && pins_hold(p) =>
             {
                 reused.insert(keys[si].clone());
@@ -418,12 +432,17 @@ pub fn place(
             _ if adopted.is_some() => adopted.unwrap(),
             // A new static initializer takes a spare entry.
             _ if name.starts_with(b".CRT$XCU")
-                && spare.is_some_and(|(spare_out, _, len)| {
-                    spare_out == out && spare_used.next_multiple_of(8) + size <= len
+                && spare.is_some_and(|(spare_out, off, len)| {
+                    let base = state.outputs[spare_out as usize].rva + off;
+                    spare_out == out && aligned_offset(base, spare_used, align) + size <= len
                 }) =>
             {
-                let (_, off, _) = spare.unwrap();
-                let at = spare_used.next_multiple_of(8);
+                let (spare_out, off, _) = spare.unwrap();
+                let at = aligned_offset(
+                    state.outputs[spare_out as usize].rva + off,
+                    spare_used,
+                    align,
+                );
                 spare_used = at + size;
                 (off + at, size)
             }
@@ -452,7 +471,7 @@ pub fn place(
                         ),
                     ));
                 }
-                let at = cursors[out as usize].next_multiple_of(align);
+                let at = aligned_offset(output.rva, cursors[out as usize], align);
                 // Room to grow in the reserve: the slot ladder's half again
                 // for small sections, a sixteenth for large ones, which a
                 // file's first edit moves whole.
@@ -548,6 +567,10 @@ pub fn place(
                 if pin.rva != actual[i] {
                     if !at[&si].code
                         || pin.thunk_room < jump_len
+                        || symbol.value == 0
+                            && !pin.rva.is_multiple_of(align_of_characteristics(
+                                object.sections[si].characteristics,
+                            ))
                         || state.code.entry.binary_search(&pin.rva).is_ok()
                         || blocked
                             .partition_point(|range| range.0 <= pin.rva)

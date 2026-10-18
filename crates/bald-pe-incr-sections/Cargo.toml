@@ -1,0 +1,15 @@
+[package]
+name = "bald-pe-incr-sections"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bald-relink-reason = { path = "../bald-relink-reason" }
+bald-coff = { path = "../bald-coff" }
+bald-coff-types = { path = "../bald-coff-types" }
+bald-pe-incr-image = { path = "../bald-pe-incr-image" }
+bald-pe-incr-state = { path = "../bald-pe-incr-state" }
+bald-pe-incr-tables = { path = "../bald-pe-incr-tables" }
+
+[lints]
+workspace = true

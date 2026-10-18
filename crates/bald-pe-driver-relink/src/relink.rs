@@ -5,6 +5,7 @@ use bald_input_cache_state::{CacheCommit, veto_null};
 use bald_input_load::InputContext;
 use bald_output_retain::side::{read_bounded, save_bytes};
 use bald_pe_driver_types::LinkRequest;
+use bald_pe_incr_files::{STATE_LIMIT, grow_reserve, mark_hot, patch_path, state_path, uses_paths};
 use bald_pe_relink_artifact::Proof;
 use std::path::{Path, PathBuf};
 
@@ -17,12 +18,6 @@ pub fn retain_outputs(output: &Path, pdb: Option<&Path>, cache: &Path) {
     if let Some(pdb) = pdb {
         bald_output_retain::retain_side(pdb, cache, PDB_KEPT);
     }
-}
-
-fn named_path(cache: bald_input_cache_state::CacheRead<'_>, suffix: &str) -> Option<PathBuf> {
-    let mut path = cache.cache_path()?.as_os_str().to_owned();
-    path.push(suffix);
-    Some(path.into())
 }
 
 /// Prove all PE side outputs before allowing the shared cache to reuse an image.
@@ -128,186 +123,6 @@ pub fn try_relink(
     result.map(|r| r.map_err(|e| bald_error::categorize(bald_error::ErrorKind::Environment, e)))
 }
 
-fn hot_path(cache: bald_input_cache_state::CacheRead<'_>) -> Option<PathBuf> {
-    named_path(cache, ".pe-hot")
-}
-
-fn reserve_path(cache: bald_input_cache_state::CacheRead<'_>) -> Option<PathBuf> {
-    named_path(cache, ".pe-reserve")
-}
-
-/// How much more room than its default each output section's reserve gets
-/// (`<cache>.pe-reserve`, a section name and a factor per line): a reserve
-/// that ran out gets twice as much at the next full link, up to 16 times.
-pub fn reserve_scales(context: &InputContext<'_>) -> Vec<(Vec<u8>, u32)> {
-    reserve_path(context.cache_read())
-        .and_then(|path| read_bounded(&path, 1 << 16))
-        .and_then(|bytes| String::from_utf8(bytes).ok())
-        .map(|text| {
-            text.lines()
-                .filter_map(|line| {
-                    let (name, scale) = line.rsplit_once(' ')?;
-                    Some((name.as_bytes().to_vec(), scale.parse().ok()?))
-                })
-                .collect()
-        })
-        .unwrap_or_default()
-}
-
-fn grow_reserve(context: &InputContext<'_>, reason: &str) {
-    let Some(name) = reason
-        .split("the reserve of ")
-        .nth(1)
-        .and_then(|rest| rest.split(' ').next())
-    else {
-        return;
-    };
-    let Some(path) = reserve_path(context.cache_read()) else {
-        return;
-    };
-    let mut scales = reserve_scales(context);
-    match scales.iter_mut().find(|(n, _)| n == name.as_bytes()) {
-        Some((_, scale)) => *scale = (*scale * 2).min(16),
-        None => scales.push((name.as_bytes().to_vec(), 2)),
-    }
-    let text: String = scales
-        .iter()
-        .map(|(n, s)| format!("{} {s}\n", String::from_utf8_lossy(n)))
-        .collect();
-    let _ = save_bytes(&path, text.as_bytes());
-}
-
-/// At most this many archive members keep patch records between links.
-const HOT_LIMIT: usize = 512;
-
-/// The objects a full incremental link records in detail beyond its loose
-/// inputs: archive members that recent patches found changed, newest first.
-pub fn hot_objects(context: &InputContext<'_>) -> rustc_hash::FxHashSet<String> {
-    hot_path(context.cache_read())
-        .and_then(|path| read_bounded(&path, 1 << 20))
-        .and_then(|bytes| String::from_utf8(bytes).ok())
-        .map(|text| text.lines().map(str::to_owned).collect())
-        .unwrap_or_default()
-}
-
-/// Put `names` at the front of the hot list, so the full link that follows
-/// a missed patch records them and their next edit can patch.
-fn mark_hot(context: &InputContext<'_>, names: &[String]) {
-    let Some(path) = hot_path(context.cache_read()) else {
-        return;
-    };
-    let old = read_bounded(&path, 1 << 20)
-        .and_then(|bytes| String::from_utf8(bytes).ok())
-        .unwrap_or_default();
-    let mut seen = rustc_hash::FxHashSet::default();
-    let mut text = String::new();
-    for name in names.iter().map(String::as_str).chain(old.lines()) {
-        if seen.len() < HOT_LIMIT && !name.contains('\n') && seen.insert(name) {
-            text.push_str(name);
-            text.push('\n');
-        }
-    }
-    let _ = save_bytes(&path, text.as_bytes());
-}
-
-fn patch_path(cache: bald_input_cache_state::CacheRead<'_>) -> Option<PathBuf> {
-    named_path(cache, ".pe-patch")
-}
-/// The largest re-placing state and in-place snapshot a patch reads. A
-/// full link writes neither when bigger: a stale one goes instead, since
-/// no patch could use it (a Chromium-sized link records gigabytes).
-const STATE_LIMIT: usize = 1 << 30;
-const SNAPSHOT_LIMIT: usize = 128 << 20;
-
-/// Save `bytes` at `path` if a patch could read them back, else drop any
-/// older copy.
-fn save_within(path: &Path, bytes: &[u8], limit: usize) {
-    if bytes.len() > limit {
-        let _ = std::fs::remove_file(path);
-    } else {
-        let _ = save_bytes(path, bytes);
-    }
-}
-
-/// Where the re-placing patch's state (`bald_pe_incr_state`) is kept.
-pub fn state_path(cache: bald_input_cache_state::CacheRead<'_>) -> Option<PathBuf> {
-    named_path(cache, ".pe-incr")
-}
-
-/// Drop the re-placing state before a full link writes the image: should
-/// the link fail to write a new one, no patch reads the old.
-pub fn forget_state(context: &InputContext<'_>) {
-    bald_pe_relink_artifact::forget(context);
-    (context.cache_read().cache_path().into_iter()).for_each(bald_pe_relink_warnings::forget);
-    for path in state_path(context.cache_read())
-        .into_iter()
-        .chain(uses_paths(context.cache_read()).into_iter().flatten())
-    {
-        let _ = std::fs::remove_file(path);
-    }
-}
-
-/// Where the re-placing state's use-count tables (`bald_pdb_uses`) are kept.
-pub fn uses_paths(cache: bald_input_cache_state::CacheRead<'_>) -> Option<[PathBuf; 2]> {
-    let path = state_path(cache)?;
-    Some([".types", ".globals"].map(|suffix| {
-        let mut path = path.clone().into_os_string();
-        path.push(suffix);
-        PathBuf::from(path)
-    }))
-}
-
-/// Save a full link's re-placing state, or say why it could not be.
-pub fn save_state(
-    context: &InputContext<'_>,
-    bytes: &[u8],
-    uses: Option<&[Vec<u8>; 2]>,
-) -> Result<(), String> {
-    // The PDB's use counts, if it has a PDB to patch: without them a patch
-    // would retire nothing, or the wrong records, so it links in full.
-    if let Some(paths) = uses_paths(context.cache_read()) {
-        let saved = match uses {
-            Some(uses) => (paths.iter().zip(uses)).all(|(p, b)| save_bytes(p, b).is_some()),
-            None => paths
-                .iter()
-                .all(|path| std::fs::remove_file(path).is_ok() || !path.exists()),
-        };
-        if !saved {
-            forget_state(context);
-            return Err("cannot write the incremental link's use counts".into());
-        }
-    }
-    if let Some(path) = state_path(context.cache_read()) {
-        if bytes.len() > STATE_LIMIT {
-            let _ = std::fs::remove_file(&path);
-        } else if save_bytes(&path, bytes).is_none() {
-            let _ = std::fs::remove_file(&path);
-            return Err(format!(
-                "cannot write the incremental link state {}",
-                path.display()
-            ));
-        }
-    }
-    if let Some(path) = churn_path(context.cache_read())
-        && let Some(args) = bald_input_cache_state::args_identity(context.cache_read())
-    {
-        let _ = save_bytes(&path, &args.churn_args_hash().to_le_bytes());
-    }
-    Ok(())
-}
-
-/// Where the arguments' hash without rustc's codegen-unit objects is kept
-/// (`ArgumentIdentity::churn_args_hash`), for links whose set of those
-/// objects changed.
-fn churn_path(cache: bald_input_cache_state::CacheRead<'_>) -> Option<PathBuf> {
-    named_path(cache, ".pe-churn")
-}
-
-pub fn save_patch(context: &InputContext<'_>, bytes: &[u8]) {
-    if let Some(path) = patch_path(context.cache_read()) {
-        save_within(&path, bytes, SNAPSHOT_LIMIT);
-    }
-}
 /// Patch the output in place, or say why the link must run in full.
 fn patch(
     context: &InputContext<'_>,
@@ -346,8 +161,7 @@ fn patch(
         && (args.rename_args_hash() == 0 || loaded.rename_args_hash != args.rename_args_hash());
     // Whether the arguments are the full link's but for codegen units.
     let churn_matches = args.churn_args_hash() != 0
-        && churn_path(context.cache_read())
-            .and_then(|path| read_bounded(&path, 8))
+        && bald_pe_incr_files::churn_hash(context.cache_read())
             .is_some_and(|bytes| bytes == args.churn_args_hash().to_le_bytes());
     if mismatched && !churn_matches {
         return Err("the link's arguments changed".into());
@@ -502,7 +316,7 @@ fn patch(
         removed.iter().map(|n| path_of(n)),
     )?;
     let snapshot_path = patch_path(context.cache_read()).ok_or(CACHE)?;
-    let encoded = read_bounded(&snapshot_path, SNAPSHOT_LIMIT);
+    let (encoded, recorded) = bald_pe_incr_files::load(context.cache_read());
     let unreadable = "the output is missing, larger than 4 GiB or changing";
     let (_, identity) = stat_path(request.output).ok_or(unreadable)?;
     // Re-placing first: it covers nearly every edit the in-place patch
@@ -531,6 +345,8 @@ fn patch(
             },
             &changed,
             &removed,
+            encoded.as_deref(),
+            recorded,
             timer,
         )
     };
@@ -631,14 +447,18 @@ fn replace(
     mut c: Commit<'_, '_, '_, '_, '_>,
     changed: &std::collections::BTreeMap<String, InputBytes>,
     removed: &[String],
+    snapshot: Option<&[u8]>,
+    preloaded: Option<Vec<u8>>,
     timer: &mut bald_timing::Timer,
 ) -> Result<bald_error::Result<()>, bald_pe_incremental::incremental::Miss> {
     if !bald_env::pe_replace() {
         return Err("re-placing is off (BALD_INTERNAL_TEST_PE_REPLACE=0)".into());
     }
-    let Some((state_path, state)) = state_path(c.context.cache_read())
-        .and_then(|path| read_bounded(&path, STATE_LIMIT).map(|state| (path, state)))
-    else {
+    let Some((state_path, state)) = state_path(c.context.cache_read()).and_then(|path| {
+        preloaded
+            .or_else(|| read_bounded(&path, STATE_LIMIT))
+            .map(|state| (path, state))
+    }) else {
         return Err("the re-placing state is missing".into());
     };
     // Map the output and PDB: a patch reads only what it changes. The maps
@@ -664,15 +484,21 @@ fn replace(
     timer.phase("pe-replace-map");
     // The use counts the re-placing patch retires the PDB's records by.
     let uses_paths = uses_paths(c.context.cache_read());
+    let packed = bald_pe_incr_container::View::parse(&state);
+    let packed_uses = packed.as_ref().and_then(|p| p.counts());
     // Mapped: a patch reads only the counts it changes.
-    let uses: Option<Vec<memmap2::Mmap>> = (uses_paths.iter().flatten())
-        .map(|path| {
-            let file = bald_input_cache_io::open_regular(path, false).ok()?;
-            // SAFETY: a read-only map of a state file only Bald writes; it
-            // closes before the commit rewrites the file.
-            unsafe { memmap2::Mmap::map(&file) }.ok()
-        })
-        .collect();
+    let uses: Option<Vec<memmap2::Mmap>> = if packed_uses.is_some() {
+        None
+    } else {
+        (uses_paths.iter().flatten())
+            .map(|path| {
+                let file = bald_input_cache_io::open_regular(path, false).ok()?;
+                // SAFETY: a read-only map of a state file only Bald writes; it
+                // closes before the commit rewrites the file.
+                unsafe { memmap2::Mmap::map(&file) }.ok()
+            })
+            .collect()
+    };
     let source_path = (c.request.options.pdb_source_path.as_ref()).map(|p| p.to_string_lossy());
     let input = pdb
         .as_ref()
@@ -680,20 +506,60 @@ fn replace(
             bytes,
             page_size: c.request.options.pdb_page_size,
             code_publics: !c.request.options.lld_link,
-            uses: uses
-                .as_deref()
-                .and_then(|uses| Some([&uses.first()?[..], &uses.get(1)?[..]])),
+            uses: packed_uses.or_else(|| {
+                uses.as_deref()
+                    .and_then(|uses| Some([&uses.first()?[..], &uses.get(1)?[..]]))
+            }),
             source_path: source_path.as_deref(),
             fixed_guid: !c.request.options.lld_link && c.request.gnu_build_id.flatten().is_some(),
         });
-    let patched = bald_pe_incr::patch(&state, changed, removed, &output, input, &mut |name| {
-        timer.phase(name)
-    })
+    let narrow = bald_pe_incr_narrow::patch(
+        &state,
+        snapshot,
+        changed,
+        removed,
+        &output,
+        input.as_ref(),
+        &mut |name| timer.phase(name),
+    );
+    let mut next_snapshot = None;
+    let patched = if let Some((patched, snapshot)) = narrow {
+        if packed.is_some() {
+            next_snapshot = Some(snapshot);
+            c.removes.clear();
+        } else if let Some(path) = c.removes.pop() {
+            c.saves.push((path, snapshot));
+        }
+        Ok(patched)
+    } else {
+        bald_pe_incr::patch(&state, changed, removed, &output, input, &mut |name| {
+            timer.phase(name)
+        })
+    }
     .map_err(|miss| bald_pe_incremental::incremental::Miss {
         kind: miss.kind,
         reason: format!("re-placing: {}", miss.reason),
         changed: miss.cold,
     })?;
+    let prefix = packed
+        .as_ref()
+        .map(|p| {
+            p.update(
+                next_snapshot.as_deref(),
+                patched.pdb.as_ref().and_then(|p| p.uses.as_ref()),
+            )
+            .ok_or("packed state update exceeds its proof")
+        })
+        .transpose()?;
+    if let Some(tables) = prefix.as_ref().and_then(|p| p.spill.as_ref()) {
+        c.saves.extend(
+            uses_paths
+                .iter()
+                .flatten()
+                .cloned()
+                .zip(tables.iter().cloned()),
+        );
+    }
     timer.phase("pe-replace");
     c.len = (patched.len != output.len()).then_some(patched.len as u64);
     drop(output);
@@ -703,7 +569,9 @@ fn replace(
         drop(map);
         let paths = uses_paths.into_iter().flatten();
         let written = writes.uses.into_iter().flatten();
-        c.tails.extend(paths.zip(written));
+        if packed_uses.is_none() {
+            c.tails.extend(paths.zip(written));
+        }
         c.pdb = Some((
             path,
             id,
@@ -717,7 +585,9 @@ fn replace(
     // in place, rather than a whole new file of tens of MiB.
     let (at, tail) = patched.state;
     let len = (at + tail.len()) as u64;
-    c.tails.push((state_path, (vec![(at as u64, tail)], len)));
+    let mut state_writes = prefix.map_or_else(Vec::new, |p| p.writes);
+    state_writes.push((at as u64, tail));
+    c.tails.push((state_path, (state_writes, len)));
     commit(&c, timer)
 }
 

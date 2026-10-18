@@ -1747,7 +1747,7 @@ fn re_placed_shared_header_types_retire_once_no_module_uses_them() {
 
 /// A re-placing patch that removes the image's last base relocation drops
 /// `.reloc` and its directory, as a full link of the same inputs writes no
-/// `.reloc`; the patch that needs one again links in full.
+/// `.reloc`; the next patch can recreate it in the spare section header.
 #[test]
 fn re_placing_away_the_last_base_relocation_drops_reloc() {
     if !tools() {
@@ -1784,7 +1784,7 @@ fn re_placing_away_the_last_base_relocation_drops_reloc() {
     let sections = readobj(&["--sections"], &t.path("app.exe"));
     assert!(!sections.contains(".reloc"), "{sections}");
     helper(pointer);
-    assert_full(
+    assert_patched(
         &link_replacing(&t, &object, &extra),
         "relocation needed again",
     );

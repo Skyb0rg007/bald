@@ -6,3 +6,5 @@ pub mod guid;
 pub mod imports;
 pub mod pdata;
 pub mod relocs;
+
+mod new_relocs;

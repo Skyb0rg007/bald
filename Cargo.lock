@@ -6868,6 +6868,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-codeview-types",
+ "bald-pdb-linker",
  "bald-pdb-model",
  "bald-pdb-sections",
  "rayon",
@@ -7196,6 +7197,8 @@ dependencies = [
  "bald-pe-gnu-defaults",
  "bald-pe-implib",
  "bald-pe-incr-archive",
+ "bald-pe-incr-container",
+ "bald-pe-incr-files",
  "bald-pe-incr-state",
  "bald-pe-incremental",
  "bald-pe-map",
@@ -7312,6 +7315,9 @@ dependencies = [
  "bald-pdb-uses",
  "bald-pe-driver-types",
  "bald-pe-incr",
+ "bald-pe-incr-container",
+ "bald-pe-incr-files",
+ "bald-pe-incr-narrow",
  "bald-pe-incr-pdb",
  "bald-pe-incremental",
  "bald-pe-relink-artifact",
@@ -7612,6 +7618,7 @@ dependencies = [
  "bald-pe-incr-place",
  "bald-pe-incr-pull",
  "bald-pe-incr-refs",
+ "bald-pe-incr-sections",
  "bald-pe-incr-state",
  "bald-pe-incr-tables",
  "bald-pe-names",
@@ -7643,6 +7650,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-pe-incr-container"
+version = "0.1.0"
+
+[[package]]
 name = "bald-pe-incr-directories"
 version = "0.1.0"
 dependencies = [
@@ -7654,6 +7665,7 @@ dependencies = [
  "bald-pe-incr-state",
  "bald-pe-incr-tables",
  "bald-pe-write-plan",
+ "bald-relink-reason",
  "rustc-hash",
 ]
 
@@ -7674,11 +7686,43 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-pe-incr-files"
+version = "0.1.0"
+dependencies = [
+ "bald-input-cache-io",
+ "bald-input-cache-state",
+ "bald-input-load",
+ "bald-output-retain",
+ "bald-pe-incr-container",
+ "bald-pe-relink-artifact",
+ "bald-pe-relink-warnings",
+ "rustc-hash",
+]
+
+[[package]]
 name = "bald-pe-incr-image"
 version = "0.1.0"
 dependencies = [
  "rayon",
  "twox-hash",
+]
+
+[[package]]
+name = "bald-pe-incr-narrow"
+version = "0.1.0"
+dependencies = [
+ "bald-coff",
+ "bald-coff-types",
+ "bald-pdb-uses",
+ "bald-pe-comdat",
+ "bald-pe-incr",
+ "bald-pe-incr-image",
+ "bald-pe-incr-pdb",
+ "bald-pe-incr-record",
+ "bald-pe-incr-state",
+ "bald-pe-incremental",
+ "bald-pe-pdb",
+ "bald-pe-write-plan",
 ]
 
 [[package]]
@@ -7746,6 +7790,7 @@ dependencies = [
  "bald-coff",
  "bald-coff-archive",
  "bald-coff-types",
+ "bald-env",
  "bald-pdb-incremental",
  "bald-pdb-incremental-edits",
  "bald-pdb-incremental-state",
@@ -7787,12 +7832,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-pe-incr-sections"
+version = "0.1.0"
+dependencies = [
+ "bald-coff",
+ "bald-coff-types",
+ "bald-pe-incr-image",
+ "bald-pe-incr-state",
+ "bald-pe-incr-tables",
+ "bald-relink-reason",
+]
+
+[[package]]
 name = "bald-pe-incr-state"
 version = "0.1.0"
 dependencies = [
  "bald-cache-codec",
  "bald-coff",
  "bald-coff-types",
+ "bald-pe-incr-container",
  "bald-pe-incr-refs",
  "bald-pe-write-plan",
  "rustc-hash",
@@ -7819,7 +7877,9 @@ dependencies = [
  "bald-pdb-model",
  "bald-pe-comdat",
  "bald-pe-image-layout",
+ "bald-pe-incr-image",
  "bald-pe-incremental-debug",
+ "bald-pe-incremental-proof",
  "bald-pe-pdb",
  "bald-pe-write-plan",
  "bald-pe-write-prepare",
@@ -7851,6 +7911,19 @@ dependencies = [
  "bald-pe-write-reloc",
  "bald-pe-write-types",
  "rustc-hash",
+ "twox-hash",
+]
+
+[[package]]
+name = "bald-pe-incremental-proof"
+version = "0.1.0"
+dependencies = [
+ "bald-cache-codec",
+ "bald-coff",
+ "bald-coff-types",
+ "bald-pdb-model",
+ "bald-pe-incremental-debug",
+ "bald-pe-write-plan",
  "twox-hash",
 ]
 

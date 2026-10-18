@@ -136,10 +136,10 @@ fn second_patches_keep_other_objects_unwind_records() {
     assert_eq!(records.len(), fresh.len(), "{records:x?}\n{fresh:x?}");
 }
 
-/// A full link with no initialized or zeroed data has no `.data` or `.bss`:
-/// the first such data takes a full link, not a place over the headers.
+/// First data uses a virtual reserve or materializes a file-backed section
+/// using a reserved header; neither may overwrite existing headers.
 #[test]
-fn first_data_of_an_image_without_any_links_in_full() {
+fn first_data_of_an_image_without_any_is_materialized() {
     if !tools() {
         return;
     }
@@ -161,7 +161,7 @@ fn first_data_of_an_image_without_any_links_in_full() {
         link(&t, &[&main, &a]);
         cc(&t, "a.c", source);
         let out = link(&t, &[&main, &a]);
-        assert_full(&out, what, "has no output section");
+        assert_patched(&out, what);
         let image = fs::read(t.path("app.exe")).unwrap();
         assert_eq!(&image[..2], b"MZ", "{what}");
         let sections = readobj(&["--sections"], &t.path("app.exe"));

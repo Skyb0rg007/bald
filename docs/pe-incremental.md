@@ -9,10 +9,11 @@ scratch incremental link. The **re-placing patch** described here handles
 edits that add, remove or grow sections: it lays the changed objects out
 again within the image, the way `docs/macho-incremental.md` describes for
 Mach-O. Its output matches a full link in behaviour, not in bytes. A link
-tries the in-place patch first, then this one, then a
+tries the re-placing strategy first, then the legacy in-place strategy, then a
 [structural replan](incremental-replans.md) that reuses proven relocation results.
 The patch refusals described below decline a localized strategy; structural
-replanning can regenerate current maps, PDBs and PE32 layouts. Missing
+replanning can regenerate current maps and PDBs. The re-placing strategy
+supports PE32 i386 and PE32+ x64/ARM64 images. Missing
 side outputs can also be restored from their sealed generation.
 
 ## The rule that keeps it local
@@ -29,7 +30,9 @@ reference keeps its address:
   A function in a contribution addressed relative to a canonical entry
   links in full if it would move: its jump cannot preserve interior addresses.
   A changed object introducing a displaced code reference also links in
-  full unless that target was recorded already;
+  full unless that target was recorded already. PE32 can also prove a new
+  displaced call when its target still occupies its canonical body, in an
+  unchanged contribution or another contribution of the same patch;
   this covers references added after a function moved. Own references to
   canonical function addresses and retained COMDATs are covered too. Private
   code-label references in rewritten contributions still follow their bodies;
@@ -110,16 +113,22 @@ reference keeps its address:
   gets twice that room at the next full link, up to sixteen times
   (`<cache>.pe-reserve`). `.pdata`'s reserve lies outside the exception
   directory, which alone bounds the table: the section keeps its full
-  size, since the loader rejects gaps between sections. `.reloc` stays the
-  last section, so it can grow.
+  size, since the loader rejects gaps between sections. A full link puts
+  `.reloc` last, so it can grow. A later patch can materialize a first
+  `.data`, `.rdata`, `.xdata` or `.pdata` section using a reserved section
+  header, without moving existing sections. First BSS materializes a virtual
+  section with no file bytes. If a new output follows a final `.reloc`, that
+  table receives a 64 KiB reserve before the new section is placed, preserving
+  its address. Subsequent relocation updates, retirement and reactivation
+  use that finite extent; filling it reports a capacity fallback. Existing
+  file overlays are kept in place.
 * The re-placing state (`<cache>.pe-incr`) records:
   * a digest of the image (a hash of its 1 MiB chunks' hashes), which a
     patch checks and brings up to date: a state a full link failed to
     replace is not used. A full link deletes the old state before it
     writes the image, and warns when it cannot write the new one;
   * per output section: RVA, file offset, size, reserve start and end
-    (none for one no input filled, which the image lacks: a section
-    that would be its first contribution links in full);
+    including placeholders that a first contribution can materialize;
   * every external definition, absolute and import slot/thunk, by a
     128-bit hash of its name, with a bit saying whether anything but its
     definer uses it;
@@ -166,6 +175,35 @@ reference keeps its address:
   alone: names a patch defines or stops defining, names patched objects
   refer to, and indexes patches change go in small tables after them, and
   a patch rewrites the state from there, in place.
+
+## Small PE32 edits
+
+For images at most 1 MiB, the re-placing strategy first tries a narrow
+fixed-layout proof. It freezes symbols, relocation fields, type references
+and contribution lengths, and patches only code/data constants and verbatim
+C13 lines/checksums. It advances both snapshots and the PDB use-count GUIDs,
+so a subsequent growth or type edit still uses the general re-placing patch.
+Larger images use re-placing directly to avoid preparing two patch plans.
+
+PE32 states with small auxiliary metadata publish the two snapshots, PDB use
+counts and codegen-unit argument identity together in one file. Fixed count
+capacities precede the immutable name table; patches update them in place.
+Growing past those capacities spills the counts to independently mapped files
+and keeps patching. Larger metadata retains the separate-file format.
+
+Plain PE32 objects omit duplicate broad legacy proofs; maps, GNU mode,
+weak aliases, selection-sensitive COMDATs, header-owned data, special sections
+and non-call REL32 references retain them. Ordinary C13/type records share
+the PDB rebuilding engine. Full links reuse input and image digests between
+the two states. Edited image digests stream unchanged spans and modified
+pages without copying a whole digest chunk, and pages restored to their
+original contents produce no writes. Single-chunk hashes run serially;
+small metadata passes enter the Rayon pool together rather than repeatedly
+handing off from the metadata thread.
+
+PE32 images with a COFF symbol or long-section-name overlay retain the legacy
+fixed-layout proof. Moving contributions requires refreshing that overlay,
+which remains a separate metadata capability gap.
 
 ## Patch
 

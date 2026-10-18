@@ -1,4 +1,4 @@
-//! A PE32+ image's headers, as the fields a patch reads and rewrites.
+//! A PE32 or PE32+ image's headers, as the fields a patch reads and rewrites.
 
 use bald_binary_read::{read_u16_le, read_u32_le};
 pub const DIRECTORY_EXCEPTION: usize = 3;
@@ -19,6 +19,7 @@ pub struct SectionHeader {
 #[derive(Clone, Debug)]
 pub struct Headers {
     pub machine: u16,
+    pub pe32: bool,
     /// File offset of the optional header.
     pub optional: usize,
     pub section_alignment: u32,
@@ -38,9 +39,11 @@ impl Headers {
         let count = usize::from(read_u16_le(image, coff + 2)?);
         let optional = coff + 20;
         let size = usize::from(read_u16_le(image, coff + 16)?);
-        if read_u16_le(image, optional)? != 0x20b || size < 240 {
-            return None;
-        }
+        let pe32 = match read_u16_le(image, optional)? {
+            0x10b if size >= 224 => true,
+            0x20b if size >= 240 => false,
+            _ => return None,
+        };
         let mut sections = Vec::with_capacity(count);
         for i in 0..count {
             let at = optional + size + i * 40;
@@ -55,6 +58,7 @@ impl Headers {
         }
         Some(Headers {
             machine,
+            pe32,
             optional,
             section_alignment: read_u32_le(image, optional + 32)?,
             file_alignment: read_u32_le(image, optional + 36)?,
@@ -65,7 +69,7 @@ impl Headers {
 
     /// File offset of data directory `index`'s [rva, size].
     pub fn directory_at(&self, index: usize) -> usize {
-        self.optional + 112 + index * 8
+        self.optional + if self.pe32 { 96 } else { 112 } + index * 8
     }
 
     pub fn directory(&self, image: &[u8], index: usize) -> Option<(u32, u32)> {

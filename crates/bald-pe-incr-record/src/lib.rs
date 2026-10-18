@@ -1,4 +1,5 @@
 //! Record the re-placing patch's state at the end of a full incremental link.
+pub mod fallback;
 use bald_coff::CoffObject;
 use bald_coff_types::{
     IMAGE_SCN_CNT_CODE, IMAGE_SCN_CNT_UNINITIALIZED_DATA, IMAGE_SYM_CLASS_EXTERNAL,
@@ -99,6 +100,18 @@ pub struct Inputs<'r, 'a> {
 }
 
 pub fn record(inputs: &Inputs<'_, '_>) -> State {
+    if inputs.objects.len() <= 16
+        && (inputs.machine == bald_coff_types::IMAGE_FILE_MACHINE_I386
+            || inputs.definitions.len() <= 256)
+    {
+        // Enter the pool once: the short parallel passes otherwise hand off
+        // from the metadata thread to a worker separately for each table.
+        rayon::join(|| record_inner(inputs), || ()).0
+    } else {
+        record_inner(inputs)
+    }
+}
+fn record_inner(inputs: &Inputs<'_, '_>) -> State {
     let p = inputs.prepared;
     let outputs = p
         .outsecs
@@ -247,13 +260,20 @@ pub fn record(inputs: &Inputs<'_, '_>) -> State {
     };
     weak_defaults.sort_unstable();
     // The first resolution of a name wins, in the full link's order.
-    names.par_sort_by_key(|entry| entry.0);
-    names.dedup_by_key(|entry| entry.0);
-    let mut used = vec![0u64; names.len().div_ceil(64)];
+    // Sort compact keys rather than repeatedly moving resolved values and
+    // user ranges. The ordinal preserves first-resolution precedence.
+    let mut order: Vec<(u128, usize)> = names
+        .iter()
+        .enumerate()
+        .map(|(index, entry)| (entry.0, index))
+        .collect();
+    order.par_sort_unstable();
+    order.dedup_by_key(|entry| entry.0);
+    let mut used = vec![0u64; order.len().div_ceil(64)];
     let mut referencers = Vec::new();
     let mut referencer_objects = Vec::new();
-    for (at, entry) in names.iter().enumerate() {
-        let (start, count) = entry.2;
+    for (at, &(_, index)) in order.iter().enumerate() {
+        let (start, count) = names[index].2;
         if count != 0 {
             used[at / 64] |= 1 << (at % 64);
         }
@@ -263,9 +283,9 @@ pub fn record(inputs: &Inputs<'_, '_>) -> State {
             referencer_objects.extend(refs[start..start + count as usize].iter().map(|r| r.1));
         }
     }
-    let names: Vec<(u128, Resolved)> = names
+    let names: Vec<(u128, Resolved)> = order
         .into_iter()
-        .map(|(key, resolved, _)| (key, resolved))
+        .map(|(key, index)| (key, names[index].1))
         .collect();
     let hot: Vec<bool> = inputs
         .objects

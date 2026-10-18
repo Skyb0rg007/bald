@@ -64,6 +64,7 @@ pub fn bind(
     objects: &[(usize, CoffObject<'_>)],
     layouts: &[Layout],
     image: &mut Image<'_>,
+    bases: &mut Vec<(u64, u16)>,
 ) -> Result<Vec<(Vec<u8>, u64, u32)>, String> {
     // (name, importable entry) for each name nothing resolves yet.
     let mut wanted: Vec<(Vec<u8>, u32)> = Vec::new();
@@ -132,14 +133,30 @@ pub fn bind(
             .collect();
         // Size the directory first, then lay it out where it lands.
         let existing = imports::descriptors(&existing).to_vec();
-        let len = imports::directory(&existing, &specs, 0)
+        let len = imports::directory(&existing, &specs, 0, headers.pe32)
             .ok_or("cannot lay out the import directory")?
             .bytes
             .len() as u64;
-        let (out, at) = take(state, b".idata", len, 8)?;
+        // Import directories are located by the PE data directory, and IATs
+        // also live in .rdata in ordinary Windows images. Borrow an existing
+        // section reserve when this image has never needed .idata.
+        let storage = [b".idata".as_slice(), b".data", b".rdata", b".text"]
+            .into_iter()
+            .find(|name| {
+                state.outputs.iter().any(|o| {
+                    o.name == *name
+                        && o.reserve.1 != 0
+                        && o.cursor
+                            .next_multiple_of(8)
+                            .checked_add(len)
+                            .is_some_and(|end| end <= o.reserve.1)
+                })
+            })
+            .ok_or("the image has no reserve for new imports")?;
+        let (out, at) = take(state, storage, len, 8)?;
         let o = &state.outputs[out];
         let (base, file) = (o.rva + at, o.file_off + at);
-        let directory = imports::directory(&existing, &specs, base)
+        let directory = imports::directory(&existing, &specs, base, headers.pe32)
             .ok_or("cannot lay out the import directory")?;
         image.write(file as usize, &directory.bytes)?;
         let at = headers.directory_at(DIRECTORY_IMPORT);
@@ -162,6 +179,14 @@ pub fn bind(
         let rva = o.rva + at;
         let jump = if state.arm64() {
             arm64_thunk(rva, slot)?
+        } else if headers.pe32 {
+            let address = u32::try_from(state.image_base + slot)
+                .map_err(|_| "an import address exceeds PE32")?;
+            let mut jump = vec![0xff, 0x25];
+            jump.extend_from_slice(&address.to_le_bytes());
+            jump.extend_from_slice(&[0xcc, 0xcc]);
+            bases.push((rva + 2, 3));
+            jump
         } else {
             let rel = i32::try_from(slot as i64 - (rva as i64 + 6))
                 .map_err(|_| "an import slot is out of a jump's range")?;

@@ -40,7 +40,6 @@ pub fn refresh_linker_sections(
     let symbols = stream
         .get(4..symbols_size)
         .context("truncated linker module")?;
-    let count = headers.len() / 40;
     let mut out = stream[..4].to_vec();
     let (mut at, mut seen) = (0, 0);
     while at < symbols.len() {
@@ -66,10 +65,40 @@ pub fn refresh_linker_sections(
             out[start + to..start + to + 4].copy_from_slice(&header[from..from + 4]);
         }
     }
-    ensure!(seen == 0 || seen >= count, "the image gained a section");
+    for record in added_sections(headers, seen)? {
+        out.extend_from_slice(&record);
+    }
     let size = u32::try_from(out.len())?;
     out.extend_from_slice(&stream[symbols_size..]);
     Ok((out, size))
+}
+
+/// Standard linker symbols for newly appended output sections.
+pub fn added_sections(headers: &[u8], seen: usize) -> Result<Vec<Vec<u8>>> {
+    ensure!(
+        headers.len().is_multiple_of(40),
+        "partial PE section header"
+    );
+    headers
+        .as_chunks::<40>()
+        .0
+        .iter()
+        .enumerate()
+        .skip(seen)
+        .map(|(index, header)| {
+            let mut record = Vec::new();
+            let name = &header[..header[..8].iter().position(|&byte| byte == 0).unwrap_or(8)];
+            bald_pdb_linker::section_record(
+                &mut record,
+                u16::try_from(index + 1)?,
+                u32_at(header, 12)?,
+                u32_at(header, 8)?,
+                u32_at(header, 36)?,
+                name,
+            )?;
+            Ok(record)
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -110,6 +139,9 @@ mod tests {
                 .collect::<Vec<_>>()[..]
         );
         assert_eq!(out.len(), size as usize + 4);
-        assert!(super::refresh_linker_sections(&stream, symbols, &[header; 3].concat()).is_err());
+        let (grown, size) =
+            super::refresh_linker_sections(&stream, symbols, &[header; 3].concat()).unwrap();
+        assert_eq!(size as usize, 4 + 3 * 24);
+        assert_eq!(u16::from_le_bytes(grown[56..58].try_into().unwrap()), 3);
     }
 }

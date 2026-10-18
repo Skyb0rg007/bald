@@ -101,15 +101,17 @@ pub fn patch<D: AsRef<[u8]>>(
     if image::digest_of(output.len(), &chunks) != state.image_hash {
         return Err("the re-placing state does not describe the output".into());
     }
-    let image = image::Image::new(output);
+    let mut image = image::Image::new(output);
     let headers = Headers::parse(output).ok_or("the output's headers are unreadable")?;
     if !matches!(
         state.machine,
-        bald_coff_types::IMAGE_FILE_MACHINE_AMD64 | bald_coff_types::IMAGE_FILE_MACHINE_ARM64
+        bald_coff_types::IMAGE_FILE_MACHINE_AMD64
+            | bald_coff_types::IMAGE_FILE_MACHINE_ARM64
+            | bald_coff_types::IMAGE_FILE_MACHINE_I386
     ) {
         return Err(bald_relink_reason::Decline::new(
             bald_relink_reason::Kind::Capability,
-            "re-placing patches support x64 images only",
+            "re-placing patches support i386, x64 and ARM64 images",
         )
         .into());
     }
@@ -311,8 +313,11 @@ pub fn patch<D: AsRef<[u8]>>(
             cold,
         });
     }
+    let updated_headers =
+        bald_pe_incr_sections::prepare(&mut state, &objects, &mut image, &headers)?;
+    let headers = updated_headers.as_ref().unwrap_or(&headers);
     let tables = Tables {
-        headers: &headers,
+        headers,
         chunks: &chunks,
         retired,
     };
@@ -381,7 +386,15 @@ fn finish(
     let at = tables.headers.directory_at(1);
     let directory = |image: &image::Image<'_>| image.read(at, 8).map(|d| d.into_owned());
     let before = directory(&image);
-    let imported = imports::bind(&mut state, tables.headers, &objects, &layouts, &mut image)?;
+    let mut bases = Vec::new();
+    let imported = imports::bind(
+        &mut state,
+        tables.headers,
+        &objects,
+        &layouts,
+        &mut image,
+        &mut bases,
+    )?;
     // A hashed CodeView GUID mixes the short imports in the order a full
     // link meets them, which a patch cannot tell for new ones.
     if pdb.is_none() && state.guid_imports.is_some() && directory(&image) != before {
@@ -390,7 +403,6 @@ fn finish(
     // Each output section's 1-based header number, for SECTION relocations.
     let numbers = bald_pe_incr_pdb::section_numbers(&state, tables.headers);
     phase("pe-replace-place");
-    let mut bases = Vec::new();
     let mut code = bald_pe_incr_refs::CodeReferences::default();
     let mut pdata = Vec::new();
     let mut removed = Vec::new();
@@ -400,7 +412,7 @@ fn finish(
         emit::clear(&state, layout, &mut image)?;
     }
     for ((_, object), layout) in objects.iter().zip(&layouts) {
-        let emitted = emit::emit(&state, &numbers, object, layout, &mut image)?;
+        let emitted = emit::emit(&state, &numbers, object, layout, &layouts, &mut image)?;
         bases.extend(emitted.bases);
         code.append(emitted.code);
         pdata.extend(emitted.pdata);
@@ -471,6 +483,7 @@ fn finish(
     {
         image.write(at, &guid)?;
     }
+    image.discard_unchanged_pages();
     state.image_hash = image.digest(tables.chunks);
     let (writes, len) = image.into_writes();
     Ok(Patched {

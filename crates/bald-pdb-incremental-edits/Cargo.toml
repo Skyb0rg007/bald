@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-pdb-linker = { path = "../bald-pdb-linker" }
 anyhow.workspace = true
 bald-codeview-types = { path = "../bald-codeview-types" }
 bald-pdb-model = { path = "../bald-pdb-model" }

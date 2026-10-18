@@ -24,16 +24,32 @@ const TABLES: [(&[u8], usize, u32); 4] = [
     (b".gehcont$y", 0x108, 0x400000),
 ];
 
+const TABLES32: [(&[u8], usize, u32); 4] = [
+    (b".gfids$y", 0x50, 0),
+    (b".giats$y", 0x68, 0),
+    (b".gljmp$y", 0x70, 0x10000),
+    (b".gehcont$y", 0xa4, 0x400000),
+];
+
 /// Whether the image has guard tables a patch must keep.
 pub fn enabled(state: &State) -> bool {
-    matches!(state.resolve(b"__guard_flags"), Some(Resolved::Absolute(flags)) if flags & 0x400 != 0)
+    let name: &[u8] = if state.machine == bald_coff_types::IMAGE_FILE_MACHINE_I386 {
+        b"___guard_flags"
+    } else {
+        b"__guard_flags"
+    };
+    matches!(state.resolve(name), Some(Resolved::Absolute(flags)) if flags & 0x400 != 0)
 }
 
-fn read_u64(image: &Image<'_>, at: usize) -> Result<u64, String> {
+fn read_word(image: &Image<'_>, at: usize, width: usize) -> Result<u64, String> {
     let bytes = image
-        .read(at, 8)
+        .read(at, width)
         .ok_or("the load configuration is outside the image")?;
-    Ok(u64::from_le_bytes(bytes[..8].try_into().unwrap()))
+    Ok(if width == 4 {
+        u64::from(u32::from_le_bytes(bytes[..4].try_into().unwrap()))
+    } else {
+        u64::from_le_bytes(bytes[..8].try_into().unwrap())
+    })
 }
 
 /// Where `rva` lies in the file.
@@ -133,16 +149,21 @@ pub fn rewrite(
     image: &mut Image<'_>,
     bases: &mut Vec<(u64, u16)>,
 ) -> Result<(), String> {
+    let pe32 = state.machine == bald_coff_types::IMAGE_FILE_MACHINE_I386;
+    let width = if pe32 { 4 } else { 8 };
+    let table_specs = if pe32 { &TABLES32 } else { &TABLES };
     let Some(Resolved::Defined {
         rva: config_rva, ..
-    }) = state.resolve(b"_load_config_used")
+    }) = [b"_load_config_used".as_slice(), b"__load_config_used"]
+        .into_iter()
+        .find_map(|name| state.resolve(name))
     else {
         return Err("a /GUARD:CF image without a load configuration".into());
     };
     let config =
         file_offset(state, config_rva).ok_or("the load configuration is outside the image")?;
-    let size = read_u64(image, config)? as u32 as usize;
-    let flags = read_u64(image, config + 0x90)? as u32;
+    let size = read_word(image, config, 4)? as usize;
+    let flags = read_word(image, config + if pe32 { 0x58 } else { 0x90 }, 4)? as u32;
     let stride = 4 + (flags >> 28) as usize;
     let sources = if stride > 4 {
         let config_changed = objects.iter().zip(layouts).any(|((_, object), layout)| {
@@ -154,9 +175,9 @@ pub fn rewrite(
         });
         if state.guard_sources.is_none() || config_changed {
             let mut roots = [0; 4];
-            for (kind, &(_, field, _)) in TABLES.iter().enumerate() {
-                if field + 16 <= size {
-                    roots[kind] = read_u64(image, config + field)?;
+            for (kind, &(_, field, _)) in table_specs.iter().enumerate() {
+                if field + 2 * width <= size {
+                    roots[kind] = read_word(image, config + field, width)?;
                 }
             }
             state.guard_sources = Some(roots);
@@ -170,12 +191,12 @@ pub fn rewrite(
         .iter()
         .flat_map(|layout| layout.detail.pinned.iter().map(|p| p.rva))
         .collect();
-    for (kind, &(_, field, _)) in TABLES.iter().enumerate() {
-        if field + 16 > size {
+    for (kind, &(_, field, _)) in table_specs.iter().enumerate() {
+        if field + 2 * width > size {
             continue;
         }
-        let va = read_u64(image, config + field)?;
-        let count = read_u64(image, config + field + 8)? as usize;
+        let va = read_word(image, config + field, width)?;
+        let count = read_word(image, config + field + width, width)? as usize;
         let mut values: Vec<u32> = Vec::new();
         let mut metadata: FxHashMap<u32, [u8; 15]> = FxHashMap::default();
         if va != 0 && count != 0 {
@@ -281,16 +302,19 @@ pub fn rewrite(
             o.cursor = off + bytes.len() as u64;
             image.write(
                 config + field,
-                &(state.image_base + o.rva + off).to_le_bytes(),
+                &(state.image_base + o.rva + off).to_le_bytes()[..width],
             )?;
             if va == 0 {
                 // An empty table's field held no address to relocate.
-                bases.push((config_rva + field as u64, 10));
+                bases.push((config_rva + field as u64, if pe32 { 3 } else { 10 }));
             }
             (o.file_off + off) as usize
         };
         image.write(at, &bytes)?;
-        image.write(config + field + 8, &(values.len() as u64).to_le_bytes())?;
+        image.write(
+            config + field + width,
+            &(values.len() as u64).to_le_bytes()[..width],
+        )?;
     }
     Ok(())
 }

@@ -131,9 +131,34 @@ pub fn dropped(state: &State, objects: &[(usize, CoffObject<'_>)]) -> Option<Str
             .binary_search(&(key, u32::MAX))
             .is_ok()
     };
+    let live_imports = std::cell::OnceCell::new();
     if keys.iter().any(|&key| {
-        (matches!(state.resolve_key(key), Some(Resolved::Address(_))) || local(key))
-            && unreferenced(key)
+        if !(matches!(state.resolve_key(key), Some(Resolved::Address(_))) || local(key))
+            || !unreferenced(key)
+        {
+            return false;
+        }
+        // A function thunk and its __imp_ cell name the same loader import.
+        // Changing how a source calls it does not retire that import.
+        let alias = state
+            .importable
+            .names
+            .binary_search_by_key(&key, |entry| entry.0)
+            .ok()
+            .map(|at| state.importable.names[at].1 >> 1);
+        alias.is_none_or(|spec| {
+            !live_imports
+                .get_or_init(|| {
+                    state
+                        .importable
+                        .names
+                        .iter()
+                        .filter(|(key, _)| !unreferenced(*key))
+                        .map(|(_, entry)| entry >> 1)
+                        .collect::<FxHashSet<_>>()
+                })
+                .contains(&spec)
+        })
     }) {
         return Some("an import would no longer be referenced".into());
     }

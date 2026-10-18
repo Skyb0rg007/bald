@@ -274,8 +274,7 @@ fn link_output<'a>(
                     (0..o.sections.len())
                         .any(|si| o.section_name_at(si) == b".llvm.call-graph-profile")
                 })));
-    let interiors =
-        (record && !prepared.i386).then(|| bald_pe_incr_refs::InteriorTargets::new(objects.len()));
+    let interiors = record.then(|| bald_pe_incr_refs::InteriorTargets::new(objects.len()));
     // A PDB's contributions carry each input section's CRC, which the
     // relocation pass takes as it copies the section.
     let data_crcs = (prepared.debug_plan.as_ref())
@@ -474,7 +473,7 @@ fn link_output<'a>(
                     |plan| plan.object_digests.clone(),
                 );
                 let empty = rustc_hash::FxHashSet::default();
-                let state = (!prepared.i386).then(|| {
+                let state = (!i386 || !bald_pe_coff_symtab::has_overlay(&file)).then(|| {
                     bald_pe_incr_record::record(&bald_pe_incr_record::Inputs {
                         objects,
                         code: &interiors,
@@ -501,7 +500,7 @@ fn link_output<'a>(
                             .filter(|_| opts.build_id_guid.is_none()),
                     })
                 });
-                (archives, state)
+                (archives, state, digests)
             })
         });
         let build_pdb = || {
@@ -547,7 +546,10 @@ fn link_output<'a>(
             let section = &prepared.outsecs[def.out.index()];
             (section.file_off + def.rva - section.rva) as usize
         });
-    let incremental = recorded.map(|(archives, state)| {
+    let incremental = recorded.map(|(archives, state, digests)| {
+        let fallback =
+            bald_pe_incr_record::fallback::inputs(objects, &prepared, opts, state.is_some());
+        let image_digest = state.as_ref().map(|state| state.image_hash);
         rayon::join(
             || {
                 incremental::record(
@@ -557,7 +559,16 @@ fn link_output<'a>(
                     &file,
                     protected,
                     &pdb.patches,
-                    opts.incremental_inputs.as_ref(),
+                    (
+                        if opts.machine == bald_coff_types::IMAGE_FILE_MACHINE_I386
+                            && file.len() <= 1 << 20
+                        {
+                            opts.incremental_inputs.as_ref()
+                        } else {
+                            fallback.as_ref().or(opts.incremental_inputs.as_ref())
+                        },
+                        fallback.as_ref().or(opts.incremental_inputs.as_ref()),
+                    ),
                     &archives.digests,
                     &symbols,
                     &import_addresses,
@@ -565,6 +576,8 @@ fn link_output<'a>(
                     opts,
                     &pdb.states,
                     &pdb.crcs,
+                    &digests,
+                    image_digest,
                 )
             },
             || {

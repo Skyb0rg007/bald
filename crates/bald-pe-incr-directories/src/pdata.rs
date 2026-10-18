@@ -44,6 +44,7 @@ pub fn rewrite(
         image.fill(start + table.len(), used as usize - table.len(), 0)?;
     }
     let at = headers.directory_at(DIRECTORY_EXCEPTION);
+    put32(image, at, if table.is_empty() { 0 } else { o.rva as u32 })?;
     put32(image, at + 4, table.len() as u32)?;
     state.pdata = Some((out, table.len() as u64));
     Ok(())

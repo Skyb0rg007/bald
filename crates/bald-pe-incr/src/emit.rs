@@ -153,12 +153,34 @@ fn resolve(
     }
 }
 
+// An unchanged contribution still containing this named entry has no jump
+// replacing it. Retained COMDAT bodies must still own the name's pin; an old
+// provider cannot prove the new provider's canonical entry.
+fn unchanged_entry(state: &State, name: &[u8], rva: u64) -> bool {
+    let Some(owner) = state.owner_of(rva) else {
+        return false;
+    };
+    if state.in_patch.contains(&owner) {
+        return false;
+    }
+    state.objects[owner].detail.as_ref().is_none_or(|detail| {
+        let key = bald_pe_incr_state::state::name_key(name);
+        detail
+            .pinned
+            .iter()
+            .any(|pin| pin.key == key && pin.rva == rva)
+            && state.slot_of(detail, rva).is_some()
+    })
+}
+
 /// Section `si`'s bytes with its relocations applied for address `rva`.
+#[expect(clippy::too_many_arguments)]
 fn relocate(
     state: &State,
     numbers: &[u16],
     object: &CoffObject<'_>,
     layout: &Layout,
+    layouts: &[Layout],
     si: usize,
     rva: u64,
     emitted: &mut Emitted,
@@ -185,7 +207,18 @@ fn relocate(
                 && bald_pe_incr_refs::has_addend(state.machine, r, &bytes)
                 && state.code.entry.binary_search(&target.rva).is_err()
             {
-                if own && layout.actual[index] == layout.public[index] {
+                let direct = own && layout.actual[index] == layout.public[index]
+                    || state.machine == bald_coff_types::IMAGE_FILE_MACHINE_I386
+                        && (layouts.iter().any(|l| {
+                            l.actual.iter().zip(&l.public).any(|(&actual, &public)| {
+                                actual == target.rva && public == target.rva
+                            })
+                        }) || unchanged_entry(
+                            state,
+                            object.symbol_name(&object.symbols[index]),
+                            target.rva,
+                        ));
+                if direct {
                     emitted.code.entry.push(target.rva);
                 } else {
                     return Err(format!(
@@ -255,6 +288,7 @@ pub fn emit(
     numbers: &[u16],
     object: &CoffObject<'_>,
     layout: &Layout,
+    layouts: &[Layout],
     image: &mut bald_pe_incr_image::image::Image<'_>,
 ) -> Result<Emitted, String> {
     let mut emitted = Emitted::default();
@@ -271,6 +305,7 @@ pub fn emit(
             numbers,
             object,
             layout,
+            layouts,
             p.section,
             o.rva + p.off,
             &mut emitted,
@@ -280,7 +315,7 @@ pub fn emit(
     }
     for &si in &layout.pdata {
         let bases = emitted.bases.len();
-        let bytes = relocate(state, numbers, object, layout, si, 0, &mut emitted)?;
+        let bytes = relocate(state, numbers, object, layout, layouts, si, 0, &mut emitted)?;
         // Its final RVA follows sorting; discard placeholder base-relocation sites.
         emitted.bases.truncate(bases);
         emitted.pdata.extend(bytes);

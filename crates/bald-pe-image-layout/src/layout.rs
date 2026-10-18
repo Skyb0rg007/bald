@@ -42,7 +42,7 @@ pub fn place_sections(
     let nsec_hint = prepared
         .order
         .len()
-        .checked_add(1)
+        .checked_add(if prepared.reserves.is_empty() { 1 } else { 6 })
         .context("PE section count overflows usize")?;
     let section_headers = u64::try_from(nsec_hint)
         .context("PE section count exceeds u64")?
