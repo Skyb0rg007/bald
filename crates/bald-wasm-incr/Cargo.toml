@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-wasm-incr-state = { path = "../bald-wasm-incr-state" }
 bald-relink-reason = { path = "../bald-relink-reason" }
 bald-wasm-incr-reframe = { path = "../bald-wasm-incr-reframe" }
 bald-wasm-binary = { path = "../bald-wasm-binary" }

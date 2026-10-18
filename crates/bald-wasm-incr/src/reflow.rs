@@ -45,7 +45,7 @@ pub fn finish(
     let moved_fields = fields
         .iter()
         .any(|(&old, &(body, relative))| old != body + relative);
-    if !resized && !moved_fields {
+    if !resized && !moved_fields && snapshot.offsets.iter().all(|r| r.delta == r.previous_delta) {
         writes.extend(bodies);
         return Ok(Reflow {
             size: old_size,
@@ -90,6 +90,10 @@ pub fn finish(
                 name,
                 b"name" | b"producers" | b"target_features" | b"build_id"
             ) && !(opts.emit_relocs || opts.relocatable)
+                && snapshot
+                    .customs
+                    .binary_search(&bald_input_fingerprint::probe_hash(name))
+                    .is_err()
             {
                 return Err(
                     "capability: CODE resizing needs rewritten custom-section addresses".into(),
@@ -133,8 +137,38 @@ pub fn finish(
     if cursor != end || used != bodies.len() {
         return Err("a recorded function is outside CODE".into());
     }
-    let (rebuilt, layout) = bald_wasm_incr_reframe::rebuild(&image, &framed, places, fields, opts)
-        .map_err(|e| e.to_string())?;
+    let (mut rebuilt, layout) =
+        bald_wasm_incr_reframe::rebuild(&image, &framed, places, fields, opts, &snapshot.offsets)
+            .map_err(|e| format!("{e:#}"))?;
+    for reference in &mut snapshot.offsets {
+        if reference.width == 0 {
+            reference.body = layout
+                .offset(reference.body)
+                .ok_or("partial function target is outside CODE")?;
+            continue;
+        }
+        let at = layout
+            .offset(reference.at)
+            .ok_or("function offset field is outside retained sections")?;
+        let body = layout
+            .offset(reference.body)
+            .ok_or("function offset target is outside CODE")?;
+        let value = reference
+            .value(body, layout.code_base)
+            .map_err(|e| e.to_string())?;
+        let at_index = usize::try_from(at).map_err(|_| "function offset place overflow")?;
+        rebuilt
+            .get_mut(
+                at_index
+                    ..at_index
+                        .checked_add(value.len())
+                        .ok_or("function offset range overflow")?,
+            )
+            .ok_or("function offset field exceeds output")?
+            .copy_from_slice(&value);
+        reference.at = at;
+        reference.body = body;
+    }
     let map = map
         .map(|bytes| super::map::rewrite(bytes, &layout))
         .transpose()?;

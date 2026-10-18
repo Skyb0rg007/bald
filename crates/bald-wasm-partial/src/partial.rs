@@ -14,7 +14,7 @@ pub fn link<'a>(
     check_position_independence(opts, objects, active, defs)?;
     let plan = bald_wasm_partial_plan::plan(opts, objects, active, defs)?;
     let placed = if opts.record_patch {
-        use bald_wasm_incr_snapshot::record::{Spot, place};
+        use bald_wasm_incr_snapshot::record::{Spot, place_mapped};
         let (_, addresses, _) = plan.data_layout.addresses(objects)?;
         let positions: std::collections::HashMap<_, _> = plan
             .functions
@@ -28,7 +28,7 @@ pub fn link<'a>(
                 .enumerate()
                 .filter(|&(oi, _)| active[oi])
                 .map(|(oi, object)| {
-                    place(
+                    place_mapped(
                         object,
                         false,
                         |ci| positions.get(&(oi, ci)).copied(),
@@ -37,6 +37,25 @@ pub fn link<'a>(
                                 .get(&(oi, di))
                                 .copied()
                                 .map_or(Spot::Fixed, Spot::Address)
+                        },
+                        |element, index| {
+                            if element {
+                                plan.element_ids.get(&(oi, index)).copied()
+                            } else {
+                                plan.data_layout.ids.get(&(oi, index)).copied()
+                            }
+                        },
+                        bald_wasm_incr_state::offsets::binder_partial(
+                            objects,
+                            oi,
+                            &positions,
+                            &plan.code_locations,
+                            |r| plan.resolution.resolve(objects, r),
+                        ),
+                        // Positions come from retained relocation tables; these
+                        // references never rewrite a partial output's raw bytes.
+                        |custom| {
+                            (!custom.chunk.discarded && opts.keep_custom(&custom.name)).then_some(0)
                         },
                     )
                 })

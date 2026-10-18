@@ -4,11 +4,13 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-wasm-incr-state = { path = "../bald-wasm-incr-state" }
 anyhow.workspace = true
 bald-wasm-binary = { path = "../bald-wasm-binary" }
 bald-wasm-object = { path = "../bald-wasm-object" }
 bald-wasm-options = { path = "../bald-wasm-options" }
-bald-wasm-parse = { path = "../bald-wasm-parse" }
+bald-wasm-types = { path = "../bald-wasm-types" }
+bald-wasm-value-types = { path = "../bald-wasm-value-types" }
 bald-wasm-emit = { path = "../bald-wasm-emit" }
 
 [lints]

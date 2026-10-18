@@ -1,5 +1,6 @@
 //! Patch a WebAssembly output in place when only function bodies and data
 //! payloads changed (`crates/bald-wasm/README.md`, "Relinks").
+use bald_wasm_incr_state::stamp::OutputStamp;
 mod build_id;
 mod map;
 mod reflow;
@@ -8,11 +9,11 @@ use bald_fast_relink_plan::{ChangedInput, ForeignChanges};
 use bald_input_cache_state::CacheCommit;
 use bald_input_load::InputContext;
 use bald_wasm_incr_fingerprint::{
-    content, definitions, padded, plain_code, relocations, slot, structure_for, windows,
+    code_relocations, content, definitions, padded, slot, structure_for, windows,
 };
 use bald_wasm_incr_snapshot::{
-    ChunkRecord, CodeRecord, FileKind, FileRecord, MemberKind, MemberRecord, ObjectRecord,
-    OutputStamp, Place, Snapshot, path_beside,
+    ChunkRecord, CodeRecord, FileKind, FileRecord, MemberKind, MemberRecord, ObjectRecord, Place,
+    Snapshot, path_beside,
 };
 use bald_wasm_object::object::{Chunk, Object, Reloc};
 use bald_wasm_options::Options;
@@ -62,6 +63,7 @@ pub fn patch(
         writes: &mut writes,
         bodies: &mut bodies,
         fields: &mut fields,
+        offsets: &mut snapshot.offsets,
     };
     for changed in &changes.files {
         let mut found = false;
@@ -159,6 +161,7 @@ struct Patch<'a> {
     writes: &'a mut Writes,
     bodies: &'a mut std::collections::BTreeMap<u64, Vec<u8>>,
     fields: &'a mut bald_wasm_incr_reframe::Fields,
+    offsets: &'a mut Vec<bald_wasm_incr_state::offsets::Reference>,
 }
 
 impl Patch<'_> {
@@ -279,11 +282,26 @@ fn patch_object(
     {
         return Err("a changed object's symbols, relocations or data sizes changed".into());
     }
+    let padded = padded(object, patch.opts.incremental && !patch.opts.relocatable);
     for (index, (chunk, recorded)) in object.code.iter().zip(&mut record.code).enumerate() {
-        patch_code(patch, object, index, chunk, recorded)?;
+        patch_code(
+            patch,
+            object,
+            index,
+            chunk,
+            recorded,
+            &record.segments,
+            padded,
+        )?;
     }
     for (chunk, recorded) in object.data.iter().zip(&mut record.data) {
-        patch_chunk(object, chunk, recorded, patch.writes)?;
+        patch_chunk(
+            object,
+            chunk,
+            recorded,
+            patch.writes,
+            patch.opts.relocatable,
+        )?;
     }
     Ok(())
 }
@@ -298,6 +316,8 @@ fn patch_code(
     index: usize,
     chunk: &Chunk<'_>,
     recorded: &mut CodeRecord,
+    segments: &bald_wasm_incr_state::segments::Plan,
+    padded: bool,
 ) -> Result<(), String> {
     let output = match recorded.chunk.place {
         Place::Dead => return Ok(()),
@@ -310,21 +330,30 @@ fn patch_code(
         }
         Place::At(output) => output,
     };
-    let bytes = chunk.bytes;
-    let len = bytes.len() as u64;
-    let span = if padded(object, patch.opts.incremental && !patch.opts.relocatable) {
-        slot(len)
-    } else {
-        len
-    };
-    if !plain_code(object, index) {
-        return Err(format!(
-            "{} has code whose segment indices the link renumbers",
-            object.name
-        ));
+    let (rewritten, location) = segments
+        .rewrite(object, index, chunk.bytes)
+        .map_err(|e| e.to_string())?;
+    let start = patch.offsets.partition_point(|r| r.body < output);
+    let end = patch.offsets.partition_point(|r| r.body <= output);
+    for reference in &mut patch.offsets[start..end] {
+        if reference.addend < 0 {
+            reference.delta = reference.addend;
+            continue;
+        }
+        reference.delta = i64::try_from(
+            location
+                .address(reference.addend)
+                .map_err(|e| e.to_string())?,
+        )
+        .map_err(|_| "function addend overflow")?;
     }
+    let bytes = rewritten.as_ref();
+    let len = bytes.len() as u64;
+    let span = if padded { slot(len) } else { len };
     let moved: Vec<_> = object.relocs(chunk).iter().collect();
-    if relocations(object, chunk) != recorded.relocations || moved.len() != recorded.offsets.len() {
+    if code_relocations(object, index, chunk) != recorded.relocations
+        || moved.len() != recorded.offsets.len()
+    {
         return Err(format!(
             "a function's relocations in {} changed",
             object.name
@@ -338,20 +367,30 @@ fn patch_code(
     }
     body[..head.len()].copy_from_slice(head);
     body[span - 1] = 0x0b;
-    for (relocation, &old) in moved.iter().zip(&recorded.offsets) {
+    let current_offsets: Vec<u32> = moved
+        .iter()
+        .map(|r| {
+            location
+                .address(r.offset as i64)
+                .and_then(|n| u32::try_from(n).map_err(Into::into))
+        })
+        .collect::<Result<_, _>>()
+        .map_err(|e| e.to_string())?;
+    for ((relocation, &old), &current) in moved.iter().zip(&recorded.offsets).zip(&current_offsets)
+    {
         patch
             .fields
-            .insert(output + u64::from(old), (output, relocation.offset as u64));
+            .insert(output + u64::from(old), (output, u64::from(current)));
+        if patch.opts.relocatable && matches!(relocation.kind, 8 | 22) {
+            continue;
+        }
         let width = Reloc::width_for(relocation.kind);
         let field = patch.read(output + u64::from(old), width)?;
-        body.get_mut(relocation.offset..relocation.offset + width)
+        body.get_mut(current as usize..current as usize + width)
             .ok_or_else(|| String::from("a relocation lies outside its function"))?
             .copy_from_slice(&field);
     }
-    recorded.offsets = moved
-        .iter()
-        .map(|relocation| relocation.offset as u32)
-        .collect();
+    recorded.offsets = current_offsets;
     if patch.bodies.insert(output, body).is_some() {
         return Err("ambiguous function placement".into());
     }
@@ -366,6 +405,7 @@ fn patch_chunk(
     chunk: &bald_wasm_object::object::Chunk<'_>,
     recorded: &mut ChunkRecord,
     writes: &mut Writes,
+    partial: bool,
 ) -> Result<(), String> {
     match recorded.place {
         Place::Dead => {}
@@ -380,7 +420,7 @@ fn patch_chunk(
         Place::At(output) => {
             let bytes = chunk.bytes;
             let mut at = 0;
-            for (start, end) in windows(object, chunk) {
+            for (start, end) in windows(object, chunk, partial) {
                 if start > at {
                     writes.push((output + at as u64, bytes[at..start].to_vec()));
                 }

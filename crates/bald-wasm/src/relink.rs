@@ -10,7 +10,7 @@ use bald_input_cache_state::{CacheCommit, CacheSession};
 use bald_input_load::InputContext;
 use bald_input_name::MetadataIdentity;
 use bald_input_storage::LinkStorage;
-use bald_wasm_incr_snapshot::OutputStamp;
+use bald_wasm_incr_state::stamp::OutputStamp;
 use bald_wasm_options::Options;
 
 /// Whether this link keeps a relink cache: under `--incremental`, or when

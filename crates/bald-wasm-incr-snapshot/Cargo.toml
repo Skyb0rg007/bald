@@ -4,6 +4,8 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-wasm-compress = { path = "../bald-wasm-compress" }
+bald-wasm-incr-state = { path = "../bald-wasm-incr-state" }
 bald-input-fingerprint = { path = "../bald-input-fingerprint" }
 bald-input-cache-io = { path = "../bald-input-cache-io" }
 bald-input-name = { path = "../bald-input-name" }

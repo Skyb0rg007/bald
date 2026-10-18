@@ -13,9 +13,9 @@ use bald_wasm_object::object::{Chunk, Object};
 /// since a body's size moves every later function's relocation offsets.
 /// Zero when the object cannot be patched.
 pub fn structure(object: &Object<'_>) -> u64 {
-    // GC and typed-reference code has its type indices rewritten, and
-    // segment-index operands are renumbered: neither is a relocated field.
-    if object.modern_types() || object.file.is_empty() {
+    // Validated typed-reference operands have explicit type relocations.
+    // Equal type metadata proves their saved output values remain valid.
+    if object.file.is_empty() {
         return 0;
     }
     let data = object.file;
@@ -104,6 +104,20 @@ pub fn relocations(object: &Object<'_>, chunk: &Chunk<'_>) -> u64 {
     hash
 }
 
+/// Relocated values and runtime-segment bindings in instruction order. A new
+/// segment edge can change liveness, even when its operand has the same width.
+pub fn code_relocations(object: &Object<'_>, ci: usize, chunk: &Chunk<'_>) -> u64 {
+    let mut hash = relocations(object, chunk);
+    for refs in [&object.code_data_refs, &object.code_element_refs] {
+        let refs = refs.get(ci).map_or(&[][..], Vec::as_slice);
+        hash = mix(hash, refs.len() as u64);
+        for &(_, index) in refs {
+            hash = mix(hash, index as u64);
+        }
+    }
+    hash
+}
+
 /// Each of a function's relocations' offset in it, in order.
 pub fn offsets(object: &Object<'_>, chunk: &Chunk<'_>) -> Vec<u32> {
     (object.relocs(chunk).iter())
@@ -115,7 +129,17 @@ pub fn offsets(object: &Object<'_>, chunk: &Chunk<'_>) -> Vec<u32> {
 /// [`slot`]s: under `--incremental`, when none of its code has segment
 /// indices to renumber.
 pub fn padded(object: &Object<'_>, incremental: bool) -> bool {
-    incremental && (0..object.code.len()).all(|index| plain_code(object, index))
+    incremental
+        && object
+            .code_data_refs
+            .iter()
+            .take(object.code.len())
+            .all(Vec::is_empty)
+        && object
+            .code_element_refs
+            .iter()
+            .take(object.code.len())
+            .all(Vec::is_empty)
 }
 
 /// [`structure`], whether the object's bodies are [`padded`], and whether
@@ -162,8 +186,9 @@ pub fn content(object: &Object<'_>, chunk: &Chunk<'_>) -> u64 {
 /// The chunk-relative byte ranges the linker writes: its relocated fields.
 /// Their bytes in the output are what the link made of each relocation,
 /// whatever the object held there.
-pub fn windows(object: &Object<'_>, chunk: &Chunk<'_>) -> Vec<(usize, usize)> {
+pub fn windows(object: &Object<'_>, chunk: &Chunk<'_>, partial: bool) -> Vec<(usize, usize)> {
     let mut windows: Vec<(usize, usize)> = (object.relocs(chunk).iter())
+        .filter(|r| !partial || !matches!(r.kind, 8 | 22))
         .map(|relocation| (relocation.offset, relocation.offset + relocation.width()))
         .collect();
     windows.sort_unstable();

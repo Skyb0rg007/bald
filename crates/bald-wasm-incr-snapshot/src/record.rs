@@ -6,9 +6,9 @@ use crate::{
 };
 use bald_input_fingerprint::probe_hash;
 use bald_wasm_incr_fingerprint::{
-    content, definitions, offsets, plain_code, relocations, structure_for,
+    code_relocations, content, definitions, offsets, plain_code, structure_for,
 };
-use bald_wasm_object::object::Object;
+use bald_wasm_object::object::{Object, Reloc};
 use std::collections::HashMap;
 
 /// One input file the link read, with its bytes.
@@ -30,7 +30,10 @@ pub enum InputKind<'a> {
 pub struct Placed {
     pub name: String,
     pub structure: u64,
+    pub segments: bald_wasm_incr_state::segments::Plan,
+    pub customs: Vec<u64>,
     pub code_offsets: bool,
+    pub offsets: Vec<(Spot, u64, bald_wasm_incr_state::offsets::Binding, u8)>,
     pub code: Vec<PlacedCode>,
     pub data: Vec<(u64, Spot)>,
 }
@@ -50,27 +53,45 @@ pub enum Spot {
     Body(u32),
     /// Data at this memory address, which an active segment holds.
     Address(u64),
+    /// A runtime data segment by its output ordinal.
+    Segment((u32, u64)),
+    Custom(u64, u64),
 }
 
 /// `object`'s placement: `body` gives a live function's position among the
 /// code section's bodies, `data` a live payload's spot.
-pub fn place(
+pub fn place_mapped(
     object: &Object<'_>,
     incremental: bool,
     body: impl Fn(usize) -> Option<u32>,
     data: impl Fn(usize) -> Spot,
+    index: impl FnMut(bool, usize) -> Option<u32>,
+    target: impl Fn(&Reloc) -> Option<bald_wasm_incr_state::offsets::Binding>,
+    custom_at: impl Fn(&bald_wasm_object::object::Custom<'_>) -> Option<u32>,
 ) -> Placed {
+    let segments =
+        bald_wasm_incr_state::segments::Plan::record(object, |ci| body(ci).is_some(), index);
     let structure = structure_for(object, incremental);
     // Only a fixed chunk's bytes are compared later, and only a placed
     // body's relocations are moved. Data at an address no segment holds
     // (zero-filled BSS) turns out fixed only once the output is read.
     let mut code_offsets = false;
-    let mut hashed = |chunk, spot| {
+    let mut offset_refs = Vec::new();
+    let mut hashed = |chunk, spot, location: Option<&bald_wasm_compress::compress::Location>| {
         if !matches!(spot, Spot::Dead) {
-            code_offsets |= object
+            for r in object
                 .relocs(chunk)
                 .iter()
-                .any(|r| matches!(r.kind, 8 | 22));
+                .filter(|r| matches!(r.kind, 8 | 22))
+            {
+                if let Some(binding) = target(&r) {
+                    code_offsets |= matches!(spot, Spot::Fixed) && binding.delta.is_none();
+                    let at = location.map_or(r.offset as u64, |l| {
+                        l.address(r.offset as i64).unwrap_or(u64::MAX)
+                    });
+                    offset_refs.push((spot, at, binding, r.width() as u8));
+                }
+            }
         }
         match spot {
             Spot::Fixed | Spot::Address(_) => (content(object, chunk), spot),
@@ -81,21 +102,34 @@ pub fn place(
         .map(|(index, chunk)| {
             let spot = match body(index) {
                 None => Spot::Dead,
-                Some(_) if !plain_code(object, index) => Spot::Fixed,
+                Some(_) if !plain_code(object, index) && segments.is_none() => Spot::Fixed,
                 Some(position) => Spot::Body(position),
             };
-            let (content, spot) = hashed(chunk, spot);
+            let rewritten = segments
+                .as_ref()
+                .and_then(|plan| plan.rewrite(object, index, chunk.bytes).ok());
+            let (content, spot) = hashed(
+                chunk,
+                spot,
+                rewritten.as_ref().map(|(_, location)| location),
+            );
             let placed = matches!(spot, Spot::Body(_));
             PlacedCode {
                 content,
                 spot,
                 relocations: if placed {
-                    relocations(object, chunk)
+                    code_relocations(object, index, chunk)
                 } else {
                     0
                 },
                 offsets: if placed {
-                    offsets(object, chunk)
+                    match rewritten {
+                        Some((_, location)) => offsets(object, chunk)
+                            .into_iter()
+                            .map(|at| location.address(i64::from(at)).unwrap_or(u64::MAX) as u32)
+                            .collect(),
+                        None => offsets(object, chunk),
+                    }
                 } else {
                     Vec::new()
                 },
@@ -103,12 +137,25 @@ pub fn place(
         })
         .collect();
     let data = (object.data.iter().enumerate())
-        .map(|(index, chunk)| hashed(chunk, data(index)))
+        .map(|(index, chunk)| hashed(chunk, data(index), None))
+        .collect();
+    let customs = object
+        .custom
+        .iter()
+        .filter_map(|custom| {
+            let offset = custom_at(custom)?;
+            let key = probe_hash(custom.name.as_bytes());
+            hashed(&custom.chunk, Spot::Custom(key, u64::from(offset)), None);
+            Some(key)
+        })
         .collect();
     Placed {
         name: object.name.clone(),
         structure,
+        segments: segments.unwrap_or_default(),
+        customs,
         code_offsets,
+        offsets: offset_refs,
         code,
         data,
     }
@@ -121,7 +168,7 @@ pub fn record_output(
     placed: Vec<Placed>,
 ) -> Option<Snapshot> {
     let file = std::fs::File::open(output).ok()?;
-    let identity = crate::OutputStamp::of(
+    let identity = bald_wasm_incr_state::stamp::OutputStamp::of(
         &file.metadata().ok()?,
         bald_input_cache_io::stat_file(&file)?,
     );
@@ -135,12 +182,38 @@ pub fn record_output(
 /// (`identity`).
 pub fn record(
     image: &[u8],
-    identity: crate::OutputStamp,
+    identity: bald_wasm_incr_state::stamp::OutputStamp,
     files: &[InputFile<'_>],
     placed: Vec<Placed>,
 ) -> Option<Snapshot> {
     let layout = Layout::read(image)?;
+    let mut customs: Vec<_> = placed
+        .iter()
+        .flat_map(|p| p.customs.iter().copied())
+        .collect();
+    customs.sort_unstable();
+    customs.dedup();
     let code_offsets = placed.iter().any(|placed| placed.code_offsets);
+    let mut offsets = placed
+        .iter()
+        .flat_map(|p| &p.offsets)
+        .map(|&(spot, relative, binding, width)| {
+            let at = match layout.place(spot) {
+                Place::At(at) => at.checked_add(relative),
+                _ => None,
+            };
+            let &(body, _) = layout.bodies.get(binding.body as usize)?;
+            binding.capture(image, layout.code_base, at, body, width)
+        })
+        .collect::<Option<Vec<_>>>()?;
+    offsets.sort_unstable_by_key(|r| (r.body, r.addend, r.at));
+    offsets.dedup_by(|b, a| {
+        a.width == 0
+            && b.width == 0
+            && a.body == b.body
+            && a.addend == b.addend
+            && a.delta == b.delta
+    });
     // Placements match inputs by name. An input given twice, or a name two
     // objects share, cannot say which placement is whose: such inputs are
     // left opaque, so a change to one relinks in full.
@@ -182,7 +255,7 @@ pub fn record(
             _ => Vec::new(),
         })
         .collect();
-    let mut hashes = parallel_hashes(&archived).into_iter();
+    let mut hashes = bald_wasm_incr_state::hashes::parallel_hashes(&archived).into_iter();
     let mut member = |name: &str, member: String, data: &[u8], content: u64| -> MemberRecord {
         let kind = match by_name.remove(name) {
             Some(placed) => MemberKind::Linked(layout.object(placed)),
@@ -233,36 +306,9 @@ pub fn record(
     Some(Snapshot {
         output: identity,
         code_offsets,
+        offsets,
+        customs,
         files,
-    })
-}
-
-/// `probe_hash` of each of `inputs`, on scoped threads once there is
-/// enough to share.
-fn parallel_hashes(inputs: &[&[u8]]) -> Vec<u64> {
-    const PER_THREAD: usize = 4 << 20;
-    let bytes: usize = inputs.iter().map(|input| input.len()).sum();
-    let threads = std::thread::available_parallelism()
-        .map_or(1, usize::from)
-        .min(bytes / PER_THREAD)
-        .min(inputs.len());
-    if threads <= 1 {
-        return inputs.iter().map(|input| probe_hash(input)).collect();
-    }
-    let per = inputs.len().div_ceil(threads);
-    std::thread::scope(|scope| {
-        let workers: Vec<_> = (inputs.chunks(per))
-            .map(|part| {
-                scope.spawn(|| {
-                    part.iter()
-                        .map(|input| probe_hash(input))
-                        .collect::<Vec<_>>()
-                })
-            })
-            .collect();
-        (workers.into_iter())
-            .flat_map(|worker| worker.join().unwrap_or_default())
-            .collect()
     })
 }
 
@@ -270,6 +316,9 @@ fn parallel_hashes(inputs: &[&[u8]]) -> Vec<u64> {
 struct Layout {
     /// File offset of each body's bytes, after its size, and its size.
     bodies: Vec<(u64, u64)>,
+    code_base: u64,
+    customs: Vec<(u64, u64)>,
+    data: Vec<(u64, u64)>,
     /// (memory address, file offset, length) of each active segment with a
     /// constant offset. A PIC module's one segment at `__memory_base` is
     /// at 0: its data's addresses are relative to that base.
@@ -287,6 +336,9 @@ impl Layout {
         }
         let mut layout = Layout {
             bodies: Vec::new(),
+            code_base: 0,
+            customs: Vec::new(),
+            data: Vec::new(),
             segments: Vec::new(),
         };
         while input.at < image.len() {
@@ -301,7 +353,14 @@ impl Layout {
                 at: input.at,
             };
             match id {
+                0 => {
+                    let len = usize::try_from(section.uleb()?).ok()?;
+                    let name = image.get(section.at..section.at.checked_add(len)?)?;
+                    section.skip(len)?;
+                    layout.customs.push((probe_hash(name), section.at as u64));
+                }
                 10 => {
+                    layout.code_base = section.at as u64;
                     for _ in 0..section.uleb()? {
                         let size = section.uleb()?;
                         layout.bodies.push((section.at as u64, size));
@@ -322,6 +381,7 @@ impl Layout {
                             _ => return None,
                         };
                         let size = section.uleb()?;
+                        layout.data.push((section.at as u64, size));
                         if let Some(address) = address {
                             relative += u32::from(address.relative);
                             layout
@@ -339,6 +399,10 @@ impl Layout {
             }
             input.at = end;
         }
+        layout.customs.sort_unstable();
+        if layout.customs.windows(2).any(|w| w[0].0 == w[1].0) {
+            return None;
+        }
         layout.segments.sort_unstable();
         Some(layout)
     }
@@ -346,6 +410,7 @@ impl Layout {
     fn object(&self, placed: Placed) -> ObjectRecord {
         let unpatchable = || ObjectRecord {
             structure: 0,
+            segments: Default::default(),
             code: Vec::new(),
             data: Vec::new(),
         };
@@ -374,6 +439,7 @@ impl Layout {
             .collect();
         ObjectRecord {
             structure: placed.structure,
+            segments: placed.segments,
             code,
             data,
         }
@@ -387,6 +453,17 @@ impl Layout {
                 .bodies
                 .get(index as usize)
                 .map_or(Place::Fixed, |&(offset, _)| Place::At(offset)),
+            Spot::Segment((index, relative)) => self
+                .data
+                .get(index as usize)
+                .and_then(|&(at, len)| (relative < len).then(|| at.checked_add(relative)).flatten())
+                .map_or(Place::Fixed, Place::At),
+            Spot::Custom(key, offset) => self
+                .customs
+                .binary_search_by_key(&key, |&(key, _)| key)
+                .ok()
+                .and_then(|i| self.customs[i].1.checked_add(offset))
+                .map_or(Place::Fixed, Place::At),
             Spot::Address(address) => {
                 let index = self
                     .segments

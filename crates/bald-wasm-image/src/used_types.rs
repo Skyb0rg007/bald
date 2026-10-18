@@ -1,6 +1,6 @@
 //! Like wasm-ld, the type section holds only the types the output uses.
 
-use crate::object::{Import, Object, Stub};
+use bald_wasm_object::object::{Import, Object, Stub};
 
 /// The type indices that the output's function, import and tag sections
 /// and its code name, before they are renumbered.

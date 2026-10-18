@@ -38,6 +38,16 @@ pub fn emit(input: Input<'_, '_>) -> Result<()> {
     } = input;
     let opts = patcher.opts;
     let objects = patcher.objects;
+    // Padding is an object property. Scanning all its bodies for each emitted
+    // function makes large code-only objects quadratic.
+    let padded: Vec<bool> = if opts.incremental && !opts.compress_relocations {
+        objects
+            .iter()
+            .map(|object| bald_wasm_incr_fingerprint::padded(object, true))
+            .collect()
+    } else {
+        Vec::new()
+    };
     let direct_size = (!opts.compress_relocations && code_offset >= 128 * 1024)
         .then(|| code_tail.as_ref().ok())
         .flatten()
@@ -104,7 +114,7 @@ pub fn emit(input: Input<'_, '_>) -> Result<()> {
                 let location = code_offsets.get((oi, ci)).context("missing code layout")?;
                 let len = objects[oi].code[ci].bytes.len();
                 let start = code_base + location.start as usize;
-                if bald_wasm_incr_fingerprint::padded(&objects[oi], opts.incremental) {
+                if opts.incremental && padded[oi] {
                     let slot = bald_wasm_incr_fingerprint::slot(len as u64);
                     return Ok(start..start + usize::try_from(slot)?);
                 }

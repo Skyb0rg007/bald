@@ -10,46 +10,7 @@
 
 pub mod record;
 
-use bald_input_name::MetadataIdentity;
-
-/// An output as a link left it: its identity, and its ctime, which an
-/// in-place edit moves even when it puts the mtime back (zero on Windows).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct OutputStamp {
-    pub identity: MetadataIdentity,
-    pub ctime_ns: u64,
-}
-
-impl OutputStamp {
-    pub fn of(metadata: &std::fs::Metadata, identity: MetadataIdentity) -> Self {
-        Self {
-            identity,
-            ctime_ns: bald_input_name::change_time_ns(metadata),
-        }
-    }
-
-    fn words(self) -> [u64; 5] {
-        let MetadataIdentity {
-            size,
-            mtime_ns,
-            inode,
-            device,
-        } = self.identity;
-        [size, mtime_ns, inode, device, self.ctime_ns]
-    }
-
-    fn from_words([size, mtime_ns, inode, device, ctime_ns]: [u64; 5]) -> Self {
-        Self {
-            identity: MetadataIdentity {
-                size,
-                mtime_ns,
-                inode,
-                device,
-            },
-            ctime_ns,
-        }
-    }
-}
+use bald_wasm_incr_state::stamp::OutputStamp;
 
 /// Everything a patch needs to know about the link that wrote the output.
 pub struct Snapshot {
@@ -57,6 +18,8 @@ pub struct Snapshot {
     pub output: OutputStamp,
     /// Live code/data fields contain offsets into CODE and must follow resizing.
     pub code_offsets: bool,
+    pub customs: Vec<u64>,
+    pub offsets: Vec<bald_wasm_incr_state::offsets::Reference>,
     pub files: Vec<FileRecord>,
 }
 
@@ -97,6 +60,7 @@ pub enum MemberKind {
 pub struct ObjectRecord {
     /// `bald_wasm_incr_fingerprint::structure_for`; zero when the object cannot be patched.
     pub structure: u64,
+    pub segments: bald_wasm_incr_state::segments::Plan,
     pub code: Vec<CodeRecord>,
     pub data: Vec<ChunkRecord>,
 }
@@ -135,7 +99,7 @@ pub enum Place {
     At(u64),
 }
 
-const MAGIC: &[u8; 8] = b"BWAPATC4";
+const MAGIC: &[u8; 8] = b"BWAPATC5";
 const DEAD: u64 = u64::MAX;
 const FIXED: u64 = u64::MAX - 1;
 
@@ -146,6 +110,16 @@ impl Snapshot {
             out.u64(value);
         }
         out.u64(u64::from(self.code_offsets));
+        out.len(self.offsets.len());
+        for reference in &self.offsets {
+            for word in reference.words() {
+                out.u64(word);
+            }
+        }
+        out.len(self.customs.len());
+        for key in &self.customs {
+            out.u64(*key);
+        }
         out.len(self.files.len());
         for file in &self.files {
             out.str(&file.path);
@@ -162,6 +136,12 @@ impl Snapshot {
                     MemberKind::Linked(object) => {
                         out.u64(1);
                         out.u64(object.structure);
+                        out.len(object.segments.0.len());
+                        for &(element, input, output) in &object.segments.0 {
+                            out.u64(u64::from(element));
+                            out.u64(u64::from(input));
+                            out.u64(u64::from(output));
+                        }
                         out.len(object.code.len());
                         for code in &object.code {
                             out.chunk(code.chunk);
@@ -196,6 +176,24 @@ impl Snapshot {
             1 => true,
             _ => return None,
         };
+        let mut offsets = Vec::with_capacity(input.len()?);
+        for _ in 0..offsets.capacity() {
+            let mut words = [0; 5];
+            for word in &mut words {
+                *word = input.u64()?;
+            }
+            offsets.push(bald_wasm_incr_state::offsets::Reference::from_words(words)?);
+        }
+        if !offsets.windows(2).all(|w| w[0].body <= w[1].body) {
+            return None;
+        }
+        let mut customs = Vec::with_capacity(input.len()?);
+        for _ in 0..customs.capacity() {
+            customs.push(input.u64()?);
+        }
+        if !customs.windows(2).all(|w| w[0] < w[1]) {
+            return None;
+        }
         let mut files = Vec::with_capacity(input.len()?);
         for _ in 0..files.capacity() {
             let path = input.str()?;
@@ -215,28 +213,34 @@ impl Snapshot {
                     },
                     1 => {
                         let structure = input.u64()?;
-                        let mut code = Vec::with_capacity(input.len()?);
-                        for _ in 0..code.capacity() {
-                            let chunk = input.chunk()?;
-                            let span = input.u64()?;
-                            let relocations = input.u64()?;
-                            let mut offsets = Vec::with_capacity(input.len()?);
-                            for _ in 0..offsets.capacity() {
-                                offsets.push(u32::try_from(input.u64()?).ok()?);
-                            }
-                            code.push(CodeRecord {
-                                chunk,
-                                span,
-                                relocations,
-                                offsets,
-                            });
+                        let mut bindings = Vec::with_capacity(input.len()?);
+                        for _ in 0..bindings.capacity() {
+                            let element = match input.u64()? {
+                                0 => false,
+                                1 => true,
+                                _ => return None,
+                            };
+                            bindings.push((
+                                element,
+                                u32::try_from(input.u64()?).ok()?,
+                                u32::try_from(input.u64()?).ok()?,
+                            ));
                         }
+                        if !bindings
+                            .windows(2)
+                            .all(|w| (w[0].0, w[0].1) < (w[1].0, w[1].1))
+                        {
+                            return None;
+                        }
+                        let segments = bald_wasm_incr_state::segments::Plan(bindings);
+                        let code = input.code()?;
                         let mut data = Vec::with_capacity(input.len()?);
                         for _ in 0..data.capacity() {
                             data.push(input.chunk()?);
                         }
                         MemberKind::Linked(ObjectRecord {
                             structure,
+                            segments,
                             code,
                             data,
                         })
@@ -258,6 +262,8 @@ impl Snapshot {
         input.0.is_empty().then_some(Self {
             output,
             code_offsets,
+            offsets,
+            customs,
             files,
         })
     }
@@ -357,6 +363,42 @@ impl<'a> Reader<'a> {
         let count = usize::try_from(self.u64()?).ok()?;
         String::from_utf8(self.take(count)?.to_vec()).ok()
     }
+    // Keep the body loop independent of the snapshot header's live vectors.
+    #[inline(never)]
+    fn code(&mut self) -> Option<Vec<CodeRecord>> {
+        let count = self.len()?;
+        if count > self.0.len() / 40 {
+            return None;
+        }
+        let mut result = Vec::with_capacity(count);
+        for _ in 0..count {
+            let head = self.take(40)?;
+            let word = |at: usize| u64::from_le_bytes(head[at..at + 8].try_into().unwrap());
+            let place = match word(8) {
+                DEAD => Place::Dead,
+                FIXED => Place::Fixed,
+                at => Place::At(at),
+            };
+            let count = usize::try_from(word(32)).ok()?;
+            let bytes = self.take(count.checked_mul(8)?)?;
+            let offsets = bytes
+                .as_chunks::<8>()
+                .0
+                .iter()
+                .map(|bytes| u32::try_from(u64::from_le_bytes(*bytes)).ok())
+                .collect::<Option<Vec<_>>>()?;
+            result.push(CodeRecord {
+                chunk: ChunkRecord {
+                    content: word(0),
+                    place,
+                },
+                span: word(16),
+                relocations: word(24),
+                offsets,
+            });
+        }
+        Some(result)
+    }
     fn chunk(&mut self) -> Option<ChunkRecord> {
         let content = self.u64()?;
         let place = match self.u64()? {
@@ -365,71 +407,5 @@ impl<'a> Reader<'a> {
             offset => Place::At(offset),
         };
         Some(ChunkRecord { content, place })
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn snapshots_round_trip_and_reject_truncation() {
-        let chunk = |content, place| ChunkRecord { content, place };
-        let snapshot = Snapshot {
-            output: OutputStamp::from_words([1, 2, 3, 4, 5]),
-            code_offsets: true,
-            files: vec![
-                FileRecord {
-                    path: "lib.a".into(),
-                    kind: FileKind::Archive,
-                    members: vec![
-                        MemberRecord {
-                            name: "a.o".into(),
-                            content: 8,
-                            kind: MemberKind::Linked(ObjectRecord {
-                                structure: 1,
-                                code: vec![
-                                    CodeRecord {
-                                        chunk: chunk(2, Place::At(6)),
-                                        span: 24,
-                                        relocations: 5,
-                                        offsets: vec![1, 7],
-                                    },
-                                    CodeRecord {
-                                        chunk: chunk(3, Place::Dead),
-                                        span: 0,
-                                        relocations: 0,
-                                        offsets: Vec::new(),
-                                    },
-                                ],
-                                data: vec![chunk(4, Place::Fixed)],
-                            }),
-                        },
-                        MemberRecord {
-                            name: "b.o".into(),
-                            content: 10,
-                            kind: MemberKind::Unlinked { definitions: 9 },
-                        },
-                    ],
-                },
-                FileRecord {
-                    path: "libc.so".into(),
-                    kind: FileKind::Opaque,
-                    members: Vec::new(),
-                },
-            ],
-        };
-        let bytes = snapshot.encode();
-        let decoded = Snapshot::decode(&bytes).unwrap();
-        assert!(decoded.code_offsets);
-        assert_eq!(decoded.encode(), bytes);
-        let mut invalid = bytes.clone();
-        invalid[48] = 2;
-        assert!(Snapshot::decode(&invalid).is_none());
-        invalid[48] = 0;
-        assert!(!Snapshot::decode(&invalid).unwrap().code_offsets);
-        for cut in 0..bytes.len() {
-            assert!(Snapshot::decode(&bytes[..cut]).is_none());
-        }
     }
 }

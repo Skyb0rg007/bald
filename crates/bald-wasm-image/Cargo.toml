@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-wasm-incr-state = { path = "../bald-wasm-incr-state" }
 rayon.workspace = true
 bald-wasm-incr-snapshot = { path = "../bald-wasm-incr-snapshot" }
 bald-wasm-image-sections = { path = "../bald-wasm-image-sections" }

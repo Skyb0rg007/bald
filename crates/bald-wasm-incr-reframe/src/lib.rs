@@ -1,5 +1,6 @@
 //! Reframe retained Wasm sections and emitted relocations without resolving
 //! symbols or relocating unchanged bodies again.
+mod targets;
 use anyhow::{Context as _, Result, ensure};
 use bald_wasm_binary::binary::{Reader, name, section};
 use bald_wasm_object::object::Reloc;
@@ -107,6 +108,7 @@ pub fn rebuild(
     bodies: Bodies,
     fields: Fields,
     opts: &Options,
+    offsets: &[bald_wasm_incr_state::offsets::Reference],
 ) -> Result<(Vec<u8>, Layout)> {
     let input = inputs(image)?;
     let code_index = input
@@ -136,6 +138,22 @@ pub fn rebuild(
         code: true,
     });
     let mut tables = BTreeMap::new();
+    let mut addends = BTreeMap::new();
+    if opts.emit_relocs || opts.relocatable {
+        for r in offsets {
+            ensure!(
+                addends
+                    .insert((r.body, r.previous_delta), r.delta)
+                    .is_none_or(|old| old == r.delta),
+                "ambiguous function offset addend"
+            );
+        }
+    }
+    let retained_functions = if !offsets.is_empty() && (opts.emit_relocs || opts.relocatable) {
+        Some(targets::functions(image, opts.memory64.unwrap_or(false))?)
+    } else {
+        None
+    };
     let mut function_fields = Vec::new();
     for (index, s) in input.iter().enumerate() {
         if !s.label.as_ref().is_some_and(|n| n.starts_with("reloc.")) {
@@ -147,10 +165,17 @@ pub fn rebuild(
         let target_section = input
             .get(target as usize)
             .context("invalid relocation target section")?;
+        let target_base = if target_section.id == 0 {
+            let mut custom = Reader::new(target_section.bytes);
+            custom.name_ref()?;
+            target_section.payload + custom.pos
+        } else {
+            target_section.payload
+        };
         let mut relocs = Vec::new();
         for _ in 0..r.u32()? {
             let mut rel = read_reloc(&mut r)?;
-            let original = target_section.payload as u64 + rel.offset as u64;
+            let original = target_base as u64 + rel.offset as u64;
             if target as usize == code_index {
                 rel.offset = layout
                     .offset(original)
@@ -159,8 +184,19 @@ pub fn rebuild(
                     .context("invalid CODE relocation")?
                     .try_into()?;
             }
-            if matches!(rel.kind, 8 | 22) {
-                function_fields.push((original, rel.clone()));
+            let old_addend = rel.addend;
+            if matches!(rel.kind, 8 | 22)
+                && let Some(functions) = &retained_functions
+                && let Some(body) = *functions
+                    .get(rel.index())
+                    .context("invalid partial function offset symbol")?
+            {
+                rel.addend = *addends
+                    .get(&(body, rel.addend))
+                    .context("unrecorded function offset binding")?;
+            }
+            if !opts.relocatable && matches!(rel.kind, 8 | 22) {
+                function_fields.push((original, rel.clone(), old_addend));
             }
             relocs.push(rel);
         }
@@ -193,29 +229,20 @@ pub fn rebuild(
         });
     }
     if !function_fields.is_empty() {
-        let object =
-            bald_wasm_parse::parse::parse_for_link(opts, "<retained output>".into(), image)?;
-        for (old_at, rel) in function_fields {
-            let symbol = object
-                .symbols
+        let functions = match retained_functions {
+            Some(functions) => functions,
+            None => targets::functions(image, opts.memory64.unwrap_or(false))?,
+        };
+        for (old_at, rel, old_addend) in function_fields {
+            let Some(old_body) = *functions
                 .get(rel.index())
-                .context("invalid function-offset symbol")?;
-            ensure!(
-                symbol.kind == 0 && !symbol.undefined(),
-                "unresolved function offset"
-            );
-            let function = object
-                .code
-                .get(
-                    (symbol.index as usize)
-                        .checked_sub(object.imports.len())
-                        .context("imported function offset")?,
-                )
-                .context("invalid function index")?;
-            let old_body = (function.bytes.as_ptr() as usize - image.as_ptr() as usize) as u64;
+                .context("invalid retained function-offset symbol")?
+            else {
+                continue;
+            };
             let new_body = layout.offset(old_body).context("function outside CODE")?;
             let value = i128::from(new_body - layout.code_base) + i128::from(rel.addend);
-            let old_value = i128::from(old_body - old_base) + i128::from(rel.addend);
+            let old_value = i128::from(old_body - old_base) + i128::from(old_addend);
             let width = rel.width();
             let old = image
                 .get(old_at as usize..old_at as usize + width)

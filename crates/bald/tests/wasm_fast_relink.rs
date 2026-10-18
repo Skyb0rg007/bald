@@ -992,9 +992,28 @@ ptr:
 .int32 target
 .size ptr,4
 "#;
-    for wide in [false, true] {
-        let mut t = Relink::new(&["--incremental", "--export=run", "--no-gc-sections"]);
+    for (wide, mode, tls) in [false, true].into_iter().flat_map(|wide| {
+        ["", "--emit-relocs", "-r", "--shared-memory"]
+            .into_iter()
+            .flat_map(move |mode| [false, true].map(move |tls| (wide, mode, tls)))
+    }) {
+        let mut flags = vec!["--incremental", "--export=run", "--no-gc-sections"];
+        if !mode.is_empty() {
+            flags.push(mode);
+        }
+        if tls || mode == "--shared-memory" {
+            flags.push("--extra-features=atomics,bulk-memory");
+        }
+        if mode == "--shared-memory" {
+            flags.push("--max-memory=131072");
+        }
+        let mut t = Relink::new(&flags);
         t.add("grow.s", &grow_source.replace("GROW", ""), &[]);
+        let source = if tls {
+            source.replace(".section .data.ptr,\"\",@", ".section .tdata.ptr,\"T\",@")
+        } else {
+            source.into()
+        };
         t.add(
             "offsets.s",
             &if wide {
@@ -1002,7 +1021,7 @@ ptr:
                     .replace(".int32 target", ".int64 target")
                     .replace(".size ptr,4", ".size ptr,8")
             } else {
-                source.into()
+                source
             },
             &[],
         );
@@ -1011,27 +1030,44 @@ ptr:
         // The reference-bearing object never changes. A small edit fits the
         // same slot and must retain the fast patch path.
         t.compile("grow.s", &grow_source.replace("GROW", "nop"), &[]);
-        relink(&t, &[], "patch");
-        t.compile(
-            "grow.s",
-            &grow_source.replace("GROW", &"nop\n".repeat(100)),
-            &[],
+        let small = t.link("out.wasm", &[]);
+        assert_eq!(
+            verdict(&small),
+            "patch",
+            "mode={mode} wide={wide} tls={tls}: {}",
+            String::from_utf8_lossy(&small.stderr)
         );
-        let linked = t.link("out.wasm", &[]);
-        verdict(&linked);
-        let image = std::fs::read(t.path("out.wasm")).unwrap();
-        let code = wasm_section(&image, 10);
-        let mut reader = bald_wasm_binary::binary::Reader::new(code);
-        reader.u32().unwrap(); // function count
-        let first = reader.u32().unwrap();
-        reader.take(first as usize).unwrap();
-        reader.u32().unwrap(); // target's body length
-        let expected = reader.pos;
-        if Command::new("node").arg("--version").output().is_ok() {
-            assert_eq!(run(&t.path("out.wasm")), Some(expected.to_string()));
+        relink(&t, &[], "null");
+        for count in [100, 1, 512, 0] {
+            t.compile(
+                "grow.s",
+                &grow_source.replace("GROW", &"nop\n".repeat(count)),
+                &[],
+            );
+            let linked = t.link("out.wasm", &[]);
+            verdict(&linked);
+            let image = std::fs::read(t.path("out.wasm")).unwrap();
+            let code = wasm_section(&image, 10);
+            let mut reader = bald_wasm_binary::binary::Reader::new(code);
+            reader.u32().unwrap(); // function count
+            let first = reader.u32().unwrap();
+            reader.take(first as usize).unwrap();
+            reader.u32().unwrap(); // target's body length
+            let expected = reader.pos;
+            if !tls
+                && mode != "-r"
+                && mode != "--shared-memory"
+                && Command::new("node").arg("--version").output().is_ok()
+            {
+                assert_eq!(run(&t.path("out.wasm")), Some(expected.to_string()));
+            }
+            relink(&t, &[], "null"); // compare cached output with a scratch link
+            assert_eq!(
+                verdict(&linked),
+                "patch",
+                "mode={mode} wide={wide} tls={tls} count={count}"
+            );
         }
-        relink(&t, &[], "null"); // compare cached output with a scratch link
-        assert_eq!(verdict(&linked), "full");
     }
 }
 
