@@ -42,11 +42,6 @@ fn file_header(data: &[u8]) -> Option<usize> {
     (data.get(at..at.checked_add(4)?)? == b"PE\0\0").then_some(at + 4)
 }
 
-/// The machine of a PE image, DLL or not.
-pub fn image_machine(data: &[u8]) -> Option<u16> {
-    u16_at(data, file_header(data)?)
-}
-
 /// Whether `data` is a PE image flagged as a DLL, as BFD's
 /// `pe_bfd_is_dll` asks.
 pub fn is_dll(data: &[u8]) -> bool {

@@ -116,24 +116,37 @@ fn field(r: RelocationInfo, bytes: &[u8]) -> Option<i64> {
     }
 }
 
-/// Whether an x86 atom contains a possible assembler-resolved RIP-relative
-/// address. False positives only enlarge the dependency closure; bytes are
+/// Whether code contains a possible assembler-resolved address (x86 LEA or
+/// ARM64 ADR). False positives only enlarge the dependency closure; bytes are
 /// never decoded or modified on the strength of this conservative scan.
 pub fn implicit_addresses(object: &MachoObject<'_>) -> bool {
     object.sections.iter().any(|atom| {
         atom.flags & bald_macho_types::S_ATTR_PURE_INSTRUCTIONS != 0
-            && object
-                .section_bytes(atom)
-                .windows(6)
-                .enumerate()
-                .any(|(offset, field)| {
-                    field[0] == 0x8d
-                        && field[1] & 0xc7 == 0x05
-                        && !atom
-                            .relocs
-                            .iter()
-                            .any(|r| r.r_address as usize == offset + 2)
-                })
+            && if object.cputype == CPU_TYPE_ARM64 {
+                object
+                    .section_bytes(atom)
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .enumerate()
+                    .any(|(i, word)| {
+                        u32::from_le_bytes(*word) & 0x9f00_0000 == 0x1000_0000
+                            && !atom.relocs.iter().any(|r| r.r_address as usize == i * 4)
+                    })
+            } else {
+                object
+                    .section_bytes(atom)
+                    .windows(6)
+                    .enumerate()
+                    .any(|(offset, field)| {
+                        field[0] == 0x8d
+                            && field[1] & 0xc7 == 0x05
+                            && !atom
+                                .relocs
+                                .iter()
+                                .any(|r| r.r_address as usize == offset + 2)
+                    })
+            }
     })
 }
 

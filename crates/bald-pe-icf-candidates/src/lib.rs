@@ -20,16 +20,6 @@ pub fn eligible(object: &CoffObject<'_>, si: usize, role: &Option<Comdat<'_>>) -
         || matches!(role, Some(Comdat::Leader { key, .. }) if key.starts_with(b"??_7") || key.starts_with(b"_ZTV"))
 }
 
-pub fn build<'a>(
-    objects: &'a [CoffObject<'a>],
-    roles: &[Vec<Option<Comdat<'a>>>],
-    kept: &[Vec<bool>],
-    unique: Option<&[Vec<bool>]>,
-    phase: &mut dyn FnMut(&str),
-) -> Option<Candidates<'a>> {
-    build_reusing(objects, roles, kept, unique, phase, None)
-}
-
 pub fn build_reusing<'a>(
     objects: &'a [CoffObject<'a>],
     roles: &[Vec<Option<Comdat<'a>>>],

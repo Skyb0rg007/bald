@@ -79,17 +79,6 @@ const SHDR32: [usize; 7] = [0, 4, 8, 16, 20, 24, 32];
 /// an `ELFCOMPRESS_*` type, keeping each only if it shrinks (GNU ld's rule,
 /// as for executables). Returns the rewritten image, or `None` when no
 /// section changed.
-pub fn compress(
-    image: &[u8],
-    scheme: impl Fn(&[u8]) -> Option<u32> + Sync,
-) -> Result<Option<Vec<u8>>> {
-    compress_impl(
-        image,
-        &scheme,
-        &bald_debug_compress::reuse::Cache::disabled(),
-    )
-}
-
 pub fn cached(
     image: &[u8],
     scheme: &Scheme<'_>,

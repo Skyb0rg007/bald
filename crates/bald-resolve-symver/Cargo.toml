@@ -5,6 +5,7 @@ edition.workspace = true
 
 [dependencies]
 bald-byte-search = { path = "../bald-byte-search" }
+bald-elf-types = { path = "../bald-elf-types" }
 rayon.workspace = true
 rustc-hash.workspace = true
 bald-input-name = { path = "../bald-input-name" }

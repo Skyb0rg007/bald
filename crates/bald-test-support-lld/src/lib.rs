@@ -9,7 +9,6 @@
 //! directory under the target directory.
 
 use std::{
-    ffi::OsString,
     hash::{DefaultHasher, Hash, Hasher},
     path::{Path, PathBuf},
     process::Command,
@@ -89,15 +88,6 @@ pub fn fuse_ld_lld() -> [String; 2] {
         ),
         "-fuse-ld=lld".to_string(),
     ]
-}
-
-/// `PATH` with [`reference_lld_dir`] in front, for child processes.
-pub fn path_with_reference_lld() -> OsString {
-    let mut paths = vec![reference_lld_dir().to_path_buf()];
-    if let Some(path) = std::env::var_os("PATH") {
-        paths.extend(std::env::split_paths(&path));
-    }
-    std::env::join_paths(paths).expect("join PATH with the reference LLD directory")
 }
 
 /// `BALD_REFERENCE_LLD`, else the pinned toolchain's `rust-lld`.

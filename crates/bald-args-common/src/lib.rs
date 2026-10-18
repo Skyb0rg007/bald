@@ -68,6 +68,26 @@ pub enum IcfArg {
     All,
 }
 
+/// Original option tokens omitted from the relink identity. Most links have
+/// only `--no-fork`; keep that token inline, including when options are cloned.
+#[derive(Clone, Default)]
+pub struct IgnoredArgs<'arg> {
+    first: Option<&'arg str>,
+    rest: Vec<&'arg str>,
+}
+impl<'arg> IgnoredArgs<'arg> {
+    pub fn push(&mut self, token: &'arg str) {
+        if self.first.is_none() {
+            self.first = Some(token);
+        } else {
+            self.rest.push(token);
+        }
+    }
+    pub fn iter(&self) -> impl Iterator<Item = &'arg str> {
+        self.first.iter().copied().chain(self.rest.iter().copied())
+    }
+}
+
 /// Arguments shared by multiple output formats or consumed by the top-level
 /// link coordinator.
 #[derive(Clone)]

@@ -1,0 +1,10 @@
+[package]
+name = "bald-atomic-write"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

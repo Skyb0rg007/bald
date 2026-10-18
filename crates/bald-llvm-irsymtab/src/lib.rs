@@ -12,8 +12,6 @@ pub mod bitstream;
 #[cfg(any(test, feature = "fixture"))]
 pub mod fixture;
 
-/// The legacy storage::Header version used by the test fixture writer.
-pub const VERSION: usize = 3;
 /// Bytes in storage::Header.
 pub const HEADER_SIZE: usize = 76;
 /// Bytes in one storage::Symbol.

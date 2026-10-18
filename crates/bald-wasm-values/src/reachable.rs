@@ -105,13 +105,6 @@ impl Reachable {
                     .flat_map(|(rows, words)| bit_positions(rows, words)),
             )
     }
-    pub fn into_positions(self) -> Vec<Ref> {
-        match self {
-            Self::Ordered(set) => set.into_positions(),
-            Self::Dense { marks, count } => Self::materialize(marks, count),
-            Self::Bits { rows, words, count } => Self::materialize_bits(rows, words, count),
-        }
-    }
     pub fn into_sorted_positions(self) -> Vec<Ref> {
         match self {
             Self::Ordered(set) => set.into_sorted_positions(),

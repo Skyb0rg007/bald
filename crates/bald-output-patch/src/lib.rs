@@ -458,19 +458,6 @@ fn write_headers(
 /// there. A content-hash build-id is then recomputed over the whole file
 /// with the descriptor zeroed, replicating the full link's hash-then-write
 /// order. Returns the byte ranges it rewrote.
-pub fn patch_output(
-    path: &std::path::Path,
-    plan: &bald_input_cache_patch::PatchPlan,
-    output_transaction: &bald_output_io::OutputTransaction,
-) -> Result<Vec<std::ops::Range<usize>>> {
-    patch_output_mode(
-        path,
-        plan,
-        output_transaction,
-        bald_output_io::OutputMode::Executable,
-    )
-}
-
 pub fn patch_output_mode(
     path: &std::path::Path,
     plan: &bald_input_cache_patch::PatchPlan,

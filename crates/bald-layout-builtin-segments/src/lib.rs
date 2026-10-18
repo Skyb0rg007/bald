@@ -69,9 +69,6 @@ pub struct BuiltinLayout<'a, 'opts> {
     pub relro_end: &'a mut u64,
 }
 
-pub fn layout(inputs: BuiltinLayout<'_, '_>) -> Result<()> {
-    layout_reusing(inputs, None)
-}
 pub fn layout_reusing(
     inputs: BuiltinLayout<'_, '_>,
     session: Option<&bald_relink_reuse::Session>,

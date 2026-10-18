@@ -5,9 +5,39 @@ bin = "bald"
 reason = "Native linker entry point"
 
 [[production]]
+package = "bald"
+bin = "bald-dynamic"
+reason = "Dynamic runtime linker companion"
+
+[[production]]
+package = "bald-elf"
+bin = "bald-elf"
+reason = "Standalone ELF linker entry point"
+
+[[production]]
+package = "bald-macho"
+bin = "bald-macho"
+reason = "Standalone Mach-O linker entry point"
+
+[[production]]
+package = "bald-pe"
+bin = "bald-pe"
+reason = "Standalone PE linker entry point"
+
+[[production]]
 package = "bald-wasm"
 bin = "bald-wasm"
 reason = "WebAssembly linker entry point"
+
+[[production]]
+package = "bald-wasm"
+bin = "bald-wasm-lto"
+reason = "WebAssembly LTO helper"
+
+[[production]]
+package = "bald-lto-build"
+bin = "bald-lto-build"
+reason = "Native LTO helper build and packaging tool"
 
 [[production]]
 package = "bald-bench"

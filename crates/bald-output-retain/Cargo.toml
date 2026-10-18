@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
-tempfile.workspace = true
+bald-atomic-write = { path = "../bald-atomic-write" }
 libc.workspace = true
 memmap2.workspace = true
 bald-input-cache-io = { path = "../bald-input-cache-io" }
@@ -12,3 +12,6 @@ bald-input-name = { path = "../bald-input-name" }
 
 [lints]
 workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

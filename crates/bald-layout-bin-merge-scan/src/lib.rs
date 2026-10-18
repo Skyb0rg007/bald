@@ -1,7 +1,6 @@
 //! Boundary scanning and hashing for SHF_MERGE input sections.
 
 use std::hash::Hasher;
-use std::sync::atomic::{AtomicBool, Ordering};
 
 use anyhow::{Result, bail};
 use hashbrown::HashTable;
@@ -36,7 +35,6 @@ use bald_parallel_write::assume_init_prefix;
 pub struct MergePipeline<'link> {
     slots: Vec<std::sync::OnceLock<Vec<(SectionId, LargeScan<'link>)>>>,
     debug: DebugOutput,
-    has_scans: AtomicBool,
     /// Record each fragment's second hash and feed `sketches`: only the
     /// giant-link dedup uses either.
     hash2: bool,
@@ -52,7 +50,6 @@ impl<'link> MergePipeline<'link> {
         Self {
             slots: (0..n).map(|_| std::sync::OnceLock::new()).collect(),
             debug,
-            has_scans: AtomicBool::new(false),
             hash2,
             sketches: ScanSketches::default(),
         }
@@ -100,11 +97,7 @@ impl<'link> MergePipeline<'link> {
             // COMDAT must not turn into an early link error. Drop this member's
             // prepared scans on failure and let the ordinary active-section
             // pass reproduce the original error timing and scope.
-            let scans = scans.unwrap_or_default();
-            if !scans.is_empty() {
-                self.has_scans.store(true, Ordering::Relaxed);
-            }
-            scans
+            scans.unwrap_or_default()
         });
     }
 
@@ -113,10 +106,6 @@ impl<'link> MergePipeline<'link> {
             return None;
         }
         Some((&self.sketches, self.sketches.slot(name)?))
-    }
-
-    pub fn has_scans(&self) -> bool {
-        self.has_scans.load(Ordering::Relaxed)
     }
 
     fn get(&self, idx: usize, section: SectionId) -> Option<LargeScan<'link>> {
@@ -855,30 +844,35 @@ pub fn scan_merge_sections_dispatch_pipelined<'link>(
     pipeline: &MergePipeline<'link>,
 ) -> Result<ScannedSectionsAny<'link>> {
     validate_merge_id_capacity(merge_inputs.len())?;
-    // The pipeline's scans are large-shard scans, so use them even below the
-    // large-shard size: rescanning in small shards made Godot release redo
-    // 3 ms of scanning the archive parse had already done. Whether a link has
-    // pipelined scans depends only on its committed extractions.
-    if pipeline.has_scans() {
-        scan_merge_sections_large_pipelined(
-            storage,
-            cache_session,
-            files,
-            merge_inputs,
-            loaded_indices,
-            pipeline,
-        )
-        .map(ScannedSectionsAny::Large)
-    } else {
-        scan_merge_sections::<SMALL_MERGE_SHARDS, SMALL_MERGE_OFFSETS>(
+    // No extracted member contributes a merge section. Any populated slots
+    // then describe discarded speculative work; keep the ordinary small route.
+    if merge_inputs
+        .iter()
+        .all(|section| files[section.file().index()].origin.extraction_order() == 0)
+    {
+        return scan_merge_sections::<SMALL_MERGE_SHARDS, SMALL_MERGE_OFFSETS>(
             storage,
             cache_session,
             files,
             merge_inputs,
             false,
         )
-        .map(ScannedSectionsAny::Small)
+        .map(ScannedSectionsAny::Small);
     }
+    // Pipeline availability follows the current archive population. Its filled
+    // slots do not: retained selection bypasses speculative parsing, and an
+    // ordered replay can discard a member that was already scanned. Keep the
+    // shard regime independent of either history so merge order and suffix
+    // folding match a scratch link without rescanning populated slots.
+    scan_merge_sections_large_pipelined(
+        storage,
+        cache_session,
+        files,
+        merge_inputs,
+        loaded_indices,
+        pipeline,
+    )
+    .map(ScannedSectionsAny::Large)
 }
 
 #[inline]

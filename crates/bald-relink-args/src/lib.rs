@@ -94,8 +94,10 @@ pub fn native_relink_hashes(
     keys
 }
 
-/// Hash `argv` for the relink cache. `direct_inputs` are the direct input
-/// path arguments, in order, borrowed from `argv` itself. `exe_identity`
+/// Hash `argv` for the relink cache. `ignored_args` are original tokens the
+/// parser consumed as statistics/fork switches or GCC resolution-file options.
+/// `direct_inputs` are the direct input path arguments, in order, borrowed from
+/// `argv` itself. `exe_identity`
 /// (the linker executable's size and times) invalidates cached output on an
 /// upgrade. Only PE and Mach-O links read the stable and churn identities,
 /// and naming every input stably is most of their cost, so they are computed
@@ -103,6 +105,7 @@ pub fn native_relink_hashes(
 pub fn argument_hashes<'a>(
     argv: &[&'a str],
     mut direct_inputs: impl Iterator<Item = &'a str>,
+    ignored_args: impl Iterator<Item = &'a str>,
     exe_identity: Option<[u64; 3]>,
     aux_hash: u64,
     stable_names: bool,
@@ -112,21 +115,15 @@ pub fn argument_hashes<'a>(
     let mut stable = strict;
     let mut churn = strict;
     let mut next_direct = direct_inputs.next();
+    let mut ignored = ignored_args.peekable();
     for a in argv {
-        // GCC's driver passes the LTO plugin a fresh temp path every
-        // invocation (-plugin-opt=-fresolution=/tmp/ccXXXXXX.res). The
-        // resolution file is an output for the driver, not an input to the
-        // link (and real LTO vetoes the fast paths anyway), so it must not
-        // churn the args identity.
-        if a.starts_with("-plugin-opt=-fresolution=") {
-            continue;
-        }
-        // None changes the output: --stats (ld64's -stats and
-        // -print_statistics) must not make a relink full.
-        if matches!(
-            &a[..],
-            "--stats" | "-stats" | "-print_statistics" | "--no-fork"
-        ) {
+        // The parser identifies actual output-independent option tokens.
+        // An equal spelling used as an operand or after `--` stays hashed.
+        if ignored
+            .peek()
+            .is_some_and(|token| token.as_ptr() == a.as_ptr() && token.len() == a.len())
+        {
+            ignored.next();
             continue;
         }
         let is_direct =
@@ -200,7 +197,14 @@ mod tests {
         let a = ["-o", "out", "/t/deps/x.abc.rcgu.o", "--stats"];
         let b = ["-o", "out", "/t/deps/x.def.rcgu.o"];
         let hash = |argv: &[&str], stable| {
-            argument_hashes(argv, std::iter::once(argv[2]), Some([1, 2, 3]), 7, stable)
+            argument_hashes(
+                argv,
+                std::iter::once(argv[2]),
+                argv[3..].iter().copied(),
+                Some([1, 2, 3]),
+                7,
+                stable,
+            )
         };
         let (ha, hb) = (hash(&a, true), hash(&b, true));
         assert_ne!(ha.strict, hb.strict);
@@ -213,7 +217,16 @@ mod tests {
 
     #[test]
     fn statistics_requests_leave_the_identity_alone() {
-        let hash = |argv: &[&str]| argument_hashes(argv, std::iter::empty(), None, 0, false);
+        let hash = |argv: &[&str]| {
+            argument_hashes(
+                argv,
+                std::iter::empty(),
+                argv[2..].iter().copied(),
+                None,
+                0,
+                false,
+            )
+        };
         let plain = hash(&["-o", "out"]);
         for stats in ["--stats", "-stats", "-print_statistics"] {
             assert_eq!(hash(&["-o", "out", stats]), plain, "{stats}");
@@ -222,7 +235,14 @@ mod tests {
 
     #[test]
     fn native_identities_follow_the_written_timestamp() {
-        let hashes = argument_hashes(&["-o", "out.exe"], std::iter::empty(), None, 0, true);
+        let hashes = argument_hashes(
+            &["-o", "out.exe"],
+            std::iter::empty(),
+            std::iter::empty(),
+            None,
+            0,
+            true,
+        );
         let [first, second] =
             [100, 300].map(|stamp| native_relink_hashes(hashes, true, false, stamp));
         assert!((0..3).all(|key| first[key] != second[key]));

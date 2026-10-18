@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-atomic-write = { path = "../bald-atomic-write" }
 anyhow.workspace = true
 bald-input-load = { path = "../bald-input-load" }
 bald-input-cache-notes = { path = "../bald-input-cache-notes" }
@@ -11,12 +12,12 @@ bald-input-cache-state = { path = "../bald-input-cache-state" }
 bald-input-cache-io = { path = "../bald-input-cache-io" }
 bald-input-fingerprint = { path = "../bald-input-fingerprint" }
 bald-output-io = { path = "../bald-output-io" }
-tempfile.workspace = true
 
 [lints]
 workspace = true
 
 [dev-dependencies]
+tempfile.workspace = true
 bald-env = { path = "../bald-env" }
 bald-input-storage = { path = "../bald-input-storage" }
 bald-input-cache-store = { path = "../bald-input-cache-store" }

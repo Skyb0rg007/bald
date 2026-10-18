@@ -101,6 +101,16 @@ fn parse_options<'arg, I: Iterator<Item = &'arg str>>(
             state.input.push_file(arg);
             continue;
         }
+        // Record token identity here, where operands and files after `--`
+        // have already been consumed by their owning option. Text alone
+        // cannot distinguish a statistics switch from a symbol or filename.
+        if matches!(
+            arg,
+            "--stats" | "-stats" | "-print_statistics" | "--no-fork"
+        ) || arg.starts_with("-plugin-opt=-fresolution=")
+        {
+            state.relink_ignored_args.push(arg);
+        }
         let arg = if arg.starts_with('-') {
             argv.split(arg)
         } else {
@@ -854,6 +864,7 @@ fn finish_parse<'arg>(
         time_trace,
     } = finalize_state(diagnostics, &mut state)?;
     let ParseState {
+        relink_ignored_args,
         input,
         common,
         elf_layout,
@@ -923,6 +934,7 @@ fn finish_parse<'arg>(
         elf.linking.out_implib = pe.out_implib.clone();
     }
     Ok(Args {
+        relink_ignored_args,
         common,
         macho,
         pe,

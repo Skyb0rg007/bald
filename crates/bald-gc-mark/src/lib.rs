@@ -748,13 +748,6 @@ pub struct GcInputs<'a, 'link> {
 /// can change definitions during `resolve_finish` (`--defsym`, aliases, and
 /// `--just-symbols`). Ordinary links use [`gc_early`] to overlap the same
 /// engine's mark with the resolution tail.
-pub fn collect_after_resolve<'link>(
-    storage: &'link LinkStorage,
-    pre: GcPre<'link>,
-    inputs: GcInputs<'_, 'link>,
-) -> Option<Vec<MergeRoot>> {
-    collect_after_resolve_reusing(storage, pre, inputs, None)
-}
 pub fn collect_after_resolve_reusing<'link>(
     storage: &'link LinkStorage,
     pre: GcPre<'link>,

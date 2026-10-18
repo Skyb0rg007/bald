@@ -39,8 +39,6 @@ pub enum Text {
 pub mod quals {
     pub const CONST: u8 = 1 << 0;
     pub const VOLATILE: u8 = 1 << 1;
-    pub const FAR: u8 = 1 << 2;
-    pub const HUGE: u8 = 1 << 3;
     pub const UNALIGNED: u8 = 1 << 4;
     pub const RESTRICT: u8 = 1 << 5;
     pub const POINTER64: u8 = 1 << 6;

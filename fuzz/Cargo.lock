@@ -245,6 +245,7 @@ dependencies = [
  "bald-args-common",
  "bald-args-pe",
  "bald-args-state",
+ "bald-lld-lto-options",
 ]
 
 [[package]]
@@ -370,6 +371,13 @@ name = "bald-arithmetic"
 version = "0.1.0"
 
 [[package]]
+name = "bald-atomic-write"
+version = "0.1.0"
+dependencies = [
+ "tempfile",
+]
+
+[[package]]
 name = "bald-balanced-order-types"
 version = "0.1.0"
 
@@ -431,6 +439,10 @@ version = "0.1.0"
 
 [[package]]
 name = "bald-chroot"
+version = "0.1.0"
+
+[[package]]
+name = "bald-code-rewrite"
 version = "0.1.0"
 
 [[package]]
@@ -835,6 +847,7 @@ name = "bald-input-cache-patch"
 version = "0.1.0"
 dependencies = [
  "bald-binary-read",
+ "bald-code-rewrite",
  "bald-elf-types",
  "bald-elf64-view",
  "bald-input-cache-fingerprint",
@@ -1511,11 +1524,11 @@ dependencies = [
 name = "bald-output-retain"
 version = "0.1.0"
 dependencies = [
+ "bald-atomic-write",
  "bald-input-cache-io",
  "bald-input-name",
  "libc",
  "memmap2",
- "tempfile",
 ]
 
 [[package]]
@@ -1816,13 +1829,13 @@ name = "bald-relink-artifact"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-atomic-write",
  "bald-input-cache-io",
  "bald-input-cache-notes",
  "bald-input-cache-state",
  "bald-input-fingerprint",
  "bald-input-load",
  "bald-output-io",
- "tempfile",
 ]
 
 [[package]]
@@ -1833,7 +1846,6 @@ version = "0.1.0"
 name = "bald-relink-reuse"
 version = "0.1.0"
 dependencies = [
- "bald-input-cache-io",
  "bald-input-cache-state",
  "bald-input-name",
  "bald-output-retain",
@@ -2742,6 +2754,7 @@ dependencies = [
 name = "bald-wasm-incr-snapshot"
 version = "0.1.0"
 dependencies = [
+ "bald-atomic-write",
  "bald-input-cache-io",
  "bald-input-fingerprint",
  "bald-input-name",
@@ -2750,7 +2763,6 @@ dependencies = [
  "bald-wasm-incr-state",
  "bald-wasm-object",
  "memmap2",
- "tempfile",
 ]
 
 [[package]]

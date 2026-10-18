@@ -4,11 +4,11 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-atomic-write = { path = "../bald-atomic-write" }
 bald-cache-codec = { path = "../bald-cache-codec" }
 bald-coff = { path = "../bald-coff" }
 bald-coff-types = { path = "../bald-coff-types" }
 bald-input-cache-io = { path = "../bald-input-cache-io" }
-tempfile.workspace = true
 
 [lints]
 workspace = true

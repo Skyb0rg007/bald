@@ -111,9 +111,6 @@ pub struct Abbrevs {
     pub decls: rustc_hash::FxHashMap<u64, Vec<AttrSpec>>,
 }
 
-pub fn parse_abbrevs(section: &[u8], offset: u64) -> Result<Abbrevs> {
-    parse_abbrevs_traced(section, offset, |_, _| {})
-}
 /// Decode a table and report its consumed end and explicit terminator.
 /// The callback permits dependency proofs without rescanning the table.
 pub fn parse_abbrevs_traced(

@@ -13,43 +13,21 @@ pub const R_68K_32: u32 = 1;
 pub const R_68K_16: u32 = 2;
 pub const R_68K_8: u32 = 3;
 pub const R_68K_PC32: u32 = 4;
-pub const R_68K_PC16: u32 = 5;
 pub const R_68K_PC8: u32 = 6;
 /// PC-relative GOT entry. Code names only `_GLOBAL_OFFSET_TABLE_` with it,
 /// which makes it the GOT's own address.
 pub const R_68K_GOT32: u32 = 7;
-pub const R_68K_GOT16: u32 = 8;
-pub const R_68K_GOT8: u32 = 9;
 /// A GOT slot's offset from the GOT base.
 pub const R_68K_GOT32O: u32 = 10;
 pub const R_68K_GOT16O: u32 = 11;
-pub const R_68K_GOT8O: u32 = 12;
-pub const R_68K_PLT32: u32 = 13;
-pub const R_68K_PLT16: u32 = 14;
-pub const R_68K_PLT8: u32 = 15;
-/// A PLT entry's offset from the GOT base.
-pub const R_68K_PLT32O: u32 = 16;
-pub const R_68K_PLT16O: u32 = 17;
 pub const R_68K_PLT8O: u32 = 18;
 pub const R_68K_COPY: u32 = 19;
 pub const R_68K_GLOB_DAT: u32 = 20;
 pub const R_68K_JMP_SLOT: u32 = 21;
 pub const R_68K_RELATIVE: u32 = 22;
-pub const R_68K_GNU_VTINHERIT: u32 = 23;
-pub const R_68K_GNU_VTENTRY: u32 = 24;
-pub const R_68K_TLS_GD32: u32 = 25;
-pub const R_68K_TLS_GD16: u32 = 26;
-pub const R_68K_TLS_GD8: u32 = 27;
-pub const R_68K_TLS_LDM32: u32 = 28;
-pub const R_68K_TLS_LDM16: u32 = 29;
-pub const R_68K_TLS_LDM8: u32 = 30;
 pub const R_68K_TLS_LDO32: u32 = 31;
 pub const R_68K_TLS_LDO16: u32 = 32;
-pub const R_68K_TLS_LDO8: u32 = 33;
 pub const R_68K_TLS_IE32: u32 = 34;
-pub const R_68K_TLS_IE16: u32 = 35;
-pub const R_68K_TLS_IE8: u32 = 36;
-pub const R_68K_TLS_LE32: u32 = 37;
 pub const R_68K_TLS_LE16: u32 = 38;
 pub const R_68K_TLS_LE8: u32 = 39;
 pub const R_68K_TLS_DTPMOD32: u32 = 40;

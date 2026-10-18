@@ -248,7 +248,6 @@ fn run(
 
     let arena_counter =
         capture_resources.then(|| std::sync::Arc::new(bald_arena_counter::ArenaCounter::new()));
-
     // Fork before any threads exist: the parent returns to the build system
     // the moment the output is written; teardown happens in the child.
     let done_fd = if parsed.common.fork {
@@ -545,6 +544,7 @@ fn run(
             bald_relink_args::argument_hashes(
                 argv,
                 direct_input_paths(&parsed.common.inputs),
+                parsed.relink_ignored_args.iter(),
                 exe_arg_identity,
                 parsed.elf.dynamic.aux_hash,
                 pe_or_macho,

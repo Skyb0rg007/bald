@@ -627,12 +627,6 @@ fn placed_topology() -> TopologySnapshot {
     snapshot_from_resolution(resolution)
 }
 
-/// Cheap host facts used by opt-in workload-routing experiments.
-pub fn topology() -> (usize, Option<usize>) {
-    let topology = TopologySnapshot::current();
-    (topology.logical_per_core(), topology.performance_cores())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

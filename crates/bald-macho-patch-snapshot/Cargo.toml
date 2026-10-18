@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-atomic-write = { path = "../bald-atomic-write" }
 bald-binary-read = { path = "../bald-binary-read" }
 bald-input-fingerprint = { path = "../bald-input-fingerprint" }
 bald-macho-types = { path = "../bald-macho-types" }
@@ -15,7 +16,6 @@ bald-macho-input = { path = "../bald-macho-input" }
 bald-macho-names = { path = "../bald-macho-names" }
 rayon.workspace = true
 rustc-hash.workspace = true
-tempfile.workspace = true
 
 [lints]
 workspace = true

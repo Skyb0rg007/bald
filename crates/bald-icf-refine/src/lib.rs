@@ -3,9 +3,6 @@ use bald_icf_relocations::{field, preserved};
 use bald_icf_types::{Cand, FdeRef, Target, fde_identity_end, h};
 use bald_input_types::{FileRef, ObjectFile, SectionId};
 
-pub fn refine_classes(files: &[FileRef], candidates: &[Option<Cand>], arch: Arch) -> Vec<u32> {
-    refine_classes_reusing(files, candidates, arch, None)
-}
 pub fn refine_classes_reusing(
     files: &[FileRef],
     candidates: &[Option<Cand>],

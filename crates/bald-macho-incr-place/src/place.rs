@@ -696,10 +696,9 @@ pub fn prepare(
         }
         let body_address = global.flags & GlobalState::INTERIOR != 0
             || interior.contains(&name)
-            || (arch == bald_macho_core::Arch::X86_64
-                && *implicit[obj.index()].get_or_insert_with(|| {
-                    bald_macho_incr_refs::implicit_addresses(&objects[obj.index()])
-                }));
+            || *implicit[obj.index()].get_or_insert_with(|| {
+                bald_macho_incr_refs::implicit_addresses(&objects[obj.index()])
+            });
         if body_address {
             if used(index) {
                 body_users.insert(index);
