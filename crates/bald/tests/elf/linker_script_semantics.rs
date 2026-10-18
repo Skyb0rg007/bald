@@ -5318,7 +5318,7 @@ fn dlopen_relocates_out_of_range_script_aliases() {
     let mut t = TestDir::new();
     let object = t.obj(
         "loader-alias.s",
-        ".data\n.global pointer\npointer: .quad alias\n",
+        ".data\n.global pointer\npointer: .quad alias\n.section .note.GNU-stack,\"\",@progbits\n",
         &[],
     );
     let script = write_file(
@@ -5334,11 +5334,12 @@ fn dlopen_relocates_out_of_range_script_aliases() {
 #include <dlfcn.h>
 #include <link.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <stdlib.h>
 int main(int argc, char **argv) {
     if (argc != 3) return 1;
     void *h = dlopen(argv[1], RTLD_NOW);
-    if (!h) return 2;
+    if (!h) { fprintf(stderr, "%s\n", dlerror()); return 2; }
     struct link_map *map;
     if (dlinfo(h, RTLD_DI_LINKMAP, &map)) return 3;
     uintptr_t expected = map->l_addr + strtoull(argv[2], 0, 16);

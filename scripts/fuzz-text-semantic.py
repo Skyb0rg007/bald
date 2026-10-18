@@ -73,7 +73,7 @@ def build_fixtures(work):
                 f".size {name}, .-{name}",
             ]
         )
-    write(fixtures / "exports.s", ".text\n" + "\n".join(functions) + "\n")
+    write(fixtures / "exports.s", ".text\n" + "\n".join(functions) + '\n.section .note.GNU-stack,"",@progbits\n')
     require_success(
         run(
             ["cc", "-c", "-fPIC", "-o", "exports.o", "exports.s"],
@@ -87,6 +87,7 @@ def build_fixtures(work):
         fixtures / "loader.c",
         """#include <dlfcn.h>
 #include <stdint.h>
+#include <stdio.h>
 int main(int argc, char **argv) {
   static const char *names[] = {
     "api_alpha", "api_beta", "api_gamma",
@@ -94,7 +95,7 @@ int main(int argc, char **argv) {
   };
   static const int values[] = {3, 5, 7, 11, 13, 17};
   void *h = argc == 2 ? dlopen(argv[1], RTLD_NOW | RTLD_LOCAL) : 0;
-  if (!h) return 127;
+  if (!h) { fprintf(stderr, "%s\\n", dlerror()); return 127; }
   int mask = 0;
   for (unsigned i = 0; i < sizeof(names) / sizeof(names[0]); ++i) {
     int (*fn)(void) = (int (*)(void))(uintptr_t)dlsym(h, names[i]);
