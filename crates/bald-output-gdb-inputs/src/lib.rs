@@ -77,6 +77,15 @@ fn file_units<'link>(
     let mut names = Vec::new();
     let mut types = Vec::new();
     for (index, shdr) in obj.sections.iter().enumerate() {
+        // The omission policy keeps allocated sections. Cached classes also
+        // reject ELF metadata without fetching every cold section header.
+        if obj
+            .sec_class
+            .get(index)
+            .is_some_and(|class| class.alloc() || !class.named())
+        {
+            continue;
+        }
         if name_irrelevant_type(shdr.sh_type) || discarded.is_some_and(|mask| mask[index]) {
             continue;
         }
