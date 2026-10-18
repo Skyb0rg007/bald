@@ -2,7 +2,8 @@
 //! within the image, in their old slots or its reserves, and the image's
 //! base relocations and exception table are rebuilt around them. See
 //! docs/pe-incremental.md.
-pub mod emit;
+pub mod replay;
+use bald_pe_incr_emit as emit;
 mod policy;
 
 use bald_pe_incr_directories::{guard, guid, imports};
@@ -22,6 +23,7 @@ pub struct Miss {
     pub kind: bald_relink_reason::Kind,
     pub reason: String,
     pub cold: Vec<String>,
+    replay: Option<Vec<bald_pe_incr_live_users::source::Input>>,
 }
 
 impl From<String> for Miss {
@@ -30,6 +32,7 @@ impl From<String> for Miss {
             kind: bald_relink_reason::Kind::Proof,
             reason,
             cold: Vec::new(),
+            replay: None,
         }
     }
 }
@@ -40,6 +43,7 @@ impl From<expand::Refusal> for Miss {
             kind: bald_relink_reason::Kind::Proof,
             reason: refusal.reason,
             cold: refusal.cold,
+            replay: None,
         }
     }
 }
@@ -83,14 +87,16 @@ fn empty_object(machine: u16) -> Vec<u8> {
     out
 }
 
-pub fn patch<D: AsRef<[u8]>>(
+fn once<D: AsRef<[u8]>>(
     encoded: &[u8],
     changed: &BTreeMap<String, D>,
+    forced: &std::collections::BTreeSet<String>,
     removed: &[String],
-    output: &[u8],
+    source: &replay::Output<'_>,
     pdb: Option<bald_pe_incr_pdb::PdbInput<'_>>,
     phase: &mut dyn FnMut(&str),
 ) -> Result<Patched, Miss> {
+    let output = source.bytes;
     // Archives a patch reads to pull in new members, mapped once when it
     // needs them; they outlive the objects that borrow them.
     let mut maps: Vec<Option<memmap2::Mmap>> = Vec::new();
@@ -98,8 +104,8 @@ pub fn patch<D: AsRef<[u8]>>(
     let known = state.objects.len();
     // The relink cache proves the output is the last link's; the state may
     // be older, if a link failed to replace it.
-    let chunks = image::chunk_hashes(output);
-    if image::digest_of(output.len(), &chunks) != state.image_hash {
+    let chunks = source.chunks.get_or_init(|| image::chunk_hashes(output));
+    if image::digest_of(output.len(), chunks) != state.image_hash {
         return Err("the re-placing state does not describe the output".into());
     }
     let mut image = image::Image::new(output);
@@ -140,7 +146,25 @@ pub fn patch<D: AsRef<[u8]>>(
             });
         }
     }
-    let (found, archives, gone) = expand::changed_objects(&state, changed)?;
+    let (mut found, archives, gone) = expand::changed_objects(&state, changed)?;
+    for name in forced {
+        let oi = state
+            .objects
+            .iter()
+            .position(|o| &o.name == name)
+            .ok_or("an affected replay user has no recorded owner")?;
+        if found.iter().any(|&(index, _)| index == oi) {
+            continue;
+        }
+        let bytes = changed
+            .get(name)
+            .ok_or("an affected replay user is missing")?
+            .as_ref();
+        if bald_pe_write_plan::coff_bytes_digest(bytes) != Some(state.objects[oi].digest) {
+            return Err("an affected replay user's contents changed".into());
+        }
+        found.push((oi, bytes));
+    }
     phase("pe-replace-expand");
     for (at, digest, selection) in archives {
         state.archives[at].1 = digest;
@@ -198,6 +222,7 @@ pub fn patch<D: AsRef<[u8]>>(
                 kind: bald_relink_reason::Kind::Proof,
                 reason,
                 cold: cold.clone(),
+                replay: None,
             })?;
             for key in rebuilt.gone {
                 state.add(key, Resolved::Gone);
@@ -216,6 +241,7 @@ pub fn patch<D: AsRef<[u8]>>(
             kind: bald_relink_reason::Kind::Proof,
             reason,
             cold,
+            replay: None,
         });
     }
     given_up.extend(cold_given_up.into_iter().map(|pin| (pin.key, pin)));
@@ -277,6 +303,7 @@ pub fn patch<D: AsRef<[u8]>>(
             kind: bald_relink_reason::Kind::Proof,
             reason,
             cold,
+            replay: None,
         });
     }
     // A given-up name some object defines now keeps its old address, as a
@@ -298,6 +325,7 @@ pub fn patch<D: AsRef<[u8]>>(
                     pin.rva
                 ),
                 cold,
+                replay: None,
             });
         };
         if let Some(detail) = &mut state.objects[index].detail
@@ -314,6 +342,7 @@ pub fn patch<D: AsRef<[u8]>>(
             kind: bald_relink_reason::Kind::Proof,
             reason: "a new object changes the build ID a full link hashes".into(),
             cold,
+            replay: None,
         });
     }
     let tls_headers =
@@ -325,7 +354,7 @@ pub fn patch<D: AsRef<[u8]>>(
     bald_pe_incr_symtab::refresh_bounds(&mut state);
     let tables = Tables {
         headers,
-        chunks: &chunks,
+        chunks,
         retired,
     };
     finish(state, objects, tables, image, pdb, phase).map_err(|mut miss| {
@@ -372,7 +401,11 @@ fn finish(
     // new definitions.
     let mut layouts = Vec::with_capacity(objects.len());
     for (index, object) in &objects {
-        let layout = place::place(&mut state, *index, object)?;
+        let layout = place::place(&mut state, *index, object).map_err(|refusal| {
+            let mut miss = Miss::from(refusal.reason);
+            miss.replay = refusal.binding.and_then(|key| replay::request(&state, key));
+            miss
+        })?;
         state.note_placed(*index, &layout.detail);
         for &key in &layout.gone_names {
             state.add(key, Resolved::Gone);
@@ -564,6 +597,7 @@ impl From<bald_relink_reason::Decline> for Miss {
             kind: reason.kind,
             reason: reason.detail,
             cold: Vec::new(),
+            replay: None,
         }
     }
 }

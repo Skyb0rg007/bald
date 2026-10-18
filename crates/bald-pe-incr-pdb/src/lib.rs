@@ -12,6 +12,7 @@ use bald_pe_write_plan::{Def, OutSec, Placement};
 use bald_pe_write_types::OutputSectionId;
 
 /// The PDB a patch updates with the image: its bytes and page size.
+#[derive(Clone, Copy)]
 pub struct PdbInput<'p> {
     pub bytes: &'p [u8],
     pub page_size: Option<u32>,

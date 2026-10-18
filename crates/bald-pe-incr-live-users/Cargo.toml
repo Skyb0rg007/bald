@@ -1,0 +1,15 @@
+[package]
+name = "bald-pe-incr-live-users"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bald-ar = { path = "../bald-ar" }
+bald-input-name = { path = "../bald-input-name" }
+bald-pe-write-plan = { path = "../bald-pe-write-plan" }
+memmap2.workspace = true
+bald-pe-incr-state = { path = "../bald-pe-incr-state" }
+bald-pe-incr-dependencies = { path = "../bald-pe-incr-dependencies" }
+
+[lints]
+workspace = true

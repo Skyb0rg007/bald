@@ -564,9 +564,32 @@ fn replace(
         }
         Ok(patched)
     } else {
-        bald_pe_incr::patch(&state, changed, removed, &output, input, &mut |name| {
-            timer.phase(name)
-        })
+        let paths = std::cell::OnceCell::new();
+        let resolve = |name: &str| {
+            let paths = paths.get_or_init(|| {
+                c.request
+                    .inputs
+                    .iter()
+                    .filter_map(|input| match &input.kind {
+                        bald_args_common::InputKind::File(path) => Some((
+                            bald_input_name::stable_input_name(path).into_owned(),
+                            path.to_string(),
+                        )),
+                        _ => None,
+                    })
+                    .collect::<rustc_hash::FxHashMap<_, _>>()
+            });
+            paths.get(name).cloned().unwrap_or_else(|| name.to_owned())
+        };
+        bald_pe_incr::replay::patch(
+            &state,
+            changed,
+            removed,
+            &output,
+            input,
+            &resolve,
+            &mut |name| timer.phase(name),
+        )
     }
     .map_err(|miss| bald_pe_incremental::incremental::Miss {
         kind: miss.kind,

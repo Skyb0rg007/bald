@@ -122,7 +122,7 @@ pub fn place(
     state: &mut State,
     oi: usize,
     object: &CoffObject<'_>,
-) -> Result<Layout, bald_relink_reason::Decline> {
+) -> Result<Layout, crate::refusal::Refusal> {
     if object.header.machine != state.machine {
         return Err(format!("{} changes COFF machine", object.name).into());
     }
@@ -401,7 +401,7 @@ pub fn place(
                                 p.capacity, p.off
                             )),
                         ),
-                    ));
+                    ).into());
                 }
                 let at = aligned_offset(output.rva, cursors[out as usize], align);
                 // Room to grow in the reserve: the slot ladder's half again
@@ -422,7 +422,7 @@ pub fn place(
                             output.reserve.1 - output.reserve.0,
                             String::from_utf8_lossy(name),
                         ),
-                    ));
+                    ).into());
                 }
                 cursors[out as usize] = at + capacity;
                 (at, capacity)
@@ -509,12 +509,14 @@ pub fn place(
                             .checked_sub(1)
                             .is_some_and(|at| pin.rva < blocked[at].1)
                     {
-                        return Err(format!(
-                            "{} would move `{}`, which other objects may reference",
-                            object.name,
-                            String::from_utf8_lossy(name)
-                        )
-                        .into());
+                        return Err(crate::refusal::Refusal::binding(
+                            name_key,
+                            format!(
+                                "{} would move `{}`, which other objects may reference",
+                                object.name,
+                                String::from_utf8_lossy(name)
+                            ),
+                        ));
                     }
                     thunks.push((pin.rva, actual[i]));
                 }

@@ -7709,8 +7709,10 @@ dependencies = [
  "bald-pdb-model",
  "bald-pdb-uses",
  "bald-pe-incr-directories",
+ "bald-pe-incr-emit",
  "bald-pe-incr-expand",
  "bald-pe-incr-image",
+ "bald-pe-incr-live-users",
  "bald-pe-incr-metadata",
  "bald-pe-incr-model",
  "bald-pe-incr-pdb",
@@ -7780,6 +7782,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-pe-incr-emit"
+version = "0.1.0"
+dependencies = [
+ "bald-coff",
+ "bald-coff-types",
+ "bald-pe-incr-image",
+ "bald-pe-incr-model",
+ "bald-pe-incr-place",
+ "bald-pe-incr-refs",
+ "bald-pe-incr-state",
+ "bald-pe-write-plan",
+ "bald-pe-write-reloc",
+]
+
+[[package]]
 name = "bald-pe-incr-expand"
 version = "0.1.0"
 dependencies = [
@@ -7816,6 +7833,18 @@ version = "0.1.0"
 dependencies = [
  "rayon",
  "twox-hash",
+]
+
+[[package]]
+name = "bald-pe-incr-live-users"
+version = "0.1.0"
+dependencies = [
+ "bald-ar",
+ "bald-input-name",
+ "bald-pe-incr-dependencies",
+ "bald-pe-incr-state",
+ "bald-pe-write-plan",
+ "memmap2",
 ]
 
 [[package]]
