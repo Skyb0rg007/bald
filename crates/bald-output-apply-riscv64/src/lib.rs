@@ -289,14 +289,26 @@ pub fn apply_section<'link, const BE: bool>(
                 String::from_utf8_lossy(obj.sym_name(&obj.symbols[i]))
             );
         };
-        Ok(value as i64)
+        // Match merge handling above: callers add A after this answer.
+        // Section-symbol offsets into relaxed code must move with S+A.
+        let mapped = if addend != 0 {
+            bald_reloc::relaxed_addend(
+                obj,
+                layout.deletions,
+                InputSymbolId::new(job.section.file(), SymbolId::from_u32(idx)),
+                addend,
+            )
+        } else {
+            0
+        };
+        Ok((value as i64).wrapping_add(mapped).wrapping_sub(addend))
     };
 
     // A call target's effective address. In a shared library a call to a
     // preemptible export routes through that symbol's PLT entry so the loader
     // can bind (and interpose) it; everything else resolves straight to the
     // definition. Mirrors the aarch64 apply and the CALL_PLT scan decision.
-    let call_target = |idx: u32| -> Result<i64> {
+    let call_target = |idx: u32, addend: i64| -> Result<i64> {
         if let Some(dynamic) = layout.dynamic.as_ref() {
             let i = idx as usize;
             if dynamic.shared && i >= obj.first_global {
@@ -307,7 +319,7 @@ pub fn apply_section<'link, const BE: bool>(
                 }
             }
         }
-        sym_val(idx, 0)
+        sym_val(idx, addend)
     };
 
     // The address of a symbol's GOT slot of a given kind (allocated in scan).
@@ -592,7 +604,7 @@ pub fn apply_section<'link, const BE: bool>(
             // pair collapsed to a single `jal rd, target` — rd taken from the
             // original jalr, target within ±1 MB by construction.
             R_RISCV_CALL | R_RISCV_CALL_PLT => {
-                let v = call_target(rela.sym())? + rela.r_addend - p;
+                let v = call_target(rela.sym(), rela.r_addend)? + rela.r_addend - p;
                 if layout.deletions.deleted_at(job.section, rela.r_offset + 4) {
                     // The planner measured this target on the unrelaxed
                     // layout, with the margin it can drift by held back;

@@ -664,13 +664,8 @@ fn relax_basic_blocks<'link>(
     }
 }
 
-/// riscv64 and LoongArch: relax the layout by deleting now-unnecessary
-/// instruction bytes. Like mold, the deletions are planned once, on the
-/// unrelaxed layout, and a single further layout applies them: planning
-/// holds back how far each distance can drift as code shrinks, so every
-/// decision still holds there (see bald-layout-relax-drift). The fast path
-/// already produced a correct unrelaxed layout, returned as-is when nothing
-/// relaxes.
+/// RISC-V and LoongArch plan deletions once, accounting for drift
+/// (bald-layout-relax-drift), then apply them in one further layout.
 #[expect(
     clippy::too_many_arguments,
     reason = "the layout phase boundary keeps independent retry state explicit"
@@ -691,14 +686,20 @@ fn relax_layout<'link>(
         return Ok(unrelaxed);
     }
     let prepared = match rebin {
-        Some((first, rebin)) => rebin
-            .rebin(&dels, first.bin, &mut unrelaxed.sections.merge_writes)?
-            .map(|bin| Prepared {
-                bin,
-                shape: first.shape,
-                jump_sites: first.jump_sites,
-            }),
-        None => None,
+        Some((first, rebin))
+            if first
+                .shape
+                .can_rebin(inputs.files, &dels, options.scan.arch.word_size())? =>
+        {
+            rebin
+                .rebin(&dels, first.bin, &mut unrelaxed.sections.merge_writes)?
+                .map(|bin| Prepared {
+                    bin,
+                    shape: first.shape,
+                    jump_sites: first.jump_sites,
+                })
+        }
+        _ => None,
     };
     drop(unrelaxed);
     build(
@@ -886,6 +887,7 @@ fn prepare<'link>(
                 dynamic_options,
                 relr_size_hint,
                 shape_pre,
+                deletions,
             )
         },
         || {

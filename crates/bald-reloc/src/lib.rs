@@ -10,11 +10,11 @@ use bald_elf_types::{
     R_X86_64_SIZE32, R_X86_64_SIZE64, SHF_EXECINSTR, SHF_WRITE, STT_GNU_IFUNC, STT_SECTION,
 };
 use bald_input_types::{
-    DynamicSymbolId, FileId, FileRef, GlobalId, InputSymbolId, ObjectFile, SectionRelocationId,
-    SymbolId, SymbolValue,
+    DynamicSymbolId, FileId, FileRef, GlobalId, InputSectionId, InputSymbolId, ObjectFile,
+    SectionRelocationId, SymbolId, SymbolValue,
 };
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
-use bald_layout_placement::Placement;
+use bald_layout_placement::{Deletions, Placement};
 use bald_layout_types::{
     CopyRelocation, DynamicMetadata, DynsymMap, GlobalSet, GotEntry, GotTable, GotTarget, PltSlotId,
 };
@@ -351,6 +351,29 @@ pub fn symbol_size(
     }
 }
 
+/// S has already moved with relaxed code. A section symbol's A still names
+/// an input offset, so move S+A together; other symbols retain arithmetic A.
+#[inline]
+pub fn relaxed_addend(
+    object: &ObjectFile,
+    deletions: &Deletions,
+    target: InputSymbolId,
+    addend: i64,
+) -> i64 {
+    if !deletions.is_empty()
+        && object.symbols[target.sym.index()].sym_type() == STT_SECTION
+        && let Some(section) = object.sym_real_section(target.sym.index())
+    {
+        return deletions.remap_addend(
+            InputSectionId::new(target.file, section),
+            object.symbols[target.sym.index()].st_value,
+            addend,
+            0,
+        );
+    }
+    addend
+}
+
 /// Whether an absolute site holds its symbol's size, not its address: it
 /// never takes a RELATIVE record, and takes a symbolic one of its own type
 /// whenever the loader binds the symbol — even to the executable's copy or
@@ -610,6 +633,7 @@ pub fn got_target(
 }
 
 /// The exact layout state needed to discover RELR relocation sites.
+#[derive(Clone, Copy)]
 pub struct RelrLayout<'view, 'link> {
     pub outsecs: &'view [OutputSection],
     pub placements: &'view [&'link mut [Placement]],
@@ -622,6 +646,7 @@ pub struct RelrLayout<'view, 'link> {
     pub arch: Arch,
     /// The RELR entry size: 8 for ELFCLASS64, 4 for ELFCLASS32.
     pub word: u64,
+    pub deletions: &'view Deletions,
 }
 
 /// Whether a RELATIVE site `r_offset` bytes into an input section aligned to
@@ -633,6 +658,34 @@ pub struct RelrLayout<'view, 'link> {
 pub fn relr_packable(align: u64, r_offset: u64, word: u64) -> bool {
     // Both are powers of two (an alignment of 0 means 1).
     align >= word && r_offset & (word - 1) == 0
+}
+
+/// Whether relaxation changes the split between ordinary and packed
+/// relative relocations. Only such a change invalidates a reused dynamic
+/// shape; the usual code rebinning can keep its relocation scan and tables.
+pub fn relr_packability_changed(
+    files: &[FileRef],
+    sites: &[Vec<SectionRelocationId>],
+    deletions: &Deletions,
+    word: u64,
+) -> Result<bool> {
+    for (file_index, (object, sites)) in files.iter().zip(sites).enumerate() {
+        for site in sites {
+            let section = site.section();
+            let id = InputSectionId::new(FileId::from_usize_unchecked(file_index), section);
+            let Some(deleted) = deletions.section(id) else {
+                continue;
+            };
+            let offset = object.relas_for(section.index())?[site.relocation().index()].r_offset;
+            let align = object.sections[section.index()].sh_addralign;
+            if relr_packable(align, offset, word)
+                != relr_packable(align, deleted.remap(offset), word)
+            {
+                return Ok(true);
+            }
+        }
+    }
+    Ok(false)
 }
 
 /// Encoded `.relr.dyn` bytes for `layout`'s relative relocation sites, in
@@ -671,9 +724,58 @@ pub fn relr_words(
             pie: layout.image.pie,
             arch: layout.target.arch,
             word,
+            deletions: &layout.relocations.deletions,
         },
     )?;
     Ok(bald_elf_relr::encode_relr_words(&mut addrs, word))
+}
+
+// Select the deletion-aware loop once per link. Ordinary RELR tables can
+// contain millions of sites and must not probe the empty map at each one.
+fn relr_input_addresses<const RELAXED: bool>(
+    files: &[FileRef],
+    resolution: &Resolution,
+    layout: RelrLayout<'_, '_>,
+) -> Result<Vec<u64>> {
+    let per_file = files
+        .par_iter()
+        .enumerate()
+        .map(|(fi, obj)| -> Result<Vec<u64>> {
+            let mut addrs = Vec::new();
+            for &site in &layout.abs64_sites[fi] {
+                let shndx = site.section().index();
+                let pl = &layout.placements[fi][shndx];
+                let osec = &layout.outsecs[pl.out_sec.output_index()];
+                let rela = &obj.relas_for(shndx)?[site.relocation().index()];
+                let align = obj.sections[shndx].sh_addralign;
+                let offset = if RELAXED {
+                    layout.deletions.remap(
+                        InputSectionId::new(FileId::from_usize_unchecked(fi), site.section()),
+                        rela.r_offset,
+                    )
+                } else {
+                    rela.r_offset
+                };
+                if relr_packable(align, offset, layout.word)
+                    && base_relative_site(
+                        obj,
+                        resolution,
+                        layout.global_flags,
+                        InputSymbolId::new(
+                            FileId::from_usize_unchecked(fi),
+                            SymbolId::from_u32(rela.sym()),
+                        ),
+                        layout.arch,
+                        rela.rtype(),
+                    )
+                {
+                    addrs.push(osec.addr + pl.offset + offset);
+                }
+            }
+            Ok(addrs)
+        })
+        .collect::<Result<Vec<_>>>()?;
+    Ok(per_file.concat())
 }
 
 /// The addresses of every R_*_RELATIVE dynamic relocation site that
@@ -686,42 +788,12 @@ pub fn relr_addresses(
     resolution: &Resolution,
     layout: RelrLayout<'_, '_>,
 ) -> Result<Vec<u64>> {
-    // Absolute 64-bit data sites that resolve base-relative (PIE only).
-    // Files are independent; a C++ PIE has millions of these sites.
-    let mut addrs: Vec<u64> = if layout.pie {
-        let per_file = files
-            .par_iter()
-            .enumerate()
-            .map(|(fi, obj)| -> Result<Vec<u64>> {
-                let mut addrs = Vec::new();
-                for &site in &layout.abs64_sites[fi] {
-                    let shndx = site.section().index();
-                    let pl = &layout.placements[fi][shndx];
-                    let osec = &layout.outsecs[pl.out_sec.output_index()];
-                    let rela = &obj.relas_for(shndx)?[site.relocation().index()];
-                    let align = obj.sections[shndx].sh_addralign;
-                    if relr_packable(align, rela.r_offset, layout.word)
-                        && base_relative_site(
-                            obj,
-                            resolution,
-                            layout.global_flags,
-                            InputSymbolId::new(
-                                FileId::from_usize_unchecked(fi),
-                                SymbolId::from_u32(rela.sym()),
-                            ),
-                            layout.arch,
-                            rela.rtype(),
-                        )
-                    {
-                        addrs.push(osec.addr + pl.offset + rela.r_offset);
-                    }
-                }
-                Ok(addrs)
-            })
-            .collect::<Result<Vec<_>>>()?;
-        per_file.concat()
-    } else {
+    let mut addrs = if !layout.pie {
         Vec::new()
+    } else if layout.deletions.is_empty() {
+        relr_input_addresses::<false>(files, resolution, layout)?
+    } else {
+        relr_input_addresses::<true>(files, resolution, layout)?
     };
     // GOT `Addr` slots holding base-relative addresses (any PIC output).
     for &(entry, goff) in &layout.got.entries {

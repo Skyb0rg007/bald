@@ -16,7 +16,7 @@ use bald_layout_dyn_common::dynamic_symbol_hashes;
 use bald_layout_dyn_scan::{ScanOptions, ScanPre};
 use bald_layout_dyn_select::SelectionOptions;
 use bald_layout_merge_types::OutputSectionId;
-use bald_layout_placement::Placement;
+use bald_layout_placement::{Deletions, Placement};
 use bald_layout_script_types::{EhFrames, OutSecs};
 use bald_layout_types::{DynInfo, DynamicMetadata, GlobalSet, GotTable, IfuncSections, IpltTable};
 use bald_resolve_types::Resolution;
@@ -99,6 +99,23 @@ pub struct DynShape {
 }
 
 impl DynShape {
+    /// A reused shape has already sized its ordinary and packed relative
+    /// tables. Rebuild only if code deletion changes that partition.
+    pub fn can_rebin(&self, files: &[FileRef], deletions: &Deletions, word: u64) -> Result<bool> {
+        if self
+            .dyn_info
+            .as_ref()
+            .is_none_or(|info| info.layout.relr_dyn_sec.is_none())
+        {
+            return Ok(true);
+        }
+        Ok(!bald_reloc::relr_packability_changed(
+            files,
+            &self.abs64_sites,
+            deletions,
+            word,
+        )?)
+    }
     /// A copy for another address assignment. Chrome's abs64 sites and
     /// `.eh_frame` fragments, about two million, took 3.6 ms to clone on one
     /// thread.
@@ -206,7 +223,7 @@ fn has_inputs(outsecs: &OutSecs, placements: &[&mut [Placement]], name: &[u8]) -
 
 #[expect(
     clippy::too_many_arguments,
-    reason = "dynamic layout consumes eight independent narrow phase inputs"
+    reason = "dynamic layout consumes independent narrow phase inputs"
 )]
 pub fn build_dynamic_shape(
     files: &[FileRef],
@@ -217,6 +234,7 @@ pub fn build_dynamic_shape(
     opts: DynamicOptions<'_>,
     relr_size_hint: u64,
     pre: Option<ScanPre>,
+    deletions: &Deletions,
 ) -> Result<DynShape> {
     let pic = opts.output.pie || opts.output.shared;
     let relr = RelrPolicy::determine(
@@ -340,6 +358,7 @@ pub fn build_dynamic_shape(
         pic,
         relr.enabled.then(|| opts.output.arch.word_size()),
         opts.output.arch,
+        deletions,
     )?;
     if opts.output.text && dynamic.metadata().is_some() {
         relocations::refuse_textrel(files, counts.first_textrel, opts.output.arch)?;

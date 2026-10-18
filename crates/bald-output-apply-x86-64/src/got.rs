@@ -75,17 +75,30 @@ pub(crate) fn apply(dst: &mut [u8], input: ApplyInput<'_, '_>, kind: Kind) -> Re
             unsafe { write64_at_off(dst, off, (slot as i64 + a - p) as u64) };
         }
         Kind::PltOffset64 => {
-            // L + A - GOT. L is the PLT entry; a preemptible export in a
-            // shared library routes through its PLT, otherwise the symbol's
-            // own address (imports already carry their canonical PLT value).
-            let sv = preemptible_plt_target(
-                s,
-                sym_idx,
-                obj.first_global,
-                resolution.file_globals[job.section.file().index()],
-                shared_dyn,
-                layout.outsecs,
-            );
+            // L + A - GOT. Even a noncanonical PLT entry is L: weak
+            // imports keep S = 0 so address-taking references can still
+            // observe the loader's answer. Literals outside code use L too.
+            let sv = if s == 0 && !layout.shared {
+                layout
+                    .dynamic
+                    .as_ref()
+                    .and_then(|dynamic| {
+                        let global = sym_idx.checked_sub(obj.first_global).and_then(|index| {
+                            resolution.file_globals[job.section.file().index()].get(index)
+                        })?;
+                        dynamic.plt_addr(layout.outsecs, *global)
+                    })
+                    .map_or(s, |address| address as i64)
+            } else {
+                preemptible_plt_target(
+                    s,
+                    sym_idx,
+                    obj.first_global,
+                    resolution.file_globals[job.section.file().index()],
+                    shared_dyn,
+                    layout.outsecs,
+                )
+            };
             unsafe { write64_at_off(dst, off, (sv + a - layout.got_addr as i64) as u64) };
         }
         Kind::GotPcRelative => {

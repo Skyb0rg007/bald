@@ -1,6 +1,7 @@
 use anyhow::{Result, bail};
 use bald_elf_arch_dynamic::{
-    r_abs64, r_copy, r_dtpmod, r_dtpoff, r_glob_dat, r_irelative, r_relative, r_tlsdesc, r_tpoff64,
+    irelative_in_rela_dyn, r_abs64, r_copy, r_dtpmod, r_dtpoff, r_glob_dat, r_irelative,
+    r_relative, r_tlsdesc, r_tpoff64,
 };
 use bald_error::InternalErrorExt as _;
 use rayon::prelude::*;
@@ -8,21 +9,15 @@ use rayon::prelude::*;
 use bald_elf_abi::Rela;
 use bald_elf_types::{Arch, STT_SECTION};
 use bald_input_types::{
-    FileId, FileRef, GlobalId, InputSymbolId, SectionRelocationId, SymbolId, SymbolValue,
+    FileId, FileRef, GlobalId, InputSectionId, InputSymbolId, SectionRelocationId, SymbolId,
+    SymbolValue,
 };
 use bald_layout_merge_types::{FragMap, OutputSection, OutputSectionId};
-use bald_layout_placement::MERGE_SEC;
-use bald_layout_placement::Placement;
-use bald_layout_placement::legacy;
-use bald_layout_types::CopyAlias;
-use bald_layout_types::CopyRelocation;
-use bald_layout_types::DynsymMap;
-use bald_layout_types::GlobalSet;
-use bald_layout_types::GotEntry;
-use bald_layout_types::GotTable;
-use bald_layout_types::GotTarget;
-use bald_layout_types::IfuncSections;
-use bald_layout_types::IpltTable;
+use bald_layout_placement::{Deletions, MERGE_SEC, Placement, legacy};
+use bald_layout_types::{
+    CopyAlias, CopyRelocation, DynsymMap, GlobalSet, GotEntry, GotTable, GotTarget, IfuncSections,
+    IpltTable,
+};
 use bald_output_plt::{RelAddends, put_reloc};
 use bald_resolve_types::Resolution;
 
@@ -44,6 +39,7 @@ pub(super) struct RelocationLayout<'view, 'link> {
     pub pie: bool,
     pub shared: bool,
     pub addends: &'view RelAddends,
+    pub deletions: &'view Deletions,
 }
 
 impl RelocationLayout<'_, '_> {
@@ -51,15 +47,6 @@ impl RelocationLayout<'_, '_> {
         let addends = Some((self.outsecs, self.addends));
         Ok(put_reloc(out, self.arch, addends, offset, relocation)?)
     }
-}
-
-/// Whether IFUNC IRELATIVE records go in `.rela.dyn` rather than after the
-/// JUMP_SLOTs in `.rela.plt`: ARM's and LoongArch's loaders cannot apply
-/// them from JMPREL, and ppc64's never reads JMPREL for them.
-fn irelative_in_rela_dyn(arch: Arch) -> bool {
-    matches!(arch, Arch::Arm | Arch::ArmBe | Arch::Sparc64 | Arch::Ppc32)
-        || arch.is_ppc64()
-        || arch.is_loongarch()
 }
 
 #[derive(Clone, Copy)]
@@ -444,7 +431,11 @@ fn pie_file_relocations(
         let output_section = &layout.outsecs[placement.out_sec.output_index()];
         let relocation = &object.relas_for(section_index)?[site.relocation().index()];
         let name = &output_section.name;
-        let r_offset = legacy::offset(object, section_index, name, relocation.r_offset)?;
+        let r_offset = layout.deletions.remap(
+            InputSectionId::new(FileId::from_usize_unchecked(file_index), site.section()),
+            relocation.r_offset,
+        );
+        let r_offset = legacy::offset(object, section_index, name, r_offset)?;
         let address = output_section.addr + placement.offset + r_offset;
         let target = InputSymbolId::new(
             FileId::from_usize_unchecked(file_index),
@@ -475,14 +466,22 @@ fn pie_file_relocations(
                         )
                         .map_err(|error| anyhow::anyhow!("{}: {error}", object.name))?
                 }
-                _ => layout.values[file_index][symbol_id.index()]
-                    .resolved_value()
-                    .wrapping_add(relocation.r_addend as u64),
+                _ => {
+                    let addend = bald_reloc::relaxed_addend(
+                        object,
+                        layout.deletions,
+                        target,
+                        relocation.r_addend,
+                    );
+                    layout.values[file_index][symbol_id.index()]
+                        .resolved_value()
+                        .wrapping_add_signed(addend)
+                }
             };
             if !relr_active
                 || !bald_reloc::relr_packable(
                     object.sections[section_index].sh_addralign,
-                    relocation.r_offset,
+                    r_offset,
                     layout.arch.word_size(),
                 )
             {
@@ -655,7 +654,11 @@ fn non_pie_file_symbolic(
             continue;
         }
         let name = &output_section.name;
-        let r_offset = legacy::offset(object, section_index, name, relocation.r_offset)?;
+        let r_offset = layout.deletions.remap(
+            InputSectionId::new(FileId::from_usize_unchecked(file_index), site.section()),
+            relocation.r_offset,
+        );
+        let r_offset = legacy::offset(object, section_index, name, r_offset)?;
         symbolic.push((
             output_section.addr + placement.offset + r_offset,
             global_index.get(),

@@ -12,10 +12,7 @@ use bald_elf_types::Arch;
 use bald_input_types::{FileRef, SectionRelocationId, SymbolValue};
 use bald_layout_merge_types::{FragMap, OutputSection, OutputSectionId};
 use bald_layout_placement::{Deletions, Placement};
-use bald_layout_types::DynInfo;
-use bald_layout_types::GotTable;
-use bald_layout_types::IfuncSections;
-use bald_layout_types::IpltTable;
+use bald_layout_types::{DynInfo, GotTable, IfuncSections, IpltTable};
 use bald_output_dyn_meta::{HashLayout, VersionLayout, write_hash_tables, write_version_tables};
 use bald_output_dyn_symbols::{DynamicSymbols, SymbolLayout, write_symbols};
 use bald_resolve_types::Resolution;
@@ -145,6 +142,7 @@ pub fn write_dynamic<'link>(
         pie: layout.pie,
         shared: layout.shared,
         addends: &addends,
+        deletions: layout.deletions,
     };
     let relocation_info = relocs::RelocationInfo {
         rela_dyn_sec: sections.rela_dyn_sec,

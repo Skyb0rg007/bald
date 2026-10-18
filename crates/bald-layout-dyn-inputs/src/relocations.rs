@@ -3,7 +3,10 @@ use rayon::prelude::*;
 
 use bald_elf_types::SHF_WRITE;
 use bald_input_storage::par_collect_ok;
-use bald_input_types::{FileId, FileRef, GlobalId, InputSymbolId, SectionRelocationId, SymbolId};
+use bald_input_types::{
+    FileId, FileRef, GlobalId, InputSectionId, InputSymbolId, SectionRelocationId, SymbolId,
+};
+use bald_layout_placement::Deletions;
 use bald_layout_types::{GlobalSet, GotEntry, GotTable, GotTarget};
 use bald_reloc::{BaseRelativeDynamic, base_relative_site, irelative_site, symbolic_word_gidx};
 use bald_reloc_scan::GF_BASE_REL;
@@ -69,6 +72,7 @@ pub fn count_abs64_dynamic_relocations(
     pic: bool,
     relr_word: Option<u64>,
     arch: bald_elf_types::Arch,
+    deletions: &Deletions,
 ) -> Result<DynamicRelocCounts> {
     if !pic && !dynamic_present {
         return Ok(DynamicRelocCounts::default());
@@ -98,7 +102,13 @@ pub fn count_abs64_dynamic_relocations(
                     if let Some(word) = relr_word {
                         counts.relative_unpackable += u64::from(!bald_reloc::relr_packable(
                             object.sections[site.section().index()].sh_addralign,
-                            rela.r_offset,
+                            deletions.remap(
+                                InputSectionId::new(
+                                    FileId::from_usize_unchecked(file_idx),
+                                    site.section(),
+                                ),
+                                rela.r_offset,
+                            ),
                             word,
                         ));
                     }
