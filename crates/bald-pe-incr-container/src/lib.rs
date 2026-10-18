@@ -1,6 +1,8 @@
 //! A PE32 state's small auxiliary records share its atomic publication.
 //! Fixed prefix capacities let ordinary patches keep the immutable name table
 //! and update counts without moving it. Oversized counts spill to side files.
+/// Raw state version shared by the encoder and its optional PE32 container.
+pub const STATE_MAGIC: &[u8; 8] = b"BPEINCRL";
 const MAGIC: &[u8; 8] = b"BPEBNDL1";
 const HEADER: usize = 72;
 fn number(bytes: &[u8], at: usize) -> Option<usize> {
@@ -158,7 +160,7 @@ pub fn pack(
     churn: u64,
 ) -> Option<Vec<u8>> {
     let machine_at = 16usize.checked_add(number(state, 8)?)?;
-    if state.get(..8)? != b"BPEINCRK"
+    if state.get(..8)? != STATE_MAGIC
         || number(state, machine_at)? != 0x14c
         || state.len() > 1 << 20
         || snapshot.len() > 1 << 16

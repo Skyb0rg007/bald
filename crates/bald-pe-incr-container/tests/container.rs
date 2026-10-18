@@ -1,6 +1,6 @@
-use bald_pe_incr_container::{FileWrites, View, pack, payload};
+use bald_pe_incr_container::{FileWrites, STATE_MAGIC, View, pack, payload};
 fn state() -> Vec<u8> {
-    let mut state = b"BPEINCRK".to_vec();
+    let mut state = STATE_MAGIC.to_vec();
     state.extend_from_slice(&0u64.to_le_bytes());
     state.extend_from_slice(&0x14cu64.to_le_bytes());
     state.extend_from_slice(b"the state tail");

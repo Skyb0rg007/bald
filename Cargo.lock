@@ -6517,6 +6517,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-arm-exidx",
+ "bald-code-rewrite",
  "bald-elf-abi",
  "bald-elf-arm",
  "bald-elf-byteorder",
@@ -6536,6 +6537,7 @@ dependencies = [
  "bytemuck",
  "memmap2",
  "rayon",
+ "tempfile",
 ]
 
 [[package]]

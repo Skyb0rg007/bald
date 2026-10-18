@@ -189,3 +189,19 @@ fn few_users_also_retire_after_their_references_are_replaced() {
     state.referenced.push((1, 1));
     assert!(!state.movable(1));
 }
+
+#[test]
+fn actual_current_pe32_state_remains_packable_and_round_trips() {
+    let mut state = fixture();
+    state.machine = 0x14c;
+    state.generation = [0x53; 16];
+    let bytes = state.encode();
+    let packed = bald_pe_incr_container::pack(&bytes, b"snapshot", None, 0).unwrap();
+    let decoded = State::decode(&packed).unwrap();
+    assert_eq!(decoded.generation, state.generation);
+    assert_eq!(decoded.machine, state.machine);
+    assert_eq!(decoded.objects.len(), state.objects.len());
+    let mut previous = bytes;
+    previous[..8].copy_from_slice(b"BPEINCRK");
+    assert!(bald_pe_incr_container::pack(&previous, b"snapshot", None, 0).is_none());
+}

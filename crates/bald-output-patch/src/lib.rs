@@ -507,8 +507,8 @@ pub fn patch_output_mode(
         match operation {
             ValidatedPatchOperation::CodeRewrites(rewrite) => {
                 rewrite
-                    .apply(&mut map)
-                    .context("code transformation was already applied or exceeded the output")?;
+                    .observe(&map)
+                    .context("code transformation was already observed or exceeded the output")?;
             }
             ValidatedPatchOperation::Window(patch) => {
                 let saved: Vec<_> = patch

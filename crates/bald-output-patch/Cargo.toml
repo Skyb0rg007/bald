@@ -26,5 +26,9 @@ bald-output-io = { path = "../bald-output-io" }
 bald-output-digest = { path = "../bald-output-digest" }
 bald-sha256 = { path = "../bald-sha256" }
 
+[dev-dependencies]
+bald-code-rewrite = { path = "../bald-code-rewrite" }
+tempfile.workspace = true
+
 [lints]
 workspace = true

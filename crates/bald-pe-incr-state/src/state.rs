@@ -5,7 +5,7 @@ use bald_pe_incr_model::{
     FIXED_RUN, ObjectDetail, ObjectState, OutputState, Pinned, Resolved, SectionState,
 };
 
-const MAGIC: &[u8; 8] = b"BPEINCRL";
+use bald_pe_incr_container::STATE_MAGIC as MAGIC;
 
 /// `State::referenced`'s key for the entry that marks an object patches
 /// laid out.
