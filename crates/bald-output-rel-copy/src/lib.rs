@@ -1,30 +1,13 @@
 //! Copy partial-link contributions and record their actual file placements.
+pub mod bounds;
 pub mod image;
 use anyhow::{Context, Result, bail};
 use bald_elf_types::{Arch, SHF_EXECINSTR};
 use bald_input_types::{FileRef, SectionId};
 use bald_layout_bin_types::Bin;
 use bald_layout_placement::DROPPED;
+use bounds::{add, output_range};
 use image::Image;
-use std::ops::Range;
-
-fn add(left: u64, right: u64, what: &str) -> Result<u64> {
-    left.checked_add(right)
-        .with_context(|| format!("{what} overflows u64"))
-}
-
-fn output_range(output_len: usize, offset: u64, width: usize, what: &str) -> Result<Range<usize>> {
-    let start = usize::try_from(offset).with_context(|| format!("{what} offset exceeds usize"))?;
-    let end = start
-        .checked_add(width)
-        .with_context(|| format!("{what} range overflows usize"))?;
-    if end > output_len {
-        bail!(
-            "{what} range {start:#x}..{end:#x} exceeds the {output_len:#x}-byte relocatable output"
-        );
-    }
-    Ok(start..end)
-}
 
 pub fn copy(
     files: &[FileRef<'_>],

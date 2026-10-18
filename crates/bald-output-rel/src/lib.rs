@@ -22,11 +22,11 @@ use bald_layout_bin_types::Bin;
 use bald_layout_merge_types::OutputSection;
 use bald_layout_placement::{ehdr_size, shdr_size, sym_size};
 use bald_layout_script_state::ScriptSymbols;
+use bald_output_rel_copy::bounds::{add, output_range};
 use bald_output_rel_copy::image::Image;
 use bald_output_rel_plan::{RelPlan, plan as plan_relocatable};
 use bald_resolve_types::Resolution;
 use bald_script_sections::Sections;
-use std::ops::Range;
 use std::path::Path;
 
 fn align_up(value: u64, alignment: u64, what: &str) -> Result<u64> {
@@ -38,29 +38,11 @@ fn align_up(value: u64, alignment: u64, what: &str) -> Result<u64> {
         .with_context(|| format!("{what} alignment overflows u64"))
 }
 
-fn add(left: u64, right: u64, what: &str) -> Result<u64> {
-    left.checked_add(right)
-        .with_context(|| format!("{what} overflows u64"))
-}
-
 fn byte_size(count: usize, width: u64, what: &str) -> Result<u64> {
     u64::try_from(count)
         .ok()
         .and_then(|count| count.checked_mul(width))
         .with_context(|| format!("{what} size overflows u64"))
-}
-
-fn output_range(output_len: usize, offset: u64, width: usize, what: &str) -> Result<Range<usize>> {
-    let start = usize::try_from(offset).with_context(|| format!("{what} offset exceeds usize"))?;
-    let end = start
-        .checked_add(width)
-        .with_context(|| format!("{what} range overflows usize"))?;
-    if end > output_len {
-        bail!(
-            "{what} range {start:#x}..{end:#x} exceeds the {output_len:#x}-byte relocatable output"
-        );
-    }
-    Ok(start..end)
 }
 
 fn copy_output(out: &mut Image, offset: u64, bytes: &[u8], what: &str) -> Result<()> {
@@ -971,14 +953,5 @@ mod tests {
 
         let overflow = align_up(u64::MAX, 8, "test").unwrap_err();
         assert!(overflow.to_string().contains("overflows u64"), "{overflow}");
-    }
-
-    #[test]
-    fn output_ranges_reject_offset_and_end_overflow() {
-        let offset = output_range(8, u64::MAX, 1, "test").unwrap_err();
-        assert!(offset.to_string().contains("usize"), "{offset}");
-
-        let end = output_range(8, 7, 2, "test").unwrap_err();
-        assert!(end.to_string().contains("exceeds"), "{end}");
     }
 }
