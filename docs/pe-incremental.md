@@ -201,9 +201,21 @@ original contents produce no writes. Single-chunk hashes run serially;
 small metadata passes enter the Rayon pool together rather than repeatedly
 handing off from the metadata thread.
 
-PE32 images with a COFF symbol or long-section-name overlay retain the legacy
-fixed-layout proof. Moving contributions requires refreshing that overlay,
-which remains a separate metadata capability gap.
+COFF symbol and long-section-name overlays follow contribution replacement
+on i386, x64 and ARM64. Source symbols keep their contribution ownership,
+including duplicate private names and retained COMDATs; import/IAT aliases
+follow actual references. New sections gain GNU bounds, and empty outputs
+retire unreferenced bounds. Retain/discard policies also apply when the first
+matching symbol appears after the initial link. Long strings are rebuilt,
+and overlays move after resized or first relocation/output sections without
+leaving old copies in the file.
+
+Edits with unchanged symbol records and contribution coordinates retain the
+overlay directly. Only the changed objects need this proof; unrelated symbol
+records are not parsed. The state records linker-defined exceptions rather
+than duplicating every source identity. Images without COFF symbols omit
+per-object symbol-shape facts. The re-placing state version is BPEINCRJ;
+older states require the existing checked replay or a fresh record.
 
 ## Patch
 

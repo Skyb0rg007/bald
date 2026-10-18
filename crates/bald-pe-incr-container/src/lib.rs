@@ -158,7 +158,7 @@ pub fn pack(
     churn: u64,
 ) -> Option<Vec<u8>> {
     let machine_at = 16usize.checked_add(number(state, 8)?)?;
-    if state.get(..8)? != b"BPEINCRI"
+    if state.get(..8)? != b"BPEINCRJ"
         || number(state, machine_at)? != 0x14c
         || state.len() > 1 << 20
         || snapshot.len() > 1 << 16

@@ -7620,6 +7620,8 @@ dependencies = [
  "bald-pe-incr-refs",
  "bald-pe-incr-sections",
  "bald-pe-incr-state",
+ "bald-pe-incr-symbol-policy",
+ "bald-pe-incr-symtab",
  "bald-pe-incr-tables",
  "bald-pe-names",
  "bald-pe-pdb",
@@ -7798,6 +7800,7 @@ dependencies = [
  "bald-pe-incr-image",
  "bald-pe-incr-refs",
  "bald-pe-incr-state",
+ "bald-pe-incr-symbol-policy",
  "bald-pe-names",
  "bald-pe-write-plan",
  "bald-pe-write-prepare",
@@ -7852,9 +7855,41 @@ dependencies = [
  "bald-coff-types",
  "bald-pe-incr-container",
  "bald-pe-incr-refs",
+ "bald-pe-incr-symbol-policy",
  "bald-pe-write-plan",
  "rustc-hash",
  "twox-hash",
+]
+
+[[package]]
+name = "bald-pe-incr-symbol-policy"
+version = "0.1.0"
+dependencies = [
+ "bald-cache-codec",
+ "bald-coff",
+ "bald-coff-types",
+ "bald-pe-names",
+ "bald-pe-write-plan",
+ "rayon",
+ "rustc-hash",
+ "twox-hash",
+]
+
+[[package]]
+name = "bald-pe-incr-symtab"
+version = "0.1.0"
+dependencies = [
+ "bald-coff",
+ "bald-coff-types",
+ "bald-pe-comdat",
+ "bald-pe-incr-image",
+ "bald-pe-incr-place",
+ "bald-pe-incr-record",
+ "bald-pe-incr-state",
+ "bald-pe-incr-symbol-policy",
+ "bald-pe-incr-tables",
+ "bald-pe-write-plan",
+ "rustc-hash",
 ]
 
 [[package]]
@@ -8287,6 +8322,7 @@ dependencies = [
  "bald-pe-incr-record",
  "bald-pe-incr-refs",
  "bald-pe-incr-reserve",
+ "bald-pe-incr-symbol-policy",
  "bald-pe-incremental",
  "bald-pe-local-imports",
  "bald-pe-map",

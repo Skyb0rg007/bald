@@ -95,17 +95,6 @@ fn section_at(inputs: &Inputs<'_>, rva: u64) -> Option<(u64, i16)> {
     })
 }
 
-/// Whether a built image carries a symbol or long-section-name overlay.
-pub fn has_overlay(image: &[u8]) -> bool {
-    let Some(offset) = image.get(0x3c..0x40) else {
-        return false;
-    };
-    let pe = u32::from_le_bytes(offset.try_into().unwrap()) as usize;
-    pe.checked_add(12)
-        .and_then(|at| image.get(at..at.checked_add(4)?))
-        .is_some_and(|pointer| pointer != [0; 4])
-}
-
 /// Append the symbol and string tables to `file` and point the COFF header
 /// and long section names at them. Nothing when there is neither.
 pub fn append(file: &mut Vec<u8>, inputs: &Inputs<'_>, warnings: &mut Vec<String>) {

@@ -219,3 +219,36 @@ pub fn fixed_position(name: &[u8]) -> bool {
                 .is_some_and(|rest| rest.is_empty() || rest[0] == b'.')
         })
 }
+
+/// A grouped section's group: its name before its last `$`, if it has one.
+pub fn group_of(name: &[u8]) -> Option<&[u8]> {
+    let at = name.iter().rposition(|&b| b == b'$')?;
+    Some(&name[..at])
+}
+
+/// An absent empty input section needs no output when it defines no address
+/// and no other contribution relocates to its section symbol.
+pub fn unanchored_empty(object: &CoffObject<'_>, si: usize) -> bool {
+    let header = &object.sections[si];
+    if header.size_of_raw_data.max(header.virtual_size) != 0 || header.number_of_relocations != 0 {
+        return false;
+    }
+    let number = si as i32 + 1;
+    if object.symbols.iter().any(|s| {
+        s.section_number == number
+            && !(s.storage_class == bald_coff_types::IMAGE_SYM_CLASS_STATIC
+                && s.value == 0
+                && s.aux_count != 0
+                && object.symbol_name(s) == object.section_name_at(si))
+    }) {
+        return false;
+    }
+    !(0..object.sections.len()).any(|section| {
+        object.relocs(section).any(|r| {
+            object
+                .symbols
+                .get(r.symbol.index())
+                .is_some_and(|s| s.section_number == number)
+        })
+    })
+}

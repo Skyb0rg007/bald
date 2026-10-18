@@ -127,6 +127,9 @@ fn create(
             "the image's reserved section headers are full",
         ));
     }
+    if let Some(at) = headers.overlay_start(image.base()) {
+        image.resize(at);
+    }
     reserve_reloc(state, image, headers)?;
     let bss = name == b".bss";
     let size =

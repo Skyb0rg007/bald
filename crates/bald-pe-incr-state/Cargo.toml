@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-pe-incr-symbol-policy = { path = "../bald-pe-incr-symbol-policy" }
 bald-pe-incr-container = { path = "../bald-pe-incr-container" }
 bald-pe-incr-refs = { path = "../bald-pe-incr-refs" }
 bald-cache-codec = { path = "../bald-cache-codec" }

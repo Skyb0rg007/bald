@@ -2,7 +2,7 @@
 //! rewritten by each patch: `<cache>.pe-incr`.
 use bald_cache_codec::{Cursor, write_blob as blob, write_usize as put};
 
-const MAGIC: &[u8; 8] = b"BPEINCRI";
+const MAGIC: &[u8; 8] = b"BPEINCRJ";
 
 /// Set in a recorded run's output index when the run holds only sections
 /// whose place in their output section is their meaning (`fixed_position`).
@@ -31,12 +31,6 @@ pub fn refers(object: &bald_coff::CoffObject<'_>, symbol: &bald_coff_types::Symb
         }
         _ => false,
     }
-}
-
-/// A grouped section's group: its name before its last `$`, if it has one.
-pub fn group_of(name: &[u8]) -> Option<&[u8]> {
-    let at = name.iter().rposition(|&b| b == b'$')?;
-    Some(&name[..at])
 }
 
 /// A 128-bit hash of a symbol name: names are not stored, only looked up.
@@ -120,6 +114,8 @@ pub struct ObjectDetail {
 }
 
 pub struct State {
+    pub symbol_shapes: Vec<[u8; 16]>,
+    pub symtab_policy: Vec<u8>,
     pub machine: u16,
     pub image_base: u64,
     pub image_hash: [u8; 16],
@@ -558,6 +554,7 @@ impl State {
     /// The whole state, as a full link records it.
     pub fn encode(&self) -> Vec<u8> {
         let mut fixed = Vec::new();
+        blob(&mut fixed, &self.symtab_policy);
         put_names(&mut fixed, &self.names);
         put(&mut fixed, self.used.len());
         for word in &self.used {
@@ -732,6 +729,11 @@ impl State {
             out.extend_from_slice(&object.to_le_bytes());
         }
         blob(&mut out, &self.code.encode());
+        bald_pe_incr_symbol_policy::write_shapes(
+            &mut out,
+            &self.symtab_policy,
+            &self.symbol_shapes,
+        );
         out
     }
 
@@ -740,6 +742,7 @@ impl State {
         let body = bytes.strip_prefix(MAGIC)?;
         let len = usize::try_from(u64::from_le_bytes(body.get(..8)?.try_into().ok()?)).ok()?;
         let mut fixed = Cursor::new(body.get(8..8usize.checked_add(len)?)?);
+        let symtab_policy = fixed.blob()?.to_vec();
         let names = read_names(&mut fixed)?;
         let mut used = Vec::new();
         for _ in 0..fixed.count(8)? {
@@ -942,7 +945,11 @@ impl State {
             ));
         }
         let code = bald_pe_incr_refs::CodeReferences::decode(c.blob()?)?;
+        let symbol_shapes =
+            bald_pe_incr_symbol_policy::read_shapes(&mut c, &symtab_policy, objects.len())?;
         c.is_done().then_some(State {
+            symbol_shapes,
+            symtab_policy,
             machine,
             image_base,
             image_hash,

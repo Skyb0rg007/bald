@@ -345,6 +345,9 @@ pub fn place(
         // Its old self, unless that lies in another output section than the
         // one its name goes to: a slot there cannot hold it.
         let named = output_named(state, name);
+        if named.is_none() && bald_pe_incr_refs::policy::unanchored_empty(object, si) {
+            continue;
+        }
         let previous = old
             .get(keys[si].as_slice())
             .copied()
@@ -390,7 +393,7 @@ pub fn place(
         // An entry of a table between markers keeps its place in the table.
         let fixed = bald_pe_incr_refs::policy::fixed_position(name)
             || (!code
-                && bald_pe_incr_state::state::group_of(name).is_some_and(|group| {
+                && bald_pe_incr_refs::policy::group_of(name).is_some_and(|group| {
                     state
                         .groups
                         .binary_search_by(|g| g.as_slice().cmp(group))

@@ -473,9 +473,10 @@ fn link_output<'a>(
                     |plan| plan.object_digests.clone(),
                 );
                 let empty = rustc_hash::FxHashSet::default();
-                let state = (!i386 || !bald_pe_coff_symtab::has_overlay(&file)).then(|| {
+                let state = Some({
                     bald_pe_incr_record::record(&bald_pe_incr_record::Inputs {
                         objects,
+                        symtab_policy: &bald_pe_incr_symbol_policy::encode(opts),
                         code: &interiors,
                         prepared: &prepared,
                         definitions: &symbols.definitions,

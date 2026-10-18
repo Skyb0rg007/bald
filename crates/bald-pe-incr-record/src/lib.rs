@@ -73,6 +73,7 @@ pub fn section_keys(
 }
 
 pub struct Inputs<'r, 'a> {
+    pub symtab_policy: &'r [u8],
     pub objects: &'r [CoffObject<'a>],
     pub code: &'r bald_pe_incr_refs::CodeReferences,
     pub prepared: &'r Prepared<'a>,
@@ -194,6 +195,7 @@ fn record_inner(inputs: &Inputs<'_, '_>) -> State {
             used_by(name.as_bytes(), true),
         )
     }));
+    let direct_names = names.len();
     // Aliases resolve as the full link resolved them, ahead of time: each
     // step tries definitions, absolutes, then import slots and thunks.
     let direct = |name: &[u8]| -> Option<Resolved> {
@@ -260,8 +262,7 @@ fn record_inner(inputs: &Inputs<'_, '_>) -> State {
     };
     weak_defaults.sort_unstable();
     // The first resolution of a name wins, in the full link's order.
-    // Sort compact keys rather than repeatedly moving resolved values and
-    // user ranges. The ordinal preserves first-resolution precedence.
+    // Sort keys and ordinals to preserve precedence without moving payloads.
     let mut order: Vec<(u128, usize)> = names
         .iter()
         .enumerate()
@@ -283,6 +284,31 @@ fn record_inner(inputs: &Inputs<'_, '_>) -> State {
             referencer_objects.extend(refs[start..start + count as usize].iter().map(|r| r.1));
         }
     }
+    let symtab_policy = bald_pe_incr_symbol_policy::record(
+        inputs.symtab_policy,
+        inputs.definitions,
+        name_key,
+        order
+            .iter()
+            .filter(|(_, index)| {
+                *index < direct_names
+                    && matches!(
+                        names[*index].1,
+                        Resolved::Absolute(_) | Resolved::Address(_)
+                    )
+            })
+            .map(|(key, _)| *key),
+        inputs.objects.iter().flat_map(|object| {
+            object
+                .symbols
+                .iter()
+                .filter(|s| {
+                    s.section_number == bald_coff_types::IMAGE_SYM_ABSOLUTE
+                        && s.storage_class == IMAGE_SYM_CLASS_EXTERNAL
+                })
+                .map(move |s| name_key(object.symbol_name(s)))
+        }),
+    );
     let names: Vec<(u128, Resolved)> = order
         .into_iter()
         .map(|(key, index)| (key, names[index].1))
@@ -328,7 +354,22 @@ fn record_inner(inputs: &Inputs<'_, '_>) -> State {
             .map_or(p.outsecs[out.index()].size, |reserve| reserve.0);
         (u32::try_from(out.index()).unwrap_or(u32::MAX), used)
     });
+    let symbol_shapes = if inputs
+        .symtab_policy
+        .first()
+        .is_some_and(|flags| flags & 1 != 0)
+    {
+        inputs
+            .objects
+            .par_iter()
+            .map(bald_pe_incr_symbol_policy::symbol_shape)
+            .collect()
+    } else {
+        Vec::new()
+    };
     State {
+        symbol_shapes,
+        symtab_policy,
         machine: inputs.machine,
         image_base: inputs.image_base,
         // A patch checks the output is this image: the state may outlive it.
@@ -665,7 +706,7 @@ fn groups(inputs: &Inputs<'_, '_>) -> Vec<Vec<u8>> {
                     continue;
                 }
                 let name = object.section_name_at(si);
-                if let Some(group) = bald_pe_incr_state::state::group_of(name) {
+                if let Some(group) = bald_pe_incr_refs::policy::group_of(name) {
                     join(&mut seen, group, name, false);
                 }
             }

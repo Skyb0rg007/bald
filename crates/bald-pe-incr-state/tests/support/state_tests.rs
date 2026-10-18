@@ -3,6 +3,8 @@ use super::*;
 #[test]
 fn state_round_trips() {
     let state = State {
+        symbol_shapes: Vec::new(),
+        symtab_policy: Vec::new(),
         machine: 0x8664,
         image_base: 0x1_4000_0000,
         code: bald_pe_incr_refs::CodeReferences {

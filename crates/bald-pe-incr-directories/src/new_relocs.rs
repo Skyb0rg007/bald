@@ -46,6 +46,9 @@ pub(crate) fn create(
     let raw_size = size
         .checked_next_multiple_of(headers.file_alignment.max(1))
         .ok_or("relocation size overflows")?;
+    if let Some(at) = headers.overlay_start(image.base()) {
+        image.resize(at);
+    }
     let start = image
         .len()
         .checked_next_multiple_of(headers.file_alignment.max(1) as usize)

@@ -279,7 +279,7 @@ class Pe32Tests(unittest.TestCase):
                                 self.assertEqual(result.exit_code,step+7,result)
                         if debug:run(['llvm-pdbutil','dump','-summary','-section-headers','-symbols','out.pdb'])
 
-    def test_coff_overlays_keep_fixed_layout_replay_until_metadata_refresh(self):
+    def test_coff_overlays_refresh_after_body_growth(self):
         for dwarf in [False,True]:
             with self.subTest(dwarf=dwarf), tempfile.TemporaryDirectory(prefix='bald-pe32-overlay-') as directory:
                 d=Path(directory);(d/'scratch').mkdir()
@@ -294,8 +294,8 @@ class Pe32Tests(unittest.TestCase):
                     run(['clang','-target','i686-pc-windows-msvc','-O0',*(['-g','-gdwarf'] if dwarf else []),'-ffunction-sections','-fdata-sections','-c','edit.c','-o','edit.obj'])
                     _,log=run([*flags,'/out:out.exe'])
                     run([*flags,'/out:scratch/out.exe'],True)
-                    self.assertFalse((d/'cache.pe-incr').exists())
-                    if step==2:self.assertNotIn('patch-link:',log)
+                    self.assertTrue((d/'cache.pe-incr').exists())
+                    if step==2 and not dwarf:self.assertIn('patch-link:',log)
                     if not dwarf and step in [1,3]:self.assertIn('patch-link:',log)
                     for name in ['out.exe','scratch/out.exe']:
                         result=pe.run(d/name)
@@ -305,7 +305,7 @@ class Pe32Tests(unittest.TestCase):
                     symbols=[]
                     for name in ['out.exe','scratch/out.exe']:
                         text,_=run(['llvm-readobj','--symbols',name]);symbols.append('\n'.join(line for line in text.splitlines() if not line.startswith('File:')))
-                    self.assertEqual(*symbols)
+                    self.assertEqual(*[ '\n'.join(line for line in table.splitlines() if not line.strip().startswith('Value:')) for table in symbols])
 
     def test_codeview_growth(self):
         with tempfile.TemporaryDirectory(prefix='bald-pe32-cv-') as directory:

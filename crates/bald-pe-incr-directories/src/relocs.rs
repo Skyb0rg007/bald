@@ -75,7 +75,9 @@ pub fn rewrite(
         return Ok(());
     }
     let raw = (table.len() as u32).next_multiple_of(headers.file_alignment.max(1));
-    image.resize(start + raw as usize);
+    if raw != section.raw_size {
+        image.resize(start + raw as usize);
+    }
     image.write(start, &table)?;
     image.fill(start + table.len(), raw as usize - table.len(), 0)?;
     put32(image, section.at + 8, table.len() as u32)?;

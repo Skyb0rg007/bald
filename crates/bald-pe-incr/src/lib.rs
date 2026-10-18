@@ -316,6 +316,7 @@ pub fn patch<D: AsRef<[u8]>>(
     let updated_headers =
         bald_pe_incr_sections::prepare(&mut state, &objects, &mut image, &headers)?;
     let headers = updated_headers.as_ref().unwrap_or(&headers);
+    bald_pe_incr_symtab::refresh_bounds(&mut state);
     let tables = Tables {
         headers,
         chunks: &chunks,
@@ -383,6 +384,15 @@ fn finish(
         layouts.push(layout);
     }
     policy::check(&mut state, &objects, &layouts)?;
+    bald_pe_incr_symtab::retire_bounds(&mut state, &objects, &layouts)?;
+    let overlay = bald_pe_incr_symtab::prepare(
+        &state,
+        tables.headers,
+        &objects,
+        &layouts,
+        image.base(),
+        guard::enabled(&state),
+    )?;
     let at = tables.headers.directory_at(1);
     let directory = |image: &image::Image<'_>| image.read(at, 8).map(|d| d.into_owned());
     let before = directory(&image);
@@ -444,9 +454,37 @@ fn finish(
         &pdata,
     )?;
     bald_pe_incr_directories::relocs::rewrite(tables.headers, &mut image, &removed, &bases)?;
+    match &overlay {
+        bald_pe_incr_symtab::Plan::Fixed { .. } if imported.is_empty() => phase("pe-symbols-fixed"),
+        bald_pe_incr_symtab::Plan::Absent => (),
+        _ => phase("pe-symbols-refresh"),
+    }
+    bald_pe_incr_symtab::apply(
+        overlay,
+        &state,
+        tables.headers,
+        &objects,
+        &layouts,
+        &imported,
+        &mut image,
+    )?;
     phase("pe-replace-tables");
+    if state
+        .symtab_policy
+        .first()
+        .is_some_and(|flags| flags & 1 != 0)
+    {
+        state.symbol_shapes.resize(state.objects.len(), [0; 16]);
+    }
     for (index, object) in &objects {
         state.objects[*index].digest = bald_pe_write_plan::coff_content_digest(object);
+        if state
+            .symtab_policy
+            .first()
+            .is_some_and(|flags| flags & 1 != 0)
+        {
+            state.symbol_shapes[*index] = bald_pe_incr_symbol_policy::symbol_shape(object);
+        }
     }
     let sections = bald_pe_incr_directories::relocs::changed_sections(tables.headers, &image);
     let pdb = pdb

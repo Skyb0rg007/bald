@@ -67,6 +67,20 @@ impl Headers {
         })
     }
 
+    /// A COFF overlay directly following all the current raw sections.
+    pub fn overlay_start(&self, image: &[u8]) -> Option<usize> {
+        let pointer = read_u32_le(image, self.optional - 12)? as usize;
+        let end = self
+            .sections
+            .iter()
+            .map(|s| u64::from(s.raw_offset) + u64::from(s.raw_size))
+            .max()
+            .unwrap_or(0)
+            .max(u64::from(read_u32_le(image, self.optional + 60)?));
+        (pointer != 0 && u64::try_from(pointer).ok()? == end && pointer <= image.len())
+            .then_some(pointer)
+    }
+
     /// File offset of data directory `index`'s [rva, size].
     pub fn directory_at(&self, index: usize) -> usize {
         self.optional + if self.pe32 { 96 } else { 112 } + index * 8
