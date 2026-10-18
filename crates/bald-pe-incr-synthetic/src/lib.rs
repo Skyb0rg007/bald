@@ -50,6 +50,25 @@ pub struct Guard<'a> {
     pub pending: BTreeMap<u128, Vec<u32>>,
 }
 impl<'a> Guard<'a> {
+    pub fn valid_indices(&self, objects: usize, outputs: usize) -> bool {
+        self.origins
+            .iter()
+            .flatten()
+            .all(|&(owner, _, out)| (owner as usize) < objects && (out as usize) < outputs)
+            && self
+                .cf_owners
+                .last()
+                .is_none_or(|&owner| (owner as usize) < objects)
+            && self
+                .pending
+                .values()
+                .all(|users| users.last().is_none_or(|&owner| (owner as usize) < objects))
+            && self.owners.iter().all(|owners| {
+                owners
+                    .last_key_value()
+                    .is_none_or(|(&owner, _)| (owner as usize) < objects)
+            })
+    }
     pub fn merge_slots(&mut self) {
         self.slots.sort_unstable();
         let mut len = 0;

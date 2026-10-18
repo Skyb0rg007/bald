@@ -485,7 +485,8 @@ impl<'proof> State<'proof> {
 
     /// The whole state, as a full link records it.
     pub fn encode(&self) -> Vec<u8> {
-        let mut fixed = Vec::new();
+        let mut fixed = MAGIC.to_vec();
+        fixed.extend_from_slice(&[0; 8]);
         fixed.extend_from_slice(&self.generation);
         blob(&mut fixed, &self.overflow_users);
         blob(&mut fixed, &self.symtab_policy);
@@ -555,11 +556,11 @@ impl<'proof> State<'proof> {
             &mut fixed,
             self.guard.as_ref().map_or(&[], |guard| guard.proof.bytes()),
         );
-        let mut out = MAGIC.to_vec();
-        out.extend_from_slice(&(fixed.len() as u64).to_le_bytes());
-        out.extend_from_slice(&fixed);
-        out.extend_from_slice(&self.encode_rest());
-        out
+        let prefix = (fixed.len() - 16) as u64;
+        fixed[8..16].copy_from_slice(&prefix.to_le_bytes());
+        fixed.reserve(bald_pe_incr_model::tail_hint(&self.objects).min(fixed.capacity()));
+        self.write_rest(&mut fixed);
+        fixed
     }
 
     /// What a patch rewrites, and where it starts in the encoded state: all
@@ -575,13 +576,18 @@ impl<'proof> State<'proof> {
         } else {
             bald_pe_incr_refs::policy::tail_capacity(self.rest_capacity)
         });
-        put(&mut out, usize::from(self.machine));
-        put(&mut out, self.image_base as usize);
+        self.write_rest(&mut out);
+        out
+    }
+
+    fn write_rest(&self, out: &mut Vec<u8>) {
+        put(out, usize::from(self.machine));
+        put(out, self.image_base as usize);
         out.extend_from_slice(&self.image_hash);
         out.extend_from_slice(&self.revision);
-        put(&mut out, self.outputs.len());
+        put(out, self.outputs.len());
         for o in &self.outputs {
-            blob(&mut out, &o.name);
+            blob(out, &o.name);
             for n in [
                 o.chars as u64,
                 o.rva,
@@ -591,100 +597,95 @@ impl<'proof> State<'proof> {
                 o.reserve.1,
                 o.cursor,
             ] {
-                put(&mut out, n as usize);
+                put(out, n as usize);
             }
         }
-        bald_pe_incr_synthetic::Guard::encode_option(self.guard.as_ref(), &mut out);
-        put(&mut out, self.tls_alignments.len());
+        bald_pe_incr_synthetic::Guard::encode_option(self.guard.as_ref(), out);
+        put(out, self.tls_alignments.len());
         for (object, alignment) in &self.tls_alignments {
             out.extend_from_slice(&object.to_le_bytes());
             out.extend_from_slice(&alignment.to_le_bytes());
         }
         put(
-            &mut out,
+            out,
             self.dependent_load_flags
                 .map_or(0, |flags| usize::from(flags) + 1),
         );
-        put_names(&mut out, &self.added);
-        put(&mut out, self.referenced.len());
+        put_names(out, &self.added);
+        put(out, self.referenced.len());
         for (key, object) in &self.referenced {
             out.extend_from_slice(&key.to_le_bytes());
             out.extend_from_slice(&object.to_le_bytes());
         }
-        put(&mut out, self.archives.len());
+        put(out, self.archives.len());
         for (path, digest) in &self.archives {
-            blob(&mut out, path.as_bytes());
+            blob(out, path.as_bytes());
             out.extend_from_slice(digest);
         }
         put_indexes(
-            &mut out,
+            out,
             self.updated_indexes.iter().map(|&at| &self.indexes[at]),
         );
-        put(&mut out, self.objects.len());
+        put(out, self.objects.len());
         for object in &self.objects {
-            blob(&mut out, object.name.as_bytes());
+            blob(out, object.name.as_bytes());
             out.extend_from_slice(&object.digest);
             out.extend_from_slice(&object.invariants.to_le_bytes());
             out.extend_from_slice(&object.discarded_comdats.to_le_bytes());
-            put(&mut out, usize::from(object.has_directives));
-            bald_pe_incr_refs::policy::write_flags(&mut out, &object.section_flags);
+            put(out, usize::from(object.has_directives));
+            bald_pe_incr_refs::policy::write_flags(out, &object.section_flags);
             let Some(detail) = &object.detail else {
-                put(&mut out, 0);
-                put(&mut out, object.ranges.len());
+                put(out, 0);
+                put(out, object.ranges.len());
                 for &(o, off, len) in &object.ranges {
-                    put(&mut out, o as usize);
-                    put(&mut out, off as usize);
-                    put(&mut out, len as usize);
+                    put(out, o as usize);
+                    put(out, off as usize);
+                    put(out, len as usize);
                 }
                 continue;
             };
-            put(&mut out, 1);
-            put(&mut out, detail.sections.len());
+            put(out, 1);
+            put(out, detail.sections.len());
             for s in &detail.sections {
-                blob(&mut out, &s.key);
+                blob(out, &s.key);
                 for n in [u64::from(s.out), s.off, s.len, s.capacity] {
-                    put(&mut out, n as usize);
+                    put(out, n as usize);
                 }
             }
-            put(&mut out, detail.pinned.len());
+            put(out, detail.pinned.len());
             for p in &detail.pinned {
                 out.extend_from_slice(&p.key.to_le_bytes());
-                put(&mut out, p.rva as usize);
-                put(&mut out, p.thunk_room as usize);
+                put(out, p.rva as usize);
+                put(out, p.thunk_room as usize);
             }
-            blob(&mut out, &detail.pdb_state);
+            blob(out, &detail.pdb_state);
         }
         match self.pdata {
             Some((out_index, used)) => {
-                put(&mut out, 1);
-                put(&mut out, out_index as usize);
-                put(&mut out, used as usize);
+                put(out, 1);
+                put(out, out_index as usize);
+                put(out, used as usize);
             }
-            None => put(&mut out, 0),
+            None => put(out, 0),
         }
-        put(&mut out, self.modules);
-        put(&mut out, self.spare_used as usize);
-        put(&mut out, self.merges.len());
+        put(out, self.modules);
+        put(out, self.spare_used as usize);
+        put(out, self.merges.len());
         for (name, o) in &self.merges {
-            blob(&mut out, name);
-            put(&mut out, *o as usize);
+            blob(out, name);
+            put(out, *o as usize);
         }
-        put(&mut out, self.groups.len());
+        put(out, self.groups.len());
         for group in &self.groups {
-            blob(&mut out, group);
+            blob(out, group);
         }
-        put(&mut out, self.stand_ins.len());
+        put(out, self.stand_ins.len());
         for (key, object) in &self.stand_ins {
             out.extend_from_slice(&key.to_le_bytes());
             out.extend_from_slice(&object.to_le_bytes());
         }
-        blob(&mut out, &self.code.encode());
-        bald_pe_incr_symbol_policy::write_shapes(
-            &mut out,
-            &self.symtab_policy,
-            &self.symbol_shapes,
-        );
-        out
+        blob(out, &self.code.encode());
+        bald_pe_incr_symbol_policy::write_shapes(out, &self.symtab_policy, &self.symbol_shapes);
     }
 
     pub fn decode(bytes: &'proof [u8]) -> Option<Self> {
@@ -888,23 +889,10 @@ impl<'proof> State<'proof> {
                 ranges,
             });
         }
-        if guard.as_ref().is_some_and(|g| {
-            g.origins
-                .iter()
-                .flatten()
-                .any(|&(oi, _, out)| oi as usize >= objects.len() || out as usize >= outputs.len())
-                || g.cf_owners
-                    .last()
-                    .is_some_and(|&oi| oi as usize >= objects.len())
-                || g.pending
-                    .values()
-                    .any(|users| users.last().is_some_and(|&oi| oi as usize >= objects.len()))
-                || g.owners.iter().any(|owners| {
-                    owners
-                        .last_key_value()
-                        .is_some_and(|(&oi, _)| oi as usize >= objects.len())
-                })
-        }) {
+        if guard
+            .as_ref()
+            .is_some_and(|g| !g.valid_indices(objects.len(), outputs.len()))
+        {
             return None;
         }
         if tls_alignments

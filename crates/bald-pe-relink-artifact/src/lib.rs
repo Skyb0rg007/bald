@@ -165,7 +165,12 @@ impl Proof {
         if !valid {
             return false;
         }
-        valid = proof_path(cache).is_some_and(|p| save_bytes(&p, &self.sides.proof()).is_some());
+        // Replacing image bytes does not change untouched side identities.
+        // Keep their existing record; restored maps and patched PDBs need one.
+        if self.rewrite_maps || matches!(update, Update::Pdb) {
+            valid =
+                proof_path(cache).is_some_and(|p| save_bytes(&p, &self.sides.proof()).is_some());
+        }
         if valid
             && !self.maps.is_empty()
             && let (Some(path), Some(manifest), Some(payload)) = (
