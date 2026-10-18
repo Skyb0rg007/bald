@@ -158,3 +158,52 @@ fn changed_gnu_warning_sections_report_current_messages() {
         }
     }
 }
+
+#[test]
+fn selecting_another_section_name_table_replans_the_output() {
+    if !x86_64_host() {
+        return;
+    }
+    for incremental in [false, true] {
+        let flags = if incremental { FLAGS } else { &FLAGS[..2] };
+        let mut t = TestDir::new();
+        let object = t.compile(
+            "names.s",
+            ".text\n.globl _start\n_start: mov $60,%eax; xor %edi,%edi; syscall\n\
+             .section .alternate,\"\"\n.space 256\n",
+            &[],
+        );
+        let mut bytes = std::fs::read(&object).unwrap();
+        let view = bald_elf64_view::Elf64View::parse(&bytes).unwrap();
+        let original = u16::from_le_bytes(bytes[62..64].try_into().unwrap());
+        let strings = view.section(original as usize).unwrap();
+        let names = bytes[strings.file_range(bytes.len()).unwrap()].to_vec();
+        let alternate = (0..view.section_count())
+            .find(|&i| view.section_name(view.section(i).unwrap()) == Some(b".alternate"))
+            .unwrap();
+        let destination = view
+            .section(alternate)
+            .unwrap()
+            .file_range(bytes.len())
+            .unwrap()
+            .start;
+        let table = u64::from_le_bytes(bytes[40..48].try_into().unwrap()) as usize;
+        bytes[table + alternate * 64 + 4..table + alternate * 64 + 8]
+            .copy_from_slice(&bald_elf_types::SHT_STRTAB.to_le_bytes());
+        bytes[destination..destination + names.len()].copy_from_slice(&names);
+        let text = names
+            .windows(6)
+            .position(|name| name == b".text\0")
+            .unwrap();
+        bytes[destination + text..destination + text + 6].copy_from_slice(b".fini\0");
+        std::fs::write(&object, &bytes).unwrap();
+        agrees_with_scratch(&t, flags, Some(0));
+        // Only the ELF header changes; all section headers and bodies remain
+        // byte-identical, but .text now means .fini to the full linker.
+        for index in [alternate as u16, original, alternate as u16] {
+            bytes[62..64].copy_from_slice(&index.to_le_bytes());
+            std::fs::write(&object, &bytes).unwrap();
+            agrees_with_scratch(&t, flags, Some(0));
+        }
+    }
+}

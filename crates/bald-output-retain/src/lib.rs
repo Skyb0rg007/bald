@@ -109,18 +109,23 @@ pub fn retain(output: &Path, cache: &Path) {
 }
 
 /// Put the kept copy back at `output`, which must be gone, if it is the
-/// output the cache describes: `size` bytes, modified at `mtime_ns`.
-pub fn restore(output: &Path, cache: &Path, size: u64, mtime_ns: u64) -> bool {
+/// output the cache describes. Windows retains a hard link, so its file
+/// identity must still be the recorded output's; clonefile copies on Apple
+/// platforms instead have their own sealed stamp.
+pub fn restore(output: &Path, cache: &Path, expected: bald_input_name::MetadataIdentity) -> bool {
     if std::fs::symlink_metadata(output).is_ok() {
         return false;
     }
     let kept = path_beside(cache);
-    let Ok(metadata) = std::fs::metadata(&kept) else {
+    let Some((metadata, identity)) = bald_input_cache_io::stat_path(&kept) else {
         return false;
     };
-    // The cache measures times as this helper does (from 1601 on Windows).
-    let kept_mtime = bald_input_name::metadata_identity(&metadata).mtime_ns;
-    metadata.len() == size && kept_mtime == mtime_ns && intact(&kept) && clone(&kept, output)
+    metadata.is_file()
+        && identity.size == expected.size
+        && identity.mtime_ns == expected.mtime_ns
+        && (!cfg!(windows) || identity == expected)
+        && intact(&kept)
+        && clone(&kept, output)
 }
 
 /// Drop the kept copy, when the cache it belongs to is no longer good.

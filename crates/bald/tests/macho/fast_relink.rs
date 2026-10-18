@@ -816,6 +816,11 @@ fn incremental_patches_an_output_the_build_deleted() {
     let (out, stats) = link_incremental(&p, &[&main, &scale_o, &lib], true);
     assert!(stats.contains("null-link"), "{stats}");
     p.settle();
+    // Restoring a clone changed the inode. The null commit must certify
+    // that new file too, so an ordinary unchanged link can still reuse it.
+    let (_, stats) = link_incremental(&p, &[&main, &scale_o, &lib], true);
+    assert!(stats.contains("null-link"), "{stats}");
+    p.settle();
     std::fs::remove_file(&out).unwrap();
     let scale_o = p.object("scale.c", &scale(2));
     let (out, stats) = link_incremental(&p, &[&main, &scale_o, &lib], true);

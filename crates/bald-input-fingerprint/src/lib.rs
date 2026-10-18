@@ -748,7 +748,9 @@ fn fingerprint_keeping(
     // COUNT) must still match exactly. NOBITS sizes have no file body to
     // compare, so keep their full memory sizes in this structural hash.
     let mut sh = mix_bytes(FNV_OFFSET, &data[..24]);
-    sh = mix_bytes(sh, &data[48..52]);
+    // Keep e_shstrndx too: selecting another string table changes section
+    // names even when every section header and body stays byte-identical.
+    sh = mix_bytes(sh, &data[48..64]);
     for e in view.section_table_bytes().as_chunks::<64>().0 {
         sh = mix_bytes(sh, &e[0..24]);
         sh = mix_bytes(sh, &e[40..64]);
