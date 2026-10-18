@@ -545,12 +545,11 @@ pub fn plan<'link>(
                 0,
             ),
         };
-        // A --defsym alias is a symbol of its own: size 0, as in ld.bfd and
-        // lld.
-        let size = if resolution.is_defsym_alias(GlobalId::from_usize_unchecked(index)) {
-            0
+        // Preserve the alias's own binding and size through partial links.
+        let (st_info, size) = if resolution.is_defsym_alias(GlobalId::from_usize_unchecked(index)) {
+            ((STB_GLOBAL << 4) | (st_info & 0xf), 0)
         } else {
-            size
+            (st_info, size)
         };
         global_map.push(symbol_index(syms.len())?);
         sym_sec.push(shndx);

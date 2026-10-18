@@ -75,6 +75,7 @@ _start:
 """,
     )
     assemble(fixtures, "alias-real", function("real_target", 31))
+    assemble(fixtures, "alias-shadow", function("chain_1", 11))
     assemble(
         fixtures,
         "absolute-main",
@@ -244,7 +245,8 @@ def compare_execution(case, gnu, candidate, expected=None):
 
 
 def fuzz_defsym_alias(case, fixtures, bald, rng):
-    depth = rng.randint(1, 6)
+    shadow = rng.random() < 0.5
+    depth = 1 if shadow else rng.randint(1, 6)
     assignments = [(f"chain_{i}", f"chain_{i + 1}") for i in range(depth)]
     assignments.append((f"chain_{depth}", "real_target"))
     # A --defsym expression does not itself pull its RHS from an archive in
@@ -257,9 +259,16 @@ def fuzz_defsym_alias(case, fixtures, bald, rng):
     # Section-valued GNU --defsym expressions are order-sensitive. List the
     # terminal target first so the generated program is executable; randomized
     # forward references are covered by the absolute-valued family below.
-    args.extend(
-        f"--defsym={left}={right}" for left, right in reversed(assignments)
-    )
+    if shadow:
+        # An input definition must not let an early alias capture a target
+        # which a later assignment replaces. Keep just one intermediate:
+        # GNU's section-valued forward evaluation does not converge longer
+        # chains reliably even when their input symbols already exist.
+        args.append("alias-shadow.o")
+        ordered = assignments
+    else:
+        ordered = reversed(assignments)
+    args.extend(f"--defsym={left}={right}" for left, right in ordered)
     gnu, candidate = link_pair(case, fixtures, bald, args)
     compare_execution(case, gnu, candidate, 31)
 

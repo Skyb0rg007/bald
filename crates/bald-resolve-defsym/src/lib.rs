@@ -1,5 +1,7 @@
 //! `--defsym alias=target`: binding an alias to what its target resolved to.
 
+use rustc_hash::FxHashMap;
+
 use bald_input_name::NameHashKeys;
 use bald_input_storage::LinkStorage;
 use bald_input_types::GlobalId;
@@ -23,6 +25,55 @@ pub struct DefsymAliases<'a> {
 /// Aliases of names the linker makes, as `(alias, target)`.
 type LinkerAliases<'link> = Vec<(&'link [u8], &'link [u8])>;
 
+/// Bind assigned targets before their users even if an input already defines
+/// the target name. Merely retrying undefined targets captures the old input
+/// definition and its visibility. The iterative walk is linear for chains and
+/// does not consume the call stack. Seeded cycles retain assignment order;
+/// the resolver below still diagnoses cycles without a defining seed.
+fn alias_order(aliases: &[(String, String)]) -> Vec<usize> {
+    if aliases.len() < 2 {
+        return (0..aliases.len()).collect();
+    }
+    // Repeated assignments use the script evaluator before resolution, so
+    // each alias has exactly one assignment on this direct route.
+    let by_name: FxHashMap<_, _> = aliases
+        .iter()
+        .enumerate()
+        .map(|(index, (name, _))| (name.as_str(), index))
+        .collect();
+    let mut state = vec![0u8; aliases.len()];
+    let mut path = Vec::new();
+    let mut order = Vec::with_capacity(aliases.len());
+    for start in 0..aliases.len() {
+        let mut next = Some(start);
+        while let Some(index) = next {
+            match state[index] {
+                2 => break,
+                1 => {
+                    let at = path.iter().position(|&item| item == index).unwrap();
+                    let cycle = &mut path[at..];
+                    cycle.sort_unstable();
+                    for &item in cycle.iter() {
+                        state[item] = 2;
+                        order.push(item);
+                    }
+                    path.truncate(at);
+                    break;
+                }
+                _ => {}
+            }
+            state[index] = 1;
+            path.push(index);
+            next = by_name.get(aliases[index].1.as_str()).copied();
+        }
+        while let Some(index) = path.pop() {
+            state[index] = 2;
+            order.push(index);
+        }
+    }
+    order
+}
+
 /// Resolve --defsym alias chains to a fixed point after all direct values are
 /// installed. Unresolved and cyclic chains become stable diagnostics.
 /// Returns the aliases of names the linker makes (see
@@ -42,9 +93,12 @@ pub fn resolve_defsym_aliases<'link>(
     errors: &mut Vec<String>,
 ) -> (LinkerAliases<'link>, Vec<GlobalId>) {
     let mut linker_aliases = Vec::new();
-    let mut alias_ids = Vec::new();
+    if aliases.is_empty() {
+        return (linker_aliases, Vec::new());
+    }
+    let mut alias_ids = Vec::with_capacity(aliases.len());
     storage.with_arena(|arena| {
-        let mut pending: Vec<usize> = (0..aliases.len()).collect();
+        let mut pending = alias_order(aliases);
         while !pending.is_empty() {
             let previous_len = pending.len();
             let mut unresolved = Vec::new();

@@ -174,7 +174,9 @@ fn defsym_aliases_inherit_gnu_visibility() {
                 ".section .text.target,\"ax\",@progbits\n\
                  .globl target\n.type target,@function\n{directive}\n\
                  target: mov $7,%eax\n ret\n\
-                 .text\n.globl get\n.type get,@function\nget: jmp alias@PLT\n\
+                 .text\n.globl middle\n.type middle,@function\n\
+                 middle: mov $11,%eax\n ret\n\
+                 .globl get\n.type get,@function\nget: jmp alias@PLT\n\
                  .section .note.GNU-stack,\"\",@progbits\n"
             ),
             &[],
