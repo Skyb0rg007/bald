@@ -34,12 +34,7 @@ def run_rg(linker, tag):
     out = f"{OUTD}/rg.{linker}.{tag}"
     env = bench_env.cold_link_environment()
     command = rwargs.argv(RG_RUNWITH, LINKERS[linker], out)
-    ms, returncode, drained, _ = bench_exec.run(
-        command, cwd=os.getcwd(), environment=env
-    )
-    ok = returncode == 0 and drained and bench_exec.verify_output(out, "version", env)
-    bench_exec.remove_output(out)
-    return ms, ok
+    return bench_exec.verified_run(command, out, "version", cwd=os.getcwd(), environment=env)
 
 
 def run_one(linker, wl, tag):
@@ -49,14 +44,7 @@ def run_one(linker, wl, tag):
     out = f"{OUTD}/{wl}.{linker}.{tag}"
     cmd = bench_corpus.workload_command(LINKERS, linker, args, needs_entry, out)
     env = bench_env.cold_link_environment()
-    ms, returncode, drained, _ = bench_exec.run(
-        cmd, cwd=cwd, environment=env
-    )
-    ok = returncode == 0 and drained
-    if ok:
-        ok = bench_exec.verify_output(out, verify, env)
-    bench_exec.remove_output(out)
-    return ms, ok
+    return bench_exec.verified_run(cmd, out, verify, cwd=cwd, environment=env)
 
 
 def stats(v):

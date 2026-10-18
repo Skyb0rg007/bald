@@ -11,7 +11,7 @@ Usage:  uv run --script scripts/fuzz-macho.py [seconds] [random-seed]
 
 import os, sys, random, struct, subprocess, tempfile, shutil
 
-from fuzz_support import make_crash_classifier, run_mutations
+from fuzz_support import make_crash_classifier, mutate_bytes, mutation_settings, run_mutations
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BALD = os.path.join(ROOT, "target", "release", "bald")
@@ -100,28 +100,21 @@ def mutate(data):
                 return bytes(b)
         except Exception:
             pass
-    r = random.random()
-    if r < 0.35:
-        for _ in range(random.randint(1, 10)):
-            b[random.randrange(len(b))] = random.randrange(256)
-    elif r < 0.5:
-        b = b[:random.randrange(1, len(b))]
-    elif r < 0.6:
-        i = random.randrange(len(b)); j = min(len(b), i + random.randrange(1, 96))
-        for k in range(i, j):
-            b[k] = 0
-    else:
-        # Corrupt a word in the load-command region and the header counts.
-        try:
-            off = 32 + random.randrange(0, max(1, min(len(b) - 36, 400)))
-            struct.pack_into("<I", b, off, random.choice(INT) & 0xffffffff)
-            if random.random() < 0.3:
-                struct.pack_into("<I", b, 16, random.choice(INT) & 0xffffffff)  # ncmds
-            if random.random() < 0.3:
-                struct.pack_into("<I", b, 20, random.choice(INT) & 0xffffffff)  # sizeofcmds
-        except Exception:
-            b[random.randrange(len(b))] = random.randrange(256)
-    return bytes(b)
+    return mutate_bytes(b, corrupt_load_commands, min_size=32,
+                        cutoffs=(0.35, 0.5, 0.6), max_flips=10, max_zero=96)
+
+
+def corrupt_load_commands(b):
+    # Corrupt a word in the load-command region and the header counts.
+    try:
+        off = 32 + random.randrange(0, max(1, min(len(b) - 36, 400)))
+        struct.pack_into("<I", b, off, random.choice(INT) & 0xffffffff)
+        if random.random() < 0.3:
+            struct.pack_into("<I", b, 16, random.choice(INT) & 0xffffffff)  # ncmds
+        if random.random() < 0.3:
+            struct.pack_into("<I", b, 20, random.choice(INT) & 0xffffffff)  # sizeofcmds
+    except Exception:
+        b[random.randrange(len(b))] = random.randrange(256)
 
 
 classify = make_crash_classifier(BALD, WORK)
@@ -141,10 +134,7 @@ MODES = [["-arch", "arm64", "-dylib", "@IN@"],
 
 
 def main():
-    budget = float(sys.argv[1]) if len(sys.argv) > 1 else 60.0
-    random.seed(int(sys.argv[2]) if len(sys.argv) > 2 else 0)
-    if not os.path.exists(BALD):
-        sys.exit(f"build the release binary first: cargo build --release ({BALD} missing)")
+    budget = mutation_settings(BALD, sys.argv)
     seeds, good = build_corpus()
     if not seeds:
         print("skipping: clang Apple cross target not available")

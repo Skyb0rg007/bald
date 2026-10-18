@@ -7,8 +7,9 @@ mutations fail at parse. Flags panic/signal/hang.
 
 Usage:  uv run --script scripts/fuzz-semantic.py [seconds] [random-seed]
 """
-import os, sys, random, struct, subprocess, tempfile, time, hashlib, shutil
+import os, sys, random, struct, subprocess, tempfile, time, shutil
 
+from fuzz_support import finish_mutations, mutation_settings, record_crash
 from fuzz_support import make_crash_classifier
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -125,10 +126,7 @@ classify = make_crash_classifier(BALD, WORK)
 
 
 def main():
-    budget = float(sys.argv[1]) if len(sys.argv) > 1 else 60.0
-    random.seed(int(sys.argv[2]) if len(sys.argv) > 2 else 0)
-    if not os.path.exists(BALD):
-        sys.exit(f"build the release binary first ({BALD} missing)")
+    budget = mutation_settings(BALD, sys.argv)
     seeds, good = build_corpus()
     if not seeds:
         print("skipping: no corpus could be built")
@@ -140,17 +138,11 @@ def main():
         m = mutate(seeds[random.choice(names)])
         v, err = classify(random.choice(MODES), m, good)
         n += 1
-        if v:
-            key = (v, err[:90])
-            if key not in seen:
-                sig = hashlib.sha1(m).hexdigest()[:12]
-                seen[key] = sig
-                fn = os.path.join(CR, f"{v}_{sig}.bin")
-                open(fn, "wb").write(m)
-                print(f"[{n}] {v}: {fn}\n     {err[:120]!r}")
-    print(f"\n{n} runs, {len(seen)} findings" + (" — clean" if not seen else ""))
-    shutil.rmtree(WORK, ignore_errors=True)
-    sys.exit(1 if seen else 0)
+        sig = record_crash(seen, v, err, data=m, directory=CR, key_bytes=90)
+        if sig is not None:
+            fn = os.path.join(CR, f"{v}_{sig}.bin")
+            print(f"[{n}] {v}: {fn}\n     {err[:120]!r}")
+    sys.exit(finish_mutations(n, seen, WORK))
 
 
 if __name__ == "__main__":

@@ -4,14 +4,13 @@
 # dependencies = ["unicorn==2.1.4"]
 # ///
 """COFF debugger overlays after repeated contribution replacement."""
-import os
 from pathlib import Path
 import struct
-import subprocess
 import sys
 import tempfile
 import unittest
 from script_support import load_script
+from incremental_test_support import incremental_runner
 pe=load_script('pe-emulate.py')
 BINARY=str(Path(sys.argv.pop(1)).resolve())
 
@@ -47,14 +46,20 @@ def table(path):
 
 class SymbolOverlays(unittest.TestCase):
     maxDiff=None
+    def check_symbols_and_result(self, directory, expected):
+        outputs = [directory/'out.exe', directory/'scratch/out.exe']
+        old,_,_ = table(outputs[0]);fresh,_,_ = table(outputs[1])
+        self.assertEqual(sorted(row[:4] for row in old), sorted(row[:4] for row in fresh))
+        for path in outputs:
+            result=pe.run(path)
+            self.assertIsNone(result.fault,result)
+            self.assertEqual(result.exit_code,expected,result)
+
     def test_replacement_and_retirement(self):
         for target in ['i686','x86_64','aarch64']:
             with self.subTest(target=target),tempfile.TemporaryDirectory(prefix='bald-coff-overlay-') as directory:
                 d=Path(directory);(d/'scratch').mkdir()
-                def run(args,fresh=False):
-                    r=subprocess.run(args,cwd=d,env=dict(os.environ,BALD_CACHE='0' if fresh else str(d/'cache'),RAYON_NUM_THREADS='1'),capture_output=True,timeout=90)
-                    self.assertEqual(r.returncode,0,r.stderr.decode(errors='replace'))
-                    return r.stderr.decode(errors='replace')
+                run = incremental_runner(self, d, timeout=90)
                 cc=['clang','-target',target+'-pc-windows-msvc','-O0','-ffunction-sections','-fdata-sections','-c']
                 (d/'constants.s').write_text('.globl always_absolute_long_name\n.set always_absolute_long_name,17\n')
                 run(['clang','-target',target+'-pc-windows-msvc','-c','constants.s','-o','constants.obj'])
@@ -87,9 +92,7 @@ class SymbolOverlays(unittest.TestCase):
         for target,machine in [('i686','i386'),('x86_64','i386:x86-64'),('aarch64','arm64')]:
             with self.subTest(target=target),tempfile.TemporaryDirectory(prefix='bald-coff-imports-') as directory:
                 d=Path(directory);(d/'scratch').mkdir()
-                def run(args,fresh=False):
-                    r=subprocess.run(args,cwd=d,env=dict(os.environ,BALD_CACHE='0' if fresh else str(d/'cache'),RAYON_NUM_THREADS='1'),capture_output=True,timeout=90)
-                    self.assertEqual(r.returncode,0,r.stderr.decode(errors='replace'));return r.stderr.decode(errors='replace')
+                run = incremental_runner(self, d, timeout=90)
                 (d/'kernel32.def').write_text('LIBRARY kernel32.dll\nEXPORTS\n GetLastError\n')
                 run(['llvm-dlltool','-m',machine,'-d','kernel32.def','-l','kernel32.lib'])
                 flags=[BINARY,'--no-fork','--stats','/incremental','/nodefaultlib','/entry:entry','/subsystem:console','/safeseh:no','/fixed:no','/debug:symtab','edit.obj','kernel32.lib']
@@ -121,9 +124,7 @@ class SymbolOverlays(unittest.TestCase):
     def test_unchanged_alias_does_not_invent_debugger_symbols(self):
         with tempfile.TemporaryDirectory(prefix='bald-coff-alias-') as directory:
             d=Path(directory);(d/'scratch').mkdir()
-            def run(args,fresh=False):
-                r=subprocess.run(args,cwd=d,env=dict(os.environ,BALD_CACHE='0' if fresh else str(d/'cache'),RAYON_NUM_THREADS='1'),capture_output=True,timeout=90)
-                self.assertEqual(r.returncode,0,r.stderr.decode(errors='replace'));return r.stderr.decode(errors='replace')
+            run = incremental_runner(self, d, timeout=90)
             cc=['clang','-target','x86_64-pc-windows-msvc','-O0','-ffunction-sections','-c']
             (d/'fixed.c').write_text('int run(void); int hook_a(void){return 23;} int entry(void){return run();}')
             run([*cc,'fixed.c','-o','fixed.obj'])
@@ -133,18 +134,12 @@ class SymbolOverlays(unittest.TestCase):
                 run([*cc,'edit.c','-o','edit.obj'])
                 log=run([*flags,'/out:out.exe']);run([*flags,'/out:scratch/out.exe'],True)
                 if step:self.assertIn('patch-link:',log)
-                old,_,_=table(d/'out.exe');fresh,_,_=table(d/'scratch/out.exe')
-                self.assertEqual(sorted(r[:4] for r in old),sorted(r[:4] for r in fresh))
-                for path in [d/'out.exe',d/'scratch/out.exe']:
-                    result=pe.run(path);self.assertIsNone(result.fault,result);self.assertEqual(result.exit_code,step+30,result)
+                self.check_symbols_and_result(d, step+30)
 
     def test_retained_comdat_provider(self):
         with tempfile.TemporaryDirectory(prefix='bald-coff-retained-') as directory:
             d=Path(directory);(d/'scratch').mkdir()
-            def run(args,fresh=False):
-                r=subprocess.run(args,cwd=d,env=dict(os.environ,BALD_CACHE='0' if fresh else str(d/'cache'),RAYON_NUM_THREADS='1'),capture_output=True,timeout=90)
-                self.assertEqual(r.returncode,0,r.stderr.decode(errors='replace'))
-                return r.stderr.decode(errors='replace')
+            run = incremental_runner(self, d, timeout=90)
             cc=['clang++','-target','x86_64-pc-windows-msvc','-O0','-ffunction-sections','-fdata-sections','-c']
             shared='__declspec(noinline) inline int shared_comdat(int x){return x+9;} '
             (d/'fixed.cpp').write_text(shared+'extern "C" int run(void); extern "C" int entry(void){return run()+shared_comdat(1);}')
@@ -156,19 +151,13 @@ class SymbolOverlays(unittest.TestCase):
                 run([*cc,'edit.cpp','-o','edit.obj'])
                 log=run([*flags,'/out:out.exe']);run([*flags,'/out:scratch/out.exe'],True)
                 if step:self.assertIn('patch-link:',log)
-                old,_,_=table(d/'out.exe');fresh,_,_=table(d/'scratch/out.exe')
-                self.assertEqual(sorted(r[:4] for r in old),sorted(r[:4] for r in fresh))
-                for path in [d/'out.exe',d/'scratch/out.exe']:
-                    result=pe.run(path);self.assertIsNone(result.fault,result);self.assertEqual(result.exit_code,step+17,result)
+                self.check_symbols_and_result(d, step+17)
 
     def test_symbol_policies_and_first_table(self):
         for mode in ['discard','retain']:
             with self.subTest(mode=mode),tempfile.TemporaryDirectory(prefix='bald-coff-policy-') as directory:
                 d=Path(directory);(d/'scratch').mkdir()
-                def run(args,fresh=False):
-                    r=subprocess.run(args,cwd=d,env=dict(os.environ,BALD_CACHE='0' if fresh else str(d/'cache'),RAYON_NUM_THREADS='1'),capture_output=True,timeout=90)
-                    self.assertEqual(r.returncode,0,r.stderr.decode(errors='replace'))
-                    return r.stderr.decode(errors='replace')
+                run = incremental_runner(self, d, timeout=90)
                 (d/'keep.txt').write_text('new_long_symbol_name\n')
                 policy=['-x'] if mode=='discard' else ['--retain-symbols-file=keep.txt']
                 flags=[BINARY,'--no-fork','--stats','-m','i386pep','--disable-auto-import','--entry','entry','--subsystem','console','--no-insert-timestamp','/incremental','--no-gc-sections',*policy,'edit.obj']
