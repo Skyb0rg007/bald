@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-binary-write = { path = "../bald-binary-write" }
 bald-cache-gc-codec = { path = "../bald-cache-gc-codec" }
 bald-binary-read = { path = "../bald-binary-read" }
 bald-input-name = { path = "../bald-input-name" }

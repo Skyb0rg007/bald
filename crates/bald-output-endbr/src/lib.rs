@@ -32,10 +32,9 @@ pub struct EndbrLayout<'a, 'link> {
     resolution: &'a Resolution<'link>,
     outsecs: &'a [OutputSection],
     placements: &'a [&'link mut [Placement]],
-    /// Globals whose address leaves the image: exported symbols and the
-    /// `-init`/`-fini` functions.
+    /// Globals whose address leaves the image: exported symbols.
     keep_globals: &'a [bald_input_types::GlobalId],
-    /// Addresses reached indirectly: the entry point and veneer targets.
+    /// Addresses reached indirectly: entry, loader hooks and veneer targets.
     keep_addresses: &'a [u64],
 }
 
@@ -306,16 +305,18 @@ pub fn referenced_in<'link>(
     layout: &bald_layout_types::Layout<'link>,
 ) -> Vec<usize> {
     let mut keep_globals = Vec::new();
+    let mut keep_addresses = Vec::with_capacity(3 + layout.relocations.veneers.len());
+    keep_addresses.push(layout.image.entry_addr);
     if let Some(dynamic) = &layout.dynamic.info {
         keep_globals.extend_from_slice(&dynamic.metadata.dynsyms);
-        for name in [&dynamic.layout.init_name, &dynamic.layout.fini_name]
+        for id in [dynamic.layout.init_symbol, dynamic.layout.fini_symbol]
             .into_iter()
             .flatten()
         {
-            keep_globals.extend(resolution.lookup_idx(name));
+            // Script and absolute hooks need not name an input symbol.
+            keep_addresses.push(resolution.globals[id.index()].value.resolved_value());
         }
     }
-    let mut keep_addresses = vec![layout.image.entry_addr];
     keep_addresses.extend(
         layout
             .relocations

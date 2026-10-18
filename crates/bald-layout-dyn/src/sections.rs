@@ -140,7 +140,7 @@ pub(super) fn configure_dynamic_sections(
     } else {
         None
     };
-    let init_fini = configure_init_fini(outsecs, resolution, opts.init, opts.fini, opts.arch);
+    let init_fini = configure_init_fini(outsecs, resolution, opts.init, opts.fini);
     let (dt_flags, dt_flags_1) = configure_dynamic_flags(
         got,
         opts.shared,
@@ -201,10 +201,8 @@ pub(super) fn configure_dynamic_sections(
                 _ => bald_layout_types::DynamicPlt::None,
             },
             dynamic_sec: dynamic,
-            init_sec: init_fini.init,
-            fini_sec: init_fini.fini,
-            init_name: init_fini.init_name,
-            fini_name: init_fini.fini_name,
+            init_symbol: init_fini.init_symbol,
+            fini_symbol: init_fini.fini_symbol,
             init_array_sec: init_fini.init_array,
             fini_array_sec: init_fini.fini_array,
             preinit_array_sec: init_fini.preinit_array,

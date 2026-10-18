@@ -350,10 +350,6 @@ pub fn apply_reloc(
     Ok(())
 }
 
-pub fn write_u32(b: &mut [u8], o: usize, v: u32) {
-    b[o..o + 4].copy_from_slice(&v.to_le_bytes());
-}
-
 /// Add an ARM64 instruction relocation value to an existing imm12 field.
 /// `range_limit` removes high encoded bits that would extend beyond the
 /// relocation's byte range after a load/store scale is applied.

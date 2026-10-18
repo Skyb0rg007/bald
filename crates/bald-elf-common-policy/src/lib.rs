@@ -69,7 +69,9 @@ pub fn hide_excluded(
 pub struct Roots<'a> {
     pub entry: &'a str,
     pub undefined: &'a [String],
+    pub header_roots: &'a [&'a str],
     pub keep_exported: bool,
+    pub dynamic_list: Option<&'a bald_version_script::DynamicList>,
     pub script: Option<&'a Sections>,
     pub version_script: Option<&'a bald_version_script::VersionScript>,
 }
@@ -90,7 +92,10 @@ pub fn collect(
     for (&id, owner) in &owners {
         let global = &resolution.globals[id.index()];
         let file = files[owner.file.index()];
-        let exported = roots.keep_exported
+        let exported = (roots.keep_exported
+            || roots
+                .dynamic_list
+                .is_some_and(|list| list.matches(global.name, true)))
             && matches!(global.visibility(), 0 | 3)
             && roots.version_script.is_none_or(|script| {
                 script
@@ -107,7 +112,10 @@ pub fn collect(
             live[owner.file.index()] = true;
         }
     }
-    for name in std::iter::once(roots.entry).chain(roots.undefined.iter().map(String::as_str)) {
+    for name in std::iter::once(roots.entry)
+        .chain(roots.undefined.iter().map(String::as_str))
+        .chain(roots.header_roots.iter().copied())
+    {
         if let Some(id) = resolution.lookup_idx(name.as_bytes())
             && let Some(owner) = owners.get(&id)
         {

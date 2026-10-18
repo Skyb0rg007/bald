@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-binary-write = { path = "../bald-binary-write" }
 bald-elf-ppc64-abi = { path = "../bald-elf-ppc64-abi" }
 bald-elf-m68k = { path = "../bald-elf-m68k" }
 bald-elf-loongarch = { path = "../bald-elf-loongarch" }
@@ -28,7 +29,6 @@ bald-input-cache-types = { path = "../bald-input-cache-types" }
 bald-input-types = { path = "../bald-input-types" }
 bald-layout-merge-types = { path = "../bald-layout-merge-types" }
 bald-layout-script-types = { path = "../bald-layout-script-types" }
-bald-output-apply-util = { path = "../bald-output-apply-util" }
 bald-layout-types = { path = "../bald-layout-types" }
 bald-reloc-scan = { path = "../bald-reloc-scan" }
 bald-resolve-types = { path = "../bald-resolve-types" }

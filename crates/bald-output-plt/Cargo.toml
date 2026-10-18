@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-binary-write = { path = "../bald-binary-write" }
 bald-elf-sparc64-plt = { path = "../bald-elf-sparc64-plt" }
 bald-elf-arch-dynamic = { path = "../bald-elf-arch-dynamic" }
 bald-elf-byteorder = { path = "../bald-elf-byteorder" }
@@ -19,7 +20,6 @@ bald-elf-sparc64 = { path = "../bald-elf-sparc64" }
 bald-input-types = { path = "../bald-input-types" }
 bald-layout-merge-types = { path = "../bald-layout-merge-types" }
 bald-layout-types = { path = "../bald-layout-types" }
-bald-output-apply-util = { path = "../bald-output-apply-util" }
 
 [lints]
 workspace = true

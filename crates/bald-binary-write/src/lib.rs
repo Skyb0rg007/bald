@@ -5,6 +5,20 @@
 extern crate alloc;
 use alloc::vec::Vec;
 
+/// Write a little-endian four-byte field, including at unaligned offsets.
+/// Panics if the field does not fit in `out`.
+#[inline]
+pub fn write_u32_le(out: &mut [u8], offset: usize, value: u32) {
+    out[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
+}
+
+/// Write a little-endian eight-byte field, including at unaligned offsets.
+/// Panics if the field does not fit in `out`.
+#[inline]
+pub fn write_u64_le(out: &mut [u8], offset: usize, value: u64) {
+    out[offset..offset + 8].copy_from_slice(&value.to_le_bytes());
+}
+
 /// Append the shortest unsigned LEB128 encoding of `value`.
 #[inline]
 pub fn write_uleb128(out: &mut Vec<u8>, mut value: u64) {

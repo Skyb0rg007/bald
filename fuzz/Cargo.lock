@@ -814,6 +814,7 @@ name = "bald-input-cache-format"
 version = "0.1.0"
 dependencies = [
  "bald-binary-read",
+ "bald-binary-write",
  "bald-cache-gc-codec",
  "bald-input-cache-check",
  "bald-input-name",
@@ -839,6 +840,7 @@ name = "bald-input-cache-notes"
 version = "0.1.0"
 dependencies = [
  "bald-binary-read",
+ "bald-binary-write",
  "bald-input-name",
 ]
 
@@ -2099,6 +2101,7 @@ dependencies = [
 name = "bald-veneer-routes"
 version = "0.1.0"
 dependencies = [
+ "bald-pool-topology",
  "rayon",
  "rustc-hash",
 ]

@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-binary-write = { path = "../bald-binary-write" }
 bald-pe-incr-symbol-policy = { path = "../bald-pe-incr-symbol-policy" }
 bald-pe-incr-refs = { path = "../bald-pe-incr-refs" }
 bald-pe-directory-merge = { path = "../bald-pe-directory-merge" }

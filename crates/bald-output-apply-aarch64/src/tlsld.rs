@@ -20,10 +20,11 @@
 use crate::{ApplyInput, patch_at};
 use anyhow::{Error, Result};
 use bald_aarch64_encoding::patch_adr;
+use bald_binary_write::write_u32_le as write32;
 use bald_elf_types::{
     R_AARCH64_TLSLD_ADD_LO12_NC, R_AARCH64_TLSLD_ADR_PAGE21, R_AARCH64_TLSLD_ADR_PREL21,
 };
-use bald_output_apply_util::{read32, write32};
+use bald_output_apply_util::read32;
 
 const MRS_X0_TPIDR_EL0: u32 = 0xd53b_d040;
 const ADD_X0_X0_IMM: u32 = 0x9100_0000;

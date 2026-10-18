@@ -2,6 +2,7 @@
 
 use bald_aarch64_errata_types::PatchKind;
 use bald_arithmetic::align_up_pow2 as align_up;
+use bald_binary_write::write_u32_le as write32;
 use bald_elf_abi::{Elf32RangeError, Rel32, Rela, Rela32};
 use bald_elf_arch_dynamic::r_irelative;
 use bald_elf_byteorder::swap_records;
@@ -14,7 +15,6 @@ use bald_layout_records::{GnuProperty, Veneer};
 use bald_layout_script_types::ScriptWrite;
 use bald_layout_types::IfuncSections;
 use bald_layout_types::OutputRelocationSection;
-use bald_output_apply_util::write32;
 use bald_output_build::DebugBlob;
 use bald_output_bytes::copy_bytes;
 use bald_x86_retpoline::{write_i386_iplt_stub, write_x86_64_iplt_stub};

@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-binary-write = { path = "../bald-binary-write" }
 bald-output-apply-util = { path = "../bald-output-apply-util" }
 bald-aarch64-got-relax = { path = "../bald-aarch64-got-relax" }
 bald-elf-byteorder = { path = "../bald-elf-byteorder" }

@@ -1,5 +1,6 @@
 use bald_input_cache_state as cache;
 use bald_input_load::InputContext;
+use bald_llvm_locate::compatibility::Selection;
 use bald_macho_core::Arch;
 use bald_macho_types as macho;
 use std::path::{Path, PathBuf};
@@ -14,32 +15,26 @@ use std::path::{Path, PathBuf};
 /// libLTO (Homebrew's `llvm@<major>`, `clang-<major>` on `PATH`), and failing
 /// that the link says what to install.
 pub fn default_lto_library(producer: Option<u32>) -> anyhow::Result<Option<PathBuf>> {
-    let reads = |major: Option<u32>| producer.is_none_or(|p| major.is_none_or(|m| m >= p));
-    let mut older = None;
+    let mut selection = Selection::new(producer);
     if let Some(path) = bald_lto_built::builtin::library() {
         let major = bald_lto_built::builtin::library_major();
-        if reads(major) {
+        if selection.accepts(&path, major) {
             return Ok(Some(path));
         }
-        older = Some((major, path));
     }
     if let Some(path) = xcode_lto_library() {
         let major = bald_llvm_locate::major_of_file(&path);
-        if reads(major) {
+        if selection.accepts(&path, major) {
             return Ok(Some(path));
         }
-        older.get_or_insert((major, path));
     }
     let Some(producer) = producer else {
         return Ok(None);
     };
-    if let Some(newer) = bald_llvm_locate::find(producer, &["lib/libLTO.dylib", "lib/libLTO.so"]) {
+    if let Some(newer) = selection.fallback(&["lib/libLTO.dylib", "lib/libLTO.so"]) {
         return Ok(Some(newer.path));
     }
-    let found = match older {
-        Some((Some(major), path)) => format!("only LLVM {major}'s {} was found", path.display()),
-        _ => "none was found".to_owned(),
-    };
+    let found = selection.found_description();
     anyhow::bail!(
         "LLVM {producer} wrote this bitcode, which needs libLTO from LLVM {producer} or newer, \
          but {found}; install LLVM {producer} (with Homebrew, llvm@{producer}), put its \

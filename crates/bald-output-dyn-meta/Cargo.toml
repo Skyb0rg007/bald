@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-binary-write = { path = "../bald-binary-write" }
 bald-binary-read = { path = "../bald-binary-read" }
 anyhow.workspace = true
 bytemuck.workspace = true
@@ -13,7 +14,6 @@ bald-elf-abi = { path = "../bald-elf-abi" }
 bald-input-types = { path = "../bald-input-types" }
 bald-layout-merge-types = { path = "../bald-layout-merge-types" }
 bald-layout-types = { path = "../bald-layout-types" }
-bald-output-apply-util = { path = "../bald-output-apply-util" }
 bald-output-field = { path = "../bald-output-field" }
 
 [lints]

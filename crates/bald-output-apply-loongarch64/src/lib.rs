@@ -10,6 +10,7 @@
 //! way mold reads its `r_deltas`.
 
 use anyhow::{Result, bail};
+use bald_binary_write::write_u32_le as write32;
 use bald_elf_abi::Rela;
 use bald_elf_loongarch::{
     ADDI_D, B, BL, PCADDI, R_LARCH_32, R_LARCH_32_PCREL, R_LARCH_64, R_LARCH_64_PCREL,
@@ -35,7 +36,7 @@ use bald_elf_types::{STT_SECTION, STT_TLS};
 use bald_input_types::{GlobalId, InputSymbolId, ObjectFile, SymbolId};
 use bald_layout_types::{GotEntry, GotTarget};
 use bald_output_apply_types::{Job, RelocationLayout};
-use bald_output_apply_util::{read32, write32};
+use bald_output_apply_util::read32;
 use bald_reloc_scan_loongarch64::{REBASE_GOT_TO_ADDI, TlsDescForm, tlsdesc_form};
 use bald_resolve_types::{Definition, Resolution};
 

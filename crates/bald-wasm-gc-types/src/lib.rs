@@ -18,21 +18,17 @@ pub struct LiveInputs<'ctx, 'a> {
     pub suppressed_exports: hashbrown::HashSet<String>,
     pub timer: &'ctx mut bald_timing::Timer,
 }
-pub struct Live<'a> {
+
+/// Selected inputs and bindings carried through garbage collection.
+pub struct SelectionState<'a> {
     pub linker_names: BTreeSet<String>,
     pub active: Vec<bool>,
     pub address_limit: u64,
     pub archive_pool: Option<ArchivePool>,
-    pub constructors: Vec<(u32, (usize, usize))>,
     pub defs: Definitions<'a>,
     pub dtors: Option<(usize, usize)>,
     pub exports: BTreeMap<String, (usize, usize)>,
     pub libraries: Vec<bald_wasm_dso::dso::Library>,
-    pub live_code: bald_wasm_values::reachable::Reachable,
-    pub live_data: bald_wasm_values::reachable::Reachable,
-    pub live_globals: BTreeSet<(usize, usize)>,
-    pub live_symbols: bald_wasm_values::reachable::Reachable,
-    pub live_tags: BTreeSet<(usize, usize)>,
     pub memory64: bool,
     pub objects: Vec<bald_wasm_object::object::Object<'a>>,
     pub pointer_type: u8,
@@ -42,6 +38,18 @@ pub struct Live<'a> {
     pub signature_stubs: hashbrown::HashSet<(usize, usize)>,
     pub synthetic_object: usize,
     pub table64: bool,
+    pub want_ctors: bool,
+}
+
+/// A selection after reachability and type collection.
+pub struct Live<'a> {
+    pub selection: SelectionState<'a>,
+    pub constructors: Vec<(u32, (usize, usize))>,
+    pub live_code: bald_wasm_values::reachable::Reachable,
+    pub live_data: bald_wasm_values::reachable::Reachable,
+    pub live_globals: BTreeSet<(usize, usize)>,
+    pub live_symbols: bald_wasm_values::reachable::Reachable,
+    pub live_tags: BTreeSet<(usize, usize)>,
     pub tls_type: u32,
     /// With cooperative threading, the type of `__wasm_get_tls_base`;
     /// `__wasm_set_tls_base` has `tls_type`.
@@ -49,28 +57,11 @@ pub struct Live<'a> {
     pub type_maps: Vec<Vec<u32>>,
     pub types: bald_wasm_types::types::Types,
     pub void_type: u32,
-    pub want_ctors: bool,
 }
 
+/// Selected inputs and the work queue to mark live.
 pub struct Prepared<'ctx, 'a> {
-    pub linker_names: BTreeSet<String>,
-    pub active: Vec<bool>,
-    pub address_limit: u64,
-    pub archive_pool: Option<ArchivePool>,
-    pub defs: Definitions<'a>,
-    pub dtors: Option<(usize, usize)>,
-    pub exports: BTreeMap<String, (usize, usize)>,
-    pub libraries: Vec<bald_wasm_dso::dso::Library>,
-    pub memory64: bool,
-    pub objects: Vec<bald_wasm_object::object::Object<'a>>,
-    pub pointer_type: u8,
-    pub resolution_cache: bald_wasm_values::values::ResolutionCache,
-    pub runtime_exports: BTreeSet<String>,
-    pub section_bounds: hashbrown::HashMap<String, &'a str>,
-    pub signature_stubs: hashbrown::HashSet<(usize, usize)>,
-    pub synthetic_object: usize,
-    pub table64: bool,
-    pub want_ctors: bool,
+    pub selection: SelectionState<'a>,
     pub queue: Vec<(usize, usize)>,
     pub opts: &'ctx bald_wasm_options::Options,
     pub timer: &'ctx mut bald_timing::Timer,

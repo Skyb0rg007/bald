@@ -11,6 +11,8 @@
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
+pub mod compatibility;
+
 /// One LLVM installation: a prefix holding `bin` and `lib`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Install {

@@ -217,16 +217,12 @@ pub fn finish_link_expanded<'link>(
             (name.clone(), value)
         })
         .collect();
-    // ELFv1's DT_INIT and DT_FINI name descriptors, not sections.
-    let v1_roots: Vec<String> = if arch == bald_elf_types::Arch::Ppc64V1 {
-        [&args.common.init, &args.elf.linking.fini]
-            .into_iter()
-            .zip(["_init", "_fini"])
-            .map(|(name, default)| name.as_deref().unwrap_or(default).to_owned())
-            .collect()
-    } else {
-        Vec::new()
-    };
+    // The loader calls these even without an input relocation. Borrow the
+    // names so ordinary links need no extra allocation for their GC roots.
+    let hook_roots = [
+        args.common.init.as_deref().unwrap_or("_init"),
+        args.elf.linking.fini.as_deref().unwrap_or("_fini"),
+    ];
     let archive_visibility = bald_elf_common_policy::ArchiveVisibility::new(
         &args.elf.dynamic.exclude_libs,
         &excluded_lto_symbols,
@@ -282,7 +278,7 @@ pub fn finish_link_expanded<'link>(
                     && args.elf.layout.gc_sections
                     && !args.elf.output_kind.is_relocatable(),
                 script: args.elf.script.script_sections.as_deref(),
-                roots: &v1_roots,
+                roots: &hook_roots,
                 needed: &needed.libraries,
             },
             pre_layout: resolution::PreLayoutOptions {

@@ -1,6 +1,6 @@
 //! Symbolic binding shared by relocation scanning and identical-code folding.
 use bald_args_elf::Bsymbolic;
-use bald_elf_types::{STB_WEAK, STT_GNU_IFUNC, STT_OBJECT};
+use bald_elf_types::{STB_WEAK, STT_GNU_IFUNC, STT_OBJECT, STT_TLS};
 use bald_input_origin::archive_member_is_excluded;
 use bald_input_types::FileRef;
 use bald_resolve_types::{Definition, Global, Resolution};
@@ -59,17 +59,22 @@ impl<'a> BindingPolicy<'a> {
             }
             _ => None,
         };
-        // -Bsymbolic-functions binds STT_FUNC, leaving IFUNCs interposable.
-        if symbol.is_some_and(|symbol| symbol.sym_type() == STT_GNU_IFUNC)
-            && self.dynamic_list.is_none()
-            && matches!(
-                self.bsymbolic,
-                Bsymbolic::Functions | Bsymbolic::NonWeakFunctions
-            )
-        {
+        // Function-only binding leaves TLS interposable even when an
+        // explicit list replaces its ordinary data exemption. IFUNCs also
+        // retain their established implicit exemption.
+        if matches!(
+            self.bsymbolic,
+            Bsymbolic::Functions | Bsymbolic::NonWeakFunctions
+        ) && symbol.is_some_and(|symbol| {
+            symbol.sym_type() == STT_TLS
+                || (symbol.sym_type() == STT_GNU_IFUNC && self.dynamic_list.is_none())
+        }) {
             return true;
         }
-        let is_data = symbol.is_some_and(|symbol| symbol.sym_type() == STT_OBJECT)
+        // TLS data must keep loader lookup too: binding its module/offset
+        // locally under -Bsymbolic-functions would bypass interposition.
+        let is_data = symbol
+            .is_some_and(|symbol| matches!(symbol.sym_type(), STT_OBJECT | STT_TLS))
             || matches!(
                 global.def,
                 Definition::Common { .. } | Definition::DiscardedCommon { .. }

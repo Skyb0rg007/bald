@@ -52,24 +52,7 @@ fn root_file(
 
 pub fn walk<'ctx, 'a>(prepared: Prepared<'ctx, 'a>) -> Result<Live<'a>> {
     let Prepared {
-        linker_names,
-        active,
-        address_limit,
-        archive_pool,
-        defs,
-        dtors,
-        mut exports,
-        libraries,
-        memory64,
-        objects,
-        pointer_type,
-        mut resolution_cache,
-        runtime_exports,
-        section_bounds,
-        signature_stubs,
-        synthetic_object,
-        table64,
-        want_ctors,
+        mut selection,
         mut queue,
         opts,
         timer,
@@ -77,31 +60,37 @@ pub fn walk<'ctx, 'a>(prepared: Prepared<'ctx, 'a>) -> Result<Live<'a>> {
     // Archive extraction, LTO, and synthetic object creation are complete: the
     // object/item indices remain stable throughout reachability.
     let resolve = |r| {
-        resolution_cache.resolve(r, || {
-            bald_wasm_resolution::link::resolve(&objects, &defs, r)
+        selection.resolution_cache.resolve(r, || {
+            bald_wasm_resolution::link::resolve(&selection.objects, &selection.defs, r)
         })
     };
     // Static output orders functions, symbols and data independently of GC
     // discovery. Keep the ordered representation for PIC diagnostics/GOTs and
     // small links, whose sparse lists are cheaper than scanning all slots.
     let dense_reachability = !opts.pic()
-        && objects
+        && selection
+            .objects
             .iter()
             .map(|object| object.symbols.len())
             .sum::<usize>()
             >= 16 * 1024;
     let mut live_code = Reachable::new(
-        objects.iter().map(|object| object.code.len()),
+        selection.objects.iter().map(|object| object.code.len()),
         dense_reachability,
     );
     let mut live_data = Reachable::new(
-        objects.iter().map(|object| object.data.len()),
+        selection.objects.iter().map(|object| object.data.len()),
         dense_reachability,
     );
     let mut live_globals = BTreeSet::new();
     let mut live_tags = BTreeSet::new();
     let mut pending = Vec::new();
-    for (i, o) in objects.iter().enumerate().filter(|(i, _)| active[*i]) {
+    for (i, o) in selection
+        .objects
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| selection.active[*i])
+    {
         for (si, s) in o.symbols.iter().enumerate() {
             if s.kind == 3 || o.discarded(s) {
                 continue;
@@ -111,7 +100,7 @@ pub fn walk<'ctx, 'a>(prepared: Prepared<'ctx, 'a>) -> Result<Live<'a>> {
             // the section bounds of the linker's data symbols, and a PIE
             // __data_end and the __rodata_* bounds too.
             let export = !(opts.pic()
-                && i == synthetic_object
+                && i == selection.synthetic_object
                 && !(matches!(s.name, "__dso_handle" | "__wasm_first_page_end")
                     || s.name.starts_with("__start_")
                     || s.name.starts_with("__stop_")
@@ -126,7 +115,7 @@ pub fn walk<'ctx, 'a>(prepared: Prepared<'ctx, 'a>) -> Result<Live<'a>> {
                         // than a discarded weak copy's input visibility.
                         let r = resolve((i, si));
                         dynamic_definition = Some(r);
-                        objects[r.0].symbols[r.1].flags & 4 == 0
+                        selection.objects[r.0].symbols[r.1].flags & 4 == 0
                     }));
             // Local NO_STRIP roots with its file (see `root_file`), so it
             // cannot promote a deferred archive member.
@@ -138,7 +127,7 @@ pub fn walk<'ctx, 'a>(prepared: Prepared<'ctx, 'a>) -> Result<Live<'a>> {
             // A --wrap'ed definition now names a wrapper that may be missing.
             // As in wasm-ld, which exports only definitions, that does not
             // export or pull in the undefined wrapper.
-            let export = export && !objects[r.0].symbols[r.1].undefined();
+            let export = export && !selection.objects[r.0].symbols[r.1].undefined();
             if !export && !keep {
                 continue;
             }
@@ -147,7 +136,7 @@ pub fn walk<'ctx, 'a>(prepared: Prepared<'ctx, 'a>) -> Result<Live<'a>> {
             let renamed = s.kind == 0 && o.exports.iter().any(|&(_, index)| index == s.index);
             if export && !renamed {
                 add_export(
-                    &mut exports,
+                    &mut selection.exports,
                     bald_wasm_wrap::wrap::output_name(opts, s.name).into(),
                     r,
                 )?;
@@ -173,7 +162,7 @@ pub fn walk<'ctx, 'a>(prepared: Prepared<'ctx, 'a>) -> Result<Live<'a>> {
                 .context("export has no function symbol")?;
             let r = resolve((i, si));
             add_export(
-                &mut exports,
+                &mut selection.exports,
                 bald_wasm_wrap::wrap::export_name(opts, name),
                 r,
             )?;
@@ -240,16 +229,17 @@ pub fn walk<'ctx, 'a>(prepared: Prepared<'ctx, 'a>) -> Result<Live<'a>> {
         .as_deref()
         .or(opts.replan.as_deref());
     let gc_key = graph_reuse.map(|_| {
-        let mut bounds: Vec<_> = section_bounds.iter().collect();
+        let mut bounds: Vec<_> = selection.section_bounds.iter().collect();
         bounds.sort_by_key(|(name, _)| *name);
         let policy = format!(
             "{queue:?}|{pending:?}|{bounds:?}|{synthetic_object}|{}|{dense_reachability}",
-            opts.gc
+            opts.gc,
+            synthetic_object = selection.synthetic_object,
         );
         bald_wasm_gc_reuse::key(
-            &objects,
-            &defs,
-            &active,
+            &selection.objects,
+            &selection.defs,
+            &selection.active,
             bald_wasm_gc_reuse::Seeds {
                 code: &live_code,
                 data: &live_data,
@@ -262,16 +252,16 @@ pub fn walk<'ctx, 'a>(prepared: Prepared<'ctx, 'a>) -> Result<Live<'a>> {
     let retained = graph_reuse
         .zip(gc_key)
         .and_then(|(session, key)| {
-            bald_wasm_gc_reuse::load(session, key, &objects, dense_reachability)
+            bald_wasm_gc_reuse::load(session, key, &selection.objects, dense_reachability)
         })
         .or_else(|| {
             graph_reuse.and_then(|session| {
                 bald_wasm_gc_graph::compute(
-                    &objects,
-                    &defs,
-                    &active,
-                    synthetic_object,
-                    &section_bounds,
+                    &selection.objects,
+                    &selection.defs,
+                    &selection.active,
+                    selection.synthetic_object,
+                    &selection.section_bounds,
                     &queue,
                     &pending,
                     bald_wasm_gc_reuse::Seeds {
@@ -308,23 +298,24 @@ pub fn walk<'ctx, 'a>(prepared: Prepared<'ctx, 'a>) -> Result<Live<'a>> {
         (retained.symbols, retained.promoted)
     } else {
         let mut live_symbols = Reachable::new(
-            objects.iter().map(|object| object.symbols.len()),
+            selection.objects.iter().map(|object| object.symbols.len()),
             dense_reachability,
         );
-        if let Some(pool) = archive_pool
+        if let Some(pool) = selection
+            .archive_pool
             .as_deref()
             .filter(|pool| opts.gc && dense_reachability && pool.current_num_threads() > 1)
         {
             // Parallel prefill has resolved every selected symbol. Freeze the
             // entries while workers share them, then retain the cache for layout.
-            let frozen = resolution_cache.freeze();
+            let frozen = selection.resolution_cache.freeze();
             let complete = reachability::mark(
-                &objects,
-                &active,
-                &defs,
+                &selection.objects,
+                &selection.active,
+                &selection.defs,
                 &frozen,
-                synthetic_object,
-                &section_bounds,
+                selection.synthetic_object,
+                &selection.section_bounds,
                 &queue,
                 pool,
                 &mut live_symbols,
@@ -333,7 +324,7 @@ pub fn walk<'ctx, 'a>(prepared: Prepared<'ctx, 'a>) -> Result<Live<'a>> {
                 &mut live_globals,
                 &mut live_tags,
             );
-            resolution_cache = frozen.thaw();
+            selection.resolution_cache = frozen.thaw();
             if complete {
                 queue.clear();
             }
@@ -341,18 +332,18 @@ pub fn walk<'ctx, 'a>(prepared: Prepared<'ctx, 'a>) -> Result<Live<'a>> {
         // Failed proofs leave the roots and memberships intact, so the ordered
         // walk still reports the first diagnostic deterministically.
         let resolve = |r| {
-            resolution_cache.resolve(r, || {
-                bald_wasm_resolution::link::resolve(&objects, &defs, r)
+            selection.resolution_cache.resolve(r, || {
+                bald_wasm_resolution::link::resolve(&selection.objects, &selection.defs, r)
             })
         };
-        let mut promoted = vec![false; objects.len()];
+        let mut promoted = vec![false; selection.objects.len()];
         loop {
             while let Some(r) = queue.pop() {
                 let r = resolve(r);
                 if !live_symbols.insert(r) {
                     continue;
                 }
-                let o = &objects[r.0];
+                let o = &selection.objects[r.0];
                 let s = &o.symbols[r.1];
                 if s.undefined() {
                     continue;
@@ -362,10 +353,15 @@ pub fn walk<'ctx, 'a>(prepared: Prepared<'ctx, 'a>) -> Result<Live<'a>> {
                     "reference to discarded COMDAT local symbol {}",
                     s.name
                 );
-                if r.0 == synthetic_object
-                    && let Some(section) = section_bounds.get(s.name)
+                if r.0 == selection.synthetic_object
+                    && let Some(section) = selection.section_bounds.get(s.name)
                 {
-                    for (oi, object) in objects.iter().enumerate().filter(|(i, _)| active[*i]) {
+                    for (oi, object) in selection
+                        .objects
+                        .iter()
+                        .enumerate()
+                        .filter(|(i, _)| selection.active[*i])
+                    {
                         for (di, name) in object.data_names.iter().enumerate() {
                             let chunk = &object.data[di];
                             if name == section && !chunk.discarded && live_data.insert((oi, di)) {
@@ -416,7 +412,7 @@ pub fn walk<'ctx, 'a>(prepared: Prepared<'ctx, 'a>) -> Result<Live<'a>> {
             // A deferred archive member with a live definition roots the rest.
             let waiting = pending.len();
             pending.retain(|&oi| {
-                let o = &objects[oi];
+                let o = &selection.objects[oi];
                 let live = (o.symbols.iter().enumerate())
                     .any(|(si, s)| !s.undefined() && live_symbols.contains(&(oi, si)));
                 if live {
@@ -446,13 +442,18 @@ pub fn walk<'ctx, 'a>(prepared: Prepared<'ctx, 'a>) -> Result<Live<'a>> {
         (live_symbols, promoted)
     };
     let resolve = |r| {
-        resolution_cache.resolve(r, || {
-            bald_wasm_resolution::link::resolve(&objects, &defs, r)
+        selection.resolution_cache.resolve(r, || {
+            bald_wasm_resolution::link::resolve(&selection.objects, &selection.defs, r)
         })
     };
     // Constructors run in input order within a priority, as in wasm-ld.
     let mut constructors = Vec::new();
-    for (i, o) in objects.iter().enumerate().filter(|(i, _)| active[*i]) {
+    for (i, o) in selection
+        .objects
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| selection.active[*i])
+    {
         if opts.gc && o.lazy && !promoted[i] {
             continue;
         }
@@ -463,13 +464,13 @@ pub fn walk<'ctx, 'a>(prepared: Prepared<'ctx, 'a>) -> Result<Live<'a>> {
             let r = resolve((i, si));
             // wasm-ld drops a constructor's results but cannot pass arguments.
             ensure!(
-                objects[r.0]
+                selection.objects[r.0]
                     .type_info
-                    .function(function_type_index(&objects, r)?)?
+                    .function(function_type_index(&selection.objects, r)?)?
                     .params()
                     .is_empty(),
                 "constructor functions cannot take arguments: {}",
-                objects[r.0].symbols[r.1].name
+                selection.objects[r.0].symbols[r.1].name
             );
             constructors.push((priority, r));
         }
@@ -477,7 +478,12 @@ pub fn walk<'ctx, 'a>(prepared: Prepared<'ctx, 'a>) -> Result<Live<'a>> {
     if opts.shared {
         // Live public weak definitions must remain available to the loader,
         // including when symbolic binding removes their GOT imports.
-        for (oi, object) in objects.iter().enumerate().filter(|(i, _)| active[*i]) {
+        for (oi, object) in selection
+            .objects
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| selection.active[*i])
+        {
             for (si, symbol) in object.symbols.iter().enumerate() {
                 let r = (oi, si);
                 if symbol.undefined()
@@ -504,58 +510,46 @@ pub fn walk<'ctx, 'a>(prepared: Prepared<'ctx, 'a>) -> Result<Live<'a>> {
                     };
                 if live {
                     live_symbols.insert(r);
-                    add_export(&mut exports, symbol.name.to_owned(), r)?;
+                    add_export(&mut selection.exports, symbol.name.to_owned(), r)?;
                 }
             }
         }
     }
     let mut types = bald_wasm_types::types::Types::default();
-    let mut type_maps = vec![Vec::new(); objects.len()];
-    for (i, o) in objects.iter().enumerate().filter(|(i, _)| active[*i]) {
+    let mut type_maps = vec![Vec::new(); selection.objects.len()];
+    for (i, o) in selection
+        .objects
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| selection.active[*i])
+    {
         type_maps[i] = types.intern_input(&o.type_info)?;
     }
     let void_type = types.intern(&[0x60, 0, 0])?;
     let tls_type = if opts.multithreaded() {
-        types.intern(&[0x60, 1, pointer_type, 0])?
+        types.intern(&[0x60, 1, selection.pointer_type, 0])?
     } else {
         void_type
     };
     let get_tls_base_type = if opts.cooperative_threading {
-        Some(types.intern(&[0x60, 0, 1, pointer_type])?)
+        Some(types.intern(&[0x60, 0, 1, selection.pointer_type])?)
     } else {
         None
     };
     timer.phase("wasm-gc");
 
     Ok(Live {
-        linker_names,
-        active,
-        address_limit,
-        archive_pool,
+        selection,
         constructors,
-        defs,
-        dtors,
-        exports,
-        libraries,
         live_code,
         live_data,
         live_globals,
         live_symbols,
         live_tags,
-        memory64,
-        objects,
-        pointer_type,
-        resolution_cache,
-        runtime_exports,
-        section_bounds,
-        signature_stubs,
-        synthetic_object,
-        table64,
         tls_type,
         get_tls_base_type,
         type_maps,
         types,
         void_type,
-        want_ctors,
     })
 }

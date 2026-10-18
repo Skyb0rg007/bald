@@ -2139,6 +2139,7 @@ name = "bald-input-cache-format"
 version = "0.1.0"
 dependencies = [
  "bald-binary-read",
+ "bald-binary-write",
  "bald-cache-gc-codec",
  "bald-input-cache-check",
  "bald-input-name",
@@ -2164,6 +2165,7 @@ name = "bald-input-cache-notes"
 version = "0.1.0"
 dependencies = [
  "bald-binary-read",
+ "bald-binary-write",
  "bald-input-name",
 ]
 
@@ -3381,6 +3383,7 @@ name = "bald-layout-dyn-init"
 version = "0.1.0"
 dependencies = [
  "bald-elf-types",
+ "bald-input-types",
  "bald-layout-merge-types",
  "bald-layout-script-types",
  "bald-layout-types",
@@ -4342,6 +4345,7 @@ dependencies = [
  "anyhow",
  "bald-aarch64-encoding",
  "bald-arithmetic",
+ "bald-binary-write",
  "bald-error",
  "bald-input-types",
  "bald-macho-atoms",
@@ -5176,6 +5180,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-arithmetic",
+ "bald-binary-write",
  "bald-macho-commands",
  "bald-macho-core",
  "bald-macho-ids",
@@ -5295,6 +5300,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-aarch64-encoding",
+ "bald-binary-write",
  "bald-macho-core",
  "bald-macho-ids",
  "bald-macho-input",
@@ -5875,6 +5881,7 @@ dependencies = [
  "anyhow",
  "bald-aarch64-encoding",
  "bald-aarch64-got-relax",
+ "bald-binary-write",
  "bald-elf-byteorder",
  "bald-elf-types",
  "bald-error",
@@ -5913,6 +5920,7 @@ name = "bald-output-apply-eh"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-binary-write",
  "bald-bucket-sort",
  "bald-eh-frame",
  "bald-elf-abi",
@@ -5936,7 +5944,6 @@ dependencies = [
  "bald-layout-placement",
  "bald-layout-script-types",
  "bald-layout-types",
- "bald-output-apply-util",
  "bald-reloc-scan",
  "bald-resolve-types",
  "rayon",
@@ -5947,13 +5954,13 @@ name = "bald-output-apply-i386"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-binary-write",
  "bald-elf-i386",
  "bald-elf-types",
  "bald-error",
  "bald-input-types",
  "bald-layout-types",
  "bald-output-apply-types",
- "bald-output-apply-util",
  "bald-reloc",
  "bald-reloc-scan",
 ]
@@ -6161,6 +6168,7 @@ name = "bald-output-apply-x86-64"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-binary-write",
  "bald-elf-abi",
  "bald-elf-types",
  "bald-elf-x86-64",
@@ -6363,13 +6371,13 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-binary-read",
+ "bald-binary-write",
  "bald-elf-abi",
  "bald-elf-hash",
  "bald-elf-types",
  "bald-input-types",
  "bald-layout-merge-types",
  "bald-layout-types",
- "bald-output-apply-util",
  "bald-output-field",
  "bytemuck",
 ]
@@ -6402,6 +6410,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-aarch64-encoding",
+ "bald-binary-write",
  "bald-elf-abi",
  "bald-elf-ppc32",
  "bald-elf-ppc64",
@@ -6411,7 +6420,6 @@ dependencies = [
  "bald-layout-merge-types",
  "bald-layout-placement",
  "bald-layout-types",
- "bald-output-apply-util",
  "bald-output-plt",
  "bald-output-plt-ppc64",
  "bald-resolve-types",
@@ -6615,6 +6623,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-aarch64-encoding",
+ "bald-binary-write",
  "bald-elf-abi",
  "bald-elf-arch-dynamic",
  "bald-elf-byteorder",
@@ -6626,7 +6635,6 @@ dependencies = [
  "bald-input-types",
  "bald-layout-merge-types",
  "bald-layout-types",
- "bald-output-apply-util",
  "bald-riscv-encoding",
  "bytemuck",
 ]
@@ -6856,6 +6864,7 @@ dependencies = [
  "bald-arithmetic",
  "bald-arm-a8",
  "bald-arm-errata",
+ "bald-binary-write",
  "bald-elf-abi",
  "bald-elf-arch-dynamic",
  "bald-elf-arm",
@@ -6870,7 +6879,6 @@ dependencies = [
  "bald-layout-records",
  "bald-layout-script-types",
  "bald-layout-types",
- "bald-output-apply-util",
  "bald-output-build",
  "bald-output-bytes",
  "bald-output-plt-ppc64",
@@ -8498,6 +8506,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-arithmetic",
+ "bald-binary-write",
  "bald-coff",
  "bald-coff-archive",
  "bald-coff-types",

@@ -1,4 +1,5 @@
 use bald_binary_read::{read_u32_le as rd_u32, read_u64_le as rd_u64};
+use bald_binary_write::{write_u32_le as put_u32, write_u64_le as put_u64};
 use bald_input_cache_check::{blob_check, table_check};
 #[cfg(windows)]
 use bald_input_name::file_identity;
@@ -588,16 +589,6 @@ impl CacheEntryRecord {
 
 fn entry_offset(index: usize) -> Option<usize> {
     ENTRIES_OFFSET.checked_add(index.checked_mul(ENTRY_LEN)?)
-}
-
-#[inline]
-fn put_u32(data: &mut [u8], offset: usize, value: u32) {
-    data[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
-}
-
-#[inline]
-fn put_u64(data: &mut [u8], offset: usize, value: u64) {
-    data[offset..offset + 8].copy_from_slice(&value.to_le_bytes());
 }
 
 /// Identity of a whole regular input file, as the load path saw it.

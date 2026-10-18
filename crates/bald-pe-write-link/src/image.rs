@@ -1,10 +1,10 @@
 use anyhow::{Context, Result};
+use bald_binary_write::write_u32_le as write_u32;
 use bald_coff_types::IMAGE_SCN_CNT_CODE;
 use bald_pe_import as import;
 use bald_pe_write_plan::{aligned_size, output_range};
 use bald_pe_write_prepare::{IdataSection, Prepared};
 use bald_pe_write_reloc::imports::write_import_thunk;
-use bald_pe_write_reloc::write_u32;
 
 use crate::layout::ImageLayout;
 use crate::symbols::ImportAddresses;

@@ -52,11 +52,6 @@ pub fn read32(src: &[u8], off: usize) -> u32 {
 }
 
 #[inline]
-pub fn write32(dst: &mut [u8], off: usize, v: u32) {
-    dst[off..off + 4].copy_from_slice(&v.to_le_bytes());
-}
-
-#[inline]
 pub fn read32_be(src: &[u8], off: usize) -> u32 {
     u32::from_be_bytes([src[off], src[off + 1], src[off + 2], src[off + 3]])
 }
@@ -112,11 +107,6 @@ pub unsafe fn write64_at_off(dst: &mut [u8], off: usize, v: u64) {
             .cast::<u64>()
             .write_unaligned(v.to_le())
     }
-}
-
-#[inline]
-pub fn write64(dst: &mut [u8], off: usize, v: u64) {
-    dst[off..off + 8].copy_from_slice(&v.to_le_bytes());
 }
 
 /// A relocation value cannot be represented by a signed 32-bit field.
