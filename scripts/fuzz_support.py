@@ -210,6 +210,7 @@ def run_cases(prefix, budget, seed, fuzz_one, finding_error, harness_error):
     removed only when nothing failed. Returns ``(status, cases)``: status is
     2 for a harness error, 1 for a finding, and 0 when every case passed.
     """
+    run_case = make_case_runner(finding_error, harness_error)
     rng = random.Random(seed)
     work = Path(tempfile.mkdtemp(prefix=prefix))
     failures = work / "failures"
@@ -221,21 +222,10 @@ def run_cases(prefix, budget, seed, fuzz_one, finding_error, harness_error):
             case_seed = rng.getrandbits(64)
             case = work / f"case-{cases:06d}"
             case.mkdir()
-            try:
-                fuzz_one(case, random.Random(case_seed))
-            except harness_error as exc:
-                target = failures / f"harness-{case_seed}"
-                os.replace(case, target)
-                print(f"harness error at case {cases}, seed {case_seed}: {exc}", file=sys.stderr)
-                print(f"preserved at {target}", file=sys.stderr)
-                return 2, cases
-            except finding_error as exc:
-                digest = hashlib.sha1(str(exc).encode()).hexdigest()[:12]
-                target = failures / f"finding-{case_seed}-{digest}"
-                os.replace(case, target)
-                print(f"[{cases}] finding, seed {case_seed}: {exc}", file=sys.stderr)
-                print(f"preserved at {target}", file=sys.stderr)
-                return 1, cases
+            status = run_case(case, failures, case_seed, cases,
+                              lambda: fuzz_one(case, random.Random(case_seed)))
+            if status:
+                return status, cases
             cases += 1
             shutil.rmtree(case)
     finally:
@@ -355,3 +345,16 @@ def preserve_failure(case, failures, case_seed, cases, error, *, kind=None, harn
     print(message, file=sys.stderr)
     print(f"preserved at {target}", file=sys.stderr)
     return 2 if harness else 1
+
+
+def make_case_runner(finding_error, harness_error):
+    """Bind semantic case preservation to a harness's exception types."""
+    def run_case(case, failures, seed, index, execute, *, kind=None):
+        try:
+            execute()
+        except harness_error as error:
+            return preserve_failure(case, failures, seed, index, error, kind=kind, harness=True)
+        except finding_error as error:
+            return preserve_failure(case, failures, seed, index, error, kind=kind)
+        return 0
+    return run_case

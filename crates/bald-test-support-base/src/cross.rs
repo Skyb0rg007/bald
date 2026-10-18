@@ -357,3 +357,29 @@ impl Cross {
         self.expect_in(exe, ".", want);
     }
 }
+
+pub fn compile_object(compiler: &str, source: &Path, object: &Path, flags: &[&str]) {
+    crate::elf_core::output_ok(
+        Command::new(compiler)
+            .args(flags)
+            .arg("-c")
+            .arg(source)
+            .arg("-o")
+            .arg(object),
+        "cross compile",
+    );
+}
+
+pub const EXECUTABLE_MODES: &[(&str, &[&str])] = &[
+    ("static", &["-static"]),
+    ("dynamic", &["-no-pie"]),
+    ("pie", &["-fPIE", "-pie"]),
+    ("lazy", &["-Wl,-z,lazy"]),
+    ("now", &["-fPIE", "-pie", "-Wl,-z,now"]),
+];
+pub const DSO_MODES: &[(&str, &[&str])] = &[
+    ("nopie", &["-no-pie"]),
+    ("lazy", &["-no-pie", "-Wl,-z,lazy"]),
+    ("pie", &["-fPIE", "-pie"]),
+    ("pie-lazy", &["-fPIE", "-pie", "-Wl,-z,lazy"]),
+];

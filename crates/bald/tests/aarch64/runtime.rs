@@ -1,9 +1,7 @@
 //! AArch64 ELF glibc and QEMU runtime tests.
 
 use bald_test_support_base::cross::{Cross, gnu_and_qemu, link_glibc, run_glibc};
-use bald_test_support_base::elf_core::output_ok;
 use bald_test_support_elf::aarch64::A;
-use std::process::Command;
 
 /// Link real programs against the aarch64 glibc and run them.
 ///
@@ -45,14 +43,7 @@ int main(int argc, char **argv) {
     let c = t.path("qemu.c");
     std::fs::write(&c, src).unwrap();
     let o = t.path("qemu.o");
-    output_ok(
-        Command::new(gcc)
-            .args(["-O2", "-c"])
-            .arg(&c)
-            .arg("-o")
-            .arg(&o),
-        "cross compile",
-    );
+    bald_test_support_base::cross::compile_object(gcc, &c, &o, &["-O2"]);
     let want = "ok counter=42 tls 4095 ctor=1 argv";
 
     let exe = t.path("qemu_static");

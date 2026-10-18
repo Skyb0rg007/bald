@@ -27,6 +27,7 @@ bald-output-digest = { path = "../bald-output-digest" }
 bald-sha256 = { path = "../bald-sha256" }
 
 [dev-dependencies]
+bald-test-support-base = { path = "../bald-test-support-base" }
 bald-input-patch-spans = { path = "../bald-input-patch-spans" }
 bald-code-rewrite = { path = "../bald-code-rewrite" }
 tempfile.workspace = true

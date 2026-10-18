@@ -23,19 +23,7 @@ fn indirect_search_paths_and_dynamic_tags() {
     for directory in ["good", "bad"] {
         std::fs::create_dir(root.join(directory)).unwrap();
     }
-    let compile = |name: &str, source: &str| {
-        let src = root.join(format!("{name}.c"));
-        let obj = root.join(format!("{name}.o"));
-        std::fs::write(&src, source).unwrap();
-        success(
-            Command::new("clang")
-                .args(["--target=x86_64-linux-gnu", "-fPIC", "-c"])
-                .arg(src)
-                .arg("-o")
-                .arg(&obj),
-        );
-        obj
-    };
+    let compile = |name: &str, source: &str| compile_pic(root, name, source);
     let child = compile("child", "int child(void) { return 42; }");
     let wrong = compile("wrong", "int wrong(void) { return 1; }");
     let parent = compile(
@@ -278,19 +266,7 @@ fn bstatic_refuses_a_named_shared_library() {
     }
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
-    let compile = |name: &str, source: &str| {
-        let src = root.join(format!("{name}.c"));
-        let obj = root.join(format!("{name}.o"));
-        std::fs::write(&src, source).unwrap();
-        success(
-            Command::new("clang")
-                .args(["--target=x86_64-linux-gnu", "-fPIC", "-c"])
-                .arg(src)
-                .arg("-o")
-                .arg(&obj),
-        );
-        obj
-    };
+    let compile = |name: &str, source: &str| compile_pic(root, name, source);
     let main = compile("main", "int foo(void); void _start(void) { foo(); }");
     let foo = compile("foo", "int foo(void) { return 1; }");
     let library = root.join("libfoo.so");
@@ -364,19 +340,7 @@ fn script_library_follows_bstatic_and_records_its_name() {
     let root = dir.path();
     let lib = root.join("lib");
     std::fs::create_dir(&lib).unwrap();
-    let compile = |name: &str, source: &str| {
-        let src = root.join(format!("{name}.c"));
-        let obj = root.join(format!("{name}.o"));
-        std::fs::write(&src, source).unwrap();
-        success(
-            Command::new("clang")
-                .args(["--target=x86_64-linux-gnu", "-fPIC", "-c"])
-                .arg(src)
-                .arg("-o")
-                .arg(&obj),
-        );
-        obj
-    };
+    let compile = |name: &str, source: &str| compile_pic(root, name, source);
     let main = compile("main", "int real(void); void _start(void) { real(); }");
     let real = compile("real", "int real(void) { return 1; }");
     success(
@@ -417,4 +381,18 @@ fn script_library_follows_bstatic_and_records_its_name() {
             .and_then(|line| line.split_whitespace().last());
         assert_eq!(recorded, needed, "{flags:?}: {tags}");
     }
+}
+
+fn compile_pic(root: &Path, name: &str, source: &str) -> std::path::PathBuf {
+    let src = root.join(format!("{name}.c"));
+    let obj = root.join(format!("{name}.o"));
+    std::fs::write(&src, source).unwrap();
+    success(
+        Command::new("clang")
+            .args(["--target=x86_64-linux-gnu", "-fPIC", "-c"])
+            .arg(src)
+            .arg("-o")
+            .arg(&obj),
+    );
+    obj
 }

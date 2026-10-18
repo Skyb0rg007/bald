@@ -537,17 +537,7 @@ fn gnu_style_members_with_constructors_link_in_full_when_unneeded() {
         assert_ok(&out);
         out
     };
-    let compile = |name: &str, src: &str| {
-        fs::write(t.path(&format!("{name}.c")), src).unwrap();
-        assert_ok(
-            &Command::new("clang")
-                .args(["--target=x86_64-w64-mingw32", "-O1", "-c", "-o"])
-                .arg(t.path(&format!("{name}.o")))
-                .arg(t.path(&format!("{name}.c")))
-                .output()
-                .unwrap(),
-        );
-    };
+    let compile = |name: &str, src: &str| compile_mingw(&t, name, src);
     let ctor = |name: &str, n: u32| {
         format!(
             "extern int counter;__attribute__((constructor)) static void {name}_init(void)\
@@ -608,17 +598,7 @@ fn gnu_style_strong_references_to_weak_defaults_link_in_full() {
         assert_ok(&out);
         out
     };
-    let compile = |name: &str, src: &str| {
-        fs::write(t.path(&format!("{name}.c")), src).unwrap();
-        assert_ok(
-            &Command::new("clang")
-                .args(["--target=x86_64-w64-mingw32", "-O1", "-c", "-o"])
-                .arg(t.path(&format!("{name}.o")))
-                .arg(t.path(&format!("{name}.c")))
-                .output()
-                .unwrap(),
-        );
-    };
+    let compile = |name: &str, src: &str| compile_mingw(&t, name, src);
     compile("mem", "int chosen(void) { return 7; }");
     compile(
         "wdef",
@@ -1017,4 +997,16 @@ fn exporting_members_left_unneeded_by_a_patchs_new_user_link_in_full() {
     assert_full(&link(&t, &inputs), "last user gone", "no longer");
     let exports = readobj(&["--coff-exports"], &t.path("app.exe"));
     assert!(!exports.contains("Name: g"), "{exports}");
+}
+
+fn compile_mingw(t: &P, name: &str, src: &str) {
+    fs::write(t.path(&format!("{name}.c")), src).unwrap();
+    assert_ok(
+        &Command::new("clang")
+            .args(["--target=x86_64-w64-mingw32", "-O1", "-c", "-o"])
+            .arg(t.path(&format!("{name}.o")))
+            .arg(t.path(&format!("{name}.c")))
+            .output()
+            .unwrap(),
+    );
 }

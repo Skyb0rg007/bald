@@ -54,6 +54,17 @@ impl La {
         self.t.path(name)
     }
 
+    fn link_absolute(&self, args: &[&str], input: &Path) -> Output {
+        Command::new(bald_test_support_base::bald_executable())
+            .args(["-e", "f"])
+            .args(args)
+            .arg(input)
+            .arg("-o")
+            .arg(self.path("out"))
+            .output()
+            .unwrap()
+    }
+
     fn write(&self, name: &str, text: &str) -> PathBuf {
         let p = self.path(name);
         std::fs::write(&p, text).unwrap();
@@ -1266,17 +1277,7 @@ fn pc_relative_references_to_absolute_symbols_are_refused_in_pic_output() {
         return;
     }
     let la = La::new();
-    let bald = bald_test_support_base::bald_executable();
-    let link = |args: &[&str], input: &Path| {
-        Command::new(&bald)
-            .args(["-e", "f"])
-            .args(args)
-            .arg(input)
-            .arg("-o")
-            .arg(la.path("out"))
-            .output()
-            .unwrap()
-    };
+    let link = |args: &[&str], input: &Path| la.link_absolute(args, input);
     let assemble = |name: &str, body: &str| {
         let src = la.write(
             &format!("{name}.s"),
@@ -1403,17 +1404,7 @@ fn absolute_addresses_of_movable_symbols_are_refused_in_pic_output() {
         return;
     }
     let la = La::new();
-    let bald = bald_test_support_base::bald_executable();
-    let link = |args: &[&str], input: &Path| {
-        Command::new(&bald)
-            .args(["-e", "f"])
-            .args(args)
-            .arg(input)
-            .arg("-o")
-            .arg(la.path("out"))
-            .output()
-            .unwrap()
-    };
+    let link = |args: &[&str], input: &Path| la.link_absolute(args, input);
     let assemble = |name: &str, text: &str, data: &str| {
         let src = la.write(
             &format!("{name}.s"),

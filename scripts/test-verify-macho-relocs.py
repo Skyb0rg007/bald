@@ -57,18 +57,7 @@ struct pair { const char *name; int *value; } pairs[] = {{"a", &numbers[1]}, {"b
 int sum_pairs(void) { return *pairs[0].value + *pairs[1].value + *middle; }
 """,
     "common.c": "int tentative_a; int tentative_b[32];\nint touch(void) { return tentative_a + tentative_b[3]; }\n",
-    "objects.cpp": """
-struct Base { virtual ~Base() {} virtual int get() const { return 1; } };
-struct Derived : Base { int value; explicit Derived(int v) : value(v) {} int get() const override { return value; } };
-template <typename T> T twice(T x) { return x + x; }
-static Derived global_object(4);
-int use_objects(int x) {
-    Base *b = x ? static_cast<Base *>(&global_object) : nullptr;
-    return twice(b ? b->get() : 0) + twice<long>(x);
-}
-int thrower(int x) { if (x > 3) throw x; return x; }
-int catcher(int x) { try { return thrower(x); } catch (int y) { return -y; } }
-""",
+    "objects.cpp": (Path(__file__).parent / "fixtures/link-inputs/objects.cpp").read_text() + 'int thrower(int x) { if (x > 3) throw x; return x; }\nint catcher(int x) { try { return thrower(x); } catch (int y) { return -y; } }\n',
 }
 TARGETS = {"arm64": "arm64-apple-macos11", "x86_64": "x86_64-apple-macos11"}
 OPTIONS = ([], ["-dead_strip"], ["--icf=all"], ["-O1"])

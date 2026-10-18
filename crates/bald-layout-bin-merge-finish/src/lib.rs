@@ -82,13 +82,18 @@ impl ShardLiveness {
     }
 
     #[inline]
-    fn count_owned<'a>(
+    fn count_owned<const OFFSETS: usize>(
         &self,
-        name: MergeNameId,
-        fragments: impl Iterator<Item = &'a MergeFrag>,
+        pd: &PreDedupN<'_, OFFSETS>,
+        section: usize,
+        shard: usize,
     ) -> (usize, usize) {
+        let (scan, offsets) = pd.scanned[section];
+        let fragments = pd.fragments(section);
+        let name = pd.sec_ni[section];
         let (mut owners, mut kept) = (0, 0);
-        for fragment in fragments {
+        for entry in &scan[offsets[shard] as usize..offsets[shard + 1] as usize] {
+            let fragment = fragments[entry.fi.index()];
             if fragment.owned {
                 owners += 1;
                 kept += self.contains(name, fragment.out_off) as usize;
@@ -462,20 +467,14 @@ fn gc_merge_fragments<'link, const SHARDS: usize, const OFFSETS: usize>(
             .scanned
             .par_iter()
             .enumerate()
-            .map(|(si, &(scan, offsets))| {
+            .map(|(si, _)| {
                 let name = pd_view.sec_ni[si];
                 if pd_view.representatives[si].index() != si || wholly_live_names[name.index()] {
                     return (0, 0);
                 }
-                let frags = pd_view.fragments(si);
                 let (mut owners, mut kept) = (0usize, 0usize);
                 for (sh, shard_live) in live_unique.iter().enumerate() {
-                    let (owned, live) = shard_live.count_owned(
-                        name,
-                        scan[offsets[sh] as usize..offsets[sh + 1] as usize]
-                            .iter()
-                            .map(|entry| &frags[entry.fi.index()]),
-                    );
+                    let (owned, live) = shard_live.count_owned(pd_view, si, sh);
                     owners += owned;
                     kept += live;
                 }
@@ -500,19 +499,13 @@ fn gc_merge_fragments<'link, const SHARDS: usize, const OFFSETS: usize>(
                     }
                 }
                 let (mut owners, mut kept) = (0usize, 0usize);
-                for (si, &(scan, offsets)) in pd_view.scanned.iter().enumerate() {
+                for (si, _) in pd_view.scanned.iter().enumerate() {
                     let name = pd_view.sec_ni[si];
                     if pd_view.representatives[si].index() != si || wholly_live_names[name.index()]
                     {
                         continue;
                     }
-                    let frags = pd_view.fragments(si);
-                    let (owned, live) = shard_live.count_owned(
-                        name,
-                        scan[offsets[sh] as usize..offsets[sh + 1] as usize]
-                            .iter()
-                            .map(|entry| &frags[entry.fi.index()]),
-                    );
+                    let (owned, live) = shard_live.count_owned(pd_view, si, sh);
                     owners += owned;
                     kept += live;
                 }

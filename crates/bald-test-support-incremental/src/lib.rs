@@ -89,3 +89,27 @@ pub fn compile_asm(dir: &Path, triple: &str, name: &str, source: &str) {
         &format!("{name}.o"),
     ]));
 }
+
+pub fn constant_return_value(mut address: u64, arm: bool, read: impl Fn(u64) -> Vec<u8>) -> u32 {
+    for _ in 0..8 {
+        let code = read(address);
+        if arm {
+            let word = u32::from_le_bytes(code[..4].try_into().unwrap());
+            if word & 0xfc000000 == 0x14000000 {
+                address = address.wrapping_add_signed(i64::from((word << 6) as i32 >> 4));
+                continue;
+            }
+            assert_eq!(word & 0xffe0001f, 0x52800000);
+            return (word >> 5) & 0xffff;
+        }
+        if code[0] == 0xe9 {
+            address = address.wrapping_add_signed(
+                5 + i64::from(i32::from_le_bytes(code[1..5].try_into().unwrap())),
+            );
+            continue;
+        }
+        assert_eq!(code[0], 0xb8);
+        return u32::from_le_bytes(code[1..5].try_into().unwrap());
+    }
+    panic!("cyclic entry thunk")
+}

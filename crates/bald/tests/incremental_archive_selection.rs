@@ -169,7 +169,7 @@ impl Project {
         (image, String::from_utf8(output.stderr).unwrap())
     }
     fn value(&self, image: &Path) -> u32 {
-        let mut address = if self.macho {
+        let address = if self.macho {
             sym_addr(image, "_foo")
         } else {
             readobj(&["--coff-exports"], image)
@@ -183,31 +183,17 @@ impl Project {
                 .unwrap()
         };
         let data = std::fs::read(image).unwrap();
-        for _ in 0..8 {
-            let code = if self.macho {
-                read_at_vmaddr(&data, address, 8).unwrap().to_vec()
-            } else {
-                read_at_rva(image, address, 8)
-            };
-            if self.arch == "arm64" || self.arch == "aarch64" {
-                let word = u32::from_le_bytes(code[..4].try_into().unwrap());
-                if word & 0xfc000000 == 0x14000000 {
-                    address = address.wrapping_add_signed(i64::from((word << 6) as i32 >> 4));
-                    continue;
+        bald_test_support_incremental::constant_return_value(
+            address,
+            self.arch == "arm64" || self.arch == "aarch64",
+            |address| {
+                if self.macho {
+                    read_at_vmaddr(&data, address, 8).unwrap().to_vec()
+                } else {
+                    read_at_rva(image, address, 8)
                 }
-                assert_eq!(word & 0xffe0001f, 0x52800000);
-                return (word >> 5) & 0xffff;
-            }
-            if code[0] == 0xe9 {
-                address = address.wrapping_add_signed(
-                    5 + i64::from(i32::from_le_bytes(code[1..5].try_into().unwrap())),
-                );
-                continue;
-            }
-            assert_eq!(code[0], 0xb8);
-            return u32::from_le_bytes(code[1..5].try_into().unwrap());
-        }
-        panic!("cyclic entry thunk")
+            },
+        )
     }
     fn agrees(&self, all: bool, expected: u32) -> String {
         let (cached, log) = self.link(false, all);

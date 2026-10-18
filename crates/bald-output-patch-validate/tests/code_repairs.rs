@@ -7,17 +7,8 @@ use bald_output_patch_validate::{ValidatedPatchOperation, validate_patch_plan};
 fn image(big: bool) -> Vec<u8> {
     let mut bytes = vec![0; 0x220];
     bytes[..7].copy_from_slice(&[0x7f, b'E', b'L', b'F', 2, if big { 2 } else { 1 }, 1]);
-    let mut put = |at: usize, width: usize, value: u64| {
-        let value = if big {
-            value.to_be_bytes()
-        } else {
-            value.to_le_bytes()
-        };
-        bytes[at..at + width].copy_from_slice(if big {
-            &value[8 - width..]
-        } else {
-            &value[..width]
-        });
+    let mut put = |at, width, value| {
+        bald_test_support_base::bytes::write_word(&mut bytes, at, width, value, big)
     };
     put(18, 2, if big { 183 } else { 62 });
     put(40, 8, 64);
@@ -47,17 +38,8 @@ fn transplant(map: &[u8], originals: &[FieldWrite], reloc: PatchReloc) -> Vec<u8
     let names_offset = map.len();
     map.extend(names);
     let big = map[5] == 2;
-    let mut put = |at: usize, width: usize, value: u64| {
-        let bytes = if big {
-            value.to_be_bytes()
-        } else {
-            value.to_le_bytes()
-        };
-        map[at..at + width].copy_from_slice(if big {
-            &bytes[8 - width..]
-        } else {
-            &bytes[..width]
-        });
+    let mut put = |at, width, value| {
+        bald_test_support_base::bytes::write_word(&mut map, at, width, value, big)
     };
     put(60, 2, 3);
     put(62, 2, 2);

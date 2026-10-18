@@ -336,18 +336,8 @@ fn fifos_beside_the_cache_hold_no_relink_state() {
                 .stderr(std::process::Stdio::null())
                 .spawn()
                 .unwrap();
-            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
-            let status = loop {
-                if let Some(status) = child.try_wait().unwrap() {
-                    break Some(status);
-                }
-                if std::time::Instant::now() > deadline {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    break None;
-                }
-                std::thread::sleep(std::time::Duration::from_millis(20));
-            };
+            let status =
+                bald_test_support_base::wait_child(&mut child, std::time::Duration::from_secs(60));
             assert!(
                 status.is_some_and(|status| status.success()),
                 "{attempt} link with a FIFO at {suffix}: {status:?}"
@@ -2024,12 +2014,7 @@ fn re_placed_objects_may_add_imports() {
     ) else {
         return;
     };
-    let entry = cv(
-        &t,
-        "entry.c",
-        "unsigned long GetTickCount(void);int helper(void);\
-         int entry(void){return helper()+(int)(GetTickCount()&0);}",
-    );
+    let entry = import_entry(&t);
     let helper = |body: &str| cv(&t, "helper.c", body);
     let extra = [
         entry.to_str().unwrap(),
@@ -2134,12 +2119,7 @@ fn re_placed_imports_get_the_thunk_records_of_a_fresh_link() {
     ) else {
         return;
     };
-    let entry = cv(
-        &t,
-        "entry.c",
-        "unsigned long GetTickCount(void);int helper(void);\
-         int entry(void){return helper()+(int)(GetTickCount()&0);}",
-    );
+    let entry = import_entry(&t);
     let helper = |body: &str| cv(&t, "helper.c", body);
     let extra = [
         entry.to_str().unwrap(),
@@ -3859,4 +3839,13 @@ fn missing_nonmap_artifacts_replay_the_current_generation_after_pdb_patches() {
         read(&t, "app.pdb") == pdb,
         "recovery differs from scratch PDB"
     );
+}
+
+fn import_entry(t: &P) -> PathBuf {
+    cv(
+        t,
+        "entry.c",
+        "unsigned long GetTickCount(void);int helper(void);\
+         int entry(void){return helper()+(int)(GetTickCount()&0);}",
+    )
 }

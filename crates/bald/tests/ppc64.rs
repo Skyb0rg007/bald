@@ -604,20 +604,13 @@ fn register_save_and_restore_routines_are_provided_on_demand() {
     let Some(p) = setup() else { return };
     let src = p.write(
         "savres.c",
-        r#"
+        concat!(
+            r#"
 #include <stdio.h>
 extern void maybe_missing(void) __attribute__((weak));
-__attribute__((noinline)) long churn(long *v, int n) {
-    long a = 1, b = 2, c = 3, d = 4, e = 5, f = 6, g = 7, h = 8, i = 9, j = 10;
-    long k = 11, l = 12, m = 13, o = 14, p = 15, q = 16, r = 17, s = 18;
-    for (int t = 0; t < n; t++) {
-        a += v[t] * b; b ^= c + v[t]; c += d * a; d -= e; e += f ^ g; f += h;
-        g ^= i + a; h += j * b; i -= k; j += l; k ^= m; l += o; m -= p; o += q;
-        p ^= r; q += s; r -= a; s += b;
-        printf("");
-    }
-    return a + b + c + d + e + f + g + h + i + j + k + l + m + o + p + q + r + s;
-}
+"#,
+            include_str!("fixtures/glibc/ppc64_churn.c"),
+            r#"
 int main(void) {
     long v[4] = {1, 2, 3, 4};
     if (maybe_missing)
@@ -625,7 +618,8 @@ int main(void) {
     printf("savres %ld\n", churn(v, 4));
     return 0;
 }
-"#,
+"#
+        ),
     );
     for (out, flags) in [
         ("savres", &["-Os", "-Wno-format-zero-length"][..]),
@@ -1077,31 +1071,12 @@ fn static_pie_relocates_itself_and_emit_relocs_keeps_relocations() {
     assert!(tool(readelf(), &["-rW"], &exe).contains("R_PPC64_TOC16_HA"));
 }
 
-const SPIE: &str = r#"
+const SPIE: &str = concat!(
+    r#"
 /* A freestanding static PIE that relocates itself, as glibc's rcrt1.o would. */
-typedef unsigned long u64;
-typedef struct { long tag; u64 val; } Dyn;
-typedef struct { u64 offset, info; long addend; } Rela;
-
-extern const Dyn _DYNAMIC[] __attribute__((visibility("hidden")));
-extern const char __ehdr_start[] __attribute__((visibility("hidden")));
-
-static long sys_write(long fd, const void *buf, u64 len) {
-    register long r0 __asm__("r0") = 4;
-    register long r3 __asm__("r3") = fd;
-    register long r4 __asm__("r4") = (long)buf;
-    register long r5 __asm__("r5") = (long)len;
-    __asm__ volatile("sc" : "+r"(r0), "+r"(r3), "+r"(r4), "+r"(r5) : : "memory", "cr0", "r6",
-                     "r7", "r8", "r9", "r10", "r11", "r12");
-    return r3;
-}
-
-static void sys_exit(long code) {
-    register long r0 __asm__("r0") = 1;
-    register long r3 __asm__("r3") = code;
-    __asm__ volatile("sc" : : "r"(r0), "r"(r3));
-    __builtin_unreachable();
-}
+"#,
+    include_str!("fixtures/glibc/ppc64_pie_syscalls.inc"),
+    r#"
 
 static int answer(void) { return 42; }
 static const char message[] = "static-pie ok\n";
@@ -1110,21 +1085,9 @@ int (*const table[])(void) = {answer};
 const char *const text = message;
 
 __attribute__((used)) void _start_c(void) {
-    u64 base = (u64)__ehdr_start;
-    const Rela *rela = 0;
-    u64 size = 0;
-    for (const Dyn *d = _DYNAMIC; d->tag; d++) {
-        if (d->tag == 7) rela = (const Rela *)(base + d->val);
-        if (d->tag == 8) size = d->val;
-    }
-    for (u64 i = 0; rela && i < size / sizeof(Rela); i++)
-        if ((rela[i].info & 0xffffffff) == 22)
-            *(u64 *)(base + rela[i].offset) = base + rela[i].addend;
-    const char *s = text;
-    u64 n = 0;
-    while (s[n]) n++;
-    sys_write(1, s, n);
-    sys_exit(table[0]() == 42 ? 0 : 1);
+"#,
+    include_str!("fixtures/glibc/ppc64_pie_body.inc"),
+    r#"
 }
 
 /* The kernel enters with r12 = the entry address: set r2 from it. */
@@ -1132,7 +1095,8 @@ __asm__(".text\n.globl _start\n.type _start,@function\n_start:\n"
         " addis 2,12,.TOC.-_start@ha\n addi 2,2,.TOC.-_start@l\n"
         " .localentry _start,.-_start\n"
         " li 0,0\n stdu 1,-64(1)\n bl _start_c\n nop\n");
-"#;
+"#
+);
 
 /// A PC- or TOC-relative reference or a call bound to an absolute symbol
 /// cannot be carried out in a PIE or a shared library (it would land at the

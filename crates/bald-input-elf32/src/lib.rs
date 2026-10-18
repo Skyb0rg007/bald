@@ -526,8 +526,7 @@ fn swap_verbatim_table(bytes: &mut [u8], sh_type: u32, flags: u32) {
 mod tests {
     use super::*;
 
-    #[test]
-    fn rejects_huge_extended_section_count_before_allocating() {
+    fn header_with_section_zero() -> Vec<u8> {
         let mut data = vec![0u8; 52 + 40];
         data[..7].copy_from_slice(b"\x7fELF\x01\x01\x01");
         data[20..24].copy_from_slice(&1u32.to_le_bytes());
@@ -536,6 +535,12 @@ mod tests {
         data[18..20].copy_from_slice(&EM_386.to_le_bytes());
         data[32..36].copy_from_slice(&(52u32).to_le_bytes());
         data[46..48].copy_from_slice(&(40u16).to_le_bytes());
+        data
+    }
+
+    #[test]
+    fn rejects_huge_extended_section_count_before_allocating() {
+        let mut data = header_with_section_zero();
         // e_shnum == 0 selects section zero's sh_size as the real count.
         data[52 + 20..52 + 24].copy_from_slice(&u32::MAX.to_le_bytes());
         let storage = LinkStorage::new();
@@ -645,14 +650,7 @@ mod tests {
 
     #[test]
     fn large_section_alignment_does_not_expand_transcoded_storage() {
-        let mut data = vec![0u8; 52 + 40];
-        data[..7].copy_from_slice(b"\x7fELF\x01\x01\x01");
-        data[20..24].copy_from_slice(&1u32.to_le_bytes());
-        data[40..42].copy_from_slice(&52u16.to_le_bytes());
-        data[16..18].copy_from_slice(&ET_REL.to_le_bytes());
-        data[18..20].copy_from_slice(&EM_386.to_le_bytes());
-        data[32..36].copy_from_slice(&(52u32).to_le_bytes());
-        data[46..48].copy_from_slice(&(40u16).to_le_bytes());
+        let mut data = header_with_section_zero();
         data[48..50].copy_from_slice(&(1u16).to_le_bytes());
         // An attacker-controlled alignment must not pad the internal image.
         data[52 + 32..52 + 36].copy_from_slice(&(1u32 << 20).to_le_bytes());

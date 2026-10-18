@@ -61,13 +61,7 @@ fn glibc_c_programs_run_static_dynamic_and_pie() {
             && error.contains("relocation R_SH_DIR32 cannot be used against symbol `main'"),
         "{error}"
     );
-    for (exe, flags) in [
-        ("static", &["-static"][..]),
-        ("dynamic", &["-no-pie"][..]),
-        ("pie", &["-fPIE", "-pie"][..]),
-        ("lazy", &["-Wl,-z,lazy"][..]),
-        ("now", &["-fPIE", "-pie", "-Wl,-z,now"][..]),
-    ] {
+    for &(exe, flags) in bald_test_support_base::cross::EXECUTABLE_MODES {
         let mut args = vec!["-O2", "-o", exe, "hello.c"];
         args.extend_from_slice(flags);
         t.cc(&args);
@@ -125,14 +119,8 @@ fn shared_libraries_copy_relocations_and_unwinding() {
         t.dynamic_relocations("gnu/libsh.so", "R_SH_")
     );
     let want = "ok 7 100 8\n";
-    for (exe, flags) in [
-        // Copy relocations and canonical PLT entries for fp/dp.
-        ("nopie", &["-no-pie"][..]),
-        ("lazy", &["-no-pie", "-Wl,-z,lazy"][..]),
-        // An SH-4 PIE's PLT needs r12, so addresses are symbolic relocations.
-        ("pie", &["-fPIE", "-pie"][..]),
-        ("pie-lazy", &["-fPIE", "-pie", "-Wl,-z,lazy"][..]),
-    ] {
+    // Cover copy relocations, canonical PLT entries, and eager/lazy binding.
+    for &(exe, flags) in bald_test_support_base::cross::DSO_MODES {
         let mut args = vec!["-O2", "-fexceptions", "-pthread", "-o", exe, "main.c"];
         args.extend_from_slice(flags);
         args.extend_from_slice(&["-Lbald", "-lsh"]);
@@ -176,12 +164,7 @@ fn every_tls_model_matches_gnu_ld() {
             ("pic", &["-fPIC"][..]),
             ("static", &["-static"][..]),
         ] {
-            let exe = format!("{model}-{kind}");
-            let model_flag = format!("-ftls-model={model}");
-            let mut args = vec!["-O2", model_flag.as_str(), "-o", exe.as_str(), "tls.c"];
-            args.extend_from_slice(flags);
-            t.cc(&args);
-            t.expect(&exe, "tls 23 1\n");
+            bald_test_support_elf::cross_cases::tls_model(&t, model, kind, flags);
         }
     }
     // An executable keeps general-dynamic accesses (mold relaxes nothing on
@@ -329,16 +312,7 @@ fn pc_relative_references_to_absolute_symbols_are_refused_in_pic_output() {
     ] {
         source(name, word);
         let object = format!("{name}.o");
-        for kind in ["-pie", "-shared"] {
-            let refused = t.bald(&[kind, "-e", "f", &object, "-o", "out"]);
-            let stderr = String::from_utf8_lossy(&refused.stderr);
-            assert!(
-                !refused.status.success()
-                    && stderr.contains(&format!("{rtype} cannot refer to absolute symbol `abs1`")),
-                "{name} {kind}: {stderr}"
-            );
-        }
-        t.bald_ok(&["-e", "f", &object, "-o", "fixed"]);
+        bald_test_support_elf::cross_cases::absolute_pic_refusal(&t, name, &object, rtype);
     }
     source("got", ".long abs1@GOT");
     t.bald_ok(&["-pie", "-e", "f", "got.o", "-o", "got"]);
@@ -368,11 +342,7 @@ fn pc_relative_references_to_preemptible_symbols_are_refused_in_shared_libraries
     let Some(t) = setup() else {
         return;
     };
-    let assemble = |src: &Path| {
-        let obj = src.with_extension("o");
-        t.tool("as", &[src.to_str().unwrap(), "-o", obj.to_str().unwrap()]);
-        obj
-    };
+    let assemble = |src: &Path| bald_test_support_elf::cross_cases::assemble(&t, src);
     let target = Target {
         header: "",
         ret: "rts\nnop",

@@ -2,6 +2,7 @@
 
 use bald_test_support_base::bald_executable;
 use bald_test_support_lld::fuse_ld_lld;
+use bald_test_support_pe::pe::gcc_bald_command;
 use bald_test_support_pe::pe::{P, header_field, hex, pe_command, readobj, run, tools};
 use std::{
     path::{Path, PathBuf},
@@ -489,29 +490,6 @@ fn mingw_gcc_dll_links_like_gnu_ld() {
 /// Run `gcc`'s own link line for `args` in `dir`, with bald as the linker.
 fn gcc_link_with_bald(gcc: &str, dir: &Path, args: &[&str]) {
     run(&mut gcc_bald_command(gcc, dir, args));
-}
-
-/// `gcc`'s own link line for `args` in `dir`, with bald as the linker.
-fn gcc_bald_command(gcc: &str, dir: &Path, args: &[&str]) -> Command {
-    let out = Command::new(gcc)
-        .current_dir(dir)
-        .arg("-###")
-        .args(args)
-        .output()
-        .unwrap();
-    let text = String::from_utf8_lossy(&out.stderr);
-    let line = text
-        .lines()
-        .find(|l| l.contains("collect2"))
-        .expect("gcc -### shows the link line");
-    let words: Vec<&str> = line
-        .split_whitespace()
-        .map(|w| w.trim_matches('"'))
-        .filter(|w| !w.starts_with("-plugin") && !w.ends_with("liblto_plugin.so"))
-        .collect();
-    let mut command = Command::new(bald_executable());
-    command.current_dir(dir).args(&words[1..]);
-    command
 }
 
 #[test]

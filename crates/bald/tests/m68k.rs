@@ -37,17 +37,10 @@ fn dynamic_relocations(t: &Cross, name: &str) -> Vec<String> {
 /// A shared object's non-local dynamic symbols as sorted (type, binding,
 /// name) triples.
 fn dynamic_symbols(t: &Cross, name: &str) -> Vec<String> {
-    let mut out: Vec<String> = t
-        .readelf(&["--dyn-syms"], name)
-        .lines()
-        .filter_map(|line| {
-            let w: Vec<&str> = line.split_whitespace().collect();
-            (w.len() >= 8 && w[0].ends_with(':') && w[4] != "LOCAL")
-                .then(|| format!("{} {} {}", w[3], w[4], w[7]))
-        })
-        .collect();
-    out.sort();
-    out
+    bald_test_support_elf::elf_metadata::dynamic_symbols(
+        &t.readelf(&["--dyn-syms"], name),
+        str::to_string,
+    )
 }
 
 /// The program header types, in order, and PT_TLS's sizes and alignment.
@@ -86,13 +79,7 @@ fn glibc_c_programs_run_static_dynamic_and_pie() {
         return;
     };
     t.write("hello.c", &hello());
-    for (exe, flags) in [
-        ("static", &["-static"][..]),
-        ("dynamic", &["-no-pie"][..]),
-        ("pie", &["-fPIE", "-pie"][..]),
-        ("lazy", &["-Wl,-z,lazy"][..]),
-        ("now", &["-fPIE", "-pie", "-Wl,-z,now"][..]),
-    ] {
+    for &(exe, flags) in bald_test_support_base::cross::EXECUTABLE_MODES {
         let mut args = vec!["-O2", "-o", exe, "hello.c"];
         args.extend_from_slice(flags);
         t.cc(&args);
@@ -185,13 +172,8 @@ fn shared_libraries_match_gnu_ld_and_mold_and_unwind() {
         assert_eq!(dynamic_symbols(&t, bald_lib), dynamic_symbols(&t, gnu_lib));
         assert_eq!(segments(&t, bald_lib).1, segments(&t, gnu_lib).1, "PT_TLS");
         let want = "ok 7 100 8\n";
-        for (exe, flags) in [
-            // Copy relocations and canonical PLT entries for fp/dp.
-            ("nopie", &["-no-pie"][..]),
-            ("lazy", &["-no-pie", "-Wl,-z,lazy"][..]),
-            ("pie", &["-fPIE", "-pie"][..]),
-            ("pie-lazy", &["-fPIE", "-pie", "-Wl,-z,lazy"][..]),
-        ] {
+        // Cover copy relocations, canonical PLT entries, and eager/lazy binding.
+        for &(exe, flags) in bald_test_support_base::cross::DSO_MODES {
             let mut args = vec!["-O2", "-fexceptions", "-pthread", "-o", exe, "main.c"];
             args.extend_from_slice(flags);
             args.extend_from_slice(&["-Lbald", "-lm6"]);
@@ -269,12 +251,7 @@ fn every_tls_model_runs_everywhere() {
             ("small-pic", &["-fpic"][..]),
             ("static", &["-static"][..]),
         ] {
-            let exe = format!("{model}-{kind}");
-            let model_flag = format!("-ftls-model={model}");
-            let mut args = vec!["-O2", model_flag.as_str(), "-o", exe.as_str(), "tls.c"];
-            args.extend_from_slice(flags);
-            t.cc(&args);
-            t.expect(&exe, "tls 23 1\n");
+            bald_test_support_elf::cross_cases::tls_model(&t, model, kind, flags);
         }
     }
     // Nothing is relaxed on m68k: an executable keeps general-dynamic

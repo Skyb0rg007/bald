@@ -18,7 +18,7 @@ import sys
 import tempfile
 import time
 
-from fuzz_support import make_argument_parser, make_success_checker, preserve_failure, semantic_tools_available, write_text as write
+from fuzz_support import make_argument_parser, make_success_checker, make_case_runner, semantic_tools_available, write_text as write
 
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -530,6 +530,8 @@ def fuzz_linker_script(case, fixtures, bald, rng):
 parse_args = make_argument_parser(DEFAULT_BALD, __doc__)
 
 
+run_case = make_case_runner(Finding, HarnessError)
+
 def main():
     budget, seed, bald = parse_args(sys.argv)
     if not semantic_tools_available("semantic text", bald, ("cc", "ar", "ld", "nm", "readelf")):
@@ -550,15 +552,11 @@ def main():
             kind = "version" if cases % 2 == 0 else "input"
             case = work / f"case-{cases:06d}"
             case.mkdir()
-            try:
-                if kind == "version":
-                    fuzz_version(case, fixtures, bald, case_rng)
-                else:
-                    fuzz_linker_script(case, fixtures, bald, case_rng)
-            except HarnessError as exc:
-                return preserve_failure(case, failures, case_seed, cases, exc, kind=kind, harness=True)
-            except Finding as exc:
-                return preserve_failure(case, failures, case_seed, cases, exc, kind=kind)
+            fuzz = fuzz_version if kind == "version" else fuzz_linker_script
+            status = run_case(case, failures, case_seed, cases,
+                              lambda: fuzz(case, fixtures, bald, case_rng), kind=kind)
+            if status:
+                return status
             counts[kind] += 1
             cases += 1
             shutil.rmtree(case)

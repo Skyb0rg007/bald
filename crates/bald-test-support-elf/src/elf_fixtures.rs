@@ -96,3 +96,9 @@ pub fn text_size(exe: &Path) -> u64 {
     }
     panic!("no .text in readelf output");
 }
+
+pub const IFUNC_DEF_SRC: &str = r#"
+static int real(int x){ return x + 100; }
+static int (*resolve(void))(int) { return real; }
+int myfn(int) __attribute__((ifunc("resolve")));
+"#;

@@ -76,23 +76,7 @@ fn run_emulated(qemu: &str, sysroot: &str, exe: &Path, lib_dir: &Path) -> Output
 /// table, the personality routine, and the `.gcc_except_table` LSDA (whose
 /// typeinfo/personality pointers, on a PIE, resolve through `DW.ref.*` data
 /// slots that need symbolic dynamic relocations against libstdc++).
-pub const EXC_CPP: &str = r#"
-#include <cstdio>
-#include <stdexcept>
-struct MyErr { int code; };
-int deep(int n){ if(n==0) throw std::runtime_error("boom"); return deep(n-1); }
-int level(int n){ if(n==2) throw MyErr{42}; return level(n+1); }
-int main(){
-    int score = 0;
-    try { deep(5); } catch(const std::exception& e){ if(std::string(e.what())=="boom") score++; }
-    try { level(0); } catch(const MyErr& e){ if(e.code==42) score++; }
-    try { throw std::runtime_error("rt"); }
-    catch(const std::logic_error&){ }
-    catch(const std::runtime_error&){ score++; }
-    printf("score=%d\n", score);
-    return score==3 ? 0 : 1;
-}
-"#;
+pub const EXC_CPP: &str = include_str!("fixtures/exc_cpp.cpp");
 
 /// Cross-compile EXC_CPP with `<prefix>g++` using bald as `ld`, then run the
 /// PIE under qemu-user. Skips cleanly when the cross toolchain or emulator is
@@ -135,32 +119,9 @@ pub fn cross_cxx_exceptions(prefix: &str, qemu: &str, sysroot: &str) {
 /// what this exercises: the vtable is a preemptible vague-linkage export, so
 /// its own GOT slot (the constructor loads the vtable address through it) needs
 /// a GLOB_DAT — a locally-defined-but-preemptible symbol, not a plain import.
-const DSO_LIB_CPP: &str = r#"
-#include <stdexcept>
-struct Base { virtual ~Base(){} virtual int who(){ return 0; } };
-struct Derived : Base { int v = 7; int who() override { return 1; } };
-Base* make(){ return new Derived(); }
-void do_throw(){ throw std::runtime_error("from-lib"); }
-"#;
+pub const DSO_LIB_CPP: &str = include_str!("fixtures/dso_lib_cpp.cpp");
 
-const DSO_MAIN_CPP: &str = r#"
-#include <cstdio>
-#include <stdexcept>
-struct Base { virtual ~Base(){} virtual int who(){ return 0; } };
-struct Derived : Base { int v = 7; int who() override { return 1; } };
-extern Base* make();
-extern void do_throw();
-int main(){
-    int score = 0;
-    Base* b = make();
-    if (b->who() == 1) score++;
-    if (Derived* d = dynamic_cast<Derived*>(b)) { if (d->v == 7) score++; }
-    delete b;
-    try { do_throw(); } catch (const std::exception& e){ if (std::string(e.what())=="from-lib") score++; }
-    printf("score=%d\n", score);
-    return score == 3 ? 0 : 1;
-}
-"#;
+pub const DSO_MAIN_CPP: &str = include_str!("fixtures/dso_main_cpp.cpp");
 
 /// Build a C++ shared library and an executable that uses its polymorphic type
 /// across the DSO boundary, both linked by bald, then run under an emulator
@@ -489,4 +450,35 @@ pub fn protected_function_pointer_in_writable_data(prefix: &str, qemu: &str, sys
             "{prefix}: {refused:?}"
         );
     }
+}
+
+pub fn local_dynamic_external_refused(t: &bald_test_support_base::cross::Cross, rtype: &str) {
+    t.write("def.c", "__thread int c = 100;\n");
+    t.write(
+        "ld.c",
+        "extern __thread int c;\nint get(void) { return c; }\n",
+    );
+    t.cc(&["-O2", "-fPIC", "-c", "def.c", "-o", "def.o"]);
+    t.cc(&[
+        "-O2",
+        "-fPIC",
+        "-ftls-model=local-dynamic",
+        "-c",
+        "ld.c",
+        "-o",
+        "ld.o",
+    ]);
+    t.bald_ok(&["-shared", "def.o", "-o", "libdef.so"]);
+    // A library may name an import, as GNU ld lets it.
+    t.bald_ok(&["-shared", "ld.o", "-o", "libld.so"]);
+    let refused = t.bald(&["-e", "get", "ld.o", "libdef.so", "-o", "exe"]);
+    let stderr = String::from_utf8_lossy(&refused.stderr);
+    assert!(
+        !refused.status.success()
+            && stderr.contains(&format!(
+                "unresolvable {rtype} relocation against symbol `c`"
+            )),
+        "{stderr}"
+    );
+    t.bald_ok(&["-shared", "ld.o", "def.o", "-o", "libboth.so"]);
 }

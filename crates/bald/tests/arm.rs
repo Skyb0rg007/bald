@@ -11,6 +11,7 @@
 use bald_test_support_base::cross::{Cross, Ld};
 use bald_test_support_base::elf_tools;
 use bald_test_support_base::elf_tools::sym_addr;
+use bald_test_support_dynamic::elf_cross_dynamic::EXC_CPP as EXCEPTIONS;
 use bald_test_support_dynamic::elf_cross_dynamic::{
     cross_cxx_exceptions, cross_dso_polymorphism, interpose_intra_dso_call,
     nopie_dynamic_lazy_binding,
@@ -31,25 +32,6 @@ fn setup() -> Option<Cross> {
 
 const HELLO: &str =
     "#include <stdio.h>\nint main(void){ printf(\"arm ok %d\\n\", 42); return 0; }\n";
-
-const EXCEPTIONS: &str = r#"
-#include <cstdio>
-#include <stdexcept>
-#include <string>
-struct MyErr { int code; };
-int deep(int n){ if(n==0) throw std::runtime_error("boom"); return deep(n-1); }
-int level(int n){ if(n==2) throw MyErr{42}; return level(n+1); }
-int main(){
-    int score = 0;
-    try { deep(5); } catch(const std::exception& e){ if(std::string(e.what())=="boom") score++; }
-    try { level(0); } catch(const MyErr& e){ if(e.code==42) score++; }
-    try { throw std::runtime_error("rt"); }
-    catch(const std::logic_error&){ }
-    catch(const std::runtime_error&){ score++; }
-    printf("score=%d\n", score);
-    return score==3 ? 0 : 1;
-}
-"#;
 
 #[test]
 fn glibc_c_programs_run_static_dynamic_and_pie() {
@@ -1564,16 +1546,7 @@ fn pc_relative_references_to_absolute_symbols_are_refused_in_pic_output() {
     ] {
         source(name, body);
         let object = format!("{name}.o");
-        for kind in ["-pie", "-shared"] {
-            let refused = t.bald(&[kind, "-e", "f", &object, "-o", "out"]);
-            let stderr = String::from_utf8_lossy(&refused.stderr);
-            assert!(
-                !refused.status.success()
-                    && stderr.contains(&format!("{rtype} cannot refer to absolute symbol `abs1`")),
-                "{name} {kind}: {stderr}"
-            );
-        }
-        t.bald_ok(&["-e", "f", &object, "-o", "fixed"]);
+        bald_test_support_elf::cross_cases::absolute_pic_refusal(&t, name, &object, rtype);
     }
     source("got", ".word abs1(GOT_PREL)");
     t.bald_ok(&["-pie", "-e", "f", "got.o", "-o", "got"]);
@@ -1603,11 +1576,7 @@ fn pc_relative_references_to_preemptible_symbols_are_refused_in_shared_libraries
     let Some(t) = setup() else {
         return;
     };
-    let assemble = |src: &Path| {
-        let obj = src.with_extension("o");
-        t.tool("as", &[src.to_str().unwrap(), "-o", obj.to_str().unwrap()]);
-        obj
-    };
+    let assemble = |src: &Path| bald_test_support_elf::cross_cases::assemble(&t, src);
     let target = Target {
         header: ".syntax unified",
         ret: "bx lr",

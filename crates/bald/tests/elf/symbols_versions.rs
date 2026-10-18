@@ -2197,20 +2197,7 @@ fn references_in_a_group_extract_one_provider_of_a_name() {
         callees.push_str(" ret\n");
         let callees = t.obj("callees.s", &callees, &[]);
         t.archive("libg.a", &[&callees], "rcs");
-        let gnu = t.path("gnu.out");
-        output_ok(
-            Command::new("ld")
-                .args(["-static", "-o"])
-                .arg(&gnu)
-                .args(&t.objects),
-            "ld",
-        );
-        let (exe, out) = t.link(&["-static"]);
-        assert!(
-            out.status.success(),
-            "{}",
-            String::from_utf8_lossy(&out.stderr)
-        );
+        let (gnu, exe) = static_reference_pair(&t);
         // liba.a's member, extracted first, defines foo for both.
         assert_eq!(run(&gnu).status.code(), Some(11));
         assert_eq!(run(&exe).status.code(), Some(11), "{count} references");
@@ -2455,18 +2442,7 @@ fn a_name_another_extraction_defined_first_extracts_nothing() {
         return;
     }
     let main = " call a\n call c\n";
-    let a = ".text\n.globl a\na:\n jmp b\n";
-    let c = ".text\n.globl c\nc:\n jmp x\n";
-    let x = |bind: &str, value: u8| format!(".text\n{bind} x\nx:\n mov ${value}, %eax\n ret\n");
-    for bind in [".weak", ".globl"] {
-        let first = x(bind, 1);
-        let b = format!(".text\n.globl b\nb:\n ret\n{}", x(bind, 2));
-        let archives: [(&str, &[&str]); 1] = [("lib0.a", &[&first, a, &b, c])];
-        for count in [0, 300] {
-            let codes = gnu_and_bald_exit_codes(main, &archives, false, count);
-            assert_eq!(codes, (Some(2), Some(2)), "{bind} {count} references");
-        }
-    }
+    check_in_sweep_providers(main);
 }
 
 /// A member extracted in the middle of a sweep makes a name undefined that
@@ -2505,18 +2481,7 @@ fn a_name_defined_earlier_in_the_sweep_extracts_nothing() {
         return;
     }
     let main = " call c\n call a\n";
-    let a = ".text\n.globl a\na:\n jmp b\n";
-    let c = ".text\n.globl c\nc:\n jmp x\n";
-    let x = |bind: &str, value: u8| format!(".text\n{bind} x\nx:\n mov ${value}, %eax\n ret\n");
-    for bind in [".weak", ".globl"] {
-        let first = x(bind, 1);
-        let b = format!(".text\n.globl b\nb:\n ret\n{}", x(bind, 2));
-        let archives: [(&str, &[&str]); 1] = [("lib0.a", &[&first, a, &b, c])];
-        for count in [0, 300] {
-            let codes = gnu_and_bald_exit_codes(main, &archives, false, count);
-            assert_eq!(codes, (Some(2), Some(2)), "{bind} {count} references");
-        }
-    }
+    check_in_sweep_providers(main);
 }
 
 /// The first member to define `x` is pulled in by `u`, which a member
@@ -2680,20 +2645,7 @@ fn a_provider_extracted_for_one_name_settles_its_other_names() {
         callees.push_str(" ret\n");
         let callees = t.obj("callees.s", &callees, &[]);
         t.archive("libg.a", &[&callees], "rcs");
-        let gnu = t.path("gnu.out");
-        output_ok(
-            Command::new("ld")
-                .args(["-static", "-o"])
-                .arg(&gnu)
-                .args(&t.objects),
-            "ld",
-        );
-        let (exe, out) = t.link(&["-static"]);
-        assert!(
-            out.status.success(),
-            "{}",
-            String::from_utf8_lossy(&out.stderr)
-        );
+        let (gnu, exe) = static_reference_pair(&t);
         // libx1.a's member defines both: 1 + 10 * 2.
         assert_eq!(run(&gnu).status.code(), Some(21));
         assert_eq!(run(&exe).status.code(), Some(21), "{count} references");
@@ -4538,4 +4490,37 @@ fn ld_lld_weak_archive_definitions_follow_reference_extraction() {
             );
         }
     }
+}
+
+fn check_in_sweep_providers(main: &str) {
+    let a = ".text\n.globl a\na:\n jmp b\n";
+    let c = ".text\n.globl c\nc:\n jmp x\n";
+    let x = |bind: &str, value: u8| format!(".text\n{bind} x\nx:\n mov ${value}, %eax\n ret\n");
+    for bind in [".weak", ".globl"] {
+        let first = x(bind, 1);
+        let b = format!(".text\n.globl b\nb:\n ret\n{}", x(bind, 2));
+        let archives: [(&str, &[&str]); 1] = [("lib0.a", &[&first, a, &b, c])];
+        for count in [0, 300] {
+            let codes = gnu_and_bald_exit_codes(main, &archives, false, count);
+            assert_eq!(codes, (Some(2), Some(2)), "{bind} {count} references");
+        }
+    }
+}
+
+fn static_reference_pair(t: &TestDir) -> (PathBuf, PathBuf) {
+    let gnu = t.path("gnu.out");
+    output_ok(
+        Command::new("ld")
+            .args(["-static", "-o"])
+            .arg(&gnu)
+            .args(&t.objects),
+        "ld",
+    );
+    let (exe, output) = t.link(&["-static"]);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    (gnu, exe)
 }

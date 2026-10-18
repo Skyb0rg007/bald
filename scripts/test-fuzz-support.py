@@ -40,6 +40,24 @@ class FailureTests(unittest.TestCase):
                                  ("HANG", b""))
             self.assertFalse(scratch.exists())
 
+    def test_case_runner_keeps_error_types_distinct(self):
+        execute = fuzz_support.make_case_runner(ValueError, KeyError)
+        for error, expected in [(None, 0), (ValueError("bad"), 1), (KeyError("tool"), 2)]:
+            with self.subTest(error=error), tempfile.TemporaryDirectory() as d:
+                root = Path(d)
+                case = root / "case"
+                case.mkdir()
+                failures = root / "failures"
+                failures.mkdir()
+
+                def operation():
+                    if error:
+                        raise error
+
+                with contextlib.redirect_stderr(io.StringIO()):
+                    self.assertEqual(execute(case, failures, 42, 0, operation), expected)
+                self.assertEqual(case.exists(), expected == 0)
+
     def test_case_preservation_keeps_classification_seed_and_diagnostic(self):
         for harness in [True, False]:
             with self.subTest(harness=harness), tempfile.TemporaryDirectory() as d:

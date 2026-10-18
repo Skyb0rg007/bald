@@ -472,14 +472,10 @@ fn shared_library_output() {
     let so = t.path("mylib.so");
     bald_ok(&so, &["-shared", "-soname", "mylib.so"], &[&o]);
 
-    let text = readelf_stdout(&["-hd", "-W"], &so);
-    assert!(text.contains("DYN"), "not ET_DYN:\n{text}");
-    assert!(text.contains("mylib.so"), "no SONAME:\n{text}");
-    let dsyms = Command::new("llvm-nm").arg("-D").arg(&so).output().unwrap();
-    let dtext = String::from_utf8_lossy(&dsyms.stdout);
-    assert!(
-        dtext.contains("bump") && dtext.contains("get_counter"),
-        "exports missing:\n{dtext}"
+    bald_test_support_elf::elf_metadata::assert_dso_exports(
+        &so,
+        "mylib.so",
+        &["bump", "get_counter"],
     );
 }
 

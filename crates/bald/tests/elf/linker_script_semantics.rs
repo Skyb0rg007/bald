@@ -2410,16 +2410,7 @@ fn output_section_types_and_script_data_match_gnu() {
                         if partial {
                             command.arg("-r");
                         }
-                        assert_success(
-                            &command
-                                .arg("-T")
-                                .arg(&script)
-                                .arg(&object)
-                                .arg("-o")
-                                .arg(&output)
-                                .output()
-                                .unwrap(),
-                        );
+                        run_script(&mut command, &script, [&object].as_slice(), &output);
                         let values = ["begin", "end", "start", "finish", "after"]
                             .map(|name| sym(&output, name));
                         let observed = (script_section_snapshot(&output, ".storage"), values);
@@ -2469,16 +2460,7 @@ fn unused_section_provides_do_not_evaluate_their_expressions() {
                 if mode == "partial" {
                     command.arg("-r");
                 }
-                assert_success(
-                    &command
-                        .arg("-T")
-                        .arg(&script)
-                        .arg(&object)
-                        .arg("-o")
-                        .arg(&output)
-                        .output()
-                        .unwrap(),
-                );
+                run_script(&mut command, &script, [&object].as_slice(), &output);
                 assert_eq!(sym(&output, "overridden"), 7);
                 assert_eq!(sym(&output, "value"), 9);
                 assert!(symbol_value(&output, "unused").is_none());
@@ -2606,16 +2588,7 @@ fn final_nonallocated_sections_replay_data_symbols_and_dynamic_padding() {
                 if partial {
                     command.arg("-r");
                 }
-                assert_success(
-                    &command
-                        .arg("-T")
-                        .arg(&script)
-                        .arg(&object)
-                        .arg("-o")
-                        .arg(&output)
-                        .output()
-                        .unwrap(),
-                );
+                run_script(&mut command, &script, [&object].as_slice(), &output);
                 let values =
                     ["begin", "aligned", "end", "after", "tail"].map(|name| sym(&output, name));
                 let observed = (script_section_snapshot(&output, ".metadata"), values);
@@ -2670,16 +2643,7 @@ fn nonallocated_section_types_keep_memory_region_selection() {
                             if partial {
                                 command.arg("-r");
                             }
-                            assert_success(
-                                &command
-                                    .arg("-T")
-                                    .arg(&script)
-                                    .arg(&object)
-                                    .arg("-o")
-                                    .arg(&output)
-                                    .output()
-                                    .unwrap(),
-                            );
+                            run_script(&mut command, &script, [&object].as_slice(), &output);
                             let values =
                                 ["metadata_start", "metadata_load", "tail_start", "tail_load"]
                                     .map(|name| sym(&output, name));
@@ -3195,16 +3159,7 @@ fn common_allocation_keeps_nonallocated_types_and_replays_insert_offsets() {
                         if mode == "partial" {
                             command.args(["-r", "-d"]);
                         }
-                        assert_success(
-                            &command
-                                .arg("-T")
-                                .arg(&script)
-                                .arg(&object)
-                                .arg("-o")
-                                .arg(&output)
-                                .output()
-                                .unwrap(),
-                        );
+                        run_script(&mut command, &script, [&object].as_slice(), &output);
                         let observed = (
                             script_section_snapshot(&output, ".metadata"),
                             script_section_snapshot(&output, ".tail"),
@@ -3455,16 +3410,7 @@ fn repeated_descriptions_keep_relocation_targets_and_noload_routes_distinct() {
             if partial {
                 command.arg("-r");
             }
-            assert_success(
-                &command
-                    .arg("-T")
-                    .arg(&script)
-                    .arg(&object)
-                    .arg("-o")
-                    .arg(&output)
-                    .output()
-                    .unwrap(),
-            );
+            run_script(&mut command, &script, [&object].as_slice(), &output);
             let observed = (
                 repeated_section_snapshots(&output, ".storage"),
                 [
@@ -3680,16 +3626,7 @@ fn repeated_array_descriptions_keep_their_runtime_section_type() {
                 if partial {
                     command.arg("-r");
                 }
-                assert_success(
-                    &command
-                        .arg("-T")
-                        .arg(&script)
-                        .arg(&object)
-                        .arg("-o")
-                        .arg(&output)
-                        .output()
-                        .unwrap(),
-                );
+                run_script(&mut command, &script, [&object].as_slice(), &output);
                 let observed = repeated_section_snapshots(&output, name);
                 if let Some(previous) = &expected {
                     assert_eq!(&observed, previous);
@@ -3751,16 +3688,7 @@ fn adjacent_nonallocated_sections_resume_the_counter_unless_a_command_commits_it
                         if insert {
                             command.arg("--section-start=.text=0x401001");
                         }
-                        assert_success(
-                            &command
-                                .arg("-T")
-                                .arg(&script)
-                                .arg(&object)
-                                .arg("-o")
-                                .arg(&output)
-                                .output()
-                                .unwrap(),
-                        );
+                        run_script(&mut command, &script, [&object].as_slice(), &output);
                         let observed = (
                             ["begin", "end", "tail_start", "finish"].map(|name| sym(&output, name)),
                             script_section_snapshot(&output, ".metadata"),
@@ -3810,16 +3738,7 @@ fn empty_descriptions_evaluate_symbols_at_their_declared_address() {
                         if partial {
                             command.arg("-r");
                         }
-                        assert_success(
-                            &command
-                                .arg("-T")
-                                .arg(&script)
-                                .arg(&object)
-                                .arg("-o")
-                                .arg(&output)
-                                .output()
-                                .unwrap(),
-                        );
+                        run_script(&mut command, &script, [&object].as_slice(), &output);
                         let observed =
                             ["a", "b", "after", "tail_start"].map(|name| sym(&output, name));
                         if let Some(previous) = &expected {
@@ -4965,16 +4884,7 @@ fn file_selected_linker_storage_belongs_to_the_first_regular_input() {
                         command.arg("-Bsymbolic");
                     }
                     let inputs = if reversed { [&b, &a] } else { [&a, &b] };
-                    assert_success(
-                        &command
-                            .arg("-T")
-                            .arg(&script)
-                            .args(inputs)
-                            .arg("-o")
-                            .arg(&output)
-                            .output()
-                            .unwrap(),
-                    );
+                    run_script(&mut command, &script, &inputs, &output);
                     let observed = (
                         sym(&output, "end") - sym(&output, "begin"),
                         sym(&output, "tail") - sym(&output, "end"),
@@ -5042,16 +4952,7 @@ fn synthetic_inputs_participate_in_output_constraints() {
                         if name == ".note.gnu.build-id" {
                             command.arg("--build-id=sha1");
                         }
-                        assert_success(
-                            &command
-                                .arg("-T")
-                                .arg(&script)
-                                .arg(&object)
-                                .arg("-o")
-                                .arg(&output)
-                                .output()
-                                .unwrap(),
-                        );
+                        run_script(&mut command, &script, [&object].as_slice(), &output);
                         let present = section_table(&output).iter().any(|(n, _, _)| n == ".host");
                         let observed = present.then(|| synthetic_header(&output, ".host"));
                         if let Some(previous) = &expected {
@@ -5101,16 +5002,7 @@ fn empty_backend_inputs_keep_permissions_alignment_and_do_not_pad_data() {
                         if shared {
                             command.arg("-shared");
                         }
-                        assert_success(
-                            &command
-                                .arg("-T")
-                                .arg(&script)
-                                .arg(&object)
-                                .arg("-o")
-                                .arg(&output)
-                                .output()
-                                .unwrap(),
-                        );
+                        run_script(&mut command, &script, [&object].as_slice(), &output);
                         let observed = (
                             synthetic_header(&output, ".host"),
                             sym(&output, "end") - sym(&output, "begin"),
@@ -5234,17 +5126,7 @@ fn script_selected_got_plt_keeps_reserved_loader_words_without_call_entries() {
                             command.args(["-m", "elf_i386"]);
                         }
                         let inputs = if reversed { [&b, &a] } else { [&a, &b] };
-                        assert_success(
-                            &command
-                                .arg("-shared")
-                                .arg("-T")
-                                .arg(&script)
-                                .args(inputs)
-                                .arg("-o")
-                                .arg(&output)
-                                .output()
-                                .unwrap(),
-                        );
+                        run_script(command.arg("-shared"), &script, &inputs, &output);
                         let span = sym(&output, "end") - sym(&output, "begin");
                         let observed = (span, synthetic_header(&output, ".host"));
                         if let Some(previous) = &expected {
@@ -5337,17 +5219,7 @@ fn scripts_read_got_and_dynamic_symbols_as_their_storage_moves() {
                             command.args(["-m", "elf_i386"]);
                         }
                         let inputs = if reversed { [&b, &a] } else { [&a, &b] };
-                        assert_success(
-                            &command
-                                .arg("-shared")
-                                .arg("-T")
-                                .arg(&script)
-                                .args(inputs)
-                                .arg("-o")
-                                .arg(&output)
-                                .output()
-                                .unwrap(),
-                        );
+                        run_script(command.arg("-shared"), &script, &inputs, &output);
                         assert_eq!(
                             sym(&output, "got_alias"),
                             sym(&output, "_GLOBAL_OFFSET_TABLE_")
@@ -5415,16 +5287,7 @@ fn shared_script_aliases_keep_their_declared_section_outside_its_address_range()
                         if stripped {
                             command.arg("-s");
                         }
-                        assert_success(
-                            &command
-                                .arg("-T")
-                                .arg(&script)
-                                .arg(&object)
-                                .arg("-o")
-                                .arg(&output)
-                                .output()
-                                .unwrap(),
-                        );
+                        run_script(&mut command, &script, [&object].as_slice(), &output);
                         let mut observed = script_symbol_snapshot(&output, "alias");
                         let host = section_table(&output)
                             .into_iter()
@@ -5573,16 +5436,7 @@ fn empty_backend_headers_cursors_and_boundary_owners_match_gnu() {
                             if elf32 {
                                 command.args(["-m", "elf_i386"]);
                             }
-                            assert_success(
-                                &command
-                                    .arg("-T")
-                                    .arg(&script)
-                                    .arg(&object)
-                                    .arg("-o")
-                                    .arg(&output)
-                                    .output()
-                                    .unwrap(),
-                            );
+                            run_script(&mut command, &script, [&object].as_slice(), &output);
                             let headers = readelf_ok(&["-SW"], &output);
                             let host = headers
                                 .lines()
@@ -5735,16 +5589,7 @@ fn empty_regular_and_common_inputs_require_a_matching_keep_to_retain_headers() {
                             if elf32 {
                                 command.args(["-m", "elf_i386"]);
                             }
-                            assert_success(
-                                &command
-                                    .arg("-T")
-                                    .arg(&script)
-                                    .arg(&object)
-                                    .arg("-o")
-                                    .arg(&output)
-                                    .output()
-                                    .unwrap(),
-                            );
+                            run_script(&mut command, &script, [&object].as_slice(), &output);
                             let headers = readelf_ok(&["-SW"], &output);
                             let header = headers
                                 .lines()
@@ -5868,16 +5713,7 @@ fn subalign_does_not_raise_empty_backend_input_alignment() {
                                 if elf32 {
                                     command.args(["-m", "elf_i386"]);
                                 }
-                                assert_success(
-                                    &command
-                                        .arg("-T")
-                                        .arg(&script)
-                                        .arg(&object)
-                                        .arg("-o")
-                                        .arg(&output)
-                                        .output()
-                                        .unwrap(),
-                                );
+                                run_script(&mut command, &script, [&object].as_slice(), &output);
                                 let address = sym(&output, "address");
                                 let headers = readelf_ok(&["-SW"], &output);
                                 let header = headers.lines().any(|line| {
@@ -5947,16 +5783,7 @@ fn discarded_empty_inputs_leave_memory_and_load_region_cursors_unchanged() {
                             if elf32 {
                                 command.args(["-m", "elf_i386"]);
                             }
-                            assert_success(
-                                &command
-                                    .arg("-T")
-                                    .arg(&script)
-                                    .arg(&object)
-                                    .arg("-o")
-                                    .arg(&output)
-                                    .output()
-                                    .unwrap(),
-                            );
+                            run_script(&mut command, &script, [&object].as_slice(), &output);
                             let observed = ["address", "load", "tail", "tail_load"]
                                 .map(|name| sym(&output, name));
                             if let Some(previous) = &expected {
@@ -6010,16 +5837,7 @@ fn kept_empty_inputs_own_pending_outer_dot_symbols() {
                         if elf32 {
                             command.args(["-m", "elf_i386"]);
                         }
-                        assert_success(
-                            &command
-                                .arg("-T")
-                                .arg(&script)
-                                .arg(&object)
-                                .arg("-o")
-                                .arg(&output)
-                                .output()
-                                .unwrap(),
-                        );
+                        run_script(&mut command, &script, [&object].as_slice(), &output);
                         let mut observed = script_symbol_snapshot(&output, "before");
                         observed.0 = observed.0.wrapping_sub(sym(&output, "address"));
                         if let Some(previous) = &expected {
@@ -6078,16 +5896,7 @@ fn partial_links_create_unavailable_backend_headers_only_when_addresses_are_read
                     if elf32 {
                         command.args(["-m", "elf_i386"]);
                     }
-                    assert_success(
-                        &command
-                            .arg("-T")
-                            .arg(&script)
-                            .arg(&object)
-                            .arg("-o")
-                            .arg(&output)
-                            .output()
-                            .unwrap(),
-                    );
+                    run_script(&mut command, &script, [&object].as_slice(), &output);
                     let headers = readelf_ok(&["-SW"], &output);
                     let header = headers
                         .lines()
@@ -6152,16 +5961,7 @@ fn partial_link_note_headers_require_actual_requested_notes() {
                         if elf32 {
                             command.args(["-m", "elf_i386"]);
                         }
-                        assert_success(
-                            &command
-                                .arg("-T")
-                                .arg(&script)
-                                .arg(&object)
-                                .arg("-o")
-                                .arg(&output)
-                                .output()
-                                .unwrap(),
-                        );
+                        run_script(&mut command, &script, [&object].as_slice(), &output);
                         let observed = [
                             ".host",
                             ".note.gnu.build-id",
@@ -6223,16 +6023,7 @@ fn requested_build_id_and_package_notes_obey_script_discard_order() {
                             if elf32 {
                                 command.args(["-m", "elf_i386"]);
                             }
-                            assert_success(
-                                &command
-                                    .arg("-T")
-                                    .arg(&script)
-                                    .arg(&object)
-                                    .arg("-o")
-                                    .arg(&output)
-                                    .output()
-                                    .unwrap(),
-                            );
+                            run_script(&mut command, &script, [&object].as_slice(), &output);
                             let observed = [".host", name].map(|name| {
                                 repeated_section_snapshots(&output, name)
                                     .into_iter()
@@ -6303,16 +6094,7 @@ fn partial_note_payloads_follow_body_commands_and_noload() {
                             if elf32 {
                                 command.args(["-m", "elf_i386"]);
                             }
-                            assert_success(
-                                &command
-                                    .arg("-T")
-                                    .arg(&script)
-                                    .arg(&object)
-                                    .arg("-o")
-                                    .arg(&output)
-                                    .output()
-                                    .unwrap(),
-                            );
+                            run_script(&mut command, &script, [&object].as_slice(), &output);
                             let header = repeated_section_snapshots(&output, output_name);
                             let tail = repeated_section_snapshots(&output, ".tail");
                             let dots =
@@ -6374,16 +6156,7 @@ fn partial_build_id_hashes_are_written_after_complete_output() {
                     if elf32 {
                         command.args(["-m", "elf_i386"]);
                     }
-                    assert_success(
-                        &command
-                            .arg("-T")
-                            .arg(&script)
-                            .arg(&object)
-                            .arg("-o")
-                            .arg(&output)
-                            .output()
-                            .unwrap(),
-                    );
+                    run_script(&mut command, &script, [&object].as_slice(), &output);
                     let notes = readelf_ok(&["-n"], &output);
                     let id = notes
                         .lines()
@@ -6433,16 +6206,7 @@ fn partial_section_headers_describe_the_actual_address_alignment() {
                         if elf32 {
                             command.args(["-m", "elf_i386"]);
                         }
-                        assert_success(
-                            &command
-                                .arg("-T")
-                                .arg(&script)
-                                .arg(&object)
-                                .arg("-o")
-                                .arg(&output)
-                                .output()
-                                .unwrap(),
-                        );
+                        run_script(&mut command, &script, [&object].as_slice(), &output);
                         let observed = (
                             repeated_section_snapshots(&output, ".host"),
                             script_symbol_snapshot(&output, "measured"),
@@ -6559,16 +6323,7 @@ fn literal_build_id_payload_sizes_match_gnu_without_padding() {
                         if elf32 {
                             command.args(["-m", "elf_i386"]);
                         }
-                        assert_success(
-                            &command
-                                .arg("-T")
-                                .arg(&script)
-                                .arg(&object)
-                                .arg("-o")
-                                .arg(&output)
-                                .output()
-                                .unwrap(),
-                        );
+                        run_script(&mut command, &script, [&object].as_slice(), &output);
                         let observed: Vec<_> = repeated_section_snapshots(&output, name)
                             .into_iter()
                             .map(|(kind, _, size, flags, align, bytes)| {
@@ -6631,16 +6386,7 @@ fn final_note_payloads_follow_their_own_patterns_and_keep_types() {
                             if elf32 {
                                 command.args(["-m", "elf_i386"]);
                             }
-                            assert_success(
-                                &command
-                                    .arg("-T")
-                                    .arg(&script)
-                                    .arg(&object)
-                                    .arg("-o")
-                                    .arg(&output)
-                                    .output()
-                                    .unwrap(),
-                            );
+                            run_script(&mut command, &script, [&object].as_slice(), &output);
                             let headers = readelf_ok(&["-lW"], &output);
                             let mut notes: Vec<_> = headers
                                 .lines()
@@ -6708,16 +6454,7 @@ fn rebuilt_property_notes_preserve_the_input_section_type() {
                             if elf32 {
                                 command.args(["-m", "elf_i386"]);
                             }
-                            assert_success(
-                                &command
-                                    .arg("-T")
-                                    .arg(&script)
-                                    .arg(&object)
-                                    .arg("-o")
-                                    .arg(&output)
-                                    .output()
-                                    .unwrap(),
-                            );
+                            run_script(&mut command, &script, [&object].as_slice(), &output);
                             let observed = repeated_section_snapshots(&output, host);
                             if let Some(previous) = &expected {
                                 assert_eq!(
@@ -7149,16 +6886,7 @@ fn rebuilt_riscv_attributes_follow_script_patterns() {
                     if partial {
                         command.arg("-r");
                     }
-                    assert_success(
-                        &command
-                            .arg("-T")
-                            .arg(&script)
-                            .arg(&object)
-                            .arg("-o")
-                            .arg(&output)
-                            .output()
-                            .unwrap(),
-                    );
+                    run_script(&mut command, &script, [&object].as_slice(), &output);
                     let snapshots = repeated_section_snapshots(&output, host);
                     assert_eq!(
                         snapshots.len(),
@@ -7261,16 +6989,7 @@ fn counter_operands_wait_for_section_and_symbol_values() {
                     if elf32 {
                         command.args(["-m", "elf_i386"]);
                     }
-                    assert_success(
-                        &command
-                            .arg("-T")
-                            .arg(&script)
-                            .arg(&object)
-                            .arg("-o")
-                            .arg(&output)
-                            .output()
-                            .unwrap(),
-                    );
+                    run_script(&mut command, &script, [&object].as_slice(), &output);
                     let size = match operand {
                         "SIZEOF(.text)" | "(1 ? SIZEOF(.text) : 0)" => 2,
                         "ALIGNOF(.text)" => 8,
@@ -7348,16 +7067,7 @@ fn script_only_note_storage_uses_name_derived_types() {
                         if elf32 {
                             command.args(["-m", "elf_i386"]);
                         }
-                        assert_success(
-                            &command
-                                .arg("-T")
-                                .arg(&script)
-                                .arg(&object)
-                                .arg("-o")
-                                .arg(&output)
-                                .output()
-                                .unwrap(),
-                        );
+                        run_script(&mut command, &script, [&object].as_slice(), &output);
                         let observed = (
                             repeated_section_snapshots(&output, name),
                             sym(&output, "begin"),
@@ -7547,16 +7257,7 @@ fn nonallocated_allocated_inputs_advance_following_sections() {
                                 if elf32 {
                                     command.args(["-m", "elf_i386"]);
                                 }
-                                assert_success(
-                                    &command
-                                        .arg("-T")
-                                        .arg(&script)
-                                        .arg(&object)
-                                        .arg("-o")
-                                        .arg(&output)
-                                        .output()
-                                        .unwrap(),
-                                );
+                                run_script(&mut command, &script, [&object].as_slice(), &output);
                                 let observed = (
                                     repeated_section_snapshots(&output, ".host"),
                                     repeated_section_snapshots(&output, ".tail"),
@@ -7617,16 +7318,7 @@ fn ordinary_typed_inputs_obey_script_section_kinds() {
                                 if elf32 {
                                     command.args(["-m", "elf_i386"]);
                                 }
-                                assert_success(
-                                    &command
-                                        .arg("-T")
-                                        .arg(&script)
-                                        .arg(&object)
-                                        .arg("-o")
-                                        .arg(&output)
-                                        .output()
-                                        .unwrap(),
-                                );
+                                run_script(&mut command, &script, [&object].as_slice(), &output);
                                 let observed = repeated_section_snapshots(&output, host);
                                 if let Some(previous) = &expected {
                                     assert_eq!(
@@ -7678,19 +7370,7 @@ fn attribute_section_kinds_preserve_types_and_following_addresses() {
                 .unwrap(),
         );
         for partial in [false, true] {
-            let reference = t.path("attribute-kinds-reference.out");
-            let mut command = std::process::Command::new(bald_test_support_base::bald_executable());
-            if partial {
-                command.arg("-r");
-            }
-            assert_success(
-                &command
-                    .arg(&object)
-                    .arg("-o")
-                    .arg(&reference)
-                    .output()
-                    .unwrap(),
-            );
+            let reference = link_reference(&t, "attribute-kinds-reference.out", &object, partial);
             let reference = repeated_section_snapshots(&reference, ".riscv.attributes");
             let payload = reference[0].5.concat();
             let length = reference[0].2;
@@ -7724,16 +7404,7 @@ fn attribute_section_kinds_preserve_types_and_following_addresses() {
                             if partial {
                                 command.arg("-r");
                             }
-                            assert_success(
-                                &command
-                                    .arg("-T")
-                                    .arg(&script)
-                                    .arg(&object)
-                                    .arg("-o")
-                                    .arg(&output)
-                                    .output()
-                                    .unwrap(),
-                            );
+                            run_script(&mut command, &script, [&object].as_slice(), &output);
                             let mut section = repeated_section_snapshots(&output, host);
                             if candidate {
                                 assert_eq!(section[0].2, length + prefix);
@@ -7810,16 +7481,7 @@ fn readonly_noload_blocks_do_not_capture_writable_orphans() {
                                 if elf32 {
                                     command.args(["-m", "elf_i386"]);
                                 }
-                                assert_success(
-                                    &command
-                                        .arg("-T")
-                                        .arg(&script)
-                                        .arg(&object)
-                                        .arg("-o")
-                                        .arg(&output)
-                                        .output()
-                                        .unwrap(),
-                                );
+                                run_script(&mut command, &script, [&object].as_slice(), &output);
                                 let observed = (
                                     repeated_section_snapshots(&output, host),
                                     repeated_section_snapshots(&output, ".tail"),
@@ -7875,19 +7537,7 @@ fn attribute_hosts_preserve_ordinary_input_permissions() {
                 .unwrap(),
         );
         for partial in [false, true] {
-            let reference = t.path("mixed-attributes-reference.out");
-            let mut command = std::process::Command::new(bald_test_support_base::bald_executable());
-            if partial {
-                command.arg("-r");
-            }
-            assert_success(
-                &command
-                    .arg(&object)
-                    .arg("-o")
-                    .arg(&reference)
-                    .output()
-                    .unwrap(),
-            );
+            let reference = link_reference(&t, "mixed-attributes-reference.out", &object, partial);
             let reference = repeated_section_snapshots(&reference, ".riscv.attributes");
             let payload = reference[0].5.concat();
             let length = reference[0].2;
@@ -7921,16 +7571,7 @@ fn attribute_hosts_preserve_ordinary_input_permissions() {
                                 if partial {
                                     command.arg("-r");
                                 }
-                                assert_success(
-                                    &command
-                                        .arg("-T")
-                                        .arg(&script)
-                                        .arg(&object)
-                                        .arg("-o")
-                                        .arg(&output)
-                                        .output()
-                                        .unwrap(),
-                                );
+                                run_script(&mut command, &script, [&object].as_slice(), &output);
                                 let mut sections = repeated_section_snapshots(&output, host);
                                 if candidate {
                                     assert_eq!(sections[0].2, length + 3);
@@ -8153,19 +7794,8 @@ fn rebuilt_attributes_distinguish_subalignment_from_script_storage() {
                 .unwrap(),
         );
         for partial in [false, true] {
-            let reference = t.path("subalign-attributes-reference.out");
-            let mut command = std::process::Command::new(bald_test_support_base::bald_executable());
-            if partial {
-                command.arg("-r");
-            }
-            assert_success(
-                &command
-                    .arg(&object)
-                    .arg("-o")
-                    .arg(&reference)
-                    .output()
-                    .unwrap(),
-            );
+            let reference =
+                link_reference(&t, "subalign-attributes-reference.out", &object, partial);
             let reference = repeated_section_snapshots(&reference, ".riscv.attributes");
             let payload = reference[0].5.concat();
             let length = reference[0].2;
@@ -8199,16 +7829,7 @@ fn rebuilt_attributes_distinguish_subalignment_from_script_storage() {
                                 if partial {
                                     command.arg("-r");
                                 }
-                                assert_success(
-                                    &command
-                                        .arg("-T")
-                                        .arg(&script)
-                                        .arg(&object)
-                                        .arg("-o")
-                                        .arg(&output)
-                                        .output()
-                                        .unwrap(),
-                                );
+                                run_script(&mut command, &script, [&object].as_slice(), &output);
                                 let mut sections = repeated_section_snapshots(&output, host);
                                 let start =
                                     (0x9001u64 + prefix_size).next_multiple_of(subalign) - 0x9001;
@@ -8440,15 +8061,11 @@ fn attribute_alignment_at_symbolic_addresses_preserves_section_order() {
                                     if partial {
                                         command.arg("-r");
                                     }
-                                    assert_success(
-                                        &command
-                                            .arg("-T")
-                                            .arg(&script)
-                                            .arg(&object)
-                                            .arg("-o")
-                                            .arg(&output)
-                                            .output()
-                                            .unwrap(),
+                                    run_script(
+                                        &mut command,
+                                        &script,
+                                        [&object].as_slice(),
+                                        &output,
                                     );
                                     let mut sections = repeated_section_snapshots(&output, host);
                                     let prefix = address.next_multiple_of(16) - address;
@@ -8526,16 +8143,7 @@ fn explicit_script_addresses_keep_compatible_header_alignment() {
                                 if partial {
                                     command.arg("-r");
                                 }
-                                assert_success(
-                                    &command
-                                        .arg("-T")
-                                        .arg(&script)
-                                        .arg(&object)
-                                        .arg("-o")
-                                        .arg(&output)
-                                        .output()
-                                        .unwrap(),
-                                );
+                                run_script(&mut command, &script, [&object].as_slice(), &output);
                                 let observed = (
                                     repeated_section_snapshots(&output, ".host"),
                                     repeated_section_snapshots(&output, ".tail"),
@@ -8646,15 +8254,11 @@ fn rebuilt_notes_obey_wildcard_sort_modes() {
                                             if !property {
                                                 command.arg("--build-id=0x01020304");
                                             }
-                                            assert_success(
-                                                &command
-                                                    .arg("-T")
-                                                    .arg(&script)
-                                                    .arg(&object)
-                                                    .arg("-o")
-                                                    .arg(&output)
-                                                    .output()
-                                                    .unwrap(),
+                                            run_script(
+                                                &mut command,
+                                                &script,
+                                                [&object].as_slice(),
+                                                &output,
                                             );
                                             let observed = (
                                                 repeated_section_snapshots(&output, host),
@@ -8715,24 +8319,8 @@ fn metadata_hosts_retain_natural_alignment_and_body_boundaries() {
                                     ),
                                 ] {
                                     let output = t.path(name);
-                                    let mut command = std::process::Command::new(linker);
-                                    if elf32 {
-                                        command.args(["-m", "elf_i386"]);
-                                    }
-                                    if partial {
-                                        command.arg("-r");
-                                    }
-                                    assert_success(
-                                        &command
-                                            .arg("--build-id=0x01020304")
-                                            .arg("-T")
-                                            .arg(&script)
-                                            .arg(&object)
-                                            .arg("-o")
-                                            .arg(&output)
-                                            .output()
-                                            .unwrap(),
-                                    );
+                                    let mut command = note_command(linker, elf32, partial);
+                                    run_script(&mut command, &script, &[&object], &output);
                                     let observed = (
                                         repeated_section_snapshots(&output, host),
                                         repeated_section_snapshots(&output, ".tail"),
@@ -8835,15 +8423,11 @@ fn loaded_note_orphans_form_alignment_groups() {
                                         if generated {
                                             command.arg("--build-id=0x01020304");
                                         }
-                                        assert_success(
-                                            &command
-                                                .arg("-T")
-                                                .arg(&script)
-                                                .arg(&object)
-                                                .arg("-o")
-                                                .arg(&output)
-                                                .output()
-                                                .unwrap(),
+                                        run_script(
+                                            &mut command,
+                                            &script,
+                                            [&object].as_slice(),
+                                            &output,
                                         );
                                         let sections = [
                                             ".keepa",
@@ -8955,16 +8539,7 @@ fn reserved_section_names_do_not_create_phantom_backend_storage() {
                             if partial {
                                 command.arg("-r");
                             }
-                            assert_success(
-                                &command
-                                    .arg("-T")
-                                    .arg(&script)
-                                    .arg(&object)
-                                    .arg("-o")
-                                    .arg(&output)
-                                    .output()
-                                    .unwrap(),
-                            );
+                            run_script(&mut command, &script, [&object].as_slice(), &output);
                             // GNU assigns ABI-specific header types/flags to some reserved
                             // names even without a generated table. Check the requested
                             // storage and symbol boundaries independently of those defaults.
@@ -9042,24 +8617,8 @@ fn rebuilt_input_sorts_preserve_merged_blocks_and_scope_boundaries() {
                                 ),
                             ] {
                                 let output = t.path(name);
-                                let mut command = std::process::Command::new(linker);
-                                if elf32 {
-                                    command.args(["-m", "elf_i386"]);
-                                }
-                                if partial {
-                                    command.arg("-r");
-                                }
-                                assert_success(
-                                    &command
-                                        .arg("--build-id=0x01020304")
-                                        .arg("-T")
-                                        .arg(&script)
-                                        .arg(&object)
-                                        .arg("-o")
-                                        .arg(&output)
-                                        .output()
-                                        .unwrap(),
-                                );
+                                let mut command = note_command(linker, elf32, partial);
+                                run_script(&mut command, &script, &[&object], &output);
                                 let observed = (
                                     repeated_section_snapshots(&output, host),
                                     repeated_section_snapshots(&output, ".tail"),
@@ -9305,4 +8864,44 @@ fn virtual_common_blocks_keep_the_merged_property_note() {
             );
         }
     }
+}
+
+fn run_script<P: AsRef<std::ffi::OsStr>>(
+    command: &mut std::process::Command,
+    script: &Path,
+    inputs: &[P],
+    output: &Path,
+) {
+    assert_success(
+        &command
+            .arg("-T")
+            .arg(script)
+            .args(inputs)
+            .arg("-o")
+            .arg(output)
+            .output()
+            .unwrap(),
+    );
+}
+
+fn link_reference(t: &TestDir, name: &str, object: &Path, partial: bool) -> PathBuf {
+    let output = t.path(name);
+    let mut command = std::process::Command::new(bald_test_support_base::bald_executable());
+    if partial {
+        command.arg("-r");
+    }
+    assert_success(&command.arg(object).arg("-o").arg(&output).output().unwrap());
+    output
+}
+
+fn note_command(linker: PathBuf, elf32: bool, partial: bool) -> std::process::Command {
+    let mut command = std::process::Command::new(linker);
+    if elf32 {
+        command.args(["-m", "elf_i386"]);
+    }
+    if partial {
+        command.arg("-r");
+    }
+    command.arg("--build-id=0x01020304");
+    command
 }

@@ -9,17 +9,8 @@ fn image(big: bool, arm: bool) -> Vec<u8> {
     let mut bytes = vec![0x5a; 0x400];
     bytes[..0x200].fill(0);
     bytes[..7].copy_from_slice(&[0x7f, b'E', b'L', b'F', 2, if big { 2 } else { 1 }, 1]);
-    let mut put = |at: usize, width: usize, value: u64| {
-        let value = if big {
-            value.to_be_bytes()
-        } else {
-            value.to_le_bytes()
-        };
-        bytes[at..at + width].copy_from_slice(if big {
-            &value[8 - width..]
-        } else {
-            &value[..width]
-        });
+    let mut put = |at, width, value| {
+        bald_test_support_base::bytes::write_word(&mut bytes, at, width, value, big)
     };
     put(18, 2, if arm { 183 } else { 62 });
     put(40, 8, 64);
