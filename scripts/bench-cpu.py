@@ -68,15 +68,7 @@ def run_one(cg, linker, wl, tag):
     cwd, args, needs_entry, expected = WORKLOADS[wl]
     out = f"{OUTD}/{wl}.{linker}.{tag}"
     bench_exec.remove_output(out)
-    base, _, threads = linker.partition("@")
-    cmd = list(LINKERS[base])
-    if threads:
-        # Wild spells it --thread-count; Bald accepts --threads.
-        option = "thread-count" if base == "wild" else "threads"
-        cmd.append(f"--{option}={threads}")
-    if needs_entry and base != "bald":
-        cmd += ["-e", "_start"]
-    cmd += args + ["-o", out]
+    cmd = bench_corpus.workload_command(LINKERS, linker, args, needs_entry, out)
 
     environment = bench_env.cold_link_environment()
     rc, wall, completion, drained, total, user, system = fork_exec(

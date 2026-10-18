@@ -25,6 +25,18 @@ def reference_linkers(mold=MOLD):
     }
 
 
+
+def workload_command(linkers, linker, arguments, needs_entry, output):
+    """Build a diagnostic arm, keeping the output override after response files."""
+    base, _, threads = linker.partition("@")
+    command = list(linkers[base])
+    if threads:
+        option = "thread-count" if base == "wild" else "threads"
+        command.append(f"--{option}={threads}")
+    if needs_entry and base != "bald":
+        command += ["-e", "_start"]
+    return command + arguments + ["-o", output]
+
 def workloads(bench, mold_build, *, w10_rsp=None):
     """Return cwd, arguments, non-Bald entry flag, and exit code or 'version'."""
     musl = "/usr/lib/x86_64-linux-musl"

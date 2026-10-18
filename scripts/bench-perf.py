@@ -88,14 +88,7 @@ def run_one(cg, cgrel, linker, wl, tag, events):
     cwd, args, needs_entry, expected = WORKLOADS[wl]
     out = f"{OUTD}/{wl}.{linker}.{tag}"
     bench_exec.remove_output(out)
-    base, _, threads = linker.partition("@")
-    cmd = list(LINKERS[base])
-    if threads:
-        option = "thread-count" if base == "wild" else "threads"
-        cmd.append(f"--{option}={threads}")
-    if needs_entry and base != "bald":
-        cmd += ["-e", "_start"]
-    cmd += args + ["-o", out]
+    cmd = bench_corpus.workload_command(LINKERS, linker, args, needs_entry, out)
 
     environment = bench_env.cold_link_environment()
     with open(os.path.join(cg, "cgroup.procs")) as processes:
