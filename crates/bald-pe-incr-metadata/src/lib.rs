@@ -1,4 +1,5 @@
 //! Refresh loader directory roots after the owning contributions are relocated.
+pub mod fixed;
 pub mod template;
 use bald_coff::CoffObject;
 use bald_pe_incr_image::image::Image;

@@ -31,32 +31,35 @@ pub fn patch<D: AsRef<[u8]>>(
     if !plan.is_shallow() {
         return None;
     }
-    // Header-owned fields include synthetic TLS alignment and dependent-load
-    // flags. Let general replacement refresh them after copying their owners.
-    let at = pe.checked_add(24 + 96 + 9 * 8)?;
-    if output.get(at..at.checked_add(16)?)? != [0; 16] {
-        let headers = bald_pe_incr_tables::headers::Headers::parse(output)?;
-        for index in [9, 10] {
-            let (rva, size) = headers.directory(output, index)?;
-            if rva == 0 || size == 0 {
-                continue;
-            }
-            let start = usize::try_from(headers.file_offset(u64::from(rva))?).ok()?;
-            let end = start.checked_add(size as usize)?;
-            if plan
-                .writes
-                .iter()
-                .any(|(at, bytes)| *at < end && start < at.saturating_add(bytes.len()))
-            {
-                return None;
-            }
-        }
-    }
     let mut state = State::decode(encoded)?;
     if state.machine != bald_coff_types::IMAGE_FILE_MACHINE_I386
         || snapshot.get(48..64)? != state.image_hash
     {
         return None;
+    }
+    let at = pe.checked_add(24 + 96 + 9 * 8)?;
+    let metadata = output.get(at..at.checked_add(16)?)? != [0; 16];
+    let headers = if metadata {
+        Some(bald_pe_incr_tables::headers::Headers::parse(output)?)
+    } else {
+        None
+    };
+    if let Some(headers) = &headers {
+        // CFG table bindings need general replacement when their owner changes.
+        if bald_pe_incr_directories::guard::enabled(&state) {
+            let (rva, size) = headers.directory(output, 10)?;
+            if rva != 0 && size != 0 {
+                let start = usize::try_from(headers.file_offset(u64::from(rva))?).ok()?;
+                let end = start.checked_add(size as usize)?;
+                if plan
+                    .writes
+                    .iter()
+                    .any(|(at, bytes)| *at < end && start < at.saturating_add(bytes.len()))
+                {
+                    return None;
+                }
+            }
+        }
     }
     for (name, data) in changed {
         let index = state.objects.iter().position(|o| &o.name == name)?;
@@ -92,6 +95,10 @@ pub fn patch<D: AsRef<[u8]>>(
     let mut image = bald_pe_incr_image::image::Image::new(output);
     for (at, bytes) in &plan.writes {
         image.write(*at, bytes).ok()?;
+    }
+    if let Some(headers) = &headers {
+        plan.writes
+            .extend(bald_pe_incr_metadata::fixed::repair(&mut state, headers, &mut image).ok()?);
     }
     image.discard_unchanged_pages();
     if !plan.writes.is_empty() {

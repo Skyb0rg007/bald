@@ -21,7 +21,7 @@ def body(image,rva,size):
     return section.raw[rva-section.rva:rva-section.rva+size]
 
 class Headers(unittest.TestCase):
-    def exercise(self,tls,dependent=False,presence=False):
+    def exercise(self,tls,dependent=False,presence=False,fixed=False):
         for triple in ['x86_64-pc-windows-msvc','i686-pc-windows-msvc','aarch64-pc-windows-msvc']:
             with self.subTest(triple=triple,tls=tls),tempfile.TemporaryDirectory(prefix='bald-pe-header-') as directory:
                 d=Path(directory);(d/'scratch').mkdir();i386=triple.startswith('i686');arm=triple.startswith('aarch64');prefix='_' if i386 else '';word='.long' if i386 else '.quad';width=4 if i386 else 8
@@ -40,12 +40,13 @@ class Headers(unittest.TestCase):
                 for step,size in enumerate([48,56,80,48,96,56,64] if dependent else [64,72,80,64,96,72,64]):
                     present=not presence or step not in [0,3,6]
                     if tls:
-                        extra=(step%2)==1
+                        extra=not fixed and (step%2)==1
                         second=(f'cmp w1,#1\nb.ne 1f\nadrp x2,{prefix}observed\nldr w0,[x2,:lo12:{prefix}observed]\nadd w0,w0,#100\nstr w0,[x2,:lo12:{prefix}observed]\n1:ret' if arm else (f'cmpl $1,8(%esp)\njne 1f\naddl $100,{prefix}observed\n1:retl $12' if i386 else f'cmpl $1,%edx\njne 1f\naddl $100,{prefix}observed(%rip)\n1:ret'))
                         cb=(f'cmp w1,#1\nb.ne 1f\nadrp x2,{prefix}observed\nmov w0,#{step+7}\nstr w0,[x2,:lo12:{prefix}observed]\n1:ret' if arm else (f'cmpl $1,8(%esp)\njne 1f\nmovl ${step+7},{prefix}observed\n1:retl $12' if i386 else f'cmpl $1,%edx\njne 1f\nmovl ${step+7},{prefix}observed(%rip)\n1:ret'))
-                        text=f'.text\ncallback:{cb}\nsecond:{second}\n.data\n.globl {prefix}observed\n{prefix}observed:.long 0\n.globl {prefix}tls_index\n{prefix}tls_index:.long 0\n.section .tls,"dw"\n.p2align { [4,5,3][step%3] }\n.globl {prefix}tls_start\n{prefix}tls_start:.long {42+step}\n.zero {4*(step%3)}\ntls_end:\n.section .rdata$callbacks,"dr"\n.p2align {2 if i386 else 3}\ncallbacks:{word} callback,{('second,' if extra else '')}0\n.section .rdata$tls,"dr"\n.p2align {2 if i386 else 3}\n.zero {8*(step%3)}\n.globl {prefix}_tls_used\n{prefix}_tls_used:{word} {prefix}tls_start,tls_end,{prefix}tls_index,callbacks\n.long {size-64},{step&3}\n'
+                        text=f'.text\ncallback:{cb}\nsecond:{second}\n.data\n.globl {prefix}observed\n{prefix}observed:.long 0\n.globl {prefix}tls_index\n{prefix}tls_index:.long 0\n.section .tls,"dw"\n.p2align { 4 if fixed else [4,5,3][step%3] }\n.globl {prefix}tls_start\n{prefix}tls_start:.long {42 if fixed else 42+step}\n.zero {0 if fixed else 4*(step%3)}\ntls_end:\n.section .rdata$callbacks,"dr"\n.p2align {2 if i386 else 3}\ncallbacks:{word} callback,{('second,' if extra else '')}0\n.section .rdata$tls,"dr"\n.p2align {2 if i386 else 3}\n.zero {0 if fixed else 8*(step%3)}\n.globl {prefix}_tls_used\n{prefix}_tls_used:{word} {prefix}tls_start,tls_end,{prefix}tls_index,callbacks\n.long {size-64},{step&3}\n'
                     else:
-                        text=f'.section .rdata$config,"dr"\n.p2align 3\n.zero {8*(step%3)}\n.globl {prefix}_load_config_used\n{prefix}_load_config_used:.long {size}\n.zero {size-4}\n'
+                        text=f'.section .rdata$config,"dr"\n.p2align 3\n.zero {0 if fixed else 8*(step%3)}\n.globl {prefix}_load_config_used\n{prefix}_load_config_used:.long {size}\n.zero {size-4}\n'
+                    if fixed and not tls:text+=f'.zero {96-size}\n'
                     if not tls:
                         text=(text if present else '')+f'.data\n.globl {prefix}witness\n{prefix}witness:.long 0\n'
                     asm('edit',text)
@@ -68,11 +69,14 @@ class Headers(unittest.TestCase):
                         actual=pe.run(d/'out.exe',relocate=relocate);expected=pe.run(d/'scratch/control.exe',relocate=relocate)
                         self.assertIsNone(actual.fault,actual);self.assertIsNone(expected.fault,expected)
                         self.assertEqual(actual.exit_code,expected.exit_code)
-                        self.assertEqual(actual.exit_code,49+2*step+(100 if extra else 0) if tls else 7)
+                        self.assertEqual(actual.exit_code,49+(step if fixed else 2*step)+(100 if extra else 0) if tls else 7)
                     if dependent and step==0:old_warnings=(d/'cache.pe-warnings').read_bytes()
                     if dependent and step==2:(d/'cache.pe-warnings').write_bytes(old_warnings)
                     nulllog=run([BINARY,*flags,'/out:out.exe'])
                     self.assertIn('null-link:',nulllog);self.assertEqual(diagnostic(nulllog),diagnostic(freshlog))
+
+    def test_fixed_tls_metadata(self):self.exercise(True,fixed=True)
+    def test_fixed_dependent_flags(self):self.exercise(False,True,fixed=True)
 
     def test_load_configuration_size(self):self.exercise(False)
     def test_tls_directory_fields_and_callbacks(self):self.exercise(True)
