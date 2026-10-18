@@ -133,6 +133,20 @@ class MoldReadmeTests(unittest.TestCase):
         del legacy["aa_rounds"]
         self.assertEqual(load_runner().resume_report(legacy, report)["aa_rounds"], 8)
 
+    def test_fixed_rounds_run_every_pair_and_cannot_extend_on_resume(self):
+        code, report, seen = self.run_matrix(extra=("--fixed-rounds", "24"))
+        self.assertEqual(code, 0)
+        self.assertEqual(report["rounds"], 24)
+        self.assertEqual(report["interim_alpha"], {})
+        self.assertEqual(report["final_alpha"], 0.05)
+        self.assertEqual(len(seen), 84 * 2 * 24 + 21 * 2 + AA_LINKS)
+        self.assertTrue(all("early_stop_round" not in cell for cell in report["cells"]))
+        runner = load_runner()
+        with self.assertRaisesRegex(RuntimeError, "rounds changed"):
+            runner.resume_report(dict(report, rounds=48), report)
+        with self.assertRaisesRegex(RuntimeError, "interim_alpha changed"):
+            runner.resume_report(dict(report, interim_alpha={"4": 0.005}), report)
+
     def test_extra_runtime_libraries_apply_to_non_blender_outputs(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
