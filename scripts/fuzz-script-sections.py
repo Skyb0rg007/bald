@@ -23,15 +23,14 @@ requested on an output section, and whether a chunk is sent to /DISCARD/.
 Usage: uv run --script scripts/fuzz-script-sections.py [seconds] [seed] [--bald PATH]
 """
 
-import os
 from pathlib import Path
-import shutil
-import subprocess
 import sys
 
-from fuzz_script_support import make_builder, make_executor, script_chunks, write_case
+from fuzz_script_support import (
+    checker_program, make_builder, make_executor, run_script_cases, script_chunks, write_case,
+)
 
-from fuzz_support import add_coverage, coverage_summary, make_argument_parser, make_runner, make_success_checker, run_cases
+from fuzz_support import make_argument_parser, make_runner, make_success_checker
 
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -59,32 +58,7 @@ def align_up(value, alignment):
 
 
 def program_source(groups, chunks, discarded):
-    live = [c for c in chunks if c["name"] not in discarded]
-    lines = ["#include <stdint.h>"]
-    for chunk in live:
-        lines.append(f'extern int {chunk["name"]}[{len(chunk["values"])}];')
-    for group in groups:
-        lines.append(f'extern char {group["start"]}[], {group["end"]}[];')
-    lines.append("int main(void) {")
-    lines.append("  int bad = 0;")
-    # Every chunk must still read back exactly what it was given, wherever the
-    # script put it.
-    for chunk in live:
-        for index, value in enumerate(chunk["values"]):
-            lines.append(f'  if ({chunk["name"]}[{index}] != {value}) bad |= 1;')
-    # Each group's span is what the model computed from sizes and alignments.
-    for group in groups:
-        lines.append(
-            f'  if ((intptr_t)({group["end"]} - {group["start"]}) != {group["span"]}) bad |= 2;'
-        )
-    # And the groups appear in the order the script listed them.
-    for first, second in zip(groups, groups[1:]):
-        lines.append(
-            f'  if (!((intptr_t){first["start"]} < (intptr_t){second["start"]})) bad |= 4;'
-        )
-    lines.append("  return bad;")
-    lines.append("}")
-    return "\n".join(lines) + "\n"
+    return checker_program(groups, chunks, discarded, absolute=False)
 
 
 def script_source(groups, discarded_sections):
@@ -182,39 +156,9 @@ parse_args = make_argument_parser(DEFAULT_BALD, __doc__)
 
 def main():
     budget, seed, bald = parse_args(sys.argv)
-    if not shutil.which("gcc"):
-        print("skipping SECTIONS fuzzing: no gcc")
-        return 0
-    if not bald.exists():
-        raise SystemExit(f"build the release binary first ({bald} missing)")
-    if os.uname().machine not in ("x86_64", "amd64"):
-        print("skipping SECTIONS fuzzing: x86-64 execution oracle required")
-        return 0
-    # Bald implements the GROUP/INPUT file-list subset of linker scripts and
-    # refuses the rest, so there is nothing here for it to be right or wrong
-    # about yet. The model below is validated against GNU ld either way, and
-    # this fuzzer starts working the day SECTIONS does.
-    probe = subprocess.run(
-        [str(bald), "--no-fork", "-T", "/dev/null", "--version"],
-        capture_output=True,
+    return run_script_cases(
+        budget, seed, bald, fuzz_case, Finding, HarnessError, replace=False
     )
-    if b"unknown flag: -T" in probe.stderr:
-        print("skipping SECTIONS fuzzing: this Bald does not implement SECTIONS")
-        return 0
-
-    covered = {}
-
-    def fuzz_one(case, case_rng):
-        fuzz_case(case, bald, case_rng)
-        add_coverage(covered, case / "manifest.json")
-
-    status, cases = run_cases(
-        "bald-script-sections-", budget, seed, fuzz_one, Finding, HarnessError
-    )
-    if status:
-        return status
-    print(f"{cases} SECTIONS cases — clean [{coverage_summary(covered)}]")
-    return 0
 
 
 if __name__ == "__main__":
