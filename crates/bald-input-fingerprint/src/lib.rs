@@ -229,7 +229,7 @@ const _: [(); std::mem::size_of::<(usize, usize)>()] = [(); std::mem::size_of::<
 /// Per-section eligibility for content drift. Ineligible kinds either feed
 /// link decisions bytewise (symtab, strtab, relas, groups, notes, merge
 /// fragments, eh_frame) or are transformed on copy (compressed).
-fn drift_eligible(sh_type: u32, sh_flags: u64, name: &[u8]) -> bool {
+fn drift_eligible(sh_type: u32, sh_flags: u64, name: &[u8], machine: u16) -> bool {
     !(matches!(
         sh_type,
         SHT_SYMTAB | SHT_STRTAB | SHT_RELA | SHT_REL | SHT_CREL | SHT_GROUP | SHT_NOTE
@@ -249,7 +249,10 @@ fn drift_eligible(sh_type: u32, sh_flags: u64, name: &[u8]) -> bool {
         || name.starts_with(b".ctors.") || name.starts_with(b".dtors.")
         // Merged into one table (`bald-sframe`) rather than placed: an edit
         // changes its FDEs or FREs, which only a full link rewrites.
-        || name == b".sframe")
+        || name == b".sframe"
+        // These inputs are consumed by name, even with an ordinary section type.
+        || matches!(name, b".note.gnu.property" | b".riscv.attributes")
+        || name == b".ARM.attributes" && machine == bald_elf_types::EM_AARCH64)
 }
 
 pub struct SecFp {
@@ -478,25 +481,28 @@ fn section_name_or_empty<'a>(view: Elf64View<'a>, section: SectionHeader<'a>) ->
 /// malformed, or on an input the fixed-slot patch model cannot handle. The
 /// cached architecture is compared explicitly before any patch judgment.
 pub fn fingerprint(data: &[u8]) -> Option<Fingerprint> {
-    fingerprint_keeping(data, true, None)
+    fingerprint_keeping(data, true, None, &[])
 }
 
 /// A fingerprint for the cache, which needs decoded CREL records only for
 /// `--incremental` relocation snapshots. Holding them for every object of a
 /// big link cost gigabytes of memory. Outside `--incremental`, sections are
 /// classified by `SectionCheck` using which ones are `placed` in the output.
+/// Sorted `opaque` contributions feed derived payloads and must stay immutable.
 pub fn fingerprint_for_cache(
     data: &[u8],
     incremental: bool,
     placed: &dyn Fn(usize) -> bool,
+    opaque: &[SectionId],
 ) -> Option<Fingerprint> {
-    fingerprint_keeping(data, incremental, (!incremental).then_some(placed))
+    fingerprint_keeping(data, incremental, (!incremental).then_some(placed), opaque)
 }
 
 fn fingerprint_keeping(
     data: &[u8],
     keep_decoded: bool,
     placed: Option<&dyn Fn(usize) -> bool>,
+    opaque: &[SectionId],
 ) -> Option<Fingerprint> {
     let view = Elf64View::parse(data).ok()?;
     let arch = Arch::from_machine(view.machine())?;
@@ -642,7 +648,10 @@ fn fingerprint_keeping(
                 });
             }
         }
-        let eligible = drift_eligible(section.sh_type, section.flags, name)
+        let eligible = drift_eligible(section.sh_type, section.flags, name, view.machine())
+            && opaque
+                .binary_search(&SectionId::from_usize_unchecked(i))
+                .is_err()
             && !(arch == Arch::Ppc64 && name == b".opd");
         let debug = name.starts_with(b".debug_") || name.starts_with(b".zdebug_");
         let check = match placed {

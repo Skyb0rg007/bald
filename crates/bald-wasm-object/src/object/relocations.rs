@@ -141,6 +141,13 @@ impl<'a> Relocs<'a> {
     pub fn iter(self) -> Iter<'a> {
         self.into_iter()
     }
+    /// Visit only the indices of one kind without expanding compact records.
+    pub fn each_of_kind(self, kind: u8, mut f: impl FnMut(u32)) {
+        match self.0 {
+            Slice::Compact(v) => v.iter().filter(|r| r.kind == kind).for_each(|r| f(r.index)),
+            Slice::Wide(v) => v.iter().filter(|r| r.kind == kind).for_each(|r| f(r.index)),
+        }
+    }
 }
 impl<'a> IntoIterator for Relocs<'a> {
     type Item = Reloc;
@@ -198,6 +205,20 @@ mod tests {
             actual.push(r.clone());
             expected.push(r);
             assert_eq!(matches!(actual.0, Storage::Compact(_)), i < 3);
+            for kind in 0..6 {
+                let mut indices = Vec::new();
+                actual
+                    .slice(0..actual.len())
+                    .each_of_kind(kind, |index| indices.push(index));
+                assert_eq!(
+                    indices,
+                    expected
+                        .iter()
+                        .filter(|r| r.kind == kind)
+                        .map(|r| r.index)
+                        .collect::<Vec<_>>()
+                );
+            }
             for (a, e) in actual.slice(0..actual.len()).into_iter().zip(&expected) {
                 assert_eq!(
                     (a.kind, a.offset, a.index, a.addend),

@@ -228,6 +228,7 @@ pub fn build_dynamic_shape(
     );
     let DynamicInputs {
         mut exports,
+        dso_name_globals,
         library_exports,
         export_node,
         mut explicit_ver,
@@ -287,6 +288,7 @@ pub fn build_dynamic_shape(
                 files,
                 dsos,
                 resolution,
+                dso_name_globals: &dso_name_globals,
                 outsecs,
                 options: opts.info,
                 import_flags: &import_flags,

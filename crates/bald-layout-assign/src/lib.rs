@@ -462,6 +462,7 @@ pub fn assign_addresses<'link>(
         local_idxs.push(&[]);
     }
     finish(FinishInputs {
+        script_syms: &symbols.script_syms,
         diagnostics,
         files,
         resolution,

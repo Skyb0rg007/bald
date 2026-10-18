@@ -343,6 +343,7 @@ pub fn record<'link>(
             mergescan: Vec::new(),
             data,
             jobs: Vec::new(),
+            opaque: Box::default(),
             deletions: Vec::new(),
             sym_slots: Vec::new(),
             fde_slots: Vec::new(),
@@ -537,7 +538,7 @@ fn try_persist(
             }
             let placed = |i: usize| placed.get(i) == Some(&true);
             let Some(fingerprint) =
-                fingerprint_for_cache(archives.stable_data(r), incremental, &placed)
+                fingerprint_for_cache(archives.stable_data(r), incremental, &placed, &r.opaque)
             else {
                 return Ok(None);
             };

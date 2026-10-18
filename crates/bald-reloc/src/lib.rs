@@ -106,6 +106,13 @@ pub fn build_global_flags(
                     f |= GF_BASE_REL;
                     if !preempt {
                         f |= GF_RELAXABLE;
+                        if matches!(glob.def, Definition::LinkerDefined)
+                            && resolution
+                                .script_symbol(GlobalId::from_usize_unchecked(g))
+                                .is_some_and(|symbol| symbol.sym_type == STT_GNU_IFUNC)
+                        {
+                            f |= GF_IFUNC;
+                        }
                     }
                 }
                 // With a loader in the picture some other object may define
