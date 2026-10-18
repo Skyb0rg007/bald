@@ -63,7 +63,7 @@ import bench_stats
 
 ROOT = Path(__file__).resolve().parent.parent
 REF = Path("/home/user/reference")
-BENCH = REF / "bench"
+BENCH = Path(os.environ.get("BALD_BENCH_ROOT", str(REF / "bench")))
 MOLD_REPO = REF / "mold"
 MOLD_BUILD = MOLD_REPO / "build"
 WILD_REPO = REF / "wild"
