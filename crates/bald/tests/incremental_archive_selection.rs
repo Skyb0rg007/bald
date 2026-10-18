@@ -111,10 +111,14 @@ impl Project {
         if path.exists() {
             std::fs::remove_file(path).unwrap();
         }
+        let mut command = Command::new("llvm-ar");
+        command.current_dir(self.dir.path());
+        if !self.macho {
+            command.arg("--format=gnu");
+        }
         checked(
-            Command::new("llvm-ar")
-                .current_dir(self.dir.path())
-                .args(["--format=gnu", "rcs", "lib.a"])
+            command
+                .args(["rcs", "lib.a"])
                 .args(members)
                 .output()
                 .unwrap(),
