@@ -29,7 +29,17 @@ pub fn commit_null(cache: CacheCommit<'_>, plan: &CacheUpdatePlan) -> std::io::R
 
     if let Some(out) = cache.output_path() {
         touch_modified(out)?;
-        if fields_valid && let (Some(file), Ok(metadata)) = (&cache_file, std::fs::metadata(out)) {
+        if fields_valid && plan.output_restored {
+            // clonefile restores the contents into a new inode. Times alone
+            // would leave the cache naming the deleted output, rejecting the
+            // next null or patch even though this restoration was proven.
+            if let (Some(file), Some(identity)) = (&cache_file, patched_identity(cache, out, None))
+            {
+                write_commit_marker_best_effort(file, CacheHeader::output_identity_patch(identity));
+            }
+        } else if fields_valid
+            && let (Some(file), Ok(metadata)) = (&cache_file, std::fs::metadata(out))
+        {
             let mtime_ns = stat_id(&metadata).mtime_ns;
             let ctime_ns = bald_input_name::change_time_ns(&metadata);
             // The output times are the null-link commit marker. Leave their

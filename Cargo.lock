@@ -1628,6 +1628,7 @@ dependencies = [
 name = "bald-fast-relink-commit"
 version = "0.1.0"
 dependencies = [
+ "bald-env",
  "bald-fast-relink-plan",
  "bald-input-cache-format",
  "bald-input-cache-io",
@@ -1636,8 +1637,10 @@ dependencies = [
  "bald-input-cache-state",
  "bald-input-cache-store",
  "bald-input-name",
+ "bald-input-storage",
  "bald-performance-policy",
  "memmap2",
+ "tempfile",
 ]
 
 [[package]]
