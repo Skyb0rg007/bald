@@ -55,13 +55,7 @@ fn mutated_names_never_panic() {
         .map(|line| line.split_once('\t').unwrap().0.as_bytes())
         .collect();
     let alphabet = b"?@$0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ_abcxyz<>.";
-    let mut state = 0x9E37_79B9_7F4A_7C15u64;
-    let mut random = move || {
-        state ^= state << 13;
-        state ^= state >> 7;
-        state ^= state << 17;
-        state
-    };
+    let mut random = bald_test_support_codecs::fixtures::xorshift(0x9E37_79B9_7F4A_7C15);
     let mut demangler = Demangler::new();
     let mut out = Vec::new();
     let mut name = Vec::new();

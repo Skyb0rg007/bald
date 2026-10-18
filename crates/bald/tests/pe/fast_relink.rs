@@ -1355,8 +1355,9 @@ fn link_nopdb(t: &P, objects: &[&Path]) -> Output {
     out
 }
 
-fn link_nopdb_output(t: &P, objects: &[&Path]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_bald"))
+fn nopdb_command(t: &P, objects: &[&Path]) -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_bald"));
+    command
         .args([
             "--no-fork",
             "--stats",
@@ -1367,9 +1368,12 @@ fn link_nopdb_output(t: &P, objects: &[&Path]) -> Output {
         ])
         .arg(format!("/out:{}", t.path("app.exe").display()))
         .args(objects)
-        .env_remove("BALD_CACHE")
-        .output()
-        .unwrap()
+        .env_remove("BALD_CACHE");
+    command
+}
+
+fn link_nopdb_output(t: &P, objects: &[&Path]) -> Output {
+    nopdb_command(t, objects).output().unwrap()
 }
 
 /// A function that outgrows its slot moves to the reserve, and its old
@@ -2393,20 +2397,8 @@ fn cold_members_keep_initializer_entries_in_place() {
     // As MSVC's libraries ask, .CRT is merged into .rdata, which has a
     // reserve the entry must still not move to.
     let link = || {
-        let out = Command::new(env!("CARGO_BIN_EXE_bald"))
-            .args([
-                "--no-fork",
-                "--stats",
-                "/incremental",
-                "/entry:entry",
-                "/subsystem:console",
-                "/nodefaultlib",
-                "/merge:.CRT=.rdata",
-            ])
-            .arg(format!("/out:{}", t.path("app.exe").display()))
-            .arg(&entry)
-            .arg(&archive)
-            .env_remove("BALD_CACHE")
+        let out = nopdb_command(&t, &[&entry, &archive])
+            .arg("/merge:.CRT=.rdata")
             .output()
             .unwrap();
         assert_ok(&out);
@@ -3155,20 +3147,8 @@ fn incremental_links_keep_unreferenced_sections() {
     let entry = |body: &str| t.cc("entry.c", body);
     let object = entry("int used(void);int entry(void){return used()+2;}");
     let link = || {
-        let out = Command::new(env!("CARGO_BIN_EXE_bald"))
-            .args([
-                "--no-fork",
-                "--stats",
-                "/incremental",
-                "/opt:ref",
-                "/entry:entry",
-                "/subsystem:console",
-                "/nodefaultlib",
-            ])
-            .arg(format!("/out:{}", t.path("app.exe").display()))
-            .arg(&object)
-            .arg(&archive)
-            .env_remove("BALD_CACHE")
+        let out = nopdb_command(&t, &[&object, &archive])
+            .arg("/opt:ref")
             .output()
             .unwrap();
         assert_ok(&out);

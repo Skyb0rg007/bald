@@ -991,10 +991,7 @@ msg: .byte 1
     assert_eq!(run(&exe).status.code(), Some(0x2a));
 
     // The invariant: identical to a from-scratch incremental link.
-    assert_eq!(
-        std::fs::read(&exe).unwrap(),
-        link_image(&t, "scratch", &["--no-fork", "--incremental"], &[])
-    );
+    assert_fresh_image(&t, &exe, &["--no-fork", "--incremental"]);
 
     // Shrink back (also a drift patch), then overflow the slot (full link).
     t.obj("a.s", DRIFT_A, &[]);
@@ -1051,18 +1048,12 @@ msg: .byte 1
     let (exe, out) = t.link(&args);
     assert_verdict(&out, "patch");
     assert_eq!(run(&exe).status.code(), Some(0x2a));
-    assert_eq!(
-        std::fs::read(&exe).unwrap(),
-        link_image(&t, "scratch", &["--no-fork", "--incremental"], &[])
-    );
+    assert_fresh_image(&t, &exe, &["--no-fork", "--incremental"]);
     // A full link over the patched output writes the same bytes again.
     std::fs::remove_file(t.path("out.bald-cache")).unwrap();
     let (exe, out) = t.link(&args);
     assert_verdict(&out, "full");
-    assert_eq!(
-        std::fs::read(&exe).unwrap(),
-        link_image(&t, "scratch", &["--no-fork", "--incremental"], &[])
-    );
+    assert_fresh_image(&t, &exe, &["--no-fork", "--incremental"]);
 }
 
 /// With `--emit-relocs` the output carries the input relocations at their
@@ -1102,15 +1093,7 @@ msg: .byte 1
     let (exe, out) = t.link(&args);
     assert_verdict(&out, "full");
     assert_eq!(run(&exe).status.code(), Some(0x2a));
-    assert_eq!(
-        std::fs::read(&exe).unwrap(),
-        link_image(
-            &t,
-            "scratch",
-            &["--no-fork", "--incremental", "--emit-relocs"],
-            &[]
-        )
-    );
+    assert_fresh_image(&t, &exe, &["--no-fork", "--incremental", "--emit-relocs"]);
 }
 
 #[test]
@@ -1149,10 +1132,7 @@ fn incremental_c_function_edit_patches() {
     assert_eq!(run(&exe).status.code(), Some(46));
 
     // Identity vs scratch, including the repaired st_size in the symtab.
-    assert_eq!(
-        std::fs::read(&exe).unwrap(),
-        link_image(&t, "scratch", &["--no-fork", "--incremental"], &[])
-    );
+    assert_fresh_image(&t, &exe, &["--no-fork", "--incremental"]);
 }
 
 #[test]
@@ -1185,10 +1165,7 @@ fn incremental_c_eh_frame_edit_patches() {
     assert_eq!(run(&exe).status.code(), Some(73));
 
     // The repaired FDE must match a scratch incremental link.
-    assert_eq!(
-        std::fs::read(&exe).unwrap(),
-        link_image(&t, "scratch", &["--no-fork", "--incremental"], &[])
-    );
+    assert_fresh_image(&t, &exe, &["--no-fork", "--incremental"]);
 }
 
 #[test]
@@ -1395,13 +1372,12 @@ fn more_than_64k_sections_links_and_runs() {
 
 #[test]
 fn executable_auto_exports_definitions_a_dso_touches() {
-    if !x86_64_host() {
-        return;
-    }
     // Without --export-dynamic, executable definitions a linked (bald-built)
     // DSO references, function and data alike, must still reach .dynsym.
-    if !glibc_static_available() {
-        eprintln!("skipping: glibc not installed");
+    if !bald_test_support_dynamic::prerequisites::runtime_host(
+        glibc_static_available,
+        "skipping: glibc not installed",
+    ) {
         return;
     }
     let t = TestDir::new();
@@ -1600,10 +1576,7 @@ fn aarch64_relink(value: &str, flags: &[&str], base: &str, edit: &str, main: &st
     compile(&t, value, edit, flags);
     let (exe, out) = t.link(&args);
     assert_verdict(&out, verdict);
-    assert_eq!(
-        std::fs::read(&exe).unwrap(),
-        link_image(&t, "scratch", &["--no-fork", "--incremental"], &[])
-    );
+    assert_fresh_image(&t, &exe, &["--no-fork", "--incremental"]);
 }
 
 const AARCH64_MAIN: &str =
@@ -2127,4 +2100,11 @@ fn structural_replans_skip_proven_relocations_and_match_scratch() {
         );
         assert_verdict(&t.link(&args).1, "null");
     }
+}
+
+fn assert_fresh_image(t: &TestDir, image: &std::path::Path, flags: &[&str]) {
+    assert_eq!(
+        std::fs::read(image).unwrap(),
+        link_image(t, "scratch", flags, &[])
+    );
 }

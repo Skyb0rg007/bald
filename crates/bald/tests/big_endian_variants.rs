@@ -1045,30 +1045,17 @@ fn relocatable_output_links_again() {
 /// headers: what two linkers must agree on. mold leaves out the RELCOUNT
 /// hint, so it is not compared.
 fn dynamic_shape(file: &Path) -> Vec<String> {
-    let mut shape = Vec::new();
-    for line in readelf_out(&["--dyn-syms"], file).lines().skip(3) {
-        // A library's own IFUNC is exported as STT_GNU_IFUNC (which readelf,
-        // with EI_OSABI left at SYSV, cannot name); mold may export a stub's
-        // STT_FUNC instead, so the two are compared as one.
-        let line = line
+    let mut shape = bald_test_support_elf::elf_metadata::dynamic_symbol_shape(
+        &readelf_out(&["--dyn-syms"], file)
             .replace("<OS specific>: 10", "FUNC")
-            .replace("IFUNC", "FUNC");
-        let f: Vec<&str> = line.split_whitespace().collect();
-        if f.len() >= 8 {
-            shape.push(format!("sym {} {} {} {}", f[3], f[4], f[5], f[7]));
-        }
-    }
-    for line in readelf_out(&["-r"], file).lines() {
-        let f: Vec<&str> = line.split_whitespace().collect();
-        if f.len() >= 3 && f[2].starts_with("R_") {
-            let symbol = if f.len() >= 5 && !f[2].ends_with("RELATIVE") {
-                f[4]
-            } else {
-                ""
-            };
-            shape.push(format!("rel {} {symbol}", f[2]));
-        }
-    }
+            .replace("IFUNC", "FUNC"),
+    );
+    shape.extend(
+        bald_test_support_elf::elf_metadata::relocation_symbol_shape(
+            &readelf_out(&["-r"], file),
+            "R_",
+        ),
+    );
     for line in readelf_out(&["-d"], file).lines() {
         if let Some(tag) = line.split_whitespace().nth(1)
             && tag.starts_with('(')

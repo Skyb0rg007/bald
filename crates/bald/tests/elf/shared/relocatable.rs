@@ -14,14 +14,12 @@ fn bald_relocatable(output: &Path, inputs: &[PathBuf]) {
 
 #[test]
 fn relocatable_link_merges_objects() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
-        return;
-    }
     // A bald -r merge keeps relocations and undefined symbols for the system
     // linker's final link.
-    if !glibc_static_available() {
-        eprintln!("skipping: glibc not installed");
+    if !bald_test_support_dynamic::prerequisites::runtime_host(
+        glibc_static_available,
+        "skipping: glibc not installed",
+    ) {
         return;
     }
     let mut t = TestDir::new();
@@ -164,14 +162,12 @@ int main(void) { printf("static pie %d\n", answer()); return answer(); }
 
 #[test]
 fn relocatable_link_preserves_comdat_groups() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
-        return;
-    }
     // bald -r deduplicates an inline function and keeps the survivor in a
     // SHT_GROUP, so a later link with another copy still deduplicates.
-    if !glibc_static_available() {
-        eprintln!("skipping: glibc not installed");
+    if !bald_test_support_dynamic::prerequisites::runtime_host(
+        glibc_static_available,
+        "skipping: glibc not installed",
+    ) {
         return;
     }
     let t = TestDir::new();

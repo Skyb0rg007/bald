@@ -302,9 +302,8 @@ pub struct CandidateLocations<'link> {
     pub eh_frames: Vec<Vec<SectionId>>,
 }
 
-/// One file's candidates, exception tables and unwind sections, from a single
-/// walk of its section headers. Files without candidates skip the rest: their
-/// exception and unwind tables are only read for their own candidates.
+/// Candidates and unwind sections from one header walk. Files without
+/// candidates skip their exception and unwind tables.
 struct FileScan<'link> {
     candidates: Vec<SectionId>,
     lsda: LsdaIndex<'link>,
@@ -319,6 +318,7 @@ pub fn collect_candidates<'link>(
     files: &[FileRef<'link>],
     discarded: &[Option<Vec<bool>>],
     mode: IcfMode,
+    arch: Arch,
     keep_unique: &FxHashSet<InputSectionId>,
     significant: Option<&AddressSignificance>,
 ) -> CandidateLocations<'link> {
@@ -406,8 +406,8 @@ pub fn collect_candidates<'link>(
         lsda_indexes.push(scan.lsda);
         eh_frames.push(scan.eh_frames);
     }
-    // Number candidates in file order and fill each file's dense slots in
-    // parallel.
+    bald_icf_prefilter::retain(files, &mut per_file, arch);
+    // Number candidates in file order; fill each file's dense slots in parallel.
     let mut starts = Vec::with_capacity(files.len());
     let mut first_ids = Vec::with_capacity(files.len());
     let (mut slots, mut candidates) = (0usize, 0usize);

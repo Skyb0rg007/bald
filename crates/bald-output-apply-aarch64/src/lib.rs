@@ -447,29 +447,23 @@ pub fn apply<const BE: bool>(
         R_AARCH64_ADD_ABS_LO12_NC | R_AARCH64_LDST8_ABS_LO12_NC => {
             patch_at(dst, off, 10, 12, (sa & 0xfff) as u32);
         }
-        R_AARCH64_LDST16_ABS_LO12_NC => {
-            if sa & 1 != 0 {
-                return Err(err("load/store address is not 2-byte aligned"));
+        R_AARCH64_LDST16_ABS_LO12_NC
+        | R_AARCH64_LDST32_ABS_LO12_NC
+        | R_AARCH64_LDST64_ABS_LO12_NC
+        | R_AARCH64_LDST128_ABS_LO12_NC => {
+            let scale = match rtype {
+                R_AARCH64_LDST16_ABS_LO12_NC => 1,
+                R_AARCH64_LDST32_ABS_LO12_NC => 2,
+                R_AARCH64_LDST64_ABS_LO12_NC => 3,
+                _ => 4,
+            };
+            let alignment = 1i64 << scale;
+            if sa & (alignment - 1) != 0 {
+                return Err(err(&format!(
+                    "load/store address is not {alignment}-byte aligned"
+                )));
             }
-            patch_at(dst, off, 10, 12, ((sa & 0xfff) >> 1) as u32);
-        }
-        R_AARCH64_LDST32_ABS_LO12_NC => {
-            if sa & 3 != 0 {
-                return Err(err("load/store address is not 4-byte aligned"));
-            }
-            patch_at(dst, off, 10, 12, ((sa & 0xfff) >> 2) as u32);
-        }
-        R_AARCH64_LDST64_ABS_LO12_NC => {
-            if sa & 7 != 0 {
-                return Err(err("load/store address is not 8-byte aligned"));
-            }
-            patch_at(dst, off, 10, 12, ((sa & 0xfff) >> 3) as u32);
-        }
-        R_AARCH64_LDST128_ABS_LO12_NC => {
-            if sa & 15 != 0 {
-                return Err(err("load/store address is not 16-byte aligned"));
-            }
-            patch_at(dst, off, 10, 12, ((sa & 0xfff) >> 4) as u32);
+            patch_at(dst, off, 10, 12, ((sa & 0xfff) >> scale) as u32);
         }
         // B / BL: 26-bit word offset from P (±128MB).
         R_AARCH64_JUMP26 | R_AARCH64_CALL26 => {

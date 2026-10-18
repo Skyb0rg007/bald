@@ -2,7 +2,6 @@
 use bald_test_support_macho::image::{c_str, le32, load_commands};
 use bald_test_support_macho::macho::{Md, assert_success, have_tools};
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 fn description(path: &Path, name: &str) -> Option<u16> {
     let bytes = std::fs::read(path).unwrap();
@@ -111,22 +110,11 @@ fn new_imports_preserve_namespace_and_definition_strength() {
                             let dir = t.path(&format!("out-{key}-{cached}"));
                             std::fs::create_dir_all(&dir).unwrap();
                             let out = dir.join("client.dylib");
-                            let v = if chained { "13" } else { "11" };
-                            let mut cmd = Command::new(env!("CARGO_BIN_EXE_bald"));
-                            cmd.args([
-                                "--incremental",
-                                "--no-fork",
-                                "--stats",
-                                "-arch",
-                                "arm64",
-                                "-dylib",
-                                "-install_name",
-                                "/x/client.dylib",
-                                "-platform_version",
-                                "macos",
-                                v,
-                                v,
-                            ]);
+                            let mut cmd =
+                                bald_test_support_macho::macho::incremental_import_command(
+                                    chained,
+                                    "/x/client.dylib",
+                                );
                             if flat {
                                 cmd.arg("-flat_namespace");
                             }
@@ -211,22 +199,10 @@ fn new_strong_import_requires_previously_optional_library() {
                     let dir = t.path(&format!("optional-out-{key}-{cached}"));
                     std::fs::create_dir_all(&dir).unwrap();
                     let out = dir.join("client.dylib");
-                    let version = if chained { "13" } else { "11" };
-                    let mut command = Command::new(env!("CARGO_BIN_EXE_bald"));
-                    command.args([
-                        "--incremental",
-                        "--no-fork",
-                        "--stats",
-                        "-arch",
-                        "arm64",
-                        "-dylib",
-                        "-install_name",
+                    let mut command = bald_test_support_macho::macho::incremental_import_command(
+                        chained,
                         "/x/optional.dylib",
-                        "-platform_version",
-                        "macos",
-                        version,
-                        version,
-                    ]);
+                    );
                     if flat {
                         command.arg("-flat_namespace");
                     }
@@ -325,36 +301,24 @@ fn new_import_strength_merges_all_declarations() {
                 let dir = t.path(&format!("strength-out-{key}-{cached}"));
                 std::fs::create_dir_all(&dir).unwrap();
                 let out = dir.join("client.dylib");
-                let version = if chained { "13" } else { "11" };
-                let result = Command::new(env!("CARGO_BIN_EXE_bald"))
-                    .args([
-                        "--incremental",
-                        "--no-fork",
-                        "--stats",
-                        "-arch",
-                        "arm64",
-                        "-dylib",
-                        "-install_name",
-                        "/x/strength.dylib",
-                        "-platform_version",
-                        "macos",
-                        version,
-                        version,
-                    ])
-                    .args(&sources)
-                    .arg(&library)
-                    .arg("-o")
-                    .arg(&out)
-                    .env(
-                        "BALD_CACHE",
-                        if cached {
-                            t.path(&format!("strength-cache-{key}"))
-                        } else {
-                            PathBuf::from("0")
-                        },
-                    )
-                    .output()
-                    .unwrap();
+                let result = bald_test_support_macho::macho::incremental_import_command(
+                    chained,
+                    "/x/strength.dylib",
+                )
+                .args(&sources)
+                .arg(&library)
+                .arg("-o")
+                .arg(&out)
+                .env(
+                    "BALD_CACHE",
+                    if cached {
+                        t.path(&format!("strength-cache-{key}"))
+                    } else {
+                        PathBuf::from("0")
+                    },
+                )
+                .output()
+                .unwrap();
                 assert_success(&result, "new import strength");
                 (out, String::from_utf8_lossy(&result.stderr).into_owned())
             };

@@ -131,3 +131,18 @@ A final concurrent update, `6c1eeb83f`, added `aho-corasick` to
 `fuzz/Cargo.lock` added that package and dependency edge; the locked all-target
 fuzz check then passed on the newer source tree. The receipt includes this
 follow-up and its log.
+
+## Additional fixtures found during the complete near-match review
+
+The larger regression run found three further fixture/environment assumptions:
+
+| Test | Evidence and origin | Resolution |
+| --- | --- | --- |
+| `icf_reporting_keep_unique_and_segment_shaping` | Its input had code and no read-only data, so both segment modes legitimately produced the same number of LOADs. The assertion and fixture appeared in `3afaf7edeb` (August 26). The pre-refactor binary reproduces the same result. | Add an explicit read-only contribution before comparing segment counts. |
+| `start_lib_objects_are_taken_only_when_needed` | The `-T` script placed `.text` at address zero. Both the current and pre-refactor binaries linked it successfully but execution faulted; choosing `0x400000` yields the expected exit code 5. This script entered in `d10f52dd12` (October 14). | Give the executable fixture a mapped user-space base; retain every lazy extraction/symbol assertion. |
+| `an_empty_phdrs_load_keeps_a_congruent_offset_and_loads` | Its assembly/explicit PHDRS fixture omitted a non-executable GNU stack declaration. This host's loader refuses the DSO with “cannot enable executable stack as shared object requires”. The fixture entered in `10aa4b6d58` (October 14). | Mark the input stack non-executable and explicitly declare `PT_GNU_STACK FLAGS(6)` in both PHDRS variants; retain the empty LOAD congruence and runtime checks. |
+
+Two large streamed-build-ID tests also exhausted this environment's separate
+8.8 GiB `/tmp` filesystem during parallel suite execution. Both passed in the
+unchanged implementation when rerun with a workspace-backed `TMPDIR` and one
+test thread. No production linker correction was needed for these failures.

@@ -33,7 +33,7 @@ impl Plan {
     ) -> Option<Self> {
         let session = Session::open_derived(cache, "elf-gc")?;
         let mut key = Key::default();
-        key.bytes(b"elf-gc-closure-v3");
+        key.bytes(b"elf-gc-closure-v5");
         key.word(args_identity(cache)?.args_hash());
         let mut recorded = cache.recorded_inputs();
         recorded.sort_by(|a, b| a.path.cmp(&b.path).then_with(|| a.data.cmp(b.data)));

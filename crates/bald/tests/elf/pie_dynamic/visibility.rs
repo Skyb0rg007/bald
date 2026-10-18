@@ -10,13 +10,11 @@ use std::{path::PathBuf, process::Command};
 
 #[test]
 fn symbol_versioning_binds_correct_versions() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
-        return;
-    }
     // Imports from versioned glibc get .gnu.version/.gnu.version_r entries.
-    if !glibc_static_available() {
-        eprintln!("skipping: glibc not installed");
+    if !bald_test_support_dynamic::prerequisites::runtime_host(
+        glibc_static_available,
+        "skipping: glibc not installed",
+    ) {
         return;
     }
     let t = TestDir::new();
@@ -60,12 +58,10 @@ int main(void) {
 
 #[test]
 fn ttext_segment_sets_custom_load_address() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
-        return;
-    }
-    if !glibc_static_available() {
-        eprintln!("skipping: glibc not installed");
+    if !bald_test_support_dynamic::prerequisites::runtime_host(
+        glibc_static_available,
+        "skipping: glibc not installed",
+    ) {
         return;
     }
     let mut t = TestDir::new();
@@ -90,14 +86,12 @@ fn ttext_segment_sets_custom_load_address() {
 
 #[test]
 fn unreferenced_undefined_global_is_not_an_error() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
-        return;
-    }
     // Like GNU ld, ignore a global UND symbol no relocation references (as
     // in gcrt1.o).
-    if !glibc_static_available() {
-        eprintln!("skipping: glibc not installed");
+    if !bald_test_support_dynamic::prerequisites::runtime_host(
+        glibc_static_available,
+        "skipping: glibc not installed",
+    ) {
         return;
     }
     let t = TestDir::new();
@@ -132,13 +126,11 @@ fn unreferenced_undefined_global_is_not_an_error() {
 
 #[test]
 fn profiling_build_links_and_runs() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
-        return;
-    }
     // gcrt1.o needs the linker-defined `etext`; the program writes gmon.out.
-    if !glibc_static_available() {
-        eprintln!("skipping: glibc not installed");
+    if !bald_test_support_dynamic::prerequisites::runtime_host(
+        glibc_static_available,
+        "skipping: glibc not installed",
+    ) {
         return;
     }
     let t = TestDir::new();
@@ -177,13 +169,11 @@ fn profiling_build_links_and_runs() {
 
 #[test]
 fn large_code_model_relocations_resolve() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
-        return;
-    }
     // -mcmodel=large uses GOTPC64, GOTOFF64, PLTOFF64 and GOT64.
-    if !glibc_static_available() {
-        eprintln!("skipping: glibc not installed");
+    if !bald_test_support_dynamic::prerequisites::runtime_host(
+        glibc_static_available,
+        "skipping: glibc not installed",
+    ) {
         return;
     }
     let t = TestDir::new();
@@ -253,13 +243,11 @@ const GOT_WORDS: &str = ".globl _start\n_start:\n  lea w1(%rip), %rcx\n  mov w1(
 
 #[test]
 fn protected_visibility_symbols_are_exported() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
-        return;
-    }
     // STV_PROTECTED symbols are exported, keep their visibility, and bind.
-    if !glibc_static_available() {
-        eprintln!("skipping: glibc not installed");
+    if !bald_test_support_dynamic::prerequisites::runtime_host(
+        glibc_static_available,
+        "skipping: glibc not installed",
+    ) {
         return;
     }
     let t = TestDir::new();

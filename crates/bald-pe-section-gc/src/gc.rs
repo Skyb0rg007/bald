@@ -310,15 +310,11 @@ pub fn retain_reachable_reusing<'a>(
     phase("pe-gc-roots");
     if let Some(session) = reuse {
         let graphs = graphs.as_ref().expect("retained reachability has graphs");
-        let mut ids = Vec::new();
-        let mut starts = vec![0];
-        for object in objects {
-            ids.extend(
-                (0..object.sections.len())
-                    .map(|s| bald_incremental_graph::identity(object.name.as_bytes(), s)),
-            );
-            starts.push(ids.len());
-        }
+        let (ids, starts) = bald_incremental_graph::section_identities(
+            objects
+                .iter()
+                .map(|object| (object.name.as_bytes(), object.sections.len())),
+        );
         let index = |s: InputSectionRef| starts[s.object().index()] + s.section().index();
         let mut edges = vec![Vec::new(); ids.len()];
         for (o, graph) in graphs.iter().enumerate() {

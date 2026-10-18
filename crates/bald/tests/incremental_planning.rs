@@ -78,21 +78,7 @@ fn elf_branch_route_changes_keep_unrelated_relocations_and_update_current_calls(
             let dir = temp.path();
             std::fs::create_dir(dir.join("scratch")).unwrap();
             let assemble = |name: &str, source: &str| {
-                std::fs::write(dir.join(format!("{name}.s")), source).unwrap();
-                checked(
-                    Command::new("clang")
-                        .current_dir(dir)
-                        .args([
-                            "-target",
-                            triple,
-                            "-c",
-                            &format!("{name}.s"),
-                            "-o",
-                            &format!("{name}.o"),
-                        ])
-                        .output()
-                        .unwrap(),
-                );
+                bald_test_support_incremental::compile_asm(dir, triple, name, source)
             };
             let (call, jump, returns, exit) = if arm {
                 (
@@ -132,30 +118,23 @@ fn elf_branch_route_changes_keep_unrelated_relocations_and_update_current_calls(
                 &format!(".text\n.globl _start\n_start: {call} {entry_target}\n{exit}\n{bridge}"),
             );
             let link = |scratch| {
-                let mut command = Command::new(env!("CARGO_BIN_EXE_bald"));
-                command.current_dir(dir).args([
-                    "--no-fork",
-                    "--stats",
-                    "--incremental",
-                    "--branch-to-branch",
-                    "--no-relax",
-                    "--build-id=sha1",
-                    "targets.o",
-                    "fixed.o",
-                    "entry.o",
-                    "edit.o",
-                    "-o",
+                cached_link(
+                    dir,
+                    &[
+                        "--no-fork",
+                        "--stats",
+                        "--incremental",
+                        "--branch-to-branch",
+                        "--no-relax",
+                        "--build-id=sha1",
+                        "targets.o",
+                        "fixed.o",
+                        "entry.o",
+                        "edit.o",
+                    ],
                     if scratch { "scratch/out" } else { "out" },
-                ]);
-                command.env(
-                    "BALD_CACHE",
-                    if scratch {
-                        "0".into()
-                    } else {
-                        dir.join("cache").into_os_string()
-                    },
-                );
-                checked(command.output().unwrap())
+                    scratch,
+                )
             };
             for (index, target) in [
                 None,
@@ -335,21 +314,7 @@ fn elf_merge_proofs_follow_referenced_fragments_instead_of_whole_maps() {
         let dir = temp.path();
         std::fs::create_dir(dir.join("scratch")).unwrap();
         let asm = |name: &str, text: &str| {
-            std::fs::write(dir.join(format!("{name}.s")), text).unwrap();
-            checked(
-                Command::new("clang")
-                    .current_dir(dir)
-                    .args([
-                        "-target",
-                        triple,
-                        "-c",
-                        &format!("{name}.s"),
-                        "-o",
-                        &format!("{name}.o"),
-                    ])
-                    .output()
-                    .unwrap(),
-            );
+            bald_test_support_incremental::compile_asm(dir, triple, name, text)
         };
         asm(
             "fixed",
@@ -357,28 +322,21 @@ fn elf_merge_proofs_follow_referenced_fragments_instead_of_whole_maps() {
         );
         std::fs::write(dir.join("script"), "SECTIONS { .text 0x400000 : { *(.text) } .rodata 0x410000 : { *(.rodata*) } .data 0x420000 : { *(.data) } }").unwrap();
         let link = |scratch| {
-            let mut c = Command::new(env!("CARGO_BIN_EXE_bald"));
-            c.current_dir(dir).args([
-                "--no-fork",
-                "--stats",
-                "--incremental",
-                "--no-relax",
-                "-T",
-                "script",
-                "fixed.o",
-                "edit.o",
-                "-o",
+            cached_link(
+                dir,
+                &[
+                    "--no-fork",
+                    "--stats",
+                    "--incremental",
+                    "--no-relax",
+                    "-T",
+                    "script",
+                    "fixed.o",
+                    "edit.o",
+                ],
                 if scratch { "scratch/out" } else { "out" },
-            ]);
-            c.env(
-                "BALD_CACHE",
-                if scratch {
-                    "0".into()
-                } else {
-                    dir.join("cache").into_os_string()
-                },
-            );
-            checked(c.output().unwrap())
+                scratch,
+            )
         };
         let mut old_pointer = None;
         for (index, text) in ["Xtail", "XFAIL", "XXKEEP", "Xtail"]
@@ -611,34 +569,27 @@ fn archive_gc_icf_and_script_plans_survive_body_edits_and_reject_graph_edits() {
             .unwrap(),
     );
     std::fs::write(dir.join("script"), "SECTIONS { . = 0x400000; .text : { KEEP(*(.text.one)) KEEP(*(.text.two)) *(.text*) } . = ALIGN(0x1000); anchor = ADDR(.text) + SIZEOF(.text); .data : { *(.data*) } .bss : { *(.bss*) } /DISCARD/ : { *(.eh_frame*) } }").unwrap();
-    let run = |scratch: bool| {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_bald"));
-        command.current_dir(dir).args([
-            "--no-fork",
-            "--stats",
-            "--incremental",
-            "--gc-sections",
-            "--icf=all",
-            "--build-id=none",
-            "-e",
-            "edit",
-            "-T",
-            "script",
-            "fixed.o",
-            "edit.o",
-            "lib.a",
-            "-o",
+    let run = |scratch| {
+        cached_link(
+            dir,
+            &[
+                "--no-fork",
+                "--stats",
+                "--incremental",
+                "--gc-sections",
+                "--icf=all",
+                "--build-id=none",
+                "-e",
+                "edit",
+                "-T",
+                "script",
+                "fixed.o",
+                "edit.o",
+                "lib.a",
+            ],
             if scratch { "scratch" } else { "out" },
-        ]);
-        command.env(
-            "BALD_CACHE",
-            if scratch {
-                "0".into()
-            } else {
-                dir.join("cache").into_os_string()
-            },
-        );
-        checked(command.output().unwrap())
+            scratch,
+        )
     };
     for (index, source) in [
         "extern int member(void); int edit(void){return member()+2;}",
@@ -690,34 +641,27 @@ fn wasm_archive_gc_and_metadata_reuse_while_compressed_code_changes() {
     );
     std::fs::create_dir(dir.join("scratch")).unwrap();
     let link = |scratch| {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_bald"));
-        command.current_dir(dir).args([
-            "--wasm",
-            "--stats",
-            "--incremental",
-            "--no-entry",
-            "--export=edit",
-            "--compress-relocations",
-            "--strip-debug",
-            "fixed.o",
-            "edit.o",
-            "lib.a",
-            "-o",
+        cached_link(
+            dir,
+            &[
+                "--wasm",
+                "--stats",
+                "--incremental",
+                "--no-entry",
+                "--export=edit",
+                "--compress-relocations",
+                "--strip-debug",
+                "fixed.o",
+                "edit.o",
+                "lib.a",
+            ],
             if scratch {
                 "scratch/out.wasm"
             } else {
                 "out.wasm"
             },
-        ]);
-        command.env(
-            "BALD_CACHE",
-            if scratch {
-                "0".into()
-            } else {
-                dir.join("cache").into_os_string()
-            },
-        );
-        checked(command.output().unwrap())
+            scratch,
+        )
     };
     for (index, value) in [2, 3, 4, 2].into_iter().enumerate() {
         compile(
@@ -962,32 +906,25 @@ fn wasm_bitcode_archive_order_reuses_current_generated_symbols() {
     );
     std::fs::create_dir(dir.join("scratch")).unwrap();
     let link = |scratch| {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_bald"));
-        command.current_dir(dir).args([
-            "--wasm",
-            "--stats",
-            "--incremental",
-            "--no-entry",
-            "--export=edit",
-            "fixed.o",
-            "edit.o",
-            "lib.a",
-            "-o",
+        cached_link(
+            dir,
+            &[
+                "--wasm",
+                "--stats",
+                "--incremental",
+                "--no-entry",
+                "--export=edit",
+                "fixed.o",
+                "edit.o",
+                "lib.a",
+            ],
             if scratch {
                 "scratch/out.wasm"
             } else {
                 "out.wasm"
             },
-        ]);
-        command.env(
-            "BALD_CACHE",
-            if scratch {
-                "0".into()
-            } else {
-                dir.join("cache").into_os_string()
-            },
-        );
-        checked(command.output().unwrap())
+            scratch,
+        )
     };
     for (index, (edit, member)) in [(2, 9), (3, 9), (3, 11), (2, 9)].into_iter().enumerate() {
         compile(
@@ -1076,29 +1013,22 @@ fn just_symbols_gc_reuses_body_edits_and_observes_external_value_changes() {
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();
     let run = |scratch| {
-        let mut cmd = Command::new(env!("CARGO_BIN_EXE_bald"));
-        cmd.current_dir(dir).args([
-            "--no-fork",
-            "--incremental",
-            "--stats",
-            "--gc-sections",
-            "--build-id=none",
-            "-e",
-            "edit",
-            "--just-symbols=defs.o",
-            "edit.o",
-            "-o",
+        cached_link(
+            dir,
+            &[
+                "--no-fork",
+                "--incremental",
+                "--stats",
+                "--gc-sections",
+                "--build-id=none",
+                "-e",
+                "edit",
+                "--just-symbols=defs.o",
+                "edit.o",
+            ],
             if scratch { "scratch" } else { "out" },
-        ]);
-        cmd.env(
-            "BALD_CACHE",
-            if scratch {
-                "0".into()
-            } else {
-                dir.join("cache").into_os_string()
-            },
-        );
-        checked(cmd.output().unwrap())
+            scratch,
+        )
     };
     for (i, (body, value)) in [(2, 0x1234), (3, 0x1234), (3, 0x4321), (2, 0x1234)]
         .into_iter()
@@ -1160,34 +1090,27 @@ fn graph_edits_keep_independent_gc_nodes_and_icf_components() {
         ".section .text.x,\"ax\"\n.globl x\nx: mov $42,%eax; ret\n.section .text.y,\"ax\"\n.globl y\ny: mov $42,%eax; ret\n",
     );
     let run = |scratch| {
-        let mut c = Command::new(env!("CARGO_BIN_EXE_bald"));
-        c.current_dir(dir).args([
-            "--no-fork",
-            "--stats",
-            "--incremental",
-            "--gc-sections",
-            "--icf=all",
-            "--build-id=none",
-            "-e",
-            "edit",
-            "-u",
-            "y",
-            "-u",
-            "b",
-            "fixed.o",
-            "edit.o",
-            "-o",
+        cached_link(
+            dir,
+            &[
+                "--no-fork",
+                "--stats",
+                "--incremental",
+                "--gc-sections",
+                "--icf=all",
+                "--build-id=none",
+                "-e",
+                "edit",
+                "-u",
+                "y",
+                "-u",
+                "b",
+                "fixed.o",
+                "edit.o",
+            ],
             if scratch { "scratch" } else { "out" },
-        ]);
-        c.env(
-            "BALD_CACHE",
-            if scratch {
-                "0".into()
-            } else {
-                dir.join("cache").into_os_string()
-            },
-        );
-        checked(c.output().unwrap())
+            scratch,
+        )
     };
     for (i, value) in [7, 9, 7].into_iter().enumerate() {
         asm(
@@ -1204,12 +1127,7 @@ fn graph_edits_keep_independent_gc_nodes_and_icf_components() {
             } else {
                 vec!["gc", "elf-icf-components"]
             } {
-                let n = log
-                    .split(&format!("incremental {phase}: reused "))
-                    .nth(1)
-                    .and_then(|s| s.split_whitespace().next())
-                    .and_then(|s| s.parse::<usize>().ok())
-                    .unwrap_or(0);
+                let n = first_reused(&log, phase);
                 assert!(n > 0, "{phase}: {log}");
             }
         }
@@ -1234,35 +1152,28 @@ fn wasm_pic_graph_edits_preserve_current_discovery_order() {
     );
     std::fs::create_dir(dir.join("scratch")).unwrap();
     let run = |scratch| {
-        let mut c = Command::new(env!("CARGO_BIN_EXE_bald"));
-        c.current_dir(dir).args([
-            "--wasm",
-            "--stats",
-            "--incremental",
-            "--experimental-pic",
-            "--shared",
-            "--no-entry",
-            "--export=edit",
-            "--compress-relocations",
-            "--strip-debug",
-            "fixed.o",
-            "edit.o",
-            "-o",
+        cached_link(
+            dir,
+            &[
+                "--wasm",
+                "--stats",
+                "--incremental",
+                "--experimental-pic",
+                "--shared",
+                "--no-entry",
+                "--export=edit",
+                "--compress-relocations",
+                "--strip-debug",
+                "fixed.o",
+                "edit.o",
+            ],
             if scratch {
                 "scratch/out.wasm"
             } else {
                 "out.wasm"
             },
-        ]);
-        c.env(
-            "BALD_CACHE",
-            if scratch {
-                "0".into()
-            } else {
-                dir.join("cache").into_os_string()
-            },
-        );
-        checked(c.output().unwrap())
+            scratch,
+        )
     };
     for (i, target) in ["one", "two", "one"].into_iter().enumerate() {
         compile(
@@ -1275,12 +1186,7 @@ fn wasm_pic_graph_edits_preserve_current_discovery_order() {
         );
         let log = run(false);
         if i == 1 {
-            let hits = log
-                .split("incremental wasm-gc-nodes: reused ")
-                .nth(1)
-                .and_then(|s| s.split_whitespace().next())
-                .and_then(|s| s.parse::<usize>().ok())
-                .unwrap_or(0);
+            let hits = first_reused(&log, "wasm-gc-nodes");
             assert!(hits > 0, "{log}");
         }
         run(true);
@@ -1303,30 +1209,23 @@ fn elf_v1_descriptor_changes_and_unrelated_bodies_match_fresh_links() {
         "int target(void); int edit(void){return target()+2;}",
     );
     let run = |scratch| {
-        let mut c = Command::new(env!("CARGO_BIN_EXE_bald"));
-        c.current_dir(dir).args([
-            "--no-fork",
-            "--incremental",
-            "--stats",
-            "--no-relax",
-            "--icf=all",
-            "--build-id=none",
-            "-e",
-            "edit",
-            "fixed.o",
-            "edit.o",
-            "-o",
+        cached_link(
+            dir,
+            &[
+                "--no-fork",
+                "--incremental",
+                "--stats",
+                "--no-relax",
+                "--icf=all",
+                "--build-id=none",
+                "-e",
+                "edit",
+                "fixed.o",
+                "edit.o",
+            ],
             if scratch { "scratch" } else { "out" },
-        ]);
-        c.env(
-            "BALD_CACHE",
-            if scratch {
-                "0".into()
-            } else {
-                dir.join("cache").into_os_string()
-            },
-        );
-        checked(c.output().unwrap())
+            scratch,
+        )
     };
     for target in [".one", ".two", ".one"] {
         std::fs::write(dir.join("fixed.s"),format!(".section .opd,\"aw\",@progbits\n.p2align 3\n.globl target\n.type target,@function\ntarget: .quad {target},.TOC.@tocbase,0\n.section .text.one,\"ax\",@progbits\n.one: li 3,7; blr\n.section .text.two,\"ax\",@progbits\n.two: li 3,11; blr\n")).unwrap();
@@ -1363,33 +1262,26 @@ fn large_wasm_graph_edits_reuse_dense_membership() {
     compile(dir, "wasm32", "fixed", &source);
     std::fs::create_dir(dir.join("scratch")).unwrap();
     let run = |scratch| {
-        let mut c = Command::new(env!("CARGO_BIN_EXE_bald"));
-        c.current_dir(dir).args([
-            "--wasm",
-            "--stats",
-            "--incremental",
-            "--no-entry",
-            "--export=edit",
-            "--compress-relocations",
-            "--strip-debug",
-            "fixed.o",
-            "edit.o",
-            "-o",
+        cached_link(
+            dir,
+            &[
+                "--wasm",
+                "--stats",
+                "--incremental",
+                "--no-entry",
+                "--export=edit",
+                "--compress-relocations",
+                "--strip-debug",
+                "fixed.o",
+                "edit.o",
+            ],
             if scratch {
                 "scratch/out.wasm"
             } else {
                 "out.wasm"
             },
-        ]);
-        c.env(
-            "BALD_CACHE",
-            if scratch {
-                "0".into()
-            } else {
-                dir.join("cache").into_os_string()
-            },
-        );
-        checked(c.output().unwrap())
+            scratch,
+        )
     };
     for (i, n) in [0, 1, 0].into_iter().enumerate() {
         compile(
@@ -1440,30 +1332,23 @@ fn nonallocated_comdat_twins_reuse_across_unrelated_symbol_edits() {
         );
     }
     let run = |scratch| {
-        let mut c = Command::new(env!("CARGO_BIN_EXE_bald"));
-        c.current_dir(dir).args([
-            "--no-fork",
-            "--stats",
-            "--incremental",
-            "--icf=all",
-            "--build-id=none",
-            "-e",
-            "edit",
-            "first.o",
-            "second.o",
-            "edit.o",
-            "-o",
+        cached_link(
+            dir,
+            &[
+                "--no-fork",
+                "--stats",
+                "--incremental",
+                "--icf=all",
+                "--build-id=none",
+                "-e",
+                "edit",
+                "first.o",
+                "second.o",
+                "edit.o",
+            ],
             if scratch { "scratch" } else { "out" },
-        ]);
-        c.env(
-            "BALD_CACHE",
-            if scratch {
-                "0".into()
-            } else {
-                dir.join("cache").into_os_string()
-            },
-        );
-        checked(c.output().unwrap())
+            scratch,
+        )
     };
     for (i, n) in [7, 9, 7].into_iter().enumerate() {
         compile(
@@ -1474,12 +1359,7 @@ fn nonallocated_comdat_twins_reuse_across_unrelated_symbol_edits() {
         );
         let log = run(false);
         if i > 0 {
-            let hits = log
-                .split("incremental elf-debug-relocations: reused ")
-                .nth(1)
-                .and_then(|s| s.split_whitespace().next())
-                .and_then(|s| s.parse::<usize>().ok())
-                .unwrap_or(0);
+            let hits = first_reused(&log, "elf-debug-relocations");
             assert!(hits > 0, "{log}");
         }
         run(true);
@@ -1497,30 +1377,23 @@ fn macho_live_support_rebuilds_current_why_live_parents() {
     let dir = temp.path();
     std::fs::create_dir(dir.join("scratch")).unwrap();
     let run = |scratch| {
-        let mut c = Command::new(env!("CARGO_BIN_EXE_bald"));
-        c.current_dir(dir).args([
-            "-arch",
-            "arm64",
-            "-static",
-            "-e",
-            "_main",
-            "-dead_strip",
-            "-why_live",
-            "_support",
-            "--stats",
-            "main.o",
-            "-o",
+        cached_link(
+            dir,
+            &[
+                "-arch",
+                "arm64",
+                "-static",
+                "-e",
+                "_main",
+                "-dead_strip",
+                "-why_live",
+                "_support",
+                "--stats",
+                "main.o",
+            ],
             if scratch { "scratch/out" } else { "out" },
-        ]);
-        c.env(
-            "BALD_CACHE",
-            if scratch {
-                "0".into()
-            } else {
-                dir.join("cache").into_os_string()
-            },
-        );
-        checked(c.output().unwrap())
+            scratch,
+        )
     };
     for value in [7, 9, 7] {
         std::fs::write(dir.join("main.s"),format!(".text\n.globl _main\n_main: mov w0,#{value}; ret\n.section __DATA,__ls,regular,live_support\n.globl _support\n_support: .quad _main\n.subsections_via_symbols\n")).unwrap();
@@ -1553,4 +1426,27 @@ fn macho_live_support_rebuilds_current_why_live_parents() {
             "cached image differs from fresh image"
         );
     }
+}
+
+fn cached_link(dir: &Path, arguments: &[&str], output: &str, fresh: bool) -> String {
+    checked(
+        Command::new(env!("CARGO_BIN_EXE_bald"))
+            .current_dir(dir)
+            .args(arguments)
+            .args(["-o", output])
+            .env(
+                "BALD_CACHE",
+                bald_test_support_incremental::cache(dir, fresh),
+            )
+            .output()
+            .unwrap(),
+    )
+}
+
+fn first_reused(log: &str, phase: &str) -> usize {
+    log.split(&format!("incremental {phase}: reused "))
+        .nth(1)
+        .and_then(|s| s.split_whitespace().next())
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(0)
 }

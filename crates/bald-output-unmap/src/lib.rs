@@ -184,23 +184,32 @@ pub fn discard_fresh_pages(_out: &mut [u8], _streaming_write: bool) -> bool {
 mod tests {
     use super::discard_in_background;
 
-    #[test]
-    fn written_bytes_survive_background_discard() {
-        let dir = std::env::temp_dir().join(format!("bald-unmap-{}", std::process::id()));
+    fn mapped_pattern(
+        prefix: &str,
+        size: u64,
+        modulus: usize,
+    ) -> (std::path::PathBuf, std::fs::File, memmap2::MmapMut) {
+        let dir = std::env::temp_dir().join(format!("{prefix}-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("out");
         let file = std::fs::OpenOptions::new()
             .read(true)
             .write(true)
             .create(true)
             .truncate(true)
-            .open(&path)
+            .open(dir.join("out"))
             .unwrap();
-        file.set_len(3 << 20).unwrap();
+        file.set_len(size).unwrap();
         let mut map = unsafe { memmap2::MmapMut::map_mut(&file).unwrap() };
         for (index, byte) in map.iter_mut().enumerate() {
-            *byte = (index % 251) as u8;
+            *byte = (index % modulus) as u8;
         }
+        (dir, file, map)
+    }
+
+    #[test]
+    fn written_bytes_survive_background_discard() {
+        let (dir, _file, map) = mapped_pattern("bald-unmap", 3 << 20, 251);
+        let path = dir.join("out");
         discard_in_background(map).join();
         let bytes = std::fs::read(&path).unwrap();
         assert!(bytes.iter().enumerate().all(|(i, &b)| b == (i % 251) as u8));
@@ -209,21 +218,8 @@ mod tests {
 
     #[test]
     fn written_bytes_survive_chunked_discard() {
-        let dir = std::env::temp_dir().join(format!("bald-discard-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let (dir, _file, mut map) = mapped_pattern("bald-discard", 40 << 20, 239);
         let path = dir.join("out");
-        let file = std::fs::OpenOptions::new()
-            .read(true)
-            .write(true)
-            .create(true)
-            .truncate(true)
-            .open(&path)
-            .unwrap();
-        file.set_len(40 << 20).unwrap();
-        let mut map = unsafe { memmap2::MmapMut::map_mut(&file).unwrap() };
-        for (index, byte) in map.iter_mut().enumerate() {
-            *byte = (index % 239) as u8;
-        }
         super::discard_pages(&mut map);
         assert!(map.iter().enumerate().all(|(i, &b)| b == (i % 239) as u8));
         drop(map);

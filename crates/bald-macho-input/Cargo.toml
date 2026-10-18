@@ -19,3 +19,6 @@ bald-macho-names = { path = "../bald-macho-names" }
 
 [lints]
 workspace = true
+
+[dev-dependencies]
+bald-test-support-codecs = { path = "../bald-test-support-codecs" }

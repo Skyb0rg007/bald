@@ -217,14 +217,12 @@ void _start(void) { exit(9); }
 
 #[test]
 fn bstatic_bdynamic_selects_archive_vs_shared() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
-        return;
-    }
     // -l finds lib<name>.a inside a -Bstatic region and lib<name>.so outside
     // it, without making the whole link static.
-    if !glibc_static_available() {
-        eprintln!("skipping: glibc not installed");
+    if !bald_test_support_dynamic::prerequisites::runtime_host(
+        glibc_static_available,
+        "skipping: glibc not installed",
+    ) {
         return;
     }
     let t = TestDir::new();

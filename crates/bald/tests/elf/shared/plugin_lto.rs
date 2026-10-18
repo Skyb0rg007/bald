@@ -2,14 +2,12 @@ use super::*;
 
 #[test]
 fn lto_link_via_plugin_optimizes_and_runs() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
-        return;
-    }
     // bald drives GCC's plugin over slim-LTO objects; the optimizer inlines
     // an internal-only static function away.
-    if !glibc_static_available() {
-        eprintln!("skipping: glibc static not installed");
+    if !bald_test_support_dynamic::prerequisites::runtime_host(
+        glibc_static_available,
+        "skipping: glibc static not installed",
+    ) {
         return;
     }
     let t = TestDir::new();

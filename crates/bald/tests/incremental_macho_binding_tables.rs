@@ -3,19 +3,16 @@ use bald_test_support_incremental::{cache, checked};
 use std::path::Path;
 use std::process::Command;
 fn compile(dir: &Path, arm: bool, name: &str, body: &str) {
-    std::fs::write(dir.join(format!("{name}.s")), body).unwrap();
-    checked(Command::new("clang").current_dir(dir).args([
-        "-target",
+    bald_test_support_incremental::compile_asm(
+        dir,
         if arm {
             "arm64-apple-macos11"
         } else {
             "x86_64-apple-macos11"
         },
-        "-c",
-        &format!("{name}.s"),
-        "-o",
-        &format!("{name}.o"),
-    ]));
+        name,
+        body,
+    );
 }
 fn link(dir: &Path, arm: bool, fresh: bool) -> String {
     checked(

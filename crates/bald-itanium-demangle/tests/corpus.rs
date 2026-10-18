@@ -296,13 +296,7 @@ fn mutated_and_deep_names_are_refused_safely() {
         .map(|line| line.split_once('\t').unwrap().0.as_bytes())
         .collect();
     let alphabet = b"_0123456789ABCDEFGIJKLMNOPRSTUVXZabcdefghijlmnopqrstuvwxyz";
-    let mut state = 0x9E37_79B9_7F4A_7C15u64;
-    let mut random = move || {
-        state ^= state << 13;
-        state ^= state >> 7;
-        state ^= state << 17;
-        state
-    };
+    let mut random = bald_test_support_codecs::fixtures::xorshift(0x9E37_79B9_7F4A_7C15);
     let mut inputs = Vec::new();
     for _ in 0..100_000 {
         let mut name = names[random() as usize % names.len()].to_vec();

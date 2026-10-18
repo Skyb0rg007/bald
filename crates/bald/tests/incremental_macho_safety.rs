@@ -1,7 +1,6 @@
 //! Inputs without a direct placement can still affect generated output.
 #![cfg(unix)]
 
-use bald_test_support_base::bald_executable;
 use bald_test_support_macho::image::{le32, section};
 use bald_test_support_macho::macho::have_arm64_clang;
 use std::path::Path;
@@ -48,34 +47,13 @@ impl Project {
     }
 
     fn link(&self, objects: &[&str], incremental: bool, fresh: bool) -> Output {
-        let mut command = Command::new(bald_executable());
-        command.current_dir(self.path()).args([
-            "--no-fork",
-            "--stats",
-            "-dylib",
-            "-arch",
-            "arm64",
-            "-platform_version",
-            "macos",
-            "11",
-            "11",
-            "-install_name",
+        bald_test_support_incremental::macho_library(
+            self.path(),
             "/test/safety.dylib",
-            "-o",
-            if fresh { "fresh/out" } else { "out" },
-        ]);
-        if incremental {
-            command.arg("--incremental");
-        }
-        command.args(objects).env(
-            "BALD_CACHE",
-            if fresh {
-                "0".into()
-            } else {
-                self.path().join("cache").into_os_string()
-            },
-        );
-        command.output().unwrap()
+            objects,
+            incremental,
+            fresh,
+        )
     }
 
     fn agrees(&self, objects: &[&str], incremental: bool) -> String {

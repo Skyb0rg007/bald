@@ -32,18 +32,12 @@ impl Fixture {
     }
 
     fn compiler(&self, name: &str, source: &str) -> Output {
-        let file = self.path(&format!("{name}.s"));
-        std::fs::write(&file, source).unwrap();
-        Command::new("clang")
-            .args([
-                format!("--target=riscv{}-linux-gnu", self.bits),
-                "-c".into(),
-            ])
-            .arg(file)
-            .arg("-o")
-            .arg(self.path(&format!("{name}.o")))
-            .output()
-            .unwrap()
+        bald_test_support_incremental::assemble(
+            self.dir.path(),
+            &format!("riscv{}-linux-gnu", self.bits),
+            name,
+            source,
+        )
     }
 
     fn assembly(&self, name: &str, source: &str) -> PathBuf {

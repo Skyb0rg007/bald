@@ -429,3 +429,23 @@ pub fn make_archive(t: &Md, archive: &str, members: &[(&str, &str)]) -> PathBuf 
     let refs: Vec<&Path> = objs.iter().map(PathBuf::as_path).collect();
     t.archive(archive, &refs)
 }
+
+pub fn incremental_import_command(chained: bool, install: &str) -> Command {
+    let version = if chained { "13" } else { "11" };
+    let mut command = Command::new(bald_executable());
+    command.args([
+        "--incremental",
+        "--no-fork",
+        "--stats",
+        "-arch",
+        "arm64",
+        "-dylib",
+        "-install_name",
+        install,
+        "-platform_version",
+        "macos",
+        version,
+        version,
+    ]);
+    command
+}

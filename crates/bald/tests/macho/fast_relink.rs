@@ -2839,22 +2839,10 @@ fn incremental_first_reference_to_exported_weak_definition_coalesces() {
                     ));
                     std::fs::create_dir_all(&dir).unwrap();
                     let out = dir.join("weak.dylib");
-                    let version = if chained { "13" } else { "11" };
-                    let mut cmd = Command::new(env!("CARGO_BIN_EXE_bald"));
-                    cmd.args([
-                        "--incremental",
-                        "--no-fork",
-                        "--stats",
-                        "-arch",
-                        "arm64",
-                        "-dylib",
-                        "-install_name",
+                    let mut cmd = bald_test_support_macho::macho::incremental_import_command(
+                        chained,
                         "/x/weak.dylib",
-                        "-platform_version",
-                        "macos",
-                        version,
-                        version,
-                    ]);
+                    );
                     cmd.arg(&anchor);
                     if separate {
                         cmd.arg(&definition);
@@ -2942,22 +2930,10 @@ fn incremental_new_flat_references_and_hidden_weak_controls() {
                 let dir = p.t.path(&format!("{key}-{cached}"));
                 std::fs::create_dir_all(&dir).unwrap();
                 let out = dir.join("lookup.dylib");
-                let version = if chained { "13" } else { "11" };
-                let mut cmd = Command::new(env!("CARGO_BIN_EXE_bald"));
-                cmd.args([
-                    "--incremental",
-                    "--no-fork",
-                    "--stats",
-                    "-arch",
-                    "arm64",
-                    "-dylib",
-                    "-install_name",
+                let mut cmd = bald_test_support_macho::macho::incremental_import_command(
+                    chained,
                     "/x/lookup.dylib",
-                    "-platform_version",
-                    "macos",
-                    version,
-                    version,
-                ]);
+                );
                 if flat {
                     cmd.arg("-flat_namespace");
                 }

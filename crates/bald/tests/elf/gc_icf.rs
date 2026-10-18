@@ -386,13 +386,12 @@ fn gc_keeps_comdat_groups_whole() {
 
 #[test]
 fn shared_lib_keeps_local_dynamic_tls() {
-    if !x86_64_host() {
-        return;
-    }
     // A shared library keeps local-dynamic TLS: TLSLD resolves to the module's
     // tls_index GOT entry, each variable to its DTPOFF from there.
-    if !glibc_static_available() {
-        eprintln!("skipping: glibc not installed");
+    if !bald_test_support_dynamic::prerequisites::runtime_host(
+        glibc_static_available,
+        "skipping: glibc not installed",
+    ) {
         return;
     }
     let t = TestDir::new();
@@ -448,13 +447,12 @@ int main(void) {{
 
 #[test]
 fn tlsdesc_against_dso_symbol_relaxes_to_ie() {
-    if !x86_64_host() {
-        return;
-    }
     // TLSDESC against a DSO's variable relaxes to initial-exec: lea becomes
     // mov from a GOTTPOFF slot.
-    if !glibc_static_available() {
-        eprintln!("skipping: glibc not installed");
+    if !bald_test_support_dynamic::prerequisites::runtime_host(
+        glibc_static_available,
+        "skipping: glibc not installed",
+    ) {
         return;
     }
     let t = TestDir::new();
@@ -505,13 +503,12 @@ fn tlsdesc_against_dso_symbol_relaxes_to_ie() {
 
 #[test]
 fn version_script_and_versioned_imports_share_the_index_space() {
-    if !x86_64_host() {
-        return;
-    }
     // Version definitions and versioned imports share one versym index
     // space, and a library's UND imports carry st_value 0.
-    if !glibc_static_available() {
-        eprintln!("skipping: glibc not installed");
+    if !bald_test_support_dynamic::prerequisites::runtime_host(
+        glibc_static_available,
+        "skipping: glibc not installed",
+    ) {
         return;
     }
     let t = TestDir::new();
@@ -901,13 +898,12 @@ void _start(void){ exit(pa(1) + pb(2) + plain_a(0) + plain_b(1)); }
 
 #[test]
 fn icf_folds_exception_code_and_unwinding_survives() {
-    if !x86_64_host() {
-        return;
-    }
     // Folded functions keep exactly one FDE (the representative's); a
     // C++ exception thrown through a folded frame must still unwind.
-    if !glibc_static_available() {
-        eprintln!("skipping: glibc not installed");
+    if !bald_test_support_dynamic::prerequisites::runtime_host(
+        glibc_static_available,
+        "skipping: glibc not installed",
+    ) {
         return;
     }
     let t = TestDir::new();
@@ -937,13 +933,12 @@ int main() {
 
 #[test]
 fn icf_never_folds_across_different_catch_types() {
-    if !x86_64_host() {
-        return;
-    }
     // Identical code catching different types differs only in the LSDA,
     // which is part of the fold identity.
-    if !glibc_static_available() {
-        eprintln!("skipping: glibc not installed");
+    if !bald_test_support_dynamic::prerequisites::runtime_host(
+        glibc_static_available,
+        "skipping: glibc not installed",
+    ) {
         return;
     }
     let t = TestDir::new();
@@ -1065,13 +1060,12 @@ void _start(void) {{ exit(table_a[2] + table_b[3] + table_x[7] + 27); }}"
 
 #[test]
 fn icf_never_folds_across_different_cfi() {
-    if !x86_64_host() {
-        return;
-    }
     // Identical code with different CFI must not fold: the FDE and CIE
     // opcodes are part of the fold identity.
-    if !glibc_static_available() {
-        eprintln!("skipping: glibc not installed");
+    if !bald_test_support_dynamic::prerequisites::runtime_host(
+        glibc_static_available,
+        "skipping: glibc not installed",
+    ) {
         return;
     }
     let t = TestDir::new();

@@ -383,6 +383,7 @@ dependencies = [
  "anyhow",
  "bald-args-common",
  "bald-args-elf",
+ "bald-args-script-aliases",
  "bald-args-state",
  "bald-args-values",
  "bald-chroot",
@@ -396,6 +397,15 @@ dependencies = [
  "bald-script-sort-section",
  "bald-script-types",
  "bald-version-script",
+ "rustc-hash",
+]
+
+[[package]]
+name = "bald-args-script-aliases"
+version = "0.1.0"
+dependencies = [
+ "bald-script-expr",
+ "bald-script-sections",
  "rustc-hash",
 ]
 
@@ -749,6 +759,7 @@ dependencies = [
  "bald-binary-read",
  "bald-error",
  "bald-input-name",
+ "bald-test-support-codecs",
  "memchr",
  "rustc-hash",
 ]
@@ -1833,6 +1844,7 @@ dependencies = [
  "bald-input-types",
  "bald-parallel-write",
  "bald-resolve-types",
+ "bald-version-script",
  "rayon",
 ]
 
@@ -1954,6 +1966,7 @@ dependencies = [
  "bald-elf-abi",
  "bald-elf-types",
  "bald-icf-merge-targets",
+ "bald-icf-prefilter",
  "bald-icf-relocations",
  "bald-icf-types",
  "bald-input-types",
@@ -1989,6 +2002,19 @@ dependencies = [
  "rustc-hash",
  "serde_json",
  "tempfile",
+]
+
+[[package]]
+name = "bald-icf-prefilter"
+version = "0.1.0"
+dependencies = [
+ "bald-elf-abi",
+ "bald-elf-types",
+ "bald-icf-relocations",
+ "bald-input-types",
+ "bald-parallel-write",
+ "rayon",
+ "rustc-hash",
 ]
 
 [[package]]
@@ -2546,6 +2572,7 @@ dependencies = [
  "bald-itanium-demangle-expr",
  "bald-itanium-demangle-modern",
  "bald-itanium-demangle-print",
+ "bald-test-support-codecs",
  "ruzstd",
 ]
 
@@ -4666,6 +4693,7 @@ dependencies = [
  "anyhow",
  "bald-binary-read",
  "bald-macho-types",
+ "bald-test-support-codecs",
 ]
 
 [[package]]
@@ -5166,6 +5194,7 @@ dependencies = [
  "bald-macho-read",
  "bald-macho-types",
  "bald-name-table",
+ "bald-test-support-codecs",
  "bytemuck",
  "memchr",
 ]
@@ -5729,6 +5758,7 @@ dependencies = [
  "bald-msvc-demangle-names",
  "bald-msvc-demangle-nodes",
  "bald-msvc-demangle-state",
+ "bald-test-support-codecs",
  "ruzstd",
 ]
 
@@ -7968,6 +7998,7 @@ dependencies = [
  "bald-pe-incr-dependencies",
  "bald-pe-incr-state",
  "bald-pe-write-plan",
+ "bald-test-support-codecs",
  "memmap2",
 ]
 

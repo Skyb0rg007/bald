@@ -4,15 +4,12 @@ use std::path::Path;
 use std::process::Command;
 
 fn compile(dir: &Path, wide: bool, name: &str, source: &str) {
-    std::fs::write(dir.join(format!("{name}.s")), source).unwrap();
-    checked(Command::new("clang").current_dir(dir).args([
-        "-target",
+    bald_test_support_incremental::compile_asm(
+        dir,
         if wide { "wasm64" } else { "wasm32" },
-        "-c",
-        &format!("{name}.s"),
-        "-o",
-        &format!("{name}.o"),
-    ]));
+        name,
+        source,
+    );
 }
 fn link(dir: &Path, fresh: bool) -> String {
     link_order(dir, fresh, false)

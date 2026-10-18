@@ -2,12 +2,10 @@ use super::*;
 
 #[test]
 fn tls_inside_bald_built_shared_library() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
-        return;
-    }
-    if !glibc_static_available() {
-        eprintln!("skipping: glibc not installed");
+    if !bald_test_support_dynamic::prerequisites::runtime_host(
+        glibc_static_available,
+        "skipping: glibc not installed",
+    ) {
         return;
     }
     // GD/LD sequences in a bald-built .so stay __tls_get_addr calls, with no
@@ -62,12 +60,10 @@ int main(void) {
 
 #[test]
 fn dlopened_library_with_dynamic_tls() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
-        return;
-    }
-    if !glibc_static_available() {
-        eprintln!("skipping: glibc not installed");
+    if !bald_test_support_dynamic::prerequisites::runtime_host(
+        glibc_static_available,
+        "skipping: glibc not installed",
+    ) {
         return;
     }
     // A dlopened module's __thread accesses go through __tls_get_addr.
@@ -135,12 +131,10 @@ int main(void) {
 
 #[test]
 fn tlsdesc_in_shared_library_stays_dynamic() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
-        return;
-    }
-    if !glibc_static_available() {
-        eprintln!("skipping: glibc not installed");
+    if !bald_test_support_dynamic::prerequisites::runtime_host(
+        glibc_static_available,
+        "skipping: glibc not installed",
+    ) {
         return;
     }
     // gnu2 descriptors in a bald-built .so stay R_X86_64_TLSDESC.
@@ -193,12 +187,10 @@ int main(void) {
 
 #[test]
 fn large_model_tls_sequences_relax_in_an_executable() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
-        return;
-    }
-    if !glibc_static_available() {
-        eprintln!("skipping: glibc not installed");
+    if !bald_test_support_dynamic::prerequisites::runtime_host(
+        glibc_static_available,
+        "skipping: glibc not installed",
+    ) {
         return;
     }
     // gcc -mcmodel=large -fPIC calls __tls_get_addr as `movabs

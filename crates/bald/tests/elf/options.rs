@@ -461,7 +461,8 @@ fn icf_reporting_keep_unique_and_segment_shaping() {
         "--keep-unique did not keep it: {report}"
     );
 
-    // Segment shaping.
+    // Segment shaping needs read-only data to form a separate R segment.
+    t.compile("shaping.s", ".section .rodata\n.long 1\n", &[]);
     let plain = load_segments(&t.link_ok(&[]));
     let merged = load_segments(&t.link_ok(&["--no-rosegment"]));
     assert!(
@@ -977,7 +978,7 @@ fn start_lib_objects_are_taken_only_when_needed() {
     std::fs::write(
         &sections,
         format!(
-            "INPUT({} {})\nSECTIONS {{ .text : {{ *(.text*) }} }}\n",
+            "INPUT({} {})\nSECTIONS {{ . = 0x400000; .text : {{ *(.text*) }} }}\n",
             used.display(),
             unused.display()
         ),
@@ -1204,14 +1205,7 @@ fn reverse_and_shuffle_sections_change_order_but_not_the_program() {
                             : \"edi\",\"eax\"); }\n",
         FUNCTION_SECTIONS,
     );
-    let order = |exe: &Path| -> Vec<String> {
-        let mut fns: Vec<(u64, String)> = ["fa", "fb", "fc", "fd"]
-            .iter()
-            .map(|n| (symbol_value(exe, n).unwrap(), n.to_string()))
-            .collect();
-        fns.sort();
-        fns.into_iter().map(|(_, n)| n).collect()
-    };
+    let order = |exe: &Path| function_order(exe, &["fa", "fb", "fc", "fd"]);
     let plain = t.link_ok(&[]);
     assert_eq!(run(&plain).status.code(), Some(0));
     let input_order = order(&plain);
@@ -1266,14 +1260,7 @@ fn shuffle_sections_by_glob_moves_only_matching_sections() {
                             : \"edi\",\"eax\"); }\n",
         FUNCTION_SECTIONS,
     );
-    let order = |exe: &Path| -> Vec<String> {
-        let mut fns: Vec<(u64, String)> = ["fa", "gb", "fc", "gd"]
-            .iter()
-            .map(|n| (symbol_value(exe, n).unwrap(), n.to_string()))
-            .collect();
-        fns.sort();
-        fns.into_iter().map(|(_, n)| n).collect()
-    };
+    let order = |exe: &Path| function_order(exe, &["fa", "gb", "fc", "gd"]);
     let plain = order(&t.link_ok(&[]));
     let reversed = t.link_ok(&["--shuffle-sections=.text.g*=-1"]);
     assert_eq!(run(&reversed).status.code(), Some(0));
@@ -1822,4 +1809,13 @@ fn omagic_links_no_relro_and_searches_only_archives() {
             .unwrap();
         assert_eq!(status.code(), Some(7), "{flag}: the program did not run");
     }
+}
+
+fn function_order(exe: &Path, names: &[&str]) -> Vec<String> {
+    let mut functions: Vec<_> = names
+        .iter()
+        .map(|name| (symbol_value(exe, name).unwrap(), name.to_string()))
+        .collect();
+    functions.sort();
+    functions.into_iter().map(|(_, name)| name).collect()
 }

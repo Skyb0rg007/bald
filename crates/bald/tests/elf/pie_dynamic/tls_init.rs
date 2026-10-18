@@ -2,7 +2,7 @@
 
 //! ELF PIE initializer, TLS, and symbol-versioning tests.
 
-use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host, output_ok, run};
+use bald_test_support_base::elf_core::{TestDir, output_ok, run};
 use bald_test_support_base::elf_libc::glibc_static_available;
 use bald_test_support_base::elf_tools::readelf_stdout;
 use bald_test_support_base::fs::make_file_link;
@@ -11,14 +11,12 @@ use std::{path::PathBuf, process::Command};
 
 #[test]
 fn init_array_ordered_by_priority_across_objects() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
-        return;
-    }
     // `.init_array.<N>` sections sort by priority across objects, with the
     // unprioritized `.init_array` last.
-    if !glibc_static_available() {
-        eprintln!("skipping: glibc not installed");
+    if !bald_test_support_dynamic::prerequisites::runtime_host(
+        glibc_static_available,
+        "skipping: glibc not installed",
+    ) {
         return;
     }
     let t = TestDir::new();
@@ -74,14 +72,12 @@ int main(void){ puts("main"); return 0; }
 
 #[test]
 fn symver_defines_and_binds_multiple_versions() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
-        return;
-    }
     // A library exports foo@LIBX_1.0 and foo@@LIBX_2.0 from `.symver`; an
     // unversioned client binds v2 and an explicit foo@LIBX_1.0 binds v1.
-    if !glibc_static_available() {
-        eprintln!("skipping: glibc not installed");
+    if !bald_test_support_dynamic::prerequisites::runtime_host(
+        glibc_static_available,
+        "skipping: glibc not installed",
+    ) {
         return;
     }
     let t = TestDir::new();
@@ -163,14 +159,12 @@ int bar(void){ return 42; }
 
 #[test]
 fn imported_tls_from_shared_library() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
-        return;
-    }
     // The executable reaches a library's __thread variable through a
     // TPOFF64-filled GOT slot, sharing its writes and its address.
-    if !glibc_static_available() {
-        eprintln!("skipping: glibc not installed");
+    if !bald_test_support_dynamic::prerequisites::runtime_host(
+        glibc_static_available,
+        "skipping: glibc not installed",
+    ) {
         return;
     }
     let t = TestDir::new();

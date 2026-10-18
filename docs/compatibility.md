@@ -259,7 +259,10 @@ their own sections below.
   Linker-synthesized sections (`.got`, `.dynsym`, ...) get no markers.
 - `-u` roots a symbol for extraction and GC without requiring a definition;
   `--require-defined` fails if nothing defines it. `--undefined-glob=<pattern>`
-  is `-u` over a glob.
+  is `-u` over a glob. Explicit requests for identifier-section start/stop
+  markers retain their sections even with `-z start-stop-gc`. Hidden and
+  version-local markers do not root sections merely by appearing in a shared
+  library; live references can still retain them under `-z nostart-stop-gc`.
 - `--no-define-common` (and `INHIBIT_COMMON_ALLOCATION`) turns a shared
   library's common symbols into undefined imports with dynamic relocations;
   refused outside `-shared`, as in GNU ld.

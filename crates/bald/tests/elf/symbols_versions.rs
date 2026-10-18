@@ -20,12 +20,10 @@ use std::{
 
 #[test]
 fn defsym_injects_absolute_symbol() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
-        return;
-    }
-    if !glibc_static_available() {
-        eprintln!("skipping: glibc/gcc not available");
+    if !bald_test_support_dynamic::prerequisites::runtime_host(
+        glibc_static_available,
+        "skipping: glibc/gcc not available",
+    ) {
         return;
     }
     let t = TestDir::new();
@@ -64,13 +62,11 @@ fn defsym_injects_absolute_symbol() {
 
 #[test]
 fn defsym_aliases_one_symbol_to_another() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
-        return;
-    }
     // --defsym alias=target makes `alias` reach `target`'s definition.
-    if !glibc_static_available() {
-        eprintln!("skipping: glibc not installed");
+    if !bald_test_support_dynamic::prerequisites::runtime_host(
+        glibc_static_available,
+        "skipping: glibc not installed",
+    ) {
         return;
     }
     let t = TestDir::new();
@@ -225,13 +221,11 @@ fn repeated_large_lazy_members_keep_cycles_but_whole_archive_stays_eager() {
 
 #[test]
 fn wrap_redirects_undefined_references() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
-        return;
-    }
     // --wrap=foo sends references to foo to __wrap_foo, and __real_foo to foo.
-    if !glibc_static_available() {
-        eprintln!("skipping: glibc/gcc not available");
+    if !bald_test_support_dynamic::prerequisites::runtime_host(
+        glibc_static_available,
+        "skipping: glibc/gcc not available",
+    ) {
         return;
     }
     let mut t = TestDir::new();
@@ -264,12 +258,10 @@ fn wrap_redirects_undefined_references() {
 
 #[test]
 fn wrap_real_reference_extracts_archive_member() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
-        return;
-    }
-    if !glibc_static_available() {
-        eprintln!("skipping: glibc/gcc not available");
+    if !bald_test_support_dynamic::prerequisites::runtime_host(
+        glibc_static_available,
+        "skipping: glibc/gcc not available",
+    ) {
         return;
     }
     let mut t = TestDir::new();
@@ -310,12 +302,10 @@ fn wrap_real_reference_extracts_archive_member() {
 /// defines itself still extracts nothing.
 #[test]
 fn default_version_archive_definition_answers_plain_and_versioned_references() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
-        return;
-    }
-    if !glibc_static_available() {
-        eprintln!("skipping: glibc/gcc not available");
+    if !bald_test_support_dynamic::prerequisites::runtime_host(
+        glibc_static_available,
+        "skipping: glibc/gcc not available",
+    ) {
         return;
     }
     let mut t = TestDir::new();
@@ -357,12 +347,10 @@ fn default_version_archive_definition_answers_plain_and_versioned_references() {
 
 #[test]
 fn nondefault_dso_symbol_does_not_satisfy_unversioned_archive_reference() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
-        return;
-    }
-    if !glibc_static_available() {
-        eprintln!("skipping: glibc/gcc not available");
+    if !bald_test_support_dynamic::prerequisites::runtime_host(
+        glibc_static_available,
+        "skipping: glibc/gcc not available",
+    ) {
         return;
     }
     let mut t = TestDir::new();
@@ -420,14 +408,12 @@ fn nondefault_dso_symbol_does_not_satisfy_unversioned_archive_reference() {
 
 #[test]
 fn version_script_filters_and_versions_exports() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
-        return;
-    }
     // `local:` symbols leave .dynsym, exports are versioned, and a consumer
     // records the version it bound to.
-    if !glibc_static_available() {
-        eprintln!("skipping: glibc/gcc not available");
+    if !bald_test_support_dynamic::prerequisites::runtime_host(
+        glibc_static_available,
+        "skipping: glibc/gcc not available",
+    ) {
         return;
     }
     let t = TestDir::new();
@@ -541,13 +527,11 @@ fn version_script_extern_cpp_matches_demangled_exports() {
 
 #[test]
 fn whole_archive_forces_unreferenced_members() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
-        return;
-    }
     // An unreferenced --whole-archive member is linked, so its constructor runs.
-    if !glibc_static_available() {
-        eprintln!("skipping: glibc/gcc not available");
+    if !bald_test_support_dynamic::prerequisites::runtime_host(
+        glibc_static_available,
+        "skipping: glibc/gcc not available",
+    ) {
         return;
     }
     let mut t = TestDir::new();
@@ -583,14 +567,12 @@ fn whole_archive_forces_unreferenced_members() {
 
 #[test]
 fn rpath_and_cross_dso_exceptions() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
-        return;
-    }
     // -rpath emits a DT_RUNPATH the loader can use on its own, and an
     // exception thrown in a bald-built library unwinds into the executable.
-    if !glibc_static_available() {
-        eprintln!("skipping: glibc/g++ not available");
+    if !bald_test_support_dynamic::prerequisites::runtime_host(
+        glibc_static_available,
+        "skipping: glibc/g++ not available",
+    ) {
         return;
     }
     let t = TestDir::new();
@@ -659,14 +641,12 @@ int main() {
 
 #[test]
 fn merge_section_with_relocations_not_merged() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
-        return;
-    }
     // GCC puts std::function thunk pointers in a relocated `.rodata.cst8`; a
     // mergeable section with relocations must not be content-merged.
-    if !glibc_static_available() {
-        eprintln!("skipping: glibc/g++ not available");
+    if !bald_test_support_dynamic::prerequisites::runtime_host(
+        glibc_static_available,
+        "skipping: glibc/g++ not available",
+    ) {
         return;
     }
     let t = TestDir::new();
@@ -702,13 +682,11 @@ int main() {
 
 #[test]
 fn dynamic_link_against_own_shared_library() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
-        return;
-    }
     // DT_NEEDED for a -l library, with COPY and GLOB_DAT data imports.
-    if !glibc_static_available() {
-        eprintln!("skipping: glibc not installed");
+    if !bald_test_support_dynamic::prerequisites::runtime_host(
+        glibc_static_available,
+        "skipping: glibc not installed",
+    ) {
         return;
     }
     let t = TestDir::new();
@@ -759,12 +737,10 @@ int main(void) {
 
 #[test]
 fn versioned_copy_relocation_keeps_provider_version() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
-        return;
-    }
-    if !glibc_static_available() {
-        eprintln!("skipping: glibc/gcc not available");
+    if !bald_test_support_dynamic::prerequisites::runtime_host(
+        glibc_static_available,
+        "skipping: glibc/gcc not available",
+    ) {
         return;
     }
     // A COPY definition keeps its provider's version, and the internal
@@ -1069,15 +1045,13 @@ _start:
 
 #[test]
 fn dynamic_list_and_export_dynamic_symbol_are_different_options() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
-        return;
-    }
     // Only --dynamic-list* binds unlisted symbols locally, and an explicit
     // list of either kind replaces -Bsymbolic-functions' data exemption.
     // The expected codes match GNU ld.
-    if !glibc_static_available() {
-        eprintln!("skipping: glibc not installed");
+    if !bald_test_support_dynamic::prerequisites::runtime_host(
+        glibc_static_available,
+        "skipping: glibc not installed",
+    ) {
         return;
     }
     let t = TestDir::new();
@@ -1136,14 +1110,12 @@ fn dynamic_list_and_export_dynamic_symbol_are_different_options() {
 
 #[test]
 fn lto_keeps_defsym_targets_and_excluded_archive_symbols() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
-        return;
-    }
     // A --defsym target must stay an LTO root, and --exclude-libs must still
     // apply to members the plugin regenerates.
-    if !glibc_static_available() {
-        eprintln!("skipping: glibc not installed");
+    if !bald_test_support_dynamic::prerequisites::runtime_host(
+        glibc_static_available,
+        "skipping: glibc not installed",
+    ) {
         return;
     }
     let t = TestDir::new();
@@ -1789,13 +1761,11 @@ fn default_version_competes_with_a_plain_definition_by_binding() {
 /// executable exports it and the library binds to it at load time.
 #[test]
 fn default_version_satisfies_a_shared_library_reference() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
-        return;
-    }
     let interpreter = "/lib64/ld-linux-x86-64.so.2";
-    if !Path::new(interpreter).exists() {
-        eprintln!("skipping: x86-64 ELF interpreter not available");
+    if !bald_test_support_dynamic::prerequisites::runtime_host(
+        || Path::new(interpreter).exists(),
+        "skipping: x86-64 ELF interpreter not available",
+    ) {
         return;
     }
     let mut lib = TestDir::new();
@@ -2887,13 +2857,11 @@ fn defsym_alias_shares_a_common_and_is_global() {
 /// symbols, so there an alias of one is refused rather than left undefined.
 #[test]
 fn defsym_alias_of_a_linker_made_symbol_is_exported() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
-        return;
-    }
     let interpreter = "/lib64/ld-linux-x86-64.so.2";
-    if !Path::new(interpreter).exists() {
-        eprintln!("skipping: x86-64 ELF interpreter not available");
+    if !bald_test_support_dynamic::prerequisites::runtime_host(
+        || Path::new(interpreter).exists(),
+        "skipping: x86-64 ELF interpreter not available",
+    ) {
         return;
     }
     let mut lib = TestDir::new();

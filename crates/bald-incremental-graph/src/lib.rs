@@ -21,6 +21,18 @@ pub fn identity(origin: &[u8], index: usize) -> Id {
     key.word(index as u64);
     key.finish()
 }
+/// Flatten object sections and return each object's starting node offset.
+pub fn section_identities<'a>(
+    objects: impl IntoIterator<Item = (&'a [u8], usize)>,
+) -> (Vec<Id>, Vec<usize>) {
+    let mut ids = Vec::new();
+    let mut starts = vec![0];
+    for (name, sections) in objects {
+        ids.extend((0..sections).map(|section| identity(name, section)));
+        starts.push(ids.len());
+    }
+    (ids, starts)
+}
 pub fn solve(
     session: Option<&Session>,
     phase: &'static str,

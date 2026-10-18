@@ -30,18 +30,11 @@ impl Fixture {
         }
     }
     fn compile(&self, name: &str, source: &str) -> PathBuf {
-        let file = self.dir.path().join(format!("{name}.s"));
-        let obj = file.with_extension("o");
-        std::fs::write(&file, source).unwrap();
-        let out = Command::new("clang")
-            .args(["-target", "aarch64-linux-gnu", "-c"])
-            .arg(file)
-            .arg("-o")
-            .arg(&obj)
-            .output()
-            .unwrap();
-        assert!(out.status.success(), "{out:?}");
-        obj
+        bald_test_support_base::elf_tools::clang_object(
+            &self.dir.path().join(format!("{name}.s")),
+            source,
+            &["-target", "aarch64-linux-gnu"],
+        )
     }
     fn link(&self, objects: &[&Path], flags: &[&str]) -> Output {
         Command::new(env!("CARGO_BIN_EXE_bald"))
@@ -74,14 +67,10 @@ impl Fixture {
 }
 
 fn dynamic_address(image: &Path, name: &str) -> u64 {
-    readelf_stdout(&["--dyn-syms", "-W"], image)
-        .lines()
-        .find_map(|line| {
-            let fields: Vec<_> = line.split_whitespace().collect();
-            (fields.len() >= 8 && fields[7] == name)
-                .then(|| u64::from_str_radix(fields[1], 16).unwrap())
-        })
-        .unwrap_or_else(|| panic!("missing {name}"))
+    bald_test_support_elf::elf_metadata::dynamic_symbol_address(
+        &readelf_stdout(&["--dyn-syms", "-W"], image),
+        name,
+    )
 }
 
 fn branch_target(image: &Path, place: u64, bits: u32) -> u64 {

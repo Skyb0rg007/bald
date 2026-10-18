@@ -354,18 +354,7 @@ fn icf_distinguishes_exception_types_and_folds_matching_handlers() {
             let image = t.link_to_ok(
                 &format!("{mode}.dylib"),
                 &refs,
-                &[
-                    "-arch",
-                    arch,
-                    "-dylib",
-                    "-platform_version",
-                    "macos",
-                    "11",
-                    "11",
-                    "-undefined",
-                    "dynamic_lookup",
-                    mode,
-                ],
+                &icf_library_flags(arch, mode),
             );
             let a = sym_addr(&image, "__Z1ai");
             assert_ne!(
@@ -418,18 +407,7 @@ fn icf_distinguishes_exception_types_and_folds_matching_handlers() {
             let image = t.link_to_ok(
                 &format!("combined-{mode}.dylib"),
                 &[&combined],
-                &[
-                    "-arch",
-                    arch,
-                    "-dylib",
-                    "-platform_version",
-                    "macos",
-                    "11",
-                    "11",
-                    "-undefined",
-                    "dynamic_lookup",
-                    mode,
-                ],
+                &icf_library_flags(arch, mode),
             );
             let a = sym_addr(&image, "__Z1ai");
             assert_ne!(
@@ -524,18 +502,7 @@ fn icf_distinguishes_personalities_and_unwind_encodings() {
             let image = t.link_to_ok(
                 &format!("{mode}.dylib"),
                 &[&object],
-                &[
-                    "-arch",
-                    arch,
-                    "-dylib",
-                    "-platform_version",
-                    "macos",
-                    "11",
-                    "11",
-                    "-undefined",
-                    "dynamic_lookup",
-                    mode,
-                ],
+                &icf_library_flags(arch, mode),
             );
             let a = sym_addr(&image, "_a");
             assert_eq!(
@@ -1227,4 +1194,19 @@ fn icf_deep_local_chains_keep_distinct_leaves_and_fold_clones() {
             assert_eq!(a, c, "identical chains did not fold at depth {i}");
         }
     }
+}
+
+fn icf_library_flags<'a>(arch: &'a str, mode: &'a str) -> [&'a str; 10] {
+    [
+        "-arch",
+        arch,
+        "-dylib",
+        "-platform_version",
+        "macos",
+        "11",
+        "11",
+        "-undefined",
+        "dynamic_lookup",
+        mode,
+    ]
 }

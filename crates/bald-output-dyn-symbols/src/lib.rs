@@ -303,7 +303,13 @@ pub fn write_symbols<'link>(
                         // A script assignment's, as in .symtab.
                         resolution.script_symbol(gidx).map_or(STT_NOTYPE, |s| s.sym_type)
                     },
-                match bald_resolve_types::start_stop_suffix(g.name) {
+                // Only synthesized markers take their section from their
+                // spelling. Explicit aliases and script assignments can
+                // use a marker-shaped name for an entirely different value.
+                match bald_resolve_types::start_stop_suffix(g.name).filter(|_| {
+                    resolution.start_stop_defined.contains(&gidx)
+                        && !resolution.is_defsym_alias(gidx)
+                }) {
                     Some(suffix) => {
                         let name = resolution.start_stop_section(suffix);
                         layout

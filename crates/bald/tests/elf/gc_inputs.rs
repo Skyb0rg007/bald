@@ -215,11 +215,10 @@ _start:
 
 #[test]
 fn gc_sections_glibc_static_still_runs() {
-    if !x86_64_host() {
-        return;
-    }
-    if !glibc_static_available() {
-        eprintln!("skipping: glibc static not installed");
+    if !bald_test_support_dynamic::prerequisites::runtime_host(
+        glibc_static_available,
+        "skipping: glibc static not installed",
+    ) {
         return;
     }
     let t = TestDir::new();
@@ -243,13 +242,12 @@ fn gc_sections_glibc_static_still_runs() {
 
 #[test]
 fn rodata_gets_its_own_readonly_segment_after_text() {
-    if !x86_64_host() {
-        return;
-    }
     // .rodata in the leading metadata segment is legal, but valgrind and gdb
     // reject that mapping; it gets its own read-only PT_LOAD after .text.
-    if !glibc_static_available() {
-        eprintln!("skipping: glibc not installed");
+    if !bald_test_support_dynamic::prerequisites::runtime_host(
+        glibc_static_available,
+        "skipping: glibc not installed",
+    ) {
         return;
     }
     let t = TestDir::new();
@@ -314,13 +312,12 @@ fn rodata_gets_its_own_readonly_segment_after_text() {
 
 #[test]
 fn dynamic_link_against_libc_so() {
-    if !x86_64_host() {
-        return;
-    }
     // PT_INTERP, DT_NEEDED, lazy PLT, COPY relocations (with glibc's
     // environ/__environ aliases), GLOB_DAT and canonical PLT identity.
-    if !glibc_static_available() {
-        eprintln!("skipping: glibc not installed");
+    if !bald_test_support_dynamic::prerequisites::runtime_host(
+        glibc_static_available,
+        "skipping: glibc not installed",
+    ) {
         return;
     }
     let t = TestDir::new();
@@ -364,13 +361,12 @@ int main(void) {
 
 #[test]
 fn dynamic_nopie_cxx_exceptions() {
-    if !x86_64_host() {
-        return;
-    }
     // In a -no-pie link the CIE's absolute relocation in .eh_frame may be the
     // only reference to the personality routine, which must still be imported.
-    if !glibc_static_available() {
-        eprintln!("skipping: glibc/g++ not available");
+    if !bald_test_support_dynamic::prerequisites::runtime_host(
+        glibc_static_available,
+        "skipping: glibc/g++ not available",
+    ) {
         return;
     }
     let t = TestDir::new();
@@ -407,13 +403,12 @@ int main() {
 
 #[test]
 fn export_dynamic_dlopen_callback() {
-    if !x86_64_host() {
-        return;
-    }
     // With -E a dlopened plugin (built by the system linker) resolves an
     // undefined symbol against the executable's .dynsym and .gnu.hash.
-    if !glibc_static_available() {
-        eprintln!("skipping: glibc/gcc not available");
+    if !bald_test_support_dynamic::prerequisites::runtime_host(
+        glibc_static_available,
+        "skipping: glibc/gcc not available",
+    ) {
         return;
     }
     let t = TestDir::new();
@@ -795,13 +790,12 @@ fn huge_section_size_is_rejected_without_crashing() {
 
 #[test]
 fn malformed_shared_object_is_rejected_without_crashing() {
-    if !x86_64_host() {
-        return;
-    }
     // The DSO reader indexes string tables and version records by fields a
     // corrupt file controls.
-    if !glibc_static_available() {
-        eprintln!("skipping: glibc/gcc not available");
+    if !bald_test_support_dynamic::prerequisites::runtime_host(
+        glibc_static_available,
+        "skipping: glibc/gcc not available",
+    ) {
         return;
     }
     let t = TestDir::new();
@@ -971,16 +965,7 @@ fn elf_table_contract_violations_are_rejected() {
         "valid control link",
     );
 
-    for (index, (label, bytes, diagnostic)) in variants.iter().enumerate() {
-        let path = write_file(&t, &format!("table-contract-{index}.so"), bytes);
-        assert_rejected(
-            &t,
-            label,
-            &format!("table-contract-{index}.out"),
-            &[&consumer, &path],
-            diagnostic,
-        );
-    }
+    assert_rejected_variants(&t, "table-contract", &consumer, &variants);
 
     // The same ELF-header invariant applies to ordinary objects before any
     // section table is cast.
@@ -1195,16 +1180,7 @@ fn elf_version_graph_contract_violations_are_rejected() {
         "valid versioned control",
     );
 
-    for (index, (label, bytes, diagnostic)) in variants.iter().enumerate() {
-        let path = write_file(&t, &format!("version-graph-{index}.so"), bytes);
-        assert_rejected(
-            &t,
-            label,
-            &format!("version-graph-{index}.out"),
-            &[&consumer, &path],
-            diagnostic,
-        );
-    }
+    assert_rejected_variants(&t, "version-graph", &consumer, &variants);
 }
 
 #[test]
@@ -1367,4 +1343,22 @@ fn dynamic_list_cpp_entries_export_from_an_executable() {
         assert!(!line.contains(" ABS "), "{name} lost its section: {line}");
     }
     assert!(!dynsyms.contains(" drop"), "drop exported:\n{dynsyms}");
+}
+
+fn assert_rejected_variants(
+    t: &TestDir,
+    stem: &str,
+    consumer: &Path,
+    variants: &[(&str, Vec<u8>, &str)],
+) {
+    for (index, (label, bytes, diagnostic)) in variants.iter().enumerate() {
+        let path = write_file(t, &format!("{stem}-{index}.so"), bytes);
+        assert_rejected(
+            t,
+            label,
+            &format!("{stem}-{index}.out"),
+            &[consumer, &path],
+            diagnostic,
+        );
+    }
 }

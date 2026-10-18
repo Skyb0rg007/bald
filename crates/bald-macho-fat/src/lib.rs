@@ -1,11 +1,11 @@
 //! Mach-O universal-file slice selection.
 
 use anyhow::{Context, Result, bail};
+#[cfg(test)]
+use bald_macho_types::MH_MAGIC_64;
 use bald_macho_types::{
     CPU_SUBTYPE_ARM64_ALL, CPU_SUBTYPE_X86_64_ALL, CPU_TYPE_ARM64, CPU_TYPE_X86_64,
 };
-#[cfg(test)]
-use bald_macho_types::{MH_MAGIC_64, MH_OBJECT};
 
 pub const FAT_MAGIC: u32 = 0xcafe_babe;
 const FAT_MAGIC_64: u32 = 0xcafe_babf;
@@ -228,24 +228,7 @@ mod fat_tests {
     /// so nothing downstream may assume the header is 4-byte aligned.
     #[test]
     fn a_slice_at_an_odd_offset_is_read_not_panicked_on() {
-        let mut hdr = Vec::new();
-        hdr.extend_from_slice(&MH_MAGIC_64.to_le_bytes());
-        hdr.extend_from_slice(&CPU_TYPE_ARM64.to_le_bytes());
-        hdr.extend_from_slice(&CPU_SUBTYPE_ARM64_ALL.to_le_bytes());
-        hdr.extend_from_slice(&MH_OBJECT.to_le_bytes());
-        hdr.extend_from_slice(&[0u8; 16]); // ncmds, sizeofcmds, flags, reserved
-
-        const AT: usize = 0x1001; // deliberately odd
-        let mut f = Vec::new();
-        f.extend_from_slice(&FAT_MAGIC.to_be_bytes());
-        f.extend_from_slice(&1u32.to_be_bytes());
-        f.extend_from_slice(&CPU_TYPE_ARM64.to_be_bytes());
-        f.extend_from_slice(&CPU_SUBTYPE_ARM64_ALL.to_be_bytes());
-        f.extend_from_slice(&(AT as u32).to_be_bytes());
-        f.extend_from_slice(&(hdr.len() as u32).to_be_bytes());
-        f.extend_from_slice(&0u32.to_be_bytes());
-        f.resize(AT, 0);
-        f.extend_from_slice(&hdr);
+        let f = bald_test_support_codecs::fixtures::odd_macho_object();
 
         let s = fat_slice("odd.a", &f, CPU_TYPE_ARM64).unwrap();
         // If this were even, the test would prove nothing.

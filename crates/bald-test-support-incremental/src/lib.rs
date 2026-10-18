@@ -113,3 +113,47 @@ pub fn constant_return_value(mut address: u64, arm: bool, read: impl Fn(u64) -> 
     }
     panic!("cyclic entry thunk")
 }
+
+pub fn assemble(dir: &Path, triple: &str, name: &str, source: &str) -> std::process::Output {
+    std::fs::write(dir.join(format!("{name}.s")), source).unwrap();
+    Command::new("clang")
+        .args(["-target", triple, "-c"])
+        .arg(dir.join(format!("{name}.s")))
+        .arg("-o")
+        .arg(dir.join(format!("{name}.o")))
+        .output()
+        .unwrap()
+}
+
+pub fn macho_library(
+    dir: &Path,
+    install: &str,
+    arguments: &[&str],
+    incremental: bool,
+    fresh: bool,
+) -> std::process::Output {
+    let mut command = Command::new(bald_test_support_base::bald_executable());
+    command.current_dir(dir).args([
+        "--no-fork",
+        "--stats",
+        "-dylib",
+        "-arch",
+        "arm64",
+        "-platform_version",
+        "macos",
+        "11",
+        "11",
+        "-install_name",
+        install,
+        "-o",
+        if fresh { "fresh/out" } else { "out" },
+    ]);
+    if incremental {
+        command.arg("--incremental");
+    }
+    command
+        .args(arguments)
+        .env("BALD_CACHE", cache(dir, fresh))
+        .output()
+        .unwrap()
+}

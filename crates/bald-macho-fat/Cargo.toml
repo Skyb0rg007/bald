@@ -10,3 +10,6 @@ bald-macho-types = { path = "../bald-macho-types" }
 
 [lints]
 workspace = true
+
+[dev-dependencies]
+bald-test-support-codecs = { path = "../bald-test-support-codecs" }
