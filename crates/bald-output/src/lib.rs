@@ -271,6 +271,7 @@ fn write_parallel(request: ParallelWriteRequest<'_, '_>) -> Result<ParallelWrite
             bald_output_content::ContentRequest {
                 copy: bald_output_content::CopyRequest {
                     inputs: bald_output_content::CopyInputs {
+                        record_a53: image_edits.record_a53,
                         reuse,
                         cache,
                         files,

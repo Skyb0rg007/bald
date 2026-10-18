@@ -17,19 +17,60 @@ pub struct Plan {
     map: Option<Vec<u8>>,
     mode: bald_output_io::OutputMode,
     endbr: Option<bald_elf_incr_endbr::Pending>,
+    errata: Option<bald_elf_incr_errata::patch::Pending>,
+    code_session: Option<std::sync::Arc<bald_relink_reuse::Session>>,
 }
 
 pub fn cached(context: &InputContext<'_>, args: &LinkArgs<'_, '_>) -> Plan {
     let cache = context.cache_read();
     let mut verdict = prove(cache, args);
+    let transforms = &args.elf.optimization;
+    let code_session = (matches!(&verdict, FastVerdict::Patch(_))
+        && !args.elf.output_kind.is_relocatable()
+        && (args.elf.linking.z_flags.cet.rewrite_endbr
+            || transforms.fix_cortex_a53_843419
+            || transforms.fix_cortex_a53_835769))
+        .then(|| bald_relink_reuse::Session::open_proven(cache, "elf"))
+        .flatten();
     let mut endbr = None;
     if args.elf.linking.z_flags.cet.rewrite_endbr
         && !args.elf.output_kind.is_relocatable()
         && let FastVerdict::Patch(plan) = &mut verdict
     {
-        endbr = bald_elf_incr_endbr::prepare(cache, plan);
+        endbr = code_session
+            .as_ref()
+            .and_then(|session| bald_elf_incr_endbr::prepare(cache, plan, session.clone()));
         if endbr.is_none() {
             verdict = FastVerdict::Full(FastRelinkMiss::LandingPadState);
+        }
+    }
+    let mut errata = None;
+    if !args.elf.output_kind.is_relocatable()
+        && (args.elf.optimization.fix_cortex_a53_843419
+            || args.elf.optimization.fix_cortex_a53_835769)
+        && let FastVerdict::Patch(plan) = &mut verdict
+    {
+        let options = bald_elf_incr_errata::patch::Options {
+            page: args.elf.optimization.fix_cortex_a53_843419,
+            multiply: args.elf.optimization.fix_cortex_a53_835769,
+            adr: args.elf.optimization.fix_cortex_a53_843419_adr,
+        };
+        let attempt = code_session
+            .as_ref()
+            .ok_or(bald_elf_incr_errata::patch::Miss::State)
+            .and_then(|session| {
+                bald_elf_incr_errata::patch::prepare(cache, plan, options, session.clone())
+            });
+        match attempt {
+            Ok(pending) => errata = Some(pending),
+            Err(miss) => {
+                use bald_elf_incr_errata::patch::Miss;
+                verdict = FastVerdict::Full(match miss {
+                    Miss::State => FastRelinkMiss::ErratumState,
+                    Miss::Proof => FastRelinkMiss::ErratumProof,
+                    Miss::Capacity => FastRelinkMiss::ErratumCapacity,
+                });
+            }
         }
     }
     let mut map = None;
@@ -49,6 +90,8 @@ pub fn cached(context: &InputContext<'_>, args: &LinkArgs<'_, '_>) -> Plan {
     Plan {
         verdict,
         endbr,
+        errata,
+        code_session,
         map,
         mode: if args.elf.output_kind.is_relocatable() {
             bald_output_io::OutputMode::Regular
@@ -67,7 +110,6 @@ fn prove(cache: input_cache::CacheRead<'_>, args: &LinkArgs<'_, '_>) -> FastVerd
     // preserves yesterday's layout, whereas unchanged inputs can still reuse it.
     // Erratum sites depend on instruction bytes, so a code edit that keeps
     // the layout can still need new stubs (or leave stale ones).
-    let errata = &args.elf.optimization;
     match verdict {
         FastVerdict::Patch(_) if args.elf.diagnostics.debug_names => {
             FastVerdict::Full(FastRelinkMiss::PatchProofFailed)
@@ -82,9 +124,6 @@ fn prove(cache: input_cache::CacheRead<'_>, args: &LinkArgs<'_, '_>) -> FastVerd
         }
         FastVerdict::Patch(_) if args.elf.optimization.balanced_order.enabled() => {
             FastVerdict::Full(FastRelinkMiss::OrderingInputsChanged)
-        }
-        FastVerdict::Patch(_) if errata.fix_cortex_a53_843419 || errata.fix_cortex_a53_835769 => {
-            FastVerdict::Full(FastRelinkMiss::ErratumCodeChanged)
         }
         // A changed jump edge can leave unchanged callers threaded through
         // yesterday's destination. Ordinary body edits preserve this proof.
@@ -147,6 +186,7 @@ pub fn complete(
         timer,
     )?;
     Some(result.and_then(|()| {
+        let mut code_changed = false;
         if let Some(pending) = plan.endbr {
             if stats {
                 eprintln!(
@@ -154,7 +194,20 @@ pub fn complete(
                     pending.checked_heads()
                 );
             }
-            let _ = pending.save();
+            let _ = pending.record();
+            code_changed = true;
+        }
+        if let Some(pending) = plan.errata {
+            if stats {
+                eprintln!(
+                    "bald: incremental errata: scanned {} bytes",
+                    pending.checked_bytes()
+                );
+            }
+            code_changed |= pending.changed();
+        }
+        if code_changed && let Some(session) = plan.code_session {
+            session.save();
         }
         if let Some(map) = map {
             bald_relink_artifact::replay(

@@ -1,5 +1,7 @@
 //! ELF header emission and shape-preserving output patching.
 
+pub mod preview;
+
 use anyhow::{Context, Result};
 use bald_error::InternalErrorExt as _;
 use rayon::prelude::*;

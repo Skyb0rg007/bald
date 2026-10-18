@@ -26,7 +26,7 @@ pub(super) fn check(map: &[u8], plan: &PatchPlan) -> Result<()> {
                 })
         })
         .collect();
-    if moved.is_empty() {
+    if moved.is_empty() && plan.repairs.is_empty() {
         return Ok(());
     }
     let (header, sections) = super::section_table(map)?;
@@ -38,7 +38,11 @@ pub(super) fn check(map: &[u8], plan: &PatchPlan) -> Result<()> {
     let big = header.e_ident[5] == ELFDATA2MSB;
     let mut addresses = Vec::with_capacity(moved.len());
     let mut writable = false;
-    for offset in moved {
+    for (offset, width, repair) in moved.into_iter().map(|offset| (offset, 1u64, false)).chain(
+        plan.repairs
+            .iter()
+            .map(|write| (write.output_offset, u64::from(write.width), true)),
+    ) {
         let section = sections.iter().find(|s| {
             offset >= s.sh_offset
                 && offset - s.sh_offset < s.sh_size
@@ -47,12 +51,18 @@ pub(super) fn check(map: &[u8], plan: &PatchPlan) -> Result<()> {
         });
         if let Some(section) = section {
             writable |= section.sh_flags & SHF_WRITE != 0;
-            addresses.push(
-                section
-                    .sh_addr
-                    .checked_add(offset - section.sh_offset)
-                    .context("moved loader site address overflows")?,
-            );
+            let address = section
+                .sh_addr
+                .checked_add(offset - section.sh_offset)
+                .context("moved loader site address overflows")?;
+            if repair {
+                let end = address
+                    .checked_add(width)
+                    .context("code repair address overflows")?;
+                addresses.extend(address.saturating_sub(word as u64 - 1)..end);
+            } else {
+                addresses.push(address);
+            }
         }
     }
     // Ordinary dynamic links never relocate read-only code at load time.
@@ -75,7 +85,7 @@ pub(super) fn check(map: &[u8], plan: &PatchPlan) -> Result<()> {
     let check = |address| -> Result<()> {
         ensure!(
             addresses.binary_search(&address).is_err(),
-            "a moved relocation field needs refreshed loader relocation metadata"
+            "a code repair or moved field needs refreshed loader relocation metadata"
         );
         Ok(())
     };

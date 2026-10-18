@@ -354,6 +354,9 @@ impl PatchFile {
     /// Whether a drifted section's name, without `.debug_` or `.zdebug_` if
     /// it has one, satisfies `matches`. Unreadable names count as matching.
     fn drifts(&self, matches: impl Fn(&[u8], bool) -> bool) -> bool {
+        if self.drifted.is_empty() {
+            return false;
+        }
         let Ok(view) = Elf64View::parse(&self.data) else {
             return true;
         };
@@ -376,6 +379,8 @@ impl PatchFile {
 pub struct PatchPlan {
     /// Pre-transformation code bytes needed by relocation-window restoration.
     pub originals: Vec<FieldWrite>,
+    /// Proven instruction repairs applied after native copies and relocations.
+    pub repairs: Vec<FieldWrite>,
     /// Code transformations applied after copying and before the build-id.
     pub code_rewrites: Vec<std::sync::Arc<bald_code_rewrite::LandingPads>>,
     pub files: Vec<PatchFile>,

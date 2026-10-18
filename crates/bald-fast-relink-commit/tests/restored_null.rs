@@ -16,6 +16,7 @@ fn restored_null_commits_the_new_file_identity() {
     let storage = LinkStorage::new();
     let mut bytes = vec![0; CacheHeader::data_offset(0).unwrap()];
     CacheHeader {
+        code_root: [0; 16],
         generation: [0x19; 16],
         entry_count: 0,
         args_hash: 1,

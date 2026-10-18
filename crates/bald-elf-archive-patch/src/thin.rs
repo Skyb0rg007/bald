@@ -46,3 +46,69 @@ pub fn sources<'a>(
             .collect()
     })
 }
+
+/// Thin members have external bodies. Only ordered names affect expansion;
+/// member size fields and the unused symbol index may follow external edits.
+pub(super) fn blob(data: &[u8]) -> Option<Vec<u8>> {
+    data.strip_prefix(bald_ar::THIN_MAGIC)?;
+    let mut at = 8;
+    let mut long = &[][..];
+    let mut names = Vec::new();
+    while at < data.len() {
+        let h = bald_ar::Header::at(data, at).ok()?;
+        let size = bald_ar::decimal_field(h.size_field())?;
+        let field = h.name_field();
+        if field.starts_with(b"//") {
+            long = bald_ar::member_body(data, h.body_start(), size)?;
+            at = bald_ar::next_member(h.body_start(), size)?;
+        } else if field.starts_with(b"/ ") || field.starts_with(b"/SYM64/") {
+            bald_ar::member_body(data, h.body_start(), size)?;
+            at = bald_ar::next_member(h.body_start(), size)?;
+        } else {
+            let name = bald_ar::gnu_member_name(field, long)?;
+            if name.is_empty() || name.contains(&0) {
+                return None;
+            }
+            names.extend_from_slice(&(name.len() as u64).to_le_bytes());
+            names.extend_from_slice(name);
+            at = h.body_start();
+        }
+    }
+    let mut bytes = b"BELFTH\0\x01".to_vec();
+    bytes.extend_from_slice(&bald_input_fingerprint::probe_hash(&names).to_le_bytes());
+    Some(bytes)
+}
+pub(super) fn build(
+    loaded: &bald_input_cache_format::Loaded<'_>,
+    c: &bald_input_cache_patch::PatchCandidate<'_>,
+    data: Vec<u8>,
+    hash: u64,
+    time: Option<NoteTime>,
+) -> Option<bald_input_cache_patch::PatchFile> {
+    if c.renamed {
+        return None;
+    }
+    let entry = loaded.index.get(c.cache_path.as_bytes())?;
+    if !entry.patch_intact() || entry.patch != blob(&data)? {
+        return None;
+    }
+    Some(bald_input_cache_patch::PatchFile {
+        branches_changed: false,
+        path: c.path.to_owned(),
+        input_size: data.len() as u64,
+        data,
+        secs: Vec::new(),
+        drifted: Vec::new(),
+        symsize_commits: Vec::new(),
+        note_size_off: c.size_field_off,
+        note_mtime_off: c.mtime_field_off,
+        note_chash_off: c.chash_field_off,
+        entry_mtime_off: bald_input_cache_format::CacheEntryRecord::mtime_field_offset(
+            entry.entry_off,
+        )?,
+        new_chash: hash,
+        new_patch_check: bald_input_cache_check::blob_check(entry.patch),
+        additional_checks: Vec::new(),
+        verified_time: time,
+    })
+}

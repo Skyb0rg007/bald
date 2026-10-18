@@ -27,6 +27,7 @@ pub struct CopyRequest<'a, 'link> {
 }
 
 pub struct CopyInputs<'a, 'link> {
+    pub record_a53: bool,
     pub reuse: Option<&'a bald_elf_reuse::Reuse>,
     pub cache: bald_input_cache_state::CacheRecorder<'link>,
     pub files: &'a [FileRef<'link>],
@@ -254,6 +255,24 @@ pub fn write_content(request: ContentRequest<'_, '_>, output: &mut [u8]) -> Resu
                 );
             }
             let layout = copy.inputs.layout;
+            let a53 = (copy.inputs.record_a53
+                && bald_input_cache_state::incremental_enabled(copy.inputs.cache.read())
+                && matches!(
+                    layout.relocation.arch,
+                    bald_elf_types::Arch::Aarch64 | bald_elf_types::Arch::Aarch64Be
+                ))
+            .then(|| {
+                copy.inputs.reuse.and_then(|_| {
+                    bald_elf_incr_errata::record::Capture::new(
+                        output,
+                        copy.inputs.files,
+                        copy.inputs.cache,
+                        (layout.relocation.placements, layout.relocation.outsecs),
+                        layout.stubs.patches,
+                    )
+                })
+            })
+            .flatten();
             write_synthetic(
                 output,
                 debug_blobs,
@@ -263,6 +282,11 @@ pub fn write_content(request: ContentRequest<'_, '_>, output: &mut [u8]) -> Resu
                 layout.notes,
                 layout.linker_contents,
             )?;
+            if let Some(a53) = a53
+                && let Some(reuse) = copy.inputs.reuse
+            {
+                let _ = a53.finish(output, copy.inputs.cache, &reuse.session);
+            }
             if let Some(sframe) = layout.sframe {
                 let outsecs = layout.relocation.outsecs;
                 let section = &outsecs[sframe.section.index()];

@@ -338,6 +338,7 @@ pub fn validate_patch_plan<'a>(
     loader::check(map, plan)?;
     let mut destinations = Vec::<Range<usize>>::new();
     let originals = code_writes(map, &plan.originals)?;
+    let repairs = code_writes(map, &plan.repairs)?;
     let sites: Vec<_> = plan
         .code_rewrites
         .iter()
@@ -635,13 +636,18 @@ pub fn validate_patch_plan<'a>(
     }
     if let Some(id) = build_id {
         anyhow::ensure!(
-            originals.iter().chain(&post_writes).all(|write| {
-                let range = write.output();
-                range.end() <= id.start || range.start >= id.end()
-            }),
+            originals
+                .iter()
+                .chain(&repairs)
+                .chain(&post_writes)
+                .all(|write| {
+                    let range = write.output();
+                    range.end() <= id.start || range.start >= id.end()
+                }),
             "code repair overlaps the build-id"
         );
     }
+    operations.extend(repairs.into_iter().map(ValidatedPatchOperation::FieldWrite));
     operations.extend(
         plan.code_rewrites
             .iter()

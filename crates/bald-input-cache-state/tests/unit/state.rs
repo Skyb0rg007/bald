@@ -143,3 +143,37 @@ fn full_recording_generation_is_shared_and_disabled_recordings_do_not_mint_one()
     assert_ne!(generation, [0; 16]);
     assert_eq!(generation, handles.recorder().next_generation());
 }
+
+#[test]
+fn code_root_is_published_once_and_transferred_to_teardown() {
+    let names = bald_input_name::NameHashContext::default();
+    let session = CacheSession::new(
+        PathBuf::from("cache"),
+        PathBuf::from("output"),
+        names.keys(),
+        None,
+        ArgumentIdentity::new(1, 1, 0),
+        true,
+    );
+    let handles = CacheHandles::new(Some(&session));
+    handles.recorder().record_code_root([7; 16]);
+    let (_, pending) = finish_recording(handles.commit(), Vec::new())
+        .unwrap()
+        .into_parts();
+    assert_eq!(pending.code_root, [7; 16]);
+    let session = CacheSession::new(
+        PathBuf::from("cache"),
+        PathBuf::from("output"),
+        names.keys(),
+        None,
+        ArgumentIdentity::new(1, 1, 0),
+        true,
+    );
+    let handles = CacheHandles::new(Some(&session));
+    handles.recorder().record_code_root([7; 16]);
+    handles.recorder().record_code_root([8; 16]);
+    assert_eq!(
+        validate_recording(handles.commit()),
+        Err(CacheInvariantError::DuplicateCodeRoot)
+    );
+}

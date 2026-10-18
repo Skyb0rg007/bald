@@ -54,6 +54,7 @@ pub enum CacheInvariantError {
     DuplicateOutputMetadata(OutputMetadataKind),
     UnknownRecord { index: usize, registered: usize },
     RecordingAlreadyFinished,
+    DuplicateCodeRoot,
 }
 
 impl fmt::Display for CacheInvariantError {
@@ -66,6 +67,7 @@ impl fmt::Display for CacheInvariantError {
                 f,
                 "cache record ID {index} was never registered ({registered} records exist)"
             ),
+            Self::DuplicateCodeRoot => f.write_str("cache code root was published twice"),
             Self::RecordingAlreadyFinished => f.write_str("cache recording was already finished"),
         }
     }

@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-elf-incr-geometry = { path = "../bald-elf-incr-geometry" }
 bald-input-cache-fingerprint = { path = "../bald-input-cache-fingerprint" }
 bald-input-types = { path = "../bald-input-types" }
 bald-ar = { path = "../bald-ar" }

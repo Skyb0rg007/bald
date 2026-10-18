@@ -398,9 +398,7 @@ pub fn finish_link_expanded<'link>(
     } else {
         opts
     };
-    // -r/--relocatable: merge into one ET_REL object — bin sections
-    // verbatim, keep the relocations, and stop before any address is
-    // assigned.
+    // Partial outputs preserve relocations and do not assign final addresses.
     if args.elf.output_kind.is_relocatable() {
         if !dsos.is_empty() {
             return Err(bald_error::invalid_invocation(
@@ -783,6 +781,7 @@ pub fn finish_link_expanded<'link>(
         bald_elf_replan::write(
             output::WriteRequest {
                 image_edits: bald_output_image_edits::ImageEdits {
+                    record_a53: opts.target.errata.a53_843419 || opts.target.errata.a53_835769,
                     rewrite_endbr: args.elf.linking.z_flags.cet.rewrite_endbr,
                     arm_exidx: arch.is_arm(),
                     // Link options allow a big-endian ARM image only as BE8.

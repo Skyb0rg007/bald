@@ -13,7 +13,7 @@ use std::path::Path;
 use std::sync::OnceLock;
 use std::sync::atomic::AtomicBool;
 
-const MAGIC: &[u8; 8] = b"BALDHCD\0";
+const MAGIC: &[u8; 8] = b"BALDHCE\0";
 /// Cache header: [0..8] magic, [8..12] entry len, [12..16] GsymMeta size,
 /// [16..24] entry count, [24..32] total file len, [32..40] args hash
 /// (0 = null path disabled), [40..44] the notes blob's `blob_check`,
@@ -29,7 +29,10 @@ const MAGIC: &[u8; 8] = b"BALDHCD\0";
 /// then its digest's kind, the build-ID offset it hashed as zeros and the
 /// 20-byte digest (see `OutputDigest`; one contiguous field, rewritten last
 /// as a commit marker; a null link rewrites the two times).
-const HEADER_LEN: usize = 200;
+/// [200..216] current persistent code-repair state root (zero: no proof).
+const HEADER_LEN: usize = 216;
+const OUTPUT_END: usize = 200;
+const HEADER_CODE_ROOT: usize = 200;
 const HEADER_ARGS: usize = 32;
 const HEADER_GENERATION: usize = 44;
 const HEADER_OUT_SIZE: usize = 120;
@@ -38,7 +41,7 @@ const HEADER_OUT_CTIME: usize = 136;
 const HEADER_OUT_INO: usize = 144;
 const HEADER_OUT_DEV: usize = 152;
 const HEADER_OUT_DIGEST: usize = 160;
-const OUTPUT_FIELD_LEN: usize = HEADER_LEN - HEADER_OUT_SIZE;
+const OUTPUT_FIELD_LEN: usize = OUTPUT_END - HEADER_OUT_SIZE;
 const HEADER_NOTES_CHECK: usize = 40;
 const HEADER_NOTES_OFF: usize = 72;
 const HEADER_NOTES_LEN: usize = 80;
@@ -143,7 +146,7 @@ impl OutputDigest {
     }
 
     fn decode(data: &[u8]) -> Option<Option<Self>> {
-        let field = data.get(HEADER_OUT_DIGEST..HEADER_LEN)?;
+        let field = data.get(HEADER_OUT_DIGEST..OUTPUT_END)?;
         let offset = rd_u64(field, 8)?;
         let bytes = field[16..36].try_into().ok()?;
         Some(match field[0] {
@@ -241,6 +244,7 @@ impl CacheOutputIdentity {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CacheHeader {
     pub generation: [u8; 16],
+    pub code_root: [u8; 16],
     pub entry_count: usize,
     pub args_hash: u64,
     pub rename_args_hash: u64,
@@ -274,6 +278,7 @@ impl CacheHeader {
             return None;
         }
         let header = Self {
+            code_root: data.get(HEADER_CODE_ROOT..HEADER_LEN)?.try_into().ok()?,
             generation: data
                 .get(HEADER_GENERATION..HEADER_GENERATION + 16)?
                 .try_into()
@@ -313,6 +318,7 @@ impl CacheHeader {
     pub fn encode_into(self, name_hash_keys: &NameHashKeys, data: &mut [u8]) {
         debug_assert!(data.len() >= ENTRIES_OFFSET);
         data[..8].copy_from_slice(MAGIC);
+        data[HEADER_CODE_ROOT..HEADER_LEN].copy_from_slice(&self.code_root);
         data[HEADER_GENERATION..HEADER_GENERATION + 16].copy_from_slice(&self.generation);
         put_u32(data, 8, ENTRY_LEN as u32);
         put_u32(data, 12, size_of::<GsymMeta>() as u32);
@@ -320,7 +326,7 @@ impl CacheHeader {
         put_u64(data, 24, data.len() as u64);
         put_u64(data, HEADER_ARGS, self.args_hash);
         put_u64(data, HEADER_RENAME_ARGS, self.rename_args_hash);
-        data[HEADER_OUT_SIZE..HEADER_LEN].copy_from_slice(&self.output.encode());
+        data[HEADER_OUT_SIZE..OUTPUT_END].copy_from_slice(&self.output.encode());
         put_u64(data, HEADER_NOTES_OFF, self.notes_offset as u64);
         put_u64(data, HEADER_NOTES_LEN, self.notes_len as u64);
         put_u64(data, HEADER_BUILD_ID_OFF, self.build_id_offset);
@@ -333,6 +339,10 @@ impl CacheHeader {
         for (i, key) in name_hash_keys.words().iter().enumerate() {
             put_u64(data, HEADER_LEN + i * 8, *key);
         }
+    }
+
+    pub fn code_root_patch(value: [u8; 16]) -> CacheHeaderPatch<16> {
+        CacheHeaderPatch::new(HEADER_CODE_ROOT, value)
     }
 
     pub fn generation_patch(value: [u8; 16]) -> CacheHeaderPatch<16> {
@@ -635,6 +645,7 @@ pub struct EntryView<'link> {
 
 pub struct Loaded<'link> {
     pub generation: [u8; 16],
+    pub code_root: [u8; 16],
     pub index: FxHashMap<&'link [u8], EntryView<'link>>,
     /// The NH key material: cached confirm hashes are functions of it.
     pub keys: &'link [u8],
@@ -842,6 +853,7 @@ pub fn load<'link>(storage: &'link LinkStorage, path: &Path) -> Option<Loaded<'l
     }
     Some(Loaded {
         generation: header.generation,
+        code_root: header.code_root,
         file: identity,
         index,
         keys: data.get(HEADER_LEN..ENTRIES_OFFSET)?,
@@ -866,121 +878,5 @@ pub fn load<'link>(storage: &'link LinkStorage, path: &Path) -> Option<Loaded<'l
 }
 
 #[cfg(test)]
-mod wire_format_tests {
-    use super::*;
-    use bald_cache_gc_codec::GcPreParts;
-    use bald_input_name::NameHashContext;
-
-    #[test]
-    fn gc_precompute_layout_requires_representable_structure() {
-        let empty_offsets = GcPreParts {
-            edges: &[],
-            offsets: &[],
-            referenced: &[],
-            rank: &[0],
-            pinned: &[],
-            fdes: &[],
-        };
-        assert!(empty_offsets.encode_plan().is_none());
-
-        let mismatched_rank = GcPreParts {
-            offsets: &[0],
-            rank: &[],
-            ..empty_offsets
-        };
-        assert!(mismatched_rank.encode_plan().is_none());
-
-        let valid = GcPreParts {
-            offsets: &[0],
-            rank: &[0],
-            ..empty_offsets
-        }
-        .encode_plan()
-        .unwrap();
-        let mut short = vec![0; valid.encoded_len() - 1];
-        assert!(valid.encode_into(&mut short).is_none());
-        let mut exact = vec![0; valid.encoded_len()];
-        valid.encode_into(&mut exact).unwrap();
-        assert!(GcPreParts::decode(&exact, 0, 0).is_some());
-    }
-
-    #[test]
-    fn header_and_entry_codec_preserve_the_existing_wire_layout() {
-        let context = NameHashContext::default();
-        let keys = context.keys();
-        let data_offset = CacheHeader::data_offset(1).unwrap();
-        let mut data = vec![0u8; data_offset + 64];
-        let header = CacheHeader {
-            generation: [0x19; 16],
-            entry_count: 1,
-            args_hash: 0x11,
-            rename_args_hash: 0x22,
-            output: CacheOutputIdentity {
-                size: 0x33,
-                mtime_ns: 0x44,
-                inode: 0x55,
-                device: 0x66,
-                ctime_ns: 0x77,
-                digest: Some(OutputDigest::new(Some(0x88), [0x99; OUTPUT_DIGEST_LEN])),
-            },
-            notes_offset: data_offset,
-            notes_len: 64,
-            build_id_offset: 0x77,
-            build_id_len: 20,
-            build_id_kind: 1,
-            incremental: true,
-            recent_relink: false,
-            size_relocations: true,
-        };
-        header.encode_into(keys, &mut data);
-        let entry = CacheEntryRecord {
-            path_offset: data_offset,
-            path_len: 9,
-            size: 101,
-            mtime_ns: 202,
-            stamp: 212,
-            symbol_count: 303,
-            first_global: 4,
-            string_table_len: 505,
-            metadata_offset: data_offset + 8,
-            symbol_table_hash: 606,
-            metadata_count: 7,
-            signature_offset: data_offset + 16,
-            signature_count: 8,
-            section_lengths_offset: data_offset + 24,
-            section_lengths_count: 9,
-            gc_precompute_offset: data_offset + 32,
-            gc_precompute_len: 10,
-            merge_scan_offset: data_offset + 40,
-            merge_scan_len: 11,
-            patch_offset: data_offset + 48,
-            patch_len: 12,
-        };
-        let entry_offset = entry.encode_at(&mut data, 0).unwrap();
-
-        assert_eq!(CacheHeader::decode(&data), Some(header));
-        assert_eq!(
-            CacheHeader::decode_name_hash_keys(&data).unwrap(),
-            *keys.words()
-        );
-        assert_eq!(
-            CacheEntryRecord::decode_at(&data, 0),
-            Some(DecodedCacheEntry {
-                wire_offset: entry_offset,
-                record: entry,
-            })
-        );
-        assert_eq!(rd_u64(&data, 32), Some(header.args_hash));
-        assert_eq!(rd_u64(&data, HEADER_OUT_SIZE), Some(header.output.size));
-        assert_eq!(
-            rd_u64(&data, HEADER_OUT_CTIME),
-            Some(header.output.ctime_ns)
-        );
-        assert_eq!(rd_u64(&data, entry_offset + 24), Some(entry.mtime_ns));
-
-        let patch = CacheHeader::output_times_patch(909, 919);
-        data[patch.offset()..patch.offset() + patch.bytes().len()].copy_from_slice(patch.bytes());
-        let output = CacheHeader::decode(&data).unwrap().output;
-        assert_eq!((output.mtime_ns, output.ctime_ns), (909, 919));
-    }
-}
+#[path = "../tests/unit/format.rs"]
+mod wire_format_tests;

@@ -1,0 +1,17 @@
+[package]
+name = "bald-relink-state-map"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bald-cache-codec = { path = "../bald-cache-codec" }
+bald-relink-reuse = { path = "../bald-relink-reuse" }
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+bald-env = { path = "../bald-env" }
+bald-input-cache-state = { path = "../bald-input-cache-state" }
+bald-input-storage = { path = "../bald-input-storage" }
+tempfile.workspace = true

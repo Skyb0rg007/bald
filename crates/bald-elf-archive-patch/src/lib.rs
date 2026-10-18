@@ -65,6 +65,9 @@ fn members(data: &[u8]) -> Option<Vec<Member<'_>>> {
 /// An ordered membership proof, not a digest of member contents. The member
 /// fingerprints separately prove symbols, relocations and layout compatibility.
 pub fn archive_blob(path: &str, data: &[u8], recorded: impl Fn(&str) -> bool) -> Option<Vec<u8>> {
+    if data.starts_with(bald_ar::THIN_MAGIC) {
+        return thin::blob(data);
+    }
     let members = members(data)?;
     let mut order = Vec::new();
     for member in members {
@@ -96,8 +99,9 @@ pub fn archive_records<'a>(notes: &'a [Note<'_>]) -> Vec<Record<'a>> {
     notes
         .iter()
         .filter(|note| {
-            members(note.data)
-                .is_some_and(|members| members.iter().any(|m| m.data.starts_with(b"\x7fELF")))
+            note.data.starts_with(bald_ar::THIN_MAGIC)
+                || members(note.data)
+                    .is_some_and(|members| members.iter().any(|m| m.data.starts_with(b"\x7fELF")))
         })
         .map(|note| Record {
             path: &note.path,
@@ -244,6 +248,9 @@ pub fn build(
     hash: u64,
     time: Option<NoteTime>,
 ) -> Option<PatchFile> {
+    if data.starts_with(bald_ar::THIN_MAGIC) {
+        return thin::build(loaded, c, data, hash, time);
+    }
     if !data.starts_with(bald_ar::ARCHIVE_MAGIC) {
         return object(loaded, output, c, data, hash, time, c.cache_path);
     }

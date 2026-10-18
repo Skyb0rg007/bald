@@ -11,6 +11,8 @@ use bald_resolve_types::Resolution;
 
 #[derive(Clone, Copy, Default)]
 pub struct ImageEdits {
+    /// Retain A53 source transformation facts during content emission.
+    pub record_a53: bool,
     /// `-z rewrite-endbr`: see `bald_output_endbr`.
     pub rewrite_endbr: bool,
     /// 32-bit ARM: sort and complete `.ARM.exidx` (see `bald_arm_exidx`).

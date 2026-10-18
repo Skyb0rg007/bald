@@ -1,0 +1,29 @@
+[package]
+name = "bald-elf-incr-errata"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bald-relink-state-map = { path = "../bald-relink-state-map" }
+bald-aarch64-errata = { path = "../bald-aarch64-errata" }
+bald-aarch64-errata-types = { path = "../bald-aarch64-errata-types" }
+bald-cache-codec = { path = "../bald-cache-codec" }
+bald-elf-incr-geometry = { path = "../bald-elf-incr-geometry" }
+bald-elf-types = { path = "../bald-elf-types" }
+bald-fast-relink-plan = { path = "../bald-fast-relink-plan" }
+bald-input-cache-io = { path = "../bald-input-cache-io" }
+bald-input-cache-patch = { path = "../bald-input-cache-patch" }
+bald-input-cache-state = { path = "../bald-input-cache-state" }
+bald-input-fingerprint = { path = "../bald-input-fingerprint" }
+bald-input-types = { path = "../bald-input-types" }
+bald-layout-bin-names = { path = "../bald-layout-bin-names" }
+bald-layout-merge-types = { path = "../bald-layout-merge-types" }
+bald-layout-placement = { path = "../bald-layout-placement" }
+bald-output-apply-types = { path = "../bald-output-apply-types" }
+bald-output-patch = { path = "../bald-output-patch" }
+bald-relink-reuse = { path = "../bald-relink-reuse" }
+memmap2.workspace = true
+rustc-hash.workspace = true
+
+[lints]
+workspace = true

@@ -76,6 +76,7 @@ pub fn fast_relink<'arg>(
     }
     FastVerdict::Patch(FastPatchPlan {
         output: PatchPlan {
+            repairs: Vec::new(),
             originals: Vec::new(),
             code_rewrites: Vec::new(),
             files: patch_files,
@@ -194,6 +195,7 @@ fn prove<'arg, P: Send>(
         build,
     )?;
     let plan = CacheUpdatePlan {
+        code_root: None,
         repairs: inspection.repairs,
         rename: manifest.rename,
         output_restored,

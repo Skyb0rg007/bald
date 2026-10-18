@@ -120,6 +120,16 @@ impl<'link> CacheRecorder<'link> {
         })
     }
 
+    pub fn record_code_root(self, root: [u8; 16]) {
+        if let Some(session) = self.0 {
+            if session.recording.finished.load(Ordering::Acquire) {
+                session.record_invariant(CacheInvariantError::RecordingAlreadyFinished);
+            } else if session.recording.code_root.set(root).is_err() {
+                session.record_invariant(CacheInvariantError::DuplicateCodeRoot);
+            }
+        }
+    }
+
     /// Placement facts captured by completed copy planning, without cloning jobs.
     pub fn with_record_jobs<R>(
         self,
@@ -263,6 +273,7 @@ struct CacheConfiguration<'link> {
 /// Parallel full-link recording, consumed once by the teardown child.
 struct CacheRecording<'link> {
     generation: std::sync::OnceLock<[u8; 16]>,
+    code_root: std::sync::OnceLock<[u8; 16]>,
     pending_records: Mutex<PendingRecords<'link>>,
     notes: Mutex<Vec<Note<'link>>>,
     /// Library-search probes that found nothing. A file appearing at one of
@@ -430,6 +441,7 @@ impl<'link> CacheSession<'link> {
             },
             recording: CacheRecording {
                 generation: std::sync::OnceLock::new(),
+                code_root: std::sync::OnceLock::new(),
                 pending_records: Mutex::new(PendingRecords::default()),
                 notes: Mutex::new(Vec::new()),
                 misses: Mutex::new(Vec::new()),
@@ -840,6 +852,7 @@ pub fn validate_recording(cache: CacheCommit<'_>) -> Result<(), CacheInvariantEr
 /// Owned teardown payload.
 pub struct PendingCacheData<'link> {
     pub generation: [u8; 16],
+    pub code_root: [u8; 16],
     pub records: Vec<Record<'link>>,
     pub notes: Vec<Note<'link>>,
     pub misses: Vec<String>,
@@ -869,6 +882,7 @@ pub fn finish_recording<'link>(
             cache,
             pending: PendingCacheData {
                 generation: [0; 16],
+                code_root: [0; 16],
                 records: Vec::new(),
                 notes: Vec::new(),
                 misses: Vec::new(),
@@ -898,6 +912,12 @@ pub fn finish_recording<'link>(
     Ok(FinalizedCache {
         cache,
         pending: PendingCacheData {
+            code_root: session
+                .recording
+                .code_root
+                .get()
+                .copied()
+                .unwrap_or_default(),
             generation: if fast_relink_committed(cache.read()) {
                 [0; 16]
             } else {

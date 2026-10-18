@@ -36,6 +36,9 @@ pub enum FastRelinkMiss {
     FoldingInputsChanged,
     EndbrRewrite,
     LandingPadState,
+    ErratumState,
+    ErratumProof,
+    ErratumCapacity,
 }
 
 impl FastRelinkMiss {
@@ -48,9 +51,11 @@ impl FastRelinkMiss {
             Self::CacheDisabled
             | Self::CacheUnavailable
             | Self::ManifestMissing
-            | Self::LandingPadState => Kind::State,
+            | Self::LandingPadState
+            | Self::ErratumState => Kind::State,
             Self::OrderingInputsChanged
             | Self::ErratumCodeChanged
+            | Self::ErratumCapacity
             | Self::GdbIndexChanged
             | Self::CompressedOutputChanged
             | Self::FoldingInputsChanged
@@ -95,6 +100,9 @@ impl std::fmt::Display for FastRelinkMiss {
             Self::CompressedOutputChanged => "changed inputs reach a compressed output section",
             Self::FoldingInputsChanged => "changed sections can fold or unfold under --icf",
             Self::EndbrRewrite => "-z rewrite-endbr must revisit changed code",
+            Self::ErratumState => "erratum facts are missing for this source generation",
+            Self::ErratumProof => "the current image does not prove the cached erratum repairs",
+            Self::ErratumCapacity => "the existing code slot has no room for the erratum repair",
             Self::LandingPadState => "landing-pad facts are missing for this source generation",
             Self::MapNeedsRebuild => {
                 "side-output contract: the link map needs a new layout or a valid recorded map"
@@ -114,6 +122,7 @@ pub struct FastPatchPlan {
 
 #[derive(Default)]
 pub struct CacheUpdatePlan {
+    pub code_root: Option<[u8; 16]>,
     pub repairs: Vec<CacheMtimeRepair>,
     pub rename: Option<CacheRenamePlan>,
     /// The output was gone and the copy kept beside the cache was put back:

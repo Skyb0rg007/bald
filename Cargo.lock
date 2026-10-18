@@ -1280,6 +1280,7 @@ dependencies = [
  "bald-ar",
  "bald-cache-codec",
  "bald-code-rewrite",
+ "bald-elf-incr-geometry",
  "bald-elf-types",
  "bald-fast-relink-plan",
  "bald-input-cache-fingerprint",
@@ -1290,6 +1291,46 @@ dependencies = [
  "bald-input-types",
  "bald-relink-reuse",
  "memmap2",
+ "rustc-hash",
+]
+
+[[package]]
+name = "bald-elf-incr-errata"
+version = "0.1.0"
+dependencies = [
+ "bald-aarch64-errata",
+ "bald-aarch64-errata-types",
+ "bald-cache-codec",
+ "bald-elf-incr-geometry",
+ "bald-elf-types",
+ "bald-fast-relink-plan",
+ "bald-input-cache-io",
+ "bald-input-cache-patch",
+ "bald-input-cache-state",
+ "bald-input-fingerprint",
+ "bald-input-types",
+ "bald-layout-bin-names",
+ "bald-layout-merge-types",
+ "bald-layout-placement",
+ "bald-output-apply-types",
+ "bald-output-patch",
+ "bald-relink-reuse",
+ "bald-relink-state-map",
+ "memmap2",
+ "rustc-hash",
+]
+
+[[package]]
+name = "bald-elf-incr-geometry"
+version = "0.1.0"
+dependencies = [
+ "bald-ar",
+ "bald-input-cache-fingerprint",
+ "bald-input-cache-patch",
+ "bald-input-cache-state",
+ "bald-input-fingerprint",
+ "bald-input-types",
+ "bald-relink-reuse",
  "rustc-hash",
 ]
 
@@ -1452,6 +1493,7 @@ dependencies = [
  "bald-args-common",
  "bald-args-elf",
  "bald-elf-incr-endbr",
+ "bald-elf-incr-errata",
  "bald-elf-types",
  "bald-elf64-view",
  "bald-fast-relink",
@@ -1462,6 +1504,7 @@ dependencies = [
  "bald-input-load",
  "bald-output-io",
  "bald-relink-artifact",
+ "bald-relink-reuse",
  "bald-timing",
 ]
 
@@ -6192,6 +6235,7 @@ dependencies = [
  "anyhow",
  "bald-elf-arm",
  "bald-elf-code-fill",
+ "bald-elf-incr-errata",
  "bald-elf-reuse",
  "bald-elf-types",
  "bald-error",
@@ -8672,6 +8716,18 @@ dependencies = [
  "bald-relink-store",
  "tempfile",
  "twox-hash",
+]
+
+[[package]]
+name = "bald-relink-state-map"
+version = "0.1.0"
+dependencies = [
+ "bald-cache-codec",
+ "bald-env",
+ "bald-input-cache-state",
+ "bald-input-storage",
+ "bald-relink-reuse",
+ "tempfile",
 ]
 
 [[package]]

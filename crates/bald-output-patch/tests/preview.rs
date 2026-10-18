@@ -1,0 +1,147 @@
+use bald_input_cache_patch::{
+    FieldWrite, GapCopy, PatchFile, PatchMode, PatchPlan, PatchReloc, PatchSec, PatchWindow,
+    RelocTransplant,
+};
+use bald_output_io::{OutputMode, OutputTransaction};
+use bald_output_patch::preview::Preview;
+
+fn image(big: bool, arm: bool) -> Vec<u8> {
+    let mut bytes = vec![0x5a; 0x400];
+    bytes[..0x200].fill(0);
+    bytes[..7].copy_from_slice(&[0x7f, b'E', b'L', b'F', 2, if big { 2 } else { 1 }, 1]);
+    let mut put = |at: usize, width: usize, value: u64| {
+        let value = if big {
+            value.to_be_bytes()
+        } else {
+            value.to_le_bytes()
+        };
+        bytes[at..at + width].copy_from_slice(if big {
+            &value[8 - width..]
+        } else {
+            &value[..width]
+        });
+    };
+    put(18, 2, if arm { 183 } else { 62 });
+    put(40, 8, 64);
+    put(58, 2, 64);
+    put(60, 2, 3);
+    put(62, 2, 2);
+    put(128, 4, 1);
+    put(132, 4, 1);
+    put(136, 8, 6);
+    put(152, 8, 0x200);
+    put(160, 8, 0x80);
+    put(196, 4, 3);
+    put(216, 8, 0x100);
+    put(224, 8, 7);
+    bytes[0x100..0x107].copy_from_slice(b"\0.text\0");
+    bytes
+}
+fn file(mode: PatchMode, size: u64) -> PatchFile {
+    PatchFile {
+        branches_changed: false,
+        path: "edit.o".into(),
+        data: (0..24).collect(),
+        input_size: 24,
+        secs: vec![PatchSec {
+            out_off: Some(0x200),
+            size,
+            src_off: 0,
+            mode,
+            sechash_field_off: None,
+            new_sechash: 0,
+            winhash_field_off: None,
+            new_winhash: 0,
+        }],
+        drifted: Vec::new(),
+        symsize_commits: Vec::new(),
+        note_size_off: 0,
+        note_mtime_off: 0,
+        note_chash_off: 0,
+        entry_mtime_off: 0,
+        new_chash: 0,
+        new_patch_check: 0,
+        additional_checks: Vec::new(),
+        verified_time: None,
+    }
+}
+#[test]
+fn bounded_reads_match_native_window_gap_and_resize_execution() {
+    for (big, arm) in [(false, false), (false, true), (true, true)] {
+        for mode in [
+            PatchMode::Window {
+                windows: vec![
+                    PatchWindow { start: 0, end: 4 },
+                    PatchWindow { start: 8, end: 12 },
+                ],
+                zero_to: 32,
+            },
+            PatchMode::Gaps {
+                copies: vec![
+                    GapCopy {
+                        input_start: 2,
+                        input_end: 6,
+                        output_start: 0,
+                    },
+                    GapCopy {
+                        input_start: 14,
+                        input_end: 18,
+                        output_start: 8,
+                    },
+                ],
+                zero_to: 32,
+            },
+            PatchMode::Resize {
+                new_size: 17,
+                slot: 32,
+                transplants: vec![
+                    RelocTransplant {
+                        old_offset: 0,
+                        new_offset: 8,
+                        reloc: PatchReloc::Abs(8),
+                    },
+                    RelocTransplant {
+                        old_offset: 12,
+                        new_offset: 0,
+                        reloc: PatchReloc::Pc(4),
+                    },
+                ],
+                snapshot_file_off: 0,
+                new_rela: Vec::new(),
+            },
+        ] {
+            let original = image(big, arm);
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("out");
+            std::fs::write(&path, &original).unwrap();
+            let plan = PatchPlan {
+                repairs: Vec::new(),
+                originals: vec![FieldWrite {
+                    output_offset: 0x200,
+                    value: 0xfa1e0ff3,
+                    width: 4,
+                }],
+                code_rewrites: Vec::new(),
+                files: vec![file(mode, 12)],
+                build_id: None,
+            };
+            let preview = Preview::new(&original, &plan).unwrap();
+            let transaction = OutputTransaction::default();
+            bald_output_patch::patch_output_mode(&path, &plan, &transaction, OutputMode::Regular)
+                .unwrap();
+            transaction.commit().unwrap();
+            let actual = std::fs::read(&path).unwrap();
+            for start in 0x1fe..0x222 {
+                for len in 0..=16 {
+                    assert_eq!(
+                        preview.read(start..start + len).unwrap(),
+                        actual[start..start + len],
+                        "big={big} arm={arm} start={start} len={len}"
+                    );
+                }
+            }
+            assert!(preview.read(original.len()..original.len() + 1).is_none());
+            assert!(preview.read(std::ops::Range { start: 4, end: 3 }).is_none());
+        }
+    }
+}

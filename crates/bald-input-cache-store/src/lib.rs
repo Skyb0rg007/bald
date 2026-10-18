@@ -469,6 +469,12 @@ fn try_persist(
             let file = open_loaded_cache(path, loaded.file).ok_or_else(|| {
                 std::io::Error::other("cache changed before generation publication")
             })?;
+            if loaded.code_root != pending.code_root {
+                let invalid = CacheHeader::output_identity_patch(loaded.output().disowned());
+                write_at(&file, invalid.bytes(), invalid.offset() as u64)?;
+                let patch = CacheHeader::code_root_patch(pending.code_root);
+                write_at(&file, patch.bytes(), patch.offset() as u64)?;
+            }
             let patch = CacheHeader::generation_patch(pending.generation);
             write_at(&file, patch.bytes(), patch.offset() as u64)?;
         }
@@ -478,6 +484,7 @@ fn try_persist(
     }
     let PendingCacheData {
         generation,
+        code_root,
         mut records,
         mut notes,
         mut misses,
@@ -516,7 +523,7 @@ fn try_persist(
         &records,
         |r| r.data.len(),
         |r| -> std::io::Result<Option<Vec<u8>>> {
-            if r.data.starts_with(b"!<arch>\n") {
+            if r.data.starts_with(b"!<arch>\n") || r.data.starts_with(b"!<thin>\n") {
                 return Ok(archives.record_blob(r));
             }
             let mut placed = Vec::new();
@@ -647,6 +654,7 @@ fn try_persist(
     let build_id_kind = build_id.map_or(0, |record| record.wire_kind());
     CacheHeader {
         generation,
+        code_root,
         entry_count: count,
         args_hash: eff_args,
         rename_args_hash: eff_rename_args,

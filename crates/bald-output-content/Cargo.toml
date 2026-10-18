@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-elf-incr-errata = { path = "../bald-elf-incr-errata" }
 bald-elf-reuse = { path = "../bald-elf-reuse" }
 
 bald-sframe = { path = "../bald-sframe" }

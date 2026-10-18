@@ -1,6 +1,6 @@
 //! Source-keyed pre-transformation landing-pad facts for localized ELF edits.
 pub mod codec;
-mod geometry;
+use bald_elf_incr_geometry as geometry;
 mod source;
 use bald_code_rewrite::{Kind, LandingPads};
 use bald_fast_relink_plan::FastPatchPlan;
@@ -8,15 +8,8 @@ use bald_input_cache_patch::{FieldWrite, PatchMode};
 use bald_input_cache_state::{CacheRead, CacheRecorder};
 use bald_relink_reuse::{Key, Session};
 use codec::{Head, Member};
-use rustc_hash::FxHashMap;
-use std::collections::BTreeMap;
 use std::sync::Arc;
 
-#[derive(Default)]
-struct RecordedGroup {
-    members: Vec<Member>,
-    records: Vec<Option<bald_input_types::CacheRecordId>>,
-}
 pub struct Source<'a> {
     pub path: String,
     pub member: String,
@@ -39,14 +32,9 @@ pub fn record(cache: CacheRecorder<'_>, sources: Vec<Source<'_>>, session: Optio
         return;
     };
     let generation = cache.next_generation();
-    cache.read().with_recorded_inputs(|notes| {
-        let by_path: FxHashMap<_, _> = notes
-            .iter()
-            .map(|note| (note.path.as_str(), note))
-            .collect();
-        let mut by_data = None;
-        let mut groups: BTreeMap<&str, RecordedGroup> = BTreeMap::new();
-        for mut source in sources {
+    let sources = sources
+        .into_iter()
+        .map(|mut source| {
             let data = source.data;
             source.heads.sort_unstable_by(|a, b| {
                 a.offset
@@ -59,45 +47,25 @@ pub fn record(cache: CacheRecorder<'_>, sources: Vec<Source<'_>>, session: Optio
                     })
             });
             source.heads.dedup_by_key(|head| head.offset);
-            let note = by_path
-                .get(source.path.as_str())
-                .copied()
-                .filter(|note| !note.data.starts_with(b"!<thin>\n"))
-                .or_else(|| {
-                    let by_data = by_data.get_or_insert_with(|| {
-                        notes
-                            .iter()
-                            .map(|note| ((note.data.as_ptr() as usize, note.data.len()), note))
-                            .collect::<FxHashMap<_, _>>()
-                    });
-                    by_data
-                        .get(&(source.data.as_ptr() as usize, source.data.len()))
-                        .copied()
-                });
-            let Some(note) = note else { continue };
-            let member = if note.path == source.path {
-                source.member
-            } else {
-                String::new()
-            };
-            let group = groups.entry(note.path.as_str()).or_default();
-            group.members.push(Member {
-                name: member,
-                heads: source.heads,
-            });
-            group.records.push(source.record);
-        }
-        for (path, RecordedGroup { members, records }) in groups {
-            let Some(note) = by_path.get(path) else {
-                continue;
-            };
-            let hash = note
-                .content_hash
-                .unwrap_or_else(|| bald_input_fingerprint::probe_hash(note.data));
-            if let Some(placement) = geometry::recorded(cache, &records, &members) {
-                session.record(key(generation, placement, hash), &codec::encode(&members));
+            geometry::groups::Source {
+                path: source.path,
+                member: source.member,
+                data: source.data,
+                record: source.record,
+                payload: source.heads,
             }
-        }
+        })
+        .collect();
+    geometry::groups::record(cache, sources, |group| {
+        let members: Vec<_> = group
+            .members
+            .into_iter()
+            .map(|(name, heads)| Member { name, heads })
+            .collect();
+        session.record(
+            key(generation, group.placement, group.content_hash),
+            &codec::encode(&members),
+        );
     });
 }
 
@@ -125,7 +93,7 @@ impl Pending {
 
     /// A new source hash is published only after the corresponding output edit.
     /// Missing publication makes the next patch decline, rather than use old facts.
-    pub fn save(self) -> Option<()> {
+    pub fn record(self) -> Option<()> {
         for mut update in self.updates {
             if let Some(Observation { rewrite, targets }) = update.observation {
                 let observed = rewrite.observed.get()?;
@@ -146,18 +114,20 @@ impl Pending {
             self.session
                 .record(update.key, &codec::encode(&update.members));
         }
-        self.session.save();
         Some(())
     }
 }
 
-pub fn prepare(cache: CacheRead<'_>, plan: &mut FastPatchPlan) -> Option<Pending> {
+pub fn prepare(
+    cache: CacheRead<'_>,
+    plan: &mut FastPatchPlan,
+    session: Arc<Session>,
+) -> Option<Pending> {
     let loaded = cache.loaded()?;
     let generation = loaded.generation;
     if generation == [0; 16] {
         return None;
     }
-    let session = Session::open_proven(cache, "elf")?;
     let file = bald_input_cache_io::open_regular(cache.output_path()?, false).ok()?;
     // SAFETY: generic proof established this output; the view remains read-only.
     let image = unsafe { memmap2::Mmap::map(&file) }.ok()?;
@@ -169,6 +139,9 @@ pub fn prepare(cache: CacheRead<'_>, plan: &mut FastPatchPlan) -> Option<Pending
     let (pad, nop) = (kind.pad(), kind.nop());
     let mut updates = Vec::new();
     for file in &plan.output.files {
+        if file.secs.is_empty() {
+            continue;
+        }
         let at = file.note_chash_off.checked_sub(loaded.notes_off)?;
         let hash = u64::from_le_bytes(loaded.notes.get(at..at.checked_add(8)?)?.try_into().ok()?);
         let old_path = plan
@@ -215,7 +188,7 @@ pub fn prepare(cache: CacheRead<'_>, plan: &mut FastPatchPlan) -> Option<Pending
             !member.name.is_empty() && member.heads.iter().any(|head| touched(head.offset))
         });
         let archive = if archived {
-            Some(source::members(
+            Some(geometry::members(
                 file.data.get(..usize::try_from(file.input_size).ok()?)?,
             )?)
         } else {
