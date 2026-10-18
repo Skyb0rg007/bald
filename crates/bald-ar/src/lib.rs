@@ -17,6 +17,17 @@ pub struct Header<'a> {
     body_start: usize,
 }
 
+/// A regular archive entry. GNU index and name-table entries have no name;
+/// BSD symbol-index names are left to the caller's policy.
+pub struct Member<'a> {
+    pub name: Option<&'a [u8]>,
+    pub data: &'a [u8],
+    /// Payload offset, excluding an inline BSD name.
+    pub offset: usize,
+    /// Aligned next header position; a missing final pad is not checked.
+    pub next: usize,
+}
+
 impl<'a> Header<'a> {
     #[inline]
     pub fn at(data: &'a [u8], offset: usize) -> Result<Self, HeaderError> {
@@ -40,6 +51,40 @@ impl<'a> Header<'a> {
     #[inline]
     pub fn body_start(&self) -> usize {
         self.body_start
+    }
+
+    /// Decode an inline GNU/BSD member, updating GNU long names when needed.
+    /// Names stay bytes so adapters retain UTF-8 and empty-name policies.
+    pub fn regular_member(
+        &self,
+        archive: &'a [u8],
+        long_names: &mut &'a [u8],
+    ) -> Option<Member<'a>> {
+        let size = decimal_field(self.size_field())?;
+        let mut offset = self.body_start;
+        let mut data = member_body(archive, offset, size)?;
+        let field = self.name_field();
+        let name = if let Some(length) = field.strip_prefix(b"#1/") {
+            let length = decimal_field(length)?;
+            let raw = data.get(..length)?;
+            let end = raw.iter().rposition(|&b| b != 0).map_or(0, |i| i + 1);
+            data = data.get(length..)?;
+            offset = offset.checked_add(length)?;
+            Some(&raw[..end])
+        } else if field.starts_with(b"//") {
+            *long_names = data;
+            None
+        } else if field.starts_with(b"/ ") || field.starts_with(b"/SYM64/") {
+            None
+        } else {
+            Some(gnu_member_name(field, long_names)?)
+        };
+        Some(Member {
+            name,
+            data,
+            offset,
+            next: next_member(self.body_start, size)?,
+        })
     }
 }
 
