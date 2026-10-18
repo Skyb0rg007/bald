@@ -332,6 +332,11 @@ pub fn symbol_size(
     let Some(&gidx) = resolution.file_globals[target.file.index()].get(i - obj.first_global) else {
         return 0;
     };
+    // A --defsym alias shares its target's address, but its own ELF size
+    // is zero. This also keeps ICF's SIZE identities equal to emitted Z + A.
+    if resolution.is_defsym_alias(gidx) {
+        return 0;
+    }
     match resolution.globals[gidx.index()].def {
         Definition::Section(id) => files[id.file.index()].symbols[id.sym.index()].st_size,
         Definition::Common { size, .. } | Definition::Dynamic { size, .. } => size,
