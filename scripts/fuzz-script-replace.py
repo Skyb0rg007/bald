@@ -36,6 +36,7 @@ from fuzz_support import (
     make_runner,
     make_success_checker,
     run_cases,
+    sectioned_arrays,
     write_text as write,
 )
 
@@ -98,17 +99,6 @@ def program_source(groups, chunks, discarded):
         lines.append(f'  if ((u64){group["start"]} != {group["addr"]}UL) bad |= 8;')
     lines.append("  sys_exit(bad);")
     lines.append("}")
-    return "\n".join(lines) + "\n"
-
-
-def chunk_source(chunks):
-    lines = []
-    for chunk in chunks:
-        values = ", ".join(str(v) for v in chunk["values"])
-        lines.append(
-            f'__attribute__((section("{chunk["section"]}"), aligned({chunk["align"]}), used)) '
-            f'int {chunk["name"]}[{len(chunk["values"])}] = {{ {values} }};'
-        )
     return "\n".join(lines) + "\n"
 
 
@@ -189,7 +179,7 @@ def generate(case, rng):
         dot = group["addr"] + offset + step
         groups.append(group)
 
-    write(case / "chunks.c", chunk_source(chunks))
+    write(case / "chunks.c", sectioned_arrays(chunks, used=True))
     write(case / "main.c", program_source(groups, chunks, discarded))
     write(
         case / "layout.ld",

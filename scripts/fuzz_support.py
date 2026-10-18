@@ -263,3 +263,18 @@ def coverage_summary(covered) -> str:
 
 def write_text(path, contents) -> None:
     Path(path).write_text(contents, encoding="utf-8")
+
+
+def sectioned_arrays(chunks, *, used=False):
+    """Render initialized C arrays with the sections and alignment the model chose."""
+    lines = []
+    for chunk in chunks:
+        attributes = f'section("{chunk["section"]}"), aligned({chunk["align"]})'
+        if used:
+            attributes += ", used"
+        values = ", ".join(str(value) for value in chunk["values"])
+        lines.append(
+            f'__attribute__(({attributes})) '
+            f'int {chunk["name"]}[{len(chunk["values"])}] = {{ {values} }};'
+        )
+    return "\n".join(lines) + "\n"

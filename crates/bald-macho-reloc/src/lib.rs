@@ -57,6 +57,34 @@ impl<'a> RelocContext<'a> {
         self.object_names.get(InputSymbolId::new(oi, symbol))
     }
 
+    /// Apply the field addend and optional ARM64_RELOC_ADDEND of a pair.
+    /// Validate its literal target and result before changing the output.
+    #[inline]
+    fn apply_subtractor(
+        &self,
+        out: &mut [u8],
+        field: usize,
+        oi: ObjectId,
+        pair: (RelocationInfo, RelocationInfo),
+        span: i128,
+        explicit_addend: i64,
+    ) -> Result<()> {
+        let (from, to) = pair;
+        let obj = &self.objects[oi.index()];
+        let width = from.field_width();
+        let mut output = relocation_field(out, field, width, &obj.name)?;
+        let addend = i128::from(output.read_signed()) + i128::from(explicit_addend);
+        // A section-based target folds its in-object address into the field.
+        check_literal_target(
+            self.objects,
+            oi,
+            to,
+            addend + i128::from(section_in_addr(self.objects, oi, from)),
+        )?;
+        output.write_signed(subtractor_value(span, addend, width, &obj.name)?);
+        Ok(())
+    }
+
     /// The local GOT (`tlv: false`) or `__thread_ptrs` slot for `symbol`:
     /// a non-external symbol's own, else the one for its name.
     #[inline]
@@ -117,25 +145,6 @@ fn subtractor_span(
     let to_in = i128::from(section_in_addr(objects, oi, to));
     let from_in = i128::from(section_in_addr(objects, oi, from));
     Ok(difference(to_addr, from_addr) - to_in + from_in)
-}
-
-/// A section-based `to` end of a SUBTRACTOR pair into a literal section
-/// must point inside it, as for a lone relocation (`check_literal_target`):
-/// the field, plus the `from` end's in-object address, is where it points.
-#[inline]
-fn check_subtractor_literal(
-    objects: &[MachoObject],
-    oi: ObjectId,
-    from: RelocationInfo,
-    to: RelocationInfo,
-    field: i128,
-) -> Result<()> {
-    check_literal_target(
-        objects,
-        oi,
-        to,
-        field + i128::from(section_in_addr(objects, oi, from)),
-    )
 }
 
 /// A GOT reference must name a symbol: the slot is the symbol's. One named
@@ -205,22 +214,7 @@ pub fn apply_relocs_arm64(
                 4 | 8 => {}
                 w => bail!("{}: SUBTRACTOR width {w}", obj.name),
             }
-            let mut output = relocation_field(out, field, width, &obj.name)?;
-            let addend = output.read_signed();
-            check_subtractor_literal(
-                objects,
-                oi,
-                r,
-                r2,
-                i128::from(addend) + i128::from(pending_addend),
-            )?;
-            let value = subtractor_value(
-                span,
-                i128::from(addend) + i128::from(pending_addend),
-                width,
-                &obj.name,
-            )?;
-            output.write_signed(value);
+            context.apply_subtractor(out, field, oi, (r, r2), span, pending_addend)?;
             pending_addend = 0;
             idx += 2;
             continue;
@@ -496,12 +490,7 @@ pub fn apply_relocs_x86_64(
                 .get(idx + 1)
                 .context("X86_64_RELOC_SUBTRACTOR without its paired relocation")?;
             let span = subtractor_span(&target_context, oi, sec, r, r2)?;
-            let w = r.field_width();
-            let mut output = relocation_field(out, field, w, &obj.name)?;
-            let addend = output.read_signed();
-            check_subtractor_literal(objects, oi, r, r2, i128::from(addend))?;
-            let value = subtractor_value(span, i128::from(addend), w, &obj.name)?;
-            output.write_signed(value);
+            context.apply_subtractor(out, field, oi, (r, r2), span, 0)?;
             idx += 2;
             continue;
         }
