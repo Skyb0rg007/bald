@@ -311,6 +311,7 @@ dependencies = [
  "bald-args-common",
  "bald-args-pe",
  "bald-args-state",
+ "bald-lld-lto-options",
 ]
 
 [[package]]

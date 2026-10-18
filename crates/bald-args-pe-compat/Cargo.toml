@@ -5,6 +5,7 @@ edition.workspace = true
 
 [dependencies]
 anyhow.workspace = true
+bald-lld-lto-options = { path = "../bald-lld-lto-options" }
 bald-args-common = { path = "../bald-args-common" }
 bald-args-pe = { path = "../bald-args-pe" }
 bald-args-state = { path = "../bald-args-state" }

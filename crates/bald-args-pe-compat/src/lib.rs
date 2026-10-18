@@ -237,75 +237,11 @@ pub fn mingw_guard(pe: &mut PeArgs, warn: impl FnOnce(&str)) {
 /// parseCachePruningPolicy reads it, so a bad one fails as in lld-link,
 /// whether or not the link compiles bitcode.
 pub fn cache_policy(policy: &str) -> Result<()> {
-    let check = |entry: &str| -> std::result::Result<(), String> {
-        let (key, value) = entry.split_once('=').unwrap_or((entry, ""));
-        let integer = |text: &str| {
-            if integer(text) {
-                Ok(())
-            } else {
-                Err(format!("'{text}' not an integer"))
-            }
-        };
-        match key {
-            "prune_interval" | "prune_after" => {
-                let Some(unit) = value.chars().last() else {
-                    return Err("Duration must not be empty".into());
-                };
-                integer(&value[..value.len() - unit.len_utf8()])?;
-                if !matches!(unit, 's' | 'm' | 'h') {
-                    return Err(format!("'{value}' must end with one of 's', 'm' or 'h'"));
-                }
-                Ok(())
-            }
-            "cache_size" => {
-                let Some(size) = value.strip_suffix('%') else {
-                    return Err(format!("'{value}' must be a percentage"));
-                };
-                integer(size)?;
-                if parse_integer(size).is_none_or(|size| size > 100) {
-                    return Err(format!("'{size}' must be between 0 and 100"));
-                }
-                Ok(())
-            }
-            "cache_size_bytes" => integer(
-                value
-                    .strip_suffix(['k', 'K', 'm', 'M', 'g', 'G'])
-                    .unwrap_or(value),
-            ),
-            "cache_size_files" => integer(value),
-            _ => Err(format!("Unknown key: '{key}'")),
-        }
-    };
     if policy.is_empty() {
         return Ok(());
     }
-    for entry in policy.split(':') {
-        if let Err(error) = check(entry) {
-            bail!("/lldltocachepolicy: invalid cache policy: {error}");
-        }
-    }
-    Ok(())
-}
-
-/// LLVM's `getAsInteger(0, ...)`: decimal, or `0x`, `0b` or `0` prefixed.
-fn parse_integer(text: &str) -> Option<u64> {
-    let (digits, radix) = if let Some(hex) = text.strip_prefix("0x").or(text.strip_prefix("0X")) {
-        (hex, 16)
-    } else if let Some(binary) = text.strip_prefix("0b").or(text.strip_prefix("0B")) {
-        (binary, 2)
-    } else if text.len() > 1 && text.starts_with('0') {
-        (&text[1..], 8)
-    } else {
-        (text, 10)
-    };
-    if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_alphanumeric()) {
-        return None;
-    }
-    u64::from_str_radix(digits, radix).ok()
-}
-
-fn integer(text: &str) -> bool {
-    parse_integer(text).is_some()
+    bald_lld_lto_options::cache_policy::check(policy.split(':'))
+        .map_err(|error| anyhow::anyhow!("/lldltocachepolicy: invalid cache policy: {error}"))
 }
 
 /// Whether lld-link 23 takes `/name` (`value` `None`) or `/name:value`, with
@@ -414,6 +350,8 @@ mod tests {
             ("prune_interval=1d", "must end with one of"),
             ("prune_after=", "Duration must not be empty"),
             ("cache_size_files=x", "'x' not an integer"),
+            (":cache_size=0%", "Unknown key: ''"),
+            ("cache_size=0%:", "Unknown key: ''"),
         ] {
             let error = cache_policy(bad).unwrap_err().to_string();
             assert!(error.contains(message), "{bad}: {error}");
