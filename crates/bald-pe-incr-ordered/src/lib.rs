@@ -1,4 +1,7 @@
 //! Reflow only ordered TLS/callback groups whose source geometry changed.
+mod backing;
+mod bounds;
+pub mod content;
 use bald_coff::CoffObject;
 use bald_coff_types::{IMAGE_SCN_CNT_UNINITIALIZED_DATA, align_of_characteristics};
 use bald_pe_incr_model::{SectionState, keys::section_keys};
@@ -239,6 +242,14 @@ pub fn project(
         if old.iter().any(|r| r.output != output) {
             return Err("ordered group spans output sections".into());
         }
+        let (barrier, pure) = if id == TLS {
+            bounds::limit(state, output, &old)
+        } else {
+            (u64::MAX, false)
+        };
+        if old.iter().any(|r| r.offset.saturating_add(r.len) > barrier) {
+            return Err("ordered group has an overlapping foreign contribution".into());
+        }
         let out = &mut state.outputs[output as usize];
         let (start, old_end) = match extents[id] {
             Some((saved_output, start, capacity)) if saved_output == output => {
@@ -263,13 +274,30 @@ pub fn project(
         };
         let mut end = place(&mut rows[id], start);
         if id == TLS {
-            let (number, header) = headers
+            if end > barrier {
+                return Err(Decline::new(
+                    Kind::Capacity,
+                    "ordered TLS exceeds its contiguous owned extent",
+                ));
+            }
+            let (number, _) = headers
                 .sections
                 .iter()
                 .enumerate()
                 .find(|(_, h)| u64::from(h.rva) == out.rva)
                 .ok_or("TLS output header is absent")?;
-            let mapped = u64::from(header.virtual_size.max(header.raw_size))
+            let initialized = objects.iter().any(|(_, o)| {
+                o.sections.iter().enumerate().any(|(si, h)| {
+                    group(o.section_name_at(si)) == Some(TLS)
+                        && h.characteristics & IMAGE_SCN_CNT_UNINITIALIZED_DATA == 0
+                        && h.size_of_raw_data != 0
+                })
+            });
+            if let Some(backed) = backing::ensure(out, headers, number, end, initialized, image)? {
+                updated = Some(backed);
+            }
+            let header = &updated.as_ref().unwrap_or(headers).sections[number];
+            let mapped = u64::from(header.virtual_size.max(header.raw_size).max(1))
                 .next_multiple_of(u64::from(headers.section_alignment.max(1)));
             let next = headers
                 .sections
@@ -278,13 +306,6 @@ pub fn project(
                 .map(|h| u64::from(h.rva - header.rva))
                 .min()
                 .unwrap_or(u64::MAX);
-            let initialized = objects.iter().any(|(_, o)| {
-                o.sections.iter().enumerate().any(|(si, h)| {
-                    group(o.section_name_at(si)) == Some(TLS)
-                        && h.characteristics & IMAGE_SCN_CNT_UNINITIALIZED_DATA == 0
-                        && h.size_of_raw_data != 0
-                })
-            });
             let capacity = if initialized {
                 u64::from(header.raw_size).min(mapped).min(next)
             } else {
@@ -296,11 +317,16 @@ pub fn project(
                     "ordered TLS exceeds its mapped output capacity",
                 ));
             }
-            if end != out.size {
-                out.size = end;
-                image.write(header.at + 8, &(end as u32).to_le_bytes())?;
+            let virtual_size = if pure && out.reserve.1 == 0 {
+                end
+            } else {
+                out.size.max(end)
+            };
+            if virtual_size != out.size {
+                out.size = virtual_size;
+                image.write(header.at + 8, &(virtual_size as u32).to_le_bytes())?;
                 let next = updated.get_or_insert_with(|| headers.clone());
-                next.sections[number].virtual_size = end as u32;
+                next.sections[number].virtual_size = virtual_size as u32;
             }
         } else if end > old_end {
             if out.reserve.1 != 0 {

@@ -9,6 +9,8 @@ pub fn check(
     state: &mut State,
     objects: &[(usize, CoffObject<'_>)],
     layouts: &[Layout],
+    headers: &bald_pe_incr_tables::headers::Headers,
+    image: &mut bald_pe_incr_image::image::Image<'_>,
 ) -> Result<(), String> {
     let mut changed = BTreeMap::new();
     for ((index, object), layout) in objects.iter().zip(layouts) {
@@ -40,7 +42,15 @@ pub fn check(
         || flags_preserved(before.as_slice(), after.as_slice(), |out| {
             state.outputs.get(out as usize).map(|o| o.chars)
         });
-    if !valid {
+    if !valid
+        && !bald_pe_incr_ordered::content::repair(
+            state,
+            before.as_slice(),
+            after.as_slice(),
+            headers,
+            image,
+        )?
+    {
         return Err("changed contributions alter output section characteristics".into());
     }
     for (index, now) in changed {

@@ -5,6 +5,8 @@
 # ///
 """TLS templates and callback arrays keep their semantic order after edits."""
 import os
+import re
+import uuid
 from pathlib import Path
 import struct
 import subprocess
@@ -32,7 +34,25 @@ class OrderedGroups(unittest.TestCase):
     def test_callback_storage_survives_repeated_growth_and_shrink(self):
         self.exercise('callbacks', steps=48)
 
-    def exercise(self, kind, steps=8):
+    def test_ordered_groups_keep_pdb_and_symbol_records_current(self):
+        self.exercise('combined', artifact='pdb')
+
+    def test_bss_only_tls_updates_pdb_section_headers(self):
+        self.exercise('bss-template', artifact='pdb')
+
+    def test_archived_ordered_contributors_replay_exact_sources(self):
+        self.exercise('combined', archive=True)
+
+    def test_merged_callbacks_use_the_existing_rdata_reserve(self):
+        self.exercise('callbacks', steps=24, merge=True)
+
+    def test_zero_fill_tls_contributions_grow_and_become_initialized(self):
+        self.exercise('bss')
+
+    def test_bss_only_tls_can_gain_file_backing(self):
+        self.exercise('bss-template')
+
+    def exercise(self, kind, steps=8, artifact=None, archive=False, merge=False):
         for arch in ['i686','x86_64','aarch64']:
             with self.subTest(arch=arch),tempfile.TemporaryDirectory(prefix='bald-pe-ordered-') as directory:
                 d=Path(directory);(d/'scratch').mkdir();x86=arch=='i686';arm=arch=='aarch64';pre='_' if x86 else '';word='.long' if x86 else '.quad';width=4 if x86 else 8
@@ -40,6 +60,7 @@ class OrderedGroups(unittest.TestCase):
                     r=subprocess.run(args,cwd=d,env=dict(os.environ,BALD_CACHE='0' if fresh else str(d/'cache'),RAYON_NUM_THREADS='1',DEBUGINFOD_URLS=''),capture_output=True,timeout=90)
                     self.assertEqual(r.returncode,0,r.stderr.decode(errors='replace'));return r.stderr.decode(errors='replace')
                 def asm(name,text):
+                    if kind=='bss-template' and name=='peer':text=text.replace('.section .tls$N,"dw"','.section .tls$N,"bw"').replace(pre+'bar:.long 40',pre+'bar:.zero 4')
                     (d/(name+'.s')).write_text(text);run(['clang','-target',arch+'-pc-windows-msvc','-c',name+'.s','-o',name+'.obj'])
                 def callback(name,tag,padding=0):
                     if arm:
@@ -55,26 +76,61 @@ class OrderedGroups(unittest.TestCase):
                 asm('fixed',f'.text\n.globl {pre}entry\n{pre}entry:{code}\n.data\n.globl {pre}observed,{pre}tls_index\n{pre}observed:.long 0\n{pre}tls_index:.long 0\n.section .rdata$offsets,"dr"\noffsets:.secrel32 {pre}foo\n.secrel32 {pre}bar\n.section .tls$AAA,"dw"\n.p2align 4\n.globl {pre}tls_start\n{pre}tls_start:\n.section .tls$ZZZ,"dw"\n.globl {pre}tls_end\n{pre}tls_end:\n.section .CRT$XLA,"dr"\n.p2align {2 if x86 else 3}\ncallbacks:{word} 0\n.section .CRT$XLZ,"dr"\n{word} 0\n.section .rdata$tls,"dr"\n.p2align {2 if x86 else 3}\n.globl {pre}_tls_used\n{pre}_tls_used:{word} {pre}tls_start,{pre}tls_end,{pre}tls_index,callbacks+{width}\n.long 0,0\n')
                 asm('peer',callback('callback_b',2)+f'.section .tls$N,"dw"\n.p2align 2\n.globl {pre}bar\n{pre}bar:.long 40\n.section .CRT$XLD,"dr"\n.p2align {2 if x86 else 3}\n{word} {pre}callback_b\n')
                 flags=['--no-fork','--threads=1','--stats','/incremental','/nodefaultlib','/entry:entry','/subsystem:console','/safeseh:no','/opt:noref','fixed.obj','edit.obj','peer.obj']
+                if merge:flags+=['/merge:.CRT=.rdata']
+                if artifact=='pdb':flags+=['/debug:full','/pdb:out.pdb','/pdbaltpath:out.pdb']
+                if archive:
+                    run(['llvm-ar','rcs','peer.lib','peer.obj'])
+                    flags[flags.index('peer.obj')]='peer.lib'
                 for step in range(steps):
                     extra=kind in ['combined','callbacks'] and step%3==1;late=kind in ['combined','callbacks'] and step%3==2
                     extra_tls=kind in ['combined','tls'] and step%3==1
-                    tls_step=step if kind in ['combined','tls'] else 0
+                    tls_step=step if kind in ['combined','tls','bss','bss-template'] else 0
                     callback_step=step if kind!='tls' else 0
                     text=callback('callback_a',callback_step+1,callback_step*8)+callback('callback_extra',8)+callback('callback_late',9)
                     text+=f'.section .tls$M,"dw"\n.p2align {2+tls_step%3}\n.globl {pre}foo\n{pre}foo:.long {100+step}\n.zero {8*(tls_step%4)}\n.section .CRT$XLC,"dr"\n.p2align {2 if x86 else 3}\n{word} {pre}callback_a\n'
                     if extra_tls:text+='.section .tls$L,"dw"\n.long 7\n'
                     if extra:text+=f'.section .CRT$XLB,"dr"\n.p2align {2 if x86 else 3}\n{word} {pre}callback_extra\n'
                     if late:text+=f'.section .CRT$XLY,"dr"\n.p2align {2 if x86 else 3}\n{word} {pre}callback_late\n'
+                    zero_tls=kind in ['bss','bss-template'] and step%2==0
+                    if zero_tls:text=text.replace('.section .tls$M,"dw"','.section .tls$M,"bw"').replace(pre+'foo:.long '+str(100+step),pre+'foo:.zero 4')
                     asm('edit',text)
                     log=run([BINARY,*flags,'/out:out.exe'])
                     if step:self.assertIn('patch-link:',log,(arch,step,log))
-                    run([CONTROL,*flags,'/out:scratch/control.exe'],True)
+                    if artifact=='pdb':
+                        image=pe.parse((d/'out.exe').read_bytes())
+                        def read_rva(rva,size):
+                            for section in image.sections:
+                                if section.rva<=rva and rva+size<=section.rva+len(section.raw):return section.raw[rva-section.rva:rva-section.rva+size]
+                            self.fail(('unmapped metadata',rva,size))
+                        dump=subprocess.check_output(['llvm-pdbutil','dump','-summary','-publics','out.pdb'],cwd=d,text=True)
+                        publics={name:(int(segment),int(offset)) for name,segment,offset in re.findall(r'S_PUB32[^\n]*`([^`]+)`\s+flags[^\n]*addr = ([0-9]+):([0-9]+)',dump)}
+                        for name,expected in [(pre+'foo',0 if zero_tls else 100+step),(pre+'bar',0 if kind=='bss-template' else 40)]:
+                            segment,offset=publics[name];section=image.sections[segment-1]
+                            value=section.raw[offset:offset+4] if offset+4<=len(section.raw) else bytes(4)
+                            self.assertEqual(int.from_bytes(value,'little'),expected,(name,segment,offset))
+                        section_dump=subprocess.check_output(['llvm-pdbutil','dump','-section-headers','out.pdb'],cwd=d,text=True)
+                        pdb_sections=re.findall(r'SECTION HEADER #([0-9]+)\s+[^\n]+ name\s+([A-Fa-f0-9]+) virtual size\s+([A-Fa-f0-9]+) virtual address\s+([A-Fa-f0-9]+) size of raw data\s+([A-Fa-f0-9]+) file pointer to raw data',section_dump)
+                        raw=(d/'out.exe').read_bytes();pe_at=struct.unpack_from('<I',raw,0x3c)[0]
+                        section_at=pe_at+24+struct.unpack_from('<H',raw,pe_at+20)[0]
+                        self.assertEqual(len(pdb_sections),len(image.sections),section_dump)
+                        for index,*fields in pdb_sections:
+                            self.assertEqual(tuple(int(f,16) for f in fields),struct.unpack_from('<IIII',raw,section_at+(int(index)-1)*40+8))
+                        debug,size=image.directory(6)
+                        for at in range(0,size,28):
+                            record=read_rva(debug+at,28)
+                            if struct.unpack_from('<I',record,12)[0]==2:
+                                length,rva,pointer=struct.unpack_from('<III',record,16)
+                                cv=read_rva(rva,length);self.assertEqual(cv,(d/'out.exe').read_bytes()[pointer:pointer+length])
+                                self.assertEqual(str(uuid.UUID(bytes_le=cv[4:20])).upper(),re.search(r'GUID: \{([^}]+)\}',dump)[1])
+                                self.assertEqual(struct.unpack_from('<I',cv,20)[0],int(re.search(r'Age: ([0-9]+)',dump)[1]))
+                    fresh_flags=['/pdb:scratch/control.pdb' if f.startswith('/pdb:') else f for f in flags]
+                    run([CONTROL,*fresh_flags,'/out:scratch/control.exe'],True)
                     tags=([8] if extra else [])+[callback_step+1,2]+([9] if late else [])
                     value=0
                     for tag in tags:value=value*10+tag
                     for path in [d/'out.exe',d/'scratch/control.exe']:
                         for rebased in [False,True]:
-                            result=pe.run(path,relocate=rebased);self.assertIsNone(result.fault,result);self.assertEqual(result.exit_code,140+step+value,result)
+                            result=pe.run(path,relocate=rebased);self.assertIsNone(result.fault,result);self.assertEqual(result.exit_code,(0 if zero_tls else 100+step)+(0 if kind=='bss-template' else 40)+value,result)
                     self.assertIn('null-link:',run([BINARY,*flags,'/out:out.exe']))
 
 if __name__=='__main__':unittest.main()

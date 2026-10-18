@@ -8034,6 +8034,7 @@ dependencies = [
  "bald-pe-incr-select",
  "bald-pe-incr-state",
  "bald-pe-incr-tables",
+ "bald-pe-write-headers",
  "bald-relink-reason",
  "rustc-hash",
  "twox-hash",

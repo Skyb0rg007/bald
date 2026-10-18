@@ -447,7 +447,8 @@ fn finish(
         }
         layouts.push(layout);
     }
-    policy::check(&mut state, &objects, &layouts)?;
+    policy::check(&mut state, &objects, &layouts, tables.headers, &mut image)?;
+    bald_pe_incr_ordered::content::aggregate(&state, tables.headers, &mut image)?;
     bald_pe_incr_ordered::clear(&state, tables.headers, &mut image)?;
     bald_pe_incr_symtab::retire_bounds(&mut state, &objects, &layouts)?;
     let removed = merged(
