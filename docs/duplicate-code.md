@@ -69,18 +69,14 @@ reports those 18 retained matches. See the [review record](duplicate-code-exact-
 and its [per-finding audit](duplicate-code-exact-review.json) for the decisions,
 original locations and implementation commits.
 
-## Near-match candidates
+## Near-match review
 
-The near scan also surfaced areas worth reviewing beyond the exact matches:
+The near review is in progress. Its resumed baseline has 813 candidate pairs;
+91 have decisions, including seven refactored pairs, four partially refactored
+pairs and 80 retained pairs. The latest scan reports 799 pairs. The other 722
+baseline pairs remain pending.
 
-- Fuzz harness generation and semantic models: the exact sweep shared compiler,
-  process and failure-handling helpers while retaining distinct generation and
-  checking logic. Normalized matches need review before sharing that logic.
-- `crates/bald-elf-ppc32` and `crates/bald-elf-ppc64`: partially shared target
-  machinery. Large normalized matches also include architecture constants, which
-  alone do not justify an abstraction.
-
-Two examples to retain: `bald-layout-bin-order`'s `place_first`/`place_last` are
-thin public wrappers that already call one shared implementation. The `old.rs`
-implementations under `bald-test-support-wasm-*` are independent test references,
-so their similarity to production code is expected.
+See the [near-review record](duplicate-code-near-review.md) and
+[per-finding ledger](duplicate-code-near-review.json) for implementation commits,
+retained cases, validation and the remaining queue. Scan thresholds and
+exclusions are unchanged.
