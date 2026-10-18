@@ -4,7 +4,6 @@
 # dependencies = ["unicorn==2.1.4"]
 # ///
 """Run local GOT users with duplicate names, moved data and new references."""
-import os
 from pathlib import Path
 import struct
 import subprocess
@@ -12,6 +11,7 @@ import sys
 import tempfile
 import unittest
 from script_support import load_script
+from incremental_test_support import assembly_writer, incremental_runner
 
 BINARY = str(Path(sys.argv.pop(1)).resolve())
 argv = sys.argv;sys.argv = [__file__, BINARY]
@@ -22,14 +22,8 @@ class SlotTests(unittest.TestCase):
     def exercise(self, arch, chained, first, tlv=False):
         with tempfile.TemporaryDirectory(prefix='bald-local-slots-') as directory:
             d=Path(directory);(d/'scratch').mkdir()
-            def run(args, fresh=False):
-                p=subprocess.run(args,cwd=d,env=dict(os.environ,BALD_CACHE='0' if fresh else str(d/'cache'),
-                                 RAYON_NUM_THREADS='1',DEBUGINFOD_URLS=''),capture_output=True,timeout=60)
-                self.assertEqual(p.returncode,0,p.stderr.decode(errors='replace'))
-                return p.stderr.decode(errors='replace')
-            def compile_unit(name,source):
-                (d/f'{name}.s').write_text(source)
-                run(['clang','-target',f'{arch}-apple-macos13','-c',f'{name}.s','-o',f'{name}.o'])
+            run = incremental_runner(self, d, timeout=60, extra_env={"DEBUGINFOD_URLS": ""})
+            compile_unit = assembly_writer(d, run, f'{arch}-apple-macos13', object_suffix='.o')
             def unit(function,value,padding=0,used=True,renamed=False):
                 name='_renamed' if renamed else '_local'
                 if arch=='x86_64':
@@ -79,13 +73,8 @@ class TlvTests(unittest.TestCase):
     def exercise(self, arch, chained, also_got):
         with tempfile.TemporaryDirectory(prefix='bald-tlv-slots-') as directory:
             d=Path(directory);(d/'scratch').mkdir()
-            def run(args, fresh=False):
-                p=subprocess.run(args,cwd=d,env=dict(os.environ,BALD_CACHE='0' if fresh else str(d/'cache'),RAYON_NUM_THREADS='1',DEBUGINFOD_URLS=''),capture_output=True,timeout=60)
-                self.assertEqual(p.returncode,0,p.stderr.decode(errors='replace'))
-                return p.stderr.decode(errors='replace')
-            def compile_unit(name, source):
-                (d/f'{name}.s').write_text(source)
-                run(['clang','-target',f'{arch}-apple-macos13','-c',f'{name}.s','-o',f'{name}.o'])
+            run = incremental_runner(self, d, timeout=60, extra_env={"DEBUGINFOD_URLS": ""})
+            compile_unit = assembly_writer(d, run, f'{arch}-apple-macos13', object_suffix='.o')
             (d/'provider.c').write_text('__thread int tls0=7; __thread int tls1=31; void *_tlv_bootstrap(void *p){return p;}')
             run(['clang','-target',f'{arch}-apple-macos13','-O1','-c','provider.c','-o','provider.o'])
             provider=[BINARY,'--no-fork','-arch',arch,'-platform_version','macos','13','13','-dylib']
@@ -132,13 +121,8 @@ class ObjcTests(unittest.TestCase):
     def exercise(self, arch, chained, first_root, existing, aligned, archive=False):
         with tempfile.TemporaryDirectory(prefix='bald-objc-slots-') as directory:
             d=Path(directory);(d/'scratch').mkdir()
-            def run(args, fresh=False):
-                p=subprocess.run(args,cwd=d,env=dict(os.environ,BALD_CACHE='0' if fresh else str(d/'cache'),RAYON_NUM_THREADS='1',DEBUGINFOD_URLS=''),capture_output=True,timeout=60)
-                self.assertEqual(p.returncode,0,p.stderr.decode(errors='replace'))
-                return p.stderr.decode(errors='replace')
-            def compile_unit(name, source):
-                (d/f'{name}.s').write_text(source)
-                run(['clang','-target',f'{arch}-apple-macos13','-c',f'{name}.s','-o',f'{name}.o'])
+            run = incremental_runner(self, d, timeout=60, extra_env={"DEBUGINFOD_URLS": ""})
+            compile_unit = assembly_writer(d, run, f'{arch}-apple-macos13', object_suffix='.o')
             root_code='movzbl (%rsi),%eax\nret\n' if arch=='x86_64' else 'ldrb w0,[x1]\nret\n'
             compile_unit('provider','.text\n.globl _objc_msgSend\n_objc_msgSend:\n'+root_code)
             run([BINARY,'--no-fork','-arch',arch,'-platform_version','macos','13','13','-dylib','-install_name','/objc-provider.dylib','provider.o','-o','provider.dylib'],True)

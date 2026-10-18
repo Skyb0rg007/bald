@@ -14,6 +14,20 @@ from script_support import load_script
 
 
 class FailureTests(unittest.TestCase):
+    def test_crash_keys_preserve_the_first_reproducer_and_diagnostic_width(self):
+        with tempfile.TemporaryDirectory() as directory:
+            seen = {}
+            first = fuzz_support.record_crash(seen, "PANIC", b"x" * 80 + b"first",
+                                               data=b"original", directory=directory)
+            self.assertIsNotNone(first)
+            self.assertIsNone(fuzz_support.record_crash(seen, "PANIC", b"x" * 80 + b"second",
+                                                        data=b"changed", directory=directory))
+            self.assertEqual((Path(directory) / f"PANIC_{first}.bin").read_bytes(), b"original")
+            self.assertIsNotNone(fuzz_support.record_crash(seen, "PANIC", b"x" * 80 + b"second",
+                                                          data=b"changed", key_bytes=90))
+            self.assertIsNone(fuzz_support.record_crash(seen, None, b"ignored"))
+            self.assertEqual(len(seen), 2)
+
     def test_process_outcomes_and_cleanup(self):
         for code, stderr, encoded, expected in [
             (0, b"", True, None), (1, b"bad input", True, None),

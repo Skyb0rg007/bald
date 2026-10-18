@@ -12,7 +12,6 @@ import tempfile
 import time
 from pathlib import Path
 
-
 def remove_output(out) -> None:
     """Remove a link output and any reuse cache Bald left beside it."""
     for path in (out, f"{out}.bald-cache"):
@@ -20,7 +19,6 @@ def remove_output(out) -> None:
             os.unlink(path)
         except FileNotFoundError:
             pass
-
 
 def verify_output(out, expected, environment):
     """Execute a linked fixture after measurement and check its expected result."""
@@ -32,6 +30,14 @@ def verify_output(out, expected, environment):
         stderr=subprocess.DEVNULL, check=False,
     )
     return result.returncode == (0 if expected == "version" else expected)
+
+
+def verified_run(command, output, expected, *, cwd, environment):
+    """Measure a link, verify its output, and discard generated artifacts."""
+    milliseconds, code, drained, _ = run(command, cwd=cwd, environment=environment)
+    ok = code == 0 and drained and verify_output(output, expected, environment)
+    remove_output(output)
+    return milliseconds, ok
 
 
 def darwin_process_group_exists(process_group: int) -> bool | None:
@@ -55,7 +61,6 @@ def darwin_process_group_exists(process_group: int) -> bool | None:
         return any(int(value) == process_group for value in completed.stdout.split())
     except ValueError:
         return None
-
 
 def wait_for_process_group(process_group: int, timeout: float = 30.0) -> bool:
     """Wait for post-parent-exit descendants so samples cannot overlap."""
@@ -87,7 +92,6 @@ eval "read -r signal <&$go; exec $go<&-"
 exec "$@"
 """
 
-
 def launch(command, *, cwd, environment, stderr, ready_fd, go_fd,
            cgroup=None, process_group=None):
     """Prepare a small ready/go child without inheriting the driver's heap."""
@@ -99,7 +103,6 @@ def launch(command, *, cwd, environment, stderr, ready_fd, go_fd,
         stdout=subprocess.DEVNULL, stderr=stderr,
         pass_fds=(ready_fd, go_fd), process_group=process_group,
     )
-
 
 def run(
     command: list[str],
@@ -209,7 +212,6 @@ def run(
         diagnostic = f"timed out after {timeout}s; {diagnostic}"
     return elapsed_ms, os.waitstatus_to_exitcode(status), drained, diagnostic
 
-
 def main() -> int:
     """Small shell bridge; argv after ``--`` is executed in the current cwd."""
     try:
@@ -243,7 +245,6 @@ class LauncherError(RuntimeError):
     def __init__(self, exit_code):
         self.exit_code = exit_code
         super().__init__(f"linker launcher exited {exit_code} before ready")
-
 
 def blocked_linker(command, cwd, environment, cgroup):
     """Fork a linker that joins its cgroup, signals ready, then waits."""

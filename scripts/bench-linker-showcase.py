@@ -42,7 +42,6 @@ VENDOR_SDK_MEMBERS = 65536
 VENDOR_SDK_SELECTION_STRIDE = 100
 API_CONSUMER_IMPORTS = MEGA_DSO_UNITS
 
-
 def load_scorecard():
     path = ROOT / "scripts" / "bench-scorecard.py"
     spec = importlib.util.spec_from_file_location("bald_bench_scorecard", path)
@@ -53,7 +52,6 @@ def load_scorecard():
     spec.loader.exec_module(module)
     return module
 
-
 def write_if_changed(path: Path, contents: str) -> None:
     encoded = contents.encode()
     if path.is_file() and path.read_bytes() == encoded:
@@ -61,10 +59,8 @@ def write_if_changed(path: Path, contents: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_bytes(encoded)
 
-
 def stale(output: Path, source: Path) -> bool:
     return not output.is_file() or output.stat().st_mtime_ns < source.stat().st_mtime_ns
-
 
 def compile_one(command: tuple[str, ...]) -> None:
     completed = subprocess.run(command, stdout=subprocess.DEVNULL,
@@ -72,7 +68,6 @@ def compile_one(command: tuple[str, ...]) -> None:
     if completed.returncode:
         raise RuntimeError(
             f"compiler failed: {shlex.join(command)}\n{completed.stderr[-4000:]}")
-
 
 def compile_many(commands: list[tuple[str, ...]], jobs: int, label: str) -> None:
     if not commands:
@@ -88,7 +83,6 @@ def compile_many(commands: list[tuple[str, ...]], jobs: int, label: str) -> None
             if done % 512 == 0 or done == len(commands):
                 print(f"    {done}/{len(commands)}", flush=True)
 
-
 def build_archive(archive: Path, response: Path) -> None:
     """Append known-unique members, then build the index, publishing atomically."""
     temporary = archive.with_name(archive.name + ".building")
@@ -96,6 +90,16 @@ def build_archive(archive: Path, response: Path) -> None:
     subprocess.run(["ar", "qc", str(temporary), f"@{response}"], check=True)
     subprocess.run(["ranlib", str(temporary)], check=True)
     os.replace(temporary, archive)
+
+
+def ensure_archive(label, archive, members):
+    newest_object = max(obj.stat().st_mtime_ns for obj in members)
+    if (not archive.is_file() or archive.stat().st_size <= 8
+            or archive.stat().st_mtime_ns < newest_object):
+        print(f"==> {label}: indexing {len(members)} members", flush=True)
+        response = archive.parent / "archive.rsp"
+        write_if_changed(response, "\n".join(shlex.quote(str(p)) for p in members) + "\n")
+        build_archive(archive, response)
 
 
 def cpp_source(index: int, units: int, routines: int) -> str:
@@ -132,7 +136,6 @@ def cpp_source(index: int, units: int, routines: int) -> str:
         ]
     lines += ["}}"]
     return "\n".join(lines) + "\n"
-
 
 def prepare_cpp(base: Path, jobs: int) -> list[dict]:
     directory = base / "cpp-monolith"
@@ -209,7 +212,6 @@ extern "C" unsigned score(void) {{
         },
     ]
 
-
 def dso_source(index: int, exports: int) -> str:
     lines = []
     for export in range(exports):
@@ -218,7 +220,6 @@ def dso_source(index: int, exports: int) -> str:
             f"unsigned registry_unit_{index:05d}_operation_{export}(unsigned x) "
             f"{{ return x * 33u + {constant}u; }}")
     return "\n".join(lines) + "\n"
-
 
 def prepare_registry_dso(base: Path, jobs: int, *, name: str, label: str, stem: str,
                          units: int, exports: int, soname: str) -> dict:
@@ -264,7 +265,6 @@ def prepare_registry_dso(base: Path, jobs: int, *, name: str, label: str, stem: 
         "needs_entry": False,
         "inputs": objects,
     }
-
 
 def prepare_api_consumer(base: Path, jobs: int) -> dict:
     """A DSO importing a broad slice of the generated API server.
@@ -377,14 +377,12 @@ def prepare_api_consumer(base: Path, jobs: int) -> dict:
         "inputs": [consumer_obj, provider],
     }
 
-
 def archive_source(index: int, members: int) -> str:
     if index + 1 == members:
         return f"unsigned archive_service_{index:05d}(unsigned x) {{ return x + {index + 3}u; }}\n"
     return (f"unsigned archive_service_{index + 1:05d}(unsigned);\n"
             f"unsigned archive_service_{index:05d}(unsigned x) "
             f"{{ return archive_service_{index + 1:05d}(x * 33u + {index + 3}u); }}\n")
-
 
 def prepare_archive(base: Path, jobs: int) -> dict:
     directory = base / "archive-service"
@@ -413,13 +411,7 @@ void _start(void) {
     compile_many(commands, jobs, "archive service")
     archive = directory / "libservice.a"
     objects = [directory / f"member{i:05d}.o" for i in range(ARCHIVE_MEMBERS)]
-    newest_object = max(obj.stat().st_mtime_ns for obj in objects)
-    if (not archive.is_file() or archive.stat().st_size <= 8
-            or archive.stat().st_mtime_ns < newest_object):
-        print(f"==> archive service: indexing {len(objects)} members", flush=True)
-        response = directory / "archive.rsp"
-        write_if_changed(response, "\n".join(shlex.quote(str(p)) for p in objects) + "\n")
-        build_archive(archive, response)
+    ensure_archive("archive service", archive, objects)
     return {
         "name": "archive-service",
         "cwd": directory,
@@ -428,7 +420,6 @@ void _start(void) {
         "needs_entry": True,
         "inputs": [start_obj, archive],
     }
-
 
 def prepare_vendor_sdk(base: Path, jobs: int) -> dict:
     directory = base / "vendor-sdk-consumer"
@@ -464,13 +455,7 @@ def prepare_vendor_sdk(base: Path, jobs: int) -> dict:
     compile_many(commands, jobs, "vendor SDK")
     members = [directory / f"component{i:05d}.o" for i in range(VENDOR_SDK_MEMBERS)]
     archive = directory / "libvendor-sdk.a"
-    newest_object = max(obj.stat().st_mtime_ns for obj in members)
-    if (not archive.is_file() or archive.stat().st_size <= 8
-            or archive.stat().st_mtime_ns < newest_object):
-        print(f"==> vendor SDK: indexing {len(members)} members", flush=True)
-        response = directory / "archive.rsp"
-        write_if_changed(response, "\n".join(shlex.quote(str(p)) for p in members) + "\n")
-        build_archive(archive, response)
+    ensure_archive("vendor SDK", archive, members)
     return {
         "name": "vendor-sdk-consumer",
         "cwd": directory,
@@ -479,7 +464,6 @@ def prepare_vendor_sdk(base: Path, jobs: int) -> dict:
         "needs_entry": True,
         "inputs": [start_obj, archive],
     }
-
 
 def corpus_fingerprints(workloads: list[dict]) -> dict[str, str]:
     file_digests: dict[Path, bytes] = {}
@@ -508,7 +492,6 @@ def corpus_fingerprints(workloads: list[dict]) -> dict[str, str]:
         fingerprints[workload["name"]] = digest.hexdigest()
     return fingerprints
 
-
 def validate_linkers(scorecard) -> None:
     for name, binary in (
         ("Bald", scorecard.BALD),
@@ -523,10 +506,8 @@ def validate_linkers(scorecard) -> None:
     if scorecard.BALD.stat().st_mtime_ns > stamp.stat().st_mtime_ns:
         raise SystemExit("Bald binary is newer than its build stamp")
 
-
 def corpus_size(workload: dict) -> int:
     return sum(path.stat().st_size for path in workload["inputs"])
-
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)

@@ -4038,31 +4038,8 @@ process.exitCode = wasi.start(instance);'''
         # Linking preserves bodies; the runtime checks their operand stacks.
         identifiers = ['pipeline_' + 'x' * 180 + str(i) for i in range(512)]
         symbols = ['_Z' + str(len(name)) + name + 'v' for name in identifiers]
-        assembly = '.text\n' + ''.join(
-            f'.globl {name}\n.type {name},@function\n{name}:\n'
-            f'.functype {name} () -> (i32)\n.rept 300\nnop\n.endr\n'
-            'i32.const 42\nend_function\n' for name in symbols)
-        source = self.dir/'pipeline.s'; source.write_text(assembly)
-        for wide in [False, True]:
-            self.node_flags = MEMORY64_NODE_FLAGS if wide else []
-            obj = self.dir/'pipeline.o'; archive = self.dir/'pipeline.a'
-            run(CLANG, '--target=' + ('wasm64' if wide else 'wasm32') + '-unknown-unknown',
-                '-c', source, '-o', obj)
-            original = obj.read_bytes()
-            run(AR, 'rcs', archive, obj)
-            flags = ['--no-entry', '--export-all', '--build-id=sha1',
-                     *(['-mwasm64'] if wide else []), '--whole-archive', archive]
-            output = self.dir/'pipeline.wasm'; trace = self.dir/'pipeline-trace.json'
-            expected = None
-            for threads in [1, 2, 4, 8]:
-                run(BINARY, *flags, '--threads='+str(threads), '--time-trace='+str(trace), '-o', output)
-                self.assertEqual(self.execute(output, 'e['+json.dumps(symbols[0])+']()'), 42)
-                if expected is None: expected = output.read_bytes()
-                self.assertEqual(output.read_bytes(), expected)
-                if threads >= 2:
-                    self.assertIn('wasm-names',
-                                  [e.get('name') for e in json.loads(trace.read_text())['traceEvents']])
-            self.check_damaged_staged_code(original, obj, archive, output, flags, 300)
+        self.check_code_name_staging(symbols, stem='pipeline', nops=300,
+                                     name_flags=[], trace_threads=2)
 
     def test_large_data_staging_preserves_bytes_and_failed_output(self):
         self.check_data_staging_size(4 * 1024 * 1024 + 17)
@@ -4103,31 +4080,35 @@ process.exitCode = wasi.start(instance);'''
     def test_large_code_and_plain_names_preserve_function_bodies(self):
         # Name collection must preserve large bodies across worker counts.
         names = ['plain_pipeline_' + str(i) for i in range(64)]
+        self.check_code_name_staging(names, stem='plain-pipeline', nops=5000,
+                                     name_flags=['--no-demangle'], trace_threads=3)
+
+    def check_code_name_staging(self, names, *, stem, nops, name_flags, trace_threads):
         assembly = '.text\n' + ''.join(
             f'.globl {name}\n.type {name},@function\n{name}:\n'
-            f'.functype {name} () -> (i32)\n.rept 5000\nnop\n.endr\n'
+            f'.functype {name} () -> (i32)\n.rept {nops}\nnop\n.endr\n'
             'i32.const 42\nend_function\n' for name in names)
-        source = self.dir/'plain-pipeline.s'; source.write_text(assembly)
+        source = self.dir/(stem+'.s'); source.write_text(assembly)
         for wide in [False, True]:
             self.node_flags = MEMORY64_NODE_FLAGS if wide else []
-            obj = self.dir/'plain-pipeline.o'; archive = self.dir/'plain-pipeline.a'
+            obj = self.dir/(stem+'.o'); archive = self.dir/(stem+'.a')
             run(CLANG, '--target=' + ('wasm64' if wide else 'wasm32') + '-unknown-unknown',
                 '-c', source, '-o', obj)
             original = obj.read_bytes()
             run(AR, 'rcs', archive, obj)
-            flags = ['--no-entry', '--export-all', '--no-demangle', '--build-id=sha1',
+            flags = ['--no-entry', '--export-all', *name_flags, '--build-id=sha1',
                      *(['-mwasm64'] if wide else []), '--whole-archive', archive]
-            output = self.dir/'plain-pipeline.wasm'; trace = self.dir/'plain-pipeline-trace.json'
+            output = self.dir/(stem+'.wasm'); trace = self.dir/(stem+'-trace.json')
             expected = None
             for threads in [1, 2, 4, 8]:
                 run(BINARY, *flags, '--threads='+str(threads), '--time-trace='+str(trace), '-o', output)
-                self.assertEqual(self.execute(output, 'e.plain_pipeline_0()'), 42)
+                self.assertEqual(self.execute(output, 'e['+json.dumps(names[0])+']()'), 42)
                 if expected is None: expected = output.read_bytes()
                 self.assertEqual(output.read_bytes(), expected)
-                if threads > 2:
+                if threads >= trace_threads:
                     self.assertIn('wasm-names',
                                   [e.get('name') for e in json.loads(trace.read_text())['traceEvents']])
-            self.check_damaged_staged_code(original, obj, archive, output, flags, 5000)
+            self.check_damaged_staged_code(original, obj, archive, output, flags, nops)
 
     def test_bitcode_archive_metadata_checked_across_index_formats(self):
         import struct

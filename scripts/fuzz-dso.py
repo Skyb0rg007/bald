@@ -7,8 +7,9 @@ COMDAT groups. Exercises dynamic.rs and eh_frame.rs. Flags panic/signal/hang.
 Usage:  uv run --script scripts/fuzz-dso.py [seconds] [random-seed]
 """
 
+from fuzz_support import finish_mutations, mutation_settings, record_crash
 from fuzz_support import run_crash_command
-import os, sys, random, struct, subprocess, tempfile, time, hashlib, shutil
+import os, sys, random, struct, subprocess, tempfile, time, shutil
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BALD = os.path.join(ROOT, "target", "release", "bald")
@@ -100,10 +101,7 @@ def run(cmd):
 
 
 def main():
-    budget = float(sys.argv[1]) if len(sys.argv) > 1 else 60.0
-    random.seed(int(sys.argv[2]) if len(sys.argv) > 2 else 0)
-    if not os.path.exists(BALD):
-        sys.exit(f"build the release binary first ({BALD} missing)")
+    budget = mutation_settings(BALD, sys.argv)
     seeds, mo = build_corpus()
     if not seeds:
         print("skipping: no corpus could be built")
@@ -121,17 +119,10 @@ def main():
         n += 1
         try: os.unlink(path)
         except OSError: pass
-        if v:
-            key = (v, err[:80])
-            if key not in seen:
-                sig = hashlib.sha1(m).hexdigest()[:12]
-                seen[key] = sig
-                fn = os.path.join(CR, f"{v}_{sig}.bin")
-                open(fn, "wb").write(m)
-                print(f"[{n}] {name} {v}: {err[:100]!r}")
-    print(f"\n{n} runs, {len(seen)} findings" + (" — clean" if not seen else ""))
-    shutil.rmtree(WORK, ignore_errors=True)
-    sys.exit(1 if seen else 0)
+        sig = record_crash(seen, v, err, data=m, directory=CR)
+        if sig is not None:
+            print(f"[{n}] {name} {v}: {err[:100]!r}")
+    sys.exit(finish_mutations(n, seen, WORK))
 
 
 if __name__ == "__main__":

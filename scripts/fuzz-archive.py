@@ -6,8 +6,9 @@ panic/signal/hang.
 Usage:  uv run --script scripts/fuzz-archive.py [seconds] [random-seed]
 """
 
+from fuzz_support import finish_mutations, mutation_settings, record_crash
 from fuzz_support import run_crash_command
-import os, sys, random, subprocess, tempfile, time, hashlib, shutil
+import os, sys, random, subprocess, tempfile, time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BALD = os.path.join(ROOT, "target", "release", "bald")
@@ -98,25 +99,16 @@ def run(data, main_o):
 
 
 def main():
-    budget = float(sys.argv[1]) if len(sys.argv) > 1 else 60.0
-    random.seed(int(sys.argv[2]) if len(sys.argv) > 2 else 0)
-    if not os.path.exists(BALD):
-        sys.exit(f"build the release binary first ({BALD} missing)")
+    budget = mutation_settings(BALD, sys.argv)
     seeds, main_o = build_corpus()
     names = list(seeds)
     t0 = time.time(); n = 0; seen = {}
     while time.time() - t0 < budget:
         v, err = run(mutate(seeds[random.choice(names)]), main_o)
         n += 1
-        if v:
-            key = (v, err[:80])
-            if key not in seen:
-                sig = hashlib.sha1(str(key).encode()).hexdigest()[:12]
-                seen[key] = sig
-                print(f"[{n}] {v}: {err[:110]!r}")
-    print(f"\n{n} runs, {len(seen)} findings" + (" — clean" if not seen else ""))
-    shutil.rmtree(WORK, ignore_errors=True)
-    sys.exit(1 if seen else 0)
+        if record_crash(seen, v, err) is not None:
+            print(f"[{n}] {v}: {err[:110]!r}")
+    sys.exit(finish_mutations(n, seen, WORK))
 
 
 if __name__ == "__main__":

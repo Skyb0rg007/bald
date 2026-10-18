@@ -30,13 +30,12 @@ import shutil
 import sys
 
 from fuzz_support import (
-    add_coverage,
+    run_covered_cases,
     coverage_summary,
     linker_driver_directory as linker_dir,
     make_argument_parser,
     make_runner,
     make_success_checker,
-    run_cases,
     write_text as write,
 )
 
@@ -241,14 +240,9 @@ def main():
         print("skipping semantic unwind fuzzing: x86-64 execution oracle required")
         return 0
 
-    covered = {}
-
-    def fuzz_one(case, case_rng):
-        fuzz_case(case, bald, case_rng)
-        add_coverage(covered, case / "manifest.json")
-
-    status, cases = run_cases(
-        "bald-unwind-semantic-", budget, seed, fuzz_one, Finding, HarnessError
+    status, cases, covered = run_covered_cases(
+        "bald-unwind-semantic-", budget, seed, lambda case, rng: fuzz_case(case, bald, rng),
+        Finding, HarnessError, "manifest.json",
     )
     if status:
         return status

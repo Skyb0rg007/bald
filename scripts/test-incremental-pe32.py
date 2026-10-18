@@ -4,14 +4,13 @@
 # dependencies = ["unicorn==2.1.4"]
 # ///
 """PE32 contribution growth, first/retired base fixups, imports and guard tables."""
-import os
 from pathlib import Path
 import struct
-import subprocess
 import sys
 import tempfile
 import unittest
 from script_support import load_script
+from incremental_test_support import assembly_writer, incremental_runner
 pe=load_script('pe-emulate.py')
 BINARY=str(Path(sys.argv.pop(1)).resolve())
 
@@ -33,13 +32,9 @@ class Pe32Tests(unittest.TestCase):
     def exercise(self,kind,debug=False):
         with tempfile.TemporaryDirectory(prefix='bald-pe32-') as directory:
             d=Path(directory);(d/'scratch').mkdir()
-            def run(args,fresh=False):
-                result=subprocess.run(args,cwd=d,env=dict(os.environ,BALD_CACHE='0' if fresh else str(d/'cache'),RAYON_NUM_THREADS='1',DEBUGINFOD_URLS=''),capture_output=True,timeout=90)
-                self.assertEqual(result.returncode,0,result.stderr.decode(errors='replace'))
-                return result.stderr.decode(errors='replace')
-            def asm(name,code):
-                (d/f'{name}.s').write_text('.def @feat.00; .scl 3; .type 0; .endef\n.globl @feat.00\n.set @feat.00,1\n'+code)
-                run(['clang','-target','i686-pc-windows-msvc','-c',f'{name}.s','-o',f'{name}.obj'])
+            run = incremental_runner(self, d, timeout=90, extra_env={"DEBUGINFOD_URLS": ""})
+            asm = assembly_writer(d, run, 'i686-pc-windows-msvc',
+                                  source_prefix='.def @feat.00; .scl 3; .type 0; .endef\n.globl @feat.00\n.set @feat.00,1\n')
             asm('fixed','.text\n.globl _entry\n_entry:jmp _run\n.section .rdata,"dr"\n.p2align 2\n.space 4096,0x33\n')
             (d/'kernel32.def').write_text('LIBRARY kernel32.dll\nEXPORTS\n GetLastError\n')
             run(['llvm-dlltool','-m','i386','-d','kernel32.def','-l','kernel32.lib'])
@@ -106,13 +101,8 @@ class Pe32Tests(unittest.TestCase):
     def test_noncall_relative_displacement_keeps_legacy_replay(self):
         with tempfile.TemporaryDirectory(prefix='bald-pe32-relative-') as directory:
             d=Path(directory);(d/'scratch').mkdir()
-            def run(args,fresh=False):
-                result=subprocess.run(args,cwd=d,env=dict(os.environ,BALD_CACHE='0' if fresh else str(d/'cache'),RAYON_NUM_THREADS='1'),capture_output=True,timeout=90)
-                self.assertEqual(result.returncode,0,result.stderr.decode(errors='replace'))
-                return result.stderr.decode(errors='replace')
-            def asm(name,text):
-                (d/f'{name}.s').write_text(text)
-                run(['clang','-target','i686-pc-windows-msvc','-c',f'{name}.s','-o',f'{name}.obj'])
+            run = incremental_runner(self, d, timeout=90)
+            asm = assembly_writer(d, run, 'i686-pc-windows-msvc')
             asm('target','.text\n.globl _target\n_target:.rept 4\n nop\n.endr\nmovl $7,%eax\nret\n')
             flags=[BINARY,'--no-fork','--stats','/incremental','/nodefaultlib','/entry:entry','/subsystem:console','/safeseh:no','/opt:noref','target.obj','edit.obj']
             for step in range(8):
@@ -130,10 +120,7 @@ class Pe32Tests(unittest.TestCase):
         for debug in [False,True]:
             with self.subTest(debug=debug), tempfile.TemporaryDirectory(prefix='bald-pe32-calls-') as directory:
                 d=Path(directory);(d/'scratch').mkdir()
-                def run(args,fresh=False):
-                    result=subprocess.run(args,cwd=d,env=dict(os.environ,BALD_CACHE='0' if fresh else str(d/'cache'),RAYON_NUM_THREADS='1'),capture_output=True,timeout=90)
-                    self.assertEqual(result.returncode,0,result.stderr.decode(errors='replace'))
-                    return result.stderr.decode(errors='replace')
+                run = incremental_runner(self, d, timeout=90)
                 def asm(name,text):
                     path=d/f'{name}.s'
                     if path.exists() and path.read_text()==text:return
@@ -157,13 +144,8 @@ class Pe32Tests(unittest.TestCase):
             for initial_fixup in [False,True]:
                 with self.subTest(debug=debug,initial_fixup=initial_fixup), tempfile.TemporaryDirectory(prefix='bald-pe32-sections-') as directory:
                     d=Path(directory);(d/'scratch').mkdir()
-                    def run(args,fresh=False):
-                        result=subprocess.run(args,cwd=d,env=dict(os.environ,BALD_CACHE='0' if fresh else str(d/'cache'),RAYON_NUM_THREADS='1'),capture_output=True,timeout=90)
-                        self.assertEqual(result.returncode,0,result.stderr.decode(errors='replace'))
-                        return result.stderr.decode(errors='replace')
-                    def asm(name,text):
-                        (d/f'{name}.s').write_text(text)
-                        run(['clang','-target','i686-pc-windows-msvc','-c',f'{name}.s','-o',f'{name}.obj'])
+                    run = incremental_runner(self, d, timeout=90)
+                    asm = assembly_writer(d, run, 'i686-pc-windows-msvc')
                     asm('fixed','.text\n.globl _entry\n_entry:jmp _run\n'+('.long _entry\n' if initial_fixup else ''))
                     flags=[BINARY,'--no-fork','--stats','/incremental','/nodefaultlib','/entry:entry','/subsystem:console','/safeseh:no','/opt:noref','fixed.obj','edit.obj',*(['/debug:full','/pdbaltpath:out.pdb'] if debug else [])]
                     for step,kind in enumerate(['none','data','both','read','none','both','none','both']):
@@ -189,10 +171,7 @@ class Pe32Tests(unittest.TestCase):
     def test_packed_use_counts_spill_then_keep_patching(self):
         with tempfile.TemporaryDirectory(prefix='bald-pe32-spill-') as directory:
             d=Path(directory);(d/'scratch').mkdir()
-            def run(args,fresh=False):
-                result=subprocess.run(args,cwd=d,env=dict(os.environ,BALD_CACHE='0' if fresh else str(d/'cache'),RAYON_NUM_THREADS='1'),capture_output=True,timeout=90)
-                self.assertEqual(result.returncode,0,result.stderr.decode(errors='replace'))
-                return result.stdout.decode(errors='replace'),result.stderr.decode(errors='replace')
+            run = incremental_runner(self, d, timeout=90, capture_stdout=True)
             cc=['clang','-target','i686-pc-windows-msvc','-O0','-g','-gcodeview','-ffunction-sections','-fdata-sections','-c']
             (d/'fixed.c').write_text('int run(void); int entry(void){return run();}')
             run([*cc,'fixed.c','-o','fixed.obj'])
@@ -225,10 +204,7 @@ class Pe32Tests(unittest.TestCase):
         for debug in [False,True]:
             with self.subTest(debug=debug), tempfile.TemporaryDirectory(prefix='bald-pe32-inits-') as directory:
                 d=Path(directory);(d/'scratch').mkdir()
-                def run(args,fresh=False):
-                    result=subprocess.run(args,cwd=d,env=dict(os.environ,BALD_CACHE='0' if fresh else str(d/'cache'),RAYON_NUM_THREADS='1'),capture_output=True,timeout=90)
-                    self.assertEqual(result.returncode,0,result.stderr.decode(errors='replace'))
-                    return result.stderr.decode(errors='replace')
+                run = incremental_runner(self, d, timeout=90)
                 cc=['clang','-target','i686-pc-windows-msvc','-O0',*(['-g','-gcodeview'] if debug else []),'-ffunction-sections','-fdata-sections','-c']
                 (d/'fixed.c').write_text('typedef void(*init)(void); int total;\n#pragma section(".CRT$XCA",read)\n#pragma section(".CRT$XCZ",read)\n__declspec(allocate(".CRT$XCA")) init first_init=0;\n__declspec(allocate(".CRT$XCZ")) init last_init=0;\nint entry(void){for(init*i=&first_init+1;i<&last_init;i++)if(*i)(*i)();return total;}')
                 run([*cc,'fixed.c','-o','fixed.obj'])
@@ -253,13 +229,8 @@ class Pe32Tests(unittest.TestCase):
             for debug in [False,True]:
                 with self.subTest(first=first,debug=debug), tempfile.TemporaryDirectory(prefix='bald-pe32-alignment-') as directory:
                     d=Path(directory);(d/'scratch').mkdir()
-                    def run(args,fresh=False):
-                        result=subprocess.run(args,cwd=d,env=dict(os.environ,BALD_CACHE='0' if fresh else str(d/'cache'),RAYON_NUM_THREADS='1'),capture_output=True,timeout=90)
-                        self.assertEqual(result.returncode,0,result.stderr.decode(errors='replace'))
-                        return result.stderr.decode(errors='replace')
-                    def asm(name,text):
-                        (d/f'{name}.s').write_text(text)
-                        run(['clang','-target','i686-pc-windows-msvc','-c',f'{name}.s','-o',f'{name}.obj'])
+                    run = incremental_runner(self, d, timeout=90)
+                    asm = assembly_writer(d, run, 'i686-pc-windows-msvc')
                     asm('fixed','.text\n.globl _entry\n_entry:jmp _run\n')
                     flags=[BINARY,'--no-fork','--stats','/incremental','/nodefaultlib','/entry:entry','/subsystem:console','/safeseh:no','/opt:noref','fixed.obj','edit.obj',*(['/debug:full','/pdbaltpath:out.pdb'] if debug else [])]
                     for step,power in enumerate([2,13,4,13]):
@@ -283,10 +254,7 @@ class Pe32Tests(unittest.TestCase):
         for dwarf in [False,True]:
             with self.subTest(dwarf=dwarf), tempfile.TemporaryDirectory(prefix='bald-pe32-overlay-') as directory:
                 d=Path(directory);(d/'scratch').mkdir()
-                def run(args,fresh=False):
-                    result=subprocess.run(args,cwd=d,env=dict(os.environ,BALD_CACHE='0' if fresh else str(d/'cache'),RAYON_NUM_THREADS='1'),capture_output=True,timeout=90)
-                    self.assertEqual(result.returncode,0,result.stderr.decode(errors='replace'))
-                    return result.stdout.decode(errors='replace'),result.stderr.decode(errors='replace')
+                run = incremental_runner(self, d, timeout=90, capture_stdout=True)
                 flags=[BINARY,'--no-fork','--stats','/incremental','/nodefaultlib','/entry:entry','/subsystem:console','/timestamp:0','/debug:dwarf,nosymtab' if dwarf else '/debug:symtab','edit.obj']
                 for step,nops in enumerate([0,0,1000,1000]):
                     code=f'__declspec(noinline) static int helper(void){{__asm__ __volatile__(".rept {nops}\\n nop\\n.endr");return {step+7};}} int entry(void){{return helper();}}'
@@ -310,10 +278,7 @@ class Pe32Tests(unittest.TestCase):
     def test_codeview_growth(self):
         with tempfile.TemporaryDirectory(prefix='bald-pe32-cv-') as directory:
             d=Path(directory);(d/'scratch').mkdir()
-            def run(args,fresh=False):
-                result=subprocess.run(args,cwd=d,env=dict(os.environ,BALD_CACHE='0' if fresh else str(d/'cache'),RAYON_NUM_THREADS='1',DEBUGINFOD_URLS=''),capture_output=True,timeout=90)
-                self.assertEqual(result.returncode,0,result.stderr.decode(errors='replace'))
-                return result.stderr.decode(errors='replace')
+            run = incremental_runner(self, d, timeout=90, extra_env={"DEBUGINFOD_URLS": ""})
             cc=['clang','-target','i686-pc-windows-msvc','-O0','-g','-gcodeview','-ffunction-sections','-fdata-sections','-c']
             (d/'fixed.c').write_text('int run(void); int entry(void){return run();}')
             run([*cc,'fixed.c','-o','fixed.obj'])
