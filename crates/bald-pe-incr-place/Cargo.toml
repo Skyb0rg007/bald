@@ -5,6 +5,7 @@ edition.workspace = true
 
 [dependencies]
 bald-pe-incr-model = { path = "../bald-pe-incr-model" }
+bald-pe-incr-select = { path = "../bald-pe-incr-select" }
 bald-relink-reason = { path = "../bald-relink-reason" }
 bald-pe-incr-refs = { path = "../bald-pe-incr-refs" }
 bald-coff = { path = "../bald-coff" }
@@ -12,7 +13,6 @@ bald-coff-types = { path = "../bald-coff-types" }
 bald-input-types = { path = "../bald-input-types" }
 bald-pe-comdat = { path = "../bald-pe-comdat" }
 bald-pe-incr-state = { path = "../bald-pe-incr-state" }
-bald-pe-incr-record = { path = "../bald-pe-incr-record" }
 bald-pe-write-plan = { path = "../bald-pe-write-plan" }
 rustc-hash.workspace = true
 

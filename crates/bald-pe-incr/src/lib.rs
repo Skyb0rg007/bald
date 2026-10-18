@@ -128,6 +128,7 @@ pub fn patch<D: AsRef<[u8]>>(
                 name: name.clone(),
                 digest: [0; 16],
                 invariants: 0,
+                discarded_comdats: 0,
                 has_directives: false,
                 section_flags: Default::default(),
                 detail: Some(bald_pe_incr_model::ObjectDetail {
@@ -255,6 +256,7 @@ pub fn patch<D: AsRef<[u8]>>(
                     name,
                     digest: bald_pe_write_plan::coff_content_digest(&object),
                     invariants: 0,
+                    discarded_comdats: 0,
                     has_directives: false,
                     section_flags: Default::default(),
                     detail: Some(bald_pe_incr_model::ObjectDetail {
@@ -358,7 +360,7 @@ fn finish(
             .filter(|s| {
                 (s.section_number == 0
                     && s.storage_class != bald_coff_types::IMAGE_SYM_CLASS_STATIC)
-                    || bald_pe_incr_state::state::refers(object, s)
+                    || bald_pe_incr_refs::policy::refers(object, s)
             })
             .map(|s| (name_key(object.symbol_name(s)), *index as u32))
     });
@@ -422,8 +424,19 @@ fn finish(
     for layout in &layouts {
         emit::clear(&state, layout, &mut image)?;
     }
-    for ((_, object), layout) in objects.iter().zip(&layouts) {
+    for ((index, object), layout) in objects.iter().zip(&layouts) {
         let emitted = emit::emit(&state, &numbers, object, layout, &layouts, &mut image)?;
+        // Refresh only changed flags; unchanged data dependencies must not
+        // force another sort of the image's code-address proofs.
+        match state.code.data_objects.binary_search(&(*index as u64)) {
+            Ok(at) if !emitted.private_data => {
+                state.code.data_objects.remove(at);
+            }
+            Err(at) if emitted.private_data => {
+                state.code.data_objects.insert(at, *index as u64);
+            }
+            _ => {}
+        }
         bases.extend(emitted.bases);
         code.append(emitted.code);
         pdata.extend(emitted.pdata);

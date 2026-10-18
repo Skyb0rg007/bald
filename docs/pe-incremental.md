@@ -36,8 +36,9 @@ reference keeps its address:
   this covers references added after a function moved. Own references to
   canonical function addresses and retained COMDATs are covered too. Private
   code-label references in rewritten contributions still follow their bodies;
-  their new addresses are recorded for a later patch that retains a COMDAT.
-  Retaining a COMDAT with private code dependencies requires a full link.
+  their new addresses, and private-data dependency flags for their objects,
+  are recorded for a later patch that retains a COMDAT. Retaining a COMDAT with private contribution
+  dependencies requires a full link.
   Pinned data that would move links in full, unless it moves to another
   object of the same patch and fits the slot the object that gave it up
   left, where it keeps its address. A definition nothing else uses, or
@@ -59,7 +60,10 @@ reference keeps its address:
   keeps its old copy when its object stops providing it, standing for
   the copy another object still provides (with none, a full link would
   find the name undefined, so the patch links in full), and a plain
-  definition that becomes a COMDAT stays its object's.
+  definition that becomes a COMDAT stays its object's. Changed rejected
+  COMDAT names or selection policies require full selection again, including
+  archive extraction and duplicate diagnostics. Body edits and independent
+  new COMDATs keep using re-placing patches.
 * An archive member stays in the image after an edit leaves it
   unreferenced, which is harmless for code and data nothing reaches. But
   a full link would no longer pull it in, nor follow its directives
@@ -133,10 +137,12 @@ reference keeps its address:
     128-bit hash of its name, with a bit saying whether anything but its
     definer uses it;
   * code-address proofs: displaced references to canonical entries, and
-    private code addresses a COMDAT may retain. Patches record new private
-    addresses as rewritten contributions move;
-  * per object: a digest of its `.drectve` sections. A changed object
-    whose directives (exports, aliases) changed links in full;
+    private code addresses a COMDAT may retain, plus objects whose shared
+    contributions address private data. Patches record new code addresses
+    and refresh private-data flags as contributions are rewritten;
+  * per object: a digest of rejected COMDAT names and selection policies,
+    and a digest of its fixed bindings and `.drectve` sections. A changed
+    object whose directives (exports, aliases) changed links in full;
   * per hot object: its content digest; its sections (key, output
     section, offset, length, slot; not `.pdata`, whose records the patch
     sorts again and removes by code range); its pinned definitions (name, RVA,

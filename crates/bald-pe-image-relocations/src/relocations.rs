@@ -190,12 +190,11 @@ fn apply_section(
             },
             target => target?,
         };
-        if let Some(proof) = &mut proof
-            && target.out.is_some_and(|out| {
+        if let Some(proof) = &mut proof {
+            let code = target.out.is_some_and(|out| {
                 prepared.outsecs[out.index()].chars & bald_coff_types::IMAGE_SCN_CNT_CODE != 0
-            })
-        {
-            proof.record(reloc, local_rvas[reloc.symbol.index()], target.rva);
+            });
+            proof.record(reloc, local_rvas[reloc.symbol.index()], target.rva, code);
         }
         let (target_section_offset, target_section_number) =
             target_section(target, prepared, section_numbers)?;

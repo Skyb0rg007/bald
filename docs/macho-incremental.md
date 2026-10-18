@@ -107,7 +107,11 @@ By name bytes, since name IDs are per link:
   symbol table's three bands (debug map, locals, externals), its function
   starts, data-in-code entries and unwind entries; the weak names it holds
   a copy of, winning or not, and whether its copy is hidden (per global,
-  how many objects hold a copy and how many a visible one).
+  how many objects hold a copy and how many a visible one);
+* per object, a digest of common declarations that actually allocate storage.
+  Changes to those declarations or retirement of their archive members require
+  allocation to be replanned. Declarations suppressed by source definitions do
+  not constrain patches.
 
 ## Patch
 
@@ -159,6 +163,9 @@ By name bytes, since name IDs are per link:
    changed objects' own address-taking references use it, and only direct
    calls from its own object go straight to the moved code. Data that would
    move still falls back.
+   Only section definitions use `N_WEAK_DEF`; an absolute symbol remains
+   strong even if its descriptor contains that bit. Weakness belongs to the
+   selected symbol's name, independently of other names at the same address.
    Weak definitions resolve as in the full link: the first strong copy,
    else the first weak one, in link order. When a changed object's copy
    won and another changed object's copy would now win, or a strong

@@ -418,6 +418,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-cache-generation"
+version = "0.1.0"
+
+[[package]]
 name = "bald-cache-metadata-types"
 version = "0.1.0"
 
@@ -844,6 +848,7 @@ name = "bald-input-cache-state"
 version = "0.1.0"
 dependencies = [
  "bald-cache-gc-codec",
+ "bald-cache-generation",
  "bald-cache-metadata-types",
  "bald-env",
  "bald-input-cache-format",
@@ -1832,6 +1837,18 @@ dependencies = [
  "bald-input-cache-state",
  "bald-input-name",
  "bald-output-retain",
+ "bald-relink-store",
+ "twox-hash",
+]
+
+[[package]]
+name = "bald-relink-store"
+version = "0.1.0"
+dependencies = [
+ "bald-input-cache-io",
+ "bald-input-name",
+ "bald-output-retain",
+ "memmap2",
  "twox-hash",
 ]
 
@@ -2125,6 +2142,7 @@ dependencies = [
  "bald-wasm-imports",
  "bald-wasm-incr",
  "bald-wasm-incr-snapshot",
+ "bald-wasm-incr-state",
  "bald-wasm-load",
  "bald-wasm-memory",
  "bald-wasm-memory-types",
@@ -2531,6 +2549,7 @@ dependencies = [
  "bald-wasm-image-prefix",
  "bald-wasm-image-sections",
  "bald-wasm-incr-snapshot",
+ "bald-wasm-incr-state",
  "bald-wasm-object",
  "bald-wasm-output",
  "bald-wasm-patch",
@@ -2690,6 +2709,7 @@ dependencies = [
  "bald-wasm-incr-fingerprint",
  "bald-wasm-incr-reframe",
  "bald-wasm-incr-snapshot",
+ "bald-wasm-incr-state",
  "bald-wasm-object",
  "bald-wasm-options",
  "bald-wasm-parse",
@@ -2711,9 +2731,11 @@ dependencies = [
  "anyhow",
  "bald-wasm-binary",
  "bald-wasm-emit",
+ "bald-wasm-incr-state",
  "bald-wasm-object",
  "bald-wasm-options",
- "bald-wasm-parse",
+ "bald-wasm-types",
+ "bald-wasm-value-types",
 ]
 
 [[package]]
@@ -2723,10 +2745,25 @@ dependencies = [
  "bald-input-cache-io",
  "bald-input-fingerprint",
  "bald-input-name",
+ "bald-wasm-compress",
  "bald-wasm-incr-fingerprint",
+ "bald-wasm-incr-state",
  "bald-wasm-object",
  "memmap2",
  "tempfile",
+]
+
+[[package]]
+name = "bald-wasm-incr-state"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-input-fingerprint",
+ "bald-input-name",
+ "bald-wasm-compress",
+ "bald-wasm-object",
+ "bald-wasm-segments",
+ "hashbrown 0.15.5",
 ]
 
 [[package]]
@@ -2953,6 +2990,7 @@ dependencies = [
  "bald-input-archive",
  "bald-wasm-definitions",
  "bald-wasm-incr-snapshot",
+ "bald-wasm-incr-state",
  "bald-wasm-metadata",
  "bald-wasm-object",
  "bald-wasm-options",

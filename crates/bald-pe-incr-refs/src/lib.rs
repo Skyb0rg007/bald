@@ -24,23 +24,34 @@ pub struct RelocationOptions<'a> {
     pub interiors: Option<&'a InteriorTargets>,
 }
 
-/// Code targets whose addresses cannot follow an entry thunk. Own private
+/// Targets whose addresses cannot follow an entry thunk. Own private
 /// labels in rewritten contributions can move; a retained COMDAT cannot.
 pub struct InteriorTargets {
     targets: std::sync::Mutex<CodeReferences>,
-    shared: Vec<std::sync::OnceLock<Vec<bool>>>,
+    retained: Vec<std::sync::Mutex<Vec<u64>>>,
+    data: Vec<std::sync::atomic::AtomicBool>,
 }
 
 impl InteriorTargets {
     pub fn new(objects: usize) -> Self {
         Self {
             targets: Default::default(),
-            shared: (0..objects).map(|_| Default::default()).collect(),
+            retained: (0..objects).map(|_| Default::default()).collect(),
+            data: (0..objects).map(|_| Default::default()).collect(),
         }
     }
 
     pub fn into_targets(self) -> CodeReferences {
         let mut targets = self.targets.into_inner().unwrap();
+        for object in self.retained {
+            targets.retained.extend(object.into_inner().unwrap());
+        }
+        targets.data_objects = self
+            .data
+            .into_iter()
+            .enumerate()
+            .filter_map(|(oi, flag)| flag.into_inner().then_some(oi as u64))
+            .collect();
         targets.normalize();
         targets
     }
@@ -81,7 +92,7 @@ pub struct SectionProof<'a, 's> {
 }
 
 impl SectionProof<'_, '_> {
-    pub fn record(&mut self, relocation: Reloc, local: u64, target: u64) {
+    pub fn record(&mut self, relocation: Reloc, local: u64, target: u64, code: bool) {
         if !is_address(self.machine, relocation.rtype) {
             return;
         }
@@ -93,30 +104,38 @@ impl SectionProof<'_, '_> {
             && self.symbols[relocation.symbol.index()].storage_class
                 != bald_coff_types::IMAGE_SYM_CLASS_EXTERNAL;
         if private {
+            // One data dependency proves the object must not retain a shared
+            // contribution. Avoid recording every relocation to the same pool.
+            if !code && self.targets.data[self.oi].load(std::sync::atomic::Ordering::Relaxed) {
+                return;
+            }
             if !shareable(self.roles, self.si) {
                 return;
             }
             let shared = self.shared.get_or_insert_with(|| {
-                let flags = self.targets.shared[self.oi].get_or_init(|| {
-                    let mut flags = vec![false; self.roles.len()];
-                    for symbol in self.symbols {
-                        if symbol.storage_class == bald_coff_types::IMAGE_SYM_CLASS_EXTERNAL
-                            && symbol.section_number > 0
-                        {
-                            let si = symbol.section_number as usize - 1;
-                            if let Some(flag) = flags.get_mut(si) {
-                                *flag |= shareable(self.roles, si);
-                            }
-                        }
-                    }
-                    flags
-                });
-                flags[self.si]
+                // Leader classification already proves an external definition;
+                // only associative sections need a symbol-table search.
+                matches!(
+                    self.roles[self.si],
+                    Some(bald_pe_comdat::Comdat::Leader { .. })
+                ) || self.symbols.iter().any(|symbol| {
+                    symbol.storage_class == bald_coff_types::IMAGE_SYM_CLASS_EXTERNAL
+                        && symbol.section_number > 0
+                        && symbol.section_number as usize - 1 == self.si
+                })
             });
             if *shared {
-                self.targets.targets.lock().unwrap().retained.push(target);
+                // Independent objects must not serialize on the entry proof.
+                if code {
+                    let mut retained = self.targets.retained[self.oi].lock().unwrap();
+                    if retained.last() != Some(&target) {
+                        retained.push(target);
+                    }
+                } else {
+                    self.targets.data[self.oi].store(true, std::sync::atomic::Ordering::Relaxed);
+                }
             }
-        } else if has_addend(self.machine, relocation, self.source) {
+        } else if code && has_addend(self.machine, relocation, self.source) {
             self.targets.targets.lock().unwrap().entry.push(target);
         }
     }
@@ -135,28 +154,33 @@ fn shareable(roles: &[Option<bald_pe_comdat::Comdat<'_>>], mut si: usize) -> boo
     false
 }
 
-/// Canonical entry addresses with displacements, and physical code addresses
+/// Canonical entry addresses with displacements, and private contribution addresses
 /// which a COMDAT contribution may retain after its provider changes.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct CodeReferences {
     pub entry: Vec<u64>,
     pub retained: Vec<u64>,
+    /// Objects whose shared contributions address their own private data.
+    pub data_objects: Vec<u64>,
 }
 
 impl CodeReferences {
     pub fn append(&mut self, mut other: Self) {
         self.entry.append(&mut other.entry);
         self.retained.append(&mut other.retained);
+        self.data_objects.append(&mut other.data_objects);
     }
     pub fn normalize(&mut self) {
         self.entry.sort_unstable();
         self.entry.dedup();
         self.retained.sort_unstable();
         self.retained.dedup();
+        self.data_objects.sort_unstable();
+        self.data_objects.dedup();
     }
     pub fn encode(&self) -> Vec<u8> {
         let mut out = Vec::new();
-        for targets in [&self.entry, &self.retained] {
+        for targets in [&self.entry, &self.retained, &self.data_objects] {
             bald_cache_codec::write_usize(&mut out, targets.len());
             for target in targets {
                 out.extend_from_slice(&target.to_le_bytes());
@@ -175,6 +199,7 @@ impl CodeReferences {
         let refs = Self {
             entry: read()?,
             retained: read()?,
+            data_objects: read()?,
         };
         c.is_done().then_some(refs)
     }

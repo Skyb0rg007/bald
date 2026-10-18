@@ -11,7 +11,7 @@ struct Proof {
 }
 fn proof(objects: &[MachoObject<'_>]) -> Proof {
     let mut key = Key::with_capacity(192);
-    key.bytes(b"macho-definition-winners-v3");
+    key.bytes(b"macho-definition-winners-v4");
     key.word(objects.len() as u64);
     let mut symbols = Vec::with_capacity(objects.len());
     for object in objects {
@@ -26,8 +26,9 @@ fn proof(objects: &[MachoObject<'_>]) -> Proof {
         for &index in &selected {
             let symbol = &object.symbols[index];
             key.compact_bytes(object.sym_name(symbol));
-            key.word(u64::from(symbol.is_weak_def()));
-            if symbol.is_weak_def() {
+            let weak = symbol.is_weak_def();
+            key.word(u64::from(weak));
+            if weak {
                 key.word(u64::from(
                     symbol.is_private_ext() || symbol.n_desc & super::N_WEAK_REF != 0,
                 ));

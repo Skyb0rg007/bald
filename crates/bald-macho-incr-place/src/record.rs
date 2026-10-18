@@ -103,6 +103,14 @@ pub fn record(uuid: [u8; 16], source: &PatchSource<'_>) -> Option<IncrState> {
             !selector_refs.is_empty(),
         );
         states.push(ObjectState {
+            commons: bald_macho_incr_refs::commons::shape(object, |name| {
+                link.names.find(name).is_some_and(|name| {
+                    matches!(
+                        link.globals.get(&name),
+                        Some(bald_macho_core::Def::Common { .. })
+                    )
+                })
+            }),
             selector_refs,
             name: object.name.clone(),
             atoms,

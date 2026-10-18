@@ -43,6 +43,7 @@ pub struct Emitted {
     /// Its relocated `.pdata` records.
     pub pdata: Vec<u8>,
     pub code: bald_pe_incr_refs::CodeReferences,
+    pub private_data: bool,
 }
 
 /// The file offset of `rva` in the recorded output sections.
@@ -192,19 +193,24 @@ fn relocate(
     let unwind = bald_pe_incr_refs::unwind(name);
     for r in object.relocs(si) {
         let target = resolve(state, object, layout, r.symbol.index(), unwind)?;
-        if target.out.is_some_and(|out| {
-            state.outputs[out as usize].chars & bald_coff_types::IMAGE_SCN_CNT_CODE != 0
-        }) && bald_pe_incr_refs::is_address(state.machine, r.rtype)
-        {
+        if bald_pe_incr_refs::is_address(state.machine, r.rtype) {
             let index = r.symbol.index();
             let own = layout.actual[index] != NO_RVA;
             let private =
                 object.symbols[index].storage_class != bald_coff_types::IMAGE_SYM_CLASS_EXTERNAL;
             if own && private && !unwind && layout.shared[si] {
-                if state.code.retained.binary_search(&target.rva).is_err() {
-                    emitted.code.retained.push(target.rva);
+                if target.out.is_some_and(|out| {
+                    state.outputs[out as usize].chars & bald_coff_types::IMAGE_SCN_CNT_CODE != 0
+                }) {
+                    if state.code.retained.binary_search(&target.rva).is_err() {
+                        emitted.code.retained.push(target.rva);
+                    }
+                } else {
+                    emitted.private_data = true;
                 }
-            } else if !(own && (unwind || private))
+            } else if target.out.is_some_and(|out| {
+                state.outputs[out as usize].chars & bald_coff_types::IMAGE_SCN_CNT_CODE != 0
+            }) && !(own && (unwind || private))
                 && bald_pe_incr_refs::has_addend(state.machine, r, &bytes)
                 && state.code.entry.binary_search(&target.rva).is_err()
             {

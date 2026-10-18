@@ -60,6 +60,96 @@ pub fn invariants_digest(object: &CoffObject<'_>) -> u64 {
     }
 }
 
+/// Whether an object's symbol refers to a name another object may define:
+/// an undefined one, or a COMDAT definition, which may select another
+/// object's copy.
+pub fn refers(object: &bald_coff::CoffObject<'_>, symbol: &bald_coff_types::Symbol) -> bool {
+    use bald_coff_types::{IMAGE_SCN_LNK_COMDAT, IMAGE_SYM_CLASS_EXTERNAL};
+    match symbol.section_number {
+        0 => matches!(
+            symbol.storage_class,
+            IMAGE_SYM_CLASS_EXTERNAL | bald_coff_types::IMAGE_SYM_CLASS_WEAK_EXTERNAL
+        ),
+        n if n > 0 => {
+            symbol.storage_class == IMAGE_SYM_CLASS_EXTERNAL
+                && object
+                    .sections
+                    .get(n as usize - 1)
+                    .is_some_and(|h| h.characteristics & IMAGE_SCN_LNK_COMDAT != 0)
+        }
+        _ => false,
+    }
+}
+
+/// Selection facts for rejected COMDATs, without their bodies or geometry.
+/// A new collision can change the winner, archive closure, or diagnostics.
+/// Comparing only rejected definitions lets independent additions still patch.
+pub fn discarded_comdats_digest(
+    object: &CoffObject<'_>,
+    roles: &[Option<bald_pe_comdat::Comdat<'_>>],
+    dropped: impl Fn(usize) -> bool,
+    resolved: impl Fn(&[u8]) -> bool,
+) -> u64 {
+    let mut leaders: Vec<_> = roles
+        .iter()
+        .enumerate()
+        .filter_map(|(si, role)| match role {
+            Some(bald_pe_comdat::Comdat::Leader { key, selection })
+                if dropped(si) && resolved(key) =>
+            {
+                Some((*key, *selection))
+            }
+            _ => None,
+        })
+        .collect();
+    if leaders.is_empty() {
+        return 0;
+    }
+    leaders.sort_unstable();
+    let mut bytes = Vec::new();
+    for &(key, selection) in &leaders {
+        bytes.push(selection);
+        write_blob(&mut bytes, key);
+    }
+    let mut names: Vec<_> = object
+        .symbols
+        .iter()
+        .filter(|symbol| {
+            symbol.storage_class == IMAGE_SYM_CLASS_EXTERNAL
+                && symbol.section_number > 0
+                && dropped(symbol.section_number as usize - 1)
+                && discarded_leader(roles, symbol.section_number as usize - 1).is_some_and(|key| {
+                    leaders
+                        .binary_search_by_key(&key, |&(name, _)| name)
+                        .is_ok()
+                })
+        })
+        .map(|symbol| object.symbol_name(symbol))
+        .collect();
+    names.sort_unstable();
+    bytes.push(0);
+    for name in names {
+        write_blob(&mut bytes, name);
+    }
+    (twox_hash::XxHash3_128::oneshot(&bytes) as u64).max(1)
+}
+
+// Associated definitions follow the rejected leader, even if GC also
+// removed unrelated sections in this object.
+fn discarded_leader<'a>(
+    roles: &[Option<bald_pe_comdat::Comdat<'a>>],
+    mut si: usize,
+) -> Option<&'a [u8]> {
+    for _ in 0..roles.len() {
+        match roles[si] {
+            Some(bald_pe_comdat::Comdat::Leader { key, .. }) => return Some(key),
+            Some(bald_pe_comdat::Comdat::Associative { parent }) => si = parent.index(),
+            _ => return None,
+        }
+    }
+    None
+}
+
 // The same input bits which section discovery contributes to the image.
 const OUTPUT_FLAGS: u32 = 0xFF00_0000
     | IMAGE_SCN_CNT_CODE

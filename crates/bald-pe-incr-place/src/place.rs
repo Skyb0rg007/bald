@@ -47,18 +47,6 @@ pub struct Layout {
     pub gone_names: Vec<u128>,
 }
 
-fn skipped(object: &CoffObject<'_>, si: usize) -> bool {
-    let name = object.section_name_at(si);
-    object.is_droppable_section(si)
-        || name.starts_with(b".debug$")
-        || name == b".drectve"
-        || name.starts_with(b".llvm")
-        // Guard metadata becomes the image's guard tables.
-        || [b".gfids$".as_slice(), b".giats$", b".gljmp$", b".gehcont$"]
-            .iter()
-            .any(|prefix| name.starts_with(prefix))
-}
-
 /// The output section a new section joins: the one named like it, `$`
 /// suffix removed.
 pub fn output_named(state: &State, name: &[u8]) -> Option<u32> {
@@ -68,54 +56,6 @@ pub fn output_named(state: &State, name: &[u8]) -> Option<u32> {
     }
     let index = state.outputs.iter().position(|o| o.name == base)?;
     u32::try_from(index).ok()
-}
-
-/// Whether the section at `si` goes in this link: `Some(true)` placed,
-/// `Some(false)` a COMDAT another object provides, `None` not linked.
-fn selection(
-    object: &CoffObject<'_>,
-    roles: &[Option<Comdat<'_>>],
-    keys: &[Vec<u8>],
-    old: &FxHashMap<&[u8], &SectionState>,
-    own: &rustc_hash::FxHashSet<u128>,
-    state: &State,
-) -> Vec<Option<bool>> {
-    let n = object.sections.len();
-    let mut keep = vec![None; n];
-    for si in 0..n {
-        if skipped(object, si) {
-            continue;
-        }
-        keep[si] = match roles[si] {
-            Some(Comdat::Discarded) => None,
-            Some(Comdat::Associative { .. }) => continue,
-            // A COMDAT stays its object's if it was before, under its own
-            // name or as a plain definition rustc has since made one.
-            Some(Comdat::Leader { key, .. }) => Some(
-                old.contains_key(keys[si].as_slice())
-                    || state.resolve(key).is_none()
-                    || own.contains(&bald_pe_incr_state::state::name_key(key)),
-            ),
-            _ => Some(true),
-        };
-    }
-    for _ in 0..n {
-        let mut progress = false;
-        for si in 0..n {
-            if let Some(Comdat::Associative { parent }) = roles[si]
-                && keep[si].is_none()
-                && !skipped(object, si)
-                && let Some(parent) = keep[parent.index()]
-            {
-                keep[si] = Some(parent);
-                progress = true;
-            }
-        }
-        if !progress {
-            break;
-        }
-    }
-    keep
 }
 
 /// A weak alias of the object's for a name another object's archive member
@@ -290,7 +230,16 @@ pub fn place(
     }) {
         return Err(format!("{} has a COMDAT selected by its contents", object.name).into());
     }
-    let keep = selection(object, &roles, &keys, &old, &own, state);
+    let keep = bald_pe_incr_select::selection(object, &roles, &keys, &old, &own, state)?;
+    if bald_pe_incr_refs::policy::discarded_comdats_digest(
+        object,
+        &roles,
+        |si| keep[si] == Some(false),
+        |_| true,
+    ) != state.objects[oi].discarded_comdats
+    {
+        return Err(format!("{} changes discarded COMDAT definitions", object.name).into());
+    }
     let jump_len = state.jump_len();
     let spare = state.spare_initializers();
     let mut spare_used = state.spare_used;
@@ -650,18 +599,19 @@ pub fn place(
         }
     }
     if !retained.is_empty()
-        && detail.sections.iter().any(|slot| {
-            let base = state.outputs[slot.out as usize].rva + slot.off;
-            let at = state.code.retained.partition_point(|&rva| rva < base);
-            state
-                .code
-                .retained
-                .get(at)
-                .is_some_and(|&rva| rva - base < slot.capacity)
-        })
+        && (state.code.data_objects.binary_search(&(oi as u64)).is_ok()
+            || detail.sections.iter().any(|slot| {
+                let base = state.outputs[slot.out as usize].rva + slot.off;
+                let at = state.code.retained.partition_point(|&rva| rva < base);
+                state
+                    .code
+                    .retained
+                    .get(at)
+                    .is_some_and(|&rva| rva - base < slot.capacity)
+            }))
     {
         return Err(format!(
-            "{} retains a COMDAT with private code dependencies",
+            "{} retains a COMDAT with private contribution dependencies",
             object.name
         )
         .into());

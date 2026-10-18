@@ -70,6 +70,8 @@ impl GlobalState {
     /// A retained relocation uses a nonzero displacement from this address.
     /// Its code must remain here: an entry thunk cannot preserve that offset.
     pub const INTERIOR: u8 = 16;
+    /// Storage allocated for tentative input definitions.
+    pub const COMMON: u8 = 32;
 }
 
 /// A name bound to a dylib, with the image's slots for it (0 for none).
@@ -87,6 +89,8 @@ pub struct ImportState {
 /// An input object, by its name in the link (`path` or `archive(member)`).
 pub struct ObjectState {
     pub name: String,
+    /// Active common declarations, whose allocation a patch cannot rebuild.
+    pub commons: u64,
     pub atoms: Vec<AtomState>,
     /// The globals and imports it refers to and does not define, by name.
     pub refs: Vec<String>,
@@ -117,7 +121,7 @@ pub struct AtomState {
     pub shared: bool,
 }
 
-const MAGIC: &[u8; 8] = b"BMOINC19";
+const MAGIC: &[u8; 8] = b"BMOINC21";
 /// The XXH3-128 of everything before it ends the file.
 const CHECKSUM: usize = 16;
 const HEADER: usize = 8 + 16 + 24 + 16 * (TABLES + 1);
@@ -125,7 +129,7 @@ const SECTION: usize = 72;
 const GLOBAL: usize = 40;
 const IMPORT: usize = 64;
 const LOCAL_GOT: usize = 16;
-const OBJECT: usize = 56;
+const OBJECT: usize = 64;
 const ATOM: usize = 40;
 const REF: usize = 4;
 const DEF: usize = 4;
@@ -307,6 +311,7 @@ impl IncrState {
             );
             objects.extend_from_slice(&(object.selector_refs.len() as u32).to_le_bytes());
             selectors.extend_from_slice(object.selector_refs.encoded());
+            objects.extend_from_slice(&object.commons.to_le_bytes());
             for atom in &object.atoms {
                 for value in [atom.key, atom.addr, atom.size, atom.slot] {
                     atoms.extend_from_slice(&value.to_le_bytes());
@@ -747,8 +752,11 @@ impl<'a> StateView<'a> {
         self.tables[4].1
     }
 
-    /// Object `index`'s name; empty for one the state does not hold, an
-    /// object a patch adds.
+    /// The active common-allocation declarations this object held.
+    pub fn object_commons(&self, index: usize) -> u64 {
+        u64_at(self.record(4, OBJECT, index), 56)
+    }
+    /// Object `index`'s name; empty for an object a patch adds.
     pub fn object_name(&self, index: usize) -> &'a str {
         if index >= self.object_count() {
             return "";

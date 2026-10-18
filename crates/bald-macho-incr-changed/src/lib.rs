@@ -217,6 +217,11 @@ pub fn changed_objects(
             file.members.iter().map(|member| member.name.as_str()),
             now_names.iter().map(String::as_str),
         );
+        // Matching by name permits additions/removals and rustc renames,
+        // but cannot prove a new order's lazy or weak-definition winners.
+        if !pairs.iter().flatten().is_sorted_by(|a, b| a < b) {
+            return Err("a changed archive's retained members were reordered".into());
+        }
         let mut matched = vec![false; file.members.len()];
         let hashes: Vec<u64> = {
             use rayon::prelude::*;
@@ -256,6 +261,11 @@ pub fn changed_objects(
                 if let Some(name) = defines.iter().find(|name| state.import(name).is_some()) {
                     return Err(format!(
                         "an archive's new member defines {name}, which the image imports"
+                    ));
+                }
+                if let Some(name) = defines.iter().find(|name| state.global(name).is_some()) {
+                    return Err(format!(
+                        "an archive's new member defines {name}, which the image defines"
                     ));
                 }
                 let all_linked = !(file.members.iter())

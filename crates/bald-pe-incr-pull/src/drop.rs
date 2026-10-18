@@ -6,7 +6,8 @@
 use bald_coff::CoffObject;
 use bald_pe_incr_model::{FIXED_RUN, Resolved};
 use bald_pe_incr_refs::policy::fixed_position;
-use bald_pe_incr_state::state::{PATCHED, State, name_key, refers};
+use bald_pe_incr_refs::policy::refers;
+use bald_pe_incr_state::state::{PATCHED, State, name_key};
 use rustc_hash::FxHashSet;
 
 /// Why the patch must link in full: a name only the patch's objects

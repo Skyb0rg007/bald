@@ -58,6 +58,8 @@ pub struct ObjectState {
     pub digest: [u8; 16],
     /// Fixed bindings and directives that placement cannot update.
     pub invariants: u64,
+    /// Rejected COMDAT definitions whose selection must stay unchanged.
+    pub discarded_comdats: u64,
     pub has_directives: bool,
     pub section_flags: bald_pe_incr_refs::policy::SectionFlags,
     /// Only for hot objects: a patch may lay these out again.

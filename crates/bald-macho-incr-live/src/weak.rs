@@ -45,10 +45,7 @@ pub fn hidden_copy(symbol: &bald_macho_types::Nlist64) -> bool {
 pub fn weak_copies<'a>(object: &'a MachoObject<'_>) -> impl Iterator<Item = (usize, bool)> + 'a {
     (object.symbols.iter().enumerate())
         .filter(|(_, symbol)| {
-            !symbol.is_stab()
-                && symbol.is_ext()
-                && (symbol.is_defined_sect() || symbol.is_absolute())
-                && symbol.is_weak_def()
+            !symbol.is_stab() && symbol.is_ext() && symbol.is_defined_sect() && symbol.is_weak_def()
         })
         .map(|(index, symbol)| (index, hidden_copy(symbol)))
 }
@@ -112,11 +109,13 @@ impl Copies {
 /// recorded index, its place in link order; `replaced` the recorded
 /// objects the patch replaces, changed or gone; `global_of` the image's
 /// definition of a name; `outside` the copies of it the rest hold.
+#[expect(clippy::too_many_arguments)]
 pub fn choose_weak<'state>(
     objects: &[MachoObject<'static>],
     copies: FxHashMap<NameId, Vec<(usize, usize)>>,
     strong: &FxHashMap<NameId, Def>,
     old: &[usize],
+    state: &StateView<'_>,
     replaced: &FxHashSet<u32>,
     global_of: &dyn Fn(NameId) -> Option<Global<'state>>,
     outside: &dyn Fn(NameId) -> Outside,
@@ -135,9 +134,27 @@ pub fn choose_weak<'state>(
         } else {
             match global_of(name) {
                 // A copy no changed object holds won, and is in the image.
-                Some(global) if !replaced.contains(&global.definer) && global.addr != 0 => {
+                Some(global)
+                    if !replaced.contains(&global.definer)
+                        && (global.addr != 0 || global.flags & GlobalState::ABSOLUTE != 0) =>
+                {
                     if global.definer == u32::MAX {
                         return Err(format!("{} is weak and linker-made", global.name));
+                    }
+                    // A new earlier weak copy can replace this winner. Added
+                    // objects have appended state indices, not link-order ranks.
+                    // A previously added archive member can acquire a copy later.
+                    if global.flags & GlobalState::WEAK != 0
+                        && copies.iter().any(|&(object, _)| {
+                            old[object] < global.definer as usize
+                                || old[object] >= state.object_count()
+                                || (state.object_name(old[object]).contains('(')
+                                    && !state.weak_copies(old[object]).any(|(index, _)| {
+                                        state.global_at(index).name == global.name
+                                    }))
+                        })
+                    {
+                        return Err(format!("another copy of weak {} may win", global.name));
                     }
                     // Its symbol and export are the image's, which a patch
                     // leaves be.
@@ -148,9 +165,12 @@ pub fn choose_weak<'state>(
                             if visible { "visible" } else { "hidden" }
                         ));
                     }
-                    choice
-                        .globals
-                        .push((name, Def::Common { addr: global.addr }));
+                    let def = if global.flags & GlobalState::ABSOLUTE != 0 {
+                        Def::Absolute { value: global.addr }
+                    } else {
+                        Def::Common { addr: global.addr }
+                    };
+                    choice.globals.push((name, def));
                     None
                 }
                 // A changed object's copy won. Another changed object's

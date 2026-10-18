@@ -278,6 +278,12 @@ fn record_inner(inputs: &Inputs<'_, '_>) -> State {
             name: object.name.clone(),
             digest: inputs.digests[oi],
             invariants: bald_pe_incr_refs::policy::invariants_digest(object),
+            discarded_comdats: bald_pe_incr_refs::policy::discarded_comdats_digest(
+                object,
+                &p.comdats[oi],
+                |si| p.placements[oi][si].dropped && !p.placements[oi][si].collected,
+                |name| inputs.definitions.contains_key(name),
+            ),
             has_directives: (0..object.sections.len())
                 .any(|si| object.section_name_at(si) == b".drectve"),
             section_flags: bald_pe_incr_refs::policy::section_flags(
@@ -409,7 +415,7 @@ fn referenced(inputs: &Inputs<'_, '_>) -> Vec<(u64, u32)> {
             let mut keys: Vec<(u64, u32)> = object
                 .symbols
                 .iter()
-                .filter(|s| bald_pe_incr_state::state::refers(object, s))
+                .filter(|s| bald_pe_incr_refs::policy::refers(object, s))
                 .map(|s| (fx(object.symbol_name(s)), oi as u32))
                 .collect();
             keys.sort_unstable();

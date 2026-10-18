@@ -168,9 +168,8 @@ impl IcfMode {
     }
 }
 
-/// An archive's path, imports-and-bitcode digest, and symbol index as
-/// (member key, digest of the names it defines), as a re-placing patch
-/// records it.
+/// An archive's path, imports/bitcode/provider-order digest, and symbol index
+/// as (member key, digest of the names it defines), in archive member order.
 pub type ArchiveIndex = (String, [u8; 16], Vec<(u64, u64)>);
 
 /// An import a re-placing patch may add: the DLL, the name to import (by

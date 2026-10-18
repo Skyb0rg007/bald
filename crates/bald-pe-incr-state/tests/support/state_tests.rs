@@ -11,6 +11,7 @@ fn fixture() -> State {
         code: bald_pe_incr_refs::CodeReferences {
             entry: vec![0x1234, 0x5678],
             retained: vec![0x9876],
+            data_objects: vec![0],
         },
         image_hash: [7; 16],
         outputs: vec![OutputState {
@@ -50,6 +51,7 @@ fn fixture() -> State {
                 name: "a.lib(m.obj)".into(),
                 digest: [2; 16],
                 invariants: 0x1234,
+                discarded_comdats: 0x5678,
                 has_directives: true,
                 section_flags: bald_pe_incr_refs::policy::section_flags(
                     [(0, 0x6000_0020), (1, 0xc000_0040)].into_iter(),
@@ -75,6 +77,7 @@ fn fixture() -> State {
                 name: "b.obj".into(),
                 digest: [3; 16],
                 invariants: 0,
+                discarded_comdats: 0,
                 has_directives: false,
                 section_flags: Default::default(),
                 detail: None,
@@ -114,9 +117,13 @@ fn fixture() -> State {
 fn state_round_trips() {
     let state = fixture();
     let encoded = state.encode();
+    let mut old_format = encoded.clone();
+    old_format[..8].copy_from_slice(b"BPEINCRK");
+    assert!(State::decode(&old_format).is_none());
     let mut decoded = State::decode(&encoded).unwrap();
     assert_eq!(decoded.encode(), encoded);
     assert_eq!(decoded.code, state.code);
+    assert_eq!(decoded.objects[0].discarded_comdats, 0x5678);
     assert_eq!(decoded.resolve(b"missing"), None,);
     // A patch's tail, spliced over the old one, decodes to its state.
     decoded.add(name_key(b"new"), Resolved::Address(0x40));

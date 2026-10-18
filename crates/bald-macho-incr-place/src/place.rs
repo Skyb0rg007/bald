@@ -147,6 +147,7 @@ pub fn prepare(
     // ones an archive lost, whose slots and names it takes over too.
     let old_all: Vec<usize> = old.iter().chain(removed).copied().collect();
     let old_set: FxHashSet<u32> = old_all.iter().map(|&index| index as u32).collect();
+    bald_macho_incr_refs::commons::check(state, &objects, &old, removed).map_err(Refusal::from)?;
     // The globals some object that did not change refers to: those keep
     // their definition and address. Each global counts the objects that
     // refer to it, the changed ones' old selves among them.
@@ -258,6 +259,7 @@ pub fn prepare(
         weak_copies,
         &globals,
         &old,
+        state,
         &old_set,
         &global_of,
         &|name| {
@@ -271,17 +273,27 @@ pub fn prepare(
         .keys()
         .filter_map(|&name| global_index(name))
         .collect();
-    // Other objects hold an absolute value where they use it, not an
-    // address a thunk could keep.
-    for (&name, def) in &globals {
-        if let (Def::Absolute { value }, Some(index)) = (def, global_index(name)) {
-            let global = state.global_at(index);
-            if global.flags & GlobalState::ABSOLUTE != 0 && global.addr != *value && used(index) {
-                return fail(format!(
-                    "{} changes its absolute value, which other objects use",
-                    global.name
-                ));
-            }
+    let local_got: FxHashMap<&str, u64> = state.local_got().collect();
+    // Retained consumers embed both the value and whether dyld slides it.
+    // Even equal numeric values need different fixups when binding kind changes.
+    for (&name, &def) in &globals {
+        let Some(index) = global_index(name) else {
+            continue;
+        };
+        let global = state.global_at(index);
+        let was_absolute = global.flags & GlobalState::ABSOLUTE != 0;
+        let changed = match def {
+            Def::Absolute { value } => !was_absolute || global.addr != value,
+            Def::Section { .. } => was_absolute,
+            Def::Common { .. } => false,
+        };
+        if changed
+            && (used(index) || local_got.contains_key(global.name) || linker_held(global.name))
+        {
+            return fail(format!(
+                "{} changes its absolute binding, which retained consumers use",
+                global.name
+            ));
         }
     }
     for index in old_all.iter().flat_map(|&object| state.defines(object)) {
@@ -299,7 +311,6 @@ pub fn prepare(
     let mut imports = Imports::default();
     let mut import_ordinal = FxHashMap::default();
     let mut weak_imports = FxHashSet::default();
-    let local_got: FxHashMap<&str, u64> = state.local_got().collect();
     for (object_index, object) in objects.iter().enumerate() {
         for (symbol_index, symbol) in object.symbols.iter().enumerate() {
             if symbol.is_stab() || !symbol.is_ext() || symbol.is_defined_sect() {
@@ -650,6 +661,17 @@ pub fn prepare(
             .get(AtomId::from_indices_unchecked(oi, si))
             .is_some()
     });
+    for &name in &interior {
+        if let Some(global) = global_of(name)
+            && global.flags & GlobalState::THUNK != 0
+            && !matches!(globals.get(&name), Some(Def::Section { .. }))
+        {
+            return fail(format!(
+                "{} gains a displaced reference to its entry thunk",
+                global.name
+            ));
+        }
+    }
     let mut thunks = Vec::new();
     let mut body_users = FxHashSet::default();
     let mut implicit = vec![None; objects.len()];
