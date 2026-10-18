@@ -37,6 +37,7 @@ from fuzz_support import (
     make_runner,
     make_success_checker,
     run_cases,
+    sectioned_arrays,
     write_text as write,
 )
 
@@ -63,17 +64,6 @@ require_success = make_success_checker(Finding, HarnessError)
 
 def align_up(value, alignment):
     return (value + alignment - 1) // alignment * alignment
-
-
-def chunk_source(chunks):
-    lines = []
-    for chunk in chunks:
-        values = ", ".join(str(v) for v in chunk["values"])
-        lines.append(
-            f'__attribute__((section("{chunk["section"]}"), aligned({chunk["align"]}))) '
-            f'int {chunk["name"]}[{len(chunk["values"])}] = {{ {values} }};'
-        )
-    return "\n".join(lines) + "\n"
 
 
 def program_source(groups, chunks, discarded):
@@ -183,7 +173,7 @@ def generate(case, rng):
             offset += 4 * len(member["values"])
         group["span"] = offset
 
-    write(case / "chunks.c", chunk_source(chunks))
+    write(case / "chunks.c", sectioned_arrays(chunks))
     write(case / "main.c", program_source(groups, chunks, discarded))
     write(
         case / "layout.ld",
