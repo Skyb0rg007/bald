@@ -7,6 +7,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from elf_drift_fixture import ENTRY, HELPER, SCRIPT, options, source
 
 BINARY=str(Path(sys.argv.pop(1)).resolve())
 CONTROL=str(Path(sys.argv.pop(1)).resolve())
@@ -29,53 +30,15 @@ class DriftProofs(unittest.TestCase):
                 self.assertEqual(result.returncode,0,result.stderr.decode());return result.stderr.decode()
             def asm(name,text):
                 (d/(name+'.s')).write_text(text);run(['clang','-c',name+'.s','-o',name+'.o'])
-            asm('entry','.text\n.globl _start\n_start:call foo\nmovl %eax,%edi\ncall helper\nmovl $60,%eax\nsyscall\n')
-            asm('z','.text\n.globl helper\n.type helper,@function\nhelper:xorl %eax,%eax\nret\n.size helper,.-helper\n')
-            debug='''.section .debug_abbrev,"",@progbits
-.byte 1,0x11,1,0x25,8,0x11,1,0x12,6,0,0
-.byte 2,0x2e,0,3,8,0x11,1,0x12,6,0,0,0
-.section .debug_info,"",@progbits
-.Linfo:
-.long .Lend-.Lunit
-.Lunit:.short 4
-.long 0
-.byte 8,1
-.rept 512
-.ascii "repeat-producer!"
-.endr
-.byte 0
-.quad foo
-.long .Lfend-foo
-.Ldie:
-.byte 2
-.asciz "NAMEHERE"
-.quad foo
-.long .Lfend-foo
-.byte 0
-.Lend:
-.section .debug_gnu_pubnames,"",@progbits
-.long .Lpubend-.Lpub
-.Lpub:.short 2
-.long .Linfo
-.long .Lend-.Linfo
-.long .Ldie-.Linfo
-.byte 0x30
-.asciz "NAMEHERE"
-.long 0
-.Lpubend:
-'''
-            if kind=='script-gdb':
-                debug=debug.replace('.debug_info,','.debug_custom_info,').replace('.debug_gnu_pubnames,','.debug_custom_pubs,')
-                (d/'map.ld').write_text('SECTIONS { .text 0x401000 : { *(.text) } .data 0x402000 : { *(.data) } .debug_abbrev 0 : { *(.debug_abbrev) } .debug_info 0 : { lib.a:a.o(.debug_custom_info) } .debug_gnu_pubnames 0 : { lib.a:a.o(.debug_custom_pubs) } }')
+            asm('entry',ENTRY)
+            asm('z',HELPER)
+            if kind=='script-gdb':(d/'map.ld').write_text(SCRIPT)
             flags=['--no-fork','--threads=1','--stats','--incremental','entry.o','lib.a']
-            if kind in ['gdb','compressed','code-rule']:flags+=['--gdb-index'] if kind=='gdb' else ['--compress-debug-sections=zlib'] if kind=='compressed' else ['--compress-sections=.debug_info=zlib']
-            if kind=='script-gdb':flags+=['--gdb-index','-T','map.ld']
-            if kind=='data-icf':flags+=['--icf=all']
+            flags+=options(kind)
             for step in range(3):
                 name=['original','modified','original'][step] if kind in ['gdb','compressed','script-gdb'] else 'original'
                 value=42+step if kind in ['data-icf','code-rule'] else 42
-                body='movl value(%rip),%eax\nret' if kind=='data-icf' else f'movl ${value},%eax\nret'
-                asm('a',f'.text\n.globl foo\n.type foo,@function\nfoo:{body}\n.Lfend:\n.size foo,.-foo\n.data\n.globl value\n.type value,@object\nvalue:.long {value}\n.size value,4\n'+debug.replace('NAMEHERE',name))
+                asm('a',source(kind,name,value))
                 run(['llvm-ar','rcsD','lib.a','a.o','z.o'])
                 log=run([BINARY,*flags,'-o','out'])
                 run([CONTROL,*flags,'-o','scratch/control'],True)
@@ -90,6 +53,21 @@ class DriftProofs(unittest.TestCase):
                 self.assertEqual(actual,expected,(kind,step,log))
                 if step and kind in ['data-icf','code-rule']:self.assertIn('patch-link:',log,log)
                 self.assertIn('null-link:',run([BINARY,*flags,'-o','out']))
+
+    def test_partial_compression_preserves_sections_on_both_sides(self):
+        with tempfile.TemporaryDirectory(prefix='bald-partial-compression-') as directory:
+            d=Path(directory)
+            for step in range(3):
+                # Place both allocated contributions after debug in the input,
+                # forcing the compressor to move their physical file offsets.
+                (d/'a.s').write_text('.section .aa_before,"aw",@progbits\n.quad 17\n.section .debug_info,"",@progbits\n.rept 4096\n.byte 1\n.endr\n.text\n.globl foo\nfoo: mov $'+str(42+step)+', %eax\nret\n.section .zz_after,"aw",@progbits\n.quad '+str(90+step)+'\n')
+                subprocess.run(['clang','-c',str(d/'a.s'),'-o',str(d/'a.o')],check=True,capture_output=True)
+                flags=['--no-fork','--threads=1','--stats','--incremental','-r','--compress-debug-sections=zlib','a.o']
+                for binary,out,cache in [(BINARY,'out',str(d/'cache')),(CONTROL,'fresh','0')]:
+                    result=subprocess.run([binary,*flags,'-o',out],cwd=d,env=dict(os.environ,BALD_CACHE=cache,RAYON_NUM_THREADS='1'),capture_output=True)
+                    self.assertEqual(result.returncode,0,result.stderr.decode())
+                for name in ['.text','.aa_before','.zz_after','.debug_info','.symtab']:
+                    self.assertEqual(section(d/'out',name),section(d/'fresh',name),(step,name))
 
     def test_archive_member_file_selectors_preserve_gdb_output_dependencies(self):self.exercise('script-gdb')
     def test_debug_changes_in_an_earlier_archive_member_rebuild_gdb_index(self):self.exercise('gdb')

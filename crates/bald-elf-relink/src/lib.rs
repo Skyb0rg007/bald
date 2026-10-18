@@ -148,7 +148,8 @@ fn prove(cache: input_cache::CacheRead<'_>, args: &LinkArgs<'_, '_>) -> FastVerd
                     .iter()
                     .any(|file| file.facts.non_alloc_content()))
                 || (args.elf.layout.compress_debug != DebugCompress::None
-                    && plan.output.changes_debug_sections()) =>
+                    && (args.elf.output_kind.is_relocatable()
+                        || plan.output.changes_debug_sections())) =>
         {
             FastVerdict::Full(FastRelinkMiss::CompressedOutputChanged)
         }
