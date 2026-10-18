@@ -77,3 +77,23 @@ pub struct ObjectDetail {
     /// empty without a PDB.
     pub pdb_state: Vec<u8>,
 }
+
+/// Reserve the common serialized tail from contribution counts, without
+/// walking or copying section keys. Unusual long keys can grow it normally.
+pub fn tail_hint(objects: &[ObjectState]) -> usize {
+    512 + objects
+        .iter()
+        .map(|object| {
+            128 + object.name.len()
+                + object.section_flags.as_slice().len() * 8
+                + object
+                    .detail
+                    .as_ref()
+                    .map_or(object.ranges.len() * 24, |detail| {
+                        detail.sections.len() * 64
+                            + detail.pinned.len() * 32
+                            + detail.pdb_state.len()
+                    })
+        })
+        .sum::<usize>()
+}

@@ -16,11 +16,18 @@ use payload::{Artifact, capture, decode, encode};
 /// A verified generation and its optional, sealed map replay bytes.
 pub struct Proof {
     empty: bool,
+    sealed: bool,
     sides: SideOutputs,
     maps: Vec<(PathBuf, Artifact)>,
     rewrite_maps: bool,
     restore: Vec<PathBuf>,
     args_hash: u64,
+}
+pub enum Update {
+    /// Neither image bytes nor input paths changed.
+    Null,
+    Image,
+    Pdb,
 }
 impl Proof {
     /// Non-map edits invalidate reuse; missing artifacts and changed maps
@@ -30,6 +37,7 @@ impl Proof {
         if requested.is_empty() {
             return Some(Self {
                 empty: true,
+                sealed: true,
                 sides: SideOutputs::read(&[])?,
                 maps: Vec::new(),
                 rewrite_maps: false,
@@ -42,6 +50,7 @@ impl Proof {
         let old = read_bounded(&proof_path(cache)?, 1 << 20)?;
         let paths: Vec<&Path> = requested.iter().map(PathBuf::as_path).collect();
         let intact = old == sides.proof();
+        let mut sealed = false;
         let maps = if let Some(data) = bald_relink_artifact::load(cache).and_then(|bytes| {
             decode(&bytes, &paths, args_hash, cache.cache_path()?, |path| {
                 request.map_files().contains(&path)
@@ -49,6 +58,7 @@ impl Proof {
                         .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
             })
         }) {
+            sealed = true;
             data
         } else if intact {
             let captured = capture(&requested, cache.cache_path()?).unwrap_or_default();
@@ -76,6 +86,7 @@ impl Proof {
         let restore = allowed.into_iter().map(Path::to_path_buf).collect();
         Some(Self {
             empty: false,
+            sealed,
             sides,
             maps,
             rewrite_maps: !intact,
@@ -110,9 +121,11 @@ impl Proof {
         mut self,
         cache: CacheRead<'_>,
         request: &LinkRequest<'_, '_>,
-        pdb: bool,
+        update: Update,
     ) -> bool {
-        if self.empty {
+        // A proven null link leaves the payload's content manifest and image
+        // digest unchanged. Retain that exact seal; only repairs need a write.
+        if self.empty || matches!(update, Update::Null) && self.sealed && !self.rewrite_maps {
             return true;
         }
         let mut valid = true;
@@ -127,7 +140,9 @@ impl Proof {
                     .is_some_and(|data| self.sides.refresh_bytes(path, data));
             }
         }
-        if pdb && let Some(path) = &request.options.pdb {
+        if matches!(update, Update::Pdb)
+            && let Some(path) = &request.options.pdb
+        {
             valid &= self.sides.refresh(path);
             // A PDB patch changed the replay generation too. Never seal old
             // PDB bytes under the newly patched image's identity.

@@ -570,8 +570,11 @@ impl<'proof> State<'proof> {
     }
 
     fn encode_rest(&self) -> Vec<u8> {
-        let mut out =
-            Vec::with_capacity(bald_pe_incr_refs::policy::tail_capacity(self.rest_capacity));
+        let mut out = Vec::with_capacity(if self.rest_capacity == 0 {
+            bald_pe_incr_model::tail_hint(&self.objects)
+        } else {
+            bald_pe_incr_refs::policy::tail_capacity(self.rest_capacity)
+        });
         put(&mut out, usize::from(self.machine));
         put(&mut out, self.image_base as usize);
         out.extend_from_slice(&self.image_hash);

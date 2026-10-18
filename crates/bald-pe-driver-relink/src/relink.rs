@@ -6,7 +6,7 @@ use bald_input_load::InputContext;
 use bald_output_retain::side::{read_bounded, save_bytes};
 use bald_pe_driver_types::LinkRequest;
 use bald_pe_incr_files::{STATE_LIMIT, grow_reserve, mark_hot, patch_path, state_path, uses_paths};
-use bald_pe_relink_artifact::Proof;
+use bald_pe_relink_artifact::{Proof, Update};
 use std::path::{Path, PathBuf};
 
 const PDB_KEPT: &str = ".pdb-output";
@@ -99,6 +99,11 @@ pub fn try_relink(
         context.record_cached_dependencies();
     }
     let relinked = !matches!(verdict, FastVerdict::Full(_));
+    let update = if matches!(&verdict, FastVerdict::Null(plan) if plan.rename.is_none()) {
+        Update::Null
+    } else {
+        Update::Image
+    };
     let mut result = bald_fast_relink::complete_fast_relink(
         cache,
         verdict,
@@ -113,7 +118,7 @@ pub fn try_relink(
             .and_then(|()| request.output_transaction.publish());
         if let Err(error) = replay {
             result = Some(Err(error));
-        } else if !proof.finish(cache.read(), request, false) {
+        } else if !proof.finish(cache.read(), request, update) {
             veto_null(context.cache_recorder());
         }
     }
@@ -833,7 +838,15 @@ fn commit(
             valid &= write_all_at(&cache_file, bytes, *at as u64).is_ok();
         }
         valid &= bald_fast_relink_commit::reseal_notes(&cache_file);
-        valid &= side_outputs.finish(c.cache.read(), request, c.pdb.is_some());
+        valid &= side_outputs.finish(
+            c.cache.read(),
+            request,
+            if c.pdb.is_some() {
+                Update::Pdb
+            } else {
+                Update::Image
+            },
+        );
         timer.phase("pe-patch-proof");
         if valid && let Some((md, id)) = stat_path(request.output) {
             let revision = CacheHeader::code_root_patch(c.revision);

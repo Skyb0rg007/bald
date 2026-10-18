@@ -41,7 +41,12 @@ impl Rows<'static> {
     }
     pub fn sorted(values: &[u32]) -> Self {
         debug_assert!(values.is_sorted());
-        let mut bytes = Vec::with_capacity(values.len());
+        if values.is_empty() {
+            return Self::empty();
+        }
+        // A contiguous run uses one byte per delta; its first RVA can
+        // require four additional bytes. Avoid growing at the final row.
+        let mut bytes = Vec::with_capacity(values.len() + 4);
         let mut last = 0;
         for &value in values {
             put(&mut bytes, value - last);
@@ -117,8 +122,7 @@ impl Proof<'static> {
     /// Owners are already ordered by the full link's metadata traversal.
     /// Counts come from its existing sorted, pre-deduplication target pass.
     pub fn record(owners: [&[(u32, u32)]; 5], counts: [&[(u32, u32)]; 5]) -> Self {
-        let mut bytes = MAGIC.to_vec();
-        for kind in 0..5 {
+        let tables: [Vec<u8>; 5] = std::array::from_fn(|kind| {
             assert!(owners[kind].windows(2).all(|w| w[0].0 <= w[1].0));
             assert!(counts[kind].windows(2).all(|w| w[0].0 < w[1].0));
             let mut owner_dir = Vec::new();
@@ -164,7 +168,13 @@ impl Proof<'static> {
                     duplicates.extend_from_slice(&count.to_le_bytes());
                 }
             }
-            let mut table = Vec::new();
+            let mut table = Vec::with_capacity(
+                48 + owner_dir.len()
+                    + block_dir.len()
+                    + duplicates.len()
+                    + data.len()
+                    + owner_data.len(),
+            );
             table.extend_from_slice(&(owner_dir.len() as u32 / OWNER as u32).to_le_bytes());
             table.extend_from_slice(
                 &u32::try_from(counts[kind].len())
@@ -174,6 +184,12 @@ impl Proof<'static> {
             for piece in [&owner_dir, &block_dir, &duplicates, &data, &owner_data] {
                 write_blob(&mut table, piece);
             }
+            table
+        });
+        let mut bytes =
+            Vec::with_capacity(8 + tables.iter().map(|table| 8 + table.len()).sum::<usize>());
+        bytes.extend_from_slice(MAGIC);
+        for table in tables {
             write_blob(&mut bytes, &table);
         }
         Self(Bytes::Shared(bytes.into()))
