@@ -59,6 +59,9 @@ pub fn changed_objects<'d, D: AsRef<[u8]>>(
                     let (members, selection) = new_selection
                         .and_then(|new| index_changes(new, rest, index))
                         .ok_or_else(|| format!("{path} may now select different members"))?;
+                    if !preserves_imports(state, at, &archive, &members) {
+                        return Err(format!("{path} changes a retained import provider").into());
+                    }
                     reindexed.push((path.as_str(), members));
                     updates.push((at, new_digest.unwrap_or([0; 16]), Some(selection)));
                 }
@@ -192,6 +195,51 @@ pub fn changed_objects<'d, D: AsRef<[u8]>>(
 fn is_member(name: &str, archive: &str) -> bool {
     name.strip_prefix(archive)
         .is_some_and(|member| member.starts_with('('))
+}
+
+/// Import offers live in the fixed state, beyond the indexes a patch updates.
+/// A new earlier native provider must retire that offer before a future patch
+/// can use it. Ordinary body edits never need this index-only proof.
+fn preserves_imports(
+    state: &State,
+    input: usize,
+    archive: &bald_coff_archive::Archive<'_>,
+    changed: &rustc_hash::FxHashSet<u64>,
+) -> bool {
+    if state.importable.names.is_empty() {
+        return true;
+    }
+    // Unchanged members already passed the full link's provider proof. Limit
+    // name hashing and import-table lookups to the changed native providers.
+    let affected: rustc_hash::FxHashSet<u64> = archive
+        .members
+        .iter()
+        .zip(&archive.names)
+        .filter(|((_, member), name)| {
+            !matches!(member, bald_coff_archive::Member::Import(_))
+                && changed.contains(&bald_pe_incr_archive::member_key(name))
+        })
+        .map(|((offset, _), _)| *offset)
+        .collect();
+    for &(name, _) in archive
+        .index
+        .iter()
+        .filter(|(_, offset)| affected.contains(offset))
+    {
+        let key = bald_pe_incr_state::state::name_key(name);
+        let Ok(at) = state.importable.names.binary_search_by_key(&key, |e| e.0) else {
+            continue;
+        };
+        let spec = &state.importable.specs[(state.importable.names[at].1 >> 1) as usize];
+        if state.archives[..input]
+            .iter()
+            .any(|(path, _)| *path == spec.library)
+        {
+            continue;
+        }
+        return false;
+    }
+    true
 }
 
 /// The members whose index entries differ from the recorded ones, if the

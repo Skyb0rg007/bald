@@ -194,17 +194,10 @@ pub fn names<S: AsRef<str> + Sync>(
         return names_fresh(output, opts, maps, literal, pool);
     };
     let mut key = bald_relink_reuse::Key::default();
-    key.bytes(b"wasm-names-v1");
+    key.bytes(b"wasm-names-v2");
     key.word(u64::from(opts.keep_metadata("name")));
     key.word(u64::from(opts.demangle));
-    key.bytes(opts.soname.as_deref().unwrap_or_default().as_bytes());
-    key.bytes(
-        opts.output
-            .file_name()
-            .and_then(|name| name.to_str())
-            .unwrap_or_default()
-            .as_bytes(),
-    );
+    key.bytes(module_name(opts).as_bytes());
     key.word(maps.len() as u64);
     for (kind, names) in maps {
         key.word(*kind as u64);
@@ -227,6 +220,15 @@ pub fn names<S: AsRef<str> + Sync>(
     output.extend_from_slice(&bytes);
 }
 
+fn module_name(opts: &crate::Options) -> &str {
+    opts.soname.as_deref().unwrap_or_else(|| {
+        opts.output
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or("")
+    })
+}
+
 fn names_fresh<S: AsRef<str> + Sync>(
     output: &mut Vec<u8>,
     opts: &crate::Options,
@@ -240,13 +242,7 @@ fn names_fresh<S: AsRef<str> + Sync>(
     let mut body = Vec::new();
     name(&mut body, "name");
     let mut entries = Vec::new();
-    let module = opts.soname.as_deref().unwrap_or_else(|| {
-        opts.output
-            .file_name()
-            .and_then(|s| s.to_str())
-            .unwrap_or("")
-    });
-    name(&mut entries, module);
+    name(&mut entries, module_name(opts));
     body.push(0);
     blob(&mut body, &entries);
     for (kind, names) in maps {

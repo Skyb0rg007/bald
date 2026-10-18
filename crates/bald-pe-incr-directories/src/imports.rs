@@ -9,6 +9,7 @@ use bald_pe_incr_place::place::Layout;
 use bald_pe_incr_state::state::{State, name_key};
 use bald_pe_incr_tables::headers::Headers;
 use bald_pe_incr_tables::imports;
+use bald_pe_write_reloc::imports::write_import_thunk;
 
 const DIRECTORY_IMPORT: usize = 1;
 
@@ -38,22 +39,6 @@ fn take(state: &mut State, name: &[u8], len: u64, align: u64) -> Result<(usize, 
 
 fn insert(state: &mut State, name: &[u8], rva: u64) {
     state.add(name_key(name), Resolved::Address(rva));
-}
-
-/// `adrp x16, slot; ldr x16, [x16, :lo12:slot]; br x16`.
-fn arm64_thunk(rva: u64, slot: u64) -> Result<Vec<u8>, String> {
-    let pages = (slot as i64 >> 12) - (rva as i64 >> 12);
-    if !(-(1 << 20)..(1 << 20)).contains(&pages) || !slot.is_multiple_of(8) {
-        return Err("an import slot is out of a thunk's range".into());
-    }
-    let pages = pages as u32;
-    let adrp = 0x9000_0010 | (pages & 3) << 29 | ((pages >> 2) & 0x7_ffff) << 5;
-    let ldr = 0xf940_0210 | ((slot as u32 & 0xfff) / 8) << 10;
-    let br = 0xd61f_0200u32;
-    Ok([adrp, ldr, br]
-        .iter()
-        .flat_map(|w| w.to_le_bytes())
-        .collect())
 }
 
 /// Returns the names it bound, as a full link names them in the PDB's
@@ -178,44 +163,25 @@ pub fn bind(
         let (out, at) = take(state, b".text", len, 8)?;
         let o = &state.outputs[out];
         let rva = o.rva + at;
-        let jump = if state.arm64() {
-            arm64_thunk(rva, slot)?
-        } else if headers.pe32 {
+        let mut jump = vec![0xcc; len as usize];
+        if !state.arm64() && headers.pe32 {
             let address = u32::try_from(state.image_base + slot)
                 .map_err(|_| "an import address exceeds PE32")?;
-            let mut jump = vec![0xff, 0x25];
-            jump.extend_from_slice(&address.to_le_bytes());
-            jump.extend_from_slice(&[0xcc, 0xcc]);
+            jump[..2].copy_from_slice(&[0xff, 0x25]);
+            jump[2..6].copy_from_slice(&address.to_le_bytes());
             bases.push((rva + 2, 3));
-            jump
         } else {
-            let rel = i32::try_from(slot as i64 - (rva as i64 + 6))
-                .map_err(|_| "an import slot is out of a jump's range")?;
-            let mut jump = vec![0xff, 0x25];
-            jump.extend_from_slice(&rel.to_le_bytes());
-            jump.extend_from_slice(&[0xcc, 0xcc]);
-            jump
-        };
+            write_import_thunk(&mut jump, state.arm64(), rva, slot).map_err(|_| {
+                if state.arm64() {
+                    "an import slot is out of a thunk's range"
+                } else {
+                    "an import slot is out of a jump's range"
+                }
+            })?;
+        }
         image.write((o.file_off + at) as usize, &jump)?;
         insert(state, name, rva);
         bound.push((name.clone(), rva, out as u32));
     }
     Ok(bound)
-}
-
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn arm64_thunks_load_their_slot_page_relative() {
-        let words: Vec<u32> = super::arm64_thunk(0x1000, 0x3008)
-            .unwrap()
-            .as_chunks::<4>()
-            .0
-            .iter()
-            .map(|w| u32::from_le_bytes(*w))
-            .collect();
-        // adrp x16, #+2 pages; ldr x16, [x16, #8]; br x16
-        assert_eq!(words, [0xd000_0010, 0xf940_0610, 0xd61f_0200]);
-        assert!(super::arm64_thunk(0x1000, 0x3004).is_err());
-    }
 }

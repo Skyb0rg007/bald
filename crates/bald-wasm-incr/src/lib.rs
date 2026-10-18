@@ -294,14 +294,8 @@ fn patch_object(
             padded,
         )?;
     }
-    for (chunk, recorded) in object.data.iter().zip(&mut record.data) {
-        patch_chunk(
-            object,
-            chunk,
-            recorded,
-            patch.writes,
-            patch.opts.relocatable,
-        )?;
+    for (index, (chunk, recorded)) in object.data.iter().zip(&mut record.data).enumerate() {
+        patch_chunk(patch, object, index, chunk, recorded)?;
     }
     Ok(())
 }
@@ -381,7 +375,7 @@ fn patch_code(
         patch
             .fields
             .insert(output + u64::from(old), (output, u64::from(current)));
-        if patch.opts.relocatable && matches!(relocation.kind, 8 | 22) {
+        if patch.opts.relocatable && relocation.preserves_partial_field() {
             continue;
         }
         let width = Reloc::width_for(relocation.kind);
@@ -401,11 +395,11 @@ fn patch_code(
 /// output bytes: those hold what the link made of the relocation, which is
 /// unchanged.
 fn patch_chunk(
+    patch: &mut Patch<'_>,
     object: &Object<'_>,
+    index: usize,
     chunk: &bald_wasm_object::object::Chunk<'_>,
     recorded: &mut ChunkRecord,
-    writes: &mut Writes,
-    partial: bool,
 ) -> Result<(), String> {
     match recorded.place {
         Place::Dead => {}
@@ -419,15 +413,48 @@ fn patch_chunk(
         }
         Place::At(output) => {
             let bytes = chunk.bytes;
+            let ranges = windows(object, chunk, patch.opts.relocatable);
+            // A newly zero-filled BSS contribution can remove a segment and
+            // change the generated initializer and every later passive index.
+            // Test the bytes a patch would actually leave, including retained
+            // relocation fields, before accepting the old segment plan.
+            if !patch.opts.relocatable
+                && !patch.opts.emit_relocs
+                && !bytes.is_empty()
+                && !chunk.tls
+                && !object.runtime_data(index)
+                && object.data_names[index].starts_with(".bss")
+            {
+                let mut at = 0;
+                let mut zero = true;
+                for &(start, end) in &ranges {
+                    zero &= bytes[at..start].iter().all(|&b| b == 0);
+                    if !zero {
+                        break;
+                    }
+                    zero &= patch
+                        .read(output + start as u64, end - start)?
+                        .iter()
+                        .all(|&b| b == 0);
+                    at = end;
+                }
+                if zero && bytes[at..].iter().all(|&b| b == 0) {
+                    return Err("a data contribution becomes zero-fill BSS".into());
+                }
+            }
             let mut at = 0;
-            for (start, end) in windows(object, chunk, partial) {
+            for (start, end) in ranges {
                 if start > at {
-                    writes.push((output + at as u64, bytes[at..start].to_vec()));
+                    patch
+                        .writes
+                        .push((output + at as u64, bytes[at..start].to_vec()));
                 }
                 at = at.max(end);
             }
             if at < bytes.len() {
-                writes.push((output + at as u64, bytes[at..].to_vec()));
+                patch
+                    .writes
+                    .push((output + at as u64, bytes[at..].to_vec()));
             }
         }
     }

@@ -188,7 +188,7 @@ pub fn content(object: &Object<'_>, chunk: &Chunk<'_>) -> u64 {
 /// whatever the object held there.
 pub fn windows(object: &Object<'_>, chunk: &Chunk<'_>, partial: bool) -> Vec<(usize, usize)> {
     let mut windows: Vec<(usize, usize)> = (object.relocs(chunk).iter())
-        .filter(|r| !partial || !matches!(r.kind, 8 | 22))
+        .filter(|r| !partial || !r.preserves_partial_field())
         .map(|relocation| (relocation.offset, relocation.offset + relocation.width()))
         .collect();
     windows.sort_unstable();

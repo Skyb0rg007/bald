@@ -59,6 +59,7 @@ from fuzz_support import (
     make_runner,
     make_success_checker,
     run_cases,
+    semantic_tools_available,
     write_text as write,
 )
 
@@ -1101,14 +1102,7 @@ parse_args = make_argument_parser(DEFAULT_BALD, __doc__)
 
 def main():
     budget, seed, bald = parse_args(sys.argv)
-    missing = [tool for tool in ("cc", "ld", "readelf") if not shutil.which(tool)]
-    if missing:
-        print("skipping semantic dynamic fuzzing: missing " + ", ".join(missing))
-        return 0
-    if not bald.exists():
-        raise SystemExit(f"build the release binary first ({bald} missing)")
-    if os.uname().machine not in ("x86_64", "amd64"):
-        print("skipping semantic dynamic fuzzing: x86-64 execution oracle required")
+    if not semantic_tools_available("semantic dynamic", bald, ("cc", "ld", "readelf")):
         return 0
     loader = next((path for path in LOADERS if os.path.exists(path)), None)
     if loader is None:

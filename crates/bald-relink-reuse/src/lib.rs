@@ -7,7 +7,21 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use bald_relink_store::{LIMIT, Store};
-type Entries = BTreeMap<[u8; 16], Arc<[u8]>>;
+type Entries = BTreeMap<[u8; 16], Payload>;
+
+enum Payload {
+    Shared(Arc<[u8]>),
+    Owned(Arc<Vec<u8>>),
+}
+
+impl Payload {
+    fn bytes(&self) -> &[u8] {
+        match self {
+            Self::Shared(bytes) => bytes,
+            Self::Owned(bytes) => bytes,
+        }
+    }
+}
 #[inline(always)]
 fn hash(bytes: &[u8]) -> [u8; 16] {
     twox_hash::XxHash3_128::oneshot(bytes).to_le_bytes()
@@ -52,7 +66,6 @@ pub struct Session {
     engine: [u8; 16],
     previous: Store,
     next: Mutex<Entries>,
-    owned: Mutex<BTreeMap<[u8; 16], Arc<Vec<u8>>>>,
     retained: AtomicUsize,
     lookups: AtomicUsize,
     hits: AtomicUsize,
@@ -121,7 +134,6 @@ impl Session {
             engine,
             previous,
             next: Mutex::default(),
-            owned: Mutex::default(),
             retained: AtomicUsize::new(0),
             lookups: AtomicUsize::new(0),
             hits: AtomicUsize::new(0),
@@ -143,7 +155,7 @@ impl Session {
             return Ok(bytes);
         }
         let bytes: Arc<[u8]> = Arc::from(build()?);
-        self.keep(key, bytes.clone());
+        self.keep(key, Payload::Shared(bytes.clone()));
         Ok(bytes)
     }
     pub fn probe_plan(&self, phase: &'static str, key: [u8; 16]) -> Option<Arc<[u8]>> {
@@ -178,7 +190,7 @@ impl Session {
         if relocated {
             self.relocated.fetch_add(1, Ordering::Relaxed);
         }
-        self.keep(key, bytes);
+        self.keep(key, Payload::Shared(bytes));
     }
     pub fn reuse(&self, key: [u8; 16], destination: &mut [u8], relocated: bool) -> bool {
         let Some(bytes) = self.probe(key).filter(|v| v.len() == destination.len()) else {
@@ -227,32 +239,32 @@ impl Session {
         }
         self.record(key, &bytes);
     }
-    fn keep(&self, key: [u8; 16], bytes: Arc<[u8]>) {
-        if bytes.is_empty() {
+    fn keep(&self, key: [u8; 16], payload: Payload) {
+        if payload.bytes().is_empty() {
             return;
         }
         let mut next = self.next.lock().unwrap_or_else(|e| e.into_inner());
         if next.contains_key(&key) {
             return;
         }
-        let size = bytes.len().saturating_add(48);
+        let size = payload.bytes().len().saturating_add(48);
         let total = self.retained.load(Ordering::Relaxed);
         if size > LIMIT.saturating_sub(total).saturating_sub(56) {
             return;
         }
         self.retained.store(total + size, Ordering::Relaxed);
-        next.insert(key, bytes);
+        next.insert(key, payload);
     }
     pub fn record(&self, key: [u8; 16], bytes: &[u8]) {
         if bytes.len() > LIMIT - 104 {
             return;
         }
-        self.keep(key, Arc::from(bytes));
+        self.keep(key, Payload::Shared(Arc::from(bytes)));
     }
     /// Retain an already-owned result without copying its payload again.
     pub fn record_shared(&self, key: [u8; 16], bytes: Arc<[u8]>) {
         if bytes.len() <= LIMIT - 104 {
-            self.keep(key, bytes);
+            self.keep(key, Payload::Shared(bytes));
         }
     }
     /// Keep an encoder's allocation intact while sharing it with its consumer.
@@ -261,18 +273,7 @@ impl Session {
             bytes.shrink_to_fit();
         }
         let bytes = Arc::new(bytes);
-        let next = self.next.lock().unwrap_or_else(|e| e.into_inner());
-        let mut owned = self.owned.lock().unwrap_or_else(|e| e.into_inner());
-        let size = bytes.len().saturating_add(48);
-        let total = self.retained.load(Ordering::Relaxed);
-        if !bytes.is_empty()
-            && !next.contains_key(&key)
-            && !owned.contains_key(&key)
-            && size <= LIMIT.saturating_sub(total).saturating_sub(56)
-        {
-            self.retained.store(total + size, Ordering::Relaxed);
-            owned.insert(key, bytes.clone());
-        }
+        self.keep(key, Payload::Owned(bytes.clone()));
         bytes
     }
     pub fn save(&self) {
@@ -283,12 +284,10 @@ impl Session {
         self.save_retaining_previous(false);
     }
     fn save_retaining_previous(&self, retain_previous: bool) {
-        let shared = self.next.lock().unwrap_or_else(|e| e.into_inner());
-        let owned = self.owned.lock().unwrap_or_else(|e| e.into_inner());
-        let next = owned
+        let pending = self.next.lock().unwrap_or_else(|e| e.into_inner());
+        let next = pending
             .iter()
-            .map(|(key, bytes)| (*key, bytes.as_slice()))
-            .chain(shared.iter().map(|(key, bytes)| (*key, bytes.as_ref())))
+            .map(|(key, payload)| (*key, payload.bytes()))
             .collect();
         if let Some(size) = self
             .previous

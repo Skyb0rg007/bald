@@ -207,6 +207,20 @@ def make_crash_classifier(bald, work):
     return classify
 
 
+def semantic_tools_available(name: str, bald: Path, tools) -> bool:
+    """Check the tools, linker, and host needed by an x86-64 semantic oracle."""
+    missing = [tool for tool in tools if not shutil.which(tool)]
+    if missing:
+        print(f"skipping {name} fuzzing: missing " + ", ".join(missing))
+        return False
+    if not bald.exists():
+        raise SystemExit(f"build the release binary first ({bald} missing)")
+    if os.uname().machine not in ("x86_64", "amd64"):
+        print(f"skipping {name} fuzzing: x86-64 execution oracle required")
+        return False
+    return True
+
+
 def run_cases(prefix, budget, seed, fuzz_one, finding_error, harness_error):
     """Run ``fuzz_one(case, rng)`` in fresh case directories until ``budget``.
 

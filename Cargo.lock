@@ -7774,6 +7774,7 @@ dependencies = [
  "bald-pe-incr-state",
  "bald-pe-incr-tables",
  "bald-pe-write-plan",
+ "bald-pe-write-reloc",
  "bald-relink-reason",
  "rustc-hash",
 ]
@@ -8465,7 +8466,6 @@ name = "bald-pe-write-link"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "bald-aarch64-encoding",
  "bald-arithmetic",
  "bald-coff",
  "bald-coff-archive",

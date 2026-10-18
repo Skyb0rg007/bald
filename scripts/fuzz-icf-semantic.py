@@ -31,6 +31,7 @@ from fuzz_support import (
     make_executor,
     make_runner,
     make_success_checker,
+    semantic_tools_available,
     write_text as write,
 )
 
@@ -419,18 +420,7 @@ parse_args = make_argument_parser(DEFAULT_BALD, __doc__)
 
 def main():
     budget, seed, bald = parse_args(sys.argv)
-    missing = [
-        tool
-        for tool in ("clang", "ld.gold", "readelf")
-        if not shutil.which(tool)
-    ]
-    if missing:
-        print("skipping semantic ICF fuzzing: missing " + ", ".join(missing))
-        return 0
-    if not bald.exists():
-        raise SystemExit(f"build the release binary first ({bald} missing)")
-    if os.uname().machine not in ("x86_64", "amd64"):
-        print("skipping semantic ICF fuzzing: x86-64 execution oracle required")
+    if not semantic_tools_available("semantic ICF", bald, ("clang", "ld.gold", "readelf")):
         return 0
 
     rng = random.Random(seed)

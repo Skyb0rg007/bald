@@ -12,10 +12,8 @@ Usage: uv run --script scripts/fuzz-resolution-semantic.py [seconds] [seed] [--b
 """
 
 import json
-import os
 from pathlib import Path
 import re
-import shutil
 import sys
 
 from fuzz_support import (
@@ -25,6 +23,7 @@ from fuzz_support import (
     make_runner,
     make_success_checker,
     run_cases,
+    semantic_tools_available,
     write_text as write,
 )
 
@@ -721,16 +720,7 @@ parse_args = make_argument_parser(DEFAULT_BALD, __doc__)
 
 def main():
     budget, seed, bald = parse_args(sys.argv)
-    missing = [
-        tool for tool in ("cc", "ar", "ld", "readelf") if not shutil.which(tool)
-    ]
-    if missing:
-        print("skipping semantic resolution fuzzing: missing " + ", ".join(missing))
-        return 0
-    if not bald.exists():
-        raise SystemExit(f"build the release binary first ({bald} missing)")
-    if os.uname().machine not in ("x86_64", "amd64"):
-        print("skipping semantic resolution fuzzing: x86-64 execution oracle required")
+    if not semantic_tools_available("semantic resolution", bald, ("cc", "ar", "ld", "readelf")):
         return 0
 
     gc_cases = 0

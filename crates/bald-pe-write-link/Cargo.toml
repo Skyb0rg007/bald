@@ -21,7 +21,6 @@ bald-pe-image-relocations = { path = "../bald-pe-image-relocations" }
 bald-pe-local-imports = { path = "../bald-pe-local-imports" }
 bald-pe-image-metadata = { path = "../bald-pe-image-metadata" }
 bald-pe-image-layout = { path = "../bald-pe-image-layout" }
-bald-aarch64-encoding = { path = "../bald-aarch64-encoding" }
 bald-arithmetic = { path = "../bald-arithmetic" }
 anyhow.workspace = true
 bald-coff = { path = "../bald-coff" }

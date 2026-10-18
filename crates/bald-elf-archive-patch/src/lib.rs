@@ -25,39 +25,23 @@ fn members(data: &[u8]) -> Option<Vec<Member<'_>>> {
     let mut names = FxHashSet::default();
     let mut at = 8;
     while at < data.len() {
-        let header = bald_ar::Header::at(data, at).ok()?;
-        let size = bald_ar::decimal_field(header.size_field())?;
-        let mut offset = header.body_start();
-        let body = bald_ar::member_body(data, offset, size)?;
-        let field = header.name_field();
-        let name = if field.starts_with(b"#1/") {
-            let len = bald_ar::decimal_field(&field[3..])?;
-            offset = offset.checked_add(len)?;
-            std::str::from_utf8(body.get(..len)?)
-                .ok()?
-                .trim_end_matches('\0')
-        } else if field.starts_with(b"//") {
-            long = body;
-            at = bald_ar::next_member(header.body_start(), size)?;
-            continue;
-        } else if field.starts_with(b"/ ") || field.starts_with(b"/SYM64/") {
-            at = bald_ar::next_member(header.body_start(), size)?;
-            continue;
-        } else {
-            std::str::from_utf8(bald_ar::gnu_member_name(field, long)?).ok()?
-        };
-        if !name.starts_with("__.SYMDEF") {
-            if name.is_empty() || !names.insert(name) {
-                return None;
+        let member = bald_ar::Header::at(data, at)
+            .ok()?
+            .regular_member(data, &mut long)?;
+        if let Some(name) = member.name {
+            let name = std::str::from_utf8(name).ok()?;
+            if !name.starts_with("__.SYMDEF") {
+                if name.is_empty() || !names.insert(name) {
+                    return None;
+                }
+                result.push(Member {
+                    name,
+                    offset: member.offset,
+                    data: member.data,
+                });
             }
-            let bytes = data.get(offset..header.body_start().checked_add(size)?)?;
-            result.push(Member {
-                name,
-                offset,
-                data: bytes,
-            });
         }
-        at = bald_ar::next_member(header.body_start(), size)?;
+        at = member.next;
     }
     Some(result)
 }

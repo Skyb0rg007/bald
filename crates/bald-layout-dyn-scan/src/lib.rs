@@ -151,7 +151,8 @@ impl ScanPrepare {
 /// is the one to export.
 fn exported_spelling(files: &[FileRef], resolution: &Resolution, gidx: GlobalId) -> GlobalId {
     if let Definition::Section(r) = resolution.globals[gidx.index()].def
-        && files[r.file.index()].versioned_globals
+        && (resolution.globals[gidx.index()].version_alias
+            || files[r.file.index()].versioned_globals)
         && let Some(&canonical) = (r.sym.index())
             .checked_sub(files[r.file.index()].first_global)
             .and_then(|index| resolution.file_globals[r.file.index()].get(index))
@@ -258,6 +259,9 @@ pub fn scan_prepare(
         // dynsym order. Keep ordinary export tables serial to avoid paying a
         // pool dispatch for a sub-millisecond scan.
         let exported_vis = |g: &Global| {
+            if g.version_alias {
+                return false;
+            }
             // A dynamic list on an executable is an export filter, not an
             // export switch: only the named symbols join .dynsym. In a shared
             // library, or beside --export-dynamic, it filters nothing — there
@@ -287,16 +291,6 @@ pub fn scan_prepare(
             match g.def {
                 Definition::Section(r) => {
                     let obj = &files[r.file.index()];
-                    // Lookup aliases for a default version share its
-                    // definition; only the canonical spelling is exported.
-                    // An object naming no versions has no such alias, and
-                    // skips measuring every (long, mangled) definition name.
-                    if obj.versioned_globals {
-                        let definition_name = obj.sym_name(&obj.symbols[r.sym.index()]);
-                        if definition_name != g.name && definition_name.contains(&b'@') {
-                            return false;
-                        }
-                    }
                     // --exclude-libs: definitions pulled from the named
                     // archives are treated as hidden for export purposes.
                     // After LTO the defining file is the plugin's own object,

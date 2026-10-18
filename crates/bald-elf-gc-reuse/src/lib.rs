@@ -140,9 +140,8 @@ impl Plan {
         {
             return None;
         }
-        let roots = record
-            .roots
-            .map(|roots| {
+        let roots = match record.roots {
+            Some(roots) => Some(
                 roots
                     .into_iter()
                     .map(|[file, source, target, offset]| {
@@ -159,9 +158,10 @@ impl Plan {
                             offset,
                         })
                     })
-                    .collect::<Option<Vec<_>>>()
-            })
-            .transpose_option()?;
+                    .collect::<Option<Vec<_>>>()?,
+            ),
+            None => None,
+        };
         Some(Retained {
             fingerprint: record.fingerprint,
             bytes,
@@ -214,18 +214,6 @@ impl Plan {
         }
     }
 }
-trait TransposeOption<T> {
-    fn transpose_option(self) -> Option<Option<T>>;
-}
-impl<T> TransposeOption<T> for Option<Option<T>> {
-    fn transpose_option(self) -> Option<Option<T>> {
-        match self {
-            None => Some(None),
-            Some(value) => value.map(Some),
-        }
-    }
-}
-
 /// Hash final roots/definitions, independently of the random name-table keys.
 fn fingerprint(resolution: &bald_resolve_types::Resolution<'_>) -> [u8; 16] {
     let mut key = Key::default();

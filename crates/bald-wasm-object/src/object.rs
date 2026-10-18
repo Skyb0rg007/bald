@@ -66,6 +66,12 @@ pub struct Reloc {
     pub addend: i64,
 }
 impl Reloc {
+    /// Partial links retain these input fields while remapping their relocation
+    /// records. A localized patch must copy their current bytes too.
+    pub fn preserves_partial_field(&self) -> bool {
+        matches!(self.kind, 1 | 2 | 8 | 9 | 12 | 18 | 19 | 22 | 24)
+    }
+
     #[inline]
     pub fn index(&self) -> usize {
         self.index as usize

@@ -95,32 +95,16 @@ pub fn members(data: &[u8]) -> Option<rustc_hash::FxHashMap<&str, &[u8]>> {
     let (mut at, mut long) = (8, &[][..]);
     let mut found = rustc_hash::FxHashMap::default();
     while at < data.len() {
-        let header = bald_ar::Header::at(data, at).ok()?;
-        let size = bald_ar::decimal_field(header.size_field())?;
-        let mut body = bald_ar::member_body(data, header.body_start(), size)?;
-        let field = header.name_field();
-        let name = if field.starts_with(b"#1/") {
-            let len = bald_ar::decimal_field(&field[3..])?;
-            let name = std::str::from_utf8(body.get(..len)?)
-                .ok()?
-                .trim_end_matches('\0');
-            body = body.get(len..)?;
-            name.as_bytes()
-        } else if field.starts_with(b"//") {
-            long = body;
-            &[][..]
-        } else if field.starts_with(b"/ ") || field.starts_with(b"/SYM64/") {
-            &[][..]
-        } else {
-            bald_ar::gnu_member_name(field, long)?
-        };
-        if !name.is_empty() {
+        let member = bald_ar::Header::at(data, at)
+            .ok()?
+            .regular_member(data, &mut long)?;
+        if let Some(name) = member.name.filter(|name| !name.is_empty()) {
             let name = std::str::from_utf8(name).ok()?;
-            if found.insert(name, body).is_some() {
+            if found.insert(name, member.data).is_some() {
                 return None;
             }
         }
-        at = bald_ar::next_member(header.body_start(), size)?;
+        at = member.next;
     }
     Some(found)
 }

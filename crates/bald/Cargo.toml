@@ -255,6 +255,10 @@ name = "elf_symbols_versions"
 path = "tests/elf/symbols_versions.rs"
 
 [[test]]
+name = "elf_symver_resolution"
+path = "tests/elf/symver_resolution.rs"
+
+[[test]]
 name = "elf_tls_comdat"
 path = "tests/elf/tls_comdat.rs"
 

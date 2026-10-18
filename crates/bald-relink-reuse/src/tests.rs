@@ -6,7 +6,6 @@ fn session(path: PathBuf, previous: Store) -> Session {
         warm: !previous.is_empty(),
         previous,
         next: Mutex::default(),
-        owned: Mutex::default(),
         retained: AtomicUsize::new(0),
         lookups: AtomicUsize::new(0),
         hits: AtomicUsize::new(0),
@@ -130,4 +129,93 @@ fn enclosing_plan_hit_preserves_nested_plans_for_a_later_geometry_edit() {
     assert_eq!(second.retained.load(Ordering::Relaxed), 107);
     let entries = Store::open(&path, [7; 16]).unwrap();
     assert_eq!(&*entries.load(&[2; 16]).unwrap(), b"child");
+}
+
+#[test]
+fn mixed_storage_forms_keep_the_first_payload_and_charge_it_once() {
+    let tmp = tempfile::tempdir().unwrap();
+    for owned_first in [false, true] {
+        let path = tmp.path().join(format!("reuse-{owned_first}"));
+        let s = session(path.clone(), Store::default());
+        if owned_first {
+            s.record_owned([1; 16], b"first".to_vec());
+            s.record_shared([1; 16], Arc::from(b"second".as_slice()));
+        } else {
+            s.record_shared([1; 16], Arc::from(b"first".as_slice()));
+            s.record_owned([1; 16], b"second".to_vec());
+        }
+        assert_eq!(s.next.lock().unwrap().len(), 1);
+        assert_eq!(s.retained.load(Ordering::Relaxed), 48 + 5);
+        s.save_current();
+        let stored = Store::open(&path, [7; 16]).unwrap();
+        assert_eq!(&*stored.load(&[1; 16]).unwrap(), b"first");
+    }
+}
+
+#[test]
+fn every_storage_form_obeys_empty_payloads_and_the_exact_budget_boundary() {
+    let tmp = tempfile::tempdir().unwrap();
+    for form in 0..3 {
+        let s = session(tmp.path().join(format!("reuse-{form}")), Store::default());
+        let record = |key, bytes: &[u8]| match form {
+            0 => s.record(key, bytes),
+            1 => s.record_shared(key, Arc::from(bytes)),
+            _ => {
+                let returned = s.record_owned(key, bytes.to_vec());
+                assert_eq!(returned.as_slice(), bytes);
+            }
+        };
+        record([0; 16], b"");
+        assert!(s.next.lock().unwrap().is_empty());
+        assert_eq!(s.retained.load(Ordering::Relaxed), 0);
+        s.retained.store(LIMIT - 56 - 48 - 3, Ordering::Relaxed);
+        record([1; 16], b"abc");
+        assert_eq!(s.retained.load(Ordering::Relaxed), LIMIT - 56);
+        record([2; 16], b"x");
+        assert_eq!(s.next.lock().unwrap().len(), 1);
+        assert_eq!(s.retained.load(Ordering::Relaxed), LIMIT - 56);
+    }
+}
+
+#[test]
+fn owned_payloads_keep_the_encoders_allocation() {
+    let tmp = tempfile::tempdir().unwrap();
+    let s = session(tmp.path().join("reuse"), Store::default());
+    let original = vec![42; 64];
+    let allocation = original.as_ptr();
+    let returned = s.record_owned([1; 16], original);
+    assert_eq!(returned.as_ptr(), allocation);
+    let pending = s.next.lock().unwrap();
+    let Payload::Owned(stored) = &pending[&[1; 16]] else {
+        panic!("owned results must retain their original allocation");
+    };
+    assert!(Arc::ptr_eq(&returned, stored));
+}
+
+#[test]
+fn concurrent_mixed_recording_keeps_one_entry_per_key() {
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join("reuse");
+    let s = session(path.clone(), Store::default());
+    std::thread::scope(|scope| {
+        for worker in 0..8 {
+            let s = &s;
+            scope.spawn(move || {
+                for value in 0..32u8 {
+                    if worker % 2 == 0 {
+                        s.record_owned([value; 16], vec![value]);
+                    } else {
+                        s.record_shared([value; 16], Arc::from([value].as_slice()));
+                    }
+                }
+            });
+        }
+    });
+    assert_eq!(s.next.lock().unwrap().len(), 32);
+    assert_eq!(s.retained.load(Ordering::Relaxed), 32 * 49);
+    s.save_current();
+    let stored = Store::open(&path, [7; 16]).unwrap();
+    for value in 0..32u8 {
+        assert_eq!(&*stored.load(&[value; 16]).unwrap(), &[value]);
+    }
 }

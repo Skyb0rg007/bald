@@ -782,6 +782,9 @@ pub fn image(input: Image<'_, '_>) -> Result<Linked> {
                 let Some(address) = data_addrs[oi][di] else {
                     return Spot::Dead;
                 };
+                if object.data_strings[di] && strings.pool((oi, di)).is_some() {
+                    return Spot::Fixed;
+                }
                 if opts.shared_memory || (object.data[di].tls && (!opts.pic() || pic_templates)) {
                     return bald_wasm_incr_state::segments::data_position(
                         Some(address),
@@ -789,11 +792,7 @@ pub fn image(input: Image<'_, '_>) -> Result<Linked> {
                     )
                     .map_or(Spot::Fixed, Spot::Segment);
                 }
-                if object.data_strings[di] && strings.pool((oi, di)).is_some() {
-                    Spot::Fixed
-                } else {
-                    Spot::Address(address)
-                }
+                Spot::Address(address)
             };
             place_mapped(
                 object,

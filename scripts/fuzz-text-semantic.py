@@ -18,7 +18,12 @@ import sys
 import tempfile
 import time
 
-from fuzz_support import make_argument_parser, make_success_checker, write_text as write
+from fuzz_support import (
+    make_argument_parser,
+    make_success_checker,
+    semantic_tools_available,
+    write_text as write,
+)
 
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -532,14 +537,7 @@ parse_args = make_argument_parser(DEFAULT_BALD, __doc__)
 
 def main():
     budget, seed, bald = parse_args(sys.argv)
-    missing = [tool for tool in ("cc", "ar", "ld", "nm", "readelf") if not shutil.which(tool)]
-    if missing:
-        print("skipping semantic text fuzzing: missing " + ", ".join(missing))
-        return 0
-    if not bald.exists():
-        raise SystemExit(f"build the release binary first ({bald} missing)")
-    if os.uname().machine not in ("x86_64", "amd64"):
-        print("skipping semantic text fuzzing: x86-64 execution oracle required")
+    if not semantic_tools_available("semantic text", bald, ("cc", "ar", "ld", "nm", "readelf")):
         return 0
 
     rng = random.Random(seed)

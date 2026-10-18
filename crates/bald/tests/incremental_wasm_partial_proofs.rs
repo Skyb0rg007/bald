@@ -178,6 +178,92 @@ fn local_relative_object(dir: &Path, wide: bool) {
     assert!(changed);
     std::fs::write(path, bytes).unwrap();
 }
+
+#[test]
+fn partial_patches_copy_fields_preserved_by_the_partial_linker() {
+    for (wide, code) in [(false, false), (false, true), (true, false), (true, true)] {
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path();
+        std::fs::create_dir(dir.join("scratch")).unwrap();
+        compile(
+            dir,
+            wide,
+            "target",
+            ".functype target () -> ()\n.globl target\ntarget:\n.functype target () -> ()\nend_function\n",
+        );
+        compile(
+            dir,
+            wide,
+            "padding",
+            ".section .data.padding,\"\",@\n.int32 0\n",
+        );
+        let bits = if wide { 64 } else { 32 };
+        let source = if code {
+            format!(
+                ".functype target () -> ()\n.functype pointer () -> (i{bits})\n.globl pointer\npointer:\n.functype pointer () -> (i{bits})\ni{bits}.const target\nend_function\n"
+            )
+        } else {
+            format!(
+                ".functype target () -> ()\n.section .data.pointer,\"\",@\n.globl pointer\n.type pointer,@object\npointer:\n.int{bits} target\n.size pointer,{}\n",
+                bits / 8
+            )
+        };
+        compile(dir, wide, "pointer", &source);
+        let original = std::fs::read(dir.join("pointer.o")).unwrap();
+        let mut at = 8;
+        let mut sections = Vec::new();
+        let mut field = None;
+        while at < original.len() {
+            let kind = original[at];
+            at += 1;
+            let len = uint(&original, &mut at);
+            let end = at + len;
+            sections.push(at);
+            if kind == 0 {
+                let mut cursor = at;
+                let len = uint(&original, &mut cursor);
+                if original[cursor..cursor + len].starts_with(b"reloc.") {
+                    cursor += len;
+                    let target = uint(&original, &mut cursor);
+                    assert_eq!(uint(&original, &mut cursor), 1);
+                    assert_eq!(
+                        original[cursor],
+                        match (wide, code) {
+                            (false, false) => 2,
+                            (false, true) => 1,
+                            (true, false) => 19,
+                            (true, true) => 18,
+                        }
+                    );
+                    cursor += 1;
+                    field = Some(sections[target] + uint(&original, &mut cursor));
+                }
+            }
+            at = end;
+        }
+        let field = field.unwrap();
+        for (step, value) in [0u64, 42, 7, 0].into_iter().enumerate() {
+            let mut bytes = original.clone();
+            if code {
+                bytes[field] = value as u8 | 0x80;
+            } else {
+                let width = if wide { 8 } else { 4 };
+                bytes[field..field + width].copy_from_slice(&value.to_le_bytes()[..width]);
+            }
+            std::fs::write(dir.join("pointer.o"), bytes).unwrap();
+            let log = link(dir, false);
+            if step > 0 {
+                assert!(log.contains("patch-link:"), "{log}");
+            }
+            link(dir, true);
+            assert_eq!(
+                std::fs::read(dir.join("out")).unwrap(),
+                std::fs::read(dir.join("scratch/out")).unwrap(),
+                "wide={wide}, code={code}: {log}"
+            );
+        }
+    }
+}
 fn relative_proof(wide: bool) {
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();

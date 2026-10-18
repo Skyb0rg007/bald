@@ -1,5 +1,7 @@
 //! AMD64, ARM64 and i386 PE relocation application.
 
+pub mod imports;
+
 use anyhow::{Context, Result, bail};
 use bald_coff::CoffObject;
 use bald_coff_types::{

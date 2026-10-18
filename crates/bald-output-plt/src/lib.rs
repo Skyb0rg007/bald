@@ -279,29 +279,19 @@ pub fn write_plt_riscv64(
     write32(out, p0 + 24, ld_t0); // ld t0, 8(t0) (lw t0, 4(t0) on RV32)
     write32(out, p0 + 28, 0x000e_0067); // jr t3
 
-    let reserved = arch.got_plt_reserved();
-    let word = arch.word_size();
-    let mut at = rp.offset as usize;
-    for (i, &gidx) in symbols.symbols.iter().enumerate() {
-        let entry_addr = plt.addr + 32 + i as u64 * 16;
-        let slot_addr = gp.addr + (reserved + i as u64) * word;
-        let e = (plt.offset + 32 + i as u64 * 16) as usize;
-        let v = slot_addr as i64 - entry_addr as i64;
-        write32(out, e, hi20(0x0000_0e17, v)); // auipc t3, %pcrel_hi(slot)
-        write32(out, e + 4, lo12(ld_t3_t3, v)); // ld t3, %pcrel_lo(slot)(t3)
-        write32(out, e + 8, 0x000e_0367); // jalr t1, t3
-        write32(out, e + 12, 0x0000_0013); // nop
-        // Lazy slot: initially PLT0, so the first call resolves.
-        write_word(
-            out,
-            arch,
-            (gp.offset + (reserved + i as u64) * word) as usize,
-            plt.addr,
-        );
-        let r = symbols.jump_slot(arch, gidx, slot_addr, 0);
-        put_reloc(out, arch, None, &mut at, r)?;
-    }
-    Ok(())
+    write_lazy_entries(
+        out,
+        arch,
+        symbols,
+        [plt, gp, rp],
+        |entry, entry_addr, slot_addr| {
+            let v = slot_addr as i64 - entry_addr as i64;
+            write32(entry, 0, hi20(0x0000_0e17, v)); // auipc t3, %pcrel_hi(slot)
+            write32(entry, 4, lo12(ld_t3_t3, v)); // ld t3, %pcrel_lo(slot)(t3)
+            write32(entry, 8, 0x000e_0367); // jalr t1, t3
+            write32(entry, 12, 0x0000_0013); // nop
+        },
+    )
 }
 
 /// Write the SH-4 PLT, mold's (and GNU ld's) two forms. A 16-bit instruction
@@ -396,22 +386,17 @@ pub fn write_plt_loongarch(
     for (k, word) in plt0(gp.addr, plt.addr, la32).iter().enumerate() {
         write32(out, p0 + k * 4, *word);
     }
-    let reserved = arch.got_plt_reserved();
-    let word = arch.word_size();
-    let mut at = rp.offset as usize;
-    for (i, &gidx) in symbols.symbols.iter().enumerate() {
-        let entry_addr = plt.addr + 32 + i as u64 * 16;
-        let slot_addr = gp.addr + (reserved + i as u64) * word;
-        let e = (plt.offset + 32 + i as u64 * 16) as usize;
-        for (k, w) in plt_entry(slot_addr, entry_addr, la32).iter().enumerate() {
-            write32(out, e + k * 4, *w);
-        }
-        let slot = (gp.offset + (reserved + i as u64) * word) as usize;
-        write_word(out, arch, slot, plt.addr);
-        let r = symbols.jump_slot(arch, gidx, slot_addr, 0);
-        put_reloc(out, arch, None, &mut at, r)?;
-    }
-    Ok(())
+    write_lazy_entries(
+        out,
+        arch,
+        symbols,
+        [plt, gp, rp],
+        |entry, entry_addr, slot_addr| {
+            for (k, w) in plt_entry(slot_addr, entry_addr, la32).iter().enumerate() {
+                write32(entry, k * 4, *w);
+            }
+        },
+    )
 }
 
 /// Write the ARM PLT: GNU ld's 20-byte PLT0 and 16-byte entries, each a
@@ -654,20 +639,47 @@ pub fn write_plt_ppc32(
     rp: &OutputSection,
     dynamic_addr: u64,
 ) -> Result<(), Elf32RangeError> {
-    use bald_elf_ppc32::{PLT_ENTRY_SIZE, PLT_HEADER_SIZE, load_stub, plt_header};
+    use bald_elf_ppc32::{PLT_HEADER_SIZE, load_stub, plt_header};
     let p0 = plt.offset as usize;
     out[p0..p0 + PLT_HEADER_SIZE as usize].copy_from_slice(&plt_header(plt.addr, gp.addr));
     write_word(out, Arch::Ppc32, gp.offset as usize, dynamic_addr);
+    write_lazy_entries(
+        out,
+        Arch::Ppc32,
+        symbols,
+        [plt, gp, rp],
+        |entry, addr, slot| {
+            entry.copy_from_slice(&load_stub(addr, slot));
+        },
+    )
+}
+
+/// Emit stubs whose GOT slots initially lead to PLT0, followed by their
+/// JUMP_SLOT records. Only the instruction encoding differs by architecture.
+fn write_lazy_entries(
+    out: &mut [u8],
+    arch: Arch,
+    symbols: PltSymbols<'_>,
+    sections: [&OutputSection; 3],
+    mut encode: impl FnMut(&mut [u8], u64, u64),
+) -> Result<(), Elf32RangeError> {
+    let [plt, gp, rp] = sections;
+    let reserved = arch.got_plt_reserved();
+    let word = arch.word_size();
+    let stride = plt_entry_size(arch);
+    let mut at = rp.offset as usize;
     for (i, &gidx) in symbols.symbols.iter().enumerate() {
-        let entry = PLT_HEADER_SIZE + i as u64 * PLT_ENTRY_SIZE;
-        let slot = (3 + i as u64) * 4;
+        let entry = plt0_size(arch) + i as u64 * stride;
+        let slot = (reserved + i as u64) * word;
         let e = (plt.offset + entry) as usize;
-        out[e..e + PLT_ENTRY_SIZE as usize]
-            .copy_from_slice(&load_stub(plt.addr + entry, gp.addr + slot));
-        write_word(out, Arch::Ppc32, (gp.offset + slot) as usize, plt.addr);
-        let r = symbols.jump_slot(Arch::Ppc32, gidx, gp.addr + slot, 0);
-        let mut off = (rp.offset + i as u64 * 12) as usize;
-        put_reloc(out, Arch::Ppc32, None, &mut off, r)?;
+        encode(
+            &mut out[e..e + stride as usize],
+            plt.addr + entry,
+            gp.addr + slot,
+        );
+        write_word(out, arch, (gp.offset + slot) as usize, plt.addr);
+        let r = symbols.jump_slot(arch, gidx, gp.addr + slot, 0);
+        put_reloc(out, arch, None, &mut at, r)?;
     }
     Ok(())
 }
