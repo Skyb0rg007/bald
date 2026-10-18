@@ -25,7 +25,6 @@ Usage: uv run --script scripts/fuzz-lto-resolution.py [seconds] [seed] [--bald P
 import json
 import os
 from pathlib import Path
-import shutil
 import subprocess
 import sys
 
@@ -38,6 +37,7 @@ from fuzz_support import (
     make_runner,
     make_success_checker,
     run_cases,
+    semantic_tools_available,
     write_text as write,
 )
 
@@ -479,14 +479,7 @@ parse_args = make_argument_parser(DEFAULT_BALD, __doc__)
 
 def main():
     budget, seed, bald = parse_args(sys.argv)
-    missing = [tool for tool in ("gcc", "cc", "ar", "ld") if not shutil.which(tool)]
-    if missing:
-        print("skipping LTO resolution fuzzing: missing " + ", ".join(missing))
-        return 0
-    if not bald.exists():
-        raise SystemExit(f"build the release binary first ({bald} missing)")
-    if os.uname().machine not in ("x86_64", "amd64"):
-        print("skipping LTO resolution fuzzing: x86-64 execution oracle required")
+    if not semantic_tools_available("LTO resolution", bald, ("gcc", "cc", "ar", "ld")):
         return 0
     probe = subprocess.run(
         ["gcc", "-print-file-name=liblto_plugin.so"], capture_output=True

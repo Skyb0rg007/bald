@@ -23,6 +23,7 @@ from fuzz_support import (
     make_assembler,
     make_runner,
     make_success_checker,
+    semantic_tools_available,
     write_text as write,
 )
 
@@ -382,14 +383,7 @@ parse_args = make_argument_parser(DEFAULT_BALD, __doc__)
 
 def main():
     budget, seed, bald = parse_args(sys.argv)
-    missing = [tool for tool in ("cc", "ar", "ld", "nm") if not shutil.which(tool)]
-    if missing:
-        print("skipping semantic symbol-option fuzzing: missing " + ", ".join(missing))
-        return 0
-    if not bald.exists():
-        raise SystemExit(f"build the release binary first ({bald} missing)")
-    if os.uname().machine not in ("x86_64", "amd64"):
-        print("skipping semantic symbol-option fuzzing: x86-64 execution oracle required")
+    if not semantic_tools_available("semantic symbol-option", bald, ("cc", "ar", "ld", "nm")):
         return 0
 
     rng = random.Random(seed)

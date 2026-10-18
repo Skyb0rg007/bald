@@ -11,10 +11,8 @@ Usage: uv run --script scripts/fuzz-gc-semantic.py [seconds] [random-seed] [--ba
 """
 
 import json
-import os
 from pathlib import Path
 import re
-import shutil
 import sys
 
 from fuzz_support import (
@@ -23,6 +21,7 @@ from fuzz_support import (
     make_runner,
     make_success_checker,
     run_cases,
+    semantic_tools_available,
     write_text as write,
 )
 
@@ -307,14 +306,7 @@ parse_args = make_argument_parser(DEFAULT_BALD, __doc__)
 
 def main():
     budget, seed, bald = parse_args(sys.argv)
-    missing = [tool for tool in ("cc", "ar", "ld", "nm", "readelf") if not shutil.which(tool)]
-    if missing:
-        print("skipping semantic GC fuzzing: missing " + ", ".join(missing))
-        return 0
-    if not bald.exists():
-        raise SystemExit(f"build the release binary first ({bald} missing)")
-    if os.uname().machine not in ("x86_64", "amd64"):
-        print("skipping semantic GC fuzzing: x86-64 execution oracle required")
+    if not semantic_tools_available("semantic GC", bald, ("cc", "ar", "ld", "nm", "readelf")):
         return 0
 
     status, cases = run_cases(
