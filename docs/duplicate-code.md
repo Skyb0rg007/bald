@@ -61,17 +61,21 @@ are possible. Test oracles intentionally implement behavior independently; shari
 their implementation with production code would weaken the tests. No duplication
 percentage gate is enabled while the existing findings are being assessed.
 
-## Initial review
+## Exact-match review
 
-The first full scan found 121 exact matches. The near scan also surfaced concrete
-areas worth reviewing:
+All 121 findings from the initial exact scan have been reviewed: 103 were
+refactored and 18 were retained with specific reasons. The final exact scan
+reports those 18 retained matches. See the [review record](duplicate-code-exact-review.md)
+and its [per-finding audit](duplicate-code-exact-review.json) for the decisions,
+original locations and implementation commits.
 
-- `scripts/fuzz-script-replace.py` and `scripts/fuzz-script-sections.py`: shared
-  compiler-driver setup and execution/error handling, with distinct link flags
-  and runtime checks. These are candidates for parameterized harness helpers.
-- `scripts/fuzz-macho-semantic.py` and `scripts/fuzz_support.py`: overlapping
-  process/error-handling helpers; review their failure classification before
-  consolidating them.
+## Near-match candidates
+
+The near scan also surfaced areas worth reviewing beyond the exact matches:
+
+- Fuzz harness generation and semantic models: the exact sweep shared compiler,
+  process and failure-handling helpers while retaining distinct generation and
+  checking logic. Normalized matches need review before sharing that logic.
 - `crates/bald-elf-ppc32` and `crates/bald-elf-ppc64`: partially shared target
   machinery. Large normalized matches also include architecture constants, which
   alone do not justify an abstraction.
