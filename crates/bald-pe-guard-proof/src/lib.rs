@@ -111,6 +111,26 @@ fn num(rest: &mut &[u8]) -> Option<u32> {
     None
 }
 
+/// A single input owner can reuse the generator's existing sorted counts.
+/// Remove the independently sorted roots by a linear multiset difference.
+fn without_roots(counts: &[(u32, u32)], roots: &[u32], capacity: usize) -> Vec<u32> {
+    let mut values = Vec::with_capacity(capacity);
+    let mut at = 0;
+    for &(rva, count) in counts {
+        let start = at;
+        while roots.get(at) == Some(&rva) {
+            at += 1;
+        }
+        let remaining = count
+            .checked_sub((at - start) as u32)
+            .expect("root count is bounded by targets");
+        values.extend(std::iter::repeat_n(rva, remaining as usize));
+    }
+    assert_eq!(at, roots.len());
+    assert_eq!(values.len(), capacity);
+    values
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Proof<'a>(Bytes<'a>);
 impl Default for Proof<'_> {
@@ -126,12 +146,29 @@ impl Proof<'static> {
             assert!(owners[kind].windows(2).all(|w| w[0].0 <= w[1].0));
             assert!(counts[kind].windows(2).all(|w| w[0].0 < w[1].0));
             let mut owner_dir = Vec::new();
-            let mut owner_data = Vec::new();
+            let mut owner_data = Vec::with_capacity(if owners[kind].is_empty() {
+                0
+            } else {
+                owners[kind].len() + 4
+            });
             let mut at = 0;
+            let mut roots = None;
             while at < owners[kind].len() {
                 let owner = owners[kind][at].0;
                 let end = at + owners[kind][at..].partition_point(|row| row.0 == owner);
-                let rows = Rows::new(owners[kind][at..end].iter().map(|row| row.1).collect());
+                let rows = if at == 0 && end == owners[kind].len() {
+                    Rows::sorted(&without_roots(counts[kind], &[], end))
+                } else if at == 0 && owners[kind][end].0 == u32::MAX {
+                    let mut named: Vec<u32> = owners[kind][end..].iter().map(|row| row.1).collect();
+                    named.sort_unstable();
+                    let values = without_roots(counts[kind], &named, end);
+                    roots = Some(named);
+                    Rows::sorted(&values)
+                } else if let Some(named) = roots.take() {
+                    Rows::sorted(&named)
+                } else {
+                    Rows::new(owners[kind][at..end].iter().map(|row| row.1).collect())
+                };
                 owner_dir.extend_from_slice(&owner.to_le_bytes());
                 owner_dir.extend_from_slice(&rows.hash);
                 owner_dir.extend_from_slice(&rows.count.to_le_bytes());
@@ -148,8 +185,9 @@ impl Proof<'static> {
                 owner_data.extend_from_slice(rows.data.bytes());
                 at = end;
             }
-            let mut block_dir = Vec::new();
-            let mut data = Vec::new();
+            let blocks = counts[kind].len().div_ceil(BLOCK);
+            let mut block_dir = Vec::with_capacity(blocks * 8);
+            let mut data = Vec::with_capacity(counts[kind].len() - blocks);
             let mut duplicates = Vec::new();
             for (index, &(rva, count)) in counts[kind].iter().enumerate() {
                 assert!(count > 0);

@@ -230,6 +230,12 @@ impl Security {
             }
         }
         for (kind, table) in self.tables.iter_mut().enumerate() {
+            // The generator already reserved this maximum table extent.
+            // Reuse the same bound for transient rows, without repeated copies.
+            table.values.reserve(table.entries.len());
+            if self.recording {
+                table.owners.reserve(table.entries.len());
+            }
             for entry in &table.entries {
                 let resolved = match entry {
                     Target::Input(oi, id, explicit) => {
@@ -278,6 +284,7 @@ impl Security {
             }
             table.values.sort_unstable();
             if self.recording {
+                table.counts.reserve(table.values.len());
                 for &rva in &table.values {
                     match table.counts.last_mut() {
                         Some((last, count)) if *last == rva => *count += 1,

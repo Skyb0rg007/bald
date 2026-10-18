@@ -68,3 +68,34 @@ fn malformed_extents_and_changed_rows_cannot_authorize_retirement() {
     );
     assert!(proof.table(0).unwrap().counts(&[2, 1]).is_none());
 }
+
+#[test]
+fn a_single_input_reuses_sorted_counts_without_losing_overlapping_roots() {
+    let input = [
+        (7, 0x3000),
+        (7, 0x2000),
+        (7, 0x2000),
+        (u32::MAX, 0x4000),
+        (u32::MAX, 0x2000),
+        (u32::MAX, 0x2000),
+    ];
+    let counts = [(0x2000, 4), (0x3000, 1), (0x4000, 1)];
+    let only_roots = [(u32::MAX, 0x1000), (u32::MAX, 0x1000)];
+    let proof = Proof::record(
+        [&input, &only_roots, &[], &[], &[]],
+        [&counts, &[(0x1000, 2)], &[], &[], &[]],
+    );
+    let table = proof.table(0).unwrap();
+    assert_eq!(
+        table.owner(7).unwrap().values(),
+        Some(vec![0x2000, 0x2000, 0x3000])
+    );
+    assert_eq!(
+        table.owner(u32::MAX).unwrap().values(),
+        Some(vec![0x2000, 0x2000, 0x4000])
+    );
+    assert_eq!(
+        proof.table(1).unwrap().owner(u32::MAX).unwrap().values(),
+        Some(vec![0x1000, 0x1000])
+    );
+}
