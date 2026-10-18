@@ -77,7 +77,6 @@ pub fn native_relink_hashes(
         std::env::var_os("PATH"),
         std::env::var_os("BALD_LTO_ADAPTER"),
         std::env::current_exe().ok().map(|p| p.into_os_string()),
-        std::env::current_dir().ok().map(|p| p.into_os_string()),
         (coff && lib_env).then(|| std::env::var_os("LIB")).flatten(),
     ] {
         for &b in value
@@ -182,6 +181,23 @@ pub fn argument_hashes<'a>(
         stable: stable ^ aux_hash,
         churn: churn ^ aux_hash,
     };
+    // Relative inputs can open absolute dependencies, notably ELF DT_NEEDED
+    // searches through $ORIGIN. Yesterday's manifest only proves those old
+    // paths, even if every relative direct input has identical bytes here.
+    let directory = std::env::current_dir().ok();
+    for &byte in directory
+        .as_ref()
+        .map_or(&[][..], |p| p.as_os_str().as_encoded_bytes())
+    {
+        for key in [
+            &mut hashes.strict,
+            &mut hashes.rename,
+            &mut hashes.stable,
+            &mut hashes.churn,
+        ] {
+            hash_byte(key, byte);
+        }
+    }
     // A null link keeps the existing mode, whereas a full link creates it
     // under this process's mask. Startup already read and cached the mask.
     #[cfg(unix)]

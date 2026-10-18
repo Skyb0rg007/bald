@@ -1244,6 +1244,11 @@ their own sections below.
   link to close that window) and
   stops. On Unix, the process umask is part of the command identity, so a
   changed mask creates a new output with the current permissions.
+  The native command identity includes the working directory: identical
+  relative inputs can resolve different absolute dependencies through
+  `$ORIGIN`. The cache also checks the linker's own file identity, including
+  ctime on Unix, so an in-place upgrade preserving size and mtime cannot
+  reuse output from the old executable.
   On a filesystem with coarse timestamps (FAT's two seconds, whole
   seconds on HFS+, ext4 with 128-byte inodes and many FUSE mounts, told by
   the trailing zeros of the output's times), a same-size edit later in the

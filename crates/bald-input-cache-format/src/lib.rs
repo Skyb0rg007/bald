@@ -710,9 +710,9 @@ pub struct MergeScanSec<'link> {
     pub hashed2: bool,
 }
 
-/// Identity of the running bald binary: size and mtime of /proc/self/exe,
-/// mixed. The same stat-based standard the cache already applies to input
-/// files. 0 when unavailable, which simply never matches a stored id.
+/// Identity of the running bald binary, including ctime: an in-place upgrade
+/// can preserve its inode, size and mtime. 0 when unavailable, which never
+/// matches a stored id.
 fn exe_identity() -> u64 {
     static ID: OnceLock<u64> = OnceLock::new();
     *ID.get_or_init(|| {
@@ -738,6 +738,7 @@ fn exe_identity() -> u64 {
             identity.mtime_ns,
             identity.inode,
             identity.device,
+            bald_input_name::change_time_ns(&m),
         ] {
             h = (h ^ v).wrapping_mul(0x0000_0100_0000_01B3);
         }
