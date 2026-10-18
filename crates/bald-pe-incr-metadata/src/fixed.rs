@@ -44,7 +44,7 @@ pub fn repair(
         .map(|&(at, len)| image.read(at, len).map(|b| b.into_owned()))
         .collect::<Option<_>>()
         .ok_or("loader metadata exceeds the image")?;
-    super::rewrite(state, headers, &[], &[], image, false)?;
+    super::rewrite(state, headers, &[], &[], image)?;
     let mut writes = Vec::new();
     for ((at, len), before) in ranges.into_iter().zip(before) {
         let after = image

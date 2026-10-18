@@ -118,13 +118,16 @@ pub fn replay<'d>(
 
 /// Dependent-load diagnostics follow the committed directory, including null
 /// links after a warning-ledger write failed. Other warnings retain their proof.
-pub fn refresh_dependent<'a>(
+pub fn refresh_metadata<'a>(
     recorded: &'a [String],
     configured: bool,
+    guard: bool,
     output: &Path,
 ) -> std::io::Result<std::borrow::Cow<'a, [String]>> {
-    use bald_pe_write_headers::{MISSING_LOAD_CONFIG_WARNING, SMALL_LOAD_CONFIG_WARNING};
-    if !configured {
+    use bald_pe_write_headers::{
+        MISSING_GUARD_CONFIG_WARNING, MISSING_LOAD_CONFIG_WARNING, SMALL_LOAD_CONFIG_WARNING,
+    };
+    if !configured && !guard {
         return Ok(std::borrow::Cow::Borrowed(recorded));
     }
     let file = std::fs::File::open(output)?;
@@ -152,16 +155,23 @@ pub fn refresh_dependent<'a>(
     let mut warnings: Vec<_> = recorded
         .iter()
         .filter(|w| {
-            !matches!(
-                w.as_str(),
-                MISSING_LOAD_CONFIG_WARNING | SMALL_LOAD_CONFIG_WARNING
-            )
+            !(configured
+                && matches!(
+                    w.as_str(),
+                    MISSING_LOAD_CONFIG_WARNING | SMALL_LOAD_CONFIG_WARNING
+                ))
+                && !(guard && w.as_str() == MISSING_GUARD_CONFIG_WARNING)
         })
         .cloned()
         .collect();
-    warnings.extend(bald_pe_write_headers::dependent_load_warning(
-        (rva != 0).then_some(size),
-        pe32,
-    ));
+    if guard && rva == 0 {
+        warnings.push(MISSING_GUARD_CONFIG_WARNING.into());
+    }
+    if configured {
+        warnings.extend(bald_pe_write_headers::dependent_load_warning(
+            (rva != 0).then_some(size),
+            pe32,
+        ));
+    }
     Ok(std::borrow::Cow::Owned(warnings))
 }

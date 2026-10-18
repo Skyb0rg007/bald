@@ -33,6 +33,7 @@ pub fn patch<D: AsRef<[u8]>>(
     }
     let mut state = State::decode(encoded)?;
     if state.machine != bald_coff_types::IMAGE_FILE_MACHINE_I386
+        || incremental::recorded_generation(snapshot) != Some(state.revision)
         || snapshot.get(48..64)? != state.image_hash
     {
         return None;
@@ -46,7 +47,7 @@ pub fn patch<D: AsRef<[u8]>>(
     };
     if let Some(headers) = &headers {
         // CFG table bindings need general replacement when their owner changes.
-        if bald_pe_incr_directories::guard::enabled(&state) {
+        if bald_pe_incr_guard::enabled(&state) {
             let (rva, size) = headers.directory(output, 10)?;
             if rva != 0 && size != 0 {
                 let start = usize::try_from(headers.file_offset(u64::from(rva))?).ok()?;
@@ -104,10 +105,14 @@ pub fn patch<D: AsRef<[u8]>>(
     if !plan.writes.is_empty() {
         state.image_hash = image.digest(&[]);
     }
-    let snapshot = incremental::finish_snapshot_digest(plan.snapshot, state.image_hash);
+    state.revision = bald_cache_generation::fresh();
+    let mut snapshot = plan.snapshot;
+    incremental::bind_revision(&mut snapshot, state.revision)?;
+    let snapshot = incremental::finish_snapshot_digest(snapshot, state.image_hash);
     phase("pe-narrow");
     Some((
         Patched {
+            revision: state.revision,
             writes: plan.writes,
             len: output.len(),
             pdb,

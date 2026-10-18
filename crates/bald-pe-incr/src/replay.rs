@@ -24,6 +24,42 @@ pub fn request(state: &bald_pe_incr_state::state::State, binding: u128) -> Optio
     (!inputs.is_empty()).then_some(inputs)
 }
 
+/// All changed synthetic bindings must either have their exact users in this
+/// transaction or request them before any patch is published.
+pub fn bindings(state: &bald_pe_incr_state::state::State, keys: &[u128]) -> Result<(), Miss> {
+    let mut inputs = BTreeMap::new();
+    for &key in keys {
+        if let Some(users) = state.guard.as_ref().and_then(|g| g.pending.get(&key)) {
+            for &oi in users
+                .iter()
+                .filter(|&&oi| !state.in_patch.contains(&(oi as usize)))
+            {
+                let input = Input::recorded(state, oi)
+                    .ok_or("unresolved metadata user has no recorded owner")?;
+                inputs.insert(input.name.clone(), input);
+            }
+        }
+        if state.movable(key) {
+            continue;
+        }
+        let Some(users) = request(state, key) else {
+            return Err(Miss::from(bald_relink_reason::Decline::new(
+                bald_relink_reason::Kind::Capability,
+                "a changed generated binding has an external or unproved root",
+            )));
+        };
+        for input in users {
+            inputs.insert(input.name.clone(), input);
+        }
+    }
+    if inputs.is_empty() {
+        return Ok(());
+    }
+    let mut miss = Miss::from("generated bindings need their recorded consumers");
+    miss.replay = Some(inputs.into_values().collect());
+    Err(miss)
+}
+
 pub fn patch<D: AsRef<[u8]>>(
     encoded: &[u8],
     changed: &BTreeMap<String, D>,

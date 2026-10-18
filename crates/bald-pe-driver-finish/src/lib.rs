@@ -604,6 +604,11 @@ pub fn finish<'link>(
     if let Some(digests) = bald_input_cache_state::output_digests(input_context.cache_read()) {
         digests.note_written(output, &[&linked.image]);
     }
+    if linked.incremental_state.is_some() || linked.incremental.is_some() {
+        input_context
+            .cache_recorder()
+            .record_code_root(opts.incremental_generation);
+    }
     let packed = linked.incremental_state.as_deref().is_some_and(|bytes| {
         match relink_files::save_state(
             input_context,

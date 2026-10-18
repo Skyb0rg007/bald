@@ -507,6 +507,9 @@ pub fn write_reproducible_timestamp(file: &mut [u8], debug_entries: &[usize]) {
     }
 }
 
+pub const MISSING_GUARD_CONFIG_WARNING: &str =
+    "Control Flow Guard is enabled but '_load_config_used' is missing";
+
 pub const MISSING_LOAD_CONFIG_WARNING: &str =
     "_load_config_used not found, /dependentloadflag will have no effect";
 pub const SMALL_LOAD_CONFIG_WARNING: &str =

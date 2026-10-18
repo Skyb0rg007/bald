@@ -4,6 +4,7 @@ use bald_coff::CoffObject;
 use bald_coff_types::{IMAGE_SCN_MEM_EXECUTE, SymbolId};
 use bald_pe_comdat::{Comdat, comdat_info};
 use bald_pe_image_layout::symbols::{ImportAddresses, Symbols};
+use bald_pe_incr_synthetic::{COUNT_NAMES, FLAGS_NAME, FLAGS_OWNED, Guard, TABLE_NAMES, mangle};
 use bald_pe_write_plan::{Def, NO_RVA, PeOptions};
 use bald_pe_write_prepare::Prepared;
 use bald_pe_write_types::OutputSectionId;
@@ -13,42 +14,26 @@ use rayon::prelude::*;
 enum Target {
     Input(usize, SymbolId, bool),
     Named(Vec<u8>),
-    Delay(u64),
+    Delay(usize, u64),
 }
 struct Table {
     entries: Vec<Target>,
     out: Option<OutputSectionId>,
     offset: u64,
     values: Vec<u32>,
+    owners: Vec<(u32, u32)>,
+    counts: Vec<(u32, u32)>,
 }
 pub struct Security {
     tables: [Table; 5],
     flags: u64,
     /// x86: set IMAGE_DLLCHARACTERISTICS_NO_SEH (see `no_seh`).
     safe_seh: bool,
-}
-// The names i386 C code reaches them by; other machines drop the leading
-// underscore (see `mangle`).
-const TABLE_NAMES: [&[u8]; 5] = [
-    b"___guard_fids_table",
-    b"___guard_iat_table",
-    b"___guard_longjmp_table",
-    b"___guard_eh_cont_table",
-    // x86 SafeSEH: the exception handlers `.sxdata` names, as lld-link
-    // gives the load configuration them.
-    b"___safe_se_handler_table",
-];
-const COUNT_NAMES: [&[u8]; 5] = [
-    b"___guard_fids_count",
-    b"___guard_iat_count",
-    b"___guard_longjmp_count",
-    b"___guard_eh_cont_count",
-    b"___safe_se_handler_count",
-];
-/// lld-link's `mangle()`: the C name `name` has on i386, with its leading
-/// underscore, or the undecorated name elsewhere.
-fn mangle(name: &'static [u8], i386: bool) -> &'static [u8] {
-    if i386 { name } else { &name[1..] }
+    cf_owners: Vec<u32>,
+    recording: bool,
+    force_no_seh: bool,
+    pending: Vec<(Vec<u8>, u32)>,
+    origins: [Option<(u32, u32, u32)>; 5],
 }
 const SAFE_SEH: usize = 4;
 
@@ -62,6 +47,8 @@ pub fn reserve(
         out: None,
         offset: 0,
         values: Vec::new(),
+        owners: Vec::new(),
+        counts: Vec::new(),
     });
     let scanned: Vec<Result<_>> = objects
         .par_iter()
@@ -147,7 +134,7 @@ pub fn reserve(
                             if let Ok(name) = std::str::from_utf8(name)
                                 && let Some(&offset) = prepared.delay_plan.load_thunks.get(name)
                             {
-                                entries[0].push(Target::Delay(offset));
+                                entries[0].push(Target::Delay(oi, offset));
                             }
                         }
                     }
@@ -161,9 +148,13 @@ pub fn reserve(
         })
         .collect();
     let mut instrumented = false;
-    for scanned in scanned {
+    let mut cf_owners = Vec::new();
+    for (oi, scanned) in scanned.into_iter().enumerate() {
         let (cf, entries) = scanned?;
         instrumented |= cf;
+        if cf && opts.incremental && opts.incremental_record {
+            cf_owners.push(oi as u32);
+        }
         for (table, entries) in tables.iter_mut().zip(entries) {
             table.entries.extend(entries);
         }
@@ -201,6 +192,11 @@ pub fn reserve(
     }
     Ok(Security {
         safe_seh: opts.safe_seh,
+        cf_owners,
+        recording: opts.incremental && opts.incremental_record,
+        force_no_seh: opts.no_seh || opts.dll_characteristics & 0x400 != 0,
+        pending: Vec::new(),
+        origins: [None; 5],
         tables,
         flags: if opts.guard_cf {
             0x500
@@ -222,6 +218,17 @@ impl Security {
         symbols: &mut Symbols<'_>,
         imports: &ImportAddresses,
     ) -> Result<()> {
+        if self.recording {
+            for (i, &name) in TABLE_NAMES.iter().enumerate() {
+                self.origins[i] = symbols
+                    .definitions
+                    .get(mangle(name, prepared.i386))
+                    .and_then(|def| {
+                        def.source_object()
+                            .map(|owner| (owner as u32, def.rva as u32, def.out.index() as u32))
+                    });
+            }
+        }
         for (kind, table) in self.tables.iter_mut().enumerate() {
             for entry in &table.entries {
                 let resolved = match entry {
@@ -243,15 +250,41 @@ impl Security {
                         }
                     }
                     Target::Named(name) => named(name, kind, prepared, symbols, imports),
-                    Target::Delay(offset) => prepared.delay_layout.map(|layout| {
+                    Target::Delay(_, offset) => prepared.delay_layout.map(|layout| {
                         prepared.outsecs[layout.text.index()].rva + layout.text_off + offset
                     }),
                 };
                 if let Some(rva) = resolved {
-                    table.values.push(u32::try_from(rva)?);
+                    let rva = u32::try_from(rva)?;
+                    table.values.push(rva);
+                    if self.recording {
+                        let owner = match entry {
+                            Target::Input(oi, _, _) | Target::Delay(oi, _) => *oi as u32,
+                            Target::Named(_) => u32::MAX,
+                        };
+                        table.owners.push((owner, rva));
+                    }
+                } else if self.recording
+                    && let Target::Input(oi, id, true) = entry
+                    && objects[*oi].symbols[id.index()].section_number == 0
+                {
+                    self.pending.push((
+                        objects[*oi]
+                            .symbol_name(&objects[*oi].symbols[id.index()])
+                            .to_vec(),
+                        *oi as u32,
+                    ));
                 }
             }
             table.values.sort_unstable();
+            if self.recording {
+                for &rva in &table.values {
+                    match table.counts.last_mut() {
+                        Some((last, count)) if *last == rva => *count += 1,
+                        _ => table.counts.push((rva, 1)),
+                    }
+                }
+            }
             table.values.dedup();
             symbols.absolutes.insert(
                 mangle(COUNT_NAMES[kind], prepared.i386),
@@ -291,9 +324,107 @@ impl Security {
             .or_insert(0);
         symbols
             .absolutes
-            .insert(mangle(b"___guard_flags", prepared.i386), self.flags);
+            .insert(mangle(FLAGS_NAME, prepared.i386), self.flags);
         Ok(())
     }
+    pub fn pending(&self) -> &[(Vec<u8>, u32)] {
+        &self.pending
+    }
+    /// The generator's own tables, even when a user config names a custom table.
+    pub fn snapshot(
+        &self,
+        prepared: &Prepared<'_>,
+        symbols: &Symbols<'_>,
+        imports: &ImportAddresses,
+    ) -> Option<Guard<'static>> {
+        let cf = self.flags & 0x400 != 0;
+        let mut facts = Guard {
+            active: if cf {
+                3 | if self.flags & 0x10000 != 0 { 4 } else { 0 }
+                    | if self.flags & 0x400000 != 0 { 8 } else { 0 }
+            } else {
+                0
+            } | if self.safe_seh { 16 } else { 0 },
+            flags: self.flags as u32,
+            cf_owners: self.cf_owners.clone(),
+            origins: self.origins,
+            ..Guard::default()
+        };
+        if facts.active == 0 && facts.cf_owners.is_empty() {
+            return None;
+        }
+        if self.force_no_seh {
+            facts.active |= 32;
+        }
+        for (i, table) in self.tables.iter().enumerate() {
+            let rva = table
+                .out
+                .map_or(0, |out| prepared.outsecs[out.index()].rva + table.offset);
+            facts.tables[i].rva = u32::try_from(rva).expect("checked full PE table RVA");
+            facts.tables[i].count =
+                u32::try_from(table.values.len()).expect("checked full PE table count");
+            facts.tables[i].capacity =
+                u32::try_from(table.entries.len()).expect("checked full PE table capacity");
+            let binding = if table.values.is_empty() { 0 } else { rva };
+            let name = mangle(TABLE_NAMES[i], prepared.i386);
+            let owned = symbols.definitions.get(name).map_or_else(
+                || symbols.absolutes.get(name) == Some(&0),
+                |def| def.source().is_none() && def.rva == binding,
+            );
+            if owned {
+                facts.owned |= 1 << i;
+            }
+            let name = mangle(COUNT_NAMES[i], prepared.i386);
+            if !symbols.definitions.contains_key(name)
+                && symbols.absolutes.get(name) == Some(&(table.values.len() as u64))
+            {
+                facts.owned |= 1 << (i + 5);
+            }
+        }
+        let name = mangle(FLAGS_NAME, prepared.i386);
+        if !symbols.definitions.contains_key(name)
+            && symbols.absolutes.get(name) == Some(&self.flags)
+        {
+            facts.owned |= FLAGS_OWNED;
+        }
+        let width = if prepared.i386 { 4 } else { 8 };
+        facts.slots = imports
+            .slots
+            .values()
+            .map(|&rva| {
+                let start = u32::try_from(rva).expect("checked import slot RVA");
+                (
+                    start,
+                    start
+                        .checked_add(width)
+                        .expect("checked import slot extent"),
+                )
+            })
+            .collect();
+        facts.merge_slots();
+        if cf && let Some(layout) = prepared.delay_layout {
+            for (name, &offset) in &prepared.delay_plan.load_thunks {
+                if let Some(&iat) = imports.slots.get(name) {
+                    facts.delay.push((
+                        u32::try_from(iat).expect("checked IAT RVA"),
+                        u32::try_from(
+                            prepared.outsecs[layout.text.index()].rva + layout.text_off + offset,
+                        )
+                        .expect("checked delay thunk RVA"),
+                    ));
+                }
+            }
+            facts.delay.sort_unstable();
+        }
+        if facts.active & 31 != 0 {
+            facts.proof = bald_pe_guard_proof::Proof::record(
+                std::array::from_fn(|i| self.tables[i].owners.as_slice()),
+                std::array::from_fn(|i| self.tables[i].counts.as_slice()),
+            );
+        }
+        Some(facts)
+    }
+
     pub fn write(&self, file: &mut [u8], prepared: &Prepared<'_>) -> Result<()> {
         for table in &self.tables {
             let Some(out) = table.out else {
@@ -335,9 +466,9 @@ impl Security {
     pub fn no_seh(&self, symbols: &Symbols<'_>) -> bool {
         self.safe_seh
             && (self.tables[SAFE_SEH].values.is_empty()
-                || !symbols
-                    .definitions
-                    .contains_key(b"__load_config_used".as_slice()))
+                || ![b"_load_config_used".as_slice(), b"__load_config_used"]
+                    .iter()
+                    .any(|name| symbols.definitions.contains_key(name)))
     }
 }
 

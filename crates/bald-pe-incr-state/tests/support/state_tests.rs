@@ -1,7 +1,8 @@
 use super::*;
 
-fn fixture() -> State {
+fn fixture() -> State<'static> {
     State {
+        revision: [0x53; 16],
         generation: [0; 16],
         overflow_users: Vec::new(),
         symbol_shapes: Vec::new(),
@@ -84,7 +85,7 @@ fn fixture() -> State {
                 ranges: vec![(0, 0x100, 0x40), (1, 8, 16)],
             },
         ],
-        guard_sources: None,
+        guard: None,
         tls_alignments: Vec::new(),
         dependent_load_flags: None,
         pdata: Some((0, 24)),
@@ -124,6 +125,7 @@ fn state_round_trips() {
     assert!(State::decode(&old_format).is_none());
     let mut decoded = State::decode(&encoded).unwrap();
     assert_eq!(decoded.encode(), encoded);
+    assert_eq!(State::recorded_revision(&encoded), Some(state.revision));
     assert_eq!(decoded.code, state.code);
     assert_eq!(decoded.objects[0].discarded_comdats, 0x5678);
     assert_eq!(decoded.resolve(b"missing"), None,);
@@ -131,14 +133,14 @@ fn state_round_trips() {
     decoded.add(name_key(b"new"), Resolved::Address(0x40));
     decoded.outputs[0].cursor += 8;
     decoded.code.retained.push(0xabcd);
-    decoded.guard_sources = Some([0x1000, 0, 0x2000, 0x3000]);
+    decoded.guard = Some(bald_pe_incr_synthetic::Guard::default());
     let (at, tail) = decoded.tail();
     let mut spliced = encoded[..at].to_vec();
     spliced.extend_from_slice(&tail);
     let again = State::decode(&spliced).unwrap();
     assert_eq!(again.resolve(b"new"), Some(Resolved::Address(0x40)));
     assert_eq!(again.outputs[0].cursor, decoded.outputs[0].cursor);
-    assert_eq!(again.guard_sources, decoded.guard_sources);
+    assert_eq!(again.guard, decoded.guard);
     assert_eq!(again.encode(), decoded.encode());
 }
 
@@ -153,7 +155,8 @@ fn many_users_can_retire_without_losing_roots_or_current_users() {
     state.referencer_objects.clear();
     let users: Vec<u32> = (0..24).collect();
     state.overflow_users = bald_pe_incr_dependencies::encode(vec![(0, false, users.clone())]);
-    let decoded = State::decode(&state.encode()).unwrap();
+    let encoded = state.encode();
+    let decoded = State::decode(&encoded).unwrap();
     assert_eq!(decoded.overflow_users, state.overflow_users);
     assert!(!decoded.movable(1));
     assert!(!state.movable(1));
@@ -213,7 +216,8 @@ fn loader_facts_preserve_full_width_flags_and_validate_provider_ownership() {
     let mut state = fixture();
     state.tls_alignments = vec![(0, 8192)];
     state.dependent_load_flags = Some(u16::MAX);
-    let decoded = State::decode(&state.encode()).unwrap();
+    let encoded = state.encode();
+    let decoded = State::decode(&encoded).unwrap();
     assert_eq!(decoded.tls_alignments, state.tls_alignments);
     assert_eq!(decoded.dependent_load_flags, Some(u16::MAX));
     for providers in [vec![(0, 3)], vec![(0, 16), (0, 32)], vec![(u32::MAX, 16)]] {

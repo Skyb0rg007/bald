@@ -4,6 +4,8 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-cache-generation = { path = "../bald-cache-generation" }
+bald-pe-incr-guard = { path = "../bald-pe-incr-guard" }
 bald-pe-incr-emit = { path = "../bald-pe-incr-emit" }
 bald-pe-incr-live-users = { path = "../bald-pe-incr-live-users" }
 bald-pe-incr-metadata = { path = "../bald-pe-incr-metadata" }

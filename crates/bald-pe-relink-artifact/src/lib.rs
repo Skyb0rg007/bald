@@ -15,6 +15,7 @@ use payload::{Artifact, capture, decode, encode};
 
 /// A verified generation and its optional, sealed map replay bytes.
 pub struct Proof {
+    empty: bool,
     sides: SideOutputs,
     maps: Vec<(PathBuf, Artifact)>,
     rewrite_maps: bool,
@@ -25,10 +26,20 @@ impl Proof {
     /// Non-map edits invalidate reuse; missing artifacts and changed maps
     /// require a sealed payload bound to the current image, inputs and paths.
     pub fn read(cache: CacheRead<'_>, request: &LinkRequest<'_, '_>) -> Option<Self> {
-        let args_hash = bald_input_cache_state::args_identity(cache)?.args_hash();
-        let sides = SideOutputs::read(&request.side_outputs())?;
-        let old = read_bounded(&proof_path(cache)?, 1 << 20)?;
         let requested = request.side_outputs();
+        if requested.is_empty() {
+            return Some(Self {
+                empty: true,
+                sides: SideOutputs::read(&[])?,
+                maps: Vec::new(),
+                rewrite_maps: false,
+                restore: Vec::new(),
+                args_hash: 0,
+            });
+        }
+        let args_hash = bald_input_cache_state::args_identity(cache)?.args_hash();
+        let sides = SideOutputs::read(&requested)?;
+        let old = read_bounded(&proof_path(cache)?, 1 << 20)?;
         let paths: Vec<&Path> = requested.iter().map(PathBuf::as_path).collect();
         let intact = old == sides.proof();
         let maps = if let Some(data) = bald_relink_artifact::load(cache).and_then(|bytes| {
@@ -64,6 +75,7 @@ impl Proof {
         }
         let restore = allowed.into_iter().map(Path::to_path_buf).collect();
         Some(Self {
+            empty: false,
             sides,
             maps,
             rewrite_maps: !intact,
@@ -100,6 +112,9 @@ impl Proof {
         request: &LinkRequest<'_, '_>,
         pdb: bool,
     ) -> bool {
+        if self.empty {
+            return true;
+        }
         let mut valid = true;
         if self.rewrite_maps {
             for (path, bytes) in self
@@ -163,7 +178,7 @@ pub fn record<'a>(
     maps: &[PathBuf],
     output: &Path,
 ) {
-    if !context.cache_read().is_enabled() {
+    if !context.cache_read().is_enabled() || paths.is_empty() {
         return;
     }
     let Some(path) = proof_path(cache.read()) else {

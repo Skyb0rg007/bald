@@ -7401,6 +7401,7 @@ dependencies = [
  "anyhow",
  "bald-args-common",
  "bald-args-pe",
+ "bald-cache-generation",
  "bald-cache-metadata-types",
  "bald-env",
  "bald-error",
@@ -7559,6 +7560,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-pe-guard-proof"
+version = "0.1.0"
+dependencies = [
+ "bald-binary-read",
+ "bald-cache-codec",
+ "twox-hash",
+]
+
+[[package]]
 name = "bald-pe-icf-candidates"
 version = "0.1.0"
 dependencies = [
@@ -7709,6 +7719,7 @@ dependencies = [
 name = "bald-pe-incr"
 version = "0.1.0"
 dependencies = [
+ "bald-cache-generation",
  "bald-coff",
  "bald-coff-archive",
  "bald-coff-types",
@@ -7721,6 +7732,7 @@ dependencies = [
  "bald-pe-incr-directories",
  "bald-pe-incr-emit",
  "bald-pe-incr-expand",
+ "bald-pe-incr-guard",
  "bald-pe-incr-image",
  "bald-pe-incr-live-users",
  "bald-pe-incr-metadata",
@@ -7838,6 +7850,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-pe-incr-guard"
+version = "0.1.0"
+dependencies = [
+ "bald-coff",
+ "bald-coff-types",
+ "bald-input-types",
+ "bald-pe-comdat",
+ "bald-pe-guard-proof",
+ "bald-pe-incr-image",
+ "bald-pe-incr-model",
+ "bald-pe-incr-place",
+ "bald-pe-incr-state",
+ "bald-pe-incr-synthetic",
+ "bald-pe-incr-tables",
+ "bald-pe-write-plan",
+ "bald-relink-reason",
+ "rustc-hash",
+]
+
+[[package]]
 name = "bald-pe-incr-image"
 version = "0.1.0"
 dependencies = [
@@ -7888,12 +7920,13 @@ dependencies = [
 name = "bald-pe-incr-narrow"
 version = "0.1.0"
 dependencies = [
+ "bald-cache-generation",
  "bald-coff",
  "bald-coff-types",
  "bald-pdb-uses",
  "bald-pe-comdat",
  "bald-pe-incr",
- "bald-pe-incr-directories",
+ "bald-pe-incr-guard",
  "bald-pe-incr-image",
  "bald-pe-incr-metadata",
  "bald-pe-incr-model",
@@ -7983,6 +8016,7 @@ dependencies = [
  "bald-pe-incr-refs",
  "bald-pe-incr-state",
  "bald-pe-incr-symbol-policy",
+ "bald-pe-incr-synthetic",
  "bald-pe-names",
  "bald-pe-write-plan",
  "bald-pe-write-prepare",
@@ -8054,6 +8088,7 @@ dependencies = [
  "bald-pe-incr-model",
  "bald-pe-incr-refs",
  "bald-pe-incr-symbol-policy",
+ "bald-pe-incr-synthetic",
  "bald-pe-write-plan",
  "rustc-hash",
  "twox-hash",
@@ -8088,6 +8123,14 @@ dependencies = [
  "bald-pe-incr-tables",
  "bald-pe-write-plan",
  "rustc-hash",
+]
+
+[[package]]
+name = "bald-pe-incr-synthetic"
+version = "0.1.0"
+dependencies = [
+ "bald-cache-codec",
+ "bald-pe-guard-proof",
 ]
 
 [[package]]
@@ -8440,6 +8483,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-pe-security"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-coff",
+ "bald-coff-types",
+ "bald-pe-comdat",
+ "bald-pe-guard-proof",
+ "bald-pe-image-layout",
+ "bald-pe-incr-synthetic",
+ "bald-pe-write-plan",
+ "bald-pe-write-prepare",
+ "bald-pe-write-types",
+ "rayon",
+]
+
+[[package]]
 name = "bald-pe-symbol-events"
 version = "0.1.0"
 dependencies = [
@@ -8528,6 +8588,7 @@ dependencies = [
  "bald-pe-pdb",
  "bald-pe-section-discovery",
  "bald-pe-section-plan",
+ "bald-pe-security",
  "bald-pe-write-exports",
  "bald-pe-write-headers",
  "bald-pe-write-plan",

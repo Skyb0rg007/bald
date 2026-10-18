@@ -278,16 +278,15 @@ pub fn finish(
     // /GUARD:CF marks the image, but the loader reads the guard tables from
     // the load configuration: without one, the protection never starts.
     // i386's C name for the load configuration has one more underscore.
-    let load_config_name: &[u8] = if prepared.i386 {
-        b"__load_config_used"
-    } else {
-        b"_load_config_used"
-    };
-    if opts.guard_cf && !symbols.definitions.contains_key(load_config_name) {
-        warnings.push("Control Flow Guard is enabled but '_load_config_used' is missing".into());
+    let load_config = symbols
+        .definitions
+        .get(b"_load_config_used".as_slice())
+        .or_else(|| symbols.definitions.get(b"__load_config_used".as_slice()));
+    if opts.guard_cf && load_config.is_none() {
+        warnings.push(bald_pe_write_headers::MISSING_GUARD_CONFIG_WARNING.into());
     }
     if let Some(flags) = opts.dependent_load_flags {
-        let load_config = symbols.definitions.get(load_config_name).map(|def| {
+        let load_config = load_config.map(|def| {
             let section = &prepared.outsecs[def.out.index()];
             (section.file_off + def.rva - section.rva) as usize
         });

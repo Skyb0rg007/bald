@@ -198,43 +198,28 @@ measure() { # side binary name workdir args...
 
 measure_null() { # side binary
     local side=$1 bin=$2
-    local out="$T/$side/null" verify_out="$T/$side/null-verify" cg="$T/$side/w6null.cg"
+    local out="$T/$side/null" cg="$T/$side/w6null.cg"
     local prime_err="$T/$side/w6null-prime.stderr" err="$T/$side/w6null.stderr"
-    local verify_err="$T/$side/w6null-verify.stderr"
     rm -f "$out" "$out.bald-cache" "$cg" "$prime_err" "$err"
-    if ! (cd "$MOLD_BUILD" && controlled env RAYON_NUM_THREADS=1 \
-        "$bin" --no-fork "@$BENCH/mold-link.rsp" -o "$out" \
-        >/dev/null 2>"$prime_err"); then
-        echo "perf-gate: $side w6null prime FAILED" >&2
-        tail -20 "$prime_err" >&2
-        return 1
-    fi
-    verify_output w6null "$out" || return 1
-    if ! (cd "$MOLD_BUILD" && controlled env RAYON_NUM_THREADS=1 \
-        valgrind --tool=callgrind --fair-sched=yes --callgrind-out-file="$cg" \
-        "$bin" --no-fork "@$BENCH/mold-link.rsp" -o "$out" \
-        >/dev/null 2>"$err"); then
-        echo "perf-gate: $side w6null measurement FAILED" >&2
+    # Prime under the same instrumented invocation. Native and Valgrind
+    # invocations can have different argument identities; priming natively
+    # silently measured a full fallback rather than the intended null path.
+    for log in "$prime_err" "$err"; do
+        if ! (cd "$MOLD_BUILD" && controlled env RAYON_NUM_THREADS=1 \
+            valgrind --tool=callgrind --fair-sched=yes --callgrind-out-file="$cg" \
+            "$bin" --no-fork --stats "@$BENCH/mold-link.rsp" -o "$out" \
+            >/dev/null 2>"$log"); then
+            echo "perf-gate: $side w6null invocation FAILED" >&2
+            tail -20 "$log" >&2
+            return 1
+        fi
+        verify_output w6null "$out" || return 1
+    done
+    # The measured invocation itself supplies the route oracle. Both arms
+    # include the same single timing line; no separate run can certify it.
+    if ! grep -q '^bald: null-link:' "$err"; then
+        echo "perf-gate: $side w6null measurement did not take the null-link path" >&2
         tail -20 "$err" >&2
-        return 1
-    fi
-    verify_output w6null "$out" || return 1
-    # Keep variable timing/CPU/page-fault formatting outside Callgrind. A
-    # separate identically primed output supplies the explicit route oracle.
-    # If the measured invocation had unexpectedly done a full link, its ~400M
-    # count would also be unmissable beside this ~1.8M null-link row.
-    if ! (cd "$MOLD_BUILD" && controlled env RAYON_NUM_THREADS=1 \
-        "$bin" --no-fork --stats "@$BENCH/mold-link.rsp" -o "$verify_out" \
-        >/dev/null 2>"$verify_err.prime" && \
-        "$bin" --no-fork --stats "@$BENCH/mold-link.rsp" -o "$verify_out" \
-        >/dev/null 2>"$verify_err"); then
-        echo "perf-gate: $side w6null verification FAILED" >&2
-        tail -20 "$verify_err" >&2
-        return 1
-    fi
-    if ! grep -q '^bald: null-link:' "$verify_err"; then
-        echo "perf-gate: $side w6null verification did not take the null-link path" >&2
-        tail -20 "$verify_err" >&2
         return 1
     fi
     summary "$cg"
@@ -247,6 +232,8 @@ measure_null() { # side binary
 # must not keep it past a corpus change.
 CONTROL_CACHE=${BALD_GATE_CONTROL_CACHE:-}
 CONTROL_KEY=$(sha256sum "$CONTROL" | awk '{print $1}')
+# The null workload now certifies the measured route under Valgrind.
+CONTROL_KEY="$CONTROL_KEY-route2"
 control_count() { # name command...
     local name=$1 cached
     shift

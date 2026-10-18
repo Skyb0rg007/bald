@@ -19,6 +19,8 @@ pub struct Inputs<'r, 'a> {
     pub symtab_policy: &'r [u8],
     pub objects: &'r [CoffObject<'a>],
     pub code: &'r bald_pe_incr_refs::CodeReferences,
+    pub guard: Option<bald_pe_incr_synthetic::Guard<'static>>,
+    pub guard_pending: &'r [(Vec<u8>, u32)],
     pub tls_alignments: &'r [(u32, u16)],
     pub prepared: &'r Prepared<'a>,
     pub definitions: &'r bald_pe_names::names::NameMap<'a, Def>,
@@ -42,7 +44,7 @@ pub struct Inputs<'r, 'a> {
     pub guid_imports: Option<&'r [bald_coff_archive::ShortImport]>,
 }
 
-pub fn record(inputs: &Inputs<'_, '_>) -> State {
+pub fn record(inputs: &Inputs<'_, '_>) -> State<'static> {
     if inputs.objects.len() <= 16
         && (inputs.options.machine == bald_coff_types::IMAGE_FILE_MACHINE_I386
             || inputs.definitions.len() <= 256)
@@ -54,7 +56,7 @@ pub fn record(inputs: &Inputs<'_, '_>) -> State {
         record_inner(inputs)
     }
 }
-fn record_inner(inputs: &Inputs<'_, '_>) -> State {
+fn record_inner(inputs: &Inputs<'_, '_>) -> State<'static> {
     let p = inputs.prepared;
     let outputs = p
         .outsecs
@@ -326,6 +328,7 @@ fn record_inner(inputs: &Inputs<'_, '_>) -> State {
     };
     State {
         generation: inputs.options.incremental_generation,
+        revision: inputs.options.incremental_generation,
         overflow_users: bald_pe_incr_dependencies::encode(overflow),
         symbol_shapes,
         symtab_policy,
@@ -335,7 +338,20 @@ fn record_inner(inputs: &Inputs<'_, '_>) -> State {
         image_hash: bald_pe_incr_image::image::digest(inputs.image),
         code: inputs.code.clone(),
         outputs,
-        guard_sources: None,
+        guard: inputs.guard.clone().map(|mut guard| {
+            for (name, oi) in inputs
+                .guard_pending
+                .iter()
+                .filter(|(name, _)| direct(name).is_none())
+            {
+                guard.pending.entry(name_key(name)).or_default().push(*oi);
+            }
+            for users in guard.pending.values_mut() {
+                users.sort_unstable();
+                users.dedup();
+            }
+            guard
+        }),
         tls_alignments: inputs.tls_alignments.to_vec(),
         dependent_load_flags: inputs.options.dependent_load_flags,
         names,

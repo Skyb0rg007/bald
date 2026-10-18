@@ -1792,8 +1792,8 @@ fn re_placing_away_the_last_base_relocation_drops_reloc() {
     assert!(headers("app.exe").contains("BaseRelocationTableSize: 0xC"));
 }
 
-/// Re-placing refuses what it cannot keep consistent: data the headers
-/// describe, COMDATs selected by contents, and a damaged state.
+/// Header-owned load configurations follow edits; content-selected COMDATs
+/// and damaged placement proofs still require a full link.
 #[test]
 fn re_placing_refuses_header_data_content_comdats_and_damaged_state() {
     if !tools() {
@@ -1810,12 +1810,9 @@ fn re_placing_refuses_header_data_content_comdats_and_damaged_state() {
     link_replacing(&t, &o, &[]);
     t.cc("entry.c", &config(24, 2));
     let out = link_replacing(&t, &o, &[]);
-    assert_full(&out, "load config");
-    assert!(
-        stderr(&out).contains("_load_config_used"),
-        "{}",
-        stderr(&out)
-    );
+    assert_patched(&out, "load config");
+    assert_eq!(pe_data_directory(&t.path("app.exe"), 10).1, 24);
+    assert_exit(&t, 2);
 
     let t = P::new();
     let exact = |value: u32| {
@@ -2278,7 +2275,7 @@ fn first_edits_of_cold_members_re_place() {
 
 /// What nothing else uses need not keep its address or exist: a dropped
 /// function and a grown array only its own object uses re-place, while
-/// data another object uses keeps its address.
+/// data another object uses replays that object's exact references.
 #[test]
 fn unused_definitions_may_move_or_go() {
     if !tools() {
@@ -2309,7 +2306,7 @@ fn unused_definitions_may_move_or_go() {
         "grown unused data, dropped unused function",
     );
     assert_exit(&t, 42);
-    // Now entry.c uses `table`, so it stays pinned from here on.
+    // Now entry.c uses `table`; later movement must replay that consumer.
     let entry2 = cv(
         &t,
         "entry.c",
@@ -2318,11 +2315,10 @@ fn unused_definitions_may_move_or_go() {
     assert_eq!(entry, entry2);
     assert_patched(&link(&t, &object, &extra), "new user of table");
     assert_exit(&t, 42);
-    // Growing far past its slot would move it under entry.c.
+    // Growing far past its slot moves it and re-emits entry.c's reference.
     helper("int table[8192]={1,2,3,5};int helper(void){return 32+table[3]+5;}");
     let out = link(&t, &object, &extra);
-    assert_full(&out, "grown data another object uses");
-    assert!(stderr(&out).contains("`table`"), "{}", stderr(&out));
+    assert_patched(&out, "grown data another object uses");
     assert_exit(&t, 42);
 }
 

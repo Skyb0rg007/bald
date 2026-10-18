@@ -82,7 +82,6 @@ pub fn rewrite(
     objects: &[(usize, CoffObject<'_>)],
     layouts: &[Layout],
     image: &mut Image<'_>,
-    guarded: bool,
 ) -> Result<(), bald_relink_reason::Decline> {
     let pe32 = state.machine == bald_coff_types::IMAGE_FILE_MACHINE_I386;
     let tls_name = if pe32 {
@@ -149,22 +148,6 @@ pub fn rewrite(
         directory(image, headers, 9, 0, 0)?;
     }
     let config = definition(state, &[b"_load_config_used", b"__load_config_used"]);
-    if guarded
-        && config.is_some_and(|rva| {
-            objects.iter().zip(layouts).any(|((_, object), layout)| {
-                layout.placed.iter().any(|p| {
-                    let start = state.outputs[p.out as usize].rva + p.off;
-                    rva >= start
-                        && rva - start < u64::from(object.sections[p.section].size_of_raw_data)
-                })
-            })
-        })
-    {
-        return Err(bald_relink_reason::Decline::new(
-            bald_relink_reason::Kind::Capability,
-            "CFG load-configuration edits require refreshed synthetic table bindings",
-        ));
-    }
     let size = if let Some(rva) = config {
         let at = location(state, rva, 4).ok_or("the load configuration is outside the image")?;
         let size = read32(image, at)?;

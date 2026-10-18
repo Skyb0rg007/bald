@@ -13,11 +13,17 @@ use bald_pe_incremental_proof::{DebugSlot, Slot, shape, write_slot};
 use bald_pe_write_plan::{GuidHash, coff_content_digest};
 use bald_pe_write_prepare::Prepared;
 use std::collections::BTreeMap;
-const MAGIC: &[u8; 8] = b"BPEPTCH4";
-/// A complete recording's identity; checked before either patch strategy.
+const MAGIC: &[u8; 8] = b"BPEPTCH5";
+/// The committed PE update's identity; initially the full generation.
 pub fn recorded_generation(bytes: &[u8]) -> Option<[u8; 16]> {
     (bytes.get(..8)? == MAGIC).then_some(())?;
     bytes.get(64..80)?.try_into().ok()
+}
+/// Set an unsealed plan's revision before `finish_snapshot` seals its checksum.
+pub fn bind_revision(bytes: &mut [u8], revision: [u8; 16]) -> Option<()> {
+    recorded_generation(bytes)?;
+    bytes.get_mut(64..80)?.copy_from_slice(&revision);
+    Some(())
 }
 fn hash(bytes: &[u8]) -> u128 {
     twox_hash::XxHash3_128::oneshot_with_seed(0, bytes)

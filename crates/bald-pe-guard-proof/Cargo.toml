@@ -1,0 +1,12 @@
+[package]
+name = "bald-pe-guard-proof"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bald-cache-codec = { path = "../bald-cache-codec" }
+bald-binary-read = { path = "../bald-binary-read" }
+twox-hash.workspace = true
+
+[lints]
+workspace = true

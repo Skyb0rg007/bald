@@ -3,8 +3,9 @@
 mod image;
 use bald_pe_image_layout::{layout, section_attributes, symbols};
 use bald_pe_image_metadata::metadata;
-use bald_pe_image_relocations::{pseudo_reloc, relocations, security};
+use bald_pe_image_relocations::{pseudo_reloc, relocations};
 use bald_pe_incremental::incremental;
+use bald_pe_security as security;
 
 use anyhow::{Result, bail};
 use bald_coff::CoffObject;
@@ -483,6 +484,8 @@ fn link_output<'a>(
                         symtab_policy: &bald_pe_incr_symbol_policy::encode(opts),
                         code: &interiors,
                         tls_alignments: &tls_alignments,
+                        guard: security.snapshot(&prepared, &symbols, &import_addresses),
+                        guard_pending: security.pending(),
                         prepared: &prepared,
                         definitions: &symbols.definitions,
                         absolutes: &symbols.absolutes,

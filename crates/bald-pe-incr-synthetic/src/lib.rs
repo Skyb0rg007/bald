@@ -1,0 +1,246 @@
+//! Current linker-owned PE metadata, independent of user load-config fields.
+use bald_cache_codec::{Cursor, write_blob, write_usize};
+use bald_pe_guard_proof::{Bytes, Proof, Rows};
+use std::collections::BTreeMap;
+
+pub const TABLE_NAMES: [&[u8]; 5] = [
+    b"___guard_fids_table",
+    b"___guard_iat_table",
+    b"___guard_longjmp_table",
+    b"___guard_eh_cont_table",
+    b"___safe_se_handler_table",
+];
+pub const COUNT_NAMES: [&[u8]; 5] = [
+    b"___guard_fids_count",
+    b"___guard_iat_count",
+    b"___guard_longjmp_count",
+    b"___guard_eh_cont_count",
+    b"___safe_se_handler_count",
+];
+pub const FLAGS_NAME: &[u8] = b"___guard_flags";
+pub const FLAGS_OWNED: u16 = 1 << 10;
+pub fn mangle(name: &[u8], pe32: bool) -> &[u8] {
+    if pe32 { name } else { &name[1..] }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Table {
+    pub rva: u32,
+    pub count: u32,
+    pub capacity: u32,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Guard<'a> {
+    /// Enabled policies: FIDs, IAT, longjmp, EH continuation, SafeSEH.
+    pub active: u8,
+    /// Table/count globals owned by the linker, plus GuardFlags bit 10.
+    pub owned: u16,
+    pub flags: u32,
+    pub tables: [Table; 5],
+    /// Input definitions visible before each canonical table is generated:
+    /// (owner, RVA, output). Empty tables reveal these definitions again.
+    pub origins: [Option<(u32, u32, u32)>; 5],
+    pub cf_owners: Vec<u32>,
+    pub delay: Vec<(u32, u32)>,
+    pub slots: Vec<(u32, u32)>,
+    pub proof: Proof<'a>,
+    pub owners: [BTreeMap<u32, Rows<'a>>; 5],
+    pub counts: [BTreeMap<u32, u32>; 5],
+    pub pending: BTreeMap<u128, Vec<u32>>,
+}
+impl<'a> Guard<'a> {
+    pub fn merge_slots(&mut self) {
+        self.slots.sort_unstable();
+        let mut len = 0;
+        for i in 0..self.slots.len() {
+            let row = self.slots[i];
+            if len != 0 && row.0 <= self.slots[len - 1].1 {
+                self.slots[len - 1].1 = self.slots[len - 1].1.max(row.1);
+            } else {
+                self.slots[len] = row;
+                len += 1;
+            }
+        }
+        self.slots.truncate(len);
+    }
+    pub fn encode_option(value: Option<&Self>, out: &mut Vec<u8>) {
+        write_usize(out, usize::from(value.is_some()));
+        let Some(value) = value else {
+            return;
+        };
+        out.push(value.active);
+        out.extend_from_slice(&value.owned.to_le_bytes());
+        out.extend_from_slice(&value.flags.to_le_bytes());
+        for table in value.tables {
+            out.extend_from_slice(&table.rva.to_le_bytes());
+            out.extend_from_slice(&table.count.to_le_bytes());
+            out.extend_from_slice(&table.capacity.to_le_bytes());
+        }
+        for origin in value.origins {
+            write_usize(out, usize::from(origin.is_some()));
+            if let Some((owner, rva, output)) = origin {
+                out.extend_from_slice(&owner.to_le_bytes());
+                out.extend_from_slice(&rva.to_le_bytes());
+                out.extend_from_slice(&output.to_le_bytes());
+            }
+        }
+        write_usize(out, value.slots.len());
+        for &(start, end) in &value.slots {
+            out.extend_from_slice(&start.to_le_bytes());
+            out.extend_from_slice(&end.to_le_bytes());
+        }
+        write_usize(out, value.delay.len());
+        for &(iat, thunk) in &value.delay {
+            out.extend_from_slice(&iat.to_le_bytes());
+            out.extend_from_slice(&thunk.to_le_bytes());
+        }
+        for kind in 0..5 {
+            write_usize(out, value.owners[kind].len());
+            for (&owner, rows) in &value.owners[kind] {
+                out.extend_from_slice(&owner.to_le_bytes());
+                out.extend_from_slice(&rows.hash);
+                out.extend_from_slice(&rows.count.to_le_bytes());
+                write_blob(out, rows.data.bytes());
+            }
+            write_usize(out, value.counts[kind].len());
+            for (&rva, &count) in &value.counts[kind] {
+                out.extend_from_slice(&rva.to_le_bytes());
+                out.extend_from_slice(&count.to_le_bytes());
+            }
+        }
+        write_usize(out, value.pending.len());
+        for (key, owners) in &value.pending {
+            out.extend_from_slice(&key.to_le_bytes());
+            write_usize(out, owners.len());
+            for owner in owners {
+                out.extend_from_slice(&owner.to_le_bytes());
+            }
+        }
+        write_usize(out, value.cf_owners.len());
+        for owner in &value.cf_owners {
+            out.extend_from_slice(&owner.to_le_bytes());
+        }
+    }
+    pub fn decode_option(c: &mut Cursor<'a>, seed: &'a [u8]) -> Option<Option<Self>> {
+        if !c.flag()? {
+            return Some(None);
+        }
+        let active = c.array::<1>()?[0];
+        let owned = u16::from_le_bytes(c.array()?);
+        let flags = u32::from_le_bytes(c.array()?);
+        if active & !63 != 0 || owned & !2047 != 0 {
+            return None;
+        }
+        let mut tables = [Table::default(); 5];
+        for table in &mut tables {
+            table.rva = u32::from_le_bytes(c.array()?);
+            table.count = u32::from_le_bytes(c.array()?);
+            table.capacity = u32::from_le_bytes(c.array()?);
+            if (table.rva == 0) != (table.capacity == 0) || table.count > table.capacity {
+                return None;
+            }
+        }
+        let mut origins = [None; 5];
+        for origin in &mut origins {
+            if c.flag()? {
+                *origin = Some((
+                    u32::from_le_bytes(c.array()?),
+                    u32::from_le_bytes(c.array()?),
+                    u32::from_le_bytes(c.array()?),
+                ));
+            }
+        }
+        let mut slots = Vec::new();
+        for _ in 0..c.count(8)? {
+            let start = u32::from_le_bytes(c.array()?);
+            let end = u32::from_le_bytes(c.array()?);
+            if start == 0 || start >= end {
+                return None;
+            }
+            slots.push((start, end));
+        }
+        if slots.windows(2).any(|w| w[0].1 >= w[1].0) {
+            return None;
+        }
+        let mut delay = Vec::new();
+        for _ in 0..c.count(8)? {
+            let row = (
+                u32::from_le_bytes(c.array()?),
+                u32::from_le_bytes(c.array()?),
+            );
+            if row.0 == 0 || row.1 == 0 {
+                return None;
+            }
+            delay.push(row);
+        }
+        if delay.windows(2).any(|w| w[0].0 >= w[1].0) {
+            return None;
+        }
+        let proof = Proof::borrowed(seed)?;
+        let mut owners: [BTreeMap<u32, Rows<'a>>; 5] = std::array::from_fn(|_| BTreeMap::new());
+        let mut counts: [BTreeMap<u32, u32>; 5] = std::array::from_fn(|_| BTreeMap::new());
+        for kind in 0..5 {
+            for _ in 0..c.count(32)? {
+                let owner = u32::from_le_bytes(c.array()?);
+                let hash = c.array()?;
+                let count = u32::from_le_bytes(c.array()?);
+                let data = Bytes::Borrowed(c.blob()?);
+                if owners[kind]
+                    .last_key_value()
+                    .is_some_and(|(&old, _)| old >= owner)
+                {
+                    return None;
+                }
+                owners[kind].insert(owner, Rows { hash, count, data });
+            }
+            for _ in 0..c.count(8)? {
+                let rva = u32::from_le_bytes(c.array()?);
+                let count = u32::from_le_bytes(c.array()?);
+                if counts[kind]
+                    .last_key_value()
+                    .is_some_and(|(&old, _)| old >= rva)
+                {
+                    return None;
+                }
+                counts[kind].insert(rva, count);
+            }
+        }
+        let mut pending = BTreeMap::new();
+        for _ in 0..c.count(24)? {
+            let key = u128::from_le_bytes(c.array()?);
+            let mut users = Vec::new();
+            for _ in 0..c.count(4)? {
+                users.push(u32::from_le_bytes(c.array()?));
+            }
+            if users.is_empty()
+                || users.windows(2).any(|w| w[0] >= w[1])
+                || pending.last_key_value().is_some_and(|(&old, _)| old >= key)
+            {
+                return None;
+            }
+            pending.insert(key, users);
+        }
+        let mut cf_owners = Vec::new();
+        for _ in 0..c.count(4)? {
+            cf_owners.push(u32::from_le_bytes(c.array()?));
+        }
+        if cf_owners.windows(2).any(|w| w[0] >= w[1]) {
+            return None;
+        }
+        Some(Some(Self {
+            active,
+            owned,
+            flags,
+            tables,
+            origins,
+            cf_owners,
+            delay,
+            slots,
+            proof,
+            owners,
+            counts,
+            pending,
+        }))
+    }
+}

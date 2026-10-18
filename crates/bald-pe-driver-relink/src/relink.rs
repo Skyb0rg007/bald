@@ -118,9 +118,10 @@ pub fn try_relink(
         }
     }
     if relinked && matches!(result, Some(Ok(()))) {
-        match bald_pe_relink_warnings::refresh_dependent(
+        match bald_pe_relink_warnings::refresh_metadata(
             &warned,
             request.options.dependent_load_flags.is_some(),
+            request.options.guard_cf,
             request.output,
         ) {
             Ok(warnings) => warnings
@@ -321,6 +322,22 @@ fn patch(
     )?;
     let snapshot_path = patch_path(context.cache_read()).ok_or(CACHE)?;
     let (encoded, recorded) = bald_pe_incr_files::load(context.cache_read());
+    if loaded.code_root == [0; 16]
+        || !(recorded
+            .as_deref()
+            .and_then(bald_pe_incr_state::state::State::recorded_revision)
+            == Some(loaded.code_root)
+            || encoded
+                .as_deref()
+                .and_then(incremental::recorded_generation)
+                == Some(loaded.code_root))
+    {
+        return Err(bald_relink_reason::Decline::new(
+            bald_relink_reason::Kind::State,
+            "the patch proofs belong to another cache generation or committed PE update",
+        )
+        .into());
+    }
     let unreadable = "the output is missing, larger than 4 GiB or changing";
     let (_, identity) = stat_path(request.output).ok_or(unreadable)?;
     // Re-placing first: it covers nearly every edit the in-place patch
@@ -337,6 +354,7 @@ fn patch(
                 identity,
                 pdb: None,
                 writes: Vec::new(),
+                revision: loaded.code_root,
                 len: None,
                 saves: Vec::new(),
                 tails: Vec::new(),
@@ -382,7 +400,7 @@ fn patch(
         ));
     };
     if loaded.generation == [0; 16]
-        || incremental::recorded_generation(encoded) != Some(loaded.generation)
+        || incremental::recorded_generation(encoded) != Some(loaded.code_root)
     {
         return Err(both(
             bald_relink_reason::Decline::new(
@@ -431,7 +449,11 @@ fn patch(
             .ok_or("a patch write is outside the output")?
             .copy_from_slice(bytes);
     }
-    let snapshot = incremental::finish_snapshot(plan.snapshot, &image);
+    let revision = bald_cache_generation::fresh();
+    let mut snapshot = plan.snapshot;
+    incremental::bind_revision(&mut snapshot, revision)
+        .ok_or("cannot commit the patch snapshot revision")?;
+    let snapshot = incremental::finish_snapshot(snapshot, &image);
     commit(
         &Commit {
             context,
@@ -440,6 +462,7 @@ fn patch(
             identity,
             pdb,
             writes: plan.writes,
+            revision,
             len: None,
             saves: vec![(snapshot_path, snapshot)],
             tails: Vec::new(),
@@ -490,8 +513,21 @@ fn replace(
         )
         .into());
     }
+    let revision = c
+        .context
+        .cache_read()
+        .loaded()
+        .map(|loaded| loaded.code_root)
+        .ok_or("missing PE commit revision")?;
+    if bald_pe_incr_state::state::State::recorded_revision(&state) != Some(revision) {
+        return Err(bald_relink_reason::Decline::new(
+            bald_relink_reason::Kind::State,
+            "the re-placing state belongs to another committed PE update",
+        )
+        .into());
+    }
     let snapshot = snapshot.filter(|bytes| {
-        bald_pe_incremental::incremental::recorded_generation(bytes) == Some(generation)
+        bald_pe_incremental::incremental::recorded_generation(bytes) == Some(revision)
     });
     // Map the output and PDB: a patch reads only what it changes. The maps
     // close before the commit, which may resize the files.
@@ -620,6 +656,7 @@ fn replace(
     drop(output);
     drop(uses);
     c.writes = patched.writes;
+    c.revision = patched.revision;
     if let (Some((path, id, map)), Some(writes)) = (pdb, patched.pdb) {
         drop(map);
         let paths = uses_paths.into_iter().flatten();
@@ -673,6 +710,7 @@ struct Commit<'r, 'c, 'k, 'v, 'a> {
         bald_pe_incremental::incremental::PdbPlan,
     )>,
     writes: Vec<(usize, Vec<u8>)>,
+    revision: [u8; 16],
     /// The image's new length, if it changes.
     len: Option<u64>,
     /// Patch state files to write, and to remove, once the image is written.
@@ -798,6 +836,8 @@ fn commit(
         valid &= side_outputs.finish(c.cache.read(), request, c.pdb.is_some());
         timer.phase("pe-patch-proof");
         if valid && let Some((md, id)) = stat_path(request.output) {
+            let revision = CacheHeader::code_root_patch(c.revision);
+            write_all_at(&cache_file, revision.bytes(), revision.offset() as u64)?;
             let identity_patch =
                 CacheHeader::output_identity_patch(bald_input_cache_io::output_digest::seal(
                     bald_input_cache_format::CacheOutputIdentity::of(&md, id),
@@ -824,9 +864,10 @@ fn commit(
         c.context.record_cached_dependencies();
         bald_input_cache_state::mark_fast_relink_committed(c.cache);
         timer.phase("pe-patch-cache");
-        let warnings = bald_pe_relink_warnings::refresh_dependent(
+        let warnings = bald_pe_relink_warnings::refresh_metadata(
             &c.warnings,
             request.options.dependent_load_flags.is_some(),
+            request.options.guard_cf,
             request.output,
         )?;
         if let Some(cache_path) = c.cache.cache_path() {

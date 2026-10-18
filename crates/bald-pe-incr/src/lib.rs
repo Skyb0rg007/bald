@@ -6,8 +6,9 @@ pub mod replay;
 use bald_pe_incr_emit as emit;
 mod policy;
 
-use bald_pe_incr_directories::{guard, guid, imports};
+use bald_pe_incr_directories::{guid, imports};
 use bald_pe_incr_expand as expand;
+use bald_pe_incr_guard as guard;
 use bald_pe_incr_image::image;
 use bald_pe_incr_place::{cold, place};
 use bald_pe_incr_pull as pull;
@@ -55,6 +56,7 @@ impl From<&str> for Miss {
 }
 
 pub struct Patched {
+    pub revision: [u8; 16],
     /// The image's changed ranges, and its new length.
     pub writes: Vec<(usize, Vec<u8>)>,
     pub len: usize,
@@ -177,7 +179,9 @@ fn once<D: AsRef<[u8]>>(
     }
     if found.is_empty() && removed.is_empty() && gone.is_empty() {
         // Rebuilt inputs whose objects are all unchanged: nothing to write.
+        state.revision = bald_cache_generation::fresh();
         return Ok(Patched {
+            revision: state.revision,
             writes: Vec::new(),
             len: output.len(),
             pdb: None,
@@ -424,14 +428,21 @@ fn finish(
     }
     policy::check(&mut state, &objects, &layouts)?;
     bald_pe_incr_symtab::retire_bounds(&mut state, &objects, &layouts)?;
-    let overlay = bald_pe_incr_symtab::prepare(
-        &state,
-        tables.headers,
-        &objects,
-        &layouts,
-        image.base(),
-        guard::enabled(&state),
-    )?;
+    let removed = merged(
+        layouts
+            .iter()
+            .flat_map(|layout| {
+                layout
+                    .old_ranges
+                    .iter()
+                    .copied()
+                    .chain(layout.placed.iter().map(|p| {
+                        let start = state.outputs[p.out as usize].rva + p.off;
+                        (start, start + p.capacity)
+                    }))
+            })
+            .collect(),
+    );
     let at = tables.headers.directory_at(1);
     let directory = |image: &image::Image<'_>| image.read(at, 8).map(|d| d.into_owned());
     let before = directory(&image);
@@ -449,12 +460,55 @@ fn finish(
     if pdb.is_none() && state.guid_imports.is_some() && directory(&image) != before {
         return Err("a new import changes the build ID a full link hashes".into());
     }
+    if !imported.is_empty()
+        && let Some(guard) = &mut state.guard
+    {
+        for (name, rva, _) in &imported {
+            if state
+                .importable
+                .names
+                .binary_search_by_key(&name_key(name), |entry| entry.0)
+                .is_ok_and(|at| state.importable.names[at].1 & 1 == 0)
+            {
+                let start = u32::try_from(*rva).map_err(|_| "import slot RVA exceeds u32")?;
+                let width = if state.machine == bald_coff_types::IMAGE_FILE_MACHINE_I386 {
+                    4
+                } else {
+                    8
+                };
+                guard.slots.push((
+                    start,
+                    start
+                        .checked_add(width)
+                        .ok_or("import slot extent exceeds u32")?,
+                ));
+            }
+        }
+        guard.merge_slots();
+    }
+    let mut changed = guard::prepare(&mut state, &objects, &layouts, tables.headers, &mut image)?;
+    if let Some(guard) = state.guard.as_ref().filter(|g| !g.pending.is_empty()) {
+        let bindings = imported.iter().map(|(name, _, _)| name_key(name)).chain(
+            layouts
+                .iter()
+                .flat_map(|l| l.new_names.iter().map(|(name, _, _, _)| name_key(name))),
+        );
+        changed.extend(bindings.filter(|key| guard.pending.contains_key(key)));
+    }
+    replay::bindings(&state, &changed)?;
+    let overlay = bald_pe_incr_symtab::prepare(
+        &state,
+        tables.headers,
+        &objects,
+        &layouts,
+        image.base(),
+        state.guard.is_some(),
+    )?;
     // Each output section's 1-based header number, for SECTION relocations.
     let numbers = bald_pe_incr_pdb::section_numbers(&state, tables.headers);
     phase("pe-replace-place");
     let mut code = bald_pe_incr_refs::CodeReferences::default();
     let mut pdata = Vec::new();
-    let mut removed = Vec::new();
     // Clear every freed slot before writing any: one object's data may take
     // another's.
     for layout in &layouts {
@@ -476,11 +530,6 @@ fn finish(
         bases.extend(emitted.bases);
         code.append(emitted.code);
         pdata.extend(emitted.pdata);
-        removed.extend(layout.old_ranges.iter().copied());
-        for p in &layout.placed {
-            let o = &state.outputs[p.out as usize];
-            removed.push((o.rva + p.off, o.rva + p.off + p.capacity));
-        }
     }
     if !code.entry.is_empty() || !code.retained.is_empty() {
         state.code.append(code);
@@ -490,21 +539,7 @@ fn finish(
         emit::jumps(&state, layout, &mut image)?;
     }
     phase("pe-replace-emit");
-    let removed = merged(removed);
-    let guarded = guard::enabled(&state);
-    bald_pe_incr_metadata::rewrite(
-        &mut state,
-        tables.headers,
-        &objects,
-        &layouts,
-        &mut image,
-        guarded,
-    )?;
-    if guarded {
-        guard::rewrite(
-            &mut state, &objects, &layouts, &removed, &mut image, &mut bases,
-        )?;
-    }
+    bald_pe_incr_metadata::rewrite(&mut state, tables.headers, &objects, &layouts, &mut image)?;
     bald_pe_incr_directories::pdata::rewrite(
         &mut state,
         tables.headers,
@@ -583,7 +618,9 @@ fn finish(
     image.discard_unchanged_pages();
     state.image_hash = image.digest(tables.chunks);
     let (writes, len) = image.into_writes();
+    state.revision = bald_cache_generation::fresh();
     Ok(Patched {
+        revision: state.revision,
         writes,
         len,
         pdb,

@@ -1,0 +1,11 @@
+[package]
+name = "bald-pe-incr-synthetic"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bald-pe-guard-proof = { path = "../bald-pe-guard-proof" }
+bald-cache-codec = { path = "../bald-cache-codec" }
+
+[lints]
+workspace = true

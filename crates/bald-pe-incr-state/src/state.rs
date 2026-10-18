@@ -19,8 +19,9 @@ pub fn name_key(name: &[u8]) -> u128 {
 /// An archive member with export directives (`State::exporters`).
 pub type Exporter = (u32, Vec<u128>, Option<Vec<u32>>);
 
-pub struct State {
+pub struct State<'a> {
     pub generation: [u8; 16],
+    pub revision: [u8; 16],
     /// Delta-coded exact users of names exceeding the small inline limit.
     pub overflow_users: Vec<u8>,
     pub symbol_shapes: Vec<[u8; 16]>,
@@ -31,8 +32,8 @@ pub struct State {
     /// Entry code and private contribution addresses protected from rewrites.
     pub code: bald_pe_incr_refs::CodeReferences,
     pub outputs: Vec<OutputState>,
-    /// Original input table VAs, retained after Guard tables move to reserve.
-    pub guard_sources: Option<[u64; 4]>,
+    /// Canonical generator tables and binding ownership, separate from configs.
+    pub guard: Option<bald_pe_incr_synthetic::Guard<'a>>,
     pub tls_alignments: Vec<(u32, u16)>,
     pub dependent_load_flags: Option<u16>,
     /// Sorted by key: the full link's names, which patches leave alone.
@@ -253,12 +254,20 @@ fn read_importable(c: &mut Cursor<'_>) -> Option<bald_pe_write_plan::Importable>
     Some(importable)
 }
 
-impl State {
+impl<'proof> State<'proof> {
     /// The immutable full-record generation, including bundled states.
     pub fn recorded_generation(bytes: &[u8]) -> Option<[u8; 16]> {
         let (bytes, _) = bald_pe_incr_container::payload(bytes)?;
         (bytes.get(..8)? == MAGIC).then_some(())?;
         bytes.get(16..32)?.try_into().ok()
+    }
+
+    pub fn recorded_revision(bytes: &[u8]) -> Option<[u8; 16]> {
+        let (bytes, _) = bald_pe_incr_container::payload(bytes)?;
+        (bytes.get(..8)? == MAGIC).then_some(())?;
+        let len = usize::try_from(u64::from_le_bytes(bytes.get(8..16)?.try_into().ok()?)).ok()?;
+        let at = len.checked_add(48)?;
+        bytes.get(at..at.checked_add(16)?)?.try_into().ok()
     }
 
     /// The slot of an object's that holds `rva`: one reaching over it, else
@@ -542,6 +551,10 @@ impl State {
                 fixed.extend_from_slice(&user.to_le_bytes());
             }
         }
+        blob(
+            &mut fixed,
+            self.guard.as_ref().map_or(&[], |guard| guard.proof.bytes()),
+        );
         let mut out = MAGIC.to_vec();
         out.extend_from_slice(&(fixed.len() as u64).to_le_bytes());
         out.extend_from_slice(&fixed);
@@ -562,6 +575,7 @@ impl State {
         put(&mut out, usize::from(self.machine));
         put(&mut out, self.image_base as usize);
         out.extend_from_slice(&self.image_hash);
+        out.extend_from_slice(&self.revision);
         put(&mut out, self.outputs.len());
         for o in &self.outputs {
             blob(&mut out, &o.name);
@@ -577,10 +591,7 @@ impl State {
                 put(&mut out, n as usize);
             }
         }
-        put(&mut out, usize::from(self.guard_sources.is_some()));
-        for root in self.guard_sources.iter().flatten() {
-            out.extend_from_slice(&root.to_le_bytes());
-        }
+        bald_pe_incr_synthetic::Guard::encode_option(self.guard.as_ref(), &mut out);
         put(&mut out, self.tls_alignments.len());
         for (object, alignment) in &self.tls_alignments {
             out.extend_from_slice(&object.to_le_bytes());
@@ -673,7 +684,7 @@ impl State {
         out
     }
 
-    pub fn decode(bytes: &[u8]) -> Option<State> {
+    pub fn decode(bytes: &'proof [u8]) -> Option<Self> {
         let (bytes, prefix) = bald_pe_incr_container::payload(bytes)?;
         let body = bytes.strip_prefix(MAGIC)?;
         let len = usize::try_from(u64::from_le_bytes(body.get(..8)?.try_into().ok()?)).ok()?;
@@ -746,6 +757,7 @@ impl State {
             };
             exporters.push((object, keys, users));
         }
+        let guard_seed = fixed.blob()?;
         if !fixed.is_done() {
             return None;
         }
@@ -755,6 +767,7 @@ impl State {
         let machine = u16::try_from(c.num()?).ok()?;
         let image_base = num(&mut c)?;
         let image_hash = c.array::<16>()?;
+        let revision = c.array::<16>()?;
         let count = c.count(64)?;
         let mut outputs = Vec::with_capacity(count);
         for _ in 0..count {
@@ -773,15 +786,12 @@ impl State {
                 cursor: v[6],
             });
         }
-        let guard_sources = if c.flag()? {
-            let mut roots = [0; 4];
-            for root in &mut roots {
-                *root = u64::from_le_bytes(c.array::<8>()?);
-            }
-            Some(roots)
-        } else {
-            None
-        };
+        let guard = bald_pe_incr_synthetic::Guard::decode_option(&mut c, guard_seed)?;
+        if guard.as_ref().map_or(!guard_seed.is_empty(), |g| {
+            guard_seed.is_empty() && g.active & 31 != 0
+        }) {
+            return None;
+        }
         let mut tls_alignments = Vec::new();
         for _ in 0..c.count(6)? {
             let object = u32::from_le_bytes(c.array()?);
@@ -875,6 +885,25 @@ impl State {
                 ranges,
             });
         }
+        if guard.as_ref().is_some_and(|g| {
+            g.origins
+                .iter()
+                .flatten()
+                .any(|&(oi, _, out)| oi as usize >= objects.len() || out as usize >= outputs.len())
+                || g.cf_owners
+                    .last()
+                    .is_some_and(|&oi| oi as usize >= objects.len())
+                || g.pending
+                    .values()
+                    .any(|users| users.last().is_some_and(|&oi| oi as usize >= objects.len()))
+                || g.owners.iter().any(|owners| {
+                    owners
+                        .last_key_value()
+                        .is_some_and(|(&oi, _)| oi as usize >= objects.len())
+                })
+        }) {
+            return None;
+        }
         if tls_alignments
             .iter()
             .any(|&(oi, _)| oi as usize >= objects.len())
@@ -909,6 +938,7 @@ impl State {
             bald_pe_incr_symbol_policy::read_shapes(&mut c, &symtab_policy, objects.len())?;
         c.is_done().then_some(State {
             generation,
+            revision,
             overflow_users,
             symbol_shapes,
             symtab_policy,
@@ -917,7 +947,7 @@ impl State {
             image_hash,
             code,
             outputs,
-            guard_sources,
+            guard,
             tls_alignments,
             dependent_load_flags,
             names,

@@ -22,6 +22,8 @@ pub struct Placed {
 }
 
 pub struct Layout {
+    /// Current @feat.00 bits, collected by the existing symbol pass.
+    pub features: u32,
     pub placed: Vec<Placed>,
     /// Contributions with external definitions that can be retained as COMDATs.
     pub shared: Vec<bool>,
@@ -450,7 +452,13 @@ pub fn place(
 
     let at: FxHashMap<usize, &Placed> = placed.iter().map(|p| (p.section, p)).collect();
     let mut actual = vec![NO_RVA; object.symbols.len()];
+    let mut features = 0;
     for (i, symbol) in object.symbols.iter().enumerate() {
+        if symbol.section_number == bald_coff_types::IMAGE_SYM_ABSOLUTE
+            && object.symbol_name(symbol) == b"@feat.00"
+        {
+            features |= symbol.value;
+        }
         if symbol.section_number > 0
             && let Some(p) = at.get(&(symbol.section_number as usize - 1))
         {
@@ -658,6 +666,7 @@ pub fn place(
         outs[p.section] = Some(p.out);
     }
     Ok(Layout {
+        features,
         shared,
         outs,
         placed,

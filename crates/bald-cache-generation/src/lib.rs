@@ -1,4 +1,4 @@
-//! Process-independent identities for complete cache recordings. Output bytes
+//! Process-independent identities for cache recordings and committed updates. Output bytes
 //! can remain identical while the source bindings or transformation proofs change.
 use std::collections::hash_map::RandomState;
 use std::hash::BuildHasher;
