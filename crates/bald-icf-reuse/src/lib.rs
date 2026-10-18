@@ -34,12 +34,10 @@ impl<'ctx, 'a> Proof<'ctx, 'a> {
             None => None,
             Some(r) => {
                 let obj = files.get(section.file().index())?;
-                let lsda = r
-                    .lsda
-                    .map(|id| {
-                        ((id as usize) < obj.sections.len()).then_some(SectionId::from_u32(id))
-                    })
-                    .transpose_option()?;
+                if r.lsda.is_some_and(|id| id as usize >= obj.sections.len()) {
+                    return None;
+                }
+                let lsda = r.lsda.map(SectionId::from_u32);
                 // The proof identifies unwind contents, not their position in
                 // .eh_frame. Rebind the current checked record coordinates.
                 let fdes = self.context.fde_indexes[section.file().index()]
@@ -156,17 +154,6 @@ impl<'ctx, 'a> Proof<'ctx, 'a> {
             && let Some(key) = self.key(section)
         {
             session.record(key, &bytes);
-        }
-    }
-}
-trait TransposeOption<T> {
-    fn transpose_option(self) -> Option<Option<T>>;
-}
-impl<T> TransposeOption<T> for Option<Option<T>> {
-    fn transpose_option(self) -> Option<Option<T>> {
-        match self {
-            None => Some(None),
-            Some(value) => value.map(Some),
         }
     }
 }
