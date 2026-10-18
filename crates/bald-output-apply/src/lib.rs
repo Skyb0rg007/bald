@@ -5,7 +5,7 @@ mod arch;
 
 use anyhow::{Result, bail};
 
-use bald_elf_types::{Arch, R_X86_64_32, R_X86_64_64, R_X86_64_NONE, R_X86_64_SIZE32};
+use bald_elf_types::{Arch, R_X86_64_32, R_X86_64_64, R_X86_64_NONE};
 use bald_input_types::ObjectFile;
 use bald_output_apply_aarch64 as aarch64;
 use bald_output_apply_riscv64 as riscv64;
@@ -13,6 +13,7 @@ use bald_output_apply_types::{Job, RelocationLayout};
 use bald_output_apply_util::{write32_at_off, write64_at_off};
 use bald_output_apply_x86_64 as x86_64;
 use bald_resolve_types::Resolution;
+use bald_veneer_routes::calls::{Backend, Visitor};
 
 use bald_output_apply_merge::{self as merge, MergeState};
 
@@ -48,79 +49,11 @@ pub fn apply_relocations<'link>(
 ) -> Result<()> {
     apply_section(job, dst, obj, resolution, layout, src)?;
     match layout.unapplied {
-        Some(unapplied) => clear_dynamic_places(job, dst, obj, resolution, layout, unapplied),
+        Some(unapplied) => bald_output_apply_routing::unapplied::clear_dynamic_places(
+            job, dst, obj, resolution, layout, unapplied,
+        ),
         None => Ok(()),
     }
-}
-
-/// `--no-apply-dynamic-relocs`: zero the words of this section that a RELA
-/// dynamic relocation fills, as soon as the section is written, so the
-/// build-id digest can still take it while the image is being copied.
-/// Exactly the sites `bald_output_dyn` writes a record for: base-relative
-/// ones in a PIE or library unless RELR takes them, and those bound to an
-/// interposable symbol.
-#[cold]
-fn clear_dynamic_places(
-    job: &Job,
-    dst: &mut [u8],
-    obj: &ObjectFile<'_>,
-    resolution: &Resolution<'_>,
-    layout: &RelocationLayout<'_, '_>,
-    unapplied: bald_output_apply_types::UnappliedPlaces<'_>,
-) -> Result<()> {
-    let Some(dynamic) = &layout.dynamic else {
-        return Ok(());
-    };
-    let (file, section) = (job.section.file(), job.section.section());
-    let sites = &unapplied.abs64_sites[file.index()];
-    let first = sites.partition_point(|site| site.section() < section);
-    let mut sites = sites[first..]
-        .iter()
-        .take_while(|site| site.section() == section)
-        .peekable();
-    if sites.peek().is_none() {
-        return Ok(());
-    }
-    let relas = obj.relas_for(section.index())?;
-    for site in sites {
-        let rela = &relas[site.relocation().index()];
-        let target = bald_input_types::InputSymbolId::new(
-            file,
-            bald_input_types::SymbolId::from_u32(rela.sym()),
-        );
-        let recorded = if bald_reloc::base_relative_site(
-            obj,
-            resolution,
-            layout.global_flags,
-            target,
-            layout.arch,
-            rela.rtype(),
-        ) {
-            layout.pie
-                && !(unapplied.relr
-                    && bald_reloc::relr_packable(
-                        obj.sections[section.index()].sh_addralign,
-                        rela.r_offset,
-                        layout.arch.word_size(),
-                    ))
-        } else {
-            bald_reloc::interposable_gidx(obj, resolution, dynamic.preemptible, target).is_some()
-        };
-        // `-z noreloc-overflow`'s R_X86_64_32 and R_X86_64_SIZE32 are the
-        // narrower words.
-        let width = if layout.arch == Arch::X86_64
-            && matches!(rela.rtype(), R_X86_64_32 | R_X86_64_SIZE32)
-        {
-            4
-        } else {
-            layout.arch.word_size() as usize
-        };
-        let at = rela.r_offset as usize;
-        if recorded && let Some(place) = dst.get_mut(at..at + width) {
-            place.fill(0);
-        }
-    }
-    Ok(())
 }
 
 fn merge_layout<'a, 'link>(layout: &RelocationLayout<'a, 'link>) -> merge::MergeLayout<'a, 'link> {
@@ -214,39 +147,85 @@ fn apply_section<'link>(
     // The big-endian forms of aarch64, ARM and SH-4 get their own
     // instantiations (`BE`), so their byte order costs the others nothing.
     if layout.arch == Arch::Aarch64 {
-        apply_relocations_arch::<true, false, false, false, false, false, false, false>(
-            job, dst, obj, resolution, layout, src,
-        )
+        layout.veneer_route.visit(Aarch64Section::<false> {
+            job,
+            dst,
+            obj,
+            resolution,
+            layout,
+            src,
+        })
     } else if layout.arch == Arch::Aarch64Be {
-        apply_relocations_arch::<true, false, false, false, false, false, false, true>(
-            job, dst, obj, resolution, layout, src,
-        )
+        layout.veneer_route.visit(Aarch64Section::<true> {
+            job,
+            dst,
+            obj,
+            resolution,
+            layout,
+            src,
+        })
     } else if layout.arch == Arch::Sh4 {
         // Never the merge-first loop: its shortcuts are x86-64 type numbers,
         // and R_X86_64_64 is R_SH_DIR32.
         apply_relocations_arch::<false, false, false, false, true, false, false, false>(
-            job, dst, obj, resolution, layout, src,
+            job,
+            dst,
+            obj,
+            resolution,
+            layout,
+            src,
+            (),
         )
     } else if layout.arch == Arch::Sh4Be {
         apply_relocations_arch::<false, false, false, false, true, false, false, true>(
-            job, dst, obj, resolution, layout, src,
+            job,
+            dst,
+            obj,
+            resolution,
+            layout,
+            src,
+            (),
         )
     } else if layout.arch == Arch::S390x {
         apply_relocations_arch::<false, false, false, false, false, true, false, false>(
-            job, dst, obj, resolution, layout, src,
+            job,
+            dst,
+            obj,
+            resolution,
+            layout,
+            src,
+            (),
         )
     } else if layout.arch == Arch::M68k {
         // Not the merge-first loop either: R_X86_64_32 is R_68K_GOT32O.
         apply_relocations_arch::<false, false, false, false, false, false, true, false>(
-            job, dst, obj, resolution, layout, src,
+            job,
+            dst,
+            obj,
+            resolution,
+            layout,
+            src,
+            (),
         )
     } else if layout.arch == Arch::Arm {
         apply_relocations_arch::<false, false, false, true, false, false, false, false>(
-            job, dst, obj, resolution, layout, src,
+            job,
+            dst,
+            obj,
+            resolution,
+            layout,
+            src,
+            (),
         )
     } else if layout.arch == Arch::ArmBe {
         apply_relocations_arch::<false, false, false, true, false, false, false, true>(
-            job, dst, obj, resolution, layout, src,
+            job,
+            dst,
+            obj,
+            resolution,
+            layout,
+            src,
+            (),
         )
     } else if layout.arch == Arch::X86 {
         // i386 shares this loop's prologue — symbol values, merge fragments,
@@ -254,20 +233,68 @@ fn apply_section<'link>(
         // in the arithmetic at the end.
         if layout.many_merge_frags {
             apply_relocations_arch::<false, true, true, false, false, false, false, false>(
-                job, dst, obj, resolution, layout, src,
+                job,
+                dst,
+                obj,
+                resolution,
+                layout,
+                src,
+                (),
             )
         } else {
             apply_relocations_arch::<false, false, true, false, false, false, false, false>(
-                job, dst, obj, resolution, layout, src,
+                job,
+                dst,
+                obj,
+                resolution,
+                layout,
+                src,
+                (),
             )
         }
     } else if layout.many_merge_frags {
         apply_relocations_arch::<false, true, false, false, false, false, false, false>(
-            job, dst, obj, resolution, layout, src,
+            job,
+            dst,
+            obj,
+            resolution,
+            layout,
+            src,
+            (),
         )
     } else {
         apply_relocations_arch::<false, false, false, false, false, false, false, false>(
-            job, dst, obj, resolution, layout, src,
+            job,
+            dst,
+            obj,
+            resolution,
+            layout,
+            src,
+            (),
+        )
+    }
+}
+
+struct Aarch64Section<'a, 'data, 'link, const BE: bool> {
+    job: &'a Job,
+    dst: &'a mut [u8],
+    obj: &'a ObjectFile<'link>,
+    resolution: &'a Resolution<'link>,
+    layout: &'a RelocationLayout<'data, 'link>,
+    src: &'link [u8],
+}
+
+impl<const BE: bool> Visitor for Aarch64Section<'_, '_, '_, BE> {
+    type Output = Result<()>;
+    fn apply(self, backend: impl Backend) -> Self::Output {
+        apply_relocations_arch::<true, false, false, false, false, false, false, BE>(
+            self.job,
+            self.dst,
+            self.obj,
+            self.resolution,
+            self.layout,
+            self.src,
+            backend,
         )
     }
 }
@@ -289,7 +316,11 @@ fn apply_relocations_arch<
     resolution: &Resolution<'link>,
     layout: &RelocationLayout<'_, 'link>,
     src: &'link [u8],
+    backend: impl Backend,
 ) -> Result<()> {
+    let routes = backend.prepare(layout.veneer_route).ok_or_else(|| {
+        anyhow::anyhow!("internal error: call-route backend changed during writing")
+    })?;
     let shndx = job.section.section().index();
     // Debug sections' CREL tables decode into a reused buffer here.
     let relas = obj.relas_scratch(shndx)?;
@@ -598,7 +629,7 @@ fn apply_relocations_arch<
             let err = |what: &str| reloc_err(obj, rtype, sym_idx, what);
             // A rewritten general-dynamic call's relocation is consumed.
             i += usize::from(bald_output_apply_aarch64_site::apply_site::<BE>(
-                dst, site, &err,
+                dst, site, &err, routes,
             )?);
             continue;
         }

@@ -3,6 +3,8 @@
 //! was relaxed, and whether a reference into a discarded section is allowed. Both run only on uncommon paths, so they live apart from the
 //! loop they would otherwise crowd.
 
+pub mod unapplied;
+
 use bald_elf_types::{Arch, SHF_ALLOC, SHT_PROGBITS};
 use bald_input_types::{GlobalId, InputSectionId, ObjectFile};
 use bald_layout_placement::DROPPED;

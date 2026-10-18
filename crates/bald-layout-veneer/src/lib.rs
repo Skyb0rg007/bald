@@ -11,7 +11,7 @@ use bald_veneer_calls::{
     VeneerLayout, aarch64_target, file_calls, group_bytes, in_range, shares_addresses,
 };
 use bald_veneer_pads::{PAD_SIZE, PAD_TAG, Pads};
-use bald_veneer_routes::{VeneerRoutes, first_use_targets, merge_keys};
+use bald_veneer_routes::{calls::CallRoutes, first_use_targets, merge_keys};
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -886,7 +886,7 @@ type GroupRoutes = (Vec<(u64, u64)>, Vec<Veneer>);
 pub fn finalize(
     outsecs: &[OutputSection],
     veneers: &mut Vec<Veneer>,
-    veneer_route: &mut VeneerRoutes,
+    veneer_route: &mut CallRoutes,
     islands: &Islands,
     route: &Route,
     range: i64,
@@ -936,7 +936,7 @@ pub fn finalize(
     }
     pad_stubs.sort_unstable_by_key(|pad| pad.address);
     veneers.extend(pad_stubs);
-    *veneer_route = VeneerRoutes::from_parts(&redirects).with_aliased(aliased);
+    *veneer_route = CallRoutes::from_parts(&redirects).with_aliased(aliased);
     Ok(())
 }
 

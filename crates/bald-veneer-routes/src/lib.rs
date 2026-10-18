@@ -4,6 +4,12 @@
 //! of milliseconds to fill on a single thread; shards keyed by site fill in
 //! parallel, and a lookup costs one extra index.
 
+pub mod calls;
+#[cfg(any(test, all(target_os = "linux", target_arch = "x86_64")))]
+mod dense;
+#[cfg(any(test, all(target_os = "linux", target_arch = "x86_64")))]
+mod policy;
+
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 

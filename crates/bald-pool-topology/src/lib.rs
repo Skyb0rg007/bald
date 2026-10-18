@@ -1,5 +1,7 @@
 //! Host topology discovery and performance-core placement.
 
+pub mod cache;
+
 /// What happened when performance-core placement was considered.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PerformancePlacement {

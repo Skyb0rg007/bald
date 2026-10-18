@@ -869,6 +869,8 @@ pub struct X86JumpFlip {
     pub target_addend: i64,
 }
 
+// Preserve the existing hot offsets when the call-route enum changes niches.
+#[cfg_attr(all(target_os = "linux", target_arch = "x86_64"), repr(C))]
 pub struct RelocationLayout {
     /// `--emit-relocs`: the relocation sections to write.
     pub emit_relocs: Vec<OutputRelocationSection>,
@@ -880,22 +882,22 @@ pub struct RelocationLayout {
     /// `GF_BASE_REL` incorporates the import/copy/PLT and preemption decisions,
     /// so dynamic counting and emission need one dense load per target.
     pub global_flags: Vec<u8>,
-    /// Instruction deletions, applied when copying section bytes and
-    /// when mapping symbol values / relocation offsets. Empty otherwise.
-    pub deletions: Deletions,
     /// AArch64 range-extension thunks.
     pub veneers: Vec<bald_layout_records::Veneer>,
     /// Redirect map for out-of-range branches: branch-site address → veneer.
-    pub veneer_route: bald_veneer_routes::VeneerRoutes,
+    pub veneer_route: bald_veneer_routes::calls::CallRoutes,
     /// Instructions moved out of line for the Cortex-A53 errata, by site.
     pub erratum_patches: Vec<bald_aarch64_errata_types::Patch>,
     /// Per file: relocated jumps that branch chaining will resolve.
     pub jump_sites: Vec<Vec<SectionRelocationId>>,
     /// Final destinations of immutable unconditional branch chains.
     pub branch_routes: bald_veneer_routes::VeneerRoutes,
-    pub x86_jump_flips: FxHashMap<InputSectionId, X86JumpFlip>,
     /// `.relr.dyn`'s encoded entries, once layout has made them fit.
     pub relr: Option<Vec<u64>>,
+    /// Instruction deletions, applied when copying section bytes and
+    /// when mapping symbol values / relocation offsets. Empty otherwise.
+    pub deletions: Deletions,
+    pub x86_jump_flips: FxHashMap<InputSectionId, X86JumpFlip>,
 }
 
 pub struct ImageLayout {

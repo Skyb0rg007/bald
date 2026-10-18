@@ -269,7 +269,7 @@ pub struct RelocationLayout<'a, 'link> {
     pub gp_addr: Option<u64>,
     pub x86_jump_flips: &'a FxHashMap<InputSectionId, bald_layout_types::X86JumpFlip>,
     pub branch_routes: Option<&'a bald_veneer_routes::VeneerRoutes>,
-    pub veneer_route: &'a bald_veneer_routes::VeneerRoutes,
+    pub veneer_route: &'a bald_veneer_routes::calls::CallRoutes,
     /// `_DYNAMIC`, or zero in a static image (s390x's GOT[0]).
     pub dynamic_addr: u64,
     /// The final per-global flag bytes (`bald_reloc_scan::GF_*`), for the
