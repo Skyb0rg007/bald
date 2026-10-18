@@ -1,15 +1,7 @@
 //! Whole GC closures survive edits outside their ordered reachability graph.
+use bald_test_support_incremental::{cache, checked};
 use std::path::Path;
 use std::process::Command;
-fn checked(command: &mut Command) -> String {
-    let output = command.env("DEBUGINFOD_URLS", "").output().unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    String::from_utf8(output.stderr).unwrap()
-}
 fn compile(dir: &Path, wide: bool, name: &str, source: &str, c: bool) {
     let input = format!("{name}.{}", if c { "c" } else { "s" });
     std::fs::write(dir.join(&input), source).unwrap();
@@ -44,14 +36,7 @@ fn link(dir: &Path, fresh: bool, partial: bool) -> String {
                 "-o",
                 if fresh { "scratch/out" } else { "out" },
             ])
-            .env(
-                "BALD_CACHE",
-                if fresh {
-                    "0".into()
-                } else {
-                    dir.join("cache").into_os_string()
-                },
-            ),
+            .env("BALD_CACHE", cache(dir, fresh)),
     )
 }
 fn data_geometry(wide: bool, partial: bool) {

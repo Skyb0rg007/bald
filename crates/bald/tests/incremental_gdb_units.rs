@@ -1,15 +1,7 @@
 //! An edited CU must not re-decode all unchanged CUs' ranges and public names.
+use bald_test_support_incremental::{cache, checked};
 use std::path::Path;
 use std::process::Command;
-fn checked(cmd: &mut Command) -> String {
-    let out = cmd.env("DEBUGINFOD_URLS", "").output().unwrap();
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    String::from_utf8(out.stderr).unwrap()
-}
 fn compile(dir: &Path, triple: &str, dwarf: &str, name: &str, source: &str) {
     std::fs::write(dir.join(format!("{name}.c")), source).unwrap();
     checked(Command::new("clang").current_dir(dir).args([
@@ -44,14 +36,7 @@ fn link(dir: &Path, fresh: bool, edited_first: bool) -> String {
                 "-o",
                 if fresh { "scratch/out" } else { "out" },
             ])
-            .env(
-                "BALD_CACHE",
-                if fresh {
-                    "0".into()
-                } else {
-                    dir.join("cache").into_os_string()
-                },
-            ),
+            .env("BALD_CACHE", cache(dir, fresh)),
     )
 }
 fn run(triple: &str, dwarf: &str, edited_first: bool) {

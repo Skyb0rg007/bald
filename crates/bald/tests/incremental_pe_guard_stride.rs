@@ -1,16 +1,8 @@
 //! Extended GFIDS rows retain their metadata while target tables grow/shrink.
+use bald_test_support_incremental::{cache, checked};
 use bald_test_support_pe::pe::{pe_data_directory, read_at_rva};
 use std::path::Path;
 use std::process::Command;
-fn checked(cmd: &mut Command) -> String {
-    let out = cmd.env("DEBUGINFOD_URLS", "").output().unwrap();
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    String::from_utf8(out.stderr).unwrap()
-}
 fn compile(dir: &Path, triple: &str, name: &str, source: &str, cf: bool) {
     let ext = if cf { "c" } else { "s" };
     std::fs::write(dir.join(format!("{name}.{ext}")), source).unwrap();
@@ -18,10 +10,10 @@ fn compile(dir: &Path, triple: &str, name: &str, source: &str, cf: bool) {
     cmd.current_dir(dir).args([
         "-target",
         triple,
-        "-c",
+        if cf { "-S" } else { "-c" },
         &format!("{name}.{ext}"),
         "-o",
-        &format!("{name}.o"),
+        &format!("{name}.{}", if cf { "s" } else { "o" }),
     ]);
     if cf {
         cmd.args([
@@ -33,6 +25,34 @@ fn compile(dir: &Path, triple: &str, name: &str, source: &str, cf: bool) {
         ]);
     }
     checked(&mut cmd);
+    if cf {
+        // LLVM emits @feat.00 for CFGuard itself. Set the EH-continuation bit
+        // in that definition rather than redefining it in module inline asm.
+        let path = dir.join(format!("{name}.s"));
+        let assembly = std::fs::read_to_string(&path).unwrap();
+        let mut found = false;
+        let assembly: String = assembly
+            .lines()
+            .map(|line| {
+                if line.starts_with("@feat.00 = ") || line.starts_with("\"@feat.00\" = ") {
+                    found = true;
+                    format!("{} = 0x4800\n", line.split(" = ").next().unwrap())
+                } else {
+                    format!("{line}\n")
+                }
+            })
+            .collect();
+        assert!(found, "missing compiler feature symbol");
+        std::fs::write(path, assembly).unwrap();
+        checked(Command::new("clang").current_dir(dir).args([
+            "-target",
+            triple,
+            "-c",
+            &format!("{name}.s"),
+            "-o",
+            &format!("{name}.o"),
+        ]));
+    }
 }
 fn link(dir: &Path, fresh: bool) -> String {
     checked(
@@ -58,14 +78,7 @@ fn link(dir: &Path, fresh: bool) -> String {
                     "/out:out.exe"
                 },
             ])
-            .env(
-                "BALD_CACHE",
-                if fresh {
-                    "0".into()
-                } else {
-                    dir.join("cache").into_os_string()
-                },
-            ),
+            .env("BALD_CACHE", cache(dir, fresh)),
     )
 }
 fn rows(path: &Path, arm: bool, field: usize) -> Vec<(Vec<u8>, Vec<u8>)> {
@@ -140,7 +153,6 @@ fn run(triple: &str, extra: usize) {
         for name in ["manual_jump", "manual_eh"] {
             table.push_str(&format!(".section .rdata,\"dr\"\n.globl {name}\n{name}:\n.rva helper\n.zero {extra}\n{}\n.zero {extra}\n", if added { ".rva other" } else { ".long 0" }));
         }
-        table.push_str(".set @feat.00,0x4800\n");
         for name in [".gljmp$y", ".gehcont$y"] {
             table.push_str(&format!(
                 ".section {name},\"dr\"\n.symidx helper\n{}",

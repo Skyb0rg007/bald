@@ -26,6 +26,7 @@ bald-bumpalloc = { path = "../bald-bumpalloc" }
 bald-error = { path = "../bald-error" }
 
 [dev-dependencies]
+bald-test-support-incremental = { path = "../bald-test-support-incremental" }
 bald-elf64-view = { path = "../bald-elf64-view" }
 bald-wasm-binary = { path = "../bald-wasm-binary" }
 bald-elf-types = { path = "../bald-elf-types" }

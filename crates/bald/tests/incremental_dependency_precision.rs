@@ -1,4 +1,5 @@
 //! Independent edits must retain transformations that cannot observe them.
+use bald_test_support_incremental::compile_asm as compile;
 use std::path::Path;
 use std::process::Command;
 fn checked(command: &mut Command) -> String {
@@ -16,17 +17,6 @@ fn checked(command: &mut Command) -> String {
         );
     }
     log
-}
-fn compile(dir: &Path, triple: &str, name: &str, source: &str) {
-    std::fs::write(dir.join(format!("{name}.s")), source).unwrap();
-    checked(Command::new("clang").current_dir(dir).args([
-        "-target",
-        triple,
-        "-c",
-        &format!("{name}.s"),
-        "-o",
-        &format!("{name}.o"),
-    ]));
 }
 fn link(dir: &Path, args: &[&str], scratch: bool) -> String {
     checked(

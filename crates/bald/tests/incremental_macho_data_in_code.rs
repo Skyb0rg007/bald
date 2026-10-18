@@ -1,15 +1,7 @@
 //! Data-in-code metadata follows changed and replaced atoms on the patch path.
+use bald_test_support_incremental::{cache, checked};
 use std::path::Path;
 use std::process::Command;
-fn checked(cmd: &mut Command) -> String {
-    let out = cmd.env("DEBUGINFOD_URLS", "").output().unwrap();
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    String::from_utf8(out.stderr).unwrap()
-}
 fn link(dir: &Path, arm: bool, fresh: bool) -> String {
     checked(
         Command::new(env!("CARGO_BIN_EXE_bald"))
@@ -35,14 +27,7 @@ fn link(dir: &Path, arm: bool, fresh: bool) -> String {
                 "-o",
                 if fresh { "scratch/out" } else { "out" },
             ])
-            .env(
-                "BALD_CACHE",
-                if fresh {
-                    "0".into()
-                } else {
-                    dir.join("cache").into_os_string()
-                },
-            ),
+            .env("BALD_CACHE", cache(dir, fresh)),
     )
 }
 fn run(arm: bool) {
