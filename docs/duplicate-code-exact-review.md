@@ -1,5 +1,11 @@
 # Exact duplicate review
 
+**Follow-up:** the [failure investigation](failure-triage-2026-10-18.md) corrects
+the initial failure classification below. Eleven ELF comparisons were GNU ld
+2.42/2.44 policy differences, and the ELF loader failure was an executable-stack
+fixture issue. One genuine PE incremental-linker regression was confirmed and
+fixed; the remaining failures concerned fixtures or environment support.
+
 Reviewed all **121 exact findings** from `3a23b7d12` using the pinned
 jscpd 5.4.1 configuration. **103 findings were refactored; 18 were retained.**
 The final scan reports exactly those 18 retained matches: 437 matching lines
@@ -64,7 +70,7 @@ The scanner still reports them; this audit does not suppress them.
 - Rust formatting, crate-size, path-attribute, wildcard-import and whitespace
   checks passed. All 765 first-party crates remain within the 1,000-line limit.
 
-### Failures investigated
+### Initial failure classification (superseded by the follow-up)
 
 The broad integration run is not fully green:
 
