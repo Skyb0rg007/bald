@@ -676,6 +676,11 @@ pub fn apply_implicit_scripts(
             &elf.layout.control,
         );
     }
+    let aliases = bald_args_script_aliases::implicit_assignments(
+        sections.as_ref(),
+        &mut elf.dynamic.defsym_aliases,
+    );
+    append_assignments(&mut sections, aliases);
     elf.script.script_sections = sections.map(std::sync::Arc::new);
     Ok(())
 }

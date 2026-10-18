@@ -807,7 +807,9 @@ fn gc_finish_reusing<'link>(
     // `__start_`/`__stop_` markers keep the sections they select through
     // the references a live section makes (ld's `-z nostart-stop-gc`), or,
     // where they are exported, outright, as GNU ld keeps an export's section.
-    let start_stop = (!start_stop_gc).then(|| StartStop::new(files, resolution));
+    // Disabling implicit marker edges does not disable explicit -u roots.
+    let start_stop =
+        (!start_stop_gc || !undefined.is_empty()).then(|| StartStop::new(files, resolution));
     let start_stop = start_stop.filter(|markers| !markers.is_empty());
     let mut late_roots: Vec<InputSectionId> = if keep_exported {
         exported_section_roots(files, resolution, version_script)
@@ -822,29 +824,28 @@ fn gc_finish_reusing<'link>(
         late_roots.extend(script_keep_roots(files, sc));
     }
     let mut start_stop_edges = None;
-    if let Some(markers) = &start_stop {
-        if keep_exported {
-            late_roots.extend(markers.targets.iter().flatten());
-        } else {
-            let mut group = ArmedFdeGroup {
-                fdes: Vec::new(),
-                lsdas: Vec::new(),
-            };
-            let mut starts = Vec::with_capacity(markers.targets.len());
-            for targets in &markers.targets {
-                starts.push(group.lsdas.len() as u32);
-                group.lsdas.extend(targets);
-            }
-            for (func, name) in markers.referrers(files, resolution, &early.pre) {
-                let name = name as usize;
-                group.fdes.push(Fde {
-                    func,
-                    lsda_start: starts[name],
-                    lsda_len: markers.targets[name].len() as u32,
-                });
-            }
-            start_stop_edges = Some(group);
+    if let Some(markers) = &start_stop
+        && !start_stop_gc
+        && (!keep_exported || !markers.root_exports(resolution, version_script, &mut late_roots))
+    {
+        let mut group = ArmedFdeGroup {
+            fdes: Vec::new(),
+            lsdas: Vec::new(),
+        };
+        let mut starts = Vec::with_capacity(markers.targets.len());
+        for targets in &markers.targets {
+            starts.push(group.lsdas.len() as u32);
+            group.lsdas.extend(targets);
         }
+        for (func, name) in markers.referrers(files, resolution, &early.pre) {
+            let name = name as usize;
+            group.fdes.push(Fde {
+                func,
+                lsda_start: starts[name],
+                lsda_len: markers.targets[name].len() as u32,
+            });
+        }
+        start_stop_edges = Some(group);
     }
     // The entry may have been defined by the finish tail (e.g. a --defsym
     // alias copying a section definition) — cheap to re-check.

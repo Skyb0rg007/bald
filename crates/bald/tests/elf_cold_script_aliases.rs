@@ -180,6 +180,111 @@ fn aliases_of_absolute_script_symbols_stay_absolute() {
 }
 
 #[test]
+fn implicit_script_expressions_can_read_defsym_alias_chains() {
+    if !host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    t.compile(
+        "read.s",
+        ".text\n.globl get\n.type get,@function\nget: mov pointer(%rip),%rax\n ret\n\
+         .data\n.globl data\n.type data,@object\ndata: .long 7\n\
+         pointer: .quad through\n.section .note.GNU-stack,\"\",@progbits\n",
+        &[],
+    );
+    let script = t.path("read.ld");
+    let loader = loader(&t);
+    let lld = t.path("ld.lld");
+    make_file_link(bald_executable(), &lld).unwrap();
+    for linker in [bald_executable(), lld] {
+        for threads in ["--threads=1", "--threads=8"] {
+            for target in ["0x12345", "data", "data - data + 0x12345"] {
+                // The read precedes the assignment. Neither an alias nor a
+                // forward reference may capture a provisional zero value.
+                std::fs::write(&script, format!("through = alias; fixed = {target};\n")).unwrap();
+                let library = t.path("read.so");
+                link(
+                    &t,
+                    &linker,
+                    &library,
+                    &[
+                        threads,
+                        "-Bsymbolic",
+                        script.to_str().unwrap(),
+                        "--defsym=alias=middle",
+                        "--defsym=middle=fixed",
+                    ],
+                );
+                output_ok(
+                    Command::new(&loader)
+                        .arg(&library)
+                        .args(["fixed", "through"]),
+                    "load script read through aliases",
+                );
+                let relocations = readelf_stdout(&["-rW"], &library);
+                assert_eq!(
+                    relocations.contains("R_X86_64_RELATIVE"),
+                    target == "data",
+                    "{target}: {relocations}"
+                );
+                for table in ["--dyn-syms", "--syms"] {
+                    let symbols = readelf_stdout(&[table, "-W"], &library);
+                    assert_eq!(
+                        symbol_section(&symbols, "through"),
+                        symbol_section(&symbols, "fixed"),
+                        "{symbols}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn implicit_script_alias_dependencies_settle_before_the_layout_pass_limit() {
+    if !host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    t.compile(
+        "chain.s",
+        ".text\n.globl get\n.type get,@function\nget: mov pointer(%rip),%rax\n ret\n\
+         .data\npointer: .quad through\n.section .note.GNU-stack,\"\",@progbits\n",
+        &[],
+    );
+    let script = t.path("chain.ld");
+    std::fs::write(&script, "through = alias_0; fixed = 0x12345;\n").unwrap();
+    let loader = loader(&t);
+    let library = t.path("chain.so");
+    for reverse in [false, true] {
+        let mut aliases: Vec<_> = (0..64)
+            .map(|index| {
+                format!(
+                    "--defsym=alias_{index}={}",
+                    if index == 63 {
+                        "fixed".to_owned()
+                    } else {
+                        format!("alias_{}", index + 1)
+                    }
+                )
+            })
+            .collect();
+        if reverse {
+            aliases.reverse();
+        }
+        let mut flags = vec!["-Bsymbolic", script.to_str().unwrap()];
+        flags.extend(aliases.iter().map(String::as_str));
+        link(&t, &bald_executable(), &library, &flags);
+        output_ok(
+            Command::new(&loader)
+                .arg(&library)
+                .args(["fixed", "through"]),
+            "load long implicit-script alias dependency",
+        );
+    }
+}
+
+#[test]
 fn an_implicit_script_can_override_an_alias_with_a_relative_assignment() {
     if !host() {
         return;

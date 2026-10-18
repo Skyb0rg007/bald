@@ -315,6 +315,7 @@ dependencies = [
  "anyhow",
  "bald-args-common",
  "bald-args-elf",
+ "bald-args-script-aliases",
  "bald-args-state",
  "bald-args-values",
  "bald-chroot",
@@ -328,6 +329,15 @@ dependencies = [
  "bald-script-sort-section",
  "bald-script-types",
  "bald-version-script",
+ "rustc-hash",
+]
+
+[[package]]
+name = "bald-args-script-aliases"
+version = "0.1.0"
+dependencies = [
+ "bald-script-expr",
+ "bald-script-sections",
  "rustc-hash",
 ]
 

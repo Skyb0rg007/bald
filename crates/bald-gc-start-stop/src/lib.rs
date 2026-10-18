@@ -106,6 +106,36 @@ impl<'a> StartStop<'a> {
         self.names.is_empty()
     }
 
+    /// Only loader-visible markers root their sections merely by export.
+    /// Hidden or version-local markers still need a live referring section.
+    /// Returns whether all targets were rooted, making edges redundant.
+    pub fn root_exports(
+        &self,
+        resolution: &Resolution<'_>,
+        script: Option<&bald_version_script::VersionScript>,
+        roots: &mut Vec<InputSectionId>,
+    ) -> bool {
+        let mut rooted = vec![false; self.targets.len()];
+        for &(id, name) in &self.markers {
+            let global = &resolution.globals[id.index()];
+            if matches!(global.visibility(), 0 | 3)
+                && script.is_none_or(|script| {
+                    script
+                        .classify_global(&resolution.globals, id.index(), global.name, true)
+                        .is_some()
+                })
+            {
+                rooted[name as usize] = true;
+            }
+        }
+        for (targets, &exported) in self.targets.iter().zip(&rooted) {
+            if exported {
+                roots.extend(targets);
+            }
+        }
+        rooted.into_iter().all(|exported| exported)
+    }
+
     /// The index in `targets` of what a marker global selects.
     pub fn marker(&self, gi: GlobalId) -> Option<u32> {
         if self.filter & 1u64 << (gi.index() % 64) == 0 {

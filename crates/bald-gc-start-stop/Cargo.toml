@@ -10,6 +10,7 @@ bald-gc-pre = { path = "../bald-gc-pre" }
 bald-input-types = { path = "../bald-input-types" }
 bald-parallel-write = { path = "../bald-parallel-write" }
 bald-resolve-types = { path = "../bald-resolve-types" }
+bald-version-script = { path = "../bald-version-script" }
 rayon.workspace = true
 
 [lints]
