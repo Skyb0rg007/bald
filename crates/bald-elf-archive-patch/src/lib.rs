@@ -281,6 +281,7 @@ pub fn build(
         combined.new_patch_check,
     ));
     for file in files {
+        combined.facts.merge(file.facts);
         combined.branches_changed |= file.branches_changed;
         combined.secs.extend(file.secs);
         combined.symsize_commits.extend(file.symsize_commits);
@@ -289,7 +290,7 @@ pub fn build(
             file.new_patch_check,
         ));
     }
-    // Option proofs conservatively reject the archive as a non-ELF input.
+    // Drift facts retain every member's option-sensitive effects.
     combined.entry_mtime_off = CacheEntryRecord::mtime_field_offset(archive.entry_off)?;
     combined.new_patch_check = blob_check(archive.patch);
     combined.input_size = data.len() as u64;

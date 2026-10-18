@@ -137,12 +137,17 @@ fn prove(cache: input_cache::CacheRead<'_>, args: &LinkArgs<'_, '_>) -> FastVerd
         FastVerdict::Patch(plan) if args.common.icf != IcfArg::None && !icf::unchanged(&plan) => {
             FastVerdict::Full(FastRelinkMiss::FoldingInputsChanged)
         }
-        // Compressed output sections are written from blobs, not patched.
+        // Allocated input bodies cannot enter compressed output sections.
+        // Use member-composed facts rather than an option-wide prohibition.
         FastVerdict::Patch(plan)
-            if !args.elf.layout.compress_rules.is_empty()
+            if (!args.elf.layout.compress_rules.is_empty()
+                && plan
+                    .output
+                    .files
+                    .iter()
+                    .any(|file| file.facts.non_alloc_content()))
                 || (args.elf.layout.compress_debug != DebugCompress::None
-                    && (args.elf.output_kind.is_relocatable()
-                        || plan.output.changes_debug_sections())) =>
+                    && plan.output.changes_debug_sections()) =>
         {
             FastVerdict::Full(FastRelinkMiss::CompressedOutputChanged)
         }

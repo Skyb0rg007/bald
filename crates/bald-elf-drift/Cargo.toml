@@ -1,0 +1,12 @@
+[package]
+name = "bald-elf-drift"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bald-elf64-view = { path = "../bald-elf64-view" }
+bald-elf-types = { path = "../bald-elf-types" }
+bald-input-types = { path = "../bald-input-types" }
+
+[lints]
+workspace = true

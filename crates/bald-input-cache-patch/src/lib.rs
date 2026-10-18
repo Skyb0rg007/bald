@@ -17,7 +17,6 @@ use bald_elf_types::{
     R_X86_64_32, R_X86_64_32S, R_X86_64_64, R_X86_64_NONE, R_X86_64_PC32, R_X86_64_PC64,
     R_X86_64_PLT32,
 };
-use bald_elf64_view::Elf64View;
 use bald_input_cache_fingerprint::{PatchBlobView, decode_patch_blob};
 use bald_input_fingerprint::{
     Fingerprint, SecFp, SectionCheck, aggregate_hash, fingerprint, relocation_windows,
@@ -219,6 +218,8 @@ impl PatchSec {
 }
 
 pub struct PatchFile {
+    /// Composable facts derived before archive members are combined.
+    pub facts: bald_elf_drift::Facts,
     /// The current jump graph or its discovery gate changed.
     pub branches_changed: bool,
     pub path: String,
@@ -262,44 +263,6 @@ pub struct BuildIdDescriptor {
 
 const _: [(); std::mem::size_of::<(u64, u32)>()] = [(); std::mem::size_of::<BuildIdDescriptor>()];
 
-/// The DWARF sections `.gdb_index` is built from, without `.debug_`.
-const GDB_INDEX_SOURCES: [&[u8]; 8] = [
-    b"info",
-    b"abbrev",
-    b"ranges",
-    b"rnglists",
-    b"addr",
-    b"types",
-    b"gnu_pubnames",
-    b"gnu_pubtypes",
-];
-
-impl PatchFile {
-    /// Whether a drifted section's name, without `.debug_` or `.zdebug_` if
-    /// it has one, satisfies `matches`. Unreadable names count as matching.
-    fn drifts(&self, matches: impl Fn(&[u8], bool) -> bool) -> bool {
-        if self.drifted.is_empty() {
-            return false;
-        }
-        let Ok(view) = Elf64View::parse(&self.data) else {
-            return true;
-        };
-        self.drifted.iter().any(|section| {
-            view.section(section.index())
-                .and_then(|header| view.section_name(header))
-                .is_none_or(|name| {
-                    match name
-                        .strip_prefix(b".debug_")
-                        .or_else(|| name.strip_prefix(b".zdebug_"))
-                    {
-                        Some(base) => matches(base, true),
-                        None => matches(name, false),
-                    }
-                })
-        })
-    }
-}
-
 pub struct PatchPlan {
     /// Pre-transformation code bytes needed by relocation-window restoration.
     pub originals: Vec<FieldWrite>,
@@ -318,16 +281,14 @@ impl PatchPlan {
     /// keeps layout and symbols, so with the index's source sections
     /// unchanged the output's index is still exact.
     pub fn changes_gdb_index_sources(&self) -> bool {
-        self.files
-            .iter()
-            .any(|file| file.drifts(|base, debug| debug && GDB_INDEX_SOURCES.contains(&base)))
+        self.files.iter().any(|file| file.facts.gdb_index())
     }
 
     /// Whether the plan changes a DWARF section. Compressed output sections
     /// are written from blobs rather than copy jobs, so a patch would leave
     /// them stale.
     pub fn changes_debug_sections(&self) -> bool {
-        self.files.iter().any(|file| file.drifts(|_, debug| debug))
+        self.files.iter().any(|file| file.facts.debug())
     }
 
     /// Whether the plan resizes a section in its slot, which moves the
@@ -893,6 +854,7 @@ pub fn build_patch_file(
         ));
     }
     Some(PatchFile {
+        facts: bald_elf_drift::Facts::classify(&data, &drifted),
         branches_changed: fp.branch_hash != pb.branch_hash,
         // The caller, which holds the blob, computes it (see
         // `bald_fast_relink_cache`'s `build_patch_file`).

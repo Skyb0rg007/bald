@@ -1069,6 +1069,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-elf-drift"
+version = "0.1.0"
+dependencies = [
+ "bald-elf-types",
+ "bald-elf64-view",
+ "bald-input-types",
+]
+
+[[package]]
 name = "bald-elf-driver"
 version = "0.1.0"
 dependencies = [
@@ -2219,8 +2228,8 @@ version = "0.1.0"
 dependencies = [
  "bald-binary-read",
  "bald-code-rewrite",
+ "bald-elf-drift",
  "bald-elf-types",
- "bald-elf64-view",
  "bald-input-cache-fingerprint",
  "bald-input-fingerprint",
  "bald-input-name",

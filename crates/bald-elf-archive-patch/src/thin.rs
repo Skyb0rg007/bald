@@ -93,6 +93,7 @@ pub(super) fn build(
         return None;
     }
     Some(bald_input_cache_patch::PatchFile {
+        facts: Default::default(),
         branches_changed: false,
         path: c.path.to_owned(),
         input_size: data.len() as u64,

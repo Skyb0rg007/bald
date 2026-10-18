@@ -9,7 +9,7 @@ bald-code-rewrite = { path = "../bald-code-rewrite" }
 bald-input-name = { path = "../bald-input-name" }
 bald-input-fingerprint = { path = "../bald-input-fingerprint" }
 bald-elf-types = { path = "../bald-elf-types" }
-bald-elf64-view = { path = "../bald-elf64-view" }
+bald-elf-drift = { path = "../bald-elf-drift" }
 bald-binary-read = { path = "../bald-binary-read" }
 bald-input-cache-fingerprint = { path = "../bald-input-cache-fingerprint" }
 bald-input-types = { path = "../bald-input-types" }

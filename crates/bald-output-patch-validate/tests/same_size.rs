@@ -36,6 +36,7 @@ fn plan(section: PatchSec) -> PatchPlan {
         code_rewrites: Vec::new(),
         build_id: None,
         files: vec![PatchFile {
+            facts: Default::default(),
             branches_changed: false,
             path: "input.o".into(),
             data: vec![0x5a; 8],
