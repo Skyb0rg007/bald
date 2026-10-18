@@ -27,8 +27,8 @@ pub struct ArchiveMember {
     pub providers: Providers,
     /// The recorded member it is, if any.
     pub recorded: Option<usize>,
-    /// A new member the patch leaves out, as a full link would select no
-    /// member nothing needs: the hash of the names that decide that.
+    /// Current selection proof for a member the patch leaves out. This also
+    /// replaces a retained member's old proof after accepting new definitions.
     pub unlinked: Option<u64>,
 }
 
@@ -320,7 +320,9 @@ pub fn changed_objects(
                     // out while it defines nothing the image still lacks.
                     let mut providers = Providers::default();
                     let now = selection_symbols(member.name, member.data, Some(&mut providers));
-                    now_members.last_mut().unwrap().providers = providers;
+                    let current = now_members.last_mut().unwrap();
+                    current.providers = providers;
+                    current.unlinked = Some(now);
                     if now != *symbols {
                         let defined = bald_macho_input::archive::scan_archive_symbols(
                             member.name,

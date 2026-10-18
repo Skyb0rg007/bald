@@ -381,7 +381,7 @@ fn patch_code(
         patch
             .fields
             .insert(output + u64::from(old), (output, u64::from(current)));
-        if patch.opts.relocatable && matches!(relocation.kind, 8 | 22) {
+        if patch.opts.relocatable && relocation.preserves_partial_field() {
             continue;
         }
         let width = Reloc::width_for(relocation.kind);

@@ -424,3 +424,79 @@ fn private_data_proofs_clear_when_the_shared_section_stops_using_them() {
         assert_eq!(pointer_value(&target, &image(&t, true)), 42);
     }
 }
+
+#[test]
+fn native_archive_additions_refresh_future_import_choices() {
+    if !tools() {
+        return;
+    }
+    for (&triple, native_first) in TARGETS.iter().flat_map(|t| [(t, true), (t, false)]) {
+        let target = Target(triple);
+        let t = P::new();
+        let provider = target.object(&t, "provider.s", &target.function("foo", 99, None));
+        let import = t.path("provider.lib");
+        assert_ok(
+            &Command::new(bald_executable())
+                .args([
+                    "--no-fork",
+                    "/dll",
+                    "/noentry",
+                    "/nodefaultlib",
+                    "/safeseh:no",
+                    "/export:foo",
+                ])
+                .arg(format!("/out:{}", t.path("provider.dll").display()))
+                .arg(format!("/implib:{}", import.display()))
+                .arg(provider)
+                .env("BALD_CACHE", "0")
+                .output()
+                .unwrap(),
+        );
+        let entry_source =
+            target.function("entry", 0, None) + ".section .rdata,\"dr\"\n.space 32768\n";
+        let entry = target.object(&t, "entry.s", &entry_source);
+        let keeper = target.object(&t, "keeper.s", &target.function("keeper", 42, None));
+        let unused = target.object(&t, "unused.s", &target.function("unused", 0, None));
+        let archive = t.llvm_ar("native.lib", &[&keeper, &unused]);
+        let inputs = if native_first {
+            [&entry as &Path, &archive, &import]
+        } else {
+            [&entry as &Path, &import, &archive]
+        };
+        assert_ok(&link(&t, &inputs, false, "keeper"));
+        target.object(
+            &t,
+            "unused.s",
+            &(target.function("unused", 0, None) + &target.function("foo", 42, None)),
+        );
+        t.llvm_ar("native.lib", &[&keeper, &unused]);
+        let edited = link(&t, &inputs, false, "keeper");
+        assert_ok(&edited);
+        if !native_first {
+            assert!(
+                stderr(&edited).contains("patch-link:"),
+                "{}",
+                stderr(&edited)
+            );
+        }
+        let call = if target.arm() {
+            "bl foo"
+        } else if target.narrow() {
+            "call _foo"
+        } else {
+            "call foo"
+        };
+        target.object(&t, "entry.s", &(entry_source + ".text\n" + call + "\n"));
+        let output = link(&t, &inputs, false, "keeper");
+        assert_ok(&output);
+        assert_ok(&link(&t, &inputs, true, "keeper"));
+        for fresh in [true, false] {
+            let imports = readobj(&["--coff-imports"], &image(&t, fresh));
+            assert!(
+                imports.contains("Symbol: foo") != native_first,
+                "{triple} fresh={fresh} native_first={native_first} chose the wrong provider: {}",
+                stderr(&output)
+            );
+        }
+    }
+}

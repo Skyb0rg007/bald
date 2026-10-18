@@ -396,3 +396,57 @@ fn moving_a_thin_archive_rechecks_its_relative_members() {
         }
     }
 }
+
+#[test]
+fn unused_member_proofs_follow_each_accepted_generation() {
+    if !have_arm64_clang() {
+        return;
+    }
+    let t = Project::new();
+    t.compile(
+        "provider",
+        "arm64",
+        ".text\n.globl _value,_keep\n_value: ret\n_keep: ret\n",
+    );
+    t.dylib("provider.o", "libprovider.dylib", "/test/provider.dylib");
+    let args = ["anchor.o", "libunused.a", "libprovider.dylib"];
+    for (step, name, call) in [
+        (0, "_value", "nop"),
+        (1, "_unused", "nop"),
+        (2, "_unused", "bl _value"),
+        (3, "_value", "bl _value"),
+    ] {
+        t.compile(
+            "anchor",
+            "arm64",
+            &format!(".text\n.globl _anchor\n_anchor: bl _keep\n{call}\nret\n.space 32768\n"),
+        );
+        t.compile(
+            "unused",
+            "arm64",
+            &format!(".text\n.globl {name}\n{name}: mov w0,#42\nret\n"),
+        );
+        t.archive();
+        let output = success(t.link(&args, true, false));
+        let log = String::from_utf8_lossy(&output.stderr);
+        if step == 1 || step == 2 {
+            assert!(log.contains("patch-link"), "step={step}: {log}");
+        }
+        if step == 3 {
+            success(t.link(&args, true, true));
+            for image in ["fresh/out", "out"] {
+                let symbols = success(
+                    Command::new("llvm-nm")
+                        .current_dir(t.path())
+                        .args(["--defined-only", image])
+                        .output()
+                        .unwrap(),
+                );
+                assert!(
+                    String::from_utf8_lossy(&symbols.stdout).contains(" _value"),
+                    "{image} skipped the current archive provider: {log}"
+                );
+            }
+        }
+    }
+}

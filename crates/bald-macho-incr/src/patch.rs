@@ -652,19 +652,19 @@ fn update_snapshot(
                 .collect();
             file.members = (members.iter())
                 .map(|member| {
-                    let kind = member
+                    let previous = member
                         .recorded
                         .and_then(|index| was.get_mut(index)?.take())
-                        .map_or_else(
-                            || match member.unlinked {
-                                Some(symbols) => MemberKind::Unlinked { symbols },
-                                None => MemberKind::Linked(ObjectRecord {
-                                    structure: 0,
-                                    sections: Vec::new(),
-                                }),
-                            },
-                            |member| member.kind,
-                        );
+                        .map(|recorded| recorded.kind);
+                    let kind = match member.unlinked {
+                        Some(symbols) => MemberKind::Unlinked { symbols },
+                        None => previous.unwrap_or_else(|| {
+                            MemberKind::Linked(ObjectRecord {
+                                structure: 0,
+                                sections: Vec::new(),
+                            })
+                        }),
+                    };
                     MemberRecord {
                         name: member.name.clone(),
                         content: member.content,
