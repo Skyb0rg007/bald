@@ -263,3 +263,12 @@ root changes still invalidate the closure. Constructors use their current
 priorities after reachability. Runtime segment positions are handled by current
 layout and emission rather than the retained closure. PE links with caching
 disabled skip the whole-ICF cache-key scan while still running current folding.
+
+Localized Wasm data patches preserve pooled-string content proofs even when
+shared memory emits their pools as passive segments. A changed pooled string
+replans its addresses and consumers. A contribution becoming zero-fill BSS
+also replans segment framing and generated initialization; this check uses the
+retained relocated fields, so a nonzero relocated pointer still permits ordinary
+payload patches. Partial outputs and `--emit-relocs` retain their literal data
+segments. Name-section reuse keys the actual emitted module name, including an
+explicit empty soname, rather than conflating it with the output-name default.
