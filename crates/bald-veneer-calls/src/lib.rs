@@ -8,6 +8,7 @@ use bald_input_types::{FileRef, GlobalId, SymbolId, SymbolValue};
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_placement::{DROPPED, EH_FRAME_SEC, MERGE_SEC, Placement};
 use bald_layout_types::{DynInfo, Layout};
+use bald_resolve_types::Resolution;
 use bald_veneer_bins::{Call, Origin};
 use rayon::prelude::*;
 
@@ -27,6 +28,8 @@ pub struct VeneerLayout<'view, 'link> {
     /// A shared library: its calls to preemptible exports branch to their
     /// PLT entries, which may be out of range when the definitions are not.
     pub shared_plt: Option<SharedPlt<'view, 'link>>,
+    /// An executable's zero-valued weak calls can still bind through a PLT.
+    pub weak_plt: Option<WeakPlt<'view, 'link>>,
     /// An aarch64 BTI image: a veneer's `br x16` needs a landing pad at its
     /// target (see `bald-veneer-pads`).
     pub bti: bool,
@@ -142,6 +145,38 @@ impl<'view, 'link> SharedPlt<'view, 'link> {
     }
 }
 
+#[derive(Clone, Copy)]
+pub struct WeakPlt<'view, 'link> {
+    resolution: &'view Resolution<'link>,
+    dynamic: &'view DynInfo,
+}
+
+impl<'view, 'link> WeakPlt<'view, 'link> {
+    pub fn of(resolution: &'view Resolution<'link>, layout: &'view Layout<'link>) -> Option<Self> {
+        if !layout.target.arch.is_aarch64() || layout.dynamic.shared {
+            return None;
+        }
+        Some(Self {
+            resolution,
+            dynamic: layout.dynamic.info.as_ref()?,
+        })
+    }
+
+    #[cold]
+    fn entry(&self, outsecs: &[OutputSection], file: usize, symbol: usize) -> Option<u64> {
+        let global = *self.resolution.file_globals.get(file)?.get(symbol)?;
+        if !self
+            .resolution
+            .globals
+            .get(global.index())?
+            .is_undefined_weak()
+        {
+            return None;
+        }
+        self.dynamic.plt_addr(outsecs, global)
+    }
+}
+
 #[inline]
 pub fn in_range(site: u64, target: u64, range: i64) -> bool {
     let distance = target as i128 - site as i128;
@@ -227,7 +262,7 @@ pub fn file_calls(
                             continue;
                         }
                         let Some(target) =
-                            aarch64_target(layout, obj, file_idx, sym, rela.r_addend)
+                            aarch64_target(layout, obj, file_idx, shndx, sym, rela.r_addend)
                         else {
                             continue;
                         };
@@ -294,6 +329,7 @@ pub fn aarch64_target(
     layout: VeneerLayout<'_, '_>,
     obj: &FileRef,
     file_idx: usize,
+    section: usize,
     sym: usize,
     addend: i64,
 ) -> Option<u64> {
@@ -305,5 +341,13 @@ pub fn aarch64_target(
         return Some(entry.wrapping_add_signed(addend));
     }
     let value = layout.values[file_idx].get(sym)?.get()?;
+    if value == 0
+        && sym >= obj.first_global
+        && obj.sections.get(section)?.sh_flags & SHF_EXECINSTR != 0
+        && let Some(weak_plt) = layout.weak_plt
+        && let Some(entry) = weak_plt.entry(layout.outsecs, file_idx, sym - obj.first_global)
+    {
+        return Some(entry.wrapping_add_signed(addend));
+    }
     Some((value as i64 + addend) as u64)
 }

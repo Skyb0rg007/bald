@@ -30,6 +30,7 @@ pub fn of<'view, 'link>(
         }),
         ppc32: (arch == Arch::Ppc32).then(|| Calls::of(resolution, layout)),
         shared_plt: bald_veneer_calls::SharedPlt::of(&resolution.file_globals, layout),
+        weak_plt: bald_veneer_calls::WeakPlt::of(resolution, layout),
         bti: arch.is_aarch64() && layout.metadata.landing_pads,
         ppc64: arch.is_ppc64().then(|| {
             bald_ppc64_calls::Calls::new(

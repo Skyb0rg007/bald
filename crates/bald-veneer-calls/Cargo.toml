@@ -13,6 +13,7 @@ bald-layout-placement = { path = "../bald-layout-placement" }
 bald-layout-types = { path = "../bald-layout-types" }
 bald-ppc64-calls = { path = "../bald-ppc64-calls" }
 bald-reloc-scan-ppc32 = { path = "../bald-reloc-scan-ppc32" }
+bald-resolve-types = { path = "../bald-resolve-types" }
 bald-veneer-bins = { path = "../bald-veneer-bins" }
 rayon.workspace = true
 

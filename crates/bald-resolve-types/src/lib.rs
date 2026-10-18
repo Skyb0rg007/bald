@@ -261,6 +261,16 @@ impl<'link> Global<'link> {
         }
     }
 
+    /// A weak binding with no link-time address; a loader may still supply it.
+    #[inline]
+    pub fn is_undefined_weak(&self) -> bool {
+        match self.def {
+            Definition::WeakUndef => true,
+            Definition::Dynamic { weak: true, .. } => self.value.resolved_value() == 0,
+            _ => false,
+        }
+    }
+
     /// Earliest strong regular-object reference, or a command-line `-u`
     /// reference. Dynamic dependency selection uses the file ordinal to keep
     /// `--as-needed` decisions positional after global resolution completes.

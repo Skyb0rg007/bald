@@ -86,14 +86,7 @@ pub fn undefined_weak(
     let global = resolution.file_globals[job.section.file().index()]
         [sym_idx.checked_sub(obj.first_global)?];
     let global_ref = &resolution.globals[global.index()];
-    match global_ref.def {
-        bald_resolve_types::Definition::WeakUndef => true,
-        bald_resolve_types::Definition::Dynamic { weak: true, .. } => {
-            global_ref.value.resolved_value() == 0
-        }
-        _ => false,
-    }
-    .then_some(global)
+    global_ref.is_undefined_weak().then_some(global)
 }
 
 /// Whether the scan relaxed this i386 GD/LD sequence to local-exec: in an
