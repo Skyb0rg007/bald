@@ -4,6 +4,8 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-macho-incr-chain-pages = { path = "../bald-macho-incr-chain-pages" }
+bald-macho-incr-chain-imports = { path = "../bald-macho-incr-chain-imports" }
 bald-binary-read = { path = "../bald-binary-read" }
 bald-aarch64-encoding = { path = "../bald-aarch64-encoding" }
 bald-macho-types = { path = "../bald-macho-types" }

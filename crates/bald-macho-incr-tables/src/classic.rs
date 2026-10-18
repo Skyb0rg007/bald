@@ -173,17 +173,24 @@ pub fn restream(
     .collect();
     for (at, fixup) in fixups {
         let (seg, seg_off) = locate(*at)?;
+        let auth = match fixup {
+            Fixup::Rebase { auth, .. } | Fixup::Bind { auth, .. } => auth,
+        };
+        if auth.is_some() {
+            return Err("authenticated pointers require chained fixups".into());
+        }
         match fixup {
-            Fixup::Rebase { .. } => rebases.push(Rebase {
+            Fixup::Rebase { auth, .. } => rebases.push(Rebase {
                 seg,
                 seg_off,
-                auth: None,
+                auth: *auth,
             }),
             Fixup::Bind {
                 name,
                 addend,
                 ordinal,
                 weak,
+                auth,
             } => binds.push(Bind {
                 seg,
                 seg_off,
@@ -191,7 +198,7 @@ pub fn restream(
                 name: name.clone(),
                 addend: *addend,
                 weak: *weak,
-                auth: None,
+                auth: *auth,
             }),
         }
     }

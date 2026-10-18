@@ -79,7 +79,9 @@ pub fn record(uuid: [u8; 16], source: &PatchSource<'_>) -> Option<IncrState> {
                     object_index,
                     symbol_index,
                 ));
-                ((link.globals.contains_key(&name) || link.import_ordinal.contains_key(&name))
+                ((link.globals.contains_key(&name)
+                    || link.import_ordinal.contains_key(&name)
+                    || link.imports.names.contains(&name))
                     && seen.insert(name))
                 .then(|| name_string(link, name))
             },
@@ -179,10 +181,16 @@ fn imports(link: &IncrementalSource<'_>) -> Vec<ImportState> {
     let mut imports: Vec<ImportState> = (names.into_iter())
         .map(|name| ImportState {
             name: name_string(link, name),
-            ordinal: link
-                .import_ordinal
-                .get(&name)
-                .map_or(0, |ordinal| ordinal.raw()),
+            ordinal: link.import_ordinal.get(&name).map_or_else(
+                || {
+                    if slots.names.contains(&name) {
+                        i64::from(bald_macho_types::BIND_SPECIAL_DYLIB_FLAT_LOOKUP)
+                    } else {
+                        0
+                    }
+                },
+                |ordinal| ordinal.raw(),
+            ),
             weak: link.weak_imports.contains(&name),
             stub: slots.stub.get(&name).copied().unwrap_or(0),
             got: slots.got.get(&name).copied().unwrap_or(0),

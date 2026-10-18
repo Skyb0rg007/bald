@@ -149,7 +149,8 @@ pub fn plan(input: DyldInput<'_>) -> Result<DyldPlan<'_>> {
     } = input;
     let dylib = output_mode.is_dylib_like();
 
-    let text_segment = OutputSegmentId::from_usize_unchecked(if dylib { 0 } else { 1 });
+    let text_segment =
+        OutputSegmentId::from_usize_unchecked(if dylib || base == 0 { 0 } else { 1 });
     let segment_of = |address: u64| -> (OutputSegmentId, u64) {
         for (index, segment) in data_segments.iter().enumerate() {
             if address >= segment.vmaddr && address < segment.vmaddr + segment.vmsize {
@@ -484,7 +485,7 @@ fn build_chained(output: &mut [u8], input: ChainedInput<'_>) -> Result<Vec<u8>> 
     }
 
     let mut spans = Vec::new();
-    if !dylib {
+    if !dylib && base != 0 {
         spans.push(SegmentSpan {
             offset: 0,
             size: 0,

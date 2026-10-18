@@ -1,0 +1,12 @@
+[package]
+name = "bald-macho-incr-chain-imports"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bald-binary-read = { path = "../bald-binary-read" }
+bald-macho-chain-encoding = { path = "../bald-macho-chain-encoding" }
+rustc-hash.workspace = true
+
+[lints]
+workspace = true

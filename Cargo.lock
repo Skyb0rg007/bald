@@ -4744,6 +4744,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-macho-incr-chain-imports"
+version = "0.1.0"
+dependencies = [
+ "bald-binary-read",
+ "bald-macho-chain-encoding",
+ "rustc-hash",
+]
+
+[[package]]
+name = "bald-macho-incr-chain-pages"
+version = "0.1.0"
+dependencies = [
+ "bald-binary-read",
+ "bald-macho-chain-encoding",
+ "bald-macho-incr-image",
+ "bald-macho-types",
+]
+
+[[package]]
 name = "bald-macho-incr-changed"
 version = "0.1.0"
 dependencies = [
@@ -4925,6 +4944,8 @@ dependencies = [
  "bald-macho-dyld",
  "bald-macho-finish-relocate",
  "bald-macho-ids",
+ "bald-macho-incr-chain-imports",
+ "bald-macho-incr-chain-pages",
  "bald-macho-incr-image",
  "bald-macho-incr-place",
  "bald-macho-incr-state",

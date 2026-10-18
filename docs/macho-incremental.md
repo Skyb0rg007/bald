@@ -183,7 +183,12 @@ By name bytes, since name IDs are per link:
    A changed atom must retain its output section's type. A type change
    links in full: zero-fill versus file-backed data and initializer-pointer
    sections have different loader semantics even under the same name.
-6. Fixups: re-encode the chained-fixup chain of every page that held or
+6. Fixups support ordinary and authenticated ARM64e pointers, mixed auth schemes,
+   all three chained import-record formats, wide ordinals and out-of-line addends.
+   Adding a segment's first fixup or a later page grows its start directory only
+   through actual pointers, independently of its zerofill size. Existing multiple
+   chain starts are decoded; touched pages are flattened to one valid chain.
+   Re-encode the chained-fixup chain of every page that held or
    now holds a changed object's pointer, walking each old chain as the file
    holds it (new atoms may already cover freed links). A bind to a new import appends
    its import record and name; classic images re-encode the bind stream.

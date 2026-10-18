@@ -3,10 +3,9 @@
 //! old ones go, and their new ones join the page's chain.
 
 use crate::relocate::Fixup;
-use bald_binary_read::{read_u16_le, read_u32_le, read_u64_le};
 use bald_macho_chain_encoding::{
-    DYLD_CHAINED_PTR_64_OFFSET, DYLD_CHAINED_PTR_START_NONE, ImportRecordId, PreparedFixupKind,
-    pack,
+    DYLD_CHAINED_PTR_START_NONE, ImportRecordId, PreparedFixupKind, inline_bind_addend_fits, pack,
+    pack_arm64e,
 };
 use bald_macho_incr_image::image::OutputImage;
 use bald_macho_incr_image::overlay::Overlay;
@@ -14,18 +13,6 @@ use rustc_hash::FxHashMap;
 use std::collections::BTreeMap;
 
 const NEXT_SHIFT: u32 = 51;
-const NEXT_MASK: u64 = 0xFFF << NEXT_SHIFT;
-const STRIDE: u64 = 4;
-
-/// One segment's chain starts: where its `page_start` array is in the blob.
-struct SegmentStarts {
-    /// The segment's offset from the image base.
-    offset: u64,
-    page_size: u64,
-    page_count: usize,
-    /// Blob offset of `page_start[0]`.
-    starts: usize,
-}
 
 /// Rewrite `blob`'s page starts and `overlay`'s pages so that every pointer
 /// in `freed` (address ranges the changed objects held) leaves its page's
@@ -38,137 +25,125 @@ pub fn rechain(
     fixups: &[(u64, Fixup)],
 ) -> Result<(), String> {
     let base = image.base();
-    let starts_offset = read_u32_le(blob, 4).ok_or("bad chained fixups")? as usize;
-    let imports_offset = read_u32_le(blob, 8).ok_or("bad chained fixups")? as usize;
-    let symbols_offset = read_u32_le(blob, 12).ok_or("bad chained fixups")? as usize;
-    let import_count = read_u32_le(blob, 16).ok_or("bad chained fixups")? as usize;
-    let import_format = read_u32_le(blob, 20).ok_or("bad chained fixups")?;
-    let segment_count = read_u32_le(blob, starts_offset).ok_or("bad chained fixups")? as usize;
-    let mut segments = Vec::new();
-    for index in 0..segment_count {
-        let info =
-            read_u32_le(blob, starts_offset + 4 + index * 4).ok_or("bad chained fixups")? as usize;
-        if info == 0 {
-            continue;
+    let segments =
+        bald_macho_incr_chain_pages::prepare(blob, image, fixups.iter().map(|(at, _)| *at))?;
+    let mut previous_page = None;
+    let mut page_of = |address| {
+        if let Some((start, end, page)) = previous_page
+            && start <= address
+            && address < end
+        {
+            return Some(page);
         }
-        let at = starts_offset + info;
-        if read_u16_le(blob, at + 6) != Some(DYLD_CHAINED_PTR_64_OFFSET) {
-            return Err("the image's fixups are not 64-bit offset chains".into());
-        }
-        segments.push(SegmentStarts {
-            page_size: u64::from(read_u16_le(blob, at + 4).ok_or("bad chained fixups")?),
-            offset: read_u64_le(blob, at + 8).ok_or("bad chained fixups")?,
-            page_count: usize::from(read_u16_le(blob, at + 20).ok_or("bad chained fixups")?),
-            starts: at + 22,
-        });
-    }
-    // Import records by name, for the inline-addend formats bald writes.
-    if import_format != bald_macho_chain_encoding::DYLD_CHAINED_IMPORT {
-        return Err("the image's imports carry out-of-line addends".into());
-    }
-    let mut records: FxHashMap<&[u8], u32> = FxHashMap::default();
-    for index in 0..import_count {
-        let record = read_u32_le(blob, imports_offset + index * 4).ok_or("bad chained imports")?;
-        let name_at = symbols_offset + (record >> 9) as usize;
-        let name = blob.get(name_at..).ok_or("bad chained imports")?;
-        let name = &name[..name
-            .iter()
-            .position(|&byte| byte == 0)
-            .unwrap_or(name.len())];
-        records.entry(name).or_insert(index as u32);
-    }
-    let mut records: FxHashMap<Vec<u8>, u32> = records
-        .into_iter()
-        .map(|(name, index)| (name.to_vec(), index))
-        .collect();
-    if !(starts_offset < imports_offset && imports_offset <= symbols_offset) {
-        return Err("the chained fixups are laid out unusually".into());
-    }
-    // A new import gets a record and a name.
-    let mut added: Vec<u32> = Vec::new();
-    let mut names: Vec<u8> = Vec::new();
-    let names_at = blob.len() - symbols_offset;
-    for (_, fixup) in fixups {
+        let page = bald_macho_incr_chain_pages::page_of(&segments, base, address)?;
+        let segment = &segments[page.0];
+        let start = base
+            .checked_add(segment.offset)?
+            .checked_add(page.1.checked_mul(segment.page_size)?)?;
+        let end = start.checked_add(segment.page_size)?;
+        previous_page = Some((start, end, page));
+        Some(page)
+    };
+    // One request per semantic import record, not one per pointer site.
+    // A dense pointer array can contain millions of identical bindings.
+    let mut requests = Vec::new();
+    let mut request_index = FxHashMap::default();
+    let mut binding_requests = Vec::new();
+    for (address, fixup) in fixups {
         if let Fixup::Bind {
             name,
             ordinal,
             weak,
-            ..
+            addend,
+            auth,
         } = fixup
-            && !records.contains_key(name)
         {
-            let offset = names_at + names.len();
-            if offset >= 1 << 23 || !(-15..=240).contains(ordinal) {
-                return Err("a new import cannot be recorded".into());
-            }
-            records.insert(name.clone(), (import_count + added.len()) as u32);
-            added
-                .push(u32::from(*ordinal as u8) | (u32::from(*weak) << 8) | ((offset as u32) << 9));
-            names.extend_from_slice(name);
-            names.push(0);
+            let page = page_of(*address).ok_or("a bind lies outside chain starts")?;
+            let inline = inline_bind_addend_fits(segments[page.0].arm64e, *auth, *addend);
+            let record_addend = if inline { 0 } else { *addend };
+            let key = (name.as_slice(), *ordinal, *weak, record_addend);
+            let index = match request_index.entry(key) {
+                std::collections::hash_map::Entry::Occupied(entry) => *entry.get(),
+                std::collections::hash_map::Entry::Vacant(entry) => {
+                    let index = u32::try_from(requests.len())
+                        .map_err(|_| "too many chained import requests")?;
+                    entry.insert(index);
+                    requests.push(bald_macho_incr_chain_imports::Request {
+                        name,
+                        ordinal: *ordinal,
+                        weak: *weak,
+                        record_addend,
+                    });
+                    index
+                }
+            };
+            binding_requests.push(index);
         }
     }
-    if !added.is_empty() {
-        let records_end = imports_offset + import_count * 4;
-        let grown = added.len() * 4;
-        let bytes: Vec<u8> = added
-            .iter()
-            .flat_map(|record| record.to_le_bytes())
-            .collect();
-        blob.splice(records_end..records_end, bytes);
-        blob.extend_from_slice(&names);
-        blob.resize(blob.len().next_multiple_of(8), 0);
-        let symbols = (symbols_offset + grown) as u32;
-        blob[12..16].copy_from_slice(&symbols.to_le_bytes());
-        let count = (import_count + added.len()) as u32;
-        blob[16..20].copy_from_slice(&count.to_le_bytes());
-    }
-
-    // The pages to re-chain, by (segment, page).
-    let page_of = |address: u64| -> Option<(usize, u64)> {
-        let offset = address.checked_sub(base)?;
-        (segments.iter().enumerate()).find_map(|(index, segment)| {
-            let page = offset.checked_sub(segment.offset)? / segment.page_size;
-            ((page as usize) < segment.page_count).then_some((index, page))
-        })
-    };
+    let bindings = bald_macho_incr_chain_imports::extend(blob, &requests)?;
+    let mut binding_requests = binding_requests.into_iter();
     let mut pages: BTreeMap<(usize, u64), Vec<(u64, u64)>> = BTreeMap::new();
     for &(start, end) in freed {
         let mut address = start;
         while address < end {
-            if let Some(page) = page_of(address) {
+            let next = if let Some(page) = page_of(address) {
                 pages.entry(page).or_default();
-            }
-            address = (address / 0x1000 + 1) * 0x1000;
+                let segment = &segments[page.0];
+                base.checked_add(segment.offset)
+                    .and_then(|at| (page.1 + 1).checked_mul(segment.page_size)?.checked_add(at))
+            } else {
+                (address / 0x1000 + 1).checked_mul(0x1000)
+            };
+            address = next
+                .filter(|&next| next > address)
+                .ok_or("fixup page address overflows")?;
         }
     }
     for (address, fixup) in fixups {
         let page = page_of(*address)
             .ok_or("a changed object's pointer is where the image has no fixups")?;
-        let packed = match fixup {
-            Fixup::Rebase { target } => pack(PreparedFixupKind::Rebase { target: *target }, 0)
-                .map_err(|_| "a rebase target is out of reach")?,
-            Fixup::Bind { name, addend, .. } => {
-                let record = *records.get(name).ok_or("an import has no record")?;
-                if !(0..=0xff).contains(addend) {
-                    return Err("a changed object binds with a large addend".into());
+        let segment = &segments[page.0];
+        let (kind, auth) = match fixup {
+            Fixup::Rebase { target, auth } => {
+                (PreparedFixupKind::Rebase { target: *target }, *auth)
+            }
+            Fixup::Bind { addend, auth, .. } => {
+                let inline = inline_bind_addend_fits(segment.arm64e, *auth, *addend);
+                let index = binding_requests
+                    .next()
+                    .ok_or("a bind has no import request")? as usize;
+                let record = *bindings.get(index).ok_or("a bind has no import record")?;
+                let limit = if segment.arm64e { 1 << 16 } else { 1 << 24 };
+                if record >= limit {
+                    return Err("too many chained imports for the pointer format".into());
                 }
-                pack(
+                (
                     PreparedFixupKind::Bind {
                         record: ImportRecordId::new(record),
-                        addend: *addend,
+                        addend: if inline { *addend } else { 0 },
                     },
-                    0,
+                    *auth,
                 )
-                .map_err(|error| error.to_string())?
             }
         };
+        if !segment.arm64e && auth.is_some() {
+            return Err("authenticated pointer requires arm64e chains".into());
+        }
+        let packed = if segment.arm64e {
+            pack_arm64e(kind, auth, 0)
+        } else {
+            pack(kind, 0)
+        }
+        .map_err(|error| error.to_string())?;
         pages.entry(page).or_default().push((*address, packed));
     }
     let freed = bald_macho_incr_image::ranges::Ranges::new(freed);
     let freed_contains = |address: u64| freed.contains(address);
     for ((segment_index, page), added) in pages {
         let segment = &segments[segment_index];
+        let stride = if segment.arm64e { 8 } else { 4 };
+        let next_max = if segment.arm64e { 0x7ff } else { 0xfff };
+        let next_mask = next_max << NEXT_SHIFT;
         let page_address = base + segment.offset + page * segment.page_size;
         // A zerofill page, which a freed range may reach, holds no pointers.
         let Some(file) = image.file_offset(page_address) else {
@@ -178,29 +153,28 @@ pub fn rechain(
             return Err("a fixup page lies outside the file".into());
         };
         let start_at = segment.starts + page as usize * 2;
-        let start = read_u16_le(blob, start_at).ok_or("bad chained fixups")?;
         // The page's other pointers keep their value, without their link.
         // The chain is walked as the file holds it: a new atom in a freed
         // slot may already have overwritten a link.
         let mut entries: BTreeMap<u64, u64> = BTreeMap::new();
-        if start != DYLD_CHAINED_PTR_START_NONE {
-            if start & bald_macho_chain_encoding::DYLD_CHAINED_PTR_START_MULTI != 0 {
-                return Err("the image has a multi-chain page".into());
+        for start in segment.chains(blob, page)? {
+            let mut offset = u64::from(start?);
+            if offset >= segment.page_size {
+                return Err("chain start lies outside its page".into());
             }
-            let mut offset = u64::from(start);
             loop {
                 let bytes = overlay
                     .read_original(file + offset, 8)
                     .ok_or("a fixup lies outside the file")?;
                 let value = u64::from_le_bytes(bytes.try_into().unwrap_or_default());
                 if !freed_contains(page_address + offset) {
-                    entries.insert(offset, value & !NEXT_MASK);
+                    entries.insert(offset, value & !next_mask);
                 }
-                let next = (value & NEXT_MASK) >> NEXT_SHIFT;
+                let next = (value & next_mask) >> NEXT_SHIFT;
                 if next == 0 {
                     break;
                 }
-                offset += next * STRIDE;
+                offset += next * stride;
                 if offset >= segment.page_size {
                     return Err("a fixup chain leaves its page".into());
                 }
@@ -213,8 +187,8 @@ pub fn rechain(
         for (index, &offset) in offsets.iter().enumerate() {
             let next = offsets
                 .get(index + 1)
-                .map_or(0, |&following| (following - offset) / STRIDE);
-            if offset % STRIDE != 0 || next > 0xFFF {
+                .map_or(0, |&following| (following - offset) / stride);
+            if offset % stride != 0 || next > next_max {
                 return Err("a fixup chain cannot reach its next pointer".into());
             }
             let value = entries[&offset] | (next << NEXT_SHIFT);

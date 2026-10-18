@@ -319,6 +319,7 @@ pub fn contents(
                 got,
                 Fixup::Rebase {
                     target: target - image.base(),
+                    auth: None,
                 },
             ));
             continue;
@@ -331,6 +332,7 @@ pub fn contents(
                 addend: 0,
                 ordinal: slot.ordinal,
                 weak: slot.weak,
+                auth: None,
             },
         ));
     }

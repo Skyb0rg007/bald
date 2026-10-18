@@ -637,7 +637,16 @@ fn emit_parts(
                 rpaths: options.commands.rpaths.to_vec(),
                 chained,
                 cputype: arch.cputype(),
-                cpusubtype: arch.cpusubtype(),
+                cpusubtype: if arch == Arch::Arm64 {
+                    objects
+                        .iter()
+                        .find(|o| {
+                            o.cpusubtype & 0x00ff_ffff == bald_macho_types::CPU_SUBTYPE_ARM64E
+                        })
+                        .map_or(arch.cpusubtype(), |o| o.cpusubtype)
+                } else {
+                    arch.cpusubtype()
+                },
                 arch,
             },
             segments: CommandSegments {

@@ -14,12 +14,14 @@ use rustc_hash::{FxHashMap, FxHashSet};
 pub enum Fixup {
     Rebase {
         target: u64,
+        auth: Option<bald_macho_chain_encoding::Auth>,
     },
     Bind {
         name: Vec<u8>,
         addend: i64,
         ordinal: i64,
         weak: bool,
+        auth: Option<bald_macho_chain_encoding::Auth>,
     },
 }
 
@@ -172,9 +174,6 @@ pub fn relocate(mini: &Mini, image: &OutputImage) -> Result<Relocated, String> {
     };
     let mut fixups = Vec::with_capacity(rebases.len() + binds.len());
     for rebase in rebases {
-        if rebase.auth.is_some() {
-            return Err("a changed object has an authenticated pointer".into());
-        }
         let at = address(rebase.seg, rebase.seg_off)?;
         let field = image
             .file_offset(at)
@@ -184,13 +183,11 @@ pub fn relocate(mini: &Mini, image: &OutputImage) -> Result<Relocated, String> {
             at,
             Fixup::Rebase {
                 target: value.wrapping_sub(text.vmaddr),
+                auth: rebase.auth,
             },
         ));
     }
     for named in binds {
-        if named.bind.auth.is_some() {
-            return Err("a changed object has an authenticated import".into());
-        }
         let at = address(named.bind.seg, named.bind.seg_off)?;
         fixups.push((
             at,
@@ -199,6 +196,7 @@ pub fn relocate(mini: &Mini, image: &OutputImage) -> Result<Relocated, String> {
                 addend: named.bind.addend,
                 ordinal: named.bind.dylib_ordinal.raw(),
                 weak: named.bind.weak,
+                auth: named.bind.auth,
             },
         ));
     }

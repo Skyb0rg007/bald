@@ -1,0 +1,13 @@
+[package]
+name = "bald-macho-incr-chain-pages"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bald-binary-read = { path = "../bald-binary-read" }
+bald-macho-chain-encoding = { path = "../bald-macho-chain-encoding" }
+bald-macho-incr-image = { path = "../bald-macho-incr-image" }
+bald-macho-types = { path = "../bald-macho-types" }
+
+[lints]
+workspace = true
