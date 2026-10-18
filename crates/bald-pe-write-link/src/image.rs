@@ -3,6 +3,7 @@ use bald_coff_types::IMAGE_SCN_CNT_CODE;
 use bald_pe_import as import;
 use bald_pe_write_plan::{aligned_size, output_range};
 use bald_pe_write_prepare::{IdataSection, Prepared};
+use bald_pe_write_reloc::imports::write_import_thunk;
 use bald_pe_write_reloc::write_u32;
 
 use crate::layout::ImageLayout;
@@ -216,46 +217,6 @@ pub fn write_imports(
     Ok(base_relocations)
 }
 
-fn write_import_thunk(file: &mut [u8], arm64: bool, thunk_rva: u64, slot_rva: u64) -> Result<()> {
-    if arm64 {
-        if file.len() < 12 {
-            anyhow::bail!("ARM64 PE import thunk is shorter than 12 bytes");
-        }
-        let slot_page = i64::try_from(slot_rva >> 12).context("PE IAT page exceeds i64")?;
-        let thunk_page = i64::try_from(thunk_rva >> 12).context("PE thunk page exceeds i64")?;
-        let page = slot_page
-            .checked_sub(thunk_page)
-            .context("PE ARM64 import-thunk page delta overflows i64")?;
-        if !(-(1 << 20)..(1 << 20)).contains(&page) {
-            anyhow::bail!("PE ARM64 import thunk cannot reach its IAT page");
-        }
-        let adrp = bald_aarch64_encoding::patch_adr(0x9000_0010, page);
-        let page_offset = slot_rva & 0xfff;
-        if !page_offset.is_multiple_of(8) {
-            anyhow::bail!("PE ARM64 IAT slot is not eight-byte aligned");
-        }
-        let ldr_offset = u32::try_from(page_offset >> 3).expect("page offset fits u32");
-        let ldr = bald_aarch64_encoding::patch_field(0xf940_0210, 10, 12, ldr_offset);
-        write_u32(file, 0, adrp);
-        write_u32(file, 4, ldr);
-        write_u32(file, 8, 0xd61f_0200);
-    } else {
-        if file.len() < 6 {
-            anyhow::bail!("AMD64 PE import thunk is shorter than six bytes");
-        }
-        let next_instruction = thunk_rva
-            .checked_add(6)
-            .context("PE AMD64 import-thunk RVA overflows u64")?;
-        let displacement = i128::from(slot_rva) - i128::from(next_instruction);
-        let displacement = i32::try_from(displacement)
-            .context("PE AMD64 import thunk cannot reach its IAT slot")?;
-        file[0] = 0xff;
-        file[1] = 0x25;
-        file[2..6].copy_from_slice(&displacement.to_le_bytes());
-    }
-    Ok(())
-}
-
 pub fn write_delay_imports(
     file: &mut [u8],
     prepared: &Prepared<'_>,
@@ -353,37 +314,5 @@ pub fn finish(
     }
     if opts.checksum {
         bald_pe_write_headers::write_checksum(file);
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn amd64_import_thunk_checks_its_reach() {
-        let mut thunk = [0u8; 6];
-        write_import_thunk(&mut thunk, false, 0x1000, 0x2000).unwrap();
-        assert_eq!(&thunk[..2], &[0xff, 0x25]);
-        assert_eq!(i32::from_le_bytes(thunk[2..].try_into().unwrap()), 0xffa);
-
-        let error = write_import_thunk(&mut thunk, false, 0, u64::MAX).unwrap_err();
-        assert!(error.to_string().contains("cannot reach"), "{error}");
-    }
-
-    #[test]
-    fn arm64_import_thunk_requires_reachable_aligned_slots() {
-        let mut thunk = [0u8; 12];
-        write_import_thunk(&mut thunk, true, 0x1000, 0x2000).unwrap();
-        assert_eq!(
-            u32::from_le_bytes(thunk[8..12].try_into().unwrap()),
-            0xd61f_0200
-        );
-
-        let error = write_import_thunk(&mut thunk, true, 0x1000, 0x2001).unwrap_err();
-        assert!(error.to_string().contains("eight-byte aligned"), "{error}");
-
-        let error = write_import_thunk(&mut thunk, true, 0, 1 << 33).unwrap_err();
-        assert!(error.to_string().contains("cannot reach"), "{error}");
     }
 }
