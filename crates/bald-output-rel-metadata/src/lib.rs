@@ -231,3 +231,31 @@ pub fn finish_build_id(
     }
     Ok(())
 }
+
+/// A partial output uses the same digest/descriptor contract as an executable.
+pub fn record_build_id(
+    cache: bald_input_cache_state::CacheRecorder<'_>,
+    bin: &Bin<'_>,
+    offsets: &[u64],
+    own: &[(OutputSectionId, u64, u64)],
+) -> Result<()> {
+    if let Some(metadata) = &bin.metadata.build_id
+        && !suppressed(bin, metadata.section)
+    {
+        let at = offset(bin, offsets, own, metadata.section)? + 16;
+        let kind = if metadata.value.verbatim().is_none() {
+            bald_cache_metadata_types::BuildIdKind::Hash
+        } else {
+            bald_cache_metadata_types::BuildIdKind::Hex
+        };
+        bald_input_cache_state::record_build_id(
+            cache,
+            bald_cache_metadata_types::BuildIdRecord::new(
+                at as u64,
+                metadata.value.len() as u32,
+                kind,
+            ),
+        );
+    }
+    Ok(())
+}

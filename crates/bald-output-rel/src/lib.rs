@@ -20,8 +20,9 @@ use bald_input_storage::LinkStorage;
 use bald_input_types::FileRef;
 use bald_layout_bin_types::Bin;
 use bald_layout_merge_types::OutputSection;
-use bald_layout_placement::{DROPPED, ehdr_size, shdr_size, sym_size};
+use bald_layout_placement::{ehdr_size, shdr_size, sym_size};
 use bald_layout_script_state::ScriptSymbols;
+use bald_output_rel_copy::image::Image;
 use bald_output_rel_plan::{RelPlan, plan as plan_relocatable};
 use bald_resolve_types::Resolution;
 use bald_script_sections::Sections;
@@ -62,9 +63,9 @@ fn output_range(output_len: usize, offset: u64, width: usize, what: &str) -> Res
     Ok(start..end)
 }
 
-fn copy_output(out: &mut [u8], offset: u64, bytes: &[u8], what: &str) -> Result<()> {
+fn copy_output(out: &mut Image, offset: u64, bytes: &[u8], what: &str) -> Result<()> {
     let range = output_range(out.len(), offset, bytes.len(), what)?;
-    out[range].copy_from_slice(bytes);
+    out.copy(range, bytes, true);
     Ok(())
 }
 
@@ -362,7 +363,7 @@ fn layout_output(
 /// linker script whose data commands and fills it carries.
 #[derive(Clone, Copy)]
 pub struct RelocatableOutput<'a, 'cache> {
-    pub cache: bald_input_cache_state::CacheRead<'cache>,
+    pub cache: bald_input_cache_state::CacheRecorder<'cache>,
     pub stats: bool,
     pub compression_reuse: bool,
     pub path: &'a Path,
@@ -376,94 +377,24 @@ pub struct RelocatableOutput<'a, 'cache> {
     pub symbols: bald_output_rel_plan::SymbolOptions,
 }
 
-fn create_output(
-    output: &RelocatableOutput<'_, '_>,
-    size: u64,
-) -> Result<(std::fs::File, memmap2::MmapMut)> {
+fn create_output(output: &RelocatableOutput<'_, '_>, size: u64) -> Result<(std::fs::File, Image)> {
     let (file, reused) = bald_output_io::open_regular_output(output.path, output.transaction)?;
     // The writer fills only section contents and tables; the alignment gaps
     // between them must read as zeros, not as an earlier file's bytes.
-    if reused {
+    let sparse = reused
+        && output.compression_reuse
+        && output.compress.is_none()
+        && output.cache.read().loaded().is_some();
+    if reused && !sparse {
         file.set_len(0)?;
     }
     file.set_len(size)?;
     let map = unsafe { memmap2::MmapMut::map_mut(&file) }
         .with_context(|| format!("cannot mmap output file {}", output.path.display()))?;
-    Ok((file, map))
+    Ok((file, Image::new(map, sparse)))
 }
 
-fn copy_section_contents(
-    files: &[FileRef<'_>],
-    bin: &Bin<'_>,
-    layout: &OutputLayout,
-    arch: Arch,
-    out: &mut [u8],
-) -> Result<()> {
-    let outsecs = &bin.outsecs.secs;
-    // Fill alignment gaps in executable sections with instructions rather
-    // than zero bytes, which can desynchronise objtool's decoder. Inputs
-    // need not come in offset order: find the gaps once all are placed.
-    let mut code: Vec<(usize, u64, u64)> = Vec::new();
-    for (file_index, object) in files.iter().enumerate() {
-        let placements = bin.placements.get(file_index).with_context(|| {
-            format!(
-                "{}: relocatable output is missing placement state",
-                object.name
-            )
-        })?;
-        for (section_index, placement) in placements.iter().enumerate() {
-            if placement.out_sec == DROPPED {
-                continue;
-            }
-            let output_index = placement.out_sec.output_index();
-            let output_section = outsecs.get(output_index).with_context(|| {
-                format!(
-                    "{}: input section {section_index} references missing output section {output_index}",
-                    object.name
-                )
-            })?;
-            if output_section.is_nobits() {
-                continue;
-            }
-            let bytes = object.section_bytes(section_index)?;
-            let section_offset = *layout.sections.get(output_index).with_context(|| {
-                format!("relocatable layout is missing output section {output_index}")
-            })?;
-            let content_end = add(
-                placement.offset,
-                u64::try_from(bytes.len()).context("input section size exceeds u64")?,
-                "input-section placement",
-            )?;
-            if content_end > output_section.size {
-                bail!(
-                    "{}: input section {section_index} ends at {content_end:#x}, past output section {} size {:#x}",
-                    object.name,
-                    String::from_utf8_lossy(&output_section.name),
-                    output_section.size
-                );
-            }
-            let destination_offset = add(
-                section_offset,
-                placement.offset,
-                "input-section output offset",
-            )?;
-            let destination = output_range(
-                out.len(),
-                destination_offset,
-                bytes.len(),
-                "input-section contents",
-            )?;
-            if output_section.flags & SHF_EXECINSTR != 0 {
-                code.push((output_index, placement.offset, content_end));
-            }
-            out[destination].copy_from_slice(bytes);
-        }
-    }
-    bald_elf_code_fill::fill_gaps(arch, out, code, &layout.sections)
-        .context("executable alignment fill exceeds the relocatable output")
-}
-
-fn write_payload_tables(plan: &RelPlan, layout: &OutputLayout, out: &mut [u8]) -> Result<()> {
+fn write_payload_tables(plan: &RelPlan, layout: &OutputLayout, out: &mut Image) -> Result<()> {
     for (section_index, relocations) in plan.out_relas.iter().enumerate() {
         let offset = *layout
             .relocations
@@ -533,7 +464,7 @@ fn write_elf_header(
     layout: &OutputLayout,
     arch: Arch,
     e_flags: u32,
-    out: &mut [u8],
+    out: &mut Image,
 ) -> Result<()> {
     let mut ident = [0u8; 16];
     ident[..4].copy_from_slice(&ELF_MAGIC);
@@ -789,7 +720,7 @@ fn write_section_headers(
     plan: &RelPlan,
     layout: &OutputLayout,
     arch: Arch,
-    out: &mut [u8],
+    out: &mut Image,
 ) -> Result<()> {
     let mut headers = primary_section_headers(plan, bin, layout)?;
     // SHF_LINK_ORDER (ARM's `.ARM.exidx`, `__patchable_function_entries`)
@@ -842,6 +773,59 @@ fn write_section_headers(
     )
 }
 
+fn clear_alignment_gaps(
+    out: &mut Image,
+    bin: &Bin<'_>,
+    plan: &RelPlan,
+    layout: &OutputLayout,
+    arch: Arch,
+) -> Result<()> {
+    if !out.sparse {
+        return Ok(());
+    }
+    let mut spans = Vec::new();
+    let mut add = |offset, size| -> Result<()> {
+        spans.push(output_range(
+            out.len(),
+            offset,
+            usize::try_from(size)?,
+            "occupied partial output",
+        )?);
+        Ok(())
+    };
+    add(0, ehdr_size(arch))?;
+    for (section, &offset) in bin.outsecs.secs.iter().zip(&layout.sections) {
+        if !section.is_nobits() {
+            add(offset, section.size)?;
+        }
+    }
+    for ((_, members), &offset) in layout.groups.iter().zip(&layout.group_offsets) {
+        add(offset, byte_size(members.len() + 1, 4, "group")?)?;
+    }
+    for (relocations, &offset) in plan.out_relas.iter().zip(&layout.relocations) {
+        add(
+            offset,
+            byte_size(
+                relocations.len(),
+                layout.relocation_entry_size,
+                "relocations",
+            )?,
+        )?;
+    }
+    add(layout.tables.symbols, layout.tables.symbol_size)?;
+    add(layout.tables.strings, plan.strtab.len() as u64)?;
+    add(layout.tables.section_names, layout.names.table.len() as u64)?;
+    add(
+        layout.tables.extended_indices,
+        layout.tables.extended_indices_size,
+    )?;
+    add(
+        layout.tables.section_headers,
+        byte_size(layout.section_count, shdr_size(arch), "section headers")?,
+    )?;
+    out.gaps(0..out.len(), spans)
+}
+
 pub fn write<'link>(
     storage: &'link LinkStorage,
     output: RelocatableOutput<'_, '_>,
@@ -851,9 +835,9 @@ pub fn write<'link>(
     arch: Arch,
     e_flags: u32,
 ) -> Result<()> {
-    let reuse = bald_relink_reuse::Session::open_derived(output.cache, "elf-partial");
+    let reuse = bald_relink_reuse::Session::open_derived(output.cache.read(), "elf-partial");
     let stats = output.stats;
-    let compression_cache = (output.cache, output.stats, output.compression_reuse);
+    let compression_cache = (output.cache.read(), output.stats, output.compression_reuse);
     let (symbols, options) = (output.script_symbols, output.symbols);
     let mut plan = plan_relocatable(
         storage,
@@ -865,9 +849,11 @@ pub fn write<'link>(
         reuse.as_deref(),
     )?;
     let layout = layout_output(&bin.outsecs.secs, &mut plan, arch)?;
+    let recorder = output.compress.is_none().then_some(output.cache);
     let (script, compress, note_offsets) = (output.script, output.compress, output.note_offsets);
     let (mut file, mut output) = create_output(&output, layout.tables.total)?;
-    copy_section_contents(files, bin, &layout, arch, &mut output)?;
+    clear_alignment_gaps(&mut output, bin, &plan, &layout, arch)?;
+    bald_output_rel_copy::copy(files, bin, &layout.sections, recorder, arch, &mut output)?;
     plan.write_tombstones(arch, &bin.outsecs.secs, &layout.sections, &mut output)?;
     if let Some(sc) = script {
         let mut objects =
@@ -915,6 +901,12 @@ pub fn write<'link>(
         swap_tables(bin, &plan, &layout, &mut output)?;
     }
     bald_output_rel_metadata::finish_build_id(bin, &layout.sections, note_offsets, &mut output)?;
+    if let Some(recorder) = recorder {
+        bald_output_rel_metadata::record_build_id(recorder, bin, &layout.sections, note_offsets)?;
+    }
+    if stats {
+        output.report();
+    }
     if let Some(image) = compress
         .map(|scheme| bald_output_rel_compress::cached(&output, scheme, compression_cache))
         .transpose()?

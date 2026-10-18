@@ -233,6 +233,16 @@ and offset; local integer fields prove the net correction modulo field width.
 Absolute fields do not consume the source delta. Current relocation-shape
 validation and sequential overlapping-field writes still run normally.
 
+Uncompressed ELF partial outputs also record their contribution copy jobs and
+build-ID descriptors. A body edit outside relocation windows can use the native
+patch path, preserving regular-file permissions. Structural changes refresh the
+partial placement/symbol plan and reuse the dependency-keyed relocation results;
+the warm writer retains matching source contributions and table blocks in the
+owned output instead of truncating and copying the whole image. It clears gaps
+from the current layout, including removed contributions, before metadata and
+script writes. Fresh outputs, disabled/cold caches and compressed partial outputs
+keep the direct writer. This does not construct a fresh image and diff it.
+
 Wasm whole-GC closures prove ordered symbol edges without depending on data
 symbol geometry, relocation byte positions/addends or initializer operand
 positions. Type-only operands are not reachability edges; current target and

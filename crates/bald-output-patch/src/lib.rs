@@ -461,6 +461,20 @@ pub fn patch_output(
     plan: &bald_input_cache_patch::PatchPlan,
     output_transaction: &bald_output_io::OutputTransaction,
 ) -> Result<Vec<std::ops::Range<usize>>> {
+    patch_output_mode(
+        path,
+        plan,
+        output_transaction,
+        bald_output_io::OutputMode::Executable,
+    )
+}
+
+pub fn patch_output_mode(
+    path: &std::path::Path,
+    plan: &bald_input_cache_patch::PatchPlan,
+    output_transaction: &bald_output_io::OutputTransaction,
+    mode: bald_output_io::OutputMode,
+) -> Result<Vec<std::ops::Range<usize>>> {
     let file = std::fs::OpenOptions::new()
         .read(true)
         .write(true)
@@ -476,12 +490,7 @@ pub fn patch_output(
     let validated = validate_patch_plan(&map, plan)?;
     // Validation failure falls back to a full link without touching the old
     // output. Stage it only once this path is committed to mutation.
-    bald_output_io::stage_for_patch(
-        path,
-        &file,
-        output_transaction,
-        bald_output_io::OutputMode::Executable,
-    )?;
+    bald_output_io::stage_for_patch(path, &file, output_transaction, mode)?;
     let refill = |map: &mut [u8], from: usize, to: usize| {
         if to <= from {
             return;

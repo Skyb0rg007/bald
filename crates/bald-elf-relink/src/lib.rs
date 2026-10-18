@@ -15,6 +15,7 @@ mod map;
 pub struct Plan {
     verdict: FastVerdict,
     map: Option<Vec<u8>>,
+    mode: bald_output_io::OutputMode,
 }
 
 pub fn cached(context: &InputContext<'_>, args: &LinkArgs<'_, '_>) -> Plan {
@@ -34,7 +35,15 @@ pub fn cached(context: &InputContext<'_>, args: &LinkArgs<'_, '_>) -> Plan {
     if matches!(verdict, FastVerdict::Full(_)) {
         bald_relink_artifact::forget(context);
     }
-    Plan { verdict, map }
+    Plan {
+        verdict,
+        map,
+        mode: if args.elf.output_kind.is_relocatable() {
+            bald_output_io::OutputMode::Regular
+        } else {
+            bald_output_io::OutputMode::Executable
+        },
+    }
 }
 
 fn prove(cache: input_cache::CacheRead<'_>, args: &LinkArgs<'_, '_>) -> FastVerdict {
@@ -51,9 +60,12 @@ fn prove(cache: input_cache::CacheRead<'_>, args: &LinkArgs<'_, '_>) -> FastVerd
         FastVerdict::Patch(_) if args.elf.diagnostics.debug_names => {
             FastVerdict::Full(FastRelinkMiss::PatchProofFailed)
         }
-        // A relocatable output's sections are written from their inputs'
-        // relocations and symbols, not from slots the patcher can rewrite.
-        FastVerdict::Patch(_) if args.elf.output_kind.is_relocatable() => {
+        // Partial links copy unresolved relocation fields. Size drift also
+        // changes emitted symbols and relocation offsets, so it needs
+        // partial-output metadata repair rather than final-image transplants.
+        FastVerdict::Patch(plan)
+            if args.elf.output_kind.is_relocatable() && plan.output.resizes() =>
+        {
             FastVerdict::Full(FastRelinkMiss::PatchProofFailed)
         }
         FastVerdict::Patch(_) if args.elf.optimization.balanced_order.enabled() => {
@@ -81,7 +93,8 @@ fn prove(cache: input_cache::CacheRead<'_>, args: &LinkArgs<'_, '_>) -> FastVerd
         FastVerdict::Patch(plan)
             if !args.elf.layout.compress_rules.is_empty()
                 || (args.elf.layout.compress_debug != DebugCompress::None
-                    && plan.output.changes_debug_sections()) =>
+                    && (args.elf.output_kind.is_relocatable()
+                        || plan.output.changes_debug_sections())) =>
         {
             FastVerdict::Full(FastRelinkMiss::CompressedOutputChanged)
         }
@@ -115,11 +128,12 @@ pub fn complete(
     stats: bool,
     timer: &mut Timer,
 ) -> Option<Result<()>> {
-    let result = bald_fast_relink::complete_fast_relink(
+    let result = bald_fast_relink::complete_fast_relink_mode(
         cache,
         plan.verdict,
         output,
         transaction,
+        plan.mode,
         stats,
         timer,
     )?;

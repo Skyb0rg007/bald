@@ -6549,7 +6549,6 @@ dependencies = [
  "bald-arithmetic",
  "bald-elf-abi",
  "bald-elf-byteorder",
- "bald-elf-code-fill",
  "bald-elf-types",
  "bald-input-cache-state",
  "bald-input-storage",
@@ -6563,6 +6562,7 @@ dependencies = [
  "bald-output-io",
  "bald-output-rel-addends",
  "bald-output-rel-compress",
+ "bald-output-rel-copy",
  "bald-output-rel-metadata",
  "bald-output-rel-plan",
  "bald-relink-reuse",
@@ -6598,11 +6598,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-output-rel-copy"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-elf-code-fill",
+ "bald-elf-types",
+ "bald-input-cache-state",
+ "bald-input-cache-types",
+ "bald-input-types",
+ "bald-layout-bin-types",
+ "bald-layout-placement",
+ "memmap2",
+]
+
+[[package]]
 name = "bald-output-rel-metadata"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-cache-metadata-types",
  "bald-elf-types",
+ "bald-input-cache-state",
  "bald-layout-bin-types",
  "bald-layout-merge-types",
  "bald-layout-script-types",

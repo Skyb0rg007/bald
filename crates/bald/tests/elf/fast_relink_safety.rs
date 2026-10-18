@@ -70,22 +70,53 @@ fn converted_legacy_arrays_require_full_relinks_after_literal_edits() {
 }
 
 #[test]
-fn relocatable_relinks_never_patch() {
+fn relocatable_body_edits_patch_and_keep_build_ids_and_file_mode() {
     if !x86_64_host() {
         return;
     }
-    let t = fast_objects();
-    let (_, out) = t.link(&["--no-fork", "--stats", "-r"]);
-    assert_verdict(&out, "full");
-    edit_value(&t, 0x2a, 0x2b);
-    let (cached, out) = t.link(&["--no-fork", "--stats", "-r"]);
-    assert_verdict(&out, "full");
-    let cached = std::fs::read(cached).unwrap();
-    let fresh = link_image(&t, "fresh.o", &["-r"], UNCACHED);
-    assert!(cached == fresh, "a -r relink kept stale code");
-    // Unchanged inputs still null-link.
-    let (_, out) = t.link(&["--no-fork", "--stats", "-r"]);
-    assert_verdict(&out, "null");
+    use std::os::unix::fs::PermissionsExt as _;
+    for incremental in [false, true] {
+        for id in ["none", "sha1", "sha256", "0x0102030405"] {
+            let t = fast_objects();
+            let build_id = format!("--build-id={id}");
+            let mut options = vec!["-r", &build_id];
+            if incremental {
+                options.push("--incremental");
+            }
+            let mut args = vec!["--no-fork", "--stats"];
+            args.extend_from_slice(&options);
+            let (cached, out) = t.link(&args);
+            assert_verdict(&out, "full");
+            let mode = std::fs::metadata(&cached).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode & 0o111, 0, "partial output must be a regular file");
+            for (old, value) in [(0x2a, 0x2b), (0x2b, 0x2c), (0x2c, 0x2a)] {
+                edit_value(&t, old, value);
+                let (cached, out) = t.link(&args);
+                assert_verdict(&out, "patch");
+                let final_image = t.path("final");
+                output_ok(
+                    Command::new(bald_test_support_base::bald_executable())
+                        .args(["--no-fork", "-o"])
+                        .arg(&final_image)
+                        .arg(&cached)
+                        .env("BALD_CACHE", "0"),
+                    "consume patched partial output",
+                );
+                assert_eq!(run(&final_image).status.code(), Some(i32::from(value)));
+                let fresh = link_image(&t, "fresh.o", &options, UNCACHED);
+                assert!(
+                    std::fs::read(&cached).unwrap() == fresh,
+                    "stale -r output: {id}"
+                );
+                assert_eq!(
+                    std::fs::metadata(cached).unwrap().permissions().mode() & 0o777,
+                    mode
+                );
+                let (_, out) = t.link(&args);
+                assert_verdict(&out, "null");
+            }
+        }
+    }
 }
 
 #[test]

@@ -481,7 +481,7 @@ pub fn finish_link_expanded<'link>(
         bald_output_rel::write(
             input_context.storage(),
             bald_output_rel::RelocatableOutput {
-                cache: input_context.cache_read(),
+                cache: input_context.cache_recorder(),
                 stats: args.common.stats,
                 compression_reuse: args.elf.linking.incremental,
                 path: &args.common.output,
