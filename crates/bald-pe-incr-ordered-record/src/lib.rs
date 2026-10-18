@@ -1,4 +1,5 @@
 //! Record ordered-group blueprints alongside existing contribution runs.
+mod ordinary;
 use bald_coff::CoffObject;
 use bald_coff_types::{IMAGE_SCN_CNT_UNINITIALIZED_DATA, align_of_characteristics};
 use bald_pe_incr_model::FIXED_RUN;
@@ -26,6 +27,11 @@ pub fn record(
     prepared: &Prepared<'_>,
     hot: &[bool],
 ) -> (Runs, Proof<'static>) {
+    if !prepared.out_index.contains_key(b".tls".as_slice())
+        && !prepared.out_index.contains_key(b".CRT".as_slice())
+    {
+        return (ordinary::runs(objects, prepared, hot), Proof::default());
+    }
     let mut captured = objects
         .par_iter()
         .enumerate()
