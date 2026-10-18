@@ -162,43 +162,16 @@ pub fn folds(
     objects: &[CoffObject<'_>],
     build: impl FnOnce() -> FxHashMap<InputSectionRef, InputSectionRef>,
 ) -> FxHashMap<InputSectionRef, InputSectionRef> {
-    if let Some(session) = session
-        && let Some(bytes) = session.probe_plan("icf", key)
-        && let Ok(rows) = serde_json::from_slice::<Vec<[usize; 4]>>(&bytes)
-        && rows.iter().all(|&[a, b, c, d]| {
-            objects.get(a).is_some_and(|o| b < o.sections.len())
-                && objects.get(c).is_some_and(|o| d < o.sections.len())
-        })
-    {
-        let result = rows
-            .into_iter()
-            .map(|[a, b, c, d]| {
-                (
-                    InputSectionRef::from_indices_unchecked(a, b),
-                    InputSectionRef::from_indices_unchecked(c, d),
-                )
-            })
-            .collect();
-        session.accept_plan("icf", key, bytes);
-        return result;
-    }
-    let result = build();
-    if let Some(session) = session {
-        let mut rows: Vec<_> = result
-            .iter()
-            .map(|(a, b)| {
-                [
-                    a.object().index(),
-                    a.section().index(),
-                    b.object().index(),
-                    b.section().index(),
-                ]
-            })
-            .collect();
-        rows.sort_unstable();
-        if let Ok(bytes) = serde_json::to_vec(&rows) {
-            session.record(key, &bytes);
-        }
-    }
-    result
+    bald_icf_partition::folds::reuse(
+        session,
+        key,
+        |object, section| {
+            objects
+                .get(object)
+                .is_some_and(|o| section < o.sections.len())
+        },
+        InputSectionRef::from_indices_unchecked,
+        |id| [id.object().index(), id.section().index()],
+        build,
+    )
 }

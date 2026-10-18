@@ -275,20 +275,14 @@ impl<'link> SharedObject<'link> {
                     }
                     let syms: &[Sym] = cast_slice(data, shdr.sh_offset, count, "dynsym")
                         .with_context(|| format!("{name}: bad dynsym"))?;
-                    let strtab_hdr = sections
-                        .get(shdr.sh_link as usize)
-                        .with_context(|| format!("{name}: bad dynsym strtab link"))?;
-                    if strtab_hdr.sh_type != SHT_STRTAB {
-                        let sh_type = strtab_hdr.sh_type;
-                        bail!(
-                            "{name}: dynsym string table has type {sh_type} (expected SHT_STRTAB)"
-                        );
-                    }
-                    let start = strtab_hdr.sh_offset as usize;
-                    let strtab = start
-                        .checked_add(strtab_hdr.sh_size as usize)
-                        .and_then(|end| data.get(start..end))
-                        .with_context(|| format!("{name}: dynstr out of range"))?;
+                    let strtab = linked_strtab(
+                        data,
+                        sections,
+                        shdr.sh_link as usize,
+                        &name,
+                        "dynsym",
+                        "dynstr",
+                    )?;
                     validate_elf_string_table(&name, strtab, ".dynstr")?;
                     // Pre-size to the dynsym count (libc etc. export thousands
                     // of symbols) so the maps don't grow-and-rehash repeatedly.
@@ -426,20 +420,14 @@ impl<'link> SharedObject<'link> {
                     let count = (shdr.sh_size / 16) as usize;
                     let dyns: &[Dyn] = cast_slice(data, shdr.sh_offset, count, ".dynamic")
                         .with_context(|| format!("{name}: bad .dynamic"))?;
-                    let strtab_hdr = sections
-                        .get(shdr.sh_link as usize)
-                        .with_context(|| format!("{name}: bad .dynamic strtab link"))?;
-                    if strtab_hdr.sh_type != SHT_STRTAB {
-                        let sh_type = strtab_hdr.sh_type;
-                        bail!(
-                            "{name}: .dynamic string table has type {sh_type} (expected SHT_STRTAB)"
-                        );
-                    }
-                    let ds = strtab_hdr.sh_offset as usize;
-                    let strtab = ds
-                        .checked_add(strtab_hdr.sh_size as usize)
-                        .and_then(|e| data.get(ds..e))
-                        .with_context(|| format!("{name}: .dynamic strtab out of range"))?;
+                    let strtab = linked_strtab(
+                        data,
+                        sections,
+                        shdr.sh_link as usize,
+                        &name,
+                        ".dynamic",
+                        ".dynamic strtab",
+                    )?;
                     validate_elf_string_table(&name, strtab, ".dynamic string table")?;
                     for d in dyns {
                         if d.d_tag == bald_elf_types::DT_NULL {
@@ -709,6 +697,28 @@ fn parse_verneed<'link>(
         }
     }
     names
+}
+
+fn linked_strtab<'a>(
+    data: &'a [u8],
+    sections: &[Shdr],
+    link: usize,
+    name: &str,
+    source: &str,
+    range_name: &str,
+) -> Result<&'a [u8]> {
+    let header = sections
+        .get(link)
+        .with_context(|| format!("{name}: bad {source} strtab link"))?;
+    if header.sh_type != SHT_STRTAB {
+        let sh_type = header.sh_type;
+        bail!("{name}: {source} string table has type {sh_type} (expected SHT_STRTAB)");
+    }
+    let start = header.sh_offset as usize;
+    start
+        .checked_add(header.sh_size as usize)
+        .and_then(|end| data.get(start..end))
+        .with_context(|| format!("{name}: {range_name} out of range"))
 }
 
 fn c_str(strtab: &[u8], off: u64) -> Option<&[u8]> {
