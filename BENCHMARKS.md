@@ -74,6 +74,10 @@ in their runbooks under [scripts/](scripts/README.md).
 - The large-C++ runner and scorecard may stop after round 4 only
   on a 99.5% interval and after round 8 on a 99% one, and the final verdict
   uses 96.5%. Looks fall at the end of an order-balanced block.
+  Alternatively, predeclare `bench-large-cpp.py --fixed-rounds N` (even,
+  at least 12): every planned round runs, there are no early statistical
+  looks, and the sole final interval is 95%. The practical margin and joint
+  family correction remain unchanged; never extend a failed run.
 - Suite-wide claims ("no losses", "wins every row") use Holm-adjusted
   verdicts across all comparisons (`family_verdict`), at a 5% family-wise
   error rate. Adjust selected-look p-values for the predeclared stopping
@@ -278,6 +282,20 @@ The [2026-09-27 run](scripts/results/captured-qualification-2026-09-27/README.md
 against each, 2.078 and 2.818 non-LTO.
 
 ### Large C++ (Mold README corpus)
+
+The [Oct 18 integrated-main Ryzen matrix](scripts/results/mold-readme-main-v3-2026-10-18-ryzen/report.txt)
+(source `15ccbb05`, plain release) passes A/A equivalence and establishes
+14 Bald wins, one Mold win and 69 not established across 84 cells. Chrome ARM
+debug reuse/fork is the remaining family-established loss.
+
+A [focused cloud confirmation of compact adaptive GDB batches](scripts/results/compact-gdb-batches-2026-10-18-cloud/report.md)
+compares main `925e36505` with the recorded source patch on a four-CPU-quota,
+16 GiB VM. LibreOffice debug fresh/no-fork and fresh/fork establish Mold/Bald
+ratios **1.088** and **1.104**, and main/Bald **1.135** and **1.106**.
+All four joint-family comparisons win; 464 fixed A/A pairs establish +/-1%
+equivalence. Cold-input and native correctness checks pass. The small-input
+guard remains statistically inconclusive. This is two modes of one workload,
+not an updated 84-cell ranking or a Chrome ARM debug fix.
 
 A [Linux ARM prefetch follow-up](scripts/results/arm-prefetch-2026-10-12/README.md)
 reduces LibreOffice release fresh/fork time another **2.7% against incumbent
