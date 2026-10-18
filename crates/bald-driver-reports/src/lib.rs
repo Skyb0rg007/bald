@@ -43,6 +43,7 @@ pub fn reports_reading_inputs(args: &Args<'_>) -> bool {
         || args.common.trace != 0
         || args.elf.linking.verbose
         || args.elf.linking.print_gc_sections
+        || args.elf.layout.print_icf_sections
         || args.elf.optimization.print_memory_usage
         || diagnostics.why_extract.is_some()
         || diagnostics.print_archive_stats.is_some()

@@ -24,6 +24,49 @@ class IncrementalOperands(unittest.TestCase):
     object = gc.GcTests.object
     execute = gc.GcTests.execute
 
+    def test_collected_function_relocations_still_prove_signature_selection(self):
+        # ref.func keeps foo live without invoking it. A different declaration
+        # of foo becomes a direct-call dependency even in collected code.
+        first = self.object('first', [gc.func(results=[gc.I32])], [
+            ('result', 0, gc.Body().op(b'\xd2').index(0, 'foo', 0)
+             .op(b'\x1a\x41\x2a').end()),
+        ], imports=[('foo', 0)], modern=False)
+        flags = ['--wasm', '--threads=1', '--stats', '--incremental',
+                 '--no-entry', '--export=result', '--allow-undefined']
+        output = self.dir/'out.wasm'
+        (self.dir/'scratch').mkdir()
+        for step, (direct, nops, address) in enumerate([
+                (False, 0, 'foo'), (False, 1, 'bar'), (True, 1, 'foo'),
+                (False, 2, 'foo'), (True, 2, 'foo')]):
+            body = gc.Body().op(b'\x01'*nops)
+            if direct:
+                body.op(b'\x41\x00\x10').index(0, 'foo', 0)
+            else:
+                body.op(b'\x41').index(1, address, int(address == 'bar')).op(b'\x1a')
+            # Keep code_ref_funcs true in both generations: that object-wide
+            # flag alone cannot prove which declarations became direct calls.
+            other = gc.Body().op(b'\xd2').index(0, 'bar', 1).op(b'\x1a').end()
+            edit = self.object('edit', [gc.func([gc.I32]), gc.func()], [
+                ('dead', 1, body.end()), ('also_dead', 1, other),
+            ], imports=[('foo', 0), ('bar', 1)], modern=False)
+            def link(path, cache):
+                return subprocess.run([binary, *flags, str(first), str(edit), '-o', str(path)],
+                                      env=dict(os.environ, BALD_CACHE=str(cache)),
+                                      capture_output=True, text=True)
+            cached = link(output, self.dir/'cache')
+            fresh = link(self.dir/'scratch/out.wasm', '0')
+            self.assertEqual(cached.returncode, fresh.returncode, cached.stderr)
+            if direct:
+                self.assertNotEqual(cached.returncode, 0, cached.stderr)
+                self.assertIn('function signature mismatch: foo', cached.stderr)
+                self.assertIn('function signature mismatch: foo', fresh.stderr)
+                self.assertNotIn('patch-link:', cached.stderr)
+            else:
+                self.assertEqual(cached.returncode, 0, cached.stderr)
+                self.assertEqual(output.read_bytes(), (self.dir/'scratch/out.wasm').read_bytes())
+                if step:
+                    self.assertIn('patch-link:', cached.stderr)
+
     def check_link(self, objects, expected, patch, extra=()):
         flags = ['--wasm', '--threads=1', '--stats', '--incremental', '--no-entry', '--export=result', *extra, *getattr(self, 'extra_flags', [])]
         output = self.dir / 'out.wasm'

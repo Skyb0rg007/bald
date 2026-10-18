@@ -104,6 +104,16 @@ pub fn relocations(object: &Object<'_>, chunk: &Chunk<'_>) -> u64 {
     hash
 }
 
+/// Function-index relocations also classify declarations as directly called,
+/// even in collected code. Other dead-code edges do not affect selection.
+pub fn direct_call_relocations(object: &Object<'_>, chunk: &Chunk<'_>) -> u64 {
+    let mut hash = 0;
+    object
+        .relocs(chunk)
+        .each_of_kind(0, |index| hash = mix(hash, u64::from(index) + 1));
+    hash
+}
+
 /// Relocated values and runtime-segment bindings in instruction order. A new
 /// segment edge can change liveness, even when its operand has the same width.
 pub fn code_relocations(object: &Object<'_>, ci: usize, chunk: &Chunk<'_>) -> u64 {
