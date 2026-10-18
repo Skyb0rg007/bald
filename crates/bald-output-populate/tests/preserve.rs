@@ -167,3 +167,33 @@ fn stopping_fresh_or_reused_deferred_preparation_does_not_require_resume() {
         assert_eq!(&*map, expected);
     }
 }
+
+#[test]
+fn reused_prefix_waits_for_release_or_cancellation_and_preserves_partial_tail() {
+    use std::io::Write as _;
+    const MIB: usize = 1 << 20;
+    for release in [false, true] {
+        let mut file = tempfile::tempfile().unwrap();
+        let bytes: Vec<_> = (0..8 * MIB + 17).map(|n| (n % 251) as u8).collect();
+        file.write_all(&bytes).unwrap();
+        let mut map = unsafe { memmap2::MmapMut::map_mut(&file).unwrap() };
+        let address = map.as_mut_ptr() as usize;
+        let control = Arc::new(Control::new(2 * MIB));
+        let handle = bald_output_populate::start(file, map, control.clone(), 4, true);
+        wait_for(|| resident_pages(address, 2 * MIB) == 2 * MIB / 4096);
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        let mapped = bytes.len().next_multiple_of(4096);
+        assert_eq!(resident_pages(address + 2 * MIB, mapped - 2 * MIB), 0);
+        if release {
+            control.settle_at(bytes.len());
+            wait_for(|| resident_pages(address, mapped) == mapped / 4096);
+        }
+        control.stop();
+        let (file, map) = handle.join().unwrap();
+        if !release {
+            assert_eq!(resident_pages(address + 2 * MIB, mapped - 2 * MIB), 0);
+        }
+        assert_eq!(file.metadata().unwrap().len(), bytes.len() as u64);
+        assert_eq!(&*map, bytes.as_slice());
+    }
+}
