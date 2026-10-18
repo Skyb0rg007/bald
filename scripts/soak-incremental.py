@@ -57,6 +57,15 @@ class Target:
         r = run(["cc", "-c"] + flags + [fname], self.dir)
         assert r.returncode == 0, r.stderr
 
+    def edit_and_link(self):
+        picks = random.sample(range(3), 2 if random.random() < 0.34 else 1)
+        for i in picks:
+            self.nops[i] = max(2, self.nops[i] + random.randrange(-2, 3))
+            self.regen(i)
+        r = run(self.link_args, self.dir)
+        assert r.returncode == 0, r.stderr
+        self.tally[verdict(r.stderr)] += 1
+
     def check_identity(self, out, scratch_cmd):
         r = run(scratch_cmd, self.dir, env={"BALD_CACHE": "0"})
         assert r.returncode == 0, r.stderr
@@ -96,13 +105,7 @@ class StaticExe(Target):
         # A third of cycles edit TWO files at once — the multi-file patch
         # regime (each drifted file must independently pass its shape check,
         # and the combined plan must still land byte-identical).
-        picks = random.sample(range(3), 2 if random.random() < 0.34 else 1)
-        for i in picks:
-            self.nops[i] = max(2, self.nops[i] + random.randrange(-2, 3))
-            self.regen(i)
-        r = run(self.link_args, self.dir)
-        assert r.returncode == 0, r.stderr
-        self.tally[verdict(r.stderr)] += 1
+        self.edit_and_link()
         assert run(["./out"], self.dir).returncode is not None  # must execute
         self.check_identity("out", [BALD, "--no-fork", "--incremental", "-o",
                                     "scratch.bin", "h.o", "f0.o", "f1.o", "f2.o", "main.o"])
@@ -135,13 +138,7 @@ class Aarch64StaticExe(StaticExe):
         assert r.returncode == 0, r.stderr
 
     def cycle(self):
-        picks = random.sample(range(3), 2 if random.random() < 0.34 else 1)
-        for i in picks:
-            self.nops[i] = max(2, self.nops[i] + random.randrange(-2, 3))
-            self.regen(i)
-        r = run(self.link_args, self.dir)
-        assert r.returncode == 0, r.stderr
-        self.tally[verdict(r.stderr)] += 1
+        self.edit_and_link()
         self.check_identity("out", [BALD, "--no-fork", "--incremental", "-o",
                                     "scratch.bin", "h.o", "f0.o", "f1.o", "f2.o", "main.o"])
 
@@ -268,6 +265,7 @@ class GcStaticExe(StaticExe):
         body = ("int helper(int);\n" if call else "") + func(f"f{i}", call, self.nops[i])
         body += func(f"unused{i}", None, 4)  # gc fodder
         self.cc(f"f{i}.c", body, self.FLAGS)
+
 
     def check_identity(self, out, scratch_cmd):
         scratch_cmd = scratch_cmd[:3] + ["--gc-sections"] + scratch_cmd[3:]

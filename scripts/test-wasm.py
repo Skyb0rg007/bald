@@ -4023,6 +4023,17 @@ process.exitCode = wasi.start(instance);'''
         self.assertIn(str(bad), result.stderr)
         self.assertEqual(output.read_bytes(), b'previous output')
 
+    def check_damaged_staged_code(self, original, obj, archive, output, flags, nops):
+        position = original.index(b'\x01' * nops + b'\x41\x2a\x0b')
+        damaged = bytearray(original); damaged[position] = 0x1a  # drop from an empty stack
+        obj.write_bytes(damaged); run(AR, 'rcs', archive, obj)
+        for threads in [1, 2, 4, 8]:
+            output.write_bytes(b'previous output')
+            run(BINARY, *flags, '--threads='+str(threads), '-o', output)
+            self.assertEqual(run(NODE, *self.node_flags, '-e',
+                'console.log(WebAssembly.validate(require("fs").readFileSync(process.argv[1])))',
+                output).stdout.strip(), 'false')
+
     def test_large_names_preserve_function_bodies(self):
         # Linking preserves bodies; the runtime checks their operand stacks.
         identifiers = ['pipeline_' + 'x' * 180 + str(i) for i in range(512)]
@@ -4051,15 +4062,7 @@ process.exitCode = wasi.start(instance);'''
                 if threads >= 2:
                     self.assertIn('wasm-names',
                                   [e.get('name') for e in json.loads(trace.read_text())['traceEvents']])
-            position = original.index(b'\x01' * 300 + b'\x41\x2a\x0b')
-            damaged = bytearray(original); damaged[position] = 0x1a  # drop from an empty stack
-            obj.write_bytes(damaged); run(AR, 'rcs', archive, obj)
-            for threads in [1, 2, 4, 8]:
-                output.write_bytes(b'previous output')
-                run(BINARY, *flags, '--threads='+str(threads), '-o', output)
-                self.assertEqual(run(NODE, *self.node_flags, '-e',
-                    'console.log(WebAssembly.validate(require("fs").readFileSync(process.argv[1])))',
-                    output).stdout.strip(), 'false')
+            self.check_damaged_staged_code(original, obj, archive, output, flags, 300)
 
     def test_large_data_staging_preserves_bytes_and_failed_output(self):
         self.check_data_staging_size(4 * 1024 * 1024 + 17)
@@ -4124,15 +4127,7 @@ process.exitCode = wasi.start(instance);'''
                 if threads > 2:
                     self.assertIn('wasm-names',
                                   [e.get('name') for e in json.loads(trace.read_text())['traceEvents']])
-            position = original.index(b'\x01' * 5000 + b'\x41\x2a\x0b')
-            damaged = bytearray(original); damaged[position] = 0x1a
-            obj.write_bytes(damaged); run(AR, 'rcs', archive, obj)
-            for threads in [1, 2, 4, 8]:
-                output.write_bytes(b'previous output')
-                run(BINARY, *flags, '--threads='+str(threads), '-o', output)
-                self.assertEqual(run(NODE, *self.node_flags, '-e',
-                    'console.log(WebAssembly.validate(require("fs").readFileSync(process.argv[1])))',
-                    output).stdout.strip(), 'false')
+            self.check_damaged_staged_code(original, obj, archive, output, flags, 5000)
 
     def test_bitcode_archive_metadata_checked_across_index_formats(self):
         import struct
@@ -4513,6 +4508,18 @@ counter:
                                     out = self.link([*inputs, *([wrapper] if wrapped else [])], *link_flags, linker=linker)
                                     self.assertEqual(out.read_bytes(),first)
 
+    def check_lto_archive_provider(self, caller, archive, providers, linker, width, why, trace):
+        out = self.link([caller, archive], '--export=result',
+                        '--why-extract='+str(why),
+                        *(['--time-trace='+str(trace)] if linker == BINARY else []),
+                        *(['-mwasm64'] if width == 64 else []), linker=linker)
+        self.assertEqual(self.execute(out, 'e.result(1)'), 42)
+        rows = why.read_text()
+        self.assertIn(providers[0].name, rows)
+        if len(providers) > 1:
+            self.assertNotIn(providers[1].name, rows)
+        return rows
+
     def test_lto_generated_libcall_archive_order(self):
         # llvm.memcpy is not an undefined symbol until code generation. Runtime
         # preselection must not skip an earlier native archive provider, nor
@@ -4545,15 +4552,7 @@ counter:
                     for linker in (BINARY, LLD):
                         why = self.dir/'copy-extract.tsv'
                         trace = self.dir/'copy-phases.json'
-                        out = self.link([caller, archive], '--export=result',
-                                        '--why-extract='+str(why),
-                                        *(['--time-trace='+str(trace)] if linker == BINARY else []),
-                                        *(['-mwasm64'] if width == 64 else []), linker=linker)
-                        self.assertEqual(self.execute(out, 'e.result(1)'), 42)
-                        rows = why.read_text()
-                        self.assertIn(providers[0].name, rows)
-                        if len(providers) > 1:
-                            self.assertNotIn(providers[1].name, rows)
+                        rows = self.check_lto_archive_provider(caller, archive, providers, linker, width, why, trace)
                         if linker == BINARY:
                             events = json.loads(trace.read_text())['traceEvents']
                             self.assertEqual(sum(e['name'] == 'wasm-lto-adapter' for e in events), 1)
@@ -4636,15 +4635,7 @@ counter:
                     for linker in (BINARY, LLD):
                         why = self.dir/'trig-extract.tsv'
                         trace = self.dir/'trig-phases.json'
-                        out = self.link([caller, archive], '--export=result',
-                                        '--why-extract='+str(why),
-                                        *(['--time-trace='+str(trace)] if linker == BINARY else []),
-                                        *(['-mwasm64'] if width == 64 else []), linker=linker)
-                        self.assertEqual(self.execute(out, 'e.result(1)'), 42)
-                        rows = why.read_text()
-                        self.assertIn(providers[0].name, rows)
-                        if len(providers) > 1:
-                            self.assertNotIn(providers[1].name, rows)
+                        rows = self.check_lto_archive_provider(caller, archive, providers, linker, width, why, trace)
                         if linker == BINARY:
                             self.assertNotIn(unused.name, rows)
                             events = json.loads(trace.read_text())['traceEvents']

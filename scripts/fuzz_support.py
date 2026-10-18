@@ -183,26 +183,7 @@ def make_crash_classifier(bald, work):
             {"@IN@": input_path, "@GOOD@": good}.get(argument, argument)
             for argument in arguments
         ]
-        try:
-            result = subprocess.run(command, capture_output=True, timeout=10)
-            return_code, stderr = result.returncode, result.stderr
-        except subprocess.TimeoutExpired:
-            return_code, stderr = "T", b""
-        finally:
-            for path in (input_path, output_path):
-                try:
-                    os.unlink(path)
-                except OSError:
-                    pass
-        if return_code == "T":
-            return "HANG", b""
-        if isinstance(return_code, int) and return_code < 0:
-            return f"SIGNAL{-return_code}", stderr
-        if return_code == 101 or b"panicked" in stderr:
-            return "PANIC", stderr
-        if isinstance(return_code, int) and return_code > 128:
-            return f"SIGNAL{return_code - 128}", stderr
-        return None, stderr
+        return run_crash_command(command, cleanup=(input_path, output_path))
 
     return classify
 
@@ -292,3 +273,85 @@ def sectioned_arrays(chunks, *, used=False):
             f'int {chunk["name"]}[{len(chunk["values"])}] = {{ {values} }};'
         )
     return "\n".join(lines) + "\n"
+
+
+def run_crash_command(command, *, cleanup=(), cwd=None, encoded_signals=True):
+    """Run a mutation case and classify it, cleaning scratch files on every exit."""
+    try:
+        result = subprocess.run(command, capture_output=True, timeout=10, cwd=cwd)
+        return_code, stderr = result.returncode, result.stderr
+    except subprocess.TimeoutExpired:
+        return "HANG", b""
+    finally:
+        for path in cleanup:
+            try:
+                os.unlink(path)
+            except OSError:
+                pass
+    if return_code < 0:
+        return f"SIGNAL{-return_code}", stderr
+    if return_code == 101 or b"panicked" in stderr:
+        return "PANIC", stderr
+    if encoded_signals and return_code > 128:
+        return f"SIGNAL{return_code - 128}", stderr
+    return None, stderr
+
+
+def mutate_bytes(data, structured):
+    """Shared byte-noise distribution; the remaining arm is format-specific."""
+    b = bytearray(data)
+    if len(b) < 64:
+        return bytes(b)
+    r = random.random()
+    if r < 0.30:
+        for _ in range(random.randint(1, 12)):
+            b[random.randrange(len(b))] = random.randrange(256)
+    elif r < 0.45:
+        b = b[:random.randrange(1, len(b))]
+    elif r < 0.55:
+        i = random.randrange(len(b)); j = min(len(b), i + random.randrange(1, 128))
+        for k in range(i, j):
+            b[k] = 0
+    else:
+        structured(b)
+    return bytes(b)
+
+
+def run_mutations(seeds, mutate, classify, modes, crash_dir, work, budget):
+    """Drive the ELF/Mach-O byte mutators with the same finding deduplication."""
+    names = list(seeds)
+    t0 = time.time(); n = 0; seen = {}
+    while time.time() - t0 < budget:
+        m = mutate(seeds[random.choice(names)])
+        verdict, err = classify(random.choice(modes), m)
+        n += 1
+        if verdict:
+            key = (verdict, err[:80])
+            if key not in seen:
+                sig = hashlib.sha1(m).hexdigest()[:12]
+                seen[key] = sig
+                fn = os.path.join(crash_dir, f"{verdict}_{sig}.bin")
+                Path(fn).write_bytes(m)
+                print(f"[{n}] {verdict}: {fn}\n     {err[:120]!r}")
+    print(f"\n{n} runs in {budget:.0f}s, {len(seen)} distinct findings")
+    if not seen:
+        print("clean: no crashes, panics, or hangs")
+    shutil.rmtree(work, ignore_errors=True)
+    return 1 if seen else 0
+
+
+def preserve_failure(case, failures, case_seed, cases, error, *, kind=None, harness=False):
+    """Preserve a semantic case with its seed and original classification."""
+    if harness:
+        tag = f"harness-{kind}" if kind else "harness"
+        target = failures / f"{tag}-{case_seed}"
+        message = f"harness error at case {cases}, seed {case_seed}: {error}"
+    else:
+        digest = hashlib.sha1(str(error).encode()).hexdigest()[:12]
+        target = failures / f"{kind or 'finding'}-{case_seed}-{digest}"
+        label = f"{kind} finding" if kind else "finding"
+        message = f"[{cases}] {label}, seed {case_seed}: {error}"
+    os.replace(case, target)
+    print(message, file=sys.stderr)
+    print(f"preserved at {target}", file=sys.stderr)
+    return 2 if harness else 1

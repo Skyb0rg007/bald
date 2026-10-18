@@ -23,23 +23,15 @@ requested on an output section, and whether a chunk is sent to /DISCARD/.
 Usage: uv run --script scripts/fuzz-script-sections.py [seconds] [seed] [--bald PATH]
 """
 
-import json
 import os
 from pathlib import Path
 import shutil
 import subprocess
 import sys
 
-from fuzz_support import (
-    add_coverage,
-    coverage_summary,
-    make_argument_parser,
-    make_runner,
-    make_success_checker,
-    run_cases,
-    sectioned_arrays,
-    write_text as write,
-)
+from fuzz_script_support import make_builder, make_executor, script_chunks, write_case
+
+from fuzz_support import add_coverage, coverage_summary, make_argument_parser, make_runner, make_success_checker, run_cases
 
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -118,20 +110,7 @@ def script_source(groups, discarded_sections):
 
 
 def generate(case, rng):
-    count = rng.randint(3, 7)
-    chunks = []
-    for index in range(count):
-        length = rng.randint(1, 4)
-        chunks.append(
-            {
-                "index": index,
-                "name": f"chunk_{index}",
-                "section": f".fuzz{index}",
-                "align": rng.choice((4, 4, 8, 16, 32)),
-                "values": [rng.randint(1, 999) for _ in range(length)],
-            }
-        )
-
+    chunks = script_chunks(rng)
     # A discarded chunk must not be one the program reads.
     discarded = set()
     if len(chunks) > 3 and rng.random() < 0.35:
@@ -173,68 +152,21 @@ def generate(case, rng):
             offset += 4 * len(member["values"])
         group["span"] = offset
 
-    write(case / "chunks.c", sectioned_arrays(chunks))
-    write(case / "main.c", program_source(groups, chunks, discarded))
-    write(
-        case / "layout.ld",
-        script_source(groups, sorted(c["section"] for c in chunks if c["name"] in discarded)),
-    )
-    manifest = {
-        "chunks": chunks,
-        "groups": [{k: v for k, v in g.items() if k != "members"} for g in groups],
-        "discarded": sorted(discarded),
-        "coverage": {
+    write_case(
+        case, chunks, groups, discarded, program_source, script_source,
+        {
             "discarded": bool(discarded),
             "multi_group": len(groups) > 1,
             "output_align": any(g["align"] > 1 for g in groups),
             "chunk_align": any(c["align"] > 4 for c in chunks),
         },
-    }
-    write(case / "manifest.json", json.dumps(manifest, indent=2) + "\n")
+        used=False,
+    )
     return groups
 
 
-def build(case, linker, name, *, candidate=False):
-    directory = case / f"driver-{name}"
-    directory.mkdir(exist_ok=True)
-    link = directory / "ld"
-    if not link.exists():
-        target = Path(linker)
-        link.symlink_to(target if target.is_absolute() else shutil.which(linker))
-    result = run(
-        [
-            "gcc",
-            f"-B{directory}",
-            "-O1",
-            "-no-pie",
-            "-fno-pie",
-            "-o",
-            f"{name}.out",
-            "main.c",
-            "chunks.c",
-            "-Wl,-T,layout.ld",
-        ],
-        cwd=case,
-        candidate=candidate,
-    )
-    require_success(result, f"linking {name}", candidate=candidate)
-
-
-def execute(case, name, *, candidate=False):
-    result = run([case / f"{name}.out"], cwd=case, candidate=candidate)
-    if result.returncode == 0:
-        return
-    error = Finding if candidate else HarnessError
-    if result.returncode < 0:
-        raise error(f"{name}.out died with signal {-result.returncode}")
-    faults = []
-    if result.returncode & 1:
-        faults.append("a chunk read back the wrong contents")
-    if result.returncode & 2:
-        faults.append("a group's span was not the modeled size")
-    if result.returncode & 4:
-        faults.append("groups were not in the script's order")
-    raise error(f"{name}.out reported: {', '.join(faults)}")
+build = make_builder(run, require_success, ["-fno-pie"])
+execute = make_executor(run, Finding, HarnessError, absolute=False)
 
 
 def fuzz_case(case, bald, rng):

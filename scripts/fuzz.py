@@ -9,7 +9,10 @@ Usage:  uv run --script scripts/fuzz.py [seconds] [random-seed]
 
 Builds its own corpus with the system compiler on first run.
 """
-import os, sys, random, struct, subprocess, tempfile, time, hashlib, shutil
+
+
+from fuzz_support import mutate_bytes, run_crash_command, run_mutations
+import os, sys, random, struct, subprocess, tempfile, shutil
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BALD = os.path.join(ROOT, "target", "release", "bald")
@@ -60,43 +63,32 @@ INTERESTING = [0, 1, 2, 0x7f, 0x80, 0xff, 0xffff, 0x7fffffff, 0x80000000,
 
 
 def mutate(data):
-    b = bytearray(data)
-    if len(b) < 64:
-        return bytes(b)
-    r = random.random()
-    if r < 0.30:
-        for _ in range(random.randint(1, 12)):
-            b[random.randrange(len(b))] = random.randrange(256)
-    elif r < 0.45:
-        b = b[:random.randrange(1, len(b))]
-    elif r < 0.55:
-        i = random.randrange(len(b)); j = min(len(b), i + random.randrange(1, 128))
-        for k in range(i, j):
-            b[k] = 0
-    else:
-        try:
-            e_shoff = struct.unpack_from("<Q", b, 0x28)[0]
-            e_shentsize = struct.unpack_from("<H", b, 0x3a)[0]
-            e_shnum = struct.unpack_from("<H", b, 0x3c)[0]
-            val = random.choice(INTERESTING)
-            what = random.random()
-            if what < 0.15:
-                struct.pack_into("<Q", b, 0x28, val & 0xffffffffffffffff)
-            elif what < 0.3:
-                struct.pack_into("<H", b, 0x3c, val & 0xffff)
-            elif what < 0.4:
-                struct.pack_into("<H", b, 0x38, val & 0xffff)
-            elif e_shentsize and e_shnum and e_shoff + e_shentsize * e_shnum <= len(b):
-                si = random.randrange(e_shnum)
-                base = e_shoff + si * e_shentsize
-                field, size = random.choice([
-                    (0x04, 4), (0x08, 8), (0x18, 8), (0x20, 8),
-                    (0x28, 4), (0x2c, 4), (0x38, 8)])
-                fmt = {4: "<I", 8: "<Q"}[size]
-                struct.pack_into(fmt, b, base + field, val & ((1 << (size * 8)) - 1))
-        except Exception:
-            b[random.randrange(len(b))] = random.randrange(256)
-    return bytes(b)
+    return mutate_bytes(data, mutate_structured)
+
+
+def mutate_structured(b):
+    try:
+        e_shoff = struct.unpack_from("<Q", b, 0x28)[0]
+        e_shentsize = struct.unpack_from("<H", b, 0x3a)[0]
+        e_shnum = struct.unpack_from("<H", b, 0x3c)[0]
+        val = random.choice(INTERESTING)
+        what = random.random()
+        if what < 0.15:
+            struct.pack_into("<Q", b, 0x28, val & 0xffffffffffffffff)
+        elif what < 0.3:
+            struct.pack_into("<H", b, 0x3c, val & 0xffff)
+        elif what < 0.4:
+            struct.pack_into("<H", b, 0x38, val & 0xffff)
+        elif e_shentsize and e_shnum and e_shoff + e_shentsize * e_shnum <= len(b):
+            si = random.randrange(e_shnum)
+            base = e_shoff + si * e_shentsize
+            field, size = random.choice([
+                (0x04, 4), (0x08, 8), (0x18, 8), (0x20, 8),
+                (0x28, 4), (0x2c, 4), (0x38, 8)])
+            fmt = {4: "<I", 8: "<Q"}[size]
+            struct.pack_into(fmt, b, base + field, val & ((1 << (size * 8)) - 1))
+    except Exception:
+        b[random.randrange(len(b))] = random.randrange(256)
 
 
 def classify(args, data):
@@ -104,24 +96,7 @@ def classify(args, data):
         f.write(data); path = f.name
     outp = os.path.join(WORK, "out.bin")
     cmd = [BALD, "--no-fork", "-o", outp] + [a if a != "@IN@" else path for a in args]
-    try:
-        r = subprocess.run(cmd, capture_output=True, timeout=10)
-        rc, err = r.returncode, r.stderr
-    except subprocess.TimeoutExpired:
-        rc, err = "TIMEOUT", b""
-    finally:
-        for p in (path, outp):
-            try: os.unlink(p)
-            except OSError: pass
-    if rc == "TIMEOUT":
-        return "HANG", b""
-    if isinstance(rc, int) and rc < 0:
-        return f"SIGNAL{-rc}", err
-    if rc == 101 or b"panicked" in err:
-        return "PANIC", err
-    if isinstance(rc, int) and rc > 128:
-        return f"SIGNAL{rc-128}", err
-    return None, err
+    return run_crash_command(cmd, cleanup=(path, outp))
 
 
 def main():
@@ -136,25 +111,7 @@ def main():
     modes = [["@IN@"], ["@IN@", good], ["-shared", "@IN@"],
              ["--icf=all", "@IN@", good], ["--icf=safe", "@IN@", good],
              ["--icf=all", "-shared", "@IN@"]]
-    names = list(seeds)
-    t0 = time.time(); n = 0; seen = {}
-    while time.time() - t0 < budget:
-        m = mutate(seeds[random.choice(names)])
-        verdict, err = classify(random.choice(modes), m)
-        n += 1
-        if verdict:
-            key = (verdict, err[:80])
-            if key not in seen:
-                sig = hashlib.sha1(m).hexdigest()[:12]
-                seen[key] = sig
-                fn = os.path.join(CRASH_DIR, f"{verdict}_{sig}.bin")
-                open(fn, "wb").write(m)
-                print(f"[{n}] {verdict}: {fn}\n     {err[:120]!r}")
-    print(f"\n{n} runs in {budget:.0f}s, {len(seen)} distinct findings")
-    if not seen:
-        print("clean: no crashes, panics, or hangs")
-    shutil.rmtree(WORK, ignore_errors=True)
-    sys.exit(1 if seen else 0)
+    sys.exit(run_mutations(seeds, mutate, classify, modes, CRASH_DIR, WORK, budget))
 
 
 if __name__ == "__main__":

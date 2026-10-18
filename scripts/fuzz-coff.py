@@ -25,6 +25,8 @@ missing rather than passing silently.
 
 Usage:  uv run --script scripts/fuzz-coff.py [seconds] [random-seed]
 """
+
+from fuzz_support import mutate_bytes
 import os, sys, random, struct, subprocess, tempfile, time, hashlib, shutil
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -97,60 +99,41 @@ INTERESTING = [0, 1, 2, 0x7f, 0x80, 0xff, 0xffff, 0x7fffffff, 0x80000000,
 
 
 def mutate(data):
-    """Byte noise, truncation, and COFF-structure-aware field corruption.
+    return mutate_bytes(data, mutate_structured)
 
-    The structured arm is the one that matters: NumberOfSections,
-    PointerToSymbolTable/NumberOfSymbols, and each section header's
-    SizeOfRawData / PointerToRawData / PointerToRelocations /
-    NumberOfRelocations are exactly the fields a reader turns into slice
-    ranges, which is where an unchecked range panics.
-    """
-    b = bytearray(data)
-    if len(b) < 64:
-        return bytes(b)
-    r = random.random()
-    if r < 0.30:
-        for _ in range(random.randint(1, 12)):
-            b[random.randrange(len(b))] = random.randrange(256)
-    elif r < 0.45:
-        b = b[:random.randrange(1, len(b))]
-    elif r < 0.55:
-        i = random.randrange(len(b)); j = min(len(b), i + random.randrange(1, 128))
-        for k in range(i, j):
-            b[k] = 0
-    else:
-        try:
-            nsec = struct.unpack_from("<H", b, 2)[0]
-            opt = struct.unpack_from("<H", b, 16)[0]
-            val = random.choice(INTERESTING)
-            what = random.random()
-            if what < 0.12:                      # NumberOfSections
-                struct.pack_into("<H", b, 2, val & 0xffff)
-            elif what < 0.24:                    # PointerToSymbolTable
-                struct.pack_into("<I", b, 8, val & 0xffffffff)
-            elif what < 0.36:                    # NumberOfSymbols
-                struct.pack_into("<I", b, 12, val & 0xffffffff)
-            elif what < 0.44:                    # SizeOfOptionalHeader
-                struct.pack_into("<H", b, 16, val & 0xffff)
-            elif what < 0.52:                    # Machine (format dispatch)
-                struct.pack_into("<H", b, 0, val & 0xffff)
-            elif nsec and 20 + opt + nsec * 40 <= len(b):
-                si = random.randrange(nsec)
-                base = 20 + opt + si * 40
-                field, size = random.choice([
-                    (8, 4),    # VirtualSize
-                    (12, 4),   # VirtualAddress
-                    (16, 4),   # SizeOfRawData
-                    (20, 4),   # PointerToRawData
-                    (24, 4),   # PointerToRelocations
-                    (32, 2),   # NumberOfRelocations
-                    (36, 4),   # Characteristics
-                ])
-                fmt = {2: "<H", 4: "<I"}[size]
-                struct.pack_into(fmt, b, base + field, val & ((1 << (size * 8)) - 1))
-        except Exception:
-            b[random.randrange(len(b))] = random.randrange(256)
-    return bytes(b)
+
+def mutate_structured(b):
+    try:
+        nsec = struct.unpack_from("<H", b, 2)[0]
+        opt = struct.unpack_from("<H", b, 16)[0]
+        val = random.choice(INTERESTING)
+        what = random.random()
+        if what < 0.12:                      # NumberOfSections
+            struct.pack_into("<H", b, 2, val & 0xffff)
+        elif what < 0.24:                    # PointerToSymbolTable
+            struct.pack_into("<I", b, 8, val & 0xffffffff)
+        elif what < 0.36:                    # NumberOfSymbols
+            struct.pack_into("<I", b, 12, val & 0xffffffff)
+        elif what < 0.44:                    # SizeOfOptionalHeader
+            struct.pack_into("<H", b, 16, val & 0xffff)
+        elif what < 0.52:                    # Machine (format dispatch)
+            struct.pack_into("<H", b, 0, val & 0xffff)
+        elif nsec and 20 + opt + nsec * 40 <= len(b):
+            si = random.randrange(nsec)
+            base = 20 + opt + si * 40
+            field, size = random.choice([
+                (8, 4),    # VirtualSize
+                (12, 4),   # VirtualAddress
+                (16, 4),   # SizeOfRawData
+                (20, 4),   # PointerToRawData
+                (24, 4),   # PointerToRelocations
+                (32, 2),   # NumberOfRelocations
+                (36, 4),   # Characteristics
+            ])
+            fmt = {2: "<H", 4: "<I"}[size]
+            struct.pack_into(fmt, b, base + field, val & ((1 << (size * 8)) - 1))
+    except Exception:
+        b[random.randrange(len(b))] = random.randrange(256)
 
 
 def ar_members(b):

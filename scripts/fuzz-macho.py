@@ -8,9 +8,10 @@ that target is unavailable.
 
 Usage:  uv run --script scripts/fuzz-macho.py [seconds] [random-seed]
 """
-import os, sys, random, struct, subprocess, tempfile, time, hashlib, shutil
 
-from fuzz_support import make_crash_classifier
+import os, sys, random, struct, subprocess, tempfile, shutil
+
+from fuzz_support import make_crash_classifier, run_mutations
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BALD = os.path.join(ROOT, "target", "release", "bald")
@@ -149,25 +150,8 @@ def main():
         print("skipping: clang Apple cross target not available")
         shutil.rmtree(WORK, ignore_errors=True)
         return
-    names = list(seeds)
-    t0 = time.time(); n = 0; seen = {}
-    while time.time() - t0 < budget:
-        m = mutate(seeds[random.choice(names)])
-        verdict, err = classify(random.choice(MODES), m, good)
-        n += 1
-        if verdict:
-            key = (verdict, err[:80])
-            if key not in seen:
-                sig = hashlib.sha1(m).hexdigest()[:12]
-                seen[key] = sig
-                fn = os.path.join(CRASH_DIR, f"{verdict}_{sig}.bin")
-                open(fn, "wb").write(m)
-                print(f"[{n}] {verdict}: {fn}\n     {err[:120]!r}")
-    print(f"\n{n} runs in {budget:.0f}s, {len(seen)} distinct findings")
-    if not seen:
-        print("clean: no crashes, panics, or hangs")
-    shutil.rmtree(WORK, ignore_errors=True)
-    sys.exit(1 if seen else 0)
+    sys.exit(run_mutations(seeds, mutate, lambda args, data: classify(args, data, good),
+                           MODES, CRASH_DIR, WORK, budget))
 
 
 if __name__ == "__main__":

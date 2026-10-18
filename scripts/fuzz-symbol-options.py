@@ -9,8 +9,7 @@ instead generates valid links and compares GNU ld with bald while composing
 Usage: uv run --script scripts/fuzz-symbol-options.py [seconds] [random-seed] [--bald PATH]
 """
 
-import hashlib
-import os
+
 from pathlib import Path
 import random
 import shutil
@@ -18,14 +17,7 @@ import sys
 import tempfile
 import time
 
-from fuzz_support import (
-    make_argument_parser,
-    make_assembler,
-    make_runner,
-    make_success_checker,
-    semantic_tools_available,
-    write_text as write,
-)
+from fuzz_support import make_argument_parser, make_assembler, make_runner, make_success_checker, preserve_failure, semantic_tools_available, write_text as write
 
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -408,18 +400,9 @@ def main():
             try:
                 fuzz(case, fixtures, bald, case_rng)
             except HarnessError as exc:
-                target = failures / f"harness-{kind}-{case_seed}"
-                os.replace(case, target)
-                print(f"harness error at case {cases}, seed {case_seed}: {exc}", file=sys.stderr)
-                print(f"preserved at {target}", file=sys.stderr)
-                return 2
+                return preserve_failure(case, failures, case_seed, cases, exc, kind=kind, harness=True)
             except Finding as exc:
-                digest = hashlib.sha1(str(exc).encode()).hexdigest()[:12]
-                target = failures / f"{kind}-{case_seed}-{digest}"
-                os.replace(case, target)
-                print(f"[{cases}] {kind} finding, seed {case_seed}: {exc}", file=sys.stderr)
-                print(f"preserved at {target}", file=sys.stderr)
-                return 1
+                return preserve_failure(case, failures, case_seed, cases, exc, kind=kind)
             counts[kind] += 1
             cases += 1
             shutil.rmtree(case)

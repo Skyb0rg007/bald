@@ -20,23 +20,8 @@ ROOT = Path(__file__).resolve().parent.parent
 VERIFY = ROOT / "scripts" / "verify-macho-relocs.py"
 
 SOURCES = {
-    "calls.c": """
-extern int helper(int);
-extern int counter;
-static const char *names[] = {"zero", "one", "two", "three"};
-int table(int x) {
-    switch (x) { case 0: return 7; case 1: return 11; case 2: return 13; case 3: return 17;
-                 case 4: return 19; case 5: return 23; default: return names[x & 3][0]; }
-}
-int main(void) { counter += helper(3); return table(counter) + (int)(long)names[1]; }
-""",
-    "helper.c": """
-int counter = 1;
-static int scratch[64];
-__attribute__((weak)) int weak_value = 5;
-double scale = 2.5;
-int helper(int x) { scratch[x & 63] += x; return x * (int)scale + weak_value + scratch[1]; }
-""",
+    "calls.c": (Path(__file__).parent / "fixtures/link-inputs/calls.c").read_text(),
+    "helper.c": (Path(__file__).parent / "fixtures/link-inputs/helper.c").read_text(),
     "weak2.c": """
 __attribute__((weak)) int weak_value = 6;
 __attribute__((weak)) int shared_weak(int x) { return x + 2; }
