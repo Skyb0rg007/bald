@@ -213,10 +213,6 @@ impl CacheOutputIdentity {
         }
     }
 
-    pub fn ctime_ns(self) -> u64 {
-        self.ctime_ns
-    }
-
     fn encode(self) -> [u8; OUTPUT_FIELD_LEN] {
         let mut bytes = [0u8; OUTPUT_FIELD_LEN];
         bytes[40..].copy_from_slice(&OutputDigest::encode(self.digest));
