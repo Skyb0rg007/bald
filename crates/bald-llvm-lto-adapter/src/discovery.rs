@@ -1,4 +1,5 @@
 //! Shared PATH search; drivers supply filesystem/cache probes and precedence.
+use bald_llvm_locate::compatibility::Selection;
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
@@ -102,34 +103,31 @@ fn find_for(
     resolve_clang: impl FnMut(&Path) -> Option<PathBuf>,
     producer: Option<u32>,
 ) -> anyhow::Result<Option<Library>> {
-    let reads = |major: Option<u32>| producer.is_none_or(|p| major.is_none_or(|m| m >= p));
+    let mut selection = Selection::new(producer);
     // Probe even a missing SDK through the driver's recorder so installing or
     // removing it cannot leave an incremental link using stale discovery.
     let path = bald_lto_built::builtin::library_path();
-    let mut older = None;
     if is_file(&path) {
         let major = bald_lto_built::builtin::library_major();
-        if reads(major) {
+        if selection.accepts(&path, major) {
             return Ok(Some(Library {
                 path,
                 clang: None,
                 major,
             }));
         }
-        older = Some((major, path));
     }
     if let Some(found) = find(paths, direct_names, &mut is_file, resolve_clang) {
         let major = bald_llvm_locate::major_of_file(&found.path);
-        if reads(major) {
+        if selection.accepts(&found.path, major) {
             return Ok(Some(Library { major, ..found }));
         }
-        older.get_or_insert((major, found.path));
     }
     let Some(producer) = producer else {
         return Ok(None);
     };
     let names = ["lib/libLTO.so", "lib/libLTO.dylib", "bin/LTO.dll"];
-    if let Some(newer) = bald_llvm_locate::find(producer, &names) {
+    if let Some(newer) = selection.fallback(&names) {
         if is_file(&newer.path) {
             return Ok(Some(Library {
                 path: newer.path,
@@ -138,10 +136,7 @@ fn find_for(
             }));
         }
     }
-    let found = match older {
-        Some((Some(major), path)) => format!("only LLVM {major}'s {} was found", path.display()),
-        _ => "none was found".to_owned(),
-    };
+    let found = selection.found_description();
     anyhow::bail!(
         "LLVM {producer} wrote this bitcode, which needs libLTO from LLVM {producer} or newer, \
          but {found}; install LLVM {producer} (on Debian and Ubuntu, llvm-{producer} from \

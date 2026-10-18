@@ -1,3 +1,4 @@
+use bald_llvm_locate::compatibility::Selection;
 use std::path::{Path, PathBuf};
 
 /// Ask an installed compiler for one of its private runtime artifacts. GCC
@@ -45,18 +46,19 @@ pub fn default_llvm_plugin<'a>(
     let Some(producer) = bitcode.filter_map(bald_llvm_irsymtab::producer_major).max() else {
         return Ok(found);
     };
+    let mut selection = Selection::new(Some(producer));
     let found_major = found
         .as_deref()
         .and_then(|path| bald_llvm_locate::major_of_file(Path::new(path)));
     if let Some(path) = found.as_deref()
-        && found_major.is_none_or(|major| major >= producer)
+        && selection.accepts(Path::new(path), found_major)
     {
         if verbose {
             eprintln!("bald: LLVM {producer} bitcode: using {path}");
         }
         return Ok(found);
     }
-    if let Some(newer) = bald_llvm_locate::find(producer, &["lib/LLVMgold.so"]) {
+    if let Some(newer) = selection.fallback(&["lib/LLVMgold.so"]) {
         if verbose {
             eprintln!(
                 "bald: LLVM {producer} bitcode: using LLVM {}'s {}",
@@ -66,10 +68,7 @@ pub fn default_llvm_plugin<'a>(
         }
         return Ok(Some(newer.path.display().to_string()));
     }
-    let found = match (found, found_major) {
-        (Some(path), Some(major)) => format!("only LLVM {major}'s {path} was found"),
-        _ => "none was found".to_owned(),
-    };
+    let found = selection.found_description();
     anyhow::bail!(
         "LLVM {producer} wrote this bitcode, which needs LLVMgold.so from LLVM {producer} or \
          newer, but {found}; install LLVM {producer}'s gold plugin (on Debian and Ubuntu, \
