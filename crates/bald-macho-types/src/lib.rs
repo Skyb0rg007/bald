@@ -523,8 +523,9 @@ impl Nlist64 {
     pub fn is_absolute(&self) -> bool {
         self.n_type_field() == N_ABS
     }
+    /// N_WEAK_DEF coalesces section definitions; it has no meaning for N_ABS.
     pub fn is_weak_def(&self) -> bool {
-        self.n_desc & N_WEAK_DEF != 0
+        self.is_defined_sect() && self.n_desc & N_WEAK_DEF != 0
     }
     pub fn is_private_ext(&self) -> bool {
         self.n_type & N_PEXT != 0

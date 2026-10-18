@@ -147,6 +147,7 @@ pub fn prepare(
     // ones an archive lost, whose slots and names it takes over too.
     let old_all: Vec<usize> = old.iter().chain(removed).copied().collect();
     let old_set: FxHashSet<u32> = old_all.iter().map(|&index| index as u32).collect();
+    bald_macho_incr_refs::commons::check(state, &objects, &old, removed).map_err(Refusal::from)?;
     // The globals some object that did not change refers to: those keep
     // their definition and address. Each global counts the objects that
     // refer to it, the changed ones' old selves among them.

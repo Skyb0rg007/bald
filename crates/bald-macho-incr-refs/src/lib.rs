@@ -1,6 +1,7 @@
 //! Address requirements that a function-entry thunk cannot preserve.
 #![forbid(unsafe_code)]
 
+pub mod commons;
 pub mod slots;
 
 use bald_macho_core::Def;
@@ -196,6 +197,23 @@ pub fn globals(source: &PatchSource<'_>, link: &IncrementalSource<'_>) -> Vec<Gl
             }
         }
     }
+    let commons: FxHashSet<NameId> = source
+        .objects
+        .iter()
+        .enumerate()
+        .flat_map(|(oi, object)| {
+            object
+                .symbols
+                .iter()
+                .enumerate()
+                .filter(|(_, s)| s.is_common())
+                .map(move |(si, _)| {
+                    link.object_names
+                        .get(InputSymbolId::from_indices_unchecked(oi, si))
+                })
+        })
+        .filter(|name| matches!(link.globals.get(name), Some(Def::Common { .. })))
+        .collect();
     let interior = displaced(&source.objects, &link.object_names, |oi, si| {
         let atom = AtomId::from_indices_unchecked(oi, si);
         source.placements.get(atom).is_some() && !source.folds.contains_key(&atom)
@@ -209,6 +227,10 @@ pub fn globals(source: &PatchSource<'_>, link: &IncrementalSource<'_>) -> Vec<Gl
                         symbol.is_weak_def()
                             && symbol.n_value == value
                             && object.sym_sect[index] == sect
+                            && link
+                                .object_names
+                                .get(InputSymbolId::from_indices_unchecked(obj.index(), index))
+                                == name
                     })
                 }
                 Def::Common { .. } | Def::Absolute { .. } => false,
@@ -229,6 +251,11 @@ pub fn globals(source: &PatchSource<'_>, link: &IncrementalSource<'_>) -> Vec<Gl
                 } | if weak { GlobalState::WEAK } else { 0 }
                     | if interior.contains(&name) {
                         GlobalState::INTERIOR
+                    } else {
+                        0
+                    }
+                    | if commons.contains(&name) {
+                        GlobalState::COMMON
                     } else {
                         0
                     }

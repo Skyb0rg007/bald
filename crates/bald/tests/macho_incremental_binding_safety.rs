@@ -47,6 +47,11 @@ impl Project {
         )
     }
     fn link(&self, inputs: &[&str], fresh: bool) -> (PathBuf, String) {
+        let (output, result) = self.try_link(inputs, fresh);
+        assert_success(&result, "binding safety link");
+        (output, String::from_utf8_lossy(&result.stderr).into_owned())
+    }
+    fn try_link(&self, inputs: &[&str], fresh: bool) -> (PathBuf, std::process::Output) {
         let directory = self.t.path(if fresh { "fresh" } else { "cached" });
         std::fs::create_dir_all(&directory).unwrap();
         let output = directory.join("app.dylib");
@@ -84,8 +89,7 @@ impl Project {
             )
             .output()
             .unwrap();
-        assert_success(&result, "binding safety link");
-        (output, String::from_utf8_lossy(&result.stderr).into_owned())
+        (output, result)
     }
     fn function_value(&self, image: &Path, name: &str) -> u32 {
         let data = std::fs::read(image).unwrap();
@@ -315,5 +319,282 @@ fn weak_copies_losing_to_absolute_definitions_keep_absolute_fixups() {
             );
             patched(&log);
         }
+    }
+}
+
+#[test]
+fn strong_names_sharing_weak_addresses_keep_their_own_strength() {
+    if !have_tools() {
+        return;
+    }
+    for arch in ["arm64", "x86_64"] {
+        for chained in [false, true] {
+            let p = Project::new(arch, chained);
+            p.object(
+                "entry",
+                &(p.function("entry", 0, false, false)
+                    + ".data\n.space 64\n.globl _ptr\n_ptr: .quad _foo\n"),
+            );
+            p.object(
+                "a",
+                ".data\n.globl _foo\n.private_extern _foo\n.weak_definition _foo\n_foo: .quad 41\n",
+            );
+            let b = ".data\n.globl _foo,_alias\n.private_extern _foo,_alias\n.weak_definition _alias\n_foo:\n_alias: .quad ";
+            p.object("b", &(b.to_owned() + "42\n"));
+            let inputs = ["entry.o", "a.o", "b.o"];
+            p.link(&inputs, false);
+            p.object("b", &(b.to_owned() + "43\n.weak_definition _foo\n"));
+            let (cached, log) = p.link(&inputs, false);
+            let (fresh, _) = p.link(&inputs, true);
+            // Both copies are hidden, so there are no dyld weak binds.
+            let value = |image: &Path| {
+                let target = pointer(image, "_ptr") & ((1 << 36) - 1);
+                u64::from_le_bytes(
+                    read_at_vmaddr(&std::fs::read(image).unwrap(), target, 8)
+                        .unwrap()
+                        .try_into()
+                        .unwrap(),
+                )
+            };
+            assert_eq!(value(&fresh), 41);
+            assert_eq!(value(&cached), 41, "{arch}: {log}");
+        }
+    }
+}
+
+#[test]
+fn removing_the_last_common_definition_diagnoses_unchanged_users() {
+    if !have_tools() {
+        return;
+    }
+    for arch in ["arm64", "x86_64"] {
+        for chained in [false, true] {
+            let p = Project::new(arch, chained);
+            p.object(
+                "entry",
+                &(p.function("entry", 0, false, false)
+                    + ".data\n.space 64\n.globl _ptr\n_ptr: .quad _foo\n"),
+            );
+            p.object(
+                "a",
+                &(p.function("other", 0, false, false) + ".comm _foo,8,3\n"),
+            );
+            let inputs = ["entry.o", "a.o"];
+            p.link(&inputs, false);
+            p.object("a", &p.function("other", 1, false, false));
+            let (_, cached) = p.try_link(&inputs, false);
+            let (_, fresh) = p.try_link(&inputs, true);
+            assert!(!fresh.status.success());
+            assert!(
+                !cached.status.success(),
+                "missing undefined-symbol error: {}",
+                String::from_utf8_lossy(&cached.stderr)
+            );
+            assert!(String::from_utf8_lossy(&cached.stderr).contains("undefined symbol"));
+        }
+    }
+}
+
+#[test]
+fn absolute_definitions_ignore_section_only_weak_attributes() {
+    if !have_tools() {
+        return;
+    }
+    for arch in ["arm64", "x86_64"] {
+        for chained in [false, true] {
+            for order in [false, true] {
+                let p = Project::new(arch, chained);
+                p.object(
+                    "entry",
+                    &(p.function("entry", 0, false, false)
+                        + ".data\n.space 64\n.globl _ptr\n_ptr: .quad _foo\n"),
+                );
+                p.object("a", &p.function("other", 0, false, false));
+                p.object("b", ".globl _foo\n.weak_definition _foo\n.set _foo,43\n");
+                let inputs = if order {
+                    ["entry.o", "b.o", "a.o"]
+                } else {
+                    ["entry.o", "a.o", "b.o"]
+                };
+                p.link(&inputs, false);
+                p.object("a", &(p.function("other", 1, false, false) + ".data\n.globl _foo\n.weak_definition _foo\n.private_extern _foo\n_foo: .quad 44\n"));
+                let (cached, log) = p.link(&inputs, false);
+                let (fresh, _) = p.link(&inputs, true);
+                assert_eq!(
+                    pointer(&fresh, "_ptr"),
+                    43,
+                    "absolute definition must win regardless of input order"
+                );
+                assert_eq!(pointer(&cached, "_ptr"), 43, "{log}");
+                if !chained {
+                    assert!(!rebased(&cached, "_ptr"));
+                }
+                patched(&log);
+                // Turning an absolute copy into another strong absolute
+                // definition is a duplicate even with N_WEAK_DEF set before.
+                p.object("a", ".globl _foo\n.set _foo,43\n");
+                let (_, cached) = p.try_link(&inputs, false);
+                let (_, fresh) = p.try_link(&inputs, true);
+                assert!(!fresh.status.success());
+                assert!(!cached.status.success());
+            }
+        }
+    }
+}
+
+#[test]
+fn common_proofs_follow_other_patches_and_archive_retirement() {
+    if !have_tools() {
+        return;
+    }
+    for arch in ["arm64", "x86_64"] {
+        for chained in [false, true] {
+            let p = Project::new(arch, chained);
+            p.object(
+                "entry",
+                &(p.function("entry", 0, false, false)
+                    + ".data\n.space 64\n.globl _ptr\n_ptr: .quad _foo\n.quad _keeper\n"),
+            );
+            p.object("a", &p.function("other", 0, false, false));
+            p.object("b", ".comm _foo,8,3\n");
+            p.object("keep", &p.function("keeper", 0, false, false));
+            let archive = || {
+                let path = p.t.path("lib.a");
+                let _ = std::fs::remove_file(&path);
+                path
+            };
+            p.t.archive(
+                archive().to_str().unwrap(),
+                &[&p.t.path("b.o"), &p.t.path("keep.o")],
+            );
+            let inputs = ["entry.o", "a.o", "lib.a"];
+            p.link(&inputs, false);
+            p.object("a", &p.function("other", 1, false, false));
+            patched(&p.link(&inputs, false).1);
+            p.t.archive(archive().to_str().unwrap(), &[&p.t.path("keep.o")]);
+            let (_, cached) = p.try_link(&inputs, false);
+            let (_, fresh) = p.try_link(&inputs, true);
+            assert!(!fresh.status.success());
+            assert!(
+                !cached.status.success(),
+                "retired common provider: {}",
+                String::from_utf8_lossy(&cached.stderr)
+            );
+        }
+    }
+}
+
+#[test]
+fn removing_suppressed_common_declarations_keeps_patching() {
+    if !have_tools() {
+        return;
+    }
+    for arch in ["arm64", "x86_64"] {
+        let p = Project::new(arch, false);
+        p.object(
+            "entry",
+            &(p.function("entry", 0, false, false)
+                + ".data\n.space 64\n.globl _ptr\n_ptr: .quad _foo\n"),
+        );
+        p.object(
+            "a",
+            &(p.function("other", 0, false, false) + ".comm _foo,8,3\n"),
+        );
+        p.object("b", ".data\n.globl _foo\n_foo: .quad 42\n");
+        let inputs = ["entry.o", "a.o", "b.o"];
+        p.link(&inputs, false);
+        p.object("a", &p.function("other", 1, false, false));
+        let (cached, log) = p.link(&inputs, false);
+        patched(&log);
+        let target = pointer(&cached, "_ptr");
+        assert_eq!(
+            read_at_vmaddr(&std::fs::read(cached).unwrap(), target, 8).unwrap(),
+            42u64.to_le_bytes()
+        );
+    }
+}
+
+#[test]
+fn absolute_weak_bits_do_not_export_private_definitions() {
+    if !have_tools() {
+        return;
+    }
+    for arch in ["arm64", "x86_64"] {
+        for chained in [false, true] {
+            let p = Project::new(arch, chained);
+            p.object(
+                "entry",
+                &(p.function("entry", 0, false, false)
+                    + ".data\n.space 64\n.globl _ptr\n_ptr: .quad _foo\n"),
+            );
+            p.object("a", &p.function("other", 0, false, false));
+            p.object(
+                "b",
+                ".globl _foo\n.private_extern _foo\n.weak_definition _foo\n.set _foo,43\n",
+            );
+            let inputs = ["entry.o", "a.o", "b.o"];
+            let (initial, _) = p.link(&inputs, false);
+            assert!(!objdump(&["--macho", "--exports-trie"], &initial).contains("_foo"));
+            p.object("a", &p.function("other", 1, false, false));
+            let (cached, log) = p.link(&inputs, false);
+            patched(&log);
+            let (fresh, _) = p.link(&inputs, true);
+            for image in [cached, fresh] {
+                assert_eq!(pointer(&image, "_ptr"), 43);
+                assert!(!objdump(&["--macho", "--exports-trie"], &image).contains("_foo"));
+            }
+        }
+    }
+}
+
+#[test]
+fn new_common_definitions_replace_previous_imports() {
+    if !have_tools() {
+        return;
+    }
+    for arch in ["arm64", "x86_64"] {
+        let p = Project::new(arch, false);
+        p.object("provider", ".data\n.globl _foo\n_foo: .quad 41\n");
+        let result = Command::new(bald_executable())
+            .args([
+                "--no-fork",
+                "-dylib",
+                "-arch",
+                arch,
+                "-platform_version",
+                "macos",
+                "14",
+                "14",
+                "-no_fixup_chains",
+                "-install_name",
+                "/provider.dylib",
+            ])
+            .arg(p.t.path("provider.o"))
+            .arg("-o")
+            .arg(p.t.path("provider.dylib"))
+            .env("BALD_CACHE", "0")
+            .output()
+            .unwrap();
+        assert_success(&result, "common provider");
+        p.object(
+            "entry",
+            &(p.function("entry", 0, false, false)
+                + ".data\n.space 64\n.globl _ptr\n_ptr: .quad _foo\n"),
+        );
+        p.object("a", &p.function("other", 0, false, false));
+        let inputs = ["entry.o", "a.o", "provider.dylib"];
+        p.link(&inputs, false);
+        p.object(
+            "a",
+            &(p.function("other", 1, false, false) + ".comm _foo,8,3\n"),
+        );
+        let (cached, log) = p.link(&inputs, false);
+        let (fresh, _) = p.link(&inputs, true);
+        assert!(rebased(&fresh, "_ptr"));
+        assert!(
+            rebased(&cached, "_ptr"),
+            "new common still binds to a dylib: {log}"
+        );
+        assert_ne!(pointer(&cached, "_ptr"), 0);
     }
 }

@@ -21,7 +21,8 @@ from unicorn import arm64_const as arm, x86_const as x86
 from script_support import load_script
 
 BINARY = str(Path(sys.argv.pop(1)).resolve())
-EXPECT_BUGS = '--expect-bugs' in sys.argv
+EXPECT_BUGS = '--expect-bugs' in sys.argv or '--expect-latest-bugs' in sys.argv
+LATEST_BUGS = '--expect-latest-bugs' in sys.argv
 saved_argv = sys.argv
 sys.argv = [__file__, BINARY]
 chains = load_script('test-incremental-macho-chains.py')
@@ -116,6 +117,20 @@ def exercise(directory, arch, chained, scenario, value=42):
         assemble('b', function('foo', 41, True))
         link()
         assemble('a', function('other', 1) + function('foo', 42, True))
+    elif scenario == 'strength_alias':
+        dereference = 'ldr x0,[x0]\n' if arch == 'arm64' else 'mov (%rax),%rax\n'
+        assemble('entry', entry + load_pointer + dereference + 'ret\n.data\n.space 64\n' + pointer)
+        assemble('a', '.data\n.globl _foo\n.private_extern _foo\n.weak_definition _foo\n_foo: .quad 41\n')
+        b = '.data\n.globl _foo,_alias\n.private_extern _foo,_alias\n.weak_definition _alias\n_foo:\n_alias: .quad '
+        assemble('b', b + '42\n')
+        link()
+        assemble('b', b + '43\n.weak_definition _foo\n')
+    elif scenario == 'absolute_attribute':
+        assemble('entry', entry + load_pointer + 'ret\n.data\n.space 64\n' + pointer)
+        assemble('a', function('other', 0))
+        assemble('b', '.globl _foo\n.weak_definition _foo\n.set _foo,43\n')
+        link()
+        assemble('a', function('other', 1) + '.data\n.globl _foo\n.private_extern _foo\n.weak_definition _foo\n_foo: .quad 44\n')
     elif scenario == 'thunk_offset':
         padding = 'nop\n' * (2 if arch == 'arm64' else 8)
         helper = function('helper', 42).replace('_helper: ', '_helper: ' + padding)
@@ -151,12 +166,13 @@ def exercise(directory, arch, chained, scenario, value=42):
     fresh, _ = link(True)
     if scenario in ['absolute_to_section', 'weak_absolute']:
         assert 'patch-link:' in log, log
-    wanted = value if scenario == 'weak_absolute' else 42
+    wanted = (41 if scenario == 'strength_alias' else 43 if scenario == 'absolute_attribute'
+              else value if scenario == 'weak_absolute' else 42)
     observed = []
     for image in [output, fresh]:
         try:
             observed.append(execute(image, arch, chained))
-        except uc.UcError as error:
+        except (uc.UcError, AssertionError) as error:
             observed.append(str(error))
     print(arch, 'chains' if chained else 'classic', scenario, value, observed, 'expected', wanted, flush=True)
     if EXPECT_BUGS:
@@ -169,11 +185,14 @@ with tempfile.TemporaryDirectory(prefix='bald-macho-binding-runtime-') as tempor
     root = Path(temporary)
     failed = set()
     for arch in ['x86_64', 'arm64']:
-        for scenario in ['weak_order', 'section_to_absolute', 'absolute_to_section', 'weak_absolute', 'thunk_offset']:
-            for chained in ([False, True] if scenario in ['weak_order', 'section_to_absolute', 'thunk_offset'] else [False]):
+        for scenario in ['weak_order', 'section_to_absolute', 'absolute_to_section', 'weak_absolute', 'thunk_offset',
+                         'strength_alias', 'absolute_attribute']:
+            for chained in ([False, True] if scenario in ['weak_order', 'section_to_absolute', 'thunk_offset', 'strength_alias', 'absolute_attribute'] else [False]):
                 for value in ([0, 42] if scenario == 'weak_absolute' else [42]):
                     directory = root / f'{arch}-{scenario}-{chained}-{value}'
                     if exercise(directory, arch, chained, scenario, value):
                         failed.add(scenario)
     if EXPECT_BUGS:
-        assert failed == {'weak_order', 'section_to_absolute', 'absolute_to_section', 'weak_absolute', 'thunk_offset'}, failed
+        required = {'strength_alias', 'absolute_attribute'} if LATEST_BUGS else {
+            'weak_order', 'section_to_absolute', 'absolute_to_section', 'weak_absolute', 'thunk_offset'}
+        assert required <= failed, failed

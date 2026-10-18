@@ -37,6 +37,7 @@ fn states_round_trip_and_reject_truncation() {
         local_symbol_slots: local_slots::LocalSlots::default(),
         local_got: vec![("_local".into(), 0x1_0001_0000)],
         objects: vec![ObjectState {
+            commons: 0x123456789abcdef0,
             name: "main.o".into(),
             weak_refs: Vec::new(),
             selector_refs: Default::default(),
@@ -72,13 +73,14 @@ fn states_round_trip_and_reject_truncation() {
     );
     let bytes = state.encode();
     let mut old_version = bytes.clone();
-    old_version[..8].copy_from_slice(b"BMOINC19");
+    old_version[..8].copy_from_slice(b"BMOINC20");
     let end = old_version.len() - 16;
     let checksum = twox_hash::XxHash3_128::oneshot(&old_version[..end]);
     old_version[end..].copy_from_slice(&checksum.to_le_bytes());
     assert!(StateView::parse(&old_version).is_none());
     let view = StateView::parse(&bytes).unwrap();
     assert!(view.has_weak_dylib_exports);
+    assert_eq!(view.object_commons(0), 0x123456789abcdef0);
     assert_eq!(view.optional_dylibs().collect::<Vec<_>>(), [1, 3]);
     assert_eq!(view.uuid, [3; 16]);
     assert_eq!(view.section(0).sectname, "__text");

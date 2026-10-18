@@ -45,10 +45,7 @@ pub fn hidden_copy(symbol: &bald_macho_types::Nlist64) -> bool {
 pub fn weak_copies<'a>(object: &'a MachoObject<'_>) -> impl Iterator<Item = (usize, bool)> + 'a {
     (object.symbols.iter().enumerate())
         .filter(|(_, symbol)| {
-            !symbol.is_stab()
-                && symbol.is_ext()
-                && (symbol.is_defined_sect() || symbol.is_absolute())
-                && symbol.is_weak_def()
+            !symbol.is_stab() && symbol.is_ext() && symbol.is_defined_sect() && symbol.is_weak_def()
         })
         .map(|(index, symbol)| (index, hidden_copy(symbol)))
 }

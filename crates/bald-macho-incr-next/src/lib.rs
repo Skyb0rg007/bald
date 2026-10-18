@@ -41,6 +41,10 @@ pub fn next_state(
             Some(&mini_index) => {
                 let (refs, weak_refs) = mini_refs(mini, mini_index);
                 ObjectState {
+                    commons: bald_macho_incr_refs::commons::retained_shape(
+                        state,
+                        &mini.objects[mini_index],
+                    ),
                     name: changed[mini_index].name.clone(),
                     atoms: std::mem::take(&mut placed[mini_index]),
                     refs,
@@ -50,6 +54,7 @@ pub fn next_state(
                 }
             }
             None if gone.contains(&index) => ObjectState {
+                commons: 0,
                 name: state.object_name(index).to_owned(),
                 atoms: Vec::new(),
                 refs: Vec::new(),
@@ -73,6 +78,7 @@ pub fn next_state(
                     .collect();
                 weak_refs.sort_unstable();
                 ObjectState {
+                    commons: state.object_commons(index),
                     name: renames.get(name).map_or(name, |new| new).to_owned(),
                     atoms: state.atoms(index).collect(),
                     selector_refs:
@@ -131,7 +137,8 @@ pub fn next_state(
                 name: spelled,
                 addr: symbol.n_value,
                 definer: changed[object_index].index as u32,
-                flags: (flags & !(GlobalState::WEAK | GlobalState::THUNK)) | GlobalState::ABSOLUTE,
+                flags: (flags & !(GlobalState::WEAK | GlobalState::THUNK | GlobalState::COMMON))
+                    | GlobalState::ABSOLUTE,
             });
         }
     }
@@ -144,7 +151,7 @@ pub fn next_state(
             .global(&spelled)
             .map_or(GlobalState::SEEN_OUTSIDE, |global| global.flags);
         // Definition kinds are current facts, not persistent address proofs.
-        flags &= !(GlobalState::WEAK | GlobalState::ABSOLUTE);
+        flags &= !(GlobalState::WEAK | GlobalState::ABSOLUTE | GlobalState::COMMON);
         if mini.weak_defs.contains(&name) {
             flags |= GlobalState::WEAK;
         }
