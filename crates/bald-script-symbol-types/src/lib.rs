@@ -9,6 +9,8 @@
 //! the symbol it adds to (`f + 1`, `16 + f`), absolute for a difference of
 //! two such symbols or a number.
 
+mod condition;
+
 use bald_elf_types::{STT_NOTYPE, STT_OBJECT};
 use bald_input_types::{FileRef, GlobalId};
 use bald_resolve_types::{Definition, Resolution, ScriptSection, ScriptSymbol};
@@ -26,11 +28,22 @@ pub fn script_symbols(
 ) -> Vec<ScriptSymbol> {
     // The last assignment to a name is the one that counts, in order: a
     // type copied from an earlier one carries on.
+    let effective: rustc_hash::FxHashSet<_> = script
+        .effective_assignments()
+        .filter(|a| a.provide)
+        .filter(|a| {
+            resolution
+                .lookup(a.name.as_bytes())
+                .is_some_and(|g| matches!(g.def, Definition::LinkerDefined))
+        })
+        .map(|a| a.id)
+        .collect();
     let mut assigned: Vec<(&str, &Expr)> = Vec::new();
     let mut last: FxHashMap<&str, usize> = FxHashMap::default();
     for command in &script.commands {
         if let Command::Assign(assign) = command
             && !assign.is_dot()
+            && (!assign.provide || effective.contains(&assign.id))
         {
             last.insert(&assign.name, assigned.len());
             assigned.push((&assign.name, &assign.expr));
@@ -118,7 +131,19 @@ fn assignment_types(
             .unwrap_or(TypeSource::Value(STT_NOTYPE))
         } else {
             let mut named = Vec::new();
-            symbols_named(expr, &mut named);
+            let defined = |name: &str| {
+                if let Some(&last) = last.get(name) {
+                    return previous.as_ref().is_some_and(|p| p.contains_key(name)) || last < index;
+                }
+                resolution.lookup(name.as_bytes()).is_some_and(|global| {
+                    !matches!(
+                        global.def,
+                        Definition::WeakUndef | Definition::DeferredUndef
+                    )
+                })
+            };
+            let condition = |expr: &Expr| condition::value(expr, files, resolution, &defined);
+            symbols_named(expr, &mut named, &condition);
             let mut defined = named.into_iter().filter_map(source);
             match (defined.next(), defined.next()) {
                 (Some(source), None) => source,
@@ -165,7 +190,11 @@ fn assignment_types(
 }
 
 /// Every symbol an expression names, each time it names it.
-fn symbols_named<'e>(expr: &'e Expr, out: &mut Vec<&'e str>) {
+fn symbols_named<'e>(
+    expr: &'e Expr,
+    out: &mut Vec<&'e str>,
+    condition: &dyn Fn(&Expr) -> Option<u64>,
+) {
     match expr {
         Expr::Sym(name) => out.push(name),
         Expr::Neg(a)
@@ -176,26 +205,32 @@ fn symbols_named<'e>(expr: &'e Expr, out: &mut Vec<&'e str>) {
         | Expr::SegmentStart(_, a)
         | Expr::Assert(a, _)
         | Expr::DataSegmentEnd(a)
-        | Expr::Align(None, a) => symbols_named(a, out),
+        | Expr::Align(None, a) => symbols_named(a, out, condition),
         Expr::Bin(_, a, b)
         | Expr::Max(a, b)
         | Expr::Min(a, b)
         | Expr::Align(Some(a), b)
         | Expr::DataSegmentAlign(a, b)
         | Expr::DataSegmentRelroEnd(a, b) => {
-            symbols_named(a, out);
-            symbols_named(b, out);
+            symbols_named(a, out, condition);
+            symbols_named(b, out, condition);
         }
         Expr::Chain(first, rest) => {
-            symbols_named(first, out);
+            symbols_named(first, out, condition);
             for (_, operand) in rest {
-                symbols_named(operand, out);
+                symbols_named(operand, out, condition);
             }
         }
         Expr::Cond(c, a, b) => {
-            symbols_named(c, out);
-            symbols_named(a, out);
-            symbols_named(b, out);
+            symbols_named(c, out, condition);
+            match condition(c) {
+                Some(0) => symbols_named(b, out, condition),
+                Some(_) => symbols_named(a, out, condition),
+                None => {
+                    symbols_named(a, out, condition);
+                    symbols_named(b, out, condition);
+                }
+            }
         }
         _ => {}
     }

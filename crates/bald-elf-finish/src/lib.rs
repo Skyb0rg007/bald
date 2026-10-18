@@ -420,17 +420,12 @@ pub fn finish_link_expanded<'link>(
             None,
         )?;
         // A script still places its sections and defines its symbols.
-        let replacing = args
-            .elf
-            .script
-            .script_sections
-            .as_deref()
-            .filter(|sc| sc.insert().is_none());
+        let script = args.elf.script.script_sections.as_deref();
         let script_reuse = bald_relink_reuse::Session::open_derived(
             input_context.cache_read(),
             "elf-partial-script",
         );
-        let script_symbols = match replacing {
+        let script_symbols = match script {
             Some(sc) => Some(bald_layout_script_relocatable::assign_reusing(
                 sc,
                 &mut bin,

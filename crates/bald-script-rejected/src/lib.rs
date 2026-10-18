@@ -81,7 +81,7 @@ pub fn binding(original: &RejectedSymbol, files: &[FileRef<'_>], strong: bool) -
 pub fn walk(
     body: &[SecCommand],
     mut dot: u64,
-    provided: &rustc_hash::FxHashSet<Vec<u8>>,
+    provided: &rustc_hash::FxHashSet<bald_script_expr::AssignId>,
     mut evaluate: impl FnMut(&SecCommand, u64) -> anyhow::Result<()>,
 ) -> anyhow::Result<u64> {
     for command in body {
@@ -89,7 +89,7 @@ pub fn walk(
             SecCommand::Assign(a) if a.is_dot() => {
                 anyhow::bail!("linker script: invalid assignment to location counter")
             }
-            SecCommand::Assign(a) if a.provide && !provided.contains(a.name.as_bytes()) => {}
+            SecCommand::Assign(a) if a.provide && !provided.contains(&a.id) => {}
             SecCommand::Assign(_) => evaluate(command, dot)?,
             SecCommand::Data(d) => {
                 evaluate(command, dot)?;

@@ -779,9 +779,31 @@ impl Sections {
             .filter(|a| !a.is_dot())
     }
 
+    /// Script assignments in order, excluding PROVIDEs after a definition of
+    /// the same name. Input-definition and reference checks still belong to
+    /// resolution. Assignment identities let layout skip exactly these nodes.
+    pub fn effective_assignments(&self) -> impl Iterator<Item = &Assign> {
+        let mut seen = rustc_hash::FxHashSet::default();
+        let mut preceding = self.symbol_assignments();
+        self.symbol_assignments().filter(move |a| {
+            if !a.provide {
+                return true;
+            }
+            // Advance only for PROVIDEs. Scripts without them allocate no
+            // name table, and even many PROVIDEs visit each predecessor once.
+            for prior in preceding.by_ref() {
+                let first = seen.insert(prior.name.as_str());
+                if prior.id == a.id {
+                    return first;
+                }
+            }
+            unreachable!("assignment belongs to this script")
+        })
+    }
+
     /// Explicit ABSOLUTE() and expressions independent of places yield SHN_ABS.
     pub fn absolute_symbols(&self) -> Vec<&str> {
-        self.symbol_assignments()
+        self.effective_assignments()
             .filter(|a| a.expr.has_absolute() || !a.expr.is_place_relative())
             .map(|a| a.name.as_str())
             .collect()
@@ -789,7 +811,7 @@ impl Sections {
 
     /// Assigned names and PROVIDE/HIDDEN flags, before their values exist.
     pub fn symbols(&self) -> Vec<(&str, bool, bool)> {
-        self.symbol_assignments()
+        self.effective_assignments()
             .map(|a| (a.name.as_str(), a.provide, a.hidden))
             .collect()
     }

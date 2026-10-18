@@ -50,16 +50,15 @@ pub fn assign_reusing(
     };
     // A PROVIDE takes effect where something referenced the name and
     // nothing else defined it.
-    let provided: FxHashSet<Vec<u8>> = sc
-        .symbols()
-        .iter()
-        .filter(|(name, provide, _)| {
-            *provide
+    let provided: FxHashSet<_> = sc
+        .effective_assignments()
+        .filter(|a| {
+            a.provide
                 && resolution
-                    .lookup(name.as_bytes())
+                    .lookup(a.name.as_bytes())
                     .is_some_and(|g| matches!(g.def, Definition::LinkerDefined))
         })
-        .map(|(name, _, _)| name.as_bytes().to_vec())
+        .map(|a| a.id)
         .collect();
     let provided = &provided;
     let outsecs = &mut bin.outsecs.secs;
