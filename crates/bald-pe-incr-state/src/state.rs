@@ -5,32 +5,11 @@ use bald_pe_incr_model::{
     FIXED_RUN, ObjectDetail, ObjectState, OutputState, Pinned, Resolved, SectionState,
 };
 
-const MAGIC: &[u8; 8] = b"BPEINCRK";
+const MAGIC: &[u8; 8] = b"BPEINCRL";
 
 /// `State::referenced`'s key for the entry that marks an object patches
 /// laid out.
 pub const PATCHED: u128 = 0;
-
-/// Whether an object's symbol refers to a name another object may define:
-/// an undefined one, or a COMDAT definition, which may select another
-/// object's copy.
-pub fn refers(object: &bald_coff::CoffObject<'_>, symbol: &bald_coff_types::Symbol) -> bool {
-    use bald_coff_types::{IMAGE_SCN_LNK_COMDAT, IMAGE_SYM_CLASS_EXTERNAL};
-    match symbol.section_number {
-        0 => matches!(
-            symbol.storage_class,
-            IMAGE_SYM_CLASS_EXTERNAL | bald_coff_types::IMAGE_SYM_CLASS_WEAK_EXTERNAL
-        ),
-        n if n > 0 => {
-            symbol.storage_class == IMAGE_SYM_CLASS_EXTERNAL
-                && object
-                    .sections
-                    .get(n as usize - 1)
-                    .is_some_and(|h| h.characteristics & IMAGE_SCN_LNK_COMDAT != 0)
-        }
-        _ => false,
-    }
-}
 
 /// A 128-bit hash of a symbol name: names are not stored, only looked up.
 pub fn name_key(name: &[u8]) -> u128 {
@@ -49,7 +28,7 @@ pub struct State {
     pub machine: u16,
     pub image_base: u64,
     pub image_hash: [u8; 16],
-    /// Code addresses protected from entry thunks and COMDAT retention.
+    /// Entry code and private contribution addresses protected from rewrites.
     pub code: bald_pe_incr_refs::CodeReferences,
     pub outputs: Vec<OutputState>,
     /// Original input table VAs, retained after Guard tables move to reserve.
@@ -620,6 +599,7 @@ impl State {
             blob(&mut out, object.name.as_bytes());
             out.extend_from_slice(&object.digest);
             out.extend_from_slice(&object.invariants.to_le_bytes());
+            out.extend_from_slice(&object.discarded_comdats.to_le_bytes());
             put(&mut out, usize::from(object.has_directives));
             bald_pe_incr_refs::policy::write_flags(&mut out, &object.section_flags);
             let Some(detail) = &object.detail else {
@@ -819,6 +799,7 @@ impl State {
             let name = std::str::from_utf8(c.blob()?).ok()?.to_owned();
             let digest = c.array::<16>()?;
             let invariants = u64::from_le_bytes(c.array::<8>()?);
+            let discarded_comdats = u64::from_le_bytes(c.array::<8>()?);
             let has_directives = c.flag()?;
             let section_flags = bald_pe_incr_refs::policy::read_flags(&mut c)?;
             let detail = if c.flag()? {
@@ -862,6 +843,7 @@ impl State {
                 name,
                 digest,
                 invariants,
+                discarded_comdats,
                 has_directives,
                 section_flags,
                 detail,

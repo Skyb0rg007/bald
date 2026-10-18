@@ -7752,7 +7752,6 @@ dependencies = [
  "bald-pe-incr-image",
  "bald-pe-incr-model",
  "bald-pe-incr-pdb",
- "bald-pe-incr-record",
  "bald-pe-incr-state",
  "bald-pe-incremental",
  "bald-pe-pdb",
@@ -7796,8 +7795,8 @@ dependencies = [
  "bald-input-types",
  "bald-pe-comdat",
  "bald-pe-incr-model",
- "bald-pe-incr-record",
  "bald-pe-incr-refs",
+ "bald-pe-incr-select",
  "bald-pe-incr-state",
  "bald-pe-write-plan",
  "bald-relink-reason",
@@ -7884,6 +7883,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-pe-incr-select"
+version = "0.1.0"
+dependencies = [
+ "bald-coff",
+ "bald-coff-types",
+ "bald-pe-comdat",
+ "bald-pe-incr-model",
+ "bald-pe-incr-state",
+ "bald-relink-reason",
+ "rustc-hash",
+]
+
+[[package]]
 name = "bald-pe-incr-state"
 version = "0.1.0"
 dependencies = [
@@ -7924,7 +7936,6 @@ dependencies = [
  "bald-pe-incr-image",
  "bald-pe-incr-model",
  "bald-pe-incr-place",
- "bald-pe-incr-record",
  "bald-pe-incr-state",
  "bald-pe-incr-symbol-policy",
  "bald-pe-incr-tables",
