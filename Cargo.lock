@@ -935,6 +935,7 @@ name = "bald-elf-archive-patch"
 version = "0.1.0"
 dependencies = [
  "bald-ar",
+ "bald-elf-drift",
  "bald-input-cache-check",
  "bald-input-cache-fingerprint",
  "bald-input-cache-format",
@@ -1548,9 +1549,11 @@ dependencies = [
  "bald-input-cache-patch",
  "bald-input-cache-state",
  "bald-input-load",
+ "bald-layout-bin-names",
  "bald-output-io",
  "bald-relink-artifact",
  "bald-relink-reuse",
+ "bald-script-sections",
  "bald-timing",
 ]
 

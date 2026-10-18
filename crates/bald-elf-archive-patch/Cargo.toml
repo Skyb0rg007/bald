@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-elf-drift = { path = "../bald-elf-drift" }
 bald-input-elf32 = { path = "../bald-input-elf32" }
 bald-input-cache-fingerprint = { path = "../bald-input-cache-fingerprint" }
 bald-input-types = { path = "../bald-input-types" }

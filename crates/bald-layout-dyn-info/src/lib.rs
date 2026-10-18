@@ -43,6 +43,7 @@ pub struct DynInfoRequest<'a> {
     pub files: &'a [FileRef<'a>],
     pub dsos: &'a [bald_dynamic::SharedObject<'a>],
     pub resolution: &'a Resolution<'a>,
+    pub dso_name_globals: &'a [Option<GlobalId>],
     pub outsecs: &'a mut OutSecs,
     pub options: DynInfoOptions<'a>,
     pub import_flags: &'a bald_layout_dyn_select::ImportFlags,
@@ -61,6 +62,7 @@ pub fn build_dyn_info(request: DynInfoRequest<'_>) -> Result<DynamicMetadata> {
         files,
         dsos,
         resolution,
+        dso_name_globals,
         outsecs,
         options,
         import_flags,
@@ -76,6 +78,7 @@ pub fn build_dyn_info(request: DynInfoRequest<'_>) -> Result<DynamicMetadata> {
     let DynamicSelection {
         used_dsos,
         dso_identities,
+        retained_dsos,
         participating_naked,
         effective_dynamic,
     } = selection;
@@ -146,6 +149,8 @@ pub fn build_dyn_info(request: DynInfoRequest<'_>) -> Result<DynamicMetadata> {
         aliases::AliasPolicy {
             hash_style: options.hash_style,
             cache_hashes: symbols.cached_hashes,
+            retained_dsos: &retained_dsos,
+            dso_name_globals,
         },
     )?;
     let defined = imports

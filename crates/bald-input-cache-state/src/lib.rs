@@ -8,7 +8,7 @@ use bald_input_cache_types::{FdeOutputSlot, SectionCopyRecord, SectionDeletion, 
 use bald_input_name::NameHashKeys;
 use bald_input_storage::LinkStorage;
 use bald_input_types::{
-    CacheRecordId, DynamicSymbolId, GsymMeta, SectionNameLength, SymbolTableId,
+    CacheRecordId, DynamicSymbolId, GsymMeta, SectionId, SectionNameLength, SymbolTableId,
 };
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -129,6 +129,12 @@ impl<'link> CacheRecorder<'link> {
         }
     }
 
+    pub fn record_opaque(self, id: Option<CacheRecordId>, sections: Vec<SectionId>) {
+        if let (Some(session), Some(id)) = (self.0, id) {
+            session.with_record_mut(id, |r| r.opaque = sections.into_boxed_slice());
+        }
+    }
+
     /// Placement facts captured by completed copy planning, without cloning jobs.
     pub fn with_record_jobs<R>(
         self,
@@ -210,6 +216,8 @@ pub struct Record<'link> {
     /// Output placements of this file's copied sections, recorded by the
     /// write phase.
     pub jobs: Vec<SectionCopyRecord>,
+    /// Sorted inputs whose contents control a derived output encoding.
+    pub opaque: Box<[SectionId]>,
     /// Relaxation deletions in those sections, recorded with them.
     pub deletions: Vec<SectionDeletion>,
     /// (input symbol index, output symtab entry index), recorded by the

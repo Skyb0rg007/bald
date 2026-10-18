@@ -52,6 +52,7 @@ fn transplant(map: &[u8], originals: &[FieldWrite], reloc: PatchReloc) -> Vec<u8
     plan.originals = originals.to_vec();
     plan.files.push(PatchFile {
         facts: Default::default(),
+        member_drifts: None,
         branches_changed: false,
         path: "input.o".into(),
         data: vec![0; 16],

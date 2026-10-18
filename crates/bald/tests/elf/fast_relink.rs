@@ -407,7 +407,12 @@ fn debug_edits_never_patch_compressed_debug_output() {
             assert_verdict(&out, "patch");
         } else {
             assert_verdict(&out, "full");
-            assert!(err.contains("compressed output section"), "{err}");
+            // Derived contributions now fail the fingerprint proof before
+            // a copy-job patch is constructed.
+            assert!(
+                err.contains("changed inputs are not safely patchable"),
+                "{err}"
+            );
         }
         assert_eq!(
             std::fs::read(&exe).unwrap(),

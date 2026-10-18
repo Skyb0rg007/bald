@@ -6,7 +6,8 @@ use crate::{
 };
 use bald_input_fingerprint::probe_hash;
 use bald_wasm_incr_fingerprint::{
-    code_relocations, content, definitions, offsets, plain_code, structure_for,
+    code_relocations, content, definitions, direct_call_relocations, offsets, plain_code,
+    structure_for,
 };
 use bald_wasm_object::object::{Object, Reloc};
 use std::collections::HashMap;
@@ -117,10 +118,13 @@ pub fn place_mapped(
             PlacedCode {
                 content,
                 spot,
-                relocations: if placed {
-                    code_relocations(object, index, chunk)
-                } else {
-                    0
+                // Even collected code participates in signature selection:
+                // a new function-index relocation can make a declaration a
+                // direct call and introduce a signature conflict.
+                relocations: match spot {
+                    Spot::Dead => direct_call_relocations(object, chunk),
+                    Spot::Body(_) => code_relocations(object, index, chunk),
+                    _ => 0,
                 },
                 offsets: if placed {
                     match rewritten {

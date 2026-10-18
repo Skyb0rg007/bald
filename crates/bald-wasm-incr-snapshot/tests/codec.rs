@@ -69,6 +69,10 @@ fn snapshots_round_trip_and_reject_truncation() {
     let decoded = Snapshot::decode(&bytes).unwrap();
     assert!(decoded.code_offsets);
     assert_eq!(decoded.encode(), bytes);
+    // Older snapshots do not prove collected functions' relocations.
+    let mut legacy = bytes.clone();
+    legacy[..8].copy_from_slice(b"BWAPATC5");
+    assert!(Snapshot::decode(&legacy).is_none());
     let mut invalid = bytes.clone();
     invalid[48] = 2;
     assert!(Snapshot::decode(&invalid).is_none());

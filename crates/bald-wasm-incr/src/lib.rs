@@ -314,7 +314,14 @@ fn patch_code(
     padded: bool,
 ) -> Result<(), String> {
     let output = match recorded.chunk.place {
-        Place::Dead => return Ok(()),
+        Place::Dead => {
+            if bald_wasm_incr_fingerprint::direct_call_relocations(object, chunk)
+                != recorded.relocations
+            {
+                return Err("a collected function's direct-call relocations changed".into());
+            }
+            return Ok(());
+        }
         Place::Fixed if content(object, chunk) == recorded.chunk.content => return Ok(()),
         Place::Fixed => {
             return Err(format!(

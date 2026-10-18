@@ -24,9 +24,11 @@ pub(super) struct AliasTables<'a> {
 }
 
 #[derive(Clone, Copy)]
-pub(super) struct AliasPolicy {
+pub(super) struct AliasPolicy<'a> {
     pub hash_style: HashStyle,
     pub cache_hashes: bool,
+    pub retained_dsos: &'a [DsoId],
+    pub dso_name_globals: &'a [Option<GlobalId>],
 }
 
 pub(super) fn build_copy_aliases<'link>(
@@ -35,13 +37,26 @@ pub(super) fn build_copy_aliases<'link>(
     dsos: &[bald_dynamic::SharedObject<'link>],
     resolution: &Resolution<'link>,
     effective: &FxHashMap<GlobalId, EffectiveDynamic>,
-    policy: AliasPolicy,
+    policy: AliasPolicy<'_>,
 ) -> Result<Aliases<'link>> {
+    if copies.is_empty() {
+        return Ok(Aliases {
+            records: Vec::new(),
+            versions: Vec::new(),
+        });
+    }
     // Index only addresses which need copies. Scanning a DSO's full definition
     // map separately for every COPY relocation is quadratic on data-heavy
     // imports. Retain its iteration order within each address bucket so alias
     // emission remains byte-identical to the per-copy scan.
-    type AddressAliases<'link> = FxHashMap<u64, Vec<(&'link [u8], bald_dynamic::DsoSym<'link>)>>;
+    type AddressAliases<'link> = FxHashMap<
+        u64,
+        Vec<(
+            &'link [u8],
+            bald_dynamic::DsoSym<'link>,
+            Option<Option<GlobalId>>,
+        )>,
+    >;
     let mut by_dso: FxHashMap<DsoId, AddressAliases<'link>> = FxHashMap::default();
     let mut sources = Vec::new();
     // Copies of one library address (`environ`, `__environ`) share a slot:
@@ -78,24 +93,58 @@ pub(super) fn build_copy_aliases<'link>(
             .entry(original.value)
             .or_default();
     }
-    for (&dso, addresses) in &mut by_dso {
-        for (&name, &&symbol) in &dsos[dso.index()].defs {
-            if symbol.sym_type == STT_OBJECT
+    // The export scan already looked up these names in this same map order.
+    // Reuse its positive AND negative answers, including when GC supplied them.
+    // Links with an explicit export policy did not make that scan and fall back
+    // to individual lookups. No new name table or ordinary-input walk is needed.
+    let mut offset = 0;
+    for (index, source) in dsos.iter().enumerate() {
+        let dso = DsoId::from_usize_unchecked(index);
+        if let Some(addresses) = by_dso.get_mut(&dso) {
+            for (ordinal, (&name, &&symbol)) in source.defs.iter().enumerate() {
+                if symbol.sym_type == STT_OBJECT
+                // A protected name still denotes the DSO's own storage.
+                && !symbol.protected
                 && let Some(aliases) = addresses.get_mut(&symbol.value)
                 && !is_version_lookup_key(name, symbol.version)
-            {
-                aliases.push((name, symbol));
+                {
+                    aliases.push((
+                        name,
+                        symbol,
+                        policy.dso_name_globals.get(offset + ordinal).copied(),
+                    ));
+                }
             }
+        }
+        if !policy.dso_name_globals.is_empty() {
+            offset += source.defs.len()
+                + source
+                    .refs
+                    .iter()
+                    .filter(|r| r.kind != bald_dynamic::DsoRefKind::Needed)
+                    .count();
         }
     }
     let mut pending = Vec::new();
     for (copy_index, dso, copy_name, address) in sources {
         let (copy_base, explicit_version) = split_symver(copy_name);
         let copied = &copied_names[&(dso, address)];
-        for &(name, symbol) in &by_dso[&dso][&address] {
+        for &(name, symbol, cached) in &by_dso[&dso][&address] {
             let explicit_base = name == copy_base
                 && explicit_version.is_some_and(|(version, _)| symbol.version == Some(version));
-            if name != copy_name && !explicit_base && !copied.contains(&name) {
+            if name != copy_name
+                && !explicit_base
+                && !copied.contains(&name)
+                && alias_binds_to_copy(
+                    name,
+                    dso,
+                    dsos,
+                    resolution,
+                    effective,
+                    policy.retained_dsos,
+                    cached,
+                )
+            {
                 pending.push((
                     name,
                     copy_index,
@@ -136,4 +185,28 @@ pub(super) fn build_copy_aliases<'link>(
         versions.push(version);
     }
     Ok(Aliases { records, versions })
+}
+
+/// A DSO's same-address name is an alias of this copy only if that definition
+/// wins resolution. Otherwise exporting it would override a regular definition
+/// (and duplicate its dynsym entry), or interpose an earlier library's storage.
+fn alias_binds_to_copy(
+    name: &[u8],
+    source: DsoId,
+    dsos: &[bald_dynamic::SharedObject<'_>],
+    resolution: &Resolution<'_>,
+    effective: &FxHashMap<GlobalId, EffectiveDynamic>,
+    retained: &[DsoId],
+    cached: Option<Option<GlobalId>>,
+) -> bool {
+    if let Some(global) = cached.unwrap_or_else(|| resolution.lookup_idx(name)) {
+        return crate::base::dynamic_metadata(global, resolution, effective)
+            .is_some_and(|metadata| metadata.source.dso() == Some(source));
+    }
+    // Unreferenced aliases have no global record. Check only the preceding
+    // retained providers; discarded --as-needed inputs cannot shadow them.
+    !retained
+        .iter()
+        .take_while(|&&provider| provider != source)
+        .any(|provider| dsos[provider.index()].defs.contains_key(name))
 }

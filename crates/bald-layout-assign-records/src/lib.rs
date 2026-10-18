@@ -4,11 +4,11 @@
 //! for `--defsym` aliases and localized by a version script.
 
 use bald_elf_abi::Sym;
-use bald_elf_types::{SHN_ABS, SHN_UNDEF, STB_GLOBAL, STB_LOCAL, STT_TLS};
+use bald_elf_types::{SHN_ABS, SHN_UNDEF, STB_GLOBAL, STB_LOCAL, STT_FUNC, STT_GNU_IFUNC, STT_TLS};
 use bald_input_types::GlobalId;
 use bald_layout_assign_values::{GlobalRecords, GlobalResolveContext};
 use bald_layout_placement::symbol_section;
-use bald_layout_types::CopyRelocation;
+use bald_layout_types::{CopyRelocation, GotTarget};
 use bald_resolve_types::{Definition, Global, Resolution, ScriptSection};
 use rustc_hash::FxHashSet;
 
@@ -73,7 +73,25 @@ pub fn script_symbol_records(
         let Some(record) = record.filter(|record| record.st_shndx != SHN_UNDEF) else {
             continue;
         };
-        record.st_info = (record.st_info & 0xf0) | symbol.sym_type;
+        let sym_type = if symbol.sym_type == STT_GNU_IFUNC
+            && context
+                .layout()
+                .synthetic
+                .iplt
+                .slots
+                .contains_key(&GotTarget::global(symbol.global))
+        {
+            STT_FUNC
+        } else {
+            symbol.sym_type
+        };
+        record.st_info = (record.st_info & 0xf0) | sym_type;
+        if symbol.sym_type == STT_GNU_IFUNC && sym_type == STT_FUNC {
+            if let Some(shndx) = context.section_of_value(record.st_value) {
+                (record.st_shndx, record.st_name) = symbol_section(shndx);
+            }
+            continue;
+        }
         // A thread-local's value is its offset in the TLS segment, as for
         // the thread-local it names.
         if symbol.sym_type == STT_TLS {

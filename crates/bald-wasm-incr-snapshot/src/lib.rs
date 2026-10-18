@@ -74,7 +74,8 @@ pub struct CodeRecord {
     /// The body's span in the output: its length, or under `--incremental`
     /// its `bald_wasm_incr_fingerprint::slot`.
     pub span: u64,
-    /// `bald_wasm_incr_fingerprint::relocations`.
+    /// `bald_wasm_incr_fingerprint::code_relocations` for placed code,
+    /// `bald_wasm_incr_fingerprint::direct_call_relocations` for dead code.
     pub relocations: u64,
     /// `bald_wasm_incr_fingerprint::offsets`, where the output holds what the link made
     /// of each relocation.
@@ -101,7 +102,7 @@ pub enum Place {
     At(u64),
 }
 
-const MAGIC: &[u8; 8] = b"BWAPATC5";
+const MAGIC: &[u8; 8] = b"BWAPATC6";
 const DEAD: u64 = u64::MAX;
 const FIXED: u64 = u64::MAX - 1;
 

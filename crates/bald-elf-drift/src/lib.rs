@@ -94,3 +94,30 @@ impl Facts {
         self.0 & ICF == 0
     }
 }
+
+/// An archive member's ids refer to its own normalized ELF view, not to the
+/// enclosing archive or to another member's section table.
+#[derive(Debug)]
+pub struct Member {
+    pub data: std::ops::Range<usize>,
+    pub path: String,
+    pub sections: Vec<SectionId>,
+}
+pub fn matches(
+    data: &[u8],
+    sections: &[SectionId],
+    predicate: impl Fn(&[u8], u64) -> bool,
+) -> bool {
+    if sections.is_empty() {
+        return false;
+    }
+    let Ok(view) = Elf64View::parse(data) else {
+        return true;
+    };
+    sections.iter().any(|section| {
+        view.section(section.index()).is_none_or(|header| {
+            view.section_name(header)
+                .is_none_or(|name| predicate(name, header.flags()))
+        })
+    })
+}

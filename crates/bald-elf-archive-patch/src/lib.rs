@@ -107,6 +107,7 @@ pub fn archive_records<'a>(notes: &'a [Note<'_>]) -> Vec<Record<'a>> {
             mergescan: Vec::new(),
             data: note.data,
             jobs: Vec::new(),
+            opaque: Box::default(),
             deletions: Vec::new(),
             sym_slots: Vec::new(),
             fde_slots: Vec::new(),
@@ -256,6 +257,7 @@ pub fn build(
     }
     let members = members(&data)?;
     let mut source = data.clone();
+    let mut member_drifts = Vec::new();
     let mut files = Vec::new();
     for member in members {
         let key = format!("{}({})", c.cache_path, member.name);
@@ -270,6 +272,13 @@ pub fn build(
         } else {
             member.offset
         };
+        if !file.drifted.is_empty() {
+            member_drifts.push(bald_elf_drift::Member {
+                data: base..base.checked_add(file.data.len())?,
+                path: key,
+                sections: std::mem::take(&mut file.drifted),
+            });
+        }
         for sec in &mut file.secs {
             sec.src_off = sec.src_off.checked_add(base)?;
         }
@@ -290,6 +299,7 @@ pub fn build(
             file.new_patch_check,
         ));
     }
+    combined.member_drifts = (!member_drifts.is_empty()).then(|| member_drifts.into_boxed_slice());
     // Drift facts retain every member's option-sensitive effects.
     combined.entry_mtime_off = CacheEntryRecord::mtime_field_offset(archive.entry_off)?;
     combined.new_patch_check = blob_check(archive.patch);
@@ -332,6 +342,7 @@ pub fn record_members<'a>(
             mergescan: Vec::new(),
             data: file.data,
             jobs: Vec::new(),
+            opaque: Box::default(),
             deletions: Vec::new(),
             sym_slots: Vec::new(),
             fde_slots: Vec::new(),

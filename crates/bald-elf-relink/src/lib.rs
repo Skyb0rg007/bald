@@ -9,6 +9,7 @@ use bald_input_load::InputContext;
 use bald_output_io::OutputTransaction;
 use bald_timing::Timer;
 
+mod gdb;
 mod icf;
 mod map;
 
@@ -152,9 +153,7 @@ fn prove(cache: input_cache::CacheRead<'_>, args: &LinkArgs<'_, '_>) -> FastVerd
             FastVerdict::Full(FastRelinkMiss::CompressedOutputChanged)
         }
         // A patch rewrites changed sections but not the index built from them.
-        FastVerdict::Patch(plan)
-            if args.elf.diagnostics.gdb_index && plan.output.changes_gdb_index_sources() =>
-        {
+        FastVerdict::Patch(plan) if args.elf.diagnostics.gdb_index && gdb::changed(&plan, args) => {
             FastVerdict::Full(FastRelinkMiss::GdbIndexChanged)
         }
         // A patch re-relocates changed sections, writing addends back into

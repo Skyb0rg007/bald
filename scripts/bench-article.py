@@ -33,6 +33,7 @@ def main():
     p.add_argument("--threads", type=int, default=0)
     p.add_argument("--fork", action="store_true", help="enable fork mode for both arms")
     p.add_argument("--candidate-threads", type=int, default=None)
+    p.add_argument("--arm64-runtime", type=Path, help="ARM64 library root for cross-target startup validation")
     p.add_argument("--allow-layout-change", action="store_true",
                    help="require runtime/export parity and per-arm determinism instead of cross-arm byte identity")
     p.add_argument(
@@ -127,7 +128,7 @@ def main():
                                 if a.allow_layout_change:
                                     validation[arm] = {
                                         "exports": sorted(dynamic_exports(out)),
-                                        "runtime": smoke(workload, out, runtime_env, root),
+                                        "runtime": smoke(workload, out, runtime_env, root, a.arm64_runtime),
                                     }
                             elif mode == "reuse":
                                 assert identities[arm] == (

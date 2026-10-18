@@ -36,7 +36,7 @@ pub fn script_symbols(
             assigned.push((&assign.name, &assign.expr));
         }
     }
-    let mut types: FxHashMap<&str, u8> = FxHashMap::default();
+    let types = assignment_types(&assigned, &last, files, resolution, ld_lld);
     let mut symbols = Vec::new();
     for (index, &(name, expr)) in assigned.iter().enumerate() {
         let Some(global) = resolution.lookup_idx(name.as_bytes()) else {
@@ -48,47 +48,16 @@ pub fn script_symbols(
         ) {
             continue;
         }
-        let symbol_type = |name: &str| -> Option<u8> {
-            let global = resolution.lookup(name.as_bytes())?;
-            match global.def {
-                Definition::Section(r) => {
-                    Some(files[r.file.index()].symbols[r.sym.index()].sym_type())
-                }
-                Definition::Dynamic { sym_type, .. } => Some(sym_type),
-                // A COMMON is an object, in both linkers.
-                Definition::Common { .. } => Some(STT_OBJECT),
-                Definition::LinkerDefined => Some(types.get(name).copied().unwrap_or(STT_NOTYPE)),
-                Definition::Absolute(_) => Some(STT_NOTYPE),
-                _ => None,
-            }
-        };
-        let (sym_type, section) = if ld_lld {
-            let sym_type = match expr {
-                Expr::Sym(target) if target != name => symbol_type(target),
-                _ => None,
-            };
-            let section = match lld_base(expr, name, resolution, files) {
+        let section = if ld_lld {
+            match lld_base(expr, name, resolution, files) {
                 Base::Relative(global) => ScriptSection::RelativeTo(global),
                 Base::Absolute => ScriptSection::Absolute,
                 Base::Unknown => ScriptSection::Evaluated,
-            };
-            (sym_type.unwrap_or(STT_NOTYPE), section)
+            }
         } else {
-            // Every defined symbol the expression names, the assigned one
-            // aside (GNU ld reads that as the old value).
-            let mut named = Vec::new();
-            symbols_named(expr, &mut named);
-            let mut defined = named
-                .into_iter()
-                .filter(|target| *target != name)
-                .filter_map(symbol_type);
-            let sym_type = match (defined.next(), defined.next()) {
-                (Some(sym_type), None) => sym_type,
-                _ => STT_NOTYPE,
-            };
-            (sym_type, ScriptSection::Evaluated)
+            ScriptSection::Evaluated
         };
-        types.insert(name, sym_type);
+        let sym_type = types[index];
         if last[name] == index && (sym_type != STT_NOTYPE || section != ScriptSection::Evaluated) {
             symbols.push(ScriptSymbol {
                 global,
@@ -100,6 +69,99 @@ pub fn script_symbols(
     symbols.sort_unstable_by_key(|symbol| symbol.global);
     symbols.dedup_by_key(|symbol| symbol.global);
     symbols
+}
+
+#[derive(Clone, Copy)]
+enum TypeSource {
+    Value(u8),
+    Assignment(usize),
+    Visiting,
+}
+
+/// Types follow assignment dependencies, not text order: a forward TLS alias
+/// must already be TLS when its value is made relative to the TLS segment.
+/// Each node copies one type or supplies a constant. Resolve that graph once,
+/// iteratively, so long chains take linear work and no recursive stack.
+fn assignment_types(
+    assigned: &[(&str, &Expr)],
+    last: &FxHashMap<&str, usize>,
+    files: &[FileRef<'_>],
+    resolution: &Resolution<'_>,
+    ld_lld: bool,
+) -> Vec<u8> {
+    let mut previous = (assigned.len() != last.len()).then(FxHashMap::default);
+    let mut sources = Vec::with_capacity(assigned.len());
+    for (index, &(name, expr)) in assigned.iter().enumerate() {
+        let source = |name: &str| {
+            let global = resolution.lookup(name.as_bytes())?;
+            Some(match global.def {
+                Definition::Section(r) => {
+                    TypeSource::Value(files[r.file.index()].symbols[r.sym.index()].sym_type())
+                }
+                Definition::Dynamic { sym_type, .. } => TypeSource::Value(sym_type),
+                Definition::Common { .. } => TypeSource::Value(STT_OBJECT),
+                Definition::LinkerDefined => previous
+                    .as_ref()
+                    .and_then(|previous| previous.get(name))
+                    .or_else(|| last.get(name))
+                    .copied()
+                    .map_or(TypeSource::Value(STT_NOTYPE), TypeSource::Assignment),
+                Definition::Absolute(_) => TypeSource::Value(STT_NOTYPE),
+                _ => return None,
+            })
+        };
+        let kind = if ld_lld {
+            match expr {
+                Expr::Sym(target) => source(target),
+                _ => None,
+            }
+            .unwrap_or(TypeSource::Value(STT_NOTYPE))
+        } else {
+            let mut named = Vec::new();
+            symbols_named(expr, &mut named);
+            let mut defined = named.into_iter().filter_map(source);
+            match (defined.next(), defined.next()) {
+                (Some(source), None) => source,
+                // GNU retains a previously assigned type when a later
+                // assignment supplies no new source symbol (e.g. a number).
+                (None, None) => previous
+                    .as_ref()
+                    .and_then(|previous| previous.get(name))
+                    .copied()
+                    .map_or(TypeSource::Value(STT_NOTYPE), TypeSource::Assignment),
+                _ => TypeSource::Value(STT_NOTYPE),
+            }
+        };
+        sources.push(kind);
+        if let Some(previous) = &mut previous {
+            previous.insert(name, index);
+        }
+    }
+    let mut path = Vec::new();
+    for start in 0..sources.len() {
+        let mut at = start;
+        let value = loop {
+            match sources[at] {
+                TypeSource::Assignment(target) => {
+                    sources[at] = TypeSource::Visiting;
+                    path.push(at);
+                    at = target;
+                }
+                TypeSource::Value(value) => break value,
+                TypeSource::Visiting => break STT_NOTYPE,
+            }
+        };
+        for index in path.drain(..) {
+            sources[index] = TypeSource::Value(value);
+        }
+    }
+    sources
+        .into_iter()
+        .map(|source| match source {
+            TypeSource::Value(value) => value,
+            _ => unreachable!("every assignment type was settled"),
+        })
+        .collect()
 }
 
 /// Every symbol an expression names, each time it names it.

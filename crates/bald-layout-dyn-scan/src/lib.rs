@@ -19,6 +19,8 @@ use dispatch::scan_file;
 
 pub struct ScanPre {
     pub exports: Vec<GlobalId>,
+    /// Lookups in `export_candidate_names` order, when the export scan made them.
+    pub dso_name_globals: Vec<Option<GlobalId>>,
     /// Where `exports` turns to what only a shared library asked for.
     pub library_exports: usize,
     pub export_node: bald_version_script::ExportNodes,
@@ -97,6 +99,7 @@ pub struct ScanOptions<'a> {
 /// flags to the live-section relocation walk once placements exist.
 pub struct ScanPrepare {
     exports: Vec<GlobalId>,
+    dso_name_globals: Vec<Option<GlobalId>>,
     library_exports: usize,
     export_node: bald_version_script::ExportNodes,
     explicit_ver: FxHashMap<GlobalId, (Vec<u8>, bool)>,
@@ -248,6 +251,7 @@ pub fn scan_prepare(
     // export-dynamic Rust executable has hundreds of thousands of them.
     let has_excluded_lto = !excluded_lto_symbols.is_empty();
     let mut exports: Vec<GlobalId> = Vec::new();
+    let mut dso_name_globals = Vec::new();
     let mut export_node = bald_version_script::ExportNodes::default();
     // Symbols carrying an explicit `.symver` version: gidx -> (version, default).
     // Their versym comes from this version, not the version-script node.
@@ -524,9 +528,10 @@ pub fn scan_prepare(
                 .map(|name| resolution.lookup_idx(name))
                 .collect()
         };
-        for gidx in found.into_iter().flatten() {
+        for gidx in found.iter().copied().flatten() {
             consider(gidx);
         }
+        dso_name_globals = found;
     }
 
     let binding = bald_layout_dyn_common::binding::BindingPolicy {
@@ -540,8 +545,7 @@ pub fn scan_prepare(
         excluded_lto_symbols,
     };
     let preemptible = if binding.may_preempt() {
-        let classify =
-            |&gidx: &GlobalId| binding.preemptible_export(files, &resolution.globals[gidx.index()]);
+        let classify = |&gidx: &GlobalId| binding.preemptible_export(files, resolution, gidx);
         let indices: Vec<GlobalId> =
             if bald_performance_policy::symbols::PRODUCTION.parallel_export_filter(exports.len()) {
                 exports.par_iter().copied().filter(classify).collect()
@@ -580,6 +584,7 @@ pub fn scan_prepare(
     });
     Ok(ScanPrepare {
         exports,
+        dso_name_globals,
         library_exports,
         export_node,
         explicit_ver,
@@ -603,6 +608,7 @@ pub fn scan_pre(
     let pic = opts.pie || opts.prepare.shared;
     let ScanPrepare {
         exports,
+        dso_name_globals,
         library_exports,
         export_node,
         explicit_ver,
@@ -689,6 +695,7 @@ pub fn scan_pre(
 
     Ok(ScanPre {
         exports,
+        dso_name_globals,
         library_exports,
         export_node,
         explicit_ver,

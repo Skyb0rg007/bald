@@ -220,6 +220,7 @@ impl PatchSec {
 pub struct PatchFile {
     /// Composable facts derived before archive members are combined.
     pub facts: bald_elf_drift::Facts,
+    pub member_drifts: Option<Box<[bald_elf_drift::Member]>>,
     /// The current jump graph or its discovery gate changed.
     pub branches_changed: bool,
     pub path: String,
@@ -263,6 +264,43 @@ pub struct BuildIdDescriptor {
 
 const _: [(); std::mem::size_of::<(u64, u32)>()] = [(); std::mem::size_of::<BuildIdDescriptor>()];
 
+/// The DWARF sections `.gdb_index` is built from, without `.debug_`.
+const GDB_INDEX_SOURCES: [&[u8]; 8] = [
+    b"info",
+    b"abbrev",
+    b"ranges",
+    b"rnglists",
+    b"addr",
+    b"types",
+    b"gnu_pubnames",
+    b"gnu_pubtypes",
+];
+
+/// Output sections consumed by the DWARF address and public-name index.
+pub fn is_gdb_index_source(name: &[u8]) -> bool {
+    name.strip_prefix(b".debug_")
+        .or_else(|| name.strip_prefix(b".zdebug_"))
+        .is_some_and(|base| GDB_INDEX_SOURCES.contains(&base))
+}
+
+impl PatchFile {
+    /// Preserve file selectors and section ids for every changed archive member.
+    fn drifts(&self, matches: impl Fn(&str, &[u8], u64) -> bool) -> bool {
+        match self.member_drifts.as_deref() {
+            Some(members) => members.iter().any(|member| {
+                self.data.get(member.data.clone()).is_none_or(|data| {
+                    bald_elf_drift::matches(data, &member.sections, |name, flags| {
+                        matches(&member.path, name, flags)
+                    })
+                })
+            }),
+            None => bald_elf_drift::matches(&self.data, &self.drifted, |name, flags| {
+                matches(&self.path, name, flags)
+            }),
+        }
+    }
+}
+
 pub struct PatchPlan {
     /// Pre-transformation code bytes needed by relocation-window restoration.
     pub originals: Vec<FieldWrite>,
@@ -280,8 +318,8 @@ impl PatchPlan {
     /// Whether applying the plan would leave `.gdb_index` stale. A patch
     /// keeps layout and symbols, so with the index's source sections
     /// unchanged the output's index is still exact.
-    pub fn changes_gdb_index_sources(&self) -> bool {
-        self.files.iter().any(|file| file.facts.gdb_index())
+    pub fn changes_gdb_index_sources(&self, is_source: impl Fn(&str, &[u8], u64) -> bool) -> bool {
+        self.files.iter().any(|file| file.drifts(&is_source))
     }
 
     /// Whether the plan changes a DWARF section. Compressed output sections
@@ -855,6 +893,7 @@ pub fn build_patch_file(
     }
     Some(PatchFile {
         facts: bald_elf_drift::Facts::classify(&data, &drifted),
+        member_drifts: None,
         branches_changed: fp.branch_hash != pb.branch_hash,
         // The caller, which holds the blob, computes it (see
         // `bald_fast_relink_cache`'s `build_patch_file`).

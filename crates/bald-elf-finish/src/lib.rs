@@ -742,7 +742,7 @@ pub fn finish_link_expanded<'link>(
             opts.sections.compress_debug,
             &opts.sections.compress_sections,
             (
-                input_context.cache_read(),
+                input_context.cache_recorder(),
                 args.common.stats,
                 args.elf.linking.incremental,
             ),

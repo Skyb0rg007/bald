@@ -163,6 +163,16 @@ pub fn kept_twin(
     sym_idx: usize,
 ) -> Option<u64> {
     let section = obj.sym_real_section(sym_idx)?;
+    // Only non-allocated PROGBITS members can be twin-map keys. Cached
+    // flags reject code/metadata without fetching a full header, and avoid
+    // initializing a global map for a query that can never find an entry.
+    if obj
+        .sec_class
+        .get(section.index())
+        .is_some_and(|class| class.alloc() || !class.copied())
+    {
+        return None;
+    }
     let twins = layout.debug_twins.get_or_init(|| {
         let placements = layout.placements;
         bald_comdat_twins::twins(

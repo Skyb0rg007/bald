@@ -64,11 +64,15 @@ class DriftProofs(unittest.TestCase):
 .long 0
 .Lpubend:
 '''
+            if kind=='script-gdb':
+                debug=debug.replace('.debug_info,','.debug_custom_info,').replace('.debug_gnu_pubnames,','.debug_custom_pubs,')
+                (d/'map.ld').write_text('SECTIONS { .text 0x401000 : { *(.text) } .data 0x402000 : { *(.data) } .debug_abbrev 0 : { *(.debug_abbrev) } .debug_info 0 : { lib.a:a.o(.debug_custom_info) } .debug_gnu_pubnames 0 : { lib.a:a.o(.debug_custom_pubs) } }')
             flags=['--no-fork','--threads=1','--stats','--incremental','entry.o','lib.a']
             if kind in ['gdb','compressed','code-rule']:flags+=['--gdb-index'] if kind=='gdb' else ['--compress-debug-sections=zlib'] if kind=='compressed' else ['--compress-sections=.debug_info=zlib']
+            if kind=='script-gdb':flags+=['--gdb-index','-T','map.ld']
             if kind=='data-icf':flags+=['--icf=all']
             for step in range(3):
-                name=['original','modified','original'][step] if kind in ['gdb','compressed'] else 'original'
+                name=['original','modified','original'][step] if kind in ['gdb','compressed','script-gdb'] else 'original'
                 value=42+step if kind in ['data-icf','code-rule'] else 42
                 body='movl value(%rip),%eax\nret' if kind=='data-icf' else f'movl ${value},%eax\nret'
                 asm('a',f'.text\n.globl foo\n.type foo,@function\nfoo:{body}\n.Lfend:\n.size foo,.-foo\n.data\n.globl value\n.type value,@object\nvalue:.long {value}\n.size value,4\n'+debug.replace('NAMEHERE',name))
@@ -77,7 +81,7 @@ class DriftProofs(unittest.TestCase):
                 run([CONTROL,*flags,'-o','scratch/control'],True)
                 actual=subprocess.run([str(d/'out')]).returncode;expected=subprocess.run([str(d/'scratch/control')]).returncode
                 self.assertEqual(actual,expected);self.assertEqual(actual,value)
-                target='.gdb_index' if kind=='gdb' else '.debug_info'
+                target='.gdb_index' if kind in ['gdb','script-gdb'] else '.debug_info'
                 if kind=='compressed':
                     run(['llvm-objcopy','--decompress-debug-sections','out','actual.raw'])
                     run(['llvm-objcopy','--decompress-debug-sections','scratch/control','expected.raw'])
@@ -87,6 +91,7 @@ class DriftProofs(unittest.TestCase):
                 if step and kind in ['data-icf','code-rule']:self.assertIn('patch-link:',log,log)
                 self.assertIn('null-link:',run([BINARY,*flags,'-o','out']))
 
+    def test_archive_member_file_selectors_preserve_gdb_output_dependencies(self):self.exercise('script-gdb')
     def test_debug_changes_in_an_earlier_archive_member_rebuild_gdb_index(self):self.exercise('gdb')
     def test_debug_changes_in_an_earlier_archive_member_refresh_compressed_output(self):self.exercise('compressed')
     def test_allocated_archive_body_edits_leave_compression_rules_unchanged(self):self.exercise('code-rule')

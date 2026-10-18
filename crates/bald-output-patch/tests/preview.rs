@@ -31,6 +31,7 @@ fn image(big: bool, arm: bool) -> Vec<u8> {
 fn file(mode: PatchMode, size: u64) -> PatchFile {
     PatchFile {
         facts: Default::default(),
+        member_drifts: None,
         branches_changed: false,
         path: "edit.o".into(),
         data: (0..24).collect(),
