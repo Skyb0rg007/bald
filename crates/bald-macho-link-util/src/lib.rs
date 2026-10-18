@@ -200,7 +200,8 @@ pub fn collect_rebases(input: &RebaseInputs<'_>) -> Result<DataPointers> {
                             // An absolute value does not move with the image.
                             let symbol = &obj.symbols[symbol_id.index()];
                             if symbol.is_absolute()
-                                || (!symbol.is_defined_sect()
+                                || ((!symbol.is_defined_sect()
+                                    || (symbol.is_weak_def() && symbol.is_ext()))
                                     && matches!(globals.get(&name), Some(Def::Absolute { .. })))
                             {
                                 continue;

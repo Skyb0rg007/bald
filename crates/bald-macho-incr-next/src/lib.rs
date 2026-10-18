@@ -131,7 +131,7 @@ pub fn next_state(
                 name: spelled,
                 addr: symbol.n_value,
                 definer: changed[object_index].index as u32,
-                flags: flags | GlobalState::ABSOLUTE,
+                flags: (flags & !(GlobalState::WEAK | GlobalState::THUNK)) | GlobalState::ABSOLUTE,
             });
         }
     }
@@ -143,6 +143,8 @@ pub fn next_state(
         let mut flags = state
             .global(&spelled)
             .map_or(GlobalState::SEEN_OUTSIDE, |global| global.flags);
+        // Definition kinds are current facts, not persistent address proofs.
+        flags &= !(GlobalState::WEAK | GlobalState::ABSOLUTE);
         if mini.weak_defs.contains(&name) {
             flags |= GlobalState::WEAK;
         }

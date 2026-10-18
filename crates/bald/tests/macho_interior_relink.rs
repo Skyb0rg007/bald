@@ -170,16 +170,16 @@ impl Project {
         );
     }
 
-    fn full_matches(&self, pointer: bool, own: bool) {
+    fn matches_fresh(&self, pointer: bool, own: bool) {
         let (image, stats) = self.link(false);
-        assert!(
-            !stats.contains("patch-link"),
-            "unsafe incremental move: {stats}"
-        );
+        // Moving a body may pull its consumers into the patch. Check the
+        // relocated target rather than requiring a full-link strategy.
         self.verify(&image, pointer, own);
         let (fresh, _) = self.link(true);
+        self.verify(&fresh, pointer, own);
         assert!(
-            std::fs::read(image).unwrap() == std::fs::read(fresh).unwrap(),
+            stats.contains("patch-link")
+                || std::fs::read(image).unwrap() == std::fs::read(fresh).unwrap(),
             "full fallback differs from a fresh link: {stats}"
         );
     }
@@ -207,7 +207,7 @@ fn unchanged_displaced_references_prevent_entry_thunks() {
             let (image, _) = p.link(false);
             p.verify(&image, pointer, false);
             p.helper(true, None);
-            p.full_matches(pointer, false);
+            p.matches_fresh(pointer, false);
         });
     }
 }
@@ -227,7 +227,7 @@ fn adding_a_displaced_reference_to_an_existing_thunk_relinks() {
                 "ordinary entry reference: {stats}"
             );
             p.caller(8, pointer);
-            p.full_matches(pointer, false);
+            p.matches_fresh(pointer, false);
         });
     }
 }
@@ -248,7 +248,7 @@ fn offsets_added_by_a_patch_pin_the_body_in_later_patches() {
             );
             p.verify(&image, pointer, false);
             p.helper(true, None);
-            p.full_matches(pointer, false);
+            p.matches_fresh(pointer, false);
         });
     }
 }
@@ -261,7 +261,7 @@ fn new_own_displaced_references_prevent_entry_thunks() {
         p.caller(0, false);
         p.link(false);
         p.helper(true, Some(8));
-        p.full_matches(false, true);
+        p.matches_fresh(false, true);
     });
 }
 

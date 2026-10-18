@@ -71,6 +71,12 @@ fn states_round_trip_and_reject_truncation() {
         "adjacent same-owner cells share one run"
     );
     let bytes = state.encode();
+    let mut old_version = bytes.clone();
+    old_version[..8].copy_from_slice(b"BMOINC19");
+    let end = old_version.len() - 16;
+    let checksum = twox_hash::XxHash3_128::oneshot(&old_version[..end]);
+    old_version[end..].copy_from_slice(&checksum.to_le_bytes());
+    assert!(StateView::parse(&old_version).is_none());
     let view = StateView::parse(&bytes).unwrap();
     assert!(view.has_weak_dylib_exports);
     assert_eq!(view.optional_dylibs().collect::<Vec<_>>(), [1, 3]);
