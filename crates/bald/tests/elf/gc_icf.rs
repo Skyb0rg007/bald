@@ -1414,3 +1414,49 @@ int main(void) { char *s = strdup("hi"); printf("%s %d\n", s, calls > 0); return
         assert!(!line.contains(" ABS "), "{name} exported absolute: {line}");
     }
 }
+
+#[test]
+fn stats_separates_enabled_icf_without_changing_the_image() {
+    if !x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    t.compile(
+        "stats.s",
+        ".globl _start\n_start: mov $60,%eax\nmov $42,%edi\nsyscall\n\
+         .section .text.a,\"ax\"\n.globl a\n.type a,@function\na: ret\n\
+         .section .text.b,\"ax\"\n.globl b\n.type b,@function\nb: ret\n",
+        &[],
+    );
+    for (mode, enabled) in [("--icf=none", false), ("--icf=all", true)] {
+        let expected = link_image(&t, "plain", &[mode], &[("BALD_CACHE", "0")]);
+        let image = t.path("stats");
+        let result = Command::new(bald_executable())
+            .env("BALD_CACHE", "0")
+            .args([mode, "--stats", "-o"])
+            .arg(&image)
+            .args(&t.objects)
+            .output()
+            .unwrap();
+        assert!(result.status.success());
+        assert_eq!(std::fs::read(&image).unwrap(), expected);
+        assert_eq!(run(&image).status.code(), Some(42));
+        let stderr = String::from_utf8_lossy(&result.stderr);
+        let phases: Vec<_> = stderr
+            .lines()
+            .filter_map(|line| line.strip_prefix("bald: "))
+            .filter_map(|line| line.split_once(':').map(|(name, _)| name.trim()))
+            .collect();
+        let icf = phases.iter().position(|&name| name == "icf");
+        assert_eq!(icf.is_some(), enabled, "{stderr}");
+        if let Some(icf) = icf {
+            assert!(phases.iter().position(|&name| name == "gc").unwrap() < icf);
+            assert!(icf < phases.iter().position(|&name| name == "layout").unwrap());
+            sole_survivor(
+                &sym_addrs_opt(&image, &["a", "b"]),
+                &[0, 1],
+                "ICF did not fold",
+            );
+        }
+    }
+}
