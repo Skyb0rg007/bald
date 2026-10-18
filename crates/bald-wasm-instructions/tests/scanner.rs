@@ -1,4 +1,4 @@
-mod support;
+use bald_test_support_wasm_instructions as support;
 use bald_wasm_binary::binary::uint;
 #[test]
 fn opcode_catalogues_and_immediates_match_previous_walk() {

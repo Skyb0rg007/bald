@@ -199,7 +199,7 @@ def aa_control(report, workloads, bald, inputs, env, scratch, cap, save,
                         raise RuntimeError(f"A/A {workload} {arm} failed: {code} {err}")
                     times[arm].append(ms)
                     (root / f"{arm}.out").unlink()
-                if rounds >= 64 and (pair % 64 == 0 or pair == rounds):
+                if rounds >= 32 and (pair % 16 == 0 or pair == rounds):
                     print(f"A/A {workload}: completed {pair}/{rounds} fixed pairs", flush=True)
         finally:
             shutil.rmtree(root, ignore_errors=True)
@@ -293,6 +293,9 @@ def main():
     parser.add_argument("--aa-rounds", type=int, default=AA_ROUNDS,
                         help="fixed A/A control rounds, even and at least 8; choose before "
                              "measurement, never extend a failed control")
+    parser.add_argument("--fixed-rounds", type=int,
+                        help="predeclare an even sample count of at least 12, with no "
+                             "early stopping; default: 4/8-round looks and 12-round final")
     parser.add_argument("--resume", action="store_true",
                         help="retain complete cells in --json after verifying inputs and binaries")
     parser.add_argument("--suite", choices=SUITES, default="mold-readme")
@@ -322,6 +325,11 @@ def main():
         parser.error("discarding outputs requires selecting fresh cases only")
     if args.aa_rounds < AA_ROUNDS or args.aa_rounds % 2:
         parser.error("--aa-rounds must be even and at least 8")
+    if args.fixed_rounds is not None and (args.fixed_rounds < ROUNDS or args.fixed_rounds % 2):
+        parser.error("--fixed-rounds must be even and at least 12")
+    rounds = args.fixed_rounds or ROUNDS
+    interim_alpha = {} if args.fixed_rounds else INTERIM_ALPHA
+    final_alpha = 0.05 if args.fixed_rounds else FINAL_ALPHA
     if args.reference:
         reference_binary = str(args.reference.absolute())
     elif args.suite == "mold-readme":
@@ -391,11 +399,11 @@ def main():
         "inputs": str(inputs),
         "host": platform.uname()._asdict(),
         "host_controls": output_controls(args.output_root),
-        "rounds": ROUNDS,
+        "rounds": rounds,
         "aa_rounds": args.aa_rounds,
         # String keys, as the saved report reads back.
-        "interim_alpha": {str(look): alpha for look, alpha in INTERIM_ALPHA.items()},
-        "final_alpha": FINAL_ALPHA,
+        "interim_alpha": {str(look): alpha for look, alpha in interim_alpha.items()},
+        "final_alpha": final_alpha,
         "practical_margin": PRACTICAL_MARGIN,
         "estimand": ESTIMAND,
         "settle_s": args.settle,
@@ -626,7 +634,7 @@ def main():
                         warm = not ran_cases
                         ran_cases += 1
                         orders = [tuple(bins)] * warm + balanced_arm_orders(
-                            tuple(bins), ROUNDS, key
+                            tuple(bins), rounds, key
                         )
                         cell = {
                             "key": key,
@@ -735,13 +743,15 @@ def main():
                                 # second arm with extra cache/writeback pressure.
                                 if not reuse:
                                     output.unlink()
-                            if timed in INTERIM_ALPHA:
+                            if args.fixed_rounds and timed > 0 and timed % 8 == 0:
+                                print(f"{key}: completed {timed}/{rounds} fixed rounds", flush=True)
+                            if timed in interim_alpha:
                                 times = {
                                     arm: [s["ms"] for s in cell["samples"]
                                           if s["round"] >= 0 and s["arm"] == arm]
                                     for arm in bins
                                 }
-                                level = interim_level(INTERIM_ALPHA[timed])
+                                level = interim_level(interim_alpha[timed])
                                 decisive = all(
                                     verdict(paired_ratio(
                                         times["bald"], times[arm], level=level
@@ -781,7 +791,7 @@ def main():
                             if arm == "bald":
                                 continue
                             ratio = paired_ratio(
-                                values["bald"], values[arm], level=1 - FINAL_ALPHA
+                                values["bald"], values[arm], level=1 - final_alpha
                             )
                             qualified = not (
                                 cell["validation"]["bald"]["missing_exports"]

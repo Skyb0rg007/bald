@@ -83,53 +83,27 @@ pub fn code_fill(arch: Arch, dst: &mut [u8], at: u64) {
                 }
             }
         }
-        // SH's nop is 0x0009, and its instructions are two bytes wide.
-        Arch::Sh4 => {
-            let dst = unaligned_lead(dst, at, 2).1;
-            let (chunks, tail) = dst.as_chunks_mut::<2>();
-            tail.fill(0);
-            for c in chunks {
-                *c = [0x09, 0x00];
-            }
+        // Fixed halfword no-ops: SH, s390x `nopr`, and m68k.
+        Arch::Sh4 | Arch::Sh4Be | Arch::S390x | Arch::M68k => {
+            let nop = match arch {
+                Arch::Sh4 => [0x09, 0x00],
+                Arch::Sh4Be => [0x00, 0x09],
+                Arch::S390x => [0x07, 0x00],
+                Arch::M68k => [0x4e, 0x71],
+                _ => unreachable!(),
+            };
+            fill_instructions(dst, at, nop);
         }
-        Arch::Sh4Be => {
-            let dst = unaligned_lead(dst, at, 2).1;
-            let (chunks, tail) = dst.as_chunks_mut::<2>();
-            tail.fill(0);
-            for c in chunks {
-                *c = [0x00, 0x09];
-            }
-        }
-        // `nopr` (bcr 0,0): s390x instructions are halfword-aligned, and
-        // crti/crtn's `.init` and `.fini` pieces fall through the padding
-        // between them, which is why mold fills those with it too.
-        Arch::S390x => {
-            let dst = unaligned_lead(dst, at, 2).1;
-            let (chunks, tail) = dst.as_chunks_mut::<2>();
-            tail.fill(0);
-            for c in chunks {
-                *c = [0x07, 0x00];
-            }
-        }
-        // SPARC's big-endian `nop`.
-        Arch::Sparc64 => {
-            let dst = unaligned_lead(dst, at, 4).1;
-            let (chunks, tail) = dst.as_chunks_mut::<4>();
-            tail.fill(0);
-            for c in chunks {
-                *c = bald_elf_sparc64::NOP.to_be_bytes();
-            }
-        }
-        // m68k `nop`, big-endian; instructions are whole halfwords.
-        Arch::M68k => {
-            let dst = unaligned_lead(dst, at, 2).1;
-            let (chunks, tail) = dst.as_chunks_mut::<2>();
-            tail.fill(0);
-            for c in chunks {
-                *c = [0x4e, 0x71];
-            }
-        }
+        Arch::Sparc64 => fill_instructions(dst, at, bald_elf_sparc64::NOP.to_be_bytes()),
     }
+}
+
+/// Zero partial instructions and repeat whole fixed-width no-ops.
+fn fill_instructions<const N: usize>(dst: &mut [u8], at: u64, nop: [u8; N]) {
+    let dst = unaligned_lead(dst, at, N as u64).1;
+    let (chunks, tail) = dst.as_chunks_mut::<N>();
+    tail.fill(0);
+    chunks.fill(nop);
 }
 
 /// Split off and zero the bytes of `dst` (at `at`) before the first

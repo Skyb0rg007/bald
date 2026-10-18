@@ -805,15 +805,3 @@ fn compile_transplant(
         bytes,
     })
 }
-
-#[cfg(test)]
-#[path = "../tests/unit/section_table.rs"]
-mod section_table_tests;
-
-#[cfg(test)]
-#[path = "../tests/unit/code_repairs.rs"]
-mod code_repairs_tests;
-
-#[cfg(test)]
-#[path = "../tests/unit/same_size.rs"]
-mod same_size_tests;

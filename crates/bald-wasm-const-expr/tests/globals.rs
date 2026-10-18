@@ -1,5 +1,4 @@
-#[path = "support/global.rs"]
-mod previous;
+use bald_test_support_wasm_const_expr::global as previous;
 use bald_wasm_binary::binary::Reader;
 use bald_wasm_const_expr::global;
 

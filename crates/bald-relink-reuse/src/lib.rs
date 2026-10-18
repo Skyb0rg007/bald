@@ -158,6 +158,24 @@ impl Session {
         self.keep(key, Payload::Shared(bytes.clone()));
         Ok(bytes)
     }
+    /// Reuse a single fixed-width analysis word, rebuilding malformed records.
+    pub fn cached_word(
+        &self,
+        phase: &'static str,
+        key: [u8; 16],
+        build: impl FnOnce() -> u64,
+    ) -> u64 {
+        if let Some(bytes) = self.probe_plan(phase, key)
+            && let Ok(word) = <[u8; 8]>::try_from(bytes.as_ref())
+        {
+            let value = u64::from_le_bytes(word);
+            self.accept_plan(phase, key, bytes);
+            return value;
+        }
+        let value = build();
+        self.record(key, &value.to_le_bytes());
+        value
+    }
     pub fn probe_plan(&self, phase: &'static str, key: [u8; 16]) -> Option<Arc<[u8]>> {
         self.planning
             .lock()

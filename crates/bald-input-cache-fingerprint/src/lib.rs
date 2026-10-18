@@ -844,5 +844,4 @@ pub fn decode_patch_blob(blob: &[u8]) -> Option<PatchBlobView<'_>> {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/fingerprint.rs"]
 mod tests;

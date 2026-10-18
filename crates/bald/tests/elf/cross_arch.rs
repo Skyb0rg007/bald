@@ -237,9 +237,11 @@ fn data_pointers_in_writable_data_are_bound_by_name() {
     if !x86_64_host() {
         return;
     }
+    // Some x86-64 kernels cannot execute i386 code even with multilib installed.
+    let i386_qemu = std::env::var("BALD_TEST_I386_QEMU").unwrap_or_default();
     let targets: [(&[&str], &str, &str); 7] = [
         (&["gcc"], "", ""),
-        (&["gcc", "-m32"], "", ""),
+        (&["gcc", "-m32"], i386_qemu.as_str(), ""),
         (&["aarch64-linux-gnu-gcc"], AARCH64[1], AARCH64[2]),
         (&["riscv64-linux-gnu-gcc"], RISCV64[1], RISCV64[2]),
         (&["arm-linux-gnueabihf-gcc"], ARM[1], ARM[2]),
@@ -274,17 +276,7 @@ fn data_pointers_in_writable_data_are_bound_by_name() {
         build(&["-O1", "-fPIC", "-shared", "lib.c", "-o", "libpd.so"]);
         for flags in [["-no-pie", "-fno-pie"], ["-pie", "-fPIE"]] {
             build(&[flags[0], flags[1], "-O1", "m.c", "-L.", "-lpd", "-o", "m"]);
-            let mut command = if qemu.is_empty() {
-                std::process::Command::new(t.path("m"))
-            } else {
-                let mut command = std::process::Command::new(qemu);
-                command.env("QEMU_LD_PREFIX", sysroot).arg(t.path("m"));
-                command
-            };
-            let out = command
-                .env("LD_LIBRARY_PATH", t.dir.path())
-                .output()
-                .unwrap();
+            let out = run_cross(&t, qemu, sysroot);
             assert_eq!(
                 String::from_utf8_lossy(&out.stdout),
                 "42 1 5 7\n",
@@ -378,11 +370,7 @@ fn weak_undefined_words_are_bound_at_run_time() {
             continue;
         }
         let t = TestDir::new();
-        let build = |args: &[&str]| {
-            let mut command = driver(&t, cc);
-            command.current_dir(t.dir.path()).args(args);
-            output_ok(&mut command, &format!("{cc} {args:?}"));
-        };
+        let build = |args: &[&str]| build_cross(&t, cc, args);
         write_file(
             &t,
             "hook.c",
@@ -441,11 +429,7 @@ fn called_and_got_addressed_imports_stay_the_librarys_in_a_pie() {
             continue;
         }
         let t = TestDir::new();
-        let build = |args: &[&str]| {
-            let mut command = driver(&t, cc);
-            command.current_dir(t.dir.path()).args(args);
-            output_ok(&mut command, &format!("{cc} {args:?}"));
-        };
+        let build = |args: &[&str]| build_cross(&t, cc, args);
         write_file(
             &t,
             "l.c",
@@ -467,17 +451,7 @@ fn called_and_got_addressed_imports_stay_the_librarys_in_a_pie() {
             "libl.so",
         ]);
         build(&["-O1", "-fPIE", "-pie", "m.c", "-L.", "-ll", "-o", "m"]);
-        let mut command = if qemu.is_empty() {
-            std::process::Command::new(t.path("m"))
-        } else {
-            let mut command = std::process::Command::new(qemu);
-            command.env("QEMU_LD_PREFIX", sysroot).arg(t.path("m"));
-            command
-        };
-        let out = command
-            .env("LD_LIBRARY_PATH", t.dir.path())
-            .output()
-            .unwrap();
+        let out = run_cross(&t, qemu, sysroot);
         assert_eq!(
             String::from_utf8_lossy(&out.stdout),
             "1 1\n",
@@ -485,4 +459,24 @@ fn called_and_got_addressed_imports_stay_the_librarys_in_a_pie() {
             String::from_utf8_lossy(&out.stderr)
         );
     }
+}
+
+fn run_cross(t: &TestDir, qemu: &str, sysroot: &str) -> std::process::Output {
+    let mut command = if qemu.is_empty() {
+        std::process::Command::new(t.path("m"))
+    } else {
+        let mut command = std::process::Command::new(qemu);
+        command.env("QEMU_LD_PREFIX", sysroot).arg(t.path("m"));
+        command
+    };
+    command
+        .env("LD_LIBRARY_PATH", t.dir.path())
+        .output()
+        .unwrap()
+}
+fn build_cross(t: &TestDir, cc: &str, args: &[&str]) {
+    output_ok(
+        driver(t, cc).current_dir(t.dir.path()).args(args),
+        &format!("{cc} {args:?}"),
+    );
 }

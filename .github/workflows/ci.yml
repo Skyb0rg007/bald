@@ -11,6 +11,25 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  duplicates:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24.19.0'
+      - name: Install pinned clone detector
+        run: npm ci --prefix scripts --ignore-scripts --no-audit --no-fund
+      - name: Check detector behavior and report stability
+        run: python3 scripts/test-check-duplicates.py
+      - name: Report copied and near-duplicated code
+        run: python3 scripts/check-duplicates.py
+      - uses: actions/upload-artifact@v7
+        with:
+          name: duplicate-code
+          path: target/duplicate-code/
+
   check:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -30,6 +49,10 @@ jobs:
         run: uv run --managed-python --script scripts/check-crate-size.py
       - name: Wildcard imports
         run: uv run --managed-python --script scripts/check-wildcard-imports.py
+      - name: Rust path attributes
+        run: |
+          uv run --managed-python --script scripts/test-check-path-attributes.py
+          uv run --managed-python --script scripts/check-path-attributes.py
       - name: Format
         run: |
           cargo fmt --all -- --check

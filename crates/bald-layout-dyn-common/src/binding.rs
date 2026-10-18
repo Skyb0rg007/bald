@@ -50,11 +50,13 @@ impl<'a> BindingPolicy<'a> {
 
     /// Classify a symbol already selected for the output's export table.
     pub fn preemptible_export(&self, files: &[FileRef], global: &Global<'_>) -> bool {
+        // Protection applies to every definition, including COMMON whose
+        // storage has not yet been assigned to an input section.
+        if global.visibility() == 3 {
+            return false;
+        }
         let symbol = match global.def {
             Definition::Section(reference) => {
-                if global.visibility() == 3 {
-                    return false; // Protected definitions bind within the module.
-                }
                 Some(&files[reference.file.index()].symbols[reference.sym.index()])
             }
             _ => None,
@@ -86,10 +88,12 @@ impl<'a> BindingPolicy<'a> {
         {
             return true;
         }
+        // A --defsym alias of a weak body is emitted GLOBAL; its binding
+        // policy must use that strength too, rather than the input body's.
         if matches!(
             self.bsymbolic,
             Bsymbolic::NonWeak | Bsymbolic::NonWeakFunctions
-        ) && symbol.is_some_and(|symbol| symbol.binding() == STB_WEAK)
+        ) && symbol.is_some_and(|symbol| global.defined_info(symbol.st_info) >> 4 == STB_WEAK)
         {
             return true;
         }

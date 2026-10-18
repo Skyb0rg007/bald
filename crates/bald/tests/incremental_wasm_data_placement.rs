@@ -1,16 +1,8 @@
 //! Data edits must revalidate pooling, zero-fill and generated metadata.
+use bald_test_support_incremental::{cache, checked};
 use std::path::Path;
 use std::process::Command;
 
-fn checked(command: &mut Command) -> String {
-    let output = command.env("DEBUGINFOD_URLS", "").output().unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    String::from_utf8(output.stderr).unwrap()
-}
 fn compile(dir: &Path, wide: bool, stem: &str, source: &str) {
     std::fs::write(dir.join(format!("{stem}.c")), source).unwrap();
     checked(Command::new("clang").current_dir(dir).args([
@@ -42,14 +34,7 @@ fn link(dir: &Path, shared: bool, fresh: bool, extra: &[&str]) -> String {
             if fresh { "scratch/out" } else { "out" },
         ])
         .args(extra)
-        .env(
-            "BALD_CACHE",
-            if fresh {
-                "0".into()
-            } else {
-                dir.join("cache").into_os_string()
-            },
-        );
+        .env("BALD_CACHE", cache(dir, fresh));
     if shared {
         command.args(["--shared-memory", "--max-memory=131072"]);
     }
@@ -135,16 +120,20 @@ fn module_name_cache_distinguishes_default_and_explicit_empty_names() {
     }
 }
 
-fn bss(wide: bool, shared: bool, extra: &[&str], relocated: bool) {
-    let temp = tempfile::tempdir().unwrap();
-    let dir = temp.path();
-    std::fs::create_dir(dir.join("scratch")).unwrap();
+fn bss_fixture(wide: bool) -> tempfile::TempDir {
+    let temp = bald_test_support_incremental::fixture();
     compile(
-        dir,
+        temp.path(),
         wide,
         "fixed",
         "extern int value; int a(void){return value;} int b(void){return value;}",
     );
+    temp
+}
+
+fn bss(wide: bool, shared: bool, extra: &[&str], relocated: bool) {
+    let temp = bss_fixture(wide);
+    let dir = temp.path();
     for (step, value) in [7, 9, 0, 11, 0].into_iter().enumerate() {
         std::fs::write(dir.join("edit.s"), format!(
             ".section .data.target,\"\",@\n.type target,@object\ntarget: .int32 42\n.size target,4\n.section .bss.value,\"\",@\n.p2align 2\n.globl value\n.type value,@object\nvalue: {}.int32 {value}\n.size value,4\n",
@@ -188,4 +177,40 @@ fn zero_fill_transitions_refresh_segments_and_initializers() {
 fn bss_zero_checks_observe_retained_relocation_values() {
     bss(false, true, &[], true);
     bss(false, false, &[], true);
+}
+
+#[test]
+fn imported_bss_initializers_follow_raw_zero_transitions() {
+    for wide in [false, true] {
+        let temp = bss_fixture(wide);
+        let dir = temp.path();
+        for (step, value) in [7, 9, 0, 11, 0].into_iter().enumerate() {
+            // The relocation's applied address is nonzero even when every raw
+            // byte becomes zero. Imported-memory initializer planning reads raw bytes.
+            std::fs::write(dir.join("edit.s"), format!(
+                ".section .data.target,\"\",@\n.type target,@object\ntarget: .int32 42\n.size target,4\n.section .bss.value,\"\",@\n.p2align 2\n.globl value\n.type value,@object\nvalue: .int32 target\n.int32 {value}\n.size value,8\n"
+            )).unwrap();
+            checked(Command::new("clang").current_dir(dir).args([
+                "-target",
+                if wide { "wasm64" } else { "wasm32" },
+                "-matomics",
+                "-mbulk-memory",
+                "-c",
+                "edit.s",
+                "-o",
+                "edit.o",
+            ]));
+            let log = link(dir, false, false, &["--import-memory"]);
+            link(dir, false, true, &["--import-memory"]);
+            assert!(
+                std::fs::read(dir.join("out")).unwrap()
+                    == std::fs::read(dir.join("scratch/out")).unwrap(),
+                "wide={wide}, value={value}: {log}"
+            );
+            if step == 1 {
+                assert!(log.contains("patch-link:"), "{log}");
+            }
+            assert!(link(dir, false, false, &["--import-memory"]).contains("null-link"));
+        }
+    }
 }

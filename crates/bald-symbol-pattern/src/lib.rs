@@ -1,6 +1,8 @@
 //! Shell-style symbol-name patterns, as version scripts, dynamic lists and
 //! linker scripts spell them: `*`, `?` and `[...]` classes.
 
+pub mod set;
+
 /// A symbol-name pattern from a `global:`/`local:` list.
 #[derive(Debug, Clone)]
 pub enum Pattern {

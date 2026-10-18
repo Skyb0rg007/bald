@@ -69,9 +69,8 @@ fn rows<const N: usize, const WIDE: bool, const VALUES: bool>(
 }
 pub fn decode(bytes: &[u8]) -> Option<Vec<Member>> {
     let mut c = Cursor::new(bytes.strip_prefix(b"BENDMR03")?);
-    let mut members = Vec::new();
-    for _ in 0..c.count(25)? {
-        let name = std::str::from_utf8(c.blob()?).ok()?.to_owned();
+    let members = c.list(25, |c| {
+        let name = c.string()?;
         let count = c.num()?;
         let flags = c.array::<1>()?[0];
         if flags & !3 != 0 {
@@ -111,7 +110,7 @@ pub fn decode(bytes: &[u8]) -> Option<Vec<Member>> {
         {
             return None;
         }
-        members.push(Member { name, heads });
-    }
+        Some(Member { name, heads })
+    })?;
     c.is_done().then_some(members)
 }

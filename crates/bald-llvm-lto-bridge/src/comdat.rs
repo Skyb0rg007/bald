@@ -67,5 +67,4 @@ pub(crate) unsafe extern "C" fn rewrite(
 }
 
 #[cfg(test)]
-#[path = "../tests/support/comdat.rs"]
 mod tests;

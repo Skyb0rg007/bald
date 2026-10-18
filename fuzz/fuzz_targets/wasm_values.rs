@@ -1,6 +1,5 @@
 #![no_main]
-#[path = "../../crates/bald-wasm-value-types/tests/support/mod.rs"]
-mod previous;
+use bald_test_support_wasm_value_types as previous;
 use bald_wasm_binary::binary::Reader;
 use libfuzzer_sys::fuzz_target;
 

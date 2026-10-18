@@ -20,3 +20,22 @@ pub fn bald_executable() -> PathBuf {
         .expect("integration-test executable lives in target/<profile>/deps");
     profile_dir.join(format!("bald{}", std::env::consts::EXE_SUFFIX))
 }
+pub mod bytes;
+
+pub fn wait_child(
+    child: &mut std::process::Child,
+    timeout: std::time::Duration,
+) -> Option<std::process::ExitStatus> {
+    let deadline = std::time::Instant::now() + timeout;
+    loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            return Some(status);
+        }
+        if std::time::Instant::now() > deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            return None;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+}

@@ -1,0 +1,252 @@
+use bald_input_cache_patch::{
+    BuildIdDescriptor, FieldWrite, PatchFile, PatchMode, PatchPlan, PatchReloc, PatchSec,
+    RelocTransplant,
+};
+use bald_output_patch_validate::{ValidatedPatchOperation, validate_patch_plan};
+
+fn image(big: bool) -> Vec<u8> {
+    let mut bytes = vec![0; 0x220];
+    bytes[..7].copy_from_slice(&[0x7f, b'E', b'L', b'F', 2, if big { 2 } else { 1 }, 1]);
+    let mut put = |at, width, value| {
+        bald_test_support_base::bytes::write_word(&mut bytes, at, width, value, big)
+    };
+    put(18, 2, if big { 183 } else { 62 });
+    put(40, 8, 64);
+    put(58, 2, 64);
+    put(60, 2, 2);
+    put(128 + 4, 4, 1);
+    put(128 + 8, 8, 6);
+    put(128 + 24, 8, 0x200);
+    put(128 + 32, 8, 0x20);
+    bytes
+}
+
+fn empty_plan() -> PatchPlan {
+    PatchPlan {
+        repairs: Vec::new(),
+        originals: Vec::new(),
+        code_rewrites: Vec::new(),
+        files: Vec::new(),
+        build_id: None,
+    }
+}
+
+fn transplant(map: &[u8], originals: &[FieldWrite], reloc: PatchReloc) -> Vec<u8> {
+    let mut map = map.to_vec();
+    // Resize patches require a named .text slot, as a real incremental output has.
+    let names = b"\0.text\0.shstrtab\0";
+    let names_offset = map.len();
+    map.extend(names);
+    let big = map[5] == 2;
+    let mut put = |at, width, value| {
+        bald_test_support_base::bytes::write_word(&mut map, at, width, value, big)
+    };
+    put(60, 2, 3);
+    put(62, 2, 2);
+    put(128, 4, 1);
+    put(192, 4, 7);
+    put(196, 4, 3);
+    put(192 + 24, 8, names_offset as u64);
+    put(192 + 32, 8, names.len() as u64);
+    let mut plan = empty_plan();
+    plan.originals = originals.to_vec();
+    plan.files.push(PatchFile {
+        branches_changed: false,
+        path: "input.o".into(),
+        data: vec![0; 16],
+        input_size: 16,
+        secs: vec![PatchSec {
+            out_off: Some(0x200),
+            size: 32,
+            src_off: 0,
+            mode: PatchMode::Resize {
+                new_size: 16,
+                slot: 32,
+                transplants: vec![RelocTransplant {
+                    old_offset: 0,
+                    new_offset: 8,
+                    reloc,
+                }],
+                snapshot_file_off: 0,
+                new_rela: Vec::new(),
+            },
+            sechash_field_off: None,
+            new_sechash: 0,
+            winhash_field_off: None,
+            new_winhash: 0,
+        }],
+        drifted: Vec::new(),
+        symsize_commits: Vec::new(),
+        note_size_off: 0,
+        note_mtime_off: 0,
+        note_chash_off: 0,
+        entry_mtime_off: 0,
+        new_chash: 0,
+        new_patch_check: 0,
+        additional_checks: Vec::new(),
+        verified_time: None,
+    });
+    let (operations, _) = validate_patch_plan(&map, &plan).unwrap().into_parts();
+    operations
+        .iter()
+        .find_map(|operation| match operation {
+            ValidatedPatchOperation::Resize(patch) => Some(patch.writes()[0].bytes().to_vec()),
+            _ => None,
+        })
+        .expect("missing resize operation")
+}
+
+#[test]
+fn moved_fields_read_original_landing_pads_including_adjacent_bytes() {
+    for big in [false, true] {
+        let mut map = image(big);
+        let raw = if big {
+            [0x5f, 0x24, 0x03, 0xd5, 0x11, 0x22, 0x33, 0x44]
+        } else {
+            [0xf3, 0x0f, 0x1e, 0xfa, 0x44, 0x33, 0x22, 0x11]
+        };
+        map[0x200..0x208].copy_from_slice(&raw);
+        map[0x200..0x204].copy_from_slice(if big {
+            &[0x1f, 0x20, 0x03, 0xd5]
+        } else {
+            &[0x0f, 0x1f, 0x40, 0]
+        });
+        let original = FieldWrite {
+            output_offset: 0x200,
+            value: u64::from(u32::from_le_bytes(raw[..4].try_into().unwrap())),
+            width: 4,
+        };
+        let copied = transplant(&map, &[original], PatchReloc::Abs(8));
+        assert_eq!(copied.as_slice(), raw);
+        let moved = transplant(&map, &[original], PatchReloc::Pc(8));
+        let value = if big {
+            i64::from_be_bytes(raw)
+        } else {
+            i64::from_le_bytes(raw)
+        }
+        .wrapping_sub(8);
+        assert_eq!(
+            moved.as_slice(),
+            if big {
+                value.to_be_bytes()
+            } else {
+                value.to_le_bytes()
+            }
+        );
+        assert_ne!(transplant(&map, &[], PatchReloc::Abs(8)), raw);
+    }
+}
+
+#[test]
+fn original_and_final_writes_are_ordered_and_build_id_never_overlaps() {
+    let map = image(false);
+    let mut plan = PatchPlan {
+        repairs: Vec::new(),
+        originals: vec![FieldWrite {
+            output_offset: 0x200,
+            value: 0xfa1e0ff3,
+            width: 4,
+        }],
+        code_rewrites: vec![std::sync::Arc::new(bald_code_rewrite::LandingPads {
+            sites: vec![(0x200, true)],
+            kind: bald_code_rewrite::Kind::X64,
+            observed: std::sync::OnceLock::new(),
+        })],
+        files: Vec::new(),
+        build_id: None,
+    };
+    let (operations, _) = validate_patch_plan(&map, &plan).unwrap().into_parts();
+    assert_eq!(operations.len(), 2);
+    let ValidatedPatchOperation::FieldWrite(write) = &operations[0] else {
+        panic!("missing original")
+    };
+    assert_eq!(write.bytes(), [0xf3, 0x0f, 0x1e, 0xfa]);
+    assert!(matches!(
+        operations[1],
+        ValidatedPatchOperation::CodeRewrites(_)
+    ));
+    plan.build_id = Some(BuildIdDescriptor {
+        output_offset: 0x202,
+        len: 4,
+    });
+    assert!(validate_patch_plan(&map, &plan).is_err());
+}
+
+#[test]
+fn untrusted_repairs_cannot_overlap_or_leave_executable_sections() {
+    let map = image(false);
+    for writes in [
+        vec![FieldWrite {
+            output_offset: 0x100,
+            value: 0,
+            width: 4,
+        }],
+        vec![FieldWrite {
+            output_offset: 0x21e,
+            value: 0,
+            width: 4,
+        }],
+        vec![FieldWrite {
+            output_offset: 0x200,
+            value: 0,
+            width: 9,
+        }],
+        vec![FieldWrite {
+            output_offset: 0x200,
+            value: 0,
+            width: 0,
+        }],
+        vec![
+            FieldWrite {
+                output_offset: 0x200,
+                value: 0,
+                width: 4,
+            },
+            FieldWrite {
+                output_offset: 0x203,
+                value: 0,
+                width: 4,
+            },
+        ],
+    ] {
+        let plan = PatchPlan {
+            repairs: writes,
+            ..empty_plan()
+        };
+        assert!(validate_patch_plan(&map, &plan).is_err());
+    }
+}
+
+#[test]
+fn instruction_repairs_cannot_overwrite_any_byte_of_a_loader_field() {
+    let mut map = image(false);
+    map.resize(0x300, 0);
+    let mut put = |at: usize, value: u64| map[at..at + 8].copy_from_slice(&value.to_le_bytes());
+    put(144, 0x400200); // code's virtual address
+    put(192 + 4, 6); // SHT_DYNAMIC; the high flags bytes are set separately
+    put(192 + 8, 2);
+    put(192 + 24, 0x280);
+    put(192 + 32, 32);
+    put(256 + 4, 4);
+    put(256 + 8, 2);
+    put(256 + 24, 0x2a0);
+    put(256 + 32, 24);
+    put(0x280, 22); // DT_TEXTREL
+    put(0x2a0, 0x400200); // the loader's eight-byte field starts before the repair
+    put(0x2a8, 8); // R_X86_64_RELATIVE
+    map[60..62].copy_from_slice(&4u16.to_le_bytes());
+    let mut plan = PatchPlan {
+        originals: Vec::new(),
+        repairs: vec![FieldWrite {
+            output_offset: 0x204,
+            value: 0x14000000,
+            width: 4,
+        }],
+        code_rewrites: Vec::new(),
+        files: Vec::new(),
+        build_id: None,
+    };
+    assert!(validate_patch_plan(&map, &plan).is_err());
+    plan.repairs[0].output_offset = 0x210;
+    assert!(validate_patch_plan(&map, &plan).is_ok());
+}

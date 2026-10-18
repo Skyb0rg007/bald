@@ -90,9 +90,8 @@ impl Format for Macho {
         if let Some(names) = spec.ordered_functions() {
             let text: String = names.iter().map(|n| format!("_{n}\n")).collect();
             let path = spec.aux.join("order.txt");
-            if std::fs::read_to_string(&path).ok() != Some(text.clone()) {
-                std::fs::write(path, text).map_err(|e| e.to_string())?;
-            }
+            bald_test_support_base::fs::write_if_changed(&path, &text)
+                .map_err(|e| e.to_string())?;
         }
         Ok(())
     }

@@ -272,9 +272,8 @@ impl Format for Pe {
         if let Some(names) = spec.ordered_functions() {
             let path = spec.aux.join("order.txt");
             let text = names.join("\n") + "\n";
-            if std::fs::read_to_string(&path).ok() != Some(text.clone()) {
-                std::fs::write(path, text).map_err(|e| e.to_string())?;
-            }
+            bald_test_support_base::fs::write_if_changed(&path, &text)
+                .map_err(|e| e.to_string())?;
         }
         Ok(())
     }

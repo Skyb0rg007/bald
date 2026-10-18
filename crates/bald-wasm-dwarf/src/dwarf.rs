@@ -43,6 +43,20 @@ impl SegmentLimits {
         Ok(limits)
     }
 
+    /// Assign passive element IDs in the same width-preserving order for
+    /// both relocatable and final output.
+    pub fn assign_elements<T>(
+        &self,
+        elements: &mut [(usize, usize, T)],
+    ) -> HashMap<(usize, usize), u32> {
+        order_segments(elements, |&(oi, ei, _)| self.element(&(oi, ei)));
+        elements
+            .iter()
+            .enumerate()
+            .map(|(index, &(oi, ei, _))| ((oi, ei), index as u32))
+            .collect()
+    }
+
     pub fn data(&self, key: &(usize, usize)) -> u32 {
         self.data.get(key).copied().unwrap_or(u32::MAX)
     }

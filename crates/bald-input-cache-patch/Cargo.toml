@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-input-patch-spans = { path = "../bald-input-patch-spans" }
 bald-code-rewrite = { path = "../bald-code-rewrite" }
 bald-input-name = { path = "../bald-input-name" }
 bald-input-fingerprint = { path = "../bald-input-fingerprint" }

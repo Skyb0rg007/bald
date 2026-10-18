@@ -1,10 +1,8 @@
 use bald_macho_ids::{AtomId, InputSectionId, InputSymbolId, ObjectId, SymbolId};
 use bald_macho_input::{MachoObject, MachoSection};
 use bald_macho_names::ObjectNames;
-use bald_macho_types::{
-    ARM64_RELOC_ADDEND, ARM64_RELOC_SUBTRACTOR, ARM64_RELOC_UNSIGNED, CPU_TYPE_X86_64,
-    RelocationInfo, X86_64_RELOC_SUBTRACTOR,
-};
+use bald_macho_types::{ARM64_RELOC_ADDEND, ARM64_RELOC_UNSIGNED, CPU_TYPE_X86_64, RelocationInfo};
+use bald_macho_unwind_graph::subtractor_type;
 use bald_ragged_table::RaggedTable;
 
 use crate::unwind;
@@ -266,14 +264,6 @@ fn add_named_target(
     }
     let name = object_names.get(InputSymbolId::new(object_id, symbol_id));
     definitions.take_into(name.index(), dependencies);
-}
-
-pub fn subtractor_type(object: &MachoObject) -> u8 {
-    if object.cputype == CPU_TYPE_X86_64 {
-        X86_64_RELOC_SUBTRACTOR
-    } else {
-        ARM64_RELOC_SUBTRACTOR
-    }
 }
 
 #[cfg(test)]

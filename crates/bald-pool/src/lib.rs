@@ -180,6 +180,9 @@ pub fn prefer_output_placement(input_bytes: u64, inputs: usize, output: &std::pa
     if inputs >= 16_384 && input_bytes >= 1 << 30 {
         TopologySnapshot::welcome_efficiency_cores();
     }
+    if compact_smt_workers(input_bytes).is_some() {
+        return;
+    }
     let Some(route) = PRODUCTION.input_placement(input_bytes) else {
         return;
     };
@@ -311,7 +314,33 @@ pub fn full_input_single_workers(
     }
     let bytes = bytes?;
     PRODUCTION.full_input_single_pool(bytes, inputs, usize::MAX)?;
-    PRODUCTION.full_input_single_pool(bytes, inputs, TopologySnapshot::current().physical_cores())
+    compact_smt_workers(bytes).or_else(|| {
+        PRODUCTION.full_input_single_pool(
+            bytes,
+            inputs,
+            TopologySnapshot::current().physical_cores(),
+        )
+    })
+}
+
+// Keep one worker per physical core without removing its SMT sibling from
+// the scheduler's choices. Large links on a 16-core SMT host repay that
+// flexibility; forcing the first sibling of every core slows their front end.
+fn compact_smt_workers(bytes: u64) -> Option<usize> {
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    if bytes >= 2 << 30 {
+        let topology = TopologySnapshot::current();
+        if topology.logical_cpus() == 32
+            && topology.logical_per_core() == 2
+            && bald_pool_topology::affinity_topology() == Some((32, 16))
+            && topology.performance_cores().is_none()
+            && !bald_pool_topology::linux_hybrid_host()
+        {
+            return Some(16);
+        }
+    }
+    let _ = bytes;
+    None
 }
 
 /// Keep the established rewrite width; narrow only a priced fresh ARM link.
@@ -680,15 +709,17 @@ mod tests {
     fn full_input_single_pool_preserves_user_worker_choices() {
         let automatic = bald_env::WorkerConfig::default();
         for requested in [0, 1, 4, 16, 32, 96] {
-            assert_eq!(
-                super::full_input_single_workers(
-                    automatic,
-                    Some(requested),
-                    Some(768 << 20),
-                    1_000,
-                ),
-                None
-            );
+            for bytes in [768 << 20, 2 << 30, 8 << 30] {
+                assert_eq!(
+                    super::full_input_single_workers(
+                        automatic,
+                        Some(requested),
+                        Some(bytes),
+                        1_000
+                    ),
+                    None
+                );
+            }
         }
         assert_eq!(
             super::full_input_single_workers(automatic, None, None, 1_000),

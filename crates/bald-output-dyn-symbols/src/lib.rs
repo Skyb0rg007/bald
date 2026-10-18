@@ -266,10 +266,11 @@ pub fn write_symbols<'link>(
                 {
                     info = (info & 0xf0) | STT_FUNC;
                 }
-                // A --defsym alias is a symbol of its own: size 0, as in
-                // ld.bfd and lld.
+                // An alias is its own GLOBAL, zero-sized symbol. Inheriting
+                // UNIQUE would coalesce unrelated RTLD_LOCAL plugin groups.
                 if resolution.is_defsym_alias(gidx) {
                     size = 0;
+                    info = (STB_GLOBAL << 4) | (info & 0xf);
                 }
                 (info, shndx, size, value)
             }

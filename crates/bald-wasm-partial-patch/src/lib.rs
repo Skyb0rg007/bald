@@ -199,5 +199,4 @@ impl Patcher<'_, '_> {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/proofs.rs"]
 mod tests;

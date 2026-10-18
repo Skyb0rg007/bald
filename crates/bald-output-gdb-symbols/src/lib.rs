@@ -1,11 +1,10 @@
 //! Group GDB pubnames by symbol without serializing all name hashing.
 
-pub mod cu_vector;
 pub mod table;
 pub mod units;
 use anyhow::{Result, bail};
+use bald_output_gdb_cu_vector::CuVector;
 use bald_parallel_write::{in_ordinal_order, prefetch_read};
-use cu_vector::CuVector;
 use hashbrown::HashTable;
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHasher};
@@ -20,6 +19,8 @@ pub struct Pub<'a> {
     pub unit_offset: u64,
 }
 
+const SHARDS: usize = 256;
+
 type Symbol<'a> = (usize, &'a [u8], CuVector);
 
 /// One occurrence with its name hash, CU-vector value, and position among
@@ -32,6 +33,25 @@ struct Entry<'a> {
     local: u32,
     /// The partition its full hash selects (set when batching).
     shard: u8,
+}
+
+/// Only the name and its first ordinal survive local grouping. Values have
+/// their own contiguous buffer and the shard is implicit in its range.
+#[derive(Clone, Copy)]
+struct GroupedEntry<'a> {
+    name: &'a [u8],
+    hash: u32,
+    local: u32,
+}
+
+impl<'a> From<Entry<'a>> for GroupedEntry<'a> {
+    fn from(entry: Entry<'a>) -> Self {
+        Self {
+            name: entry.name,
+            hash: entry.hash,
+            local: entry.local,
+        }
+    }
 }
 
 /// The low half feeds shard-local tables; `shard_of` takes the top byte.
@@ -112,11 +132,11 @@ impl<'a> Grouper<'a> {
     }
 
     #[inline(always)]
-    fn add(&mut self, base: usize, entry: &Entry<'a>, values: &[u32]) {
+    fn add(&mut self, base: usize, entry: GroupedEntry<'a>, values: &[u32]) {
         let symbols = &mut self.symbols;
         let slot = match self.by_name.entry(
             table_hash(entry.hash),
-            |&(_, slot)| symbols[slot as usize].1 == entry.name,
+            |&(hash, slot)| hash == entry.hash && symbols[slot as usize].1 == entry.name,
             |&(hash, _)| table_hash(hash),
         ) {
             hashbrown::hash_table::Entry::Occupied(occupied) => occupied.get().1 as usize,
@@ -138,16 +158,26 @@ impl<'a> Grouper<'a> {
 /// shard tables then compare each name once per batch, against strings
 /// still in cache (Chrome's 36M occurrences are 10M per-batch names).
 struct Batch<'a> {
-    entries: Vec<Entry<'a>>,
+    entries: Vec<GroupedEntry<'a>>,
     starts: Vec<u32>,
     values: Vec<u32>,
+    shards: [usize; SHARDS + 1],
 }
 
 impl<'a> Batch<'a> {
-    fn of(occurrences: Vec<Entry<'a>>) -> Self {
+    fn empty() -> Self {
+        Self {
+            entries: Vec::new(),
+            starts: Vec::new(),
+            values: Vec::new(),
+            shards: [0; SHARDS + 1],
+        }
+    }
+
+    fn refill(&mut self, occurrences: Vec<Entry<'a>>) {
         let mut table: HashTable<u32> = HashTable::with_capacity(occurrences.len() / 2);
         let mut entries: Vec<Entry<'a>> = Vec::with_capacity(occurrences.len() / 2);
-        let ids: Vec<u32> = occurrences
+        let mut ids: Vec<u32> = occurrences
             .iter()
             .map(|entry| {
                 *table
@@ -166,8 +196,39 @@ impl<'a> Batch<'a> {
                     .get()
             })
             .collect();
+        // Keep each shard's entries and value runs contiguous. The merge
+        // otherwise gathers one entry in every 256, reloading cache lines
+        // and traversing a separate index vector for every batch.
+        let mut shards = [0usize; SHARDS + 1];
+        for entry in &entries {
+            shards[entry.shard as usize + 1] += 1;
+        }
+        for i in 0..SHARDS {
+            shards[i + 1] += shards[i];
+        }
+        let mut next = shards;
+        let empty = GroupedEntry {
+            name: &[],
+            hash: 0,
+            local: 0,
+        };
+        let mut ordered = std::mem::take(&mut self.entries);
+        ordered.resize(entries.len(), empty);
+        let mut positions = vec![0u32; entries.len()];
+        for (old, entry) in entries.into_iter().enumerate() {
+            let at = next[entry.shard as usize];
+            next[entry.shard as usize] += 1;
+            positions[old] = at as u32;
+            ordered[at] = entry.into();
+        }
+        let entries = ordered;
+        for id in &mut ids {
+            *id = positions[*id as usize];
+        }
         // Counting sort of the values by name, stable in occurrence order.
-        let mut starts = vec![0u32; entries.len() + 1];
+        let mut starts = std::mem::take(&mut self.starts);
+        starts.clear();
+        starts.resize(entries.len() + 1, 0);
         for &id in &ids {
             starts[id as usize + 1] += 1;
         }
@@ -175,15 +236,24 @@ impl<'a> Batch<'a> {
             starts[i + 1] += starts[i];
         }
         let mut next = starts.clone();
-        let mut values = vec![0u32; ids.len()];
+        let mut values = std::mem::take(&mut self.values);
+        values.resize(ids.len(), 0);
         for (&id, entry) in ids.iter().zip(&occurrences) {
             values[next[id as usize] as usize] = entry.value;
             next[id as usize] += 1;
         }
-        Self {
-            entries,
-            starts,
-            values,
+        self.entries = entries;
+        self.starts = starts;
+        self.values = values;
+        self.shards = shards;
+    }
+
+    fn trim(&mut self, limit: usize) {
+        if self.entries.capacity() > limit
+            || self.values.capacity() > limit
+            || self.starts.capacity() > limit + 1
+        {
+            *self = Self::empty();
         }
     }
 
@@ -200,17 +270,17 @@ pub fn collect<'a, U: Units<'a> + ?Sized>(
     cus: &FxHashMap<u64, u32>,
     types: &FxHashMap<u64, u32>,
 ) -> Result<Vec<(&'a [u8], CuVector)>> {
-    const SHARDS: usize = 256;
-    const CHUNK: usize = 16384;
+    const MIN_CHUNK: usize = 16384;
+    const MAX_CHUNK: usize = 65536;
     // Distinct names are a fraction of each batch's names (Chrome debug:
     // 2.2M of 10M).
     const EXPECTED_SHARE: usize = 4;
     let count = units.count();
     let weight: usize = (0..count).map(|unit| units.weight(unit)).sum();
-    if weight < 2 * CHUNK {
+    if weight < 32768 {
         let mut grouper = Grouper::new(weight);
         entries(units, 0..count, cus, types, |_, entry| {
-            grouper.add(0, &entry, &[entry.value]);
+            grouper.add(0, entry.into(), &[entry.value]);
         })?;
         return Ok(grouper
             .symbols
@@ -218,73 +288,80 @@ pub fn collect<'a, U: Units<'a> + ?Sized>(
             .map(|(_, n, v)| (n, v))
             .collect());
     }
+    let wave = rayon::current_num_threads().saturating_mul(8).max(8);
+    // Larger local tables collapse more duplicates on large links, but must
+    // leave enough batches for the workers on smaller inputs.
+    let chunk = (weight / wave).clamp(MIN_CHUNK, MAX_CHUNK);
     // Contiguous unit runs of roughly equal occurrence counts.
     let mut batches = Vec::new();
     let (mut start, mut size) = (0, 0);
     for unit in 0..count {
         size += units.weight(unit);
-        if size >= CHUNK || unit + 1 == count {
+        if size >= chunk || unit + 1 == count {
             batches.push((start..unit + 1, size));
             start = unit + 1;
             size = 0;
         }
     }
-    let buckets = batches
-        .into_par_iter()
-        .map(|(range, weight)| {
-            // Sized from the weight estimate: growing these tables copied
-            // them repeatedly (1% of a libmergedlo debug link).
-            let mut occurrences = Vec::with_capacity(weight + weight / 4);
-            let count = entries(units, range, cus, types, |hash, mut entry| {
-                // Keep partition bits apart from the table's hash bits.
-                entry.shard = ((hash >> 56) as usize % SHARDS) as u8;
-                occurrences.push(entry);
-            })?;
-            let batch = Batch::of(occurrences);
-            let share = batch.entries.len() / SHARDS;
-            let mut buckets: [Vec<u32>; SHARDS] =
-                std::array::from_fn(|_| Vec::with_capacity(share + share / 2 + 4));
-            for (index, entry) in batch.entries.iter().enumerate() {
-                buckets[entry.shard as usize].push(index as u32);
-            }
-            Ok(((batch, buckets), count as usize))
-        })
-        .collect::<Result<Vec<_>>>()?;
-    let mut bases = Vec::with_capacity(buckets.len());
-    let mut total = 0usize;
-    for (_, count) in &buckets {
-        bases.push(total);
-        total += count;
-    }
-    // Each shard sees its entries in batch order, hence in ordinal order.
-    let grouped: Vec<Vec<Symbol<'a>>> = (0..SHARDS)
-        .into_par_iter()
-        .map(|shard| {
-            let size: usize = buckets.iter().map(|batch| batch.0.1[shard].len()).sum();
-            let mut grouper = Grouper::new(size / EXPECTED_SHARE);
-            for (((batch, ids), _), &base) in buckets.iter().zip(&bases) {
-                // A shard's ids sample its batch's arrays sparsely: fetch
-                // each entry and its values' start, then the values and the
-                // name, ahead of use.
-                let ids = ids[shard].as_slice();
-                for (at, &index) in ids.iter().enumerate() {
-                    if let Some(&ahead) = ids.get(at + 16) {
-                        prefetch_read(&batch.entries[ahead as usize]);
-                        prefetch_read(&batch.starts[ahead as usize]);
-                    }
-                    if let Some(&ahead) = ids.get(at + 8) {
-                        let ahead = ahead as usize;
-                        prefetch_read(batch.entries[ahead].name);
-                        prefetch_read(&batch.values[batch.starts[ahead] as usize..]);
-                    }
-                    let index = index as usize;
-                    grouper.add(base, &batch.entries[index], batch.values(index));
-                }
-            }
-            grouper.symbols
-        })
+    // Keep only a few batches per worker alive. Materializing every batch
+    // retained hundreds of MiB and evicted the names before the shard pass.
+    // Waves preserve batch order and the global first-occurrence ordinals.
+    let mut groupers: Vec<_> = (0..SHARDS)
+        .map(|_| Grouper::new(weight / SHARDS / (EXPECTED_SHARE * 4)))
         .collect();
-    drop(buckets);
+    // Retain the payload buffers across waves. Dropping and reallocating
+    // them stranded medium buffers in worker-local allocator lists and
+    // repeatedly zeroed pages that the next batch immediately overwrote.
+    let mut buckets: Vec<_> = (0..wave).map(|_| (Batch::empty(), 0usize)).collect();
+    let mut total = 0usize;
+    for ranges in batches.chunks(wave) {
+        let active = &mut buckets[..ranges.len()];
+        active.par_iter_mut().zip(ranges.par_iter()).try_for_each(
+            |((batch, seen), (range, weight))| -> Result<()> {
+                // Sized from the weight estimate: growing these tables copied
+                // them repeatedly (1% of a libmergedlo debug link).
+                let mut occurrences = Vec::with_capacity(*weight + *weight / 4);
+                let count = entries(units, range.clone(), cus, types, |hash, mut entry| {
+                    // Keep partition bits apart from the table's hash bits.
+                    entry.shard = ((hash >> 56) as usize % SHARDS) as u8;
+                    occurrences.push(entry);
+                })?;
+                batch.refill(occurrences);
+                *seen = count as usize;
+                Ok(())
+            },
+        )?;
+        let mut bases = Vec::with_capacity(active.len());
+        for (_, count) in active.iter() {
+            bases.push(total);
+            total += count;
+        }
+        groupers
+            .par_iter_mut()
+            .enumerate()
+            .for_each(|(shard, grouper)| {
+                for ((batch, _), &base) in active.iter().zip(&bases) {
+                    let end = batch.shards[shard + 1];
+                    for index in batch.shards[shard]..end {
+                        if index + 8 < end {
+                            prefetch_read(batch.entries[index + 8].name);
+                        }
+                        grouper.add(base, batch.entries[index], batch.values(index));
+                    }
+                }
+            });
+        // An oversized DWARF unit must not enlarge a slot's retained
+        // buffers for every later wave. Normal batches fit this bound even
+        // when short names make the byte-based occurrence estimate low.
+        active
+            .par_iter_mut()
+            .for_each(|(batch, _)| batch.trim(8 * chunk));
+    }
+    buckets.into_par_iter().for_each(drop);
+    let grouped = groupers
+        .into_iter()
+        .map(|grouper| grouper.symbols)
+        .collect();
     // Both first-name order and each name's CU order survive the shards.
     // SAFETY: each name's ordinal is its first occurrence's index below
     // `total`, and a name is grouped in exactly one shard.
@@ -299,102 +376,4 @@ pub fn collect<'a, U: Units<'a> + ?Sized>(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn serial<'a>(
-        units: &[Vec<Pub<'a>>],
-        cus: &FxHashMap<u64, u32>,
-        types: &FxHashMap<u64, u32>,
-    ) -> Vec<(&'a [u8], CuVector)> {
-        let mut grouper = Grouper::new(0);
-        entries(units, 0..units.len(), cus, types, |_, entry| {
-            grouper.add(0, &entry, &[entry.value])
-        })
-        .unwrap();
-        grouper
-            .symbols
-            .into_iter()
-            .map(|(_, n, v)| (n, v))
-            .collect()
-    }
-
-    #[test]
-    fn colliding_hashes_still_compare_complete_names() {
-        let pubs: Vec<_> = [b"one".as_slice(), b"two", b"one"]
-            .into_iter()
-            .map(|name| Pub {
-                name,
-                flags: 0x10,
-                unit_offset: 0,
-            })
-            .collect();
-        let all: Vec<_> = pubs
-            .iter()
-            .enumerate()
-            .map(|(ordinal, entry)| Entry {
-                local: ordinal as u32,
-                hash: 0,
-                name: entry.name,
-                value: 0x1000_0007,
-                shard: 0,
-            })
-            .collect();
-        let mut grouper = Grouper::new(0);
-        for entry in &all {
-            grouper.add(0, entry, &[entry.value]);
-        }
-        let symbols = grouper.symbols;
-        assert_eq!(symbols.len(), 2);
-        assert_eq!(symbols[0].1, b"one");
-        assert_eq!(symbols[1].1, b"two");
-        assert_eq!(symbols[0].2.as_slice(), &[0x1000_0007]);
-    }
-
-    #[test]
-    fn parallel_grouping_preserves_names_units_flags_and_stale_entries() {
-        let names: Vec<Vec<u8>> = (0..257u32).map(|i| i.to_le_bytes().to_vec()).collect();
-        // Uneven units, including empty ones, spanning several batches.
-        let mut units: Vec<Vec<Pub<'_>>> = Vec::new();
-        let mut next = 0usize;
-        for unit in 0..400usize {
-            let len = (unit * 37) % 211;
-            units.push(
-                (next..next + len)
-                    .map(|i| Pub {
-                        name: &names[(i * 53) % names.len()],
-                        unit_offset: (i % 101) as u64,
-                        flags: (i % 4) as u8,
-                    })
-                    .collect(),
-            );
-            next += len;
-        }
-        assert!(next > 2 * 16384);
-        let cus = (0..60).map(|i| (i, i as u32)).collect();
-        let types = (50..90).map(|i| (i, i as u32 + 200)).collect();
-        let expected = serial(&units, &cus, &types);
-        for threads in [1, 4] {
-            let pool = rayon::ThreadPoolBuilder::new()
-                .num_threads(threads)
-                .build()
-                .unwrap();
-            assert_eq!(
-                pool.install(|| collect(units.as_slice(), &cus, &types))
-                    .unwrap(),
-                expected
-            );
-        }
-    }
-
-    #[test]
-    fn oversized_unit_index_is_rejected() {
-        let units = vec![vec![Pub {
-            name: b"x",
-            flags: 0,
-            unit_offset: 3,
-        }]];
-        let cus = [(3, 0x0100_0000)].into_iter().collect();
-        assert!(collect(units.as_slice(), &cus, &FxHashMap::default()).is_err());
-    }
-}
+mod tests;

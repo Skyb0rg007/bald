@@ -39,9 +39,7 @@ pub fn save(cache: &Path, warnings: &[String]) {
 pub fn load(cache: &Path) -> Option<Vec<String>> {
     let bytes = bald_input_cache_io::read_regular(&path(cache)).ok()?;
     let mut cursor = Cursor::new(bytes.strip_prefix(MAGIC)?);
-    let warnings = (0..cursor.count(1)?)
-        .map(|_| Some(String::from_utf8_lossy(cursor.blob()?).into_owned()))
-        .collect::<Option<Vec<_>>>()?;
+    let warnings = cursor.list(8, |c| Some(String::from_utf8_lossy(c.blob()?).into_owned()))?;
     cursor.is_done().then_some(warnings)
 }
 

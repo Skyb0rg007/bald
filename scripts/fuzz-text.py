@@ -4,6 +4,8 @@ GROUP/INPUT linker-script subset (input.rs). Flags panic/signal/hang.
 
 Usage:  uv run --script scripts/fuzz-text.py [seconds] [random-seed]
 """
+
+from fuzz_support import run_crash_command
 import os, sys, random, subprocess, tempfile, time, hashlib, shutil
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -68,22 +70,7 @@ def run(kind, data, lib):
         cmd = [BALD, "--no-fork", "-shared", "-o", outp, lib, f"--version-script={path}"]
     else:
         cmd = [BALD, "--no-fork", "-o", outp, path, lib]
-    try:
-        r = subprocess.run(cmd, capture_output=True, timeout=10, cwd=WORK)
-        rc, err = r.returncode, r.stderr
-    except subprocess.TimeoutExpired:
-        rc, err = "T", b""
-    finally:
-        for p in (path, outp):
-            try: os.unlink(p)
-            except OSError: pass
-    if rc == "T":
-        return "HANG", b""
-    if isinstance(rc, int) and rc < 0:
-        return f"SIGNAL{-rc}", err
-    if rc == 101 or b"panicked" in err:
-        return "PANIC", err
-    return None, err
+    return run_crash_command(cmd, cleanup=(path, outp), cwd=WORK, encoded_signals=False)
 
 
 def main():

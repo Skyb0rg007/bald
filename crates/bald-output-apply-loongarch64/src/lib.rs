@@ -468,35 +468,8 @@ pub fn apply_section<'link>(
             | R_LARCH_GOT64_PC_HI12
             | R_LARCH_GOT_HI20
             | R_LARCH_GOT64_LO20
-            | R_LARCH_GOT64_HI12 => {
-                let g = got_entry(sym)?.wrapping_add_signed(a);
-                if rtype == R_LARCH_GOT_PC_HI20
-                    && far(
-                        layout.arch.is_32bit(),
-                        g,
-                        p,
-                        relas,
-                        i,
-                        R_LARCH_GOT64_PC_LO20,
-                    )
-                {
-                    return Err(err("is out of range"));
-                }
-                patch32(dst, off, |w| match rtype {
-                    R_LARCH_GOT_PC_HI20 => j20(w, hi20(g, p) as u64),
-                    R_LARCH_GOT64_PC_LO20 => j20(w, higher20(g, p.wrapping_sub(8)) as u64),
-                    R_LARCH_GOT64_PC_HI12 => k12(w, highest12(g, p.wrapping_sub(12)) as u64),
-                    R_LARCH_GOT_HI20 => j20(w, g >> 12),
-                    R_LARCH_GOT64_LO20 => j20(w, g >> 32),
-                    R_LARCH_GOT64_HI12 => k12(w, g >> 52),
-                    _ => k12(w, g),
-                });
-            }
-            R_LARCH_TLS_LE_LO12 => patch32(dst, off, |w| k12(w, sa.wrapping_sub(tp))),
-            R_LARCH_TLS_LE_HI20 => patch32(dst, off, |w| j20(w, sa.wrapping_sub(tp) >> 12)),
-            R_LARCH_TLS_LE64_LO20 => patch32(dst, off, |w| j20(w, sa.wrapping_sub(tp) >> 32)),
-            R_LARCH_TLS_LE64_HI12 => patch32(dst, off, |w| k12(w, sa.wrapping_sub(tp) >> 52)),
-            R_LARCH_TLS_IE_PC_HI20
+            | R_LARCH_GOT64_HI12
+            | R_LARCH_TLS_IE_PC_HI20
             | R_LARCH_TLS_IE_PC_LO12
             | R_LARCH_TLS_IE64_PC_LO20
             | R_LARCH_TLS_IE64_PC_HI12
@@ -504,29 +477,47 @@ pub fn apply_section<'link>(
             | R_LARCH_TLS_IE_LO12
             | R_LARCH_TLS_IE64_LO20
             | R_LARCH_TLS_IE64_HI12 => {
-                let g = slot(sym, GotEntry::TpOff)?.wrapping_add_signed(a);
-                if rtype == R_LARCH_TLS_IE_PC_HI20
-                    && far(
-                        layout.arch.is_32bit(),
-                        g,
-                        p,
-                        relas,
-                        i,
+                // GOT and initial-exec sequences encode the same slot address;
+                // only the slot allocation and paired relocation kinds differ.
+                let (g, high, upper) = match rtype {
+                    R_LARCH_GOT_PC_HI20
+                    | R_LARCH_GOT_PC_LO12
+                    | R_LARCH_GOT_LO12
+                    | R_LARCH_GOT64_PC_LO20
+                    | R_LARCH_GOT64_PC_HI12
+                    | R_LARCH_GOT_HI20
+                    | R_LARCH_GOT64_LO20
+                    | R_LARCH_GOT64_HI12 => {
+                        (got_entry(sym)?, R_LARCH_GOT_PC_HI20, R_LARCH_GOT64_PC_LO20)
+                    }
+                    _ => (
+                        slot(sym, GotEntry::TpOff)?,
+                        R_LARCH_TLS_IE_PC_HI20,
                         R_LARCH_TLS_IE64_PC_LO20,
-                    )
-                {
+                    ),
+                };
+                let g = g.wrapping_add_signed(a);
+                if rtype == high && far(layout.arch.is_32bit(), g, p, relas, i, upper) {
                     return Err(err("is out of range"));
                 }
                 patch32(dst, off, |w| match rtype {
-                    R_LARCH_TLS_IE_PC_HI20 => j20(w, hi20(g, p) as u64),
-                    R_LARCH_TLS_IE64_PC_LO20 => j20(w, higher20(g, p.wrapping_sub(8)) as u64),
-                    R_LARCH_TLS_IE64_PC_HI12 => k12(w, highest12(g, p.wrapping_sub(12)) as u64),
-                    R_LARCH_TLS_IE_HI20 => j20(w, g >> 12),
-                    R_LARCH_TLS_IE64_LO20 => j20(w, g >> 32),
-                    R_LARCH_TLS_IE64_HI12 => k12(w, g >> 52),
+                    R_LARCH_GOT_PC_HI20 | R_LARCH_TLS_IE_PC_HI20 => j20(w, hi20(g, p) as u64),
+                    R_LARCH_GOT64_PC_LO20 | R_LARCH_TLS_IE64_PC_LO20 => {
+                        j20(w, higher20(g, p.wrapping_sub(8)) as u64)
+                    }
+                    R_LARCH_GOT64_PC_HI12 | R_LARCH_TLS_IE64_PC_HI12 => {
+                        k12(w, highest12(g, p.wrapping_sub(12)) as u64)
+                    }
+                    R_LARCH_GOT_HI20 | R_LARCH_TLS_IE_HI20 => j20(w, g >> 12),
+                    R_LARCH_GOT64_LO20 | R_LARCH_TLS_IE64_LO20 => j20(w, g >> 32),
+                    R_LARCH_GOT64_HI12 | R_LARCH_TLS_IE64_HI12 => k12(w, g >> 52),
                     _ => k12(w, g),
                 });
             }
+            R_LARCH_TLS_LE_LO12 => patch32(dst, off, |w| k12(w, sa.wrapping_sub(tp))),
+            R_LARCH_TLS_LE_HI20 => patch32(dst, off, |w| j20(w, sa.wrapping_sub(tp) >> 12)),
+            R_LARCH_TLS_LE64_LO20 => patch32(dst, off, |w| j20(w, sa.wrapping_sub(tp) >> 32)),
+            R_LARCH_TLS_LE64_HI12 => patch32(dst, off, |w| k12(w, sa.wrapping_sub(tp) >> 52)),
             R_LARCH_TLS_GD_PC_HI20 | R_LARCH_TLS_LD_PC_HI20 => {
                 let g = slot(sym, GotEntry::TlsIndex)?.wrapping_add_signed(a);
                 if far(

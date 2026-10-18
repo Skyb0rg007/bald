@@ -28,33 +28,9 @@ import time
 from pathlib import Path
 
 SOURCES = {
-    "calls.c": """
-extern int helper(int);
-extern int counter;
-static const char *names[] = {"zero", "one", "two", "three"};
-int table(int x) {
-    switch (x) { case 0: return 7; case 1: return 11; case 2: return 13; case 3: return 17;
-                 case 4: return 19; case 5: return 23; default: return names[x & 3][0]; }
-}
-int main(void) { counter += helper(3); return table(counter) + (int)(long)names[1]; }
-""",
-    "helper.c": """
-int counter = 1;
-static int scratch[64];
-__attribute__((weak)) int weak_value = 5;
-double scale = 2.5;
-int helper(int x) { scratch[x & 63] += x; return x * (int)scale + weak_value + scratch[1]; }
-""",
-    "objects.cpp": """
-struct Base { virtual ~Base() {} virtual int get() const { return 1; } };
-struct Derived : Base { int value; explicit Derived(int v) : value(v) {} int get() const override { return value; } };
-template <typename T> T twice(T x) { return x + x; }
-static Derived global_object(4);
-int use_objects(int x) {
-    Base *b = x ? static_cast<Base *>(&global_object) : nullptr;
-    return twice(b ? b->get() : 0) + twice<long>(x);
-}
-""",
+    "calls.c": (Path(__file__).parent / "fixtures/link-inputs/calls.c").read_text(),
+    "helper.c": (Path(__file__).parent / "fixtures/link-inputs/helper.c").read_text(),
+    "objects.cpp": (Path(__file__).parent / "fixtures/link-inputs/objects.cpp").read_text(),
 }
 
 TARGETS = {

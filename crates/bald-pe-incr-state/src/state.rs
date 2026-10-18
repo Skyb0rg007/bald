@@ -154,13 +154,11 @@ fn put_names(out: &mut Vec<u8>, names: &[(u128, Resolved)]) {
 }
 
 fn read_names(c: &mut Cursor<'_>) -> Option<Vec<(u128, Resolved)>> {
-    let count = c.count(32)?;
-    let mut names = Vec::with_capacity(count);
-    for _ in 0..count {
+    c.list(32, |c| {
         let key = u128::from_le_bytes(c.array::<16>()?);
-        let tag = u64::from_le_bytes(c.array::<8>()?);
-        let value = u64::from_le_bytes(c.array::<8>()?);
-        names.push((
+        let tag = c.word()?;
+        let value = c.word()?;
+        Some((
             key,
             match tag & 0xff {
                 0 => Resolved::Defined {
@@ -172,9 +170,8 @@ fn read_names(c: &mut Cursor<'_>) -> Option<Vec<(u128, Resolved)>> {
                 3 => Resolved::Gone,
                 _ => return None,
             },
-        ));
-    }
-    Some(names)
+        ))
+    })
 }
 
 fn put_indexes<'a>(
@@ -194,22 +191,12 @@ fn put_indexes<'a>(
 }
 
 fn read_indexes(c: &mut Cursor<'_>) -> Option<Vec<bald_pe_write_plan::ArchiveIndex>> {
-    let count = c.count(24)?;
-    let mut indexes = Vec::with_capacity(count);
-    for _ in 0..count {
-        let path = std::str::from_utf8(c.blob()?).ok()?.to_owned();
+    c.list(32, |c| {
+        let path = c.string()?;
         let rest = c.array::<16>()?;
-        let n = c.count(16)?;
-        let mut index = Vec::with_capacity(n);
-        for _ in 0..n {
-            index.push((
-                u64::from_le_bytes(c.array::<8>()?),
-                u64::from_le_bytes(c.array::<8>()?),
-            ));
-        }
-        indexes.push((path, rest, index));
-    }
-    Some(indexes)
+        let index = c.list(16, |c| Some((c.word()?, c.word()?)))?;
+        Some((path, rest, index))
+    })
 }
 
 fn put_importable(out: &mut Vec<u8>, importable: &bald_pe_write_plan::Importable) {
@@ -229,29 +216,28 @@ fn put_importable(out: &mut Vec<u8>, importable: &bald_pe_write_plan::Importable
 }
 
 fn read_importable(c: &mut Cursor<'_>) -> Option<bald_pe_write_plan::Importable> {
-    let mut importable = bald_pe_write_plan::Importable::default();
-    for _ in 0..c.count(4)? {
-        let dll = std::str::from_utf8(c.blob()?).ok()?.to_owned();
+    let specs = c.list(40, |c| {
+        let dll = c.string()?;
         let named = c.flag()?;
-        let name = std::str::from_utf8(c.blob()?).ok()?.to_owned();
+        let name = c.string()?;
         let hint = u16::try_from(c.num()?).ok()?;
-        let library = std::str::from_utf8(c.blob()?).ok()?.to_owned();
-        importable.specs.push(bald_pe_write_plan::ImportSpec {
+        let library = c.string()?;
+        Some(bald_pe_write_plan::ImportSpec {
             dll,
             name: named.then_some(name),
             hint,
             library,
-        });
-    }
-    for _ in 0..c.count(20)? {
+        })
+    })?;
+    let names = c.list(20, |c| {
         let key = u128::from_le_bytes(c.array::<16>()?);
         let spec = u32::from_le_bytes(c.array::<4>()?);
-        if (spec >> 1) as usize >= importable.specs.len() {
+        if (spec >> 1) as usize >= specs.len() {
             return None;
         }
-        importable.names.push((key, spec));
-    }
-    Some(importable)
+        Some((key, spec))
+    })?;
+    Some(bald_pe_write_plan::Importable { specs, names })
 }
 
 impl<'proof> State<'proof> {
@@ -975,7 +961,3 @@ impl<'proof> State<'proof> {
         })
     }
 }
-
-#[cfg(test)]
-#[path = "../tests/support/state_tests.rs"]
-mod tests;

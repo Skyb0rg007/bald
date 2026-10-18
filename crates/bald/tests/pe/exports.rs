@@ -2425,16 +2425,7 @@ fn lldmingw_takes_mingw_entries_and_subsystems() {
         return;
     }
     let t = P::new();
-    let assemble = |name: &str, triple: &str, source: &str| {
-        let path = t.path(&format!("{name}.s"));
-        fs::write(&path, source).unwrap();
-        let object = t.path(&format!("{name}.obj"));
-        run(Command::new("llvm-mc")
-            .args(["-triple", triple, "-filetype=obj", "-o"])
-            .arg(&object)
-            .arg(&path));
-        object
-    };
+    let assemble = |name: &str, triple: &str, source: &str| t.assemble(name, triple, source);
     let x64 = assemble(
         "mingw_entries64",
         "x86_64-w64-windows-gnu",
@@ -2529,16 +2520,7 @@ fn lldmingw_decorates_i386_exports_and_merges_same_size_comdats() {
         return;
     }
     let t = P::new();
-    let assemble = |name: &str, triple: &str, source: &str| {
-        let path = t.path(&format!("{name}.s"));
-        fs::write(&path, source).unwrap();
-        let object = t.path(&format!("{name}.obj"));
-        run(Command::new("llvm-mc")
-            .args(["-triple", triple, "-filetype=obj", "-o"])
-            .arg(&object)
-            .arg(&path));
-        object
-    };
+    let assemble = |name: &str, triple: &str, source: &str| t.assemble(name, triple, source);
     let exports = assemble(
         "mingw_i386_exports",
         "i686-w64-windows-gnu",
@@ -2624,16 +2606,7 @@ fn lldmingw_takes_lld_link_mingw_options() {
         return;
     }
     let t = P::new();
-    let assemble = |name: &str, triple: &str, source: &str| {
-        let path = t.path(&format!("{name}.s"));
-        fs::write(&path, source).unwrap();
-        let object = t.path(&format!("{name}.obj"));
-        run(Command::new("llvm-mc")
-            .args(["-triple", triple, "-filetype=obj", "-o"])
-            .arg(&object)
-            .arg(&path));
-        object
-    };
+    let assemble = |name: &str, triple: &str, source: &str| t.assemble(name, triple, source);
     let x86 = "i686-w64-windows-gnu";
     let x64 = "x86_64-w64-windows-gnu";
     let stdcall = assemble(

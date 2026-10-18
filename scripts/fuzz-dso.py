@@ -6,6 +6,8 @@ COMDAT groups. Exercises dynamic.rs and eh_frame.rs. Flags panic/signal/hang.
 
 Usage:  uv run --script scripts/fuzz-dso.py [seconds] [random-seed]
 """
+
+from fuzz_support import run_crash_command
 import os, sys, random, struct, subprocess, tempfile, time, hashlib, shutil
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -94,21 +96,7 @@ def modes(path, name, mo):
 def run(cmd):
     outp = os.path.join(WORK, "out.bin")
     cmd = [c if c != "@O" else outp for c in cmd]
-    try:
-        r = subprocess.run(cmd, capture_output=True, timeout=10)
-        rc, err = r.returncode, r.stderr
-    except subprocess.TimeoutExpired:
-        rc, err = "T", b""
-    finally:
-        try: os.unlink(outp)
-        except OSError: pass
-    if rc == "T":
-        return "HANG", b""
-    if isinstance(rc, int) and rc < 0:
-        return f"SIGNAL{-rc}", err
-    if rc == 101 or b"panicked" in err:
-        return "PANIC", err
-    return None, err
+    return run_crash_command(cmd, cleanup=(outp,), encoded_signals=False)
 
 
 def main():

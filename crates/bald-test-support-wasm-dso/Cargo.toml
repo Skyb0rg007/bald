@@ -1,0 +1,19 @@
+[package]
+name = "bald-test-support-wasm-dso"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[dependencies]
+anyhow.workspace = true
+bald-wasm-binary = { path = "../bald-wasm-binary" }
+bald-wasm-dso = { path = "../bald-wasm-dso" }
+bald-wasm-instructions = { path = "../bald-wasm-instructions" }
+bald-wasm-sections = { path = "../bald-wasm-sections" }
+bald-wasm-types = { path = "../bald-wasm-types" }
+bald-wasm-value-types = { path = "../bald-wasm-value-types" }
+wasmparser = { version = "0.258.0", default-features = false, features = ["validate", "features", "simd", "hash-collections"] }
+wasm-encoder = { version = "0.258.0", default-features = false, features = ["wasmparser"] }
+
+[lints]
+workspace = true

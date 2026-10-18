@@ -472,18 +472,8 @@ fn a_fifo_beside_the_output_holds_no_relink_cache() {
             .stderr(std::process::Stdio::null())
             .spawn()
             .unwrap();
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
-        let status = loop {
-            if let Some(status) = child.try_wait().unwrap() {
-                break Some(status);
-            }
-            if std::time::Instant::now() > deadline {
-                let _ = child.kill();
-                let _ = child.wait();
-                break None;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(20));
-        };
+        let status =
+            bald_test_support_base::wait_child(&mut child, std::time::Duration::from_secs(60));
         assert!(
             status.is_some_and(|status| status.success()),
             "-o {output} with a FIFO at {fifo}: {status:?}"

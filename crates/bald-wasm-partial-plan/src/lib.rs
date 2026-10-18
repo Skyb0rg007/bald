@@ -325,14 +325,7 @@ pub fn plan<'view, 'a>(
         .iter()
         .flat_map(|&(oi, o)| o.runtime_elements().map(move |(ei, e)| (oi, ei, e)))
         .collect();
-    dwarf::order_segments(&mut passive_elements, |&(oi, ei, _)| {
-        segment_limits.element(&(oi, ei))
-    });
-    let element_ids: HashMap<_, _> = passive_elements
-        .iter()
-        .enumerate()
-        .map(|(index, &(oi, ei, _))| ((oi, ei), index as u32))
-        .collect();
+    let element_ids = segment_limits.assign_elements(&mut passive_elements);
     for &r in &refs {
         let object = &objects[r.0];
         let s = &object.symbols[r.1];

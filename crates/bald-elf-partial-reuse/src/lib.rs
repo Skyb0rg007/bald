@@ -66,5 +66,4 @@ fn dependencies(source: Rela, offset: u64, target: Option<(u32, i64)>) -> [u8; 1
     key.finish()
 }
 #[cfg(test)]
-#[path = "../tests/unit/proofs.rs"]
 mod tests;

@@ -53,15 +53,5 @@ pub fn seed(
             }
         }
     }
-    let key = key.finish();
-    if let Some(bytes) = session.probe_plan("icf-candidates", key)
-        && let Ok(word) = <[u8; 8]>::try_from(bytes.as_ref())
-    {
-        let seed = u64::from_le_bytes(word);
-        session.accept_plan("icf-candidates", key, bytes);
-        return seed;
-    }
-    let seed = build();
-    session.record(key, &seed.to_le_bytes());
-    seed
+    session.cached_word("icf-candidates", key.finish(), build)
 }

@@ -12,6 +12,7 @@
 //! go through GNU ld too and the outputs are compared. Every test skips
 //! cleanly when the toolchain, the sysroot or the emulator is missing.
 
+use bald_test_support_dynamic::elf_cross_dynamic::{DSO_LIB_CPP, DSO_MAIN_CPP};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -399,25 +400,19 @@ fn register_save_and_restore_routines_are_provided_on_demand() {
     };
     t.write(
         "savres.c",
-        r#"
+        concat!(
+            r#"
 #include <stdio.h>
-__attribute__((noinline)) long churn(long *v, int n) {
-    long a = 1, b = 2, c = 3, d = 4, e = 5, f = 6, g = 7, h = 8, i = 9, j = 10;
-    long k = 11, l = 12, m = 13, o = 14, p = 15, q = 16, r = 17, s = 18;
-    for (int t = 0; t < n; t++) {
-        a += v[t] * b; b ^= c + v[t]; c += d * a; d -= e; e += f ^ g; f += h;
-        g ^= i + a; h += j * b; i -= k; j += l; k ^= m; l += o; m -= p; o += q;
-        p ^= r; q += s; r -= a; s += b;
-        printf("");
-    }
-    return a + b + c + d + e + f + g + h + i + j + k + l + m + o + p + q + r + s;
-}
+"#,
+            include_str!("fixtures/glibc/ppc64_churn.c"),
+            r#"
 int main(void) {
     long v[4] = {1, 2, 3, 4};
     printf("savres %ld\n", churn(v, 4));
     return 0;
 }
-"#,
+"#
+        ),
     );
     for (exe, flags) in [("savres", &[][..]), ("savres_static", &["-static"][..])] {
         t.cc(&[
@@ -533,34 +528,6 @@ const EXC_OTHER_CPP: &str = r"
 template <int N> __attribute__((noinline)) int shared_template(int x) { return x * N; }
 int other_unit(int x) { int (*volatile p)(int) = shared_template<3>; return shared_template<3>(x) + p(x); }
 ";
-
-const DSO_LIB_CPP: &str = r#"
-#include <stdexcept>
-struct Base { virtual ~Base() {} virtual int who() { return 0; } };
-struct Derived : Base { int v = 7; int who() override { return 1; } };
-Base *make() { return new Derived(); }
-void do_throw() { throw std::runtime_error("from-lib"); }
-"#;
-
-const DSO_MAIN_CPP: &str = r#"
-#include <cstdio>
-#include <stdexcept>
-#include <string>
-struct Base { virtual ~Base() {} virtual int who() { return 0; } };
-struct Derived : Base { int v = 7; int who() override { return 1; } };
-extern Base *make();
-extern void do_throw();
-int main() {
-    int score = 0;
-    Base *b = make();
-    if (b->who() == 1) score++;
-    if (Derived *d = dynamic_cast<Derived *>(b)) { if (d->v == 7) score++; }
-    delete b;
-    try { do_throw(); } catch (const std::exception &e) { if (std::string(e.what()) == "from-lib") score++; }
-    printf("score=%d\n", score);
-    return score == 3 ? 0 : 1;
-}
-"#;
 
 /// C++ exceptions unwind through bald's `.eh_frame` and `.eh_frame_hdr`,
 /// within a program and from a library into it, with a template function's
@@ -694,32 +661,13 @@ fn thunks_reach_callees_beyond_two_gigabytes_of_the_toc() {
     assert_eq!(t.run("far", &[]).1, Some(42));
 }
 
-const SPIE: &str = r#"
+const SPIE: &str = concat!(
+    r#"
 /* A freestanding static PIE that relocates itself, as rcrt1.o would. The
    kernel relocates the entry descriptor it reads, so r2 is right on entry. */
-typedef unsigned long u64;
-typedef struct { long tag; u64 val; } Dyn;
-typedef struct { u64 offset, info; long addend; } Rela;
-
-extern const Dyn _DYNAMIC[] __attribute__((visibility("hidden")));
-extern const char __ehdr_start[] __attribute__((visibility("hidden")));
-
-static long sys_write(long fd, const void *buf, u64 len) {
-    register long r0 __asm__("r0") = 4;
-    register long r3 __asm__("r3") = fd;
-    register long r4 __asm__("r4") = (long)buf;
-    register long r5 __asm__("r5") = (long)len;
-    __asm__ volatile("sc" : "+r"(r0), "+r"(r3), "+r"(r4), "+r"(r5) : : "memory", "cr0", "r6",
-                     "r7", "r8", "r9", "r10", "r11", "r12");
-    return r3;
-}
-
-static void sys_exit(long code) {
-    register long r0 __asm__("r0") = 1;
-    register long r3 __asm__("r3") = code;
-    __asm__ volatile("sc" : : "r"(r0), "r"(r3));
-    __builtin_unreachable();
-}
+"#,
+    include_str!("fixtures/glibc/ppc64_pie_syscalls.inc"),
+    r#"
 
 __attribute__((noinline)) static int answer(void) { return 42; }
 static const char message[] = "static-pie ok\n";
@@ -728,23 +676,12 @@ int (*const table[])(void) = {answer};
 const char *const text = message;
 
 void _start(void) {
-    u64 base = (u64)__ehdr_start;
-    const Rela *rela = 0;
-    u64 size = 0;
-    for (const Dyn *d = _DYNAMIC; d->tag; d++) {
-        if (d->tag == 7) rela = (const Rela *)(base + d->val);
-        if (d->tag == 8) size = d->val;
-    }
-    for (u64 i = 0; rela && i < size / sizeof(Rela); i++)
-        if ((rela[i].info & 0xffffffff) == 22)
-            *(u64 *)(base + rela[i].offset) = base + rela[i].addend;
-    const char *s = text;
-    u64 n = 0;
-    while (s[n]) n++;
-    sys_write(1, s, n);
-    sys_exit(table[0]() == 42 ? 0 : 1);
+"#,
+    include_str!("fixtures/glibc/ppc64_pie_body.inc"),
+    r#"
 }
-"#;
+"#
+);
 
 /// A static PIE relocates itself (the cross glibc has no static-PIE startup
 /// to test with): the kernel reads the relocated entry descriptor, and the

@@ -2,8 +2,8 @@
 //! constant pool. Only open-addressed slot placement stays serial, because
 //! its collision chains depend on first-occurrence insertion order.
 
-use crate::cu_vector::CuVector;
 use anyhow::{Context, Result};
+use bald_output_gdb_cu_vector::CuVector;
 use bald_output_gdb_hash::symbol_hash;
 use hashbrown::HashTable;
 use rayon::prelude::*;

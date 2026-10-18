@@ -79,5 +79,4 @@ fn limited(root: &Path, current: &Path, mut available: u64) -> Option<u64> {
 }
 
 #[cfg(test)]
-#[path = "../tests/support/available.rs"]
 mod tests;

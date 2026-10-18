@@ -35,6 +35,7 @@ struct Project {
     dir: tempfile::TempDir,
     arch: &'static str,
     macho: bool,
+    single_provider: bool,
 }
 impl Project {
     fn new(arch: &'static str, macho: bool) -> Self {
@@ -42,6 +43,7 @@ impl Project {
             dir: tempfile::tempdir().unwrap(),
             arch,
             macho,
+            single_provider: false,
         }
     }
     fn path(&self, name: &str) -> PathBuf {
@@ -109,14 +111,67 @@ impl Project {
         if path.exists() {
             std::fs::remove_file(path).unwrap();
         }
+        let mut command = Command::new("llvm-ar");
+        command.current_dir(self.dir.path());
+        if !self.macho {
+            command.arg("--format=gnu");
+        }
         checked(
-            Command::new("llvm-ar")
-                .current_dir(self.dir.path())
+            command
                 .args(["rcs", "lib.a"])
                 .args(members)
                 .output()
                 .unwrap(),
         );
+        if self.single_provider {
+            self.deduplicate_index();
+        }
+    }
+    // LLVM 22's COFF writer indexes only the first provider of each name.
+    // Model that index deterministically, including on older LLVM versions.
+    fn deduplicate_index(&self) {
+        let path = self.path("lib.a");
+        let bytes = std::fs::read(&path).unwrap();
+        let old_size: usize = std::str::from_utf8(&bytes[56..66])
+            .unwrap()
+            .trim()
+            .parse()
+            .unwrap();
+        let count = u32::from_be_bytes(bytes[68..72].try_into().unwrap()) as usize;
+        let mut names = 72 + 4 * count;
+        let mut seen = std::collections::BTreeSet::new();
+        let mut entries = Vec::new();
+        for i in 0..count {
+            let end = names + bytes[names..].iter().position(|&b| b == 0).unwrap();
+            let name = &bytes[names..end];
+            if seen.insert(name) {
+                let offset = u32::from_be_bytes(bytes[72 + i * 4..76 + i * 4].try_into().unwrap());
+                entries.push((name, offset));
+            }
+            names = end + 1;
+        }
+        let new_size = 4
+            + entries.len() * 4
+            + entries
+                .iter()
+                .map(|(name, _)| name.len() + 1)
+                .sum::<usize>();
+        let removed = old_size.next_multiple_of(2) - new_size.next_multiple_of(2);
+        let mut rebuilt = bytes[..68].to_vec();
+        rebuilt[56..66].copy_from_slice(format!("{new_size:<10}").as_bytes());
+        rebuilt.extend_from_slice(&(entries.len() as u32).to_be_bytes());
+        for &(_, offset) in &entries {
+            rebuilt.extend_from_slice(&(offset - removed as u32).to_be_bytes());
+        }
+        for (name, _) in entries {
+            rebuilt.extend_from_slice(name);
+            rebuilt.push(0);
+        }
+        if new_size % 2 != 0 {
+            rebuilt.push(b'\n');
+        }
+        rebuilt.extend_from_slice(&bytes[68 + old_size.next_multiple_of(2)..]);
+        std::fs::write(path, rebuilt).unwrap();
     }
     fn link(&self, fresh: bool, all: bool) -> (PathBuf, String) {
         let image = self.path(if fresh { "fresh" } else { "out" });
@@ -169,7 +224,7 @@ impl Project {
         (image, String::from_utf8(output.stderr).unwrap())
     }
     fn value(&self, image: &Path) -> u32 {
-        let mut address = if self.macho {
+        let address = if self.macho {
             sym_addr(image, "_foo")
         } else {
             readobj(&["--coff-exports"], image)
@@ -183,31 +238,17 @@ impl Project {
                 .unwrap()
         };
         let data = std::fs::read(image).unwrap();
-        for _ in 0..8 {
-            let code = if self.macho {
-                read_at_vmaddr(&data, address, 8).unwrap().to_vec()
-            } else {
-                read_at_rva(image, address, 8)
-            };
-            if self.arch == "arm64" || self.arch == "aarch64" {
-                let word = u32::from_le_bytes(code[..4].try_into().unwrap());
-                if word & 0xfc000000 == 0x14000000 {
-                    address = address.wrapping_add_signed(i64::from((word << 6) as i32 >> 4));
-                    continue;
+        bald_test_support_incremental::constant_return_value(
+            address,
+            self.arch == "arm64" || self.arch == "aarch64",
+            |address| {
+                if self.macho {
+                    read_at_vmaddr(&data, address, 8).unwrap().to_vec()
+                } else {
+                    read_at_rva(image, address, 8)
                 }
-                assert_eq!(word & 0xffe0001f, 0x52800000);
-                return (word >> 5) & 0xffff;
-            }
-            if code[0] == 0xe9 {
-                address = address.wrapping_add_signed(
-                    5 + i64::from(i32::from_le_bytes(code[1..5].try_into().unwrap())),
-                );
-                continue;
-            }
-            assert_eq!(code[0], 0xb8);
-            return u32::from_le_bytes(code[1..5].try_into().unwrap());
-        }
-        panic!("cyclic entry thunk")
+            },
+        )
     }
     fn agrees(&self, all: bool, expected: u32) -> String {
         let (cached, log) = self.link(false, all);
@@ -280,18 +321,23 @@ fn pe_archive_reordering_reselects_providers_even_with_symbol_edits() {
     }
     for arch in ["x86_64", "aarch64", "i686"] {
         for edit in [false, true] {
-            let p = Project::new(arch, false);
-            p.seed(false, false);
-            p.archive(&["a.o", "b.o", "spare.o"]);
-            p.agrees(false, 41);
-            if edit {
-                p.object(
-                    "a",
-                    &(p.function("foo", 41, false) + &p.function("added", 0, false)),
-                );
+            for single_provider in [false, true] {
+                for weak in [false, true] {
+                    let mut p = Project::new(arch, false);
+                    p.single_provider = single_provider;
+                    p.seed(weak, false);
+                    p.archive(&["a.o", "b.o", "spare.o"]);
+                    p.agrees(false, 41);
+                    if edit {
+                        p.object(
+                            "a",
+                            &(p.function("foo", 41, weak) + &p.function("added", 0, false)),
+                        );
+                    }
+                    p.archive(&["b.o", "a.o", "spare.o"]);
+                    p.agrees(false, 42);
+                }
             }
-            p.archive(&["b.o", "a.o", "spare.o"]);
-            p.agrees(false, 42);
         }
     }
 }

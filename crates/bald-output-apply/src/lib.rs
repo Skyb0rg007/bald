@@ -287,6 +287,19 @@ struct Aarch64Section<'a, 'data, 'link, const BE: bool> {
 impl<const BE: bool> Visitor for Aarch64Section<'_, '_, '_, BE> {
     type Output = Result<()>;
     fn apply(self, backend: impl Backend) -> Self::Output {
+        if backend.compact_absolute()
+            && self.obj.sections[self.job.section.section().index()].sh_flags
+                & bald_elf_types::SHF_ALLOC
+                == 0
+        {
+            self.run(bald_veneer_routes::calls::Absolute(backend))
+        } else {
+            self.run(backend)
+        }
+    }
+}
+impl<const BE: bool> Aarch64Section<'_, '_, '_, BE> {
+    fn run(self, backend: impl Backend) -> Result<()> {
         apply_relocations_arch::<true, false, false, false, false, false, false, BE>(
             self.job,
             self.dst,
@@ -548,6 +561,33 @@ fn apply_relocations_arch<
                 // SAFETY: the relocation dispatch checked the complete written field.
                 write64_at_off(dst, off, (s + a) as u64)
             };
+            continue;
+        }
+        // All symbol, merge and discarded-target checks above still apply.
+        // Absolute fields need no GOT/TLS/branch-site setup; use the same
+        // arithmetic and bounds/range checks as the complete AArch64 applier.
+        if A64
+            && backend.absolute_fields()
+            && matches!(
+                rtype,
+                bald_elf_types::R_AARCH64_ABS32 | bald_elf_types::R_AARCH64_ABS64
+            )
+        {
+            bald_output_apply_aarch64::apply::<BE>(
+                dst,
+                bald_output_apply_aarch64::ApplyInput {
+                    offset: off,
+                    rtype,
+                    symbol: s,
+                    addend: a,
+                    place: 0,
+                    thread_pointer: 0,
+                    shared: false,
+                    got_slot: None,
+                    got_addr: 0,
+                },
+                &|what| reloc_err(obj, rtype, sym_idx, what),
+            )?;
             continue;
         }
         let p = (job.addr + off as u64) as i64;

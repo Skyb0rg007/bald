@@ -323,6 +323,8 @@ impl VersionScript {
         name: &[u8],
         remember: bool,
     ) -> Option<ExportVersion> {
+        // Amortize a shared searcher's construction only across large tables.
+        let classify = || self.classify_with(name, globals.len() >= 4096);
         let key = globals.as_ptr() as usize;
         // SAFETY: AtomicU32 has u32's size, alignment and bit validity.
         let zeroed = || {
@@ -337,10 +339,10 @@ impl VersionScript {
             .filter(|m| m.0 == key && m.1.len() == globals.len())
             .and_then(|m| m.1.get(index))
         else {
-            return self.classify(name);
+            return classify();
         };
         let version = match slot.load(std::sync::atomic::Ordering::Relaxed) {
-            0 => self.classify(name),
+            0 => classify(),
             1 => return None,
             2 => return Some(ExportVersion::Base),
             node => return Some(ExportVersion::Node(node as usize - 3)),
@@ -374,6 +376,10 @@ impl VersionScript {
     /// A `.symver` name (`base@VER`, `base@@VER`) is matched only against the
     /// node naming VER: see [`Self::classify_versioned`].
     pub fn classify(&self, name: &[u8]) -> Option<ExportVersion> {
+        self.classify_with(name, false)
+    }
+
+    fn classify_with(&self, name: &[u8], accelerate: bool) -> Option<ExportVersion> {
         // Exact matches first, across all nodes, global beating local.
         if name.len() <= self.exact_global_max
             && let Some(&i) = self.exact_global.get(name)
@@ -432,14 +438,14 @@ impl VersionScript {
                 let Some(name) = name else {
                     continue;
                 };
-                let (specific, star) = filters[0].matches(globals, name);
+                let (specific, star) = filters[0].matches(globals, name, accelerate);
                 if specific {
                     global = Some(i);
                 }
                 if star {
                     star_global = Some(i);
                 }
-                let (specific, star) = filters[1].matches(locals, name);
+                let (specific, star) = filters[1].matches(locals, name, accelerate);
                 local |= specific;
                 star_local |= star;
             }

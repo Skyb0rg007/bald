@@ -49,7 +49,7 @@ pub fn decode_section(bytes: &[u8]) -> Option<Section> {
     if section.len > section.capacity || section.offset.checked_add(section.capacity).is_none() {
         return None;
     }
-    for _ in 0..c.count(24)? {
+    section.rewrites = c.list(24, |c| {
         let offset = u64::from_le_bytes(c.array()?);
         let original = u32::from_le_bytes(c.array()?);
         let applied = u32::from_le_bytes(c.array()?);
@@ -59,13 +59,13 @@ pub fn decode_section(bytes: &[u8]) -> Option<Section> {
         {
             return None;
         }
-        section.rewrites.push(Rewrite {
+        Some(Rewrite {
             offset,
             original,
             applied,
             stub: (stub != u64::MAX).then_some(stub),
-        });
-    }
+        })
+    })?;
     c.is_done().then_some(section)
 }
 pub fn stub_key(offset: u64) -> u128 {

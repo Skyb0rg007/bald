@@ -10,6 +10,7 @@ edition = "2024"
 rust-version = "1.99"
 
 [workspace.dependencies]
+aho-corasick = "1.1.4"
 anyhow = "1.0.103"
 bytemuck = { version = "1.25.1", features = ["derive"] }
 libc = "0.2.186"

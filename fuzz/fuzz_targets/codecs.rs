@@ -1,6 +1,5 @@
 #![no_main]
 
-#[path = "codecs/contracts.rs"]
-mod contracts;
+use bald_test_support_codecs as contracts;
 
 libfuzzer_sys::fuzz_target!(|data: &[u8]| contracts::check(data));

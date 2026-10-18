@@ -173,5 +173,4 @@ fn select(
 }
 
 #[cfg(test)]
-#[path = "../tests/support/runtime.rs"]
 mod tests;

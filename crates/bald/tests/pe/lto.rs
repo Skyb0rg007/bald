@@ -773,18 +773,7 @@ fn mingw_links_take_ld_lld_lto_options() {
         "volatile int seed = 3;\nint value(int x){ return x * x + 1; }\nint entry(void){ return value(seed); }\n",
         &["-flto=thin", "-O0", "-Xclang", "-disable-O0-optnone"],
     );
-    let link = |options: &[&str]| {
-        let image = t.path("app.exe");
-        run(Command::new(env!("CARGO_BIN_EXE_bald"))
-            .args(["--no-fork", "-m", "i386pep", "-e", "entry", "--lto-library"])
-            .arg(&library)
-            .arg("-o")
-            .arg(&image)
-            .arg(&object)
-            .args(options)
-            .env("BALD_CACHE", "0"));
-        pe_section_bytes(&image, b".text")
-    };
+    let link = |options: &[&str]| mingw_text(&t, &library, &object, options);
     let unoptimized = link(&["-plugin-opt=O0", "-plugin-opt=thinlto"]);
     assert_eq!(unoptimized, link(&["--lto-O0"]));
     assert_ne!(
@@ -915,18 +904,7 @@ fn mingw_links_take_lto_cgo() {
          int entry(void){ return work(seed) & 0x7f; }\n",
         &["-flto", "-O2"],
     );
-    let link = |options: &[&str]| {
-        let image = t.path("app.exe");
-        run(Command::new(env!("CARGO_BIN_EXE_bald"))
-            .args(["--no-fork", "-m", "i386pep", "-e", "entry", "--lto-library"])
-            .arg(&library)
-            .arg("-o")
-            .arg(&image)
-            .arg(&object)
-            .args(options)
-            .env("BALD_CACHE", "0"));
-        pe_section_bytes(&image, b".text")
-    };
+    let link = |options: &[&str]| mingw_text(&t, &library, &object, options);
     let default = link(&[]);
     assert_ne!(link(&["--lto-CGO0"]), default);
     assert_eq!(link(&["--lto-CGO2"]), default);
@@ -1031,4 +1009,17 @@ fn fat_lto_objects_link_their_bitcode() {
             }
         }
     }
+}
+
+fn mingw_text(t: &P, library: &Path, object: &Path, options: &[&str]) -> Vec<u8> {
+    let image = t.path("app.exe");
+    run(Command::new(env!("CARGO_BIN_EXE_bald"))
+        .args(["--no-fork", "-m", "i386pep", "-e", "entry", "--lto-library"])
+        .arg(library)
+        .arg("-o")
+        .arg(&image)
+        .arg(object)
+        .args(options)
+        .env("BALD_CACHE", "0"));
+    pe_section_bytes(&image, b".text")
 }

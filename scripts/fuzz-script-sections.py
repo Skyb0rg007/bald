@@ -23,23 +23,14 @@ requested on an output section, and whether a chunk is sent to /DISCARD/.
 Usage: uv run --script scripts/fuzz-script-sections.py [seconds] [seed] [--bald PATH]
 """
 
-import json
-import os
 from pathlib import Path
-import shutil
-import subprocess
 import sys
 
-from fuzz_support import (
-    add_coverage,
-    coverage_summary,
-    make_argument_parser,
-    make_runner,
-    make_success_checker,
-    run_cases,
-    sectioned_arrays,
-    write_text as write,
+from fuzz_script_support import (
+    checker_program, make_builder, make_executor, run_script_cases, script_chunks, write_case,
 )
+
+from fuzz_support import make_argument_parser, make_runner, make_success_checker
 
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -67,32 +58,7 @@ def align_up(value, alignment):
 
 
 def program_source(groups, chunks, discarded):
-    live = [c for c in chunks if c["name"] not in discarded]
-    lines = ["#include <stdint.h>"]
-    for chunk in live:
-        lines.append(f'extern int {chunk["name"]}[{len(chunk["values"])}];')
-    for group in groups:
-        lines.append(f'extern char {group["start"]}[], {group["end"]}[];')
-    lines.append("int main(void) {")
-    lines.append("  int bad = 0;")
-    # Every chunk must still read back exactly what it was given, wherever the
-    # script put it.
-    for chunk in live:
-        for index, value in enumerate(chunk["values"]):
-            lines.append(f'  if ({chunk["name"]}[{index}] != {value}) bad |= 1;')
-    # Each group's span is what the model computed from sizes and alignments.
-    for group in groups:
-        lines.append(
-            f'  if ((intptr_t)({group["end"]} - {group["start"]}) != {group["span"]}) bad |= 2;'
-        )
-    # And the groups appear in the order the script listed them.
-    for first, second in zip(groups, groups[1:]):
-        lines.append(
-            f'  if (!((intptr_t){first["start"]} < (intptr_t){second["start"]})) bad |= 4;'
-        )
-    lines.append("  return bad;")
-    lines.append("}")
-    return "\n".join(lines) + "\n"
+    return checker_program(groups, chunks, discarded, absolute=False)
 
 
 def script_source(groups, discarded_sections):
@@ -118,20 +84,7 @@ def script_source(groups, discarded_sections):
 
 
 def generate(case, rng):
-    count = rng.randint(3, 7)
-    chunks = []
-    for index in range(count):
-        length = rng.randint(1, 4)
-        chunks.append(
-            {
-                "index": index,
-                "name": f"chunk_{index}",
-                "section": f".fuzz{index}",
-                "align": rng.choice((4, 4, 8, 16, 32)),
-                "values": [rng.randint(1, 999) for _ in range(length)],
-            }
-        )
-
+    chunks = script_chunks(rng)
     # A discarded chunk must not be one the program reads.
     discarded = set()
     if len(chunks) > 3 and rng.random() < 0.35:
@@ -173,68 +126,21 @@ def generate(case, rng):
             offset += 4 * len(member["values"])
         group["span"] = offset
 
-    write(case / "chunks.c", sectioned_arrays(chunks))
-    write(case / "main.c", program_source(groups, chunks, discarded))
-    write(
-        case / "layout.ld",
-        script_source(groups, sorted(c["section"] for c in chunks if c["name"] in discarded)),
-    )
-    manifest = {
-        "chunks": chunks,
-        "groups": [{k: v for k, v in g.items() if k != "members"} for g in groups],
-        "discarded": sorted(discarded),
-        "coverage": {
+    write_case(
+        case, chunks, groups, discarded, program_source, script_source,
+        {
             "discarded": bool(discarded),
             "multi_group": len(groups) > 1,
             "output_align": any(g["align"] > 1 for g in groups),
             "chunk_align": any(c["align"] > 4 for c in chunks),
         },
-    }
-    write(case / "manifest.json", json.dumps(manifest, indent=2) + "\n")
+        used=False,
+    )
     return groups
 
 
-def build(case, linker, name, *, candidate=False):
-    directory = case / f"driver-{name}"
-    directory.mkdir(exist_ok=True)
-    link = directory / "ld"
-    if not link.exists():
-        target = Path(linker)
-        link.symlink_to(target if target.is_absolute() else shutil.which(linker))
-    result = run(
-        [
-            "gcc",
-            f"-B{directory}",
-            "-O1",
-            "-no-pie",
-            "-fno-pie",
-            "-o",
-            f"{name}.out",
-            "main.c",
-            "chunks.c",
-            "-Wl,-T,layout.ld",
-        ],
-        cwd=case,
-        candidate=candidate,
-    )
-    require_success(result, f"linking {name}", candidate=candidate)
-
-
-def execute(case, name, *, candidate=False):
-    result = run([case / f"{name}.out"], cwd=case, candidate=candidate)
-    if result.returncode == 0:
-        return
-    error = Finding if candidate else HarnessError
-    if result.returncode < 0:
-        raise error(f"{name}.out died with signal {-result.returncode}")
-    faults = []
-    if result.returncode & 1:
-        faults.append("a chunk read back the wrong contents")
-    if result.returncode & 2:
-        faults.append("a group's span was not the modeled size")
-    if result.returncode & 4:
-        faults.append("groups were not in the script's order")
-    raise error(f"{name}.out reported: {', '.join(faults)}")
+build = make_builder(run, require_success, ["-fno-pie"])
+execute = make_executor(run, Finding, HarnessError, absolute=False)
 
 
 def fuzz_case(case, bald, rng):
@@ -250,39 +156,9 @@ parse_args = make_argument_parser(DEFAULT_BALD, __doc__)
 
 def main():
     budget, seed, bald = parse_args(sys.argv)
-    if not shutil.which("gcc"):
-        print("skipping SECTIONS fuzzing: no gcc")
-        return 0
-    if not bald.exists():
-        raise SystemExit(f"build the release binary first ({bald} missing)")
-    if os.uname().machine not in ("x86_64", "amd64"):
-        print("skipping SECTIONS fuzzing: x86-64 execution oracle required")
-        return 0
-    # Bald implements the GROUP/INPUT file-list subset of linker scripts and
-    # refuses the rest, so there is nothing here for it to be right or wrong
-    # about yet. The model below is validated against GNU ld either way, and
-    # this fuzzer starts working the day SECTIONS does.
-    probe = subprocess.run(
-        [str(bald), "--no-fork", "-T", "/dev/null", "--version"],
-        capture_output=True,
+    return run_script_cases(
+        budget, seed, bald, fuzz_case, Finding, HarnessError, replace=False
     )
-    if b"unknown flag: -T" in probe.stderr:
-        print("skipping SECTIONS fuzzing: this Bald does not implement SECTIONS")
-        return 0
-
-    covered = {}
-
-    def fuzz_one(case, case_rng):
-        fuzz_case(case, bald, case_rng)
-        add_coverage(covered, case / "manifest.json")
-
-    status, cases = run_cases(
-        "bald-script-sections-", budget, seed, fuzz_one, Finding, HarnessError
-    )
-    if status:
-        return status
-    print(f"{cases} SECTIONS cases — clean [{coverage_summary(covered)}]")
-    return 0
 
 
 if __name__ == "__main__":

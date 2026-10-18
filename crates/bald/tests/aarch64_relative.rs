@@ -119,15 +119,7 @@ fn shared_branches_keep_addends_when_routed_through_the_plt() {
                 let out = t.link(&[&object], &["-shared", mode]);
                 assert!(out.status.success(), "{rtype} {addend} {mode}: {out:?}");
                 let image = t.dir.path().join("out.elf");
-                let sections = readelf_stdout(&["-SW"], &image);
-                let plt = sections
-                    .lines()
-                    .find_map(|line| {
-                        let fields: Vec<_> = line.split_whitespace().collect();
-                        let name = fields.iter().position(|field| *field == ".plt")?;
-                        Some(u64::from_str_radix(fields[name + 2], 16).unwrap())
-                    })
-                    .expect("PLT");
+                let plt = bald_test_support_elf::elf_metadata::section_address(&image, ".plt");
                 let expected = (plt + 32).wrapping_add_signed(addend);
                 for (name, bits) in [("_start", bits), ("chain", 26)] {
                     let target = branch_target(&image, sym_addr(&image, name), bits);

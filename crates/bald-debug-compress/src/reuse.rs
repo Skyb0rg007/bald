@@ -198,5 +198,4 @@ impl Drop for Cache<'_> {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/reuse.rs"]
 mod tests;

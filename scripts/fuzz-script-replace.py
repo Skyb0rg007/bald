@@ -22,23 +22,14 @@ GNU ld must reproduce the model before Bald is judged against it.
 Usage: uv run --script scripts/fuzz-script-replace.py [seconds] [seed] [--bald PATH]
 """
 
-import json
-import os
 from pathlib import Path
-import shutil
-import subprocess
 import sys
 
-from fuzz_support import (
-    add_coverage,
-    coverage_summary,
-    make_argument_parser,
-    make_runner,
-    make_success_checker,
-    run_cases,
-    sectioned_arrays,
-    write_text as write,
+from fuzz_script_support import (
+    checker_program, make_builder, make_executor, run_script_cases, script_chunks, write_case,
 )
+
+from fuzz_support import make_argument_parser, make_runner, make_success_checker
 
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -69,37 +60,7 @@ def align_up(value, alignment):
 
 
 def program_source(groups, chunks, discarded):
-    """A freestanding checker: exit status carries which promise broke."""
-    live = [c for c in chunks if c["name"] not in discarded]
-    lines = [
-        "typedef unsigned long u64;",
-        "static void sys_exit(int c) {",
-        '  __asm__ volatile("syscall" :: "a"(60L), "D"((long)c));',
-        "  __builtin_unreachable();",
-        "}",
-    ]
-    for chunk in live:
-        lines.append(f'extern int {chunk["name"]}[{len(chunk["values"])}];')
-    for group in groups:
-        lines.append(f'extern char {group["start"]}[], {group["end"]}[];')
-    lines.append("void _start(void) {")
-    lines.append("  int bad = 0;")
-    for chunk in live:
-        for index, value in enumerate(chunk["values"]):
-            lines.append(f'  if ({chunk["name"]}[{index}] != {value}) bad |= 1;')
-    for group in groups:
-        lines.append(
-            f'  if ((long)({group["end"]} - {group["start"]}) != {group["span"]}) bad |= 2;'
-        )
-    for first, second in zip(groups, groups[1:]):
-        lines.append(f'  if (!((u64){first["start"]} < (u64){second["start"]})) bad |= 4;')
-    # The addresses themselves: the script fixed each group's `.` before it,
-    # so the model knows the number the linker must produce.
-    for group in groups:
-        lines.append(f'  if ((u64){group["start"]} != {group["addr"]}UL) bad |= 8;')
-    lines.append("  sys_exit(bad);")
-    lines.append("}")
-    return "\n".join(lines) + "\n"
+    return checker_program(groups, chunks, discarded, absolute=True)
 
 
 def script_source(groups, discarded_sections):
@@ -129,19 +90,7 @@ def script_source(groups, discarded_sections):
 
 
 def generate(case, rng):
-    count = rng.randint(3, 7)
-    chunks = []
-    for index in range(count):
-        length = rng.randint(1, 4)
-        chunks.append(
-            {
-                "index": index,
-                "name": f"chunk_{index}",
-                "section": f".fuzz{index}",
-                "align": rng.choice((4, 4, 8, 16, 32)),
-                "values": [rng.randint(1, 999) for _ in range(length)],
-            }
-        )
+    chunks = script_chunks(rng)
     discarded = set()
     if len(chunks) > 3 and rng.random() < 0.35:
         discarded.add(rng.choice(chunks)["name"])
@@ -179,74 +128,21 @@ def generate(case, rng):
         dot = group["addr"] + offset + step
         groups.append(group)
 
-    write(case / "chunks.c", sectioned_arrays(chunks, used=True))
-    write(case / "main.c", program_source(groups, chunks, discarded))
-    write(
-        case / "layout.ld",
-        script_source(groups, sorted(c["section"] for c in chunks if c["name"] in discarded)),
-    )
-    manifest = {
-        "chunks": chunks,
-        "groups": [{k: v for k, v in g.items() if k != "members"} for g in groups],
-        "discarded": sorted(discarded),
-        "coverage": {
+    write_case(
+        case, chunks, groups, discarded, program_source, script_source,
+        {
             "discarded": bool(discarded),
             "multi_group": len(groups) > 1,
             "page_align": any(g["align"] >= 4096 for g in groups),
             "odd_address": any(g["dot"] % 0x1000 for g in groups),
         },
-    }
-    write(case / "manifest.json", json.dumps(manifest, indent=2) + "\n")
+        used=True,
+    )
     return groups
 
 
-def build(case, linker, name, *, candidate=False):
-    directory = case / f"driver-{name}"
-    directory.mkdir(exist_ok=True)
-    link = directory / "ld"
-    if not link.exists():
-        target = Path(linker)
-        link.symlink_to(target if target.is_absolute() else shutil.which(linker))
-    result = run(
-        [
-            "gcc",
-            f"-B{directory}",
-            "-O1",
-            "-no-pie",
-            "-fno-pic",
-            "-nostdlib",
-            "-static",
-            "-ffreestanding",
-            "-fno-asynchronous-unwind-tables",
-            "-o",
-            f"{name}.out",
-            "main.c",
-            "chunks.c",
-            "-Wl,-T,layout.ld",
-        ],
-        cwd=case,
-        candidate=candidate,
-    )
-    require_success(result, f"linking {name}", candidate=candidate)
-
-
-def execute(case, name, *, candidate=False):
-    result = run([case / f"{name}.out"], cwd=case, candidate=candidate)
-    if result.returncode == 0:
-        return
-    error = Finding if candidate else HarnessError
-    if result.returncode < 0:
-        raise error(f"{name}.out died with signal {-result.returncode}")
-    faults = []
-    if result.returncode & 1:
-        faults.append("a chunk read back the wrong contents")
-    if result.returncode & 2:
-        faults.append("a group's span was not the modeled size")
-    if result.returncode & 4:
-        faults.append("groups were not in the script's order")
-    if result.returncode & 8:
-        faults.append("a group did not land at the modeled address")
-    raise error(f"{name}.out reported: {', '.join(faults)}")
+build = make_builder(run, require_success, ["-fno-pic", "-nostdlib", "-static", "-ffreestanding", "-fno-asynchronous-unwind-tables"])
+execute = make_executor(run, Finding, HarnessError, absolute=True)
 
 
 def fuzz_case(case, bald, rng):
@@ -262,34 +158,9 @@ parse_args = make_argument_parser(DEFAULT_BALD, __doc__)
 
 def main():
     budget, seed, bald = parse_args(sys.argv)
-    if not shutil.which("gcc") or not shutil.which("ld"):
-        print("skipping SECTIONS replace fuzzing: no gcc/ld")
-        return 0
-    if not bald.exists():
-        raise SystemExit(f"build the release binary first ({bald} missing)")
-    if os.uname().machine not in ("x86_64", "amd64"):
-        print("skipping SECTIONS replace fuzzing: x86-64 execution oracle required")
-        return 0
-    probe = subprocess.run(
-        [str(bald), "--no-fork", "-T", "/dev/null", "--version"], capture_output=True
+    return run_script_cases(
+        budget, seed, bald, fuzz_case, Finding, HarnessError, replace=True
     )
-    if b"unknown flag: -T" in probe.stderr:
-        print("skipping SECTIONS replace fuzzing: this Bald does not implement SECTIONS")
-        return 0
-
-    covered = {}
-
-    def fuzz_one(case, case_rng):
-        fuzz_case(case, bald, case_rng)
-        add_coverage(covered, case / "manifest.json")
-
-    status, cases = run_cases(
-        "bald-script-replace-", budget, seed, fuzz_one, Finding, HarnessError
-    )
-    if status:
-        return status
-    print(f"{cases} SECTIONS replace cases — clean [{coverage_summary(covered)}]")
-    return 0
 
 
 if __name__ == "__main__":

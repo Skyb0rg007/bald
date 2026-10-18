@@ -13,6 +13,12 @@ cargo-fuzz = true
 # lockfile. The ordinary validation gate checks it with `--locked`.
 
 [dependencies]
+bald-test-support-wasm-const-expr = { path = "../crates/bald-test-support-wasm-const-expr" }
+bald-test-support-wasm-dso = { path = "../crates/bald-test-support-wasm-dso" }
+bald-test-support-wasm-types = { path = "../crates/bald-test-support-wasm-types" }
+bald-test-support-wasm-instructions = { path = "../crates/bald-test-support-wasm-instructions" }
+bald-test-support-wasm-value-types = { path = "../crates/bald-test-support-wasm-value-types" }
+bald-test-support-codecs = { path = "../crates/bald-test-support-codecs" }
 bald-macho-dylib = { path = "../crates/bald-macho-dylib" }
 bald-wasm-dso = { path = "../crates/bald-wasm-dso" }
 bald-wasm-types = { path = "../crates/bald-wasm-types" }

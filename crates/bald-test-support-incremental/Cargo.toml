@@ -1,0 +1,12 @@
+[package]
+name = "bald-test-support-incremental"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[dependencies]
+tempfile.workspace = true
+bald-test-support-base = { path = "../bald-test-support-base" }
+
+[lints]
+workspace = true

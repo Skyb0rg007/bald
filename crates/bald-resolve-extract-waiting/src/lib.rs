@@ -123,5 +123,4 @@ impl Waiting {
 }
 
 #[cfg(test)]
-#[path = "../tests/support/waiting.rs"]
 mod tests;

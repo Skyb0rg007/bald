@@ -65,6 +65,7 @@ fn snapshots_round_trip_and_reject_truncation() {
         ],
     };
     let bytes = snapshot.encode();
+    assert_eq!(bytes, include_bytes!("fixtures/snapshot.bin"));
     let decoded = Snapshot::decode(&bytes).unwrap();
     assert!(decoded.code_offsets);
     assert_eq!(decoded.encode(), bytes);

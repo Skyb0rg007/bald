@@ -1,5 +1,6 @@
 //! Definition selection and private data must follow current inputs after edits.
 use bald_test_support_base::bald_executable;
+use bald_test_support_pe::pe::export_rva as export;
 use bald_test_support_pe::pe::{P, assert_ok, read_at_rva, readobj, stderr, tools};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -83,21 +84,7 @@ fn image(t: &P, fresh: bool) -> PathBuf {
         "live/app.exe"
     })
 }
-fn export(image: &Path, name: &str) -> u64 {
-    readobj(&["--coff-exports"], image)
-        .split("Export {")
-        .skip(1)
-        .find(|block| {
-            block
-                .lines()
-                .any(|line| line.trim() == format!("Name: {name}"))
-        })
-        .unwrap()
-        .lines()
-        .find_map(|line| line.trim().strip_prefix("RVA: 0x"))
-        .map(|rva| u64::from_str_radix(rva, 16).unwrap())
-        .unwrap()
-}
+
 fn function_value(target: &Target, image: &Path, name: &str) -> u32 {
     let mut at = export(image, name);
     for _ in 0..8 {

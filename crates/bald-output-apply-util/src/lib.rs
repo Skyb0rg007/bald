@@ -122,6 +122,14 @@ pub fn check_i32(v: i64) -> std::result::Result<(), I32Overflow> {
     }
 }
 
+/// Whether the relocation field fits without wrapping its offset.
+#[inline(always)]
+pub fn field_fits(dst: &[u8], off: usize, rtype: u32) -> bool {
+    // A slice's length is at most isize::MAX. Once off is bounded by it,
+    // adding either write width cannot wrap; retain the hot loop's additions.
+    off <= dst.len() && (off + 8 <= dst.len() || off + reloc_width(rtype) <= dst.len())
+}
+
 #[cfg(test)]
 mod tests {
     use super::reloc_width;
@@ -158,3 +166,6 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+mod bounds;

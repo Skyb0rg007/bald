@@ -7,7 +7,7 @@ fuzzer generates valid scripts and uses GNU ld plus execution as its oracle.
 Usage: uv run --script scripts/fuzz-text-semantic.py [seconds] [random-seed] [--bald PATH]
 """
 
-import hashlib
+
 import os
 from pathlib import Path
 import random
@@ -18,12 +18,7 @@ import sys
 import tempfile
 import time
 
-from fuzz_support import (
-    make_argument_parser,
-    make_success_checker,
-    semantic_tools_available,
-    write_text as write,
-)
+from fuzz_support import make_argument_parser, make_success_checker, make_case_runner, semantic_tools_available, write_text as write
 
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -78,7 +73,7 @@ def build_fixtures(work):
                 f".size {name}, .-{name}",
             ]
         )
-    write(fixtures / "exports.s", ".text\n" + "\n".join(functions) + "\n")
+    write(fixtures / "exports.s", ".text\n" + "\n".join(functions) + '\n.section .note.GNU-stack,"",@progbits\n')
     require_success(
         run(
             ["cc", "-c", "-fPIC", "-o", "exports.o", "exports.s"],
@@ -92,6 +87,7 @@ def build_fixtures(work):
         fixtures / "loader.c",
         """#include <dlfcn.h>
 #include <stdint.h>
+#include <stdio.h>
 int main(int argc, char **argv) {
   static const char *names[] = {
     "api_alpha", "api_beta", "api_gamma",
@@ -99,7 +95,7 @@ int main(int argc, char **argv) {
   };
   static const int values[] = {3, 5, 7, 11, 13, 17};
   void *h = argc == 2 ? dlopen(argv[1], RTLD_NOW | RTLD_LOCAL) : 0;
-  if (!h) return 127;
+  if (!h) { fprintf(stderr, "%s\\n", dlerror()); return 127; }
   int mask = 0;
   for (unsigned i = 0; i < sizeof(names) / sizeof(names[0]); ++i) {
     int (*fn)(void) = (int (*)(void))(uintptr_t)dlsym(h, names[i]);
@@ -535,6 +531,8 @@ def fuzz_linker_script(case, fixtures, bald, rng):
 parse_args = make_argument_parser(DEFAULT_BALD, __doc__)
 
 
+run_case = make_case_runner(Finding, HarnessError)
+
 def main():
     budget, seed, bald = parse_args(sys.argv)
     if not semantic_tools_available("semantic text", bald, ("cc", "ar", "ld", "nm", "readelf")):
@@ -555,24 +553,11 @@ def main():
             kind = "version" if cases % 2 == 0 else "input"
             case = work / f"case-{cases:06d}"
             case.mkdir()
-            try:
-                if kind == "version":
-                    fuzz_version(case, fixtures, bald, case_rng)
-                else:
-                    fuzz_linker_script(case, fixtures, bald, case_rng)
-            except HarnessError as exc:
-                target = failures / f"harness-{kind}-{case_seed}"
-                os.replace(case, target)
-                print(f"harness error at case {cases}, seed {case_seed}: {exc}", file=sys.stderr)
-                print(f"preserved at {target}", file=sys.stderr)
-                return 2
-            except Finding as exc:
-                digest = hashlib.sha1(str(exc).encode()).hexdigest()[:12]
-                target = failures / f"{kind}-{case_seed}-{digest}"
-                os.replace(case, target)
-                print(f"[{cases}] {kind} finding, seed {case_seed}: {exc}", file=sys.stderr)
-                print(f"preserved at {target}", file=sys.stderr)
-                return 1
+            fuzz = fuzz_version if kind == "version" else fuzz_linker_script
+            status = run_case(case, failures, case_seed, cases,
+                              lambda: fuzz(case, fixtures, bald, case_rng), kind=kind)
+            if status:
+                return status
             counts[kind] += 1
             cases += 1
             shutil.rmtree(case)

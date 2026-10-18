@@ -127,5 +127,4 @@ pub fn refine<D: Iterator<Item = usize>>(
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/retained.rs"]
 mod tests;

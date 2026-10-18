@@ -1,3 +1,4 @@
+use bald_input_cache_io::time_now;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
@@ -20,7 +21,7 @@ use bald_input_cache_state::{
     settled_output,
 };
 use bald_input_fingerprint::{UNKNOWN_CONTENT_HASH, eh_records, fingerprint_for_cache, probe_hash};
-use bald_input_name::{NoteTime, note_time};
+use bald_input_name::NoteTime;
 use bald_input_types::{CacheRecordId, GsymMeta, SectionNameLength};
 
 struct CacheLayout(usize);
@@ -914,14 +915,6 @@ impl<'records, 'link> MergeScanEncodePlan<'records, 'link> {
     }
 }
 
-/// A file's times now, while it is still the size the link saw: the same
-/// as the link's, and what was read of its mapping since is what the link
-/// read.
-fn time_now(path: impl AsRef<Path>, size: u64) -> Option<NoteTime> {
-    let metadata = std::fs::metadata(path).ok()?;
-    (metadata.len() == size).then(|| note_time(&metadata))
-}
-
 /// Fuzzing entry (hidden): the on-disk decoders behind the warm-relink
 /// cache, which lives on disk where torn writes and corruption are facts of
 /// life. A corrupted cache must never panic.
@@ -937,5 +930,4 @@ fn source_path<'p>(cache: CacheRead<'_>, path: &'p str) -> std::borrow::Cow<'p, 
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/store.rs"]
 mod mergescan_tests;

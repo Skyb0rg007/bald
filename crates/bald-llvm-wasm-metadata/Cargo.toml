@@ -11,7 +11,8 @@ anyhow = { workspace = true }
 bald-llvm-irsymtab = { path = "../bald-llvm-irsymtab" }
 
 [dev-dependencies]
-bald-llvm-irsymtab = { path = "../bald-llvm-irsymtab", features = ["fixture"] }
+bald-test-support-bitcode = { path = "../bald-test-support-bitcode" }
+bald-llvm-irsymtab = { path = "../bald-llvm-irsymtab" }
 
 [target.'cfg(windows)'.dependencies]
 

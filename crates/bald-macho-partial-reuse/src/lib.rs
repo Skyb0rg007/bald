@@ -90,5 +90,4 @@ fn external_key(source: RelocationInfo, symbol: u32, address: i32) -> [u8; 16] {
     key.finish()
 }
 #[cfg(test)]
-#[path = "../tests/unit/proofs.rs"]
 mod tests;

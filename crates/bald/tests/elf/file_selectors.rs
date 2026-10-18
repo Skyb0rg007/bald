@@ -261,65 +261,53 @@ fn file_exclusions_use_source_identity_for_sections_commons_and_generated_notes(
     };
     let mut t = TestDir::new();
     let mut cases = 0;
-    for elf32 in [false, true] {
-        for mode in [
-            "objects",
-            "start-lib",
-            "archive",
-            "whole",
-            "thin",
-            "thin-whole",
-        ] {
-            for shape in 0..5 {
-                let f = Fixture::new(&mut t, elf32, shape, mode.starts_with("thin"));
-                let selectors = [
-                    "fake.o".into(),
-                    f.member.clone(),
-                    f.archive.clone(),
-                    format!("{}:{}", f.archive, f.member),
-                    format!("*:{}", f.member),
-                    format!("{}:*", f.archive),
-                    format!("{}({})", f.archive, f.member),
-                    format!("{}:*{}", f.archives[0].display(), f.member),
-                    f.objects[0].display().to_string(),
-                ];
-                for selector in selectors {
-                    for partial in [false, true] {
-                        for build_id in [false, true] {
-                            let script = t.path("selector.ld");
-                            std::fs::write(&script, format!("SECTIONS {{ .text 0x8000 : {{ *(.text) }} .pick 0x9000 : {{ BYTE(0x5a); *(EXCLUDE_FILE (\"{selector}\") .payload .note.gnu.build-id COMMON) }} .rest : {{ BYTE(0x6b); *(.payload .note.gnu.build-id COMMON) }} /DISCARD/ : {{ *(.data .bss) }} }}")).unwrap();
-                            let mut images = Vec::new();
-                            for (tool, label) in
-                                [(Path::new(ld), "gnu"), (&bald_executable(), "bald")]
-                            {
-                                let output = t.path(&format!("result-{label}"));
-                                let mut c = f.command(tool, mode, elf32);
-                                c.arg("-T").arg(&script).arg("-o").arg(&output);
-                                if partial {
-                                    c.args(["-r", "-d"]);
-                                }
-                                if build_id {
-                                    c.arg("--build-id=0x01020304");
-                                }
-                                assert_success(&c.output().unwrap());
-                                images.push(Elf::read(&output));
-                            }
-                            let context = format!(
-                                "{elf32} {mode} {shape} {selector} partial={partial} build-id={build_id}"
-                            );
-                            assert_eq!(images[1].selected(), images[0].selected(), "{context}");
-                            assert_eq!(
-                                images[1].symbols(false),
-                                images[0].symbols(false),
-                                "{context}"
-                            );
-                            cases += 1;
+    for (elf32, mode, shape) in input_cases() {
+        let f = Fixture::new(&mut t, elf32, shape, mode.starts_with("thin"));
+        let selectors = [
+            "fake.o".into(),
+            f.member.clone(),
+            f.archive.clone(),
+            format!("{}:{}", f.archive, f.member),
+            format!("*:{}", f.member),
+            format!("{}:*", f.archive),
+            format!("{}({})", f.archive, f.member),
+            format!("{}:*{}", f.archives[0].display(), f.member),
+            f.objects[0].display().to_string(),
+        ];
+        for selector in selectors {
+            for partial in [false, true] {
+                for build_id in [false, true] {
+                    let script = t.path("selector.ld");
+                    std::fs::write(&script, format!("SECTIONS {{ .text 0x8000 : {{ *(.text) }} .pick 0x9000 : {{ BYTE(0x5a); *(EXCLUDE_FILE (\"{selector}\") .payload .note.gnu.build-id COMMON) }} .rest : {{ BYTE(0x6b); *(.payload .note.gnu.build-id COMMON) }} /DISCARD/ : {{ *(.data .bss) }} }}")).unwrap();
+                    let mut images = Vec::new();
+                    for (tool, label) in [(Path::new(ld), "gnu"), (&bald_executable(), "bald")] {
+                        let output = t.path(&format!("result-{label}"));
+                        let mut c = f.command(tool, mode, elf32);
+                        c.arg("-T").arg(&script).arg("-o").arg(&output);
+                        if partial {
+                            c.args(["-r", "-d"]);
                         }
+                        if build_id {
+                            c.arg("--build-id=0x01020304");
+                        }
+                        assert_success(&c.output().unwrap());
+                        images.push(Elf::read(&output));
                     }
+                    let context = format!(
+                        "{elf32} {mode} {shape} {selector} partial={partial} build-id={build_id}"
+                    );
+                    assert_eq!(images[1].selected(), images[0].selected(), "{context}");
+                    assert_eq!(
+                        images[1].symbols(false),
+                        images[0].symbols(false),
+                        "{context}"
+                    );
+                    cases += 1;
                 }
             }
         }
     }
+
     assert_eq!(cases, 2160);
 }
 
@@ -333,78 +321,67 @@ fn archive_qualified_selectors_apply_to_keep_discard_noload_and_constraints() {
     };
     let mut t = TestDir::new();
     let mut cases = 0;
-    for elf32 in [false, true] {
-        for mode in [
-            "objects",
-            "start-lib",
-            "archive",
-            "whole",
-            "thin",
-            "thin-whole",
+    for (elf32, mode, shape) in input_cases() {
+        let f = Fixture::new(&mut t, elf32, shape, mode.starts_with("thin"));
+        for selector in [
+            format!("*{}:*{}", f.archive, f.member),
+            format!("*:*{}", f.member),
+            format!("*{}:*", f.archive),
+            format!("*{}({})", f.archive, f.member),
         ] {
-            for shape in 0..5 {
-                let f = Fixture::new(&mut t, elf32, shape, mode.starts_with("thin"));
-                for selector in [
-                    format!("*{}:*{}", f.archive, f.member),
-                    format!("*:*{}", f.member),
-                    format!("*{}:*", f.archive),
-                    format!("*{}({})", f.archive, f.member),
-                ] {
-                    for action in ["keep", "discard", "noload", "constraint"] {
-                        let (prefix, kind, body) = match action {
-                            "keep" => (
-                                String::new(),
-                                "",
-                                format!("KEEP(\"{selector}\"(.payload COMMON))"),
-                            ),
-                            "discard" => (
-                                format!("/DISCARD/ : {{ \"{selector}\"(.payload COMMON) }}"),
-                                "",
-                                String::new(),
-                            ),
-                            "noload" => (
-                                String::new(),
-                                "(NOLOAD)",
-                                format!("\"{selector}\"(.payload COMMON)"),
-                            ),
-                            _ => (
-                                String::new(),
-                                "",
-                                format!("\"{selector}\"(.payload COMMON)"),
-                            ),
-                        };
-                        let constraint = if action == "constraint" {
-                            "ONLY_IF_RW"
-                        } else {
-                            ""
-                        };
-                        let script = t.path("qualified.ld");
-                        std::fs::write(&script, format!("SECTIONS {{ .text 0x8000 : {{ *(.text) }} {prefix} .pick 0x9000 {kind} : {constraint} {{ BYTE(0x5a); {body} }} .rest : {{ BYTE(0x6b); *(.payload COMMON) }} /DISCARD/ : {{ *(.data .bss) }} }}")).unwrap();
-                        let mut images = Vec::new();
-                        for (tool, label) in [(Path::new(ld), "gnu"), (&bald_executable(), "bald")]
-                        {
-                            let output = t.path(&format!("result-{label}"));
-                            let mut c = f.command(tool, mode, elf32);
-                            c.arg("-T").arg(&script).arg("-o").arg(&output);
-                            if action == "keep" {
-                                c.arg("--gc-sections");
-                            }
-                            assert_success(&c.output().unwrap());
-                            images.push(Elf::read(&output));
-                        }
-                        let context = format!("{elf32} {mode} {shape} {selector} {action}");
-                        assert_eq!(images[1].selected(), images[0].selected(), "{context}");
-                        assert_eq!(
-                            images[1].symbols(false),
-                            images[0].symbols(false),
-                            "{context}"
-                        );
-                        cases += 1;
+            for action in ["keep", "discard", "noload", "constraint"] {
+                let (prefix, kind, body) = match action {
+                    "keep" => (
+                        String::new(),
+                        "",
+                        format!("KEEP(\"{selector}\"(.payload COMMON))"),
+                    ),
+                    "discard" => (
+                        format!("/DISCARD/ : {{ \"{selector}\"(.payload COMMON) }}"),
+                        "",
+                        String::new(),
+                    ),
+                    "noload" => (
+                        String::new(),
+                        "(NOLOAD)",
+                        format!("\"{selector}\"(.payload COMMON)"),
+                    ),
+                    _ => (
+                        String::new(),
+                        "",
+                        format!("\"{selector}\"(.payload COMMON)"),
+                    ),
+                };
+                let constraint = if action == "constraint" {
+                    "ONLY_IF_RW"
+                } else {
+                    ""
+                };
+                let script = t.path("qualified.ld");
+                std::fs::write(&script, format!("SECTIONS {{ .text 0x8000 : {{ *(.text) }} {prefix} .pick 0x9000 {kind} : {constraint} {{ BYTE(0x5a); {body} }} .rest : {{ BYTE(0x6b); *(.payload COMMON) }} /DISCARD/ : {{ *(.data .bss) }} }}")).unwrap();
+                let mut images = Vec::new();
+                for (tool, label) in [(Path::new(ld), "gnu"), (&bald_executable(), "bald")] {
+                    let output = t.path(&format!("result-{label}"));
+                    let mut c = f.command(tool, mode, elf32);
+                    c.arg("-T").arg(&script).arg("-o").arg(&output);
+                    if action == "keep" {
+                        c.arg("--gc-sections");
                     }
+                    assert_success(&c.output().unwrap());
+                    images.push(Elf::read(&output));
                 }
+                let context = format!("{elf32} {mode} {shape} {selector} {action}");
+                assert_eq!(images[1].selected(), images[0].selected(), "{context}");
+                assert_eq!(
+                    images[1].symbols(false),
+                    images[0].symbols(false),
+                    "{context}"
+                );
+                cases += 1;
             }
         }
     }
+
     assert_eq!(cases, 960);
 }
 
@@ -418,57 +395,46 @@ fn exclude_libs_matches_real_archive_basenames_without_search_aliases() {
     };
     let mut t = TestDir::new();
     let mut cases = 0;
-    for elf32 in [false, true] {
-        for mode in [
-            "objects",
-            "start-lib",
-            "archive",
-            "whole",
-            "thin",
-            "thin-whole",
+    for (elf32, mode, shape) in input_cases() {
+        let f = Fixture::new(&mut t, elf32, shape, mode.starts_with("thin"));
+        for exclusion in [
+            "ALL".into(),
+            f.archive.clone(),
+            "normal".into(),
+            "normal.a".into(),
+            f.archives[0].to_str().unwrap().into(),
+            "other.a".into(),
         ] {
-            for shape in 0..5 {
-                let f = Fixture::new(&mut t, elf32, shape, mode.starts_with("thin"));
-                for exclusion in [
-                    "ALL".into(),
-                    f.archive.clone(),
-                    "normal".into(),
-                    "normal.a".into(),
-                    f.archives[0].to_str().unwrap().into(),
-                    "other.a".into(),
-                ] {
-                    for shared in [false, true] {
-                        let mut exports = Vec::new();
-                        for (tool, label) in [(Path::new(ld), "gnu"), (&bald_executable(), "bald")]
-                        {
-                            let output = t.path(&format!("result-{label}"));
-                            let mut c = f.command(tool, mode, elf32);
-                            c.arg("-o")
-                                .arg(&output)
-                                .arg(format!("--exclude-libs={exclusion}"));
-                            if shared {
-                                c.arg("-shared");
-                            } else {
-                                c.args(["-pie", "--export-dynamic"]);
-                            }
-                            assert_success(&c.output().unwrap());
-                            exports.push(
-                                Elf::read(&output)
-                                    .symbols(true)
-                                    .into_keys()
-                                    .collect::<BTreeSet<_>>(),
-                            );
-                        }
-                        assert_eq!(
-                            exports[1], exports[0],
-                            "{elf32} {mode} {shape} {exclusion} shared={shared}"
-                        );
-                        cases += 1;
+            for shared in [false, true] {
+                let mut exports = Vec::new();
+                for (tool, label) in [(Path::new(ld), "gnu"), (&bald_executable(), "bald")] {
+                    let output = t.path(&format!("result-{label}"));
+                    let mut c = f.command(tool, mode, elf32);
+                    c.arg("-o")
+                        .arg(&output)
+                        .arg(format!("--exclude-libs={exclusion}"));
+                    if shared {
+                        c.arg("-shared");
+                    } else {
+                        c.args(["-pie", "--export-dynamic"]);
                     }
+                    assert_success(&c.output().unwrap());
+                    exports.push(
+                        Elf::read(&output)
+                            .symbols(true)
+                            .into_keys()
+                            .collect::<BTreeSet<_>>(),
+                    );
                 }
+                assert_eq!(
+                    exports[1], exports[0],
+                    "{elf32} {mode} {shape} {exclusion} shared={shared}"
+                );
+                cases += 1;
             }
         }
     }
+
     assert_eq!(cases, 720);
 }
 
@@ -1024,4 +990,19 @@ fn file_literals_and_archive_delimiters_follow_gnu_spelling() {
         }
     }
     assert_eq!(cases, 104);
+}
+
+fn input_cases() -> impl Iterator<Item = (bool, &'static str, usize)> {
+    [false, true].into_iter().flat_map(|elf32| {
+        [
+            "objects",
+            "start-lib",
+            "archive",
+            "whole",
+            "thin",
+            "thin-whole",
+        ]
+        .into_iter()
+        .flat_map(move |mode| (0..5).map(move |shape| (elf32, mode, shape)))
+    })
 }

@@ -30,7 +30,7 @@ pub fn link<'a>(
                 .map(|(oi, object)| {
                     place_mapped(
                         object,
-                        false,
+                        opts,
                         |ci| positions.get(&(oi, ci)).copied(),
                         |di| {
                             addresses

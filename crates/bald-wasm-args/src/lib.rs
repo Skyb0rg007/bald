@@ -100,20 +100,7 @@ fn codegen_level(text: &str) -> Result<u8> {
 /// Read a -z value as wasm-ld does, with a C-style radix prefix: 0x, 0b,
 /// 0o or a leading 0.
 fn auto_radix(text: &str) -> Result<u64> {
-    let prefixed = |p: [&str; 2]| text.strip_prefix(p[0]).or_else(|| text.strip_prefix(p[1]));
-    let (radix, digits) = if let Some(digits) = prefixed(["0x", "0X"]) {
-        (16, digits)
-    } else if let Some(digits) = prefixed(["0b", "0B"]) {
-        (2, digits)
-    } else if let Some(digits) = prefixed(["0o", "0O"]) {
-        (8, digits)
-    } else if text.len() > 1
-        && let Some(digits) = text.strip_prefix('0')
-    {
-        (8, digits)
-    } else {
-        (10, text)
-    };
+    let (radix, digits) = bald_args_spelling::auto_radix_digits(text);
     ensure!(!digits.starts_with('+'), "invalid digit found in string");
     Ok(u64::from_str_radix(digits, radix)?)
 }

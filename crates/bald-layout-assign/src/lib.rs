@@ -10,8 +10,8 @@ use bald_input_types::{FileRef, SectionFold};
 use bald_layout_assign_finish::{FinishInputs, FinishOptions, finish};
 use bald_layout_assign_locals::{FileSymbolContext, build_file_symbols};
 use bald_layout_assign_records::{
-    bulk_copy_records, filter_global_records, localize_script_records, script_symbol_records,
-    zero_alias_sizes,
+    alias_records, bulk_copy_records, filter_global_records, localize_script_records,
+    script_symbol_records,
 };
 use bald_layout_assign_relocs::{EmitRelocInputs, EmitRelocOutput, build as build_emit_relocs};
 use bald_layout_assign_sections::{SectionOptions, prepare};
@@ -313,7 +313,7 @@ pub fn assign_addresses<'link>(
         assign_bulk_copies(&mut layout, resolution, copies);
     }
 
-    zero_alias_sizes(&mut global_records, &resolution.defsym_aliases);
+    alias_records(&mut global_records, &resolution.defsym_aliases);
     // --retain-symbols-file: the file lists the only names `.symtab` keeps.
     let retain_set: Option<FxHashSet<&[u8]>> = options
         .retain_symbols

@@ -796,7 +796,7 @@ pub fn image(input: Image<'_, '_>) -> Result<Linked> {
             };
             place_mapped(
                 object,
-                opts.incremental,
+                opts,
                 |ci| bodies.get(&(oi, ci)).copied(),
                 spot,
                 |element, index| {

@@ -303,7 +303,8 @@ fn unlinked_changes_select_alike<D: AsRef<[u8]>>(
     // Where the archive's re-placed members lie: a name resolving there is
     // one they may give up, which a patch moves.
     let mut released: Vec<(u64, u64)> = Vec::new();
-    for (index, _) in found {
+    let mut retained_definitions = rustc_hash::FxHashSet::default();
+    for (index, data) in found {
         let object = &state.objects[*index];
         if !object
             .name
@@ -311,6 +312,18 @@ fn unlinked_changes_select_alike<D: AsRef<[u8]>>(
             .is_some_and(|rest| rest.starts_with('('))
         {
             continue;
+        }
+        let Ok(updated) = bald_coff::CoffObject::parse(object.name.clone(), data) else {
+            return false;
+        };
+        for symbol in &updated.symbols {
+            if symbol.storage_class == bald_coff_types::IMAGE_SYM_CLASS_EXTERNAL
+                && symbol.section_number > 0
+            {
+                retained_definitions.insert(bald_pe_incr_state::state::name_key(
+                    updated.symbol_name(symbol),
+                ));
+            }
         }
         let place = |out: u32, off: u64, len: u64| {
             let rva = state.outputs[(out & !bald_pe_incr_model::FIXED_RUN) as usize].rva + off;
@@ -331,15 +344,22 @@ fn unlinked_changes_select_alike<D: AsRef<[u8]>>(
             ),
         }
     }
-    let released = |key: u128| match state.resolve_key(key) {
-        Some(bald_pe_incr_model::Resolved::Defined { rva, .. }) => released
-            .iter()
-            .any(|&(start, end)| (start..end).contains(&rva)),
-        _ => false,
+    let released = |key: u128| {
+        !retained_definitions.contains(&key)
+            && match state.resolve_key(key) {
+                Some(bald_pe_incr_model::Resolved::Defined { rva, .. }) => released
+                    .iter()
+                    .any(|&(start, end)| (start..end).contains(&rva)),
+                _ => false,
+            }
     };
     let linked: rustc_hash::FxHashSet<&str> =
         state.objects.iter().map(|o| o.name.as_str()).collect();
-    for ((_, member), name) in archive.members.iter().zip(&archive.names) {
+    let mut first_providers = rustc_hash::FxHashMap::default();
+    for &(name, offset) in &archive.index {
+        first_providers.entry(name).or_insert(offset);
+    }
+    for ((offset, member), name) in archive.members.iter().zip(&archive.names) {
         let key = bald_pe_incr_archive::member_key(name);
         if !members.contains(&key) || changed_members.contains(&key) {
             continue;
@@ -362,13 +382,19 @@ fn unlinked_changes_select_alike<D: AsRef<[u8]>>(
             {
                 continue;
             }
-            let key = bald_pe_incr_state::state::name_key(object.symbol_name(symbol));
+            let symbol_name = object.symbol_name(symbol);
+            let key = bald_pe_incr_state::state::name_key(symbol_name);
             let comdat = roles
                 .get(symbol.section_number as usize - 1)
                 .copied()
                 .flatten()
                 .is_some();
-            if state.resolve_key(key).is_some() && !released(key) && !comdat {
+            // A single-provider index can transfer a name without exposing
+            // any duplicate chain. Its new first provider wins even for
+            // COMDATs, and editing the old object does not release a name
+            // that the edited object still defines.
+            let first = first_providers.get(symbol_name) == Some(offset);
+            if state.resolve_key(key).is_some() && !released(key) && (!comdat || first) {
                 return false;
             }
         }

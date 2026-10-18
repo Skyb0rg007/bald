@@ -1,0 +1,10 @@
+[package]
+name = "bald-cache-output-metadata"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bald-cache-metadata-types = { path = "../bald-cache-metadata-types" }
+
+[lints]
+workspace = true

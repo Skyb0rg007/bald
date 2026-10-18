@@ -285,6 +285,7 @@ fn shared_library_built_by_bald() {
         "mathlib.c",
         r"
 #include <stdlib.h>
+#include <string.h>
 static int base = 100;             /* base-relative data */
 int add(int a, int b) { return a + b + base; }
 int square(int x) { return x * x; }
@@ -1248,13 +1249,15 @@ fn legacy_zdebug_string_sections_take_debug_names() {
     // merged string sections were still named `.zdebug_str` and
     // `.zdebug_line_str`, split from a plain input's `.debug_str`.
     let mut t = TestDir::new();
-    let gnu = t.compile(
-        "gnu.c",
-        "int gnu_fn(void) { return 21; }",
-        &plain_with(&["-g"]),
-    );
-    // The assembler keeps a section uncompressed unless that saves space;
-    // objcopy always renames.
+    let mut source = String::from("int gnu_fn(void) { return 21; }\n");
+    // Both the assembler and objcopy may keep an uncompressible section.
+    // Supply repeated debug strings while keeping gnu_fn on line one.
+    for i in 0..32 {
+        source.push_str(&format!(
+            "int legacy_compressible_debug_variable_with_a_common_prefix_{i} = {i};\n"
+        ));
+    }
+    let gnu = t.compile("gnu.c", &source, &plain_with(&["-g"]));
     let compressed = Command::new("objcopy")
         .arg("--compress-debug-sections=zlib-gnu")
         .arg(&gnu)

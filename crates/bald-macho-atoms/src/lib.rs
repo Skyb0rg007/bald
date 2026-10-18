@@ -256,8 +256,8 @@ fn split_object(obj: &mut MachoObject, narrow: Option<Narrow>, keep_lsda: bool) 
         }
     }
 
-    // Cut points per old section: where a symbol starts, or — for C
-    // strings, which carry no symbols — after each terminator.
+    // Cut points per old section: where a symbol starts, or, for C strings,
+    // after each terminator. Interior string symbols do not create cuts.
     let mut cuts: Vec<Vec<u64>> = vec![Vec::new(); old.len()];
     if let Some(narrow) = narrow {
         weak_function_cuts(obj, narrow, &old, &keep_whole, &mut cuts);
@@ -287,7 +287,10 @@ fn split_object(obj: &mut MachoObject, narrow: Option<Narrow>, keep_lsda: bool) 
         }
         let si = obj.sym_sect[syi].index();
         let Some(sec) = old.get(si) else { continue };
-        if keep_whole[si] {
+        // C strings are indivisible NUL-terminated fragments. A symbol may
+        // name an interior byte; cutting there would let folding or GC detach
+        // the suffix from the string whose address the program uses.
+        if keep_whole[si] || sec.sect_type() == 0x2 {
             continue;
         }
         // Zero is implicit. Only interior symbols can cause a split;
@@ -441,6 +444,7 @@ fn split_object(obj: &mut MachoObject, narrow: Option<Narrow>, keep_lsda: bool) 
                 offset: sec.offset + start as u32,
                 align_pow2: align,
                 flags: sec.flags,
+                input_section: sec.input_section,
                 relocs: Vec::new(),
             });
         }
@@ -568,6 +572,7 @@ mod tests {
                     offset: 0,
                     align_pow2: 0,
                     flags: 0,
+                    input_section: InputSectionId::from_u32(0),
                     relocs: vec![],
                     rewritten: None,
                 })
@@ -619,6 +624,7 @@ mod tests {
                 offset: 32,
                 align_pow2: 2,
                 flags: S_ATTR_PURE_INSTRUCTIONS,
+                input_section: InputSectionId::from_u32(0),
                 relocs: vec![RelocationInfo {
                     r_address: 8,
                     r_info: 1 | (3 << 25),

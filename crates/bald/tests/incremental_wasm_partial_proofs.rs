@@ -1,16 +1,8 @@
 //! Partial-link reuse follows each relocation's operands, not unrelated layout.
+use bald_test_support_incremental::{cache, checked};
 use std::path::Path;
 use std::process::Command;
 
-fn checked(command: &mut Command) -> String {
-    let output = command.env("DEBUGINFOD_URLS", "").output().unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    String::from_utf8(output.stderr).unwrap()
-}
 fn compile(dir: &Path, wide: bool, name: &str, source: &str) {
     std::fs::write(dir.join(format!("{name}.s")), source).unwrap();
     checked(Command::new("clang").current_dir(dir).args([
@@ -48,14 +40,7 @@ fn link_order(dir: &Path, fresh: bool, padding_first: bool) -> String {
                 "-o",
                 if fresh { "scratch/out" } else { "out" },
             ])
-            .env(
-                "BALD_CACHE",
-                if fresh {
-                    "0".into()
-                } else {
-                    dir.join("cache").into_os_string()
-                },
-            ),
+            .env("BALD_CACHE", cache(dir, fresh)),
     )
 }
 fn relocated(log: &str) -> usize {

@@ -4,6 +4,7 @@ use bald_test_support_base::elf_tools::{
     AARCH64_PIC, bald_ok, clang_object, read_at_va, readelf_stdout, sym_addr,
 };
 use bald_test_support_elf::aarch64::{A, objdump, tools};
+use bald_test_support_elf::elf_fixtures::IFUNC_DEF_SRC;
 use bald_test_support_lld::{Flavor, reference_lld};
 use std::path::{Path, PathBuf};
 
@@ -396,11 +397,6 @@ void set_lv(int x){ lv = x; }
 // one, the assembler folds every reference to `myfn` into its section symbol,
 // so no relocation names the STT_GNU_IFUNC symbol and no linker can know an
 // IPLT is wanted.
-const IFUNC_DEF_SRC: &str = r#"
-static int real(int x){ return x + 100; }
-static int (*resolve(void))(int) { return real; }
-int myfn(int) __attribute__((ifunc("resolve")));
-"#;
 
 const IFUNC_USE_SRC: &str = r#"
 int myfn(int);

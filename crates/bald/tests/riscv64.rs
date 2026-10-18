@@ -10,6 +10,7 @@
 //! calls, thread-locals and gp-relative accesses — and checks what it
 //! prints.
 
+use bald_test_support_elf::elf_fixtures::IFUNC_DEF_SRC;
 use bald_test_support_lld::{Flavor, reference_lld};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -299,12 +300,7 @@ fn lo_s(insn: u32) -> i64 {
 /// Interior local labels (`<.L…>`, e.g. loop heads) are kept — riscv codegen
 /// emits them mid-function, so stopping at the first blank line would truncate.
 fn objdump(exe: &Path, sym: &str) -> String {
-    let out = Command::new("llvm-objdump")
-        .arg("-d")
-        .arg(exe)
-        .output()
-        .unwrap();
-    let text = String::from_utf8_lossy(&out.stdout).into_owned();
+    let text = bald_test_support_base::elf_tools::objdump_text(exe);
     let Some(start) = text.find(&format!("<{sym}>:")) else {
         return String::new();
     };
@@ -953,11 +949,6 @@ fn tls_global_dynamic_kept_in_shared_library() {
 // reaches a relocation and no linker can know an IPLT is wanted (ld.lld
 // produces the same empty result bald does). See the matching note in
 // tests/aarch64/tls_ifunc.rs.
-const IFUNC_DEF_SRC: &str = r#"
-static int real(int x){ return x + 100; }
-static int (*resolve(void))(int) { return real; }
-int myfn(int) __attribute__((ifunc("resolve")));
-"#;
 
 const IFUNC_USE_SRC: &str = r#"
 int myfn(int);
@@ -1259,14 +1250,10 @@ fn shared_library_output() {
     );
     let so = t.bald_ok("mylib.so", &["-shared", "-soname", "mylib.so"], &[&o]);
 
-    let text = readelf_stdout(&["-hd", "-W"], &so);
-    assert!(text.contains("DYN"), "not ET_DYN:\n{text}");
-    assert!(text.contains("mylib.so"), "no SONAME:\n{text}");
-    let dsyms = Command::new("llvm-nm").arg("-D").arg(&so).output().unwrap();
-    let dtext = String::from_utf8_lossy(&dsyms.stdout);
-    assert!(
-        dtext.contains("bump") && dtext.contains("get_counter"),
-        "exports missing:\n{dtext}"
+    bald_test_support_elf::elf_metadata::assert_dso_exports(
+        &so,
+        "mylib.so",
+        &["bump", "get_counter"],
     );
 }
 
@@ -1393,14 +1380,7 @@ int main(int argc, char **argv) {
     let c = t.path("qemu.c");
     std::fs::write(&c, src).unwrap();
     let o = t.path("qemu.o");
-    output_ok(
-        Command::new(gcc)
-            .args(["-O2", "-c"])
-            .arg(&c)
-            .arg("-o")
-            .arg(&o),
-        "cross compile",
-    );
+    bald_test_support_base::cross::compile_object(gcc, &c, &o, &["-O2"]);
     let want = "ok counter=42 tls 4095 argv";
 
     // Static first: everything is decided at link time, so a mis-relaxed
@@ -2503,7 +2483,14 @@ fn undefined_weak_references_from_high_code_resolve_to_zero() {
         )
         .into_owned();
         assert!(code.contains("lui\ta0, 0x0"), "{code}");
-        assert!(code.contains("e7 00 00 00  \tjalr\tzero"), "{code}");
+        // LLVM 22 prints RISC-V raw instructions as words rather than bytes.
+        assert!(
+            code.lines().any(|line| {
+                line.contains("jalr\tzero")
+                    && (line.contains("e7 00 00 00") || line.contains("000000e7"))
+            }),
+            "{code}"
+        );
         // The `lla` yields 0, so the program skips the call and exits 0.
         if let Some((_, qemu)) = cross() {
             let status = Command::new(qemu).arg(&image).status().unwrap();

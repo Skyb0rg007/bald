@@ -224,5 +224,15 @@ def main():
         finalize(root, name, source, config, args.llvm, fixture)
 
 
+def cmake_python(root: Path, name: str) -> Path:
+    """Provision the pinned CMake/Ninja environment for native Windows captures."""
+    root.mkdir(parents=True, exist_ok=True)
+    python = root / 'python/Scripts/python.exe'
+    if not python.is_file():
+        run(['uv', 'venv', '--python', '3.13', str(root / 'python')], root, root / 'python-setup.log')
+    run(['uv', 'pip', 'install', '--python', str(python), 'cmake==3.31.6', 'ninja==1.11.1.4'],
+        root, root / f'{name}-tools-setup.log')
+    return python
+
 if __name__ == '__main__':
     main()

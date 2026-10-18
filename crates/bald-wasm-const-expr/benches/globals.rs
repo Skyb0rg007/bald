@@ -1,6 +1,4 @@
-#[path = "../tests/support/global.rs"]
-#[expect(dead_code)]
-mod previous;
+use bald_test_support_wasm_const_expr::global as previous;
 use bald_wasm_binary::binary::Reader;
 use bald_wasm_const_expr::global;
 use std::{hint::black_box, time::Instant};

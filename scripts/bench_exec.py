@@ -237,3 +237,45 @@ def main() -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
+
+
+class LauncherError(RuntimeError):
+    def __init__(self, exit_code):
+        self.exit_code = exit_code
+        super().__init__(f"linker launcher exited {exit_code} before ready")
+
+
+def blocked_linker(command, cwd, environment, cgroup):
+    """Fork a linker that joins its cgroup, signals ready, then waits."""
+    ready_r, ready_w = os.pipe()
+    go_r, go_w = os.pipe()
+    pid = os.fork()
+    if pid == 0:
+        try:
+            os.close(ready_r)
+            os.close(go_w)
+            with open(os.path.join(cgroup, "cgroup.procs"), "w") as target:
+                target.write(str(os.getpid()))
+            devnull = os.open(os.devnull, os.O_WRONLY)
+            os.dup2(devnull, 1)
+            os.dup2(devnull, 2)
+            if devnull > 2:
+                os.close(devnull)
+            os.chdir(cwd)
+            os.write(ready_w, b"R")
+            os.close(ready_w)
+            if os.read(go_r, 1) != b"G":
+                os._exit(126)
+            os.close(go_r)
+            os.execvpe(command[0], command, environment)
+        except BaseException:
+            os._exit(127)
+    os.close(ready_w)
+    os.close(go_r)
+    ready = os.read(ready_r, 1)
+    os.close(ready_r)
+    if ready != b"R":
+        os.close(go_w)
+        _, status = os.waitpid(pid, 0)
+        raise LauncherError(os.waitstatus_to_exitcode(status))
+    return pid, go_w

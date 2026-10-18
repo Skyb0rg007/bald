@@ -3,11 +3,15 @@
 
 from __future__ import annotations
 
+import argparse
+import json
 import os
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from script_support import load_script
 
@@ -44,6 +48,58 @@ class ColdInputs(unittest.TestCase):
         )
         self.assertEqual(result.returncode, 2)
         self.assertIn("repeated", result.stderr)
+
+
+@unittest.skipUnless(sys.platform.startswith('linux'), 'requires mincore and fork')
+class ColdInputsTests(unittest.TestCase):
+    def test_closed_stdio_descendants_finish_before_next_eviction(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            inputs = root / 'inputs' / 'fixture'
+            inputs.mkdir(parents=True)
+            (inputs / 'rsp').write_bytes(b'')
+            (inputs / 'payload').write_bytes(b'x' * (1 << 20))
+            for path in inputs.iterdir():
+                with path.open('rb') as file:
+                    os.fsync(file.fileno())
+            linker = root / 'linker'
+            linker.write_text('''#!/usr/bin/env python3
+import mmap, os, pathlib, sys, time
+marker = pathlib.Path(__file__).with_name('active-child')
+if marker.exists():
+    try:
+        os.kill(int(marker.read_text()), 0)
+    except ProcessLookupError:
+        pass
+    else:
+        raise RuntimeError('previous linker child still alive')
+with open('payload', 'rb') as file:
+    mapping = mmap.mmap(file.fileno(), 0, access=mmap.ACCESS_READ)
+    assert mapping[:] == b'x' * (1 << 20)
+    child = os.fork()
+    if child == 0:
+        for fd in (0, 1, 2):
+            os.close(fd)
+        time.sleep(0.15)
+        os._exit(0)
+    marker.write_text(str(child))
+    pathlib.Path(sys.argv[sys.argv.index('-o') + 1]).write_bytes(b'linked')
+''')
+            linker.chmod(0o755)
+            report = root / 'report.json'
+            args = argparse.Namespace(inputs=root / 'inputs',
+                                      arms={'first': str(linker), 'second': str(linker)},
+                                      workload=['fixture'], rounds=2, output_root=root / 'out',
+                                      json=report, fail_above=None)
+            with mock.patch.object(cold, 'parse_args', return_value=args), \
+                    mock.patch.object(cold, 'filesystem', return_value='ext4'):
+                self.assertEqual(cold.main(), 0)
+            data = json.loads(report.read_text())
+            self.assertEqual(data['schema'], 'bald.cold-inputs.v2')
+            case = data['workloads']['fixture']
+            self.assertLessEqual(case['max_resident_fraction'], cold.MAX_RESIDENT_FRACTION)
+            self.assertEqual({name: len(times) for name, times in case['seconds'].items()},
+                             {'first': 2, 'second': 2})
 
 
 if __name__ == "__main__":

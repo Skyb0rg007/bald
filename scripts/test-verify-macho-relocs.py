@@ -20,23 +20,8 @@ ROOT = Path(__file__).resolve().parent.parent
 VERIFY = ROOT / "scripts" / "verify-macho-relocs.py"
 
 SOURCES = {
-    "calls.c": """
-extern int helper(int);
-extern int counter;
-static const char *names[] = {"zero", "one", "two", "three"};
-int table(int x) {
-    switch (x) { case 0: return 7; case 1: return 11; case 2: return 13; case 3: return 17;
-                 case 4: return 19; case 5: return 23; default: return names[x & 3][0]; }
-}
-int main(void) { counter += helper(3); return table(counter) + (int)(long)names[1]; }
-""",
-    "helper.c": """
-int counter = 1;
-static int scratch[64];
-__attribute__((weak)) int weak_value = 5;
-double scale = 2.5;
-int helper(int x) { scratch[x & 63] += x; return x * (int)scale + weak_value + scratch[1]; }
-""",
+    "calls.c": (Path(__file__).parent / "fixtures/link-inputs/calls.c").read_text(),
+    "helper.c": (Path(__file__).parent / "fixtures/link-inputs/helper.c").read_text(),
     "weak2.c": """
 __attribute__((weak)) int weak_value = 6;
 __attribute__((weak)) int shared_weak(int x) { return x + 2; }
@@ -72,18 +57,7 @@ struct pair { const char *name; int *value; } pairs[] = {{"a", &numbers[1]}, {"b
 int sum_pairs(void) { return *pairs[0].value + *pairs[1].value + *middle; }
 """,
     "common.c": "int tentative_a; int tentative_b[32];\nint touch(void) { return tentative_a + tentative_b[3]; }\n",
-    "objects.cpp": """
-struct Base { virtual ~Base() {} virtual int get() const { return 1; } };
-struct Derived : Base { int value; explicit Derived(int v) : value(v) {} int get() const override { return value; } };
-template <typename T> T twice(T x) { return x + x; }
-static Derived global_object(4);
-int use_objects(int x) {
-    Base *b = x ? static_cast<Base *>(&global_object) : nullptr;
-    return twice(b ? b->get() : 0) + twice<long>(x);
-}
-int thrower(int x) { if (x > 3) throw x; return x; }
-int catcher(int x) { try { return thrower(x); } catch (int y) { return -y; } }
-""",
+    "objects.cpp": (Path(__file__).parent / "fixtures/link-inputs/objects.cpp").read_text() + 'int thrower(int x) { if (x > 3) throw x; return x; }\nint catcher(int x) { try { return thrower(x); } catch (int y) { return -y; } }\n',
 }
 TARGETS = {"arm64": "arm64-apple-macos11", "x86_64": "x86_64-apple-macos11"}
 OPTIONS = ([], ["-dead_strip"], ["--icf=all"], ["-O1"])

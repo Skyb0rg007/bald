@@ -1,8 +1,7 @@
 //! A function-entry thunk cannot stand in for an interior code address.
 use bald_test_support_base::bald_executable;
-use bald_test_support_pe::pe::{
-    P, assert_ok, pe_section_bytes, read_at_rva, readobj, stderr, tools,
-};
+use bald_test_support_pe::pe::export_rva as export;
+use bald_test_support_pe::pe::{P, assert_ok, pe_section_bytes, read_at_rva, stderr, tools};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -86,22 +85,6 @@ fn link(t: &P, objects: &[&Path], fresh: bool) -> Output {
     let out = command(t, objects, fresh).output().unwrap();
     assert_ok(&out);
     out
-}
-
-fn export(image: &Path, name: &str) -> u64 {
-    readobj(&["--coff-exports"], image)
-        .split("Export {")
-        .skip(1)
-        .find(|block| {
-            block
-                .lines()
-                .any(|line| line.trim() == format!("Name: {name}"))
-        })
-        .unwrap()
-        .lines()
-        .find_map(|line| line.trim().strip_prefix("RVA: 0x"))
-        .map(|rva| u64::from_str_radix(rva, 16).unwrap())
-        .unwrap()
 }
 
 fn check_code(image: &Path, arm: bool, at: u64, value: u32) {

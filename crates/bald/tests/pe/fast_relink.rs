@@ -336,18 +336,8 @@ fn fifos_beside_the_cache_hold_no_relink_state() {
                 .stderr(std::process::Stdio::null())
                 .spawn()
                 .unwrap();
-            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
-            let status = loop {
-                if let Some(status) = child.try_wait().unwrap() {
-                    break Some(status);
-                }
-                if std::time::Instant::now() > deadline {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    break None;
-                }
-                std::thread::sleep(std::time::Duration::from_millis(20));
-            };
+            let status =
+                bald_test_support_base::wait_child(&mut child, std::time::Duration::from_secs(60));
             assert!(
                 status.is_some_and(|status| status.success()),
                 "{attempt} link with a FIFO at {suffix}: {status:?}"
@@ -1792,10 +1782,8 @@ fn re_placing_away_the_last_base_relocation_drops_reloc() {
     assert!(headers("app.exe").contains("BaseRelocationTableSize: 0xC"));
 }
 
-/// Header-owned load configurations follow edits; content-selected COMDATs
-/// and damaged placement proofs still require a full link.
 #[test]
-fn re_placing_refuses_header_data_content_comdats_and_damaged_state() {
+fn re_placing_refreshes_load_config_size_in_headers() {
     if !tools() {
         return;
     }
@@ -1808,12 +1796,40 @@ fn re_placing_refuses_header_data_content_comdats_and_damaged_state() {
     };
     let o = t.cc("entry.c", &config(16, 1));
     link_replacing(&t, &o, &[]);
-    t.cc("entry.c", &config(24, 2));
-    let out = link_replacing(&t, &o, &[]);
-    assert_patched(&out, "load config");
-    assert_eq!(pe_data_directory(&t.path("app.exe"), 10).1, 24);
-    assert_exit(&t, 2);
+    for (size, value) in [(24, 2), (16, 3)] {
+        t.cc("entry.c", &config(size, value));
+        assert_patched(&link_replacing(&t, &o, &[]), "load config");
+        let image = t.path("app.exe");
+        let (rva, actual_size) = pe_data_directory(&image, 10);
+        assert_eq!(actual_size, size);
+        let config_bytes = read_at_rva(&image, u64::from(rva), size as usize);
+        assert_eq!(read_u32(&config_bytes, 0), size);
+        assert_pdb_matches(&t);
+        assert!(null(&link_replacing(&t, &o, &[])));
+        assert_ok(
+            &incremental(&t, "fresh")
+                .arg(&o)
+                .env("BALD_CACHE", "0")
+                .output()
+                .unwrap(),
+        );
+        let fresh = t.path("fresh.exe");
+        let (fresh_rva, fresh_size) = pe_data_directory(&fresh, 10);
+        assert_eq!(actual_size, fresh_size);
+        assert_eq!(
+            config_bytes,
+            read_at_rva(&fresh, u64::from(fresh_rva), fresh_size as usize)
+        );
+        assert_exit(&t, value as i32);
+    }
+}
 
+/// Re-placing refuses COMDATs selected by contents and a damaged state.
+#[test]
+fn re_placing_refuses_content_comdats_and_damaged_state() {
+    if !tools() {
+        return;
+    }
     let t = P::new();
     let exact = |value: u32| {
         t.cc(
@@ -1998,12 +2014,7 @@ fn re_placed_objects_may_add_imports() {
     ) else {
         return;
     };
-    let entry = cv(
-        &t,
-        "entry.c",
-        "unsigned long GetTickCount(void);int helper(void);\
-         int entry(void){return helper()+(int)(GetTickCount()&0);}",
-    );
+    let entry = import_entry(&t);
     let helper = |body: &str| cv(&t, "helper.c", body);
     let extra = [
         entry.to_str().unwrap(),
@@ -2108,12 +2119,7 @@ fn re_placed_imports_get_the_thunk_records_of_a_fresh_link() {
     ) else {
         return;
     };
-    let entry = cv(
-        &t,
-        "entry.c",
-        "unsigned long GetTickCount(void);int helper(void);\
-         int entry(void){return helper()+(int)(GetTickCount()&0);}",
-    );
+    let entry = import_entry(&t);
     let helper = |body: &str| cv(&t, "helper.c", body);
     let extra = [
         entry.to_str().unwrap(),
@@ -2274,10 +2280,10 @@ fn first_edits_of_cold_members_re_place() {
 }
 
 /// What nothing else uses need not keep its address or exist: a dropped
-/// function and a grown array only its own object uses re-place, while
-/// data another object uses replays that object's exact references.
+/// function and a grown array re-place. An unchanged user follows moving
+/// data when the linker replays its recorded relocations.
 #[test]
-fn unused_definitions_may_move_or_go() {
+fn unused_definitions_move_and_unchanged_users_follow_data() {
     if !tools() {
         return;
     }
@@ -2306,7 +2312,7 @@ fn unused_definitions_may_move_or_go() {
         "grown unused data, dropped unused function",
     );
     assert_exit(&t, 42);
-    // Now entry.c uses `table`; later movement must replay that consumer.
+    // Now entry.c uses `table`; a later move must replay this unchanged user.
     let entry2 = cv(
         &t,
         "entry.c",
@@ -2315,11 +2321,19 @@ fn unused_definitions_may_move_or_go() {
     assert_eq!(entry, entry2);
     assert_patched(&link(&t, &object, &extra), "new user of table");
     assert_exit(&t, 42);
-    // Growing far past its slot moves it and re-emits entry.c's reference.
-    helper("int table[8192]={1,2,3,5};int helper(void){return 32+table[3]+5;}");
+    // Grow past its slot and change the first element so a stale reference
+    // would read the old value and return 42 instead of 48.
+    helper("int table[8192]={7,2,3,5};int helper(void){return 32+table[3]+5;}");
     let out = link(&t, &object, &extra);
-    assert_patched(&out, "grown data another object uses");
-    assert_exit(&t, 42);
+    assert_patched(&out, "grown data with a replayed unchanged user");
+    assert!(
+        stderr(&out).contains("pe-replay-users:"),
+        "{}",
+        stderr(&out)
+    );
+    assert_pdb_matches(&t);
+    assert_exit(&t, 48);
+    assert!(null(&link(&t, &object, &extra)));
 }
 
 /// A cold member's first edit may drop a definition nothing else uses.
@@ -3825,4 +3839,13 @@ fn missing_nonmap_artifacts_replay_the_current_generation_after_pdb_patches() {
         read(&t, "app.pdb") == pdb,
         "recovery differs from scratch PDB"
     );
+}
+
+fn import_entry(t: &P) -> PathBuf {
+    cv(
+        t,
+        "entry.c",
+        "unsigned long GetTickCount(void);int helper(void);\
+         int entry(void){return helper()+(int)(GetTickCount()&0);}",
+    )
 }

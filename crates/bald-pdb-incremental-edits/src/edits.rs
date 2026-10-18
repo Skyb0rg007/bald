@@ -282,5 +282,4 @@ pub fn same_types(stored: &[u8], input: &[u8]) -> bool {
 }
 
 #[cfg(test)]
-#[path = "../tests/support/edits_tests.rs"]
 mod tests;

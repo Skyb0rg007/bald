@@ -740,29 +740,8 @@ fn write_segment_with_sects(
 mod tests {
     use super::*;
 
-    static NO_OPTIONS: bald_macho_core::HeaderOptions = bald_macho_core::HeaderOptions {
-        app_extension_safe: false,
-        dead_strippable_dylib: false,
-        stack_size: 0,
-        umbrella: None,
-        no_uuid: false,
-        no_function_starts: false,
-        no_code_signature: false,
-        pagezero_size: None,
-        image_base: 0,
-        source_version: 0,
-        incremental: false,
-        no_pie: false,
-        no_data_in_code: false,
-        string_commands: Vec::new(),
-        data_const: None,
-        data_const_default: false,
-        section_renames: Vec::new(),
-        segment_renames: Vec::new(),
-        export_dynamic: false,
-        deduplicate_strings: None,
-        local_symbols: None,
-    };
+    static NO_OPTIONS: std::sync::LazyLock<bald_macho_core::HeaderOptions> =
+        std::sync::LazyLock::new(bald_macho_core::HeaderOptions::default);
 
     fn static_commands(sizeofcmds: u32) -> CommandInputs<'static> {
         CommandInputs {

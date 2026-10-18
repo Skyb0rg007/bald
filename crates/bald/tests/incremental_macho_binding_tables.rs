@@ -1,15 +1,7 @@
 //! A direct branch does not consume its callee's independently allocated GOT slot.
+use bald_test_support_incremental::{cache, checked};
 use std::path::Path;
 use std::process::Command;
-fn checked(cmd: &mut Command) -> String {
-    let out = cmd.env("DEBUGINFOD_URLS", "").output().unwrap();
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    String::from_utf8(out.stderr).unwrap()
-}
 fn compile(dir: &Path, arm: bool, name: &str, body: &str) {
     std::fs::write(dir.join(format!("{name}.s")), body).unwrap();
     checked(Command::new("clang").current_dir(dir).args([
@@ -47,14 +39,7 @@ fn link(dir: &Path, arm: bool, fresh: bool) -> String {
                 "-o",
                 if fresh { "scratch/out" } else { "out" },
             ])
-            .env(
-                "BALD_CACHE",
-                if fresh {
-                    "0".into()
-                } else {
-                    dir.join("cache").into_os_string()
-                },
-            ),
+            .env("BALD_CACHE", cache(dir, fresh)),
     )
 }
 fn run(arm: bool) {
