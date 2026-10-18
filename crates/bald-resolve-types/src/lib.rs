@@ -386,7 +386,7 @@ pub struct Resolution<'link> {
     pub shards: Vec<Shard>,
     /// Indices of `__start_`/`__stop_` encapsulation globals that resolved
     /// to LinkerDefined, recorded at assignment so gc-sections reads a
-    /// short list instead of scanning every global for its roots.
+    /// short list for roots and collected-marker diagnostics.
     pub start_stop_defined: Vec<GlobalId>,
     /// mold's `--start-stop` markers whose suffix is not their section's
     /// name: `(suffix, output section name)`. Empty without the option.
@@ -438,7 +438,10 @@ impl<'link> Resolution<'link> {
 
     /// The output section a `__start_`/`__stop_` suffix bounds: the suffix
     /// itself, unless `--start-stop` defined it for another spelling.
-    pub fn start_stop_section<'a>(&'a self, suffix: &'a [u8]) -> &'a [u8] {
+    pub fn start_stop_section<'a>(&self, suffix: &'a [u8]) -> &'a [u8]
+    where
+        'link: 'a,
+    {
         self.start_stop_renamed
             .iter()
             .find(|(spelled, _)| *spelled == suffix)

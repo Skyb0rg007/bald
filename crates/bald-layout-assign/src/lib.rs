@@ -80,7 +80,7 @@ pub fn assign_addresses<'link>(
     let reuse = bald_relink_reuse::Session::open_derived(cache, "elf-layout");
     let Prepared {
         mut layout,
-        symbols,
+        mut symbols,
         emit_reloc_secs,
     } = prepare(
         (reuse.as_deref(), diagnostics),
@@ -91,6 +91,22 @@ pub fn assign_addresses<'link>(
         options.sections,
         (&deletions, &icf_folded),
     )?;
+    // Direct aliases inherit the evaluator's value and section, including
+    // ABSOLUTE. Resolution orders targets before their users, so chains
+    // need one pass here rather than a chase for every emitted symbol.
+    if !symbols.script_syms.is_empty() {
+        for &(alias, target) in &resolution.linker_aliases {
+            if let Some(value) = symbols.script_syms.get(target).copied() {
+                symbols.script_syms.entry(alias.to_vec()).or_insert(value);
+            }
+            if let Some(section) = symbols.script_sym_sections.get(target).cloned() {
+                symbols
+                    .script_sym_sections
+                    .entry(alias.to_vec())
+                    .or_insert(section);
+            }
+        }
+    }
     if let Some(session) = reuse {
         session.save();
         if options.stats {

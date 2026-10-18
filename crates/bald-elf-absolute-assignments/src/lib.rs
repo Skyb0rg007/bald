@@ -17,7 +17,7 @@ use bald_input_types::FileRef;
 use bald_resolve_types::{Definition, Resolution};
 use bald_script_expr::{Env, Expr};
 use bald_script_sections::{Command, Sections};
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 use std::cell::RefCell;
 
 /// Where the stand-in addresses start, and every size: nonzero, so a
@@ -72,6 +72,25 @@ pub fn absolute_assignments(
         .filter_map(|name| resolution.lookup_idx(name.as_bytes()))
         .filter(|g| matches!(resolution.globals[g.index()].def, Definition::LinkerDefined))
         .collect();
+    if !absolute.is_empty() && !resolution.linker_aliases.is_empty() {
+        let mut fixed: FxHashSet<_> = absolute.iter().copied().collect();
+        // Resolution records targets before their dependent aliases. Keep
+        // that linear order so even a long chain inherits fixedness without
+        // another expression walk or recursion.
+        for &(alias, target) in &resolution.linker_aliases {
+            // An implicit script may assign the alias itself. Its evaluated
+            // assignment takes precedence, just as it does during layout.
+            if !std::str::from_utf8(alias).is_ok_and(|name| assigned.contains_key(name))
+                && resolution
+                    .lookup_idx(target)
+                    .is_some_and(|id| fixed.contains(&id))
+                && let Some(id) = resolution.lookup_idx(alias)
+                && fixed.insert(id)
+            {
+                absolute.push(id);
+            }
+        }
+    }
     absolute.sort_unstable();
     absolute
 }

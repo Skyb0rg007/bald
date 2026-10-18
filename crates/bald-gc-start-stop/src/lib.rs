@@ -29,7 +29,10 @@ pub struct StartStop<'a> {
 
 /// The markers the link defined itself, each with the index of the section
 /// name it selects in the names that come with them.
-fn defined_markers<'a>(resolution: &Resolution<'a>) -> (Vec<(GlobalId, u32)>, Vec<&'a [u8]>) {
+fn defined_markers<'a>(
+    resolution: &Resolution<'a>,
+    include_renamed: bool,
+) -> (Vec<(GlobalId, u32)>, Vec<&'a [u8]>) {
     // Resolve records the (rare) start/stop encapsulation globals as it
     // defines them, so this reads a short list instead of scanning every
     // global in the link.
@@ -37,12 +40,18 @@ fn defined_markers<'a>(resolution: &Resolution<'a>) -> (Vec<(GlobalId, u32)>, Ve
     let mut markers: Vec<(GlobalId, u32)> = Vec::new();
     for &gi in &resolution.start_stop_defined {
         let global = &resolution.globals[gi.index()];
-        if !matches!(global.def, Definition::LinkerDefined) {
+        if !matches!(global.def, Definition::LinkerDefined) || resolution.is_defsym_alias(gi) {
             continue;
         }
-        let Some(name) = bald_resolve_types::start_stop_target(global.name) else {
+        let Some(suffix) = bald_resolve_types::start_stop_suffix(global.name) else {
             continue;
         };
+        let name = resolution.start_stop_section(suffix);
+        // --start-stop synthesizes non-identifier markers without making
+        // their sections GC roots. They still become undefined if collected.
+        if !include_renamed && name != suffix {
+            continue;
+        }
         let index = names.iter().position(|n| *n == name).unwrap_or_else(|| {
             names.push(name);
             names.len() - 1
@@ -59,7 +68,7 @@ pub fn unbracket_collected(
     discarded: &[Option<Vec<bool>>],
     resolution: &mut Resolution,
 ) {
-    let (markers, names) = defined_markers(resolution);
+    let (markers, names) = defined_markers(resolution, true);
     if markers.is_empty() {
         return;
     }
@@ -78,7 +87,7 @@ pub fn unbracket_collected(
 impl<'a> StartStop<'a> {
     /// The markers the link defined itself, and the sections they select.
     pub fn new(files: &[FileRef], resolution: &Resolution<'a>) -> Self {
-        let (mut markers, names) = defined_markers(resolution);
+        let (mut markers, names) = defined_markers(resolution, false);
         markers.sort_unstable_by_key(|&(gi, _)| gi.index());
         let filter = (markers.iter()).fold(0, |bits, (gi, _)| bits | 1u64 << (gi.index() % 64));
         let mut targets = vec![Vec::new(); names.len()];

@@ -491,10 +491,10 @@ fn classify_undefined<'link>(
                 .iter()
                 .find(|&&section| start_stop_spells(section, suffix))
         {
-            // Not a GC root: like mold, only a section named by a C
-            // identifier is kept alive by its markers.
+            // Diagnose collected markers too; only identifier sections are GC roots.
             global.def = Definition::LinkerDefined;
             global.visibility = marker_visibility(global.visibility);
+            start_stop_defined.push(index);
             if section != suffix {
                 start_stop_renamed.push((suffix, section));
             }
