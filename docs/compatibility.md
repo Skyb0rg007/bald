@@ -463,7 +463,11 @@ their own sections below.
   exported (as in GNU ld; lld also exports `foo@@V2` when the script binds
   `foo` to V2). A different definition of `foo` stays itself and keeps its
   callers; as in GNU ld it is made local when the script lists `foo` by
-  name under VER (lld rebinds its callers to `foo@VER`). `-r` folds
+  name under VER (lld rebinds its callers to `foo@VER`). In GNU mode, an
+  explicit `foo@VER` competes with an installed default-version alias; duplicate
+  strong bodies are refused unless `-z muldefs` allows them. Invoked as
+  `ld.lld`, they stay independent, as in lld. `--gc-sections` follows the
+  final version bindings. `-r` folds
   nothing, as in GNU ld: a reference to `foo` stays undefined beside
   `foo@@VER` for the final link to bind. `extern "C++"`
   patterns match names as GNU ld's libiberty demangles them (`vtable for

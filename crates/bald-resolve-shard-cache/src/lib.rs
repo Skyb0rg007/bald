@@ -107,6 +107,7 @@ pub fn record(
     let mut bytes = Vec::new();
     word(&mut bytes, state.globals.len() as u64);
     for g in &state.globals {
+        debug_assert!(!g.version_alias, "version folding follows shard caching");
         blob(&mut bytes, g.name);
         match g.def {
             Definition::Section(s) => {
@@ -247,6 +248,8 @@ pub fn load<'link>(
             visibility,
             tls,
             lost_weak_copy,
+            // Shards are retained before version folding.
+            version_alias: false,
         });
     }
     let saw_common = r.word()? != 0;

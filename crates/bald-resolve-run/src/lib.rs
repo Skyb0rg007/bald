@@ -53,6 +53,7 @@ pub struct ResolveInputs<'a, 'link> {
     /// `--physical-image-base` defines `__phys_start_X`/`__phys_stop_X`.
     pub phys_start_stop: bool,
     pub allow_multiple_definitions: bool,
+    pub lld_duplicates: bool,
     /// No SECTIONS script lays the image out, so the linker defines its
     /// standard bounds (`STANDARD_LINKER_SYMBOLS`).
     pub standard_symbols: bool,
@@ -795,6 +796,7 @@ pub fn resolve_finish<'link>(
         phys_start_stop,
         version_script,
         allow_multiple_definitions,
+        lld_duplicates,
         standard_symbols,
     } = inputs;
     let MergedResolution {
@@ -852,9 +854,7 @@ pub fn resolve_finish<'link>(
     }
     undefined.extend((merged_len..globals.len()).map(GlobalId::from_usize_unchecked));
 
-    // `-r` keeps every name as it came, as GNU ld does: a reference to foo
-    // stays undefined beside foo@@V rather than becoming a second
-    // definition of foo that a later GNU ld link calls a duplicate.
+    // `-r` preserves spellings for the final link, as GNU ld does.
     if may_version && !relocatable {
         bald_resolve_symver::fold_versions(
             &mut globals,
@@ -865,6 +865,7 @@ pub fn resolve_finish<'link>(
                 name_hash_keys,
                 version_script,
                 allow_multiple_definitions,
+                lld_duplicates,
                 defsym_aliases,
                 defsyms,
                 tls_candidates: &mut tls_candidates,

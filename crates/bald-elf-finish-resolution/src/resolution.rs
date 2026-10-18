@@ -145,7 +145,11 @@ pub fn run<'link>(
     let overlap_gc = gc.enabled
         && resolve.defsyms.is_empty()
         && resolve.defsym_aliases.is_empty()
-        && resolve.just_symbols.is_empty();
+        && resolve.just_symbols.is_empty()
+        // Version folding can redirect even an already-defined weak symbol.
+        // The early graph would retain the original target (or no target),
+        // so these links must build it from the finished resolution.
+        && !files.iter().any(|file| file.versioned_globals);
     let just_symbols = load_just_symbols(input_context, resolve.just_symbols)?;
     let gc_plan = match &gc_work {
         GcWork::Ready(pre) if gc.enabled => {
@@ -196,6 +200,7 @@ pub fn run<'link>(
                     phys_start_stop: resolve.layout_control.physical_image_base.is_some(),
                     version_script: gc.version_script,
                     allow_multiple_definitions: resolve.allow_multiple_definitions,
+                    lld_duplicates: resolve.lld_duplicates,
                     standard_symbols: resolve.script.is_none(),
                 },
             )?;

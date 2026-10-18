@@ -183,6 +183,7 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                 visibility: global.visibility,
                 tls: global.tls,
                 lost_weak_copy: global.lost_weak_copy,
+                version_alias: global.version_alias,
             };
             self.resolve_general(index.index(), &mut copy)?;
             (self.alias_targets).insert(target, (copy.value.resolved_value(), sym_type));

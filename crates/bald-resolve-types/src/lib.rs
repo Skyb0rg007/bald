@@ -199,6 +199,9 @@ pub struct Global<'link> {
     /// live references are then refused (see `diagnose_live_undefined`);
     /// other weak references bind to zero as in GNU ld and lld.
     pub lost_weak_copy: bool,
+    /// Redundant spelling folded into a version's canonical definition.
+    /// Kept distinct from redirects that preserve a losing version's body.
+    pub version_alias: bool,
 }
 
 /// An STT_TLS reference or definition was seen.
@@ -258,6 +261,7 @@ impl<'link> Global<'link> {
             visibility: 0,
             tls: 0,
             lost_weak_copy: false,
+            version_alias: false,
         }
     }
 
