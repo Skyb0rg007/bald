@@ -6828,24 +6828,11 @@ fn rebuilt_riscv_attributes_follow_script_patterns() {
     }
     let t = TestDir::new();
     for elf32 in [false, true] {
-        let source = write_file(
+        let object = assemble_attributes(
             &t,
-            "placed-attributes.s",
+            "placed-attributes",
             ".attribute stack_align, 16\n.text\n.globl _start\n_start: ret\n",
-        );
-        let object = t.path("placed-attributes.o");
-        assert_success(
-            &std::process::Command::new("riscv64-linux-gnu-as")
-                .args(if elf32 {
-                    &["-march=rv32i", "-mabi=ilp32"][..]
-                } else {
-                    &["-march=rv64i", "-mabi=lp64"][..]
-                })
-                .arg(&source)
-                .arg("-o")
-                .arg(&object)
-                .output()
-                .unwrap(),
+            elf32,
         );
         for partial in [false, true] {
             let reference = t.path("attributes-reference.out");
@@ -6983,13 +6970,7 @@ fn counter_operands_wait_for_section_and_symbol_values() {
                 );
                 for linker in [PathBuf::from(ld), bald_test_support_base::bald_executable()] {
                     let output = t.path("counter-operands.out");
-                    let mut command = std::process::Command::new(linker);
-                    if partial {
-                        command.arg("-r");
-                    }
-                    if elf32 {
-                        command.args(["-m", "elf_i386"]);
-                    }
+                    let mut command = script_command(linker, elf32, partial);
                     run_script(&mut command, &script, [&object].as_slice(), &output);
                     let size = match operand {
                         "SIZEOF(.text)" | "(1 ? SIZEOF(.text) : 0)" => 2,
@@ -7061,13 +7042,7 @@ fn script_only_note_storage_uses_name_derived_types() {
                     let mut expected = None;
                     for linker in [PathBuf::from(ld), bald_test_support_base::bald_executable()] {
                         let output = t.path("script-only-note.out");
-                        let mut command = std::process::Command::new(linker);
-                        if partial {
-                            command.arg("-r");
-                        }
-                        if elf32 {
-                            command.args(["-m", "elf_i386"]);
-                        }
+                        let mut command = script_command(linker, elf32, partial);
                         run_script(&mut command, &script, [&object].as_slice(), &output);
                         let observed = (
                             repeated_section_snapshots(&output, name),
@@ -7312,13 +7287,7 @@ fn ordinary_typed_inputs_obey_script_section_kinds() {
                                 [PathBuf::from(ld), bald_test_support_base::bald_executable()]
                             {
                                 let output = t.path("data-types.out");
-                                let mut command = std::process::Command::new(linker);
-                                if partial {
-                                    command.arg("-r");
-                                }
-                                if elf32 {
-                                    command.args(["-m", "elf_i386"]);
-                                }
+                                let mut command = script_command(linker, elf32, partial);
                                 run_script(&mut command, &script, [&object].as_slice(), &output);
                                 let observed = repeated_section_snapshots(&output, host);
                                 if let Some(previous) = &expected {
@@ -7351,24 +7320,11 @@ fn attribute_section_kinds_preserve_types_and_following_addresses() {
     }
     let t = TestDir::new();
     for elf32 in [false, true] {
-        let source = write_file(
+        let object = assemble_attributes(
             &t,
-            "attribute-kinds.s",
+            "attribute-kinds",
             ".attribute stack_align, 16\n.text\n.globl _start\n_start: ret\n",
-        );
-        let object = t.path("attribute-kinds.o");
-        assert_success(
-            &std::process::Command::new("riscv64-linux-gnu-as")
-                .args(if elf32 {
-                    &["-march=rv32i", "-mabi=ilp32"][..]
-                } else {
-                    &["-march=rv64i", "-mabi=lp64"][..]
-                })
-                .arg(&source)
-                .arg("-o")
-                .arg(&object)
-                .output()
-                .unwrap(),
+            elf32,
         );
         for partial in [false, true] {
             let reference = link_reference(&t, "attribute-kinds-reference.out", &object, partial);
@@ -7475,13 +7431,7 @@ fn readonly_noload_blocks_do_not_capture_writable_orphans() {
                                 [PathBuf::from(ld), bald_test_support_base::bald_executable()]
                             {
                                 let output = t.path("readonly-noload.out");
-                                let mut command = std::process::Command::new(linker);
-                                if partial {
-                                    command.arg("-r");
-                                }
-                                if elf32 {
-                                    command.args(["-m", "elf_i386"]);
-                                }
+                                let mut command = script_command(linker, elf32, partial);
                                 run_script(&mut command, &script, [&object].as_slice(), &output);
                                 let observed = (
                                     repeated_section_snapshots(&output, host),
@@ -7518,24 +7468,11 @@ fn attribute_hosts_preserve_ordinary_input_permissions() {
     }
     let t = TestDir::new();
     for elf32 in [false, true] {
-        let source = write_file(
+        let object = assemble_attributes(
             &t,
-            "mixed-attributes.s",
+            "mixed-attributes",
             ".attribute stack_align,16\n.text\n.globl _start\n_start: ret\n.section .ro_payload,\"a\"\n.byte 1,2,3\n.section .rw_payload,\"aw\"\n.byte 1,2,3\n.section .debug_payload,\"\"\n.byte 1,2,3\n",
-        );
-        let object = t.path("mixed-attributes.o");
-        assert_success(
-            &std::process::Command::new("riscv64-linux-gnu-as")
-                .args(if elf32 {
-                    &["-march=rv32i", "-mabi=ilp32"][..]
-                } else {
-                    &["-march=rv64i", "-mabi=lp64"][..]
-                })
-                .arg(&source)
-                .arg("-o")
-                .arg(&object)
-                .output()
-                .unwrap(),
+            elf32,
         );
         for partial in [false, true] {
             let reference = link_reference(&t, "mixed-attributes-reference.out", &object, partial);
@@ -7694,13 +7631,7 @@ fn rebuilt_notes_honor_subalignment() {
                                     (true, bald_test_support_base::bald_executable()),
                                 ] {
                                     let output = t.path("subalign-notes.out");
-                                    let mut command = std::process::Command::new(linker);
-                                    if elf32 {
-                                        command.args(["-m", "elf_i386"]);
-                                    }
-                                    if partial {
-                                        command.arg("-r");
-                                    }
+                                    let mut command = script_command(linker, elf32, partial);
                                     assert_success(
                                         &command
                                             .args(args)
@@ -7775,24 +7706,11 @@ fn rebuilt_attributes_distinguish_subalignment_from_script_storage() {
     }
     let t = TestDir::new();
     for elf32 in [false, true] {
-        let source = write_file(
+        let object = assemble_attributes(
             &t,
-            "subalign-attributes.s",
+            "subalign-attributes",
             ".attribute stack_align,16\n.text\n.globl _start\n_start: ret\n",
-        );
-        let object = t.path("subalign-attributes.o");
-        assert_success(
-            &std::process::Command::new("riscv64-linux-gnu-as")
-                .args(if elf32 {
-                    &["-march=rv32i", "-mabi=ilp32"][..]
-                } else {
-                    &["-march=rv64i", "-mabi=lp64"][..]
-                })
-                .arg(&source)
-                .arg("-o")
-                .arg(&object)
-                .output()
-                .unwrap(),
+            elf32,
         );
         for partial in [false, true] {
             let reference =
@@ -7937,13 +7855,7 @@ fn generated_note_hosts_anchor_note_orphans_before_header_typing() {
                                 (true, bald_test_support_base::bald_executable()),
                             ] {
                                 let output = t.path("metadata-orphan.out");
-                                let mut command = std::process::Command::new(linker);
-                                if elf32 {
-                                    command.args(["-m", "elf_i386"]);
-                                }
-                                if partial {
-                                    command.arg("-r");
-                                }
+                                let mut command = script_command(linker, elf32, partial);
                                 assert_success(
                                     &command
                                         .args(args)
@@ -8003,24 +7915,11 @@ fn attribute_alignment_at_symbolic_addresses_preserves_section_order() {
     }
     let t = TestDir::new();
     for elf32 in [false, true] {
-        let source = write_file(
+        let object = assemble_attributes(
             &t,
-            "symbolic-attributes.s",
+            "symbolic-attributes",
             ".attribute stack_align,16\n.text\n.globl _start\n_start: ret\n",
-        );
-        let object = t.path("symbolic-attributes.o");
-        assert_success(
-            &std::process::Command::new("riscv64-linux-gnu-as")
-                .args(if elf32 {
-                    &["-march=rv32i", "-mabi=ilp32"][..]
-                } else {
-                    &["-march=rv64i", "-mabi=lp64"][..]
-                })
-                .arg(&source)
-                .arg("-o")
-                .arg(&object)
-                .output()
-                .unwrap(),
+            elf32,
         );
         let reference = t.path("symbolic-attributes-reference.out");
         assert_success(
@@ -8137,13 +8036,7 @@ fn explicit_script_addresses_keep_compatible_header_alignment() {
                                 [PathBuf::from(ld), bald_test_support_base::bald_executable()]
                             {
                                 let output = t.path("address-alignment.out");
-                                let mut command = std::process::Command::new(linker);
-                                if elf32 {
-                                    command.args(["-m", "elf_i386"]);
-                                }
-                                if partial {
-                                    command.arg("-r");
-                                }
+                                let mut command = script_command(linker, elf32, partial);
                                 run_script(&mut command, &script, [&object].as_slice(), &output);
                                 let observed = (
                                     repeated_section_snapshots(&output, ".host"),
@@ -8245,13 +8138,8 @@ fn rebuilt_notes_obey_wildcard_sort_modes() {
                                             ),
                                         ] {
                                             let output = t.path(name);
-                                            let mut command = std::process::Command::new(linker);
-                                            if elf32 {
-                                                command.args(["-m", "elf_i386"]);
-                                            }
-                                            if partial {
-                                                command.arg("-r");
-                                            }
+                                            let mut command =
+                                                script_command(linker, elf32, partial);
                                             if !property {
                                                 command.arg("--build-id=0x01020304");
                                             }
@@ -8414,13 +8302,7 @@ fn loaded_note_orphans_form_alignment_groups() {
                                         ),
                                     ] {
                                         let output = t.path(name);
-                                        let mut command = std::process::Command::new(linker);
-                                        if elf32 {
-                                            command.args(["-m", "elf_i386"]);
-                                        }
-                                        if partial {
-                                            command.arg("-r");
-                                        }
+                                        let mut command = script_command(linker, elf32, partial);
                                         if generated {
                                             command.arg("--build-id=0x01020304");
                                         }
@@ -8533,13 +8415,7 @@ fn reserved_section_names_do_not_create_phantom_backend_storage() {
                             ),
                         ] {
                             let output = t.path(output_name);
-                            let mut command = std::process::Command::new(linker);
-                            if elf32 {
-                                command.args(["-m", "elf_i386"]);
-                            }
-                            if partial {
-                                command.arg("-r");
-                            }
+                            let mut command = script_command(linker, elf32, partial);
                             run_script(&mut command, &script, [&object].as_slice(), &output);
                             // GNU assigns ABI-specific header types/flags to some reserved
                             // names even without a generated table. Check the requested
@@ -8896,6 +8772,12 @@ fn link_reference(t: &TestDir, name: &str, object: &Path, partial: bool) -> Path
 }
 
 fn note_command(linker: PathBuf, elf32: bool, partial: bool) -> std::process::Command {
+    let mut command = script_command(linker, elf32, partial);
+    command.arg("--build-id=0x01020304");
+    command
+}
+
+fn script_command(linker: PathBuf, elf32: bool, partial: bool) -> std::process::Command {
     let mut command = std::process::Command::new(linker);
     if elf32 {
         command.args(["-m", "elf_i386"]);
@@ -8903,6 +8785,24 @@ fn note_command(linker: PathBuf, elf32: bool, partial: bool) -> std::process::Co
     if partial {
         command.arg("-r");
     }
-    command.arg("--build-id=0x01020304");
     command
+}
+
+fn assemble_attributes(t: &TestDir, name: &str, source: &str, elf32: bool) -> PathBuf {
+    let source = write_file(t, &format!("{name}.s"), source);
+    let object = t.path(&format!("{name}.o"));
+    assert_success(
+        &std::process::Command::new("riscv64-linux-gnu-as")
+            .args(if elf32 {
+                &["-march=rv32i", "-mabi=ilp32"][..]
+            } else {
+                &["-march=rv64i", "-mabi=lp64"][..]
+            })
+            .arg(&source)
+            .arg("-o")
+            .arg(&object)
+            .output()
+            .unwrap(),
+    );
+    object
 }
