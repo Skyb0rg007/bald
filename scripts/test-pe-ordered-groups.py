@@ -29,7 +29,10 @@ class OrderedGroups(unittest.TestCase):
     def test_body_only_edits_reuse_ordered_geometry(self):
         self.exercise('body')
 
-    def exercise(self, kind):
+    def test_callback_storage_survives_repeated_growth_and_shrink(self):
+        self.exercise('callbacks', steps=48)
+
+    def exercise(self, kind, steps=8):
         for arch in ['i686','x86_64','aarch64']:
             with self.subTest(arch=arch),tempfile.TemporaryDirectory(prefix='bald-pe-ordered-') as directory:
                 d=Path(directory);(d/'scratch').mkdir();x86=arch=='i686';arm=arch=='aarch64';pre='_' if x86 else '';word='.long' if x86 else '.quad';width=4 if x86 else 8
@@ -52,7 +55,7 @@ class OrderedGroups(unittest.TestCase):
                 asm('fixed',f'.text\n.globl {pre}entry\n{pre}entry:{code}\n.data\n.globl {pre}observed,{pre}tls_index\n{pre}observed:.long 0\n{pre}tls_index:.long 0\n.section .rdata$offsets,"dr"\noffsets:.secrel32 {pre}foo\n.secrel32 {pre}bar\n.section .tls$AAA,"dw"\n.p2align 4\n.globl {pre}tls_start\n{pre}tls_start:\n.section .tls$ZZZ,"dw"\n.globl {pre}tls_end\n{pre}tls_end:\n.section .CRT$XLA,"dr"\n.p2align {2 if x86 else 3}\ncallbacks:{word} 0\n.section .CRT$XLZ,"dr"\n{word} 0\n.section .rdata$tls,"dr"\n.p2align {2 if x86 else 3}\n.globl {pre}_tls_used\n{pre}_tls_used:{word} {pre}tls_start,{pre}tls_end,{pre}tls_index,callbacks+{width}\n.long 0,0\n')
                 asm('peer',callback('callback_b',2)+f'.section .tls$N,"dw"\n.p2align 2\n.globl {pre}bar\n{pre}bar:.long 40\n.section .CRT$XLD,"dr"\n.p2align {2 if x86 else 3}\n{word} {pre}callback_b\n')
                 flags=['--no-fork','--threads=1','--stats','/incremental','/nodefaultlib','/entry:entry','/subsystem:console','/safeseh:no','/opt:noref','fixed.obj','edit.obj','peer.obj']
-                for step in range(8):
+                for step in range(steps):
                     extra=kind in ['combined','callbacks'] and step%3==1;late=kind in ['combined','callbacks'] and step%3==2
                     extra_tls=kind in ['combined','tls'] and step%3==1
                     tls_step=step if kind in ['combined','tls'] else 0

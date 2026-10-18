@@ -178,6 +178,7 @@ pub fn project(
         {
             shapes.push(shape);
         }
+        let mut targets = vec![None; object.sections.len()];
         for (si, header) in object.sections.iter().enumerate() {
             let name = object.section_name_at(si);
             let Some(id) = group(name) else {
@@ -191,6 +192,7 @@ pub fn project(
             } else {
                 header.size_of_raw_data
             };
+            targets[si] = Some((id, rows[id].len()));
             rows[id].push(Row {
                 owner: *oi as u32,
                 ordinal: si as u32,
@@ -200,28 +202,26 @@ pub fn project(
                 len: u64::from(len),
                 key: keys[si].clone(),
                 name: name.to_vec(),
-                definitions: object
-                    .symbols
-                    .iter()
-                    .filter(|s| {
-                        s.storage_class == bald_coff_types::IMAGE_SYM_CLASS_EXTERNAL
-                            && s.section_number > 0
-                            && s.section_number as usize - 1 == si
-                    })
-                    .map(|s| {
-                        (
-                            bald_pe_incr_ordered_state::symbol_key(object.symbol_name(s)),
-                            s.value,
-                        )
-                    })
-                    .collect(),
+                definitions: Vec::new(),
             });
+        }
+        for symbol in &object.symbols {
+            if symbol.storage_class == bald_coff_types::IMAGE_SYM_CLASS_EXTERNAL
+                && symbol.section_number > 0
+                && let Some((id, at)) = targets[symbol.section_number as usize - 1]
+            {
+                rows[id][at].definitions.push((
+                    bald_pe_incr_ordered_state::symbol_key(object.symbol_name(symbol)),
+                    symbol.value,
+                ));
+            }
         }
     }
     for row in rows.iter_mut().flatten() {
         row.definitions.sort_unstable_by_key(|d| d.0);
         row.definitions.dedup_by_key(|d| d.0);
     }
+    let mut extents = groups.extents;
     let mut updated = None;
     for id in 0..2 {
         if active & (1 << id) == 0 {
@@ -240,8 +240,16 @@ pub fn project(
             return Err("ordered group spans output sections".into());
         }
         let out = &mut state.outputs[output as usize];
-        let start = old.iter().map(|r| r.offset).min().unwrap();
-        let old_end = old.iter().map(|r| r.offset + r.len).max().unwrap();
+        let (start, old_end) = match extents[id] {
+            Some((saved_output, start, capacity)) if saved_output == output => {
+                (start, start + capacity)
+            }
+            Some(_) => return Err("ordered storage changed output section".into()),
+            None => (
+                old.iter().map(|r| r.offset).min().unwrap(),
+                old.iter().map(|r| r.offset + r.len).max().unwrap(),
+            ),
+        };
         rows[id].sort_by(|a, b| (&a.name, a.owner, a.ordinal).cmp(&(&b.name, b.owner, b.ordinal)));
         let place = |rows: &mut [Row], start: u64| -> u64 {
             let mut at = start;
@@ -261,7 +269,7 @@ pub fn project(
                 .enumerate()
                 .find(|(_, h)| u64::from(h.rva) == out.rva)
                 .ok_or("TLS output header is absent")?;
-            let mapped = u64::from(header.virtual_size)
+            let mapped = u64::from(header.virtual_size.max(header.raw_size))
                 .next_multiple_of(u64::from(headers.section_alignment.max(1)));
             let next = headers
                 .sections
@@ -296,14 +304,19 @@ pub fn project(
             }
         } else if end > old_end {
             if out.reserve.1 != 0 {
-                end = place(&mut rows[id], out.cursor);
+                let at = out.cursor;
+                end = place(&mut rows[id], at);
+                let capacity = (end - at)
+                    .saturating_add((end - at).max(32))
+                    .min(out.reserve.1.saturating_sub(at));
                 if end > out.reserve.1 {
                     return Err(Decline::new(
                         Kind::Capacity,
                         "ordered callbacks exceed their output reserve",
                     ));
                 }
-                out.cursor = end;
+                out.cursor = at + capacity;
+                extents[id] = Some((output, at, capacity));
             } else {
                 let (number, header) = headers
                     .sections
@@ -311,7 +324,8 @@ pub fn project(
                     .enumerate()
                     .find(|(_, h)| u64::from(h.rva) == out.rva)
                     .ok_or("callback output header is absent")?;
-                end = place(&mut rows[id], out.size);
+                let at = out.size;
+                end = place(&mut rows[id], at);
                 let mapped = u64::from(header.virtual_size)
                     .next_multiple_of(u64::from(headers.section_alignment.max(1)));
                 let next = headers
@@ -328,11 +342,26 @@ pub fn project(
                         "ordered callbacks exceed their mapped output capacity",
                     ));
                 }
+                extents[id] = Some((output, at, capacity - at));
                 out.size = end;
                 image.write(header.at + 8, &(end as u32).to_le_bytes())?;
                 let next = updated.get_or_insert_with(|| headers.clone());
                 next.sections[number].virtual_size = end as u32;
             }
+        } else if id != TLS && old_end > start {
+            extents[id] = Some((output, start, old_end - start));
+        }
+        if id != TLS && end > out.size {
+            let (number, header) = headers
+                .sections
+                .iter()
+                .enumerate()
+                .find(|(_, h)| u64::from(h.rva) == out.rva)
+                .ok_or("ordered header is missing")?;
+            out.size = end;
+            image.write(header.at + 8, &(end as u32).to_le_bytes())?;
+            let next = updated.get_or_insert_with(|| headers.clone());
+            next.sections[number].virtual_size = end as u32;
         }
     }
     let groups = state.ordered.as_mut().unwrap();
@@ -357,6 +386,7 @@ pub fn project(
             }
         }
     }
+    groups.extents = extents;
     groups.projected = rows
         .into_iter()
         .enumerate()

@@ -253,6 +253,7 @@ pub fn decode_rows(bytes: &[u8], id: usize) -> Option<Vec<Row>> {
 pub struct Groups<'a> {
     pub proof: Proof<'a>,
     pub updates: std::collections::BTreeMap<u32, Owner>,
+    pub extents: [Option<(u32, u64, u64)>; 2],
     pub active: u8,
     pub projected: Vec<Row>,
     pub previous: Vec<Row>,
@@ -263,6 +264,7 @@ impl<'a> Groups<'a> {
         Self {
             proof,
             updates: std::collections::BTreeMap::new(),
+            extents: [None; 2],
             active: 0,
             projected: Vec::new(),
             previous: Vec::new(),
@@ -287,6 +289,14 @@ impl<'a> Groups<'a> {
         Some(())
     }
     pub fn encode_updates(&self, bytes: &mut Vec<u8>) {
+        for extent in self.extents {
+            write_usize(bytes, usize::from(extent.is_some()));
+            if let Some((output, start, capacity)) = extent {
+                bytes.extend_from_slice(&output.to_le_bytes());
+                bytes.extend_from_slice(&start.to_le_bytes());
+                bytes.extend_from_slice(&capacity.to_le_bytes());
+            }
+        }
         write_usize(bytes, self.updates.len());
         for owner in self.updates.values() {
             bytes.extend_from_slice(&owner.id.to_le_bytes());
@@ -307,6 +317,17 @@ impl<'a> Groups<'a> {
     }
     pub fn decode_updates(proof: Proof<'a>, c: &mut Cursor<'_>, count: usize) -> Option<Self> {
         let mut this = Self::new(proof);
+        for extent in &mut this.extents {
+            if c.flag()? {
+                let output = u32::from_le_bytes(c.array()?);
+                let start = u64::from_le_bytes(c.array()?);
+                let capacity = u64::from_le_bytes(c.array()?);
+                if capacity == 0 || start.checked_add(capacity).is_none() {
+                    return None;
+                }
+                *extent = Some((output, start, capacity));
+            }
+        }
         for _ in 0..c.count(40)? {
             let id = u32::from_le_bytes(c.array()?);
             let mask = c.array::<4>()?;

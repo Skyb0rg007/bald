@@ -4,7 +4,7 @@ use bald_pe_incr_ordered_state::{CALLBACKS, Owner, Proof, Row, TLS};
 fn empty_markers_duplicate_names_and_large_offsets_round_trip() {
     let rows: Vec<Row> = (0..257)
         .map(|i| Row {
-            definitions: Vec::new(),
+            definitions: vec![(u128::from(i) + 1, 0)],
             owner: i % 17,
             ordinal: i,
             output: 3,
@@ -46,6 +46,8 @@ fn empty_markers_duplicate_names_and_large_offsets_round_trip() {
     corrupt[8 + 8 + owners.len() * 72 + 16 + 8 + 8] ^= 1;
     let corrupted = Proof::borrowed(&corrupt).unwrap();
     assert!(corrupted.rows(TLS).is_none());
+    assert!(corrupted.owner_rows(0, TLS).is_none());
+    assert_eq!(corrupted.owner_rows(5, TLS), borrowed.owner_rows(5, TLS));
     assert_eq!(corrupted.rows(CALLBACKS), Some(Vec::new()));
 }
 
@@ -74,6 +76,7 @@ fn owner_retirement_new_owners_and_return_to_original_shape_are_sparse() {
             shapes: [[0; 16], [7; 16]],
         })
         .unwrap();
+    groups.extents[1] = Some((3, 0x1230, 0x100));
     let mut bytes = Vec::new();
     groups.encode_updates(&mut bytes);
     let restored = Groups::decode_updates(
@@ -85,6 +88,7 @@ fn owner_retirement_new_owners_and_return_to_original_shape_are_sparse() {
     assert_eq!(restored.owner(0).unwrap().unwrap().groups, 0);
     assert_eq!(restored.owner(1).unwrap().unwrap().groups, 2);
     assert!(restored.projected.is_empty());
+    assert_eq!(restored.extents, groups.extents);
     assert!(
         Groups::decode_updates(
             Proof::borrowed(proof.bytes()).unwrap(),
