@@ -125,3 +125,9 @@ gate and PE reproducer used integrated `main` through `dc0f04cd8`. The
 records both gates and links to compressed logs in the same directory. An
 [integrated reproducer receipt](../scripts/results/failure-triage-2026-10-18/pe-integrated.json)
 records its binary hash and results after merging the concurrent fixes.
+
+A final concurrent update, `6c1eeb83f`, added `aho-corasick` to
+`bald-symbol-pattern` without updating the separate fuzz lockfile. Refreshing
+`fuzz/Cargo.lock` added that package and dependency edge; the locked all-target
+fuzz check then passed on the newer source tree. The receipt includes this
+follow-up and its log.
