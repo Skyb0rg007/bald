@@ -72,14 +72,7 @@ pub fn layout<'ctx, 'a>(input: MemoryInputs<'ctx, 'a>) -> Result<LaidOut<'ctx, '
         .filter(|(oi, _)| active[*oi])
         .flat_map(|(oi, o)| o.runtime_elements().map(move |(ei, e)| (oi, ei, e)))
         .collect();
-    dwarf::order_segments(&mut passive_elements, |&(oi, ei, _)| {
-        segment_limits.element(&(oi, ei))
-    });
-    let element_ids: HashMap<_, _> = passive_elements
-        .iter()
-        .enumerate()
-        .map(|(index, &(oi, ei, _))| ((oi, ei), index as u32))
-        .collect();
+    let element_ids = segment_limits.assign_elements(&mut passive_elements);
     // As in current wasm-ld: read-only data, data, other names, TLS, then
     // BSS, each output segment in input order.
     let segment_starts =

@@ -81,6 +81,22 @@ impl ShardLiveness {
             .collect()
     }
 
+    #[inline]
+    fn count_owned<'a>(
+        &self,
+        name: MergeNameId,
+        fragments: impl Iterator<Item = &'a MergeFrag>,
+    ) -> (usize, usize) {
+        let (mut owners, mut kept) = (0, 0);
+        for fragment in fragments {
+            if fragment.owned {
+                owners += 1;
+                kept += self.contains(name, fragment.out_off) as usize;
+            }
+        }
+        (owners, kept)
+    }
+
     fn insert(&mut self, name: MergeNameId, offset: u32) {
         match self {
             Self::Dense(_) => self.mark(name, offset),
@@ -454,13 +470,14 @@ fn gc_merge_fragments<'link, const SHARDS: usize, const OFFSETS: usize>(
                 let frags = pd_view.fragments(si);
                 let (mut owners, mut kept) = (0usize, 0usize);
                 for (sh, shard_live) in live_unique.iter().enumerate() {
-                    for e in &scan[offsets[sh] as usize..offsets[sh + 1] as usize] {
-                        let f = frags[e.fi.index()];
-                        if f.owned {
-                            owners += 1;
-                            kept += shard_live.contains(name, f.out_off) as usize;
-                        }
-                    }
+                    let (owned, live) = shard_live.count_owned(
+                        name,
+                        scan[offsets[sh] as usize..offsets[sh + 1] as usize]
+                            .iter()
+                            .map(|entry| &frags[entry.fi.index()]),
+                    );
+                    owners += owned;
+                    kept += live;
                 }
                 (owners, kept)
             })
@@ -490,13 +507,14 @@ fn gc_merge_fragments<'link, const SHARDS: usize, const OFFSETS: usize>(
                         continue;
                     }
                     let frags = pd_view.fragments(si);
-                    for e in &scan[offsets[sh] as usize..offsets[sh + 1] as usize] {
-                        let f = frags[e.fi.index()];
-                        if f.owned {
-                            owners += 1;
-                            kept += shard_live.contains(name, f.out_off) as usize;
-                        }
-                    }
+                    let (owned, live) = shard_live.count_owned(
+                        name,
+                        scan[offsets[sh] as usize..offsets[sh + 1] as usize]
+                            .iter()
+                            .map(|entry| &frags[entry.fi.index()]),
+                    );
+                    owners += owned;
+                    kept += live;
                 }
                 (owners, kept)
             })

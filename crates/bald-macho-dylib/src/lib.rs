@@ -9,11 +9,11 @@ use std::path::Path;
 mod tbd_v5;
 
 use bald_macho_fat::{fat_slice, is_fat};
-use bald_macho_read::{array_bounds, filetype, load_commands, read_at, validate_string_table};
+use bald_macho_read::{array_bounds, command_iter, filetype, read_at, validate_string_table};
 use bald_macho_types::{
     DyldInfoCommand, DylibCommand, EXPORT_SYMBOL_FLAGS_WEAK_DEFINITION, LC_DYLD_EXPORTS_TRIE,
     LC_DYLD_INFO, LC_DYLD_INFO_ONLY, LC_ID_DYLIB, LC_REEXPORT_DYLIB, LC_SYMTAB,
-    LinkeditDataCommand, LoadCommand, MH_DYLIB, MH_EXECUTE, MachHeader64, Nlist64, SymtabCommand,
+    LinkeditDataCommand, MH_DYLIB, MH_EXECUTE, MachHeader64, Nlist64, SymtabCommand,
 };
 
 /// A shared library on the link line: its install name (recorded as an
@@ -109,7 +109,7 @@ fn parse_dylib_bytes_impl(
     if hdr.cputype != cputype {
         bail!("{name}: Mach-O dylib architecture does not match the requested CPU");
     }
-    let commands = load_commands(data, &hdr)?;
+    let commands = command_iter(data, &hdr)?;
     let mut install_name = name.to_string();
     let mut reexported = Vec::new();
     let mut compatibility_version = 0x1_0000u32;
@@ -119,17 +119,8 @@ fn parse_dylib_bytes_impl(
     let mut has_export_trie = false;
     let mut symtab: Option<(usize, usize, usize, usize)> = None; // symoff,nsyms,stroff,strsize
 
-    let mut off = 32usize;
-    for _ in 0..hdr.ncmds {
-        if off + 8 > data.len() {
-            bail!("{name}: truncated load commands");
-        }
-        let lc: LoadCommand = read_at(data, off, "load command")?;
-        let cmdsize = lc.cmdsize as usize;
-        if cmdsize < 8 || off + cmdsize > data.len() {
-            bail!("{name}: bad load command size");
-        }
-        let command = &commands[off..off + cmdsize];
+    for (off, lc, command) in commands {
+        let cmdsize = command.len();
         match lc.cmd {
             LC_ID_DYLIB | LC_REEXPORT_DYLIB => {
                 let dc: DylibCommand = read_at(command, 0, "LC_ID_DYLIB")?;
@@ -192,7 +183,6 @@ fn parse_dylib_bytes_impl(
             }
             _ => {}
         }
-        off += cmdsize;
     }
 
     // An export command is authoritative even when it exports nothing.

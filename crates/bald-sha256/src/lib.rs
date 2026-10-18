@@ -78,17 +78,21 @@ fn sha256_scalar(msg: &[u8]) -> [u8; 32] {
     let mut h = H0;
     let mut w = [0u32; 64];
 
-    // Every full 64-byte block is hashed in place, straight from `msg`.
-    let full = msg.len() & !63;
-    for block in msg[..full].as_chunks::<64>().0 {
-        compress(&mut h, &mut w, block);
-    }
-
-    let (tail, total) = padded_tail(msg);
-    for block in tail[..total].as_chunks::<64>().0 {
-        compress(&mut h, &mut w, block);
-    }
+    for_each_block(msg, |block| compress(&mut h, &mut w, block));
     digest_bytes(&h)
+}
+
+/// Feed borrowed input blocks and the one or two padded final blocks to a
+/// compressor. Inlining keeps each hardware implementation's state in registers.
+#[inline(always)]
+fn for_each_block(msg: &[u8], mut block: impl FnMut(&[u8; 64])) {
+    for input in msg.as_chunks::<64>().0 {
+        block(input);
+    }
+    let (tail, total) = padded_tail(msg);
+    for input in tail[..total].as_chunks::<64>().0 {
+        block(input);
+    }
 }
 
 /// The tail (leftover bytes after the last full block) plus padding — 0x80,
@@ -231,20 +235,7 @@ unsafe fn sha256_shani(msg: &[u8]) -> [u8; 32] {
         *state1 = _mm_add_epi32(*state1, save1);
     };
 
-    let full = msg.len() & !63;
-    let mut off = 0;
-    while off < full {
-        // SAFETY: `off` starts a complete block within `msg`.
-        block(&mut state0, &mut state1, unsafe { msg.as_ptr().add(off) });
-        off += 64;
-    }
-    let (tail, total) = padded_tail(msg);
-    let mut t = 0;
-    while t < total {
-        // SAFETY: `total` is one or two complete blocks in `tail`.
-        block(&mut state0, &mut state1, unsafe { tail.as_ptr().add(t) });
-        t += 64;
-    }
+    for_each_block(msg, |data| block(&mut state0, &mut state1, data.as_ptr()));
 
     // Unshuffle back to {a,b,c,d,e,f,g,h} and emit big-endian.
     let tmp = _mm_shuffle_epi32(state0, 0x1B); // FEBA
@@ -326,20 +317,7 @@ unsafe fn sha256_arm(msg: &[u8]) -> [u8; 32] {
         *state1 = vaddq_u32(*state1, efgh);
     };
 
-    let full = msg.len() & !63;
-    let mut off = 0;
-    while off < full {
-        // SAFETY: `off` starts a complete block within `msg`.
-        block(&mut state0, &mut state1, unsafe { msg.as_ptr().add(off) });
-        off += 64;
-    }
-    let (tail, total) = padded_tail(msg);
-    let mut t = 0;
-    while t < total {
-        // SAFETY: `total` is one or two complete blocks in `tail`.
-        block(&mut state0, &mut state1, unsafe { tail.as_ptr().add(t) });
-        t += 64;
-    }
+    for_each_block(msg, |data| block(&mut state0, &mut state1, data.as_ptr()));
 
     let mut h = [0u32; 8];
     // SAFETY: h contains both complete 128-bit lanes.

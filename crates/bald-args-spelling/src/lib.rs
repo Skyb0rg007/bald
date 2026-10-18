@@ -435,3 +435,20 @@ pub fn lld_only_option(arg: &str) -> bool {
             | "save-temps"
     )
 }
+
+/// Split LLVM's auto-sensed integer radix from its digits. Sign validation and
+/// numeric width belong to the caller; a leading zero selects octal.
+pub fn auto_radix_digits(text: &str) -> (u32, &str) {
+    for (prefixes, radix) in [(["0x", "0X"], 16), (["0b", "0B"], 2), (["0o", "0O"], 8)] {
+        if let Some(digits) = prefixes.iter().find_map(|prefix| text.strip_prefix(prefix)) {
+            return (radix, digits);
+        }
+    }
+    if text.len() > 1
+        && let Some(digits) = text.strip_prefix('0')
+    {
+        (8, digits)
+    } else {
+        (10, text)
+    }
+}

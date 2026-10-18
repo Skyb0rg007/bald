@@ -219,3 +219,31 @@ fn concurrent_mixed_recording_keeps_one_entry_per_key() {
         assert_eq!(&*stored.load(&[value; 16]).unwrap(), &[value]);
     }
 }
+
+#[test]
+fn cached_words_rebuild_invalid_widths_and_preserve_full_values() {
+    let tmp = tempfile::tempdir().unwrap();
+    for width in [7, 8, 9] {
+        let path = tmp.path().join(format!("word-{width}"));
+        let key = [width as u8; 16];
+        let first = session(path.clone(), Store::default());
+        first.record(key, &vec![0xff; width]);
+        first.save();
+        let second = session(path.clone(), Store::open(&path, [7; 16]).unwrap());
+        let built = std::cell::Cell::new(false);
+        assert_eq!(
+            second.cached_word("word", key, || {
+                built.set(true);
+                u64::MAX
+            }),
+            u64::MAX
+        );
+        assert_eq!(built.get(), width != 8);
+        second.save();
+        let third = session(path.clone(), Store::open(&path, [7; 16]).unwrap());
+        assert_eq!(
+            third.cached_word("word", key, || panic!("rebuilt a valid word")),
+            u64::MAX
+        );
+    }
+}

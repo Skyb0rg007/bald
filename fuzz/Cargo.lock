@@ -1731,6 +1731,7 @@ name = "bald-pe-definition"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-args-spelling",
  "bald-error",
 ]
 
@@ -2237,6 +2238,7 @@ dependencies = [
  "bald-input-storage",
  "bald-llvm-lto",
  "bald-loader-host",
+ "bald-lto-build",
  "bald-output-io",
  "bald-relink-artifact",
  "bald-relink-reuse",
@@ -2398,6 +2400,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-args-diagnostics",
+ "bald-args-spelling",
  "bald-lld-lto-options",
  "bald-wasm-binary",
  "bald-wasm-options",
