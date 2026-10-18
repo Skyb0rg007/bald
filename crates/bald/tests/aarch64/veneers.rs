@@ -1,5 +1,6 @@
 //! AArch64 ELF branch veneer tests.
 
+use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_tools::{
     AARCH64_PIC, bald_ok, clang_object, readelf_stdout, sym_addr,
 };
@@ -431,6 +432,85 @@ fn shared_branch_veneers_keep_plt_addends() {
             targets.values().any(|&target| target == plt + 36),
             "{targets:?}"
         );
+    }
+}
+
+#[test]
+fn weak_executable_branch_veneers_target_the_plt() {
+    if !tools() {
+        eprintln!("skipping: tools unavailable");
+        return;
+    }
+    let t = A::new();
+    for arch in ["aarch64-linux-gnu", "aarch64_be-linux-gnu"] {
+        for instruction in ["bl", "b"] {
+            for padding in [0, 512] {
+                for addend in [0, 4] {
+                    let object = clang_object(
+                        &t.path("weak-call.s"),
+                        &format!(
+                            ".text\n.space {padding}\n.globl _start\n.type _start,@function\n\
+                             .weak optional\n_start: {instruction} optional+{addend}\nret\n"
+                        ),
+                        &["-target", arch, "-fPIC"],
+                    );
+                    for workers in [1, 4] {
+                        let image = t.path("weak-call");
+                        let out = Command::new(bald_executable())
+                            .args([
+                                "--no-fork",
+                                "-pie",
+                                "--dynamic-linker=/lib/ld-linux-aarch64.so.1",
+                                "-e",
+                                "_start",
+                                "-o",
+                            ])
+                            .arg(&image)
+                            .arg(&object)
+                            .arg(format!("--threads={workers}"))
+                            .env("BALD_CACHE", "0")
+                            .env("BALD_INTERNAL_TEST_AARCH64_BRANCH_RANGE", "256")
+                            .output()
+                            .unwrap();
+                        assert!(out.status.success(), "{arch} {instruction}: {out:?}");
+                        let sections = readelf_stdout(&["-SW"], &image);
+                        let plt = sections
+                            .lines()
+                            .find_map(|line| {
+                                let fields: Vec<_> = line.split_whitespace().collect();
+                                let name = fields.iter().position(|field| *field == ".plt")?;
+                                Some(u64::from_str_radix(fields[name + 2], 16).unwrap())
+                            })
+                            .expect("undefined weak call has a PLT entry");
+                        // This image has one entry, after the ordinary 32-byte header.
+                        let expected = plt + 32 + addend;
+                        let dis = objdump(&image, "_start");
+                        let mnemonic = format!("\t{instruction}\t");
+                        let target = dis
+                            .lines()
+                            .find_map(|line| {
+                                let (_, operand) = line.split_once(&mnemonic)?;
+                                u64::from_str_radix(
+                                    operand.split_whitespace().next()?.trim_start_matches("0x"),
+                                    16,
+                                )
+                                .ok()
+                            })
+                            .expect("branch in _start");
+                        if padding == 0 {
+                            assert_eq!(target, expected, "near weak call missed its PLT: {dis}");
+                        } else {
+                            let routes = veneers(&image);
+                            assert_eq!(
+                                routes.get(&target),
+                                Some(&expected),
+                                "far weak veneer missed its PLT: {routes:?}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
