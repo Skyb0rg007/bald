@@ -3,6 +3,7 @@ name = "bald-pe-section-reuse"
 version.workspace = true
 edition.workspace = true
 [dependencies]
+bald-icf-partition = { path = "../bald-icf-partition" }
 bytemuck.workspace = true
 serde_json = "1"
 rustc-hash.workspace = true

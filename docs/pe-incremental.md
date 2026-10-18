@@ -259,7 +259,10 @@ in full.
 4. Relocate the placed sections with the existing resolver: own symbols
    from the new placement (pinned ones at their old address except from
    `.pdata`/`.xdata`), others from the recorded tables. A name in none of
-   them, or a TLS, CRT-initializer or guard-table section, links in full.
+   them may pull in a recorded archive/import provider. Ordinary moved data
+   bindings replay their exact unchanged users. Ordered TLS and CRT layout
+   changes still need a full link; bounded sole-template TLS changes and
+   loader-directory repairs are supported.
    A name whose first definer, in link order, is an archive member the
    image lacks pulls that member in as a new object, placed in the
    reserves, and what it needs in turn; so does a name a changed object
@@ -273,9 +276,13 @@ in full.
    a `jmp` through its address slot in `.text`'s reserve.
 5. `.pdata`: drop the records in the changed objects' old code ranges,
    add theirs, sort, and set the exception directory's size.
-   With /GUARD:CF, the load configuration's guard tables drop entries in
-   those ranges (except addresses that stay pinned) and take the changed
-   objects' entries; a table that grows moves to `.rdata`'s reserve.
+   Canonical Guard CF, IAT, longjmp, EH-continuation and SafeSEH tables
+   track exact per-owner target multiplicities independently of custom
+   load-config pointers. A changed generated binding replays its exact
+   unchanged consumers; sparse contributor proofs preserve shared targets
+   and retire only the last user. Growing tables use owned `.rdata` reserve.
+   Input definitions are restored when a generated table becomes empty.
+   External rooted binding transitions retain their explicit safe decline.
 6. `.reloc`: rebuild from the image's own blocks less the changed
    objects' old ranges, plus their new sites; the section and
    `SizeOfImage` grow as needed.
@@ -421,3 +428,9 @@ digest, and hashes again only the chunks it changed.
    writes them by both patches, and fuzzed against fresh links with
    imports, delay-load imports and archive members coming and going.
    (Done.)
+
+PE patch proofs carry both the immutable full-record generation and the current
+committed-update identity. The latter also changes when image bytes happen to
+stay identical, so a stale side state cannot silently restore retired ownership
+or dependency edges. The main cache becomes reusable only after its side proofs
+and new update identity have been committed.

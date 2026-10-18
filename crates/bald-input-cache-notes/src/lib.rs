@@ -194,17 +194,7 @@ impl<'a> DecodedCacheNotes<'a> {
 impl<'a> CacheNotesCursor<'a> {
     pub fn next_note(&mut self) -> Option<CacheNoteView<'a>> {
         let record_offset = self.position;
-        let header_end = record_offset.checked_add(NOTE_RECORD_HEADER_LEN)?;
-        if header_end > self.data.len() {
-            return None;
-        }
-        let path_len = rd_u32(self.data, record_offset)? as usize;
-        let path_end = header_end.checked_add(path_len)?;
-        let path = std::str::from_utf8(self.data.get(header_end..path_end)?).ok()?;
-        self.position = path_end.next_multiple_of(8);
-        if self.position > self.data.len() {
-            return None;
-        }
+        let (path, header_end) = self.record_path(NOTE_RECORD_HEADER_LEN)?;
         let field_offset = |relative: usize| {
             self.file_offset
                 .checked_add(record_offset)?
@@ -224,8 +214,16 @@ impl<'a> CacheNotesCursor<'a> {
     }
 
     pub fn next_path(&mut self) -> Option<CachePathView<'a>> {
+        let (path, path_offset) = self.record_path(PATH_RECORD_HEADER_LEN)?;
+        Some(CachePathView {
+            path,
+            field_offset: self.file_offset.checked_add(path_offset)?,
+        })
+    }
+
+    fn record_path(&mut self, header_len: usize) -> Option<(&'a str, usize)> {
         let record_offset = self.position;
-        let path_offset = record_offset.checked_add(PATH_RECORD_HEADER_LEN)?;
+        let path_offset = record_offset.checked_add(header_len)?;
         if path_offset > self.data.len() {
             return None;
         }
@@ -233,13 +231,7 @@ impl<'a> CacheNotesCursor<'a> {
         let path_end = path_offset.checked_add(path_len)?;
         let path = std::str::from_utf8(self.data.get(path_offset..path_end)?).ok()?;
         self.position = path_end.next_multiple_of(8);
-        if self.position > self.data.len() {
-            return None;
-        }
-        Some(CachePathView {
-            path,
-            field_offset: self.file_offset.checked_add(path_offset)?,
-        })
+        (self.position <= self.data.len()).then_some((path, path_offset))
     }
 
     pub fn is_finished(&self) -> bool {

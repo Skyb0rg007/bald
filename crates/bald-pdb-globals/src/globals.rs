@@ -6,7 +6,7 @@ use bald_pdb_index::index::{
     GlobalRecord, MAX_RECORD_NAME, compare, global_records, name, named_record_size, record_name,
     scope_free_records,
 };
-use bald_pdb_model::{hash_string_v1, push32, put32};
+use bald_pdb_model::{hash_string_v1, push32};
 use rayon::prelude::*;
 use rustc_hash::FxHashSet;
 
@@ -174,16 +174,7 @@ impl GlobalsHash {
             }
             count += bucket.len();
         }
-        put32(&mut out, 0, u32::MAX);
-        put32(&mut out, 4, 0xeffe0000u32 + 19990810);
-        let record_size = u32::try_from(out.len() - 16)?;
-        put32(&mut out, 8, record_size);
-        put32(&mut out, 12, u32::try_from(516 + starts.len())?);
-        for word in bitmap {
-            push32(&mut out, word);
-        }
-        out.extend(starts);
-        Ok(out)
+        bald_pdb_index::index::finish_hash_stream(out, bitmap, starts)
     }
 }
 

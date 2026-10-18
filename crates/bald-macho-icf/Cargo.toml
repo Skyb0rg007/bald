@@ -4,10 +4,10 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-icf-partition = { path = "../bald-icf-partition" }
 bald-macho-graph-key = { path = "../bald-macho-graph-key" }
 bald-macho-ids = { path = "../bald-macho-ids" }
 bald-relink-reuse = { path = "../bald-relink-reuse" }
-serde_json = "1"
 bald-macho-atoms = { path = "../bald-macho-atoms" }
 bald-macho-icf-candidates = { path = "../bald-macho-icf-candidates" }
 bald-macho-icf-refine = { path = "../bald-macho-icf-refine" }

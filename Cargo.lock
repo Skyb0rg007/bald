@@ -4776,6 +4776,7 @@ dependencies = [
 name = "bald-macho-icf"
 version = "0.1.0"
 dependencies = [
+ "bald-icf-partition",
  "bald-macho-atoms",
  "bald-macho-graph-key",
  "bald-macho-icf-candidates",
@@ -4784,7 +4785,6 @@ dependencies = [
  "bald-macho-input",
  "bald-macho-names",
  "bald-relink-reuse",
- "serde_json",
 ]
 
 [[package]]
@@ -8603,6 +8603,7 @@ version = "0.1.0"
 dependencies = [
  "bald-coff",
  "bald-coff-types",
+ "bald-icf-partition",
  "bald-pe-comdat",
  "bald-pe-icf-candidates",
  "bald-pe-write-types",
