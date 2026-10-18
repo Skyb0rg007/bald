@@ -71,12 +71,11 @@ original locations and implementation commits.
 
 ## Near-match review
 
-The near review is in progress. Its resumed baseline has 813 candidate pairs;
-91 have decisions, including seven refactored pairs, four partially refactored
-pairs and 80 retained pairs. The latest scan reports 799 pairs. The other 722
-baseline pairs remain pending.
+All **813 pairs** in the resumed near baseline have decisions: **39 refactored**,
+**176 partially refactored**, **598 retained**, and **zero pending**. The final
+integrated scan reports 718 candidates; overlapping windows, explicit ABI data
+and independent test oracles account for intentional retained matches.
 
 See the [near-review record](duplicate-code-near-review.md) and
 [per-finding ledger](duplicate-code-near-review.json) for implementation commits,
-retained cases, validation and the remaining queue. Scan thresholds and
-exclusions are unchanged.
+retained reasons and validation. Scan thresholds and exclusions are unchanged.
