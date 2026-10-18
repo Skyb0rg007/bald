@@ -4,6 +4,8 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-layout-bin-names = { path = "../bald-layout-bin-names" }
+bald-script-sections = { path = "../bald-script-sections" }
 bald-relink-reuse = { path = "../bald-relink-reuse" }
 bald-elf-incr-errata = { path = "../bald-elf-incr-errata" }
 bald-elf-incr-endbr = { path = "../bald-elf-incr-endbr" }

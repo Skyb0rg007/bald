@@ -274,10 +274,17 @@ const GDB_INDEX_SOURCES: [&[u8]; 8] = [
     b"gnu_pubtypes",
 ];
 
+/// Output sections consumed by the DWARF address and public-name index.
+pub fn is_gdb_index_source(name: &[u8]) -> bool {
+    name.strip_prefix(b".debug_")
+        .or_else(|| name.strip_prefix(b".zdebug_"))
+        .is_some_and(|base| GDB_INDEX_SOURCES.contains(&base))
+}
+
 impl PatchFile {
-    /// Whether a drifted section's name, without `.debug_` or `.zdebug_` if
-    /// it has one, satisfies `matches`. Unreadable names count as matching.
-    fn drifts(&self, matches: impl Fn(&[u8], bool) -> bool) -> bool {
+    /// Whether a drifted section's raw name and flags satisfy `matches`.
+    /// Unreadable names count as matching.
+    fn drifts(&self, matches: impl Fn(&[u8], u64) -> bool) -> bool {
         if self.drifted.is_empty() {
             return false;
         }
@@ -285,17 +292,10 @@ impl PatchFile {
             return true;
         };
         self.drifted.iter().any(|section| {
-            view.section(section.index())
-                .and_then(|header| view.section_name(header))
-                .is_none_or(|name| {
-                    match name
-                        .strip_prefix(b".debug_")
-                        .or_else(|| name.strip_prefix(b".zdebug_"))
-                    {
-                        Some(base) => matches(base, true),
-                        None => matches(name, false),
-                    }
-                })
+            view.section(section.index()).is_none_or(|header| {
+                view.section_name(header)
+                    .is_none_or(|name| matches(name, header.flags()))
+            })
         })
     }
 }
@@ -317,17 +317,19 @@ impl PatchPlan {
     /// Whether applying the plan would leave `.gdb_index` stale. A patch
     /// keeps layout and symbols, so with the index's source sections
     /// unchanged the output's index is still exact.
-    pub fn changes_gdb_index_sources(&self) -> bool {
+    pub fn changes_gdb_index_sources(&self, is_source: impl Fn(&str, &[u8], u64) -> bool) -> bool {
         self.files
             .iter()
-            .any(|file| file.drifts(|base, debug| debug && GDB_INDEX_SOURCES.contains(&base)))
+            .any(|file| file.drifts(|name, flags| is_source(&file.path, name, flags)))
     }
 
     /// Whether the plan changes a DWARF section. Compressed output sections
     /// are written from blobs rather than copy jobs, so a patch would leave
     /// them stale.
     pub fn changes_debug_sections(&self) -> bool {
-        self.files.iter().any(|file| file.drifts(|_, debug| debug))
+        self.files.iter().any(|file| {
+            file.drifts(|name, _| name.starts_with(b".debug_") || name.starts_with(b".zdebug_"))
+        })
     }
 
     /// Whether the plan resizes a section in its slot, which moves the

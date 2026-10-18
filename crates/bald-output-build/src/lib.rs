@@ -57,14 +57,14 @@ pub fn compress_sections<'link>(
     layout: CompressionLayout<'_, 'link>,
     debug: bald_args_elf::DebugCompress,
     rules: &[(bald_symbol_pattern::Pattern, bald_args_elf::DebugCompress)],
-    cache: (cache::CacheRead<'_>, bool, bool),
+    cache: (cache::CacheRecorder<'_>, bool, bool),
 ) -> Result<Vec<DebugBlob>> {
     let layout = CompressionLayout {
         relocation: layout.relocation.with_files(files),
         ..layout
     };
     let compression =
-        bald_debug_compress::reuse::Cache::new(cache.0, cache.1, "elf-compression", cache.2);
+        bald_debug_compress::reuse::Cache::new(cache.0.read(), cache.1, "elf-compression", cache.2);
     // What to do with one output section: `--compress-debug-sections` speaks
     // for `.debug*`, and a later `--compress-sections` rule overrides it —
     // including with `none`, which is how a build compresses everything but
@@ -116,6 +116,23 @@ pub fn compress_sections<'link>(
         })
         .map(|(idx, _)| idx)
         .collect();
+    // Even a candidate left raw can become compressible after an edit.
+    // Record its current contributors while the uncompressed jobs still exist.
+    if cache.0.read().is_enabled() && !candidates.is_empty() {
+        let mut opaque = vec![Vec::new(); files.len()];
+        for &index in &candidates {
+            let (start, end) = span_of[index];
+            for job in &all_jobs[start..end] {
+                opaque[job.section.file().index()].push(job.section.section());
+            }
+        }
+        for (object, mut sections) in files.iter().zip(opaque) {
+            if !sections.is_empty() {
+                sections.sort_unstable();
+                cache.0.record_opaque(object.cache_record, sections);
+            }
+        }
+    }
     let blobs: Vec<Option<DebugBlob>> = candidates
         .par_iter()
         .map(|&idx| {

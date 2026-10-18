@@ -1539,9 +1539,11 @@ dependencies = [
  "bald-input-cache-patch",
  "bald-input-cache-state",
  "bald-input-load",
+ "bald-layout-bin-names",
  "bald-output-io",
  "bald-relink-artifact",
  "bald-relink-reuse",
+ "bald-script-sections",
  "bald-timing",
 ]
 
