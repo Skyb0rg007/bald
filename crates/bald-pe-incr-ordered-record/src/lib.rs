@@ -31,7 +31,6 @@ pub fn record(
         .enumerate()
         .fold(Capture::default, |mut capture, (oi, object)| {
             let placements = &prepared.placements[oi];
-            let keys = std::cell::OnceCell::new();
             let mut present = 0;
             for (si, placement) in placements.iter().enumerate() {
                 if placement.dropped || placement.folded {
@@ -54,9 +53,6 @@ pub fn record(
                     && let Some(id) = group(name)
                 {
                     present |= 1 << id;
-                    let keys = keys.get_or_init(|| {
-                        bald_pe_incr_model::keys::section_keys(object, &prepared.comdats[oi])
-                    });
                     capture.rows[id].push(Row {
                         owner: oi as u32,
                         ordinal: si as u32,
@@ -64,7 +60,7 @@ pub fn record(
                         alignment: align_of_characteristics(header.characteristics) as u32,
                         offset: placement.off,
                         len: size,
-                        key: keys[si].clone(),
+                        key: Vec::new(),
                         name: name.to_vec(),
                         definitions: Vec::new(),
                     });
@@ -111,7 +107,7 @@ pub fn record(
                         row.definitions.dedup_by_key(|d| d.0);
                     }
                 }
-                let keys = keys.get().unwrap();
+                let mut ordinals = std::collections::BTreeMap::<&[u8], usize>::new();
                 let mut raw_groups = 0;
                 let mut bytes: [Vec<u8>; 2] = std::array::from_fn(|_| Vec::new());
                 for (si, header) in object.sections.iter().enumerate() {
@@ -119,7 +115,25 @@ pub fn record(
                     if let Some(id) = group(name) {
                         raw_groups |= 1 << id;
                         bald_cache_codec::write_blob(&mut bytes[id], name);
-                        bald_cache_codec::write_blob(&mut bytes[id], &keys[si]);
+                        let ordinal =
+                            if bald_pe_incr_model::keys::numbered(prepared.comdats[oi][si]) {
+                                let next = ordinals.entry(name).or_default();
+                                let value = *next;
+                                *next += 1;
+                                value
+                            } else {
+                                0
+                            };
+                        let key = bald_pe_incr_model::keys::section_key(
+                            object,
+                            &prepared.comdats[oi],
+                            si,
+                            ordinal,
+                        );
+                        bald_cache_codec::write_blob(&mut bytes[id], &key);
+                        if let Some((id, at)) = targets[si] {
+                            capture.rows[id][at].key = key;
+                        }
                         for value in [
                             header.size_of_raw_data,
                             header.virtual_size,

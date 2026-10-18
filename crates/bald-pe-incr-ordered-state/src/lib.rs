@@ -365,6 +365,7 @@ impl<'a> Groups<'a> {
 
 impl<'a> Groups<'a> {
     pub fn encode_option(value: Option<&Self>, bytes: &mut Vec<u8>) {
+        write_usize(bytes, usize::from(value.is_some()));
         if let Some(value) = value {
             value.encode_updates(bytes);
         }
@@ -374,8 +375,8 @@ impl<'a> Groups<'a> {
         c: &mut Cursor<'_>,
         count: usize,
     ) -> Option<Option<Box<Self>>> {
-        if seed.is_empty() {
-            return Some(None);
+        if !c.flag()? {
+            return seed.is_empty().then_some(None);
         }
         Some(Some(Box::new(Self::decode_updates(
             Proof::borrowed(seed)?,

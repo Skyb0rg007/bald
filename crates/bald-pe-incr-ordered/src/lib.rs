@@ -47,9 +47,18 @@ pub fn affected(
     state: &mut State,
     objects: &[(usize, CoffObject<'_>)],
 ) -> Result<Vec<u32>, Decline> {
-    let Some(groups) = state.ordered.as_ref() else {
-        return Ok(Vec::new());
-    };
+    if state.ordered.is_none() {
+        if !objects
+            .iter()
+            .any(|(_, o)| (0..o.sections.len()).any(|si| group(o.section_name_at(si)).is_some()))
+        {
+            return Ok(Vec::new());
+        }
+        state.ordered = Some(Box::new(bald_pe_incr_ordered_state::Groups::new(
+            bald_pe_incr_ordered_state::Proof::default(),
+        )));
+    }
+    let groups = state.ordered.as_ref().unwrap();
     let mut active = 0;
     for (oi, object) in objects {
         let old = groups
@@ -235,10 +244,15 @@ pub fn project(
             .iter()
             .filter(|r| group(&r.name) == Some(id))
             .collect();
-        let output = old
-            .first()
-            .ok_or("ordered group has no output placement")?
-            .output;
+        let output = match old.first() {
+            Some(row) => row.output,
+            None => bald_pe_incr_model::output_named(
+                &state.outputs,
+                &state.merges,
+                if id == TLS { b".tls" } else { b".CRT" },
+            )
+            .ok_or("new ordered group has no output placement")?,
+        };
         if old.iter().any(|r| r.output != output) {
             return Err("ordered group spans output sections".into());
         }
@@ -257,8 +271,8 @@ pub fn project(
             }
             Some(_) => return Err("ordered storage changed output section".into()),
             None => (
-                old.iter().map(|r| r.offset).min().unwrap(),
-                old.iter().map(|r| r.offset + r.len).max().unwrap(),
+                old.iter().map(|r| r.offset).min().unwrap_or(0),
+                old.iter().map(|r| r.offset + r.len).max().unwrap_or(0),
             ),
         };
         rows[id].sort_by(|a, b| (&a.name, a.owner, a.ordinal).cmp(&(&b.name, b.owner, b.ordinal)));

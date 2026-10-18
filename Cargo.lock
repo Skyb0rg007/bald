@@ -7994,6 +7994,7 @@ dependencies = [
  "bald-coff-types",
  "bald-pe-comdat",
  "bald-pe-incr-refs",
+ "bald-pe-write-types",
  "rustc-hash",
  "twox-hash",
 ]

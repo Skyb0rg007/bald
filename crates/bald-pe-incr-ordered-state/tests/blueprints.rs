@@ -107,3 +107,53 @@ fn owner_retirement_new_owners_and_return_to_original_shape_are_sparse() {
         .unwrap();
     assert!(groups.updates.is_empty());
 }
+
+#[test]
+fn a_patch_can_introduce_groups_without_an_immutable_seed() {
+    use bald_cache_codec::Cursor;
+    use bald_pe_incr_ordered_state::Groups;
+    let mut bytes = Vec::new();
+    Groups::encode_option(None, &mut bytes);
+    let mut cursor = Cursor::new(&bytes);
+    assert!(
+        Groups::decode_option(&[], &mut cursor, 1)
+            .unwrap()
+            .is_none()
+    );
+    assert!(cursor.is_done());
+    let mut groups = Groups::new(Proof::default());
+    groups
+        .note(Owner {
+            id: 0,
+            groups: 1,
+            shapes: [[1; 16], [0; 16]],
+        })
+        .unwrap();
+    groups.changed_rows.insert(
+        0,
+        [
+            vec![Row {
+                owner: 0,
+                ordinal: 2,
+                output: 1,
+                alignment: 4,
+                offset: 0,
+                len: 4,
+                key: b".tls$M\0#0".to_vec(),
+                name: b".tls$M".to_vec(),
+                definitions: vec![(19, 0)],
+            }],
+            Vec::new(),
+        ],
+    );
+    bytes.clear();
+    Groups::encode_option(Some(&groups), &mut bytes);
+    let mut cursor = Cursor::new(&bytes);
+    let restored = Groups::decode_option(&[], &mut cursor, 1).unwrap().unwrap();
+    assert!(cursor.is_done());
+    assert_eq!(restored.owner(0), groups.owner(0));
+    assert_eq!(restored.changed_rows[&0], groups.changed_rows[&0]);
+    for end in 0..bytes.len() {
+        assert!(Groups::decode_option(&[], &mut Cursor::new(&bytes[..end]), 1).is_none());
+    }
+}

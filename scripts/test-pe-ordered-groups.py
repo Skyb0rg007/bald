@@ -49,10 +49,22 @@ class OrderedGroups(unittest.TestCase):
     def test_zero_fill_tls_contributions_grow_and_become_initialized(self):
         self.exercise('bss')
 
+    def test_same_size_tls_zero_fill_transitions_preserve_content_flags(self):
+        self.exercise('bss-flat')
+
     def test_bss_only_tls_can_gain_file_backing(self):
         self.exercise('bss-template')
 
     def test_clang_tls_replays_section_offsets_and_codeview_records(self):
+        self.clang_exercise(False)
+
+    def test_empty_tls_can_materialize_its_first_template(self):
+        self.clang_exercise(True)
+
+    def test_new_tls_directory_and_template_can_be_introduced(self):
+        self.clang_exercise(2)
+
+    def clang_exercise(self, new):
         for arch in ['i686','x86_64','aarch64']:
             with self.subTest(arch=arch), tempfile.TemporaryDirectory(prefix='bald-clang-tls-') as directory:
                 d=Path(directory);(d/'scratch').mkdir();pre='_' if arch=='i686' else '';word='.long' if pre else '.quad'
@@ -61,14 +73,23 @@ class OrderedGroups(unittest.TestCase):
                     self.assertEqual(result.returncode,0,result.stderr.decode());return result.stderr.decode()
                 def cc(name,text):
                     (d/(name+'.c')).write_text(text);run(['clang','-target',arch+'-pc-windows-msvc','-O1','-g','-gcodeview','-c',name+'.c','-o',name+'.obj'])
-                cc('fixed','extern __declspec(thread) int foo; extern __declspec(thread) int bar; int entry(void){return foo+bar;}')
-                cc('peer','__declspec(thread) int bar=40;')
+                cc('fixed','int helper(void);int entry(void){return helper();}' if new else 'extern __declspec(thread) int foo; extern __declspec(thread) int bar; int entry(void){return foo+bar;}')
+                cc('peer','int anchor=0;' if new else '__declspec(thread) int bar=40;')
                 metadata=f'.data\n.globl {pre}_tls_index\n{pre}_tls_index:.long 0\n.section .tls,"dw"\n.p2align 4\n.globl tls_start\ntls_start:\n.section .tls$ZZZ,"dw"\n.globl tls_end\ntls_end:\n.section .rdata$tls,"dr"\n.p2align 3\n.globl {pre}_tls_used\n{pre}_tls_used:{word} tls_start,tls_end,{pre}_tls_index,0\n.long 0,0\n'
                 metadata+=f'.globl __tls_array\n.set __tls_array,{0x2c if pre else 0x58}\n.section .tls$AAG,"dw"\n.globl __tls_guard,___tls_guard\n__tls_guard:___tls_guard:.byte 1\n.text\n.globl __dyn_tls_on_demand_init,___dyn_tls_on_demand_init\n__dyn_tls_on_demand_init:___dyn_tls_on_demand_init:ret\n'
+                if new:metadata=metadata.replace('.section .tls$AAG,"dw"\n.globl __tls_guard,___tls_guard\n__tls_guard:___tls_guard:.byte 1\n','')
+                pointer=f'.data\n.p2align 3\n.globl reloc_root\nreloc_root:{word} {pre}entry\n'
+                metadata+=pointer
+                full_metadata=metadata
+                if new==2:metadata=f'.data\n.globl {pre}_tls_index\n{pre}_tls_index:.long 0\n.globl __tls_array\n.set __tls_array,{0x2c if pre else 0x58}\n.text\n.globl __dyn_tls_on_demand_init,___dyn_tls_on_demand_init\n__dyn_tls_on_demand_init:___dyn_tls_on_demand_init:ret\n'+pointer
                 (d/'metadata.s').write_text(metadata);run(['clang','-target',arch+'-pc-windows-msvc','-c','metadata.s','-o','metadata.obj'])
                 flags=['--no-fork','--threads=1','--stats','/incremental','/nodefaultlib','/entry:entry','/subsystem:console','/safeseh:no','/opt:noref','/debug:full','/pdb:out.pdb','/pdbaltpath:out.pdb','metadata.obj','fixed.obj','edit.obj','peer.obj']
                 for step,padding in enumerate([1,40,1024,16,64,1]):
-                    cc('edit',f'__declspec(thread) int foo={100+step}; __declspec(thread) char padding[{padding}];')
+                    if new==2 and step==1:
+                        (d/'metadata.s').write_text(full_metadata);run(['clang','-target',arch+'-pc-windows-msvc','-c','metadata.s','-o','metadata.obj'])
+                    code=f'__declspec(thread) int foo={100+step}; __declspec(thread) char padding[{padding}];'
+                    if new:code='int helper(void){return 140;}' if step==0 else code+' __declspec(thread) int bar=40;int helper(void){return foo+bar;}'
+                    cc('edit',code)
                     log=run([BINARY,*flags,'/out:out.exe'])
                     if step:self.assertIn('patch-link:',log,(arch,step,log))
                     run([CONTROL,*['/pdb:scratch/control.pdb' if f.startswith('/pdb:') else f for f in flags],'/out:scratch/control.exe'],True)
@@ -76,12 +97,16 @@ class OrderedGroups(unittest.TestCase):
                         for rebased in [False,True]:
                             result=pe.run(d/name,relocate=rebased);self.assertIsNone(result.fault,result);self.assertEqual(result.exit_code,140+step,result)
                     dump=subprocess.check_output(['llvm-pdbutil','dump','-globals','out.pdb'],cwd=d,text=True)
-                    self.assertIn('S_GTHREAD32',dump,dump)
-                    self.assertIn('`foo`',dump,dump);self.assertIn('`bar`',dump,dump)
+                    if not new or step:
+                        self.assertIn('S_GTHREAD32',dump,dump)
+                        self.assertIn('`foo`',dump,dump);self.assertIn('`bar`',dump,dump)
                     self.assertIn('null-link:',run([BINARY,*flags,'/out:out.exe']))
 
     def test_comdat_tls_and_associative_callback_groups(self):
         self.exercise('combined', comdat=True)
+
+    def test_first_callback_array_can_materialize_a_crt_section(self):
+        self.exercise('new-callbacks')
 
     def exercise(self, kind, steps=8, artifact=None, archive=False, merge=False, comdat=False):
         for arch in ['i686','x86_64','aarch64']:
@@ -90,7 +115,12 @@ class OrderedGroups(unittest.TestCase):
                 def run(args,fresh=False):
                     r=subprocess.run(args,cwd=d,env=dict(os.environ,BALD_CACHE='0' if fresh else str(d/'cache'),RAYON_NUM_THREADS='1',DEBUGINFOD_URLS=''),capture_output=True,timeout=90)
                     self.assertEqual(r.returncode,0,r.stderr.decode(errors='replace'));return r.stderr.decode(errors='replace')
+                stage=0;raw_sources={}
                 def asm(name,text):
+                    raw_sources[name]=text
+                    if kind=='new-callbacks' and stage==0:
+                        text=re.sub(r'\.section \.CRT\$XL[^\n]*\n(?:(?!\.section ).)*(?=\.section |\Z)','',text,flags=re.S)
+                        text=text.replace(f',callbacks+{width}',',0')
                     if comdat:
                         for symbol,section in [(pre+'foo','.tls$M'),(pre+'bar','.tls$N')]:
                             text=text.replace(f'.section {section},"dw"',f'.section {section},"dw",discard,{symbol}')
@@ -119,16 +149,19 @@ class OrderedGroups(unittest.TestCase):
                     run(['llvm-ar','rcs','peer.lib','peer.obj'])
                     flags[flags.index('peer.obj')]='peer.lib'
                 for step in range(steps):
-                    extra=kind in ['combined','callbacks'] and step%3==1;late=kind in ['combined','callbacks'] and step%3==2
+                    stage=step
+                    if kind=='new-callbacks' and step==1:
+                        asm('fixed',raw_sources['fixed']);asm('peer',raw_sources['peer'])
+                    extra=kind in ['combined','callbacks','new-callbacks'] and step%3==1;late=kind in ['combined','callbacks','new-callbacks'] and step%3==2
                     extra_tls=kind in ['combined','tls'] and step%3==1
                     tls_step=step if kind in ['combined','tls','bss','bss-template'] else 0
-                    callback_step=step if kind!='tls' else 0
+                    callback_step=step if kind not in ['tls','bss-flat'] else 0
                     text=callback('callback_a',callback_step+1,callback_step*8)+callback('callback_extra',8)+callback('callback_late',9)
                     text+=f'.section .tls$M,"dw"\n.p2align {2+tls_step%3}\n.globl {pre}foo\n{pre}foo:.long {100+step}\n.zero {8*(tls_step%4)}\n.section .CRT$XLC,"dr"\n.p2align {2 if x86 else 3}\n{word} {pre}callback_a\n'
                     if extra_tls:text+='.section .tls$L,"dw"\n.long 7\n'
                     if extra:text+=f'.section .CRT$XLB,"dr"\n.p2align {2 if x86 else 3}\n{word} {pre}callback_extra\n'
                     if late:text+=f'.section .CRT$XLY,"dr"\n.p2align {2 if x86 else 3}\n{word} {pre}callback_late\n'
-                    zero_tls=kind in ['bss','bss-template'] and step%2==0
+                    zero_tls=kind in ['bss','bss-template','bss-flat'] and step%2==0
                     if zero_tls:text=text.replace('.section .tls$M,"dw"','.section .tls$M,"bw"').replace(pre+'foo:.long '+str(100+step),pre+'foo:.zero 4')
                     asm('edit',text)
                     log=run([BINARY,*flags,'/out:out.exe'])
@@ -163,6 +196,7 @@ class OrderedGroups(unittest.TestCase):
                     fresh_flags=['/pdb:scratch/control.pdb' if f.startswith('/pdb:') else f for f in flags]
                     run([CONTROL,*fresh_flags,'/out:scratch/control.exe'],True)
                     tags=([8] if extra else [])+[callback_step+1,2]+([9] if late else [])
+                    if kind=='new-callbacks' and step==0:tags=[]
                     value=0
                     for tag in tags:value=value*10+tag
                     for path in [d/'out.exe',d/'scratch/control.exe']:
