@@ -9201,6 +9201,7 @@ name = "bald-resolve-symver"
 version = "0.1.0"
 dependencies = [
  "bald-byte-search",
+ "bald-elf-types",
  "bald-input-name",
  "bald-input-types",
  "bald-resolve-types",

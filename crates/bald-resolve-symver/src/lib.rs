@@ -3,12 +3,14 @@
 //! `.symver foo,foo@V` leaves beside `foo@V` is the same symbol.
 
 use rayon::prelude::*;
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 
+use bald_elf_types::{SHF_TLS, STT_NOTYPE, STT_TLS};
 use bald_input_name::NameHashKeys;
 use bald_input_types::{FileRef, GlobalId, SymbolValue};
 use bald_resolve_types::{
-    Definition, Global, RANK_STRONG, RANK_UNDEF, Shard, intern_alias, lookup_gidx, merge_visibility,
+    Definition, Global, RANK_STRONG, RANK_UNDEF, Shard, TLS_PLAIN_REFERENCE, TLS_REFERENCE,
+    intern_alias, lookup_gidx, merge_visibility,
 };
 use bald_version_script::VersionScript;
 
@@ -24,6 +26,8 @@ pub struct SymverInputs<'a, 'link> {
     /// `--defsym alias=target` pairs: an alias names its own definition,
     /// which no `alias@@V` stands for.
     pub defsym_aliases: &'a [(String, String)],
+    pub defsyms: &'a [(String, u64)],
+    pub tls_candidates: &'a mut Vec<GlobalId>,
 }
 
 /// A versioned definition: its global, name, the `@`'s offset, and what
@@ -45,6 +49,8 @@ pub fn fold_versions<'link>(
         version_script,
         allow_multiple_definitions,
         defsym_aliases,
+        defsyms,
+        tls_candidates,
     } = inputs;
     let (defaults, compat): (Vec<Versioned<'link>>, Vec<Versioned<'link>>) = globals
         .par_iter()
@@ -73,7 +79,17 @@ pub fn fold_versions<'link>(
             ))
         })
         .partition(|&(_, name, at, ..)| name.get(at + 1) == Some(&b'@'));
-    let mut aliases = FxHashMap::default();
+    // Build once rather than compare every version with every --defsym.
+    let explicit_names: FxHashSet<&[u8]> = if defaults.is_empty() {
+        FxHashSet::default()
+    } else {
+        defsyms
+            .iter()
+            .map(|(name, _)| name.as_bytes())
+            .chain(defsym_aliases.iter().map(|(name, _)| name.as_bytes()))
+            .collect()
+    };
+    let mut aliases = Aliases::default();
     // A name has one default version: GNU ld refuses foo@@V1 beside foo@@V2.
     let mut default_of: FxHashMap<&[u8], &[u8]> = FxHashMap::default();
     // The same symbol, as `.symver foo,foo@@V` leaves it: one definition.
@@ -110,11 +126,9 @@ pub fn fold_versions<'link>(
         let mut versioned = name.to_vec();
         versioned.remove(at);
         for alias in [&name[..at], versioned.as_slice()] {
-            // `--defsym foo=bar` defines plain foo, which references then
+            // `--defsym foo=bar` or `foo=123` defines plain foo, which references then
             // take (GNU ld and lld), and which alone is exported as foo@@V.
-            if alias.len() == at
-                && (defsym_aliases.iter()).any(|(defsym, _)| defsym.as_bytes() == alias)
-            {
+            if alias.len() == at && explicit_names.contains(alias) {
                 globals[canonical.index()].visibility = STV_HIDDEN;
                 continue;
             }
@@ -151,22 +165,17 @@ pub fn fold_versions<'link>(
                     }
                     folds = rank > global.rank || (rank == global.rank && versioned < plain);
                     if !folds {
+                        aliases.insert(canonical, index, globals, files);
                         globals[canonical.index()].visibility = STV_HIDDEN;
-                        aliases.insert(canonical, index);
                         continue;
                     }
                 }
                 if folds {
+                    aliases.insert(index, canonical, globals, files);
                     let global = &mut globals[index.index()];
                     global.def = def;
                     global.value = value;
                     global.rank = rank;
-                    // A hidden reference to foo hides foo@@V, the symbol
-                    // it now is.
-                    let visibility = global.visibility;
-                    let versioned = &mut globals[canonical.index()];
-                    versioned.visibility = merge_visibility(versioned.visibility, visibility);
-                    aliases.insert(index, canonical);
                 }
             }
         }
@@ -177,7 +186,7 @@ pub fn fold_versions<'link>(
     // stays itself, but if the script lists foo by name under V, ld hides
     // it rather than export foo@@V beside foo@V.
     for (canonical, name, at, def, value, rank) in compat {
-        if aliases.contains_key(&canonical) {
+        if aliases.targets.contains_key(&canonical) {
             continue;
         }
         let (base, version) = (&name[..at], &name[at + 1..]);
@@ -186,17 +195,16 @@ pub fn fold_versions<'link>(
         };
         let global = &mut globals[index.index()];
         // A foo that is only foo@@V's other spelling is not plain foo.
-        if global.rank == RANK_UNDEF || aliases.contains_key(&index) || global.name != base {
+        if global.rank == RANK_UNDEF || aliases.targets.contains_key(&index) || global.name != base
+        {
             continue;
         }
         if same_symbol(global.def, def) {
+            aliases.insert(index, canonical, globals, files);
+            let global = &mut globals[index.index()];
             global.def = def;
             global.value = value;
             global.rank = rank;
-            let visibility = global.visibility;
-            let canonical_global = &mut globals[canonical.index()];
-            canonical_global.visibility = merge_visibility(canonical_global.visibility, visibility);
-            aliases.insert(index, canonical);
         } else if version_script.is_some_and(|script| {
             script.exact_global_node(base).is_some_and(|node| {
                 script.nodes[node].name.as_deref().map(str::as_bytes) == Some(version)
@@ -205,10 +213,121 @@ pub fn fold_versions<'link>(
             global.visibility = STV_HIDDEN;
         }
     }
-    if !aliases.is_empty() {
+    aliases.apply(globals, file_globals, tls_candidates, files);
+}
+
+/// Capture constraints before overwriting a losing definition or hiding its
+/// redundant spelling. The artificial HIDDEN on that spelling must not hide
+/// the winner; the original ELF visibility must constrain it in either direction.
+#[derive(Default)]
+struct Aliases {
+    targets: FxHashMap<GlobalId, GlobalId>,
+    constraints: Vec<Constraint>,
+}
+
+struct Constraint {
+    source: GlobalId,
+    visibility: u8,
+    tls: u8,
+}
+
+fn definition_tls(global: &Global<'_>, files: &[FileRef<'_>]) -> u8 {
+    match global.def {
+        Definition::Section(r) => {
+            let file = files[r.file.index()];
+            let symbol = &file.symbols[r.sym.index()];
+            let is_tls = symbol.sym_type() == STT_TLS
+                || (symbol.sym_type() == STT_NOTYPE
+                    && file.sym_real_section(r.sym.index()).is_some_and(|section| {
+                        file.sections[section.index()].sh_flags & SHF_TLS != 0
+                    }));
+            if is_tls {
+                TLS_REFERENCE
+            } else {
+                TLS_PLAIN_REFERENCE
+            }
+        }
+        Definition::Common { .. } | Definition::Absolute(_) => TLS_PLAIN_REFERENCE,
+        _ => 0,
+    }
+}
+
+impl Aliases {
+    fn insert(
+        &mut self,
+        source: GlobalId,
+        target: GlobalId,
+        globals: &[Global<'_>],
+        files: &[FileRef<'_>],
+    ) {
+        if source == target {
+            return;
+        }
+        let global = &globals[source.index()];
+        // Keep ordinary function versions on the original compact-map path.
+        // Only a TLS competitor needs the original definition's addressing
+        // model: the shard fast path omits non-TLS definitions' plain bit.
+        let tls = if (global.tls | globals[target.index()].tls) & TLS_REFERENCE != 0 {
+            global.tls | definition_tls(global, files)
+        } else {
+            0
+        };
+        if global.visibility != 0 || tls != 0 {
+            self.constraints.push(Constraint {
+                source,
+                visibility: global.visibility,
+                tls,
+            });
+        }
+        self.targets.insert(source, target);
+    }
+
+    fn apply(
+        self,
+        globals: &mut [Global<'_>],
+        file_globals: &mut [&mut [GlobalId]],
+        tls_candidates: &mut Vec<GlobalId>,
+        files: &[FileRef<'_>],
+    ) {
+        if self.targets.is_empty() {
+            return;
+        }
+        if !self.constraints.is_empty() {
+            for constraint in self.constraints {
+                let target = self.targets[&constraint.source];
+                let global = &mut globals[target.index()];
+                if constraint.tls != 0 {
+                    global.tls |= constraint.tls | definition_tls(global, files);
+                    if global.tls & TLS_REFERENCE != 0 {
+                        tls_candidates.push(target);
+                    }
+                }
+                // Visibility constrains the final export too, when plain foo
+                // folds into its own compatibility version. Keep the existing
+                // reference bindings: explicit foo@V can retain a losing weak
+                // body even when plain foo has a stronger definition (GNU ld).
+                if constraint.visibility != 0 {
+                    let mut target = target;
+                    loop {
+                        let global = &mut globals[target.index()];
+                        global.visibility =
+                            merge_visibility(global.visibility, constraint.visibility);
+                        let Some(&next) = self.targets.get(&target) else {
+                            break;
+                        };
+                        target = next;
+                    }
+                }
+            }
+            for id in tls_candidates.iter_mut() {
+                if let Some(&target) = self.targets.get(id) {
+                    *id = target;
+                }
+            }
+        }
         file_globals.par_iter_mut().for_each(|indices| {
             for index in indices.iter_mut() {
-                if let Some(&canonical) = aliases.get(index) {
+                if let Some(&canonical) = self.targets.get(index) {
                     *index = canonical;
                 }
             }

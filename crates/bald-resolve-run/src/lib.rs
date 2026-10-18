@@ -866,6 +866,8 @@ pub fn resolve_finish<'link>(
                 version_script,
                 allow_multiple_definitions,
                 defsym_aliases,
+                defsyms,
+                tls_candidates: &mut tls_candidates,
             },
             &mut errors,
         );
