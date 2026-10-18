@@ -7,7 +7,7 @@ use hashbrown::HashMap;
 use std::collections::{BTreeMap, BTreeSet};
 
 use bald_wasm_binary::Ref;
-use bald_wasm_gc_types::{LiveInputs, Prepared};
+use bald_wasm_gc_types::{LiveInputs, Prepared, SelectionState};
 use bald_wasm_resolution::link::resolve;
 use bald_wasm_select::select::{add_export, function_signature_is, recover_signature_mismatches};
 use bald_wasm_types::table_type::INDIRECT;
@@ -431,24 +431,26 @@ pub fn prepare<'ctx, 'a>(input: LiveInputs<'ctx, 'a>) -> Result<Prepared<'ctx, '
     }
     timer.phase("wasm-roots");
     Ok(Prepared {
-        linker_names,
-        active,
-        address_limit,
-        archive_pool,
-        defs,
-        dtors,
-        exports,
-        libraries,
-        memory64,
-        objects,
-        pointer_type,
-        resolution_cache,
-        runtime_exports,
-        section_bounds,
-        signature_stubs,
-        synthetic_object,
-        table64,
-        want_ctors,
+        selection: SelectionState {
+            linker_names,
+            active,
+            address_limit,
+            archive_pool,
+            defs,
+            dtors,
+            exports,
+            libraries,
+            memory64,
+            objects,
+            pointer_type,
+            resolution_cache,
+            runtime_exports,
+            section_bounds,
+            signature_stubs,
+            synthetic_object,
+            table64,
+            want_ctors,
+        },
         queue,
         opts,
         timer,
