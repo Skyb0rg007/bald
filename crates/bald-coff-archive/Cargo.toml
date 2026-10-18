@@ -14,3 +14,6 @@ bald-binary-read = { path = "../bald-binary-read" }
 
 [lints]
 workspace = true
+
+[dev-dependencies]
+bald-test-support-codecs = { path = "../bald-test-support-codecs" }

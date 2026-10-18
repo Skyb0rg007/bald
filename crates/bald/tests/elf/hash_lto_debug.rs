@@ -34,11 +34,10 @@ fn addr2line(exe: &Path, name: &str) -> String {
 
 #[test]
 fn build_id_note() {
-    if !x86_64_host() {
-        return;
-    }
-    if !glibc_static_available() {
-        eprintln!("skipping: glibc not installed");
+    if !bald_test_support_dynamic::prerequisites::runtime_host(
+        glibc_static_available,
+        "skipping: glibc not installed",
+    ) {
         return;
     }
     // Requested: present, 20 bytes (40 hex), deterministic, content-sensitive.
@@ -75,12 +74,11 @@ fn build_id_note() {
 
 #[test]
 fn build_id_styles_control_length_and_value() {
-    if !x86_64_host() {
-        return;
-    }
     // sha1 => 20 bytes, md5/uuid => 16 bytes, 0x<hex> => that exact value.
-    if !glibc_static_available() {
-        eprintln!("skipping: glibc not installed");
+    if !bald_test_support_dynamic::prerequisites::runtime_host(
+        glibc_static_available,
+        "skipping: glibc not installed",
+    ) {
         return;
     }
     let src = "int main(void){return 0;}";
@@ -151,11 +149,10 @@ fn build_id_fast_tree_sha256_and_unknown_styles() {
 
 #[test]
 fn relro_segment_and_bind_now() {
-    if !x86_64_host() {
-        return;
-    }
-    if !glibc_static_available() {
-        eprintln!("skipping: glibc not installed");
+    if !bald_test_support_dynamic::prerequisites::runtime_host(
+        glibc_static_available,
+        "skipping: glibc not installed",
+    ) {
         return;
     }
     let src = "#include <stdio.h>\nint g=5;\nint main(void){printf(\"%d\\n\",g);return g;}";
@@ -202,13 +199,12 @@ fn relro_segment_and_bind_now() {
 
 #[test]
 fn gnu_hash_present_and_lookups_work() {
-    if !x86_64_host() {
-        return;
-    }
     // libc resolves environ/__environ (copy-relocated, aliased) in the
     // executable through .gnu.hash.
-    if !glibc_static_available() {
-        eprintln!("skipping: glibc not installed");
+    if !bald_test_support_dynamic::prerequisites::runtime_host(
+        glibc_static_available,
+        "skipping: glibc not installed",
+    ) {
         return;
     }
     let t = TestDir::new();
@@ -270,13 +266,12 @@ fn hash_style_controls_sections_tags_and_loader_lookup() {
 
 #[test]
 fn shared_library_built_by_bald() {
-    if !x86_64_host() {
-        return;
-    }
     // Exports, base-relative data, a PLT call into libc and an address-taken
     // import (a symbolic R_X86_64_64), used by a system-linked executable.
-    if !glibc_static_available() {
-        eprintln!("skipping: glibc not installed");
+    if !bald_test_support_dynamic::prerequisites::runtime_host(
+        glibc_static_available,
+        "skipping: glibc not installed",
+    ) {
         return;
     }
     let t = TestDir::new();
@@ -359,13 +354,12 @@ int main(void) {
 
 #[test]
 fn shared_library_cxx_exceptions_built_by_bald() {
-    if !x86_64_host() {
-        return;
-    }
     // Virtual dispatch and exceptions across the boundary of a bald-built
     // C++ library.
-    if !glibc_static_available() {
-        eprintln!("skipping: glibc not installed");
+    if !bald_test_support_dynamic::prerequisites::runtime_host(
+        glibc_static_available,
+        "skipping: glibc not installed",
+    ) {
         return;
     }
     let t = TestDir::new();
@@ -436,12 +430,11 @@ int main() {
 
 #[test]
 fn shared_library_dlopened() {
-    if !x86_64_host() {
-        return;
-    }
     // A bald-built .so loaded with dlopen and resolved with dlsym.
-    if !glibc_static_available() {
-        eprintln!("skipping: glibc not installed");
+    if !bald_test_support_dynamic::prerequisites::runtime_host(
+        glibc_static_available,
+        "skipping: glibc not installed",
+    ) {
         return;
     }
     let t = TestDir::new();
@@ -1102,14 +1095,13 @@ void _start(void) { exit(5); }
 
 #[test]
 fn debug_info_in_pie_binaries() {
-    if !x86_64_host() {
-        return;
-    }
     // Debug relocations (R_X86_64_32 between .debug_* sections) must not
     // trip the PIE absolute-relocation diagnostic or grow .rela.dyn — the
     // sections aren't loaded.
-    if !glibc_static_available() {
-        eprintln!("skipping: glibc not installed");
+    if !bald_test_support_dynamic::prerequisites::runtime_host(
+        glibc_static_available,
+        "skipping: glibc not installed",
+    ) {
         return;
     }
     let t = TestDir::new();
@@ -1325,13 +1317,12 @@ void bump_tls(int d) { desc_var += d; }
 
 #[test]
 fn tlsdesc_import_relaxed_to_initial_exec() {
-    if !x86_64_host() {
-        return;
-    }
     // TLSDESC against a __thread variable from a shared library must relax
     // to initial-exec: a GOT slot the loader fills via TPOFF64.
-    if !glibc_static_available() {
-        eprintln!("skipping: glibc not installed");
+    if !bald_test_support_dynamic::prerequisites::runtime_host(
+        glibc_static_available,
+        "skipping: glibc not installed",
+    ) {
         return;
     }
     let t = TestDir::new();

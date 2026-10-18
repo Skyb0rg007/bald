@@ -12,14 +12,10 @@ struct Fixture {
 }
 
 fn imported_address(image: &Path, name: &str) -> u64 {
-    readelf_stdout(&["--dyn-syms", "-W"], image)
-        .lines()
-        .find_map(|line| {
-            let fields: Vec<_> = line.split_whitespace().collect();
-            (fields.len() >= 8 && fields[7] == name)
-                .then(|| u64::from_str_radix(fields[1], 16).unwrap())
-        })
-        .unwrap_or_else(|| panic!("missing import {name}"))
+    bald_test_support_elf::elf_metadata::dynamic_symbol_address(
+        &readelf_stdout(&["--dyn-syms", "-W"], image),
+        name,
+    )
 }
 
 impl Fixture {
@@ -46,18 +42,11 @@ impl Fixture {
     }
 
     fn compile(&self, name: &str, source: &str) -> PathBuf {
-        let file = self.dir.path().join(format!("{name}.s"));
-        let object = file.with_extension("o");
-        std::fs::write(&file, source).unwrap();
-        let output = Command::new("clang")
-            .args(["-target", &format!("{}-linux-gnu", self.arch), "-c"])
-            .arg(file)
-            .arg("-o")
-            .arg(&object)
-            .output()
-            .unwrap();
-        assert!(output.status.success(), "{output:?}");
-        object
+        bald_test_support_base::elf_tools::clang_object(
+            &self.dir.path().join(format!("{name}.s")),
+            source,
+            &["-target", &format!("{}-linux-gnu", self.arch)],
+        )
     }
 
     fn provider(&self, protected: bool) -> PathBuf {

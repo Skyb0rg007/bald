@@ -1,5 +1,6 @@
 #![no_main]
 use libfuzzer_sys::fuzz_target;
+mod coff_exercise;
 
 fn put16(bytes: &mut [u8], at: usize, value: u16) {
     bytes[at..at + 2].copy_from_slice(&value.to_le_bytes());
@@ -72,30 +73,16 @@ fn structured_object(data: &[u8]) -> Vec<u8> {
     object
 }
 
-fn exercise(data: &[u8]) {
-    if let Ok(object) = bald_coff::CoffObject::parse("fuzz.obj", data) {
-        for symbol in &object.symbols {
-            let _ = object.symbol_name(symbol);
-        }
-        for (index, section) in object.sections.iter().enumerate() {
-            let _ = object.section_name(section);
-            let _ = object.section_data(section);
-            for _ in object.relocs(index) {}
-        }
-        let _ = object.directives();
-    }
-}
-
 fuzz_target!(|data: &[u8]| {
     let object = structured_object(data);
     bald_coff::CoffObject::parse("structured.obj", &object)
         .expect("the structured COFF producer must emit a valid object");
-    exercise(&object);
+    coff_exercise::object(&object);
 
     let mut mutated = object;
     for mutation in data.as_chunks::<3>().0 {
         let offset = usize::from(u16::from_le_bytes([mutation[0], mutation[1]])) % mutated.len();
         mutated[offset] ^= mutation[2];
     }
-    exercise(&mutated);
+    coff_exercise::object(&mutated);
 });

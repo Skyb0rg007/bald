@@ -13,3 +13,6 @@ bald-pe-incr-dependencies = { path = "../bald-pe-incr-dependencies" }
 
 [lints]
 workspace = true
+
+[dev-dependencies]
+bald-test-support-codecs = { path = "../bald-test-support-codecs" }

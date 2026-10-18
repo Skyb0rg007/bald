@@ -10,6 +10,7 @@ bald-itanium-demangle-modern = { path = "../bald-itanium-demangle-modern" }
 bald-itanium-demangle-print = { path = "../bald-itanium-demangle-print" }
 
 [dev-dependencies]
+bald-test-support-codecs = { path = "../bald-test-support-codecs" }
 ruzstd.workspace = true
 
 [lints]

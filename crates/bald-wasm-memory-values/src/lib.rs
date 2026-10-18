@@ -140,17 +140,6 @@ pub fn assign<'ctx, 'a>(laid_out: LaidOut<'ctx, 'a>) -> Result<Memory<'ctx, 'a>>
             )
         }),
     );
-    if !memory.live_globals.is_empty() {
-        for &r in &memory.symbols {
-            let s = &objects[r.0].symbols[r.1];
-            if s.kind == 2 && !s.undefined() {
-                memory.values.insert(
-                    r,
-                    u64::from(global_ids[&(r.0, s.index as usize - objects[r.0].globals.len())]),
-                );
-            }
-        }
-    }
     let tag_ids = IndexedValues::from_entries(
         objects.iter().map(|o| o.tags.len()),
         memory
@@ -159,14 +148,25 @@ pub fn assign<'ctx, 'a>(laid_out: LaidOut<'ctx, 'a>) -> Result<Memory<'ctx, 'a>>
             .enumerate()
             .map(|(i, &r)| (r, memory.tag_imports.len() as u32 + i as u32)),
     );
-    if !memory.live_tags.is_empty() {
+    for (kind, ids, live) in [
+        (2, &global_ids, !memory.live_globals.is_empty()),
+        (4, &tag_ids, !memory.live_tags.is_empty()),
+    ] {
+        if !live {
+            continue;
+        }
         for &r in &memory.symbols {
-            let s = &objects[r.0].symbols[r.1];
-            if s.kind == 4 && !s.undefined() {
-                memory.values.insert(
-                    r,
-                    u64::from(tag_ids[&(r.0, s.index as usize - objects[r.0].tag_imports.len())]),
-                );
+            let object = &objects[r.0];
+            let symbol = &object.symbols[r.1];
+            if symbol.kind == kind && !symbol.undefined() {
+                let imports = if kind == 2 {
+                    object.globals.len()
+                } else {
+                    object.tag_imports.len()
+                };
+                memory
+                    .values
+                    .insert(r, u64::from(ids[&(r.0, symbol.index as usize - imports)]));
             }
         }
     }

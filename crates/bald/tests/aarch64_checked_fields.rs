@@ -32,14 +32,12 @@ impl Fixture {
     }
 
     fn assemble(&self, name: &str, source: &str) -> Output {
-        std::fs::write(self.path(&format!("{name}.s")), source).unwrap();
-        Command::new("clang")
-            .args([format!("--target={}-linux-gnu", self.target), "-c".into()])
-            .arg(self.path(&format!("{name}.s")))
-            .arg("-o")
-            .arg(self.path(&format!("{name}.o")))
-            .output()
-            .unwrap()
+        bald_test_support_incremental::assemble(
+            self.dir.path(),
+            &format!("{}-linux-gnu", self.target),
+            name,
+            source,
+        )
     }
 
     fn object(&self, name: &str, source: &str) -> PathBuf {

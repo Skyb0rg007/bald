@@ -14,12 +14,10 @@ use std::{path::Path, process::Command};
 
 #[test]
 fn musl_libc_hello_world() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
-        return;
-    }
-    if !musl_available() {
-        eprintln!("skipping: musl not installed");
+    if !bald_test_support_dynamic::prerequisites::runtime_host(
+        musl_available,
+        "skipping: musl not installed",
+    ) {
         return;
     }
     let t = TestDir::new();
@@ -48,12 +46,10 @@ int main(void) {
 
 #[test]
 fn musl_libc_stress() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
-        return;
-    }
-    if !musl_available() {
-        eprintln!("skipping: musl not installed");
+    if !bald_test_support_dynamic::prerequisites::runtime_host(
+        musl_available,
+        "skipping: musl not installed",
+    ) {
         return;
     }
     let t = TestDir::new();
@@ -99,12 +95,10 @@ int main(void) {
 
 #[test]
 fn musl_libc_pthreads_tls() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
-        return;
-    }
-    if !musl_available() {
-        eprintln!("skipping: musl not installed");
+    if !bald_test_support_dynamic::prerequisites::runtime_host(
+        musl_available,
+        "skipping: musl not installed",
+    ) {
         return;
     }
     let t = TestDir::new();
@@ -146,14 +140,12 @@ int main(void) {
 
 #[test]
 fn musl_real_unwinder_walks_our_eh_frame() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
-        return;
-    }
     // libgcc's unwinder walks bald's PT_GNU_EH_FRAME, .eh_frame_hdr, FDEs and
     // CIEs through several frames.
-    if !musl_available() {
-        eprintln!("skipping: musl not installed");
+    if !bald_test_support_dynamic::prerequisites::runtime_host(
+        musl_available,
+        "skipping: musl not installed",
+    ) {
         return;
     }
     let Some(gcc) = gcc_dir().filter(|directory| directory.join("libgcc_eh.a").exists()) else {
@@ -374,14 +366,12 @@ void _start(void) {{
 
 #[test]
 fn merge_strings_pie_data_pointers() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
-        return;
-    }
     // In a PIE, the addend of an R_X86_64_RELATIVE pointing into a merged
     // string section is mapped through the deduplicated layout.
-    if !glibc_static_available() {
-        eprintln!("skipping: glibc not installed");
+    if !bald_test_support_dynamic::prerequisites::runtime_host(
+        glibc_static_available,
+        "skipping: glibc not installed",
+    ) {
         return;
     }
     let t = TestDir::new();
@@ -629,14 +619,12 @@ void _start(void) {{
 
 #[test]
 fn glibc_static_hello() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
-        return;
-    }
     // glibc's static libc is the IFUNC gauntlet: memcpy/strlen/etc dispatch
     // through IRELATIVE relocations processed by its own startup code.
-    if !glibc_static_available() {
-        eprintln!("skipping: glibc static not installed");
+    if !bald_test_support_dynamic::prerequisites::runtime_host(
+        glibc_static_available,
+        "skipping: glibc static not installed",
+    ) {
         return;
     }
     let t = TestDir::new();
@@ -668,15 +656,13 @@ int main(void) {
 
 #[test]
 fn glibc_static_cxx_exceptions() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
-        return;
-    }
     // The everything test: static libstdc++ + glibc, iostream, vector,
     // string, and a real throw/catch driven by libgcc's unwinder walking
     // bald's .eh_frame_hdr.
-    if !glibc_static_available() {
-        eprintln!("skipping: glibc static not installed");
+    if !bald_test_support_dynamic::prerequisites::runtime_host(
+        glibc_static_available,
+        "skipping: glibc static not installed",
+    ) {
         return;
     }
     let t = TestDir::new();
@@ -719,16 +705,14 @@ int main() {
 
 #[test]
 fn glibc_static_cxx_exceptions_without_eh_frame_hdr() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
-        return;
-    }
     // Without the search table, libgcc finds the frames only through what
     // crtbeginT registers: `mov $.eh_frame, %edi`, its empty .eh_frame's
     // section symbol, which must name the records linked after it. At zero
     // the unwinder found nothing and the throw aborted.
-    if !glibc_static_available() {
-        eprintln!("skipping: glibc static not installed");
+    if !bald_test_support_dynamic::prerequisites::runtime_host(
+        glibc_static_available,
+        "skipping: glibc static not installed",
+    ) {
         return;
     }
     let t = TestDir::new();
@@ -771,12 +755,10 @@ int main(int argc, char **) {
 
 #[test]
 fn gcc_driver_uses_bald_as_ld() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
-        return;
-    }
-    if !glibc_static_available() {
-        eprintln!("skipping: glibc static not installed");
+    if !bald_test_support_dynamic::prerequisites::runtime_host(
+        glibc_static_available,
+        "skipping: glibc static not installed",
+    ) {
         return;
     }
     let t = TestDir::new();
@@ -879,12 +861,10 @@ fn assert_in_relro(exe: &Path, names: &[&str]) {
 #[test]
 fn static_executable_protects_its_relro_sections() {
     use std::os::unix::process::ExitStatusExt;
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
-        return;
-    }
-    if !glibc_static_available() {
-        eprintln!("skipping: glibc static not installed");
+    if !bald_test_support_dynamic::prerequisites::runtime_host(
+        glibc_static_available,
+        "skipping: glibc static not installed",
+    ) {
         return;
     }
     let t = TestDir::new();
@@ -924,12 +904,10 @@ fn static_executable_protects_its_relro_sections() {
 
 #[test]
 fn tls_template_lies_inside_relro() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
-        return;
-    }
-    if !glibc_static_available() {
-        eprintln!("skipping: glibc static not installed");
+    if !bald_test_support_dynamic::prerequisites::runtime_host(
+        glibc_static_available,
+        "skipping: glibc static not installed",
+    ) {
         return;
     }
     let t = TestDir::new();

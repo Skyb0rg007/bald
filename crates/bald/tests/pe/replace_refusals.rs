@@ -731,14 +731,8 @@ fn new_references_to_local_imports_link_in_full() {
         return;
     }
     let t = P::new();
-    let main = cc(
-        &t,
-        "m.c",
-        "int val=42;int f(int);int h(int);int entry(void){return f(1)+h(2);}",
-    );
+    let [main, a, c] = local_import_objects(&t);
     let import = "__declspec(dllimport) extern int val;";
-    let a = cc(&t, "a.c", &format!("{import}int f(int x){{return val+x;}}"));
-    let c = cc(&t, "c.c", "int h(int x){return x+1;}");
     let inputs: [&Path; 3] = [&main, &a, &c];
     let warning = |file: &Path| {
         format!(
@@ -826,14 +820,8 @@ fn relinks_print_the_full_links_warnings() {
         return;
     }
     let t = P::new();
-    let main = cc(
-        &t,
-        "m.c",
-        "int val=42;int f(int);int h(int);int entry(void){return f(1)+h(2);}",
-    );
+    let [main, a, c] = local_import_objects(&t);
     let import = "__declspec(dllimport) extern int val;";
-    let a = cc(&t, "a.c", &format!("{import}int f(int x){{return val+x;}}"));
-    let c = cc(&t, "c.c", "int h(int x){return x+1;}");
     let inputs: [&Path; 3] = [&main, &a, &c];
     let warning = format!(
         "{}: locally defined symbol imported: val (defined in {}) [LNK4217]",
@@ -898,14 +886,8 @@ fn ignored_local_import_warnings_stay_ignored_on_relinks() {
         return;
     }
     let t = P::new();
-    let main = cc(
-        &t,
-        "m.c",
-        "int val=42;int f(int);int h(int);int entry(void){return f(1)+h(2);}",
-    );
+    let [main, a, c] = local_import_objects(&t);
     let import = "__declspec(dllimport) extern int val;";
-    let a = cc(&t, "a.c", &format!("{import}int f(int x){{return val+x;}}"));
-    let c = cc(&t, "c.c", "int h(int x){return x+1;}");
     let inputs: [&Path; 3] = [&main, &a, &c];
     let link = || link_to(&t, "app", &inputs, &["/ignore:4217"]);
     let quiet = |out: &Output, context: &str| {
@@ -1009,4 +991,20 @@ fn compile_mingw(t: &P, name: &str, src: &str) {
             .output()
             .unwrap(),
     );
+}
+
+fn local_import_objects(t: &P) -> [PathBuf; 3] {
+    [
+        cc(
+            t,
+            "m.c",
+            "int val=42;int f(int);int h(int);int entry(void){return f(1)+h(2);}",
+        ),
+        cc(
+            t,
+            "a.c",
+            "__declspec(dllimport) extern int val;int f(int x){return val+x;}",
+        ),
+        cc(t, "c.c", "int h(int x){return x+1;}"),
+    ]
 }

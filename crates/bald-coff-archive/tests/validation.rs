@@ -1,21 +1,6 @@
 use bald_coff_archive::{Archive, Member, parse_short_import};
 
-fn member(archive: &mut Vec<u8>, name: &str, body: &[u8]) {
-    let header = format!(
-        "{name:<16}{:<12}{:<6}{:<6}{:<8}{:<10}`\n",
-        0,
-        0,
-        0,
-        0,
-        body.len()
-    );
-    assert_eq!(header.len(), 60);
-    archive.extend_from_slice(header.as_bytes());
-    archive.extend_from_slice(body);
-    if !body.len().is_multiple_of(2) {
-        archive.push(b'\n');
-    }
-}
+use bald_test_support_codecs::fixtures::archive_member as member;
 
 #[test]
 fn short_imports_require_their_signature() {

@@ -175,3 +175,5 @@ pub fn check(data: &[u8]) {
     check_uleb_writer(value);
     check_cache(data, value as usize);
 }
+
+pub mod fixtures;

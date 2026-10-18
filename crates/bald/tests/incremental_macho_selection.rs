@@ -1,7 +1,6 @@
 //! Inputs left out of the image still participate in loading and autolinking.
 #![cfg(unix)]
 
-use bald_test_support_base::bald_executable;
 use bald_test_support_macho::image::section;
 use bald_test_support_macho::macho::have_arm64_clang;
 use std::path::Path;
@@ -62,34 +61,13 @@ impl Project {
     }
 
     fn link(&self, args: &[&str], incremental: bool, fresh: bool) -> Output {
-        let mut command = Command::new(bald_executable());
-        command.current_dir(self.path()).args([
-            "--no-fork",
-            "--stats",
-            "-dylib",
-            "-arch",
-            "arm64",
-            "-platform_version",
-            "macos",
-            "11",
-            "11",
-            "-install_name",
+        bald_test_support_incremental::macho_library(
+            self.path(),
             "/test/selection.dylib",
-            "-o",
-            if fresh { "fresh/out" } else { "out" },
-        ]);
-        if incremental {
-            command.arg("--incremental");
-        }
-        command.args(args).env(
-            "BALD_CACHE",
-            if fresh {
-                "0".into()
-            } else {
-                self.path().join("cache").into_os_string()
-            },
-        );
-        command.output().unwrap()
+            args,
+            incremental,
+            fresh,
+        )
     }
 
     fn agrees(&self, args: &[&str], incremental: bool) -> String {

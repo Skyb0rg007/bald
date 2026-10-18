@@ -3,12 +3,10 @@ use bald_test_support_lld::{Flavor, reference_lld_path};
 
 #[test]
 fn shared_gc_keeps_exported_definitions_live() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
-        return;
-    }
-    if !glibc_static_available() {
-        eprintln!("skipping: glibc not installed");
+    if !bald_test_support_dynamic::prerequisites::runtime_host(
+        glibc_static_available,
+        "skipping: glibc not installed",
+    ) {
         return;
     }
     let t = TestDir::new();
@@ -36,12 +34,10 @@ fn shared_gc_keeps_exported_definitions_live() {
 
 #[test]
 fn shared_library_exports_are_interposable() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
-        return;
-    }
-    if !glibc_static_available() {
-        eprintln!("skipping: glibc not installed");
+    if !bald_test_support_dynamic::prerequisites::runtime_host(
+        glibc_static_available,
+        "skipping: glibc not installed",
+    ) {
         return;
     }
     // Default ELF semantics: LD_PRELOAD definitions win even for the
@@ -51,12 +47,10 @@ fn shared_library_exports_are_interposable() {
 
 #[test]
 fn bsymbolic_binds_intra_library_references_directly() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
-        return;
-    }
-    if !glibc_static_available() {
-        eprintln!("skipping: glibc not installed");
+    if !bald_test_support_dynamic::prerequisites::runtime_host(
+        glibc_static_available,
+        "skipping: glibc not installed",
+    ) {
         return;
     }
     // -Bsymbolic: internal references ignore the interposer entirely.
@@ -65,12 +59,10 @@ fn bsymbolic_binds_intra_library_references_directly() {
 
 #[test]
 fn bsymbolic_functions_binds_only_functions() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
-        return;
-    }
-    if !glibc_static_available() {
-        eprintln!("skipping: glibc not installed");
+    if !bald_test_support_dynamic::prerequisites::runtime_host(
+        glibc_static_available,
+        "skipping: glibc not installed",
+    ) {
         return;
     }
     // -Bsymbolic-functions: the internal call stays direct (hook() == 1),
@@ -87,13 +79,11 @@ fn bsymbolic_functions_binds_only_functions() {
 /// `local:` keeps it out. A definition --exclude-libs hid is refused.
 #[test]
 fn executable_exports_for_shared_libraries_follow_the_version_script() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
-        return;
-    }
     let interpreter = "/lib64/ld-linux-x86-64.so.2";
-    if !Path::new(interpreter).exists() {
-        eprintln!("skipping: x86-64 ELF interpreter not available");
+    if !bald_test_support_dynamic::prerequisites::runtime_host(
+        || Path::new(interpreter).exists(),
+        "skipping: x86-64 ELF interpreter not available",
+    ) {
         return;
     }
     let mut lib = TestDir::new();
@@ -196,13 +186,11 @@ fn executable_exports_for_shared_libraries_follow_the_version_script() {
 /// executable refuses a shared library's reference to it (lld and GNU ld).
 #[test]
 fn exclude_libs_hides_common_symbols() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
-        return;
-    }
     let interpreter = "/lib64/ld-linux-x86-64.so.2";
-    if !Path::new(interpreter).exists() {
-        eprintln!("skipping: x86-64 ELF interpreter not available");
+    if !bald_test_support_dynamic::prerequisites::runtime_host(
+        || Path::new(interpreter).exists(),
+        "skipping: x86-64 ELF interpreter not available",
+    ) {
         return;
     }
     let mut lib = TestDir::new();
@@ -249,13 +237,11 @@ fn exclude_libs_hides_common_symbols() {
 /// lld.
 #[test]
 fn a_dropped_as_needed_librarys_reference_to_an_excluded_definition_links() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
-        return;
-    }
     let interpreter = "/lib64/ld-linux-x86-64.so.2";
-    if !Path::new(interpreter).exists() {
-        eprintln!("skipping: x86-64 ELF interpreter not available");
+    if !bald_test_support_dynamic::prerequisites::runtime_host(
+        || Path::new(interpreter).exists(),
+        "skipping: x86-64 ELF interpreter not available",
+    ) {
         return;
     }
     let mut lib = TestDir::new();

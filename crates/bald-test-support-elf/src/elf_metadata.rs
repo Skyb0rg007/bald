@@ -126,3 +126,42 @@ pub fn comparable_program_headers(text: &str) -> impl Iterator<Item = Vec<&str>>
         .then_some(fields)
     })
 }
+
+/// Stable dynamic-symbol metadata, excluding addresses and ordinal indices.
+pub fn dynamic_symbol_shape(text: &str) -> Vec<String> {
+    text.lines()
+        .skip(3)
+        .filter_map(|line| {
+            let f: Vec<_> = line.split_whitespace().collect();
+            (f.len() >= 8).then(|| format!("sym {} {} {} {}", f[3], f[4], f[5], f[7]))
+        })
+        .collect()
+}
+
+/// Relocation kind and referenced symbol, with address-only RELATIVE entries normalized.
+pub fn relocation_symbol_shape(text: &str, prefix: &str) -> Vec<String> {
+    text.lines()
+        .filter_map(|line| {
+            let f: Vec<_> = line.split_whitespace().collect();
+            if f.len() < 3 || !f[2].starts_with(prefix) {
+                return None;
+            }
+            let symbol = if f.len() >= 5 && !f[2].ends_with("RELATIVE") {
+                f[4]
+            } else {
+                ""
+            };
+            Some(format!("rel {} {symbol}", f[2]))
+        })
+        .collect()
+}
+
+pub fn dynamic_symbol_address(text: &str, name: &str) -> u64 {
+    text.lines()
+        .find_map(|line| {
+            let fields: Vec<_> = line.split_whitespace().collect();
+            (fields.len() >= 8 && fields[7] == name)
+                .then(|| u64::from_str_radix(fields[1], 16).unwrap())
+        })
+        .unwrap_or_else(|| panic!("missing dynamic symbol {name}"))
+}

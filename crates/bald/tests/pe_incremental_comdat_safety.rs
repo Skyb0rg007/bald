@@ -86,30 +86,11 @@ fn image(t: &P, fresh: bool) -> PathBuf {
 }
 
 fn function_value(target: &Target, image: &Path, name: &str) -> u32 {
-    let mut at = export(image, name);
-    for _ in 0..8 {
-        let bytes = read_at_rva(image, at, 8);
-        if target.arm() {
-            let instruction = u32::from_le_bytes(bytes[..4].try_into().unwrap());
-            if instruction & 0xfc000000 == 0x14000000 {
-                let delta = ((instruction << 6) as i32 >> 4) as i64;
-                at = at.wrapping_add_signed(delta);
-                continue;
-            }
-            assert_eq!(instruction & 0xffe0001f, 0x52800000);
-            return (instruction >> 5) & 0xffff;
-        }
-        if bytes[0] == 0xe9 {
-            at = at.wrapping_add_signed(
-                5 + i64::from(i32::from_le_bytes(bytes[1..5].try_into().unwrap())),
-            );
-            continue;
-        }
-        assert_eq!(bytes[0], 0xb8);
-        return u32::from_le_bytes(bytes[1..5].try_into().unwrap());
-    }
-    panic!("cyclic entry thunks")
+    bald_test_support_incremental::constant_return_value(export(image, name), target.arm(), |at| {
+        read_at_rva(image, at, 8)
+    })
 }
+
 fn pointer_value(target: &Target, image: &Path) -> u32 {
     let bytes = read_at_rva(
         image,

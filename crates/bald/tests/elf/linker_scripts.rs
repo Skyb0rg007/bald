@@ -701,7 +701,8 @@ fn an_empty_phdrs_load_keeps_a_congruent_offset_and_loads() {
     let mut t = TestDir::new();
     t.compile(
         "e.s",
-        ".text\n.globl f\nf:\n mov $7, %eax\n ret\n.data\n.quad 2\n",
+        ".text\n.globl f\nf:\n mov $7, %eax\n ret\n.data\n.quad 2\n\
+         .section .note.GNU-stack,\"\",@progbits\n",
         &[],
     );
     let loader_src = write_file(
@@ -725,8 +726,8 @@ fn an_empty_phdrs_load_keeps_a_congruent_offset_and_loads() {
                 . = ALIGN(0x1000) + 0x123;\n  .data : { *(.data) } :data\n\
                 .dynamic : { *(.dynamic) } :data :dyn\n}\n";
     for phdrs in [
-        "PHDRS { empty PT_LOAD; text PT_LOAD; data PT_LOAD; dyn PT_DYNAMIC; }",
-        "PHDRS { text PT_LOAD FILEHDR PHDRS; empty PT_LOAD; data PT_LOAD; dyn PT_DYNAMIC; }",
+        "PHDRS { empty PT_LOAD; text PT_LOAD; data PT_LOAD; dyn PT_DYNAMIC; stack PT_GNU_STACK FLAGS(6); }",
+        "PHDRS { text PT_LOAD FILEHDR PHDRS; empty PT_LOAD; data PT_LOAD; dyn PT_DYNAMIC; stack PT_GNU_STACK FLAGS(6); }",
     ] {
         let script = write_file(&t, "e.ld", format!("{phdrs}\n{body}"));
         let so = t.link_ok(&["-shared", "-T", script.to_str().unwrap()]);
@@ -1118,19 +1119,7 @@ fn linker_script_include_and_sorting() {
     gnu_ld(ld, &["-L", dir.to_str().unwrap()], &theirs, &script, &obj);
     // The bytes are the check: constructor priorities in numeric order, and
     // the most strictly aligned input first.
-    let contents = |exe: &Path, section: &str| -> String {
-        let o = Command::new("objdump")
-            .args(["-s", "-j", section])
-            .arg(exe)
-            .output()
-            .expect("objdump");
-        String::from_utf8_lossy(&o.stdout)
-            .lines()
-            .skip_while(|l| !l.contains("Contents of section"))
-            .map(|l| l.split_whitespace().skip(1).collect::<Vec<_>>().join(" "))
-            .collect::<Vec<_>>()
-            .join("\n")
-    };
+
     for section in [".init_array", ".packed"] {
         assert_eq!(
             contents(&ours, section),
@@ -1966,11 +1955,10 @@ fn emit_relocs_describes_what_the_linker_wrote() {
 
 #[test]
 fn emit_relocs_names_imports_and_merged_strings() {
-    if !x86_64_host() {
-        return;
-    }
-    if !glibc_static_available() {
-        eprintln!("skipping: glibc not installed");
+    if !bald_test_support_dynamic::prerequisites::runtime_host(
+        glibc_static_available,
+        "skipping: glibc not installed",
+    ) {
         return;
     }
     // A dynamic C++ program: calls through the PLT must name the imported
@@ -2468,19 +2456,7 @@ fn linker_script_reverse_nested_sorts_and_asciz_match_gnu_ld() {
             .args([&zz, &aa]),
         "GNU ld",
     );
-    let contents = |obj: &Path, section: &str| -> String {
-        let o = Command::new("objdump")
-            .args(["-s", "-j", section])
-            .arg(obj)
-            .output()
-            .expect("objdump");
-        String::from_utf8_lossy(&o.stdout)
-            .lines()
-            .skip_while(|l| !l.contains("Contents of section"))
-            .map(|l| l.split_whitespace().skip(1).collect::<Vec<_>>().join(" "))
-            .collect::<Vec<_>>()
-            .join("\n")
-    };
+
     // A relocatable link writes the script's bytes too: data, and the fill
     // patterns padding is made of.
     for section in [".a", ".b", ".c", ".d", ".e", ".f", ".g", ".h"] {
@@ -3790,4 +3766,23 @@ fn unmatched_overwrite_sections_use_lld_orphan_positions_and_replay_their_bodies
             assert_eq!(run(&reference).status.code(), Some(0), "lld case {index}");
         }
     }
+}
+
+fn contents(exe: &Path, section: &str) -> String {
+    let output = Command::new("objdump")
+        .args(["-s", "-j", section])
+        .arg(exe)
+        .output()
+        .expect("objdump");
+    String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .skip_while(|line| !line.contains("Contents of section"))
+        .map(|line| {
+            line.split_whitespace()
+                .skip(1)
+                .collect::<Vec<_>>()
+                .join(" ")
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
 }

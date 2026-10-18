@@ -90,13 +90,11 @@ fn weak_undefined_words_bind_at_run_time_in_a_pie() {
 /// then, which is an error (GNU ld and lld refuse it too).
 #[test]
 fn weak_references_to_an_unneeded_library_stay_unbound() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
-        return;
-    }
     let interpreter = "/lib64/ld-linux-x86-64.so.2";
-    if !Path::new(interpreter).exists() {
-        eprintln!("skipping: x86-64 ELF interpreter not available");
+    if !bald_test_support_dynamic::prerequisites::runtime_host(
+        || Path::new(interpreter).exists(),
+        "skipping: x86-64 ELF interpreter not available",
+    ) {
         return;
     }
     let mut lib = TestDir::new();

@@ -11,12 +11,10 @@ use std::process::Command;
 
 #[test]
 fn dynamic_cxx_exceptions_shared_libstdcxx() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
-        return;
-    }
-    if !glibc_static_available() {
-        eprintln!("skipping: glibc not installed");
+    if !bald_test_support_dynamic::prerequisites::runtime_host(
+        glibc_static_available,
+        "skipping: glibc not installed",
+    ) {
         return;
     }
     let t = TestDir::new();
@@ -49,13 +47,11 @@ int main() {
 
 #[test]
 fn pie_default_gcc_link_and_aslr() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
-        return;
-    }
     // A default gcc link is an ET_DYN PIE whose addresses vary under ASLR.
-    if !glibc_static_available() {
-        eprintln!("skipping: glibc not installed");
+    if !bald_test_support_dynamic::prerequisites::runtime_host(
+        glibc_static_available,
+        "skipping: glibc not installed",
+    ) {
         return;
     }
     let t = TestDir::new();
@@ -91,12 +87,10 @@ int main(void) { printf("%p %d\n", (void *)&global_var, global_var); return 7; }
 
 #[test]
 fn pie_cxx_exceptions_and_data() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
-        return;
-    }
-    if !glibc_static_available() {
-        eprintln!("skipping: glibc not installed");
+    if !bald_test_support_dynamic::prerequisites::runtime_host(
+        glibc_static_available,
+        "skipping: glibc not installed",
+    ) {
         return;
     }
     let t = TestDir::new();
@@ -164,36 +158,25 @@ fn main() {
 
 #[test]
 fn constructors_run_in_dynamic_executable() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
-        return;
-    }
     // The dynamic loader runs constructors from DT_INIT_ARRAY.
-    if !glibc_static_available() {
-        eprintln!("skipping: glibc not installed");
-        return;
-    }
-    let t = TestDir::new();
-    let exe = link_via_gcc(&t, "cd.c", ctor_dtor_program(), &["-no-pie"]);
-    let res = run(&exe);
-    assert_eq!(String::from_utf8_lossy(&res.stdout), "state=55\n");
-    assert_eq!(String::from_utf8_lossy(&res.stderr), "dtor ran\n");
-    assert_eq!(res.status.code(), Some(0));
+    check_constructors(&["-no-pie"]);
 }
 
 #[test]
 fn constructors_run_in_pie() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
-        return;
-    }
-    // In a PIE the .init_array pointers also need R_X86_64_RELATIVE.
-    if !glibc_static_available() {
-        eprintln!("skipping: glibc not installed");
+    // PIE .init_array pointers also need R_X86_64_RELATIVE.
+    check_constructors(&[]);
+}
+
+fn check_constructors(flags: &[&str]) {
+    if !bald_test_support_dynamic::prerequisites::runtime_host(
+        glibc_static_available,
+        "skipping: glibc not installed",
+    ) {
         return;
     }
     let t = TestDir::new();
-    let exe = link_via_gcc(&t, "cd.c", ctor_dtor_program(), &[]);
+    let exe = link_via_gcc(&t, "cd.c", ctor_dtor_program(), flags);
     let res = run(&exe);
     assert_eq!(String::from_utf8_lossy(&res.stdout), "state=55\n");
     assert_eq!(String::from_utf8_lossy(&res.stderr), "dtor ran\n");
@@ -202,14 +185,12 @@ fn constructors_run_in_pie() {
 
 #[test]
 fn cxx_static_initializer_runs_pie() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
-        return;
-    }
     // The everyday case: a C++ global object whose constructor has a side
     // effect, linked as a default PIE.
-    if !glibc_static_available() {
-        eprintln!("skipping: glibc not installed");
+    if !bald_test_support_dynamic::prerequisites::runtime_host(
+        glibc_static_available,
+        "skipping: glibc not installed",
+    ) {
         return;
     }
     let t = TestDir::new();
@@ -237,12 +218,10 @@ int main() { printf("v=%d\n", g.v); return g.v == 88 ? 0 : 1; }
 /// file pages between segments, would otherwise break).
 #[test]
 fn over_page_aligned_data_stays_aligned_in_pie_and_shared_library() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
-        return;
-    }
-    if !glibc_static_available() {
-        eprintln!("skipping: glibc not installed");
+    if !bald_test_support_dynamic::prerequisites::runtime_host(
+        glibc_static_available,
+        "skipping: glibc not installed",
+    ) {
         return;
     }
     let t = TestDir::new();

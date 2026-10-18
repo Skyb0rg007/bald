@@ -749,6 +749,7 @@ dependencies = [
  "bald-binary-read",
  "bald-error",
  "bald-input-name",
+ "bald-test-support-codecs",
  "memchr",
  "rustc-hash",
 ]
@@ -2560,6 +2561,7 @@ dependencies = [
  "bald-itanium-demangle-expr",
  "bald-itanium-demangle-modern",
  "bald-itanium-demangle-print",
+ "bald-test-support-codecs",
  "ruzstd",
 ]
 
@@ -4680,6 +4682,7 @@ dependencies = [
  "anyhow",
  "bald-binary-read",
  "bald-macho-types",
+ "bald-test-support-codecs",
 ]
 
 [[package]]
@@ -5180,6 +5183,7 @@ dependencies = [
  "bald-macho-read",
  "bald-macho-types",
  "bald-name-table",
+ "bald-test-support-codecs",
  "bytemuck",
  "memchr",
 ]
@@ -5743,6 +5747,7 @@ dependencies = [
  "bald-msvc-demangle-names",
  "bald-msvc-demangle-nodes",
  "bald-msvc-demangle-state",
+ "bald-test-support-codecs",
  "ruzstd",
 ]
 
@@ -7966,6 +7971,7 @@ dependencies = [
  "bald-pe-incr-dependencies",
  "bald-pe-incr-state",
  "bald-pe-write-plan",
+ "bald-test-support-codecs",
  "memmap2",
 ]
 

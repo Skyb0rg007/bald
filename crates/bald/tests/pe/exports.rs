@@ -11,6 +11,34 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+fn reference_import_libraries<T>(
+    t: &P,
+    stem: &str,
+    object: &Path,
+    definition: &Path,
+    inspect: impl Fn(&Path) -> T,
+) -> Vec<T> {
+    [
+        ("bald", bald_as_lld_link(t.dir.path())),
+        ("lld", reference_lld(Flavor::LldLink)),
+    ]
+    .into_iter()
+    .map(|(tag, mut linker)| {
+        let implib = t.path(&format!("{stem}_{tag}.lib"));
+        run(linker
+            .args(["/dll", "/noentry", "/nodefaultlib"])
+            .arg(format!("/def:{}", definition.display()))
+            .arg(format!(
+                "/out:{}",
+                t.path(&format!("{stem}_{tag}.dll")).display()
+            ))
+            .arg(format!("/implib:{}", implib.display()))
+            .arg(object));
+        inspect(&implib)
+    })
+    .collect()
+}
+
 /// `bald --no-fork --dll -o <dll>`, ready for flags and inputs.
 fn bald_dll(dll: &Path) -> Command {
     let mut command = Command::new(bald_executable());
@@ -129,23 +157,8 @@ fn definition_constant_and_description_match_the_references() {
         "LIBRARY constant\nEXPORTS\n value CONSTANT\n get @5\n both CONSTANT DATA\n",
     )
     .unwrap();
-    let mut libraries = Vec::new();
-    for (tag, mut linker) in [
-        ("bald", bald_as_lld_link(t.dir.path())),
-        ("lld", reference_lld(Flavor::LldLink)),
-    ] {
-        let implib = t.path(&format!("constant_{tag}.lib"));
-        run(linker
-            .args(["/dll", "/noentry", "/nodefaultlib"])
-            .arg(format!("/def:{}", definition.display()))
-            .arg(format!(
-                "/out:{}",
-                t.path(&format!("constant_{tag}.dll")).display()
-            ))
-            .arg(format!("/implib:{}", implib.display()))
-            .arg(&object));
-        libraries.push(short_import_types(&implib));
-    }
+    let libraries =
+        reference_import_libraries(&t, "constant", &object, &definition, short_import_types);
     assert_eq!(libraries[0].0, ["both 2", "get 0", "value 2"]);
     assert_eq!(libraries[0], libraries[1]);
     // lld-link 23 has no DESCRIPTION; GNU ld ignores it.
@@ -322,23 +335,7 @@ fn lld_link_import_hints_are_explicit_ordinals_or_zero() {
         "LIBRARY hints\nEXPORTS\n a\n b @7\n c @9 NONAME\n",
     )
     .unwrap();
-    let mut hints = Vec::new();
-    for (tag, mut linker) in [
-        ("bald", bald_as_lld_link(t.dir.path())),
-        ("lld", reference_lld(Flavor::LldLink)),
-    ] {
-        let implib = t.path(&format!("hints_{tag}.lib"));
-        run(linker
-            .args(["/dll", "/noentry", "/nodefaultlib"])
-            .arg(format!("/def:{}", definition.display()))
-            .arg(format!(
-                "/out:{}",
-                t.path(&format!("hints_{tag}.dll")).display()
-            ))
-            .arg(format!("/implib:{}", implib.display()))
-            .arg(&object));
-        hints.push(short_import_hints(&implib));
-    }
+    let hints = reference_import_libraries(&t, "hints", &object, &definition, short_import_hints);
     assert_eq!(hints[0], ["a 0", "b 7", "c 9"]);
     assert_eq!(hints[0], hints[1]);
 }

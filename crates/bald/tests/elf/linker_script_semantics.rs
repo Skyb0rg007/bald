@@ -1489,10 +1489,7 @@ fn common_blocks_follow_script_command_order() {
                 .map(|name| sym(&output, name) - begin)
                 .collect();
             let observed = (symbols, bytes);
-            if let Some(previous) = &expected {
-                assert_eq!(&observed, previous, "{mode}");
-            }
-            expected = Some(observed);
+            assert_reference_snapshot(&mut expected, observed, format_args!("{mode}"));
         }
     }
 }
@@ -2192,10 +2189,11 @@ fn common_blocks_follow_script_subalign() {
             );
             let values = ["begin", "datum", "other", "end"].map(|name| sym(&output, name));
             let observed = (values, contents(&output, ".storage"));
-            if let Some(previous) = &expected {
-                assert_eq!(&observed, previous, "SUBALIGN({alignment})");
-            }
-            expected = Some(observed);
+            assert_reference_snapshot(
+                &mut expected,
+                observed,
+                format_args!("SUBALIGN({alignment})"),
+            );
         }
     }
 }
@@ -2320,10 +2318,11 @@ fn partial_scripts_replay_nonallocated_symbols_and_alignment_in_order() {
                 })
                 .collect();
             let observed = (values, bytes);
-            if let Some(previous) = &expected {
-                assert_eq!(&observed, previous, "{address} {kind} {body}");
-            }
-            expected = Some(observed);
+            assert_reference_snapshot(
+                &mut expected,
+                observed,
+                format_args!("{address} {kind} {body}"),
+            );
         }
     }
 }
@@ -2343,19 +2342,7 @@ fn script_section_snapshot(path: &Path, name: &str) -> (String, u64, u64, String
     } else {
         ""
     };
-    let dump = readelf_ok(&["-x", name], path);
-    let bytes = dump
-        .lines()
-        .filter(|line| line.trim_start().starts_with("0x"))
-        .map(|line| {
-            line.split_whitespace()
-                .skip(1)
-                .take_while(|word| {
-                    word.len().is_multiple_of(2) && word.bytes().all(|b| b.is_ascii_hexdigit())
-                })
-                .collect()
-        })
-        .collect();
+    let bytes = section_hex_words(path, name);
     (
         fields[start + 1].into(),
         u64::from_str_radix(fields[start + 2], 16).unwrap(),
@@ -2414,13 +2401,11 @@ fn output_section_types_and_script_data_match_gnu() {
                         let values = ["begin", "end", "start", "finish", "after"]
                             .map(|name| sym(&output, name));
                         let observed = (script_section_snapshot(&output, ".storage"), values);
-                        if let Some(previous) = &expected {
-                            assert_eq!(
-                                &observed, previous,
-                                "partial={partial}, {kind}, {input}, data={writes_bytes}"
-                            );
-                        }
-                        expected = Some(observed);
+                        assert_reference_snapshot(
+                            &mut expected,
+                            observed,
+                            format_args!("partial={partial}, {kind}, {input}, data={writes_bytes}"),
+                        );
                     }
                 }
             }
@@ -2648,13 +2633,13 @@ fn nonallocated_section_types_keep_memory_region_selection() {
                                 ["metadata_start", "metadata_load", "tail_start", "tail_load"]
                                     .map(|name| sym(&output, name));
                             let observed = (script_section_snapshot(&output, ".metadata"), values);
-                            if let Some(previous) = &expected {
-                                assert_eq!(
-                                    &observed, previous,
+                            assert_reference_snapshot(
+                                &mut expected,
+                                observed,
+                                format_args!(
                                     "partial={partial}, ({attributes}), {input}, {data}, {at}"
-                                );
-                            }
-                            expected = Some(observed);
+                                ),
+                            );
                         }
                     }
                 }
@@ -3010,13 +2995,11 @@ fn insert_nonallocated_bodies_replay_at_their_actual_addresses() {
                         ["begin", "aligned", "end", "marker", "after"]
                             .map(|name| sym(&output, name)),
                     );
-                    if let Some(previous) = &expected {
-                        assert_eq!(
-                            &observed, previous,
-                            "{kind} {address} {direction} {linker:?}"
-                        );
-                    }
-                    expected = Some(observed);
+                    assert_reference_snapshot(
+                        &mut expected,
+                        observed,
+                        format_args!("{kind} {address} {direction} {linker:?}"),
+                    );
                 }
             }
         }
@@ -3107,10 +3090,11 @@ fn script_only_storage_flags_follow_the_first_initializing_command() {
                             .unwrap(),
                     );
                     let observed = script_section_snapshot(&output, ".storage");
-                    if let Some(previous) = &expected {
-                        assert_eq!(&observed, previous, "{args:?} {kind} {prefix} {linker:?}");
-                    }
-                    expected = Some(observed);
+                    assert_reference_snapshot(
+                        &mut expected,
+                        observed,
+                        format_args!("{args:?} {kind} {prefix} {linker:?}"),
+                    );
                 }
             }
         }
@@ -3166,13 +3150,11 @@ fn common_allocation_keeps_nonallocated_types_and_replays_insert_offsets() {
                             ["begin", "end", "datum", "observed", "after"]
                                 .map(|name| sym(&output, name)),
                         );
-                        if let Some(previous) = &expected {
-                            assert_eq!(
-                                &observed, previous,
-                                "{mode} {kind} {address} {data} {linker:?}"
-                            );
-                        }
-                        expected = Some(observed);
+                        assert_reference_snapshot(
+                            &mut expected,
+                            observed,
+                            format_args!("{mode} {kind} {address} {data} {linker:?}"),
+                        );
                     }
                 }
             }
@@ -3245,20 +3227,7 @@ fn repeated_section_snapshots(
             } else {
                 ""
             };
-            let dump = readelf_ok(&["-x", index], path);
-            let bytes = dump
-                .lines()
-                .filter(|line| line.trim_start().starts_with("0x"))
-                .map(|line| {
-                    line.split_whitespace()
-                        .skip(1)
-                        .take_while(|word| {
-                            word.len().is_multiple_of(2)
-                                && word.bytes().all(|b| b.is_ascii_hexdigit())
-                        })
-                        .collect()
-                })
-                .collect();
+            let bytes = section_hex_words(path, index);
             Some((
                 fields[1].into(),
                 u64::from_str_radix(fields[2], 16).unwrap(),
@@ -3373,13 +3342,13 @@ fn repeated_live_output_descriptions_preserve_boundaries_and_symbol_sections() {
                     ]
                     .map(|name| script_symbol_snapshot(&output, name)),
                 );
-                if let Some(previous) = &expected {
-                    assert_eq!(
-                        &observed, previous,
+                assert_reference_snapshot(
+                    &mut expected,
+                    observed,
+                    format_args!(
                         "{partial} {kind1} {kind2} {address1} {address2} {common1} {common2}"
-                    );
-                }
-                expected = Some(observed);
+                    ),
+                );
             }
         }
     }
@@ -3694,13 +3663,11 @@ fn adjacent_nonallocated_sections_resume_the_counter_unless_a_command_commits_it
                             script_section_snapshot(&output, ".metadata"),
                             script_section_snapshot(&output, ".tail"),
                         );
-                        if let Some(previous) = &expected {
-                            assert_eq!(
-                                &observed, previous,
-                                "{insert} {partial} {address} {separator}"
-                            );
-                        }
-                        expected = Some(observed);
+                        assert_reference_snapshot(
+                            &mut expected,
+                            observed,
+                            format_args!("{insert} {partial} {address} {separator}"),
+                        );
                     }
                 }
             }
@@ -3741,13 +3708,11 @@ fn empty_descriptions_evaluate_symbols_at_their_declared_address() {
                         run_script(&mut command, &script, [&object].as_slice(), &output);
                         let observed =
                             ["a", "b", "after", "tail_start"].map(|name| sym(&output, name));
-                        if let Some(previous) = &expected {
-                            assert_eq!(
-                                &observed, previous,
-                                "{partial} {address} {alignment} {inputs}"
-                            );
-                        }
-                        expected = Some(observed);
+                        assert_reference_snapshot(
+                            &mut expected,
+                            observed,
+                            format_args!("{partial} {address} {alignment} {inputs}"),
+                        );
                     }
                 }
             }
@@ -3881,13 +3846,11 @@ fn noload_dynamic_sources_do_not_initialize_discarded_words() {
                         .collect();
                     imports.sort();
                     let observed = (active, imports);
-                    if let Some(previous) = &expected {
-                        assert_eq!(
-                            &observed, previous,
-                            "{scripted} {keep_absolute} {args:?}\n{relocations}"
-                        );
-                    }
-                    expected = Some(observed);
+                    assert_reference_snapshot(
+                        &mut expected,
+                        observed,
+                        format_args!("{scripted} {keep_absolute} {args:?}\n{relocations}"),
+                    );
                 }
             }
         }
@@ -4031,10 +3994,11 @@ fn file_selected_common_preserves_ownership_and_each_script_position() {
                         ["aa", "bb", "merged", "first", "middle", "last"]
                             .map(|name| symbol_value(&output, name)),
                     );
-                    if let Some(previous) = &expected {
-                        assert_eq!(&observed, previous, "{body} {args:?} {inputs:?}");
-                    }
-                    expected = Some(observed);
+                    assert_reference_snapshot(
+                        &mut expected,
+                        observed,
+                        format_args!("{body} {args:?} {inputs:?}"),
+                    );
                 }
             }
         }
@@ -4215,10 +4179,11 @@ fn outer_exclude_file_prefix_applies_to_the_following_input_spec() {
                     contents(&output, ".b"),
                     ["payload_a", "payload_b"].map(|name| sym(&output, name)),
                 );
-                if let Some(previous) = &expected {
-                    assert_eq!(&observed, previous, "{input} {args:?}");
-                }
-                expected = Some(observed);
+                assert_reference_snapshot(
+                    &mut expected,
+                    observed,
+                    format_args!("{input} {args:?}"),
+                );
             }
         }
     }
@@ -4284,10 +4249,11 @@ fn partial_subalign_retains_natural_section_header_alignment() {
                         sym(&output, "datum"),
                         contents(&output, ".a"),
                     );
-                    if let Some(previous) = &expected {
-                        assert_eq!(&observed, previous, "{source} {alignment} {args:?}");
-                    }
-                    expected = Some(observed);
+                    assert_reference_snapshot(
+                        &mut expected,
+                        observed,
+                        format_args!("{source} {alignment} {args:?}"),
+                    );
                 }
             }
         }
@@ -4350,10 +4316,7 @@ fn parallel_binning_keeps_file_selected_common_and_fallback_groups_distinct() {
                     sections,
                     ["aa", "bb", "merged", "first", "last"].map(|name| symbol_value(&output, name)),
                 );
-                if let Some(previous) = &expected {
-                    assert_eq!(&observed, previous, "{body} {args:?}");
-                }
-                expected = Some(observed);
+                assert_reference_snapshot(&mut expected, observed, format_args!("{body} {args:?}"));
             }
         }
     }
@@ -4424,10 +4387,7 @@ fn common_file_selectors_match_archive_member_owners() {
                     ["aa", "bb", "merged"].map(|name| sym(&output, name)),
                     contents(&output, ".data"),
                 );
-                if let Some(previous) = &expected {
-                    assert_eq!(&observed, previous, "{body} {whole}");
-                }
-                expected = Some(observed);
+                assert_reference_snapshot(&mut expected, observed, format_args!("{body} {whole}"));
             }
         }
     }
@@ -4486,10 +4446,11 @@ fn bare_file_specs_route_their_common_symbols() {
                         sections,
                         ["aa", "bb", "merged"].map(|name| sym(&output, name)),
                     );
-                    if let Some(previous) = &expected {
-                        assert_eq!(&observed, previous, "{body} {args:?} {owners:?}");
-                    }
-                    expected = Some(observed);
+                    assert_reference_snapshot(
+                        &mut expected,
+                        observed,
+                        format_args!("{body} {args:?} {owners:?}"),
+                    );
                 }
             }
         }
@@ -4709,10 +4670,7 @@ fn rejected_constraints_keep_existing_dynamic_exports_and_bindings() {
                     .collect();
                 relocations.sort();
                 let observed = (observed, relocations);
-                if let Some(previous) = &expected {
-                    assert_eq!(&observed, previous, "{body} {opts:?}");
-                }
-                expected = Some(observed);
+                assert_reference_snapshot(&mut expected, observed, format_args!("{body} {opts:?}"));
             }
         }
     }
@@ -4759,10 +4717,11 @@ fn rejected_temporary_counters_resume_before_outputs_and_outer_dot_assignments()
                     );
                     let observed =
                         ["a", "after", "start"].map(|n| rejected_symbol_view(&out, n, false));
-                    if let Some(previous) = &expected {
-                        assert_eq!(&observed, previous, "{data} {between} {opts:?}");
-                    }
-                    expected = Some(observed);
+                    assert_reference_snapshot(
+                        &mut expected,
+                        observed,
+                        format_args!("{data} {between} {opts:?}"),
+                    );
                 }
             }
         }
@@ -4808,10 +4767,11 @@ fn rejected_self_aliases_converge_when_gc_collects_the_original_definition() {
                         .unwrap(),
                 );
                 let observed = ["a", "existing"].map(|n| rejected_symbol_view(&out, n, false));
-                if let Some(previous) = &expected {
-                    assert_eq!(&observed, previous, "{expression} {opts:?}");
-                }
-                expected = Some(observed);
+                assert_reference_snapshot(
+                    &mut expected,
+                    observed,
+                    format_args!("{expression} {opts:?}"),
+                );
             }
         }
     }
@@ -4892,10 +4852,11 @@ fn file_selected_linker_storage_belongs_to_the_first_regular_input() {
                     );
                     let bytes = contents(&output, ".host");
                     assert_eq!(&bytes[bytes.len() - 4..], &0x12345678u32.to_le_bytes());
-                    if let Some(previous) = &expected {
-                        assert_eq!(&observed, previous, "{reversed} {symbolic} {selector}");
-                    }
-                    expected = Some(observed);
+                    assert_reference_snapshot(
+                        &mut expected,
+                        observed,
+                        format_args!("{reversed} {symbolic} {selector}"),
+                    );
                 }
             }
         }
@@ -4955,13 +4916,11 @@ fn synthetic_inputs_participate_in_output_constraints() {
                         run_script(&mut command, &script, [&object].as_slice(), &output);
                         let present = section_table(&output).iter().any(|(n, _, _)| n == ".host");
                         let observed = present.then(|| synthetic_header(&output, ".host"));
-                        if let Some(previous) = &expected {
-                            assert_eq!(
-                                &observed, previous,
-                                "elf32={elf32} {mode} {name} {constraint}"
-                            );
-                        }
-                        expected = Some(observed);
+                        assert_reference_snapshot(
+                            &mut expected,
+                            observed,
+                            format_args!("elf32={elf32} {mode} {name} {constraint}"),
+                        );
                     }
                 }
             }
@@ -5008,13 +4967,11 @@ fn empty_backend_inputs_keep_permissions_alignment_and_do_not_pad_data() {
                             sym(&output, "end") - sym(&output, "begin"),
                             contents(&output, ".host"),
                         );
-                        if let Some(previous) = &expected {
-                            assert_eq!(
-                                &observed, previous,
-                                "elf32={elf32} shared={shared} {name} {prefix}"
-                            );
-                        }
-                        expected = Some(observed);
+                        assert_reference_snapshot(
+                            &mut expected,
+                            observed,
+                            format_args!("elf32={elf32} shared={shared} {name} {prefix}"),
+                        );
                     }
                 }
             }
@@ -5068,10 +5025,11 @@ fn build_id_notes_take_the_type_of_the_first_input_or_data_command() {
                             .unwrap(),
                     );
                     let observed = synthetic_header(&output, ".host");
-                    if let Some(previous) = &expected {
-                        assert_eq!(&observed, previous, "{shared} {prefix} {suffix}");
-                    }
-                    expected = Some(observed);
+                    assert_reference_snapshot(
+                        &mut expected,
+                        observed,
+                        format_args!("{shared} {prefix} {suffix}"),
+                    );
                 }
             }
         }
@@ -5129,13 +5087,11 @@ fn script_selected_got_plt_keeps_reserved_loader_words_without_call_entries() {
                         run_script(command.arg("-shared"), &script, &inputs, &output);
                         let span = sym(&output, "end") - sym(&output, "begin");
                         let observed = (span, synthetic_header(&output, ".host"));
-                        if let Some(previous) = &expected {
-                            assert_eq!(
-                                &observed, previous,
-                                "elf32={elf32} {reversed} {selector} {prefix}"
-                            );
-                        }
-                        expected = Some(observed);
+                        assert_reference_snapshot(
+                            &mut expected,
+                            observed,
+                            format_args!("elf32={elf32} {reversed} {selector} {prefix}"),
+                        );
                         let bytes = contents(&output, ".host");
                         assert_eq!(&bytes[bytes.len() - 4..], &0x12345678u32.to_le_bytes());
                         if span != 0 {
@@ -5295,13 +5251,11 @@ fn shared_script_aliases_keep_their_declared_section_outside_its_address_range()
                             .unwrap()
                             .1;
                         observed.0 = observed.0.wrapping_sub(host);
-                        if let Some(previous) = &expected {
-                            assert_eq!(
-                                &observed, previous,
-                                "{elf32} {symbolic} {stripped} {expression}"
-                            );
-                        }
-                        expected = Some(observed);
+                        assert_reference_snapshot(
+                            &mut expected,
+                            observed,
+                            format_args!("{elf32} {symbolic} {stripped} {expression}"),
+                        );
                     }
                 }
             }
@@ -5462,13 +5416,11 @@ fn empty_backend_headers_cursors_and_boundary_owners_match_gnu() {
                                     })
                                 }),
                             );
-                            if let Some(previous) = &expected {
-                                assert_eq!(
-                                    &observed, previous,
-                                    "{elf32} {args:?} {name} {keep} {assignments}"
-                                );
-                            }
-                            expected = Some(observed);
+                            assert_reference_snapshot(
+                                &mut expected,
+                                observed,
+                                format_args!("{elf32} {args:?} {name} {keep} {assignments}"),
+                            );
                         }
                     }
                 }
@@ -5530,10 +5482,7 @@ fn empty_counter_commands_keep_only_explicit_dot_identity_headers() {
                     .lines()
                     .any(|line| line.split_whitespace().any(|field| field == ".host"))
                     .then(|| script_section_snapshot(&output, ".host"));
-                if let Some(previous) = &expected {
-                    assert_eq!(&observed, previous, "{body}");
-                }
-                expected = Some(observed);
+                assert_reference_snapshot(&mut expected, observed, format_args!("{body}"));
             }
         }
     }
@@ -5607,13 +5556,11 @@ fn empty_regular_and_common_inputs_require_a_matching_keep_to_retain_headers() {
                                     })
                                 }),
                             );
-                            if let Some(previous) = &expected {
-                                assert_eq!(
-                                    &observed, previous,
-                                    "{elf32} {flags} {args:?} {keeper} {assignments}"
-                                );
-                            }
-                            expected = Some(observed);
+                            assert_reference_snapshot(
+                                &mut expected,
+                                observed,
+                                format_args!("{elf32} {flags} {args:?} {keeper} {assignments}"),
+                            );
                         }
                     }
                 }
@@ -5661,10 +5608,7 @@ fn repeated_empty_descriptions_use_their_own_header_retention_rules() {
                     .unwrap(),
             );
             let observed = repeated_section_snapshots(&output, ".host");
-            if let Some(previous) = &expected {
-                assert_eq!(&observed, previous, "{first} / {second}");
-            }
-            expected = Some(observed);
+            assert_reference_snapshot(&mut expected, observed, format_args!("{first} / {second}"));
         }
     }
 }
@@ -5726,13 +5670,13 @@ fn subalign_does_not_raise_empty_backend_input_alignment() {
                                     sym(&output, "end").wrapping_sub(address),
                                     header.then(|| synthetic_header(&output, ".host")),
                                 );
-                                if let Some(previous) = &expected {
-                                    assert_eq!(
-                                        &observed, previous,
+                                assert_reference_snapshot(
+                                    &mut expected,
+                                    observed,
+                                    format_args!(
                                         "{elf32} {shared} {name} {subalign} {bytes} {keep}"
-                                    );
-                                }
-                                expected = Some(observed);
+                                    ),
+                                );
                             }
                         }
                     }
@@ -5787,13 +5731,11 @@ fn discarded_empty_inputs_leave_memory_and_load_region_cursors_unchanged() {
                             run_script(&mut command, &script, [&object].as_slice(), &output);
                             let observed = ["address", "load", "tail", "tail_load"]
                                 .map(|name| sym(&output, name));
-                            if let Some(previous) = &expected {
-                                assert_eq!(
-                                    &observed, previous,
-                                    "{elf32} {name} {keep} {assignments} {load_region}"
-                                );
-                            }
-                            expected = Some(observed);
+                            assert_reference_snapshot(
+                                &mut expected,
+                                observed,
+                                format_args!("{elf32} {name} {keep} {assignments} {load_region}"),
+                            );
                         }
                     }
                 }
@@ -5841,10 +5783,11 @@ fn kept_empty_inputs_own_pending_outer_dot_symbols() {
                         run_script(&mut command, &script, [&object].as_slice(), &output);
                         let mut observed = script_symbol_snapshot(&output, "before");
                         observed.0 = observed.0.wrapping_sub(sym(&output, "address"));
-                        if let Some(previous) = &expected {
-                            assert_eq!(&observed, previous, "{elf32} {args:?} {name} {keep}");
-                        }
-                        expected = Some(observed);
+                        assert_reference_snapshot(
+                            &mut expected,
+                            observed,
+                            format_args!("{elf32} {args:?} {name} {keep}"),
+                        );
                     }
                 }
             }
@@ -5903,10 +5846,11 @@ fn partial_links_create_unavailable_backend_headers_only_when_addresses_are_read
                         .lines()
                         .any(|line| line.split_whitespace().any(|field| field == ".host"));
                     let observed = header.then(|| synthetic_header(&output, ".host"));
-                    if let Some(previous) = &expected {
-                        assert_eq!(&observed, previous, "{elf32} {name} {query}");
-                    }
-                    expected = Some(observed);
+                    assert_reference_snapshot(
+                        &mut expected,
+                        observed,
+                        format_args!("{elf32} {name} {query}"),
+                    );
                 }
             }
         }
@@ -5971,10 +5915,11 @@ fn partial_link_note_headers_require_actual_requested_notes() {
                             ".note.android.memtag",
                         ]
                         .map(|name| repeated_section_snapshots(&output, name));
-                        if let Some(previous) = &expected {
-                            assert_eq!(&observed, previous, "{elf32} {input} {args:?} {query}");
-                        }
-                        expected = Some(observed);
+                        assert_reference_snapshot(
+                            &mut expected,
+                            observed,
+                            format_args!("{elf32} {input} {args:?} {query}"),
+                        );
                     }
                 }
             }
@@ -6033,13 +5978,11 @@ fn requested_build_id_and_package_notes_obey_script_discard_order() {
                                     })
                                     .collect::<Vec<_>>()
                             });
-                            if let Some(previous) = &expected {
-                                assert_eq!(
-                                    &observed, previous,
-                                    "{elf32} {args:?} {name} {selector} {discard_first}"
-                                );
-                            }
-                            expected = Some(observed);
+                            assert_reference_snapshot(
+                                &mut expected,
+                                observed,
+                                format_args!("{elf32} {args:?} {name} {selector} {discard_first}"),
+                            );
                         }
                     }
                 }
@@ -6112,13 +6055,13 @@ fn partial_note_payloads_follow_body_commands_and_noload() {
                             } else {
                                 (header, tail, Some(dots))
                             };
-                            if let Some(previous) = &expected {
-                                assert_eq!(
-                                    &observed, previous,
+                            assert_reference_snapshot(
+                                &mut expected,
+                                observed,
+                                format_args!(
                                     "{elf32} {name} {own_name} {noload} {before} / {after}"
-                                );
-                            }
-                            expected = Some(observed);
+                                ),
+                            );
                         }
                     }
                 }
@@ -6212,10 +6155,11 @@ fn partial_section_headers_describe_the_actual_address_alignment() {
                             repeated_section_snapshots(&output, ".host"),
                             script_symbol_snapshot(&output, "measured"),
                         );
-                        if let Some(previous) = &expected {
-                            assert_eq!(&observed, previous, "{elf32} {args:?} {address} {body}");
-                        }
-                        expected = Some(observed);
+                        assert_reference_snapshot(
+                            &mut expected,
+                            observed,
+                            format_args!("{elf32} {args:?} {address} {body}"),
+                        );
                     }
                 }
             }
@@ -6331,10 +6275,11 @@ fn literal_build_id_payload_sizes_match_gnu_without_padding() {
                                 (kind, size, flags, align, bytes)
                             })
                             .collect();
-                        if let Some(previous) = &expected {
-                            assert_eq!(&observed, previous, "{elf32} {args:?} {id} {renamed}");
-                        }
-                        expected = Some(observed);
+                        assert_reference_snapshot(
+                            &mut expected,
+                            observed,
+                            format_args!("{elf32} {args:?} {id} {renamed}"),
+                        );
                     }
                 }
             }
@@ -6410,13 +6355,11 @@ fn final_note_payloads_follow_their_own_patterns_and_keep_types() {
                                 ["begin", "end"].map(|name| sym(&output, name)),
                                 notes,
                             );
-                            if let Some(previous) = &expected {
-                                assert_eq!(
-                                    &observed, previous,
-                                    "{elf32} {mode:?} {name} {own} {before} / {after}"
-                                );
-                            }
-                            expected = Some(observed);
+                            assert_reference_snapshot(
+                                &mut expected,
+                                observed,
+                                format_args!("{elf32} {mode:?} {name} {own} {before} / {after}"),
+                            );
                         }
                     }
                 }
@@ -6457,13 +6400,11 @@ fn rebuilt_property_notes_preserve_the_input_section_type() {
                             }
                             run_script(&mut command, &script, [&object].as_slice(), &output);
                             let observed = repeated_section_snapshots(&output, host);
-                            if let Some(previous) = &expected {
-                                assert_eq!(
-                                    &observed, previous,
-                                    "{elf32} {input_type} {mode:?} {own} {before}"
-                                );
-                            }
-                            expected = Some(observed);
+                            assert_reference_snapshot(
+                                &mut expected,
+                                observed,
+                                format_args!("{elf32} {input_type} {mode:?} {own} {before}"),
+                            );
                         }
                     }
                 }
@@ -6663,10 +6604,11 @@ fn cancelled_property_notes_drop_partial_headers_unless_addresses_are_read() {
                                 Some(sym(&output, "probe"))
                             },
                         );
-                        if let Some(previous) = &expected {
-                            assert_eq!(&observed, previous, "{elf32} {own} {query} {keep}");
-                        }
-                        expected = Some(observed);
+                        assert_reference_snapshot(
+                            &mut expected,
+                            observed,
+                            format_args!("{elf32} {own} {query} {keep}"),
+                        );
                     }
                 }
             }
@@ -6720,10 +6662,11 @@ fn empty_partial_note_descriptions_have_name_derived_types() {
                             .unwrap(),
                     );
                     let observed = repeated_section_snapshots(&output, name);
-                    if let Some(previous) = &expected {
-                        assert_eq!(&observed, previous, "{name} {query} {body}");
-                    }
-                    expected = Some(observed);
+                    assert_reference_snapshot(
+                        &mut expected,
+                        observed,
+                        format_args!("{name} {query} {body}"),
+                    );
                 }
             }
         }
@@ -6803,10 +6746,11 @@ fn absent_property_padding_preserves_following_section_addresses() {
                             sym(&output, "here"),
                             sym(&output, "probe"),
                         );
-                        if let Some(previous) = &expected {
-                            assert_eq!(&observed, previous, "{elf32} {own} {mode} {padding}");
-                        }
-                        expected = Some(observed);
+                        assert_reference_snapshot(
+                            &mut expected,
+                            observed,
+                            format_args!("{elf32} {own} {mode} {padding}"),
+                        );
                     }
                 }
             }
@@ -7049,13 +6993,11 @@ fn script_only_note_storage_uses_name_derived_types() {
                             sym(&output, "begin"),
                             sym(&output, "end"),
                         );
-                        if let Some(previous) = &expected {
-                            assert_eq!(
-                                &observed, previous,
-                                "{elf32} {partial} {name} {kind} {body}"
-                            );
-                        }
-                        expected = Some(observed);
+                        assert_reference_snapshot(
+                            &mut expected,
+                            observed,
+                            format_args!("{elf32} {partial} {name} {kind} {body}"),
+                        );
                     }
                 }
             }
@@ -7239,13 +7181,13 @@ fn nonallocated_allocated_inputs_advance_following_sections() {
                                     repeated_section_snapshots(&output, ".tail"),
                                     ["begin", "end", "tail"].map(|name| sym(&output, name)),
                                 );
-                                if let Some(previous) = &expected {
-                                    assert_eq!(
-                                        &observed, previous,
+                                assert_reference_snapshot(
+                                    &mut expected,
+                                    observed,
+                                    format_args!(
                                         "{elf32} {partial} {kind} {input} {before} {after} {commit}"
-                                    );
-                                }
-                                expected = Some(observed);
+                                    ),
+                                );
                             }
                         }
                     }
@@ -7290,13 +7232,13 @@ fn ordinary_typed_inputs_obey_script_section_kinds() {
                                 let mut command = script_command(linker, elf32, partial);
                                 run_script(&mut command, &script, [&object].as_slice(), &output);
                                 let observed = repeated_section_snapshots(&output, host);
-                                if let Some(previous) = &expected {
-                                    assert_eq!(
-                                        &observed, previous,
+                                assert_reference_snapshot(
+                                    &mut expected,
+                                    observed,
+                                    format_args!(
                                         "{elf32} {partial} {input} {host} {kind} {before} {after}"
-                                    );
-                                }
-                                expected = Some(observed);
+                                    ),
+                                );
                             }
                         }
                     }
@@ -7388,13 +7330,11 @@ fn attribute_section_kinds_preserve_types_and_following_addresses() {
                                 repeated_section_snapshots(&output, ".tail"),
                                 ["begin", "end", "tail"].map(|name| sym(&output, name)),
                             );
-                            if let Some(previous) = &expected {
-                                assert_eq!(
-                                    &observed, previous,
-                                    "{elf32} {partial} {own} {kind} {before}"
-                                );
-                            }
-                            expected = Some(observed);
+                            assert_reference_snapshot(
+                                &mut expected,
+                                observed,
+                                format_args!("{elf32} {partial} {own} {kind} {before}"),
+                            );
                         }
                     }
                 }
@@ -7438,13 +7378,13 @@ fn readonly_noload_blocks_do_not_capture_writable_orphans() {
                                     repeated_section_snapshots(&output, ".tail"),
                                     ["begin", "end"].map(|name| sym(&output, name)),
                                 );
-                                if let Some(previous) = &expected {
-                                    assert_eq!(
-                                        &observed, previous,
+                                assert_reference_snapshot(
+                                    &mut expected,
+                                    observed,
+                                    format_args!(
                                         "{elf32} {partial} {input} {own} {prefix} {writable_tail}"
-                                    );
-                                }
-                                expected = Some(observed);
+                                    ),
+                                );
                             }
                         }
                     }
@@ -7539,13 +7479,11 @@ fn attribute_hosts_preserve_ordinary_input_permissions() {
                                     ["begin", "middle", "end", "tail"]
                                         .map(|name| sym(&output, name)),
                                 );
-                                if let Some(previous) = &expected {
-                                    assert_eq!(
-                                        &observed, previous,
-                                        "{elf32} {partial} {own} {input} {kind} {first}"
-                                    );
-                                }
-                                expected = Some(observed);
+                                assert_reference_snapshot(
+                                    &mut expected,
+                                    observed,
+                                    format_args!("{elf32} {partial} {own} {input} {kind} {first}"),
+                                );
                             }
                         }
                     }
@@ -7678,13 +7616,13 @@ fn rebuilt_notes_honor_subalignment() {
                                         tail,
                                         ["begin", "end", "tail"].map(|name| sym(&output, name)),
                                     );
-                                    if let Some(previous) = &expected {
-                                        assert_eq!(
-                                            &observed, previous,
+                                    assert_reference_snapshot(
+                                        &mut expected,
+                                        observed,
+                                        format_args!(
                                             "{elf32} {property} {partial} {own} {subalign} {kind} {prefix}"
-                                        );
-                                    }
-                                    expected = Some(observed);
+                                        ),
+                                    );
                                 }
                             }
                         }
@@ -7784,13 +7722,13 @@ fn rebuilt_attributes_distinguish_subalignment_from_script_storage() {
                                     repeated_section_snapshots(&output, ".tail"),
                                     ["begin", "end", "tail"].map(|name| sym(&output, name)),
                                 );
-                                if let Some(previous) = &expected {
-                                    assert_eq!(
-                                        &observed, previous,
+                                assert_reference_snapshot(
+                                    &mut expected,
+                                    observed,
+                                    format_args!(
                                         "{elf32} {partial} {own} {subalign} {kind} {prefix}"
-                                    );
-                                }
-                                expected = Some(observed);
+                                    ),
+                                );
                             }
                         }
                     }
@@ -7888,13 +7826,13 @@ fn generated_note_hosts_anchor_note_orphans_before_header_typing() {
                                     tail,
                                     ["begin", "end", "tail"].map(|name| sym(&output, name)),
                                 );
-                                if let Some(previous) = &expected {
-                                    assert_eq!(
-                                        &observed, previous,
+                                assert_reference_snapshot(
+                                    &mut expected,
+                                    observed,
+                                    format_args!(
                                         "{elf32} {property} {partial} {own} {kind} {before} {after}"
-                                    );
-                                }
-                                expected = Some(observed);
+                                    ),
+                                );
                             }
                         }
                     }
@@ -7991,13 +7929,13 @@ fn attribute_alignment_at_symbolic_addresses_preserves_section_order() {
                                         ["attraddr", "begin", "aligned", "end", "tail"]
                                             .map(|name| sym(&output, name)),
                                     );
-                                    if let Some(previous) = &expected {
-                                        assert_eq!(
-                                            &observed, previous,
+                                    assert_reference_snapshot(
+                                        &mut expected,
+                                        observed,
+                                        format_args!(
                                             "{elf32} {partial} {own} {kind} {address:#x} {subalign}"
-                                        );
-                                    }
-                                    expected = Some(observed);
+                                        ),
+                                    );
                                 }
                             }
                         }
@@ -8043,13 +7981,13 @@ fn explicit_script_addresses_keep_compatible_header_alignment() {
                                     repeated_section_snapshots(&output, ".tail"),
                                     ["begin", "end", "tail"].map(|name| sym(&output, name)),
                                 );
-                                if let Some(previous) = &expected {
-                                    assert_eq!(
-                                        &observed, previous,
+                                assert_reference_snapshot(
+                                    &mut expected,
+                                    observed,
+                                    format_args!(
                                         "{elf32} {natural} {partial} {subalign} {address} {kind}"
-                                    );
-                                }
-                                expected = Some(observed);
+                                    ),
+                                );
                             }
                         }
                     }
@@ -8155,13 +8093,13 @@ fn rebuilt_notes_obey_wildcard_sort_modes() {
                                                 ["begin", "end", "anote", "znote", "tail"]
                                                     .map(|name| sym(&output, name)),
                                             );
-                                            if let Some(reference) = &expected {
-                                                assert_eq!(
-                                                    &observed, reference,
+                                            assert_reference_snapshot(
+                                                &mut expected,
+                                                observed,
+                                                format_args!(
                                                     "{elf32} {property} {aa} {za} {reverse} {partial} {own} {sort} {subalign} {address}"
-                                                );
-                                            }
-                                            expected = Some(observed);
+                                                ),
+                                            );
                                         }
                                     }
                                 }
@@ -8216,13 +8154,13 @@ fn metadata_hosts_retain_natural_alignment_and_body_boundaries() {
                                         ["begin", "end", "after", "anote", "tail"]
                                             .map(|name| sym(&output, name)),
                                     );
-                                    if let Some(reference) = &expected {
-                                        assert_eq!(
-                                            &observed, reference,
+                                    assert_reference_snapshot(
+                                        &mut expected,
+                                        observed,
+                                        format_args!(
                                             "{elf32} {partial} {own} {sort} {subalign} {address} {prefix}"
-                                        );
-                                    }
-                                    expected = Some(observed);
+                                        ),
+                                    );
                                 }
                             }
                         }
@@ -8335,13 +8273,13 @@ fn loaded_note_orphans_form_alignment_groups() {
                                         ]
                                         .map(|name| sym(&output, name));
                                         let observed = (sections, values);
-                                        if let Some(reference) = &expected {
-                                            assert_eq!(
-                                                &observed, reference,
+                                        assert_reference_snapshot(
+                                            &mut expected,
+                                            observed,
+                                            format_args!(
                                                 "{elf32} {first} {second} {reverse} {partial} {generated} {prefix} {separated} {interp}"
-                                            );
-                                        }
-                                        expected = Some(observed);
+                                            ),
+                                        );
                                     }
                                 }
                             }
@@ -8430,13 +8368,11 @@ fn reserved_section_names_do_not_create_phantom_backend_storage() {
                                 ["begin", "end", "raw_begin", "tail"]
                                     .map(|name| sym(&output, name)),
                             );
-                            if let Some(reference) = &expected {
-                                assert_eq!(
-                                    &observed, reference,
-                                    "{elf32} {alignment} {partial} {name} {prefix}"
-                                );
-                            }
-                            expected = Some(observed);
+                            assert_reference_snapshot(
+                                &mut expected,
+                                observed,
+                                format_args!("{elf32} {alignment} {partial} {name} {prefix}"),
+                            );
                         }
                     }
                 }
@@ -8502,13 +8438,13 @@ fn rebuilt_input_sorts_preserve_merged_blocks_and_scope_boundaries() {
                                     ["begin", "end", "after", "tail"]
                                         .map(|name| sym(&output, name)),
                                 );
-                                if let Some(reference) = &expected {
-                                    assert_eq!(
-                                        &observed, reference,
+                                assert_reference_snapshot(
+                                    &mut expected,
+                                    observed,
+                                    format_args!(
                                         "{elf32} {reverse} {partial} {own} {sort} {subalign}"
-                                    );
-                                }
-                                expected = Some(observed);
+                                    ),
+                                );
                             }
                         }
                     }
@@ -8668,13 +8604,13 @@ fn file_sort_uses_archive_provenance_instead_of_parentheses() {
                                                 .map(|name| sym(&output, name)),
                                             std::fs::read(&output).unwrap()[7],
                                         );
-                                        if let Some(reference) = &expected {
-                                            assert_eq!(
-                                                &observed, reference,
+                                        assert_reference_snapshot(
+                                            &mut expected,
+                                            observed,
+                                            format_args!(
                                                 "{elf32} {case} {mode} {partial} {generated} {own} {subalign} {sort}"
-                                            );
-                                        }
-                                        expected = Some(observed);
+                                            ),
+                                        );
                                     }
                                 }
                             }
@@ -8805,4 +8741,30 @@ fn assemble_attributes(t: &TestDir, name: &str, source: &str, elf32: bool) -> Pa
             .unwrap(),
     );
     object
+}
+
+fn assert_reference_snapshot<T: std::fmt::Debug + PartialEq>(
+    expected: &mut Option<T>,
+    observed: T,
+    context: std::fmt::Arguments<'_>,
+) {
+    if let Some(previous) = expected.as_ref() {
+        assert_eq!(&observed, previous, "{context}");
+    }
+    *expected = Some(observed);
+}
+
+fn section_hex_words(path: &Path, selector: &str) -> Vec<String> {
+    readelf_ok(&["-x", selector], path)
+        .lines()
+        .filter(|line| line.trim_start().starts_with("0x"))
+        .map(|line| {
+            line.split_whitespace()
+                .skip(1)
+                .take_while(|word| {
+                    word.len().is_multiple_of(2) && word.bytes().all(|b| b.is_ascii_hexdigit())
+                })
+                .collect()
+        })
+        .collect()
 }

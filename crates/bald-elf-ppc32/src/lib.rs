@@ -164,17 +164,13 @@ pub fn plt_header(plt: u64, got_plt: u64) -> [u8; PLT_HEADER_SIZE as usize] {
 /// thunk to a function bound through the PLT. r11 is left holding the
 /// slot's address, which the PLT header needs.
 pub fn load_stub(at: u64, slot: u64) -> [u8; PLT_ENTRY_SIZE as usize] {
-    let offset = slot.wrapping_sub(at + 8);
-    let mut out = [0; PLT_ENTRY_SIZE as usize];
-    store(&mut out, &SELF_ADDRESS);
+    let mut out = address_stub::<{ PLT_ENTRY_SIZE as usize }>(at, slot);
     store(
-        &mut out[16..],
+        &mut out[24..],
         &[
-            0x3d6c_0000 | u32::from(ha(offset)), // addis r11, r12, offset@ha
-            0x396b_0000 | u32::from(lo(offset)), // addi r11, r11, offset@l
-            0x818b_0000,                         // lwz r12, 0(r11)
-            0x7d89_03a6,                         // mtctr r12
-            0x4e80_0420,                         // bctr
+            0x818b_0000, // lwz r12, 0(r11)
+            0x7d89_03a6, // mtctr r12
+            0x4e80_0420, // bctr
         ],
     );
     out
@@ -186,16 +182,26 @@ pub const THUNK_SIZE: u64 = 32;
 /// A range-extension thunk at `at` that jumps to `target`, the callee or its
 /// PLT entry, from anywhere in the address space.
 pub fn branch_stub(at: u64, target: u64) -> [u8; THUNK_SIZE as usize] {
+    let mut out = address_stub::<{ THUNK_SIZE as usize }>(at, target);
+    store(
+        &mut out[24..],
+        &[
+            0x7d69_03a6, // mtctr r11
+            0x4e80_0420, // bctr
+        ],
+    );
+    out
+}
+
+fn address_stub<const N: usize>(at: u64, target: u64) -> [u8; N] {
     let offset = target.wrapping_sub(at + 8);
-    let mut out = [0; THUNK_SIZE as usize];
+    let mut out = [0; N];
     store(&mut out, &SELF_ADDRESS);
     store(
         &mut out[16..],
         &[
             0x3d6c_0000 | u32::from(ha(offset)), // addis r11, r12, offset@ha
             0x396b_0000 | u32::from(lo(offset)), // addi r11, r11, offset@l
-            0x7d69_03a6,                         // mtctr r11
-            0x4e80_0420,                         // bctr
         ],
     );
     out
