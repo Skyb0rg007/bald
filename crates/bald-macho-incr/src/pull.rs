@@ -105,7 +105,16 @@ pub fn dropped_definers(
             definers
         })
         .collect();
-    let mut queue: Vec<usize> = found
+    dependency_closure(state, found, &mut present)
+}
+
+/// Include dropped providers recursively, with the caller's present objects excluded.
+pub fn dependency_closure(
+    state: &StateView<'_>,
+    roots: Vec<usize>,
+    present: &mut rustc_hash::FxHashSet<usize>,
+) -> Vec<usize> {
+    let mut queue: Vec<usize> = roots
         .into_iter()
         .filter(|&index| present.insert(index))
         .collect();

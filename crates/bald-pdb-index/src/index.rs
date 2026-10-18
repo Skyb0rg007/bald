@@ -83,6 +83,15 @@ pub fn hash_stream(entries: &[Entry<'_>]) -> Result<Vec<u8>> {
         );
         push32(&mut out, 1);
     }
+    finish_hash_stream(out, bitmap, buckets)
+}
+
+/// Seal GSI hash records with their common header, bucket bitmap and offsets.
+pub fn finish_hash_stream(
+    mut out: Vec<u8>,
+    bitmap: [u32; 129],
+    buckets: Vec<u8>,
+) -> Result<Vec<u8>> {
     put32(&mut out, 0, u32::MAX);
     put32(&mut out, 4, 0xeffe0000u32 + 19990810);
     let record_size = u32::try_from(out.len() - 16)?;

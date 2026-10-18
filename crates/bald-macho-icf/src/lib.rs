@@ -60,46 +60,28 @@ pub fn compute_reusing(
         format!("{mode:?}/{flat_namespace}").as_bytes(),
         true,
     );
-    if let Some(bytes) = session.probe_plan("icf", key)
-        && let Ok(rows) = serde_json::from_slice::<Vec<[usize; 4]>>(&bytes)
-        && rows.iter().all(|&[a, b, c, d]| {
-            objects.get(a).is_some_and(|o| b < o.sections.len())
-                && objects.get(c).is_some_and(|o| d < o.sections.len())
-        })
-    {
-        let folds = rows
-            .into_iter()
-            .map(|[a, b, c, d]| {
-                (
-                    bald_macho_ids::AtomId::from_indices_unchecked(a, b),
-                    bald_macho_ids::AtomId::from_indices_unchecked(c, d),
-                )
-            })
-            .collect();
-        session.accept_plan("icf", key, bytes);
-        return folds;
-    }
-    let folds = if let Some(candidates) =
-        bald_macho_icf_candidates::build_reusing(objects, names, mode, flat_namespace, reuse)
-    {
-        bald_macho_icf_refine::fold_reusing(objects, candidates, reuse)
-    } else {
-        Folds::default()
-    };
-    let mut rows: Vec<_> = folds
-        .iter()
-        .map(|(a, b)| {
-            [
-                a.object().index(),
-                a.section().index(),
-                b.object().index(),
-                b.section().index(),
-            ]
-        })
-        .collect();
-    rows.sort_unstable();
-    if let Ok(bytes) = serde_json::to_vec(&rows) {
-        session.record(key, &bytes);
-    }
-    folds
+    bald_icf_partition::folds::reuse(
+        Some(session),
+        key,
+        |object, section| {
+            objects
+                .get(object)
+                .is_some_and(|o| section < o.sections.len())
+        },
+        bald_macho_ids::AtomId::from_indices_unchecked,
+        |id| [id.object().index(), id.section().index()],
+        || {
+            if let Some(candidates) = bald_macho_icf_candidates::build_reusing(
+                objects,
+                names,
+                mode,
+                flat_namespace,
+                reuse,
+            ) {
+                bald_macho_icf_refine::fold_reusing(objects, candidates, reuse)
+            } else {
+                Folds::default()
+            }
+        },
+    )
 }

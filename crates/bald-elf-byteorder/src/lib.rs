@@ -303,18 +303,7 @@ pub fn swap_verdef(bytes: &mut [u8], big: bool) {
         let aux = read(bytes, at + 12, 4, big)? as usize;
         let count = read(bytes, at + 6, 2, big)? as usize;
         swap_fields(&mut bytes[at..], VERDEF);
-        let mut aux_at = at.checked_add(aux)?;
-        for _ in 0..count {
-            if aux_at.checked_add(8)? > bytes.len() {
-                break;
-            }
-            let next = read(bytes, aux_at + 4, 4, big)? as usize;
-            swap_fields(&mut bytes[aux_at..], VERDAUX);
-            if next == 0 {
-                break;
-            }
-            aux_at = aux_at.checked_add(next)?;
-        }
+        swap_auxiliary_chain(bytes, big, at.checked_add(aux)?, count, VERDAUX)?;
         Some(())
     });
 }
@@ -325,20 +314,31 @@ pub fn swap_verneed(bytes: &mut [u8], big: bool) {
         let count = read(bytes, at + 2, 2, big)? as usize;
         let aux = read(bytes, at + 8, 4, big)? as usize;
         swap_fields(&mut bytes[at..], VERNEED);
-        let mut aux_at = at.checked_add(aux)?;
-        for _ in 0..count {
-            if aux_at.checked_add(16)? > bytes.len() {
-                break;
-            }
-            let next = read(bytes, aux_at + 12, 4, big)? as usize;
-            swap_fields(&mut bytes[aux_at..], VERNAUX);
-            if next == 0 {
-                break;
-            }
-            aux_at = aux_at.checked_add(next)?;
-        }
+        swap_auxiliary_chain(bytes, big, at.checked_add(aux)?, count, VERNAUX)?;
         Some(())
     });
+}
+
+fn swap_auxiliary_chain(
+    bytes: &mut [u8],
+    big: bool,
+    mut at: usize,
+    count: usize,
+    fields: Fields,
+) -> Option<()> {
+    let size = record_size(fields);
+    for _ in 0..count {
+        if at.checked_add(size)? > bytes.len() {
+            break;
+        }
+        let next = read(bytes, at + size - 4, 4, big)? as usize;
+        swap_fields(&mut bytes[at..], fields);
+        if next == 0 {
+            break;
+        }
+        at = at.checked_add(next)?;
+    }
+    Some(())
 }
 
 /// `.gnu.hash`: four header words, `bloom_size` class-sized bloom words,

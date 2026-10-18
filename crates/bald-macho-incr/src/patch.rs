@@ -250,23 +250,7 @@ pub fn patch(
                     .map(|object| object.index)
                     .chain(removed.iter().copied())
                     .collect();
-                let mut queue: Vec<usize> = pull
-                    .into_iter()
-                    .filter(|&index| present.insert(index))
-                    .collect();
-                let mut pull = Vec::new();
-                while let Some(index) = queue.pop() {
-                    pull.push(index);
-                    for global in state.refs(index) {
-                        let global = state.global_at(global);
-                        let definer = global.definer as usize;
-                        if global.addr == 0 && global.definer != u32::MAX && present.insert(definer)
-                        {
-                            queue.push(definer);
-                        }
-                    }
-                }
-                pull.sort_unstable();
+                let pull = crate::pull::dependency_closure(&state, pull, &mut present);
                 changed.extend(crate::pull::load_objects(
                     request.context,
                     &state,
