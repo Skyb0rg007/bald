@@ -932,10 +932,9 @@ pub struct SymbolLayout<'link> {
     pub values: Vec<&'link [SymbolValue]>,
     /// Static output symbols fused into the final value-assignment scans.
     pub symtab: SymtabPlan<'link>,
-    /// merge_sym[file][sym_idx]: the symbol is a section symbol pointing into a
-    /// SHF_MERGE output section, so the apply pass must remap S+A through the
-    /// fragment table. Precomputed to keep that per-relocation test to one load.
-    pub merge_sym: Vec<&'link [bool]>,
+    /// Per-symbol merge/discard facts from `bald_input_types::symbol_flags`.
+    /// One byte per symbol, computed during value assignment.
+    pub symbol_flags: Vec<&'link [u8]>,
 }
 
 /// A synthetic metadata section and the payload reserved for it. Keeping the two in one value makes

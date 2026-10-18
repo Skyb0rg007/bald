@@ -271,13 +271,17 @@ pub fn apply_section<'link, const BE: bool>(
         rv64 && !pic && i32::try_from(t - p + 0x800).is_err() && i32::try_from(t + 0x800).is_ok()
     };
 
-    let merge_sym = &layout.merge_sym[job.section.file().index()];
+    let symbol_flags = &layout.symbol_flags[job.section.file().index()];
     let sym_val = |idx: u32, addend: i64| -> Result<i64> {
         let i = idx as usize;
         if i >= obj.symbols.len() {
             bail!("{}: relocation references bad symbol index {i}", obj.name);
         }
-        if addend != 0 && merge_sym.get(i).copied().unwrap_or(false) {
+        if addend != 0
+            && symbol_flags
+                .get(i)
+                .is_some_and(|flags| flags & bald_input_types::symbol_flags::MERGE != 0)
+        {
             // Map the original symbol plus addend to its merged fragment;
             // adding to the symbol's mapped first byte can cross fragments.
             return Ok((merged(i, addend)? as i64).wrapping_sub(addend));

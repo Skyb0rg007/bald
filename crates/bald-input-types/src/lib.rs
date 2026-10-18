@@ -981,3 +981,9 @@ pub struct MemberUnit<'link> {
     pub syms: &'link [LazySym<'link>],
     pub meta: &'link [GsymMeta],
 }
+
+/// Facts computed with symbol values, reused by relocation consumers.
+pub mod symbol_flags {
+    pub const MERGE: u8 = 1;
+    pub const DISCARDED: u8 = 2;
+}

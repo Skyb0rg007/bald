@@ -70,7 +70,7 @@ pub fn apply_section<'link>(
     let relas = obj.relas_scratch(shndx)?;
     let relas = &*relas;
     let values = &layout.values[file.index()];
-    let merge_sym = &layout.merge_sym[file.index()];
+    let symbol_flags = &layout.symbol_flags[file.index()];
     let alloc = obj.sections[shndx].sh_flags & SHF_ALLOC != 0;
     let code = obj.sections[shndx].sh_flags & SHF_EXECINSTR != 0;
     let tp = layout.tp_addr as i64;
@@ -156,7 +156,10 @@ pub fn apply_section<'link>(
             continue;
         }
         let a = rela.r_addend;
-        let s = if merge_sym.get(sym).copied().unwrap_or(false) {
+        let s = if symbol_flags
+            .get(sym)
+            .is_some_and(|flags| flags & bald_input_types::symbol_flags::MERGE != 0)
+        {
             merged(sym, a)? as i64 - a
         } else {
             let Some(value) = values[sym].get() else {

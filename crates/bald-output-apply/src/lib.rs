@@ -341,7 +341,7 @@ fn apply_relocations_arch<
     let values = &layout.values[job.section.file().index()];
     // Resliced to `values.len()` (equal by construction) so the shared
     // `sym_idx < values.len()` guard also elides this table's bounds check.
-    let merge_sym = &layout.merge_sym[job.section.file().index()][..values.len()];
+    let symbol_flags = &layout.symbol_flags[job.section.file().index()][..values.len()];
     let tp = layout.tp_addr as i64;
     // PLT routing applies only when emitting a shared library; hoist the
     // Option + flag probe out of the per-relocation PC32/PLT32 arm.
@@ -381,7 +381,6 @@ fn apply_relocations_arch<
     } else {
         0
     };
-    let file_placements = &*layout.placements[job.section.file().index()];
     let mut i = 0;
     let mut aarch64_plt = (usize::MAX, None);
     // Keep the symbol bounds check: parsing does not validate indices for
@@ -435,7 +434,7 @@ fn apply_relocations_arch<
         }
         let sym_idx = bald_input_types::SymbolId::from_u32(rela.sym()).index();
         // Guard against `values.len()` (== `obj.symbols.len()` by construction).
-        // `merge_sym` was resliced to the same length above, so this one check
+        // `symbol_flags` was resliced to the same length above, so this one check
         // also dominates both indexed loads below.
         if sym_idx >= values.len() {
             bail!(
@@ -450,7 +449,7 @@ fn apply_relocations_arch<
         // value load and its deferred-value check on the merge-majority path.
         let (mut value, is_merge) =
             // SAFETY: the shared symbol-index guard above bounds all three tables.
-            unsafe { merge::symbol_value::<MERGE_FIRST>(obj, values, merge_sym, sym_idx)? };
+            unsafe { merge::symbol_value::<MERGE_FIRST>(obj, values, symbol_flags, sym_idx)? };
         let mut a = rela.r_addend;
         if !A64
             && !X86
@@ -480,18 +479,7 @@ fn apply_relocations_arch<
         }
         if value == 0
             && !is_merge
-            && (obj
-                .sym_real_section(sym_idx)
-                .and_then(|section| file_placements.get(section.index()))
-                .is_some_and(|p| p.out_sec == bald_layout_placement::DROPPED)
-                || (sym_idx >= obj.first_global && {
-                    let id = resolution.file_globals[job.section.file().index()]
-                        [sym_idx - obj.first_global];
-                    matches!(
-                        resolution.globals[id.index()].def,
-                        bald_resolve_types::Definition::DiscardedCommon { .. }
-                    )
-                }))
+            && symbol_flags[sym_idx] & bald_input_types::symbol_flags::DISCARDED != 0
         {
             if unallocated {
                 match bald_output_apply_routing::kept_twin(obj, layout, job, sym_idx) {
@@ -520,7 +508,7 @@ fn apply_relocations_arch<
         // merge sections identify their fragment via st_value and are
         // already mapped in the precomputed value table; gas preserves them
         // for exactly this reason.) The predicate is precomputed per symbol
-        // (`merge_sym`) so this common-case test is a single indexed load.
+        // (`symbol_flags`) so this common-case test is a single indexed load.
         if is_merge {
             // SAFETY: this context is fixed; sym_idx is bounded and is_merge proves its placement.
             let merged = unsafe { merge_state.resolve(job, obj, &merge_layout, sym_idx, a)? };

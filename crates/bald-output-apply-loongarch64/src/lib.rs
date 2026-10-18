@@ -199,7 +199,7 @@ pub fn apply_section<'link>(
     let relas = obj.relas_scratch(shndx)?;
     let relas = &*relas;
     let values = &layout.values[file.index()];
-    let merge_sym = &layout.merge_sym[file.index()];
+    let symbol_flags = &layout.symbol_flags[file.index()];
     let tp = layout.tp_addr;
     let dtp = layout.tls_vaddr;
     let dels = layout.deletions.section(job.section);
@@ -315,7 +315,10 @@ pub fn apply_section<'link>(
         if esym.sym_type() == STT_TLS && values[sym].get() == Some(0) && weak_undef() {
             continue;
         }
-        let (s, a) = if merge_sym.get(sym).copied().unwrap_or(false) {
+        let (s, a) = if symbol_flags
+            .get(sym)
+            .is_some_and(|flags| flags & bald_input_types::symbol_flags::MERGE != 0)
+        {
             (merged(sym, rela.r_addend)?, 0i64)
         } else {
             let Some(value) = values[sym].get() else {

@@ -396,13 +396,13 @@ pub fn assign_addresses<'link>(
         || build_file_symbols(&file_symbol_context),
     );
     let mut values = Vec::with_capacity(per_file.len());
-    let mut merge_sym = Vec::with_capacity(per_file.len());
+    let mut symbol_flags = Vec::with_capacity(per_file.len());
     let mut local_chunks: Vec<SymChunk<'link>> =
         Vec::with_capacity(if prep.emit_symtab { per_file.len() } else { 0 });
     let mut local_idxs = Vec::with_capacity(if prep.emit_symtab { per_file.len() } else { 0 });
     for file in per_file {
         values.push(file.values);
-        merge_sym.push(file.merge_flags);
+        symbol_flags.push(file.symbol_flags);
         if prep.emit_symtab {
             local_chunks.push(file.local_symbols);
             local_idxs.push(file.local_indices);
@@ -477,7 +477,7 @@ pub fn assign_addresses<'link>(
         global_origins,
         emit_relocs,
         values,
-        merge_sym,
+        symbol_flags,
         gp_addr: prep.gp_addr,
     })
 }

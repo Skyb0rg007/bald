@@ -58,7 +58,8 @@ pub fn key(l: RelocationLayout<'_, '_>, r: &Resolution<'_>, job: &Job) -> Option
             continue;
         };
         let symbol = obj.symbols.get(sym)?;
-        let is_merge = *l.merge_sym.get(file)?.get(sym)?;
+        let is_merge =
+            *l.symbol_flags.get(file)?.get(sym)? & bald_input_types::symbol_flags::MERGE != 0;
         let mut value = l.values.get(file)?.get(sym)?.get()?;
         if x86
             && !is_merge

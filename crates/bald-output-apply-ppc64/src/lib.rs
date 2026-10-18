@@ -201,10 +201,9 @@ impl Section<'_, '_> {
     /// fragment its addend selects.
     fn value_of(&self, rela: &Rela, sym: usize) -> Result<i64> {
         let file = self.job.section.file().index();
-        if self.layout.merge_sym[file]
+        if self.layout.symbol_flags[file]
             .get(sym)
-            .copied()
-            .unwrap_or(false)
+            .is_some_and(|flags| flags & bald_input_types::symbol_flags::MERGE != 0)
         {
             let shndx = SectionId::from_u32(self.obj.sym_shndx(sym));
             let placement = &self.layout.placements[file][shndx.index()];

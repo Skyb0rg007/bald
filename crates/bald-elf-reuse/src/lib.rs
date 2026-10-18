@@ -109,9 +109,11 @@ impl Reuse {
             })
             && !layout.x86_jump_flips.contains_key(&job.section)
             && header.sh_flags & SHF_ALLOC != 0
-            && relas
-                .iter()
-                .all(|r| layout.merge_sym[file].get(r.sym() as usize) == Some(&false));
+            && relas.iter().all(|r| {
+                layout.symbol_flags[file]
+                    .get(r.sym() as usize)
+                    .is_some_and(|flags| flags & bald_input_types::symbol_flags::MERGE == 0)
+            });
         key.word(u64::from(simple));
         if !simple {
             key.bytes(&state::key(layout, resolution, &scope));

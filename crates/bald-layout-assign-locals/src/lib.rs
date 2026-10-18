@@ -9,6 +9,7 @@ use bald_args_common::Temporaries;
 use bald_elf_abi::Sym;
 use bald_elf_types::{SHN_ABS, STT_GNU_IFUNC, STT_SECTION, STT_TLS, plain_binding};
 use bald_input_storage::LinkStorage;
+use bald_input_types::symbol_flags::{DISCARDED, MERGE};
 use bald_input_types::{
     FileId, FileRef, InputSectionId, InputSymbolId, SectionId, SymbolId, SymbolValue,
 };
@@ -25,14 +26,14 @@ use bald_resolve_types::Resolution;
 
 pub struct FileSymbols<'link> {
     pub values: &'link [SymbolValue],
-    pub merge_flags: &'link [bool],
+    pub symbol_flags: &'link [u8],
     pub local_symbols: &'link [(Sym, &'link [u8])],
     pub local_indices: &'link [u32],
 }
 
 const _: [(); std::mem::size_of::<(
     &'static [SymbolValue],
-    &'static [bool],
+    &'static [u8],
     &'static [(Sym, &'static [u8])],
     &'static [u32],
 )>()] = [(); std::mem::size_of::<FileSymbols<'static>>()];
@@ -143,7 +144,7 @@ fn visit_local<'a, 'link, const CURSOR: bool>(
     object: FileRef<'link>,
     index: usize,
     value_slot: &mut SymbolValue,
-    merge_slot: &mut MaybeUninit<bool>,
+    merge_slot: &mut MaybeUninit<u8>,
     ordinary_section: &mut SectionCursor<'a>,
 ) -> Option<(Sym, &'link [u8])> {
     let placements = &context.layout.sections.placements;
@@ -160,8 +161,12 @@ fn visit_local<'a, 'link, const CURSOR: bool>(
                 .map(|placement| (section_index, placement))
         });
     merge_slot.write(
-        symbol_type == STT_SECTION
-            && placed.is_some_and(|(_, placement)| placement.out_sec == MERGE_SEC),
+        (u8::from(
+            symbol_type == STT_SECTION
+                && placed.is_some_and(|(_, placement)| placement.out_sec == MERGE_SEC),
+        ) * MERGE)
+            | (u8::from(placed.is_some_and(|(_, placement)| placement.out_sec == DROPPED))
+                * DISCARDED),
     );
     let dropped = placed.is_some_and(|(_, placement)| {
         placement.out_sec == DROPPED || placement.out_sec == EH_FRAME_SEC
@@ -335,14 +340,14 @@ fn build_object_symbols<'a, 'link, const CURSOR: bool>(
         local_capacity
     };
     let split = !CURSOR && local_capacity >= 2 * SPLIT_LOCALS && rayon::current_num_threads() > 1;
-    let (values, merge_flags, mut local_symbols, mut local_indices) =
+    let (values, symbol_flags, mut local_symbols, mut local_indices) =
         context.storage.with_arena(|arena| {
             // SAFETY: both output records are smaller than each Sym in
             // the already-valid symbol table supplying this count.
             let values =
                 unsafe { arena.slice_zeroed_trusted_len::<SymbolValue>(object.symbols.len()) };
-            let merge_flags =
-                unsafe { arena.slice_uninit_trusted_len::<bool>(object.symbols.len()) };
+            let symbol_flags =
+                unsafe { arena.slice_uninit_trusted_len::<u8>(object.symbols.len()) };
             let local_symbols = if context.prep.emit_symtab && !context.discard_locals && !split {
                 arena.slice_uninit::<(Sym, &'link [u8])>(local_record_capacity)
             } else {
@@ -355,7 +360,7 @@ fn build_object_symbols<'a, 'link, const CURSOR: bool>(
             } else {
                 &mut []
             };
-            (values, merge_flags, local_symbols, local_indices)
+            (values, symbol_flags, local_symbols, local_indices)
         });
     let mut local_count = 0usize;
     let file_placements: &[Placement] = &placements[file_index][..];
@@ -371,14 +376,14 @@ fn build_object_symbols<'a, 'link, const CURSOR: bool>(
         // the records then concatenate in symbol order.
         let parts: Vec<Vec<(Sym, &'link [u8], u32)>> = values[..local_capacity]
             .par_chunks_mut(SPLIT_LOCALS)
-            .zip(merge_flags[..local_capacity].par_chunks_mut(SPLIT_LOCALS))
+            .zip(symbol_flags[..local_capacity].par_chunks_mut(SPLIT_LOCALS))
             .enumerate()
-            .map(|(part, (values, merge_flags))| {
+            .map(|(part, (values, symbol_flags))| {
                 let first = part * SPLIT_LOCALS;
                 let mut records = Vec::new();
                 let mut cursor = None;
                 (first..first + LOCAL_AHEAD).for_each(prefetch);
-                for (offset, (value, merge_flag)) in values.iter_mut().zip(merge_flags).enumerate()
+                for (offset, (value, merge_flag)) in values.iter_mut().zip(symbol_flags).enumerate()
                 {
                     let index = first + offset;
                     prefetch(index + LOCAL_AHEAD);
@@ -427,7 +432,7 @@ fn build_object_symbols<'a, 'link, const CURSOR: bool>(
                 object,
                 index,
                 &mut values[index],
-                &mut merge_flags[index],
+                &mut symbol_flags[index],
                 &mut ordinary_section,
             ) else {
                 continue;
@@ -492,12 +497,27 @@ fn build_object_symbols<'a, 'link, const CURSOR: bool>(
         } else {
             None
         };
-        merge_flags[index].write(
-            symbol_type == STT_SECTION
-                && placed.is_some_and(|(_, placement)| placement.out_sec == MERGE_SEC),
-        );
         let global_index = file_globals[global_offset];
-        values[index] = context.resolution.globals[global_index.index()].value;
+        let global = &context.resolution.globals[global_index.index()];
+        values[index] = global.value;
+        // Only zero values take the discarded-target arm. Match its original
+        // input-section test, including named globals and extended indices.
+        let discarded = global.value.get() == Some(0)
+            && (object
+                .sym_real_section(index)
+                .and_then(|section| placements[file_index].get(section.index()))
+                .is_some_and(|placement| placement.out_sec == DROPPED)
+                || matches!(
+                    global.def,
+                    bald_resolve_types::Definition::DiscardedCommon { .. }
+                ));
+        symbol_flags[index].write(
+            (u8::from(
+                symbol_type == STT_SECTION
+                    && placed.is_some_and(|(_, placement)| placement.out_sec == MERGE_SEC),
+            ) * MERGE)
+                | (u8::from(discarded) * DISCARDED),
+        );
     }
     // SAFETY: each slot below local_count was initialized exactly
     // once; the MaybeUninit suffix is never exposed.
@@ -509,12 +529,12 @@ fn build_object_symbols<'a, 'link, const CURSOR: bool>(
     };
     // SAFETY: the symbol loops initialize every flag slot exactly
     // once before any per-file table is exposed.
-    let merge_flags = unsafe {
-        std::slice::from_raw_parts(merge_flags.as_ptr().cast::<bool>(), merge_flags.len())
+    let symbol_flags = unsafe {
+        std::slice::from_raw_parts(symbol_flags.as_ptr().cast::<u8>(), symbol_flags.len())
     };
     FileSymbols {
         values,
-        merge_flags,
+        symbol_flags,
         local_symbols,
         local_indices: if context.prep.record_origins {
             &local_indices[..local_count]

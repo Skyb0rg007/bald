@@ -72,7 +72,7 @@ pub struct RelaxInputs<'a, 'link> {
     outsecs: &'a [OutputSection],
     placements: &'a [&'link mut [Placement]],
     values: &'a [&'link [SymbolValue]],
-    merge_sym: &'a [&'link [bool]],
+    symbol_flags: &'a [&'link [u8]],
     got: &'a GotTable,
     got_addr: u64,
     tp_addr: u64,
@@ -100,7 +100,7 @@ impl<'a, 'link> RelaxInputs<'a, 'link> {
             outsecs: &layout.sections.outsecs,
             placements: &layout.sections.placements,
             values: &layout.symbols.values,
-            merge_sym: &layout.symbols.merge_sym,
+            symbol_flags: &layout.symbols.symbol_flags,
             got: &layout.synthetic.got,
             got_addr: layout.synthetic.got_addr,
             tp_addr: layout.synthetic.tp_addr,
@@ -121,7 +121,7 @@ struct Section<'s, 'a, 'link> {
     file: FileId,
     obj: &'s FileRef<'link>,
     values: &'s [SymbolValue],
-    merge_sym: &'s [bool],
+    symbol_flags: &'s [u8],
 }
 
 impl Section<'_, '_, '_> {
@@ -151,7 +151,11 @@ impl Section<'_, '_, '_> {
     /// the layout finalizes after this plan.
     fn address(&self, sym: usize) -> Option<u64> {
         let s = self.obj.symbols.get(sym)?;
-        if self.merge_sym.get(sym).copied().unwrap_or(true) {
+        if self
+            .symbol_flags
+            .get(sym)
+            .is_none_or(|flags| flags & bald_input_types::symbol_flags::MERGE != 0)
+        {
             return None;
         }
         // A section symbol's offset into code moves as that code shrinks;
@@ -382,7 +386,7 @@ fn plan(inputs: RelaxInputs<'_, '_>) -> Result<Deletions> {
                 file,
                 obj,
                 values: inputs.values[fi],
-                merge_sym: inputs.merge_sym[fi],
+                symbol_flags: inputs.symbol_flags[fi],
             };
             let mut out = Vec::new();
             for (shndx, placement) in inputs.placements[fi].iter().enumerate() {

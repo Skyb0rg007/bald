@@ -103,7 +103,7 @@ fn file_far_targets(
     let got = &layout.synthetic.got.offsets;
     let mut far = Vec::new();
     let values = &layout.symbols.values[file];
-    let merge = &layout.symbols.merge_sym[file];
+    let merge = &layout.symbols.symbol_flags[file];
     let globals = &resolution.file_globals[file];
     for (shndx, placement) in layout.sections.placements[file].iter().enumerate() {
         if placement.out_sec == DROPPED
@@ -146,9 +146,11 @@ fn file_far_targets(
             );
             // A merge-section symbol's address is its fragment's, which this
             // walk does not look up: give it the slot.
-            let value = (!merge.get(sym).copied().unwrap_or(true))
-                .then(|| values.get(sym).and_then(|value| value.get()))
-                .flatten();
+            let value = (merge
+                .get(sym)
+                .is_some_and(|flags| flags & bald_input_types::symbol_flags::MERGE == 0))
+            .then(|| values.get(sym).and_then(|value| value.get()))
+            .flatten();
             let place = base.wrapping_add(rela.r_offset) as i64;
             let in_reach = if aarch64 {
                 // The scan relaxed exactly the loads whose target it gave

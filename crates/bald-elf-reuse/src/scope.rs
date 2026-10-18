@@ -104,7 +104,8 @@ impl Scope {
                 Some(f) => ((f.target_info >> 32) as usize, f.target_addend),
                 None => (rela.sym() as usize, rela.r_addend),
             };
-            if *l.merge_sym.get(file)?.get(symbol)? {
+            if *l.symbol_flags.get(file)?.get(symbol)? & bald_input_types::symbol_flags::MERGE != 0
+            {
                 // The applier resolves S+A through one current fragment. Other
                 // fragments may move without changing this transformation.
                 special.word(rela.r_offset);

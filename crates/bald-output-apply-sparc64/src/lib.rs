@@ -193,7 +193,7 @@ pub fn apply_section<'link>(
     let relas = obj.relas_scratch(shndx)?;
     let relas = &*relas;
     let values = &layout.values[file.index()];
-    let merge_sym = &layout.merge_sym[file.index()];
+    let symbol_flags = &layout.symbol_flags[file.index()];
     let s = Section {
         job,
         obj,
@@ -243,7 +243,10 @@ pub fn apply_section<'link>(
             continue;
         }
         let a = rela.r_addend;
-        let sa = if merge_sym.get(sym).copied().unwrap_or(false) {
+        let sa = if symbol_flags
+            .get(sym)
+            .is_some_and(|flags| flags & bald_input_types::symbol_flags::MERGE != 0)
+        {
             merged(sym, a)?
         } else {
             let Some(value) = values[sym].get() else {

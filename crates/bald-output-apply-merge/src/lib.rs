@@ -20,10 +20,10 @@ pub struct MergeLayout<'a, 'link> {
 /// loop variants with no runtime branch.
 ///
 /// # Safety
-/// `sym_idx` must index `obj.symbols`, `values`, and `merge_symbols`.
+/// `sym_idx` must index `obj.symbols`, `values`, and `symbol_flags`.
 /// ```compile_fail,E0133
 /// use bald_input_types::{ObjectFile, SymbolValue};
-/// fn unchecked(obj: &ObjectFile, values: &[SymbolValue], merge: &[bool]) {
+/// fn unchecked(obj: &ObjectFile, values: &[SymbolValue], merge: &[u8]) {
 ///     let _ = bald_output_apply_merge::symbol_value::<true>(obj, values, merge, usize::MAX);
 /// }
 /// ```
@@ -31,12 +31,14 @@ pub struct MergeLayout<'a, 'link> {
 pub unsafe fn symbol_value<const MERGE_FIRST: bool>(
     obj: &ObjectFile,
     values: &[SymbolValue],
-    merge_symbols: &[bool],
+    symbol_flags: &[u8],
     sym_idx: usize,
 ) -> Result<(u64, bool)> {
     let (value, is_merge) = if MERGE_FIRST {
         // SAFETY: the caller's shared symbol-index guard bounds both tables.
-        let is_merge = unsafe { *merge_symbols.get_unchecked(sym_idx) };
+        let is_merge = unsafe {
+            *symbol_flags.get_unchecked(sym_idx) & bald_input_types::symbol_flags::MERGE != 0
+        };
         let value = if is_merge {
             SymbolValue::ZERO
         } else {
@@ -48,7 +50,9 @@ pub unsafe fn symbol_value<const MERGE_FIRST: bool>(
         // SAFETY: the caller's shared symbol-index guard bounds both tables.
         let value = unsafe { *values.get_unchecked(sym_idx) };
         // SAFETY: the caller's shared symbol-index guard bounds both tables.
-        (value, unsafe { *merge_symbols.get_unchecked(sym_idx) })
+        (value, unsafe {
+            *symbol_flags.get_unchecked(sym_idx) & bald_input_types::symbol_flags::MERGE != 0
+        })
     };
     let Some(value) = value.get() else {
         anyhow::bail!(
