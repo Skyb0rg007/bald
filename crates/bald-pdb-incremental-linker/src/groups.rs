@@ -8,7 +8,10 @@ use std::collections::BTreeMap;
 type Key = (u16, Vec<u8>, u32);
 
 pub fn merge(records: &mut Vec<Vec<u8>>, groups: &[CoffGroup]) -> Result<()> {
-    if groups.is_empty() {
+    if groups.len() <= 16 {
+        for group in groups {
+            merge_group(records, group)?;
+        }
         return Ok(());
     }
     let mut index = BTreeMap::<Key, usize>::new();
@@ -88,6 +91,39 @@ pub fn merge(records: &mut Vec<Vec<u8>>, groups: &[CoffGroup]) -> Result<()> {
             merged.extend(added);
         }
         *records = merged;
+    }
+    Ok(())
+}
+
+fn merge_group(records: &mut Vec<Vec<u8>>, group: &CoffGroup) -> Result<()> {
+    let key = (group.name.as_slice(), group.characteristics);
+    let mut insert = None;
+    for (i, record) in records.iter_mut().enumerate() {
+        match kind(record) {
+            S_SECTION if u16_at(record, 4)? == group.section => insert = Some(i + 1),
+            S_COFFGROUP => {
+                let (section, name, characteristics, offset, size) = group_of(record)?;
+                if section != group.section {
+                    continue;
+                }
+                if (name, characteristics) == key {
+                    let start = offset.min(group.offset);
+                    let end = (offset + size).max(group.offset + group.size);
+                    put32(record, 12, start);
+                    put32(record, 4, end - start);
+                    return Ok(());
+                }
+                if (name, characteristics) < key {
+                    insert = Some(i + 1);
+                }
+            }
+            _ => {}
+        }
+    }
+    if let Some(at) = insert {
+        let mut record = Vec::new();
+        bald_pdb_linker::group_record(&mut record, group)?;
+        records.insert(at, record);
     }
     Ok(())
 }
