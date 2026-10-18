@@ -9,8 +9,7 @@ instead generates valid links and compares GNU ld with bald while composing
 Usage: uv run --script scripts/fuzz-symbol-options.py [seconds] [random-seed] [--bald PATH]
 """
 
-import hashlib
-import os
+
 from pathlib import Path
 import random
 import shutil
@@ -18,14 +17,7 @@ import sys
 import tempfile
 import time
 
-from fuzz_support import (
-    make_argument_parser,
-    make_assembler,
-    make_runner,
-    make_success_checker,
-    semantic_tools_available,
-    write_text as write,
-)
+from fuzz_support import make_argument_parser, make_assembler, make_runner, make_success_checker, make_case_runner, semantic_tools_available, write_text as write
 
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -83,6 +75,7 @@ _start:
 """,
     )
     assemble(fixtures, "alias-real", function("real_target", 31))
+    assemble(fixtures, "alias-shadow", function("chain_1", 11))
     assemble(
         fixtures,
         "absolute-main",
@@ -169,10 +162,12 @@ _start:
 .globl api
 .type api, @function
 api:
+  push %rbx
   call helper_a
   mov %eax, %ebx
   call helper_b
   add %ebx, %eax
+  pop %rbx
   ret
 .size api, .-api
 """,
@@ -204,7 +199,9 @@ int main(int argc, char **argv) {
 
 def link_pair(case, fixtures, bald, args, *, shared=False):
     output = "case.so" if shared else "program"
-    common = ["--build-id=none", "-o", output, *args]
+    # Assembly fixtures need no executable stack. Current glibc refuses to
+    # dlopen legacy objects that leave their stack requirement unspecified.
+    common = ["--build-id=none", "-z", "noexecstack", "-o", output, *args]
     write(case / "args.txt", " ".join(common) + "\n")
     reference = run(["ld", *common], cwd=fixtures)
     require_success(reference, "GNU ld link")
@@ -248,7 +245,8 @@ def compare_execution(case, gnu, candidate, expected=None):
 
 
 def fuzz_defsym_alias(case, fixtures, bald, rng):
-    depth = rng.randint(1, 6)
+    shadow = rng.random() < 0.5
+    depth = 1 if shadow else rng.randint(1, 6)
     assignments = [(f"chain_{i}", f"chain_{i + 1}") for i in range(depth)]
     assignments.append((f"chain_{depth}", "real_target"))
     # A --defsym expression does not itself pull its RHS from an archive in
@@ -261,9 +259,16 @@ def fuzz_defsym_alias(case, fixtures, bald, rng):
     # Section-valued GNU --defsym expressions are order-sensitive. List the
     # terminal target first so the generated program is executable; randomized
     # forward references are covered by the absolute-valued family below.
-    args.extend(
-        f"--defsym={left}={right}" for left, right in reversed(assignments)
-    )
+    if shadow:
+        # An input definition must not let an early alias capture a target
+        # which a later assignment replaces. Keep just one intermediate:
+        # GNU's section-valued forward evaluation does not converge longer
+        # chains reliably even when their input symbols already exist.
+        args.append("alias-shadow.o")
+        ordered = assignments
+    else:
+        ordered = reversed(assignments)
+    args.extend(f"--defsym={left}={right}" for left, right in ordered)
     gnu, candidate = link_pair(case, fixtures, bald, args)
     compare_execution(case, gnu, candidate, 31)
 
@@ -381,6 +386,8 @@ FUZZERS = (
 parse_args = make_argument_parser(DEFAULT_BALD, __doc__)
 
 
+run_case = make_case_runner(Finding, HarnessError)
+
 def main():
     budget, seed, bald = parse_args(sys.argv)
     if not semantic_tools_available("semantic symbol-option", bald, ("cc", "ar", "ld", "nm")):
@@ -401,21 +408,10 @@ def main():
             kind, fuzz = FUZZERS[cases % len(FUZZERS)]
             case = work / f"case-{cases:06d}"
             case.mkdir()
-            try:
-                fuzz(case, fixtures, bald, case_rng)
-            except HarnessError as exc:
-                target = failures / f"harness-{kind}-{case_seed}"
-                os.replace(case, target)
-                print(f"harness error at case {cases}, seed {case_seed}: {exc}", file=sys.stderr)
-                print(f"preserved at {target}", file=sys.stderr)
-                return 2
-            except Finding as exc:
-                digest = hashlib.sha1(str(exc).encode()).hexdigest()[:12]
-                target = failures / f"{kind}-{case_seed}-{digest}"
-                os.replace(case, target)
-                print(f"[{cases}] {kind} finding, seed {case_seed}: {exc}", file=sys.stderr)
-                print(f"preserved at {target}", file=sys.stderr)
-                return 1
+            status = run_case(case, failures, case_seed, cases,
+                              lambda: fuzz(case, fixtures, bald, case_rng), kind=kind)
+            if status:
+                return status
             counts[kind] += 1
             cases += 1
             shutil.rmtree(case)

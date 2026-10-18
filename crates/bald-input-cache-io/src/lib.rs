@@ -319,6 +319,12 @@ pub fn vanished(path: impl AsRef<std::path::Path>) -> bool {
     std::fs::metadata(path).is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
 }
 
+/// Read a size-checked identity for the bytes an input cache consumed.
+pub fn time_now(path: impl AsRef<std::path::Path>, size: u64) -> Option<NoteTime> {
+    let metadata = std::fs::metadata(path).ok()?;
+    (metadata.len() == size).then(|| note_time(&metadata))
+}
+
 #[cfg(test)]
 mod stable_read_tests {
     use super::{

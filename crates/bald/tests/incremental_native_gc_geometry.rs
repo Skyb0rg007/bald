@@ -1,15 +1,7 @@
 //! Whole reachability/folding plans survive unrelated native data geometry.
+use bald_test_support_incremental::{cache, checked};
 use std::path::Path;
 use std::process::Command;
-fn checked(cmd: &mut Command) -> String {
-    let output = cmd.env("DEBUGINFOD_URLS", "").output().unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    String::from_utf8(output.stderr).unwrap()
-}
 fn link(dir: &Path, pe: bool, fresh: bool) -> String {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_bald"));
     cmd.current_dir(dir)
@@ -43,14 +35,7 @@ fn link(dir: &Path, pe: bool, fresh: bool) -> String {
     }
     checked(
         cmd.args(["input.o", "-o", if fresh { "scratch/out" } else { "out" }])
-            .env(
-                "BALD_CACHE",
-                if fresh {
-                    "0".into()
-                } else {
-                    dir.join("cache").into_os_string()
-                },
-            ),
+            .env("BALD_CACHE", cache(dir, fresh)),
     )
 }
 fn run(triple: &str, pe: bool) {

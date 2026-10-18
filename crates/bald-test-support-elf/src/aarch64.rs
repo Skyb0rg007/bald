@@ -76,12 +76,7 @@ impl A {
 
 /// Disassembly of one function (label to the next blank line).
 pub fn objdump(exe: &Path, sym: &str) -> String {
-    let out = Command::new("llvm-objdump")
-        .arg("-d")
-        .arg(exe)
-        .output()
-        .unwrap();
-    let text = String::from_utf8_lossy(&out.stdout).into_owned();
+    let text = bald_test_support_base::elf_tools::objdump_text(exe);
     let Some(start) = text.find(&format!("<{sym}>:")) else {
         return String::new();
     };

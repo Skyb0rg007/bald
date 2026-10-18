@@ -6,11 +6,17 @@
 #![forbid(unsafe_code)]
 
 extern crate alloc;
+use alloc::string::String;
 use alloc::vec::Vec;
 
 #[inline]
+pub fn write_u64(out: &mut Vec<u8>, value: u64) {
+    out.extend_from_slice(&value.to_le_bytes());
+}
+
+#[inline]
 pub fn write_usize(out: &mut Vec<u8>, value: usize) {
-    out.extend_from_slice(&(value as u64).to_le_bytes());
+    write_u64(out, value as u64);
 }
 
 #[inline]
@@ -27,13 +33,19 @@ impl<'a> Cursor<'a> {
     }
 
     #[inline]
-    fn take(&mut self, size: usize) -> Option<&'a [u8]> {
+    pub fn take(&mut self, size: usize) -> Option<&'a [u8]> {
         self.0.take(size)
     }
 
     #[inline]
     pub fn num(&mut self) -> Option<usize> {
-        usize::try_from(self.0.read_u64_le()?).ok()
+        usize::try_from(self.word()?).ok()
+    }
+
+    /// Read a full-width value independently of the host's pointer width.
+    #[inline]
+    pub fn word(&mut self) -> Option<u64> {
+        self.0.read_u64_le()
     }
 
     /// Reads a record count, rejecting counts the remaining bytes cannot hold
@@ -42,6 +54,22 @@ impl<'a> Cursor<'a> {
     pub fn count(&mut self, min_record_len: usize) -> Option<usize> {
         let n = self.num()?;
         (n <= self.remaining_len() / min_record_len).then_some(n)
+    }
+
+    /// Decode a counted collection after bounding its allocation by the
+    /// remaining input. Each record must use at least `min_record_len` bytes.
+    #[inline]
+    pub fn list<T>(
+        &mut self,
+        min_record_len: usize,
+        mut read: impl FnMut(&mut Self) -> Option<T>,
+    ) -> Option<Vec<T>> {
+        let count = self.count(min_record_len)?;
+        let mut records = Vec::with_capacity(count);
+        for _ in 0..count {
+            records.push(read(self)?);
+        }
+        Some(records)
     }
 
     /// Reads a boolean stored as a count of exactly 0 or 1.
@@ -57,23 +85,26 @@ impl<'a> Cursor<'a> {
     /// Reads a counted list of `(start, end)` pairs, each ordered and ending
     /// at or before `limit`.
     pub fn ranges(&mut self, limit: usize) -> Option<Vec<(usize, usize)>> {
-        let n = self.count(16)?;
-        let mut ranges = Vec::with_capacity(n);
-        for _ in 0..n {
-            let start = self.num()?;
-            let end = self.num()?;
+        self.list(16, |c| {
+            let start = c.num()?;
+            let end = c.num()?;
             if start > end || end > limit {
                 return None;
             }
-            ranges.push((start, end));
-        }
-        Some(ranges)
+            Some((start, end))
+        })
     }
 
     #[inline]
     pub fn blob(&mut self) -> Option<&'a [u8]> {
         let size = self.num()?;
         self.take(size)
+    }
+
+    /// Read a counted UTF-8 string, allocating only after validation.
+    #[inline]
+    pub fn string(&mut self) -> Option<String> {
+        Some(core::str::from_utf8(self.blob()?).ok()?.into())
     }
 
     #[inline]
@@ -100,6 +131,48 @@ impl<'a> Cursor<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn counted_records_preserve_full_width_values_and_reject_bad_counts() {
+        let mut bytes = Vec::new();
+        write_usize(&mut bytes, 2);
+        write_u64(&mut bytes, 0);
+        write_u64(&mut bytes, u64::MAX);
+        let mut cursor = Cursor::new(&bytes);
+        assert_eq!(cursor.list(8, Cursor::word), Some(Vec::from([0, u64::MAX])));
+        assert!(cursor.is_done());
+        for count in [3, u64::MAX] {
+            bytes[..8].copy_from_slice(&count.to_le_bytes());
+            let mut called = false;
+            assert_eq!(
+                Cursor::new(&bytes).list(8, |_| {
+                    called = true;
+                    Some(0u64)
+                }),
+                None
+            );
+            assert!(!called);
+        }
+        bytes[..8].copy_from_slice(&2u64.to_le_bytes());
+        assert_eq!(
+            Cursor::new(&bytes).list(8, |c| u32::try_from(c.word()?).ok()),
+            None
+        );
+    }
+
+    #[test]
+    fn strings_validate_utf8_and_lengths() {
+        let mut bytes = Vec::new();
+        write_blob(&mut bytes, "résumé".as_bytes());
+        write_blob(&mut bytes, b"");
+        write_blob(&mut bytes, &[0xff]);
+        let mut cursor = Cursor::new(&bytes);
+        assert_eq!(cursor.string().as_deref(), Some("résumé"));
+        assert_eq!(cursor.string().as_deref(), Some(""));
+        assert_eq!(cursor.string(), None);
+        assert!(cursor.is_done());
+        assert_eq!(Cursor::new(&u64::MAX.to_le_bytes()).string(), None);
+    }
 
     #[test]
     fn wire_bytes_and_borrowed_reads_remain_compatible() {

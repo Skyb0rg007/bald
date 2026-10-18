@@ -1127,21 +1127,7 @@ fn lto_archives_supply_executable_entry_points_only_when_needed() {
     for mode in ["full", "thin"] {
         for entry in ["main", "start", "_start"] {
             let t = Md::new();
-            let compile = |name: &str, source: &str| {
-                let src = t.path(&format!("{name}.c"));
-                let obj = t.path(&format!("{name}.o"));
-                std::fs::write(&src, source).unwrap();
-                let out = Command::new("xcrun")
-                    .args(["clang", "-O1", "-c"])
-                    .arg(format!("-flto={mode}"))
-                    .arg(&src)
-                    .arg("-o")
-                    .arg(&obj)
-                    .output()
-                    .unwrap();
-                assert!(out.status.success(), "{out:?}");
-                obj
-            };
+            let compile = |name: &str, source: &str| compile_xcrun(&t, name, source, mode);
             let symbol = entry.trim_start_matches('_');
             let root = compile(
                 "entry",
@@ -1237,21 +1223,7 @@ fn lto_archive_metadata_keeps_dylib_exports_and_lazy_members() {
         ("thin", "full"),
     ] {
         let t = Md::new();
-        let compile = |name: &str, source: &str, mode: &str| {
-            let src = t.path(&format!("{name}.c"));
-            let obj = t.path(&format!("{name}.o"));
-            std::fs::write(&src, source).unwrap();
-            let out = Command::new("xcrun")
-                .args(["clang", "-O1", "-c"])
-                .arg(format!("-flto={mode}"))
-                .arg(&src)
-                .arg("-o")
-                .arg(&obj)
-                .output()
-                .unwrap();
-            assert!(out.status.success(), "{out:?}");
-            obj
-        };
+        let compile = |name: &str, source: &str, mode: &str| compile_xcrun(&t, name, source, mode);
         let root = compile(
             "root",
             "int helper(void); int result(void){return helper();} int library_only(void){return 23;}",
@@ -1310,4 +1282,20 @@ fn lto_archive_metadata_keeps_dylib_exports_and_lazy_members() {
         assert!(out.status.success(), "{out:?}");
         assert_eq!(Command::new(exe).status().unwrap().code(), Some(84));
     }
+}
+
+fn compile_xcrun(t: &Md, name: &str, source: &str, mode: &str) -> std::path::PathBuf {
+    let src = t.path(&format!("{name}.c"));
+    let obj = t.path(&format!("{name}.o"));
+    std::fs::write(&src, source).unwrap();
+    let out = Command::new("xcrun")
+        .args(["clang", "-O1", "-c"])
+        .arg(format!("-flto={mode}"))
+        .arg(&src)
+        .arg("-o")
+        .arg(&obj)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    obj
 }

@@ -276,38 +276,7 @@ fn erratum_843419_stubs_follow_their_section_beyond_branch_reach() {
     // With the branch range narrowed below the code size (test-only knob),
     // the stub cannot wait for the end of .text: it follows .text.a, and
     // the branch across the rest of .text needs a veneer.
-    let src = r#"
-    .section .text.a, "ax", %progbits
-    .balign 4096
-    .globl _start
-    .type _start, %function
-_start:
-    mov x0, #0
-    b 1f
-    .org 0xff8
-1:  adrp x1, value
-    ldr x2, [sp]
-    .globl site
-site:
-    ldr x3, [x1, :lo12:value]
-    add x0, x0, x3
-    b far
-
-    .section .text.b, "ax", %progbits
-    .balign 4
-    .globl far
-far:
-    b 1f
-    .org 0x6000
-1:  add x0, x0, #2
-    mov x8, #93
-    svc #0
-
-    .data
-    .balign 8
-    .globl value
-value: .quad 40
-"#;
+    let src = ERRATUM_REACH;
     let t = A::new();
     let o = assemble(&t, "reach.s", src);
     let fixed = link(
@@ -457,38 +426,7 @@ fn erratum_843419_stubs_between_scripted_inputs_keep_their_room() {
         eprintln!("skipping: tools unavailable");
         return;
     }
-    let src = r#"
-    .section .text.a, "ax", %progbits
-    .balign 4096
-    .globl _start
-    .type _start, %function
-_start:
-    mov x0, #0
-    b 1f
-    .org 0xff8
-1:  adrp x1, value
-    ldr x2, [sp]
-    .globl site
-site:
-    ldr x3, [x1, :lo12:value]
-    add x0, x0, x3
-    b far
-
-    .section .text.b, "ax", %progbits
-    .balign 4
-    .globl far
-far:
-    b 1f
-    .org 0x6000
-1:  add x0, x0, #2
-    mov x8, #93
-    svc #0
-
-    .data
-    .balign 8
-    .globl value
-value: .quad 40
-"#;
+    let src = ERRATUM_REACH;
     let t = A::new();
     let o = assemble(&t, "reach.s", src);
     let script = t.path("reach.ld");
@@ -749,3 +687,36 @@ value: .quad 40
         }
     }
 }
+
+const ERRATUM_REACH: &str = r#"
+    .section .text.a, "ax", %progbits
+    .balign 4096
+    .globl _start
+    .type _start, %function
+_start:
+    mov x0, #0
+    b 1f
+    .org 0xff8
+1:  adrp x1, value
+    ldr x2, [sp]
+    .globl site
+site:
+    ldr x3, [x1, :lo12:value]
+    add x0, x0, x3
+    b far
+
+    .section .text.b, "ax", %progbits
+    .balign 4
+    .globl far
+far:
+    b 1f
+    .org 0x6000
+1:  add x0, x0, #2
+    mov x8, #93
+    svc #0
+
+    .data
+    .balign 8
+    .globl value
+value: .quad 40
+"#;

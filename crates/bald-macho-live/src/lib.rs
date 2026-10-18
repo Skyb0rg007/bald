@@ -2,12 +2,12 @@
 mod graph;
 mod incremental;
 mod roots;
-mod unwind;
 use bald_macho_ids::AtomId;
 use bald_macho_input::MachoObject;
 use bald_macho_live_state::LiveSections;
 use bald_macho_live_state::index::names as index_names;
 use bald_macho_names::{NameTable, ObjectNames};
+use bald_macho_unwind_graph as unwind;
 use bald_ragged_table::RaggedTable;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 pub fn compute(
@@ -199,5 +199,4 @@ fn reachable(
     }
 }
 #[cfg(test)]
-#[path = "../tests/unit/live.rs"]
 mod tests;

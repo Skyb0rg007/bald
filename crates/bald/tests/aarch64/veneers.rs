@@ -418,15 +418,7 @@ fn shared_branch_veneers_keep_plt_addends() {
             .output()
             .unwrap();
         assert!(out.status.success(), "{instruction}: {out:?}");
-        let sections = readelf_stdout(&["-SW"], &image);
-        let plt = sections
-            .lines()
-            .find_map(|line| {
-                let fields: Vec<_> = line.split_whitespace().collect();
-                let name = fields.iter().position(|field| *field == ".plt")?;
-                Some(u64::from_str_radix(fields[name + 2], 16).unwrap())
-            })
-            .expect("PLT");
+        let plt = bald_test_support_elf::elf_metadata::section_address(&image, ".plt");
         let targets = veneers(&image);
         assert!(
             targets.values().any(|&target| target == plt + 36),

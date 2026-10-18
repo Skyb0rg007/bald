@@ -127,3 +127,12 @@ pub fn read_at_va(exe: &Path, va: u64, len: usize) -> Vec<u8> {
     }
     panic!("va {va:#x} not in any PROGBITS section");
 }
+
+pub fn objdump_text(exe: &std::path::Path) -> String {
+    let output = std::process::Command::new("llvm-objdump")
+        .arg("-d")
+        .arg(exe)
+        .output()
+        .unwrap();
+    String::from_utf8_lossy(&output.stdout).into_owned()
+}

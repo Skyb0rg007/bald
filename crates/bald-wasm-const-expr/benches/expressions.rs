@@ -1,5 +1,4 @@
-#[path = "../tests/support/mod.rs"]
-mod previous;
+use bald_test_support_wasm_const_expr as previous;
 use bald_wasm_binary::binary::Reader;
 use bald_wasm_const_expr as current;
 use std::{hint::black_box, time::Instant};

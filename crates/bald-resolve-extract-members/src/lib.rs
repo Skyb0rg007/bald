@@ -180,7 +180,6 @@ fn resolve_eagerly<'r, 'link, 'table, T: ExtractionInput<'link>>(
 }
 
 #[cfg(test)]
-#[path = "../tests/support/members.rs"]
 mod tests;
 
 pub mod symbols;

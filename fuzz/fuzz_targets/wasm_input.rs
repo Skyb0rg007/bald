@@ -64,13 +64,7 @@ fn gc_seed() -> Vec<u8> {
     let mut code = vec![1];
     blob(&mut code, &body);
     section(&mut wasm, 10, &code);
-    let mut symbols = vec![1, 0, 0, 0];
-    blob(&mut symbols, b"result");
-    let mut linking = Vec::new();
-    blob(&mut linking, b"linking");
-    linking.extend([2, 8]);
-    blob(&mut linking, &symbols);
-    section(&mut wasm, 0, &linking);
+    linking_result(&mut wasm);
     let mut reloc = Vec::new();
     blob(&mut reloc, b"reloc.CODE");
     reloc.extend([2, 3, 6, 4, 0, 6, 11, 0, 6, 18, 0]);
@@ -95,13 +89,7 @@ fn passive_gc_seed() -> Vec<u8> {
     blob(&mut code, &body);
     section(&mut wasm, 10, &code);
     section(&mut wasm, 11, &[1, 1, 4, 42, 0, 0, 0]);
-    let mut symbols = vec![1, 0, 0, 0];
-    blob(&mut symbols, b"result");
-    let mut linking = Vec::new();
-    blob(&mut linking, b"linking");
-    linking.extend([2, 8]);
-    blob(&mut linking, &symbols);
-    section(&mut wasm, 0, &linking);
+    linking_result(&mut wasm);
     let mut reloc = Vec::new();
     blob(&mut reloc, b"reloc.CODE");
     reloc.extend([3, 2, 6, first, 0, 6, second, 0]);
@@ -169,3 +157,13 @@ fuzz_target!(|data: &[u8]| {
         bald_wasm::fuzz_input(&structured);
     }
 });
+
+fn linking_result(wasm: &mut Vec<u8>) {
+    let mut symbols = vec![1, 0, 0, 0];
+    blob(&mut symbols, b"result");
+    let mut linking = Vec::new();
+    blob(&mut linking, b"linking");
+    linking.extend([2, 8]);
+    blob(&mut linking, &symbols);
+    section(wasm, 0, &linking);
+}

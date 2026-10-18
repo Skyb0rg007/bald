@@ -176,5 +176,4 @@ impl Drop for State {
 }
 
 #[cfg(test)]
-#[path = "../tests/support/staging.rs"]
 mod tests;

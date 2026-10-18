@@ -1,4 +1,6 @@
 use bald_symbol_pattern::Pattern;
+use bald_symbol_pattern::set::StarSet;
+use std::sync::OnceLock;
 
 /// Negative filter for anchored wildcard prefixes. Hash collisions only
 /// request the original matcher; they never decide whether a name matches.
@@ -8,11 +10,14 @@ pub(super) struct Wildcards {
     short: [u64; 4],
     other: bool,
     star: bool,
+    can_pack: bool,
+    star_set: OnceLock<Option<StarSet>>,
 }
 
 impl Wildcards {
     pub(super) fn new(patterns: &[Pattern]) -> Self {
         let mut filter = Self::default();
+        let mut star_globs = 0;
         for pattern in patterns {
             match pattern {
                 Pattern::Exact(_) => {}
@@ -25,15 +30,31 @@ impl Wildcards {
                     [first] => filter.short[*first as usize / 64] |= 1 << (*first % 64),
                     [] => filter.other = true,
                 },
-                Pattern::Suffix(_) | Pattern::StarGlob(_) | Pattern::Glob(_) => {
+                Pattern::StarGlob(_) => {
+                    star_globs += 1;
+                    filter.other = true;
+                }
+                Pattern::Suffix(_) | Pattern::Glob(_) => {
                     filter.other = true;
                 }
             }
         }
+        filter.can_pack = star_globs >= 8;
         filter
     }
 
-    pub(super) fn matches(&self, patterns: &[Pattern], name: &[u8]) -> (bool, bool) {
+    pub(super) fn matches(
+        &self,
+        patterns: &[Pattern],
+        name: &[u8],
+        accelerate: bool,
+    ) -> (bool, bool) {
+        if accelerate
+            && self.can_pack
+            && let Some(set) = self.star_set.get_or_init(|| StarSet::new(patterns))
+        {
+            return (set.matches(name), self.star);
+        }
         let possible = self.other
             || name
                 .first()
@@ -57,5 +78,4 @@ fn pair(first: u8, second: u8) -> usize {
 }
 
 #[cfg(test)]
-#[path = "../tests/support/filter.rs"]
 mod tests;

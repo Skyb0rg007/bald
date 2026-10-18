@@ -47,12 +47,7 @@ def run_one(linker, wl, tag):
         return run_rg(linker, tag)
     cwd, args, needs_entry, verify = WORKLOADS[wl]
     out = f"{OUTD}/{wl}.{linker}.{tag}"
-    cmd = list(LINKERS[linker])
-    if needs_entry and linker != "bald":
-        cmd += ["-e", "_start"]
-    # -o goes LAST: the W6/W8 response files carry their own `-o mold`, and the
-    # last -o wins. (Putting ours first silently relinked mold's build tree.)
-    cmd += args + ["-o", out]
+    cmd = bench_corpus.workload_command(LINKERS, linker, args, needs_entry, out)
     env = bench_env.cold_link_environment()
     ms, returncode, drained, _ = bench_exec.run(
         cmd, cwd=cwd, environment=env

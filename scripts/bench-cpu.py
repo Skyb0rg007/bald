@@ -44,38 +44,10 @@ WORKLOADS = bench_corpus.workloads(bench_corpus.BENCH, bench_corpus.MOLD_BUILD)
 
 def fork_exec(cmd, cwd, env, cg):
     """Exec after a ready/go barrier; charge CPU from the same boundary as wall."""
-    ready_r, ready_w = os.pipe()
-    go_r, go_w = os.pipe()
-    pid = os.fork()
-    if pid == 0:
-        try:
-            os.close(ready_r)
-            os.close(go_w)
-            with open(os.path.join(cg, "cgroup.procs"), "w") as target:
-                target.write(str(os.getpid()))
-            devnull = os.open(os.devnull, os.O_WRONLY)
-            os.dup2(devnull, 1)
-            os.dup2(devnull, 2)
-            if devnull > 2:
-                os.close(devnull)
-            os.chdir(cwd)
-            os.write(ready_w, b"R")
-            os.close(ready_w)
-            if os.read(go_r, 1) != b"G":
-                os._exit(126)
-            os.close(go_r)
-            os.execvpe(cmd[0], cmd, env)
-        except BaseException:
-            os._exit(127)
-
-    os.close(ready_w)
-    os.close(go_r)
-    ready = os.read(ready_r, 1)
-    os.close(ready_r)
-    if ready != b"R":
-        os.close(go_w)
-        _, status = os.waitpid(pid, 0)
-        return os.waitstatus_to_exitcode(status), 0.0, 0.0, False, 0, 0, 0
+    try:
+        pid, go_w = bench_exec.blocked_linker(cmd, cwd, env, cg)
+    except bench_exec.LauncherError as error:
+        return error.exit_code, 0.0, 0.0, False, 0, 0, 0
     # The user/system split matters as much as the total: kernel time is page
     # faults, mmap/munmap and futex/yield, none of which an instruction count
     # shows.
@@ -96,15 +68,7 @@ def run_one(cg, linker, wl, tag):
     cwd, args, needs_entry, expected = WORKLOADS[wl]
     out = f"{OUTD}/{wl}.{linker}.{tag}"
     bench_exec.remove_output(out)
-    base, _, threads = linker.partition("@")
-    cmd = list(LINKERS[base])
-    if threads:
-        # Wild spells it --thread-count; Bald accepts --threads.
-        option = "thread-count" if base == "wild" else "threads"
-        cmd.append(f"--{option}={threads}")
-    if needs_entry and base != "bald":
-        cmd += ["-e", "_start"]
-    cmd += args + ["-o", out]
+    cmd = bench_corpus.workload_command(LINKERS, linker, args, needs_entry, out)
 
     environment = bench_env.cold_link_environment()
     rc, wall, completion, drained, total, user, system = fork_exec(

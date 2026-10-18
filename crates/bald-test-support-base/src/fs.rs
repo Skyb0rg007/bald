@@ -12,3 +12,10 @@ pub fn make_file_link(original: impl AsRef<Path>, link: impl AsRef<Path>) -> std
         std::fs::hard_link(original, link)
     }
 }
+
+pub fn write_if_changed(path: &std::path::Path, text: &str) -> std::io::Result<()> {
+    if std::fs::read_to_string(path).ok().as_deref() != Some(text) {
+        std::fs::write(path, text)?;
+    }
+    Ok(())
+}

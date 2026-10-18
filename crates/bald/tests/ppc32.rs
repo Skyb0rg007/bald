@@ -48,20 +48,16 @@ fn relocations(t: &Cross, name: &str) -> Vec<String> {
 /// A shared object's non-local dynamic symbols as sorted (type, binding,
 /// name) triples.
 fn dynamic_symbols(t: &Cross, name: &str) -> Vec<String> {
-    let mut out: Vec<String> = t
-        .readelf(&["--dyn-syms"], name)
-        .lines()
-        .filter_map(|line| {
-            let w: Vec<&str> = line.split_whitespace().collect();
-            (w.len() >= 8 && w[0].ends_with(':') && w[4] != "LOCAL").then(|| {
-                let name = w[7].replace("__tls_get_addr_opt@GLIBC_2.22", "__tls_get_addr");
-                let name = name.split('@').next().unwrap_or("").to_string();
-                format!("{} {} {name}", w[3], w[4])
-            })
-        })
-        .collect();
-    out.sort();
-    out
+    bald_test_support_elf::elf_metadata::dynamic_symbols(
+        &t.readelf(&["--dyn-syms"], name),
+        |name| {
+            name.replace("__tls_get_addr_opt@GLIBC_2.22", "__tls_get_addr")
+                .split('@')
+                .next()
+                .unwrap_or("")
+                .to_string()
+        },
+    )
 }
 
 fn hello() -> String {
@@ -210,11 +206,7 @@ fn every_tls_model_links_statically_dynamically_and_in_a_library() {
     let Some(t) = setup() else {
         return;
     };
-    t.write("tls.c", TLS);
-    t.write("main.c", TLS_MAIN);
-    t.write("def.c", "__thread int ext = 1000;\n");
-    t.cc(&["-O2", "-fPIE", "-c", "main.c", "def.c"]);
-    t.cc(&["-fPIC", "-shared", "def.c", "-o", "libdef.so"]);
+    bald_test_support_elf::cross_cases::prepare_tls(&t, TLS, TLS_MAIN);
     for model in [
         "global-dynamic",
         "local-dynamic",

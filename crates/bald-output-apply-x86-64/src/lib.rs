@@ -23,7 +23,7 @@ use bald_input_types::{GlobalId, InputSymbolId, ObjectFile};
 use bald_layout_merge_types::OutputSection;
 use bald_layout_types::GotEntry;
 use bald_output_apply_types::{DynamicLayout, Job, RelocationLayout};
-use bald_output_apply_util::reloc_width;
+use bald_output_apply_util::field_fits;
 use bald_reloc::got_target;
 use bald_resolve_types::Resolution;
 
@@ -189,17 +189,6 @@ pub fn apply(dst: &mut [u8], input: ApplyInput<'_, '_>) -> Result<bool> {
     };
     Ok(consumed_tls_call)
 }
-
-#[inline(always)]
-fn field_fits(dst: &[u8], off: usize, rtype: u32) -> bool {
-    // A slice's length is at most isize::MAX. Once off is bounded by it,
-    // adding either write width cannot wrap; retain the hot loop's additions.
-    off <= dst.len() && (off + 8 <= dst.len() || off + reloc_width(rtype) <= dst.len())
-}
-
-#[cfg(test)]
-#[path = "../tests/support/bounds.rs"]
-mod bounds;
 
 #[inline(always)]
 fn apply_basic(dst: &mut [u8], input: ApplyInput<'_, '_>, kind: basic::Kind) -> Result<bool> {

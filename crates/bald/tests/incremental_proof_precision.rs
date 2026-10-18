@@ -1,71 +1,9 @@
 //! Reuse must follow the dependencies of a phase or relocation form.
-use std::path::Path;
+use bald_test_support_incremental::{
+    checked, compile, fixture, fresh_equal, hits, link, relocated,
+};
 use std::process::Command;
 
-fn checked(command: &mut Command) -> String {
-    let output = command.env("DEBUGINFOD_URLS", "").output().unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    String::from_utf8(output.stderr).unwrap()
-}
-fn compile(dir: &Path, triple: &str, name: &str, source: &str, c: bool) {
-    let input = format!("{name}.{}", if c { "c" } else { "s" });
-    std::fs::write(dir.join(&input), source).unwrap();
-    checked(Command::new("clang").current_dir(dir).args([
-        "-target",
-        triple,
-        "-O1",
-        "-ffreestanding",
-        "-fno-stack-protector",
-        "-c",
-        &input,
-        "-o",
-        &format!("{name}.o"),
-    ]));
-}
-fn link(dir: &Path, args: &[&str], fresh: bool) -> String {
-    checked(
-        Command::new(env!("CARGO_BIN_EXE_bald"))
-            .current_dir(dir)
-            .args(args)
-            .args(["-o", if fresh { "scratch/out" } else { "out" }])
-            .env(
-                "BALD_CACHE",
-                if fresh {
-                    "0".into()
-                } else {
-                    dir.join("cache").into_os_string()
-                },
-            ),
-    )
-}
-fn fresh_equal(dir: &Path, args: &[&str]) {
-    link(dir, args, true);
-    assert_eq!(
-        std::fs::read(dir.join("out")).unwrap(),
-        std::fs::read(dir.join("scratch/out")).unwrap()
-    );
-}
-fn hits(log: &str, phase: &str) -> usize {
-    log.lines()
-        .filter_map(|l| l.split(&format!("incremental {phase}: reused ")).nth(1))
-        .filter_map(|v| v.split_whitespace().next()?.parse::<usize>().ok())
-        .sum()
-}
-fn relocated(log: &str) -> usize {
-    log.lines()
-        .filter_map(|l| l.split(" bytes; ").nth(1))
-        .filter_map(|v| v.split_whitespace().next()?.parse::<usize>().ok())
-        .sum()
-}
-fn fixture() -> tempfile::TempDir {
-    let temp = tempfile::tempdir().unwrap();
-    std::fs::create_dir(temp.path().join("scratch")).unwrap();
-    temp
-}
 #[test]
 fn wasm_archive_selection_uses_metadata_and_current_native_bodies() {
     let temp = fixture();

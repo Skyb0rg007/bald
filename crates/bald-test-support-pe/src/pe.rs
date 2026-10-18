@@ -221,6 +221,16 @@ impl P {
     pub fn path(&self, n: &str) -> PathBuf {
         self.dir.path().join(n)
     }
+    pub fn assemble(&self, name: &str, triple: &str, source: &str) -> PathBuf {
+        let path = self.path(&format!("{name}.s"));
+        std::fs::write(&path, source).unwrap();
+        let object = self.path(&format!("{name}.obj"));
+        run(Command::new("llvm-mc")
+            .args(["-triple", triple, "-filetype=obj", "-o"])
+            .arg(&object)
+            .arg(&path));
+        object
+    }
     pub fn cc(&self, name: &str, src: &str) -> PathBuf {
         self.cc_target("x86_64-pc-windows-msvc", name, src)
     }
@@ -743,4 +753,43 @@ int main(int argc,char **argv) {{
             .code()
             .unwrap_or_else(|| panic!("native PE payload failed: {output:?}")),
     )
+}
+
+pub fn export_rva(image: &Path, name: &str) -> u64 {
+    readobj(&["--coff-exports"], image)
+        .split("Export {")
+        .skip(1)
+        .find(|block| {
+            block
+                .lines()
+                .any(|line| line.trim() == format!("Name: {name}"))
+        })
+        .unwrap()
+        .lines()
+        .find_map(|line| line.trim().strip_prefix("RVA: 0x"))
+        .map(|rva| u64::from_str_radix(rva, 16).unwrap())
+        .unwrap()
+}
+
+/// `gcc`'s own link line for `args` in `dir`, with bald as the linker.
+pub fn gcc_bald_command(gcc: &str, dir: &Path, args: &[&str]) -> Command {
+    let out = Command::new(gcc)
+        .current_dir(dir)
+        .arg("-###")
+        .args(args)
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&out.stderr);
+    let line = text
+        .lines()
+        .find(|l| l.contains("collect2"))
+        .expect("gcc -### shows the link line");
+    let words: Vec<&str> = line
+        .split_whitespace()
+        .map(|w| w.trim_matches('"'))
+        .filter(|w| !w.starts_with("-plugin") && !w.ends_with("liblto_plugin.so"))
+        .collect();
+    let mut command = Command::new(bald_test_support_base::bald_executable());
+    command.current_dir(dir).args(&words[1..]);
+    command
 }

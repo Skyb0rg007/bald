@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+anyhow.workspace = true
 bald-input-origin = { path = "../bald-input-origin" }
 bald-layout-types = { path = "../bald-layout-types" }
 bald-layout-script-types = { path = "../bald-layout-script-types" }

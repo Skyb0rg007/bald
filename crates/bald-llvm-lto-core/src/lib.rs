@@ -1,3 +1,4 @@
+pub mod cache;
 pub mod runtime;
 use anyhow::{bail, Result};
 use bald_dynamic_library::library::DynamicLibrary;

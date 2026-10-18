@@ -1,0 +1,60 @@
+use super::*;
+use bald_cache_metadata_types::BuildIdKind;
+
+#[test]
+fn output_symbol_tables_represent_each_table_independently() {
+    let output = OutputMetadata::default();
+    let finished = AtomicBool::new(false);
+    output.record_dynsym(&finished, 0x2400).unwrap();
+    assert_eq!(
+        output.snapshot().symbol_tables(),
+        OutputSymbolTables {
+            symtab_offset: None,
+            dynsym_offset: Some(0x2400),
+        }
+    );
+
+    output.record_symtab(&finished, 0x4800).unwrap();
+    assert_eq!(
+        output.snapshot().symbol_tables(),
+        OutputSymbolTables {
+            symtab_offset: Some(0x4800),
+            dynsym_offset: Some(0x2400),
+        }
+    );
+}
+
+#[test]
+fn build_id_is_absent_until_published_as_one_record() {
+    let output = OutputMetadata::default();
+    let finished = AtomicBool::new(false);
+    assert_eq!(output.snapshot().build_id(), None);
+    let record = BuildIdRecord::new(0x120, 20, BuildIdKind::Hash);
+    output.record_build_id(&finished, record).unwrap();
+    assert_eq!(output.snapshot().build_id(), Some(record));
+}
+
+#[test]
+fn output_metadata_rejects_a_second_publication() {
+    let output = OutputMetadata::default();
+    let finished = AtomicBool::new(false);
+    output
+        .record_build_id(&finished, BuildIdRecord::new(0x120, 20, BuildIdKind::Hash))
+        .unwrap();
+    assert_eq!(
+        output.record_build_id(&finished, BuildIdRecord::new(0x220, 16, BuildIdKind::Hex),),
+        Err(CacheInvariantError::DuplicateOutputMetadata(
+            OutputMetadataKind::BuildId
+        ))
+    );
+}
+
+#[test]
+fn output_metadata_rejects_recording_after_finish() {
+    let output = OutputMetadata::default();
+    let finished = AtomicBool::new(true);
+    assert_eq!(
+        output.record_symtab(&finished, 0x4800),
+        Err(CacheInvariantError::RecordingAlreadyFinished)
+    );
+}

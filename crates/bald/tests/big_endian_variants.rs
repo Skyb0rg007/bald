@@ -91,7 +91,8 @@ static inline void rt_puts(const char *s) {
 /// The start routine. A static image's tls_index module id must already be
 /// 1 — there is no loader to fill it in — so a TLS dynamic relocation is a
 /// linker bug (exit 121), as is a relocation record of the wrong size (120).
-const START_C: &str = r#"
+const START_C: &str = concat!(
+    r#"
 #include "rt.h"
 #if __SIZEOF_POINTER__ == 8
 typedef struct { u32 p_type, p_flags; ulong p_offset, p_vaddr, p_paddr, p_filesz, p_memsz, p_align; } Phdr;
@@ -153,19 +154,9 @@ static unsigned char tls_area[8192] __attribute__((aligned(64)));
 static unsigned char *tls_block;
 typedef ulong (*resolver)(void);
 __attribute__((used)) void rt_start(ulong *sp) {
-  ulong *p = sp + 1 + sp[0] + 1;
-  while (*p) p++;
-  p++;
-  const Phdr *phdr = 0;
-  ulong phnum = 0;
-  for (; p[0]; p += 2) {
-    if (p[0] == 3) phdr = (const Phdr *)p[1];
-    if (p[0] == 5) phnum = p[1];
-  }
-  ulong base = 0;
-  for (ulong i = 0; i < phnum; i++)
-    if (phdr[i].p_type == 2) base = (ulong)_DYNAMIC - phdr[i].p_vaddr;
-  if ((ulong)_DYNAMIC) {
+"#,
+    include_str!("fixtures/glibc/initial_stack.inc"),
+    r#"  if ((ulong)_DYNAMIC) {
     const unsigned char *rel = 0;
     const ulong *relr = 0;
     ulong relsz = 0, relent = 0, relrsz = 0;
@@ -245,7 +236,8 @@ void *__tls_get_addr(tls_index *ti) {
   if (ti->module != 1) rt_exit(122);
   return tls_block + ti->offset + DTV_BIAS;
 }
-"#;
+"#
+);
 
 const MAIN_C: &str = r#"
 #include "rt.h"
@@ -345,25 +337,20 @@ __attribute__((noinline)) int tail_to_arm(int x) { return arm_leaf(x + 1); }
 int thumb_calls(int x) { return arm_leaf(x) + thumb_leaf(x) + tail_to_arm(x); }
 ";
 
-const LIB_C: &str = r#"
+const LIB_C: &str = concat!(
+    r#"
 int lib_data = 5;
-__thread int lib_tls = 9;
-__thread int lib_tls_local __attribute__((visibility("hidden"))) = 10;
-extern int exe_callback(int);
-extern __thread int ext_tls;
-int *lib_ptr = &lib_data;
-static int helper(int x) { return x * 2; }
-int (*lib_fp)(int) = helper;
-int lib_fn(int x) { return helper(x) + lib_data + exe_callback(x); }
-int lib_get_tls(void) { return lib_tls + lib_tls_local + ext_tls; }
-int *lib_tls_addr(void) { return &lib_tls; }
+"#,
+    include_str!("fixtures/glibc/dso_tls_inputs.c"),
+    r#"
 #ifndef __sh__
 static int lib_impl(void) { return 42; }
 static void *lib_resolve(void) { void *p = (void *)(lib_impl); __asm__("" : "+r"(p)); return p; }
 int lib_ifunc(void) __attribute__((ifunc("lib_resolve")));
 int call_ifunc(void) { return lib_ifunc(); }
 #endif
-"#;
+"#
+);
 
 const APP_C: &str = r"
 extern int lib_data;
@@ -1091,16 +1078,11 @@ fn dynamic_shape(file: &Path) -> Vec<String> {
             shape.push(format!("tag {tag}"));
         }
     }
-    for line in readelf_out(&["-l"], file).lines() {
-        let f: Vec<&str> = line.split_whitespace().collect();
-        if line.starts_with("  ")
-            && f.len() >= 8
-            && f[1].starts_with("0x")
-            && f[0] != "LOAD"
-            && !f[0].starts_with("RISCV")
-            && !f[0].starts_with("GNU_")
-        {
-            shape.push(format!("phdr {}", f[0]));
+    for fields in
+        bald_test_support_elf::elf_metadata::comparable_program_headers(&readelf_out(&["-l"], file))
+    {
+        if !fields[0].starts_with("GNU_") {
+            shape.push(format!("phdr {}", fields[0]));
         }
     }
     shape.sort();

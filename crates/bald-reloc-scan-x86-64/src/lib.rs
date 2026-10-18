@@ -87,7 +87,9 @@ const fn build_rclass(
     set!(R_X86_64_PC8, pc_relative, RK_DIRECT);
     set!(R_X86_64_GOTPC32, 0, RK_DIRECT);
     set!(R_X86_64_GOTPC64, 0, RK_DIRECT);
-    set!(R_X86_64_GOTOFF64, pc_relative, RK_NONE);
+    // S + A - GOT needs a canonical address for imports just as S + A - P
+    // does. It cannot reach a preemptible definition from a shared library.
+    set!(R_X86_64_GOTOFF64, pc_relative, RK_DIRECT);
     set!(R_X86_64_PLTOFF64, pc_relative, RK_PLTCALL);
     let pie_absolute = if pie { RC_PIE_ABS } else { 0 };
     let absolute_direct = if shared { RK_DIRECT } else { RK_ABSDIRECT };
@@ -279,7 +281,11 @@ impl RelocScan for X86<'_> {
                     if s.shared()
                         && matches!(
                             s.rtype(),
-                            R_X86_64_PC32 | R_X86_64_PC64 | R_X86_64_PC16 | R_X86_64_PC8
+                            R_X86_64_PC32
+                                | R_X86_64_PC64
+                                | R_X86_64_PC16
+                                | R_X86_64_PC8
+                                | R_X86_64_GOTOFF64
                         ) =>
                 {
                     return Err(pic_error(
@@ -391,7 +397,21 @@ fn record_interposable_import(
         | R_X86_64_GOT64
         | R_X86_64_GOTPCREL64
         | R_X86_64_GOTPLT64 => out.import(global, ImportKind::Got),
-        R_X86_64_GOTOFF64 => {}
+        R_X86_64_PC32 | R_X86_64_PC64 | R_X86_64_PC16 | R_X86_64_PC8 | R_X86_64_GOTOFF64
+            if s.shared() =>
+        {
+            // The full path is selected for every relative relocation when
+            // any object defines an absolute symbol. Keep the fast path's
+            // preemption check even when this particular target is ordinary.
+            return Err(pic_error(
+                rtype_name,
+                s.cx.obj,
+                s.rtype,
+                s.si,
+                "cannot bind to a preemptible symbol in a shared library",
+            ));
+        }
+        R_X86_64_GOTOFF64 => out.import(global, ImportKind::Direct),
         R_X86_64_GOTTPOFF
         | R_X86_64_CODE_4_GOTTPOFF
         | R_X86_64_CODE_5_GOTTPOFF

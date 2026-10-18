@@ -210,6 +210,25 @@ def skip_import(payload, pos):
     return kind, pos
 
 
+def indirect_table_is_64(path):
+    """Read the shared module's table width independently of its memory width."""
+    for kind, payload in wasm_sections(path.read_bytes()):
+        if kind != 2:
+            continue
+        count, pos = read_leb(payload, 0)
+        for _ in range(count):
+            entry = pos
+            for _ in range(2):
+                length, entry = read_leb(payload, entry)
+                name = payload[entry:entry + length]
+                entry += length
+            if payload[entry] == 1 and name == b'__indirect_function_table':
+                assert payload[entry + 1] == 0x70  # funcref
+                return bool(read_leb(payload, entry + 2)[0] & 4)
+            _, pos = skip_import(payload, pos)
+    return False
+
+
 def constant(payload, pos):
     """Evaluate a constant expression, reading global.get as 0 (a zero
     __memory_base); return its value and the following position."""
@@ -630,8 +649,9 @@ const module = new WebAssembly.Module(fs.readFileSync(process.argv[1]));
 const wide=MEMORY64, ptr=n=>wide?BigInt(n):n, type=wide?'i64':'i32';
 const memory = new WebAssembly.Memory({initial:wide?MEMORY64_INITIAL:4,...(wide?{MEMORY64_DESCRIPTOR}:{})});
 new Uint8Array(memory.buffer).fill(INITIAL_FILL);
-const table = new WebAssembly.Table({initial:128, element:'anyfunc'});
-table.set(1,host.callback);
+const tableWide=TABLE64, tableIndex=n=>tableWide?BigInt(n):n;
+const table = new WebAssembly.Table({initial:tableWide?TABLE64_INITIAL:128, element:'anyfunc',...(tableWide?{MEMORY64_DESCRIPTOR}:{})});
+table.set(tableIndex(1),host.callback);
 new DataView(memory.buffer).setInt32(1024,10,true);
 function load(base,tableBase) {
  const imports = {env:{memory,__indirect_function_table:table,callback:host.callback,
@@ -649,13 +669,13 @@ function load(base,tableBase) {
  for(const [name,g] of Object.entries(imports['GOT.func'])) {
   if(name==='callback') g.value=ptr(1);
   else if(!e[name]) g.value=ptr(0);
-  else { table.set(next,e[name]); g.value=ptr(next++); }
+  else { table.set(tableIndex(next),e[name]); g.value=ptr(next++); }
  }
  e.__wasm_apply_data_relocs?.(); e.__wasm_call_ctors?.();
  return e;
 }
 const a=load(4096,16),b=load(8192,32);
-console.log(JSON.stringify(EXPRESSION));'''.replace('EXPRESSION',expression).replace('OVERRIDES',overrides).replace('MEMORY64_INITIAL',MEMORY64_INITIAL).replace('MEMORY64_DESCRIPTOR',MEMORY64_DESCRIPTOR).replace('MEMORY64',str(memory64).lower()).replace('INITIAL_FILL',str(initial_fill))
+console.log(JSON.stringify(EXPRESSION));'''.replace('EXPRESSION',expression).replace('OVERRIDES',overrides).replace('MEMORY64_INITIAL',MEMORY64_INITIAL).replace('MEMORY64_DESCRIPTOR',MEMORY64_DESCRIPTOR).replace('MEMORY64',str(memory64).lower()).replace('TABLE64_INITIAL','128n' if MEMORY64_INITIAL.endswith('n') else '128').replace('TABLE64',str(indirect_table_is_64(path)).lower()).replace('INITIAL_FILL',str(initial_fill))
         return json.loads(run(NODE, *(MEMORY64_NODE_FLAGS if memory64 else []), '-e', js, path, host).stdout)
 
     def test_pie_entry_and_local_binding(self):
@@ -3169,7 +3189,9 @@ helper:
                 self.assertEqual(result.stderr.count('required.o'),1,(linker,flags,result.stderr))
             archive=self.dir/'required.a'
             archive.unlink(missing_ok=True)
-            run(AR,'rcs',archive,required)
+            # An index would make llvm-ar validate this deliberately malformed
+            # object before the linker sees it. --whole-archive needs no index.
+            run(AR,'rcS',archive,required)
             result=run(linker,'--no-entry','--whole-archive',archive,used,'-o',self.dir/'features.wasm',ok=False)
             self.assertNotEqual(result.returncode,0,linker)
             self.assertEqual(result.stderr.count('required.o'),1,(linker,result.stderr))
@@ -3212,7 +3234,7 @@ helper:
             self.node_flags=MEMORY64_NODE_FLAGS if wide else []
             for linker in differential_linkers(wide):
                 for inputs in [[obj,reader],[self.partial([obj],linker=BINARY),reader]]:
-                    out=self.link(inputs,'--export=distance','--export=follow',linker=linker)
+                    out=self.link(inputs,'--export=distance','--export=follow',*(['-mwasm64'] if wide else []),linker=linker)
                     self.assertEqual(self.execute(out,'[String(e.distance()),e.follow()]'),['-4',5],(linker,wide))
 
     def test_emit_relocs_symbol_table_matches_wasm_ld(self):
@@ -4001,6 +4023,17 @@ process.exitCode = wasi.start(instance);'''
         self.assertIn(str(bad), result.stderr)
         self.assertEqual(output.read_bytes(), b'previous output')
 
+    def check_damaged_staged_code(self, original, obj, archive, output, flags, nops):
+        position = original.index(b'\x01' * nops + b'\x41\x2a\x0b')
+        damaged = bytearray(original); damaged[position] = 0x1a  # drop from an empty stack
+        obj.write_bytes(damaged); run(AR, 'rcs', archive, obj)
+        for threads in [1, 2, 4, 8]:
+            output.write_bytes(b'previous output')
+            run(BINARY, *flags, '--threads='+str(threads), '-o', output)
+            self.assertEqual(run(NODE, *self.node_flags, '-e',
+                'console.log(WebAssembly.validate(require("fs").readFileSync(process.argv[1])))',
+                output).stdout.strip(), 'false')
+
     def test_large_names_preserve_function_bodies(self):
         # Linking preserves bodies; the runtime checks their operand stacks.
         identifiers = ['pipeline_' + 'x' * 180 + str(i) for i in range(512)]
@@ -4029,15 +4062,7 @@ process.exitCode = wasi.start(instance);'''
                 if threads >= 2:
                     self.assertIn('wasm-names',
                                   [e.get('name') for e in json.loads(trace.read_text())['traceEvents']])
-            position = original.index(b'\x01' * 300 + b'\x41\x2a\x0b')
-            damaged = bytearray(original); damaged[position] = 0x1a  # drop from an empty stack
-            obj.write_bytes(damaged); run(AR, 'rcs', archive, obj)
-            for threads in [1, 2, 4, 8]:
-                output.write_bytes(b'previous output')
-                run(BINARY, *flags, '--threads='+str(threads), '-o', output)
-                self.assertEqual(run(NODE, *self.node_flags, '-e',
-                    'console.log(WebAssembly.validate(require("fs").readFileSync(process.argv[1])))',
-                    output).stdout.strip(), 'false')
+            self.check_damaged_staged_code(original, obj, archive, output, flags, 300)
 
     def test_large_data_staging_preserves_bytes_and_failed_output(self):
         self.check_data_staging_size(4 * 1024 * 1024 + 17)
@@ -4102,15 +4127,7 @@ process.exitCode = wasi.start(instance);'''
                 if threads > 2:
                     self.assertIn('wasm-names',
                                   [e.get('name') for e in json.loads(trace.read_text())['traceEvents']])
-            position = original.index(b'\x01' * 5000 + b'\x41\x2a\x0b')
-            damaged = bytearray(original); damaged[position] = 0x1a
-            obj.write_bytes(damaged); run(AR, 'rcs', archive, obj)
-            for threads in [1, 2, 4, 8]:
-                output.write_bytes(b'previous output')
-                run(BINARY, *flags, '--threads='+str(threads), '-o', output)
-                self.assertEqual(run(NODE, *self.node_flags, '-e',
-                    'console.log(WebAssembly.validate(require("fs").readFileSync(process.argv[1])))',
-                    output).stdout.strip(), 'false')
+            self.check_damaged_staged_code(original, obj, archive, output, flags, 5000)
 
     def test_bitcode_archive_metadata_checked_across_index_formats(self):
         import struct
@@ -4491,6 +4508,18 @@ counter:
                                     out = self.link([*inputs, *([wrapper] if wrapped else [])], *link_flags, linker=linker)
                                     self.assertEqual(out.read_bytes(),first)
 
+    def check_lto_archive_provider(self, caller, archive, providers, linker, width, why, trace):
+        out = self.link([caller, archive], '--export=result',
+                        '--why-extract='+str(why),
+                        *(['--time-trace='+str(trace)] if linker == BINARY else []),
+                        *(['-mwasm64'] if width == 64 else []), linker=linker)
+        self.assertEqual(self.execute(out, 'e.result(1)'), 42)
+        rows = why.read_text()
+        self.assertIn(providers[0].name, rows)
+        if len(providers) > 1:
+            self.assertNotIn(providers[1].name, rows)
+        return rows
+
     def test_lto_generated_libcall_archive_order(self):
         # llvm.memcpy is not an undefined symbol until code generation. Runtime
         # preselection must not skip an earlier native archive provider, nor
@@ -4523,15 +4552,7 @@ counter:
                     for linker in (BINARY, LLD):
                         why = self.dir/'copy-extract.tsv'
                         trace = self.dir/'copy-phases.json'
-                        out = self.link([caller, archive], '--export=result',
-                                        '--why-extract='+str(why),
-                                        *(['--time-trace='+str(trace)] if linker == BINARY else []),
-                                        *(['-mwasm64'] if width == 64 else []), linker=linker)
-                        self.assertEqual(self.execute(out, 'e.result(1)'), 42)
-                        rows = why.read_text()
-                        self.assertIn(providers[0].name, rows)
-                        if len(providers) > 1:
-                            self.assertNotIn(providers[1].name, rows)
+                        rows = self.check_lto_archive_provider(caller, archive, providers, linker, width, why, trace)
                         if linker == BINARY:
                             events = json.loads(trace.read_text())['traceEvents']
                             self.assertEqual(sum(e['name'] == 'wasm-lto-adapter' for e in events), 1)
@@ -4614,15 +4635,7 @@ counter:
                     for linker in (BINARY, LLD):
                         why = self.dir/'trig-extract.tsv'
                         trace = self.dir/'trig-phases.json'
-                        out = self.link([caller, archive], '--export=result',
-                                        '--why-extract='+str(why),
-                                        *(['--time-trace='+str(trace)] if linker == BINARY else []),
-                                        *(['-mwasm64'] if width == 64 else []), linker=linker)
-                        self.assertEqual(self.execute(out, 'e.result(1)'), 42)
-                        rows = why.read_text()
-                        self.assertIn(providers[0].name, rows)
-                        if len(providers) > 1:
-                            self.assertNotIn(providers[1].name, rows)
+                        rows = self.check_lto_archive_provider(caller, archive, providers, linker, width, why, trace)
                         if linker == BINARY:
                             self.assertNotIn(unused.name, rows)
                             events = json.loads(trace.read_text())['traceEvents']
@@ -5187,15 +5200,24 @@ counter:
                 objects.append(cc.with_suffix('.o'))
                 run(CLANG, '--target=wasm32-unknown-unknown', '-O1', '-ffunction-sections', dwarf,
                     '-fdebug-types-section', '-c', cc, '-o', objects[-1])
-            sections = []
-            for linker in [BINARY, LLD]:
-                out = self.link(objects, '--export=result', linker=linker)
-                self.assertEqual(self.execute(out, 'e.result()'), 42)
-                self.assertIn('No errors.', run('llvm-dwarfdump', '--verify', out).stdout)
-                sections.append(self.custom_sections(out))
-            for name, payload in sections[1].items():
-                if name.startswith('.debug_'):
-                    self.assertEqual(sections[0].get(name), payload, (dwarf, name))
+            for flags in [[], ['-O0']]:
+                sections = []
+                for linker in [BINARY, LLD]:
+                    out = self.link(objects, '--export=result', *flags, linker=linker)
+                    self.assertEqual(self.execute(out, 'e.result()'), 42)
+                    # LLVM 22's verifier rejects legal suffix-pooled DWARF 5
+                    # strings (Foo inside a mangled name) from both linkers.
+                    # Verify unmerged strings, and compare every debug payload
+                    # against wasm-ld in both optimized and unmerged output.
+                    if dwarf == '-gdwarf-4' or flags:
+                        self.assertIn('No errors.', run('llvm-dwarfdump', '--verify', out).stdout)
+                    else:
+                        self.assertRegex(run('llvm-dwarfdump', '--name=Foo', out).stdout,
+                                         r'DW_AT_name\s+\("Foo"\)')
+                    sections.append(self.custom_sections(out))
+                for name, payload in sections[1].items():
+                    if name.startswith('.debug_'):
+                        self.assertEqual(sections[0].get(name), payload, (dwarf, flags, name))
 
     def test_table_index_relocation_in_custom_section(self):
         # A table-index relocation outside code and data does not give a

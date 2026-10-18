@@ -1,6 +1,8 @@
 //! Bound optional huge-page advice to free high-order memory and headroom.
+
 #[cfg(target_os = "linux")]
 mod available;
+pub mod pages;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 static HEAP: AtomicUsize = AtomicUsize::new(usize::MAX);

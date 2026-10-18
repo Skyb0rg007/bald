@@ -4,7 +4,7 @@
 //! for `--defsym` aliases and localized by a version script.
 
 use bald_elf_abi::Sym;
-use bald_elf_types::{SHN_ABS, SHN_UNDEF, STB_LOCAL, STT_TLS};
+use bald_elf_types::{SHN_ABS, SHN_UNDEF, STB_GLOBAL, STB_LOCAL, STT_TLS};
 use bald_input_types::GlobalId;
 use bald_layout_assign_values::{GlobalRecords, GlobalResolveContext};
 use bald_layout_placement::symbol_section;
@@ -129,13 +129,15 @@ pub fn bulk_copy_records(
     }
 }
 
-/// A `--defsym` alias is a symbol of its own, of size 0 in `.symtab` as in
-/// ld.bfd and lld, rather than its target's size.
-pub fn zero_alias_sizes(records: &mut GlobalRecords<'_>, aliases: &[GlobalId]) {
+/// A `--defsym` alias is a GLOBAL symbol of size 0 in `.symtab`, as in
+/// ld.bfd and lld, even when its target is weak or GNU-unique. Version-script
+/// localization is applied afterward.
+pub fn alias_records(records: &mut GlobalRecords<'_>, aliases: &[GlobalId]) {
     for alias in aliases {
         let symbol = record_mut(records, alias.index());
         if let Some(symbol) = symbol {
             symbol.st_size = 0;
+            symbol.st_info = (STB_GLOBAL << 4) | (symbol.st_info & 0xf);
         }
     }
 }

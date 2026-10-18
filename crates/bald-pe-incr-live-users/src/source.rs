@@ -168,5 +168,4 @@ fn directory(data: &[u8]) -> Option<BTreeMap<String, Option<Entry>>> {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/sources.rs"]
 mod tests;

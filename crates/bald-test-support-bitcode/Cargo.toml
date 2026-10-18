@@ -1,0 +1,8 @@
+[package]
+name = "bald-test-support-bitcode"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[lints]
+workspace = true

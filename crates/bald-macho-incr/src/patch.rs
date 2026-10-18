@@ -77,6 +77,9 @@ pub fn patch(
     if uuid != state.uuid {
         return Err("the incremental state describes another image".into());
     }
+    if uuid != snapshot.uuid {
+        return Err("the patch snapshot describes another image".into());
+    }
     phase("patch-load");
     let Changes {
         objects: mut changed,
@@ -593,6 +596,7 @@ pub fn patch(
         .and_then(|bytes| bytes.try_into().ok())
         .ok_or("the new UUID cannot be read")?;
     update_snapshot(&mut snapshot, changes, &archives, &renamed);
+    snapshot.uuid = new_uuid;
     // The next state is built after the link: it copies every name.
     let (retained_output, retained_cache) = (request.output.to_owned(), cache_path.to_owned());
     request.context.defer(move |_| {

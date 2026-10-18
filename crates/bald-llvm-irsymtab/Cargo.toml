@@ -10,5 +10,6 @@ bald-ar = { path = "../bald-ar" }
 [lints]
 workspace = true
 
-[features]
-fixture = []
+
+[dev-dependencies]
+bald-test-support-bitcode = { path = "../bald-test-support-bitcode" }

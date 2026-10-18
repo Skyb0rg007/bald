@@ -9,7 +9,7 @@ use anyhow::{Context, Result, bail};
 use bald_error::{ErrorKind, ResultExt as _};
 
 use bald_macho_ids::{InputSectionId, SymbolId};
-use bald_macho_read::{array_bounds, is_macho, load_commands, read_at, validate_string_table};
+use bald_macho_read::{array_bounds, command_iter, is_macho, read_at, validate_string_table};
 use bald_macho_types::{
     ARM64_RELOC_ADDEND, ARM64_RELOC_AUTHENTICATED_POINTER, ARM64_RELOC_BRANCH26,
     ARM64_RELOC_GOT_LOAD_PAGE21, ARM64_RELOC_GOT_LOAD_PAGEOFF12, ARM64_RELOC_PAGE21,
@@ -18,11 +18,11 @@ use bald_macho_types::{
     CPU_TYPE_ARM64, LC_LINKER_OPTIMIZATION_HINT, LC_LINKER_OPTION, LC_SEGMENT_64, LC_SYMTAB,
     LOH_ARM64_ADRP_ADD, LOH_ARM64_ADRP_ADD_LDR, LOH_ARM64_ADRP_ADD_STR, LOH_ARM64_ADRP_ADRP,
     LOH_ARM64_ADRP_LDR, LOH_ARM64_ADRP_LDR_GOT, LOH_ARM64_ADRP_LDR_GOT_LDR,
-    LOH_ARM64_ADRP_LDR_GOT_STR, LinkeditDataCommand, LoadCommand, MH_OBJECT, MachHeader64, N_INDR,
-    Nlist64, RelocationInfo, S_ATTR_PURE_INSTRUCTIONS, S_THREAD_LOCAL_ZEROFILL, S_ZEROFILL,
-    SECTION_TYPE, Section64, SegmentCommand64, SymtabCommand, X86_64_RELOC_BRANCH,
-    X86_64_RELOC_GOT, X86_64_RELOC_GOT_LOAD, X86_64_RELOC_SIGNED, X86_64_RELOC_SIGNED_1,
-    X86_64_RELOC_SIGNED_2, X86_64_RELOC_SIGNED_4, X86_64_RELOC_TLV, name16,
+    LOH_ARM64_ADRP_LDR_GOT_STR, LinkeditDataCommand, MH_OBJECT, MachHeader64, N_INDR, Nlist64,
+    RelocationInfo, S_ATTR_PURE_INSTRUCTIONS, S_THREAD_LOCAL_ZEROFILL, S_ZEROFILL, SECTION_TYPE,
+    Section64, SegmentCommand64, SymtabCommand, X86_64_RELOC_BRANCH, X86_64_RELOC_GOT,
+    X86_64_RELOC_GOT_LOAD, X86_64_RELOC_SIGNED, X86_64_RELOC_SIGNED_1, X86_64_RELOC_SIGNED_2,
+    X86_64_RELOC_SIGNED_4, X86_64_RELOC_TLV, name16,
 };
 
 #[cfg(test)]
@@ -128,6 +128,9 @@ pub struct MachoSection {
     /// Alignment as a power-of-two exponent (e.g. 4 ⇒ 16-byte).
     pub align_pow2: u32,
     pub flags: u32,
+    /// Original section identity, preserved when this section splits into atoms.
+    /// Atoms from one original section share an output segment and section name.
+    pub input_section: InputSectionId,
     pub relocs: Vec<RelocationInfo>,
     /// Bytes that REPLACE the object's own, when the linker has rewritten the
     /// section. `__eh_frame` pruning is the only user: dropping the FDEs of
@@ -135,6 +138,10 @@ pub struct MachoSection {
     /// used, so the section can no longer be a window onto the input file.
     pub rewritten: Option<Vec<u8>>,
 }
+
+// The original-section identity occupies existing padding on 64-bit hosts.
+#[cfg(target_pointer_width = "64")]
+const _: [(); 128] = [(); std::mem::size_of::<MachoSection>()];
 
 #[derive(Clone, Copy, Debug)]
 pub struct MachoLoh {
@@ -354,18 +361,9 @@ fn parse_bytes_impl(name: String, data: &[u8]) -> Result<MachoObject<'_>> {
     let mut strtab_len = 0usize;
     let mut has_symtab = false;
 
-    let commands = load_commands(data, &hdr)?;
-    let mut off = 32usize; // past the header
-    for _ in 0..hdr.ncmds {
-        if off + 8 > data.len() {
-            bail!("{name}: truncated load commands");
-        }
-        let lc: LoadCommand = read_at(data, off, "load command")?;
-        let cmdsize = lc.cmdsize as usize;
-        if cmdsize < 8 || off + cmdsize > data.len() {
-            bail!("{name}: bad load command size");
-        }
-        let command = &commands[off..off + cmdsize];
+    let commands = command_iter(data, &hdr)?;
+    for (off, lc, command) in commands {
+        let cmdsize = command.len();
         match lc.cmd {
             LC_SEGMENT_64 => {
                 let seg: SegmentCommand64 = read_at(command, 0, "LC_SEGMENT_64")?;
@@ -411,6 +409,9 @@ fn parse_bytes_impl(name: String, data: &[u8]) -> Result<MachoObject<'_>> {
                         offset: sc.offset,
                         align_pow2: sc.align,
                         flags: sc.flags,
+                        input_section: InputSectionId::from_u32(
+                            u32::try_from(sections.len()).context("too many Mach-O sections")?,
+                        ),
                         relocs,
                         rewritten: None,
                     });
@@ -540,7 +541,6 @@ fn parse_bytes_impl(name: String, data: &[u8]) -> Result<MachoObject<'_>> {
             }
             _ => {}
         }
-        off += cmdsize;
     }
 
     // Relocations are validated here, once both the symbol and section tables

@@ -19,6 +19,32 @@ sys.modules[SPEC.name] = bench_exec
 SPEC.loader.exec_module(bench_exec)
 
 
+@unittest.skipUnless(hasattr(os, "fork"), "requires POSIX fork")
+class BlockedLinkerTests(unittest.TestCase):
+    def test_child_waits_for_go_and_keeps_environment_and_directory(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            command = [sys.executable, "-c",
+                       "import os,pathlib; pathlib.Path('result').write_text(os.environ['PROBE'])"]
+            pid, go = bench_exec.blocked_linker(command, root, dict(os.environ, PROBE="ready"), root)
+            try:
+                self.assertEqual((root / "cgroup.procs").read_text(), str(pid))
+                self.assertFalse((root / "result").exists())
+            finally:
+                os.write(go, b"G")
+                os.close(go)
+                _, status = os.waitpid(pid, 0)
+            self.assertEqual(os.waitstatus_to_exitcode(status), 0)
+            self.assertEqual((root / "result").read_text(), "ready")
+
+    def test_failed_cgroup_entry_is_reaped_and_reported(self):
+        with tempfile.TemporaryDirectory() as directory:
+            with self.assertRaises(bench_exec.LauncherError) as caught:
+                bench_exec.blocked_linker(["/bin/true"], directory, dict(os.environ),
+                                          Path(directory) / "missing")
+            self.assertEqual(caught.exception.exit_code, 127)
+
+
 class DarwinDrainTests(unittest.TestCase):
     def wait_with_ps(self, stdout: str, returncode: int = 0) -> bool:
         completed = subprocess.CompletedProcess([], returncode, stdout, "")

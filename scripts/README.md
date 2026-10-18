@@ -12,6 +12,7 @@ paths, and the filename prefixes are the catalog (see [Families](#families)).
 | Task | Command | Purpose |
 | --- | --- | --- |
 | Validate a change | `scripts/test-all.sh` | Workspace tests, skip census, harness checks, and fuzz-target compilation. `--full` adds differential, fuzz, soak, self-host, and corpus runs. |
+| Find copied and near-duplicated code | `uv run --script scripts/check-duplicates.py` | Pinned token and syntax-tree scans with HTML and stable JSON reports; first run `npm ci --prefix scripts --ignore-scripts`. See [scope and interpretation](../docs/duplicate-code.md). |
 | Prepare a Linux cloud agent | `scripts/setup.sh` | Align uv with the repo pin, install Python and test toolchains, and build reference linkers and benchmark workloads. |
 | Prepare a Windows host | `scripts/setup-windows.ps1` | Bootstrap a bare Windows Server host, clone Bald, and install its PE development and benchmark toolchains. |
 | Compare native PE linkers | `scripts/bench-pe.ps1` | Run an order-balanced Windows comparison of candidate/baseline Bald, RAD, LLD, and MSVC link. |

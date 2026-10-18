@@ -1,11 +1,13 @@
 //! `--defsym alias=target`: binding an alias to what its target resolved to.
 
+use rustc_hash::FxHashMap;
+
 use bald_input_name::NameHashKeys;
 use bald_input_storage::LinkStorage;
 use bald_input_types::GlobalId;
 use bald_resolve_types::{
     Definition, Global, RANK_STRONG, RANK_UNDEF, Shard, intern_extra, lookup_gidx,
-    start_stop_target,
+    merge_visibility, start_stop_target,
 };
 
 /// The `--defsym alias=target` pairs, whether the link is `-r`, and
@@ -15,10 +17,62 @@ pub struct DefsymAliases<'a> {
     pub aliases: &'a [(String, String)],
     pub relocatable: bool,
     pub allocate_common: bool,
+    /// GNU aliases inherit their target's visibility; ld.lld keeps the
+    /// alias's own visibility instead.
+    pub inherit_visibility: bool,
 }
 
 /// Aliases of names the linker makes, as `(alias, target)`.
 type LinkerAliases<'link> = Vec<(&'link [u8], &'link [u8])>;
+
+/// Bind assigned targets before their users even if an input already defines
+/// the target name. Merely retrying undefined targets captures the old input
+/// definition and its visibility. The iterative walk is linear for chains and
+/// does not consume the call stack. Seeded cycles retain assignment order;
+/// the resolver below still diagnoses cycles without a defining seed.
+fn alias_order(aliases: &[(String, String)]) -> Vec<usize> {
+    if aliases.len() < 2 {
+        return (0..aliases.len()).collect();
+    }
+    // Repeated assignments use the script evaluator before resolution, so
+    // each alias has exactly one assignment on this direct route.
+    let by_name: FxHashMap<_, _> = aliases
+        .iter()
+        .enumerate()
+        .map(|(index, (name, _))| (name.as_str(), index))
+        .collect();
+    let mut state = vec![0u8; aliases.len()];
+    let mut path = Vec::new();
+    let mut order = Vec::with_capacity(aliases.len());
+    for start in 0..aliases.len() {
+        let mut next = Some(start);
+        while let Some(index) = next {
+            match state[index] {
+                2 => break,
+                1 => {
+                    let at = path.iter().position(|&item| item == index).unwrap();
+                    let cycle = &mut path[at..];
+                    cycle.sort_unstable();
+                    for &item in cycle.iter() {
+                        state[item] = 2;
+                        order.push(item);
+                    }
+                    path.truncate(at);
+                    break;
+                }
+                _ => {}
+            }
+            state[index] = 1;
+            path.push(index);
+            next = by_name.get(aliases[index].1.as_str()).copied();
+        }
+        while let Some(index) = path.pop() {
+            state[index] = 2;
+            order.push(index);
+        }
+    }
+    order
+}
 
 /// Resolve --defsym alias chains to a fixed point after all direct values are
 /// installed. Unresolved and cyclic chains become stable diagnostics.
@@ -31,6 +85,7 @@ pub fn resolve_defsym_aliases<'link>(
         aliases,
         relocatable,
         allocate_common,
+        inherit_visibility,
     }: DefsymAliases<'_>,
     shards: &mut [Shard],
     globals: &mut Vec<Global<'link>>,
@@ -38,9 +93,12 @@ pub fn resolve_defsym_aliases<'link>(
     errors: &mut Vec<String>,
 ) -> (LinkerAliases<'link>, Vec<GlobalId>) {
     let mut linker_aliases = Vec::new();
-    let mut alias_ids = Vec::new();
+    if aliases.is_empty() {
+        return (linker_aliases, Vec::new());
+    }
+    let mut alias_ids = Vec::with_capacity(aliases.len());
     storage.with_arena(|arena| {
-        let mut pending: Vec<usize> = (0..aliases.len()).collect();
+        let mut pending = alias_order(aliases);
         while !pending.is_empty() {
             let previous_len = pending.len();
             let mut unresolved = Vec::new();
@@ -48,9 +106,9 @@ pub fn resolve_defsym_aliases<'link>(
                 let (alias, target) = &aliases[index];
                 let found = lookup_gidx(shards, name_hash_keys, target.as_bytes()).map(|target| {
                     let global = &globals[target.index()];
-                    (global.def, global.value, global.rank)
+                    (global.def, global.value, global.rank, global.visibility())
                 });
-                let Some((definition, value, rank)) = found else {
+                let Some((definition, value, rank, visibility)) = found else {
                     unresolved.push(index);
                     continue;
                 };
@@ -81,6 +139,9 @@ pub fn resolve_defsym_aliases<'link>(
                 };
                 global.value = value;
                 global.rank = RANK_STRONG;
+                if inherit_visibility {
+                    global.visibility = merge_visibility(global.visibility(), visibility);
+                }
                 if matches!(definition, Definition::LinkerDefined)
                     && start_stop_target(name).is_some()
                 {

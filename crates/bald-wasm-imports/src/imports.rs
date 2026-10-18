@@ -577,7 +577,7 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
             }
             // Globals, tags and tables follow the function policy: only an
             // explicit import name (not a module alone) exempts them.
-            (2, _)
+            (2 | 4, _)
                 if dynamic
                     || allow_undefined_other
                     || opts.allowed_undefined.contains(s.name)
@@ -594,66 +594,51 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
                 if !opts.allowed_undefined.contains(s.name) && s.flags & 0x40 == 0 {
                     warn(s, *r);
                 }
-                let import = &o.globals[s.index as usize];
-                let ty = bald_wasm_value_types::remap_value(import.ty, &type_maps[r.0])?;
-                // As in wasm-ld, the first reference names the import.
-                let index = if let Some(&index) = global_symbols.get(s.name) {
-                    ensure!(
-                        global_imports[index as usize].ty == ty,
-                        "global import type mismatch for {}",
-                        s.name
-                    );
-                    index
-                } else {
-                    let key = (import.module, import.name, ty);
-                    let index = *global_symbol_ids.entry(key).or_insert_with(|| {
-                        global_imports.push(Import {
-                            ty,
-                            ..import.clone()
+                if s.kind == 2 {
+                    let import = &o.globals[s.index as usize];
+                    let ty = bald_wasm_value_types::remap_value(import.ty, &type_maps[r.0])?;
+                    // As in wasm-ld, the first reference names the import.
+                    let index = if let Some(&index) = global_symbols.get(s.name) {
+                        ensure!(
+                            global_imports[index as usize].ty == ty,
+                            "global import type mismatch for {}",
+                            s.name
+                        );
+                        index
+                    } else {
+                        let key = (import.module, import.name, ty);
+                        let index = *global_symbol_ids.entry(key).or_insert_with(|| {
+                            global_imports.push(Import {
+                                ty,
+                                ..import.clone()
+                            });
+                            global_imports.len() as u32 - 1
                         });
-                        global_imports.len() as u32 - 1
-                    });
-                    global_symbols.insert(s.name, index);
-                    index
-                };
-                values.insert(*r, u64::from(index));
-            }
-            (4, _)
-                if dynamic
-                    || allow_undefined_other
-                    || opts.allowed_undefined.contains(s.name)
-                    || s.flags & 0x40 != 0 =>
-            {
-                check_dynamic(
-                    s,
-                    *r,
-                    shared.is_some()
-                        || allow_undefined_other
-                        || opts.allowed_undefined.contains(s.name)
-                        || s.flags & 0x40 != 0,
-                );
-                if !opts.allowed_undefined.contains(s.name) && s.flags & 0x40 == 0 {
-                    warn(s, *r);
-                }
-                let import = &o.tag_imports[s.index as usize];
-                let ty = type_maps[r.0][import.ty as usize];
-                let index = if let Some(&index) = tag_symbols.get(s.name) {
-                    ensure!(
-                        tag_imports[index as usize].1 == ty,
-                        "tag type mismatch for {}",
-                        s.name
-                    );
-                    index
+                        global_symbols.insert(s.name, index);
+                        index
+                    };
+                    values.insert(*r, u64::from(index));
                 } else {
-                    let key = (import.module, import.name, ty);
-                    let index = *tag_import_ids.entry(key).or_insert_with(|| {
-                        tag_imports.push((import.clone(), ty));
-                        tag_imports.len() as u32 - 1
-                    });
-                    tag_symbols.insert(s.name, index);
-                    index
-                };
-                values.insert(*r, u64::from(index));
+                    let import = &o.tag_imports[s.index as usize];
+                    let ty = type_maps[r.0][import.ty as usize];
+                    let index = if let Some(&index) = tag_symbols.get(s.name) {
+                        ensure!(
+                            tag_imports[index as usize].1 == ty,
+                            "tag type mismatch for {}",
+                            s.name
+                        );
+                        index
+                    } else {
+                        let key = (import.module, import.name, ty);
+                        let index = *tag_import_ids.entry(key).or_insert_with(|| {
+                            tag_imports.push((import.clone(), ty));
+                            tag_imports.len() as u32 - 1
+                        });
+                        tag_symbols.insert(s.name, index);
+                        index
+                    };
+                    values.insert(*r, u64::from(index));
+                }
             }
             _ => unresolved_errors.extend(undefined(*r)),
         }

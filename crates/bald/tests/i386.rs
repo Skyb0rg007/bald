@@ -1730,17 +1730,7 @@ fn i386_tls_offsets_take_the_sign_the_code_expects() {
     let obj = t.path("ielib.o");
     object32(&src, &obj, &[]);
     let lib = t.path("libie.so");
-    let out = Command::new(env!("CARGO_BIN_EXE_bald"))
-        .args(["--no-fork", "-m", "elf_i386", "-shared", "-o"])
-        .arg(&lib)
-        .arg(&obj)
-        .output()
-        .expect("run bald");
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    shared32(&lib, &obj);
     let records = readelf_clean(&["-r", "-W"], &lib);
     assert!(records.contains("R_386_TLS_TPOFF32"), "{records}");
     let exe = driver_with_bald(
@@ -2087,17 +2077,7 @@ fn i386_pointers_to_ifuncs_in_pic_output_hold_the_resolved_function() {
     std::fs::write(&src, ifunc.replace("int ifn", "static int ifn")).expect("write");
     let obj = t.path("libifunc.o");
     object32(&src, &obj, &["-O1", "-fPIC"]);
-    let out = Command::new(env!("CARGO_BIN_EXE_bald"))
-        .args(["--no-fork", "-m", "elf_i386", "-shared", "-o"])
-        .arg(&lib)
-        .arg(&obj)
-        .output()
-        .expect("run bald");
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    shared32(&lib, &obj);
     let records = readelf_clean(&["-r", "-W"], &lib);
     assert!(records.contains("R_386_IRELATIVE"), "{records}");
     let main = t.path("ifuncmain.c");
@@ -2418,4 +2398,18 @@ b: .space 2
         let exe = t.link_ok("sizes", &[mode]);
         assert_eq!(run(&exe).status.code(), Some(1), "{mode}");
     }
+}
+
+fn shared32(library: &Path, object: &Path) {
+    let output = Command::new(env!("CARGO_BIN_EXE_bald"))
+        .args(["--no-fork", "-m", "elf_i386", "-shared", "-o"])
+        .arg(library)
+        .arg(object)
+        .output()
+        .expect("run bald");
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
 }

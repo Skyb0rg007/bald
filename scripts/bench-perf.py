@@ -83,62 +83,18 @@ def cgroups():
     return "/sys/fs/cgroup/" + rel, rel
 
 
-def blocked_linker(command, cwd, environment, cgroup):
-    """Fork a linker that joins its cgroup, signals ready, then waits."""
-    ready_r, ready_w = os.pipe()
-    go_r, go_w = os.pipe()
-    pid = os.fork()
-    if pid == 0:
-        try:
-            os.close(ready_r)
-            os.close(go_w)
-            with open(os.path.join(cgroup, "cgroup.procs"), "w") as target:
-                target.write(str(os.getpid()))
-            devnull = os.open(os.devnull, os.O_WRONLY)
-            os.dup2(devnull, 1)
-            os.dup2(devnull, 2)
-            if devnull > 2:
-                os.close(devnull)
-            os.chdir(cwd)
-            os.write(ready_w, b"R")
-            os.close(ready_w)
-            if os.read(go_r, 1) != b"G":
-                os._exit(126)
-            os.close(go_r)
-            os.execvpe(command[0], command, environment)
-        except BaseException:
-            os._exit(127)
-    os.close(ready_w)
-    os.close(go_r)
-    ready = os.read(ready_r, 1)
-    os.close(ready_r)
-    if ready != b"R":
-        os.close(go_w)
-        _, status = os.waitpid(pid, 0)
-        raise RuntimeError(
-            f"linker launcher exited {os.waitstatus_to_exitcode(status)} before ready"
-        )
-    return pid, go_w
-
 
 def run_one(cg, cgrel, linker, wl, tag, events):
     cwd, args, needs_entry, expected = WORKLOADS[wl]
     out = f"{OUTD}/{wl}.{linker}.{tag}"
     bench_exec.remove_output(out)
-    base, _, threads = linker.partition("@")
-    cmd = list(LINKERS[base])
-    if threads:
-        option = "thread-count" if base == "wild" else "threads"
-        cmd.append(f"--{option}={threads}")
-    if needs_entry and base != "bald":
-        cmd += ["-e", "_start"]
-    cmd += args + ["-o", out]
+    cmd = bench_corpus.workload_command(LINKERS, linker, args, needs_entry, out)
 
     environment = bench_env.cold_link_environment()
     with open(os.path.join(cg, "cgroup.procs")) as processes:
         if processes.read().strip():
             raise RuntimeError(f"bench-perf: measurement cgroup is occupied: {cg}")
-    pid, go_w = blocked_linker(cmd, cwd, environment, cg)
+    pid, go_w = bench_exec.blocked_linker(cmd, cwd, environment, cg)
     ready_r, ready_w = os.pipe()
     monitor = (
         "import os,sys,time; p=sys.argv[1]; fd=int(sys.argv[2]); "

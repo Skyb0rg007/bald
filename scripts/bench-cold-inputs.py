@@ -17,8 +17,8 @@ evicted; the linker binaries and system libraries stay warm.
 
 BENCH_ROOT is the Mold README corpus: each workload directory holds an `rsp`
 response file whose paths are relative to it. The first --linker is the
-reference A; every other arm is reported as B/A, the median paired ratio
-with a paired bootstrap 95% interval (bench_stats), per workload and as an
+reference A; every other arm is reported as B/A, the paired geometric-mean
+ratio with a Student-t 95% interval on log ratios, per workload and as an
 equal-workload geometric mean. --fail-above R exits 1 when any arm is
 clearly slower than the reference on some workload (interval lower bound
 above R), so a candidate can be gated against a control.
@@ -33,12 +33,12 @@ import mmap
 import os
 import subprocess
 import sys
-import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import bench_env  # noqa: E402
+import bench_exec  # noqa: E402
 import bench_stats  # noqa: E402
 
 DEFAULT_WORKLOADS = ("clang-debug", "firefox-release", "chrome-release-x86_64")
@@ -148,7 +148,9 @@ def main() -> int:
     environment["BALD_CACHE"] = "off"
     names = list(args.arms)
     report = {
-        "schema": "bald.cold-inputs.v1",
+        "schema": "bald.cold-inputs.v2",
+        "timing_boundary": "bench_exec ready/go before exec; parent-visible completion",
+        "sample_isolation": "drain descendants before the next eviction",
         "arms": {name: path for name, path in args.arms.items()},
         "rounds": args.rounds,
         "filesystem": fs,
@@ -176,15 +178,13 @@ def main() -> int:
                 raise RuntimeError(
                     f"{workload}: {cached / total:.1%} of inputs still cached after eviction"
                 )
-            start = time.perf_counter()
-            result = subprocess.run(
-                [args.arms[name], "@rsp", "-o", str(output)], cwd=cwd, env=environment,
-                stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+            elapsed_ms, code, drained, diagnostic = bench_exec.run(
+                [args.arms[name], "@rsp", "-o", str(output)],
+                cwd=cwd, environment=environment, timeout=300,
             )
-            elapsed = time.perf_counter() - start
-            if result.returncode or not output.is_file() or output.stat().st_size == 0:
-                raise RuntimeError(f"{workload} {name} failed:\n{result.stderr.decode()}")
-            return elapsed
+            if code or not drained or not output.is_file() or output.stat().st_size == 0:
+                raise RuntimeError(f"{workload} {name} failed or did not drain:\n{diagnostic}")
+            return elapsed_ms / 1000
 
         for name in names:
             link(name)  # untimed: first touches of each binary and output path

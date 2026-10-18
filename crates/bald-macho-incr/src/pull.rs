@@ -17,7 +17,8 @@ pub fn load_objects(
     renamed: &[(String, String)],
 ) -> Result<Vec<Changed>, String> {
     let map = |path: &str| -> Result<&'static [u8], String> {
-        let file = std::fs::File::open(path).map_err(|_| format!("{path} cannot be read"))?;
+        let file = std::fs::File::open(context.resolve(std::path::Path::new(path)))
+            .map_err(|_| format!("{path} cannot be read"))?;
         // SAFETY: a read-only view of an input, as every link takes.
         let map =
             unsafe { memmap2::Mmap::map(&file) }.map_err(|_| format!("{path} cannot be read"))?;

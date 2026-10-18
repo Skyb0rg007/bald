@@ -1,0 +1,16 @@
+{
+  "path": ["crates", "scripts", "fuzz/fuzz_targets"],
+  "format": ["rust", "python"],
+  "mode": "weak",
+  "minLines": 10,
+  "minTokens": 100,
+  "gitignore": true,
+  "ignore": [
+    "**/target/**",
+    "**/node_modules/**",
+    "**/fixtures/**",
+    "**/results/**"
+  ],
+  "reporters": ["json", "html"],
+  "output": "target/duplicate-code/exact"
+}

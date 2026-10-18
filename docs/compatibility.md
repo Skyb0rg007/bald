@@ -311,14 +311,19 @@ their own sections below.
   $__tls_get_addr@PLTOFF`, `call *%rax`) relax to IE/LE as in GNU ld.
 - Large code model (`-mcmodel=large`): GOTPC64, GOTOFF64, GOT64, PLTOFF64, and
   GNU ld's GOTPCREL64 (the slot relative to the place) and GOTPLT64 (as GOT64),
-  which lld 23 and Mold refuse.
+  which lld 23 and Mold refuse. GOTOFF64 imports in executables receive COPY
+  storage or a canonical PLT address, as in LLD. In shared libraries the
+  target must bind locally (for example, hidden/protected visibility or
+  `-Bsymbolic`); preemptible targets are refused, as by LLD, rather than
+  binding them directly as GNU ld sometimes does.
 - GOT32 (a slot's offset from `_GLOBAL_OFFSET_TABLE_`, signed 32-bit) and
   SIZE32/SIZE64 (the symbol's `st_size`). A size the loader binds — a shared
   library's symbol, or a library's preemptible export — becomes a dynamic
   SIZE32/SIZE64 record with 0 in place, as in lld and GNU ld; against an
   executable's copy of a library symbol the record stays (lld), where GNU
   ld writes the copy's size. SIZE32 is range-checked as signed, as in lld
-  (GNU ld: unsigned).
+  (GNU ld: unsigned). A `--defsym` alias has its own size zero, including
+  through alias chains; SIZE relocations do not inherit its target's size.
 - TLS: LE/IE, GD/LD relaxed to LE, TLSDESC (`-mtls-dialect=gnu2`) relaxed to
   LE/IE, PT_TLS. Executable initial-exec access to its own thread-local
   becomes local-exec (`mov` to `mov $imm`, `add` to `lea`, or `add $imm` for
@@ -521,7 +526,12 @@ their own sections below.
   `__stop_foo`, `__ehdr_start`, `_end`, ...) though nothing else names it,
   and takes its value, as in GNU ld; a shared library exports it, as GNU
   ld and lld do, and `-r`, which makes no such symbols, refuses it (both
-  refuse it). Under `--gc-sections` a
+  refuse it). A bare-symbol alias inherits its target's visibility under
+  the GNU drivers; run as ld.lld it keeps its own visibility, as lld does.
+  An alias of a weak definition is GLOBAL, including for the
+  `-Bsymbolic-non-weak` binding policies. Function-only binding uses its
+  inherited function type too; LLD 23 can leave such an alias interposable
+  because it assigns the type later. Under `--gc-sections` a
   `__start_`/`__stop_` target keeps the sections it bounds (GNU ld and lld
   refuse the link). An expression may read one too, as in GNU ld and lld
   (`--defsym top=_end+0x1000`, or a script's `n = (__stop_foo -

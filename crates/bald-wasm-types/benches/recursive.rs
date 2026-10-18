@@ -1,6 +1,5 @@
+use bald_test_support_wasm_types as support;
 use bald_wasm_binary::binary;
-#[path = "../tests/support/mod.rs"]
-mod support;
 use bald_wasm_types::types::{InputTypes, Types};
 use std::{hint::black_box, time::Instant};
 fn main() {

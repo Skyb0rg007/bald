@@ -1,11 +1,14 @@
 //! Input-section naming, filtering, and warning policy.
 
+use anyhow::Result;
 use bald_elf_abi::Shdr;
 use bald_elf_types::{
     SHF_ALLOC, SHF_EXCLUDE, SHF_EXECINSTR, SHT_CREL, SHT_GROUP, SHT_LLVM_ADDRSIG, SHT_NULL,
     SHT_PROGBITS, SHT_REL, SHT_RELA, SHT_STRTAB, SHT_SYMTAB, SHT_SYMTAB_SHNDX,
 };
-use bald_input_types::{ObjectFile, incremental_slot_of};
+use bald_input_storage::LinkStorage;
+use bald_input_types::{ObjectFile, SectionId, incremental_slot_of};
+use bald_layout_types::LinkWarning;
 
 /// Suffix of a legacy `.zdebug_*` name whose contents were decompressed while
 /// parsing. Callers retain the reconstructed `.debug_*` name in their link
@@ -941,4 +944,44 @@ pub fn attribute_flags(
     } else {
         0
     }
+}
+
+#[inline]
+pub fn classified_name<'link>(
+    storage: &'link LinkStorage,
+    obj: &ObjectFile<'link>,
+    shndx: usize,
+    strip_debug: DebugOutput,
+    stack_exec: &mut bool,
+    warning_secs: &mut Vec<(SectionId, LinkWarning<'link>)>,
+) -> Result<Option<&'link [u8]>> {
+    let shdr = &obj.sections[shndx];
+    let raw_name = obj.section_name(shdr);
+    let in_name = match decompressed_debug_suffix(obj, shndx, raw_name) {
+        Some(suffix) => {
+            let renamed = [b".debug_", suffix].concat();
+            storage.retain(renamed)
+        }
+        None => raw_name,
+    };
+    match section_disposition(shdr, in_name, strip_debug) {
+        SectionDisposition::Placed => {}
+        SectionDisposition::LinkWarning(symbol) => {
+            warning_secs.push((
+                SectionId::from_usize_unchecked(shndx),
+                LinkWarning {
+                    symbol,
+                    text: obj.section_bytes(shndx)?,
+                },
+            ));
+            return Ok(None);
+        }
+        SectionDisposition::Dropped => {
+            if in_name == b".note.GNU-stack" && shdr.sh_flags & SHF_EXECINSTR != 0 {
+                *stack_exec = true;
+            }
+            return Ok(None);
+        }
+    }
+    Ok(Some(in_name))
 }

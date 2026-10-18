@@ -26,12 +26,7 @@ def main():
         parser.error('Prepare on native Windows after loading windows-env.ps1')
     prepare = load_script('prepare-windows-apps.py', 'prepare_apps')
     root = args.root.resolve()
-    root.mkdir(parents=True, exist_ok=True)
-    python = root / 'python/Scripts/python.exe'
-    if not python.is_file():
-        prepare.run(['uv', 'venv', '--python', '3.13', str(root / 'python')], root, root / 'python-setup.log')
-    prepare.run(['uv', 'pip', 'install', '--python', str(python), 'cmake==3.31.6', 'ninja==1.11.1.4'],
-                root, root / 'blender-tools-setup.log')
+    python = prepare.cmake_python(root, 'blender')
     source = root / 'blender'
     if not source.exists():
         prepare.run(['git', 'clone', '--depth', '1', '--branch', 'v4.5.3', URL, str(source)], root, root / 'blender-fetch.log')

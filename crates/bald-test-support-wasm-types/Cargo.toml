@@ -1,0 +1,17 @@
+[package]
+name = "bald-test-support-wasm-types"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[dependencies]
+anyhow.workspace = true
+hashbrown.workspace = true
+bald-binary-write = { path = "../bald-binary-write" }
+bald-wasm-binary = { path = "../bald-wasm-binary" }
+bald-wasm-types = { path = "../bald-wasm-types" }
+wasmparser = { version = "0.258.0", default-features = false, features = ["validate", "features", "simd", "hash-collections"] }
+wasm-encoder = { version = "0.258.0", default-features = false, features = ["wasmparser"] }
+
+[lints]
+workspace = true

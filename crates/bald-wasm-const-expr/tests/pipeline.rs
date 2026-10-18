@@ -1,6 +1,4 @@
-#[path = "support/differential.rs"]
-mod differential;
-mod support;
+use bald_test_support_wasm_const_expr::differential;
 use bald_wasm_binary::binary::{Reader, sint, uint};
 use bald_wasm_const_expr::{Element, Expression};
 use differential::compare;

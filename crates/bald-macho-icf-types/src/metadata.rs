@@ -220,37 +220,7 @@ pub struct UnwindRecord {
 /// Ordinary frames have no graph dependencies. Keep their exact scalar
 /// identity in a dense table, avoiding a relocation-vector allocation per
 /// leaf function just to store an unwind record index.
-#[derive(Default, PartialEq, Eq)]
-pub enum PlainFrames {
-    #[default]
-    Empty,
-    One([u64; 2]),
-    Many(Vec<[u64; 2]>),
-}
-
-impl PlainFrames {
-    #[inline]
-    pub fn push(&mut self, frame: [u64; 2]) {
-        match self {
-            Self::Empty => *self = Self::One(frame),
-            Self::Many(frames) => frames.push(frame),
-            Self::One(_) => {
-                let Self::One(first) = std::mem::take(self) else {
-                    unreachable!()
-                };
-                *self = Self::Many(vec![first, frame]);
-            }
-        }
-    }
-    #[inline]
-    pub fn as_slice(&self) -> &[[u64; 2]] {
-        match self {
-            Self::Empty => &[],
-            Self::One(frame) => std::slice::from_ref(frame),
-            Self::Many(frames) => frames,
-        }
-    }
-}
+pub type PlainFrames = InlineRecords<[u64; 2]>;
 
 #[derive(Default)]
 pub struct ObjectUnwind {
@@ -311,30 +281,35 @@ impl UnwindRecord {
 }
 
 /// Most input objects have one exception frame. Keep that record inline.
-#[derive(Default)]
-pub enum UnwindRecords {
+pub type UnwindRecords = InlineRecords<UnwindRecord>;
+
+/// An empty collection or a single inline record avoids allocating a vector.
+#[derive(Default, PartialEq, Eq)]
+pub enum InlineRecords<T> {
     #[default]
     Empty,
-    One(UnwindRecord),
-    Many(Vec<UnwindRecord>),
+    One(T),
+    Many(Vec<T>),
 }
 
-impl UnwindRecords {
-    pub fn as_slice(&self) -> &[UnwindRecord] {
+impl<T> InlineRecords<T> {
+    #[inline]
+    pub fn as_slice(&self) -> &[T] {
         match self {
             Self::Empty => &[],
             Self::One(record) => std::slice::from_ref(record),
             Self::Many(records) => records,
         }
     }
-    pub fn as_mut_slice(&mut self) -> &mut [UnwindRecord] {
+    pub fn as_mut_slice(&mut self) -> &mut [T] {
         match self {
             Self::Empty => &mut [],
             Self::One(record) => std::slice::from_mut(record),
             Self::Many(records) => records,
         }
     }
-    pub fn push(&mut self, record: UnwindRecord) {
+    #[inline]
+    pub fn push(&mut self, record: T) {
         match self {
             Self::Empty => *self = Self::One(record),
             Self::Many(records) => records.push(record),

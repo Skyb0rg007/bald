@@ -207,5 +207,4 @@ impl SegmentStarts {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/chains.rs"]
 mod tests;

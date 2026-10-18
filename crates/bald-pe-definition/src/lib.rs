@@ -246,20 +246,7 @@ fn parse_number(source: &str, line: usize, what: &str, text: &str, gnu: bool) ->
     let parsed = if gnu {
         gnu_number(text)
     } else {
-        let prefixed = |prefixes: [&str; 2]| prefixes.iter().find_map(|p| text.strip_prefix(p));
-        let (radix, digits) = if let Some(digits) = prefixed(["0x", "0X"]) {
-            (16, digits)
-        } else if let Some(digits) = prefixed(["0b", "0B"]) {
-            (2, digits)
-        } else if let Some(digits) = prefixed(["0o", "0O"]) {
-            (8, digits)
-        } else if text.len() > 1
-            && let Some(digits) = text.strip_prefix('0')
-        {
-            (8, digits)
-        } else {
-            (10, text)
-        };
+        let (radix, digits) = bald_args_spelling::auto_radix_digits(text);
         // from_str_radix takes a sign; LLVM's reading does not.
         (!digits.starts_with(['+', '-']))
             .then(|| u64::from_str_radix(digits, radix).ok())

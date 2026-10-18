@@ -1,5 +1,4 @@
-#[path = "../tests/support/mod.rs"]
-mod previous;
+use bald_test_support_wasm_instructions as previous;
 use std::{hint::black_box, time::Instant};
 fn main() {
     let mut simd = vec![0xfd, 12];

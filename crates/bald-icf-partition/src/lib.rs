@@ -419,6 +419,24 @@ mod tests {
     use super::*;
     use rustc_hash::FxHasher;
     use std::hash::{Hash, Hasher};
+    fn reference_fixpoint(
+        mut classes: Vec<u32>,
+        hash: impl Fn(usize, &[u32]) -> u64 + Sync,
+        equal: impl Fn(usize, usize, &[u32]) -> bool + Sync,
+    ) -> Vec<u32> {
+        loop {
+            let (next, _) = partition(
+                classes.len(),
+                |i| hash(i, &classes),
+                |a, b| equal(a, b, &classes),
+            );
+            if next == classes {
+                return classes;
+            }
+            classes = next;
+        }
+    }
+
     #[test]
     fn sharded_partition_preserves_exact_classes_under_hash_collisions() {
         let n = 20000;
@@ -472,14 +490,7 @@ mod tests {
         let hash = |i: usize, classes: &[u32]| {
             u64::from(classes[i]) << 32 | u64::from(classes[targets[i]])
         };
-        let mut reference = initial.clone();
-        loop {
-            let (next, _) = partition(n, |i| hash(i, &reference), |a, b| equal(a, b, &reference));
-            if next == reference {
-                break;
-            }
-            reference = next;
-        }
+        let reference = reference_fixpoint(initial.clone(), hash, equal);
         assert_eq!(
             refine_classes(initial, |i| std::iter::once(targets[i]), hash, equal),
             reference
@@ -564,15 +575,7 @@ mod tests {
                     let equal = |a: usize, b: usize, classes: &[u32]| {
                         signature(a, classes) == signature(b, classes)
                     };
-                    let mut reference = initial.clone();
-                    loop {
-                        let (next, _) =
-                            partition(n, |i| hash(i, &reference), |a, b| equal(a, b, &reference));
-                        if next == reference {
-                            break;
-                        }
-                        reference = next;
-                    }
+                    let reference = reference_fixpoint(initial.clone(), hash, equal);
                     assert_eq!(
                         refine_classes(initial, |i| std::iter::once(targets[i]), hash, equal),
                         reference

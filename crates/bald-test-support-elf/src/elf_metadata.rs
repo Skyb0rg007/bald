@@ -75,3 +75,54 @@ pub fn link_order_table(exe: &Path) -> Vec<u64> {
         .map(|c| u64::from_le_bytes(*c))
         .collect()
 }
+
+pub fn dynamic_symbols(text: &str, normalize: impl Fn(&str) -> String) -> Vec<String> {
+    let mut symbols: Vec<_> = text
+        .lines()
+        .filter_map(|line| {
+            let words: Vec<_> = line.split_whitespace().collect();
+            (words.len() >= 8 && words[0].ends_with(':') && words[4] != "LOCAL")
+                .then(|| format!("{} {} {}", words[3], words[4], normalize(words[7])))
+        })
+        .collect();
+    symbols.sort();
+    symbols
+}
+
+pub fn assert_dso_exports(image: &Path, soname: &str, exports: &[&str]) {
+    let text = readelf_stdout(&["-hd", "-W"], image);
+    assert!(text.contains("DYN"), "not ET_DYN:\n{text}");
+    assert!(text.contains(soname), "no SONAME:\n{text}");
+    let output = std::process::Command::new("llvm-nm")
+        .arg("-D")
+        .arg(image)
+        .output()
+        .unwrap();
+    let symbols = String::from_utf8_lossy(&output.stdout);
+    for symbol in exports {
+        assert!(symbols.contains(symbol), "exports missing:\n{symbols}");
+    }
+}
+
+pub fn section_address(image: &Path, name: &str) -> u64 {
+    readelf_stdout(&["-SW"], image)
+        .lines()
+        .find_map(|line| {
+            let fields: Vec<_> = line.split_whitespace().collect();
+            let index = fields.iter().position(|field| *field == name)?;
+            Some(u64::from_str_radix(fields[index + 2], 16).unwrap())
+        })
+        .unwrap_or_else(|| panic!("missing section {name}"))
+}
+
+pub fn comparable_program_headers(text: &str) -> impl Iterator<Item = Vec<&str>> {
+    text.lines().filter_map(|line| {
+        let fields: Vec<_> = line.split_whitespace().collect();
+        (line.starts_with("  ")
+            && fields.len() >= 8
+            && fields[1].starts_with("0x")
+            && fields[0] != "LOAD"
+            && !fields[0].starts_with("RISCV"))
+        .then_some(fields)
+    })
+}

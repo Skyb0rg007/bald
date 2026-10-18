@@ -267,27 +267,7 @@ pub fn build_reusing(
             let seed = retained::seed(reuse, object, section, atom.object(), &targets, || {
                 let shape = shape(object, section, &targets);
                 targets.iter().fold(shape, |h, t| {
-                    hash(
-                        h,
-                        match *t {
-                            RefinementTarget::Candidate(_, offset) => hash(1, offset),
-                            RefinementTarget::Local(section, offset) => hash(
-                                hash(
-                                    hash(2, atom.object().index() as u64),
-                                    section.index() as u64,
-                                ),
-                                offset,
-                            ),
-                            RefinementTarget::Name(name) => hash(3, name.index() as u64),
-                            RefinementTarget::Slot(id) => hash(
-                                hash(6, id.object().index() as u64),
-                                id.symbol().index() as u64,
-                            ),
-                            RefinementTarget::Constant(value) => hash(5, value),
-                            RefinementTarget::Metadata(_) => unreachable!(),
-                            RefinementTarget::Missing => 4,
-                        },
-                    )
+                    hash(h, target_hash(atom.object(), t, |_| unreachable!()))
                 })
             });
             (seed, targets)
@@ -399,24 +379,7 @@ pub fn build_reusing(
                 *seed = targets[old_len..].iter().fold(*seed, |h, t| {
                     hash(
                         h,
-                        match *t {
-                            RefinementTarget::Candidate(_, offset) => hash(1, offset),
-                            RefinementTarget::Local(section, offset) => hash(
-                                hash(
-                                    hash(2, atom.object().index() as u64),
-                                    section.index() as u64,
-                                ),
-                                offset,
-                            ),
-                            RefinementTarget::Name(name) => hash(3, name.index() as u64),
-                            RefinementTarget::Slot(id) => hash(
-                                hash(6, id.object().index() as u64),
-                                id.symbol().index() as u64,
-                            ),
-                            RefinementTarget::Constant(value) => hash(5, value),
-                            RefinementTarget::Metadata(index) => all[index as usize].shape(object),
-                            RefinementTarget::Missing => 4,
-                        },
+                        target_hash(atom.object(), t, |index| all[index as usize].shape(object)),
                     )
                 });
             });
@@ -429,4 +392,26 @@ pub fn build_reusing(
         prepared,
         unwind,
     })
+}
+
+fn target_hash(
+    object: ObjectId,
+    target: &RefinementTarget,
+    metadata: impl FnOnce(u32) -> u64,
+) -> u64 {
+    match *target {
+        RefinementTarget::Candidate(_, offset) => hash(1, offset),
+        RefinementTarget::Local(section, offset) => hash(
+            hash(hash(2, object.index() as u64), section.index() as u64),
+            offset,
+        ),
+        RefinementTarget::Name(name) => hash(3, name.index() as u64),
+        RefinementTarget::Slot(id) => hash(
+            hash(6, id.object().index() as u64),
+            id.symbol().index() as u64,
+        ),
+        RefinementTarget::Constant(value) => hash(5, value),
+        RefinementTarget::Metadata(index) => metadata(index),
+        RefinementTarget::Missing => 4,
+    }
 }

@@ -69,20 +69,7 @@ fn shared_libraries_bind_eagerly_and_lazily_and_match_gnu_ld() {
     let Some(t) = setup() else {
         return;
     };
-    t.write("lib.c", LIB);
-    t.write("main.c", MAIN);
-    t.cc(&["-fPIC", "-shared", "-O2", "lib.c", "-o", "libl.so"]);
-    for (exe, mode) in [
-        ("nopie", "-no-pie"),
-        ("pie", "-pie"),
-        ("now", "-Wl,-z,now"),
-        ("lazy", "-Wl,-z,lazy"),
-        ("sysv", "-Wl,--hash-style=sysv"),
-        ("both", "-Wl,--hash-style=both"),
-    ] {
-        t.cc(&[mode, "-O2", "main.c", "-L.", "-ll", "-o", exe]);
-        t.expect(exe, MAIN_OUT);
-    }
+    bald_test_support_elf::cross_cases::standard_dso(&t, LIB, MAIN, MAIN_OUT, &[]);
     // Every call through PLT0 and the resolver, not just the first.
     let (out, code) = t.run("lazy", &[("LD_BIND_NOT", "1")]);
     assert_eq!((out.as_str(), code), (MAIN_OUT, Some(0)));
@@ -114,11 +101,7 @@ fn every_tls_model_links_statically_dynamically_and_in_a_library() {
     let Some(t) = setup() else {
         return;
     };
-    t.write("tls.c", TLS);
-    t.write("main.c", TLS_MAIN);
-    t.write("def.c", "__thread int ext = 1000;\n");
-    t.cc(&["-O2", "-fPIE", "-c", "main.c", "def.c"]);
-    t.cc(&["-fPIC", "-shared", "def.c", "-o", "libdef.so"]);
+    bald_test_support_elf::cross_cases::prepare_tls(&t, TLS, TLS_MAIN);
     for model in [
         "global-dynamic",
         "local-dynamic",
@@ -442,30 +425,8 @@ fn local_dynamic_offset_of_another_modules_thread_local_is_refused() {
     let Some(t) = setup() else {
         return;
     };
-    t.write("def.c", "__thread int c = 100;\n");
-    t.write(
-        "ld.c",
-        "extern __thread int c;\nint get(void) { return c; }\n",
+    bald_test_support_dynamic::elf_cross_dynamic::local_dynamic_external_refused(
+        &t,
+        "R_390_TLS_LDO64",
     );
-    t.cc(&["-O2", "-fPIC", "-c", "def.c", "-o", "def.o"]);
-    t.cc(&[
-        "-O2",
-        "-fPIC",
-        "-ftls-model=local-dynamic",
-        "-c",
-        "ld.c",
-        "-o",
-        "ld.o",
-    ]);
-    t.bald_ok(&["-shared", "def.o", "-o", "libdef.so"]);
-    // A library may name an import, as GNU ld lets it.
-    t.bald_ok(&["-shared", "ld.o", "-o", "libld.so"]);
-    let refused = t.bald(&["-e", "get", "ld.o", "libdef.so", "-o", "exe"]);
-    let stderr = String::from_utf8_lossy(&refused.stderr);
-    assert!(
-        !refused.status.success()
-            && stderr.contains("unresolvable R_390_TLS_LDO64 relocation against symbol `c`"),
-        "{stderr}"
-    );
-    t.bald_ok(&["-shared", "ld.o", "def.o", "-o", "libboth.so"]);
 }

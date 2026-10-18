@@ -978,17 +978,24 @@ fn separate_debug_file_renumbers_the_symbols_it_keeps() {
     let full = t.link_ok(&["--emit-relocs"]);
     let full_symbols = symbols_by_section(&full);
     // Each relocation's offset, type and symbol name.
-    let relocs = |file: &Path| -> Vec<String> {
+    let relocs = |file: &Path, text_only: bool| -> Vec<String> {
+        let mut keep = !text_only;
         readelf_stdout(&["-r", "-W"], file)
             .lines()
-            .filter(|l| l.contains("R_X86_64"))
-            .map(|l| {
-                let f: Vec<&str> = l.split_whitespace().collect();
-                format!("{} {} {}", f[0], f[2], f.get(4).unwrap_or(&""))
+            .filter_map(|line| {
+                if line.starts_with("Relocation section ") {
+                    keep = !text_only || line.split('\'').nth(1) == Some(".rela.text");
+                    return None;
+                }
+                if !keep || !line.contains("R_X86_64") {
+                    return None;
+                }
+                let f: Vec<&str> = line.split_whitespace().collect();
+                Some(format!("{} {} {}", f[0], f[2], f.get(4).unwrap_or(&"")))
             })
             .collect()
     };
-    let full_relocs = relocs(&full);
+    let full_relocs = relocs(&full, true);
     let split = t.link_ok(&["--emit-relocs", "--separate-debug-file"]);
     assert_eq!(run(&split).status.code(), Some(0));
     let symbols = symbols_by_section(&split);
@@ -997,11 +1004,9 @@ fn separate_debug_file_renumbers_the_symbols_it_keeps() {
         .collect();
     assert_eq!(symbols, expected);
     // Only .rela.text is left, its symbols the same.
-    let text_relocs: Vec<String> = (full_relocs.into_iter())
-        .filter(|r| r.starts_with("0000000000401"))
-        .collect();
-    assert!(!text_relocs.is_empty());
-    assert_eq!(relocs(&split), text_relocs);
+    // Select by relocation section, independent of the image base/page size.
+    assert!(!full_relocs.is_empty());
+    assert_eq!(relocs(&split, false), full_relocs);
 
     // A partial link's section groups: gcc -g3 puts each header's macros
     // in a `wm4.*` group of .debug_macro alone, which goes with it; a

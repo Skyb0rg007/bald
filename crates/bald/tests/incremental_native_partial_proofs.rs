@@ -1,27 +1,8 @@
 //! Native partial transformations depend on current mappings and corrections.
+use bald_test_support_incremental::{cache, checked, compile_asm as compile, relocated};
 use std::path::Path;
 use std::process::Command;
 
-fn checked(command: &mut Command) -> String {
-    let output = command.env("DEBUGINFOD_URLS", "").output().unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    String::from_utf8(output.stderr).unwrap()
-}
-fn compile(dir: &Path, triple: &str, name: &str, source: &str) {
-    std::fs::write(dir.join(format!("{name}.s")), source).unwrap();
-    checked(Command::new("clang").current_dir(dir).args([
-        "-target",
-        triple,
-        "-c",
-        &format!("{name}.s"),
-        "-o",
-        &format!("{name}.o"),
-    ]));
-}
 fn link(dir: &Path, macho: bool, arm: bool, fresh: bool) -> String {
     let mut command = Command::new(env!("CARGO_BIN_EXE_bald"));
     command
@@ -45,21 +26,8 @@ fn link(dir: &Path, macho: bool, arm: bool, fresh: bool) -> String {
                 "-o",
                 if fresh { "scratch/out" } else { "out" },
             ])
-            .env(
-                "BALD_CACHE",
-                if fresh {
-                    "0".into()
-                } else {
-                    dir.join("cache").into_os_string()
-                },
-            ),
+            .env("BALD_CACHE", cache(dir, fresh)),
     )
-}
-fn relocated(log: &str) -> usize {
-    log.lines()
-        .filter_map(|l| l.split(" bytes; ").nth(1))
-        .filter_map(|v| v.split_whitespace().next()?.parse::<usize>().ok())
-        .sum()
 }
 fn coordinate_proof(triple: &str, macho: bool, arm: bool) {
     let temp = tempfile::tempdir().unwrap();

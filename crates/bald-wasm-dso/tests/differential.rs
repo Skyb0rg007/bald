@@ -1,8 +1,6 @@
+use bald_test_support_wasm_dso as support;
+use bald_test_support_wasm_dso::oracle;
 use bald_wasm_binary::binary;
-use bald_wasm_types::types;
-#[path = "support/oracle.rs"]
-mod oracle;
-mod support;
 use oracle::{expression, fuzz};
 use support::{compare, module};
 

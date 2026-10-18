@@ -1,0 +1,15 @@
+[package]
+name = "bald-macho-unwind-graph"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+rayon.workspace = true
+bald-macho-ids = { path = "../bald-macho-ids" }
+bald-macho-input = { path = "../bald-macho-input" }
+bald-macho-types = { path = "../bald-macho-types" }
+bald-ragged-table = { path = "../bald-ragged-table" }
+bald-eh-frame-read = { path = "../bald-eh-frame-read" }
+
+[lints]
+workspace = true

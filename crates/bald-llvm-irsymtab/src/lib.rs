@@ -9,8 +9,6 @@
 use anyhow::{Context, Result};
 
 pub mod bitstream;
-#[cfg(any(test, feature = "fixture"))]
-pub mod fixture;
 
 /// Bytes in storage::Header.
 pub const HEADER_SIZE: usize = 76;
@@ -184,7 +182,7 @@ mod tests {
         FB_FORMAT_SPECIFIC, FB_GLOBAL, FB_UNDEFINED, FB_WEAK, SymbolKind, linker_symbols,
         producer_major, target_triple,
     };
-    use crate::fixture::{Writer, bitcode_with_symtab};
+    use bald_test_support_bitcode::{Writer, bitcode_with_symtab};
 
     fn table(symbols: &[(&str, u32)]) -> (Vec<u8>, Vec<u8>) {
         let mut strings = Vec::new();

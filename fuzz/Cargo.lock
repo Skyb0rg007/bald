@@ -9,6 +9,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "320119579fcad9c21884f5c4861d16174d0e06250625266f50fe6898340abefa"
 
 [[package]]
+name = "aho-corasick"
+version = "1.1.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c982642fa9e8606056828ee9a8505737230110bb1099153c79efe865c59d12ba"
+dependencies = [
+ "memchr",
+]
+
+[[package]]
 name = "allocator-api2"
 version = "0.2.21"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -434,6 +443,13 @@ name = "bald-cache-metadata-types"
 version = "0.1.0"
 
 [[package]]
+name = "bald-cache-output-metadata"
+version = "0.1.0"
+dependencies = [
+ "bald-cache-metadata-types",
+]
+
+[[package]]
 name = "bald-call-graph-types"
 version = "0.1.0"
 
@@ -735,6 +751,12 @@ dependencies = [
  "bald-response",
  "bald-script-parse",
  "bald-symbol-pattern",
+ "bald-test-support-codecs",
+ "bald-test-support-wasm-const-expr",
+ "bald-test-support-wasm-dso",
+ "bald-test-support-wasm-instructions",
+ "bald-test-support-wasm-types",
+ "bald-test-support-wasm-value-types",
  "bald-version-script",
  "bald-wasm",
  "bald-wasm-binary",
@@ -855,6 +877,7 @@ dependencies = [
  "bald-input-cache-fingerprint",
  "bald-input-fingerprint",
  "bald-input-name",
+ "bald-input-patch-spans",
  "bald-input-types",
 ]
 
@@ -865,6 +888,7 @@ dependencies = [
  "bald-cache-gc-codec",
  "bald-cache-generation",
  "bald-cache-metadata-types",
+ "bald-cache-output-metadata",
  "bald-env",
  "bald-input-cache-format",
  "bald-input-cache-io",
@@ -962,6 +986,7 @@ dependencies = [
  "bald-input-fingerprint",
  "bald-input-name",
  "bald-input-storage",
+ "bald-memory-advice",
  "bald-performance-policy",
  "bald-special-output",
  "libc",
@@ -1014,6 +1039,10 @@ dependencies = [
  "bytemuck",
  "rustc-hash",
 ]
+
+[[package]]
+name = "bald-input-patch-spans"
+version = "0.1.0"
 
 [[package]]
 name = "bald-input-ppc64-opd"
@@ -1295,6 +1324,7 @@ dependencies = [
  "bald-dynamic-library",
  "bald-llvm-lto-core",
  "bald-llvm-lto-output",
+ "bald-llvm-lto-policy",
  "bald-llvm-lto-types",
  "bald-lto-request",
  "bald-sha256",
@@ -1318,6 +1348,7 @@ dependencies = [
  "anyhow",
  "bald-dynamic-library",
  "bald-llvm-lto-types",
+ "bald-sha256",
 ]
 
 [[package]]
@@ -1326,6 +1357,14 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-llvm-lto-types",
+ "bald-lto-request",
+]
+
+[[package]]
+name = "bald-llvm-lto-policy"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
  "bald-lto-request",
 ]
 
@@ -1701,6 +1740,7 @@ name = "bald-pe-definition"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-args-spelling",
  "bald-error",
 ]
 
@@ -2073,6 +2113,7 @@ dependencies = [
 name = "bald-symbol-pattern"
 version = "0.1.0"
 dependencies = [
+ "aho-corasick",
  "memchr",
 ]
 
@@ -2084,6 +2125,77 @@ dependencies = [
  "bald-binary-read",
  "miniz_oxide",
  "rustc-hash",
+]
+
+[[package]]
+name = "bald-test-support-codecs"
+version = "0.1.0"
+dependencies = [
+ "bald-binary-read",
+ "bald-binary-write",
+ "bald-cache-codec",
+]
+
+[[package]]
+name = "bald-test-support-wasm-const-expr"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-wasm-binary",
+ "bald-wasm-const-expr",
+ "bald-wasm-value-types",
+ "hashbrown 0.15.5",
+ "wasm-encoder",
+ "wasmparser",
+]
+
+[[package]]
+name = "bald-test-support-wasm-dso"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-wasm-binary",
+ "bald-wasm-dso",
+ "bald-wasm-instructions",
+ "bald-wasm-sections",
+ "bald-wasm-types",
+ "bald-wasm-value-types",
+ "wasm-encoder",
+ "wasmparser",
+]
+
+[[package]]
+name = "bald-test-support-wasm-instructions"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-wasm-binary",
+ "bald-wasm-instructions",
+ "wasm-encoder",
+ "wasmparser",
+]
+
+[[package]]
+name = "bald-test-support-wasm-types"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-binary-write",
+ "bald-wasm-binary",
+ "bald-wasm-types",
+ "hashbrown 0.15.5",
+ "wasm-encoder",
+ "wasmparser",
+]
+
+[[package]]
+name = "bald-test-support-wasm-value-types"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-wasm-binary",
+ "wasm-encoder",
+ "wasmparser",
 ]
 
 [[package]]
@@ -2136,6 +2248,7 @@ dependencies = [
  "bald-input-storage",
  "bald-llvm-lto",
  "bald-loader-host",
+ "bald-lto-build",
  "bald-output-io",
  "bald-relink-artifact",
  "bald-relink-reuse",
@@ -2297,6 +2410,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-args-diagnostics",
+ "bald-args-spelling",
  "bald-lld-lto-options",
  "bald-wasm-binary",
  "bald-wasm-options",
@@ -2737,6 +2851,7 @@ dependencies = [
  "bald-input-fingerprint",
  "bald-wasm-archive",
  "bald-wasm-object",
+ "bald-wasm-options",
 ]
 
 [[package]]
@@ -2758,6 +2873,7 @@ name = "bald-wasm-incr-snapshot"
 version = "0.1.0"
 dependencies = [
  "bald-atomic-write",
+ "bald-cache-codec",
  "bald-input-cache-io",
  "bald-input-fingerprint",
  "bald-input-name",
@@ -2765,6 +2881,7 @@ dependencies = [
  "bald-wasm-incr-fingerprint",
  "bald-wasm-incr-state",
  "bald-wasm-object",
+ "bald-wasm-options",
  "memmap2",
 ]
 

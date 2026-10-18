@@ -24,6 +24,25 @@ pub fn load_commands<'a>(data: &'a [u8], header: &MachHeader64) -> Result<&'a [u
     Ok(commands)
 }
 
+/// Iterate a fully validated command table, retaining each command's file offset.
+pub fn command_iter<'a>(
+    data: &'a [u8],
+    header: &MachHeader64,
+) -> Result<impl Iterator<Item = (usize, LoadCommand, &'a [u8])>> {
+    let commands = load_commands(data, header)?;
+    let mut offset = 32;
+    Ok(std::iter::from_fn(move || {
+        if offset == commands.len() {
+            return None;
+        }
+        // load_commands validated the complete table, including this header.
+        let command: LoadCommand = bytemuck::pod_read_unaligned(&commands[offset..offset + 8]);
+        let start = offset;
+        offset += command.cmdsize as usize;
+        Some((start, command, &commands[start..offset]))
+    }))
+}
+
 /// Read a fixed-size Pod struct at `off`, bounds-checked. A malformed object
 /// can point any load-command field anywhere, so every structured read from the
 /// file goes through here rather than a raw `data[off..off+N]` slice (which

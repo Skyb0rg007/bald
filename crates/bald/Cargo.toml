@@ -26,6 +26,7 @@ bald-bumpalloc = { path = "../bald-bumpalloc" }
 bald-error = { path = "../bald-error" }
 
 [dev-dependencies]
+bald-test-support-incremental = { path = "../bald-test-support-incremental" }
 bald-elf64-view = { path = "../bald-elf64-view" }
 bald-wasm-binary = { path = "../bald-wasm-binary" }
 bald-elf-types = { path = "../bald-elf-types" }
@@ -204,7 +205,7 @@ path = "tests/elf/options.rs"
 
 [[test]]
 name = "elf_output_content"
-path = "tests/elf/output_content.rs"
+path = "tests/elf/output_content/main.rs"
 
 [[test]]
 name = "elf_layout_control"
@@ -372,7 +373,7 @@ path = "tests/pe/runtime.rs"
 
 [[test]]
 name = "pe_icf"
-path = "tests/pe/icf.rs"
+path = "tests/pe/icf/main.rs"
 
 [[test]]
 name = "pe_compat"
@@ -447,3 +448,6 @@ path = "tests/macho/import_policy.rs"
 
 [target.'cfg(all(target_os = "linux", target_env = "gnu"))'.dependencies]
 mold-mimalloc-sys = { version = "=0.1.49", features = ["override", "v2", "extended"] }
+
+[build-dependencies]
+bald-lto-build = { path = "../bald-lto-build" }

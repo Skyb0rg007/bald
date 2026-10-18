@@ -865,5 +865,4 @@ pub fn load<'link>(storage: &'link LinkStorage, path: &Path) -> Option<Loaded<'l
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/format.rs"]
 mod wire_format_tests;

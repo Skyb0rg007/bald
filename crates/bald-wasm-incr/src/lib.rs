@@ -276,7 +276,7 @@ fn patch_object(
     if record.structure == 0 {
         return Err("a changed object is of a kind a patch cannot rewrite".into());
     }
-    if structure_for(object, patch.opts.incremental && !patch.opts.relocatable) != record.structure
+    if structure_for(object, patch.opts) != record.structure
         || object.code.len() != record.code.len()
         || object.data.len() != record.data.len()
     {
