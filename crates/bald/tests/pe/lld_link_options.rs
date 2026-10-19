@@ -761,12 +761,13 @@ fn pdb_has_lld_links_linker_module() {
     ] {
         assert!(text.contains(expected), "{expected}:\n{text}");
     }
-    let pdb = t
-        .path("m.pdb")
-        .canonicalize()
-        .unwrap()
-        .display()
-        .to_string();
+    let pdb = t.path("m.pdb");
+    let pdb = if cfg!(unix) {
+        pdb.canonicalize().unwrap()
+    } else {
+        pdb
+    };
+    let pdb = pdb.display().to_string();
     assert!(text.contains(&format!("pdb file ni: 1 `{pdb}`")), "{text}");
     assert!(text.contains(&format!("- {pdb}")), "{text}");
     assert!(

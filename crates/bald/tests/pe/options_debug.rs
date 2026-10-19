@@ -1273,10 +1273,15 @@ fn unnamed_pdbs_follow_each_linker() {
         .arg(&object));
     assert!(t.path("sub/l.pdb").exists());
     // lld-link records the PDB's absolute path, its `.` components removed.
-    let expected = format!(
-        "PDBFileName: {}",
-        t.path("sub/l.pdb").canonicalize().unwrap().display()
-    );
+    // Unix getcwd resolves symlinked temp roots. Windows canonicalize adds a
+    // verbatim prefix that lld-link does not write into this record.
+    let pdb = t.path("sub/l.pdb");
+    let pdb = if cfg!(unix) {
+        pdb.canonicalize().unwrap()
+    } else {
+        pdb
+    };
+    let expected = format!("PDBFileName: {}", pdb.display());
     assert_eq!(record(&t.path("sub/l.exe")), expected);
     run(bald_as_lld_link(t.dir.path())
         .current_dir(t.dir.path())
