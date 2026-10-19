@@ -206,7 +206,10 @@ fn layout_regions(
             .unwrap_or(3)
             .max(3);
         for (index, os) in out_secs.iter_mut().enumerate() {
-            if opts.bounded.contains(&OutputSectionId::from_usize_unchecked(index)) {
+            if opts
+                .bounded
+                .contains(&OutputSectionId::from_usize_unchecked(index))
+            {
                 continue;
             }
             os.size += bald_macho_core::incremental_reserve(os);

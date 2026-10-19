@@ -5,9 +5,8 @@ use bald_macho_input::{MachoObject, MachoSection};
 use bald_macho_types::{
     ARM64_RELOC_AUTHENTICATED_POINTER, ARM64_RELOC_BRANCH26, ARM64_RELOC_PAGE21,
     ARM64_RELOC_PAGEOFF12, ARM64_RELOC_SUBTRACTOR, ARM64_RELOC_UNSIGNED, CPU_TYPE_ARM64,
-    S_CSTRING_LITERALS,
-    X86_64_RELOC_BRANCH, X86_64_RELOC_SIGNED, X86_64_RELOC_SIGNED_1, X86_64_RELOC_SIGNED_2,
-    X86_64_RELOC_SIGNED_4, X86_64_RELOC_SUBTRACTOR, X86_64_RELOC_UNSIGNED,
+    S_CSTRING_LITERALS, X86_64_RELOC_BRANCH, X86_64_RELOC_SIGNED, X86_64_RELOC_SIGNED_1,
+    X86_64_RELOC_SIGNED_2, X86_64_RELOC_SIGNED_4, X86_64_RELOC_SUBTRACTOR, X86_64_RELOC_UNSIGNED,
 };
 
 /// Whether an atom dependency may be encoded in the field's addend.
@@ -41,8 +40,7 @@ pub fn has_implicit_addend(arm64: bool, kind: u8) -> bool {
 pub fn within_own_atom(section: &MachoSection, target: u64) -> bool {
     target >= section.addr
         && (target - section.addr < section.size
-            || (target - section.addr == section.size
-                && section.sect_type() != S_CSTRING_LITERALS))
+            || (target - section.addr == section.size && section.sect_type() != S_CSTRING_LITERALS))
 }
 
 /// Relocation application maps local `symbol + addend` through the atom

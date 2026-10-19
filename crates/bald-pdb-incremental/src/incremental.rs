@@ -548,7 +548,9 @@ fn prepare_checked(
             module_end,
             contribution_end,
             &replaced,
-            moved.as_ref().map(|(section, list)| (*section, list.as_slice())),
+            moved
+                .as_ref()
+                .map(|(section, list)| (*section, list.as_slice())),
         )?;
     }
     phase("pe-patch-global-references");

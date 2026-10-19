@@ -44,7 +44,10 @@ impl Boundaries {
     /// The output sections named, which layout must not pad past their
     /// contents.
     pub fn section_ids(&self) -> Vec<OutputSectionId> {
-        self.sections.iter().map(|boundary| boundary.section).collect()
+        self.sections
+            .iter()
+            .map(|boundary| boundary.section)
+            .collect()
     }
 
     /// The segments named, each once, which layout must emit even if empty.
