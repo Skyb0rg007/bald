@@ -206,16 +206,19 @@ fn cross_target_weak_tls_slots_name_the_runtime_symbol() {
         ("riscv64-linux-gnu", "initial-exec", "TLS_TPREL64"),
     ] {
         let object = t.path("weak.o");
-        output_ok(
-            Command::new("clang")
-                .arg(format!("--target={target}"))
-                .args(["-O1", "-fPIC", "-c"])
-                .arg(format!("-ftls-model={model}"))
-                .arg(&source)
-                .arg("-o")
-                .arg(&object),
-            &format!("compile {target}/{model}"),
-        );
+        let mut compile = Command::new("clang");
+        compile
+            .arg(format!("--target={target}"))
+            .args(["-O1", "-fPIC", "-c"])
+            .arg(format!("-ftls-model={model}"))
+            .arg(&source)
+            .arg("-o")
+            .arg(&object);
+        if target.starts_with("armv7-") {
+            // This standalone ARMv7 fixture has no compiler runtime helper.
+            compile.arg("-mtp=cp15");
+        }
+        output_ok(&mut compile, &format!("compile {target}/{model}"));
         let image = t.path("image");
         output_ok(
             Command::new(bald_executable())
