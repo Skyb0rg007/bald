@@ -2,7 +2,6 @@
 //! the tables they appear in, re-sign, and record the new state.
 
 use bald_fast_relink_plan::ForeignChanges;
-use bald_input_cache_io::write_all_at;
 use bald_input_cache_state::CacheCommit;
 use bald_input_load::InputContext;
 use bald_macho_incr_changed::{Changed, Changes, changed_objects};
@@ -56,7 +55,7 @@ pub fn patch(
         .ok_or("no patch snapshot")?;
     let file = std::fs::OpenOptions::new()
         .read(true)
-        .write(true)
+        .write(!cfg!(target_os = "macos"))
         .open(request.output)
         .map_err(|_| "the output cannot be opened")?;
     let loaded = request
@@ -86,6 +85,8 @@ pub fn patch(
     if uuid != snapshot.uuid {
         return Err("the patch snapshot describes another image".into());
     }
+    let prepared = bald_output_io::prepare_signed_patch(request.output, &file, request.transaction)
+        .map_err(|error| format!("the output clone cannot be prepared: {error}"))?;
     // Use the same candidate spelling and order as the full writer. The
     // command may name `foo` while the selected symbol is `_foo`.
     let entry = request
@@ -585,36 +586,25 @@ pub fn patch(
     phase("patch-sign");
 
     // Every change is proven: write it.
-    let replacement =
-        bald_output_io::stage_signed_patch(request.output, &file, request.transaction)
-            .map_err(|error| format!("the output cannot be staged: {error}"))?;
-    let file = replacement.as_ref().unwrap_or(&file);
-    let io = |result: std::io::Result<()>| {
-        result.map_err(|error| format!("cannot write the output: {error}"))
-    };
-    // Runs of adjacent pages go out in one write each.
-    let mut run: Vec<u8> = Vec::new();
-    let mut run_start = 0;
-    let mut dirty = Vec::new();
-    for (index, page) in overlay.changed() {
-        let at = index * bald_macho_incr_image::overlay::PAGE;
-        dirty.push(at as usize..at as usize + page.len());
-        if run.is_empty() || run_start + run.len() as u64 != at || run.len() >= 8 << 20 {
-            if !run.is_empty() {
-                io(write_all_at(file, &run, run_start))?;
-            }
-            run.clear();
-            run_start = at;
-        }
-        run.extend_from_slice(page);
-    }
-    if !run.is_empty() {
-        io(write_all_at(file, &run, run_start))?;
-    }
-    io(write_all_at(file, &signature, tail.code_limit))?;
-    let signed = tail.code_limit as usize;
-    dirty.push(signed..signed + signature.len());
-    io(file.set_len(tail.code_limit + signature.len() as u64))?;
+    let replacement = bald_output_io::stage_prepared_signed_patch(
+        request.output,
+        &file,
+        request.transaction,
+        prepared,
+    )
+    .map_err(|error| format!("the output cannot be staged: {error}"))?;
+    let source = &file;
+    let file = replacement.as_ref().unwrap_or(source);
+    let dirty = bald_output_clone::write_pages(
+        file,
+        source,
+        overlay
+            .changed()
+            .map(|(index, page)| (index * bald_macho_incr_image::overlay::PAGE, page)),
+        tail.code_limit,
+        &signature,
+    )
+    .map_err(|error| format!("cannot write the signed patch: {error}"))?;
     request
         .transaction
         .publish()
@@ -631,30 +621,35 @@ pub fn patch(
     snapshot.uuid = new_uuid;
     // The next state is built after the link: it copies every name.
     let (retained_output, retained_cache) = (request.output.to_owned(), cache_path.to_owned());
-    request.context.defer(move |_| {
-        // The copy the next link restores if the output is deleted.
-        bald_output_retain::retain(&retained_output, &retained_cache);
-        let next = StateView::parse(&state_map).map(|state| {
-            let mut next = bald_macho_incr_next::next_state(
-                &state,
-                &mini,
-                &changed,
-                &renamed,
-                &slots,
-                new_uuid,
-                tail.strings_used,
-            );
-            next.optional_dylibs.extend(added_optional);
-            next.optional_dylibs.sort_unstable();
-            next.optional_dylibs.dedup();
-            next
-        });
-        if next.and_then(|next| next.save(&state_path)).is_none() {
-            let _ = std::fs::remove_file(&state_path);
-        }
-        if snapshot.save(&snapshot_path).is_none() {
-            let _ = std::fs::remove_file(&snapshot_path);
-        }
+    request.context.defer(move |context| {
+        let record = move || {
+            let next = StateView::parse(&state_map).map(|state| {
+                let mut next = bald_macho_incr_next::next_state(
+                    &state,
+                    &mini,
+                    &changed,
+                    &renamed,
+                    &slots,
+                    new_uuid,
+                    tail.strings_used,
+                );
+                next.optional_dylibs.extend(added_optional);
+                next.optional_dylibs.sort_unstable();
+                next.optional_dylibs.dedup();
+                next
+            });
+            if next.and_then(|next| next.save(&state_path)).is_none() {
+                let _ = std::fs::remove_file(&state_path);
+            }
+            if snapshot.save(&snapshot_path).is_none() {
+                let _ = std::fs::remove_file(&snapshot_path);
+            }
+        };
+        bald_output_clone::cleanup::with_retention(
+            context.mac_cleanup_executor(),
+            || bald_output_retain::retain(&retained_output, &retained_cache),
+            record,
+        );
     });
     Ok(())
 }

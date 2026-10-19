@@ -12,3 +12,6 @@ bald-macho-types = { path = "../bald-macho-types" }
 
 [lints]
 workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

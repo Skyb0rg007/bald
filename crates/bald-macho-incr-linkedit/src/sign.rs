@@ -5,6 +5,7 @@
 use crate::linkedit::Tail;
 use bald_macho_incr_image::image::OutputImage;
 use bald_macho_incr_image::overlay::{Overlay, PAGE};
+use bald_macho_sign::pages::changed_hash_slots;
 use std::fs::File;
 
 fn u32_be(bytes: &[u8], at: usize) -> Option<u32> {
@@ -112,24 +113,18 @@ pub fn sign(
     };
     // A page keeps its old hash if the patch left it as it was and the old
     // signature covered as much of it.
-    let touched: std::collections::HashSet<u64> =
-        overlay.changed().map(|(index, _)| index).collect();
     let old_limit = u64::from(image.signature.offset);
-    let reusable = |index: u64| -> Option<[u8; 32]> {
-        let start = index * PAGE;
-        let same_extent =
-            (old_limit.saturating_sub(start)).min(PAGE) == (code_limit - start).min(PAGE);
-        (same_extent && !touched.contains(&index) && index != uuid_page)
-            .then(|| old.hashes.get(index as usize).copied())
-            .flatten()
-    };
-    let mut hashes: Vec<Option<[u8; 32]>> = (0..slots as u64).map(reusable).collect();
-    // The pages to hash, loaded into the overlay, then hashed where they
-    // lie, in parallel.
-    let fresh: Vec<usize> = (hashes.iter().enumerate())
-        .filter(|(_, hash)| hash.is_none())
-        .map(|(index, _)| index)
-        .collect();
+    let mut hashes = old.hashes;
+    let fresh = changed_hash_slots(
+        old_limit,
+        code_limit,
+        hashes.len(),
+        uuid_page as usize,
+        overlay.changed().map(|(index, _)| index as usize),
+    );
+    hashes.resize(slots, [0; 32]);
+    // Changed pages and a shortened/extended final extent get new hashes;
+    // all other slots keep the already verified predecessor's hashes.
     for &index in &fresh {
         overlay
             .read(index as u64 * PAGE, 1)
@@ -153,9 +148,8 @@ pub fn sign(
             .collect::<Result<_, String>>()?
     };
     for (index, hash) in fresh {
-        hashes[index] = Some(hash);
+        hashes[index] = hash;
     }
-    let mut hashes: Vec<[u8; 32]> = hashes.into_iter().map(Option::unwrap_or_default).collect();
     let uuid = bald_macho_finish_emit::uuid_from_page_hashes(&hashes);
     overlay
         .write(image.uuid_field as u64, &uuid)

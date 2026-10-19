@@ -1,0 +1,297 @@
+//! Prepared copy-on-write files, owned until an output transaction adopts them.
+pub mod cleanup;
+
+use std::fs::File;
+use std::io;
+use std::path::{Path, PathBuf};
+
+pub struct Ready {
+    file: Option<File>,
+    path: PathBuf,
+    _staging: Option<bald_output_stage::staging::Staging>,
+}
+
+impl Ready {
+    pub fn file(&self) -> &File {
+        self.file.as_ref().expect("unconsumed clone")
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    /// The caller now owns publication and cleanup of this file.
+    pub fn into_file(mut self) -> File {
+        self.file.take().expect("unconsumed clone")
+    }
+}
+
+impl Drop for Ready {
+    fn drop(&mut self) {
+        if let Some(file) = &self.file {
+            let identity = |metadata: io::Result<std::fs::Metadata>| {
+                metadata
+                    .ok()
+                    .and_then(|md| bald_output_stage::file_identity(file, &md))
+            };
+            if identity(file.metadata()).is_some()
+                && identity(file.metadata()) == identity(std::fs::symlink_metadata(&self.path))
+            {
+                let _ = std::fs::remove_file(&self.path);
+            }
+            bald_output_stage::cleanup::forget(&self.path);
+        }
+    }
+}
+
+/// Prepare a fresh inode. Small executables copy sequentially: scattered APFS
+/// COW faults cost more than copying their bytes. Larger files and side artifacts
+/// share their blocks where supported; unsupported filesystems return None.
+pub fn copy(source: &File, path: &Path, executable: bool) -> io::Result<Option<Ready>> {
+    #[cfg(target_os = "macos")]
+    {
+        use std::os::fd::AsRawFd as _;
+        use std::os::unix::ffi::OsStrExt as _;
+        use std::os::unix::fs::PermissionsExt as _;
+        let name = std::ffi::CString::new(path.as_os_str().as_bytes())?;
+        let change = bald_output_stage::cleanup::WorkingFileGuard::new()?;
+        // Bounded to 2 MiB: larger images must keep work proportional to
+        // changed pages, rather than copying the entire executable.
+        let len = source.metadata()?.len();
+        if executable && len <= 2 << 20 {
+            use std::io::Write as _;
+            use std::os::unix::fs::{FileExt as _, OpenOptionsExt as _};
+            let file = File::options()
+                .read(true)
+                .write(true)
+                .create_new(true)
+                .mode(bald_output_stage::output_mode(executable))
+                .open(path)?;
+            bald_output_stage::cleanup::remember(path);
+            let ready = Ready {
+                file: Some(file),
+                path: path.to_owned(),
+                _staging: None,
+            };
+            let mut bytes = vec![0; len as usize];
+            source.read_exact_at(&mut bytes, 0)?;
+            ready.file().write_all(&bytes)?;
+            drop(change);
+            return Ok(Some(ready));
+        }
+        // SAFETY: an owned source descriptor and a NUL-terminated destination.
+        if unsafe { libc::fclonefileat(source.as_raw_fd(), libc::AT_FDCWD, name.as_ptr(), 0) } != 0
+        {
+            return Ok(None);
+        }
+        let opened = File::options().read(true).write(true).open(path);
+        let file = match opened {
+            Ok(file) => file,
+            Err(error) => {
+                let _ = std::fs::remove_file(path);
+                return Err(error);
+            }
+        };
+        bald_output_stage::cleanup::remember(path);
+        drop(change);
+        let ready = Ready {
+            file: Some(file),
+            path: path.to_owned(),
+            _staging: None,
+        };
+        let mode = bald_output_stage::output_mode(executable);
+        if ready.file().metadata()?.permissions().mode() & 0o7777 != mode {
+            ready
+                .file()
+                .set_permissions(std::fs::Permissions::from_mode(mode))?;
+        }
+        Ok(Some(ready))
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (source, path, executable);
+        Ok(None)
+    }
+}
+
+pub struct Pending(Option<std::sync::mpsc::Receiver<io::Result<Option<Ready>>>>);
+
+impl Pending {
+    pub fn start(
+        source: &File,
+        path: PathBuf,
+        executable: bool,
+        staging: bald_output_stage::staging::Staging,
+    ) -> io::Result<Self> {
+        let source = source.try_clone()?;
+        let (send, receive) = std::sync::mpsc::sync_channel(1);
+        rayon::spawn(move || {
+            let result = copy(&source, &path, executable).map(|ready| {
+                ready.map(|mut ready| {
+                    // Keep the working name claimed until this copy is adopted or
+                    // deleted, even when the original transaction drops first.
+                    ready._staging = Some(staging);
+                    ready
+                })
+            });
+            let _ = send.send(result);
+        });
+        Ok(Self(Some(receive)))
+    }
+
+    pub fn finish(mut self) -> io::Result<Option<Ready>> {
+        wait(self.0.take().expect("unconsumed clone job"))
+    }
+}
+
+impl Drop for Pending {
+    fn drop(&mut self) {
+        if let Some(receive) = self.0.take() {
+            // A declined proof still waits for and removes its private clone.
+            let _ = wait(receive);
+        }
+    }
+}
+
+fn wait(
+    receive: std::sync::mpsc::Receiver<io::Result<Option<Ready>>>,
+) -> io::Result<Option<Ready>> {
+    loop {
+        match receive.try_recv() {
+            Ok(result) => return result,
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                return Err(io::Error::other("output clone worker stopped"));
+            }
+            Err(std::sync::mpsc::TryRecvError::Empty) => {
+                // A one-worker pool, or several concurrent library links, must
+                // be able to run queued clones while waiting for their own.
+                if rayon::yield_now().is_none() {
+                    std::thread::yield_now();
+                }
+            }
+        }
+    }
+}
+
+/// Apply one complete patch to an unmodified private copy of `source`, on
+/// a never-executed inode. Compare through
+/// the page cache before writing: a large signature mostly repeats the old
+/// page hashes, and APFS must not COW those unchanged blocks.
+#[cfg(target_os = "macos")]
+pub fn write(file: &File, source: &File, writes: &[(u64, &[u8])], len: u64) -> io::Result<()> {
+    use std::os::unix::fs::FileExt as _;
+    let size = usize::try_from(source.metadata()?.len()).map_err(io::Error::other)?;
+    for &(at, bytes) in writes {
+        if at
+            .checked_add(bytes.len() as u64)
+            .is_none_or(|end| end > len)
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "signed patch write exceeds the image",
+            ));
+        }
+    }
+    if file.metadata()?.len() != len {
+        file.set_len(len)?;
+    }
+    // Split references and order each page's fragments by original write
+    // order, preserving last-write-wins with only two page-sized buffers.
+    // SAFETY: sysconf has no pointer arguments; invalid results use 4 KiB.
+    let page = u64::try_from(unsafe { libc::sysconf(libc::_SC_PAGESIZE) })
+        .unwrap_or(4096)
+        .max(4096);
+    let mut pieces = Vec::new();
+    for (order, &(mut at, mut bytes)) in writes.iter().enumerate() {
+        while !bytes.is_empty() {
+            let base = at / page * page;
+            let count = bytes.len().min((page - (at - base)) as usize);
+            pieces.push((base, order, (at - base) as usize, &bytes[..count]));
+            at += count as u64;
+            bytes = &bytes[count..];
+        }
+    }
+    pieces.sort_unstable_by_key(|&(base, order, _, _)| (base, order));
+    let mut original = Vec::new();
+    let mut patched = Vec::new();
+    let mut base = 0;
+    for (next, _, within, bytes) in pieces {
+        if original.is_empty() || next != base {
+            if original != patched {
+                file.write_all_at(&patched, base)?;
+            }
+            base = next;
+            original.resize(page.min(len - base) as usize, 0);
+            original.fill(0);
+            let present = (size as u64)
+                .saturating_sub(base)
+                .min(original.len() as u64) as usize;
+            source.read_exact_at(&mut original[..present], base)?;
+            patched.clone_from(&original);
+        }
+        patched[within..within + bytes.len()].copy_from_slice(bytes);
+    }
+    if original != patched {
+        file.write_all_at(&patched, base)?;
+    }
+    Ok(())
+}
+
+/// Write changed image pages followed by their signature, retaining the
+/// existing coalesced pwrite path outside Darwin.
+#[cfg(unix)]
+pub fn write_pages<'a>(
+    file: &File,
+    source: &File,
+    pages: impl Iterator<Item = (u64, &'a [u8])>,
+    signed: u64,
+    signature: &'a [u8],
+) -> io::Result<Vec<std::ops::Range<usize>>> {
+    let mut dirty = Vec::new();
+    #[cfg(target_os = "macos")]
+    {
+        // Overlay pages can straddle the signature. Its complete final
+        // bytes follow separately; truncate body pages at the code limit.
+        let writes: Vec<_> = pages
+            .map(|(at, bytes)| {
+                (
+                    at,
+                    &bytes[..bytes.len().min(signed.saturating_sub(at) as usize)],
+                )
+            })
+            .filter(|(_, bytes)| !bytes.is_empty())
+            .chain(std::iter::once((signed, signature)))
+            .collect();
+        dirty.extend(
+            writes
+                .iter()
+                .map(|(at, bytes)| *at as usize..*at as usize + bytes.len()),
+        );
+        write(file, source, &writes, signed + signature.len() as u64)?;
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        use std::os::unix::fs::FileExt as _;
+        let _ = source;
+        let mut run = Vec::new();
+        let mut run_start = 0;
+        for (at, page) in pages {
+            dirty.push(at as usize..at as usize + page.len());
+            if run.is_empty() || run_start + run.len() as u64 != at || run.len() >= 8 << 20 {
+                if !run.is_empty() {
+                    file.write_all_at(&run, run_start)?;
+                }
+                run.clear();
+                run_start = at;
+            }
+            run.extend_from_slice(page);
+        }
+        if !run.is_empty() {
+            file.write_all_at(&run, run_start)?;
+        }
+        file.write_all_at(signature, signed)?;
+        dirty.push(signed as usize..signed as usize + signature.len());
+        file.set_len(signed + signature.len() as u64)?;
+    }
+    Ok(dirty)
+}

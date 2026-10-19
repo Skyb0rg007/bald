@@ -4920,6 +4920,7 @@ dependencies = [
  "bald-macho-patch-snapshot",
  "bald-macho-reloc-target",
  "bald-macho-types",
+ "bald-output-clone",
  "bald-output-io",
  "bald-output-retain",
  "bald-performance-policy",
@@ -5004,6 +5005,7 @@ dependencies = [
  "bald-macho-types",
  "libc",
  "rayon",
+ "tempfile",
 ]
 
 [[package]]
@@ -5467,6 +5469,7 @@ dependencies = [
  "bald-macho-input",
  "bald-macho-patch-snapshot",
  "bald-macho-types",
+ "bald-output-clone",
  "bald-output-io",
  "bald-output-retain",
  "bald-rustc-unit-name",
@@ -6360,6 +6363,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-output-clone"
+version = "0.1.0"
+dependencies = [
+ "bald-output-stage",
+ "libc",
+ "rayon",
+ "tempfile",
+]
+
+[[package]]
 name = "bald-output-code-fill"
 version = "0.1.0"
 dependencies = [
@@ -6701,6 +6714,7 @@ dependencies = [
  "anyhow",
  "bald-error",
  "bald-input-name",
+ "bald-output-clone",
  "bald-output-populate",
  "bald-output-stage",
  "bald-special-output",

@@ -475,8 +475,22 @@ pub fn write_artifact(path: &Path, bytes: &[u8], transaction: &OutputTransaction
         .with_context(|| format!("cannot write output artifact {}", path.display()))
 }
 
+/// Adopt a private clone only after its caller has proven the patch or payload.
+#[cfg(target_os = "macos")]
+fn adopt_clone(
+    path: &Path,
+    ready: bald_output_clone::Ready,
+    transaction: &OutputTransaction,
+) -> Result<std::fs::File> {
+    let change = bald_output_stage::cleanup::WorkingFileGuard::new()?;
+    bald_output_stage::cleanup::forget(ready.path());
+    transaction.staging.stage(path, ready.path());
+    drop(change);
+    transaction.track_staged(path, ready.path(), ready.file())?;
+    Ok(ready.into_file())
+}
+
 /// Stage a copy-on-write clone of an opened, verified artifact where supported.
-/// The source descriptor binds the copy to the file the caller verified.
 pub fn clone_artifact(
     path: &Path,
     source: &std::fs::File,
@@ -485,29 +499,14 @@ pub fn clone_artifact(
 ) -> Result<Option<std::fs::File>> {
     #[cfg(target_os = "macos")]
     {
-        use std::os::fd::AsRawFd as _;
-        use std::os::unix::ffi::OsStrExt as _;
         transaction.ensure_path_untracked(path)?;
         let Some(working) = transaction.staging.working_path(path) else {
             return Ok(None);
         };
         transaction.staging.clear_leftovers(path, &working);
-        let name = std::ffi::CString::new(working.as_os_str().as_bytes())?;
-        let change = bald_output_stage::cleanup::WorkingFileGuard::new()?;
-        // SAFETY: source owns the descriptor and name is a NUL-terminated path.
-        if unsafe { libc::fclonefileat(source.as_raw_fd(), libc::AT_FDCWD, name.as_ptr(), 0) } != 0
-        {
-            return Ok(None);
-        }
-        transaction.staging.stage(path, &working);
-        drop(change);
-        let file = OpenOptions::new().read(true).write(true).open(&working)?;
-        use std::os::unix::fs::PermissionsExt as _;
-        file.set_permissions(std::fs::Permissions::from_mode(
-            bald_output_stage::output_mode(mode == OutputMode::Executable),
-        ))?;
-        transaction.track_staged(path, &working, &file)?;
-        Ok(Some(file))
+        bald_output_clone::copy(source, &working, mode == OutputMode::Executable)?
+            .map(|ready| adopt_clone(path, ready, transaction))
+            .transpose()
     }
     #[cfg(not(target_os = "macos"))]
     {
@@ -516,30 +515,73 @@ pub fn clone_artifact(
     }
 }
 
-/// Darwin caches code signatures by vnode. A signed patch needs a fresh inode,
-/// even when its old and new on-disk signatures both verify. APFS clones keep
-/// unchanged blocks shared; other file systems fall back to a buffered copy.
+/// Prepare a private copy while the patch's remaining proof is computed.
+/// Dropping a pending clone on a declined proof removes it and leaves the output.
+pub fn prepare_signed_patch(
+    path: &Path,
+    source: &std::fs::File,
+    transaction: &OutputTransaction,
+) -> Result<Option<bald_output_clone::Pending>> {
+    #[cfg(target_os = "macos")]
+    {
+        transaction.ensure_path_untracked(path)?;
+        let Some(working) = transaction.staging.working_path(path) else {
+            return Ok(None);
+        };
+        transaction.staging.clear_leftovers(path, &working);
+        Ok(Some(bald_output_clone::Pending::start(
+            source,
+            working,
+            true,
+            transaction.staging.clone(),
+        )?))
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (path, source, transaction);
+        Ok(None)
+    }
+}
+
+/// Stage a signed patch without overlapping preparation (see prepare_signed_patch).
 pub fn stage_signed_patch(
     path: &Path,
     file: &std::fs::File,
     transaction: &OutputTransaction,
 ) -> Result<Option<std::fs::File>> {
+    stage_prepared_signed_patch(path, file, transaction, None)
+}
+
+/// Darwin caches signatures by vnode. Publish only a fresh inode, keeping
+/// unchanged APFS blocks shared and writing just the patch's changed pages.
+pub fn stage_prepared_signed_patch(
+    path: &Path,
+    file: &std::fs::File,
+    transaction: &OutputTransaction,
+    prepared: Option<bald_output_clone::Pending>,
+) -> Result<Option<std::fs::File>> {
     #[cfg(target_os = "macos")]
     {
-        if let Some(cloned) = clone_artifact(path, file, transaction, OutputMode::Executable)? {
-            Ok(Some(cloned))
-        } else {
-            let (mut fresh, _) =
-                open_output_mode(path, transaction, OutputMode::Executable, false)?;
-            use std::io::{Seek as _, SeekFrom};
-            let mut reader = file;
-            reader.seek(SeekFrom::Start(0))?;
-            std::io::copy(&mut reader, &mut fresh)?;
-            Ok(Some(fresh))
+        let cloned = match prepared {
+            Some(pending) => pending
+                .finish()?
+                .map(|ready| adopt_clone(path, ready, transaction))
+                .transpose()?,
+            None => clone_artifact(path, file, transaction, OutputMode::Executable)?,
+        };
+        if let Some(cloned) = cloned {
+            return Ok(Some(cloned));
         }
+        let (mut fresh, _) = open_output_mode(path, transaction, OutputMode::Executable, false)?;
+        use std::io::{Seek as _, SeekFrom};
+        let mut reader = file;
+        reader.seek(SeekFrom::Start(0))?;
+        std::io::copy(&mut reader, &mut fresh)?;
+        Ok(Some(fresh))
     }
     #[cfg(not(target_os = "macos"))]
     {
+        let _ = prepared;
         stage_for_patch(path, file, transaction, OutputMode::Executable)?;
         Ok(None)
     }

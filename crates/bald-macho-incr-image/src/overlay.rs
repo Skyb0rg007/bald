@@ -121,8 +121,22 @@ impl<'a> Overlay<'a> {
                 && (index + 1) * PAGE <= self.limit
                 && !self.pages.contains_key(&index)
             {
-                let whole = bytes[done..done + PAGE as usize].to_vec();
-                self.pages.insert(index, (Vec::new(), whole));
+                let whole = &bytes[done..done + PAGE as usize];
+                // A fresh APFS inode must COW every written block. Link-edit
+                // tables often rebuild to identical bytes: compare existing
+                // pages on Darwin rather than copying them needlessly.
+                let before = if cfg!(target_os = "macos") && (index + 1) * PAGE <= self.file_len {
+                    let mut before = vec![0; PAGE as usize];
+                    read_exact_at(self.file, &mut before, index * PAGE).ok()?;
+                    if before == whole {
+                        done += PAGE as usize;
+                        continue;
+                    }
+                    before
+                } else {
+                    Vec::new()
+                };
+                self.pages.insert(index, (before, whole.to_vec()));
                 done += PAGE as usize;
                 continue;
             }

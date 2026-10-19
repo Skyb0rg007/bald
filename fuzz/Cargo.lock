@@ -1555,6 +1555,15 @@ name = "bald-output-bytes"
 version = "0.1.0"
 
 [[package]]
+name = "bald-output-clone"
+version = "0.1.0"
+dependencies = [
+ "bald-output-stage",
+ "libc",
+ "rayon",
+]
+
+[[package]]
 name = "bald-output-digest"
 version = "0.1.0"
 dependencies = [
@@ -1569,6 +1578,7 @@ dependencies = [
  "anyhow",
  "bald-error",
  "bald-input-name",
+ "bald-output-clone",
  "bald-output-populate",
  "bald-output-stage",
  "bald-special-output",

@@ -260,6 +260,18 @@ impl<'a> InputContext<'a> {
         pool
     }
 
+    /// Reuse Darwin's link workers without starting a global teardown pool.
+    pub fn mac_cleanup_executor(&self) -> Option<&'a rayon::ThreadPool> {
+        #[cfg(target_os = "macos")]
+        {
+            *self.cleanup_pool.lock_ignoring_poison()
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            None
+        }
+    }
+
     /// The mapped inputs as page-discard ranges, or nothing when they are too
     /// small for parallel discard to beat ordinary teardown.
     #[cfg(target_os = "linux")]

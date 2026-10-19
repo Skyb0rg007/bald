@@ -10,7 +10,7 @@ struct Project(tempfile::TempDir);
 impl Project {
     fn new() -> Self {
         let p = Self(tempfile::tempdir().unwrap());
-        p.compile("ballast", ".text\n.globl _anchor\n_anchor: ret\n.space 65536\n.section __TEXT,__kept,regular,pure_instructions\n.globl _kept_anchor\n_kept_anchor: ret\n.section __DATA,__ls,regular\n.globl _support_anchor\n_support_anchor: .quad 0\n");
+        p.compile("ballast", ".text\n.globl _anchor\n_anchor: ret\n.space 65536\n.section __TEXT,__kept,regular,pure_instructions+no_dead_strip\n.globl _kept_anchor\n_kept_anchor: ret\n.section __DATA,__ls,regular\n.globl _support_anchor\n_support_anchor: .quad 0\n");
         p
     }
     fn dir(&self) -> &Path {

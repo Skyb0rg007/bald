@@ -1,0 +1,15 @@
+[package]
+name = "bald-output-clone"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bald-output-stage = { path = "../bald-output-stage" }
+libc.workspace = true
+rayon.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

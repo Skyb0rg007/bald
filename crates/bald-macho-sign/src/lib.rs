@@ -5,6 +5,8 @@
 //! No CMS / identity is involved (`CS_ADHOC`): the CodeDirectory's own hash is
 //! the code's identity. All fields in this format are big-endian.
 
+pub mod pages;
+
 use anyhow::{Context, Result, bail};
 use bald_macho_types::{
     CODEDIRECTORY_VERSION, CS_ADHOC, CS_EXECSEG_MAIN_BINARY, CS_HASHTYPE_SHA256, CS_LINKER_SIGNED,

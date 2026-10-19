@@ -3189,7 +3189,7 @@ fn repeated_edits_reuse_symbol_names_and_keep_the_signature_in_place() {
             p.settle();
             let scale_o = p.t.cc_with("scale.c", &scale(value), &flags);
             let (out, stats) = link_incremental(&p, &[&main, &scale_o, &offset_o], true);
-            assert!(patched(&stats), "{stats}");
+            assert!(patched(&stats), "debug={debug} value={value}: {stats}");
             let bytes = std::fs::read(&out).unwrap();
             let commands = load_commands(&bytes);
             let symtab = commands.iter().find(|c| c.cmd == LC_SYMTAB).unwrap();

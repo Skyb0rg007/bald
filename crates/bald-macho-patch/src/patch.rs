@@ -38,7 +38,7 @@ pub fn patch(request: &PatchRequest<'_, '_, '_>, changes: &ForeignChanges) -> Re
         .ok_or_else(|| String::from("no patch snapshot"))?;
     let file = std::fs::OpenOptions::new()
         .read(true)
-        .write(true)
+        .write(!cfg!(target_os = "macos"))
         .open(request.output)
         .map_err(|_| String::from("the output cannot be opened"))?;
     let loaded = request
@@ -85,6 +85,8 @@ pub fn patch(request: &PatchRequest<'_, '_, '_>, changes: &ForeignChanges) -> Re
     if image.uuid != snapshot.uuid {
         return Err("the patch snapshot describes another image".into());
     }
+    let prepared = bald_output_io::prepare_signed_patch(request.output, &file, request.transaction)
+        .map_err(|error| format!("the output clone cannot be prepared: {error}"))?;
     let mut pages = Pages::new(&file, &image);
     // Debug-map object names to rewrite: archive members rustc renamed,
     // as `archive(member)` under the archive's old path.
@@ -118,10 +120,26 @@ pub fn patch(request: &PatchRequest<'_, '_, '_>, changes: &ForeignChanges) -> Re
     let (writes, uuid) = pages
         .sign(&image)
         .ok_or_else(|| String::from("the output's signature cannot be updated"))?;
-    let replacement =
-        bald_output_io::stage_signed_patch(request.output, &file, request.transaction)
-            .map_err(|error| format!("the output cannot be staged: {error}"))?;
-    let file = replacement.as_ref().unwrap_or(&file);
+    let replacement = bald_output_io::stage_prepared_signed_patch(
+        request.output,
+        &file,
+        request.transaction,
+        prepared,
+    )
+    .map_err(|error| format!("the output cannot be staged: {error}"))?;
+    let source = &file;
+    let file = replacement.as_ref().unwrap_or(source);
+    #[cfg(target_os = "macos")]
+    {
+        let ranges: Vec<_> = writes
+            .iter()
+            .map(|(at, bytes)| (*at as u64, bytes.as_slice()))
+            .collect();
+        let len = file.metadata().map_err(|error| error.to_string())?.len();
+        bald_output_clone::write(file, source, &ranges, len)
+            .map_err(|error| format!("cannot write the signed patch: {error}"))?;
+    }
+    #[cfg(not(target_os = "macos"))]
     for (at, bytes) in &writes {
         file.write_all_at(bytes, *at as u64)
             .map_err(|_| String::from("the output cannot be written"))?;

@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-output-clone = { path = "../bald-output-clone" }
 bald-macho-incr-objc = { path = "../bald-macho-incr-objc" }
 bald-macho-incr-body = { path = "../bald-macho-incr-body" }
 bald-relink-reason = { path = "../bald-relink-reason" }

@@ -192,14 +192,16 @@ mod slots {
     }
 }
 
-pub(crate) fn remember(working: &Path) {
+/// Register an owned working file while a WorkingFileGuard is held.
+pub fn remember(working: &Path) {
     #[cfg(unix)]
     slots::remember(working);
     #[cfg(not(unix))]
     let _ = working;
 }
 
-pub(crate) fn forget(working: &Path) {
+/// Stop registering a published or discarded working file for interrupt cleanup.
+pub fn forget(working: &Path) {
     #[cfg(unix)]
     slots::forget(working);
     #[cfg(not(unix))]
