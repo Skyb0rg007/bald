@@ -204,13 +204,21 @@ pub fn write_elf_headers(
         }
     }));
     if let Some(relro) = layout.relro {
-        phdrs.push(readonly_phdr(
-            PT_GNU_RELRO,
-            relro.offset,
-            relro.addr,
-            relro.size,
-            1,
-        ));
+        let mut phdr = readonly_phdr(PT_GNU_RELRO, relro.offset, relro.addr, relro.size, 1);
+        // The region is rounded out to a page its LOAD may only reserve in
+        // memory (nothing written follows `.got`): the file holds no more of
+        // it than of that LOAD, as in lld. Past the end of the file,
+        // llvm-objcopy refuses the image.
+        if let Some(seg) = layout
+            .segments
+            .iter()
+            .find(|seg| seg.vaddr <= relro.addr && relro.addr < seg.vaddr + seg.memsz)
+        {
+            phdr.p_filesz = relro
+                .size
+                .min((seg.vaddr + seg.filesz).saturating_sub(relro.addr));
+        }
+        phdrs.push(phdr);
     }
     if let Some(dynamic) = layout.dynamic {
         let dynsec = layout
