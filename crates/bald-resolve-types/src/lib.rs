@@ -13,6 +13,8 @@
 //! to a single serial pass, just split across cores. The interning table stays
 //! sharded in the result so `lookup` never rebuilds a monolithic map.
 
+pub mod section_names;
+
 use rustc_hash::FxHashMap;
 
 use bald_elf_types::{STB_GLOBAL, STB_WEAK, STT_NOTYPE};

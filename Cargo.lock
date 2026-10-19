@@ -9606,7 +9606,9 @@ dependencies = [
  "bald-input-name",
  "bald-input-storage",
  "bald-input-types",
+ "bald-parallel-write",
  "hashbrown 0.15.5",
+ "rayon",
  "rustc-hash",
 ]
 

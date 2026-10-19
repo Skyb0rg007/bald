@@ -7,6 +7,57 @@ use bald_test_support_base::elf_tools::readelf_stdout;
 use std::process::Command;
 
 #[test]
+fn marker_queries_keep_distinct_lengths_siblings_and_missing_weak_bounds() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: x86-64 ELF compiler required");
+        return;
+    }
+    let mut t = TestDir::new();
+    let long = format!("identifier_{}", "x".repeat(70));
+    let mut assembly = String::from(
+        ".text\n.globl _start\n.weak __start_absent\n.weak __start_decoy\n\
+         _start: xor %edi,%edi\n\
+         lea __start_absent(%rip),%rax\n test %rax,%rax\n jne fail\n\
+         lea __start_decoy(%rip),%rax\n test %rax,%rax\n jne fail\n",
+    );
+    for name in ["a", "b", &long] {
+        assembly.push_str(&format!(
+            "lea __start_{name}(%rip),%rcx\n add (%rcx),%edi\n\
+             lea __stop_{name}(%rip),%rax\n sub %rcx,%rax\n\
+             cmp $4,%rax\n jne fail\n"
+        ));
+    }
+    assembly.push_str(
+        "mov $60,%eax\n syscall\n\
+         fail: mov $1,%edi\n mov $60,%eax\n syscall\n\
+         .section a,\"aw\",@progbits\n.long 11\n\
+         .section b,\"aw\",@progbits\n.long 31\n",
+    );
+    assembly.push_str(&format!(
+        ".section {long},\"aw\",@progbits\n.long 0\n\
+         .section decoy,\"\",@progbits\n.long 99\n\
+         .section .note.GNU-stack,\"\",@progbits\n"
+    ));
+    t.compile("lengths.s", &assembly, &[]);
+    for gc in [false, true] {
+        for threads in ["--threads=1", "--threads=8"] {
+            let output = t.path("lengths");
+            let mut command = Command::new(bald_executable());
+            command
+                .env("BALD_CACHE", "off")
+                .args(["--no-fork", threads, "-o"])
+                .arg(&output)
+                .args(&t.objects);
+            if gc {
+                command.args(["--gc-sections", "-z", "nostart-stop-gc"]);
+            }
+            output_ok(&mut command, "link mixed-length section bounds");
+            assert_eq!(run(&output).status.code(), Some(42));
+        }
+    }
+}
+
+#[test]
 fn renamed_markers_become_undefined_when_their_section_is_collected() {
     if !elf_x86_64_host() {
         eprintln!("skipping: x86-64 ELF compiler required");

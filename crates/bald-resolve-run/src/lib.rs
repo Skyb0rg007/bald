@@ -9,7 +9,8 @@ use bald_elf_types::{Arch, SHF_ALLOC, STT_TLS};
 use bald_input_name::NameHashKeys;
 use bald_input_storage::LinkStorage;
 use bald_input_types::{DsoId, FileId, FileRef, GlobalId, SymbolValue};
-use bald_parallel_write::{UninitVec, prefetch_read};
+use bald_parallel_write::UninitVec;
+use bald_resolve_types::section_names;
 use bald_resolve_types::{
     Definition, DynamicSource, Global, NSHARDS, PositionalHistory, RANK_STRONG, RANK_UNDEF,
     Resolution, Shard, StrongReference, intern_extra, is_linker_defined, is_other_iplt_bound,
@@ -382,11 +383,6 @@ fn alloc_output_names<'link>(files: &[FileRef<'link>]) -> Vec<&'link [u8]> {
 
 /// Bind names left undefined after object resolution to DSOs, synthetic
 /// linker definitions, deferred TLS, or the diagnostics pass.
-/// Section headers ahead of the start/stop name scan that are fetched.
-const HEADER_AHEAD: usize = 8;
-/// Section names ahead of the scan that are fetched (headers cached by then).
-const NAME_AHEAD: usize = 3;
-
 fn classify_undefined<'link>(
     globals: &mut [Global<'link>],
     candidates: &[GlobalId],
@@ -405,49 +401,28 @@ fn classify_undefined<'link>(
         }
         None
     };
-    // Built lazily because most links reference no __start_/__stop_ names.
+    // Collect the existing sparse undefined list and all possible marker
+    // lengths together. The lazy section walk stays bounded to one pass.
+    let mut marker_lengths = 0u64;
+    let undefined: Vec<usize> = candidates
+        .iter()
+        .map(|global| global.index())
+        .filter(|&index| globals[index].rank == RANK_UNDEF)
+        .inspect(|&index| {
+            let name = globals[index].name;
+            let physical = inputs
+                .phys_start_stop
+                .then(|| phys_start_stop_target(name))
+                .flatten();
+            for section in [start_stop_target(name), physical].into_iter().flatten() {
+                marker_lengths |= 1u64 << section.len().min(63);
+            }
+        })
+        .collect();
     let mut alloc_section_names: Option<FxHashSet<&'link [u8]>> = None;
-    let mut have_section = |name: &[u8]| -> bool {
+    let mut have_section = |name: &[u8]| {
         alloc_section_names
-            .get_or_insert_with(|| {
-                // Debug links have millions of sections; name them in parallel.
-                let per_file: Vec<Vec<&'link [u8]>> = inputs
-                    .files
-                    .par_iter()
-                    .map(|object| {
-                        let mut names = Vec::new();
-                        // The headers and names are cold input pages: fetch
-                        // headers a few ahead and, once a header is cached,
-                        // its name's first byte.
-                        for (index, section) in object.sections.iter().enumerate() {
-                            if let Some(ahead) = object.sections.get(index + HEADER_AHEAD) {
-                                prefetch_read(ahead);
-                            }
-                            if let Some(ahead) = object.sections.get(index + NAME_AHEAD)
-                                && ahead.sh_flags & SHF_ALLOC != 0
-                                && let Some(byte) = object.shstrtab.get(ahead.sh_name as usize)
-                            {
-                                prefetch_read(byte);
-                            }
-                            if section.sh_flags & SHF_ALLOC != 0 {
-                                let name = object.section_name(section);
-                                // start_stop_target accepts only C identifiers.
-                                // Most function/data sections begin with '.', so
-                                // avoid hashing and retaining names that cannot
-                                // match.
-                                if name
-                                    .first()
-                                    .is_some_and(|byte| byte.is_ascii_alphabetic() || *byte == b'_')
-                                {
-                                    names.push(name);
-                                }
-                            }
-                        }
-                        names
-                    })
-                    .collect();
-                per_file.into_iter().flatten().collect()
-            })
+            .get_or_insert_with(|| section_names::allocated(inputs.files, marker_lengths))
             .contains(name)
     };
     let mut start_stop_defined = Vec::new();
@@ -468,11 +443,6 @@ fn classify_undefined<'link>(
     // of its IRELATIVE table (`__rel_iplt_*` or `__rela_iplt_*`).
     let arch = (inputs.files.iter()).find_map(|file| Arch::from_machine(file.e_machine));
     let rela = arch.is_none_or(Arch::uses_rela);
-    // Undefined globals are sparse; resolution listed the candidates.
-    let undefined: Vec<usize> = (candidates.iter())
-        .map(|global| global.index())
-        .filter(|&index| globals[index].rank == RANK_UNDEF)
-        .collect();
     for index in undefined {
         let global = &mut globals[index];
         let index = GlobalId::from_usize_unchecked(index);
