@@ -226,6 +226,7 @@ pub fn rebuild(
             _ => false,
         })
     };
+    let mut offsets: FxHashMap<Vec<u8>, u32> = FxHashMap::default();
     let mut locals = Vec::with_capacity(nlocal);
     let mut dropping = false;
     for index in 0..nlocal {
@@ -266,12 +267,20 @@ pub fn rebuild(
         }
         if !dropping && !(symbol.n_type & N_STAB == 0 && stale(&symbol, overlay)?) {
             locals.push(symbol);
+        } else {
+            offsets
+                .entry(string(overlay, symbol.n_strx).ok_or("a name cannot be read")?)
+                .or_insert(symbol.n_strx);
         }
     }
     let mut defined = Vec::with_capacity(ndef);
     for symbol in &symbols[nlocal..nlocal + ndef] {
         if !stale(symbol, overlay)? {
             defined.push(*symbol);
+        } else {
+            offsets
+                .entry(string(overlay, symbol.n_strx).ok_or("a name cannot be read")?)
+                .or_insert(symbol.n_strx);
         }
     }
     let mut undefined = symbols[nlocal + ndef..].to_vec();
@@ -315,8 +324,9 @@ pub fn rebuild(
         oso_prefix: None,
         local_symbols: None,
     };
+    // Reuse discarded symbols' names: appending them again shifts every
+    // signature hash, turning a sparse patch into a complete signature write.
     let mut appended: Vec<u8> = Vec::new();
-    let mut offsets: FxHashMap<Vec<u8>, u32> = FxHashMap::default();
     let mut intern = |name: Vec<u8>| -> u32 {
         if name.is_empty() {
             return 0;

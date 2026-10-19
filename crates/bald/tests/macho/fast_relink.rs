@@ -3167,3 +3167,53 @@ fn check_x86_64_self_addresses(tail: bool) {
         assert!(!patched(&scratch_stats) && !scratch_stats.contains("null-link"));
     }
 }
+
+/// Reusing a symbol's name must not shift the signature on every edit. The
+/// structural checks run with the stand-in SDK on Linux as well as macOS.
+#[test]
+fn repeated_edits_reuse_symbol_names_and_keep_the_signature_in_place() {
+    use bald_test_support_macho::image::{LC_CODE_SIGNATURE, LC_SYMTAB};
+    for debug in [false, true] {
+        let Some(p) = Project::new() else { return };
+        let main = p.object("main.c", MAIN);
+        let offset_o = p.object("offset.c", &offset(2));
+        let flags = if debug {
+            vec!["-O1", "-g"]
+        } else {
+            vec!["-O1"]
+        };
+        let scale_o = p.t.cc_with("scale.c", &scale(1), &flags);
+        link_incremental(&p, &[&main, &scale_o, &offset_o], true);
+        let mut previous = None;
+        for value in 2..7 {
+            p.settle();
+            let scale_o = p.t.cc_with("scale.c", &scale(value), &flags);
+            let (out, stats) = link_incremental(&p, &[&main, &scale_o, &offset_o], true);
+            assert!(patched(&stats), "{stats}");
+            let bytes = std::fs::read(&out).unwrap();
+            let commands = load_commands(&bytes);
+            let symtab = commands.iter().find(|c| c.cmd == LC_SYMTAB).unwrap();
+            let signature = commands
+                .iter()
+                .find(|c| c.cmd == LC_CODE_SIGNATURE)
+                .unwrap();
+            let layout = (
+                le32(&bytes, symtab.offset + 20),
+                le32(&bytes, signature.offset + 8),
+            );
+            if let Some(previous) = previous {
+                assert_eq!(
+                    layout, previous,
+                    "duplicate symbol names grew LINKEDIT: {stats}"
+                );
+            }
+            previous = Some(layout);
+            if can_execute_macho() {
+                assert_eq!(
+                    String::from_utf8_lossy(&run(&out).stdout),
+                    format!("{}\n", 121 + value)
+                );
+            }
+        }
+    }
+}
