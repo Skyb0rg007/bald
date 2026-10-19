@@ -639,7 +639,7 @@ fn parse_comdat_tables<'link>(
             "section group",
         )
         .with_context(|| format!("{name}: bad section group"))?;
-        if content.is_empty() || content[0] & GRP_COMDAT == 0 {
+        if content.is_empty() {
             continue;
         }
         let sig_idx = shdr.sh_info as usize;
@@ -693,6 +693,7 @@ fn parse_comdat_tables<'link>(
             members: bytemuck::cast_slice(&content[1..]),
             sig_len: sig.len() as u32,
             shard,
+            comdat: content[0] & GRP_COMDAT != 0,
         };
         shard_counts[usize::from(shard)] += 1;
         n += 1;

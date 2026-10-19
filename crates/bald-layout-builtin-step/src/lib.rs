@@ -1,6 +1,6 @@
 //! One built-in ELF layout transition, retained by its incoming state.
 use bald_args_elf::Magic;
-use bald_arithmetic::align_up_pow2 as align_up;
+use bald_arithmetic::checked_align_up_pow2 as align_up;
 use bald_elf_types::{SHF_TLS, SHF_WRITE};
 use bald_layout_merge_types::OutputSection;
 use bald_relink_reuse::{Key, Session};
@@ -33,7 +33,7 @@ fn snapshot(s: &Step<'_>) -> [u64; 10] {
         u64::from(*s.wrote_writable),
     ]
 }
-pub fn place(s: Step<'_>, session: Option<&Session>) {
+pub fn place(s: Step<'_>, session: Option<&Session>) -> Option<()> {
     let key = session.map(|_| {
         let mut k = Key::default();
         k.bytes(b"elf-address-step-v1");
@@ -76,39 +76,43 @@ pub fn place(s: Step<'_>, session: Option<&Session>) {
         *s.previous_relro = words[8] != 0;
         *s.wrote_writable = words[9] != 0;
         session.accept_plan("address-regions", key, bytes);
-        return;
+        return Some(());
     }
     if s.magic == Magic::NMagic && !*s.wrote_writable && s.section.flags & SHF_WRITE != 0 {
         *s.wrote_writable = true;
-        let aligned = align_up(*s.address, s.page);
-        *s.offset += aligned - *s.address;
+        let aligned = align_up(*s.address, s.page)?;
+        *s.offset = s.offset.checked_add(aligned - *s.address)?;
         *s.address = aligned;
     }
     if s.section.flags & SHF_TLS != 0 && s.section.is_nobits() {
-        s.section.addr = align_up(*s.address, s.section.align);
+        s.section.addr = align_up(*s.address, s.section.align)?;
+        s.section.addr.checked_add(s.section.size)?;
         s.section.lma = s.section.addr;
         s.section.offset = *s.offset;
     } else {
         let this_relro = s.relro && (s.section.size > 0 || *s.previous_relro);
         if *s.previous_relro && !this_relro {
-            let aligned = align_up(*s.address, s.page);
-            *s.offset += aligned - *s.address;
+            let aligned = align_up(*s.address, s.page)?;
+            *s.offset = s.offset.checked_add(aligned - *s.address)?;
             *s.address = aligned;
             *s.relro_end = *s.address;
         }
         *s.previous_relro = this_relro;
-        let pad = align_up(*s.address, s.section.align) - *s.address;
-        *s.address += pad;
+        let pad = align_up(*s.address, s.section.align)? - *s.address;
+        *s.address = s.address.checked_add(pad)?;
         s.section.addr = *s.address;
         s.section.lma = *s.address;
         if s.section.is_nobits() {
             s.section.offset = *s.offset;
         } else {
-            *s.offset = (*s.offset + pad).max(s.segment_offset + (*s.address - s.segment_address));
+            *s.offset = s.offset.checked_add(pad)?.max(
+                s.segment_offset
+                    .checked_add(s.address.checked_sub(s.segment_address)?)?,
+            );
             s.section.offset = *s.offset;
-            *s.offset += s.section.size;
+            *s.offset = s.offset.checked_add(s.section.size)?;
         }
-        *s.address += s.section.size;
+        *s.address = s.address.checked_add(s.section.size)?;
         if this_relro {
             s.relro_start.get_or_insert(s.section.addr);
             *s.relro_end = *s.address;
@@ -123,4 +127,5 @@ pub fn place(s: Step<'_>, session: Option<&Session>) {
                 .collect::<Vec<_>>(),
         );
     }
+    Some(())
 }

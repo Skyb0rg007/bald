@@ -12,9 +12,8 @@ use anyhow::{Context, Result, bail};
 use bald_elf_abi::{Ehdr, Ehdr32, Rela, Shdr, Shdr32, Sym32, put_reloc32};
 use bald_elf_types::{
     Arch, EI_OSABI, ELF_MAGIC, ELFCLASS32, ELFCLASS64, ELFDATA2LSB, ELFOSABI_GNU, ET_REL,
-    EV_CURRENT, GRP_COMDAT, SHF_EXECINSTR, SHF_GROUP, SHF_INFO_LINK, SHF_LINK_ORDER, SHN_LORESERVE,
-    SHN_XINDEX, SHT_GROUP, SHT_PROGBITS, SHT_REL, SHT_RELA, SHT_STRTAB, SHT_SYMTAB,
-    SHT_SYMTAB_SHNDX,
+    EV_CURRENT, SHF_EXECINSTR, SHF_GROUP, SHF_INFO_LINK, SHF_LINK_ORDER, SHN_LORESERVE, SHN_XINDEX,
+    SHT_GROUP, SHT_PROGBITS, SHT_REL, SHT_RELA, SHT_STRTAB, SHT_SYMTAB, SHT_SYMTAB_SHNDX,
 };
 use bald_input_storage::LinkStorage;
 use bald_input_types::FileRef;
@@ -82,7 +81,7 @@ struct OutputLayout {
     names: SectionNames,
     sections: Vec<u64>,
     relocations: Vec<u64>,
-    groups: Vec<(u32, Vec<u32>)>,
+    groups: Vec<(u32, u32, Vec<u32>)>,
     group_offsets: Vec<u64>,
     tables: TableOffsets,
     class32: bool,
@@ -158,7 +157,7 @@ fn build_section_names(
 struct PayloadLayout {
     sections: Vec<u64>,
     relocations: Vec<u64>,
-    groups: Vec<(u32, Vec<u32>)>,
+    groups: Vec<(u32, u32, Vec<u32>)>,
     group_offsets: Vec<u64>,
     end: u64,
 }
@@ -226,11 +225,11 @@ fn layout_payload(
                 members.push(*relocation_index);
             }
         }
-        groups.push((group.sig_sym, members));
+        groups.push((group.sig_sym, group.flags, members));
     }
     offset = align_up(offset, 4, "COMDAT group table")?;
     let mut group_offsets = Vec::with_capacity(groups.len());
-    for (_, members) in &groups {
+    for (_, _, members) in &groups {
         group_offsets.push(offset);
         let group_size = add(
             4,
@@ -394,9 +393,9 @@ fn write_payload_tables(plan: &RelPlan, layout: &OutputLayout, out: &mut Image) 
             copy_output(out, offset, bytes, "relocation table")?;
         }
     }
-    for ((_, members), &group_offset) in layout.groups.iter().zip(&layout.group_offsets) {
+    for ((_, flags, members), &group_offset) in layout.groups.iter().zip(&layout.group_offsets) {
         let mut offset = group_offset;
-        copy_output(out, offset, &GRP_COMDAT.to_le_bytes(), "COMDAT group flags")?;
+        copy_output(out, offset, &flags.to_le_bytes(), "group flags")?;
         offset = add(offset, 4, "COMDAT group member offset")?;
         for &member in members {
             copy_output(out, offset, &member.to_le_bytes(), "COMDAT group member")?;
@@ -512,7 +511,7 @@ fn primary_section_headers(
     let symbol_table_index = layout.symbol_table_index;
     let mut headers = Vec::with_capacity(layout.section_count);
     headers.push(bytemuck::Zeroable::zeroed());
-    for ((signature, members), &offset) in layout.groups.iter().zip(&layout.group_offsets) {
+    for ((signature, _, members), &offset) in layout.groups.iter().zip(&layout.group_offsets) {
         let group_size = add(
             4,
             byte_size(members.len(), 4, "COMDAT group section")?,
@@ -781,7 +780,7 @@ fn clear_alignment_gaps(
             add(offset, section.size)?;
         }
     }
-    for ((_, members), &offset) in layout.groups.iter().zip(&layout.group_offsets) {
+    for ((_, _, members), &offset) in layout.groups.iter().zip(&layout.group_offsets) {
         add(offset, byte_size(members.len() + 1, 4, "group")?)?;
     }
     for (relocations, &offset) in plan.out_relas.iter().zip(&layout.relocations) {
@@ -930,7 +929,7 @@ fn swap_tables(bin: &Bin<'_>, plan: &RelPlan, layout: &OutputLayout, out: &mut [
     for (section, relocations) in plan.out_relas.iter().enumerate() {
         table(layout.relocations[section], relocations.len(), relocation)?;
     }
-    for ((_, members), &offset) in layout.groups.iter().zip(&layout.group_offsets) {
+    for ((_, _, members), &offset) in layout.groups.iter().zip(&layout.group_offsets) {
         table(offset, 1 + members.len(), &[4])?;
     }
     if let Some(indices) = &plan.sym_xindex {

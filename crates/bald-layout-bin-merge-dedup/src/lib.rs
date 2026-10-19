@@ -479,6 +479,7 @@ fn dedup_frags<'link, const SHARDS: usize, const OFFSETS: usize>(
                     }
                 };
                 let name = &mut stats[local];
+                name.meta.0 |= shdr.sh_flags;
                 name.align = name.align.max(align);
                 name.alloc |= shdr.sh_flags & SHF_ALLOC != 0;
                 if representatives[si].index() == si {
@@ -516,6 +517,7 @@ fn dedup_frags<'link, const SHARDS: usize, const OFFSETS: usize>(
                         }
                     };
                     name_align[ni] = name_align[ni].max(stat.align);
+                    name_meta[ni].0 |= stat.meta.0;
                     representative_frags_by_name[ni] += stat.frags;
                     name_alloc[ni] |= stat.alloc;
                     representative_bytes += stat.bytes;

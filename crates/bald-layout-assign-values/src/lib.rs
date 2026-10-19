@@ -95,7 +95,7 @@ pub struct GlobalResolveContext<'a, 'link> {
     shared: bool,
     relocation_needed: &'a [bool],
     linker_aliases: &'a [(&'a [u8], &'a [u8])],
-    /// Each linker alias's ordinary target (a COMMON's) with its value and
+    /// Each linker alias's ordinary target with its value and
     /// type; see [`Self::settle_alias_targets`].
     alias_targets: FxHashMap<&'a [u8], (u64, u8)>,
 }
@@ -169,8 +169,8 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
         }
     }
 
-    /// Value the ordinary symbols `--defsym` aliases name (a COMMON's, which
-    /// has its slot only now), before the aliases themselves are valued.
+    /// Value ordinary targets (COMMONs and imports get their slots only at
+    /// layout) before the `--defsym` aliases themselves are valued.
     pub fn settle_alias_targets(&mut self, resolution: &Resolution<'link>) -> Result<()> {
         for &(_, target) in self.linker_aliases {
             let Some(index) = resolution.lookup_idx(target) else {
@@ -180,6 +180,7 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
             let sym_type = match global.def {
                 Definition::LinkerDefined => continue,
                 Definition::Common { .. } | Definition::DiscardedCommon { .. } => STT_OBJECT,
+                Definition::Dynamic { sym_type, .. } => sym_type,
                 Definition::Section(r) => {
                     self.files[r.file.index()].symbols[r.sym.index()].sym_type()
                 }
@@ -198,6 +199,21 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                 version_alias: global.version_alias,
             };
             self.resolve_general(index.index(), &mut copy)?;
+            if let Definition::Dynamic { weak, .. } = global.def
+                && !self.layout.synthetic.dyn_info.as_ref().is_some_and(|d| {
+                    d.metadata.copies.iter().any(|c| c.global == index)
+                        || (!(weak
+                            && !d.metadata.shared
+                            && matches!(d.metadata.arch, Arch::X86_64 | Arch::X86)
+                            && !d.metadata.canonical_plts.contains(&index))
+                            && d.plt_addr(&self.layout.sections.outsecs, index).is_some())
+                })
+            {
+                anyhow::bail!(
+                    "--defsym target `{}` has no link-time address",
+                    String::from_utf8_lossy(target)
+                );
+            }
             (self.alias_targets).insert(target, (copy.value.resolved_value(), sym_type));
         }
         Ok(())

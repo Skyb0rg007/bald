@@ -50,12 +50,11 @@ pub fn build_definitions(
         .flat_map(|script| &script.nodes)
         .filter(|node| node.name.is_some())
         .count();
-    u16::try_from(
+    validate_version_count(
         named_definition_count
             .checked_add(2)
             .context("ELF version-definition count overflows usize")?,
-    )
-    .context("ELF version-definition count exceeds u16")?;
+    )?;
     let definition_names = script
         .filter(|script| script.has_named_version())
         .into_iter()
@@ -230,14 +229,13 @@ pub fn build_requirements<'link>(
         .iter()
         .filter(|definition| definition.flags & VER_FLG_BASE == 0)
         .count();
-    u16::try_from(
+    validate_version_count(
         unique_requirements
             .len()
             .checked_add(named_definition_count)
             .and_then(|count| count.checked_add(2))
             .context("ELF version index count overflows usize")?,
-    )
-    .context("ELF version index count exceeds u16")?;
+    )?;
     let mut versym = vec![VER_NDX_LOCAL];
     let mut per_dso: FxHashMap<DsoId, Vec<VersionRequirement>> = FxHashMap::default();
     let mut seen = FxHashMap::default();
@@ -309,6 +307,15 @@ pub fn build_requirements<'link>(
         symbols: versym,
         needed: verneeds,
     })
+}
+
+// Bit 15 of a versym is the hidden flag, not part of the version index.
+fn validate_version_count(next_index: usize) -> Result<()> {
+    anyhow::ensure!(
+        next_index <= usize::from(VERSYM_HIDDEN),
+        "ELF version index count exceeds the 15-bit namespace"
+    );
+    Ok(())
 }
 
 fn intern_requirement<'link>(

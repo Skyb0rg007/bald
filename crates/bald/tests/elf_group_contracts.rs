@@ -1,0 +1,97 @@
+#![cfg(not(windows))]
+
+use bald_test_support_base::bald_executable;
+use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host, output_ok};
+use bald_test_support_base::elf_tools::readelf_stdout;
+use std::process::Command;
+
+#[test]
+fn ordinary_groups_survive_gc_and_partial_links_without_deduplication() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: x86-64 ELF assembler unavailable");
+        return;
+    }
+    let mut t = TestDir::new();
+    // Equal signatures do not make ordinary groups interchangeable.
+    for (file, name, value) in [("a.s", "_start", 42), ("b.s", "other", 77)] {
+        t.compile(
+            file,
+            &format!(
+                ".section .text.item,\"axG\",@progbits,sig\n\
+             .globl {name}\n{name}: ret\n\
+             .section .data.item,\"awG\",@progbits,sig\n\
+             .globl data_{name}\ndata_{name}: .long {value}\n"
+            ),
+            &[],
+        );
+    }
+    let partial = t.link_ok(&["-r"]);
+    let groups = readelf_stdout(&["-gW"], &partial);
+    assert_eq!(groups.matches("group section").count(), 2, "{groups}");
+    assert!(!groups.contains("COMDAT"), "{groups}");
+    let sections = readelf_stdout(&["-SW"], &partial);
+    for name in [".text.item", ".data.item"] {
+        let members: Vec<_> = sections
+            .lines()
+            .filter(|line| line.contains(name))
+            .collect();
+        assert_eq!(members.len(), 2, "{sections}");
+        assert!(
+            members.iter().all(|line| line
+                .split_whitespace()
+                .any(|flags| flags == "AXG" || flags == "WAG")),
+            "{sections}"
+        );
+    }
+    // Test both direct links and a second linker consuming our partial.
+    for (name, linker, inputs) in [
+        ("direct", bald_executable(), t.objects.clone()),
+        ("partial", bald_executable(), vec![partial.clone()]),
+        ("gnu-consumer", "ld".into(), vec![partial.clone()]),
+    ] {
+        let exe = t.path(name);
+        output_ok(
+            Command::new(linker)
+                .args(["--gc-sections", "-u", "other"])
+                .args(inputs)
+                .arg("-o")
+                .arg(&exe),
+            "group link",
+        );
+        let symbols = readelf_stdout(&["-sW"], &exe);
+        for symbol in ["data__start", "data_other"] {
+            assert!(
+                symbols.lines().any(|line| line.ends_with(symbol)),
+                "{name}: {symbols}"
+            );
+        }
+    }
+}
+
+#[test]
+fn partial_links_preserve_section_symbol_signatures() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: x86-64 ELF assembler unavailable");
+        return;
+    }
+    let mut t = TestDir::new();
+    t.compile(
+        "group.s",
+        ".section .text.f,\"axG\",@progbits,.text.f,comdat\n.globl f\nf: ret\n",
+        &[],
+    );
+    let partial = t.link_ok(&["-r"]);
+    let groups = readelf_stdout(&["-gW"], &partial);
+    assert!(
+        groups.contains("COMDAT") && groups.contains(".text.f"),
+        "{groups}"
+    );
+    output_ok(
+        Command::new("ld")
+            .arg("-r")
+            .arg(partial)
+            .arg("-o")
+            .arg(t.path("second.o")),
+        "GNU consumes section-signature group",
+    );
+}

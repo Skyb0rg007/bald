@@ -113,9 +113,10 @@ pub fn resolve_defsym_aliases<'link>(
                     continue;
                 };
                 let made = matches!(definition, Definition::LinkerDefined);
+                let imported = matches!(definition, Definition::Dynamic { .. });
                 // `-r` makes no symbols, so an alias of one names nothing
                 // (GNU ld and lld refuse it).
-                if rank == RANK_UNDEF && (!made || relocatable) {
+                if rank == RANK_UNDEF && ((!made && !imported) || relocatable) {
                     unresolved.push(index);
                     continue;
                 }
@@ -128,11 +129,11 @@ pub fn resolve_defsym_aliases<'link>(
                 let name = arena.aligned_copy(alias.as_bytes());
                 let index = intern_extra(shards, globals, name_hash_keys, name);
                 alias_ids.push(index);
-                if made || common {
+                if made || common || imported {
                     linker_aliases.push((name, arena.aligned_copy(target.as_bytes())));
                 }
                 let global = &mut globals[index.index()];
-                global.def = if common {
+                global.def = if common || imported {
                     Definition::LinkerDefined
                 } else {
                     definition

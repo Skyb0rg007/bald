@@ -6,9 +6,9 @@ use anyhow::{Context, Result, bail};
 use bald_elf_abi::{Rela, Sym};
 use bald_elf_ppc32::R_PPC_PLTREL24;
 use bald_elf_types::{
-    EM_PPC, GRP_COMDAT, R_X86_64_NONE, SHF_ALLOC, SHF_GROUP, SHN_ABS, SHN_COMMON, SHN_LORESERVE,
-    SHN_UNDEF, SHN_XINDEX, SHT_GROUP, STB_GLOBAL, STB_WEAK, STT_COMMON, STT_FILE, STT_NOTYPE,
-    STT_OBJECT, STT_SECTION,
+    EM_PPC, R_X86_64_NONE, SHF_ALLOC, SHF_GROUP, SHN_ABS, SHN_COMMON, SHN_LORESERVE, SHN_UNDEF,
+    SHN_XINDEX, SHT_GROUP, STB_GLOBAL, STB_WEAK, STT_COMMON, STT_FILE, STT_NOTYPE, STT_OBJECT,
+    STT_SECTION,
 };
 use bald_layout_script_state::ScriptSymbols;
 use bald_script_expr::eval::SymbolSection;
@@ -35,6 +35,7 @@ pub struct SymbolOptions {
 
 pub struct GroupPlan {
     pub sig_sym: u32,
+    pub flags: u32,
     pub members: Vec<u32>,
     pub rela_members: Vec<usize>,
 }
@@ -145,13 +146,11 @@ pub fn plan<'link>(
             let group_index = SectionId::try_from_usize(section_index)
                 .context("input COMDAT group section index exceeds u32")?;
             let content = object.group_content(storage, section_index)?;
-            if content.flags & GRP_COMDAT != 0
-                && content.members.iter().any(|&member| {
-                    placements[file_index]
-                        .get(member.index())
-                        .is_some_and(|placement| placement.out_sec != DROPPED)
-                })
-            {
+            if content.members.iter().any(|&member| {
+                placements[file_index]
+                    .get(member.index())
+                    .is_some_and(|placement| placement.out_sec != DROPPED)
+            }) {
                 groups.push(group_index);
             }
         }
@@ -650,7 +649,23 @@ pub fn plan<'link>(
                 )
             })?;
             let si = group_header.sh_info as usize;
-            let sig_sym = if si >= obj.first_global {
+            let sig_sym = if obj
+                .symbols
+                .get(si)
+                .is_some_and(|s| s.sym_type() == STT_SECTION)
+            {
+                let section = obj
+                    .sym_real_section(si)
+                    .context("group signature has no input section")?;
+                let placement = placements[fi]
+                    .get(section.index())
+                    .context("group signature references a missing input section")?;
+                let output = placement
+                    .out_sec
+                    .output_section()
+                    .context("group signature section was discarded")?;
+                section_symbol(output.index() as u32)?
+            } else if si >= obj.first_global {
                 let global = resolution
                     .file_globals
                     .get(fi)
@@ -685,6 +700,7 @@ pub fn plan<'link>(
             };
             groups.push(GroupPlan {
                 sig_sym,
+                flags: content.flags,
                 members,
                 rela_members,
             });

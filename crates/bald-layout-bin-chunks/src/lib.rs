@@ -86,7 +86,7 @@ pub struct Chunk<'link> {
     pub rank: ContribRank,
     /// sh_flags of the file's first contributor (creation flags for get_sec).
     pub first_flags: u64,
-    /// OR of SHF_WRITE|SHF_EXECINSTR over all contributors.
+    /// OR of allocation, write, execution and TLS flags over all contributors.
     pub wx: u64,
     pub sh_type: u32,
     pub size: u64,

@@ -307,12 +307,13 @@ pub fn write_symbols<'link>(
                         )
                     })
                     << 4)
-                    // A `--defsym` alias of a COMMON is an object, as in
-                    // .symtab, GNU ld and lld.
-                    | if !resolution.linker_aliases.is_empty()
-                        && resolution.aliased_common(g.name).is_some()
+                    // Deferred aliases keep their target's type, as in .symtab.
+                    | if let Some(target) = resolution.aliased_layout_target(g.name)
                     {
-                        STT_OBJECT
+                        match resolution.globals[target.index()].def {
+                            Definition::Dynamic { sym_type, .. } => sym_type,
+                            _ => STT_OBJECT,
+                        }
                     } else {
                         // A script assignment's, as in .symtab.
                         resolution.script_symbol(gidx).map_or(STT_NOTYPE, |s| {

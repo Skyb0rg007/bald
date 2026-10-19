@@ -1,12 +1,12 @@
 //! Serial binning for small, relocatable, --unique, and
 //! -z keep-text-section-prefix links.
 
-use anyhow::{Result, bail};
+use anyhow::{Context, Result, bail};
 
-use bald_arithmetic::align_up_pow2 as align_up;
+use bald_arithmetic::checked_align_up_pow2 as align_up;
 use bald_elf_types::{
-    GRP_COMDAT, SHF_EXCLUDE, SHF_EXECINSTR, SHF_LINK_ORDER, SHF_MERGE, SHF_WRITE, SHT_GROUP,
-    SHT_NOBITS, SHT_PROGBITS,
+    SHF_ALLOC, SHF_EXCLUDE, SHF_EXECINSTR, SHF_LINK_ORDER, SHF_MERGE, SHF_TLS, SHF_WRITE,
+    SHT_GROUP, SHT_NOBITS, SHT_PROGBITS,
 };
 use bald_input_storage::LinkStorage;
 use bald_input_types::{FileRef, InputSectionId};
@@ -68,7 +68,7 @@ pub(super) fn bin<'link, const COMMON: bool>(
             )
         });
         let comdat_mask = discarded[file_idx].as_deref();
-        // Under -r, members of surviving COMDAT groups must remain whole
+        // Under -r, members of surviving section groups must remain whole
         // sections so the re-emitted SHT_GROUP can reference them; bin them
         // into their own (unmerged) output sections.
         let mut group_member = vec![false; obj.sections.len()];
@@ -80,9 +80,6 @@ pub(super) fn bin<'link, const COMMON: bool>(
                 .filter(|(_, shdr)| shdr.sh_type == SHT_GROUP)
             {
                 let content = obj.group_content(storage, gsec)?;
-                if content.flags & GRP_COMDAT == 0 {
-                    continue;
-                }
                 let survives = !content
                     .members
                     .iter()
@@ -268,7 +265,7 @@ pub(super) fn bin<'link, const COMMON: bool>(
             let osec = &mut outsecs.secs[idx.index()];
             // Merge flags; a NOBITS output section becomes PROGBITS if any
             // contributor has file contents.
-            osec.flags |= shdr.sh_flags & (SHF_WRITE | SHF_EXECINSTR);
+            osec.flags |= shdr.sh_flags & (SHF_ALLOC | SHF_WRITE | SHF_EXECINSTR | SHF_TLS);
             if relocatable {
                 // Retain contributor flags and entsize for the final link,
                 // excluding SHF_COMPRESSED because the contents are decompressed.
@@ -290,7 +287,8 @@ pub(super) fn bin<'link, const COMMON: bool>(
                 );
             }
             osec.align = osec.align.max(align);
-            osec.size = align_up(osec.size, align);
+            osec.size =
+                align_up(osec.size, align).context("output section alignment overflows u64")?;
             file_placements[shndx] = Placement {
                 out_sec: idx.into(),
                 offset: osec.size,
@@ -303,7 +301,10 @@ pub(super) fn bin<'link, const COMMON: bool>(
             } else {
                 sec_size
             };
-            osec.size += advance;
+            osec.size = osec
+                .size
+                .checked_add(advance)
+                .context("output section size overflows u64")?;
             if script.is_some() {
                 contribs.push(Contrib {
                     out_sec: idx,

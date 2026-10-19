@@ -63,6 +63,9 @@ pub fn dedup_comdats<'link>(
                         ahead.step();
                     }
                     let g = &obj.comdat_groups[gi.index()];
+                    if !g.comdat {
+                        continue;
+                    }
                     match table.entry(
                         g.confirm,
                         |e| same_name(e.0, e.1 as usize, g.confirm, g.sig_len as usize),

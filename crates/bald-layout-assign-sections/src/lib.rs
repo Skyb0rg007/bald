@@ -849,7 +849,7 @@ pub fn prepare<'link>(
     // as an internal error about overlapping output ranges, which names
     // neither section. GNU ld makes this check by default and so does this;
     // --no-check-sections turns it off.
-    validate_section_addresses(&outsecs, &order, opts.check_sections, opts.script)?;
+    validate_section_addresses(&outsecs, &order, opts.check_sections, arch, opts.script)?;
     validate_tls_adjacent(&outsecs, &order)?;
     let got_addr = got_sec
         .map(|section| outsecs[section.index()].addr)

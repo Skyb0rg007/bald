@@ -6,7 +6,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use bald_arithmetic::align_up_pow2 as align_up;
-use bald_elf_types::{SHF_ALLOC, STB_LOCAL, STT_SECTION};
+use bald_elf_types::{SHF_ALLOC, SHF_EXECINSTR, STB_LOCAL, STT_SECTION};
 use bald_input_storage::LinkStorage;
 use bald_input_types::{FileRef, InputSectionId, InputSymbolId, ObjectFile, SymbolId};
 use bald_layout_bin_merge_core::merge_index::MergeIndex;
@@ -783,6 +783,7 @@ pub fn finish_merge_dedup<'link, const SHARDS: usize, const OFFSETS: usize>(
     for (ni, &nm) in names.iter().enumerate() {
         let (fl, ty) = name_meta[ni];
         let idx = outsecs.get_sec(nm, fl, ty);
+        outsecs.secs[idx.index()].flags |= fl & (SHF_ALLOC | SHF_EXECINSTR);
         outsecs.secs[idx.index()].align = outsecs.secs[idx.index()].align.max(name_align[ni]);
         osec_of.push(idx);
     }

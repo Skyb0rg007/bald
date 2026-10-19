@@ -1,12 +1,14 @@
 //! Parallel input-section classification and packing.
 
-use anyhow::{Result, bail};
+use anyhow::{Context, Result, bail};
 use bald_layout_bin_chunks::ChunkId;
 use rayon::prelude::*;
 use rustc_hash::FxHashMap;
 
-use bald_arithmetic::align_up_pow2 as align_up;
-use bald_elf_types::{SHF_EXECINSTR, SHF_LINK_ORDER, SHF_MERGE, SHF_WRITE, SHT_NOBITS};
+use bald_arithmetic::checked_align_up_pow2 as align_up;
+use bald_elf_types::{
+    SHF_ALLOC, SHF_EXECINSTR, SHF_LINK_ORDER, SHF_MERGE, SHF_TLS, SHF_WRITE, SHT_NOBITS,
+};
 use bald_input_storage::{LinkStorage, par_collect_ok};
 use bald_input_types::{FileId, FileRef, InputSectionId, ObjectFile, SectionId};
 use bald_layout_bin_names::{
@@ -880,12 +882,12 @@ fn pack_section<'link>(
         }
     };
     let c = &mut chunks.as_mut_slice()[ci];
-    c.wx |= shdr.sh_flags & (SHF_WRITE | SHF_EXECINSTR);
+    c.wx |= shdr.sh_flags & (SHF_ALLOC | SHF_WRITE | SHF_EXECINSTR | SHF_TLS);
     if c.sh_type == SHT_NOBITS && shdr.sh_type != SHT_NOBITS {
         c.sh_type = shdr.sh_type;
     }
     c.align = c.align.max(align);
-    c.size = align_up(c.size, align);
+    c.size = align_up(c.size, align).context("input section alignment overflows u64")?;
     if c.size > u32::MAX as u64 {
         return Err(bald_error::unsupported(format!(
             "{}: sections named {} exceed 4GiB in one object",
@@ -903,11 +905,15 @@ fn pack_section<'link>(
         chunk: ChunkId::from_usize_unchecked(ci),
         rel: c.size as u32,
     });
-    c.size += if incremental && incremental_pad_eligible(shdr.sh_type, shdr.sh_flags, name) {
+    let advance = if incremental && incremental_pad_eligible(shdr.sh_type, shdr.sh_flags, name) {
         incremental_slot(sec_size)
     } else {
         sec_size
     };
+    c.size = c
+        .size
+        .checked_add(advance)
+        .context("input section size overflows u64")?;
     Ok(class)
 }
 

@@ -258,6 +258,13 @@ impl<'a, 'link> Calls<'a, 'link> {
                     let Some(plan) = self.plan(file, obj, rela, sym, value) else {
                         continue;
                     };
+                    if plan.target & 3 != 0 {
+                        anyhow::bail!(
+                            "{}: ppc64 branch target {:#x} is not 4-byte aligned",
+                            obj.name,
+                            plan.target
+                        );
+                    }
                     if plan.target == 0 && obj.symbols[sym].is_undef() {
                         continue;
                     }

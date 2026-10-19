@@ -1,9 +1,9 @@
 //! Parallel classify/fold/scatter implementation.
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use rayon::prelude::*;
 
-use bald_arithmetic::align_up_pow2 as align_up;
+use bald_arithmetic::checked_align_up_pow2 as align_up;
 use bald_elf_types::SHT_NOBITS;
 use bald_input_storage::{LinkStorage, par_collect_ok};
 use bald_input_types::{FileId, FileRef, InputSectionId};
@@ -133,7 +133,7 @@ pub(super) fn bin<'link>(
     // names without hashing; per-file custom names never recur in it.
     let mut has_eh_frame = false;
     let mut chunk_places: Vec<&'link [(OutputSectionId, u64)]> = Vec::with_capacity(files.len());
-    let mut fold_chunks = |scripted: bool| {
+    let mut fold_chunks = |scripted: bool| -> Result<()> {
         let mut sec_cache: [(usize, usize, OutputSectionId); SEC_CACHE_SLOTS] =
             [(0, 0, OutputSectionId::from_u32(0)); SEC_CACHE_SLOTS];
         for (fi, fb) in file_bins.iter().enumerate() {
@@ -162,9 +162,13 @@ pub(super) fn bin<'link>(
                     osec.sh_type = c.sh_type;
                 }
                 osec.align = osec.align.max(c.align);
-                osec.size = align_up(osec.size, c.align);
+                osec.size = align_up(osec.size, c.align)
+                    .context("output section alignment overflows u64")?;
                 places[ci] = (idx, osec.size);
-                osec.size += c.size;
+                osec.size = osec
+                    .size
+                    .checked_add(c.size)
+                    .context("output section size overflows u64")?;
             }
             chunk_places.push(places);
             has_eh_frame |= fb.has_eh_frame;
@@ -184,6 +188,7 @@ pub(super) fn bin<'link>(
                 }
             }
         }
+        Ok(())
     };
     let mut fold = || match script {
         None => fold_chunks(false),
@@ -191,18 +196,18 @@ pub(super) fn bin<'link>(
     };
     let prescanned: Option<PreDedup<'link>> = match prescanned_in {
         Some(MergePreparation::Skip | MergePreparation::Deferred) => {
-            fold();
+            fold()?;
             None
         }
         Some(MergePreparation::Deduplicated(ps, _)) => {
             // Computed concurrently with the gc mark from the same
             // classification, so the merge-input lists must agree.
             debug_assert_eq!(ps.merge_inputs, merge_inputs);
-            fold();
+            fold()?;
             Some(ps.dedup)
         }
         pipeline => {
-            let ((), r) = rayon::join(fold, || match pipeline {
+            let (folded, r) = rayon::join(fold, || match pipeline {
                 Some(MergePreparation::Pipeline {
                     loaded_indices,
                     scans,
@@ -216,6 +221,7 @@ pub(super) fn bin<'link>(
                 ),
                 _ => scan_merge_sections_dispatch(storage, cache.read(), files, &merge_inputs),
             });
+            folded?;
             // Dedup here too: bin_core runs inside resolve's window on
             // non-gc links, which keeps it off layout's critical path.
             Some(record_and_dedup(storage, cache, files, &merge_inputs, r?)?)

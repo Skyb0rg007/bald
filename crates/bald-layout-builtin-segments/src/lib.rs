@@ -2,7 +2,7 @@
 //! placed in order, page-separated as the segment flags ask, with the
 //! RELRO run and `--section-start`/`-T` placements.
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use bald_args_elf::Magic;
 use bald_arithmetic::align_up_pow2 as align_up;
 use bald_elf_types::{PF_R, PF_W, PF_X, SHF_EXECINSTR, SHF_TLS, SHF_WRITE};
@@ -297,7 +297,7 @@ pub fn layout_reusing(
                 let relro = relro_enabled && in_relro(section, now);
                 bald_layout_builtin_step::place(
                     bald_layout_builtin_step::Step {
-                        section,
+                        section: &mut *section,
                         magic,
                         page,
                         relro,
@@ -311,7 +311,13 @@ pub fn layout_reusing(
                         wrote_writable: &mut wrote_writable,
                     },
                     session,
-                );
+                )
+                .with_context(|| {
+                    format!(
+                        "section {} address range overflows u64",
+                        String::from_utf8_lossy(&section.name)
+                    )
+                })?;
             }
             // A terminal RELRO run still protects a whole page. Map its
             // padding even without a following writable section: otherwise

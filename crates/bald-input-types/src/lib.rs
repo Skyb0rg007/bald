@@ -395,14 +395,14 @@ impl GsymMeta {
 pub const NAME_SHARDS: usize = 16;
 pub static COMDAT_OFFSETS_ZERO: [u32; NAME_SHARDS + 1] = [0; NAME_SHARDS + 1];
 
-/// Parse-time COMDAT descriptor: only what dedup reads — the deterministic
-/// shard, keyed identity, signature length, and member list.
+/// Parse-time section group, shared by COMDAT selection and group liveness.
 #[derive(Clone, Copy, Default)]
 pub struct ComdatGroup<'link> {
     pub confirm: u64,
     pub members: &'link [SectionId],
     pub sig_len: u32,
     pub shard: u8,
+    pub comdat: bool,
 }
 
 impl ComdatGroup<'_> {

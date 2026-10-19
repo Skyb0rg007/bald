@@ -212,8 +212,31 @@ pub fn validate_section_addresses(
     outsecs: &[OutputSection],
     order: &[OutputSectionId],
     check_sections: bool,
+    arch: Arch,
     script: Option<&bald_script_sections::Sections>,
 ) -> Result<()> {
+    for section in outsecs {
+        let allocated = section.flags & SHF_ALLOC != 0;
+        let end = section.addr.checked_add(section.size);
+        anyhow::ensure!(
+            !allocated || end.is_some() && section.lma.checked_add(section.size).is_some(),
+            "section {} address range overflows u64",
+            String::from_utf8_lossy(&section.name)
+        );
+        if arch.is_32bit() {
+            anyhow::ensure!(
+                section.size <= u64::from(u32::MAX)
+                    && section.offset <= u64::from(u32::MAX)
+                    && (!allocated
+                        || section.addr <= u64::from(u32::MAX)
+                            && section.lma <= u64::from(u32::MAX)
+                            && end.is_some_and(|end| end <= 1 << 32)
+                            && section.lma + section.size <= 1 << 32),
+                "section {} exceeds the ELF32 address space",
+                String::from_utf8_lossy(&section.name)
+            );
+        }
+    }
     if !check_sections {
         return Ok(());
     }

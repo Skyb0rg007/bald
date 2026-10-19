@@ -474,7 +474,17 @@ impl<'link> Resolution<'link> {
     }
 
     /// The COMMON a chain of `--defsym` aliases starting at `name` ends at.
-    pub fn aliased_common(&self, mut name: &'link [u8]) -> Option<GlobalId> {
+    pub fn aliased_common(&self, name: &'link [u8]) -> Option<GlobalId> {
+        let index = self.aliased_layout_target(name)?;
+        matches!(
+            self.globals[index.index()].def,
+            Definition::Common { .. } | Definition::DiscardedCommon { .. }
+        )
+        .then_some(index)
+    }
+
+    /// An alias target whose address is assigned during layout.
+    pub fn aliased_layout_target(&self, mut name: &'link [u8]) -> Option<GlobalId> {
         for _ in 0..self.linker_aliases.len() {
             let &(_, target) = self
                 .linker_aliases
@@ -482,7 +492,9 @@ impl<'link> Resolution<'link> {
                 .find(|(alias, _)| *alias == name)?;
             let index = self.lookup_idx(target)?;
             match self.globals[index.index()].def {
-                Definition::Common { .. } | Definition::DiscardedCommon { .. } => {
+                Definition::Common { .. }
+                | Definition::DiscardedCommon { .. }
+                | Definition::Dynamic { .. } => {
                     return Some(index);
                 }
                 Definition::LinkerDefined => name = target,
