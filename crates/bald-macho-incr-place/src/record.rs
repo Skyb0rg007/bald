@@ -8,6 +8,7 @@ use bald_macho_patch_snapshot::record::{IncrementalSource, PatchSource};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use bald_macho_incr_live::placement::{defines_external, slot};
+use bald_macho_incr_refs::commons::allocated;
 
 /// The state of the image with `uuid`, or `None` if the link was not
 /// incremental.
@@ -80,6 +81,7 @@ pub fn record(uuid: [u8; 16], source: &PatchSource<'_>) -> Option<IncrState> {
                     object_index,
                     symbol_index,
                 ));
+                allocated(&mut cursor, link, name, &object.symbols[symbol_index]);
                 if link.imports.objc_stub.contains_key(&name) {
                     return None;
                 }
@@ -161,13 +163,8 @@ pub fn record(uuid: [u8; 16], source: &PatchSource<'_>) -> Option<IncrState> {
             .max()
             .unwrap_or(0);
     }
-    let mut objc = bald_macho_incr_refs::slots::objc(
-        link,
-        &cursor,
-        objects
-            .first()
-            .and_then(|o| bald_macho_core::Arch::from_cputype(o.cputype)),
-    );
+    let arch = (objects.first()).and_then(|o| bald_macho_core::Arch::from_cputype(o.cputype));
+    let mut objc = bald_macho_incr_refs::slots::objc(link, &cursor, arch);
     objc.count(
         states
             .iter()

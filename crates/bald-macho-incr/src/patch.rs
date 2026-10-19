@@ -502,6 +502,11 @@ pub fn patch(
             if info.lazy_bind.1 != 0 {
                 return Err("the image has lazy binds".into());
             }
+            bald_macho_incr_tables::classic::check_weak_binds(
+                &image,
+                &read(info.weak_bind)?,
+                &mini.old_ranges,
+            )?;
             let (rebase, bind) = bald_macho_incr_tables::classic::restream(
                 &image,
                 &read(info.rebase)?,

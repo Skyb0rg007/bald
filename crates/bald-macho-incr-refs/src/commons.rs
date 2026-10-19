@@ -1,6 +1,10 @@
 //! Allocation proofs for tentative definitions live outside placed atoms.
+use bald_macho_core::Def;
 use bald_macho_incr_state::{GlobalState, StateView};
 use bald_macho_input::MachoObject;
+use bald_macho_names::NameId;
+use bald_macho_patch_snapshot::record::IncrementalSource;
+use bald_macho_types::Nlist64;
 use rustc_hash::FxHasher;
 use std::hash::{Hash, Hasher};
 
@@ -19,6 +23,26 @@ pub fn shape(object: &MachoObject<'_>, active: impl Fn(&[u8]) -> bool) -> u64 {
         }
     }
     if found { hash.finish().max(1) } else { 0 }
+}
+
+/// The full link allocates tentative definitions past their section's own
+/// atoms (`__DATA,__common`), so a patch's room there starts after them:
+/// raise that section's cursor past the storage of `symbol`, if it is one.
+pub fn allocated(
+    cursors: &mut [u64],
+    link: &IncrementalSource<'_>,
+    name: NameId,
+    symbol: &Nlist64,
+) {
+    let Some(&Def::Common { addr }) = link.globals.get(&name).filter(|_| symbol.is_common()) else {
+        return;
+    };
+    let end = addr.saturating_add(symbol.n_value);
+    if let Some((index, section)) = (link.sections.iter().enumerate())
+        .find(|(_, section)| section.addr <= addr && end <= section.addr + section.size)
+    {
+        cursors[index] = cursors[index].max(end - section.addr);
+    }
 }
 
 pub fn retained_shape(state: &StateView<'_>, object: &MachoObject<'_>) -> u64 {

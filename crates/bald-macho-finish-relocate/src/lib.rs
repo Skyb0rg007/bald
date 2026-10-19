@@ -255,7 +255,8 @@ fn rewrite_tls_descriptor_offsets(output: &mut [u8], sections: &[OutSec]) -> Res
             let mut field = bald_output_field::Field::<8>::at(record, 16)
                 .context("truncated Mach-O TLS descriptor")?;
             let value = field.read_le();
-            if value >= tls_base && value < tls_end {
+            // A zero-sized variable may start where the template ends.
+            if value >= tls_base && value <= tls_end {
                 field.write_le(value - tls_base);
             }
         }

@@ -226,16 +226,18 @@ pub fn allocate(
         let slot = take(mini, got, 8)?;
         mini.imports.local_got.insert(name, slot);
         // What the entry holds: the definition, or the thunk standing for it.
-        let target = match mini.thunks.iter().find(|thunk| thunk.name == name) {
-            Some(thunk) => thunk.at,
+        // An absolute value is not slid, so its entry is not rebased.
+        let (target, rebased) = match mini.thunks.iter().find(|thunk| thunk.name == name) {
+            Some(thunk) => (thunk.at, true),
             None => {
                 let def = mini.globals[&name];
-                bald_macho_reloc_target::final_addr(
+                let target = bald_macho_reloc_target::final_addr(
                     &mini.out_secs,
                     &mini.placements,
                     &mini.objects,
                     def,
-                )
+                );
+                (target, !matches!(def, bald_macho_core::Def::Absolute { .. }))
             }
         };
         added.push(NewSlots {
@@ -250,7 +252,7 @@ pub fn allocate(
             local_owner: None,
             local_new: false,
             tlv: false,
-            rebased: true,
+            rebased,
             objc: None,
         });
     }

@@ -94,7 +94,7 @@ pub fn sign(
     write(
         overlay,
         linkedit.command + 32,
-        &filesize.next_multiple_of(0x4000).to_le_bytes(),
+        &filesize.next_multiple_of(image.arch.page()).to_le_bytes(),
     )?;
     write(overlay, linkedit.command + 48, &filesize.to_le_bytes())?;
 

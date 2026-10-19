@@ -451,12 +451,14 @@ pub fn rebuild(
         if undefined_index.contains_key(&name) {
             continue;
         }
-        // As the full link writes it: a dylib's, else flat lookup.
+        // As the full link writes it: a dylib's, -bundle_loader's
+        // (EXECUTABLE_ORDINAL for BIND_SPECIAL_DYLIB_MAIN_EXECUTABLE), else flat lookup.
         let ordinal = match ordinal {
             1.. => u16::try_from(ordinal)
                 .ok()
                 .filter(|&ordinal| ordinal <= 0xff)
                 .ok_or("a new import's dylib ordinal does not fit")?,
+            -1 => 0xff,
             _ => 0xfe,
         };
         undefined_index.insert(name.clone(), undefined.len() as u32);

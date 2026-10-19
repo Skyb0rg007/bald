@@ -132,6 +132,28 @@ pub fn decode_binds(stream: &[u8]) -> Option<Vec<Bind>> {
     Some(out)
 }
 
+/// The weak-bind stream is kept as it is, so none of its locations may lie
+/// in `freed`: dyld would write the coalesced address over whatever the
+/// patch put there.
+pub fn check_weak_binds(
+    image: &OutputImage,
+    weak_bind: &[u8],
+    freed: &[(u64, u64)],
+) -> Result<(), String> {
+    if weak_bind.is_empty() {
+        return Ok(());
+    }
+    let freed = bald_macho_incr_image::ranges::Ranges::new(freed);
+    let binds = decode_binds(weak_bind).ok_or("the weak-bind stream is unreadable")?;
+    if binds.iter().any(|bind| {
+        (image.segments.get(bind.seg.index()))
+            .is_some_and(|segment| freed.contains(segment.vmaddr + bind.seg_off))
+    }) {
+        return Err("a changed object's old pointer is weak-bound".into());
+    }
+    Ok(())
+}
+
 /// The new rebase and bind streams: the old ones without pointers in
 /// `freed`, with `fixups` added.
 pub fn restream(
