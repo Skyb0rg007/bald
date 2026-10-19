@@ -220,7 +220,7 @@ fn exports(
         .collect();
     let mut seen = FxHashSet::default();
     while let Some((name, under_public)) = queue.pop() {
-        if seen.len() >= 64 || !seen.insert(name.clone()) {
+        if !seen.insert(name.clone()) {
             continue;
         }
         if let Some(nested) = parse(arch, context, search, &name, Some(needed)) {
@@ -270,9 +270,6 @@ pub fn weak_exports(
     while let Some(install) = queue.pop() {
         if !seen.insert(install.clone()) {
             continue;
-        }
-        if seen.len() > 64 {
-            return Err("too many re-exported dylibs to check weak references".into());
         }
         let dylib = parse(image.arch, context, search, &install, None)
             .ok_or_else(|| format!("{install} cannot be read"))?;

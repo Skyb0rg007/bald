@@ -211,12 +211,10 @@ pub fn parse(request: DylibRequest<'_, '_>) -> Result<ParsedDylibs> {
                 .map(|name| (name, None))
                 .collect();
             let mut seen: FxHashSet<String> = Default::default();
-            let mut budget = 64usize;
             while let Some((install_name, owner)) = queue.pop() {
-                if budget == 0 || !seen.insert(install_name.clone()) {
+                if !seen.insert(install_name.clone()) {
                     continue;
                 }
-                budget -= 1;
                 let replacement = overrides
                     .iter()
                     .rev()
