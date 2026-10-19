@@ -10,7 +10,7 @@ use bald_elf_types::{
     SHF_ALLOC, SHF_EXECINSTR, SHT_RELA, STB_LOCAL, STT_SECTION,
 };
 use bald_input_storage::LinkStorage;
-use bald_input_types::{FileId, FileRef, InputSectionId, ObjectFile, SymbolId};
+use bald_input_types::{FileId, FileRef, InputSectionId, InputSymbolId, ObjectFile, SymbolId};
 use bald_layout_merge_types::{FragMap, OutputSection, OutputSectionId};
 use bald_layout_placement::{DROPPED, Deletions, MERGE_SEC, Placement};
 use bald_layout_types::{OutputRelocationPlan, OutputRelocationSection, SymChunk};
@@ -223,6 +223,10 @@ pub fn build<'link>(inputs: EmitRelocInputs<'_, 'link>) -> Result<EmitRelocOutpu
                         (0, 0)
                     } else if si < obj.first_global {
                         let local = &obj.symbols[si];
+                        let size = bald_reloc::size_site(
+                            Arch::from_machine(obj.e_machine).unwrap(),
+                            rtype,
+                        );
                         let target = obj
                             .sym_real_section(si)
                             .and_then(|t| placements[fi].get(t.index()));
@@ -240,7 +244,18 @@ pub fn build<'link>(inputs: EmitRelocInputs<'_, 'link>) -> Result<EmitRelocOutpu
                         };
                         let in_merge = target.is_some_and(|tp| tp.out_sec == MERGE_SEC);
                         let plain = target.filter(|tp| tp.out_sec.output_section().is_some());
-                        if local.sym_type() == STT_SECTION {
+                        if local.sym_type() == STT_SECTION && size {
+                            (
+                                0,
+                                bald_reloc::symbol_size(
+                                    files,
+                                    obj,
+                                    resolution,
+                                    InputSymbolId::from_usize_unchecked(fi, si),
+                                    Some(deletions),
+                                ) as i64,
+                            )
+                        } else if local.sym_type() == STT_SECTION {
                             if in_merge {
                                 // A section symbol's addend is the offset into
                                 // the section, so the mapping consumes it.
@@ -280,11 +295,28 @@ pub fn build<'link>(inputs: EmitRelocInputs<'_, 'link>) -> Result<EmitRelocOutpu
                                 .and_then(|idxs| idxs.binary_search(&(si as u32)).ok())
                             {
                                 Some(pos) => (local_base[fi] + pos as u32, 0),
+                                None if size => (
+                                    0,
+                                    bald_reloc::symbol_size(
+                                        files,
+                                        obj,
+                                        resolution,
+                                        InputSymbolId::from_usize_unchecked(fi, si),
+                                        Some(deletions),
+                                    ) as i64,
+                                ),
                                 None if in_merge => merged(local.st_value as i64).unwrap_or((0, 0)),
                                 None => match plain {
                                     Some(tp) => (
                                         section_sym[tp.out_sec.output_index()],
-                                        tp.offset as i64 + local.st_value as i64,
+                                        (tp.offset
+                                            + deletions.remap(
+                                                InputSectionId::from_usize_unchecked(
+                                                    fi,
+                                                    obj.sym_shndx(si) as usize,
+                                                ),
+                                                local.st_value,
+                                            )) as i64,
                                     ),
                                     None => (0, 0),
                                 },

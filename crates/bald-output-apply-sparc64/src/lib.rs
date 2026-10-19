@@ -540,6 +540,7 @@ fn symbol_size(s: &Section<'_, '_>, sym: usize) -> u64 {
         s.obj,
         s.resolution,
         InputSymbolId::new(s.job.section.file(), SymbolId::from_usize_unchecked(sym)),
+        Some(s.layout.deletions),
     )
 }
 

@@ -2793,6 +2793,7 @@ dependencies = [
  "bald-layout-merge-types",
  "bald-layout-placement",
  "bald-layout-types",
+ "bald-reloc",
  "bald-resolve-types",
  "rayon",
  "rustc-hash",

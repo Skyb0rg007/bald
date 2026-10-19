@@ -85,6 +85,7 @@ impl Reuse {
                         job.section.file(),
                         bald_input_types::SymbolId::from_u32(rela.sym()),
                     ),
+                    Some(layout.deletions),
                 ));
             }
         }

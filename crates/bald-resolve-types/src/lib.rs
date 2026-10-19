@@ -424,7 +424,7 @@ pub struct Resolution<'link> {
     /// gives them other than a plain script symbol's, ascending by global.
     pub script_symbols: Vec<ScriptSymbol>,
     /// The global each of `bald_dynamic::export_candidate_names` resolves
-    /// to, when `--gc-sections` has already looked them all up; empty
+    /// to, when GC or ICF has already looked them all up; empty
     /// otherwise. The dynamic export scan reuses it.
     pub dso_name_globals: Vec<Option<GlobalId>>,
     pub rejected_symbols: RejectedSymbols,

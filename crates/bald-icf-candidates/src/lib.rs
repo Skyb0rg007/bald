@@ -626,9 +626,8 @@ fn slow_global_target(context: &RelocationContext<'_>, id: usize, addend: u64) -
     }
 }
 
-// Inlined, with global_target, into the code relocation loop, which they
-// dominate: a second caller (the unwind records') would otherwise leave
-// them calls there.
+// Inline with global_target into the code loop; an unwind-record caller
+// would otherwise leave both as calls there.
 #[inline(always)]
 pub fn relocation_target(
     context: &RelocationContext<'_>,
@@ -661,6 +660,7 @@ pub fn relocation_target(
             obj,
             context.resolution,
             InputSymbolId::new(file, SymbolId::from_u32(rela.sym())),
+            None,
         );
         return Some(Target::Absolute(size, addend));
     }

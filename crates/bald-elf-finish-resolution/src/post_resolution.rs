@@ -5,6 +5,7 @@ use bald_elf_reports::write_symbol_counts;
 use bald_input_types::{FileRef, InputSectionId, SectionFold};
 use bald_resolve_types as resolve;
 use bald_timing::Timer;
+use rayon::prelude::*;
 use std::path::Path;
 
 #[derive(Clone, Copy)]
@@ -45,6 +46,7 @@ pub struct PostResolutionRequest<'a, 'link> {
     pub output_transaction: &'a bald_output_io::OutputTransaction,
     pub files: &'a [FileRef<'link>],
     pub dsos: &'a [bald_dynamic::SharedObject<'link>],
+    pub needed: &'a [bald_dynamic::SharedObject<'link>],
     pub archive_counts: &'a [(String, usize, usize)],
     pub arch: bald_elf_types::Arch,
     pub resolution: &'a mut resolve::Resolution<'link>,
@@ -61,6 +63,7 @@ pub fn apply(
         output_transaction,
         files,
         dsos,
+        needed,
         archive_counts,
         arch,
         resolution,
@@ -96,7 +99,7 @@ pub fn apply(
         diagnostics,
         options.icf,
         files,
-        dsos,
+        (dsos, needed),
         resolution,
         discarded,
         arch,
@@ -143,8 +146,11 @@ fn compute_icf(
     diagnostics: &Diagnostics,
     options: IcfOptions<'_>,
     files: &[FileRef<'_>],
-    dsos: &[bald_dynamic::SharedObject<'_>],
-    resolution: &resolve::Resolution<'_>,
+    (dsos, needed): (
+        &[bald_dynamic::SharedObject<'_>],
+        &[bald_dynamic::SharedObject<'_>],
+    ),
+    resolution: &mut resolve::Resolution<'_>,
     discarded: &mut [Option<Vec<bool>>],
     arch: bald_elf_types::Arch,
 ) -> Result<Vec<SectionFold>> {
@@ -156,6 +162,18 @@ fn compute_icf(
         IcfArg::All => bald_icf_types::IcfMode::All,
         IcfArg::None => unreachable!(),
     };
+    // Share GC's answers, including misses, with the later dynamic export
+    // scan. Without GC, ICF performs those same lookups early, once.
+    if !options.exports_all
+        && (mode == bald_icf_types::IcfMode::Safe || !options.ignore_data_address_equality)
+        && resolution.dso_name_globals.is_empty()
+        && !dsos.is_empty()
+    {
+        resolution.dso_name_globals = bald_dynamic::export_candidate_names(dsos, needed)
+            .par_iter()
+            .map(|name| resolution.lookup_idx(name))
+            .collect();
+    }
     let keep_unique = options
         .keep_unique
         .iter()
@@ -170,7 +188,7 @@ fn compute_icf(
             ))
         })
         .collect::<rustc_hash::FxHashSet<_>>();
-    let exported = exported_sections(options, files, dsos, resolution);
+    let exported = exported_sections(options, files, resolution);
     let reuse = options.reuse;
     let policy = bald_icf::AddressPolicy {
         binding: options.binding,
@@ -203,18 +221,28 @@ fn compute_icf(
 
 /// Sections defining a symbol the output exports, as far as that is known
 /// before layout: under -shared or --export-dynamic, the gc's exported roots;
-/// otherwise the names an input shared library references or --dynamic-list
-/// selects.
+/// otherwise the names an input shared library defines or references, or
+/// --dynamic-list selects. Definitions also cause executable exports, even
+/// when the library itself has no relocation naming them.
 fn exported_sections(
     options: IcfOptions<'_>,
     files: &[FileRef<'_>],
-    dsos: &[bald_dynamic::SharedObject<'_>],
     resolution: &resolve::Resolution<'_>,
 ) -> Vec<InputSectionId> {
     if options.exports_all {
         return bald_gc_mark::exported_section_roots(files, resolution, options.version_script);
     }
-    let section_of = |global: &resolve::Global<'_>| {
+    let section_of = |id: bald_input_types::GlobalId| {
+        let global = &resolution.globals[id.index()];
+        if !matches!(global.visibility(), 0 | 3)
+            || options.version_script.is_some_and(|script| {
+                script
+                    .classify_global(&resolution.globals, id.index(), global.name, false)
+                    .is_none()
+            })
+        {
+            return None;
+        }
         let resolve::Definition::Section(reference) = global.def else {
             return None;
         };
@@ -226,19 +254,26 @@ fn exported_sections(
             symbol.sym_type(),
         ))
     };
-    let mut exported: Vec<InputSectionId> = dsos
+    let mut exported: Vec<InputSectionId> = resolution
+        .dso_name_globals
         .iter()
-        .flat_map(|dso| &dso.refs)
-        .filter(|reference| reference.kind != bald_dynamic::DsoRefKind::Needed)
-        .filter_map(|reference| section_of(resolution.lookup(reference.name)?))
+        .flatten()
+        .filter_map(|id| section_of(*id))
         .map(|(section, _)| section)
         .collect();
     if let Some(list) = options.dynamic_list {
-        exported.extend(resolution.globals.iter().filter_map(|global| {
-            let (section, sym_type) = section_of(global)?;
-            list.matches(global.name, sym_type == bald_elf_types::STT_OBJECT)
-                .then_some(section)
-        }));
+        exported.extend(
+            resolution
+                .globals
+                .iter()
+                .enumerate()
+                .filter_map(|(id, global)| {
+                    let (section, sym_type) =
+                        section_of(bald_input_types::GlobalId::from_usize_unchecked(id))?;
+                    list.matches(global.name, sym_type == bald_elf_types::STT_OBJECT)
+                        .then_some(section)
+                }),
+        );
     }
     exported
 }

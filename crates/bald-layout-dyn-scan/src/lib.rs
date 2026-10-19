@@ -521,12 +521,12 @@ pub fn scan_prepare(
         // Nearly every DSO name misses the regular-definition table. Probe
         // them all in parallel, then admit the hits serially in DSO order,
         // which is the export order.
-        // `--gc-sections` may have probed the same list already.
-        let names = bald_dynamic::export_candidate_names(dsos, &needed.libraries);
-        let found: Vec<Option<GlobalId>> = if resolution.dso_name_globals.len() == names.len() {
+        // GC or ICF may have probed this complete, immutable input list
+        // already. Reuse its answers without rebuilding the name list.
+        let found: Vec<Option<GlobalId>> = if !resolution.dso_name_globals.is_empty() {
             resolution.dso_name_globals.clone()
         } else {
-            names
+            bald_dynamic::export_candidate_names(dsos, &needed.libraries)
                 .par_iter()
                 .map(|name| resolution.lookup_idx(name))
                 .collect()

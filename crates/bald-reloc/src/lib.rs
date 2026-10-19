@@ -327,15 +327,32 @@ pub fn symbolic_word_gidx(
 /// The size a SIZE relocation reads (`Z`): the definition's `st_size`,
 /// what a shared library's `.dynsym` says for its symbols, and 0 for a name
 /// with no sized definition (undefined weak, linker-defined, `--defsym`).
+/// Output consumers supply deletions; ICF runs before relaxation and does not.
 pub fn symbol_size(
     files: &[FileRef],
     obj: &ObjectFile,
     resolution: &Resolution,
     target: InputSymbolId,
+    deletions: Option<&Deletions>,
 ) -> u64 {
+    let section_size = |object: &ObjectFile, origin: InputSymbolId| {
+        let symbol = &object.symbols[origin.sym.index()];
+        match deletions.filter(|d| !d.is_empty()).and_then(|d| {
+            object
+                .sym_real_section(origin.sym.index())
+                .map(|section| (d, section))
+        }) {
+            Some((d, section)) => d.remap_size(
+                InputSectionId::new(origin.file, section),
+                symbol.st_value,
+                symbol.st_size,
+            ),
+            None => symbol.st_size,
+        }
+    };
     let i = target.sym.index();
     if i < obj.first_global {
-        return obj.symbols.get(i).map_or(0, |symbol| symbol.st_size);
+        return obj.symbols.get(i).map_or(0, |_| section_size(obj, target));
     }
     let Some(&gidx) = resolution.file_globals[target.file.index()].get(i - obj.first_global) else {
         return 0;
@@ -346,7 +363,7 @@ pub fn symbol_size(
         return 0;
     }
     match resolution.globals[gidx.index()].def {
-        Definition::Section(id) => files[id.file.index()].symbols[id.sym.index()].st_size,
+        Definition::Section(id) => section_size(files[id.file.index()], id),
         Definition::Common { size, .. } | Definition::Dynamic { size, .. } => size,
         _ => 0,
     }
@@ -406,6 +423,7 @@ pub fn size_in_place(
     obj: &ObjectFile,
     resolution: &Resolution,
     preemptible: Option<&GlobalSet>,
+    deletions: &Deletions,
     alloc: bool,
     target: InputSymbolId,
 ) -> Option<u64> {
@@ -413,7 +431,7 @@ pub fn size_in_place(
         && preemptible.is_some_and(|preemptible| {
             interposable_gidx(obj, resolution, preemptible, target).is_some()
         });
-    (!loader_bound).then(|| symbol_size(files, obj, resolution, target))
+    (!loader_bound).then(|| symbol_size(files, obj, resolution, target, Some(deletions)))
 }
 
 /// Resolve a symbol-table index through a file's already-hoisted global map.

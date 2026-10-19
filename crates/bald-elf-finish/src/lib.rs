@@ -348,6 +348,7 @@ pub fn finish_link_expanded<'link>(
             output_transaction,
             files: &files,
             dsos: &dsos,
+            needed: &needed.libraries,
             archive_counts: &archive_counts,
             arch,
             resolution: &mut resolution,

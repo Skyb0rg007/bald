@@ -439,7 +439,15 @@ impl<'a, 'link> RelocationLayout<'a, 'link> {
     ) -> Option<u64> {
         let alloc = obj.sections[section].sh_flags & bald_elf_types::SHF_ALLOC != 0;
         let preemptible = self.dynamic.as_ref().map(|dynamic| dynamic.preemptible);
-        bald_reloc::size_in_place(self.files, obj, resolution, preemptible, alloc, symbol)
+        bald_reloc::size_in_place(
+            self.files,
+            obj,
+            resolution,
+            preemptible,
+            self.deletions,
+            alloc,
+            symbol,
+        )
     }
 
     /// Match the scan's loader-binding decision, including undefined weak
