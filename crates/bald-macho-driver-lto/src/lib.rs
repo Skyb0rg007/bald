@@ -23,6 +23,7 @@ pub fn run_lto<'link>(
     }
     let settings = settings::settings(request.options)?;
     let index_only = settings.adapter.index_only;
+    let mut unsupported_apple = None;
     let library = match request.options.lto_library.clone() {
         Some(library) => Some(library),
         None => {
@@ -31,13 +32,21 @@ pub fn run_lto<'link>(
             let producer =
                 |input: &NativeInput<'_>| bald_llvm_irsymtab::producer_major(input.bytes());
             let inputs = state.bitcode.iter().filter_map(producer).max();
-            let members = state.bitcode_members.iter().map(|(_, input)| input);
-            let all = inputs.max(members.filter_map(producer).max());
-            let library = match default_lto_library(all) {
-                Err(error) if inputs < all => match default_lto_library(inputs) {
-                    Ok(Some(library)) => Some(library),
-                    _ => return Err(error),
-                },
+            let apple = |input: &NativeInput<'_>| bald_llvm_irsymtab::apple_producer(input.bytes());
+            let input_apple = state.bitcode.iter().any(apple);
+            let members = || state.bitcode_members.iter().map(|(_, input)| input);
+            let all = inputs.max(members().filter_map(producer).max());
+            let all_apple = input_apple || members().any(apple);
+            let library = match default_lto_library(all, all_apple) {
+                Err(error) if inputs < all || input_apple != all_apple => {
+                    match default_lto_library(inputs, input_apple) {
+                        Ok(Some(library)) => {
+                            unsupported_apple = all_apple.then(|| error.to_string());
+                            Some(library)
+                        }
+                        _ => return Err(error),
+                    }
+                }
                 found => found?,
             };
             if let Some(library) = &library
@@ -58,6 +67,14 @@ pub fn run_lto<'link>(
 
     loop {
         select_bitcode_archive_members(state, roots, &lto)?;
+        if let Some(error) = &unsupported_apple
+            && state
+                .bitcode
+                .iter()
+                .any(|input| bald_llvm_irsymtab::apple_producer(input.bytes()))
+        {
+            anyhow::bail!("{error}");
+        }
         let native_count = state.objects.len();
         if state.bitcode.is_empty() {
             state.archive_members = extract_archive_members_cached(

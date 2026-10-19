@@ -12,6 +12,28 @@ use std::{
     process::Command,
 };
 
+#[test]
+fn apple_bitcode_uses_a_compatible_backend_or_reports_its_absence() {
+    let t = Md::new();
+    let bitcode = t.path("apple.bc");
+    std::fs::write(
+        &bitcode,
+        include_bytes!("../../../bald-llvm-irsymtab/tests/fixtures/apple-arm64-probe-stack.bc"),
+    )
+    .unwrap();
+    let (_, output) = t.link(&[&bitcode], &["-static", "-arch", "arm64"]);
+    if cfg!(target_os = "macos") {
+        assert_success(&output, "Apple bitcode with the Xcode backend");
+        return;
+    }
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    assert!(
+        String::from_utf8_lossy(&output.stderr)
+            .contains("Apple bitcode requires a compatible Apple libLTO"),
+        "{output:?}"
+    );
+}
+
 /// Write `src` to `name` and compile it with `xcrun clang flags -c`; None when
 /// this toolchain cannot (e.g. produce bitcode).
 fn xcrun_cc(t: &Md, flags: &[&str], name: &str, src: &str) -> Option<PathBuf> {

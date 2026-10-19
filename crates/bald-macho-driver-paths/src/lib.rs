@@ -8,14 +8,25 @@ use std::path::{Path, PathBuf};
 /// Where the toolchain's `libLTO.dylib` lives, when the driver did not say.
 ///
 /// clang passes `-lto_library` on every link it drives, so this is only for a
-/// linker invoked directly. Prefer Cargo's installed build SDK; otherwise
+/// linker invoked directly. Apple-produced bitcode requires Apple libLTO.
+/// For upstream bitcode prefer Cargo's installed build SDK; otherwise
 /// `xcrun -f clang` locates the active toolchain. LLVM reads bitcode only
 /// from its own release or an older one, so when the bitcode's `producer`
 /// is newer than either, the nearest installed LLVM at least as new supplies
 /// libLTO (Homebrew's `llvm@<major>`, `clang-<major>` on `PATH`), and failing
 /// that the link says what to install.
-pub fn default_lto_library(producer: Option<u32>) -> anyhow::Result<Option<PathBuf>> {
+pub fn default_lto_library(producer: Option<u32>, apple: bool) -> anyhow::Result<Option<PathBuf>> {
     let mut selection = Selection::new(producer);
+    if apple {
+        if let Some(path) = xcode_lto_library()
+            && selection.accepts(&path, bald_llvm_locate::major_of_file(&path))
+        {
+            return Ok(Some(path));
+        }
+        anyhow::bail!(
+            "Apple bitcode requires a compatible Apple libLTO; select an Xcode toolchain or pass -lto_library"
+        );
+    }
     if let Some(path) = bald_lto_built::builtin::library() {
         let major = bald_lto_built::builtin::library_major();
         if selection.accepts(&path, major) {

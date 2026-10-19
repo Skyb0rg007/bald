@@ -113,6 +113,16 @@ pub fn producer_major(data: &[u8]) -> Option<u32> {
     std::str::from_utf8(&version[..digits]).ok()?.parse().ok()
 }
 
+/// Apple bitcode may contain target extensions absent from upstream LLVM,
+/// including Darwin's arm64 stack-probe lowering. Its release numbering is
+/// independent of upstream LLVM, so a newer numbered SDK is not a substitute.
+pub fn apple_producer(data: &[u8]) -> bool {
+    bitstream::identification(data)
+        .ok()
+        .flatten()
+        .is_some_and(|producer| producer.starts_with(b"APPLE_"))
+}
+
 /// The newest [`producer_major`] among the bitcode members of a regular
 /// `ar` archive: what libLTO must read if the link extracts them all. `None`
 /// for a thin archive (its members are other files), anything else, or an
@@ -179,8 +189,8 @@ fn read_symbols<'a>(table: &[u8], strings: &'a [u8]) -> Result<Option<Vec<Symbol
 #[cfg(test)]
 mod tests {
     use super::{
-        FB_FORMAT_SPECIFIC, FB_GLOBAL, FB_UNDEFINED, FB_WEAK, SymbolKind, linker_symbols,
-        producer_major, target_triple,
+        FB_FORMAT_SPECIFIC, FB_GLOBAL, FB_UNDEFINED, FB_WEAK, SymbolKind, apple_producer,
+        linker_symbols, producer_major, target_triple,
     };
     use bald_test_support_bitcode::{Writer, bitcode_with_symtab};
 
@@ -312,6 +322,14 @@ mod tests {
         );
         assert_eq!(producer_major(b"BC\xc0\xde"), None);
         assert_eq!(producer_major(b"not bitcode"), None);
+    }
+
+    #[test]
+    fn distinguishes_apple_extensions_from_numbered_llvm_releases() {
+        assert!(apple_producer(&identified("APPLE_1_1700.4.4.1_0")));
+        assert!(!apple_producer(&identified("LLVM23.1.4")));
+        assert!(!apple_producer(b"BC\xc0\xde"));
+        assert!(!apple_producer(b"not bitcode"));
     }
 
     #[test]
