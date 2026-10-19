@@ -2693,6 +2693,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-wasm-global-order"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-wasm-binary",
+ "bald-wasm-object",
+ "hashbrown 0.15.5",
+]
+
+[[package]]
 name = "bald-wasm-image"
 version = "0.1.0"
 dependencies = [
@@ -2749,6 +2759,7 @@ dependencies = [
  "bald-wasm-const-expr",
  "bald-wasm-definitions",
  "bald-wasm-dso",
+ "bald-wasm-import-names",
  "bald-wasm-incr-fingerprint",
  "bald-wasm-inputs",
  "bald-wasm-object",
@@ -3039,6 +3050,7 @@ dependencies = [
  "bald-ragged-table",
  "bald-wasm-data-order",
  "bald-wasm-dwarf",
+ "bald-wasm-global-order",
  "bald-wasm-memory-types",
  "bald-wasm-resolution",
  "bald-wasm-segments",
@@ -3206,6 +3218,8 @@ dependencies = [
  "bald-wasm-definitions",
  "bald-wasm-dwarf",
  "bald-wasm-features",
+ "bald-wasm-global-order",
+ "bald-wasm-import-names",
  "bald-wasm-object",
  "bald-wasm-options",
  "bald-wasm-partial-types",
@@ -3399,6 +3413,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-wasm-binary",
+ "bald-wasm-import-names",
  "bald-wasm-object",
  "bald-wasm-types",
  "bald-wasm-value-types",
@@ -3431,9 +3446,12 @@ dependencies = [
 name = "bald-wasm-used-types"
 version = "0.1.0"
 dependencies = [
+ "anyhow",
  "bald-wasm-object",
  "bald-wasm-options",
+ "bald-wasm-tables",
  "bald-wasm-types",
+ "bald-wasm-value-types",
 ]
 
 [[package]]
