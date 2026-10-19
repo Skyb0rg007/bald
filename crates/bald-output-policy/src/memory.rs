@@ -383,6 +383,28 @@ impl MemoryPolicy {
             .saturating_add(16 << 20) as usize
     }
 
+    /// Limit shared-file dirty-page contention while a full SMT host links.
+    pub fn smt_prepopulate_workers(
+        self,
+        workers: usize,
+        foreground: usize,
+        bytes: usize,
+        (cpus, siblings, performance): (usize, usize, Option<usize>),
+        full_affinity: bool,
+    ) -> usize {
+        if bytes >= 512 << 20
+            && foreground == 16
+            && cpus == 32
+            && siblings == 2
+            && performance.is_none()
+            && full_affinity
+        {
+            workers.min(4)
+        } else {
+            workers
+        }
+    }
+
     #[inline]
     pub fn prepopulate_workers(self, mib: usize, link_workers: usize) -> usize {
         if mib == 1_024 {
@@ -430,5 +452,36 @@ mod input_phase_tests {
         assert!(PRODUCTION.defer_output_until_inputs(4, 4, 5, 1, None));
         assert!(!PRODUCTION.defer_output_until_inputs(4, 4, 32, 1, None));
         assert!(!PRODUCTION.defer_output_until_inputs(0, 0, 0, 1, None));
+    }
+}
+
+#[cfg(test)]
+mod smt_preparation_tests {
+    use super::PRODUCTION;
+
+    #[test]
+    fn shared_file_budget_preserves_resource_boundaries() {
+        let budget = |workers, foreground, bytes, host, full| {
+            PRODUCTION.smt_prepopulate_workers(workers, foreground, bytes, host, full)
+        };
+        for workers in [0, 1, 2, 4, 8, 16, 32] {
+            let host = (32, 2, None);
+            for bytes in [512 << 20, 2 << 30, usize::MAX] {
+                assert_eq!(budget(workers, 16, bytes, host, true), workers.min(4));
+            }
+            assert_eq!(budget(workers, 16, (512 << 20) - 1, host, true), workers);
+            assert_eq!(budget(workers, 16, 2 << 30, host, false), workers);
+            for foreground in [0, 1, 4, 8, 15, 17, 24, 32] {
+                assert_eq!(budget(workers, foreground, 2 << 30, host, true), workers);
+            }
+            for host in [
+                (16, 2, None),
+                (32, 1, None),
+                (64, 2, None),
+                (32, 2, Some(16)),
+            ] {
+                assert_eq!(budget(workers, 16, 2 << 30, host, true), workers);
+            }
+        }
     }
 }

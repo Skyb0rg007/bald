@@ -220,6 +220,8 @@ fn start_scheduled_preparation(
     allow_tmpfs: bool,
     foreground: usize,
 ) -> Result<Option<LayoutPrepopulate>> {
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    let workers = smt_preparation_workers(workers, foreground, span.0);
     let deferred = defer_output_until_inputs(foreground);
     let start = if deferred {
         LayoutPrepopulate::start_deferred
@@ -227,6 +229,23 @@ fn start_scheduled_preparation(
         LayoutPrepopulate::start
     };
     start(transaction.staging(), output, span, workers, allow_tmpfs)
+}
+
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+fn smt_preparation_workers(workers: usize, foreground: usize, bytes: usize) -> usize {
+    if workers <= 4 || foreground != 16 || bytes < 512 << 20 {
+        return workers;
+    }
+    let topology = bald_pool_topology::TopologySnapshot::current();
+    let host = (
+        topology.logical_cpus(),
+        topology.logical_per_core(),
+        topology.performance_cores(),
+    );
+    let full = host == (32, 2, None)
+        && !bald_pool_topology::linux_hybrid_host()
+        && bald_pool_topology::affinity_topology() == Some((32, 16));
+    MEMORY_POLICY.smt_prepopulate_workers(workers, foreground, bytes, host, full)
 }
 
 fn defer_output_until_inputs(foreground: usize) -> bool {
