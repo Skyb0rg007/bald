@@ -2239,6 +2239,7 @@ dependencies = [
  "bald-code-rewrite",
  "bald-elf-drift",
  "bald-elf-types",
+ "bald-elf64-view",
  "bald-input-cache-fingerprint",
  "bald-input-fingerprint",
  "bald-input-name",

@@ -540,12 +540,15 @@ fn try_persist(
             let Some(fingerprint) =
                 fingerprint_for_cache(archives.stable_data(r), incremental, &placed, &r.opaque)
             else {
+                if bald_input_fingerprint::size_dependencies(r.data) != Some(false) {
+                    size_relocations.store(true, Ordering::Relaxed);
+                }
                 return Ok(None);
             };
             if fingerprint.size_relocations {
                 size_relocations.store(true, Ordering::Relaxed);
             }
-            let plan = PatchBlobPlan::new(PatchBlobInputs {
+            let Some(plan) = PatchBlobPlan::new(PatchBlobInputs {
                 fingerprint: &fingerprint,
                 jobs: &r.jobs,
                 deletions: &r.deletions,
@@ -557,8 +560,10 @@ fn try_persist(
                 has_dynsym,
                 symtab_off,
                 dynsym_off,
-            })
-            .ok_or_else(|| std::io::Error::other("invalid patch cache record layout"))?;
+            }) else {
+                // Unencodable patch geometry must not disable parse/null reuse.
+                return Ok(None);
+            };
             let mut blob = vec![0; plan.encoded_len()];
             plan.encode_into(&mut blob)
                 .ok_or_else(|| std::io::Error::other("patch cache write diverged from its plan"))?;

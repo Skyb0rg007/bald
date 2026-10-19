@@ -500,6 +500,37 @@ pub fn fingerprint_for_cache(
     fingerprint_keeping(data, incremental, (!incremental).then_some(placed), opaque)
 }
 
+/// Cross-object size dependencies survive even when an object's patch
+/// fingerprint is unavailable (for example, compressed relocation targets).
+/// Only the rare failed-fingerprint path needs this independent table walk.
+pub fn size_dependencies(data: &[u8]) -> Option<bool> {
+    let view = Elf64View::parse(data).ok()?;
+    if view.machine() != bald_elf_types::EM_X86_64 {
+        return Some(false);
+    }
+    let sized = |kind| matches!(kind, R_X86_64_SIZE32 | R_X86_64_SIZE64);
+    for i in 0..view.section_count() {
+        let section = view.section(i)?;
+        let found = match section.section_type() {
+            SHT_RELA => data
+                .get(section.file_range(data.len())?)?
+                .as_chunks::<24>()
+                .0
+                .iter()
+                .any(|r| rd_u64(r, 8).is_some_and(|info| sized(info as u32))),
+            SHT_CREL => bald_elf_crel::decode(data.get(section.file_range(data.len())?)?)
+                .ok()?
+                .iter()
+                .any(|r| sized(r.rtype())),
+            _ => continue,
+        };
+        if found {
+            return Some(true);
+        }
+    }
+    Some(false)
+}
+
 fn fingerprint_keeping(
     data: &[u8],
     keep_decoded: bool,

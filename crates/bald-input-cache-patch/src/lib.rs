@@ -727,6 +727,18 @@ pub fn build_patch_file(
         }
         let sec = &fp.secs[i];
         let (so, sn) = (sec.body.offset, sec.body.len);
+        // Resolve extended indices only if a changed size needs one. The
+        // marker is not section 65535, even when that section exists.
+        let extended = std::cell::LazyCell::new(|| {
+            let view = bald_elf64_view::Elf64View::parse(&data).ok()?;
+            (0..nsec).find_map(|index| {
+                let section = view.section(index)?;
+                (section.section_type() == bald_elf_types::SHT_SYMTAB_SHNDX
+                    && section.link() as usize == i)
+                    .then(|| data.get(section.file_range(data.len())?))
+                    .flatten()
+            })
+        });
         let mut writes = Vec::new();
         for k in 0..fp.sym_sizes.len() {
             let input_symbol = SymbolId::from_usize_unchecked(k);
@@ -738,7 +750,14 @@ pub fn build_patch_file(
             }
             let e = &data[so + 24 * k..so + 24 * k + 24];
             let st_info = e[4];
-            let st_shndx = u16::from_le_bytes([e[6], e[7]]) as usize;
+            let raw = u16::from_le_bytes([e[6], e[7]]);
+            let st_shndx = if raw == bald_elf_types::SHN_XINDEX {
+                rd_u32((*extended)?, k.checked_mul(4)?)? as usize
+            } else if raw >= bald_elf_types::SHN_LORESERVE {
+                return None;
+            } else {
+                raw as usize
+            };
             if st_shndx >= nsec || !patched[st_shndx] {
                 return None;
             }

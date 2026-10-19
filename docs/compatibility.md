@@ -1211,7 +1211,9 @@ their own sections below.
   patch-relink, and concurrent links of one output are not supported. A link
   updates a cache in place only while its path still names the file the link
   loaded, so a cache renamed over it meanwhile is left intact. Stale data
-  triggers a full link. An input counts as unchanged when its size,
+  triggers a full link. Objects beyond the compact patch format's limits
+  still retain parse caching and unchanged null links. An input counts as
+  unchanged when its size,
   nanosecond mtime, inode and ctime all match what the cache recorded. When
   only the times or inode moved, an XXH3 content check decides. Inputs
   changed within a timestamp tick of being read are always content-checked
@@ -1308,7 +1310,9 @@ their own sections below.
   patched in place, including chained edits; output stays byte-identical to a
   scratch incremental link. `st_size` and the function's `.eh_frame` FDE
   (`pc_range` and CFI advance deltas) are repaired, in `.symtab` and `.dynsym`
-  (shared libraries and `--export-dynamic` executables patch too). Full-link
+  (shared libraries and `--export-dynamic` executables patch too). A size-field
+  relocation in any object, including one whose compressed debug data makes
+  it unpatchable, requires a full relink when symbol sizes change. Full-link
   fallbacks: slot overflow, new relocations, GOT/TLS forms, structural
   `.eh_frame` changes, moved AArch64 or riscv64 instruction relocations.
   AArch64 and riscv64 resizes transplant only raw ABS/PREL integer fields; a
