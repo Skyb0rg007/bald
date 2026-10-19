@@ -265,12 +265,9 @@ fn write_tls(
                 } else {
                     r_tpoff64(layout.arch) as u64
                 };
-                if let Some(symbol) = bald_reloc::got_target_dynsym(
-                    target,
-                    resolution,
-                    dynamic.preemptible,
-                    dynamic.dynsym_map,
-                ) {
+                if let Some(symbol) =
+                    bald_reloc::got_target_dynsym(target, layout.global_flags, dynamic.dynsym_map)
+                {
                     layout.put(
                         out,
                         offset,
@@ -300,12 +297,9 @@ fn write_tls(
             }
             GotEntry::TlsIndex(target) => {
                 let dtpmod = r_dtpmod(layout.arch) as u64;
-                if let Some(symbol) = bald_reloc::got_target_dynsym(
-                    target,
-                    resolution,
-                    dynamic.preemptible,
-                    dynamic.dynsym_map,
-                ) {
+                if let Some(symbol) =
+                    bald_reloc::got_target_dynsym(target, layout.global_flags, dynamic.dynsym_map)
+                {
                     layout.put(
                         out,
                         offset,
@@ -351,8 +345,7 @@ fn write_tls(
             GotEntry::TlsDesc(target) => {
                 let (symbol, addend) = match bald_reloc::got_target_dynsym(
                     target,
-                    resolution,
-                    dynamic.preemptible,
+                    layout.global_flags,
                     dynamic.dynsym_map,
                 ) {
                     Some(symbol) => ((symbol.get() as u64) << 32, 0),

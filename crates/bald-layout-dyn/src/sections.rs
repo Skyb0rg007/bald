@@ -10,14 +10,15 @@ use bald_layout_merge_types::OutputSectionId;
 use bald_layout_placement::sym_size;
 use bald_layout_script_types::OutSecs;
 use bald_layout_types::{
-    DynInfo, DynamicLayout, DynamicMetadata, GlobalSet, GotEntry, GotTable, GotTarget, IpltTable,
+    DynInfo, DynamicLayout, DynamicMetadata, GotEntry, GotTable, GotTarget, IpltTable,
 };
-use bald_resolve_types::{Definition, Resolution};
+use bald_resolve_types::Resolution;
 
 use crate::{DynamicOutputOptions, relocations::DynamicRelocCounts};
 
 pub(super) struct DynamicSectionPlan<'a> {
     pub script: Option<&'a bald_script_sections::Sections>,
+    pub global_flags: &'a [u8],
     pub counts: DynamicRelocCounts,
     pub ifunc: IfuncRouting,
     pub relr_ok: bool,
@@ -82,8 +83,7 @@ pub(super) fn configure_dynamic_sections(
     // No interpreter and not a library: a static PIE, which relocates itself
     // and is module 1 — its tls_index module ids are written at link time.
     let loader = interp.is_some() || opts.shared;
-    let tls_reloc_count =
-        count_tls_relocations(&metadata.preemptible, resolution, got, opts.shared, loader);
+    let tls_reloc_count = count_tls_relocations(plan.global_flags, got, opts.shared, loader);
     let packable = plan.counts.relative - plan.counts.relative_unpackable;
     let use_relr = plan.relr_ok && packable > 0;
     let relr_relative = if use_relr { packable } else { 0 };
@@ -331,18 +331,10 @@ fn configure_version_sections(
     }
 }
 
-fn count_tls_relocations(
-    preemptible: &GlobalSet,
-    resolution: &Resolution,
-    got: &GotTable,
-    shared: bool,
-    loader: bool,
-) -> u64 {
+fn count_tls_relocations(global_flags: &[u8], got: &GotTable, shared: bool, loader: bool) -> u64 {
     let uses_dynsym = |target: GotTarget| {
-        matches!(target, GotTarget::Global(gidx) if matches!(
-            resolution.globals[gidx.index()].def,
-            Definition::Dynamic { .. }
-        ) || preemptible.contains(&gidx))
+        matches!(target, GotTarget::Global(gidx)
+            if global_flags[gidx.index()] & bald_reloc_scan::GF_INTERPOSABLE != 0)
     };
     got.entries
         .iter()
@@ -350,7 +342,10 @@ fn count_tls_relocations(
             GotEntry::TpOff(target) | GotEntry::NegTpOff(target) => {
                 u64::from(uses_dynsym(target) || shared)
             }
-            GotEntry::TlsIndex(target) => u64::from(loader) + u64::from(uses_dynsym(target)),
+            // A symbolic tls_index always needs both module and offset,
+            // even without PT_INTERP (the loader can be invoked directly).
+            GotEntry::TlsIndex(target) if uses_dynsym(target) => 2,
+            GotEntry::TlsIndex(_) => u64::from(loader),
             GotEntry::TlsLdIndex => u64::from(loader),
             GotEntry::TlsDesc(_) => 1,
             GotEntry::Addr(_) => 0,

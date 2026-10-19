@@ -442,6 +442,26 @@ impl<'a, 'link> RelocationLayout<'a, 'link> {
         bald_reloc::size_in_place(self.files, obj, resolution, preemptible, alloc, symbol)
     }
 
+    /// Match the scan's loader-binding decision, including undefined weak
+    /// TLS that a preloaded library can supply. Hidden/static weak symbols
+    /// and `-z nodynamic-undefined-weak` remain locally resolved.
+    #[inline]
+    pub fn tls_loader_bound(
+        &self,
+        obj: &ObjectFile<'_>,
+        resolution: &Resolution<'_>,
+        symbol: InputSymbolId,
+    ) -> bool {
+        symbol
+            .sym
+            .index()
+            .checked_sub(obj.first_global)
+            .and_then(|index| resolution.file_globals[symbol.file.index()].get(index))
+            .is_some_and(|global| {
+                self.global_flags[global.index()] & bald_reloc_scan::GF_INTERPOSABLE != 0
+            })
+    }
+
     /// The GOT slot of a general-dynamic TLS access (a TLSDESC descriptor or
     /// a tls_index pair, `kept`) as the scan allocated it: `kept`'s in a
     /// shared library; in an executable, which relaxes the access, a
@@ -456,9 +476,7 @@ impl<'a, 'link> RelocationLayout<'a, 'link> {
     ) -> anyhow::Result<Option<u64>> {
         Ok(if self.shared {
             Some(self.got_slot(obj, resolution, symbol, kept)?)
-        } else if self.dynamic.as_ref().is_some_and(|dynamic| {
-            bald_reloc::interposable_gidx(obj, resolution, dynamic.preemptible, symbol).is_some()
-        }) {
+        } else if self.tls_loader_bound(obj, resolution, symbol) {
             Some(self.got_slot(obj, resolution, symbol, GotEntry::TpOff)?)
         } else {
             None

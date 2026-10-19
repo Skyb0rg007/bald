@@ -290,7 +290,7 @@ impl RelocScan for Aarch64<'_> {
             // MOVW (large model) and literal-load (tiny) forms keep the
             // slot too, as in GNU ld.
             R_AARCH64_TLSIE_MOVW_GOTTPREL_G1..=R_AARCH64_TLSIE_LD_GOTTPREL_PREL19 => {
-                out.slot(GotEntry::TpOff(s.got_target()), dso, ImportKind::Tls);
+                out.tp_offset(s);
             }
             // TLS local-dynamic: the module's tls_index pair, kept in a
             // shared library. An executable rewrites the sequence to

@@ -15,7 +15,7 @@ use bald_elf_types::{
 };
 use bald_input_types::{FileId, ObjectFile};
 use bald_layout_placement::Placement;
-use bald_layout_types::{GotEntry, ImportKind};
+use bald_layout_types::ImportKind;
 use bald_reloc_scan::{
     GF_DYNAMIC, GF_INTERPOSABLE, ScanInputs, ScanResult, absolute_global, absolute_pc_error,
     pic_error,
@@ -218,13 +218,13 @@ impl<const RV32: bool, const PIC: bool, const IMPORTS: bool> RelocScan
             // offset — a link-time constant for a module-local
             // thread-local, or a loader-filled TLS_TPREL64 for an import.
             R_RISCV_TLS_GOT_HI20 if alloc => {
-                out.slot(GotEntry::TpOff(s.got_target()), dso, ImportKind::Tls);
+                out.tp_offset(s);
             }
             // TLS general-dynamic: a 16-byte tls_index GOT entry
             // (DTPMOD64/DTPREL64) plus a __tls_get_addr call. bald does not
             // relax riscv TLS, so the sequence is kept as emitted.
             R_RISCV_TLS_GD_HI20 if alloc => {
-                out.slot(GotEntry::TlsIndex(s.got_target()), dso, ImportKind::Tls);
+                out.tls_index(s);
             }
             // lui/addi (and the store form, and a 32-bit word on RV64)
             // hold an absolute address no dynamic relocation can fill: a

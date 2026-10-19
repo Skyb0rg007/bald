@@ -346,9 +346,7 @@ pub fn apply_section<'link, const BE: bool>(
         let target = InputSymbolId::new(job.section.file(), SymbolId::from_u32(rela.sym()));
         let form = if layout.shared {
             TlsDescForm::Descriptor(slot_of(rela.sym(), GotEntry::TlsDesc)? + rela.r_addend - p)
-        } else if layout.dynamic.as_ref().is_some_and(|dynamic| {
-            bald_reloc::interposable_gidx(obj, resolution, dynamic.preemptible, target).is_some()
-        }) {
+        } else if layout.tls_loader_bound(obj, resolution, target) {
             TlsDescForm::InitialExec(slot_of(rela.sym(), GotEntry::TpOff)?)
         } else {
             TlsDescForm::LocalExec(sym_val(rela.sym(), rela.r_addend)? + rela.r_addend - tp)

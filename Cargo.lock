@@ -3334,6 +3334,7 @@ dependencies = [
  "bald-layout-script-types",
  "bald-layout-types",
  "bald-reloc",
+ "bald-reloc-scan",
  "bald-resolve-types",
  "bald-script-sections",
  "rayon",

@@ -206,15 +206,11 @@ pub fn apply_section<'link>(
     let mut remapper = dels.map(|d| d.remapper());
 
     let interposable = |sym: usize| -> bool {
-        layout.dynamic.as_ref().is_some_and(|dynamic| {
-            bald_reloc::interposable_gidx(
-                obj,
-                resolution,
-                dynamic.preemptible,
-                InputSymbolId::new(file, SymbolId::from_usize_unchecked(sym)),
-            )
-            .is_some()
-        })
+        layout.tls_loader_bound(
+            obj,
+            resolution,
+            InputSymbolId::new(file, SymbolId::from_usize_unchecked(sym)),
+        )
     };
     // The address of this symbol's GOT entry of one kind (allocated in scan).
     let slot = |sym: usize, kind: fn(GotTarget) -> GotEntry| -> Result<u64> {

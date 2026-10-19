@@ -74,10 +74,7 @@ pub(super) fn apply_arm<const BE: bool>(dst: &mut [u8], input: ApplyInput<'_, '_
             TlsDesc::Keep(slot_of(GotEntry::TlsDesc)?)
         }
         R_ARM_TLS_GOTDESC | R_ARM_TLS_CALL | R_ARM_THM_TLS_CALL
-            if layout.dynamic.as_ref().is_some_and(|dynamic| {
-                bald_reloc::interposable_gidx(obj, resolution, dynamic.preemptible, target_id)
-                    .is_some()
-            }) =>
+            if layout.tls_loader_bound(obj, resolution, target_id) =>
         {
             TlsDesc::Initial(slot_of(GotEntry::TpOff)?)
         }

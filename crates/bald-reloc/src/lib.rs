@@ -926,20 +926,17 @@ pub fn relr_addresses(
 }
 
 /// The dynamic symbol a GOT slot's record names: the target's, when the
-/// loader binds it (an import or a preemptible export).
+/// loader binds it (an import, a preemptible export or a loader-bound weak
+/// reference). Use the scan's flags so sizing, relaxation and emission agree.
 pub fn got_target_dynsym(
     target: GotTarget,
-    resolution: &Resolution,
-    preemptible: &GlobalSet,
+    global_flags: &[u8],
     dynsym_map: &DynsymMap,
 ) -> Option<DynamicSymbolId> {
     let GotTarget::Global(global_index) = target else {
         return None;
     };
-    let loader_bound = matches!(
-        resolution.globals[global_index.index()].def,
-        Definition::Dynamic { .. }
-    ) || preemptible.contains(&global_index);
+    let loader_bound = global_flags[global_index.index()] & GF_INTERPOSABLE != 0;
     loader_bound.then(|| dynsym_map.index(global_index))
 }
 

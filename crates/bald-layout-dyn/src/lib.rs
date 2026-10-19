@@ -405,6 +405,7 @@ pub fn build_dynamic_shape(
             &iplt,
             DynamicSectionPlan {
                 script: opts.script,
+                global_flags: &global_flags,
                 counts,
                 ifunc: ifunc_routing,
                 relr_ok: relr.enabled,

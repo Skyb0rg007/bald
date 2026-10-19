@@ -17,7 +17,6 @@ pub struct GotLayout<'view, 'link> {
     tls_base: u64,
     tp_addr: u64,
     shared: bool,
-    preemptible: Option<&'view GlobalSet>,
     /// No loader will fill module ids: a static image or static PIE.
     no_loader: bool,
     /// `_DYNAMIC`, or zero in a static image: s390x's and SPARC's GOT[0].
@@ -44,7 +43,6 @@ impl<'view, 'link> GotLayout<'view, 'link> {
             tls_base: relocation.tls_vaddr,
             tp_addr: relocation.tp_addr,
             shared: relocation.shared,
-            preemptible: dynamic.map(|dynamic| dynamic.preemptible),
             no_loader: dynamic.is_none_or(|dynamic| !dynamic.loader),
             dynamic_addr: relocation.dynamic_addr,
             unapplied: relocation.unapplied,
@@ -94,11 +92,9 @@ pub fn write(output: &mut [u8], resolution: &Resolution, layout: GotLayout<'_, '
             }
         }
     };
-    let dynamic_target = |target: GotTarget| -> bool {
-        matches!(target, GotTarget::Global(index) if matches!(
-            resolution.globals[index.index()].def,
-            Definition::Dynamic { .. }
-        ))
+    let loader_bound = |target: GotTarget| -> bool {
+        matches!(target, GotTarget::Global(index)
+            if layout.global_flags[index.index()] & bald_reloc_scan::GF_INTERPOSABLE != 0)
     };
     let word = usize::try_from(layout.arch.word_size()).context("ELF word size exceeds usize")?;
     let section_start =
@@ -157,7 +153,7 @@ pub fn write(output: &mut [u8], resolution: &Resolution, layout: GotLayout<'_, '
                     .is_some_and(|imports| layout.loader_fills(imports, target)) => {}
             GotEntry::Addr(target) => put(output, output_offset(), target_value(target)),
             GotEntry::TpOff(target) => {
-                if !(layout.shared || dynamic_target(target)) {
+                if !(layout.shared || loader_bound(target)) {
                     // An undefined weak AArch64 thread-local nothing bound
                     // sits at TP offset 0, as GNU ld and lld load it (and as
                     // its local-exec accesses have it).
@@ -173,7 +169,7 @@ pub fn write(output: &mut [u8], resolution: &Resolution, layout: GotLayout<'_, '
                 }
             }
             GotEntry::NegTpOff(target) => {
-                if !(layout.shared || dynamic_target(target)) {
+                if !(layout.shared || loader_bound(target)) {
                     put(
                         output,
                         output_offset(),
@@ -182,13 +178,7 @@ pub fn write(output: &mut [u8], resolution: &Resolution, layout: GotLayout<'_, '
                 }
             }
             GotEntry::TlsIndex(target) => {
-                let interposable = dynamic_target(target)
-                    || matches!(
-                        (target, layout.preemptible),
-                        (GotTarget::Global(index), Some(preemptible))
-                            if preemptible.contains(&index)
-                    );
-                if !interposable {
+                if !loader_bound(target) {
                     let value = target_value(target)
                         .wrapping_sub(tls_base)
                         .wrapping_sub(dtv_bias(layout.arch));

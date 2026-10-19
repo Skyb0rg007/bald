@@ -12,7 +12,7 @@ use bald_elf_types::{
 use bald_input_types::{InputSymbolId, SymbolId};
 use bald_layout_types::{GotEntry, GotTarget};
 use bald_output_apply_types::site::Site;
-use bald_reloc::{interposable_gidx, irelative_site};
+use bald_reloc::irelative_site;
 
 use crate::{ApplyInput, apply};
 
@@ -44,11 +44,7 @@ pub fn apply_site(
         .flatten()
         .map(|ifunc| ifunc_slot(&site, ifunc))
         .transpose()?;
-    let imported = || {
-        layout.dynamic.as_ref().is_some_and(|dynamic| {
-            interposable_gidx(obj, resolution, dynamic.preemptible, target).is_some()
-        })
-    };
+    let imported = || layout.tls_loader_bound(obj, resolution, target);
     // The GOT-relative forms name a slot allocated during the scan.
     let got_slot = match rtype {
         // A TLS descriptor, kept only in a library; an executable relaxes

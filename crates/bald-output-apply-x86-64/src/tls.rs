@@ -69,8 +69,8 @@ fn put_i32(dst: &mut [u8], input: ApplyInput<'_, '_>, value: i64, what: &str) ->
     Ok(())
 }
 
-/// Whether a shared library defines the symbol, so an executable's rewrite
-/// goes to initial-exec rather than local-exec.
+/// Whether the loader binds the symbol, so an executable's rewrite goes to
+/// initial-exec rather than local-exec, as the scan decided.
 #[inline(always)]
 fn imported(input: ApplyInput<'_, '_>) -> bool {
     let ApplyInput {
@@ -78,16 +78,17 @@ fn imported(input: ApplyInput<'_, '_>) -> bool {
         obj,
         resolution,
         sym_idx,
+        layout,
         ..
     } = input;
+    // Keep this dense lookup small: it is inlined into the fused relocation
+    // loop, including for workloads without TLS relocations.
     sym_idx >= obj.first_global
-        && matches!(
-            resolution.globals[resolution.file_globals[job.section.file().index()]
-                [sym_idx - obj.first_global]
-                .index()]
-            .def,
-            bald_resolve_types::Definition::Dynamic { .. }
-        )
+        && layout.global_flags[resolution.file_globals[job.section.file().index()]
+            [sym_idx - obj.first_global]
+            .index()]
+            & bald_reloc_scan::GF_INTERPOSABLE
+            != 0
 }
 
 #[inline(always)]
@@ -140,9 +141,6 @@ fn apply_offset(dst: &mut [u8], input: ApplyInput<'_, '_>, kind: Kind) -> Result
 #[inline(always)]
 fn apply_got_tp_offset(dst: &mut [u8], input: ApplyInput<'_, '_>) -> Result<()> {
     let ApplyInput {
-        job,
-        obj,
-        resolution,
         layout,
         src,
         rela,
@@ -154,12 +152,9 @@ fn apply_got_tp_offset(dst: &mut [u8], input: ApplyInput<'_, '_>) -> Result<()> 
         thread_pointer,
         ..
     } = input;
-    let target_id = InputSymbolId::new(job.section.file(), SymbolId::from_u32(rela.sym()));
     // IE → LE, exactly where the scan left out the slot.
     if !layout.shared
-        && !layout.dynamic.as_ref().is_some_and(|dynamic| {
-            bald_reloc::interposable_gidx(obj, resolution, dynamic.preemptible, target_id).is_some()
-        })
+        && !imported(input)
         && let Some(rewrite) =
             bald_reloc_scan::gottpoff_relaxable(rtype, src, rela.r_offset, addend)
     {
