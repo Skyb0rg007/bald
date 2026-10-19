@@ -48,11 +48,13 @@ pub fn definition_file(dll_name: Option<&str>, exports: &[ExportSymbol]) -> Vec<
 
 /// lld-link's `-output-def` file: `EXPORTS` and each export's name and
 /// ordinal, `DATA` for data, as lld-link 23's writeDefFile() lists them.
+/// The name is the export table's: EXPORTAS's string where one renames it.
 pub fn lld_link_definition_file(exports: &[ExportSymbol]) -> Vec<u8> {
     let mut out = String::from("EXPORTS\n");
     for symbol in exports {
         let data = if symbol.is_data { " DATA" } else { "" };
-        out.push_str(&format!("    {} @{}{data}\n", symbol.name, symbol.ordinal));
+        let name = symbol.export_as().unwrap_or(&symbol.name);
+        out.push_str(&format!("    {name} @{}{data}\n", symbol.ordinal));
     }
     out.into_bytes()
 }

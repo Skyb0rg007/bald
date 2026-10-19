@@ -2,7 +2,7 @@
 //! import: a new import directory in `.idata`'s reserve, and a jump through
 //! the address slot in `.text`'s for each code reference.
 use bald_coff::CoffObject;
-use bald_coff_types::IMAGE_SYM_CLASS_EXTERNAL;
+use bald_coff_types::{IMAGE_SCN_MEM_WRITE, IMAGE_SYM_CLASS_EXTERNAL};
 use bald_pe_incr_image::image::Image;
 use bald_pe_incr_model::Resolved;
 use bald_pe_incr_place::place::Layout;
@@ -12,6 +12,7 @@ use bald_pe_incr_tables::imports;
 use bald_pe_write_reloc::imports::write_import_thunk;
 
 const DIRECTORY_IMPORT: usize = 1;
+const DIRECTORY_IAT: usize = 12;
 
 /// Room at the end of output section `name`'s reserve: (output, offset).
 fn take(state: &mut State, name: &[u8], len: u64, align: u64) -> Result<(usize, u64), String> {
@@ -125,13 +126,20 @@ pub fn bind(
             .len() as u64;
         // Import directories are located by the PE data directory, and IATs
         // also live in .rdata in ordinary Windows images. Borrow an existing
-        // section reserve when this image has never needed .idata.
+        // section reserve when this image has never needed .idata. Once the
+        // image has an IAT directory, the loader makes only that range
+        // writable while it binds: new address tables outside it must lie
+        // in writable storage.
+        let iat_directory = headers
+            .directory(image.base(), DIRECTORY_IAT)
+            .is_some_and(|(rva, size)| rva != 0 && size != 0);
         let storage = [b".idata".as_slice(), b".data", b".rdata", b".text"]
             .into_iter()
             .find(|name| {
                 state.outputs.iter().any(|o| {
                     o.name == *name
                         && o.reserve.1 != 0
+                        && (!iat_directory || o.chars & IMAGE_SCN_MEM_WRITE != 0)
                         && o.cursor
                             .next_multiple_of(8)
                             .checked_add(len)

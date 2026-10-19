@@ -701,6 +701,7 @@ pub fn load<'link>(
                     entry: &entry,
                     exports: &explicit_exports,
                     export_all: pe_args.export_all_symbols,
+                    i386,
                     filter: bald_pe_write_plan::export_filter::AutoExportFilter {
                         symbols: &pe_args.excluded_symbols,
                         libraries: &pe_args.excluded_libraries,
