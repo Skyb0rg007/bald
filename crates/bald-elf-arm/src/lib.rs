@@ -215,8 +215,9 @@ pub fn icf_field(rtype: u32) -> (usize, u64) {
     let keep: u32 = match field {
         Field::None | Field::Word | Field::Half | Field::Byte => 0,
         Field::Prel31 => 0x8000_0000,
-        // cond:op, except where BL and BLX differ, and the calls that may
-        // be rewritten into NOPs whole.
+        // B<cond> (JUMP24, PLT32) keeps cond:op; a call may be rewritten
+        // between BL and BLX, or into a NOP, whole.
+        Field::ArmBranch if matches!(rtype, R_ARM_JUMP24 | R_ARM_PLT32) => 0xff00_0000,
         Field::ArmBranch => 0,
         Field::ArmMov => 0xfff0_f000,
         Field::ThumbBranch25 => 0xf800 | (0xc000 << 16),
@@ -282,6 +283,15 @@ fn float_name(abi: u32) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn icf_compares_the_condition_of_a_plain_branch() {
+        // `beq f` and `bne f` differ after relocation; `bl f` and `blx f`
+        // do not.
+        assert_eq!(icf_field(R_ARM_JUMP24), (4, 0xff00_0000));
+        assert_eq!(icf_field(R_ARM_PLT32), (4, 0xff00_0000));
+        assert_eq!(icf_field(R_ARM_CALL), (4, 0));
+    }
 
     #[test]
     fn eflags_merge_rejects_mixed_float_abis() {

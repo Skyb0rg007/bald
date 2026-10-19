@@ -231,9 +231,14 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
     for want in &args.elf.script.script_targets {
         let ok = match arch {
             Arch::X86_64 => want.contains("x86-64") || want.contains("x86_64"),
-            Arch::Aarch64 => want.contains("aarch64"),
-            Arch::Riscv64 => want.contains("riscv") && !want.contains("32"),
-            Arch::Riscv32 => want.contains("riscv") && !want.contains("64"),
+            // Not GNU ld's big-endian names for the same machines.
+            Arch::Aarch64 => want.contains("aarch64") && !want.contains("big"),
+            Arch::Riscv64 => {
+                want.contains("riscv") && !want.contains("32") && !want.contains("big")
+            }
+            Arch::Riscv32 => {
+                want.contains("riscv") && !want.contains("64") && !want.contains("big")
+            }
             // GNU ld's "elf64-bigaarch64", "elf32-bigarm", "elf64-bigriscv".
             Arch::Aarch64Be => want.contains("aarch64") && !want.contains("little"),
             Arch::ArmBe => want.contains("arm") && !want.contains("little"),

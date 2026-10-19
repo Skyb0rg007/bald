@@ -798,13 +798,19 @@ pub fn decode_pc_begin_in(
             )));
         }
     };
-    match enc & 0x70 {
-        0 => Ok((raw as u64, empty)),
-        DW_EH_PE_PCREL => Ok(((field_addr as i64 + raw) as u64, empty)),
-        m => Err(bald_error::unsupported(format!(
-            "eh_frame: unsupported pc_begin modifier 0x{m:02x}"
-        ))),
-    }
+    let pc = match enc & 0x70 {
+        0 => raw as u64,
+        DW_EH_PE_PCREL => (field_addr as i64).wrapping_add(raw) as u64,
+        m => {
+            return Err(bald_error::unsupported(format!(
+                "eh_frame: unsupported pc_begin modifier 0x{m:02x}"
+            )));
+        }
+    };
+    // A 32-bit target's addresses wrap at 2^32: an unsigned 4-byte offset
+    // back from the field (`absptr` or `udata4`, PC-relative) must not
+    // land above 4 GiB.
+    Ok((if absptr == 4 { pc & 0xffff_ffff } else { pc }, empty))
 }
 
 #[cfg(test)]
@@ -815,6 +821,15 @@ mod tests {
     fn truncated_pc_begin_is_an_error() {
         let error = decode_pc_begin_in(&[0; 3], DW_EH_PE_UDATA4, 0, 8, false).unwrap_err();
         assert!(error.to_string().contains("truncated pc_begin"));
+    }
+
+    #[test]
+    fn unsigned_pc_relative_pc_begin_wraps_on_32_bit_targets() {
+        let back = (-0x8000i32 as u32).to_le_bytes();
+        for enc in [DW_EH_PE_PCREL, DW_EH_PE_PCREL | DW_EH_PE_UDATA4] {
+            let (pc, _) = decode_pc_begin_in(&back, enc, 0x1_0000, 4, false).unwrap();
+            assert_eq!(pc, 0x8000, "{enc:#x}");
+        }
     }
 
     #[test]

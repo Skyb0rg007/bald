@@ -76,10 +76,14 @@ pub fn code_fill(arch: Arch, dst: &mut [u8], at: u64) {
                 *c = nop;
             }
             tail.fill(0);
-            // riscv has a two-byte no-op.
-            for part in [lead, tail] {
-                if arch.is_riscv() && part.len() >= 2 {
-                    part[..2].copy_from_slice(&[0x01, 0x00]);
+            // riscv has a two-byte no-op, on a halfword boundary: the end
+            // of the lead (which ends word-aligned) and the start of the tail.
+            if arch.is_riscv() {
+                if let Some(at) = lead.len().checked_sub(2) {
+                    lead[at..].copy_from_slice(&[0x01, 0x00]);
+                }
+                if tail.len() >= 2 {
+                    tail[..2].copy_from_slice(&[0x01, 0x00]);
                 }
             }
         }
@@ -163,6 +167,10 @@ mod tests {
         let mut gap = [0xff; 9];
         code_fill(Arch::Riscv64, &mut gap, 2);
         assert_eq!(gap, [0x01, 0x00, 0x13, 0, 0, 0, 0x01, 0x00, 0]);
+        // An odd start: the c.nop sits on the halfword boundary after it.
+        let mut gap = [0xff; 7];
+        code_fill(Arch::Riscv64, &mut gap, 1);
+        assert_eq!(gap, [0, 0x01, 0x00, 0x13, 0, 0, 0]);
         let mut gap = [0xff; 3];
         code_fill(Arch::X86_64, &mut gap, 3);
         assert_eq!(gap, [0x0f, 0x1f, 0x00]);

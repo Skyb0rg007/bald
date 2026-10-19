@@ -173,19 +173,19 @@ fn print_memory_usage(regions: &[MemoryRegionUsage], requested: bool) {
     }
     println!("Memory region         Used Size  Region Size  %age Used");
     for region in regions {
-        let pct = if region.length == 0 {
-            0.0
-        } else {
-            region.used as f64 * 100.0 / region.length as f64
-        };
         // ld's exact columns, so a build script that greps this table does
-        // not care which linker printed it.
+        // not care which linker printed it. ld has no percentage for an
+        // empty region.
+        let pct = if region.length == 0 {
+            String::new()
+        } else {
+            format!(" {:>9.2}%", region.used as f64 * 100.0 / region.length as f64)
+        };
         println!(
-            "{:>17} {:>13} {:>12} {:>9.2}%",
+            "{:>17} {:>13} {:>12}{pct}",
             format!("{}:", region.name),
             human_size(region.used),
             human_size(region.length),
-            pct
         );
     }
 }
