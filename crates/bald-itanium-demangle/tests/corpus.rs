@@ -352,3 +352,17 @@ fn mutated_and_deep_names_are_refused_safely() {
         .join()
         .unwrap();
 }
+
+/// A vector's `Dv <number> _` dimension is a number, printed by value; only
+/// `Dv _` introduces an expression.
+#[test]
+fn vector_dimensions_are_numbers() {
+    for (mangled, expected) in [
+        ("_Z1fDv007_i", "f(int __vector(7))"),
+        ("_Z1fDvn4_i", "f(int __vector(-4))"),
+        ("_Z1fDv_Li4E_i", "f(int __vector(4))"),
+        ("_Z1fDvLi16E_i", "_Z1fDvLi16E_i"),
+    ] {
+        assert_eq!(demangle(mangled), expected);
+    }
+}

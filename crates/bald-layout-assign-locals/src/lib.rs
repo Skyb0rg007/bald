@@ -54,12 +54,19 @@ pub struct FileSymbolContext<'a, 'link, 'retain> {
     pub folded: Option<&'a bald_folded_sections::FoldedSections>,
 }
 
-/// An assembler-temporary label, which ld leaves out of the symbol table:
-/// `.L*`, and the `L0^A` LoongArch's gas gives every label it makes for
-/// relaxation's sake (tens of thousands in a static glibc link).
+/// An assembler-temporary label, which ld leaves out of the symbol table,
+/// as BFD's `_bfd_elf_is_local_label_name` decides: `.L*`, `..*`, `_.L_*`,
+/// and fake symbols `L<digit>^A*`, such as the `L0^A` LoongArch's gas gives
+/// every label it makes for relaxation's sake (tens of thousands in a static
+/// glibc link).
 #[inline]
 fn assembler_local(name_tail: &[u8]) -> bool {
-    name_tail.starts_with(b".L") || name_tail.starts_with(b"L0\x01\0")
+    match name_tail {
+        [b'.', b'L' | b'.', ..] => true,
+        [b'_', b'.', b'L', b'_', ..] => true,
+        [b'L', digit, 1, ..] => digit.is_ascii_digit(),
+        _ => false,
+    }
 }
 
 /// Whether `.symtab` leaves out an assembler temporary placed so: GNU ld's
@@ -182,6 +189,9 @@ fn visit_local<'a, 'link, const CURSOR: bool>(
     {
         *value_slot = SymbolValue::resolved(address);
     }
+    // `.symtab` keeps an IFUNC at its resolver, as GNU ld does; only
+    // references use the canonical stub.
+    let mut record_value = None;
     if !undefined && !dropped {
         let value = if CURSOR
             && !symbol.is_abs()
@@ -227,6 +237,7 @@ fn visit_local<'a, 'link, const CURSOR: bool>(
                 SymbolId::from_usize_unchecked(index),
             ))
         {
+            record_value = Some(value);
             *value_slot = SymbolValue::resolved(context.prep.ifunc_address(
                 slot,
                 context.layout.synthetic.iplt_addr,
@@ -283,7 +294,7 @@ fn visit_local<'a, 'link, const CURSOR: bool>(
             st_value: if symbol_type == STT_TLS {
                 value_slot.resolved_value() - context.prep.tls_vaddr
             } else {
-                value_slot.resolved_value()
+                record_value.unwrap_or_else(|| value_slot.resolved_value())
             },
             st_size: placed.map_or(symbol.st_size, |(section, _)| {
                 context.deletions.remap_size(

@@ -483,7 +483,7 @@ pub fn assign_addresses<'link>(
 }
 
 /// `-z unique-symbol`, as GNU ld numbers locals: each name but a source
-/// file's gets `.N`, counting that name's locals across the link.
+/// file's gets `.N`, N counting that name's locals across the link in hex.
 fn number_locals<'link>(storage: &'link LinkStorage, chunks: &mut [SymChunk<'link>]) {
     let mut counts: rustc_hash::FxHashMap<&[u8], u32> = rustc_hash::FxHashMap::default();
     let names: Vec<Vec<Vec<u8>>> = chunks
@@ -497,7 +497,7 @@ fn number_locals<'link>(storage: &'link LinkStorage, chunks: &mut [SymChunk<'lin
                     }
                     let count = counts.entry(name).or_insert(0);
                     *count += 1;
-                    [name, format!(".{}", *count - 1).as_bytes()].concat()
+                    [name, format!(".{:x}", *count - 1).as_bytes()].concat()
                 })
                 .collect()
         })

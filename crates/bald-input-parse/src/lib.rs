@@ -10,7 +10,7 @@ use bald_elf_types::{
     ET_REL, GRP_COMDAT, SHF_COMPRESSED, SHN_LORESERVE, SHN_UNDEF, SHN_XINDEX,
     SHT_AARCH64_ATTRIBUTES, SHT_CREL, SHT_GROUP, SHT_LLVM_ADDRSIG, SHT_LLVM_CALL_GRAPH_PROFILE,
     SHT_LLVM_DEPENDENT_LIBRARIES, SHT_NOBITS, SHT_NULL, SHT_REL, SHT_RELA, SHT_STRTAB, SHT_SYMTAB,
-    SHT_SYMTAB_SHNDX,
+    SHT_SYMTAB_SHNDX, STT_SECTION,
 };
 use bald_elf64_view::Elf64View;
 use bald_input_cache_format::Key;
@@ -613,24 +613,14 @@ fn parse_comdat_tables<'link>(
             signatures: &[],
         });
     }
-    let empty = ComdatGroup {
-        confirm: 0,
-        members: &[],
-        sig_len: 0,
-        shard: 0,
-    };
     // The signature copy exists only for the relink cache's record.
-    let signature_rows = if record_signatures {
-        scan.groups.len()
-    } else {
-        0
-    };
+    let signature_rows = usize::from(record_signatures) * scan.groups.len();
     let (out, sig_out) = storage.with_arena(|arena| {
         // SAFETY: there can be at most one group per Shdr; both output
         // records are no larger than that validated input record.
         unsafe {
             (
-                arena.slice_trusted_len(scan.groups.len(), empty),
+                arena.slice_trusted_len(scan.groups.len(), ComdatGroup::default()),
                 arena.slice_zeroed_trusted_len::<GsymMeta>(signature_rows),
             )
         }
@@ -675,11 +665,19 @@ fn parse_comdat_tables<'link>(
                     .map(|sig| (sig, h, c))
             })
             .unwrap_or_else(|| {
-                c_str_hash2(
-                    name_hash_keys,
-                    symbols.strtab,
-                    symbols.symbols[sig_idx].st_name,
-                )
+                // An unnamed section symbol stands for its section's name,
+                // as lld reads old gold `-r` output.
+                let symbol = &symbols.symbols[sig_idx];
+                let ext = symbols
+                    .shndx_ext
+                    .get(sig_idx)
+                    .filter(|_| symbol.st_shndx == SHN_XINDEX);
+                let shndx = ext.map_or(usize::from(symbol.st_shndx), |&index| index as usize);
+                let unnamed = symbol.sym_type() == STT_SECTION && symbols.strtab[st_name] == 0;
+                match headers.sections.get(shndx).filter(|_| unnamed) {
+                    Some(section) => c_str_hash2(name_hash_keys, headers.shstrtab, section.sh_name),
+                    None => c_str_hash2(name_hash_keys, symbols.strtab, symbol.st_name),
+                }
             });
         if let Some(row) = sig_out.get_mut(n) {
             *row = GsymMeta {

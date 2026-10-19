@@ -880,18 +880,19 @@ impl<'a> Parser<'a> {
     }
 
     fn vector_type(&mut self) -> R<Id> {
+        // libiberty reads a number (printed by value) unless `_` precedes
+        // an expression.
         let dim = if self.check(b'_') {
-            Some(self.expression()?)
+            self.expression()?
         } else {
-            let n = self.dimension()?;
-            n?;
-            n
+            let n = self.number()?;
+            self.numbered(Kind::Number, None, n)
         };
         if !self.check(b'_') {
             return None;
         }
         let element = self.ty()?;
-        Some(self.add(Kind::VectorType, dim, Some(element)))
+        Some(self.add(Kind::VectorType, Some(dim), Some(element)))
     }
 
     pub fn template_param(&mut self) -> R<Id> {
