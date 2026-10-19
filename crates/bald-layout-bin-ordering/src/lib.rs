@@ -330,13 +330,18 @@ pub fn apply_section_order(
             // constructor arrays, the unwind table, and — the one that turns
             // a shuffle into a crash rather than a finding — `.init` and
             // `.fini`, which are not lists but a single function split across
-            // the crt files, prologue in one and epilogue in another.
+            // the crt files, prologue in one and epilogue in another. The
+            // `.ctors`/`.dtors` left unfolded are crtbegin's list head and
+            // crtend's terminator, which must stay first and last (as mold
+            // leaves them).
             let fixed = |name: &[u8]| {
                 matches!(
                     name,
                     b".init_array"
                         | b".fini_array"
                         | b".preinit_array"
+                        | b".ctors"
+                        | b".dtors"
                         | b".eh_frame"
                         | b".init"
                         | b".fini"

@@ -12,8 +12,8 @@ use anyhow::{Context, Result, bail};
 use bald_elf_types::{
     GNU_PROPERTY_UINT32_AND_HI, GNU_PROPERTY_UINT32_AND_LO, GNU_PROPERTY_UINT32_OR_HI,
     GNU_PROPERTY_UINT32_OR_LO, GNU_PROPERTY_X86_AND_HI, GNU_PROPERTY_X86_AND_LO,
-    GNU_PROPERTY_X86_OR_AND_HI, GNU_PROPERTY_X86_OR_AND_LO, GNU_PROPERTY_X86_OR_HI,
-    GNU_PROPERTY_X86_OR_LO,
+    GNU_PROPERTY_X86_FEATURE_1_AND, GNU_PROPERTY_X86_OR_AND_HI, GNU_PROPERTY_X86_OR_AND_LO,
+    GNU_PROPERTY_X86_OR_HI, GNU_PROPERTY_X86_OR_LO,
 };
 use bald_input_types::{FileRef, InputSectionId};
 
@@ -295,16 +295,35 @@ fn merge_arch_strings(left: &[u8], right: &[u8]) -> Result<Vec<u8>> {
         "{base}{}p{}",
         base_version.major, base_version.minor
     ));
-    const SINGLE_ORDER: &str = "mafdqlcbkjtpvnh";
-    for name in SINGLE_ORDER.chars().map(|c| c.to_string()) {
-        if let Some(version) = extensions.remove(&name) {
-            output.push_str(&format!("_{name}{}p{}", version.major, version.minor));
-        }
-    }
+    // The canonical order, as GNU ld insists on reading it back: standard
+    // single letters, then `z*` by their second letter's rank, then `s*`,
+    // then `x*`, each class alphabetical within itself.
+    let mut extensions: Vec<_> = extensions.into_iter().collect();
+    extensions.sort_by_cached_key(|(name, _)| (extension_rank(name), name.clone()));
     for (name, version) in extensions {
         output.push_str(&format!("_{name}{}p{}", version.major, version.minor));
     }
     Ok(output.into_bytes())
+}
+
+/// LLVM's (and GNU's) canonical rank of an extension other than the base.
+fn extension_rank(name: &str) -> u32 {
+    const SINGLE_ORDER: &[u8] = b"mafdqlcbkjtpvnh";
+    // `i` and `e` lead: they rank `zicsr` ahead of `zba`.
+    let single = |c: u8| match (c, SINGLE_ORDER.iter().position(|&s| s == c)) {
+        (b'i', _) => 0,
+        (b'e', _) => 1,
+        (_, Some(at)) => at as u32 + 2,
+        // Unknown letters after the known ones, alphabetically.
+        (_, None) => 2 + SINGLE_ORDER.len() as u32 + u32::from(c.wrapping_sub(b'a')),
+    };
+    match name.as_bytes() {
+        [b'z', second, ..] => (1 << 8) | single(*second),
+        [b's', _, ..] => 1 << 9,
+        [b'x', _, ..] => 1 << 10,
+        [letter] => single(*letter),
+        _ => 1 << 11,
+    }
 }
 
 struct ArchMerge {
@@ -497,13 +516,16 @@ pub fn merge_riscv_attributes(files: &[FileRef], inputs: &[InputSectionId]) -> R
 /// (e.g. GNU_PROPERTY_X86_FEATURE_1_AND's IBT/SHSTK bits).
 pub fn is_and_property(pr_type: u32) -> bool {
     (GNU_PROPERTY_UINT32_AND_LO..=GNU_PROPERTY_UINT32_AND_HI).contains(&pr_type)
-        || (GNU_PROPERTY_X86_AND_LO..=GNU_PROPERTY_X86_AND_HI).contains(&pr_type)
+        || (GNU_PROPERTY_X86_FEATURE_1_AND..=GNU_PROPERTY_X86_AND_HI).contains(&pr_type)
 }
 
 /// OR-merged properties: accumulated facts (ISA needed/used sets).
 pub fn is_or_property(pr_type: u32) -> bool {
     (GNU_PROPERTY_UINT32_OR_LO..=GNU_PROPERTY_UINT32_OR_HI).contains(&pr_type)
         || (GNU_PROPERTY_X86_OR_LO..=GNU_PROPERTY_X86_OR_HI).contains(&pr_type)
+        // The two below the x86 AND range are binutils 2.29-2.31's ISA_1_USED
+        // and ISA_1_NEEDED (now COMPAT_ISA_1_*), which GNU ld still ORs.
+        || (GNU_PROPERTY_X86_AND_LO..GNU_PROPERTY_X86_FEATURE_1_AND).contains(&pr_type)
 }
 
 /// OR_AND-merged properties (x86 ISA/feature used): the values accumulate,
@@ -586,6 +608,18 @@ mod tests {
         assert_eq!(
             merge_arch_strings(b"rv64i2p0_m2p0", b"rv64i2p1_a2p1").unwrap(),
             b"rv64i2p1_m2p0_a2p1"
+        );
+    }
+
+    #[test]
+    fn merged_multi_letter_extensions_keep_canonical_order() {
+        assert_eq!(
+            merge_arch_strings(
+                b"rv64i2p1_m2p0_c2p0_zicsr2p0_zifencei2p0_zba1p0_svinval1p0",
+                b"rv64i2p1_m2p0_zicsr2p0_zbb1p0_xtheadba1p0"
+            )
+            .unwrap(),
+            b"rv64i2p1_m2p0_c2p0_zicsr2p0_zifencei2p0_zba1p0_zbb1p0_svinval1p0_xtheadba1p0"
         );
     }
 

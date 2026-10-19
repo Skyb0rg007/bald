@@ -82,7 +82,10 @@ pub fn bin_core<'link>(
 ) -> Result<BinCore<'link>> {
     let total_sections: usize = files.iter().map(|object| object.sections.len()).sum();
     let parallel = bald_performance_policy::merge::PRODUCTION.parallel_bin(total_sections);
-    let mut core = if !opts.relocatable && parallel && opts.unique.is_none() {
+    // `--unique`, with a pattern or bare, is a serial-walk policy: the
+    // parallel packer names chunks by output name alone.
+    let unique = opts.unique.is_some() || opts.unique_orphans;
+    let mut core = if !opts.relocatable && parallel && !unique {
         match (prescanned, pre) {
             (Some(MergePreparation::Deduplicated(mut ps, Some(gc))), Some(pre)) => {
                 // Packing marks a section DROPPED exactly when classification

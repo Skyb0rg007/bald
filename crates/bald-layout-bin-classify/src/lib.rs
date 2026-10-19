@@ -10,9 +10,9 @@ use bald_elf_types::{SHF_EXECINSTR, SHF_LINK_ORDER, SHF_MERGE, SHF_WRITE, SHT_NO
 use bald_input_storage::{LinkStorage, par_collect_ok};
 use bald_input_types::{FileId, FileRef, InputSectionId, ObjectFile, SectionId};
 use bald_layout_bin_names::{
-    DebugOutput, OrphanNaming, classified_name, incremental_pad_eligible, incremental_slot,
-    is_eh_frame_section, is_gnu_property_section, is_riscv_attributes_section,
-    name_irrelevant_type, scripted_orphan_name,
+    DebugOutput, OrphanNaming, classified_name, decompressed_debug_suffix,
+    incremental_pad_eligible, incremental_slot, is_eh_frame_section, is_gnu_property_section,
+    is_riscv_attributes_section, name_irrelevant_type, scripted_orphan_name,
 };
 use bald_layout_bin_script::ContribRank;
 use bald_layout_placement::Deletions;
@@ -583,7 +583,13 @@ pub fn pack_file<'link>(
                 let (name, rank) = if ni == PLACE_OVERFLOW {
                     // Past the packed index range: recompute what
                     // classification decided, script and all.
-                    let in_name = obj.section_name(&obj.sections[shndx]);
+                    // Under the name classification gave it: a decompressed
+                    // `.zdebug_*` is a `.debug_*` section now.
+                    let raw = obj.section_name(&obj.sections[shndx]);
+                    let in_name = match decompressed_debug_suffix(obj, shndx, raw) {
+                        Some(suffix) => storage.retain([b".debug_", suffix].concat()).as_slice(),
+                        None => raw,
+                    };
                     match script.and_then(|sc| {
                         bald_layout_bin_names::script_place::<true>(
                             sc,

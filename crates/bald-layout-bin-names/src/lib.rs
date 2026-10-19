@@ -470,7 +470,9 @@ pub fn section_disposition<'link>(
 ) -> SectionDisposition<'link> {
     // All three callers reject name-irrelevant types before fetching `name`.
     debug_assert!(!name_irrelevant_type(shdr.sh_type));
-    if shdr.sh_flags & SHF_ALLOC != 0 {
+    // An allocated SHF_EXCLUDE section is dropped too, as GNU ld and lld
+    // drop it: it goes on to the test below.
+    if shdr.sh_flags & (SHF_ALLOC | SHF_EXCLUDE) == SHF_ALLOC {
         return SectionDisposition::Placed;
     }
     // Non-alloc: marker and intermediate-representation sections carry
