@@ -6,7 +6,6 @@ use bald_arithmetic::align_up_pow2 as align_up;
 use bald_coff::CoffObject;
 use bald_coff_archive::ShortImport;
 use bald_coff_types::{IMAGE_FILE_MACHINE_ARM64, IMAGE_SYM_UNDEFINED};
-use bald_pe_export_request::ExportRequest;
 use bald_pe_import as import;
 use bald_pe_section_plan::SectionPlan;
 use bald_pe_write_plan::{ImportSelection, Placement, collect_forced_symbols, select_import};
@@ -24,12 +23,12 @@ pub struct ImportPlan<'a> {
 pub fn plan<'a>(
     objects: &'a [CoffObject<'a>],
     // The short imports available, and the DLLs `/DELAYLOAD` names.
-    (imports, delay_load): (&[ShortImport], &[String]),
+    (imports, delay_load, machine): (&[ShortImport], &[String], u16),
     sections: &mut SectionPlan<'a>,
     defined: &bald_pe_names::names::NameMap<'a, ()>,
     alternate_by_source: &FxHashMap<&'a [u8], &'a [u8]>,
     coff_weak_by_source: &FxHashMap<&'a [u8], &'a [u8]>,
-    exports: &[ExportRequest],
+    roots: &[&[u8]],
 ) -> Result<ImportPlan<'a>> {
     let available = imports
         .iter()
@@ -58,11 +57,10 @@ pub fn plan<'a>(
             forced_imports.insert(name);
         }
     }
-    // An export may name an import: it exports the thunk, or the `__imp_`
-    // slot.
-    for request in exports.iter().filter(|request| !request.forwarder) {
-        if !defined.contains_key(request.target.as_bytes()) {
-            select_import(request.target.as_bytes(), &mut selection);
+    // Entry and export roots may name an import's thunk or __imp_ slot.
+    for &name in roots {
+        if !defined.contains_key(name) {
+            select_import(name, &mut selection);
         }
     }
 
@@ -80,16 +78,8 @@ pub fn plan<'a>(
         );
     }
     // A PE32 image's lookup and address entries are 4 bytes.
-    let i386 = objects
-        .iter()
-        .any(|o| o.header.machine == bald_coff_types::IMAGE_FILE_MACHINE_I386);
-    let delay = import::delay::plan(
-        &delayed,
-        objects
-            .first()
-            .is_some_and(|o| o.header.machine == IMAGE_FILE_MACHINE_ARM64),
-        i386,
-    )?;
+    let i386 = machine == bald_coff_types::IMAGE_FILE_MACHINE_I386;
+    let delay = import::delay::plan(&delayed, machine == IMAGE_FILE_MACHINE_ARM64, i386)?;
     let mut idata = import::plan(&needed, if i386 { 4 } else { 8 })?;
     let mixed_out = merge_traditional_imports(sections, &needed, &mut idata)?;
     Ok(ImportPlan {

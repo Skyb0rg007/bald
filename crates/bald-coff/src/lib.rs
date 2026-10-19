@@ -265,6 +265,12 @@ impl<'a> CoffObject<'a> {
                 .decode()
             };
             let naux = sym.aux_count as usize;
+            if sym.section_number > 0 && sym.section_number as usize > nsec {
+                bail!(
+                    "{name}: symbol {i} names section {} but the object has {nsec}",
+                    sym.section_number
+                );
+            }
             let next = i
                 .checked_add(1 + naux)
                 .context("COFF auxiliary-symbol count overflow")?;

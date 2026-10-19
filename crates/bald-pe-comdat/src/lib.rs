@@ -488,43 +488,11 @@ fn resolve_comdat_associations(
             *keep = false;
         }
     }
-    // 0 = unvisited, 1 = visiting, 2 = resolved. A recursive walk both
-    // supports association chains and diagnoses the cycles forbidden by COFF.
-    fn resolve(
-        section: usize,
-        object: &CoffObject<'_>,
-        roles: &[Option<Comdat<'_>>],
-        kept: &mut [bool],
-        state: &mut [u8],
-    ) -> Result<bool> {
-        if state[section] == 2 {
-            return Ok(kept[section]);
-        }
-        if state[section] == 1 {
-            bail!(
-                "{}: associative COMDAT cycle reaches section {}",
-                object.name,
-                section + 1
-            );
-        }
-        state[section] = 1;
-        if let Some(Comdat::Associative { parent }) = roles[section] {
-            let parent = parent.index();
-            if roles[parent].is_none() {
-                bail!(
-                    "{}: associative COMDAT section {} targets non-COMDAT section {}",
-                    object.name,
-                    section + 1,
-                    parent + 1
-                );
-            }
-            kept[section] = resolve(parent, object, roles, kept, state)?;
-        }
-        state[section] = 2;
-        Ok(kept[section])
-    }
-
+    // Most associations point directly to leaders. Allocate traversal state
+    // only for chains, and walk those iteratively so valid bigobj inputs do
+    // not exhaust a worker's stack.
     let mut chain_state: Option<Vec<u8>> = None;
+    let mut chain = Vec::new();
     for section in 0..roles.len() {
         let Some(Comdat::Associative { parent }) = roles[section] else {
             continue;
@@ -543,7 +511,36 @@ fn resolve_comdat_associations(
             continue;
         }
         let state = chain_state.get_or_insert_with(|| vec![0; roles.len()]);
-        resolve(section, object, roles, kept, state)?;
+        let mut current = section;
+        while state[current] != 2 {
+            if state[current] == 1 {
+                bail!(
+                    "{}: associative COMDAT cycle reaches section {}",
+                    object.name,
+                    current + 1
+                );
+            }
+            state[current] = 1;
+            chain.push(current);
+            let Some(Comdat::Associative { parent }) = roles[current] else {
+                break;
+            };
+            let parent = parent.index();
+            if roles.get(parent).copied().flatten().is_none() {
+                bail!(
+                    "{}: associative COMDAT section {} targets non-COMDAT section {}",
+                    object.name,
+                    current + 1,
+                    parent + 1
+                );
+            }
+            current = parent;
+        }
+        let keep = kept[current];
+        for current in chain.drain(..) {
+            kept[current] = keep;
+            state[current] = 2;
+        }
     }
     Ok(())
 }

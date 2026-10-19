@@ -234,12 +234,12 @@ pub fn prepare_timed<'a>(
     phase("pe-symbol-plan");
     let imports = imports::plan(
         objects,
-        (source_imports, opts.delay_load),
+        (source_imports, opts.delay_load, opts.validation.machine),
         &mut sections,
         &symbols.defined,
         &symbols.alternate_by_source,
         &symbols.coff_weak_by_source,
-        &export_requests,
+        &roots,
     )?;
     phase("pe-import-plan");
     let exports = bald_pe_write_exports::plan(

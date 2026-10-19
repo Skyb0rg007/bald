@@ -404,19 +404,15 @@ fn relocate_debug_section(
             | (IMAGE_FILE_MACHINE_ARM64, IMAGE_REL_ARM64_SECREL)
             | (IMAGE_FILE_MACHINE_I386, IMAGE_REL_I386_SECREL) => {
                 let mut field = relocation_field::<4>(debug, at, &object.name, "SECREL")?;
-                let addend = field.read_signed_le();
-                let value = u32::try_from(i128::from(section_offset) + i128::from(addend))
-                    .context("debug SECREL relocation value exceeds 32 bits")?;
-                field.write_le(value);
+                let offset = u32::try_from(section_offset)
+                    .context("debug SECREL target offset exceeds 32 bits")?;
+                field.write_le(field.read_le().wrapping_add(offset));
             }
             (IMAGE_FILE_MACHINE_AMD64, IMAGE_REL_AMD64_SECTION)
             | (IMAGE_FILE_MACHINE_ARM64, IMAGE_REL_ARM64_SECTION)
             | (IMAGE_FILE_MACHINE_I386, IMAGE_REL_I386_SECTION) => {
                 let mut field = relocation_field::<2>(debug, at, &object.name, "SECTION")?;
-                let addend = field.read_signed_le();
-                let value = u16::try_from(i32::from(section_number) + i32::from(addend))
-                    .context("debug SECTION relocation value exceeds 16 bits")?;
-                field.write_le(value);
+                field.write_le(field.read_le().wrapping_add(section_number));
             }
             (IMAGE_FILE_MACHINE_AMD64, IMAGE_REL_AMD64_ADDR32NB)
             | (IMAGE_FILE_MACHINE_ARM64, IMAGE_REL_ARM64_ADDR32NB)

@@ -291,10 +291,7 @@ fn apply_shared(
                 format!("{machine} SECTION relocation targets a non-section symbol")
             })?;
             let mut output = output_field::<2>(file, field)?;
-            let addend = output.read_signed_le();
-            let value = u16::try_from(i32::from(section) + i32::from(addend))
-                .with_context(|| format!("{machine} SECTION relocation value exceeds 16 bits"))?;
-            output.write_le(value);
+            output.write_le(output.read_le().wrapping_add(section));
         }
     }
     Ok(())
@@ -665,6 +662,11 @@ fn apply_absolute_arm64(file: &mut [u8], input: RelocInput) -> Result<()> {
         }
         IMAGE_REL_ARM64_BRANCH14 => {
             apply_arm64_branch(file, field, value, site, 16, 5, "BRANCH14")?
+        }
+        IMAGE_REL_ARM64_REL32 => {
+            let mut output = output_field::<4>(file, field)?;
+            let delta = value.wrapping_sub(site.wrapping_add(4));
+            output.write_le(output.read_le().wrapping_add(delta as u32));
         }
         other => bail!("unsupported relocation {other:#x} against an absolute PE symbol"),
     }

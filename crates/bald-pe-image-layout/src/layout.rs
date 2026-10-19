@@ -72,6 +72,11 @@ pub fn place_sections(
         rva = end;
         if section.has_raw {
             let size = checked_align_up(section.size, prepared.file_align)?;
+            // Below a page the loader maps the file directly: raw offsets
+            // must equal RVAs, including gaps left by zero-fill sections.
+            if prepared.sect_align < 0x1000 {
+                file_offset = section.rva;
+            }
             let (end, addresses) = bald_layout_sequence::place(
                 reuse,
                 b"pe-file",
@@ -131,7 +136,11 @@ pub fn append_base_relocations(
     }
 
     let rva = checked_align_up(layout.next_rva, prepared.sect_align)?;
-    let file_offset = checked_align_up(layout.next_file_offset, prepared.file_align)?;
+    let file_offset = if prepared.sect_align < 0x1000 {
+        rva
+    } else {
+        checked_align_up(layout.next_file_offset, prepared.file_align)?
+    };
     let file_size = file_offset
         .checked_add(checked_align_up(size, prepared.file_align)?)
         .context("PE relocation file layout overflows u64")?;

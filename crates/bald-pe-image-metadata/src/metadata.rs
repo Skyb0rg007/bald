@@ -119,6 +119,10 @@ pub fn exception_directory(
         .filter(|reserve| reserve.1 != 0)
         .map_or(prepared.original_size(index), |reserve| reserve.0);
     let section_size = usize::try_from(size).context("PE .pdata size exceeds usize")?;
+    ensure!(
+        section_size.is_multiple_of(record_size),
+        "unexpected .pdata size: {section_size} is not a multiple of {record_size}"
+    );
     if section.rva == 0 || section_size < record_size {
         return Ok([0, 0]);
     }

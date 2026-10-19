@@ -434,6 +434,8 @@ jobs:
           --test pe_options_debug
           --test pe_runtime
           -- --nocapture
+      - name: PE linking regressions
+        run: uv run --managed-python --script scripts/test-pe-link-regressions.py target/release/bald.exe
 
   windows-gnullvm:
     # MSVC rustc speaks link.exe syntax. This host toolchain exercises the

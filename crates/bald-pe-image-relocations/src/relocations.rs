@@ -11,6 +11,13 @@ use bald_pe_image_layout::symbols::{ImportAddresses, Symbols};
 
 use bald_pe_incr_refs::RelocationOptions;
 
+#[derive(Default)]
+pub struct Applied {
+    pub base_relocations: Vec<(u64, u16)>,
+    /// SECTION fields using the provisional absolute-symbol sentinel.
+    pub absolute_sections: Vec<usize>,
+}
+
 struct SectionJob {
     object: usize,
     section: usize,
@@ -27,7 +34,7 @@ pub fn apply(
     symbols: &Symbols<'_>,
     imports: &ImportAddresses,
     section_numbers: &[u16],
-) -> Result<Vec<(u64, u16)>> {
+) -> Result<Applied> {
     // Small images have little job-discovery work to eliminate. Keep their
     // section-level parallelism, including large contributions from one object.
     if file.len() < 8 * 1024 * 1024 {
@@ -42,11 +49,11 @@ pub fn apply(
         );
     }
     let output = SharedMut::new(file);
-    let results: Vec<Result<Vec<(u64, u16)>>> = objects
+    let results: Vec<Result<Applied>> = objects
         .par_iter()
         .enumerate()
         .map(|(object_index, object)| {
-            let mut base_relocations = Vec::new();
+            let mut applied = Applied::default();
             object_jobs(object_index, object, prepared, output.len(), |job| {
                 apply_section(
                     output,
@@ -57,21 +64,23 @@ pub fn apply(
                     imports,
                     section_numbers,
                     &job,
-                    &mut base_relocations,
+                    &mut applied,
                 )
             })?;
-            Ok(base_relocations)
+            Ok(applied)
         })
         .collect();
     concat(results)
 }
 
-fn concat(results: Vec<Result<Vec<(u64, u16)>>>) -> Result<Vec<(u64, u16)>> {
-    let mut base_relocations = Vec::new();
+fn concat(results: Vec<Result<Applied>>) -> Result<Applied> {
+    let mut applied = Applied::default();
     for result in results {
-        base_relocations.extend(result?);
+        let result = result?;
+        applied.base_relocations.extend(result.base_relocations);
+        applied.absolute_sections.extend(result.absolute_sections);
     }
-    Ok(base_relocations)
+    Ok(applied)
 }
 
 /// Run `each` on the relocation job of every retained, file-backed section
@@ -123,7 +132,7 @@ fn apply_section(
     imports: &ImportAddresses,
     section_numbers: &[u16],
     job: &SectionJob,
-    base_relocations: &mut Vec<(u64, u16)>,
+    applied: &mut Applied,
 ) -> Result<()> {
     let object = &objects[job.object];
     let source = object.section_data(&object.sections[job.section]);
@@ -146,7 +155,7 @@ fn apply_section(
     let base_relocations = if dwarf {
         &mut unloaded
     } else {
-        base_relocations
+        &mut applied.base_relocations
     };
     let placements = &prepared.placements[job.object];
     let local_rvas = symbols.local_rvas.get(job.object).with_context(|| {
@@ -198,6 +207,16 @@ fn apply_section(
         }
         let (target_section_offset, target_section_number) =
             target_section(target, prepared, section_numbers, reloc.rtype)?;
+        if target.out.is_none()
+            && matches!(
+                (opts.machine, reloc.rtype),
+                (0x8664 | 0x14c, 10) | (0xaa64, 13)
+            )
+        {
+            applied
+                .absolute_sections
+                .push(job.file_start + reloc.virtual_address as usize);
+        }
         let (target_rva, target_absolute) = maybe_write_range_thunk(
             output,
             prepared,
@@ -333,7 +352,7 @@ fn apply_by_section(
     symbols: &Symbols<'_>,
     imports: &ImportAddresses,
     section_numbers: &[u16],
-) -> Result<Vec<(u64, u16)>> {
+) -> Result<Applied> {
     let mut jobs = Vec::new();
     for (object_index, object) in objects.iter().enumerate() {
         object_jobs(object_index, object, prepared, file.len(), |job| {
@@ -343,10 +362,10 @@ fn apply_by_section(
     }
 
     let output = SharedMut::new(file);
-    let results: Vec<Result<Vec<(u64, u16)>>> = jobs
+    let results: Vec<Result<Applied>> = jobs
         .par_iter()
         .map(|job| {
-            let mut base_relocations = Vec::new();
+            let mut applied = Applied::default();
             apply_section(
                 output,
                 objects,
@@ -356,9 +375,9 @@ fn apply_by_section(
                 imports,
                 section_numbers,
                 job,
-                &mut base_relocations,
+                &mut applied,
             )?;
-            Ok(base_relocations)
+            Ok(applied)
         })
         .collect();
     concat(results)
@@ -416,4 +435,41 @@ fn section_job(
         file_end,
         rva,
     }))
+}
+
+/// Entry symbols may also name an absolute, the image base or an import.
+/// Keep those uncommon forms on the ordinary relocation name-resolution path.
+pub fn entry_rva(
+    name: &str,
+    image_base: u64,
+    prepared: &Prepared<'_>,
+    symbols: &Symbols<'_>,
+    imports: &ImportAddresses,
+) -> Option<u64> {
+    let context = RelocTargetContext {
+        absolutes: &symbols.absolutes,
+        definitions: &symbols.definitions,
+        alternate_names: &prepared.alternate_by_source,
+        coff_weak: &prepared.coff_weak_by_source,
+        local_rvas: &[],
+        placements: &[],
+        import_slot_rvas: &imports.slots,
+        thunk_rvas: &imports.thunks,
+    };
+    let target = bald_pe_write_reloc::resolve_name(name.as_bytes(), &context, || None).ok()?;
+    Some(if target.absolute {
+        target.rva.wrapping_sub(image_base) & u64::from(u32::MAX)
+    } else {
+        target.rva
+    })
+}
+
+/// Include the generated .reloc header in SECTION's absolute-symbol sentinel.
+pub fn finish_absolute_sections(file: &mut [u8], sites: &[usize], has_reloc: bool) {
+    if has_reloc {
+        for &at in sites {
+            let value = u16::from_le_bytes(file[at..at + 2].try_into().unwrap());
+            file[at..at + 2].copy_from_slice(&value.wrapping_add(1).to_le_bytes());
+        }
+    }
 }

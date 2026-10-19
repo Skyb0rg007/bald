@@ -284,7 +284,7 @@ fn link_output<'a>(
     let data_crcs = (prepared.debug_plan.as_ref())
         .is_some_and(|debug| debug.has_pdb())
         .then(|| bald_pe_write_prepare::data_crcs::DataCrcs::new(objects));
-    let mut base_relocations = relocations::apply(
+    let relocated = relocations::apply(
         &mut file,
         objects,
         bald_pe_incr_refs::RelocationOptions {
@@ -299,6 +299,7 @@ fn link_output<'a>(
         &import_addresses,
         &section_numbers,
     )?;
+    let mut base_relocations = relocated.base_relocations;
     phase("pe-image-relocate");
     let i386 = opts.machine == bald_coff_types::IMAGE_FILE_MACHINE_I386;
     let i386_base = i386.then_some(opts.image_base);
@@ -344,6 +345,11 @@ fn link_output<'a>(
         &mut section_numbers,
         if opts.fixed { &[] } else { &base_relocations },
     )?;
+    relocations::finish_absolute_sections(
+        &mut file,
+        &relocated.absolute_sections,
+        reloc_layout.directory[1] != 0,
+    );
     let exception_directory =
         metadata::exception_directory(&mut file, &prepared, opts.replan.as_deref())?;
     section_attributes::apply(objects, &mut prepared.outsecs)?;
@@ -364,8 +370,18 @@ fn link_output<'a>(
         .map_or_else(Vec::new, |definition| {
             metadata::set_tls_alignment(&mut file, objects, &prepared, definition, i386, record)
         });
-    let entry_rva = match entry_definition {
-        Some(definition) => definition.rva,
+    let entry_rva = match entry_definition
+        .map(|definition| definition.rva)
+        .or_else(|| {
+            relocations::entry_rva(
+                &opts.entry,
+                opts.image_base,
+                &prepared,
+                &symbols,
+                &import_addresses,
+            )
+        }) {
+        Some(rva) => rva,
         None if opts.dll && !opts.require_entry => 0,
         None if opts.dll => bail!("undefined symbol: {}", opts.entry),
         None => layout::fallback_entry(&prepared, opts, &mut warnings)?,

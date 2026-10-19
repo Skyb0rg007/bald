@@ -497,7 +497,9 @@ fn decorate_targets(
                 .iter()
                 .filter(|s| {
                     (s.storage_class == IMAGE_SYM_CLASS_EXTERNAL
-                        && (s.section_number > 0 || s.common_size().is_some()))
+                        && (s.section_number > 0
+                            || s.section_number == bald_coff_types::IMAGE_SYM_ABSOLUTE
+                            || s.common_size().is_some()))
                         || s.storage_class == IMAGE_SYM_CLASS_WEAK_EXTERNAL
                 })
                 .map(|s| object.symbol_name(s))
