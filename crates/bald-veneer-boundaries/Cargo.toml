@@ -1,0 +1,13 @@
+[package]
+name = "bald-veneer-boundaries"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bald-layout-merge-types = { path = "../bald-layout-merge-types" }
+bald-layout-placement = { path = "../bald-layout-placement" }
+bald-veneer-calls = { path = "../bald-veneer-calls" }
+rayon.workspace = true
+
+[lints]
+workspace = true

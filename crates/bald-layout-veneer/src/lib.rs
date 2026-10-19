@@ -7,6 +7,7 @@ use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_records::Veneer;
 use bald_reloc_scan_ppc64::calls::{thunk_slots, thunk_slots_bound};
 use bald_veneer_bins::{Call, Origin, call_chunks};
+use bald_veneer_boundaries::BoundarySearch;
 use bald_veneer_calls::{
     VeneerLayout, aarch64_target, file_calls, group_bytes, in_range, shares_addresses,
 };
@@ -454,6 +455,7 @@ pub fn plan(
         let section_index = sections.len();
         let stubs = stub_ends.iter().filter(|&&(o, _)| o == output);
         let end = (stubs.map(|&(_, end)| end)).fold(layout.inputs_end(files, output), u64::max);
+        let boundaries = BoundarySearch::new(layout, output, end, range);
         // Calls below this offset belong to groups already placed.
         let mut lower = 0u64;
 
@@ -473,8 +475,8 @@ pub fn plan(
             // The farthest boundary strictly after the first site and within
             // the leading reach.
             let reach = first_offset.saturating_add(leading_reach);
-            let mut group_position = layout
-                .boundary_below(output, reach, end)
+            let mut group_position = boundaries
+                .below(reach)
                 .filter(|&position| position > first_offset)
                 .ok_or_else(|| {
                     anyhow::anyhow!(
@@ -558,9 +560,7 @@ pub fn plan(
                 // Move the boundary earlier and split it instead of rejecting
                 // a valid image. Each retry strictly shortens the batch.
                 let midpoint = first_offset + (group_position - first_offset) / 2;
-                let Some(position) = layout
-                    .boundary_below(output, midpoint + 1, end)
-                    .filter(|&p| p > first_offset)
+                let Some(position) = boundaries.below(midpoint + 1).filter(|&p| p > first_offset)
                 else {
                     return Err(anyhow::anyhow!(
                         "{arch} thunk group at {:#x} needs {bytes} bytes, exceeding its \

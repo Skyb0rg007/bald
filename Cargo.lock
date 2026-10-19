@@ -4071,6 +4071,7 @@ dependencies = [
  "bald-parallel-write",
  "bald-reloc-scan-ppc64",
  "bald-veneer-bins",
+ "bald-veneer-boundaries",
  "bald-veneer-calls",
  "bald-veneer-pads",
  "bald-veneer-ranges",
@@ -10059,6 +10060,16 @@ version = "0.1.0"
 dependencies = [
  "bald-layout-merge-types",
  "bald-parallel-write",
+ "rayon",
+]
+
+[[package]]
+name = "bald-veneer-boundaries"
+version = "0.1.0"
+dependencies = [
+ "bald-layout-merge-types",
+ "bald-layout-placement",
+ "bald-veneer-calls",
  "rayon",
 ]
 
