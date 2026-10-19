@@ -105,23 +105,37 @@ pub fn why_live(
         if !live(section) {
             continue;
         }
-        // Walk back to a section nothing live references. The first referrer
-        // is enough — any one chain answers why the symbol is present — and
-        // `seen` keeps ordinary mutual-recursion cycles finite.
-        let mut chain_referrers = Vec::new();
-        let mut last = section;
+        // Walk back, breadth first, to the nearest section nothing live
+        // references: any one chain answers why the symbol is present, but
+        // following only first referrers can end inside a cycle (a section
+        // whose referrers are all on the chain already), which is no root.
+        // Without such a section (a cycle kept by an export), the walk ends
+        // where the breadth-first search did.
+        let mut parent: FxHashMap<InputSectionId, InputSectionId> = FxHashMap::default();
+        let mut queue = std::collections::VecDeque::from([section]);
         let mut seen: FxHashSet<InputSectionId> = FxHashSet::default();
         seen.insert(section);
-        while let Some(next) = referrers
-            .get(&last)
-            .and_then(|list| list.iter().find(|s| !seen.contains(s)))
-            .copied()
-        {
-            seen.insert(next);
-            chain_referrers.push(next);
-            last = next;
+        let mut last = section;
+        while let Some(at) = queue.pop_front() {
+            last = at;
+            let Some(list) = referrers.get(&at) else {
+                break;
+            };
+            for &next in list {
+                if seen.insert(next) {
+                    parent.insert(next, at);
+                    queue.push_back(next);
+                }
+            }
         }
         let root = last;
+        let mut chain_referrers = Vec::new();
+        let mut at = root;
+        while at != section {
+            chain_referrers.push(at);
+            at = parent[&at];
+        }
+        chain_referrers.reverse();
         let obj = &files[root.file().index()];
         let shdr = &obj.sections[root.section().index()];
         let root_reason = if Some(root) == entry_section {

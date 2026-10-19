@@ -50,6 +50,11 @@ pub fn merge(
         .take_while(|file| file.common_storage.is_some())
         .count();
     let files = &files[..files.len() - virtual_files];
+    // A `-b binary` blob (EM_NONE) holds no code: as GNU ld merges only the
+    // target's ELF objects, it neither clears an AND property nor is
+    // reported as lacking one.
+    let has_code = |file: &FileRef<'_>| file.e_machine != 0;
+    let code_files = files.iter().filter(|file| has_code(file)).count();
     // Per-file feature bits, only when a report asks who lacks them.
     let (feature, reports) = feature_reports(cet, x86, aarch64);
     let report = !reports.is_empty();
@@ -142,15 +147,15 @@ pub fn merge(
         // properties present in every input object survive the AND. An
         // OR_AND property survives at zero too: every input saying it uses
         // nothing is still said (GNU ld keeps it).
-        .filter(|&(kind, (v, n, _))| n == files.len() && (v != 0 || is_or_and_property(kind)))
+        .filter(|&(kind, (v, n, _))| n == code_files && (v != 0 || is_or_and_property(kind)))
         .map(|(kind, (value, ..))| (kind, value))
         .chain(or_props)
         .collect();
     if aarch64 {
-        let all = aarch64_bits
-            .iter()
-            .try_fold(u32::MAX, |all, &bits| Some(all & bits?));
-        if let Some(bits) = all.filter(|&bits| bits != 0 && !files.is_empty()) {
+        let all = (aarch64_bits.iter().zip(files))
+            .filter(|(_, file)| has_code(file))
+            .try_fold(u32::MAX, |all, (&bits, _)| Some(all & bits?));
+        if let Some(bits) = all.filter(|&bits| bits != 0 && code_files != 0) {
             props.insert(GNU_PROPERTY_AARCH64_FEATURE_1_AND, bits);
         }
         if report {
@@ -191,8 +196,10 @@ pub fn merge(
         }
     }
     if report {
-        let names = files.iter().map(|file| file.name);
-        report_missing(diagnostics, names.zip(feature_bits), &reports)?;
+        let names = files.iter().map(|file| (file.name, has_code(file)));
+        let inputs = (names.zip(feature_bits))
+            .filter_map(|((name, code), bits)| code.then_some((name, bits)));
+        report_missing(diagnostics, inputs, &reports)?;
     }
     let mut props: Vec<GnuProperty> = props
         .into_iter()

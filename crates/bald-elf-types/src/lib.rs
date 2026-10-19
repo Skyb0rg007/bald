@@ -943,7 +943,9 @@ pub fn parse_gnu_properties(
     while let (Some(namesz), Some(descsz), Some(ntype)) =
         (u32le(note), u32le(note + 4), u32le(note + 8))
     {
-        let desc = note + 16;
+        // The name is padded to 4 bytes: another owner's note may name
+        // itself at any length, and its descriptor follows the padding.
+        let desc = (note + 12).saturating_add((namesz as usize).next_multiple_of(4));
         let next = desc.saturating_add((descsz as usize).next_multiple_of(4));
         if namesz != 4
             || ntype != NT_GNU_PROPERTY_TYPE_0

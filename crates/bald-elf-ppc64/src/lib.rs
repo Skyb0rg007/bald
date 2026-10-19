@@ -647,9 +647,10 @@ pub fn rtype_name(rtype: u32) -> Option<&'static str> {
 /// instruction, so a field that fails this check may still be in bounds.
 #[inline]
 pub fn reloc_width(rtype: u32) -> usize {
-    use bald_elf_ppc64_abi::R_PPC64_ADDR64;
+    use bald_elf_ppc64_abi::{R_PPC64_ADDR64, R_PPC64_TOC};
     match rtype {
-        R_PPC64_ADDR64 | R_PPC64_REL64 | R_PPC64_DTPREL64 | R_PPC64_TPREL64 => 8,
+        // `R_PPC64_TOC` is a descriptor's doubleword, written as ADDR64 is.
+        R_PPC64_ADDR64 | R_PPC64_TOC | R_PPC64_REL64 | R_PPC64_DTPREL64 | R_PPC64_TPREL64 => 8,
         R_PPC64_PCREL34
         | R_PPC64_GOT_PCREL34
         | R_PPC64_PLT_PCREL34
