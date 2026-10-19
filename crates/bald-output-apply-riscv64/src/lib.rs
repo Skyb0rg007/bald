@@ -37,8 +37,8 @@ use bald_elf_types::{
     R_RISCV_TPREL_HI20, R_RISCV_TPREL_LO12_I, R_RISCV_TPREL_LO12_S,
 };
 use bald_elf_types::{
-    R_RISCV_TLSDESC_ADD_LO12, R_RISCV_TLSDESC_CALL, R_RISCV_TLSDESC_HI20,
-    R_RISCV_TLSDESC_LOAD_LO12, SHF_ALLOC,
+    R_RISCV_TLS_DTPREL32, R_RISCV_TLS_DTPREL64, R_RISCV_TLSDESC_ADD_LO12, R_RISCV_TLSDESC_CALL,
+    R_RISCV_TLSDESC_HI20, R_RISCV_TLSDESC_LOAD_LO12, SHF_ALLOC,
 };
 use bald_input_types::{InputSymbolId, ObjectFile, SymbolId, SymbolValue};
 use bald_layout_types::{GotEntry, GotTarget};
@@ -160,7 +160,8 @@ fn width(rtype: u32, deleted: bool, jalr_deleted: impl Fn() -> bool) -> usize {
         R_RISCV_SET_ULEB128 | R_RISCV_SUB_ULEB128 => 1,
         R_RISCV_RVC_BRANCH | R_RISCV_RVC_JUMP | R_RISCV_ADD16 | R_RISCV_SUB16 | R_RISCV_SET16 => 2,
         R_RISCV_CALL | R_RISCV_CALL_PLT if jalr_deleted() => 4,
-        R_RISCV_64 | R_RISCV_ADD64 | R_RISCV_SUB64 | R_RISCV_CALL | R_RISCV_CALL_PLT => 8,
+        R_RISCV_64 | R_RISCV_ADD64 | R_RISCV_SUB64 | R_RISCV_TLS_DTPREL64 | R_RISCV_CALL
+        | R_RISCV_CALL_PLT => 8,
         _ => 4,
     }
 }
@@ -554,6 +555,17 @@ pub fn apply_section<'link, const BE: bool>(
             R_RISCV_64 => {
                 let v = (sym_val(rela.sym(), rela.r_addend)? + rela.r_addend) as u64;
                 put64::<BE>(&mut dst[off..], v);
+            }
+            // `.dtpreldword x+0x800` (GCC's DWARF location of a thread-local):
+            // the offset from the module's DTV pointer, 0x800 into its block.
+            R_RISCV_TLS_DTPREL32 | R_RISCV_TLS_DTPREL64 => {
+                let v = sym_val(rela.sym(), rela.r_addend)? + rela.r_addend
+                    - (layout.tls_vaddr as i64 + 0x800);
+                if rtype == R_RISCV_TLS_DTPREL64 {
+                    put64::<BE>(&mut dst[off..], v as u64);
+                } else {
+                    put32::<BE>(&mut dst[off..], v as u32);
+                }
             }
             R_RISCV_32_PCREL => {
                 let v = sym_val(rela.sym(), rela.r_addend)? + rela.r_addend - p;

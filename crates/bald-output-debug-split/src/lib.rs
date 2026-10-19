@@ -309,8 +309,10 @@ fn rewrite(
             .p_offset
             .checked_add(ph.p_filesz)
             .context("ELF program-header file range overflows u64")?;
-        let mut end = if ph.p_offset == 0 && ph.p_filesz >= header_end_u64 {
-            header_end_u64
+        // The headers stay where they were: the first PT_LOAD and PT_PHDR,
+        // which maps the program header table alone, keep their share.
+        let mut end = if ph.p_offset < header_end_u64 {
+            segment_limit.min(header_end_u64).max(ph.p_offset)
         } else {
             ph.p_offset
         };
@@ -736,6 +738,49 @@ mod tests {
                 .map(|(bytes, _)| bytes),
             Some(&b"payload"[..])
         );
+    }
+
+    #[test]
+    fn header_segments_keep_their_file_size() {
+        // PT_PHDR maps the program-header table alone, at e_phoff, and no
+        // section covers it; the first PT_LOAD maps every header from 0.
+        let (phoff, phdrs) = (EHDR_SIZE, 2 * 56);
+        let shoff = phoff + phdrs;
+        let shstrtab = shoff + SHDR_SIZE * 2;
+        let mut elf = vec![0u8; shstrtab + 11];
+        elf[..6].copy_from_slice(b"\x7fELF\x02\x01");
+        elf[32..40].copy_from_slice(&(phoff as u64).to_le_bytes());
+        elf[40..48].copy_from_slice(&(shoff as u64).to_le_bytes());
+        elf[54..56].copy_from_slice(&56u16.to_le_bytes());
+        elf[56..58].copy_from_slice(&2u16.to_le_bytes());
+        elf[58..60].copy_from_slice(&u16::try_from(SHDR_SIZE).unwrap().to_le_bytes());
+        elf[60..62].copy_from_slice(&2u16.to_le_bytes());
+        elf[62..64].copy_from_slice(&1u16.to_le_bytes());
+        for (i, (p_type, offset, size)) in [(6u32, phoff, phdrs), (1, 0, shoff)]
+            .into_iter()
+            .enumerate()
+        {
+            let ph = phoff + i * 56;
+            elf[ph..ph + 4].copy_from_slice(&p_type.to_le_bytes());
+            elf[ph + 8..ph + 16].copy_from_slice(&(offset as u64).to_le_bytes());
+            elf[ph + 32..ph + 40].copy_from_slice(&(size as u64).to_le_bytes());
+            elf[ph + 40..ph + 48].copy_from_slice(&(size as u64).to_le_bytes());
+        }
+        let sh = shoff + SHDR_SIZE;
+        elf[sh..sh + 4].copy_from_slice(&1u32.to_le_bytes());
+        elf[sh + 4..sh + 8].copy_from_slice(&SHT_STRTAB.to_le_bytes());
+        elf[sh + 24..sh + 32].copy_from_slice(&(shstrtab as u64).to_le_bytes());
+        elf[sh + 32..sh + 40].copy_from_slice(&11u64.to_le_bytes());
+        elf[sh + 48..sh + 56].copy_from_slice(&1u64.to_le_bytes());
+        elf[shstrtab..].copy_from_slice(b"\0.shstrtab\0");
+        let rewritten = add_section(&elf, &[], b".extra", b"payload").unwrap();
+        let sizes: Vec<u64> = parse(&rewritten)
+            .unwrap()
+            .phdrs
+            .iter()
+            .map(|ph| ph.p_filesz)
+            .collect();
+        assert_eq!(sizes, [phdrs as u64, shoff as u64]);
     }
 
     fn apply_tail(mut elf: Vec<u8>, tail: SectionTail, body: &[u8]) -> Vec<u8> {
