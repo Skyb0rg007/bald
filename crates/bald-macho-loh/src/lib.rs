@@ -62,7 +62,7 @@ pub fn import_ord(
     }
     let symbol_id = SymbolId::from_raw(r.symbolnum());
     let sym = &obj.symbols[symbol_id.index()];
-    if sym.is_defined_sect() {
+    if sym.is_defined_sect() || sym.is_absolute() {
         return None;
     }
     imports.get(&name).copied()

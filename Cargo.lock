@@ -4359,6 +4359,7 @@ dependencies = [
  "bald-native-runtime",
  "bald-native-types",
  "bald-pool",
+ "bald-test-support-macho",
 ]
 
 [[package]]
@@ -4557,6 +4558,7 @@ dependencies = [
  "bald-macho-dylib",
  "bald-macho-input",
  "bald-macho-load-types",
+ "bald-macho-types",
  "bald-name-table",
  "bald-performance-policy",
  "hashbrown 0.15.5",
@@ -5263,6 +5265,7 @@ dependencies = [
  "bald-macho-patch-snapshot",
  "bald-macho-prepare",
  "bald-macho-thunks",
+ "bald-macho-types",
  "bald-process-lifetime",
  "rustc-hash",
 ]
@@ -5384,6 +5387,7 @@ dependencies = [
  "bald-error",
  "bald-llvm-lto",
  "bald-macho-input",
+ "bald-macho-types",
  "bald-name-table",
  "rustc-hash",
 ]

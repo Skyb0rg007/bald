@@ -116,6 +116,24 @@ pub fn parse(request: DylibRequest<'_, '_>) -> Result<ParsedDylibs> {
         .sum::<usize>();
     let resolve_stub_imports =
         bald_performance_policy::macho::PRODUCTION.filter_stub_definitions(stub_bytes);
+    let mut alias_roots = Vec::new();
+    for object in objects.iter().filter(|object| object.has_indirect_symbols) {
+        alias_roots.extend(
+            object
+                .symbols
+                .iter()
+                .filter(|s| {
+                    !s.is_stab() && s.is_ext() && s.n_type_field() == bald_macho_types::N_INDR
+                })
+                .map(|s| object.indirect_target(s)),
+        );
+    }
+    let roots = if alias_roots.is_empty() {
+        roots
+    } else {
+        alias_roots.extend_from_slice(roots);
+        &alias_roots
+    };
     // Without any import, only a stub's metadata matters.
     let metadata_only = roots.is_empty()
         && !objects.par_iter().any(|object| {
@@ -146,6 +164,11 @@ pub fn parse(request: DylibRequest<'_, '_>) -> Result<ParsedDylibs> {
                 .map_err(bald_error::Error::into_anyhow)
             };
             let mut dylib = parse_bytes(path, data)?;
+            // Later documents describe separate libraries. They are neither
+            // the umbrella's own exports nor dependencies unless re-exported.
+            if let Some(first) = dylib.inlined.first() {
+                dylib.own_exports = first.exports.start;
+            }
             let mut dependency_paths = Vec::new();
             // A public library the dylib re-exports is linked on its own
             // (and so loses its own load command if nothing is used from
@@ -153,8 +176,10 @@ pub fn parse(request: DylibRequest<'_, '_>) -> Result<ParsedDylibs> {
             // ordinal, regardless of where it was found.
             let mut implicit: Vec<(MachoDylib, bool)> = Vec::new();
             for inlined in std::mem::take(&mut dylib.inlined).into_iter().rev() {
-                if inlined.reexported && !inlined.allowable_clients && public(&inlined.install_name)
-                {
+                if !inlined.reexported {
+                    dylib.exports.drain(inlined.exports);
+                    dylib.weak_exports.drain(inlined.weak_exports);
+                } else if !inlined.allowable_clients && public(&inlined.install_name) {
                     implicit.push((split_inlined(&mut dylib, inlined), true));
                 }
             }
@@ -251,7 +276,6 @@ pub fn parse(request: DylibRequest<'_, '_>) -> Result<ParsedDylibs> {
 /// Move a library a stub inlines out of the stub, into a dylib of its own.
 fn split_inlined(stub: &mut MachoDylib, inlined: bald_macho_dylib::Inlined) -> MachoDylib {
     let exports: Vec<Vec<u8>> = stub.exports.drain(inlined.exports).collect();
-    stub.own_exports = stub.own_exports.saturating_sub(exports.len());
     MachoDylib {
         install_name: inlined.install_name,
         own_exports: exports.len(),

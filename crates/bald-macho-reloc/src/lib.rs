@@ -19,7 +19,7 @@ use bald_macho_types::{
     ARM64_RELOC_GOT_LOAD_PAGE21, ARM64_RELOC_GOT_LOAD_PAGEOFF12, ARM64_RELOC_PAGE21,
     ARM64_RELOC_PAGEOFF12, ARM64_RELOC_POINTER_TO_GOT, ARM64_RELOC_SUBTRACTOR,
     ARM64_RELOC_TLVP_LOAD_PAGE21, ARM64_RELOC_TLVP_LOAD_PAGEOFF12, ARM64_RELOC_UNSIGNED,
-    RelocationInfo, X86_64_RELOC_BRANCH, X86_64_RELOC_GOT, X86_64_RELOC_GOT_LOAD,
+    CPU_TYPE_X86_64, RelocationInfo, X86_64_RELOC_BRANCH, X86_64_RELOC_GOT, X86_64_RELOC_GOT_LOAD,
     X86_64_RELOC_SIGNED, X86_64_RELOC_SIGNED_1, X86_64_RELOC_SIGNED_2, X86_64_RELOC_SIGNED_4,
     X86_64_RELOC_SUBTRACTOR, X86_64_RELOC_TLV, X86_64_RELOC_UNSIGNED,
 };
@@ -91,7 +91,7 @@ impl<'a> RelocContext<'a> {
     fn slot(&self, oi: ObjectId, symbol: SymbolId, tlv: bool) -> Option<u64> {
         let sym = &self.objects[oi.index()].symbols[symbol.index()];
         let imports = self.imports;
-        if sym.is_defined_sect() && !sym.is_ext() {
+        if (sym.is_defined_sect() || sym.is_absolute()) && !sym.is_ext() {
             let id = InputSymbolId::new(oi, symbol);
             let by_symbol = if tlv {
                 &imports.tlv_symbol
@@ -113,9 +113,35 @@ impl<'a> RelocContext<'a> {
     #[inline]
     fn import_name(&self, oi: ObjectId, symbol: SymbolId) -> Option<NameId> {
         let sym = &self.objects[oi.index()].symbols[symbol.index()];
-        (!sym.is_defined_sect())
+        (!(sym.is_defined_sect() || sym.is_absolute()))
             .then(|| self.symbol_name(oi, symbol))
             .filter(|name| self.imports.names.contains(name))
+    }
+
+    /// A nonzero symbol displacement may address a different split atom.
+    /// New x86 local lookups stay off references within their original atom.
+    #[inline]
+    fn symbol_plus(&self, oi: ObjectId, symbol: Option<SymbolId>, addend: i64) -> Option<u64> {
+        if addend == 0 {
+            return None;
+        }
+        let object = &self.objects[oi.index()];
+        let symbol_id = symbol?;
+        let sym = &object.symbols[symbol_id.index()];
+        if !sym.is_defined_sect()
+            || (sym.is_ext() && (sym.is_weak_def() || object.cputype == CPU_TYPE_X86_64))
+        {
+            return None;
+        }
+        let value = sym.n_value.wrapping_add_signed(addend);
+        if object.cputype == CPU_TYPE_X86_64 {
+            let section = &object.sections[object.sym_sect[symbol_id.index()].index()];
+            if value >= section.addr && value - section.addr < section.size {
+                return None;
+            }
+        }
+        self.sections
+            .addr_in_object(self.out_secs, self.placements, oi, value)
     }
 }
 
@@ -308,18 +334,7 @@ pub fn apply_relocs_arm64(
         // sections cut into atoms those differ whenever the addend reaches
         // past the symbol's piece. This covers every relocation kind, whether
         // the addend came from ARM64_RELOC_ADDEND or an UNSIGNED field.
-        let symbol_plus = |addend: u64| -> Option<u64> {
-            let sym = obj.symbols.get(external_symbol_id?.index())?;
-            if !sym.is_defined_sect() || (sym.is_weak_def() && sym.is_ext()) {
-                return None;
-            }
-            (context.sections).addr_in_object(
-                out_secs,
-                context.placements,
-                oi,
-                sym.n_value.wrapping_add(addend),
-            )
-        };
+        let symbol_plus = |addend: u64| context.symbol_plus(oi, external_symbol_id, addend as i64);
         let mut s = target.wrapping_add_signed(addend);
         if addend != 0
             && let Some(a) = symbol_plus(addend as u64)
@@ -335,7 +350,9 @@ pub fn apply_relocs_arm64(
                 let mut output = relocation_field(out, field, 8, &obj.name)?;
                 let f = output.read();
                 let (_, addend) = bald_macho_chain_encoding::decode_auth(f);
-                output.write(s.wrapping_add(addend as u64));
+                let value =
+                    symbol_plus(addend as u64).unwrap_or_else(|| s.wrapping_add(addend as u64));
+                output.write(value);
             }
             ARM64_RELOC_UNSIGNED => {
                 // The addend is IMPLICIT, in the field (e.g. Swift class
@@ -562,7 +579,9 @@ pub fn apply_relocs_x86_64(
                 } else {
                     field_value.wrapping_sub(section_in_addr(objects, oi, r))
                 };
-                let v = s.wrapping_add(implicit);
+                let v = context
+                    .symbol_plus(oi, external_symbol_id, implicit as i64)
+                    .unwrap_or_else(|| s.wrapping_add(implicit));
                 // A 4-byte field takes an unsigned 32-bit value, as lld checks.
                 if w == 4 && u32::try_from(v).is_err() {
                     bail!(
@@ -607,7 +626,8 @@ pub fn apply_relocs_x86_64(
                     i128::from(t) + symbol_addend - next_pc_out
                 } else if r.is_extern() {
                     let s = reloc_target(&target_context, oi, r)?;
-                    i128::from(s) + symbol_addend - next_pc_out
+                    let target = context.symbol_plus(oi, external_symbol_id, symbol_addend as i64);
+                    target.map_or(i128::from(s) + symbol_addend, i128::from) - next_pc_out
                 } else {
                     // Non-extern: the field holds a relative displacement built
                     // from in-object addresses; rebase both ends.

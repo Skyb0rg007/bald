@@ -307,6 +307,7 @@ impl HeaderOptions {
     }
 }
 
+#[derive(Clone)]
 pub struct MachoOpts<'a> {
     pub replan: Option<std::sync::Arc<bald_relink_reuse::Session>>,
     pub kind: OutputKind,

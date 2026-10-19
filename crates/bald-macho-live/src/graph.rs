@@ -1,7 +1,7 @@
 use bald_macho_ids::{AtomId, InputSectionId, InputSymbolId, ObjectId, SymbolId};
 use bald_macho_input::{MachoObject, MachoSection};
 use bald_macho_names::ObjectNames;
-use bald_macho_types::{ARM64_RELOC_ADDEND, ARM64_RELOC_UNSIGNED, CPU_TYPE_X86_64, RelocationInfo};
+use bald_macho_types::{ARM64_RELOC_ADDEND, CPU_TYPE_X86_64, RelocationInfo};
 use bald_macho_unwind_graph::subtractor_type;
 use bald_ragged_table::RaggedTable;
 
@@ -232,7 +232,11 @@ fn add_section_dependencies(
                 && section.index() < object.sections.len()
             {
                 dependencies.push(AtomId::new(object_index, section));
-                if (offset != 0 || arm64 && reloc.r_type() == ARM64_RELOC_UNSIGNED)
+                if (offset != 0
+                    || bald_macho_reloc_target::liveness::has_implicit_addend(
+                        arm64,
+                        reloc.r_type(),
+                    ))
                     && !symbol.is_ext()
                     && let Some(target) = bald_macho_reloc_target::liveness::additional_target(
                         object, source, index, offset,

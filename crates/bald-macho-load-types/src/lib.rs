@@ -44,12 +44,29 @@ pub fn macho_archive_symbols<'a>(
         if s.is_stab() || !s.is_ext() {
             continue;
         }
-        if s.is_defined_sect() || s.is_common() || s.is_absolute() {
+        if s.is_defined_sect()
+            || s.is_common()
+            || s.is_absolute()
+            || s.n_type_field() == bald_macho_types::N_INDR
+        {
             let (bytes, hash) = o.sym_name_hashed(s);
             symbols.defined.push(ArchiveName { bytes, hash });
         } else if s.is_undef() {
             let (bytes, hash) = o.sym_name_hashed(s);
             symbols.undefined.push(ArchiveName { bytes, hash });
+        }
+    }
+    if o.has_indirect_symbols {
+        for symbol in o
+            .symbols
+            .iter()
+            .filter(|s| !s.is_stab() && s.is_ext() && s.n_type_field() == bald_macho_types::N_INDR)
+        {
+            // N_INDR carries an implicit reference even when the assembler
+            // omitted a separate undefined nlist for its target.
+            symbols
+                .undefined
+                .push(ArchiveName::new(o.indirect_target(symbol)));
         }
     }
     symbols

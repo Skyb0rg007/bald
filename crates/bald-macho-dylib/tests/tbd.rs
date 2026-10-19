@@ -6,9 +6,7 @@ fn parse(text: &str) -> bald_error::Result<bald_macho_dylib::MachoDylib> {
 
 #[test]
 fn document_targets_apply_to_exports_and_reexported_libraries() {
-    let library = parse("--- !tapi-tbd\ntargets: [ x86_64-macos ]\ninstall-name: /wrong\nexports:\n  - targets: [ arm64-macos ]\n    symbols: [ _wrong ]\nreexported-libraries:\n  - targets: [ arm64-macos ]\n    libraries: [ /wrong-dependency ]\n").unwrap();
-    assert!(library.exports.is_empty());
-    assert!(library.reexported.is_empty());
+    assert!(parse("--- !tapi-tbd\ntargets: [ x86_64-macos ]\ninstall-name: /wrong\nexports:\n  - targets: [ arm64-macos ]\n    symbols: [ _wrong ]\nreexported-libraries:\n  - targets: [ arm64-macos ]\n    libraries: [ /wrong-dependency ]\n").is_err());
 }
 
 #[test]
@@ -254,4 +252,15 @@ fn metadata_retains_weak_identities_without_materializing_exports() {
     .unwrap();
     assert!(metadata.exports.is_empty());
     assert_eq!(metadata.weak_exports, [b"_weak".to_vec()]);
+}
+
+#[test]
+fn yaml_and_json_metadata_reject_the_wrong_main_architecture() {
+    for text in [
+        "--- !tapi-tbd\ntargets: [ x86_64-macos ]\ninstall-name: /wrong\n",
+        r#"{"tapi_tbd_version":5,"main_library":{"target_info":[{"target":"x86_64-macos"}],"install_names":[{"name":"/wrong"}]}}"#,
+    ] {
+        assert!(parse_tbd_text::<true>(text, Some("arm64"), &|_| true).is_err());
+        assert!(parse_tbd_text::<false>(text, Some("arm64"), &|_| false).is_err());
+    }
 }

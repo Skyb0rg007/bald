@@ -136,9 +136,9 @@ pub fn prepare(
     let mut objects = parsed;
     if objects
         .iter()
-        .any(|object| object.cputype != arch.cputype())
+        .any(|object| object.cputype != arch.cputype() || object.has_indirect_symbols)
     {
-        return fail("a changed object has a different architecture from the image");
+        return fail("a changed object has a different architecture or indirect aliases");
     }
     if split.all {
         bald_macho_atoms::split_atoms(&mut objects);

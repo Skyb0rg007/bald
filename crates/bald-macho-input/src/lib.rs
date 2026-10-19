@@ -184,6 +184,8 @@ pub struct MachoObject<'link> {
     pub flags: u32,
     pub sections: Vec<MachoSection>,
     pub symbols: Vec<Nlist64>,
+    /// Allows ordinary links to skip the object-alias scan entirely.
+    pub has_indirect_symbols: bool,
     sym_name_lens: Vec<u32>,
     /// Computed with name lengths during parsing, reused before input symbol
     /// names are rewritten. Parallel to the original symbol table.
@@ -229,6 +231,12 @@ impl<'link> MachoObject<'link> {
 }
 
 impl MachoObject<'_> {
+    /// The validated string-table target of an N_INDR symbol.
+    pub fn indirect_target(&self, symbol: &Nlist64) -> &[u8] {
+        let rest = &self.data
+            [self.strtab_off + symbol.n_value as usize..self.strtab_off + self.strtab_len];
+        &rest[..memchr::memchr(0, rest).unwrap()]
+    }
     /// `LC_DATA_IN_CODE` entries: (address in the object's section-address
     /// space, length, kind).
     pub fn data_in_code(&self) -> impl Iterator<Item = (u32, u16, u16)> + '_ {
@@ -556,12 +564,14 @@ fn parse_bytes_impl(name: String, data: &[u8]) -> Result<MachoObject<'_>> {
     }
     // A symbol defined in a section names it via n_sect (1-based); the layout
     // indexes `sections`/`placements` by n_sect-1, so it must be in range.
+    let mut has_indirect_symbols = false;
     for (index, sym) in symbols.iter().enumerate() {
         if sym.n_strx as usize >= strtab_len {
             let offset = sym.n_strx;
             bail!("{name}: symbol {index} name offset {offset} is outside its string table");
         }
         if sym.n_type_field() == N_INDR {
+            has_indirect_symbols |= !sym.is_stab() && sym.is_ext();
             let target = usize::try_from(sym.n_value)
                 .with_context(|| format!("{name}: indirect symbol {index} target is too large"))?;
             if target == 0 || target >= strtab_len {
@@ -672,6 +682,7 @@ fn parse_bytes_impl(name: String, data: &[u8]) -> Result<MachoObject<'_>> {
             .collect(),
         sections,
         symbols,
+        has_indirect_symbols,
         sym_name_lens,
         sym_name_hashes,
         strtab_off,

@@ -91,12 +91,16 @@ fn slot_owner(
     symbol_id: SymbolId,
 ) -> Option<InputSymbolId> {
     let sym = &obj.symbols[symbol_id.index()];
-    (sym.is_defined_sect() && !sym.is_ext()).then(|| InputSymbolId::new(object_id, symbol_id))
+    ((sym.is_defined_sect() || sym.is_absolute()) && !sym.is_ext())
+        .then(|| InputSymbolId::new(object_id, symbol_id))
 }
 
 /// The in-image definition of symbol `symbol_id`, when this object defines it.
 fn section_def(obj: &MachoObject, object_id: ObjectId, symbol_id: SymbolId) -> Option<Def> {
     let sym = &obj.symbols[symbol_id.index()];
+    if sym.is_absolute() {
+        return Some(Def::Absolute { value: sym.n_value });
+    }
     sym.is_defined_sect().then(|| Def::Section {
         obj: object_id,
         sect: obj.sym_sect[symbol_id.index()],
@@ -203,7 +207,7 @@ pub fn discover(inputs: DiscoveryInputs<'_>) -> Discovery {
                         }
                         let symbol_id = SymbolId::from_raw(r.symbolnum());
                         let sym = &obj.symbols[symbol_id.index()];
-                        if sym.is_defined_sect() {
+                        if sym.is_defined_sect() || sym.is_absolute() {
                             continue;
                         }
                         let name = object_names.get(InputSymbolId::new(object_id, symbol_id));
@@ -367,6 +371,7 @@ pub fn discover(inputs: DiscoveryInputs<'_>) -> Discovery {
                     // its address is not assigned yet; the slot is filled later
                     // from `globals`.
                     if !sym.is_defined_sect()
+                        && !sym.is_absolute()
                         && !commons.contains_key(&name)
                         && !globals.contains_key(&name)
                     {

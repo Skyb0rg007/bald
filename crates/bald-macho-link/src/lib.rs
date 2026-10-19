@@ -3,7 +3,7 @@
 
 mod reexports;
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use bald_process_lifetime::ProcessLifetime;
 use rustc_hash::FxHashSet;
 use std::path::Path;
@@ -58,6 +58,41 @@ pub fn link<'link>(
     dylib_uses: &[bald_macho_core::DylibUse],
     phase: &mut dyn FnMut(&str),
 ) -> Result<LinkedImage<'link>> {
+    // Treat object aliases like -alias throughout resolution, GC, exports,
+    // and emission. Objects without N_INDR need no extra symbol traversal.
+    let mut aliases = Vec::new();
+    let mut hidden_aliases = Vec::new();
+    for object in objects.iter().filter(|object| object.has_indirect_symbols) {
+        for symbol in object.symbols.iter().filter(|symbol| {
+            !symbol.is_stab()
+                && symbol.is_ext()
+                && symbol.n_type_field() == bald_macho_types::N_INDR
+        }) {
+            let target = std::str::from_utf8(object.indirect_target(symbol))
+                .context("non-UTF-8 indirect alias target is unsupported")?;
+            let name = std::str::from_utf8(object.sym_name(symbol))
+                .context("non-UTF-8 indirect alias name is unsupported")?;
+            if symbol.is_private_ext() {
+                hidden_aliases.push(name.to_owned());
+            }
+            aliases.push((target.to_owned(), name.to_owned()));
+        }
+    }
+    let mut effective;
+    let opts = if aliases.is_empty() {
+        opts
+    } else {
+        aliases.extend_from_slice(opts.aliases);
+        effective = opts.clone();
+        effective.aliases = &aliases;
+        if !hidden_aliases.is_empty() {
+            hidden_aliases.extend_from_slice(opts.unexported_symbols.unwrap_or_default());
+            effective.unexported_symbols = Some(&hidden_aliases);
+        }
+        // The patch format records command-line aliases, not N_INDR inputs.
+        effective.record_patch = false;
+        &effective
+    };
     let Prepared {
         arch,
         page,

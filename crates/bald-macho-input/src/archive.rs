@@ -87,7 +87,10 @@ fn scan<'data>(name: &str, data: &'data [u8]) -> Result<Option<ArchiveSymbols<'d
         if symbol.is_stab() || !symbol.is_ext() {
             continue;
         }
-        let defined = symbol.is_defined_sect() || symbol.is_common() || symbol.is_absolute();
+        let defined = symbol.is_defined_sect()
+            || symbol.is_common()
+            || symbol.is_absolute()
+            || symbol.n_type_field() == bald_macho_types::N_INDR;
         if !defined && !symbol.is_undef() {
             continue;
         }
@@ -99,6 +102,20 @@ fn scan<'data>(name: &str, data: &'data [u8]) -> Result<Option<ArchiveSymbols<'d
         };
         if defined {
             result.defined.push(symbol_name);
+            if symbol.n_type_field() == bald_macho_types::N_INDR {
+                let target = usize::try_from(symbol.n_value)
+                    .ok()
+                    .filter(|&offset| offset != 0 && offset < strings.len())
+                    .ok_or_else(|| {
+                        anyhow::anyhow!(
+                            "{name}: indirect symbol target is outside its string table"
+                        )
+                    })?;
+                let rest = &strings[target..];
+                result
+                    .undefined
+                    .push(&rest[..memchr::memchr(0, rest).unwrap()]);
+            }
         } else {
             result.undefined.push(symbol_name);
         }

@@ -29,9 +29,9 @@ pub fn proof(
     // header and key order for the common PC-relative case.
     let site_dependent = sec.relocs.iter().any(|&r| uses_output_site(arch, r));
     key.bytes(if site_dependent {
-        b"macho-atom-v7"
+        b"macho-atom-v9"
     } else {
-        b"macho-atom-v8"
+        b"macho-atom-v10"
     });
     for (relocation, section, offset, writes) in
         c.thunks.dependencies(AtomId::new(oi, si), sec.relocs.len())
@@ -57,7 +57,7 @@ pub fn proof(
         demangle: c.demangle,
     };
     let mut source_address_recorded = false;
-    for &r in &sec.relocs {
+    for (index, &r) in sec.relocs.iter().enumerate() {
         key.word(r.r_address as u64);
         if arch == Arch::Arm64 && r.r_type() == bald_macho_types::ARM64_RELOC_ADDEND {
             key.word(u64::from(r.r_info));
@@ -121,11 +121,18 @@ pub fn proof(
             key.word(u64::from(sym.is_defined_sect()));
             key.word(u64::from(sym.is_ext()));
             key.word(u64::from(sym.is_weak_def()));
-            if arch == Arch::Arm64 && sym.is_defined_sect() && !(sym.is_weak_def() && sym.is_ext())
+            if sym.is_defined_sect()
+                && (!sym.is_ext() || (arch == Arch::Arm64 && !sym.is_weak_def()))
+                && (arch == Arch::Arm64 || x86_symbol_displacement(&sec.relocs, index))
             {
                 // symbol_plus looks up the input coordinate after adding an
                 // explicit or implicit addend; retain that query's origin.
                 key.word(sym.n_value);
+                if arch == Arch::X86_64 {
+                    let section = &object.sections[object.sym_sect[id.index()].index()];
+                    key.word(section.addr);
+                    key.word(section.size);
+                }
             }
             key.bytes(object.sym_name(sym));
             let input = InputSymbolId::new(oi, id);
@@ -152,6 +159,23 @@ pub fn proof(
         }
     }
     Some(Proof(key.finish()))
+}
+
+/// Subtractor pairs and indirection slots never use symbol_plus. In
+/// particular, do not enlarge the proof of every x86 FDE for this lookup.
+#[inline]
+fn x86_symbol_displacement(relocs: &[RelocationInfo], index: usize) -> bool {
+    match relocs[index].r_type() {
+        X86_64_RELOC_UNSIGNED => {
+            index == 0 || relocs[index - 1].r_type() != X86_64_RELOC_SUBTRACTOR
+        }
+        X86_64_RELOC_SIGNED
+        | X86_64_RELOC_SIGNED_1
+        | X86_64_RELOC_SIGNED_2
+        | X86_64_RELOC_SIGNED_4
+        | X86_64_RELOC_BRANCH => true,
+        _ => false,
+    }
 }
 
 impl Proof {

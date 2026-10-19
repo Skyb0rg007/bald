@@ -59,8 +59,7 @@ pub struct Inlined {
     pub allowable_clients: bool,
 }
 
-/// A dotted-decimal version (`3`, `1.2`, `1.2.3`) as Mach-O packs it: 16 bits
-/// of major, 8 each of minor and patch.
+/// A dotted version packed into 16 major, 8 minor and 8 patch bits.
 fn parse_dotted(v: &str) -> Option<u32> {
     let mut it = v.trim().split('.');
     let major: u32 = it.next()?.trim().parse().ok()?;
@@ -76,8 +75,7 @@ pub fn parse_dylib_bytes(name: &str, whole: &[u8], cputype: i32) -> bald_error::
     parse_dylib_bytes_impl(name, whole, cputype, false).with_kind(ErrorKind::MalformedInput)
 }
 
-/// `parse_dylib_bytes` for a `-bundle_loader`: an executable whose exports
-/// a bundle may bind to.
+/// `parse_dylib_bytes` for the executable a `-bundle_loader` binds to.
 pub fn parse_loader_bytes(
     name: &str,
     whole: &[u8],
@@ -647,6 +645,12 @@ fn parse_tbd_text_impl<const EXPORTS: bool>(
                 .or_else(|| trimmed.strip_prefix("archs:"))
             {
                 document_live = arch_matches(v);
+                if doc_index <= 0 && !document_live {
+                    bail!(
+                        "text stub is incompatible with architecture {}",
+                        arch.unwrap_or_default()
+                    );
+                }
             }
             if let Some(v) = trimmed.strip_prefix("install-name:") {
                 document_install_name = Some(tbd_unquote(v).to_string());

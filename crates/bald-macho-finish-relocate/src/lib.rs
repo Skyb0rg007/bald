@@ -198,12 +198,12 @@ pub fn relocate(input: RelocateInput<'_>) -> Result<()> {
 /// Convert each TLS descriptor's linked address into an offset in the TLS
 /// template, rejecting foreign sections that overlap that template.
 fn rewrite_tls_descriptor_offsets(output: &mut [u8], sections: &[OutSec]) -> Result<()> {
-    let Some(descriptors) = sections
+    if !sections
         .iter()
-        .position(|section| section.flags & SECTION_TYPE == S_THREAD_LOCAL_VARIABLES)
-    else {
+        .any(|section| section.flags & SECTION_TYPE == S_THREAD_LOCAL_VARIABLES)
+    {
         return Ok(());
-    };
+    }
     let tls_span = sections
         .iter()
         .filter_map(|section| {
@@ -239,24 +239,29 @@ fn rewrite_tls_descriptor_offsets(output: &mut [u8], sections: &[OutSec]) -> Res
         );
     }
 
-    let offset = sections[descriptors].offset as usize;
-    let size = sections[descriptors].size as usize;
-    let end = offset
-        .checked_add(size)
-        .filter(|&end| end <= output.len())
-        .context("Mach-O TLS descriptor section is outside the output")?;
-    let (records, partial) = output[offset..end].as_chunks_mut::<24>();
-    // A tlv_descriptor is { thunk, key, offset }: three pointer-sized words.
-    for record in records {
-        let mut field = bald_output_field::Field::<8>::at(record, 16)
-            .context("truncated Mach-O TLS descriptor")?;
-        let value = field.read_le();
-        if value >= tls_base && value < tls_end {
-            field.write_le(value - tls_base);
+    for descriptors in sections
+        .iter()
+        .filter(|section| section.flags & SECTION_TYPE == S_THREAD_LOCAL_VARIABLES)
+    {
+        let offset = descriptors.offset as usize;
+        let size = descriptors.size as usize;
+        let end = offset
+            .checked_add(size)
+            .filter(|&end| end <= output.len())
+            .context("Mach-O TLS descriptor section is outside the output")?;
+        let (records, partial) = output[offset..end].as_chunks_mut::<24>();
+        // A tlv_descriptor is { thunk, key, offset }: three pointer-sized words.
+        for record in records {
+            let mut field = bald_output_field::Field::<8>::at(record, 16)
+                .context("truncated Mach-O TLS descriptor")?;
+            let value = field.read_le();
+            if value >= tls_base && value < tls_end {
+                field.write_le(value - tls_base);
+            }
         }
-    }
-    if !partial.is_empty() {
-        bail!("Mach-O TLS descriptor section has a partial descriptor");
+        if !partial.is_empty() {
+            bail!("Mach-O TLS descriptor section has a partial descriptor");
+        }
     }
     Ok(())
 }

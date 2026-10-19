@@ -105,6 +105,12 @@ pub(crate) fn parse<const EXPORTS: bool>(
             }
         }
         if !live {
+            if index == 0 {
+                bail!(
+                    "text stub is incompatible with architecture {}",
+                    arch.unwrap_or_default()
+                );
+            }
             continue;
         }
         let lists =
