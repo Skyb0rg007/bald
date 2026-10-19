@@ -505,6 +505,9 @@ pub fn apply_script_order(
             )),
             None => None,
         };
+        outsecs.secs[idx.index()].script_input_policy |= subalign
+            .filter(|&align| align < 8)
+            .map_or(0, |align| (align.trailing_zeros() as u8 + 1) << 6);
         let mut sec_align = outsecs.secs[idx.index()].align;
         // `: ALIGN(n)` raises the output section's own alignment. The
         // `.name ALIGN(n) :` spelling only rounds the address, as in ld,

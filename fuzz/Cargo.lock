@@ -588,6 +588,7 @@ name = "bald-elf-archive-patch"
 version = "0.1.0"
 dependencies = [
  "bald-ar",
+ "bald-elf-drift",
  "bald-input-cache-check",
  "bald-input-cache-fingerprint",
  "bald-input-cache-format",
@@ -624,6 +625,15 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-elf-abi",
+]
+
+[[package]]
+name = "bald-elf-drift"
+version = "0.1.0"
+dependencies = [
+ "bald-elf-types",
+ "bald-elf64-view",
+ "bald-input-types",
 ]
 
 [[package]]
@@ -882,8 +892,8 @@ version = "0.1.0"
 dependencies = [
  "bald-binary-read",
  "bald-code-rewrite",
+ "bald-elf-drift",
  "bald-elf-types",
- "bald-elf64-view",
  "bald-input-cache-fingerprint",
  "bald-input-fingerprint",
  "bald-input-name",
@@ -2260,6 +2270,7 @@ dependencies = [
  "bald-loader-host",
  "bald-lto-build",
  "bald-output-io",
+ "bald-output-stage",
  "bald-relink-artifact",
  "bald-relink-reuse",
  "bald-reproduce",

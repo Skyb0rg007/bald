@@ -34,8 +34,14 @@ pub fn clear_dynamic_places(
         return Ok(());
     }
     let relas = obj.relas_for(section.index())?;
+    let placement = layout.placements[file.index()][section.index()];
+    let output = &layout.outsecs[placement.out_sec.output_index()];
+    let align =
+        bald_reloc::relr_input_alignment(output, obj.sections[section.index()].sh_addralign);
+    let deleted = layout.deletions.section(job.section);
     for site in sites {
         let rela = &relas[site.relocation().index()];
+        let offset = deleted.map_or(rela.r_offset, |deleted| deleted.remap(rela.r_offset));
         let target = bald_input_types::InputSymbolId::new(
             file,
             bald_input_types::SymbolId::from_u32(rela.sym()),
@@ -50,11 +56,7 @@ pub fn clear_dynamic_places(
         ) {
             layout.pie
                 && !(unapplied.relr
-                    && bald_reloc::relr_packable(
-                        obj.sections[section.index()].sh_addralign,
-                        rela.r_offset,
-                        layout.arch.word_size(),
-                    ))
+                    && bald_reloc::relr_packable(align, offset, layout.arch.word_size()))
         } else {
             bald_reloc::interposable_gidx(obj, resolution, dynamic.preemptible, target).is_some()
         };
@@ -67,7 +69,7 @@ pub fn clear_dynamic_places(
         } else {
             layout.arch.word_size() as usize
         };
-        let at = rela.r_offset as usize;
+        let at = offset as usize;
         if recorded && let Some(place) = dst.get_mut(at..at + width) {
             place.fill(0);
         }

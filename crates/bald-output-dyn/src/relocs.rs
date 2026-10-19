@@ -382,8 +382,7 @@ fn write_tls(
 /// the addend.
 type Symbolic = (u64, u32, u32, i64);
 
-/// An i386 R_386_IRELATIVE record: the place, and the resolver's address
-/// plus the addend.
+/// An i386 IRELATIVE record: the place and the resolver address plus addend.
 type Irelative = (u64, i64);
 
 /// The record type for an absolute site bound by the loader: the word
@@ -479,7 +478,8 @@ fn pie_file_relocations(
                 }
             };
             if !relr_active
-                || !bald_reloc::relr_packable(
+                || !bald_reloc::relr_input_packable(
+                    output_section,
                     object.sections[section_index].sh_addralign,
                     r_offset,
                     layout.arch.word_size(),

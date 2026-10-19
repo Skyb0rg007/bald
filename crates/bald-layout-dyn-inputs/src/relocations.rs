@@ -6,7 +6,8 @@ use bald_input_storage::par_collect_ok;
 use bald_input_types::{
     FileId, FileRef, GlobalId, InputSectionId, InputSymbolId, SectionRelocationId, SymbolId,
 };
-use bald_layout_placement::Deletions;
+use bald_layout_merge_types::OutputSection;
+use bald_layout_placement::{Deletions, Placement};
 use bald_layout_types::{GlobalSet, GotEntry, GotTable, GotTarget};
 use bald_reloc::{BaseRelativeDynamic, base_relative_site, irelative_site, symbolic_word_gidx};
 use bald_reloc_scan::GF_BASE_REL;
@@ -62,7 +63,7 @@ pub fn finalize_global_flags(
 }
 
 #[expect(clippy::too_many_arguments)]
-pub fn count_abs64_dynamic_relocations(
+pub fn count_abs64_dynamic_relocations<const SCRIPTED: bool>(
     files: &[FileRef],
     resolution: &Resolution,
     dynamic_present: bool,
@@ -71,6 +72,7 @@ pub fn count_abs64_dynamic_relocations(
     abs64_sites: &[Vec<SectionRelocationId>],
     pic: bool,
     relr_word: Option<u64>,
+    placed: (&[OutputSection], &[&mut [Placement]]),
     arch: bald_elf_types::Arch,
     deletions: &Deletions,
 ) -> Result<DynamicRelocCounts> {
@@ -101,7 +103,16 @@ pub fn count_abs64_dynamic_relocations(
                     counts.relative += 1;
                     if let Some(word) = relr_word {
                         counts.relative_unpackable += u64::from(!bald_reloc::relr_packable(
-                            object.sections[site.section().index()].sh_addralign,
+                            if SCRIPTED {
+                                bald_reloc::relr_input_alignment(
+                                    &placed.0[placed.1[file_idx][site.section().index()]
+                                        .out_sec
+                                        .output_index()],
+                                    object.sections[site.section().index()].sh_addralign,
+                                )
+                            } else {
+                                object.sections[site.section().index()].sh_addralign
+                            },
                             deletions.remap(
                                 InputSectionId::new(
                                     FileId::from_usize_unchecked(file_idx),

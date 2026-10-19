@@ -111,7 +111,8 @@ pub struct OutputSection {
     /// Bit 6: the producer's payload is empty, even if ordinary inputs are hosted.
     /// High bit: a property payload was originally PROGBITS.
     pub backend_metadata: u8,
-    /// Bit 0: originally allocated inputs. Bits 1-4: input type; bit 5: known type.
+    /// Bit 0: allocated inputs; bits 1-4: type; bit 5: known type.
+    /// Bits 6-7: sub-word SUBALIGN log2 + 1; zero keeps natural alignment.
     pub script_input_policy: u8,
 }
 
@@ -168,8 +169,9 @@ impl OutputSection {
         let code = kind
             .and_then(|kind| SCRIPT_INPUT_TYPES.iter().position(|value| *value == kind))
             .unwrap_or(if kind.is_some() { 15 } else { 0 });
-        self.script_input_policy =
-            (self.script_input_policy & 1) | ((code as u8) << 1) | (u8::from(kind.is_some()) << 5);
+        self.script_input_policy = (self.script_input_policy & 0xc1)
+            | ((code as u8) << 1)
+            | (u8::from(kind.is_some()) << 5);
     }
 
     #[inline]

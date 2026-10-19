@@ -660,6 +660,25 @@ pub fn relr_packable(align: u64, r_offset: u64, word: u64) -> bool {
     align >= word && r_offset & (word - 1) == 0
 }
 
+/// SUBALIGN can override the input's alignment even when the output header
+/// retains a larger natural alignment. Use that guarantee consistently before
+/// and after address assignment so ordinary and packed table sizes agree.
+#[inline]
+pub fn relr_input_packable(output: &OutputSection, align: u64, offset: u64, word: u64) -> bool {
+    relr_packable(relr_input_alignment(output, align), offset, word)
+}
+
+/// The input alignment guaranteed after script placement.
+#[inline]
+pub fn relr_input_alignment(output: &OutputSection, natural: u64) -> u64 {
+    let cap = output.script_input_policy >> 6;
+    if cap == 0 {
+        natural
+    } else {
+        natural.min(1 << (cap - 1))
+    }
+}
+
 /// Whether relaxation changes the split between ordinary and packed
 /// relative relocations. Only such a change invalidates a reused dynamic
 /// shape; the usual code rebinning can keep its relocation scan and tables.
@@ -732,7 +751,7 @@ pub fn relr_words(
 
 // Select the deletion-aware loop once per link. Ordinary RELR tables can
 // contain millions of sites and must not probe the empty map at each one.
-fn relr_input_addresses<const RELAXED: bool>(
+fn relr_input_addresses<const RELAXED: bool, const CAPPED: bool>(
     files: &[FileRef],
     resolution: &Resolution,
     layout: RelrLayout<'_, '_>,
@@ -741,41 +760,119 @@ fn relr_input_addresses<const RELAXED: bool>(
         .par_iter()
         .enumerate()
         .map(|(fi, obj)| -> Result<Vec<u64>> {
+            // Sparse objects keep the direct walk: grouping single-site
+            // sections costs more than the metadata lookups it can save.
+            if layout.abs64_sites[fi].len() <= obj.sections.len() {
+                return relr_sparse_addresses::<RELAXED, CAPPED>(fi, obj, resolution, layout);
+            }
             let mut addrs = Vec::new();
-            for &site in &layout.abs64_sites[fi] {
-                let shndx = site.section().index();
+            // Sites are in section order. Resolve each section's metadata once,
+            // including the rare script alignment and legacy-array permutation.
+            for run in layout.abs64_sites[fi].chunk_by(|a, b| a.section() == b.section()) {
+                let section = run[0].section();
+                let shndx = section.index();
                 let pl = &layout.placements[fi][shndx];
                 let osec = &layout.outsecs[pl.out_sec.output_index()];
-                let rela = &obj.relas_for(shndx)?[site.relocation().index()];
+                let relas = obj.relas_for(shndx)?;
                 let align = obj.sections[shndx].sh_addralign;
-                let offset = if RELAXED {
-                    layout.deletions.remap(
-                        InputSectionId::new(FileId::from_usize_unchecked(fi), site.section()),
-                        rela.r_offset,
-                    )
+                let align = if CAPPED {
+                    relr_input_alignment(osec, align)
                 } else {
-                    rela.r_offset
+                    align
                 };
-                if relr_packable(align, offset, layout.word)
-                    && base_relative_site(
-                        obj,
-                        resolution,
-                        layout.global_flags,
-                        InputSymbolId::new(
-                            FileId::from_usize_unchecked(fi),
-                            SymbolId::from_u32(rela.sym()),
-                        ),
-                        layout.arch,
-                        rela.rtype(),
-                    )
-                {
-                    addrs.push(osec.addr + pl.offset + offset);
+                let legacy = if matches!(osec.name.as_ref(), b".init_array" | b".fini_array") {
+                    bald_layout_placement::legacy::Array::for_section(obj, shndx, &osec.name)?
+                } else {
+                    None
+                };
+                let deleted = if RELAXED {
+                    layout.deletions.section(InputSectionId::new(
+                        FileId::from_usize_unchecked(fi),
+                        section,
+                    ))
+                } else {
+                    None
+                };
+                let base = osec.addr + pl.offset;
+                for site in run {
+                    let rela = &relas[site.relocation().index()];
+                    let offset =
+                        deleted.map_or(rela.r_offset, |deleted| deleted.remap(rela.r_offset));
+                    if relr_packable(align, offset, layout.word)
+                        && base_relative_site(
+                            obj,
+                            resolution,
+                            layout.global_flags,
+                            InputSymbolId::new(
+                                FileId::from_usize_unchecked(fi),
+                                SymbolId::from_u32(rela.sym()),
+                            ),
+                            layout.arch,
+                            rela.rtype(),
+                        )
+                    {
+                        addrs.push(
+                            base + legacy.as_ref().map_or(offset, |array| array.offset(offset)),
+                        );
+                    }
                 }
             }
             Ok(addrs)
         })
         .collect::<Result<Vec<_>>>()?;
     Ok(per_file.concat())
+}
+
+// A direct scan for objects with few relocation sites per input section.
+fn relr_sparse_addresses<const RELAXED: bool, const CAPPED: bool>(
+    fi: usize,
+    obj: &ObjectFile,
+    resolution: &Resolution,
+    layout: RelrLayout<'_, '_>,
+) -> Result<Vec<u64>> {
+    let mut addrs = Vec::new();
+    for site in &layout.abs64_sites[fi] {
+        let section = site.section();
+        let shndx = section.index();
+        let pl = &layout.placements[fi][shndx];
+        let output = &layout.outsecs[pl.out_sec.output_index()];
+        let rela = &obj.relas_for(shndx)?[site.relocation().index()];
+        let align = obj.sections[shndx].sh_addralign;
+        let align = if CAPPED {
+            relr_input_alignment(output, align)
+        } else {
+            align
+        };
+        let offset = if RELAXED {
+            layout.deletions.remap(
+                InputSectionId::new(FileId::from_usize_unchecked(fi), section),
+                rela.r_offset,
+            )
+        } else {
+            rela.r_offset
+        };
+        if relr_packable(align, offset, layout.word)
+            && base_relative_site(
+                obj,
+                resolution,
+                layout.global_flags,
+                InputSymbolId::new(
+                    FileId::from_usize_unchecked(fi),
+                    SymbolId::from_u32(rela.sym()),
+                ),
+                layout.arch,
+                rela.rtype(),
+            )
+        {
+            let offset = if matches!(output.name.as_ref(), b".init_array" | b".fini_array") {
+                bald_layout_placement::legacy::offset(obj, shndx, &output.name, offset)?
+            } else {
+                offset
+            };
+            addrs.push(output.addr + pl.offset + offset);
+        }
+    }
+    Ok(addrs)
 }
 
 /// The addresses of every R_*_RELATIVE dynamic relocation site that
@@ -790,10 +887,17 @@ pub fn relr_addresses(
 ) -> Result<Vec<u64>> {
     let mut addrs = if !layout.pie {
         Vec::new()
-    } else if layout.deletions.is_empty() {
-        relr_input_addresses::<false>(files, resolution, layout)?
     } else {
-        relr_input_addresses::<true>(files, resolution, layout)?
+        let capped = layout
+            .outsecs
+            .iter()
+            .any(|section| section.script_input_policy & 0xc0 != 0);
+        match (layout.deletions.is_empty(), capped) {
+            (true, false) => relr_input_addresses::<false, false>(files, resolution, layout)?,
+            (true, true) => relr_input_addresses::<false, true>(files, resolution, layout)?,
+            (false, false) => relr_input_addresses::<true, false>(files, resolution, layout)?,
+            (false, true) => relr_input_addresses::<true, true>(files, resolution, layout)?,
+        }
     };
     // GOT `Addr` slots holding base-relative addresses (any PIC output).
     for &(entry, goff) in &layout.got.entries {

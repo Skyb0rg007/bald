@@ -348,7 +348,12 @@ pub fn build_dynamic_shape(
         dynamic.preemptible(),
         &mut global_flags,
     );
-    let mut counts = count_abs64_dynamic_relocations(
+    let count_absolute = if opts.script.is_some() {
+        count_abs64_dynamic_relocations::<true>
+    } else {
+        count_abs64_dynamic_relocations::<false>
+    };
+    let mut counts = count_absolute(
         files,
         resolution,
         dynamic.metadata().is_some(),
@@ -357,6 +362,7 @@ pub fn build_dynamic_shape(
         &abs64_sites,
         pic,
         relr.enabled.then(|| opts.output.arch.word_size()),
+        (&outsecs.secs, placements),
         opts.output.arch,
         deletions,
     )?;
