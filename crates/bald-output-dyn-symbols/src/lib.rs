@@ -175,6 +175,7 @@ pub fn write_symbols<'link>(
             .globals
             .get(gidx.index())
             .internal_context("internal error: dynamic symbol references missing global")?;
+        let mut defined = None;
         let (st_info, shndx, size, value) = match g.def {
             Definition::Dynamic {
                 sym_type: resolved_type,
@@ -273,6 +274,9 @@ pub fn write_symbols<'link>(
                 if resolution.is_defsym_alias(gidx) {
                     size = 0;
                     info = (STB_GLOBAL << 4) | (info & 0xf);
+                } else if recording {
+                    // Fixed-size aliases must not own their target's repairs.
+                    defined = Some(r);
                 }
                 (info, shndx, size, value)
             }
@@ -403,10 +407,6 @@ pub fn write_symbols<'link>(
         {
             st_other |= files[r.file.index()].symbols[r.sym.index()].st_other & 0xe0;
         }
-        let defined = match g.def {
-            Definition::Section(r) => Some(r),
-            _ => None,
-        };
         let sym = Sym {
             st_name: name_off.get(),
             st_info,

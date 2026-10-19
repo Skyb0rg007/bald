@@ -742,7 +742,24 @@ pub fn build_patch_file(
             if st_shndx >= nsec || !patched[st_shndx] {
                 return None;
             }
-            let new_size = rd_u64(e, 16)?;
+            let mut new_size = rd_u64(e, 16)?;
+            let start = rd_u64(e, 8)?;
+            if let Some(ranges) = pb.deletions.get(&SectionId::from_usize_unchecked(st_shndx))
+                && let Some(end) = start.checked_add(new_size)
+            {
+                // Match Deletions::remap_size: the tables describe the relaxed
+                // output, while st_size and deletion coordinates name the input.
+                // Skip unrelated predecessors without scanning them per symbol.
+                let first = ranges.partition_point(|&(offset, count)| {
+                    u64::from(offset) + u64::from(count) <= start
+                });
+                let removed = ranges[first..]
+                    .iter()
+                    .take_while(|&&(offset, count)| u64::from(offset) + u64::from(count) <= end)
+                    .map(|&(_, count)| u64::from(count))
+                    .sum::<u64>();
+                new_size = new_size.saturating_sub(removed);
+            }
             if let Some(&slot) = pb.sym_slots.get(&input_symbol) {
                 if pb.out_symtab_off == 0 {
                     return None;

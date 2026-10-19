@@ -17,6 +17,7 @@ use bald_elf_types::{
     R_X86_64_DTPOFF64, R_X86_64_NONE, R_X86_64_PC32, R_X86_64_PC64, R_X86_64_SIZE32,
     R_X86_64_SIZE64, SHF_ALLOC, SHF_COMPRESSED, SHF_EXECINSTR, SHF_MERGE, SHT_CREL, SHT_GROUP,
     SHT_NOBITS, SHT_NOTE, SHT_PROGBITS, SHT_REL, SHT_RELA, SHT_STRTAB, SHT_SYMTAB,
+    SHT_SYMTAB_SHNDX,
 };
 
 use bald_binary_read::read_u64_le as rd_u64;
@@ -232,7 +233,8 @@ const _: [(); std::mem::size_of::<(usize, usize)>()] = [(); std::mem::size_of::<
 fn drift_eligible(sh_type: u32, sh_flags: u64, name: &[u8], machine: u16) -> bool {
     !(matches!(
         sh_type,
-        SHT_SYMTAB | SHT_STRTAB | SHT_RELA | SHT_REL | SHT_CREL | SHT_GROUP | SHT_NOTE
+        SHT_SYMTAB | SHT_SYMTAB_SHNDX | SHT_STRTAB | SHT_RELA | SHT_REL | SHT_CREL
+            | SHT_GROUP | SHT_NOTE
     )
         || sh_type >= 0x6000_0000 // OS/processor metadata: profiles, address significance, attributes
         || sh_flags & (SHF_MERGE | SHF_COMPRESSED) != 0

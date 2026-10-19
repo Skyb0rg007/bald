@@ -157,6 +157,13 @@ pub fn alias_records(records: &mut GlobalRecords<'_>, aliases: &[GlobalId]) {
             symbol.st_size = 0;
             symbol.st_info = (STB_GLOBAL << 4) | (symbol.st_info & 0xf);
         }
+        // The alias borrows its target's definition, but its size is fixed.
+        // Recording that origin would redirect the target's size repairs here.
+        if let GlobalRecords::General(records) = records
+            && let Some(Some(record)) = records.get_mut(alias.index())
+        {
+            record.origin = None;
+        }
     }
 }
 
