@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --managed-python --python 3.13 --script
 """Source extraction contracts for the pinned LLVM runtime builder."""
 import io
 import hashlib

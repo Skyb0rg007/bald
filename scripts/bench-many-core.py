@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --managed-python --python 3.13 --script
 """Complete Wasm or RISC-V scaling, reusing the maintained backend scorecards.
 
 Physical-core widths share one affinity mask; SMT and automatic policy use

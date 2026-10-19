@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --managed-python --python 3.13 --script
 """Finalize a measured relocatable object outside timing, then run its contract."""
 from pathlib import Path
 import subprocess

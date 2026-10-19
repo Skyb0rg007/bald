@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --managed-python --python 3.13 --script
 """Repeatable Wasm scorecard over generated and captured manifests (Linux).
 
 Preparation is separate. Every requested cell stays in the coverage report,

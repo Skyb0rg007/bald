@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --managed-python --python 3.13 --script
 """Build, recheck and fuzz the MSVC demangling corpus of bald-msvc-demangle.
 
 The corpus (crates/bald-msvc-demangle/tests/data/lld-link-23.1.1.tsv.zst)

@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --managed-python --python 3.13 --script
 """Import native Emscripten final-link captures with real application runtimes.
 
 Consumes bench-wasm-final.py / bench-wasm-partial-size.py reports. The six

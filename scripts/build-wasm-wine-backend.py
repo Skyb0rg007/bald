@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --managed-python --python 3.13 --script
 """Cross-build a Windows LLVM backend for Wine acceptance on a Linux host.
 
 Requires MinGW-w64 POSIX compilers, Wine with an initialized prefix, and matching

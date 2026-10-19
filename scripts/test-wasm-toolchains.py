@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --managed-python --python 3.13 --script
 """Real C libc and Rust acceptance links; all requested checks are mandatory.
 
 Requires clang, Node, and Rust's wasm32-wasip1/wasm32-unknown-unknown targets.

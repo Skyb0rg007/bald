@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --managed-python --python 3.13 --script
 """Check that a cached Cargo LTO build process uses the active checkout.
 
 Requires the LLVM SDK used by normal Cargo builds. Use --revision with

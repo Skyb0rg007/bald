@@ -280,7 +280,7 @@ if [ "$WALL" = 1 ]; then
     WALL_BEST=""
     if [ -n "$ELIGIBLE" ]; then
         # shellcheck disable=SC2086
-        python3 scripts/pgo_wall_score.py "$BALD_LARGE_CPP_ROOT" "$PWD/target/pgo-wall" \
+        uv run --managed-python --script scripts/pgo_wall_score.py "$BALD_LARGE_CPP_ROOT" "$PWD/target/pgo-wall" \
             $BINARIES >"$WORK/wall" 2>"$WORK/wall.log" \
             || { cat "$WORK/wall.log" >&2; exit 1; }
         for i in $ELIGIBLE; do

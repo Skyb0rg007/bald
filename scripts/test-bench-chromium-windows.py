@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --managed-python --python 3.13 --script
 """Ensure a comparison cannot certify overwritten or unvalidated outputs."""
 
 import copy

@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --managed-python --python 3.13 --script
 """Full-matrix coverage, failure reporting and cross-target validation regressions."""
 
 import contextlib

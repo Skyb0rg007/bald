@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --managed-python --python 3.13 --script
 """Load bald side modules using Emscripten's real dlopen/dlsym runtime.
 
 By default the SDK links the main executable. With --main-linker, bald also

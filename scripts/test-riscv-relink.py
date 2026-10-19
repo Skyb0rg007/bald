@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --managed-python --python 3.13 --script
 """Seeded differential checks for riscv64 relinks.
 
 Each case links generated C objects once, then edits constants in them and
@@ -8,7 +8,7 @@ the cache off, byte for byte. The objects exercise every relaxation the
 patch path keeps windows for: calls, gp- and tp-relative accesses, and
 ALIGN padding; patches into relaxed sections follow recorded deletions.
 
-    python3 scripts/test-riscv-relink.py target/ci-test/bald --seeds 8
+    uv run --managed-python --script scripts/test-riscv-relink.py target/ci-test/bald --seeds 8
 """
 import argparse
 import os

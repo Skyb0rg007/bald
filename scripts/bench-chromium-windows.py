@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --managed-python --python 3.13 --script
 """Replay the pinned native chrome.dll link with balanced, retained samples.
 
 Run in an initialized Windows developer environment. This harness preserves

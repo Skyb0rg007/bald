@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --managed-python --python 3.13 --script
 """Exercise benchmark gates without requiring performance counters."""
 import unittest
 from pathlib import Path

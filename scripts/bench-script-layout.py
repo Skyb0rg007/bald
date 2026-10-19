@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --managed-python --python 3.13 --script
 """Paired release-binary comparisons for section and COMMON-heavy layouts."""
 
 import argparse

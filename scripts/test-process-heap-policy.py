@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --managed-python --python 3.13 --script
 """Observe glibc policy in real native and Wasm entry points, in child processes."""
 import argparse
 from pathlib import Path

@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --managed-python --python 3.13 --script
 """Tests for the read-only application size reporter; requires Python Brotli."""
 import hashlib
 import json

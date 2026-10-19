@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --managed-python --python 3.13 --script
 """Test a Linux package in a fresh filesystem without a host LLVM installation.
 
 Run as root (sudo in CI). Requires unshare, chroot, patchelf, ldd, Clang and Node

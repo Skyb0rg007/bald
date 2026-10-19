@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --managed-python --python 3.13 --script
 """Exercise the real pinned scanner's detection, scope and repeatability."""
 
 import contextlib

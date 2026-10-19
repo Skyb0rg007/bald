@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --managed-python --python 3.13 --script
 """RISC-V ELF scorecard: fixed corpus, 1/8/16 workers, 12/24 paired samples.
 
 Validate every arm under QEMU before timing. Warm inputs, fresh outputs,
@@ -17,6 +17,7 @@ from pathlib import Path
 import random
 import shutil
 import subprocess
+import sys
 
 import bench_env
 from bench_env import thread_command, thread_environment
@@ -141,7 +142,7 @@ def main():
         *[Path(p) for p in manifest['generated_files']],
         *[Path(shutil.which(arm[0]) or arm[0]) for arm in arms.values()],
         *[Path(shutil.which(p)) for p in ['perf','strace','qemu-riscv64-static','riscv64-linux-gnu-gcc']],
-        Path('/usr/bin/time'), Path(shutil.which('python3')),
+        Path('/usr/bin/time'), Path(sys.executable),
         *[Path(__file__).with_name(name) for name in ['bench_env.py','bench_manifest.py','bench_stats.py','bench_exec.py','wasm_measure.py']]])
     for path, expected in manifest['generated_files'].items():
         assert identities[str(Path(path).resolve())]['sha256']==expected

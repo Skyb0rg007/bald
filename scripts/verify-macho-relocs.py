@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --managed-python --python 3.13 --script
 """Check every relocation of a Mach-O link against the linked output.
 
     scripts/verify-macho-relocs.py OUTPUT MAP

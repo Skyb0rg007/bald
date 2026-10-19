@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --managed-python --python 3.13 --script
 """Replay source edits through a cargo project's debug build, linking with
 Bald's incremental PE linker, and check each result.
 
@@ -72,7 +72,7 @@ def deep_check(exe: Path, llvm: Path, project: Path, directory: Path) -> str | N
                               stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, timeout=900)
         if done.returncode or 'error' in done.stderr.lower():
             return f'llvm-pdbutil dump {" ".join(flags)}: {done.returncode} {done.stderr[-300:]}'
-    python = subprocess.run(['uv', 'python', 'find', '3.11'], capture_output=True, text=True).stdout.strip()
+    python = subprocess.run(['uv', 'python', 'find', '--managed-python', '3.11'], capture_output=True, text=True).stdout.strip()
     env = dict(os.environ)
     if python:
         env['PYTHONHOME'] = str(Path(python).parent)

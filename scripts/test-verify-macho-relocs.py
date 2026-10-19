@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --managed-python --python 3.13 --script
 """Link a varied C/C++ corpus for Mach-O arm64 and x86-64 with Bald and check
 every relocation with verify-macho-relocs.py; then corrupt one instruction
 of an output and require the verifier to notice.

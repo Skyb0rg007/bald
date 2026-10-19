@@ -181,7 +181,7 @@ rustup toolchain install --profile minimal "$WILD_TOOLCHAIN"
 # --- reference LLD ---------------------------------------------------------
 # Tests compare against the pinned Rust toolchain's rust-lld in every flavor
 # (ld.lld, lld-link, wasm-ld, ld64.lld); show which release that is.
-"$(python3 "$ROOT/scripts/reference_lld.py" ld.lld)" --version | head -1
+"$(uv run --managed-python --script "$ROOT/scripts/reference_lld.py" ld.lld)" --version | head -1
 
 # --- benchmark workloads + byte-identity references ------------------------
 # Everything the perf harness needs (workload objects, the mold self-link

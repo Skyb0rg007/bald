@@ -20,7 +20,10 @@ fn profdata_merge(input: &Path, output: &Path) {
 /// Run a Python check script over `args`, returning what it printed.
 fn python_check(script: &str, args: &[&Path], what: &str) -> String {
     let out = output_ok(
-        Command::new("python3").arg("-c").arg(script).args(args),
+        bald_test_support_base::python::command()
+            .arg("-c")
+            .arg(script)
+            .args(args),
         what,
     );
     String::from_utf8_lossy(&out.stdout).into_owned()

@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --managed-python --python 3.13 --script
 """Build a pinned WebAssembly LLVM development runtime, reusable across CI runs."""
 import argparse
 import hashlib

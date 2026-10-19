@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --managed-python --python 3.13 --script
 """Build and capture Blender 4.5.3 with native objects and a full Windows PDB."""
 from __future__ import annotations
 

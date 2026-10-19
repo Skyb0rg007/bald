@@ -13,8 +13,8 @@ PGO_TOOLCHAIN_KEY_FILE="$PWD/pgo/$PGO_PROFILE_STEM.toolchain-key"
 # The archive is canonical; LLVM reads the ignored, byte-identical cache.
 PGO_PROFILE_ARCHIVE="$PGO_PROFILE.gz"
 pgo_unpack_profile() {
-    python3 "$PWD/scripts/pgo-storage.py" unpack "$PGO_PROFILE_ARCHIVE" "$PGO_PROFILE"
+    uv run --managed-python --script "$PWD/scripts/pgo-storage.py" unpack "$PGO_PROFILE_ARCHIVE" "$PGO_PROFILE"
 }
 pgo_pack_profile() {
-    python3 "$PWD/scripts/pgo-storage.py" pack "$PGO_PROFILE" "$PGO_PROFILE_ARCHIVE"
+    uv run --managed-python --script "$PWD/scripts/pgo-storage.py" pack "$PGO_PROFILE" "$PGO_PROFILE_ARCHIVE"
 }

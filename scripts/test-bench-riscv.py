@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --managed-python --python 3.13 --script
 """Guard target/runtime validation and the two-pass win criterion."""
 from pathlib import Path
 from contextlib import ExitStack

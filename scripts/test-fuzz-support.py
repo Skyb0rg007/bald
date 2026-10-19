@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --managed-python --python 3.13 --script
 """Check mutation failure classification and semantic finding preservation."""
 
 import contextlib

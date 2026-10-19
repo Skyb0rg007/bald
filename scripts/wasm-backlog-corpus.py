@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --managed-python --python 3.13 --script
 """Build persistent Wasm performance fixtures, then compare matched linker inputs.
 
 Run --prepare separately from measurement; pin the measuring process with taskset.
@@ -97,8 +97,7 @@ if a.prepare:
 ''')
     wasm_ld = str(a.wasm_ld or reference_lld('wasm-ld'))
     wrapper = folder/'capture.py'
-    wrapper.write_text('''#!/usr/bin/env python3
-import json, pathlib, shutil, sys, os
+    wrapper.write_text(f'#!{sys.executable}\n' + '''import json, pathlib, shutil, sys, os
 folder=pathlib.Path(__file__).parent
 args=sys.argv[1:]
 for i,arg in enumerate(args):

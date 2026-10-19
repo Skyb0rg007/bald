@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --managed-python --python 3.13 --script
 """Localized CET/BTI body edits against independent complete-link oracles."""
 import os
 from pathlib import Path

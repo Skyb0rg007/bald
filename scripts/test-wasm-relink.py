@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --managed-python --python 3.13 --script
 """Seeded differential checks for WebAssembly relinks.
 
 Each case links generated C objects once with a relink cache, then edits
@@ -8,7 +8,7 @@ alone, patch it, or link in full — the output must equal a scratch link of
 the same inputs with the cache off, byte for byte. Patched wasm32 programs
 also run under Node when it is available.
 
-    python3 scripts/test-wasm-relink.py target/ci-test/bald --seeds 8
+    uv run --managed-python --script scripts/test-wasm-relink.py target/ci-test/bald --seeds 8
 """
 import argparse
 import os

@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --managed-python --python 3.13 --script
 """Add initializer and unmerged-segment stress cases to the persistent corpus."""
 import argparse, hashlib, json, subprocess
 from pathlib import Path

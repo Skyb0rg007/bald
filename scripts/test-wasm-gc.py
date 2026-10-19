@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --managed-python --python 3.13 --script
 """GC/typed-reference object contract tests; use Node 22+ (NODE override).
 
 DWARF regressions also require clang and llvm-dwarfdump (CLANG/LLVM_DWARFDUMP).

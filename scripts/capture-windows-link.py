@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --managed-python --python 3.13 --script
 """Linker shim used only while preparing the native application corpus.
 
 Flatten temporary response files and copy explicit link inputs before the

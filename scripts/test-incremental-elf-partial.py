@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --managed-python --python 3.13 --script
 """ELF partial links: edit loops, sparse contribution writes, and fresh byte oracles."""
 import os
 from pathlib import Path

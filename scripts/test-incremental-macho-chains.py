@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --managed-python --python 3.13 --script
 """Cross-target incremental chain decoding, authentication and addend oracles."""
 import hashlib
 import os

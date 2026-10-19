@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --managed-python --python 3.13 --script
 """Screen PE host policies on Linux using generated COFF/CodeView workloads.
 
 Provide baseline/routing/overlap/read release binaries in --work-dir. This

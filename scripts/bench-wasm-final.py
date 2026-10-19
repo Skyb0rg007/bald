@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --managed-python --python 3.13 --script
 """Replay captured application final links against identical immutable inputs.
 
 Uses a report from bench-wasm-partial-size.py, including its retained scratch

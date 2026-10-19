@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --managed-python --python 3.13 --script
 """Build or recheck the Itanium demangling corpus of bald-itanium-demangle.
 
 The corpus (crates/bald-itanium-demangle/tests/data/libiberty.tsv.zst) pairs

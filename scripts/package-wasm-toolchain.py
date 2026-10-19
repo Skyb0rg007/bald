@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --managed-python --python 3.13 --script
 """Build a relocatable native bald package with the selected SDK's WebAssembly LTO backend.
 
 Only LLVM runtime libraries are bundled. The host's C/C++ runtime and LLVM's

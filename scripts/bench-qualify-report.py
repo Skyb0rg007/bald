@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --managed-python --python 3.13 --script
 """Summarise one host's Mold README sessions as a Markdown case table.
 
     scripts/bench-qualify-report.py [--exclude-workload NAME ...] SESSION.json ... > cells.md

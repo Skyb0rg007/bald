@@ -1,9 +1,9 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --managed-python --python 3.13 --script
 """Differential wasm32/wasm64 integration tests. Requires clang, llvm-ar, Node,
 and the LLVM tools llvm-as, llvm-bcanalyzer, llvm-dis, llvm-dwarfdump,
 llvm-objdump, llvm-readobj and obj2yaml.
 
-Usage: python3 scripts/test-wasm.py [path/to/bald-wasm]
+Usage: uv run --managed-python --script scripts/test-wasm.py [path/to/bald-wasm]
 The default binary is target/debug/bald-wasm. No timing assumptions.
 
 Bald follows the current wasm-ld release, and so does this suite: its reference

@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --managed-python --python 3.13 --script
 """Native functional and live source/type/local/stack checks for captured apps."""
 from __future__ import annotations
 

@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --managed-python --python 3.13 --script
 """Seeded archive/resolution differential checks with an independent value oracle.
 
 Freestanding wasm32/64, native/full/ThinLTO, and both directions of partial-link

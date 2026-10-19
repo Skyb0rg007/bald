@@ -16,15 +16,21 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
+      - name: Install uv
+        uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9 # v9.0.0
+        with:
+          enable-cache: false
+      - name: Install uv-managed Python
+        run: uv python install
       - uses: actions/setup-node@v6
         with:
           node-version: '24.19.0'
       - name: Install pinned clone detector
         run: npm ci --prefix scripts --ignore-scripts --no-audit --no-fund
       - name: Check detector behavior and report stability
-        run: python3 scripts/test-check-duplicates.py
+        run: uv run --managed-python --script scripts/test-check-duplicates.py
       - name: Report copied and near-duplicated code
-        run: python3 scripts/check-duplicates.py
+        run: uv run --managed-python --script scripts/check-duplicates.py
       - uses: actions/upload-artifact@v7
         with:
           name: duplicate-code
@@ -44,7 +50,7 @@ jobs:
       - name: Toolchain
         run: |
           rustup show active-toolchain
-          "$(python3 scripts/reference_lld.py ld.lld)" --version
+          "$(uv run --managed-python --script scripts/reference_lld.py ld.lld)" --version
       - name: Crate size
         run: uv run --managed-python --script scripts/check-crate-size.py
       - name: Wildcard imports
@@ -86,6 +92,12 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
+      - name: Install uv
+        uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9 # v9.0.0
+        with:
+          enable-cache: false
+      - name: Install uv-managed Python
+        run: uv python install
       - name: Install cross and PE toolchains
         # The reference LLD is the pinned Rust toolchain's rust-lld, which the
         # tests find themselves; no LLD package is needed.
@@ -96,7 +108,7 @@ jobs:
             g++-aarch64-linux-gnu g++-riscv64-linux-gnu qemu-user-static
       - name: Toolchain preflight
         run: |
-          "$(python3 scripts/reference_lld.py lld-link)" --version
+          "$(uv run --managed-python --script scripts/reference_lld.py lld-link)" --version
           for tool in \
             clang llvm-mc llvm-readobj llvm-objdump llvm-nm llvm-dlltool \
             x86_64-w64-mingw32-dlltool aarch64-linux-gnu-g++ \
@@ -132,7 +144,7 @@ jobs:
             exit 1
           fi
       - name: riscv64 relink differential checks
-        run: python3 scripts/test-riscv-relink.py target/ci-test/bald --seeds 8
+        run: uv run --managed-python --script scripts/test-riscv-relink.py target/ci-test/bald --seeds 8
       - name: ARMv8 SHA-256 implementation
         env:
           CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER: aarch64-linux-gnu-gcc
@@ -149,6 +161,12 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
+      - name: Install uv
+        uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9 # v9.0.0
+        with:
+          enable-cache: false
+      - name: Install uv-managed Python
+        run: uv python install
       - name: Install the build SDK and the newest apt.llvm.org LLVM
         run: |
           sudo apt-get update
@@ -187,6 +205,12 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
+      - name: Install uv
+        uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9 # v9.0.0
+        with:
+          enable-cache: false
+      - name: Install uv-managed Python
+        run: uv python install
       - name: Install compatibility toolchains
         run: |
           sudo apt-get update
@@ -307,7 +331,7 @@ jobs:
         run: |
           uname -m
           rustup show active-toolchain
-          "$(python3 scripts/reference_lld.py ld64.lld)" --version
+          "$(uv run --managed-python --script scripts/reference_lld.py ld64.lld)" --version
           llvm-config --version
       - name: Clippy
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
@@ -335,6 +359,12 @@ jobs:
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v7
+      - name: Install uv
+        uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9 # v9.0.0
+        with:
+          enable-cache: false
+      - name: Install uv-managed Python
+        run: uv python install
       - name: LLVM tools
         shell: pwsh
         run: |
@@ -373,14 +403,14 @@ jobs:
         shell: powershell
         run: |
           . .\scripts\windows-env.ps1 -Quiet
-          python scripts/build-pe-llvm-sdk.py --directory "$env:RUNNER_TEMP\pe-lto-llvm" --llvm 'C:\Program Files\LLVM'
+          uv run --managed-python --script scripts/build-pe-llvm-sdk.py --directory "$env:RUNNER_TEMP\pe-lto-llvm" --llvm 'C:\Program Files\LLVM'
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           Add-Content -Path $env:GITHUB_PATH -Value "$env:RUNNER_TEMP\pe-lto-llvm\install\bin"
       - name: Toolchain
         run: |
           rustup show active-toolchain
           rustc --version --verbose
-          python scripts/reference_lld.py lld-link
+          uv run --managed-python --script scripts/reference_lld.py lld-link
       - name: Clippy
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: Production release build
@@ -412,6 +442,12 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
+      - name: Install uv
+        uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9 # v9.0.0
+        with:
+          enable-cache: false
+      - name: Install uv-managed Python
+        run: uv python install
       - name: Install LLVM-MinGW
         # The gnullvm Rust host expects the target-prefixed clang driver and
         # MinGW CRT. Match the LLVM-MinGW release pinned by rustup's own CI.

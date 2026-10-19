@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --managed-python --python 3.13 --script
 """Acceptance-test driver: insert a bald partial link before the final link.
 
 BALD_REAL_LINKER selects the backend. This is a test harness for the compiler

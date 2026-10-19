@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --managed-python --python 3.13 --script
 """Measure partial-data merge policy or direct links on acceptance applications.
 
 Compiler drivers run once, outside measurements, to capture both linker stages.

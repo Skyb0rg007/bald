@@ -140,7 +140,7 @@ printf '%s\n' "$SOURCE_KEY_AFTER" > "$KEY_STAGE"
 printf '%s\n' "$TOOLCHAIN_KEY" > "$TOOLCHAIN_STAGE"
 # Profile first is the safe ordering: a concurrent build seeing the previous
 # key either rejects the new profile or knows both profiles match the source.
-python3 scripts/pgo-storage.py pack "$PROFILE_STAGE" "$PGO_PROFILE_ARCHIVE"
+uv run --managed-python --script scripts/pgo-storage.py pack "$PROFILE_STAGE" "$PGO_PROFILE_ARCHIVE"
 mv "$PROFILE_STAGE" "$PGO_PROFILE"
 PROFILE_STAGE=""
 mv "$KEY_STAGE" "$PGO_SOURCE_KEY_FILE"

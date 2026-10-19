@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --managed-python --python 3.13 --script
 """Exercise a native WebAssembly package after relocation without LLVM on PATH."""
 import argparse
 import hashlib

@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --managed-python --python 3.13 --script
 """Linux-native Mach-O/PE full-link benchmark; structural validation, no execution.
 
 Builds SDK-free synthetic libraries with a reachable chain of functions and data.

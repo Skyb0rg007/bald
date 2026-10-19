@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --managed-python --python 3.13 --script
 """Post-link a copy of a measured Emscripten module, then execute it in Node."""
 from pathlib import Path
 import shutil

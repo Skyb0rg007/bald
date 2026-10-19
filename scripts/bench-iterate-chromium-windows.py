@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --managed-python --python 3.13 --script
 """One Bald link with phase timings and content-keyed native validation reuse.
 
 This is a development diagnostic, not a repeated competitive comparison. Outputs

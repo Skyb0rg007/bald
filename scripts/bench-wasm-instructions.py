@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --managed-python --python 3.13 --script
 """Measure retired user instructions for matching bald/LLD WebAssembly links.
 
 Build bald-wasm with --release first. Generates a deterministic live call chain

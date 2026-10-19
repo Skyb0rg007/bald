@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --managed-python --python 3.13 --script
 """Output/measurement eligibility checks; no performance counters required."""
 from pathlib import Path
 import tempfile

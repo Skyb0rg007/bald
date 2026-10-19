@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --managed-python --python 3.13 --script
 """Internal Emscripten linker wrapper for matched-input instruction measurements."""
 import argparse
 import hashlib

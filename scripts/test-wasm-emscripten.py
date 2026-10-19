@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --managed-python --python 3.13 --script
 """Run real Emscripten C, C++ and exception programs through bald.
 
 Uses a temporary LLVM tool directory containing symlinks, overriding only

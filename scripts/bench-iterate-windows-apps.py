@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --managed-python --python 3.13 --script
 """Fast native application diagnostic; use bench-windows-apps.py for scored comparisons.
 
 One candidate link per selected application, incremental builds, cached input
@@ -183,7 +183,7 @@ def run(args):
                 report['externally_supplied_tool'] = bool(args.bald)
             with stage(report, 'setup'):
                 lldb = args.llvm / 'bin/lldb.exe'
-                python_home = Path(subprocess.check_output(['uv', 'python', 'find', '3.11'], text=True).strip()).parent
+                python_home = Path(subprocess.check_output(['uv', 'python', 'find', '--managed-python', '3.11'], text=True).strip()).parent
                 scripts = [Path(__file__), Path(common.__file__), Path(applications.__file__), Path(probe.__file__), Path(chromium.__file__)]
                 report['harness'] = [common.record(p) for p in scripts]
                 report['debugger'] = common.record(lldb)

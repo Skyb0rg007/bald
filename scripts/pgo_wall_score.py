@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --managed-python --python 3.13 --script
 """Paired wall-time score of PGO candidate binaries on large links.
 
     scripts/pgo_wall_score.py LARGE_CPP_ROOT OUTPUT_DIR BINARY...

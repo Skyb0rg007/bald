@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --managed-python --python 3.13 --script
 """Build the pinned, unmodified pulldown-cmark CLI for WASI and compare linkers."""
 import argparse
 import hashlib

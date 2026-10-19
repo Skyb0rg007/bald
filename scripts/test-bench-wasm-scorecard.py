@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --managed-python --python 3.13 --script
 """Coverage, provenance and statistical acceptance tests; no counters required."""
 import copy
 import json

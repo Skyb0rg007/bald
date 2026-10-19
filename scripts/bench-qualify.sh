@@ -9,7 +9,7 @@
 #   scripts/bench-qualify.sh OUT_DIR BALD MOLD INPUTS REFERENCE [suite options...]
 #
 # SESSIONS (default 1) sets the suite session count, SCORECARD=0 skips the
-# scorecard and SCORECARD_PYTHON (default python3) runs it. Suite options
+# scorecard. Both runners use managed Python. Suite options
 # pass through, e.g. on the i9: --settle 1.5 --runtime-library-dir DIR
 # --exclude-workload tensorflow-debug.
 set -u
@@ -46,7 +46,7 @@ for session in $(seq 1 "${SESSIONS:-1}"); do
         uv run --script scripts/bench-large-cpp.py --inputs "$INPUTS" --bald "$BALD" \
             --rival mold="$MOLD" --reference "$REFERENCE" --output-root "$dir/out" \
             --json "$json" "$@" "${resume[@]}"
-        python3 -c "import json, sys; d = json.load(open(sys.argv[1])); \
+        uv run --managed-python --no-project python -c "import json, sys; d = json.load(open(sys.argv[1])); \
 sys.exit(0 if d.get('complete') and not d.get('failures') else 1)" "$json" && break
     done
     rm -rf "$dir/out"
@@ -54,7 +54,7 @@ done
 if [ "${SCORECARD:-1}" = 1 ]; then
     quiet
     echo "=== scorecard $(date)"
-    "${SCORECARD_PYTHON:-python3}" scripts/bench-scorecard.py > "$OUT/scorecard.log" 2>&1
+    uv run --managed-python --script scripts/bench-scorecard.py > "$OUT/scorecard.log" 2>&1
     status=$?
     echo "scorecard exit $status"
     [ $status = 0 ] && cp /tmp/bald-scorecard.json "$OUT/scorecard.json"

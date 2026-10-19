@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --managed-python --python 3.13 --script
 """Measure verified application outputs as raw, gzip-9, and Brotli-11 bytes.
 
 Requires the Python Brotli package. Run test-wasm-applications.py first; this

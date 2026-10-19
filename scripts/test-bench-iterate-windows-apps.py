@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --managed-python --python 3.13 --script
 """Regression checks for the fast application's build/input cache and retention."""
 import os
 from pathlib import Path

@@ -42,7 +42,7 @@ class ColdInputs(unittest.TestCase):
     def test_arms_need_distinct_names(self):
         script = Path(__file__).with_name("bench-cold-inputs.py")
         result = subprocess.run(
-            ["python3", str(script), "--inputs", ".", "--linker", "a=/bin/true",
+            [sys.executable, str(script), "--inputs", ".", "--linker", "a=/bin/true",
              "--linker", "a=/bin/false"],
             capture_output=True, text=True,
         )
@@ -63,8 +63,7 @@ class ColdInputsTests(unittest.TestCase):
                 with path.open('rb') as file:
                     os.fsync(file.fileno())
             linker = root / 'linker'
-            linker.write_text('''#!/usr/bin/env python3
-import mmap, os, pathlib, sys, time
+            linker.write_text(f'#!{sys.executable}\n' + '''import mmap, os, pathlib, sys, time
 marker = pathlib.Path(__file__).with_name('active-child')
 if marker.exists():
     try:

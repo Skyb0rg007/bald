@@ -28,7 +28,10 @@ fn first_start_instruction(disassembly: &str) -> &str {
 /// Run a Python check script over `image`.
 fn python_check(script: &str, image: &Path) {
     output_ok(
-        Command::new("python3").arg("-c").arg(script).arg(image),
+        bald_test_support_base::python::command()
+            .arg("-c")
+            .arg(script)
+            .arg(image),
         "python check",
     );
 }

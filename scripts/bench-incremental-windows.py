@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --managed-python --python 3.13 --script
 """Replay source edits through a Debug LLVM build and time each linker's relink.
 
 Diagnostic dev-loop benchmark for native Windows. It keeps its own LLVM source
@@ -194,7 +194,7 @@ def deep_check(executable: Path, llvm: Path, source: Path, directory: Path) -> s
         _, errors = process.communicate(timeout=900)
         if process.returncode or 'error' in errors.lower():
             return f'llvm-pdbutil dump {" ".join(flags)}: {process.returncode} {errors[-300:]}'
-    python = subprocess.run(['uv', 'python', 'find', '3.11'], capture_output=True, text=True).stdout.strip()
+    python = subprocess.run(['uv', 'python', 'find', '--managed-python', '3.11'], capture_output=True, text=True).stdout.strip()
     env = dict(os.environ)
     if python:
         env['PYTHONHOME'] = str(Path(python).parent)
@@ -263,7 +263,7 @@ def main():
 
     python = root / 'python/Scripts/python.exe'
     if not python.is_file():
-        log_run(['uv', 'venv', '--python', '3.13', root / 'python'], root, log)
+        log_run(['uv', 'venv', '--managed-python', '--python', '3.13', root / 'python'], root, log)
     log_run(['uv', 'pip', 'install', '--python', python, 'cmake==3.31.6', 'ninja==1.11.1.4'], root, log)
     ninja = python.parent / 'ninja.exe'
     prepare = common_prepare()

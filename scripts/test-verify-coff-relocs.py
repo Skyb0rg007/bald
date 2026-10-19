@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --managed-python --python 3.13 --script
 """Link a varied C corpus for COFF x64 and ARM64 and check every relocation
 with verify-coff-relocs.py; then corrupt one call in an output and require
 the verifier to notice.

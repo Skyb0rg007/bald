@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --managed-python --python 3.13 --script
 """Pinned application acceptance against SDK LLD, including partial links.
 
 Downloads stay in --directory. No performance measurements or hosted CI runs.

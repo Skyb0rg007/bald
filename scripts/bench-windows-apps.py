@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --managed-python --python 3.13 --script
 """Replay pinned native Windows application links, preserving and validating every output."""
 from __future__ import annotations
 
@@ -195,7 +195,7 @@ def main():
             binaries = {'bald': bald, 'rad': args.rad, 'rad-large-pages': args.rad,
                         'lld': args.llvm / 'bin/lld-link.exe'}
             lldb = args.llvm / 'bin/lldb.exe'
-            python_home = Path(subprocess.check_output(['uv', 'python', 'find', '3.11'], text=True).strip()).parent
+            python_home = Path(subprocess.check_output(['uv', 'python', 'find', '--managed-python', '3.11'], text=True).strip()).parent
             tools = [common.record(p) for p in sorted(set([*binaries.values(), lldb]))]
             script_paths = [Path(__file__).resolve(), Path(common.__file__).resolve(),
                             Path(probe.__file__).resolve(), Path(chromium.__file__).resolve()]

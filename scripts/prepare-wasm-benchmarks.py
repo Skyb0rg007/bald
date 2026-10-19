@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --managed-python --python 3.13 --script
 """Build core fixtures for prepare-wasm-scorecard.py and the CI smoke test.
 
 Requires LLVM Wasm tools and Node; Rust's installed wasm32-unknown-unknown

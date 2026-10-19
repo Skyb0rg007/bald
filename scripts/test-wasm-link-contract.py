@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --managed-python --python 3.13 --script
 """Linker checks versus external program validation; requires Node and Cargo-built bald-wasm."""
 import json
 import os

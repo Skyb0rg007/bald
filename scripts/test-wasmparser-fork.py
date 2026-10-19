@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --managed-python --python 3.13 --script
 """Compare the vendored wasmparser with its checksummed upstream release.
 
 Builds an isolated oracle plus the checked-in differential driver. No production

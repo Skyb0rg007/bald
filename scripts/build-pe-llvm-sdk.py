@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --managed-python --python 3.13 --script
 """Build the pinned LLVM LTO runtime and Bald's helper for native Windows PE LTO.
 
 This builds LLVM as LLVM-<major>.dll (see llvm_windows_dll.py) with LTO.dll,

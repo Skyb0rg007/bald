@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --managed-python --python 3.13 --script
 """Repeated localized updates of Wasm type and runtime-segment operands.
 
 Uses the independent binary fixtures and Node oracle from test-wasm-gc.py.

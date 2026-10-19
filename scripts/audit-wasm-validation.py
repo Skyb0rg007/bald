@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --managed-python --python 3.13 --script
 """Record the boundary between object parsing, linking and Wasm validation.
 
 This is a diagnostic audit, not a requirement that linkers reject all invalid

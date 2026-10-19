@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --managed-python --python 3.13 --script
 """Replay source edits through a Chromium build and relink chrome.dll with Bald.
 
 Diagnostic soak for native Windows PE incremental linking at Chromium scale.

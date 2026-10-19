@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --managed-python --python 3.13 --script
 """Exercise module-local TLS through Emscripten dlopen and real pthreads."""
 import argparse
 import os

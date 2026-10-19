@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --managed-python --python 3.13 --script
 """Compare two bald binaries on an Emscripten invocation captured by wasm-emscripten-measure.py."""
 import argparse
 import hashlib

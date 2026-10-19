@@ -101,6 +101,6 @@ for ld in ld ld.gold; do
     fi
 done
 # ld.lld is the pinned toolchain's (scripts/reference_lld.py) unless LLD names one.
-LLD=${LLD:-$(python3 "$ROOT/scripts/reference_lld.py" ld.lld)}
+LLD=${LLD:-$(uv run --managed-python --script "$ROOT/scripts/reference_lld.py" ld.lld)}
 echo "ld.lld: $("$LLD" --version | head -1)"
 bench ld.lld out.ld.lld "$LLD" -o out.ld.lld -e _start ./*.o

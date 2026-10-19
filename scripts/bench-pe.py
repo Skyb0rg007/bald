@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --managed-python --python 3.13 --script
 """Balanced native-Windows PE/COFF linker comparison.
 
 The harness synthesizes one immutable COFF workload, warms every arm, waits

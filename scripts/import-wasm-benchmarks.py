@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --managed-python --python 3.13 --script
 """Adapt retained multi-linker Wasm captures to scorecard arm names.
 
 Inputs remain external and content-addressed, as with ELF captured apps. Each

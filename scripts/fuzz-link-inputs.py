@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --managed-python --python 3.13 --script
 """End-to-end mutation fuzzing of Mach-O and COFF/CodeView links.
 
     scripts/fuzz-link-inputs.py BALD OUT_DIR [--seconds N] [--workers N] [--target T ...]

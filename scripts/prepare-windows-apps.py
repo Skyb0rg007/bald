@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --managed-python --python 3.13 --script
 """Prepare pinned Godot, ripgrep and SQLite native link reproductions.
 
 Run via uv in scripts/windows-env.ps1. Sources, compiler caches and captured
@@ -146,7 +146,7 @@ def main():
     root = args.root.resolve(); root.mkdir(parents=True, exist_ok=True)
     python = root / 'python/Scripts/python.exe'
     if not python.is_file():
-        run(['uv', 'venv', '--python', '3.13', str(root / 'python')], root, root / 'python-setup.log')
+        run(['uv', 'venv', '--managed-python', '--python', '3.13', str(root / 'python')], root, root / 'python-setup.log')
     if 'godot' in args.only and not args.finalize_only:
         run(['uv', 'pip', 'install', '--python', str(python), 'scons==4.10.1'], root, root / 'scons-setup.log')
     shim(root)
@@ -229,7 +229,7 @@ def cmake_python(root: Path, name: str) -> Path:
     root.mkdir(parents=True, exist_ok=True)
     python = root / 'python/Scripts/python.exe'
     if not python.is_file():
-        run(['uv', 'venv', '--python', '3.13', str(root / 'python')], root, root / 'python-setup.log')
+        run(['uv', 'venv', '--managed-python', '--python', '3.13', str(root / 'python')], root, root / 'python-setup.log')
     run(['uv', 'pip', 'install', '--python', str(python), 'cmake==3.31.6', 'ninja==1.11.1.4'],
         root, root / f'{name}-tools-setup.log')
     return python

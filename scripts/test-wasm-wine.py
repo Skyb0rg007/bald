@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --managed-python --python 3.13 --script
 """Run Windows bald-wasm under Wine; use host Clang and Node as fixture tools.
 
 This tests Windows execution and DLL loading, not a native Windows SDK build.

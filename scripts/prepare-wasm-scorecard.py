@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --managed-python --python 3.13 --script
 """Prepare the complete 49-workload WebAssembly scorecard from a host config.
 
 Tool/capture locations are configurable; workload coverage is fixed. Missing

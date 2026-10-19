@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --managed-python --python 3.13 --script
 """Profile captured Wasm final links; keep runtime checks outside measurements.
 
 Uses the manifests consumed by the Wasm scorecard. Requires Linux perf and

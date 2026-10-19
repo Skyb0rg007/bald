@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --managed-python --python 3.13 --script
 """Rebuild all 15 normal and five large Wasm captures, without historical files.
 
 This is a new corpus generation: workload shapes follow the retained September

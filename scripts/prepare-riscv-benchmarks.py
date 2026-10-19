@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --managed-python --python 3.13 --script
 """Prepare the fixed RISC-V ELF performance corpus; never time compilation.
 
 Generated relocation stress cases complement C/C++ and real glibc links.

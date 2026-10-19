@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --managed-python --python 3.13 --script
 """Run the pinned token and syntax-tree clone scans; findings are advisory."""
 
 import argparse

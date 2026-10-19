@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --managed-python --python 3.13 --script
 """Host dependency parser contracts, runnable without each host's loader."""
 import unittest
 from unittest.mock import patch

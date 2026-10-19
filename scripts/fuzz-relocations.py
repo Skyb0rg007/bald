@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --managed-python --python 3.13 --script
 """Differential relocation fuzzer: synthesize ELF relocatable objects with
 random relocations for each target, link them with two bald binaries in
 several output modes, and require identical outputs or identical refusals.

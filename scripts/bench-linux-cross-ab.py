@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --managed-python --python 3.13 --script
 """Paired before/after cross-link timings using a retained bench-linux-cross corpus.
 
 Every sample removes the output, disables Bald's cache, drains descendants, and

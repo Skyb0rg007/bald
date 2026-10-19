@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --managed-python --python 3.13 --script
 """Replay an explicit multi-linker Wasm manifest, checking outputs before timing.
 
 No flag guessing: each case supplies exact per-linker arguments and runtime
