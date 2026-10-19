@@ -6197,6 +6197,7 @@ dependencies = [
  "anyhow",
  "bald-comdat-twins",
  "bald-elf-abi",
+ "bald-elf-arm",
  "bald-elf-s390x",
  "bald-elf-types",
  "bald-i386-tls",

@@ -172,6 +172,10 @@ fn prove(cache: input_cache::CacheRead<'_>, args: &LinkArgs<'_, '_>) -> FastVerd
     }
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Completes the fast-relink inputs with optional map output"
+)]
 pub fn complete(
     cache: input_cache::CacheCommit<'_>,
     plan: Plan,

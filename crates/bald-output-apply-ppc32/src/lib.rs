@@ -199,14 +199,16 @@ pub fn apply_section<'link>(
             // name, a PC-relative word that keeps its two low bits.
             R_PPC_ADDR30 => patch(dst, off, !3, (s + a - p) as u32),
             R_PPC_ADDR24 => {
-                let v = s + a;
+                // ELF32 addresses wrap: the high 32 MiB is reachable by
+                // an absolute branch's sign-extended displacement too.
+                let v = i64::from((s + a) as i32);
                 if !(-BRANCH_RANGE..BRANCH_RANGE).contains(&v) || v & 3 != 0 {
                     return Err(err("is out of range"));
                 }
                 patch(dst, off, 0x03ff_fffc, v as u32);
             }
             R_PPC_ADDR14 | R_PPC_ADDR14_BRTAKEN | R_PPC_ADDR14_BRNTAKEN => {
-                let v = s + a;
+                let v = i64::from((s + a) as i32);
                 if !fits16(v) || v & 3 != 0 {
                     return Err(err("is out of range"));
                 }

@@ -544,7 +544,7 @@ pub fn apply_section<'link>(
                 } else {
                     delta as i64
                 };
-                if !fits(delta, 32) {
+                if !obj.elf32 && !fits(delta.wrapping_add(0x800), 32) {
                     return Err(err("is out of range"));
                 }
                 patch32(dst, off, |w| {

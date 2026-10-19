@@ -115,11 +115,11 @@ pub const fn r_type(rtype: u32) -> u32 {
     rtype & 0xff
 }
 
-/// `R_SPARC_OLO10`'s second addend: the upper 24 bits of the type word,
+/// `R_SPARC_OLO10`'s signed second addend: the upper 24 bits of the type word,
 /// added to the low ten bits of `S + A`.
 #[inline(always)]
-pub const fn type_data(rtype: u32) -> u32 {
-    rtype >> 8
+pub const fn type_data(rtype: u32) -> i32 {
+    (rtype as i32) >> 8
 }
 
 /// A SPARC relocation's name, for diagnostics.

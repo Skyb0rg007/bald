@@ -40,7 +40,7 @@ use bald_elf_types::{
     R_RISCV_TLSDESC_ADD_LO12, R_RISCV_TLSDESC_CALL, R_RISCV_TLSDESC_HI20,
     R_RISCV_TLSDESC_LOAD_LO12, SHF_ALLOC,
 };
-use bald_input_types::{InputSymbolId, ObjectFile, SymbolId};
+use bald_input_types::{InputSymbolId, ObjectFile, SymbolId, SymbolValue};
 use bald_layout_types::{GotEntry, GotTarget};
 use bald_resolve_types::Resolution;
 
@@ -117,6 +117,29 @@ enum TlsDescForm {
 }
 
 const NOP: u32 = 0x0000_0013;
+
+// Keep recovery for unusual record order out of the relocation loop's
+// register allocation. Ordinary ordered sequences use their existing cache.
+#[cold]
+#[inline(never)]
+fn recover_tlsdesc_bases(
+    obj: &ObjectFile<'_>,
+    section: usize,
+    values: &[SymbolValue],
+    bases: &mut FxHashMap<u64, i64>,
+    place: impl Fn(u64) -> i64,
+) -> Result<()> {
+    for rela in obj.relas_for(section)? {
+        if rela.rtype() == R_RISCV_TLSDESC_ADD_LO12
+            && let Some(label) = values
+                .get(rela.sym() as usize)
+                .and_then(|value| value.get())
+        {
+            bases.entry(label).or_insert_with(|| place(rela.r_offset));
+        }
+    }
+    Ok(())
+}
 
 fn read16(b: &[u8], o: usize) -> u32 {
     u16::from_le_bytes([b[o], b[o + 1]]) as u32
@@ -774,7 +797,7 @@ pub fn apply_section<'link, const BE: bool>(
                     .ok_or_else(|| err("has no matching TLSDESC_HI20"))?;
                 let insn = read32(dst, off);
                 let out = match (form, rtype) {
-                    (TlsDescForm::Descriptor(v), R_RISCV_TLSDESC_HI20) => set_hi20(insn, v),
+                    (TlsDescForm::Descriptor(v), R_RISCV_TLSDESC_HI20) => set_hi20(insn, hi20(v)?),
                     (
                         TlsDescForm::Descriptor(v),
                         R_RISCV_TLSDESC_LOAD_LO12 | R_RISCV_TLSDESC_ADD_LO12,
@@ -783,10 +806,26 @@ pub fn apply_section<'link, const BE: bool>(
                     (_, R_RISCV_TLSDESC_HI20 | R_RISCV_TLSDESC_LOAD_LO12) => NOP,
                     (TlsDescForm::InitialExec(slot), R_RISCV_TLSDESC_ADD_LO12) => {
                         initial_exec_base.insert(label, p);
-                        set_hi20(0x0000_0517, slot - p) // auipc a0, %hi
+                        set_hi20(0x0000_0517, hi20(slot - p)?) // auipc a0, %hi
                     }
                     (TlsDescForm::InitialExec(slot), _) => {
-                        let base = initial_exec_base.get(&label).copied().unwrap_or(p - 4);
+                        // ELF does not order relocation records. If the call
+                        // precedes its ADD record, recover the actual ADD site;
+                        // instruction scheduling may put it far before the call.
+                        let base = if let Some(&base) = initial_exec_base.get(&label) {
+                            base
+                        } else {
+                            recover_tlsdesc_bases(
+                                obj,
+                                shndx,
+                                values,
+                                &mut initial_exec_base,
+                                |add| (job.addr + sec_dels.map_or(add, |d| d.remap(add))) as i64,
+                            )?;
+                            *initial_exec_base
+                                .get(&label)
+                                .ok_or_else(|| err("has no matching TLSDESC_ADD_LO12"))?
+                        };
                         // ld a0, %lo(a0) — lw on RV32
                         let load = if layout.arch.is_32bit() {
                             0x0005_2503
@@ -796,6 +835,7 @@ pub fn apply_section<'link, const BE: bool>(
                         set_lo12_i(load, slot - base)
                     }
                     (TlsDescForm::LocalExec(v), R_RISCV_TLSDESC_ADD_LO12) => {
+                        let v = hi20(v)?;
                         if (-2048..2048).contains(&v) {
                             NOP
                         } else {

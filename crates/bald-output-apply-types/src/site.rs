@@ -49,18 +49,24 @@ impl Site<'_, '_> {
         layout.got_slot(self.obj, self.resolution, id, kind)
     }
 
-    /// S, except that a call (`call`) to a preemptible export of the shared
-    /// library being linked goes through its PLT entry, so the loader can
-    /// interpose it.
+    /// Call forms name L: preemptible exports and loader-bound weak calls
+    /// use the allocated PLT entry while address references retain S.
     #[inline]
     pub fn call_symbol(&self, call: bool) -> i64 {
+        if !call {
+            return self.symbol;
+        }
         let sym_idx = SymbolId::from_u32(self.rela.sym()).index();
-        if call
-            && let Some(dynamic) = self.shared_dyn
-            && let Some(index) = sym_idx.checked_sub(self.obj.first_global)
-        {
-            let global = self.resolution.file_globals[self.job.section.file().index()][index];
-            if let Some(address) = dynamic.preemptible_plt(self.layout.outsecs, global) {
+        if let Some(index) = sym_idx.checked_sub(self.obj.first_global) {
+            let global = || self.resolution.file_globals[self.job.section.file().index()][index];
+            if let Some(dynamic) = self.shared_dyn {
+                if let Some(address) = dynamic.preemptible_plt(self.layout.outsecs, global()) {
+                    return address as i64;
+                }
+            } else if self.symbol == 0
+                && let Some(dynamic) = self.layout.dynamic.as_ref()
+                && let Some(address) = dynamic.plt_addr(self.layout.outsecs, global())
+            {
                 return address as i64;
             }
         }

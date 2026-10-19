@@ -18,7 +18,7 @@ use bald_elf_types::STT_GNU_IFUNC;
 use bald_input_types::{InputSymbolId, ObjectFile, SymbolId};
 use bald_layout_types::{GotEntry, GotTarget};
 use bald_output_apply_types::{DynamicLayout, Job, RelocationLayout};
-use bald_reloc_scan::{TlsForm, tls_form};
+use bald_reloc_scan::{GF_BASE_REL, TlsForm, tls_form};
 use bald_resolve_types::{Definition, Resolution};
 
 use crate::{ApplyInput, apply};
@@ -125,7 +125,12 @@ pub fn apply_site(
     let pc_relative_const = rtype == R_390_GOTENT
         && !interposable
         && match definition {
-            Some(Definition::Section(_) | Definition::Common { .. }) => true,
+            Some(Definition::Section(_) | Definition::Common { .. }) => {
+                (!layout.shared && !layout.pie)
+                    || global.is_some_and(|global| {
+                        layout.global_flags[global.index()] & GF_BASE_REL != 0
+                    })
+            }
             Some(_) => false,
             None => obj.symbols.get(sym_idx).is_some_and(|sym| {
                 !sym.is_undef() && !sym.is_abs() && sym.sym_type() != STT_GNU_IFUNC

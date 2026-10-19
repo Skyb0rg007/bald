@@ -372,12 +372,16 @@ pub fn apply_section<'link>(
             }
             // `or`'s 13-bit immediate: the low ten bits of the address, plus
             // the second addend carried in the type word.
-            R_SPARC_OLO10 => patch(
-                dst,
-                off,
-                0x1fff,
-                bits(u64::from(bits(sa, 9, 0) + type_data(word)), 12, 0),
-            ),
+            R_SPARC_OLO10 => {
+                let low = bits(sa, 9, 0);
+                let v = if word == R_SPARC_OLO10 {
+                    low
+                } else {
+                    let v = i64::from(low) + i64::from(type_data(word));
+                    bits(signed(v, 13)? as u64, 12, 0)
+                };
+                patch(dst, off, 0x1fff, v);
+            }
             R_SPARC_HH22 => patch(dst, off, 0x3f_ffff, bits(sa, 63, 42)),
             R_SPARC_HM10 => patch(dst, off, 0x3ff, bits(sa, 41, 32)),
             R_SPARC_PC_HH22 => patch(dst, off, 0x3f_ffff, bits(pc, 63, 42)),

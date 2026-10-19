@@ -347,14 +347,21 @@ fn apply_relocations_arch<
     // Option + flag probe out of the per-relocation PC32/PLT32 arm.
     let shared_dyn = layout.dynamic.as_ref().filter(|dynamic| dynamic.shared);
     // Calls to undefined weak functions route through a PLT entry only in a
-    // dynamic executable, and only code makes calls: decide once per job so
+    // dynamic executable. ARM unwind data can name a personality routine's
+    // PLT too. Decide once per job so
     // the value-0 relocations every debug section is full of never pay the
     // out-of-line routing probe.
     let weak_calls = layout
         .dynamic
         .as_ref()
         .is_some_and(|dynamic| !dynamic.shared)
-        && obj.sections[shndx].sh_flags & bald_elf_types::SHF_EXECINSTR != 0;
+        && obj.sections[shndx].sh_flags
+            & if ARM {
+                bald_elf_types::SHF_ALLOC
+            } else {
+                bald_elf_types::SHF_EXECINSTR
+            }
+            != 0;
     // Only executable inputs can carry a branch instruction field.
     let branch_routes = layout
         .branch_routes

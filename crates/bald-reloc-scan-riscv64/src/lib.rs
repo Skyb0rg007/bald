@@ -17,8 +17,8 @@ use bald_input_types::{FileId, ObjectFile};
 use bald_layout_placement::Placement;
 use bald_layout_types::ImportKind;
 use bald_reloc_scan::{
-    GF_DYNAMIC, GF_INTERPOSABLE, ScanInputs, ScanResult, absolute_global, absolute_pc_error,
-    pic_error,
+    GF_DYNAMIC, GF_INTERPOSABLE, GF_UNDEFINED_WEAK, ScanInputs, ScanResult, absolute_global,
+    absolute_pc_error, pic_error,
 };
 use bald_reloc_scan_loop::demands::Demands;
 use bald_reloc_scan_loop::{EhField, FileCx, RelocScan, Site, scan_eh_frame, scan_file};
@@ -306,13 +306,17 @@ fn check_direct_binding<const PIC: bool>(cx: &FileCx<'_>, rela: &Rela) -> Result
     let si = rela.sym() as usize;
     let (absolute, imported) = if let Some(global) = cx.global(si) {
         let flags = cx.global_flags[global.index()];
-        if PIC && cx.shared && flags & GF_INTERPOSABLE != 0 {
+        if PIC && flags & GF_INTERPOSABLE != 0 && (cx.shared || flags & GF_UNDEFINED_WEAK != 0) {
             return Err(pic_error(
                 rtype_name,
                 cx.obj,
                 rela.rtype(),
                 si,
-                "cannot bind to a preemptible symbol in a shared library",
+                if cx.shared {
+                    "cannot bind to a preemptible symbol in a shared library"
+                } else {
+                    "cannot bind directly to a loader-bound weak symbol in a position-independent output"
+                },
             ));
         }
         (PIC && absolute_global(flags), flags & GF_DYNAMIC != 0)

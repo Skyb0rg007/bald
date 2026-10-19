@@ -31,6 +31,10 @@ pub fn complete_fast_relink(
     )
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Adds an output mode to the shared fast-relink completion inputs"
+)]
 pub fn complete_fast_relink_mode(
     cache: CacheCommit<'_>,
     verdict: FastVerdict,

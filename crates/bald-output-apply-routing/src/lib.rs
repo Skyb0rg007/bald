@@ -53,6 +53,16 @@ pub fn weak_call_plt(
     let call = match layout.arch {
         Arch::X86_64 => rtype == bald_elf_types::R_X86_64_PLT32,
         Arch::X86 => rtype == bald_elf_types::R_386_PLT32,
+        Arch::Arm | Arch::ArmBe => matches!(
+            layout.arm.effective(rtype),
+            bald_elf_arm::R_ARM_CALL
+                | bald_elf_arm::R_ARM_JUMP24
+                | bald_elf_arm::R_ARM_PLT32
+                | bald_elf_arm::R_ARM_THM_CALL
+                | bald_elf_arm::R_ARM_THM_JUMP24
+                | bald_elf_arm::R_ARM_THM_JUMP19
+                | bald_elf_arm::R_ARM_PREL31
+        ),
         Arch::Sh4 | Arch::Sh4Be => bald_output_apply_sh4::is_call(rtype),
         Arch::M68k => bald_output_apply_m68k::is_call(rtype),
         Arch::S390x => rtype == bald_elf_s390x::R_390_PLT32DBL,
