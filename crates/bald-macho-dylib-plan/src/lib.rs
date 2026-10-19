@@ -34,9 +34,17 @@ pub fn plan(
                 true
             }
             std::collections::hash_map::Entry::Occupied(slot) => {
-                // Distinct paths can name the same installed library. Any
-                // explicit needed occurrence must protect the retained copy.
-                uses[*slot.get()].needed |= input_use.needed;
+                // Distinct paths, or one path given twice, can name the same
+                // installed library. As in ld64 and ld64.lld, an option on
+                // any occurrence (`-weak_framework` beside `-framework`,
+                // `-needed-l`, `-reexport-l`, `-upward-l`) applies to the
+                // one load command.
+                let kept = &mut uses[*slot.get()];
+                kept.needed |= input_use.needed;
+                kept.weak |= input_use.weak;
+                kept.reexport |= input_use.reexport;
+                kept.upward |= input_use.upward;
+                kept.autolinked &= input_use.autolinked;
                 false
             }
         }
@@ -203,5 +211,37 @@ pub fn weaken_optional<'a>(
     for (dylib_use, (any, strong)) in uses.iter_mut().zip(imported) {
         dylib_use.optional = !dylib_use.weak && any && !strong;
         dylib_use.weak |= dylib_use.optional;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn options_on_a_repeated_library_apply_to_its_one_load_command() {
+        let dylib = || MachoDylib {
+            install_name: "/S/L/F/Foo.framework/Foo".into(),
+            exports: Vec::new(),
+            weak_exports: Vec::new(),
+            reexported: Vec::new(),
+            compatibility_version: 0x1_0000,
+            current_version: 0x1_0000,
+            own_exports: 0,
+            inlined: Vec::new(),
+        };
+        let weak = DylibUse {
+            weak: true,
+            ..DylibUse::default()
+        };
+        let mut names = NameTable::default();
+        let plan = plan(
+            vec![dylib(), dylib()],
+            &[DylibUse::default(), weak],
+            (&[], &[]),
+            &mut names,
+        );
+        assert_eq!(plan.dylibs.len(), 1);
+        assert!(plan.uses[0].weak);
     }
 }

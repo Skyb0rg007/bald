@@ -264,3 +264,33 @@ fn yaml_and_json_metadata_reject_the_wrong_main_architecture() {
         assert!(parse_tbd_text::<false>(text, Some("arm64"), &|_| false).is_err());
     }
 }
+
+#[test]
+fn v3_reexports_inside_export_entries_are_recorded() {
+    let library = parse("--- !tapi-tbd-v3\narchs: [ arm64 ]\ninstall-name: /usr/lib/libSystem.B.dylib\nexports:\n  - archs: [ arm64 ]\n    re-exports: [ /usr/lib/system/libsystem_c.dylib, /usr/lib/system/libx.dylib ]\n    symbols: [ _own ]\n  - archs: [ x86_64 ]\n    re-exports: [ /wrong ]\n--- !tapi-tbd-v3\narchs: [ arm64 ]\ninstall-name: /usr/lib/system/libsystem_c.dylib\nexports:\n  - archs: [ arm64 ]\n    symbols: [ _printf ]\n...\n").unwrap();
+    assert_eq!(library.reexported, ["/usr/lib/system/libx.dylib"]);
+    assert_eq!(library.inlined.len(), 1);
+    assert!(library.inlined[0].reexported);
+}
+
+#[test]
+fn untagged_v1_stubs_are_recognised_and_strip_objc_underscores() {
+    let text = "---\narchs:           [ arm64 ]\nplatform:        macosx\ninstall-name:    /usr/lib/libv1.dylib\nexports:\n  - archs: [ arm64 ]\n    symbols: [ _f ]\n    objc-classes: [ _Cls ]\n...\n";
+    assert!(bald_macho_dylib::is_tbd(text.as_bytes()));
+    let library = parse(text).unwrap();
+    assert_eq!(library.install_name, "/usr/lib/libv1.dylib");
+    assert!(library.exports.contains(&b"_OBJC_CLASS_$_Cls".to_vec()));
+}
+
+/// LLVM's JSON writer sorts keys, so the version comes last.
+#[test]
+fn json_stubs_with_the_version_last_are_recognised() {
+    let padding = " ".repeat(300);
+    let text = format!(
+        "{{\n  \"main_library\": {{{padding}\n    \"install_names\": [ {{ \"name\": \"/usr/lib/libsorted.dylib\" }} ],\n    \"exported_symbols\": [ {{ \"text\": {{ \"global\": [ \"_f\" ] }} }} ]\n  }},\n  \"tapi_tbd_version\": 5\n}}\n"
+    );
+    assert!(bald_macho_dylib::is_tbd(text.as_bytes()));
+    let library = parse(&text).unwrap();
+    assert_eq!(library.install_name, "/usr/lib/libsorted.dylib");
+    assert_eq!(library.exports, [b"_f".to_vec()]);
+}

@@ -126,7 +126,8 @@ pub fn build(
         let record = match import_record_index.entry(key) {
             Entry::Occupied(entry) => *entry.get(),
             Entry::Vacant(entry) => {
-                let import_limit = if arm64e { 1 << 16 } else { 1 << 24 };
+                // Both formats' bind records have a 24-bit ordinal.
+                let import_limit = 1 << 24;
                 if import_records.len() >= import_limit {
                     return Err(unsupported(format!(
                         "more than {import_limit} chained imports exceed the pointer format's limit"

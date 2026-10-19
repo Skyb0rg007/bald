@@ -51,6 +51,18 @@ fn cputype_name(ct: i32) -> String {
 /// and x86_64h assumes instructions the baseline target may not have. Any
 /// other matching slice is taken only if the baseline one is absent.
 pub fn fat_slice<'a>(name: &str, data: &'a [u8], cputype: i32) -> Result<&'a [u8]> {
+    fat_slice_for(name, data, cputype, None)
+}
+
+/// `fat_slice`, preferring the `cpusubtype` slice over the baseline one when
+/// the link targets a non-baseline ABI: an arm64e link takes an archive's
+/// arm64e objects, falling back to arm64 only if the file has none.
+pub fn fat_slice_for<'a>(
+    name: &str,
+    data: &'a [u8],
+    cputype: i32,
+    cpusubtype: Option<i32>,
+) -> Result<&'a [u8]> {
     let is64 = match be32(data, 0)? {
         FAT_MAGIC => false,
         FAT_MAGIC_64 => true,
@@ -67,10 +79,11 @@ pub fn fat_slice<'a>(name: &str, data: &'a [u8], cputype: i32) -> Result<&'a [u8
     let index_end = 8 + nfat * esize;
     data.get(..index_end)
         .with_context(|| format!("{name}: truncated universal architecture table"))?;
-    let want_sub = match cputype {
-        CPU_TYPE_ARM64 => CPU_SUBTYPE_ARM64_ALL,
-        CPU_TYPE_X86_64 => CPU_SUBTYPE_X86_64_ALL,
-        _ => 0,
+    let want_sub = match (cpusubtype, cputype) {
+        (Some(sub), _) => sub & !CPU_SUBTYPE_MASK,
+        (None, CPU_TYPE_ARM64) => CPU_SUBTYPE_ARM64_ALL,
+        (None, CPU_TYPE_X86_64) => CPU_SUBTYPE_X86_64_ALL,
+        (None, _) => 0,
     };
     let mut present: Vec<String> = Vec::new();
     let mut fallback: Option<&'a [u8]> = None;
@@ -186,6 +199,23 @@ mod fat_tests {
             ],
         );
         assert_eq!(fat_slice("u", &f, CPU_TYPE_X86_64).unwrap(), b"base");
+    }
+
+    #[test]
+    fn a_non_baseline_target_prefers_its_own_slice() {
+        let pac = (CPU_TYPE_ARM64, CPU_SUBTYPE_ARM64E, &b"pac"[..]);
+        let base = (CPU_TYPE_ARM64, CPU_SUBTYPE_ARM64_ALL, &b"base"[..]);
+        let both = fat(false, &[base, pac]);
+        let arm64e = Some(CPU_SUBTYPE_ARM64E);
+        assert_eq!(
+            fat_slice_for("u", &both, CPU_TYPE_ARM64, arm64e).unwrap(),
+            b"pac"
+        );
+        let only_base = fat(false, &[base]);
+        assert_eq!(
+            fat_slice_for("u", &only_base, CPU_TYPE_ARM64, arm64e).unwrap(),
+            b"base"
+        );
     }
 
     #[test]

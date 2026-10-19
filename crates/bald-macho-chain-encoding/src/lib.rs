@@ -18,7 +18,8 @@ pub const DYLD_CHAINED_PTR_64_OFFSET: u16 = 6;
 /// AUTHENTICATION metadata and `next` is one bit narrower. What ld64 emits
 /// for `-arch arm64e`, and what dyld requires there — an arm64e image cannot
 /// use the plain 64-bit format, because there would be nowhere to put the key
-/// and discriminator a PAC-signed pointer needs.
+/// and discriminator a PAC-signed pointer needs. Format 12 is dyld's
+/// `DYLD_CHAINED_PTR_ARM64E_USERLAND24`, whose binds carry a 24-bit ordinal.
 pub const DYLD_CHAINED_PTR_ARM64E_USERLAND: u16 = 12;
 /// `dyld_chained_import`: ordinal + weak flag + name offset, packed in 32 bits.
 pub const DYLD_CHAINED_IMPORT: u32 = 1;
@@ -186,7 +187,7 @@ pub fn pack_arm64e(
         }
         (PreparedFixupKind::Bind { record, addend }, None) => {
             let a = addend.cast_unsigned() & 0x7_FFFF;
-            (u64::from(record.raw()) & 0xFFFF) | (a << 32) | tail
+            (u64::from(record.raw()) & 0xFF_FFFF) | (a << 32) | tail
         }
         // 32 bits of target and no top byte: dyld signs the pointer, and
         // the signature takes the bits a tag would.
@@ -201,7 +202,7 @@ pub fn pack_arm64e(
         // An authenticated bind has no addend field: the space is the
         // discriminator. dyld signs whatever the symbol resolves to.
         (PreparedFixupKind::Bind { record, .. }, Some(au)) => {
-            u64::from(record.raw()) | auth_bits(au) | tail
+            (u64::from(record.raw()) & 0xFF_FFFF) | auth_bits(au) | tail
         }
     })
 }
@@ -263,6 +264,17 @@ mod tests {
         assert_eq!(ordinal8_bits(DylibOrdinal::from_raw(-15)), 0xf1);
         assert_eq!(ordinal16_bits(DylibOrdinal::from_raw(-1)), 0xffff);
         assert_eq!(ordinal16_bits(DylibOrdinal::from_raw(-15)), 0xfff1);
+    }
+
+    #[test]
+    fn arm64e_binds_carry_a_24_bit_ordinal() {
+        let bind = PreparedFixupKind::Bind {
+            record: ImportRecordId::new(0x12_3456),
+            addend: 0,
+        };
+        let auth = Some(Auth::default());
+        assert_eq!(pack_arm64e(bind, None, 0).unwrap() & 0xFFFF_FFFF, 0x12_3456);
+        assert_eq!(pack_arm64e(bind, auth, 0).unwrap() & 0xFFFF_FFFF, 0x12_3456);
     }
 
     #[test]

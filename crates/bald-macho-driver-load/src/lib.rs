@@ -8,7 +8,7 @@ use bald_macho_core::Arch;
 use bald_macho_driver_archive::{extract_archive_members_cached, load_archive};
 use bald_macho_driver_lto::run_lto;
 use bald_macho_driver_paths::{Search, find_framework, find_lib, macho_target_cputype};
-use bald_macho_fat::{fat_slice, is_fat};
+use bald_macho_fat::{fat_slice_for, is_fat};
 use bald_macho_input as macho_input;
 use bald_macho_load_types::{
     ArchiveMember, DylibKind, LoadRequest, LoadedInput, LoadedInputs, LoadedState,
@@ -24,13 +24,9 @@ pub fn load<'link>(
     phase: &mut dyn FnMut(&str),
 ) -> Result<LoadedInputs<'link>> {
     let paths = resolve_input_paths(input_context, &request)?;
-    let target_cputype = macho_target_cputype(request.options.arch.as_deref(), &paths);
-    let loaded = load_resolved_inputs(
-        input_context,
-        &paths,
-        target_cputype,
-        request.options.objc_load,
-    )?;
+    let target = macho_target_cputype(request.options.arch.as_deref(), &paths);
+    let target_cputype = target.0;
+    let loaded = load_resolved_inputs(input_context, &paths, target, request.options.objc_load)?;
     let mut duplicate_archives = Vec::new();
     if request.options.warn_duplicate_libraries {
         let mut seen = FxHashSet::default();
@@ -60,7 +56,7 @@ pub fn load<'link>(
     );
 
     let missing_autolinks =
-        add_autolinked_libraries(input_context, &mut state, &request, target_cputype)?;
+        add_autolinked_libraries(input_context, &mut state, &request, &paths, target)?;
     // Apple ld orders auto-linked dylibs by path, after the explicit ones;
     // imports bind to the first that exports them.
     state.dylibs[explicit_dylibs..].sort_by(|a, b| a.0.cmp(&b.0));
@@ -218,20 +214,13 @@ fn resolve_input_paths(
 fn load_resolved_inputs<'link>(
     input_context: &InputContext<'link>,
     paths: &[(PathBuf, bool, bool)],
-    target_cputype: i32,
+    target: (i32, Option<i32>),
     objc_load: bool,
 ) -> Result<Vec<LoadedInput<'link>>> {
     // Collection remains ordered: first definition wins and section layout
     // follows command-line order even though parsing happens in parallel.
     par_collect_ok(paths.par_iter().map(|(path, whole, weak)| {
-        load_resolved_input(
-            input_context,
-            path,
-            *whole,
-            *weak,
-            target_cputype,
-            objc_load,
-        )
+        load_resolved_input(input_context, path, *whole, *weak, target, objc_load)
     }))
 }
 
@@ -240,12 +229,17 @@ fn load_resolved_input<'link>(
     path: &Path,
     whole_archive: bool,
     weak: bool,
-    target_cputype: i32,
+    (target_cputype, target_subtype): (i32, Option<i32>),
     objc_load: bool,
 ) -> Result<LoadedInput<'link>> {
     let data = mmap_input_meta(input_context, path)?.0;
     let data = if is_fat(data) {
-        fat_slice(&path.display().to_string(), data, target_cputype)?
+        fat_slice_for(
+            &path.display().to_string(),
+            data,
+            target_cputype,
+            target_subtype,
+        )?
     } else {
         data
     };
@@ -334,12 +328,14 @@ fn add_autolinked_libraries<'link>(
     input_context: &InputContext<'link>,
     state: &mut LoadedState<'link>,
     request: &LoadRequest<'_, '_>,
-    target_cputype: i32,
+    paths: &[(PathBuf, bool, bool)],
+    target: (i32, Option<i32>),
 ) -> Result<Vec<String>> {
-    let mut seen: FxHashSet<String> = state
-        .dylibs
-        .iter()
-        .map(|(path, _, _, _)| path.display().to_string())
+    // Every command-line input, archives too: as in ld64, a library already
+    // loaded is not loaded again, which for one loaded whole (as
+    // `-force_load_swift_libs` loads `-lswift*`) would define it all twice.
+    let mut seen: FxHashSet<String> = (paths.iter())
+        .map(|(path, _, _)| path.display().to_string())
         .collect();
     let options = |objects: &[macho_input::MachoObject<'link>],
                    members: &[ArchiveMember<'link>]| {
@@ -394,7 +390,7 @@ fn add_autolinked_libraries<'link>(
                 &path,
                 whole,
                 false,
-                target_cputype,
+                target,
                 request.options.objc_load,
             )?;
             add_loaded_input(state, loaded);

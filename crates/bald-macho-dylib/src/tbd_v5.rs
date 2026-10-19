@@ -4,11 +4,11 @@ use serde_json::Value;
 
 use crate::{Inlined, MachoDylib, parse_dotted};
 
-/// Does this text open a version 5 (JSON) stub?
+/// Is this a version 5 (JSON) stub? The version key may come anywhere:
+/// LLVM's writer sorts the keys, which puts it after the whole library.
 pub(crate) fn is_json_tbd(data: &[u8]) -> bool {
     let data = data.trim_ascii_start();
-    let head = &data[..data.len().min(256)];
-    head.starts_with(b"{") && memchr::memmem::find(head, b"\"tapi_tbd_version\"").is_some()
+    data.starts_with(b"{") && memchr::memmem::find(data, b"\"tapi_tbd_version\"").is_some()
 }
 
 /// Entries in a library array.

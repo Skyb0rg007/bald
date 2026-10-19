@@ -314,7 +314,7 @@ fn build_mach_header(
         OutputMode::StaticExecutable => (MH_EXECUTE, MH_NOUNDEFS | tlv_flag, adjust(13)?),
     };
     let ncmds = ncmds
-        .checked_add_signed(header.options.command_count_change(dylib))
+        .checked_add_signed(header.options.command_count_change(header.mode))
         .context("Mach-O load-command count exceeds u32")?;
 
     Ok(MachHeader64 {

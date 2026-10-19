@@ -108,8 +108,9 @@ impl Search<'_> {
     }
 }
 
-/// Resolve `-l<name>`: in each directory, a dylib (or its stub), then an
-/// archive, or with `-search_dylibs_first` every directory's dylib first.
+/// Resolve `-l<name>`: in each directory, a dylib (or its stub, or a dylib
+/// named `.so`, which ld64 and ld64.lld also take), then an archive, or with
+/// `-search_dylibs_first` every directory's dylib first.
 pub fn find_lib(
     input_context: &InputContext<'_>,
     name: &str,
@@ -118,9 +119,9 @@ pub fn find_lib(
 ) -> Option<PathBuf> {
     let dirs = search.dirs(lib_dirs, ["usr/lib", "usr/local/lib"]);
     let passes: &[&[&str]] = if search.dylibs_first {
-        &[&["dylib", "tbd"], &["a"]]
+        &[&["dylib", "tbd", "so"], &["a"]]
     } else {
-        &[&["dylib", "tbd", "a"]]
+        &[&["dylib", "tbd", "so", "a"]]
     };
     for extensions in passes {
         for dir in &dirs {
@@ -183,19 +184,25 @@ fn search_dirs(syslibroot: &Option<PathBuf>, dirs: &[PathBuf]) -> Vec<PathBuf> {
     out
 }
 
-/// The cputype whose slice we want out of any universal input.
+/// The cputype whose slice we want out of any universal input, and the
+/// subtype to prefer over its baseline (arm64e, x86_64h), if any.
 ///
 /// Only ever consulted for universal files: a thin input carries its own
 /// cputype, and the link's target still comes from the objects.
-pub fn macho_target_cputype(requested_arch: Option<&str>, paths: &[(PathBuf, bool, bool)]) -> i32 {
+pub fn macho_target_cputype(
+    requested_arch: Option<&str>,
+    paths: &[(PathBuf, bool, bool)],
+) -> (i32, Option<i32>) {
     const HOST: i32 = if cfg!(target_arch = "aarch64") {
         macho::CPU_TYPE_ARM64
     } else {
         macho::CPU_TYPE_X86_64
     };
     match requested_arch {
-        Some("arm64" | "arm64e") => return macho::CPU_TYPE_ARM64,
-        Some("x86_64" | "x86_64h") => return macho::CPU_TYPE_X86_64,
+        Some("arm64") => return (macho::CPU_TYPE_ARM64, None),
+        Some("arm64e") => return (macho::CPU_TYPE_ARM64, Some(macho::CPU_SUBTYPE_ARM64E)),
+        Some("x86_64") => return (macho::CPU_TYPE_X86_64, None),
+        Some("x86_64h") => return (macho::CPU_TYPE_X86_64, Some(X86_64_H)),
         // An -arch we do not model says nothing useful; keep looking.
         _ => {}
     }
@@ -216,15 +223,28 @@ pub fn macho_target_cputype(requested_arch: Option<&str>, paths: &[(PathBuf, boo
         let Some(file_type) = bald_binary_read::read_u32_le(&hdr, 12) else {
             continue;
         };
-        let Some(cputype) = bald_binary_read::read_u32_le(&hdr, 4) else {
+        let (Some(cputype), Some(subtype)) = (
+            bald_binary_read::read_u32_le(&hdr, 4),
+            bald_binary_read::read_u32_le(&hdr, 8),
+        ) else {
             continue;
         };
         if bald_macho_read::is_macho(&hdr) && file_type == macho::MH_OBJECT {
             let ct = cputype as i32;
+            // The capability bits are not part of the subtype's identity.
+            let sub = subtype as i32 & 0x00ff_ffff;
+            let preferred = matches!(
+                (ct, sub),
+                (macho::CPU_TYPE_ARM64, macho::CPU_SUBTYPE_ARM64E)
+                    | (macho::CPU_TYPE_X86_64, X86_64_H)
+            );
             if Arch::from_cputype(ct).is_some() {
-                return ct;
+                return (ct, preferred.then_some(sub));
             }
         }
     }
-    HOST
+    (HOST, None)
 }
+
+/// `CPU_SUBTYPE_X86_64_H`, the Haswell subtype.
+const X86_64_H: i32 = 8;

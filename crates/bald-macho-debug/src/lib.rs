@@ -221,8 +221,8 @@ fn skip_form(p: &mut Cur, form: u64) -> Option<()> {
         0x08 => return p.cstr().map(|_| ()), // string
         0x09 => p.uleb()? as usize,          // block
         0x0a => p.u8()? as usize,            // block1
-        0x03 => 2,                           // block2
-        0x04 => 4,                           // block4
+        0x03 => p.u16()? as usize,           // block2: a u16 length, then the bytes
+        0x04 => p.u32()? as usize,           // block4: a u32 length, then the bytes
         0x0c => 1,                           // flag
         0x19 => 0,                           // flag_present
         0x0d => return p.sleb().map(|_| ()), // sdata
@@ -307,6 +307,19 @@ mod leb_tests {
         let mut signed = [0x80; 10];
         signed[9] = 0x01;
         assert_eq!(Cur::new(&signed).sleb(), None);
+    }
+
+    #[test]
+    fn sized_blocks_skip_their_contents() {
+        // block2: length 3, three bytes, then the next value.
+        let block2 = [3, 0, 0xaa, 0xbb, 0xcc, 0x42];
+        let mut p = Cur::new(&block2);
+        super::skip_form(&mut p, 0x03).unwrap();
+        assert_eq!(p.u8(), Some(0x42));
+        let block4 = [2, 0, 0, 0, 0xaa, 0xbb, 0x42];
+        let mut p = Cur::new(&block4);
+        super::skip_form(&mut p, 0x04).unwrap();
+        assert_eq!(p.u8(), Some(0x42));
     }
 }
 

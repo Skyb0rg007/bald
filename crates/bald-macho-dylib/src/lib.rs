@@ -330,11 +330,12 @@ fn decode_export_trie(blob: &[u8]) -> Result<TrieNames> {
 
 /// Does this file look like a TAPI text stub (.tbd)?
 pub fn is_tbd(data: &[u8]) -> bool {
-    let head = &data[..data.len().min(64)];
-    let Ok(s) = std::str::from_utf8(head) else {
-        return false;
-    };
-    s.trim_start().starts_with("--- !tapi-tbd") || tbd_v5::is_json_tbd(data)
+    // Bytes, not text: 64 bytes may end inside a UTF-8 sequence. TAPI v1
+    // opens with a bare `---`; the later YAML versions name their tag.
+    let head = data[..data.len().min(64)].trim_ascii_start();
+    head.starts_with(b"--- !tapi-tbd")
+        || (head.starts_with(b"---") && memchr::memmem::find(head, b"\narchs:").is_some())
+        || tbd_v5::is_json_tbd(data)
 }
 
 pub fn parse_tbd_bytes(
@@ -343,17 +344,17 @@ pub fn parse_tbd_bytes(
     arch: Option<&str>,
     keep: &dyn Fn(&[u8]) -> bool,
 ) -> bald_error::Result<MachoDylib> {
-    parse_tbd_bytes_impl(path, data, arch, keep).with_kind(ErrorKind::MalformedInput)
+    parse_tbd_bytes_impl::<true>(path, data, arch, keep).with_kind(ErrorKind::MalformedInput)
 }
 
-fn parse_tbd_bytes_impl(
+fn parse_tbd_bytes_impl<const EXPORTS: bool>(
     path: &Path,
     data: &[u8],
     arch: Option<&str>,
     keep: &dyn Fn(&[u8]) -> bool,
 ) -> Result<MachoDylib> {
     let text = std::str::from_utf8(data).with_context(|| format!("reading {}", path.display()))?;
-    parse_tbd_text_impl::<true>(text, arch, keep)
+    parse_tbd_text_impl::<EXPORTS>(text, arch, keep)
         .with_context(|| format!("{}: cannot parse text stub", path.display()))
 }
 
@@ -362,17 +363,7 @@ pub fn parse_tbd_metadata_bytes(
     data: &[u8],
     arch: Option<&str>,
 ) -> bald_error::Result<MachoDylib> {
-    parse_tbd_metadata_bytes_impl(path, data, arch).with_kind(ErrorKind::MalformedInput)
-}
-
-fn parse_tbd_metadata_bytes_impl(
-    path: &Path,
-    data: &[u8],
-    arch: Option<&str>,
-) -> Result<MachoDylib> {
-    let text = std::str::from_utf8(data).with_context(|| format!("reading {}", path.display()))?;
-    parse_tbd_text_impl::<false>(text, arch, &|_| false)
-        .with_context(|| format!("{}: cannot parse text stub", path.display()))
+    parse_tbd_bytes_impl::<false>(path, data, arch, &|_| false).with_kind(ErrorKind::MalformedInput)
 }
 
 fn tbd_unquote(value: &str) -> &str {
@@ -619,9 +610,9 @@ fn parse_tbd_text_impl<const EXPORTS: bool>(
             doc_index += 1;
             document_live = true;
             entry_live = true;
-            tbd_version = 4;
-            // `--- !tapi-tbd-v2` / `-v3`; a bare `--- !tapi-tbd` carries its
-            // version in the `tbd-version:` key below.
+            // An untagged `---` is TAPI v1. `--- !tapi-tbd-v2` / `-v3` name
+            // theirs; a bare `--- !tapi-tbd` has it in `tbd-version:` below.
+            tbd_version = if line.contains("!tapi-tbd") { 4 } else { 1 };
             if let Some(v) = line.split("!tapi-tbd-v").nth(1)
                 && let Ok(n) = v.trim().parse::<u32>()
             {
@@ -710,6 +701,11 @@ fn parse_tbd_text_impl<const EXPORTS: bool>(
         };
         match key.trim() {
             "targets" | "archs" => entry_live = arch_matches(value),
+            // TAPI v1-v3 list re-exported libraries inside the exports
+            // entries; v4 moved them to `reexported-libraries`.
+            "re-exports" if document_live && entry_live => {
+                reexported.extend(tbd_list(value).map(str::to_string))
+            }
             "weak-symbols" | "weak-def-symbols" if document_live && entry_live => {
                 for name in tbd_list(value) {
                     weak_exports.push(name.as_bytes().to_vec());

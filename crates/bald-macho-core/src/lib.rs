@@ -273,14 +273,15 @@ pub struct HeaderOptions {
 
 impl HeaderOptions {
     /// Load commands these add to the fixed set, less those they remove.
-    pub fn command_count_change(&self, dylib: bool) -> i32 {
-        i32::from(dylib && self.umbrella.is_some())
+    pub fn command_count_change(&self, mode: OutputMode) -> i32 {
+        i32::from(matches!(mode, OutputMode::Dylib) && self.umbrella.is_some())
             + i32::try_from(self.string_commands.len()).unwrap_or(i32::MAX)
             - i32::from(self.no_data_in_code)
             - i32::from(self.no_uuid)
             - i32::from(self.no_function_starts)
             - i32::from(self.no_code_signature)
-            - i32::from(!dylib && self.pagezero_size == Some(0))
+            // Only an executable has a __PAGEZERO to drop; a bundle never had one.
+            - i32::from(!mode.is_dylib_like() && self.pagezero_size == Some(0))
     }
 
     /// Whether a later link may patch the image: not when these options
