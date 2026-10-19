@@ -1,10 +1,12 @@
 //! Like wasm-ld, the type section holds only the types the output uses.
+#![forbid(unsafe_code)]
 
 use bald_wasm_object::object::{Import, Object, Stub};
 
 /// The type indices that the output's function, import and tag sections
 /// and its code name, before they are renumbered.
 pub struct Uses<'r, 'a> {
+    pub opts: &'r bald_wasm_options::Options,
     pub objects: &'r [Object<'a>],
     pub active: &'r [bool],
     pub functions: &'r [(usize, usize)],
@@ -33,6 +35,7 @@ pub struct Uses<'r, 'a> {
 /// their types and code refer to type indices that are not relocated.
 pub fn retain(uses: Uses<'_, '_>) {
     let Uses {
+        opts,
         objects,
         active,
         functions,
@@ -83,6 +86,23 @@ pub fn retain(uses: Uses<'_, '_>) {
         used.dedup();
         for &index in &used {
             add(&mut new, &mut order, type_maps[oi][index]);
+        }
+    }
+    // Retained custom metadata can name otherwise unused types too. Its
+    // relocation must never receive the sentinel for a collected type.
+    for (oi, object) in objects
+        .iter()
+        .enumerate()
+        .filter(|(oi, o)| active[*oi] && o.custom_type_relocs)
+    {
+        for custom in object
+            .custom
+            .iter()
+            .filter(|c| !c.chunk.discarded && opts.keep_custom(&c.name))
+        {
+            object.relocs(&custom.chunk).each_of_kind(6, |index| {
+                add(&mut new, &mut order, type_maps[oi][index as usize]);
+            });
         }
     }
     for &(_, ty) in imports.iter().chain(tag_imports.iter()) {

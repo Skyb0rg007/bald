@@ -201,6 +201,8 @@ pub struct Object<'a> {
     pub code: Vec<Chunk<'a>>,
     /// A function-index relocation follows a ref.func opcode in code.
     pub code_ref_funcs: bool,
+    /// A custom-section relocation names a type, which type pruning must keep.
+    pub custom_type_relocs: bool,
     pub data: Vec<Chunk<'a>>,
     pub data_passive: Vec<bool>,
     pub runtime_data_segments: Vec<bool>,
@@ -292,6 +294,11 @@ impl<'a> Object<'a> {
                                 marks[si as usize] = true;
                             }
                         }
+                    }
+                }
+                for reference in self.global_refs.iter().flatten().filter(|r| r.kind == 0) {
+                    if let Ok(si) = self.initializer_symbol(reference) {
+                        marks[si] = true;
                     }
                 }
                 marks

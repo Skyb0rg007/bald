@@ -362,6 +362,7 @@ fn link_impl<'a>(
         libraries,
         live_code,
         live_data,
+        live_globals: &live_globals,
         live_symbols,
         memory64,
         objects,

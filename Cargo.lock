@@ -10608,6 +10608,7 @@ dependencies = [
  "bald-wasm-segments",
  "bald-wasm-shared",
  "bald-wasm-types",
+ "bald-wasm-used-types",
  "hashbrown 0.15.5",
  "rayon",
 ]
@@ -11320,6 +11321,15 @@ dependencies = [
  "bald-wasm-type-check",
  "bald-wasm-value-types",
  "hashbrown 0.15.5",
+]
+
+[[package]]
+name = "bald-wasm-used-types"
+version = "0.1.0"
+dependencies = [
+ "bald-wasm-object",
+ "bald-wasm-options",
+ "bald-wasm-types",
 ]
 
 [[package]]

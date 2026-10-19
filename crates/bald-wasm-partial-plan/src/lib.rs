@@ -225,14 +225,13 @@ pub fn plan<'view, 'a>(
             import.ty =
                 bald_wasm_value_types::remap_value(global_type(object, s), &type_maps[r.0])?;
         }
-        let key = (s.kind, import.module, import.name);
-        let (index, ty) = *import_ids.entry(key).or_insert_with(|| {
+        let key = (s.kind, import.module, import.name, import.ty);
+        let index = *import_ids.entry(key).or_insert_with(|| {
             let index = counts[s.kind as usize];
             counts[s.kind as usize] += 1;
             imports.push((s.kind, import.clone()));
-            (index, import.ty)
+            index
         });
-        ensure!(ty == import.ty, "import type mismatch for {}", s.name);
         values.insert(r, index);
     }
     // GOT accesses have function/data symbols, rather than global symbols, in

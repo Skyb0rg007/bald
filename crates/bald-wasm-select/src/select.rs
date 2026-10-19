@@ -582,6 +582,12 @@ pub fn make_signature_stub<'a>(
     storage: &'a bald_input_storage::LinkStorage,
 ) -> Result<()> {
     let object = &mut objects[oi];
+    let old_index = object.symbols[si].index;
+    let initializer = object.global_refs.iter().flatten().any(|reference| {
+        reference.kind == 0
+            && reference.index == old_index
+            && object.initializer_symbol(reference).ok() == Some(si)
+    });
     object.initializer_symbols.take();
     let symbol = &mut object.symbols[si];
     let ty = if (symbol.index as usize) < object.imports.len() {
@@ -590,6 +596,13 @@ pub fn make_signature_stub<'a>(
         object.functions[symbol.index as usize - object.imports.len()]
     };
     symbol.index = (object.imports.len() + object.code.len()).try_into()?;
+    if initializer {
+        for reference in object.global_refs.iter_mut().flatten() {
+            if reference.kind == 0 && reference.index == old_index {
+                reference.index = symbol.index;
+            }
+        }
+    }
     symbol.flags = (symbol.flags & !(0x10 | 0x20 | 3)) | 2 | 4;
     symbol.name = storage.retain(format!("signature_mismatch:{}", symbol.name));
     object.functions.push(ty);

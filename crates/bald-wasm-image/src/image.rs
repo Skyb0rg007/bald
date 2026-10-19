@@ -111,7 +111,8 @@ pub fn image(input: Image<'_, '_>) -> Result<Linked> {
             .collect();
         ensure!(missing.is_empty(), "{}", missing.join("\n"));
     }
-    crate::used_types::retain(crate::used_types::Uses {
+    bald_wasm_used_types::retain(bald_wasm_used_types::Uses {
+        opts,
         objects,
         active: &active,
         functions: &functions,
@@ -401,6 +402,10 @@ pub fn image(input: Image<'_, '_>) -> Result<Linked> {
             }
             for rel in objects[oi].relocs(&objects[oi].data[di]) {
                 if matches!(rel.kind, 2 | 5 | 16 | 19) {
+                    ensure!(
+                        rel.width() == if memory64 { 8 } else { 4 },
+                        "dynamic data relocation width does not match memory width"
+                    );
                     tls_stores.push((
                         data_addrs[oi][di].expect("missing data address") - tls_base
                             + rel.offset as u64,

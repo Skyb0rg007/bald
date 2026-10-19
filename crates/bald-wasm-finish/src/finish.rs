@@ -274,7 +274,7 @@ pub fn finish(input: Finish<'_, '_>) -> Result<Linked> {
                     let template =
                         segment.is_some_and(|o| opts.cooperative_threading && o.runtime.tls);
                     let (index, offset) = if opts.pic() && !opts.shared_memory && !template {
-                        ((data_end != 0).then_some(0), value)
+                        ((data_end != 0).then_some(passive_data.len() as u32), value)
                     } else {
                         (
                             segment.and_then(|o| o.runtime.index),

@@ -9,6 +9,7 @@ pub fn parse_relocations(
     strip_debug: bool,
 ) -> Result<()> {
     object.code_ref_funcs = false;
+    object.custom_type_relocs = false;
     if strip_debug {
         discarded::filter(object, sections.len(), &mut relocations);
     }
@@ -101,6 +102,7 @@ fn decode_relocations<R: relocations::Representation>(
             };
             if kind == 6 {
                 ensure!(index < o.type_info.len(), "invalid relocation type index");
+                o.custom_type_relocs |= section == 0;
             } else {
                 let sym = o
                     .symbols

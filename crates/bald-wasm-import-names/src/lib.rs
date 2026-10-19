@@ -1,6 +1,5 @@
 #![forbid(unsafe_code)]
-//! Checks on the undefined functions a final Wasm link imports: the one
-//! import module and name each takes, and conflicting call signatures.
+//! Check the kind and import spelling of unresolved symbols, and function ABIs.
 use anyhow::{Result, ensure};
 use bald_input_archive::display_name as member;
 use bald_wasm_definitions::definitions::Definitions;
@@ -8,28 +7,38 @@ use bald_wasm_object::object::Object;
 use bald_wasm_resolution::link::{same_function_type, signature_mismatch};
 use hashbrown::{HashMap, HashSet};
 
-/// The import module and explicit import name of each undefined function,
-/// with the input of its first reference.
-pub type FunctionImportNames<'a> = HashMap<&'a str, (&'a str, Option<&'a str>, usize)>;
+/// Kind, import module, explicit import name and first referring input.
+pub type ImportNames<'a> = HashMap<&'a str, (u8, &'a str, Option<&'a str>, usize)>;
 
-/// Like wasm-ld, every reference to a function shares its one import: an
+/// Like wasm-ld, every reference to a symbol shares its one import: an
 /// explicit import name or module must agree with the references before it,
 /// and a reference without an explicit name takes the one given elsewhere.
-pub fn function_import_names<'a>(
+pub fn import_names<'a>(
     objects: &[Object<'a>],
     active: &[bool],
     defs: &Definitions<'a>,
-) -> Result<FunctionImportNames<'a>> {
-    let mut names = FunctionImportNames::new();
+) -> Result<ImportNames<'a>> {
+    let mut names = ImportNames::new();
     for (oi, o) in objects.iter().enumerate().filter(|&(oi, _)| active[oi]) {
         for s in &o.symbols {
-            if s.kind != 0 || !s.undefined() || s.local() || defs.contains_key(s.name) {
+            if !s.undefined() || s.local() || defs.contains_key(s.name) {
                 continue;
             }
-            let import = &o.imports[s.index as usize];
-            let name = (s.flags & 0x40 != 0).then_some(import.name);
-            let (module, first_name, first) =
-                names.entry(s.name).or_insert((import.module, name, oi));
+            let imports: &[_] = match s.kind {
+                0 => &o.imports,
+                2 => &o.globals,
+                4 => &o.tag_imports,
+                5 => &o.tables,
+                _ => &[],
+            };
+            let import = imports.get(s.index as usize);
+            let import_module = import.map_or("", |i| i.module);
+            let name = import.filter(|_| s.flags & 0x40 != 0).map(|i| i.name);
+            let (kind, module, first_name, first) =
+                names
+                    .entry(s.name)
+                    .or_insert((s.kind, import_module, name, oi));
+            ensure!(*kind == s.kind, "symbol kind mismatch for {}", s.name);
             if let Some(name) = name {
                 let existing = *first_name.get_or_insert(name);
                 ensure!(
@@ -42,17 +51,76 @@ pub fn function_import_names<'a>(
                 );
             }
             ensure!(
-                *module == import.module,
+                *module == import_module,
                 "import module mismatch for symbol: {}\n>>> defined as {module} in {}\n\
                  >>> defined as {} in {}",
                 s.name,
                 member(&objects[*first].name),
-                import.module,
+                import_module,
                 member(&o.name)
             );
         }
     }
     Ok(names)
+}
+
+/// Cooperative TLS entry points have an ABI even when an input defines them.
+pub fn check_tls_signature(
+    objects: &[Object<'_>],
+    r: (usize, usize),
+    memory64: bool,
+    name: &str,
+) -> Result<()> {
+    let pointer = if memory64 { 0x7e } else { 0x7f };
+    let ty = objects[r.0]
+        .type_info
+        .function(bald_wasm_resolution::link::function_type_index(objects, r)?)?;
+    let set = name == "__wasm_set_tls_base";
+    let pointers = [pointer];
+    let params = if set { &pointers[..] } else { &[][..] };
+    let results = if set { &[][..] } else { &pointers[..] };
+    ensure!(
+        ty.params() == params && ty.results() == results,
+        "function signature mismatch: {name}\n>>> defined as {} in <internal>\n>>> defined as {} in {}",
+        if set {
+            format!("({}) -> void", if memory64 { "i64" } else { "i32" })
+        } else {
+            format!("() -> {}", if memory64 { "i64" } else { "i32" })
+        },
+        bald_wasm_resolution::link::signature_text(objects, r)?,
+        member(&objects[r.0].name)
+    );
+    Ok(())
+}
+
+/// Function-index uses in live initializers cannot be served by GOT.func alone.
+pub fn initializer_functions(
+    objects: &[Object<'_>],
+    active: &[bool],
+    globals: &std::collections::BTreeSet<(usize, usize)>,
+    resolve: impl Fn((usize, usize)) -> (usize, usize),
+    functions: &mut HashSet<(usize, usize)>,
+) {
+    for &(oi, gi) in globals {
+        for reference in objects[oi].global_refs[gi].iter().filter(|r| r.kind == 0) {
+            if let Ok(si) = objects[oi].initializer_symbol(reference) {
+                functions.insert(resolve((oi, si)));
+            }
+        }
+    }
+    for (oi, object) in objects.iter().enumerate().filter(|(oi, _)| active[*oi]) {
+        for (_, element) in object.runtime_elements() {
+            for value in &element.values {
+                functions.extend(
+                    value
+                        .symbols
+                        .iter()
+                        .filter(|&&(kind, _)| kind == 0)
+                        .map(|&(_, si)| resolve((oi, si as usize))),
+                );
+            }
+        }
+    }
 }
 
 /// As in current wasm-ld, nothing can stand in for a function that code

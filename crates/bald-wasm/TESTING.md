@@ -46,6 +46,11 @@ growth relink must equal a scratch link byte for byte (`--seeds`, `--cases`,
 partial, shared, PIE, stripped, build-ID and compressed output against Node's
 validator; see [VALIDATION.md](VALIDATION.md).
 
+`scripts/test-wasm-link-regressions.py target/ci-test/bald-wasm` covers import
+identity, signature recovery in global initializers, cooperative TLS ABIs,
+relocation widths, retained custom types, map offsets and export collisions.
+Its binary fixtures need Node 22+ but no compiler or LTO backend.
+
 `scripts/bench-wasm-instructions.py --output FILE` compares retired
 instructions with LLD on synthetic links. Instruction counts are not wall-time
 claims; the standard scorecard is in the

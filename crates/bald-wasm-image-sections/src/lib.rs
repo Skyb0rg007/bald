@@ -93,12 +93,23 @@ pub fn emit(input: Input<'_, '_>) -> Result<usize> {
     let is_stub = |v| patcher.is_stub(v);
     let mut export_rows = Vec::new();
     if let Some(name) = &opts.export_memory {
+        ensure!(
+            !exports.contains_key(name) && !runtime_exports.contains(name),
+            "conflicting export name: {name}"
+        );
         export_rows.push((name.clone(), 2, 0));
     }
     // --export-all exports the table wasm-ld defines (not one imported).
     let export_table = opts.export_table || (opts.export_all && !opts.pic() && !opts.import_table);
     if let Some(table) = tables.indirect.filter(|_| export_table) {
-        export_rows.push(("__indirect_function_table".into(), 1, table));
+        if let Some(r) = exports.get("__indirect_function_table") {
+            ensure!(
+                objects[r.0].symbols[r.1].kind == 5 && values.get(r) == Some(&u64::from(table)),
+                "conflicting export name: __indirect_function_table"
+            );
+        } else {
+            export_rows.push(("__indirect_function_table".into(), 1, table));
+        }
     }
     let startup_tls_base = opts.startup_tls_base(&synthetic_globals);
     let mut globals = Vec::<(u32, Vec<u8>)>::new();
@@ -253,25 +264,44 @@ pub fn emit(input: Input<'_, '_>) -> Result<usize> {
             _ => bail!("unsupported export {name}"),
         }
     }
+    let synthetic_export =
+        |rows: &mut Vec<(String, u8, u32)>, name: &str, kind, index| -> Result<()> {
+            ensure!(
+                !export_ranks.contains_key(name) && opts.export_memory.as_deref() != Some(name),
+                "conflicting export name: {name}"
+            );
+            rows.push((name.into(), kind, index));
+            Ok(())
+        };
     if emit_data_relocs {
-        export_rows.push(("__wasm_apply_data_relocs".into(), 0, data_relocs_id));
+        synthetic_export(
+            &mut export_rows,
+            "__wasm_apply_data_relocs",
+            0,
+            data_relocs_id,
+        )?;
     }
     // wasm-ld's synthetic functions are exported by --export-all.
     if emit_global_relocs && opts.export_all {
-        export_rows.push(("__wasm_apply_global_relocs".into(), 0, global_relocs_id));
+        synthetic_export(
+            &mut export_rows,
+            "__wasm_apply_global_relocs",
+            0,
+            global_relocs_id,
+        )?;
     }
     let start_id = global_relocs_id + 1;
     if emit_memory_init && emit_global_relocs && opts.export_all {
-        export_rows.push(("__wasm_start".into(), 0, start_id));
+        synthetic_export(&mut export_rows, "__wasm_start", 0, start_id)?;
     }
     if emit_memory_init && opts.export_all {
-        export_rows.push(("__wasm_init_memory".into(), 0, init_memory_id));
+        synthetic_export(&mut export_rows, "__wasm_init_memory", 0, init_memory_id)?;
         if opts.shared_memory {
             let id = global_imports.len() as u32 + globals.len() as u32;
             let mut init = Vec::new();
             pointer(&mut init, init_flag, memory64);
             globals.push((u32::from(pointer_type), init));
-            export_rows.push(("__wasm_init_memory_flag".into(), 3, id));
+            synthetic_export(&mut export_rows, "__wasm_init_memory_flag", 3, id)?;
         }
     }
     // As in wasm-ld, output exports its constructors only when asked: as

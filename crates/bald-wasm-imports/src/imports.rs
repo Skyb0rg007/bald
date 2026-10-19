@@ -6,7 +6,7 @@ use crate::{
 use anyhow::{Result, ensure};
 use bald_input_archive::display_name as member;
 use bald_wasm_dso::interface::ExternalKind;
-use bald_wasm_import_names::{function_import_names, signature_conflicts};
+use bald_wasm_import_names::{check_tls_signature, import_names, signature_conflicts};
 use bald_wasm_metadata::metadata::display_name;
 use bald_wasm_resolution::link::function_type_index;
 use bald_wasm_select::select::{add_export, function_signature_is};
@@ -21,6 +21,7 @@ pub struct ImportsInputs<'ctx, 'a> {
     pub libraries: Vec<bald_wasm_dso::dso::Library>,
     pub live_code: bald_wasm_values::reachable::Reachable,
     pub live_data: bald_wasm_values::reachable::Reachable,
+    pub live_globals: &'ctx BTreeSet<(usize, usize)>,
     pub live_symbols: bald_wasm_values::reachable::Reachable,
     pub memory64: bool,
     pub objects: Vec<bald_wasm_object::object::Object<'a>>,
@@ -77,6 +78,7 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
         libraries,
         live_code,
         live_data,
+        live_globals,
         live_symbols,
         memory64,
         objects,
@@ -103,7 +105,7 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
     // and symbols share an import only when its module, name and type agree.
     let mut import_ids = HashMap::new();
     let mut import_symbols = HashMap::<&str, (u32, u32)>::new();
-    let function_import_names = function_import_names(&objects, &active, &defs)?;
+    let import_names = import_names(&objects, &active, &defs)?;
     // As in wasm-ld, cooperative threading reaches each thread's TLS block
     // through these functions, which the embedder supplies unless an input
     // defines them. They are imported first, even when nothing calls them.
@@ -113,7 +115,11 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
             ("__wasm_set_tls_base", tls_type),
             ("__wasm_get_tls_base", get_type),
         ] {
-            if (defs.get(name)).is_some_and(|&(o, s)| !objects[o].symbols[s].undefined()) {
+            if let Some(&r) = defs
+                .get(name)
+                .filter(|&&(o, s)| !objects[o].symbols[s].undefined())
+            {
+                check_tls_signature(&objects, r, memory64, name)?;
                 continue;
             }
             let index = imports.len() as u32;
@@ -156,7 +162,7 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
     let called_directly = std::cell::OnceCell::new();
     let called_directly = || {
         called_directly.get_or_init(|| {
-            live_code
+            let mut functions = live_code
                 .iter()
                 .flat_map(|(oi, ci)| {
                     objects[oi]
@@ -166,7 +172,15 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
                         .map(move |rel| resolve((oi, rel.index())))
                         .collect::<Vec<_>>()
                 })
-                .collect::<hashbrown::HashSet<_>>()
+                .collect::<hashbrown::HashSet<_>>();
+            bald_wasm_import_names::initializer_functions(
+                &objects,
+                &active,
+                live_globals,
+                resolve,
+                &mut functions,
+            );
+            functions
         })
     };
     // As in wasm-ld, one strong reference in any input makes a missing
@@ -358,23 +372,10 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
         match (s.kind, s.name) {
             (0, "__wasm_call_ctors") => want_ctors = true,
             (0, name) if tls_base_functions.contains(name) => {
-                let ty = type_maps[r.0][o.imports[s.index as usize].ty as usize];
-                let (index, expected) = import_symbols[name];
+                let (index, _) = import_symbols[name];
                 // Clang 23's wasm64-wasip3 objects declare these with i32
                 // values; wasm-ld then writes an invalid module.
-                let pointer = if memory64 { "i64" } else { "i32" };
-                ensure!(
-                    ty == expected,
-                    "function signature mismatch: {name}\n>>> defined as {} in <internal>\n\
-                     >>> defined as {} in {}",
-                    if name == "__wasm_set_tls_base" {
-                        format!("({pointer}) -> void")
-                    } else {
-                        format!("() -> {pointer}")
-                    },
-                    bald_wasm_resolution::link::signature_text(&objects, *r)?,
-                    member(&o.name)
-                );
+                check_tls_signature(&objects, *r, memory64, name)?;
                 values.insert(*r, u64::from(index));
             }
             (
@@ -556,9 +557,9 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
                     }
                     index
                 } else {
-                    let (module, name) = function_import_names
+                    let (module, name) = import_names
                         .get(s.name)
-                        .map_or((import.module, import.name), |&(module, name, _)| {
+                        .map_or((import.module, import.name), |&(_, module, name, _)| {
                             (module, name.unwrap_or(import.name))
                         });
                     let index = *import_ids.entry((module, name, ty)).or_insert_with(|| {
