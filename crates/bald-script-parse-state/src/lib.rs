@@ -12,6 +12,9 @@ impl Acc {
             return Err(error);
         }
         self.script.no_cross_refs.append(&mut st.no_cross_refs);
+        if let Some(entry) = st.entry.take() {
+            self.script.entry = Some(entry);
+        }
         self.apply_overwrite(&mut st.spec_flags)?;
         self.keep_secure_plt_descriptions(&mut st.spec_flags);
         // INSERT address constraints depend on the actual output allocation
@@ -259,6 +262,9 @@ pub struct State {
     /// `TARGET(binary)` is in force: the files INPUT and GROUP name next
     /// are data, as `-b binary` makes them.
     pub binary_inputs: bool,
+    /// The last `ENTRY(symbol)`, at top level or inside SECTIONS, where GNU
+    /// ld takes it too.
+    pub entry: Option<String>,
     /// `NOCROSSREFS` groups an OVERLAY asked for, collected where the
     /// overlay is parsed and merged into the script at the end.
     pub no_cross_refs: Vec<NoCrossRefs>,

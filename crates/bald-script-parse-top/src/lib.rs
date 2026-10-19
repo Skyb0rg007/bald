@@ -56,7 +56,7 @@ impl<'a> TopParser for Parser<'a> {
                 }
                 "ENTRY" => {
                     self.expect("(")?;
-                    acc.script.entry = Some(self.ident()?);
+                    self.st.entry = Some(self.ident()?);
                     self.expect(")")?;
                 }
                 "INPUT" => self.file_group(&mut acc.script.inputs, false)?,
@@ -240,7 +240,9 @@ impl<'a> TopParser for Parser<'a> {
             }
             let save = self.pos;
             let rooted = self.eat("=");
-            let mut w = self.word()?;
+            // A file name may hold a colon: `-l:libfoo.a` names the archive
+            // exactly, as on the command line.
+            let mut w = self.wild_word()?;
             if rooted {
                 w.insert(0, '=');
             }
@@ -298,9 +300,11 @@ impl<'a> TopParser for Parser<'a> {
                     out.push(Command::Assert(e, msg));
                     self.eat(";");
                 }
+                // As anywhere else: GNU ld's grammar reads it as a
+                // statement that may stand inside SECTIONS.
                 "ENTRY" => {
                     self.expect("(")?;
-                    self.ident()?;
+                    self.st.entry = Some(self.ident()?);
                     self.expect(")")?;
                     self.eat(";");
                 }
@@ -460,10 +464,11 @@ impl<'a> TopParser for Parser<'a> {
         }
         // The symbols ld provides for copying an overlay into place.
         for name in names {
+            // ld's lang_leave_overlay_section keeps only the name's
+            // alphanumerics and underscores: `.ov.a` gives `__load_start_ova`.
             let ident: String = name
-                .trim_start_matches('.')
                 .chars()
-                .map(|c| if c.is_alphanumeric() { c } else { '_' })
+                .filter(|&c| c.is_ascii_alphanumeric() || c == '_')
                 .collect();
             for (prefix, expr) in [
                 ("__load_start_", Expr::LoadAddr(name.clone())),
@@ -492,19 +497,7 @@ impl<'a> TopParser for Parser<'a> {
 
     /// The `{ ... }` of an output section description.
     fn section_contents(&mut self, sec: &mut OutputSection) -> Result<()> {
-        loop {
-            self.skip_ws();
-            if self.eat("}") {
-                return Ok(());
-            }
-            if self.eat(";") {
-                continue;
-            }
-            if self.pos >= self.src.len() {
-                return Err(format!("unterminated body of section {}", sec.name).into());
-            }
-            self.section_body_commands(&mut sec.body)?;
-        }
+        section_items(self, &sec.name, &mut sec.body, false)
     }
 
     /// One member of an `OVERLAY`: `name { contents } [:phdr] [=fill]` —
@@ -638,6 +631,44 @@ impl<'a> TopParser for Parser<'a> {
     }
 }
 
+/// The commands of an output section body, up to its `}` or, in a file it
+/// INCLUDEs (which GNU ld allows there), the end of that file.
+fn section_items(
+    p: &mut Parser<'_>,
+    name: &str,
+    body: &mut Vec<SecCommand>,
+    included: bool,
+) -> Result<()> {
+    loop {
+        p.skip_ws();
+        if included && p.pos >= p.src.len() {
+            return Ok(());
+        }
+        if !included && p.eat("}") {
+            return Ok(());
+        }
+        if p.eat(";") {
+            continue;
+        }
+        if p.pos >= p.src.len() {
+            return Err(format!("unterminated body of section {name}").into());
+        }
+        let save = p.pos;
+        if p.word().is_ok_and(|word| word == "INCLUDE") {
+            let path = p.word()?;
+            p.eat(";");
+            p.include(
+                &path,
+                |p, _| section_items(p, name, body, true),
+                &mut Acc::default(),
+            )?;
+            continue;
+        }
+        p.pos = save;
+        p.section_body_commands(body)?;
+    }
+}
+
 fn parenthesized_words(parser: &mut Parser<'_>) -> Result<Vec<String>> {
     parser.expect("(")?;
     let mut words = Vec::new();
@@ -736,15 +767,30 @@ fn parse_insert(parser: &mut Parser<'_>, acc: &mut Acc) -> Result<()> {
 // MEMORY { name (attrs) : ORIGIN = expr, LENGTH = expr ... }
 fn parse_memory(parser: &mut Parser<'_>, acc: &mut Acc) -> Result<()> {
     parser.expect("{")?;
+    memory_regions(parser, acc, false)
+}
+
+/// The region declarations of a MEMORY command, up to its `}` or, in a file
+/// it INCLUDEs (which GNU ld allows there), the end of that file.
+fn memory_regions(parser: &mut Parser<'_>, acc: &mut Acc, included: bool) -> Result<()> {
     loop {
         parser.skip_ws();
-        if parser.eat("}") {
+        if included && parser.pos >= parser.src.len() {
+            return Ok(());
+        }
+        if !included && parser.eat("}") {
             return Ok(());
         }
         if parser.eat(";") || parser.eat(",") {
             continue;
         }
         let name = parser.word()?;
+        if name == "INCLUDE" {
+            let path = parser.word()?;
+            parser.eat(";");
+            parser.include(&path, |p, acc| memory_regions(p, acc, true), acc)?;
+            continue;
+        }
         let attributes = if parser.peek() == Some(b'(') {
             Some(parse_memory_attributes(parser)?)
         } else {

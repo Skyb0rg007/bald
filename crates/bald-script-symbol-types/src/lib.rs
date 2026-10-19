@@ -155,32 +155,29 @@ fn assignment_types(
                 _ => return None,
             })
         };
-        let kind = if ld_lld {
-            match expr {
-                Expr::Sym(target) => source(target),
-                _ => None,
+        let defined = |name: &str| {
+            if let Some(&last) = last.get(name) {
+                return previous.as_ref().is_some_and(|p| p.contains_key(name)) || last < index;
             }
-            .unwrap_or(TypeSource::Value(STT_NOTYPE))
+            resolution.lookup(name.as_bytes()).is_some_and(|global| {
+                !matches!(
+                    global.def,
+                    Definition::WeakUndef | Definition::DeferredUndef
+                )
+            })
+        };
+        let value = |name: &str| {
+            condition_values
+                .get_or_init(|| condition::Assignments::new(assigned, files, resolution))
+                .value(name, index)
+        };
+        let condition = |expr: &Expr| condition::value(expr, files, resolution, &defined, &value);
+        let kind = if ld_lld {
+            lld_value_symbol(expr, &condition)
+                .and_then(source)
+                .unwrap_or(TypeSource::Value(STT_NOTYPE))
         } else {
             let mut named = Vec::new();
-            let defined = |name: &str| {
-                if let Some(&last) = last.get(name) {
-                    return previous.as_ref().is_some_and(|p| p.contains_key(name)) || last < index;
-                }
-                resolution.lookup(name.as_bytes()).is_some_and(|global| {
-                    !matches!(
-                        global.def,
-                        Definition::WeakUndef | Definition::DeferredUndef
-                    )
-                })
-            };
-            let value = |name: &str| {
-                condition_values
-                    .get_or_init(|| condition::Assignments::new(assigned, files, resolution))
-                    .value(name, index)
-            };
-            let condition =
-                |expr: &Expr| condition::value(expr, files, resolution, &defined, &value);
             symbols_named(expr, &mut named, &condition);
             let mut defined = named.into_iter().filter_map(source);
             match (defined.next(), defined.next()) {
@@ -225,6 +222,24 @@ fn assignment_types(
             _ => unreachable!("every assignment type was settled"),
         })
         .collect()
+}
+
+/// The symbol whose value an ld.lld expression passes on unchanged, and so
+/// its type with it: lld's `ExprValue` carries the type through a bare
+/// name, `ABSOLUTE(e)`, `ALIGN(e, n)` and the chosen arm of `c ? a : b`.
+fn lld_value_symbol<'e>(
+    expr: &'e Expr,
+    condition: &dyn Fn(&Expr) -> Option<u64>,
+) -> Option<&'e str> {
+    match expr {
+        Expr::Sym(name) => Some(name),
+        Expr::Absolute(inner) | Expr::Align(Some(inner), _) => lld_value_symbol(inner, condition),
+        Expr::Cond(c, a, b) => match condition(c)? {
+            0 => lld_value_symbol(b, condition),
+            _ => lld_value_symbol(a, condition),
+        },
+        _ => None,
+    }
 }
 
 /// Every symbol an expression names, each time it names it.
@@ -294,7 +309,14 @@ fn lld_base(
     let base = |e: &Expr| lld_base(e, assigned, resolution, files);
     let combine = |op: BinOp, a: Base, b: Base| match (op, a, b) {
         (_, Base::Unknown, _) | (_, _, Base::Unknown) => Base::Unknown,
-        (BinOp::Add, Base::Relative(g), _) | (BinOp::Add, _, Base::Relative(g)) => {
+        // ld.lld's `add`, `bitAnd`, `bitOr` and `bitXor` keep the section
+        // of their relative operand (`x = f & ~15` stays in `f`'s).
+        (
+            BinOp::Add | BinOp::And | BinOp::Or | BinOp::Xor,
+            Base::Relative(g),
+            _,
+        )
+        | (BinOp::Add | BinOp::And | BinOp::Or | BinOp::Xor, _, Base::Relative(g)) => {
             Base::Relative(g)
         }
         (BinOp::Sub, a, Base::Absolute) => a,
@@ -320,6 +342,10 @@ fn lld_base(
             _ => Base::Absolute,
         },
         Expr::Bin(op, a, b) => combine(*op, base(a), base(b)),
+        // ld.lld's `ALIGN(e, n)` aligns `e`'s value within its section;
+        // its `MAX` and `MIN` compare plain addresses.
+        Expr::Align(Some(a), _) => base(a),
+        Expr::Max(..) | Expr::Min(..) => Base::Absolute,
         Expr::Chain(first, rest) => rest.iter().fold(base(first), |acc, (op, operand)| {
             combine(*op, acc, base(operand))
         }),

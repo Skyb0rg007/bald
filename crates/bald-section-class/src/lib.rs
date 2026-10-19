@@ -100,8 +100,16 @@ pub const SHF_GNU_RETAIN: u64 = 1 << 21;
 /// Sections that are always roots (or must never be collected).
 #[inline]
 pub fn is_pinned(name: &[u8], shdr: &Shdr) -> bool {
+    use bald_elf_types::{SHF_GROUP, SHT_FINI_ARRAY, SHT_INIT_ARRAY, SHT_NOTE, SHT_PREINIT_ARRAY};
     if shdr.sh_flags & SHF_GNU_RETAIN != 0 {
         return true;
+    }
+    // By type, whatever the name, as GNU ld (an ungrouped note) and ld.lld
+    // (notes and the constructor arrays) keep them: `.mynote`, `.myinit`.
+    match shdr.sh_type {
+        SHT_NOTE if shdr.sh_flags & SHF_GROUP == 0 => return true,
+        SHT_INIT_ARRAY | SHT_FINI_ARRAY | SHT_PREINIT_ARRAY => return true,
+        _ => {}
     }
     // Nearly every name fails this check (function-sections links ask it
     // for hundreds of thousands of .text.* / .rodata.* / .debug_* names),
@@ -144,6 +152,15 @@ mod tests {
         assert!(is_pinned(b".init_array.00099", &alloc));
         assert!(!is_pinned(b".init_arrayx", &alloc));
         assert!(is_pinned(b".text.f", &shdr(SHF_ALLOC | SHF_GNU_RETAIN)));
+        let typed = |sh_type, flags| {
+            let mut header = shdr(flags);
+            header.sh_type = sh_type;
+            header
+        };
+        use bald_elf_types::{SHF_GROUP, SHT_INIT_ARRAY, SHT_NOTE};
+        assert!(is_pinned(b".mynote", &typed(SHT_NOTE, SHF_ALLOC)));
+        assert!(!is_pinned(b".mynote", &typed(SHT_NOTE, SHF_ALLOC | SHF_GROUP)));
+        assert!(is_pinned(b".myinit", &typed(SHT_INIT_ARRAY, SHF_ALLOC)));
         let class = SectionClass::of(&alloc);
         assert_eq!(class.gc_name(), None);
         assert_eq!(

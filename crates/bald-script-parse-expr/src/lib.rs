@@ -403,12 +403,33 @@ impl<'a> ExprParser for Parser<'a> {
         self.skip_ws();
         let start = self.pos;
         let e = self.expr()?;
-        let text = String::from_utf8_lossy(&self.src[start..self.pos]);
-        let text = text.trim();
-        let width = match text.strip_prefix("0x").or_else(|| text.strip_prefix("0X")) {
-            Some(hex) if hex.bytes().all(|b| b.is_ascii_hexdigit()) => hex.len().div_ceil(2).max(1),
-            _ => 4,
+        let end = self.pos;
+        // GNU's grammar hands back the operand of `( e )` and unary `+`, so
+        // a literal inside them keeps its width: `=(0x90)` is one byte.
+        self.pos = start;
+        let mut open = 0;
+        while self.eat("(") || self.eat("+") {
+            open += usize::from(self.src[self.pos - 1] == b'(');
+        }
+        let text = &self.src[self.pos..end];
+        let width = match text.strip_prefix(b"0x").or_else(|| text.strip_prefix(b"0X")) {
+            Some(hex) => {
+                // The expression ends past the whitespace and comments after
+                // it (`=0x90 /* nop */`): the literal is the whole of it when
+                // only those and the closing parentheses follow its digits.
+                let digits = hex.iter().take_while(|b| b.is_ascii_hexdigit()).count();
+                self.pos += 2 + digits;
+                let closed = (0..open).all(|_| self.eat(")"));
+                self.skip_ws();
+                if digits > 0 && closed && self.pos == end {
+                    digits.div_ceil(2)
+                } else {
+                    4
+                }
+            }
+            None => 4,
         };
+        self.pos = end;
         let value = eval(
             &e,
             &ConstEnv {
@@ -865,4 +886,34 @@ fn unescape(text: &[u8]) -> Vec<u8> {
         });
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ExprParser;
+    use bald_script_parse_state::{Parser, State};
+
+    fn fill(src: &str) -> Vec<u8> {
+        let mut st = State::default();
+        let mut p = Parser {
+            src: src.as_bytes(),
+            pos: 0,
+            st: &mut st,
+            load: None,
+            include_eof: false,
+            output_address: false,
+        };
+        p.fill_value().unwrap().bytes
+    }
+
+    #[test]
+    fn fill_width_follows_the_literal_as_in_ld() {
+        assert_eq!(fill("0x90"), [0x90]);
+        assert_eq!(fill("0x90 /* nop */"), [0x90]);
+        assert_eq!(fill("(0x90)"), [0x90]);
+        assert_eq!(fill("+( 0x9090 )"), [0x90, 0x90]);
+        assert_eq!(fill("-0x90"), [0xff, 0xff, 0xff, 0x70]);
+        assert_eq!(fill("0x90 + 0"), [0, 0, 0, 0x90]);
+        assert_eq!(fill("0x10K"), [0, 0, 0x40, 0]);
+    }
 }
