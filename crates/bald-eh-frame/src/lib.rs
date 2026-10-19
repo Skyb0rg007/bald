@@ -43,7 +43,10 @@ const DW_EH_PE_OMIT: u8 = 0xff;
 #[derive(PartialEq, Eq, Hash)]
 struct CieKey<'link> {
     bytes: &'link [u8],
-    relocs: Vec<(u32, GotTarget, i64)>,
+    // Pack record-relative offset and relocation type together: equal bytes
+    // and symbols can still have different rules
+    // (for example, R_RISCV_ADD8 versus R_RISCV_SUB8).
+    relocs: Vec<(u64, GotTarget, i64)>,
 }
 
 struct Reader<'a>(bald_binary_read::Cursor<'a>);
@@ -620,7 +623,8 @@ fn parse_records<'link>(
                     .checked_sub(u64::try_from(pos).context(".eh_frame offset exceeds u64")?)
                     .and_then(|offset| u32::try_from(offset).ok())
                     .context(".eh_frame relocation offset exceeds u32")?;
-                relocs.push((record_offset, target, r.r_addend));
+                let location = (u64::from(record_offset) << 32) | u64::from(r.rtype());
+                relocs.push((location, target, r.r_addend));
             }
             let key_index = u32::try_from(keys.len()).context("too many CIE records")?;
             let key = CieKey { bytes, relocs };

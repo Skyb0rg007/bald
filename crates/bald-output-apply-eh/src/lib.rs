@@ -13,7 +13,8 @@ use bald_elf_types::{
 use bald_input_cache_state as cache;
 use bald_input_cache_types::FdeOutputSlot;
 use bald_input_types::{FileRef, InputSectionId, ObjectFile, SymbolValue};
-use bald_layout_merge_types::{OutputSection, OutputSectionId};
+use bald_layout_merge_types::{FragMap, OutputSection, OutputSectionId};
+use bald_layout_placement::{MERGE_SEC, Placement};
 use bald_layout_script_types::{EhFrames, Frag};
 use bald_layout_types::Layout;
 use bald_reloc_scan::GF_DYNAMIC;
@@ -221,6 +222,8 @@ pub struct EhLayout<'a, 'link> {
     pub eh: &'a EhFrames,
     pub deletions: &'a bald_layout_placement::Deletions,
     pub values: &'a [&'link [SymbolValue]],
+    pub placements: &'a [&'link mut [Placement]],
+    pub merge: &'a [FragMap<'link>],
     /// Which globals a shared library defines (`GF_DYNAMIC`), to tell an
     /// import the link gave no address from a symbol that is zero.
     pub global_flags: &'a [u8],
@@ -239,6 +242,8 @@ impl<'a, 'link> EhLayout<'a, 'link> {
             eh_hdr_sec: layout.synthetic.eh_hdr_sec,
             eh: &layout.synthetic.eh,
             values: &layout.symbols.values,
+            placements: &layout.sections.placements,
+            merge: &layout.sections.merge,
             global_flags: &layout.relocations.global_flags,
             resolution,
             pic: layout.image.pie || layout.dynamic.shared,
@@ -253,6 +258,47 @@ impl<'a, 'link> EhLayout<'a, 'link> {
         si.checked_sub(obj.first_global)
             .and_then(|index| self.resolution.file_globals[file].get(index))
             .is_some_and(|g| self.global_flags[g.index()] & GF_DYNAMIC != 0)
+    }
+
+    /// A section symbol's addend is an input offset. Resolve that coordinate
+    /// before applying the relocation, just as the ordinary section writer
+    /// does: neither fragment merging nor instruction deletion is linear.
+    #[inline]
+    fn section_target(
+        &self,
+        obj: &ObjectFile<'_>,
+        file: bald_input_types::FileId,
+        si: usize,
+        value: u64,
+        addend: i64,
+    ) -> Result<(u64, i64)> {
+        // The assigned value already answers S+0. This is the usual FDE
+        // label reference, and needs no further symbol or placement loads.
+        if addend == 0 {
+            return Ok((value, addend));
+        }
+        let symbol = &obj.symbols[si];
+        if symbol.sym_type() != bald_elf_types::STT_SECTION {
+            return Ok((value, addend));
+        }
+        let Some(section) = obj.sym_real_section(si) else {
+            return Ok((value, addend));
+        };
+        let placement = self.placements[file.index()][section.index()];
+        if placement.out_sec == MERGE_SEC {
+            let map = &self.merge[placement.merge_map().index()];
+            let offset = symbol.st_value.wrapping_add_signed(addend);
+            return Ok((map.map_addr(self.outsecs, offset)?, 0));
+        }
+        Ok((
+            value,
+            self.deletions.remap_addend(
+                InputSectionId::new(file, section),
+                symbol.st_value,
+                addend,
+                0,
+            ),
+        ))
     }
 }
 
@@ -385,7 +431,7 @@ fn write_run<const BE: bool>(
                     obj.sym_display_name(si)
                 )));
             }
-            let a = rela.r_addend;
+            let (s, a) = layout.section_target(obj, frag.section.file(), si, s, rela.r_addend)?;
             let p = frag_addr.wrapping_add(rel as u64);
             let relocation_error = || range_error(layout.arch, obj, rela, si);
             let checked_signed32 = |value| signed32(value).ok_or_else(relocation_error);

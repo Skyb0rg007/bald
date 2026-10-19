@@ -4901,6 +4901,9 @@ fn synthetic_inputs_participate_in_output_constraints() {
                     for linker in [PathBuf::from(ld), bald_test_support_base::bald_executable()] {
                         let output = t.path("synthetic-constraints.out");
                         let mut command = std::process::Command::new(linker);
+                        // Compare constraints with the same synthetic tables,
+                        // independent of the system linker's hash default.
+                        command.arg("--hash-style=both");
                         if elf32 {
                             command.args(["-m", "elf_i386"]);
                         }

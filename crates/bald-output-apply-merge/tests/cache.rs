@@ -101,6 +101,7 @@ fn exercise<const PREPARED: bool>() {
             (2, 1, 81),
             (2, 9, 91),
             (0, 1, 11),
+            (0, 16, 38),
         ] {
             // SAFETY: every test symbol has a valid merge-section placement.
             assert_eq!(
@@ -109,7 +110,7 @@ fn exercise<const PREPARED: bool>() {
             );
         }
         // Errors must not publish a memo value, including the zero-key sentinel.
-        for addend in [-1, 16, i64::MAX] {
+        for addend in [-1, 17, i64::MAX] {
             // SAFETY: symbol zero has a valid merge-section placement.
             assert!(unsafe { state.resolve(&job, obj, &layout, 0, addend) }.is_err());
         }
