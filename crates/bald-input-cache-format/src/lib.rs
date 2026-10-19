@@ -876,7 +876,8 @@ pub fn load<'link>(storage: &'link LinkStorage, path: &Path) -> Option<Loaded<'l
                 seclens: bytemuck::cast_slice(seclens),
                 gcpre,
                 mergescan,
-                patch,
+                // An input named twice has one entry for its copies: patch none.
+                patch: if index.contains_key(path) { &[] } else { patch },
                 entry_off,
                 path_off,
                 path_len,

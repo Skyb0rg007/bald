@@ -837,18 +837,22 @@ fn expand_input_script<'link>(
             let direct = context
                 .input
                 .script_input_path(Path::new(path), Path::new(&entry.path));
+            // A relative entry: next to the script, then in the working
+            // directory, then on the -L path, as GNU ld and lld search.
             let resolved = if direct.is_absolute() {
                 probe(context.input, direct).unwrap_or_else(|path| path)
             } else {
-                probe(context.input, parent.join(&entry.path)).unwrap_or_else(|_| {
-                    context
-                        .libraries
-                        .dirs()
-                        .iter()
-                        .map(|dir| dir.join(&entry.path))
-                        .find_map(|candidate| probe(context.input, candidate).ok())
-                        .unwrap_or(direct)
-                })
+                probe(context.input, parent.join(&entry.path))
+                    .or_else(|_| probe(context.input, direct.clone()))
+                    .unwrap_or_else(|_| {
+                        context
+                            .libraries
+                            .dirs()
+                            .iter()
+                            .map(|dir| dir.join(&entry.path))
+                            .find_map(|candidate| probe(context.input, candidate).ok())
+                            .unwrap_or(direct)
+                    })
             };
             if checks_entries {
                 context.input.check_not_output(&entry.path, &resolved)?;
