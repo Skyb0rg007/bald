@@ -631,10 +631,16 @@ pub fn emit(
                             .get(&(r.0, s.index as usize))
                             .copied()
                             .unwrap_or(0) as u64;
+                    // Like wasm-ld, -r output places its segments in memory,
+                    // so the map shows each symbol's address there.
+                    let address = segment_addresses
+                        .get(&(r.0, s.index as usize))
+                        .filter(|_| !s.undefined() && !s.common() && !s.absolute())
+                        .map_or(offset, |&address| address + s.offset);
                     Location::Data {
                         segment: values.get(&r).copied(),
                         offset,
-                        address: offset,
+                        address,
                     }
                 } else {
                     Location::Index(u64::from(values.get(&r).copied().unwrap_or(0)))

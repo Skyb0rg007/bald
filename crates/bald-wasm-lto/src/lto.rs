@@ -412,7 +412,7 @@ impl<'a> Lto<'a> {
                                 || opts.allow_multiple_definition
                                 || opts.no_inhibit_exec,
                             "duplicate LTO symbol {} in {} and {}",
-                            String::from_utf8_lossy(name),
+                            bald_args_diagnostics::symbol_name(name, opts.demangle),
                             member(&self.names[previous]),
                             member(&self.names[i])
                         );
@@ -423,7 +423,7 @@ impl<'a> Lto<'a> {
                         {
                             diagnostics.warn(format_args!(
                                 "duplicate LTO symbol {} in {} and {}",
-                                String::from_utf8_lossy(name),
+                                bald_args_diagnostics::symbol_name(name, opts.demangle),
                                 member(&self.names[previous]),
                                 member(&self.names[i])
                             ));
@@ -462,12 +462,16 @@ impl<'a> Lto<'a> {
                             _ => 0,
                         };
                         let duplicate = native.rank == 2 && rank == 2;
+                        let shown =
+                            || bald_args_diagnostics::symbol_name(name.as_bytes(), opts.demangle);
                         ensure!(
                             !duplicate || opts.allow_multiple_definition || opts.no_inhibit_exec,
-                            "duplicate native/LTO symbol {name}"
+                            "duplicate native/LTO symbol {}",
+                            shown()
                         );
                         if duplicate && opts.no_inhibit_exec && !opts.allow_multiple_definition {
-                            diagnostics.warn(format_args!("duplicate native/LTO symbol {name}"));
+                            diagnostics
+                                .warn(format_args!("duplicate native/LTO symbol {}", shown()));
                         }
                         let order = resolution.input_order[&self.names[i]];
                         let met = (resolution.first_met.get(name)).filter(|_| rank == 0);

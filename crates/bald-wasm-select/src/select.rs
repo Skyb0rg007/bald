@@ -397,9 +397,10 @@ fn select_definitions<'a>(
             }
             let duplicate = !prev.weak() && !s.weak() && !prev.common() && !s.common();
             if duplicate && !opts.allow_multiple_definition {
+                // Like wasm-ld, name the symbol demangled unless --no-demangle.
                 let message = format!(
                     "duplicate symbol {} in {} and {}",
-                    s.name,
+                    bald_args_diagnostics::symbol_name(s.name.as_bytes(), opts.demangle),
                     member(&objects[pi].name),
                     member(&o.name)
                 );
