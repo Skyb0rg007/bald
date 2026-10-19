@@ -330,10 +330,9 @@ fn inject_explicit_definitions<'link>(
             let name = arena.aligned_copy(name.as_bytes());
             let index = intern_extra(shards, globals, name_hash_keys, name);
             let global = &mut globals[index.index()];
+            // The forced reference adds no visibility of its own: a hidden
+            // reference still needs a definition in the output (GNU ld, lld).
             if global.strong_ref.is_none() {
-                if global.rank == RANK_UNDEF {
-                    global.visibility = 0;
-                }
                 global.strong_ref = Some(StrongReference::Forced);
             }
             if global.rank == RANK_UNDEF {
@@ -703,7 +702,10 @@ fn diagnose_undefined<'link>(
         };
         // Like ld and lld: a shared library has no version requirement to
         // record an unprovided `name@VERSION` against, whatever the policy.
-        let unwaivable = inputs.shared && bald_byte_search::find(b'@', global.name).is_some();
+        // GNU ld's `required symbol not defined` is an error whatever the
+        // unresolved-symbols policy; only a Forced reference left here is one.
+        let unwaivable = matches!(reference, StrongReference::Forced)
+            || (inputs.shared && bald_byte_search::find(b'@', global.name).is_some());
         let ignored = match inputs.unresolved {
             Unresolved::IgnoreAll => true,
             Unresolved::IgnoreInObjectFiles => {
@@ -931,7 +933,16 @@ pub fn diagnose_live_undefined<'link>(
     let candidates = indices
         .filter_map(|index| {
             let global = &resolution.globals[index];
-            if global.rank != RANK_UNDEF || !matches!(global.def, Definition::WeakUndef) {
+            // A shared link leaves a missing name to the loader, but not a
+            // `--require-defined` one.
+            let required_import = matches!(
+                global.def,
+                Definition::Dynamic { source, .. } if source == DynamicSource::UNRESOLVED
+            ) && matches!(global.strong_ref, Some(StrongReference::Forced))
+                && (inputs.require_defined.iter()).any(|name| name.as_bytes() == global.name);
+            if global.rank != RANK_UNDEF
+                || !(matches!(global.def, Definition::WeakUndef) || required_import)
+            {
                 return None;
             }
             // Like lld, even a weak reference to `name@VERSION` is an error

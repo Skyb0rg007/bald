@@ -1,14 +1,16 @@
-//! Allocated input names that a pending encapsulation symbol may select.
+//! Input section names that a pending encapsulation symbol may select.
 
-use bald_elf_types::SHF_ALLOC;
 use bald_input_types::FileRef;
 use bald_parallel_write::prefetch_read;
 use rayon::prelude::*;
 use rustc_hash::FxHashSet;
 
-/// Cached lengths reject cold headers; unknown lengths/classes retain the
-/// ordinary header/name path. Lengths at least 63 share a conservative bit.
+/// Cached lengths reject cold headers; unknown lengths retain the ordinary
+/// header/name path. Lengths at least 63 share a conservative bit.
 /// Exact names still decide membership, including on mask collisions.
+/// Non-allocated sections count too: GNU ld and lld define `__start_x` and
+/// `__stop_x` for an output section `x` without SHF_ALLOC, at its zero
+/// address.
 pub fn allocated<'link>(files: &[FileRef<'link>], lengths: u64) -> FxHashSet<&'link [u8]> {
     let per_file: Vec<Vec<&'link [u8]>> = files
         .par_iter()
@@ -20,12 +22,7 @@ pub fn allocated<'link>(files: &[FileRef<'link>], lengths: u64) -> FxHashSet<&'l
                         .get()
                         .is_none_or(|length| lengths & (1u64 << length.min(63)) != 0)
                 });
-                (length_matches
-                    && object
-                        .sec_class
-                        .get(index)
-                        .map_or_else(|| header.sh_flags & SHF_ALLOC != 0, |class| class.alloc()))
-                .then_some(header)
+                length_matches.then_some(header)
             };
             // Sparse matching lengths need explicit header prefetching;
             // the ring carries each result until its name is read.
@@ -46,9 +43,6 @@ pub fn allocated<'link>(files: &[FileRef<'link>], lengths: u64) -> FxHashSet<&'l
                     continue;
                 }
                 let header = &object.sections[index];
-                if header.sh_flags & SHF_ALLOC == 0 {
-                    continue;
-                }
                 let name = object.section_name(header);
                 if name
                     .first()

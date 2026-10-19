@@ -25,10 +25,9 @@ impl MemoryAttributes {
         let mut reject = 0u8;
         let mut inverted = false;
         for ch in text.bytes() {
+            // GNU ld takes every attribute after the first `!` as one to
+            // reject, a later `!` included (`r!w!x` rejects w and x).
             if ch == b'!' {
-                if inverted {
-                    return Err("MEMORY attributes contain more than one `!`".into());
-                }
                 inverted = true;
                 continue;
             }
@@ -74,11 +73,17 @@ impl MemoryAttributes {
         executable: bool,
         initialized: bool,
     ) -> bool {
+        // `w` is BFD's SEC_DATA, which every non-code section with contents
+        // has, `.rodata` included, and a writable `.bss` too: `r` is
+        // SEC_READONLY, so a read-only data section answers to both.
         let mut attributes = if writable {
-            MEMORY_WRITABLE
+            0
         } else {
             MEMORY_READ_ONLY
         };
+        if !executable && (writable || initialized) {
+            attributes |= MEMORY_WRITABLE;
+        }
         if allocatable {
             attributes |= MEMORY_ALLOCATABLE;
         }
@@ -238,4 +243,39 @@ pub fn default_script_section(name: &[u8]) -> bool {
                 | b".lbss"
                 | b".tm_clone_table"
         )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::MemoryAttributes;
+
+    /// `(w)` is BFD's SEC_DATA and `(r)` its SEC_READONLY, as GNU ld assigns
+    /// default regions: `.rodata` answers to both, code and a read-only
+    /// NOBITS section to neither of `w`.
+    #[test]
+    fn attributes_read_as_bfd_section_flags() {
+        let parse = |text| MemoryAttributes::parse(text).unwrap();
+        // (writable, allocatable, executable, initialized)
+        let text = (false, true, true, true);
+        let rodata = (false, true, false, true);
+        let data = (true, true, false, true);
+        let bss = (true, true, false, false);
+        let read_only_nobits = (false, true, false, false);
+        let writable_code = (true, true, true, true);
+        let matches = |attributes: MemoryAttributes, (w, a, x, i)| attributes.matches(w, a, x, i);
+        for (section, w) in [
+            (text, false),
+            (rodata, true),
+            (data, true),
+            (bss, true),
+            (read_only_nobits, false),
+            (writable_code, false),
+        ] {
+            assert_eq!(matches(parse("w"), section), w);
+        }
+        assert!(matches(parse("r"), rodata) && !matches(parse("r!w"), rodata));
+        assert!(matches(parse("rx"), text) && !matches(parse("r"), bss));
+        // A second `!` leaves the rest rejected, as in GNU ld.
+        assert!(!matches(parse("r!w!x"), text) && matches(parse("r!w!x"), read_only_nobits));
+    }
 }
