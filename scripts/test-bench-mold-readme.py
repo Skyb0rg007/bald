@@ -62,6 +62,11 @@ class MoldReadmeTests(unittest.TestCase):
         self.assertEqual(report["family"]["wins"], 1)
         self.assertEqual(report["family"]["unqualified"], 1)
         runner.family_verdicts({"cells": [{"rival_over_bald": {"mold": invalid}}]})
+        failed = {"verdict": "unqualified", "reason": "preflight runtime failure"}
+        report = {"cells": [{"rival_over_bald": {"wild": failed}}]}
+        runner.family_verdicts(report)
+        self.assertEqual(report["family"]["unqualified"], 1)
+        self.assertEqual(report["family"]["wins"], 0)
 
     def test_family_accounts_for_each_possible_stopping_look(self):
         runner = load_runner()
@@ -365,8 +370,94 @@ class MoldReadmeTests(unittest.TestCase):
                     with self.assertRaisesRegex(RuntimeError, "not applied"):
                         validate_crel_support("reference", {})
 
+    def test_untimed_rival_failure_preserves_other_arms_and_aa(self):
+        extra = ("--rival", "wild=" + sys.executable, "--fixed-rounds", "12",
+                 "--isolate-rival-failures")
+        code, report, _ = self.run_matrix(failing="blender-debug", failing_arm="wild", extra=extra)
+        self.assertEqual(code, 2, "a rejected rival must prevent the all-wins gate")
+        self.assertTrue(report["complete"])
+        self.assertTrue(report["aa_qualified"], "rival failure must not remove Bald's A/A workload")
+        self.assertFalse(report["all_wins"])
+        self.assertEqual(report["failures"], {})
+        self.assertEqual(report["family"]["unqualified"], 4)
+        for cell in report["cells"]:
+            if not cell["key"].startswith("blender-debug."):
+                continue
+            self.assertEqual(set(cell["median_ms"]), {"bald", "mold"})
+            self.assertEqual(cell["rival_over_bald"]["wild"]["family_verdict"], "unqualified")
+            self.assertEqual(cell["rival_over_bald"]["mold"]["family_verdict"], "win")
+            self.assertFalse(any(row["arm"] == "wild" for row in cell["samples"]))
+            measured = [row for row in cell["samples"] if row["round"] >= 0]
+            self.assertEqual(len(measured), 24)
+            self.assertTrue(all(set(order) == {"bald", "mold"} for order in cell["orders"]))
+            for arm in ["bald", "mold"]:
+                positions = [order.index(arm) for order in cell["orders"][-12:]]
+                self.assertEqual(positions.count(0), 6)
+                self.assertEqual(positions.count(1), 6)
+
+    def test_rival_isolation_never_suppresses_bald_or_measured_failures(self):
+        extra = ("--rival", "wild=" + sys.executable, "--fixed-rounds", "12",
+                 "--isolate-rival-failures")
+        for options in [{"failing_arm": "bald"}, {"late_failure_arm": "wild"}]:
+            with self.subTest(options=options):
+                code, report, _ = self.run_matrix(failing="blender-debug", extra=extra, **options)
+                self.assertEqual(code, 2)
+                self.assertFalse(report["complete"])
+                self.assertIn("blender-debug", report["failures"])
+                self.assertFalse(report["all_wins"])
+
+    def test_isolated_cells_resume_without_retrying_failed_rivals(self):
+        extra = ("--rival", "wild=" + sys.executable, "--fixed-rounds", "12",
+                 "--isolate-rival-failures")
+        code, report, seen = self.run_matrix(failing="blender-debug", failing_arm="wild",
+                                            extra=extra, resume=True)
+        self.assertEqual(code, 2)
+        self.assertEqual(seen, [])
+        self.assertEqual(len(report["cells"]), 84)
+        self.assertTrue(report["aa_qualified"])
+        runner = load_runner()
+        with self.assertRaisesRegex(RuntimeError, "isolate_rival_failures changed"):
+            runner.resume_report(dict(report, isolate_rival_failures=False), report)
+        tampered = json.loads(json.dumps(report))
+        cell = next(c for c in tampered["cells"] if c["key"].startswith("blender-debug."))
+        cell["samples"].append({"round": 0, "arm": "wild", "ms": 0.1})
+        with self.assertRaisesRegex(RuntimeError, "rejected after measured samples"):
+            runner.resume_report(tampered, report)
+
+    def test_preflight_runtime_failure_keeps_proof_but_never_a_timing(self):
+        runner = load_runner()
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            cwd = root / "blender-debug"
+            cwd.mkdir()
+            def run(command, **kwargs):
+                Path(command[command.index("-o") + 1]).write_bytes(elf())
+                return 1.0, 0, True, ""
+            with contextlib.ExitStack() as stack:
+                for name, value in {"run": run, "assert_no_compilers": lambda: None,
+                                    "dynamic_exports": lambda *a: {"exported"},
+                                    "smoke": lambda *a: {"status": "failed", "exit_code": -11}}.items():
+                    stack.enter_context(patch.object(runner, name, value))
+                rejected, validated, receipts = runner.preflight_rivals(
+                    {"bald": "bald", "wild": "wild"}, cwd, root, {}, {}, None,
+                    {"class": 2, "endianness": 1, "type": 3, "machine": 62}, {"exported"})
+            self.assertEqual(set(rejected), {"wild"})
+            self.assertEqual(validated, {})
+            self.assertFalse(receipts["wild"]["scored"])
+            self.assertEqual(receipts["wild"]["validation"]["runtime"]["exit_code"], -11)
+            self.assertEqual(receipts["wild"]["validation"]["missing_exports"], [])
+            self.assertFalse((root / "wild.preflight").exists())
+
+    def test_preflight_compiler_interference_is_never_a_rival_failure(self):
+        runner = load_runner()
+        with patch.object(runner, "assert_no_compilers", side_effect=RuntimeError("compiler interference")):
+            with self.assertRaisesRegex(RuntimeError, "compiler interference"):
+                runner.preflight_rivals({"bald": "bald", "wild": "wild"}, Path("workload"),
+                                        Path("unused"), {}, {}, None, {}, set())
+
     def run_matrix(self, failing=None, ratio=(2.0, 1.9, 2.1), atomic_replacement=False,
-                   resume=False, rerun=False, extra=(), aa_ratio=(1.0, 0.999, 1.001), win_p=0.0, fresh_isolation=False):
+                   resume=False, rerun=False, extra=(), aa_ratio=(1.0, 0.999, 1.001), win_p=0.0,
+                   fresh_isolation=False, failing_arm=None, late_failure_arm=None):
         runner = load_runner()
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -383,9 +474,11 @@ class MoldReadmeTests(unittest.TestCase):
 
             def link(command, **kwargs):
                 cwd = kwargs.get("cwd")
-                if cwd and cwd.name == failing:
-                    raise subprocess.CalledProcessError(1, command, stderr=b"unsupported input")
                 output = Path(command[command.index("-o") + 1])
+                arm = output.stem.split(".")[0]
+                if (cwd and cwd.name == failing and late_failure_arm is None
+                        and (failing_arm is None or arm == failing_arm)):
+                    raise subprocess.CalledProcessError(1, command, stderr=b"unsupported input")
                 if fresh_isolation:
                     others = [path for path in output.parent.glob("*.out") if path != output]
                     self.assertEqual(others, [], "fresh arm inherited a retained rival image")
@@ -411,6 +504,9 @@ class MoldReadmeTests(unittest.TestCase):
                     other = "mold.out" if output.stem == "bald" else "bald.out"
                     self.assertFalse(output.with_name(other).exists())
                 seen.append((kwargs["cwd"].name, tuple(command)))
+                if (late_failure_arm == output.stem and kwargs["cwd"].name == failing
+                        and output.suffix == ".out" and not measuring_aa):
+                    raise RuntimeError("measured rival failure")
                 link(command, **kwargs)
                 return 1.0, 0, True, ""
 

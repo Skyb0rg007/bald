@@ -89,6 +89,12 @@ in their runbooks under [scripts/](scripts/README.md).
   `--aa-rounds` can predeclare a larger fixed control sample than the default
   eight rounds. Record that count before measurement; never add rounds after
   a failed control. `all_wins` requires both A/A parity and family-adjusted wins.
+- A fixed-count diagnostic may use `--isolate-rival-failures`. Each rival
+  first gets an untimed link/runtime check. A failing rival stays explicitly
+  unqualified in every case of that workload while the other arms are timed;
+  it never counts as a win. Bald failures and measured-round failures still
+  invalidate the workload. Resume preserves rejected rivals without retrying
+  them or discarding scored samples.
 - Time no link while other processes keep more than one CPU busy: the
   harnesses wait (up to two minutes) and record the busy CPUs with every
   sample. Where a wide rival's link leaves the clocks down for the next, as

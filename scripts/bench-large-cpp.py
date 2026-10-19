@@ -101,6 +101,8 @@ def resume_report(previous, current):
                 "discard_fresh_outputs"):
         if previous.get(key) != current.get(key):
             raise RuntimeError(f"cannot resume: {key} changed")
+    if previous.get("isolate_rival_failures", False) != current.get("isolate_rival_failures", False):
+        raise RuntimeError("cannot resume: isolate_rival_failures changed")
     previous.setdefault("aa_rounds", AA_ROUNDS)
     arms = set(current["binaries"])
     rivals = arms - {"bald"}
@@ -111,9 +113,14 @@ def resume_report(previous, current):
             continue
         if set(cell.get("validation", {})) != arms:
             raise RuntimeError("cannot resume a scored cell without validation")
+        rejected = set(cell.get("rejected_rivals", {}))
+        if rejected and (not current.get("isolate_rival_failures") or not rejected <= rivals):
+            raise RuntimeError("cannot resume invalid rival rejection metadata")
+        if any(s["round"] >= 0 and s["arm"] in rejected for s in cell["samples"]):
+            raise RuntimeError("cannot resume a rival rejected after measured samples")
         # A decided case stopped at its recorded block; others ran every round.
         last = cell.get("early_stop_round", current["rounds"])
-        for arm in arms:
+        for arm in arms - rejected:
             rounds = sorted(s["round"] for s in cell["samples"] if s["arm"] == arm)
             # Only a workload's first case has a warm-up (round -1).
             if rounds not in (list(range(-1, last)), list(range(last))):
@@ -151,6 +158,51 @@ def settle(cap, previous_ms):
     pause = 0.0 if cap <= 0 else cap if previous_ms is None else min(cap, previous_ms / 1000)
     busy = busy_cores(max(pause, 0.05))
     return busy if busy <= 1.0 else wait_for_quiet_host()
+
+
+def preflight_rivals(executables, cwd, root, env, runtime_env, arm64_runtime, identity, exports):
+    """Isolate only untimed rival failures, before choosing balanced arm orders.
+
+    Compiler interference remains fatal. Missing exports retain the existing
+    unqualified-comparison policy; a link or runtime failure removes that rival
+    from this workload's timings, never from the matrix's win requirements.
+    """
+    rejected, validated, receipts = {}, {}, {}
+    for arm, executable in executables.items():
+        if arm == "bald":
+            continue
+        output = root / f"{arm}.preflight"
+        command = [executable, "@rsp", "--no-fork", "-o", str(output)]
+        receipt = {"command": command, "scored": False}
+        assert_no_compilers()
+        try:
+            _, code, drained, error = run(command, cwd=cwd, environment=env, timeout=300)
+            if code or not drained:
+                raise RuntimeError(f"link failed: {code} {error}")
+            validation = {"elf_identity": elf_identity(output), "digest": output_digest(output),
+                          "bytes": output.stat().st_size,
+                          "missing_exports": sorted(exports - dynamic_exports(output))}
+            receipt["validation"] = validation
+            if validation["elf_identity"] != identity:
+                raise RuntimeError("ELF identity differs from reference")
+            validation["runtime"] = smoke(cwd.name, output, runtime_env, root, arm64_runtime)
+            if validation["runtime"].get("status") == "failed":
+                raise RuntimeError(f"runtime smoke failed: {validation['runtime']}")
+            validated[arm] = (validation["digest"], validation, "untimed rival preflight")
+            receipt["status"] = "passed"
+        except (RuntimeError, subprocess.SubprocessError, OSError, ValueError) as error:
+            detail = getattr(error, "stderr", "") or ""
+            if isinstance(detail, bytes):
+                detail = detail.decode(errors="replace")
+            reason = str(error) + ("\n" + detail if detail else "")
+            receipt.update(status="failed", reason=reason)
+            rejected[arm] = {"status": "failed", "reason": reason, "scored": False}
+            print(f"{cwd.name}: {arm} preflight failed; rival unqualified: {reason}", flush=True)
+        finally:
+            output.unlink(missing_ok=True)
+        assert_no_compilers()
+        receipts[arm] = receipt
+    return rejected, validated, receipts
 
 
 def aa_control(report, workloads, bald, inputs, env, scratch, cap, save,
@@ -228,11 +280,11 @@ def family_verdicts(report, alpha=0.05):
     for cell in report["cells"]:
         look = cell.get("early_stop_round", report.get("rounds", ROUNDS))
         for value in cell["rival_over_bald"].values():
-            if "p" not in value:
-                continue
             if value.get("verdict") == "unqualified":
                 value["family_verdict"] = "unqualified"
                 unqualified += 1
+                continue
+            if "p" not in value:
                 continue
             if look not in budgets:
                 raise ValueError("case stopped outside its predeclared looks")
@@ -296,6 +348,9 @@ def main():
     parser.add_argument("--fixed-rounds", type=int,
                         help="predeclare an even sample count of at least 12, with no "
                              "early stopping; default: 4/8-round looks and 12-round final")
+    parser.add_argument("--isolate-rival-failures", action="store_true",
+                        help="preflight rivals untimed; record failures as unqualified while timing "
+                             "the other arms (requires fixed rounds; never isolates Bald)")
     parser.add_argument("--resume", action="store_true",
                         help="retain complete cells in --json after verifying inputs and binaries")
     parser.add_argument("--suite", choices=SUITES, default="mold-readme")
@@ -327,6 +382,8 @@ def main():
         parser.error("--aa-rounds must be even and at least 8")
     if args.fixed_rounds is not None and (args.fixed_rounds < ROUNDS or args.fixed_rounds % 2):
         parser.error("--fixed-rounds must be even and at least 12")
+    if args.isolate_rival_failures and args.fixed_rounds is None:
+        parser.error("--isolate-rival-failures requires --fixed-rounds")
     rounds = args.fixed_rounds or ROUNDS
     interim_alpha = {} if args.fixed_rounds else INTERIM_ALPHA
     final_alpha = 0.05 if args.fixed_rounds else FINAL_ALPHA
@@ -387,6 +444,7 @@ def main():
         "expected_cells": len(workloads) * len(cases),
         "cases": cases,
         "discard_fresh_outputs": args.discard_fresh_outputs,
+        "isolate_rival_failures": args.isolate_rival_failures,
         "fresh_output_lifecycle": "unlink after each validated arm; reuse seeded untimed",
         "failures": {},
         "reference": {"path": reference_binary, "sha256": sha256(Path(reference_binary)),
@@ -506,7 +564,9 @@ def main():
             assert_output_space(suite_root, int(args.minimum_output_free_gib * (1 << 30)))
         # The last link's wall time, which sizes the settle before the next.
         previous_link = {"ms": None}
+        all_bins = bins.copy()
         for workload in workloads:
+            bins = all_bins.copy()
             if all(f"{workload}.{fs}.{case}" in completed for case in cases):
                 print(f"{workload}: retaining {len(cases)} completed cases", flush=True)
                 continue
@@ -614,6 +674,20 @@ def main():
                 report.setdefault("reference_export_exceptions", {})[workload] = sorted(exceptions)
                 exports = set(pinned_reference["exports"]) - exceptions
                 reference_identity = pinned_reference["identity"]
+                rejected = {}
+                if args.isolate_rival_failures:
+                    rejected, prevalidated, receipts = preflight_rivals(
+                        executables, cwd, root, env, runtime_env, args.arm64_runtime,
+                        reference_identity, exports,
+                    )
+                    validated.update(prevalidated)
+                    report.setdefault("rival_preflight", {})[workload] = receipts
+                    for arm in rejected:
+                        bins.pop(arm)
+                        executables.pop(arm)
+                        untraced.discard(arm)
+                        unchecked.discard(arm)
+                    save()
                 for reuse in (False, True):
                     for fork in (False, True):
                         case = f"{'reuse' if reuse else 'fresh'}.{'fork' if fork else 'no-fork'}"
@@ -641,9 +715,14 @@ def main():
                             "commands": commands,
                             "orders": orders,
                             "samples": [],
-                            "validation": {},
+                            "validation": dict(rejected),
+                            "rejected_rivals": dict(rejected),
                             "inode_replacements": {arm: 0 for arm in bins},
-                            "rival_over_bald": {},
+                            "rival_over_bald": {
+                                arm: {"verdict": "unqualified", "family_verdict": "unqualified",
+                                      "reason": failure["reason"]}
+                                for arm, failure in rejected.items()
+                            },
                             "host_controls_before": output_controls(args.output_root),
                         }
                         report["cells"].append(cell)
