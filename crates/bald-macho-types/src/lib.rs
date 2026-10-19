@@ -19,6 +19,8 @@ pub const CPU_TYPE_ARM64: i32 = 0x0100_000c; // CPU_ARCH_ABI64 | 12
 /// than a distinct cputype, and images built for it must use the
 /// authenticated chained-pointer format.
 pub const CPU_SUBTYPE_ARM64E: i32 = 2;
+/// Versioned arm64e ABI v1 for final userland images, as required by dyld.
+pub const CPU_SUBTYPE_ARM64E_ABI_V1: i32 = 0x8100_0002u32 as i32;
 pub const CPU_SUBTYPE_X86_64_ALL: i32 = 3;
 pub const CPU_SUBTYPE_ARM64_ALL: i32 = 0;
 

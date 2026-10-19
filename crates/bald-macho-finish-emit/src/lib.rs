@@ -643,7 +643,9 @@ fn emit_parts(
                         .find(|o| {
                             o.cpusubtype & 0x00ff_ffff == bald_macho_types::CPU_SUBTYPE_ARM64E
                         })
-                        .map_or(arch.cpusubtype(), |o| o.cpusubtype)
+                        .map_or(arch.cpusubtype(), |_| {
+                            bald_macho_types::CPU_SUBTYPE_ARM64E_ABI_V1
+                        })
                 } else {
                     arch.cpusubtype()
                 },

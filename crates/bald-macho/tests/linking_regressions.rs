@@ -47,6 +47,25 @@ fn assert_string(image: &Path, address: u64) {
     );
 }
 
+#[test]
+fn arm64e_final_images_advertise_the_versioned_userland_abi() {
+    if !have_tools() {
+        return;
+    }
+    let t = Md::new();
+    let object = t.cc_for(
+        "arm64e-apple-macos11",
+        "pac.s",
+        ".text\n.globl _main\n.p2align 2\n_main: ret\n",
+    );
+    for flags in [&["-static"][..], &["-dylib"], &["-bundle"]] {
+        let image = linked(&t, "pac", "arm64e", &[&object], flags);
+        let bytes = std::fs::read(image).unwrap();
+        let subtype = i32::from_le_bytes(bytes[8..12].try_into().unwrap());
+        assert_eq!(subtype as u32, 0x8100_0002);
+    }
+}
+
 fn prefix(t: &Md, arch: &str) -> PathBuf {
     t.cc_for(
         arch,
