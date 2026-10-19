@@ -2318,6 +2318,7 @@ dependencies = [
  "bald-elf-arm",
  "bald-elf-byteorder",
  "bald-elf-i386",
+ "bald-elf-loongarch",
  "bald-elf-sh4",
  "bald-elf-types",
  "bald-error",

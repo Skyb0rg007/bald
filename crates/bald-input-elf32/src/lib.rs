@@ -37,6 +37,9 @@ use bald_elf_byteorder::{
     ELF32, get32, record_size, swap_gnu_hash, swap_records, swap_verdef, swap_verneed, swap_words,
 };
 use bald_elf_i386::i386_rel_addend_width;
+use bald_elf_loongarch::{
+    R_LARCH_TLS_GD_PCADD_HI20, R_LARCH_TLS_IE_PCADD_HI20, R_LARCH_TLS_LD_PCADD_HI20,
+};
 use bald_elf_sh4::addend_in_place;
 use bald_elf_types::{
     DT_RELAENT, DT_RELENT, DT_SYMENT, EI_OSABI, EI_TRANSCODED_MSB, EI_WIDENED_ELF32, ELF_MAGIC,
@@ -500,6 +503,39 @@ fn widen_in<'link, const BE: bool>(
         out[zero + 40..zero + 44].copy_from_slice(&(shstrndx as u32).to_le_bytes());
     }
 
+    if e_machine == EM_LOONGARCH && e_type == ET_REL && !summary {
+        // LLVM's new PCADD TLS fixups leave undefined targets STT_NOTYPE.
+        // Restore the type the older TLS fixups set, in this owned parse
+        // image only. Ordinary untyped references keep their type checks.
+        for h in &headers {
+            if h[1] != SHT_RELA {
+                continue;
+            }
+            let Some(table) = headers.get(h[6] as usize).filter(|h| h[1] == SHT_SYMTAB) else {
+                continue;
+            };
+            let base = new_off[h[6] as usize] as usize;
+            for record in content(h)?.as_chunks::<12>().0 {
+                let info = u32_at::<BE>(record, 4)?;
+                if !matches!(
+                    info & 255,
+                    R_LARCH_TLS_IE_PCADD_HI20
+                        | R_LARCH_TLS_LD_PCADD_HI20
+                        | R_LARCH_TLS_GD_PCADD_HI20
+                ) {
+                    continue;
+                }
+                let index = (info >> 8) as usize;
+                if index == 0 || index >= table[5] as usize / SYM32 {
+                    continue;
+                }
+                let symbol = &mut out[base + index * 24..base + (index + 1) * 24];
+                if symbol[4] & 15 == bald_elf_types::STT_NOTYPE && symbol[6..8] == [0, 0] {
+                    symbol[4] |= bald_elf_types::STT_TLS;
+                }
+            }
+        }
+    }
     Ok(out)
 }
 

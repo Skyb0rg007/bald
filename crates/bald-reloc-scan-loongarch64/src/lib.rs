@@ -10,17 +10,20 @@ use bald_elf_loongarch::{
     R_LARCH_ABS64_HI12, R_LARCH_ABS64_LO20, R_LARCH_ADD_ULEB128, R_LARCH_ADD6, R_LARCH_ADD8,
     R_LARCH_ADD16, R_LARCH_ADD32, R_LARCH_ADD64, R_LARCH_ALIGN, R_LARCH_B16, R_LARCH_B21,
     R_LARCH_B26, R_LARCH_CALL36, R_LARCH_GOT_HI20, R_LARCH_GOT_LO12, R_LARCH_GOT_PC_HI20,
-    R_LARCH_GOT_PC_LO12, R_LARCH_GOT64_HI12, R_LARCH_GOT64_LO20, R_LARCH_GOT64_PC_HI12,
-    R_LARCH_GOT64_PC_LO20, R_LARCH_MARK_LA, R_LARCH_MARK_PCREL, R_LARCH_NONE, R_LARCH_PCALA_HI20,
+    R_LARCH_GOT_PC_LO12, R_LARCH_GOT_PCADD_HI20, R_LARCH_GOT_PCADD_LO12, R_LARCH_GOT64_HI12,
+    R_LARCH_GOT64_LO20, R_LARCH_GOT64_PC_HI12, R_LARCH_GOT64_PC_LO20, R_LARCH_MARK_LA,
+    R_LARCH_MARK_PCREL, R_LARCH_NONE, R_LARCH_PCADD_HI20, R_LARCH_PCADD_LO12, R_LARCH_PCALA_HI20,
     R_LARCH_PCALA_LO12, R_LARCH_PCALA64_HI12, R_LARCH_PCALA64_LO20, R_LARCH_PCREL20_S2,
     R_LARCH_RELAX, R_LARCH_SOP_POP_32_U, R_LARCH_SOP_PUSH_PCREL, R_LARCH_SUB_ULEB128, R_LARCH_SUB6,
     R_LARCH_SUB8, R_LARCH_SUB16, R_LARCH_SUB32, R_LARCH_SUB64, R_LARCH_TLS_DESC_CALL,
     R_LARCH_TLS_DESC_LD, R_LARCH_TLS_DESC_PC_HI20, R_LARCH_TLS_DESC_PC_LO12,
     R_LARCH_TLS_DESC64_PC_HI12, R_LARCH_TLS_DESC64_PC_LO20, R_LARCH_TLS_DTPREL32,
-    R_LARCH_TLS_DTPREL64, R_LARCH_TLS_GD_HI20, R_LARCH_TLS_GD_PC_HI20, R_LARCH_TLS_GD_PCREL20_S2,
-    R_LARCH_TLS_IE_HI20, R_LARCH_TLS_IE_LO12, R_LARCH_TLS_IE_PC_HI20, R_LARCH_TLS_IE_PC_LO12,
-    R_LARCH_TLS_IE64_HI12, R_LARCH_TLS_IE64_LO20, R_LARCH_TLS_IE64_PC_HI12,
-    R_LARCH_TLS_IE64_PC_LO20, R_LARCH_TLS_LD_HI20, R_LARCH_TLS_LD_PC_HI20,
+    R_LARCH_TLS_DTPREL64, R_LARCH_TLS_GD_HI20, R_LARCH_TLS_GD_PC_HI20, R_LARCH_TLS_GD_PCADD_HI20,
+    R_LARCH_TLS_GD_PCADD_LO12, R_LARCH_TLS_GD_PCREL20_S2, R_LARCH_TLS_IE_HI20, R_LARCH_TLS_IE_LO12,
+    R_LARCH_TLS_IE_PC_HI20, R_LARCH_TLS_IE_PC_LO12, R_LARCH_TLS_IE_PCADD_HI20,
+    R_LARCH_TLS_IE_PCADD_LO12, R_LARCH_TLS_IE64_HI12, R_LARCH_TLS_IE64_LO20,
+    R_LARCH_TLS_IE64_PC_HI12, R_LARCH_TLS_IE64_PC_LO20, R_LARCH_TLS_LD_HI20,
+    R_LARCH_TLS_LD_PC_HI20, R_LARCH_TLS_LD_PCADD_HI20, R_LARCH_TLS_LD_PCADD_LO12,
     R_LARCH_TLS_LD_PCREL20_S2, R_LARCH_TLS_LE_ADD_R, R_LARCH_TLS_LE_HI20, R_LARCH_TLS_LE_HI20_R,
     R_LARCH_TLS_LE_LO12, R_LARCH_TLS_LE_LO12_R, R_LARCH_TLS_LE64_HI12, R_LARCH_TLS_LE64_LO20,
     is_addi_d, is_ld_d, rd, rj,
@@ -28,7 +31,7 @@ use bald_elf_loongarch::{
 use bald_elf_types::{SHN_ABS, STT_GNU_IFUNC};
 use bald_input_types::{FileId, FileRef, ObjectFile};
 use bald_layout_placement::Placement;
-use bald_layout_types::{GlobalSet, ImportKind};
+use bald_layout_types::{GlobalSet, GotEntry, ImportKind};
 use bald_reloc_scan::{GF_INTERPOSABLE, ScanInputs, ScanResult};
 use bald_reloc_scan_loop::demands::Demands;
 use bald_reloc_scan_loop::{EhField, FileCx, RelocScan, Site, scan_eh_frame, scan_file};
@@ -41,7 +44,12 @@ use std::cell::Cell;
 fn inert(rtype: u32) -> bool {
     matches!(
         rtype,
-        R_LARCH_NONE
+        R_LARCH_PCADD_LO12
+            | R_LARCH_GOT_PCADD_LO12
+            | R_LARCH_TLS_IE_PCADD_LO12
+            | R_LARCH_TLS_LD_PCADD_LO12
+            | R_LARCH_TLS_GD_PCADD_LO12
+            | R_LARCH_NONE
             | R_LARCH_RELAX
             | R_LARCH_ALIGN
             | R_LARCH_MARK_LA
@@ -320,7 +328,7 @@ impl RelocScan for LoongArch {
             // from a shared library (lld refuses these; GNU ld writes the
             // load address plus the value, or a text relocation). The low
             // halves pair with a high one.
-            R_LARCH_PCALA_HI20 | R_LARCH_PCALA_LO12 | R_LARCH_PCALA64_LO20
+            R_LARCH_PCADD_HI20 | R_LARCH_PCALA_HI20 | R_LARCH_PCALA_LO12 | R_LARCH_PCALA64_LO20
             | R_LARCH_PCALA64_HI12 | R_LARCH_PCREL20_S2 => {
                 let dso = if rtype == R_LARCH_PCALA_LO12 {
                     s.dso()
@@ -340,12 +348,18 @@ impl RelocScan for LoongArch {
                 out.call(s);
             }
             R_LARCH_B16 | R_LARCH_B21 => out.call(s),
-            R_LARCH_GOT_PC_HI20 | R_LARCH_GOT_HI20 => out.got_address(s),
-            R_LARCH_TLS_IE_PC_HI20 | R_LARCH_TLS_IE_HI20 => out.tp_offset(s),
+            R_LARCH_GOT_PCADD_HI20 | R_LARCH_GOT_PC_HI20 | R_LARCH_GOT_HI20 => out.got_address(s),
+            R_LARCH_TLS_IE_PCADD_HI20 | R_LARCH_TLS_IE_PC_HI20 | R_LARCH_TLS_IE_HI20 => {
+                out.tp_offset(s)
+            }
+            // The new PCADD local-dynamic form uses a module-base pair,
+            // unlike the older LoongArch LD spellings below.
+            R_LARCH_TLS_LD_PCADD_HI20 => out.got.push(GotEntry::TlsLdIndex),
             // Local-dynamic code on LoongArch is general-dynamic code:
             // GCC and LLVM emit the same `__tls_get_addr` call returning
             // the variable itself, so each symbol gets its own tls_index.
-            R_LARCH_TLS_GD_PC_HI20
+            R_LARCH_TLS_GD_PCADD_HI20
+            | R_LARCH_TLS_GD_PC_HI20
             | R_LARCH_TLS_GD_HI20
             | R_LARCH_TLS_LD_PC_HI20
             | R_LARCH_TLS_LD_HI20

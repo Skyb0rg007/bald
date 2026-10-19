@@ -169,6 +169,142 @@ fn loongarch64_bound_weak_tls_matches_strong_references() {
     tls("loongarch64");
 }
 
+// Decode PCADDU12I plus a signed low immediate. Unlike PCALA, the high
+// instruction adds to its own PC without clearing the page offset.
+fn pcadd_target(t: &Fixture, image: &str) -> u64 {
+    let symbols = readelf_stdout(&["-sW"], &t.path(image));
+    let row = symbols
+        .lines()
+        .find(|r| r.split_whitespace().last() == Some("get"))
+        .unwrap();
+    let pc = u64::from_str_radix(row.split_whitespace().nth(1).unwrap(), 16).unwrap();
+    let bytes = t.function(image, "get");
+    let high = u32::from_le_bytes(bytes[0..4].try_into().unwrap());
+    let low = u32::from_le_bytes(bytes[8..12].try_into().unwrap());
+    let delta = (((high >> 5) << 12) as i32 as i64) + (((low >> 10) << 20) as i32 >> 20) as i64;
+    pc.wrapping_add_signed(delta)
+}
+
+#[test]
+fn loongarch_pcadd_pairs_reach_the_right_address_and_tls_slots() {
+    for target in ["loongarch32", "loongarch64"] {
+        let Some(t) = Fixture::new(target) else {
+            continue;
+        };
+        let word = if target == "loongarch32" { 4 } else { 8 };
+        for kind in ["", "GOT_", "TLS_IE_", "TLS_LD_", "TLS_GD_"] {
+            let tls = kind.starts_with("TLS_");
+            let provider = t.assembly("pcadd-provider", &format!(
+                ".section {},\"{}\",@progbits\n.space 64\n.globl val\n.type val,@{}\nval:.long 42\n",
+                if tls { ".tdata" } else { ".data" },
+                if tls { "awT" } else { "aw" }, if tls { "tls_object" } else { "object" }));
+            // Keep the LA32 TLS reference untyped, as LLVM 22 emits it.
+            let ty = if tls && word == 8 {
+                ".type val,@tls_object"
+            } else {
+                ""
+            };
+            let text = format!(
+                ".text\n.globl get\n.type get,@function\n{ty}\n.Lanchor:\nnop\nget:\n.reloc ., R_LARCH_{kind}PCADD_HI20, val+4\npcaddu12i $a0, 0\nnop\n.reloc ., R_LARCH_{kind}PCADD_LO12, .Lanchor+4\naddi.w $a0, $a0, 0\n.size get,.-get\n"
+            );
+            std::fs::write(t.path("pcadd.s"), &text).unwrap();
+            let probe = t.compiler("pcadd.s", "pcadd.o", &[]);
+            if !probe.status.success() {
+                eprintln!("skipping: assembler lacks {target} PCADD relocations: {probe:?}");
+                break;
+            }
+            let object = t.path("pcadd.o");
+            let flags = ["--no-pie", "-e", "get"];
+            let out = t.link("pcadd-bald", &[&object, &provider], &flags);
+            assert!(out.status.success(), "{target} {kind}: {out:?}");
+            let out = reference_lld(Flavor::LdLld)
+                .args(flags)
+                .arg(&object)
+                .arg(&provider)
+                .arg("-o")
+                .arg(t.path("pcadd-lld"))
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "{out:?}");
+            for image in ["pcadd-bald", "pcadd-lld"] {
+                let slot = pcadd_target(&t, image).wrapping_sub(4);
+                let data = read_at_va(&t.path(image), slot, if kind.is_empty() { 4 } else { word });
+                let value = if data.len() == 4 {
+                    u32::from_le_bytes(data.try_into().unwrap()) as u64
+                } else {
+                    u64::from_le_bytes(data.try_into().unwrap())
+                };
+                match kind {
+                    "" => assert_eq!(value, 42, "{image} direct"),
+                    "GOT_" => assert_eq!(
+                        read_at_va(&t.path(image), value, 4),
+                        42u32.to_le_bytes(),
+                        "{image} GOT"
+                    ),
+                    "TLS_IE_" => assert_eq!(value, 64, "{image} IE"),
+                    _ => {
+                        assert_eq!(value, 1, "{image} TLS module");
+                        let data = read_at_va(&t.path(image), slot + word as u64, word);
+                        let offset = if word == 4 {
+                            u32::from_le_bytes(data.try_into().unwrap()) as u64
+                        } else {
+                            u64::from_le_bytes(data.try_into().unwrap())
+                        };
+                        assert_eq!(
+                            offset,
+                            if kind == "TLS_LD_" { 0 } else { 64 },
+                            "{image} {target} {kind} TLS offset"
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn loongarch32_pcadd_preserves_tls_type_errors_and_refuses_orphan_lows() {
+    let Some(t) = Fixture::new("loongarch32") else {
+        return;
+    };
+    std::fs::write(t.path("pcadd.s"), ".text\n.globl get\nget:\n.Lanchor:\n.reloc ., R_LARCH_TLS_IE_PCADD_HI20, val\npcaddu12i $a0,0\n.reloc ., R_LARCH_TLS_IE_PCADD_LO12, .Lanchor\nld.w $a0,$a0,0\n").unwrap();
+    let probe = t.compiler("pcadd.s", "pcadd.o", &[]);
+    if !probe.status.success() {
+        eprintln!("skipping: assembler lacks PCADD relocations");
+        return;
+    }
+    let object = t.path("pcadd.o");
+    let plain = t.assembly(
+        "plain",
+        ".data\n.globl val\n.type val,@object\nval:.long 42\n",
+    );
+    let tls = t.assembly(
+        "tls",
+        ".section .tdata,\"awT\",@progbits\n.globl val\n.type val,@tls_object\nval:.long 42\n",
+    );
+    let ordinary = t.assembly("ordinary", ".data\n.long val\n");
+    for inputs in [
+        vec![object.as_path(), plain.as_path()],
+        vec![object.as_path(), tls.as_path(), ordinary.as_path()],
+    ] {
+        let out = t.link("bad", &inputs, &["--no-pie", "-e", "get"]);
+        assert!(!out.status.success());
+        assert!(
+            String::from_utf8_lossy(&out.stderr).contains("mismatches non-TLS"),
+            "{out:?}"
+        );
+    }
+    for high in ["", ".reloc ., R_LARCH_GOT_PCADD_HI20, val\n"] {
+        let orphan = t.assembly("orphan", &format!(".text\n.globl get\nget:\n.Lanchor:\n{high}pcaddu12i $a0,0\n.reloc ., R_LARCH_TLS_IE_PCADD_LO12, .Lanchor\nld.w $a0,$a0,0\n"));
+        let out = t.link("bad", &[&orphan, &plain], &["--no-pie", "-e", "get"]);
+        assert!(!out.status.success());
+        assert!(
+            String::from_utf8_lossy(&out.stderr).contains("no matching PCADD high"),
+            "{out:?}"
+        );
+    }
+}
+
 const BRANCHES: &[(&str, &str, &str)] = &[
     ("powerpc", "R_PPC_REL14", "0x41820001"),
     ("powerpc", "R_PPC_REL14_BRTAKEN", "0x41820001"),

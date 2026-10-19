@@ -114,6 +114,17 @@ pub const R_LARCH_TLS_LD_PCREL20_S2: u32 = 124;
 pub const R_LARCH_TLS_GD_PCREL20_S2: u32 = 125;
 pub const R_LARCH_TLS_DESC_PCREL20_S2: u32 = 126;
 
+pub const R_LARCH_PCADD_HI20: u32 = 128;
+pub const R_LARCH_PCADD_LO12: u32 = 129;
+pub const R_LARCH_GOT_PCADD_HI20: u32 = 130;
+pub const R_LARCH_GOT_PCADD_LO12: u32 = 131;
+pub const R_LARCH_TLS_IE_PCADD_HI20: u32 = 132;
+pub const R_LARCH_TLS_IE_PCADD_LO12: u32 = 133;
+pub const R_LARCH_TLS_LD_PCADD_HI20: u32 = 134;
+pub const R_LARCH_TLS_LD_PCADD_LO12: u32 = 135;
+pub const R_LARCH_TLS_GD_PCADD_HI20: u32 = 136;
+pub const R_LARCH_TLS_GD_PCADD_LO12: u32 = 137;
+
 // The dynamic relocations whose number depends on the ELF class.
 pub const fn r_word(elf32: bool) -> u32 {
     if elf32 { R_LARCH_32 } else { R_LARCH_64 }
@@ -243,6 +254,16 @@ pub fn rtype_name(rtype: u32) -> &'static str {
         R_LARCH_TLS_LD_PCREL20_S2 => "R_LARCH_TLS_LD_PCREL20_S2",
         R_LARCH_TLS_GD_PCREL20_S2 => "R_LARCH_TLS_GD_PCREL20_S2",
         R_LARCH_TLS_DESC_PCREL20_S2 => "R_LARCH_TLS_DESC_PCREL20_S2",
+        R_LARCH_PCADD_HI20 => "R_LARCH_PCADD_HI20",
+        R_LARCH_PCADD_LO12 => "R_LARCH_PCADD_LO12",
+        R_LARCH_GOT_PCADD_HI20 => "R_LARCH_GOT_PCADD_HI20",
+        R_LARCH_GOT_PCADD_LO12 => "R_LARCH_GOT_PCADD_LO12",
+        R_LARCH_TLS_IE_PCADD_HI20 => "R_LARCH_TLS_IE_PCADD_HI20",
+        R_LARCH_TLS_IE_PCADD_LO12 => "R_LARCH_TLS_IE_PCADD_LO12",
+        R_LARCH_TLS_LD_PCADD_HI20 => "R_LARCH_TLS_LD_PCADD_HI20",
+        R_LARCH_TLS_LD_PCADD_LO12 => "R_LARCH_TLS_LD_PCADD_LO12",
+        R_LARCH_TLS_GD_PCADD_HI20 => "R_LARCH_TLS_GD_PCADD_HI20",
+        R_LARCH_TLS_GD_PCADD_LO12 => "R_LARCH_TLS_GD_PCADD_LO12",
         _ => "an unknown LoongArch relocation",
     }
 }
