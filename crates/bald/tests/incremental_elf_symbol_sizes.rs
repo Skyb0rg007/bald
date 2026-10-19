@@ -15,7 +15,10 @@ fn assert_sizes(dir: &std::path::Path, expected: &[(&str, u64)]) {
             }
             let strings = view.section(table.link() as usize).unwrap();
             let strings = &bytes[strings.file_range(bytes.len()).unwrap()];
-            for entry in bytes[table.file_range(bytes.len()).unwrap()].chunks_exact(24) {
+            for entry in bytes[table.file_range(bytes.len()).unwrap()]
+                .as_chunks::<24>()
+                .0
+            {
                 let at = u32::from_le_bytes(entry[..4].try_into().unwrap()) as usize;
                 if strings[at..].split(|&b| b == 0).next() == Some(name.as_bytes()) {
                     assert_eq!(

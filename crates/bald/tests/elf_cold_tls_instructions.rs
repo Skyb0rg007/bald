@@ -1,0 +1,222 @@
+#![cfg(target_os = "linux")]
+
+use bald_test_support_base::bald_executable;
+use bald_test_support_base::elf_core::{TestDir, output_ok};
+use bald_test_support_base::elf_tools::{
+    available, clang_object, read_at_va, readelf_stdout, sym_addr,
+};
+use bald_test_support_lld::{Flavor, reference_lld_path};
+use std::path::Path;
+use std::process::Command;
+
+fn relocation_offset(object: &Path, kind: &str) -> u64 {
+    // Older GNU readelf versions do not name LLVM 22's PCADD relocations.
+    let records = output_ok(
+        Command::new("llvm-readelf").arg("-rW").arg(object),
+        "input relocations",
+    );
+    let records = String::from_utf8(records.stdout).unwrap();
+    let row = records
+        .lines()
+        .find(|line| line.split_whitespace().nth(2) == Some(kind))
+        .unwrap_or_else(|| panic!("missing {kind}: {records}"));
+    u64::from_str_radix(row.split_whitespace().next().unwrap(), 16).unwrap()
+}
+
+fn instruction(image: &Path, address: u64, big: bool) -> u32 {
+    let bytes = read_at_va(image, address, 4).try_into().unwrap();
+    if big {
+        u32::from_be_bytes(bytes)
+    } else {
+        u32::from_le_bytes(bytes)
+    }
+}
+
+fn check(target: &str) {
+    if !available("clang") {
+        eprintln!("skipping: clang required for cross-target TLS instructions");
+        return;
+    }
+    let t = TestDir::new();
+    let triple = format!("--target={target}-linux-gnu");
+    // Supply a runtime and a resolver, but leave hook for a runtime provider.
+    let helper = clang_object(
+        &t.path("helper.c"),
+        "int unrelated = 17; void *__tls_get_addr(void *p) { return p; }",
+        &[&triple, "-fPIC"],
+    );
+    let library = t.path("helper.so");
+    output_ok(
+        Command::new(reference_lld_path(Flavor::LdLld))
+            .arg("-shared")
+            .arg(&helper)
+            .arg("-o")
+            .arg(&library),
+        "link unrelated runtime provider",
+    );
+    for gd in [false, true] {
+        let model = if gd { "global-dynamic" } else { "initial-exec" };
+        let object = clang_object(
+            &t.path("get.c"),
+            "extern __thread int hook __attribute__((weak)); int *get(void) { return &hook; }",
+            &[
+                &triple,
+                "-O1",
+                "-fPIC",
+                "-fno-asynchronous-unwind-tables",
+                &format!("-ftls-model={model}"),
+            ],
+        );
+        let (high_kind, low_kind) = match target {
+            "powerpc" => {
+                let kind = if gd {
+                    "R_PPC_GOT_TLSGD16"
+                } else {
+                    "R_PPC_GOT_TPREL16"
+                };
+                (kind, kind)
+            }
+            "sparc64" if gd => ("R_SPARC_TLS_GD_HI22", "R_SPARC_TLS_GD_LO10"),
+            "sparc64" => ("R_SPARC_TLS_IE_HI22", "R_SPARC_TLS_IE_LO10"),
+            "loongarch32" if gd => ("R_LARCH_TLS_GD_PCADD_HI20", "R_LARCH_TLS_GD_PCADD_LO12"),
+            "loongarch32" => ("R_LARCH_TLS_IE_PCADD_HI20", "R_LARCH_TLS_IE_PCADD_LO12"),
+            "loongarch64" if gd => ("R_LARCH_TLS_GD_PC_HI20", "R_LARCH_GOT_PC_LO12"),
+            "loongarch64" => ("R_LARCH_TLS_IE_PC_HI20", "R_LARCH_TLS_IE_PC_LO12"),
+            _ => unreachable!(),
+        };
+        let high = relocation_offset(&object, high_kind);
+        let low = relocation_offset(&object, low_kind);
+        for mode in ["-pie", "-no-pie", "-shared"] {
+            for threads in ["--threads=1", "--threads=4"] {
+                let image = t.path("image");
+                output_ok(
+                    Command::new(bald_executable())
+                        .env("BALD_CACHE", "off")
+                        .args([
+                            "--no-fork",
+                            "--no-relax",
+                            "-e",
+                            "get",
+                            mode,
+                            threads,
+                            "--unresolved-symbols=report-all",
+                            "--dynamic-linker=/runtime/loader",
+                        ])
+                        .arg(&object)
+                        .arg(&library)
+                        .arg("-o")
+                        .arg(&image),
+                    &format!("cold {target}/{model}/{mode}/{threads}"),
+                );
+                let records = readelf_stdout(&["-rW"], &image);
+                let pair = gd && (target != "sparc64" || mode == "-shared");
+                let slot_row = records
+                    .lines()
+                    .find(|line| {
+                        line.split_whitespace().nth(4) == Some("hook")
+                            && line.contains(if pair { "DTPMOD" } else { "TPREL" })
+                    })
+                    .or_else(|| {
+                        records.lines().find(|line| {
+                            line.split_whitespace().nth(4) == Some("hook") && line.contains("TPOFF")
+                        })
+                    })
+                    .unwrap_or_else(|| panic!("missing loader-bound TLS slot: {records}"));
+                let slot =
+                    u64::from_str_radix(slot_row.split_whitespace().next().unwrap(), 16).unwrap();
+                let get = sym_addr(&image, "get");
+                let actual = match target {
+                    "powerpc" => {
+                        let bytes = read_at_va(&image, get + high, 2).try_into().unwrap();
+                        sym_addr(&image, "_GLOBAL_OFFSET_TABLE_")
+                            .wrapping_add_signed(i16::from_be_bytes(bytes) as i64)
+                    }
+                    "sparc64" => {
+                        let hi = instruction(&image, get + high, true);
+                        let lo = instruction(&image, get + low, true);
+                        if gd && mode != "-shared" {
+                            let call = relocation_offset(&object, "R_SPARC_TLS_GD_CALL");
+                            assert_eq!(
+                                instruction(&image, get + call + 4, true),
+                                0x9001_c008,
+                                "GD -> IE must replace the resolver call and add TP"
+                            );
+                        }
+                        sym_addr(&image, "_GLOBAL_OFFSET_TABLE_")
+                            + u64::from(((hi & 0x3f_ffff) << 10) | (lo & 0x3ff))
+                    }
+                    _ => {
+                        let hi = instruction(&image, get + high, false);
+                        let lo = instruction(&image, get + low, false);
+                        let base = if target == "loongarch32" {
+                            get + high
+                        } else {
+                            (get + high) & !0xfff
+                        };
+                        base.wrapping_add_signed(((hi << 7) as i32 >> 12) as i64 * 4096)
+                            .wrapping_add_signed(((lo << 10) as i32 >> 20) as i64)
+                    }
+                };
+                assert_eq!(
+                    actual, slot,
+                    "{target}/{model}/{mode}/{threads}: instructions must reach hook's loader-filled slot"
+                );
+            }
+        }
+        // Locally bound weak TLS retains the existing unpatched convention.
+        for policy in ["-z", "--no-dynamic-linker"] {
+            let image = t.path("local");
+            let mut command = Command::new(bald_executable());
+            command
+                .env("BALD_CACHE", "off")
+                .args(["--no-fork", "-pie", "--no-relax", "-e", "get"]);
+            if policy == "-z" {
+                command.args(["-z", "nodynamic-undefined-weak"]);
+            } else {
+                command.arg("--no-dynamic-linker");
+            }
+            // No DSOs for the static control; its resolver is a regular definition.
+            command
+                .arg(&object)
+                .arg(if policy == "-z" { &library } else { &helper });
+            output_ok(command.arg("-o").arg(&image), "locally bound weak TLS");
+            let records = readelf_stdout(&["-rW"], &image);
+            assert!(
+                !records
+                    .lines()
+                    .any(|line| line.split_whitespace().nth(4) == Some("hook")),
+                "{records}"
+            );
+            let original = sym_addr(&object, "get");
+            let get = sym_addr(&image, "get");
+            // PPC relocations name the halfword, the other targets whole instructions.
+            let width = if target == "powerpc" { 2 } else { 4 };
+            for offset in [high, low] {
+                assert_eq!(
+                    read_at_va(&image, get + offset, width),
+                    read_at_va(&object, original + offset, width)
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn powerpc_runtime_weak_tls_instructions_reach_their_got_slots() {
+    check("powerpc");
+}
+
+#[test]
+fn sparc64_runtime_weak_tls_instructions_follow_the_scanned_form() {
+    check("sparc64");
+}
+
+#[test]
+fn loongarch32_runtime_weak_tls_pcadd_pairs_reach_their_got_slots() {
+    check("loongarch32");
+}
+
+#[test]
+fn loongarch64_runtime_weak_tls_pcala_pairs_reach_their_got_slots() {
+    check("loongarch64");
+}

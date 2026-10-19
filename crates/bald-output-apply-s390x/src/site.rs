@@ -86,8 +86,10 @@ pub fn apply_site(
         }
         _ => None,
     };
-    // A call to a preemptible export of this library goes through its PLT
-    // entry, so the loader can interpose it.
+    let definition = global.map(|global| resolution.globals[global.index()].def);
+    let undef_weak = matches!(definition, Some(Definition::WeakUndef));
+    // Every PLT form names L, including literals outside executable input.
+    // Weak imports keep S == 0 even when the scan allocated a callable L.
     let mut s = symbol;
     if matches!(
         rtype,
@@ -100,14 +102,22 @@ pub fn apply_site(
             | R_390_PLTOFF16
             | R_390_PLTOFF32
             | R_390_PLTOFF64
-    ) && let Some(dynamic) = shared_dyn
-        && let Some(global) = global
-        && let Some(address) = dynamic.preemptible_plt(layout.outsecs, global)
+    ) && let Some(global) = global
     {
-        s = address as i64;
+        let address = if let Some(dynamic) = shared_dyn {
+            dynamic.preemptible_plt(layout.outsecs, global)
+        } else if symbol == 0 {
+            layout
+                .dynamic
+                .as_ref()
+                .and_then(|dynamic| dynamic.plt_addr(layout.outsecs, global))
+        } else {
+            None
+        };
+        if let Some(address) = address {
+            s = address as i64;
+        }
     }
-    let definition = global.map(|global| resolution.globals[global.index()].def);
-    let undef_weak = matches!(definition, Some(Definition::WeakUndef));
     // `lgrl` of a GOT slot may become `larl` when the address is fixed
     // relative to the code: defined in this image and not preemptible. A
     // local must also not be absolute (a PIC image would move it) or an

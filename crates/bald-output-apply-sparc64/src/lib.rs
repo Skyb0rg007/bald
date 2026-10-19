@@ -39,7 +39,9 @@ use bald_input_types::{GlobalId, InputSymbolId, ObjectFile, SymbolId};
 use bald_layout_types::{GotEntry, GotTarget};
 use bald_output_apply_types::{Job, RelocationLayout};
 use bald_output_apply_util::{read32_be, write32_be};
-use bald_reloc_scan::{GF_BASE_REL, GF_DYNAMIC, GF_INTERPOSABLE, TlsForm, tls_form};
+use bald_reloc_scan::{
+    GF_BASE_REL, GF_DYNAMIC, GF_INTERPOSABLE, GF_UNDEFINED_WEAK, TlsForm, tls_form,
+};
 use bald_reloc_scan_sparc64::{GotData, gotdata_form, tls_get_addr_symbol};
 use bald_resolve_types::{Definition, Resolution};
 
@@ -180,6 +182,7 @@ impl Section<'_, '_> {
 /// Apply every relocation of one input section. `merged` answers `S + A`
 /// for a relocation against a section symbol of an SHF_MERGE section,
 /// whose value depends on the addend.
+#[inline(never)]
 pub fn apply_section<'link>(
     job: &Job,
     dst: &mut [u8],
@@ -237,9 +240,12 @@ pub fn apply_section<'link>(
                 InputSymbolId::new(file, SymbolId::from_u32(rela.sym())),
             )
         };
-        // A weak undefined thread-local has no block to be relative to;
-        // mold leaves its references alone, and so does this.
-        if esym.sym_type() == STT_TLS && values[sym].get() == Some(0) && weak_undef() {
+        // Only locally bound weak TLS has no block. Loader-bound accesses
+        // must follow the scan's GOT allocation and GD relaxation form.
+        if esym.sym_type() == STT_TLS
+            && values[sym].get() == Some(0)
+            && s.flags(sym) & (GF_UNDEFINED_WEAK | GF_INTERPOSABLE) == GF_UNDEFINED_WEAK
+        {
             continue;
         }
         let a = rela.r_addend;

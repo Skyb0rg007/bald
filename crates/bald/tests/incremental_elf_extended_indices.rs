@@ -14,7 +14,9 @@ fn extended_symbol(base: &[u8], second: bool) -> Vec<u8> {
     let strings = view.section(table.link() as usize).unwrap();
     let strings = &base[strings.file_range(base.len()).unwrap()];
     let symbol = base[symbols.clone()]
-        .chunks_exact(24)
+        .as_chunks::<24>()
+        .0
+        .iter()
         .position(|entry| {
             let name = u32::from_le_bytes(entry[..4].try_into().unwrap()) as usize;
             strings[name..].starts_with(b"foo\0")

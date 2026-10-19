@@ -150,9 +150,17 @@ pub fn apply_section<'link>(
             }
             weak_cache & 1 != 0
         };
-        // A weak undefined thread-local has no block to be relative to;
-        // mold leaves its references alone, and so does this.
-        if esym.sym_type() == STT_TLS && values[sym].get() == Some(0) && weak_undef() {
+        // Only locally bound weak TLS has no block. A runtime provider's
+        // references must still reach the slots allocated by the scan.
+        if esym.sym_type() == STT_TLS
+            && values[sym].get() == Some(0)
+            && weak_undef()
+            && !layout.tls_loader_bound(
+                obj,
+                resolution,
+                InputSymbolId::new(file, SymbolId::from_u32(rela.sym())),
+            )
+        {
             continue;
         }
         let a = rela.r_addend;
