@@ -49,6 +49,10 @@ pub struct Update {
 pub struct Replacing<'a> {
     pub uses: Option<[&'a [u8]; 2]>,
     pub linker: bald_pdb_incremental_linker::LinkerEdits,
+    /// A section whose kept modules' contributions moved (the re-sorted
+    /// exception table's): its number, and (old offset, new offset) pairs
+    /// sorted by old offset.
+    pub moved: Option<(u16, Vec<(u32, u32)>)>,
 }
 /// `sections` is the image's new section table, when the patch changed it.
 pub fn prepare(
@@ -72,6 +76,7 @@ fn prepare_checked(
     Replacing {
         uses,
         linker: edits,
+        moved,
     }: Replacing<'_>,
     phase: &mut dyn FnMut(&str),
 ) -> Result<Update> {
@@ -543,6 +548,7 @@ fn prepare_checked(
             module_end,
             contribution_end,
             &replaced,
+            moved.as_ref().map(|(section, list)| (*section, list.as_slice())),
         )?;
     }
     phase("pe-patch-global-references");

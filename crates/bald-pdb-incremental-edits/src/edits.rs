@@ -7,12 +7,15 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use std::collections::BTreeMap;
 
 /// Replace re-placed modules' section contributions in the DBI stream's
-/// sorted contribution array, which may change length.
+/// sorted contribution array, which may change length. `moved` names a
+/// section whose other contributions moved too, such as the records a
+/// re-sorted exception table shifted: (old offset, new offset), sorted.
 pub fn replace_contributions(
     dbi: &mut Vec<u8>,
     module_end: usize,
     contribution_end: usize,
     modules: &[(usize, &[Contribution])],
+    moved: Option<(u16, &[(u32, u32)])>,
 ) -> Result<()> {
     let replaced: FxHashSet<usize> = modules.iter().map(|m| m.0).collect();
     let old = dbi
@@ -29,16 +32,32 @@ pub fn replace_contributions(
             u16::from_le_bytes([e[16], e[17]]),
         )
     };
-    let mut kept: Vec<&[u8; 28]> = old
-        .as_chunks::<28>()
-        .0
-        .iter()
-        .filter(|e| !replaced.contains(&usize::from(u16::from_le_bytes([e[16], e[17]]))))
-        .collect();
+    // A kept entry at its new offset, if it moved.
+    let shifted = |e: &[u8; 28]| -> Option<[u8; 28]> {
+        let (section, list) = moved?;
+        if u16::from_le_bytes([e[0], e[1]]) != section {
+            return None;
+        }
+        let offset = u32::from_le_bytes([e[4], e[5], e[6], e[7]]);
+        let at = list.binary_search_by_key(&offset, |m| m.0).ok()?;
+        let mut e = *e;
+        e[4..8].copy_from_slice(&list[at].1.to_le_bytes());
+        Some(e)
+    };
     let mut added: Vec<[u8; 28]> = modules
         .iter()
         .flat_map(|(_, list)| list.iter().map(bald_pdb_sections::sections::contribution))
         .collect();
+    let mut kept: Vec<&[u8; 28]> = Vec::with_capacity(old.len() / 28);
+    for e in old.as_chunks::<28>().0 {
+        if replaced.contains(&usize::from(u16::from_le_bytes([e[16], e[17]]))) {
+            continue;
+        }
+        match shifted(e) {
+            Some(e) => added.push(e),
+            None => kept.push(e),
+        }
+    }
     added.sort_by_key(key);
     // The kept entries are in order already, unless a writer sorted them
     // otherwise: merge the new ones in.

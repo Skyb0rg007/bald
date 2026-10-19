@@ -193,7 +193,7 @@ fn codeview_machine(machine: u16) -> u16 {
         0x8664 => 0xd0, // X64
         0xaa64 => 0xf6, // ARM64
         0x01c4 => 0xf4, // ARMNT
-        0x014c => 0x07, // Pentium3
+        0x014c => 0x03, // Intel80386
         _ => 0xffff,    // Unknown
     }
 }
@@ -306,6 +306,9 @@ mod tests {
             at += len;
         }
         assert_eq!(kinds, [0x113c, 0x113d]);
+        // S_COMPILE3's machine follows lld: i386 is CV_CFL_80386.
+        let i386 = symbols(0x014c, &environment, &[], &[]).unwrap();
+        assert_eq!(u16::from_le_bytes([i386[8], i386[9]]), 0x03);
         // A command line past the record limit is cut to fill it exactly.
         let command = "/x".repeat(40_000);
         let long = Environment {

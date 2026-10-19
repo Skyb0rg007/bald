@@ -123,8 +123,23 @@ pub fn edits(
             chunk.size as u32,
         ))
     });
+    // The re-sorted exception table: its group spans all its records.
+    let pdata = state.pdata.and_then(|(out, used)| {
+        let section = *numbers.get(out as usize)?;
+        let (object, si) = objects
+            .iter()
+            .zip(layouts)
+            .find_map(|((_, object), layout)| Some((object, *layout.pdata.first()?)))?;
+        (section != 0 && used != 0).then_some((
+            section,
+            object.section_name_at(si),
+            object.sections[si].characteristics,
+            0,
+            u32::try_from(used).ok()?,
+        ))
+    });
     if groups {
-        edits.groups = bald_pe_pdb_chunks::groups(sections.chain(tables));
+        edits.groups = bald_pe_pdb_chunks::groups(sections.chain(tables).chain(pdata));
     }
     edits
 }

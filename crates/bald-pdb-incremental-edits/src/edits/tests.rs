@@ -1,4 +1,5 @@
-use super::retire_definitions;
+use super::{replace_contributions, retire_definitions};
+use bald_pdb_model::Contribution;
 use bald_codeview_types as types;
 use rustc_hash::FxHashSet;
 
@@ -51,4 +52,41 @@ fn superseded_definitions_with_wide_member_counts_are_retired() {
         assert_eq!(retired[20 + zero.len()..], record[20 + count.len()..]);
         assert_ne!(hashes, [0xff; 4]);
     }
+}
+
+/// A re-placed module's contributions replace its old ones, and kept
+/// modules' contributions the re-sorted exception table moved follow their
+/// records, so the array stays sorted.
+#[test]
+fn replaced_contributions_move_kept_exception_records() {
+    let entry = |module, section, offset| Contribution {
+        module,
+        section,
+        offset,
+        size: 12,
+        characteristics: 0x4000_0040,
+        data_crc: 0,
+    };
+    let old = [entry(0, 1, 0), entry(1, 1, 16), entry(0, 4, 0), entry(1, 4, 12), entry(2, 4, 24)];
+    let mut dbi = vec![0u8; 64];
+    dbi.extend_from_slice(&0xf12e_ba2du32.to_le_bytes()); // DBI SC version 6.0
+    for c in &old {
+        dbi.extend_from_slice(&bald_pdb_sections::sections::contribution(c));
+    }
+    let end = dbi.len();
+    dbi.extend_from_slice(b"tail");
+    // Module 0 gains a record at 12, which pushes modules 1 and 2 down.
+    let new = [entry(0, 1, 0), entry(0, 4, 0), entry(0, 4, 12)];
+    let moved = [(12, 24), (24, 36)];
+    replace_contributions(&mut dbi, 64, end, &[(0, &new)], Some((4, &moved))).unwrap();
+    assert_eq!(u32::from_le_bytes(dbi[28..32].try_into().unwrap()), 4 + 6 * 28);
+    let list: Vec<(u16, u16, u32)> = dbi[68..68 + 6 * 28]
+        .chunks(28)
+        .map(|e| {
+            let at = |i: usize| u32::from_le_bytes(e[i..i + 4].try_into().unwrap());
+            (u16::from_le_bytes([e[16], e[17]]), u16::from_le_bytes([e[0], e[1]]), at(4))
+        })
+        .collect();
+    assert_eq!(list, [(0, 1, 0), (1, 1, 16), (0, 4, 0), (0, 4, 12), (1, 4, 24), (2, 4, 36)]);
+    assert!(dbi.ends_with(b"tail"));
 }

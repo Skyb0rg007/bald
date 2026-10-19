@@ -269,6 +269,7 @@ pub fn update(
     let replacing = bald_pdb_incremental::incremental::Replacing {
         uses: pdb_input.uses,
         linker,
+        moved: pdata::moved(state, headers, image, &numbers),
     };
     let update = bald_pdb_incremental::incremental::prepare(
         pdb,
