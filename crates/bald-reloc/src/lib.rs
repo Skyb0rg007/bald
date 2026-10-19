@@ -316,7 +316,8 @@ pub fn symbolic_word_gidx(
         return None;
     }
     let gidx = resolution.file_globals[target.file.index()][i - obj.first_global];
-    (is_interposable(resolution, preemptible, gidx)
+    (global_flags[gidx.index()] & GF_DYNAMIC != 0
+        || preemptible.contains(&gidx)
         || matches!(resolution.globals[gidx.index()].def, Definition::WeakUndef)
             && global_flags[gidx.index()] & GF_INTERPOSABLE != 0
             && obj.sections[section].sh_flags & SHF_WRITE != 0)

@@ -255,7 +255,7 @@ pub fn build_dynamic_shape(
         got,
         iplt,
         import_flags,
-        import_order,
+        mut import_order,
         naked_dynamic_imports,
         abs64_sites,
         notoc_plt,
@@ -269,7 +269,7 @@ pub fn build_dynamic_shape(
     ) {
         DynamicMetadataState::Disabled(preemptible)
     } else {
-        let selection = bald_layout_dyn_select::select_dynamic_inputs(
+        let mut selection = bald_layout_dyn_select::select_dynamic_inputs(
             files,
             dsos,
             resolution,
@@ -278,6 +278,14 @@ pub fn build_dynamic_shape(
             &import_order,
             &naked_dynamic_imports,
         )?;
+        if opts.scan.prepare.dynamic_undefined_weak == Some(false) {
+            bald_layout_dyn_inputs::weak::localize(
+                resolution,
+                &mut selection,
+                &mut import_order,
+                &mut global_flags,
+            );
+        }
         bald_layout_dyn_refs::warn_missing_needed(
             dsos,
             &opts.scan.prepare,

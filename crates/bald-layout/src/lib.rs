@@ -763,7 +763,7 @@ fn prepare<'link>(
     cache: CacheRecorder<'link>,
     inputs: &BuildInputs<'_, 'link>,
     options: &BuildOptions<'_>,
-    resolution: &Resolution<'link>,
+    resolution: &mut Resolution<'link>,
     deletions: &Deletions,
     pre: Option<PreLayout<'link>>,
     relr_size_hint: u64,
@@ -869,11 +869,8 @@ fn prepare<'link>(
     let replay = bald_layout_dyn_refs::replay_into(cache);
     dynamic_options.info.replay_warning = Some(&replay);
     let shape_pre = Some(scan_res?);
-    // Dynamic-shape construction, .eh_frame reconstruction and the jump-site
-    // scan share no mutable state: the first appends output sections, while
-    // the others only read the already-final placements. Run them together to
-    // fill the pool through the serial-heavy shape block, then attach the
-    // rebuilt unwind sections in the deterministic tail below.
+    // Dynamic sizing and read-only unwind/jump scans run in parallel.
+    // Publish local weak bindings only after those readers join.
     let has_eh_frame = bin.has_eh_frame;
     let (shape, (eh, jump_sites)) = bald_join::join(
         serial,
@@ -922,6 +919,9 @@ fn prepare<'link>(
         },
     );
     let mut shape = shape?;
+    if scan_options.prepare.dynamic_undefined_weak == Some(false) {
+        bald_layout_dyn_inputs::weak::settle(resolution, &shape.global_flags);
+    }
     let eh = eh?;
     let jump_sites = jump_sites?;
     (shape.eh_sec, shape.eh_hdr_sec) =

@@ -30,6 +30,7 @@ bald-layout-bin-types = { path = "../bald-layout-bin-types" }
 bald-layout-assign = { path = "../bald-layout-assign" }
 bald-layout-assign-sections = { path = "../bald-layout-assign-sections" }
 bald-layout-dyn = { path = "../bald-layout-dyn" }
+bald-layout-dyn-inputs = { path = "../bald-layout-dyn-inputs" }
 bald-layout-dyn-scan = { path = "../bald-layout-dyn-scan" }
 bald-layout-relax = { path = "../bald-layout-relax" }
 bald-layout-types = { path = "../bald-layout-types" }

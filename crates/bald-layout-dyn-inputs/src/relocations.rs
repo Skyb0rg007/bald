@@ -149,7 +149,19 @@ pub fn count_abs64_dynamic_relocations<const SCRIPTED: bool>(
                 };
                 if dynamic
                     && counts.first_textrel.is_none()
-                    && object.sections[site.section().index()].sh_flags & SHF_WRITE == 0
+                    // Scripts may merge read-only inputs into writable
+                    // outputs. Ordinary links keep the input's permission
+                    // and need no placement lookup on this hot path.
+                    && (if SCRIPTED {
+                        placed.0[placed.1[file_idx][site.section().index()]
+                            .out_sec
+                            .output_index()]
+                            .flags
+                    } else {
+                        object.sections[site.section().index()].sh_flags
+                    })
+                        & SHF_WRITE
+                        == 0
                 {
                     counts.first_textrel = Some((file_idx, site));
                 }

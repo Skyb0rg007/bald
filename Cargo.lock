@@ -2662,6 +2662,7 @@ dependencies = [
  "bald-layout-bin-types",
  "bald-layout-build-options",
  "bald-layout-dyn",
+ "bald-layout-dyn-inputs",
  "bald-layout-dyn-refs",
  "bald-layout-dyn-scan",
  "bald-layout-errata",
