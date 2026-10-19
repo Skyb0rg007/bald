@@ -579,13 +579,10 @@ pub fn patch(
     phase("patch-sign");
 
     // Every change is proven: write it.
-    bald_output_io::stage_for_patch(
-        request.output,
-        &file,
-        request.transaction,
-        bald_output_io::OutputMode::Executable,
-    )
-    .map_err(|error| format!("the output cannot be staged: {error}"))?;
+    let replacement =
+        bald_output_io::stage_signed_patch(request.output, &file, request.transaction)
+            .map_err(|error| format!("the output cannot be staged: {error}"))?;
+    let file = replacement.as_ref().unwrap_or(&file);
     let io = |result: std::io::Result<()>| {
         result.map_err(|error| format!("cannot write the output: {error}"))
     };
@@ -598,7 +595,7 @@ pub fn patch(
         dirty.push(at as usize..at as usize + page.len());
         if run.is_empty() || run_start + run.len() as u64 != at || run.len() >= 8 << 20 {
             if !run.is_empty() {
-                io(write_all_at(&file, &run, run_start))?;
+                io(write_all_at(file, &run, run_start))?;
             }
             run.clear();
             run_start = at;
@@ -606,9 +603,9 @@ pub fn patch(
         run.extend_from_slice(page);
     }
     if !run.is_empty() {
-        io(write_all_at(&file, &run, run_start))?;
+        io(write_all_at(file, &run, run_start))?;
     }
-    io(write_all_at(&file, &signature, tail.code_limit))?;
+    io(write_all_at(file, &signature, tail.code_limit))?;
     let signed = tail.code_limit as usize;
     dirty.push(signed..signed + signature.len());
     io(file.set_len(tail.code_limit + signature.len() as u64))?;
@@ -621,7 +618,7 @@ pub fn patch(
     bald_fast_relink_commit::commit_foreign(request.cache, changes, &dirty);
 
     // The state and snapshot the next patch reads, written after the link.
-    let new_uuid: [u8; 16] = OutputImage::read_at(&file, image.uuid_field as u64, 16)
+    let new_uuid: [u8; 16] = OutputImage::read_at(file, image.uuid_field as u64, 16)
         .and_then(|bytes| bytes.try_into().ok())
         .ok_or("the new UUID cannot be read")?;
     update_snapshot(&mut snapshot, changes, &archives, &renamed);

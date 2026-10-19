@@ -582,8 +582,9 @@ fn link_inner(
     // transaction back, which removes it.
     #[cfg(unix)]
     let output_file = {
+        // Darwin caches signatures by inode; full images need fresh inodes.
         // A loaded dylib or bundle must not change under its process.
-        if shared || macho_args.bundle {
+        if cfg!(target_os = "macos") || shared || macho_args.bundle {
             output_transaction.reuse_in_place_only_when_unused();
         }
         let (file, _) = bald_output_io::open_output(output, output_transaction)?;

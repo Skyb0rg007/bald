@@ -475,6 +475,76 @@ pub fn write_artifact(path: &Path, bytes: &[u8], transaction: &OutputTransaction
         .with_context(|| format!("cannot write output artifact {}", path.display()))
 }
 
+/// Stage a copy-on-write clone of an opened, verified artifact where supported.
+/// The source descriptor binds the copy to the file the caller verified.
+pub fn clone_artifact(
+    path: &Path,
+    source: &std::fs::File,
+    transaction: &OutputTransaction,
+    mode: OutputMode,
+) -> Result<Option<std::fs::File>> {
+    #[cfg(target_os = "macos")]
+    {
+        use std::os::fd::AsRawFd as _;
+        use std::os::unix::ffi::OsStrExt as _;
+        transaction.ensure_path_untracked(path)?;
+        let Some(working) = transaction.staging.working_path(path) else {
+            return Ok(None);
+        };
+        transaction.staging.clear_leftovers(path, &working);
+        let name = std::ffi::CString::new(working.as_os_str().as_bytes())?;
+        let change = bald_output_stage::cleanup::WorkingFileGuard::new()?;
+        // SAFETY: source owns the descriptor and name is a NUL-terminated path.
+        if unsafe { libc::fclonefileat(source.as_raw_fd(), libc::AT_FDCWD, name.as_ptr(), 0) } != 0
+        {
+            return Ok(None);
+        }
+        transaction.staging.stage(path, &working);
+        drop(change);
+        let file = OpenOptions::new().read(true).write(true).open(&working)?;
+        use std::os::unix::fs::PermissionsExt as _;
+        file.set_permissions(std::fs::Permissions::from_mode(
+            bald_output_stage::output_mode(mode == OutputMode::Executable),
+        ))?;
+        transaction.track_staged(path, &working, &file)?;
+        Ok(Some(file))
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (path, source, transaction, mode);
+        Ok(None)
+    }
+}
+
+/// Darwin caches code signatures by vnode. A signed patch needs a fresh inode,
+/// even when its old and new on-disk signatures both verify. APFS clones keep
+/// unchanged blocks shared; other file systems fall back to a buffered copy.
+pub fn stage_signed_patch(
+    path: &Path,
+    file: &std::fs::File,
+    transaction: &OutputTransaction,
+) -> Result<Option<std::fs::File>> {
+    #[cfg(target_os = "macos")]
+    {
+        if let Some(cloned) = clone_artifact(path, file, transaction, OutputMode::Executable)? {
+            Ok(Some(cloned))
+        } else {
+            let (mut fresh, _) =
+                open_output_mode(path, transaction, OutputMode::Executable, false)?;
+            use std::io::{Seek as _, SeekFrom};
+            let mut reader = file;
+            reader.seek(SeekFrom::Start(0))?;
+            std::io::copy(&mut reader, &mut fresh)?;
+            Ok(Some(fresh))
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        stage_for_patch(path, file, transaction, OutputMode::Executable)?;
+        Ok(None)
+    }
+}
+
 /// Populate a PDB directly in a zero-filled output, preserving transaction
 /// rollback. Local Windows PDBs avoid a second multi-gigabyte allocation/copy;
 /// other destinations retain the buffered writer.
