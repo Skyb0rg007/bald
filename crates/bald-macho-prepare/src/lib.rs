@@ -57,6 +57,8 @@ pub struct PrepareOptions<'a> {
     pub header: &'a bald_macho_core::HeaderOptions,
     /// `-u`: names that must be defined, by an object or a dylib.
     pub undefined: &'a [String],
+    pub exported: Option<&'a [String]>,
+    pub unexported: Option<&'a [String]>,
     /// `-static`: an executable may load no dylib.
     pub static_executable: bool,
     pub aliases: &'a [(String, String)],
@@ -144,11 +146,13 @@ pub fn prepare<'link>(
         aliases: opts.aliases,
         why_live: opts.why_live,
         undefined: opts.undefined,
+        exported: opts.exported,
+        unexported: opts.unexported,
         ordered: opts.order_file.is_some(),
         incremental: opts.header.incremental,
         deduplicate_strings: opts.header.deduplicate_strings,
     };
-    let ((mut object_names, boundary_names), split) = rayon::join(
+    let ((mut object_names, mut boundary_names), split) = rayon::join(
         || {
             let mut object_names = ObjectNames::with_capacity(symbol_names.len(), total_symbols);
             // Names that may be section$ or segment$ bound references.
@@ -172,6 +176,11 @@ pub fn prepare<'link>(
     for (real, alias) in opts.aliases {
         names.intern_unchecked(real.as_bytes());
         names.intern_unchecked(alias.as_bytes());
+    }
+    for name in opts.undefined {
+        if name.starts_with("section$") || name.starts_with("segment$") {
+            boundary_names.push((names.intern_unchecked(name.as_bytes()), name.as_bytes()));
+        }
     }
     names.intern_unchecked(b"___dso_handle");
     names.intern_unchecked(opts.kind.header_symbol());
@@ -233,19 +242,34 @@ pub fn prepare<'link>(
             &object_names,
         );
     }
+    let section_boundaries =
+        bald_macho_link_synthetics::boundaries::plan(&boundary_names, &mut out_secs, &mut globals)?;
     // ld64 fails a `-u` name nothing defines, as an initial undefine.
     for name in opts.undefined {
         let id = names.find(name.as_bytes());
         if !id.is_some_and(|id| {
             globals.contains_key(&id)
+                || commons.contains_key(&id)
                 || dylib_plan.import_ordinal.contains_key(&id)
                 || import_aliases.contains_key(&id)
         }) {
             anyhow::bail!("undefined symbol {name}, referenced from -u");
         }
     }
-    let section_boundaries =
-        bald_macho_link_synthetics::boundaries::plan(&boundary_names, &mut out_secs, &mut globals)?;
+    for name in
+        opts.exported.into_iter().flatten().filter(|name| {
+            !opts.undefined_dynamic && !name.bytes().any(|byte| b"*?[".contains(&byte))
+        })
+    {
+        if !names.find(name.as_bytes()).is_some_and(|id| {
+            globals.contains_key(&id)
+                || commons.contains_key(&id)
+                || dylib_plan.import_ordinal.contains_key(&id)
+                || import_aliases.contains_key(&id)
+        }) {
+            anyhow::bail!("undefined symbol {name}, referenced from -exported_symbol(s_list)");
+        }
+    }
     phase("macho-resolve");
 
     Ok(Prepared {

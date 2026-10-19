@@ -271,6 +271,14 @@ fn link_inner(
                     .map(String::as_str)
                     .chain(init)
                     .chain(undefined.iter().map(String::as_str))
+                    .chain(
+                        macho_args
+                            .exported_symbols
+                            .iter()
+                            .flatten()
+                            .filter(|name| !name.bytes().any(|byte| b"*?[".contains(&byte)))
+                            .map(String::as_str),
+                    )
                     .chain(macho_args.aliases.iter().map(|(real, _)| real.as_str()))
                     .collect();
                 let patched = if incremental && map_file.is_none() {
@@ -284,7 +292,9 @@ fn link_inner(
                                 // An incremental link splits every symbol.
                                 all: true,
                                 dead_strip: macho_args.dead_strip,
-                                keep_all_globals: shared || macho_args.bundle,
+                                keep_all_globals: shared
+                                    || macho_args.bundle
+                                    || macho_args.export_dynamic,
                                 weak_exports: false,
                                 binds_to_weak: false,
                             },

@@ -132,6 +132,8 @@ pub fn link<'link>(
             why_live: opts.why_live,
             header: &opts.header,
             undefined: opts.undefined,
+            exported: opts.exported_symbols,
+            unexported: opts.unexported_symbols,
             static_executable: opts.static_executable,
             aliases: opts.aliases,
             init: opts.init,

@@ -1,7 +1,7 @@
 //! Dead-strip reachability for Mach-O atoms.
 mod graph;
 mod incremental;
-mod roots;
+pub mod roots;
 use bald_macho_ids::AtomId;
 use bald_macho_input::MachoObject;
 use bald_macho_live_state::LiveSections;
@@ -45,7 +45,10 @@ pub fn compute_with_edges(
     compute_reusing(
         objects,
         root_candidates,
-        keep_all_globals,
+        roots::Globals {
+            all: keep_all_globals,
+            exported: None,
+        },
         (names, object_names),
         UnwindEdges(edges),
         record_parents,
@@ -55,22 +58,25 @@ pub fn compute_with_edges(
 pub fn compute_reusing(
     objects: &[MachoObject],
     root_candidates: &[&[u8]],
-    keep_all_globals: bool,
+    globals: roots::Globals<'_>,
     (names, object_names): (&NameTable, &ObjectNames),
     UnwindEdges(edges): UnwindEdges,
     record_parents: bool,
     reuse: Option<&bald_relink_reuse::Session>,
 ) -> LiveSections {
     let definitions = graph::definitions(objects, object_names, names.len());
-    let roots = roots::collect(
+    let (roots, commons) = roots::collect(
         objects,
         root_candidates,
-        keep_all_globals,
+        globals,
         &definitions,
         names,
         object_names,
     );
     let taken = not_taken(names.len());
+    for name in commons {
+        taken[name.index()].store(true, Ordering::Relaxed);
+    }
     for candidate in root_candidates {
         if let Some(name) = names.find(candidate) {
             taken[name.index()].store(true, Ordering::Relaxed);
@@ -100,7 +106,7 @@ pub fn compute_reusing(
             record_parents,
         )
     };
-    live.names = (!keep_all_globals).then(|| {
+    live.names = (!globals.all).then(|| {
         taken
             .iter()
             .map(|taken| taken.load(Ordering::Relaxed))
@@ -126,10 +132,13 @@ pub fn compute_selected(
     // The patch already resolved original object order and weak winners.
     // Take its table directly instead of scanning and allocating it again.
     let definitions = graph::Definitions::from_selected(selected);
-    let mut roots = roots::collect(
+    let (mut roots, _) = roots::collect(
         objects,
         &[],
-        keep_all_globals,
+        roots::Globals {
+            all: keep_all_globals,
+            exported: None,
+        },
         &definitions,
         names,
         object_names,

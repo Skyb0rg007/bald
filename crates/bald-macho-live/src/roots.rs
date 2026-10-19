@@ -4,17 +4,26 @@ use bald_macho_input::{MachoObject, MachoSection};
 use bald_macho_names::{NameTable, ObjectNames};
 use bald_macho_types::{N_NO_DEAD_STRIP, S_ATTR_LIVE_SUPPORT, S_ATTR_NO_DEAD_STRIP};
 
-pub fn collect(
+pub type ExportFilter<'a> = dyn Fn(&[u8]) -> bool + Sync + 'a;
+
+/// Which public definitions root the image, filtered during the symbol scan.
+#[derive(Clone, Copy)]
+pub struct Globals<'a> {
+    pub all: bool,
+    pub exported: Option<&'a ExportFilter<'a>>,
+}
+
+pub(crate) fn collect(
     objects: &[MachoObject],
     candidates: &[&[u8]],
-    keep_all_globals: bool,
+    globals: Globals<'_>,
     definitions: &Definitions,
     names: &NameTable,
     object_names: &ObjectNames,
-) -> Vec<AtomId> {
+) -> (Vec<AtomId>, Vec<bald_macho_names::NameId>) {
     use rayon::prelude::*;
     // Each object's roots depend on it alone; keep object order.
-    let per_object: Vec<Vec<AtomId>> = objects
+    let per_object: Vec<(Vec<AtomId>, Vec<bald_macho_names::NameId>)> = objects
         .par_iter()
         .enumerate()
         .map(|(object_index, object)| {
@@ -25,12 +34,29 @@ pub fn collect(
                 .filter(|(_, section)| is_root(section))
                 .map(|(section, _)| AtomId::from_indices_unchecked(object_index, section))
                 .collect();
+            let mut commons = Vec::new();
             for (symbol_index, symbol) in object.symbols.iter().enumerate() {
-                if symbol.is_stab() || !symbol.is_defined_sect() {
+                if symbol.is_stab() {
+                    continue;
+                }
+                if !symbol.is_defined_sect() {
+                    if let Some(exported) = globals.exported
+                        && symbol.is_common()
+                        && !symbol.is_private_ext()
+                        && exported(object.sym_name(symbol))
+                    {
+                        commons.push(object_names.get(InputSymbolId::from_indices_unchecked(
+                            object_index,
+                            symbol_index,
+                        )));
+                    }
                     continue;
                 }
                 let pinned = symbol.n_desc & N_NO_DEAD_STRIP != 0;
-                let exported = keep_all_globals && symbol.is_ext() && !symbol.is_private_ext();
+                let exported = symbol.is_ext()
+                    && !symbol.is_private_ext()
+                    && (globals.all
+                        || globals.exported.is_some_and(|p| p(object.sym_name(symbol))));
                 let section = object.sym_sect[symbol_index];
                 if symbol.is_weak_def() && (exported || (pinned && symbol.is_ext())) {
                     // A public losing copy makes the chosen copy public too.
@@ -56,10 +82,14 @@ pub fn collect(
                     ));
                 }
             }
-            roots
+            (roots, commons)
         })
         .collect();
-    let mut roots: Vec<AtomId> = per_object.into_iter().flatten().collect();
+    let (mut roots, mut commons) = (Vec::new(), Vec::new());
+    for (atoms, names) in per_object {
+        roots.extend(atoms);
+        commons.extend(names);
+    }
     for candidate in candidates {
         if let Some(name) = names.find(candidate)
             && let Some(atoms) = definitions.get(name.index())
@@ -67,12 +97,12 @@ pub fn collect(
             roots.extend_from_slice(atoms);
         }
     }
-    roots
+    (roots, commons)
 }
 
 /// The atoms of `live_support` sections, which no root list names: each
 /// lives only if it refers to something live.
-pub fn live_support(objects: &[MachoObject]) -> Vec<AtomId> {
+pub(crate) fn live_support(objects: &[MachoObject]) -> Vec<AtomId> {
     (objects.iter().enumerate())
         .flat_map(|(object_index, object)| {
             (object.sections.iter().enumerate())

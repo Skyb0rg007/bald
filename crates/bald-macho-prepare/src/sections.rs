@@ -106,6 +106,16 @@ pub fn merge(
             output.len() - 1
         });
         let out = &mut output[index];
+        if out.flags & bald_macho_types::SECTION_TYPE != flags & bald_macho_types::SECTION_TYPE {
+            anyhow::bail!(
+                "{}: section ({},{}) has conflicting section types {:#x} and {:#x}",
+                objects[atom.object().index()].name,
+                out.segname,
+                out.sectname,
+                out.flags & bald_macho_types::SECTION_TYPE,
+                flags & bald_macho_types::SECTION_TYPE,
+            );
+        }
         out.align_pow2 = out.align_pow2.max(align_pow2);
         out.flags |= flags
             & (bald_macho_types::S_ATTR_PURE_INSTRUCTIONS

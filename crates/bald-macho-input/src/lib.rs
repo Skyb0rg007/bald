@@ -395,7 +395,12 @@ fn parse_bytes_impl(name: String, data: &[u8]) -> Result<MachoObject<'_>> {
                     if !zerofill && sc.size != 0 {
                         let size = usize::try_from(sc.size)
                             .with_context(|| format!("{name}: section size exceeds memory"))?;
-                        array_bounds(data, sc.offset as usize, size, 1, "section data")?;
+                        let end = array_bounds(data, sc.offset as usize, size, 1, "section data")?;
+                        if sc.flags & SECTION_TYPE == bald_macho_types::S_CSTRING_LITERALS
+                            && data[end - 1] != 0
+                        {
+                            bail!("{name}: C string section is not null terminated");
+                        }
                     }
                     let segname = name16(&sc.segname)
                         .with_context(|| format!("{name}: section has a non-UTF-8 segment name"))?;

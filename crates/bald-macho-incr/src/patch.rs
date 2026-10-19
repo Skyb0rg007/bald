@@ -215,6 +215,7 @@ pub fn patch(
             &removed,
             &|name| entry_target == Some(name) || init_target == Some(name),
             &|name| roots.requires(name),
+            (request.symbols.exported, request.symbols.unexported),
         ) {
             Ok(mini) => break mini,
             Err(bald_macho_incr_place::place::Refusal::Fail(reason)) => return Err(reason),

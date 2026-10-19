@@ -22,6 +22,8 @@ pub struct AtomOptions<'a> {
     pub why_live: &'a [String],
     /// `-u`: names dead stripping keeps.
     pub undefined: &'a [String],
+    pub exported: Option<&'a [String]>,
+    pub unexported: Option<&'a [String]>,
     /// `-order_file` given: symbols are placed one by one.
     pub ordered: bool,
     /// `--incremental`: every symbol gets its own atom, and so its own
@@ -124,11 +126,33 @@ pub fn plan(
                 }
                 roots.extend(opts.aliases.iter().map(|(real, _)| real.as_bytes()));
                 roots.extend(opts.undefined.iter().map(|name| name.as_bytes()));
+                // The graph key already proves every definition. Key the
+                // export policy rather than formatting all expanded names.
                 let policy = format!(
-                    "{roots:?}|{dylib}|{}|{}",
+                    "{roots:?}|{dylib}|{:?}|{:?}|{}|{}",
+                    opts.exported,
+                    opts.unexported,
                     !opts.why_live.is_empty(),
                     names.len()
                 );
+                // Explicit exports root executable definitions too. Export
+                // lists localize the other dylib definitions, which may die.
+                let listed = opts.exported.is_some() || opts.unexported.is_some();
+                let exported = |name: &[u8]| {
+                    bald_macho_link_synthetics::common::is_exported(
+                        name,
+                        opts.exported,
+                        opts.unexported,
+                    )
+                };
+                let globals = bald_macho_live::roots::Globals {
+                    all: dylib && !listed,
+                    exported: if listed && (dylib || opts.exported.is_some()) {
+                        Some(&exported)
+                    } else {
+                        None
+                    },
+                };
                 let key = bald_macho_graph_key::key(objects_view, policy.as_bytes(), false);
                 let shape: Vec<_> = objects_view
                     .iter()
@@ -143,7 +167,7 @@ pub fn plan(
                         bald_macho_live::compute_reusing(
                             objects_view,
                             &roots,
-                            dylib,
+                            globals,
                             (names, object_names),
                             edges,
                             !opts.why_live.is_empty(),

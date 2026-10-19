@@ -72,6 +72,15 @@ pub fn load<'link>(
     };
     let mut roots = archive_link_roots(&entries, request.init, &request.options.aliases);
     roots.extend(request.undefined.iter().map(|name| name.as_bytes()));
+    roots.extend(
+        request
+            .options
+            .exported_symbols
+            .iter()
+            .flatten()
+            .filter(|name| !name.bytes().any(|byte| b"*?[".contains(&byte)))
+            .map(|name| name.as_bytes()),
+    );
     run_lto(input_context, &mut state, &request, &roots, phase)?;
     extract_archive_members_cached(
         input_context.cache_read(),

@@ -107,10 +107,8 @@ fn fail<T>(message: impl Into<String>) -> Result<T, Refusal> {
     Err(Refusal::Fail(bald_relink_reason::Decline::proof(message)))
 }
 
-/// `old_bytes(address, len)` reads the image as it is; `new_imports` are
-/// the dylib ordinals of names the image does not import yet; `linker_held`
-/// identifies address consumers in image metadata; `required` identifies
-/// names that must remain defined, whose values may still change.
+/// `old_bytes` reads the image; `new_imports` supplies new dylib ordinals.
+/// `linker_held` identifies metadata consumers; `required` names must stay defined.
 #[expect(clippy::too_many_arguments)]
 pub fn prepare(
     arch: bald_macho_core::Arch,
@@ -123,6 +121,7 @@ pub fn prepare(
     removed: &[usize],
     linker_held: &(dyn Fn(&str) -> bool + Sync),
     required: &(dyn Fn(&str) -> bool + Sync),
+    visibility: (Option<&[String]>, Option<&[String]>),
 ) -> Result<Mini, Refusal> {
     let mut objects = parsed;
     if objects
@@ -424,6 +423,7 @@ pub fn prepare(
         &old,
         split.dead_strip,
         split.keep_all_globals,
+        visibility,
         &weak.chosen,
     );
     // Each object keeps the frames of its live functions, as the full link

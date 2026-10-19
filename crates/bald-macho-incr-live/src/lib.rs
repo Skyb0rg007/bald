@@ -86,6 +86,7 @@ pub fn live_atoms(
     old: &[usize],
     dead_strip: bool,
     keep_all_globals: bool,
+    (exported, unexported): (Option<&[String]>, Option<&[String]>),
     weak: &FxHashSet<NameId>,
 ) -> Vec<Vec<bool>> {
     if !dead_strip {
@@ -114,10 +115,18 @@ pub fn live_atoms(
             let old_keys: FxHashSet<u64> = state.atoms(old[oi]).map(|atom| atom.key).collect();
             for ai in 0..object.sections.len() {
                 let held = symbols_by_atom[oi][ai].iter().any(|&si| {
-                    object.symbols[si].is_ext()
-                        && holds(object_names.get(
+                    let symbol = &object.symbols[si];
+                    symbol.is_ext()
+                        && (holds(object_names.get(
                             bald_macho_ids::InputSymbolId::from_indices_unchecked(oi, si),
-                        ))
+                        )) || (!symbol.is_private_ext()
+                            && (keep_all_globals || exported.is_some())
+                            && exported.is_none_or(|p| {
+                                bald_macho_core::matches_symbol_pattern(object.sym_name(symbol), p)
+                            })
+                            && unexported.is_none_or(|p| {
+                                !bald_macho_core::matches_symbol_pattern(object.sym_name(symbol), p)
+                            })))
                 });
                 if (held || old_keys.contains(&keys[oi][ai])) && !dropped.contains(&(oi, ai)) {
                     roots.push(AtomId::from_indices_unchecked(oi, ai));
@@ -132,7 +141,7 @@ pub fn live_atoms(
         object_names,
         selected,
         retained.into_iter().flatten().collect(),
-        keep_all_globals,
+        keep_all_globals && exported.is_none() && unexported.is_none(),
         |name| {
             matches!(globals.get(&name), Some(Def::Common { addr }) if *addr != 0)
                 && std::str::from_utf8(names.get(name))

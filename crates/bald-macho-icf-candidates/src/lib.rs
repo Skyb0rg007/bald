@@ -69,11 +69,13 @@ pub(crate) fn target_of(
         || (obj.cputype == CPU_TYPE_ARM64 && r.r_type() == ARM64_RELOC_POINTER_TO_GOT)
     {
         let symbol = InputSymbolId::new(oi, symbol_id);
-        return Some(if sym.is_defined_sect() && !sym.is_ext() {
-            RefinementTarget::Slot(symbol)
-        } else {
-            RefinementTarget::Name(bindings.names.get(symbol))
-        });
+        return Some(
+            if (sym.is_defined_sect() || sym.is_absolute()) && !sym.is_ext() {
+                RefinementTarget::Slot(symbol)
+            } else {
+                RefinementTarget::Name(bindings.names.get(symbol))
+            },
+        );
     }
     if sym.is_absolute() {
         return Some(RefinementTarget::Constant(sym.n_value));

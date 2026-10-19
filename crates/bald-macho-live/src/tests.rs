@@ -87,10 +87,13 @@ fn reached_names_expand_once_without_consuming_unreached_names() {
     names.intern_unchecked(b"imported_only");
     for root in [b"entry".as_slice(), b"shared".as_slice()] {
         let definitions = graph::definitions(&objects, &object_names, names.len());
-        let roots = roots::collect(
+        let (roots, _) = roots::collect(
             &objects,
             &[root],
-            false,
+            roots::Globals {
+                all: false,
+                exported: None,
+            },
             &definitions,
             &names,
             &object_names,

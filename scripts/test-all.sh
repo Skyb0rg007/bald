@@ -107,6 +107,7 @@ echo
 echo "== Mach-O relocation verifier =="
 # Every relocation of a C/C++ corpus, checked in the linked output.
 uv run --managed-python --script scripts/test-verify-macho-relocs.py target/release/bald || exit 1
+uv run --managed-python --script scripts/test-macho-link-regressions.py target/release/bald || exit 1
 echo
 
 echo "== PE relocation verifier =="

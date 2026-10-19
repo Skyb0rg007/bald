@@ -363,17 +363,33 @@ pub fn interposable_definitions(input: &WeakDefinitionInputs<'_>) -> FxHashSet<N
                 object_index,
                 symbol_index,
             ));
-            let bytes = &input.names[name];
-            if input
-                .exported
-                .is_none_or(|p| matches_symbol_pattern(bytes, p))
-                && input
-                    .unexported
-                    .is_none_or(|p| !matches_symbol_pattern(bytes, p))
-            {
-                names.insert(name);
+            names.insert(name);
+        }
+    }
+    if !input.aliases.is_empty() {
+        loop {
+            let before = names.len();
+            for (real, alias) in input.aliases {
+                if let Some(real) = input.names.find(real.as_bytes())
+                    && names.contains(&real)
+                    && let Some(alias) = input.names.find(alias.as_bytes())
+                {
+                    names.insert(alias);
+                }
+            }
+            if names.len() == before {
+                break;
             }
         }
+    }
+    if input.exported.is_some() || input.unexported.is_some() {
+        names.retain(|&name| {
+            bald_macho_link_synthetics::common::is_exported(
+                &input.names[name],
+                input.exported,
+                input.unexported,
+            )
+        });
     }
     names
 }
