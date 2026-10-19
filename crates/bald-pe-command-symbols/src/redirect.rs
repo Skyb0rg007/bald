@@ -36,9 +36,9 @@ pub fn redirect_definitions(data: &[u8], wrapped: &FxHashMap<Vec<u8>, Vec<u8>>) 
     let bigobj = data.get(..4)? == [0, 0, 0xff, 0xff];
     let (sections, table, count, size, headers) = if bigobj {
         (
-            u32_at(data, 40)?,
             u32_at(data, 44)?,
             u32_at(data, 48)?,
+            u32_at(data, 52)?,
             20,
             56,
         )
@@ -118,7 +118,7 @@ pub fn redirect_definitions(data: &[u8], wrapped: &FxHashMap<Vec<u8>, Vec<u8>>) 
     string_table[..4].copy_from_slice(&total.to_le_bytes());
     out.extend_from_slice(&string_table);
     let new_count = count.checked_add(u32::try_from(added.len()).ok()?)?;
-    let at = if bigobj { 48 } else { 12 };
+    let at = if bigobj { 52 } else { 12 };
     out[at..at + 4].copy_from_slice(&new_count.to_le_bytes());
     for section in 0..sections as usize {
         let header = data.get(headers + section * 40..headers + (section + 1) * 40)?;

@@ -266,6 +266,9 @@ fn link_output<'a>(
     let record = opts.incremental
         && opts.incremental_record
         && prepared.merged.is_empty()
+        // Re-placing currently tracks external definitions by name. A local
+        // weak fallback must retain its object-qualified auxiliary identity.
+        && !prepared.has_local_weak
         && (entry_definition.is_some() || opts.dll)
         && !opts.icf.enabled()
         && !opts.fixed

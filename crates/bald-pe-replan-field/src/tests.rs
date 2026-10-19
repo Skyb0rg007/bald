@@ -189,10 +189,14 @@ fn relative_fields_prove_displacements_and_preserve_range_checks() {
                     target_rva: input.target_rva + (1 << 32),
                     ..input
                 };
-                assert!(
-                    transform(moved, seed).is_none(),
-                    "machine={machine:x} kind={rtype}"
-                );
+                if machine == 0x14c {
+                    assert_eq!(transform(moved, seed), Some(expected));
+                } else {
+                    assert!(
+                        transform(moved, seed).is_none(),
+                        "machine={machine:x} kind={rtype}"
+                    );
+                }
                 assert_ne!(proof(input, seed), proof(moved, seed));
             }
         }

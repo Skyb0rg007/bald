@@ -51,7 +51,9 @@ impl Site<'_> {
         #[cfg(not(target_pointer_width = "64"))]
         {
             match self.target {
-                Target::Name(_, addend) | Target::Local(_, _, addend) => addend as i32,
+                Target::Name(_, addend)
+                | Target::Local(_, _, addend)
+                | Target::Absolute(_, addend) => addend as i32,
                 Target::Unique(_) => 0,
             }
         }
@@ -63,6 +65,7 @@ impl Site<'_> {
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum Target<'a> {
     Name(&'a [u8], u32),
+    Absolute(u32, u32),
     Local(usize, usize, u32),
     /// A symbol index past the table: its own thunk.
     Unique(RelocationSite),
@@ -104,6 +107,12 @@ pub fn sites<'a>(
                 let index = relocation.symbol.index();
                 let target = match object.symbols.get(index) {
                     Some(symbol)
+                        if symbol.section_number == bald_coff_types::IMAGE_SYM_ABSOLUTE
+                            && symbol.storage_class != IMAGE_SYM_CLASS_EXTERNAL =>
+                    {
+                        Target::Absolute(symbol.value, immediate)
+                    }
+                    Some(symbol)
                         if matches!(
                             symbol.storage_class,
                             IMAGE_SYM_CLASS_EXTERNAL | IMAGE_SYM_CLASS_WEAK_EXTERNAL
@@ -143,7 +152,8 @@ pub fn sites<'a>(
                     .context("PE virtual image size overflow")
             })?;
     sites.retain(|site| {
-        !sections.deferred_merges.is_empty()
+        matches!(site.target, Target::Absolute(..))
+            || !sections.deferred_merges.is_empty()
             || upper >= 1u64 << (site.bits - 1)
             || unresolved.is_some_and(
                 |unresolved| matches!(site.target, Target::Name(name, _) if unresolved(name)),

@@ -22,3 +22,7 @@ bald-pool = { path = "../bald-pool" }
 
 [lints]
 workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+bald-test-support-lld = { path = "../bald-test-support-lld" }

@@ -102,13 +102,14 @@ pub fn append(key: &mut Key, input: RelocInput, source: &[u8]) {
         key.word((delta >> 64) as u64);
         return;
     }
-    // Number and offset forms consume section-relative coordinates, not VA/RVA.
+    // SECTION also accepts absolute/header symbols, using the section-count sentinel.
+    if matches!((machine, kind), (0x8664 | 0x14c, 10) | (0xaa64, 13)) {
+        key.optional(input.target_section_number.map(u64::from));
+        return;
+    }
+    // Offset forms consume section-relative coordinates, not VA/RVA.
     if !input.target_absolute {
         match (machine, kind) {
-            (0x8664 | 0x14c, 10) | (0xaa64, 13) => {
-                key.optional(input.target_section_number.map(u64::from));
-                return;
-            }
             (0x8664 | 0x14c, 11) | (0xaa64, 8..=11) => {
                 key.optional(input.target_section_offset);
                 return;

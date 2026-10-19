@@ -112,8 +112,13 @@ impl<'a> Definitions<'a> {
                 Definition::Section(input, _) => {
                     kept[input.object().index()][input.section().index()]
                 }
-                Definition::Absolute(_) => true,
                 _ => false,
+            })
+            .or_else(|| {
+                candidates
+                    .iter()
+                    .copied()
+                    .find(|definition| matches!(definition, Definition::Absolute(_)))
             })
     }
 }
@@ -190,7 +195,21 @@ pub fn retain_reachable_reusing<'a>(
                         .symbols
                         .get(fallback.index())
                         .context("COFF weak fallback is outside the symbol table")?;
-                    weak.push((object.symbol_name(symbol), object.symbol_name(fallback)));
+                    let local = (fallback.storage_class != IMAGE_SYM_CLASS_EXTERNAL
+                        && fallback.section_number > 0)
+                        .then(|| fallback.section_number as usize - 1)
+                        .filter(|&section| kept[oi].get(section) == Some(&true))
+                        .map(|section| {
+                            Definition::Section(
+                                InputSectionRef::from_indices_unchecked(oi, section),
+                                fallback.value,
+                            )
+                        });
+                    weak.push((
+                        object.symbol_name(symbol),
+                        object.symbol_name(fallback),
+                        local,
+                    ));
                 }
             }
             Ok((definitions, weak))
@@ -198,14 +217,23 @@ pub fn retain_reachable_reusing<'a>(
         .collect();
     let mut definition_groups = Vec::with_capacity(objects.len());
     let mut weak = FxHashMap::default();
+    let mut local_weak = Vec::new();
     for scanned in scanned {
         let (definitions, aliases) = scanned?;
         definition_groups.push(definitions);
-        for (name, fallback) in aliases {
-            weak.entry(name).or_insert(fallback);
+        for (name, fallback, local) in aliases {
+            if let std::collections::hash_map::Entry::Vacant(entry) = weak.entry(name) {
+                entry.insert(fallback);
+                if let Some(definition) = local {
+                    local_weak.push((name, definition));
+                }
+            }
         }
     }
-    let definitions = Definitions::from_groups(&definition_groups);
+    let mut definitions = Definitions::from_groups(&definition_groups);
+    for (name, definition) in local_weak {
+        definitions.names.insert_if_absent(name, definition);
+    }
     drop(definition_groups);
     let alternate: FxHashMap<_, _> = bald_coff::alternate_names(objects)?.into_iter().collect();
     let imports: FxHashSet<_> = options
@@ -541,12 +569,17 @@ struct Bindings<'a, 'imports> {
 
 impl Bindings<'_, '_> {
     fn resolve<'s>(&'s self, mut name: &'s [u8]) -> Option<InputSectionRef> {
-        for _ in 0..=self.weak.len() + self.alternate.len() {
+        let mut hops = 0;
+        loop {
+            if hops > self.weak.len() + self.alternate.len() {
+                return None;
+            }
             if let Some(&target) = self.definitions.names.get(name) {
                 return self.definitions.section(&target);
             }
             if let Some(&fallback) = self.weak.get(name) {
                 name = fallback;
+                hops += 1;
                 continue;
             }
             if self
@@ -558,11 +591,12 @@ impl Bindings<'_, '_> {
             let Some(&next) = self.alternate.get(name) else {
                 // lld-link's local import: `__imp_X` that nothing imports
                 // is a pointer to the link's own X.
-                return self.resolve(name.strip_prefix(b"__imp_")?);
+                name = name.strip_prefix(b"__imp_")?;
+                continue;
             };
             name = next;
+            hops += 1;
         }
-        None
     }
 }
 
@@ -635,8 +669,12 @@ mod tests {
                             InputSectionRef::from_indices_unchecked(object, 0),
                             value,
                         )),
-                        -1 => Some(Definition::Absolute(value)),
                         _ => None,
+                    })
+                    .or_else(|| {
+                        cases.iter().find_map(|&(section, value)| {
+                            (section == -1).then_some(Definition::Absolute(value))
+                        })
                     });
                 assert_eq!(definitions.icf(b"target", &kept), expected, "{cases:?}");
             }
@@ -734,5 +772,8 @@ mod tests {
         bindings.alternate.insert(b"cycle1", b"cycle2");
         bindings.alternate.insert(b"cycle2", b"cycle1");
         assert_eq!(bindings.resolve(b"cycle1"), None);
+        bindings.alternate.insert(b"cycle", b"__imp_cycle");
+        assert_eq!(bindings.resolve(b"cycle"), None);
+        assert_eq!(bindings.resolve(b"__imp___imp_target"), Some(target));
     }
 }

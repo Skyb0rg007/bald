@@ -136,10 +136,10 @@ pub fn append(file: &mut Vec<u8>, inputs: &Inputs<'_>, warnings: &mut Vec<String
                 String::from_utf8_lossy(name)
             ));
         }
-        let field = format!("/{}", strings.len());
+        let field = long_section_name(strings.len());
         let at = headers + k * 40;
         file[at..at + 8].fill(0);
-        file[at..at + field.len()].copy_from_slice(field.as_bytes());
+        file[at..at + field.len()].copy_from_slice(&field);
         strings.extend_from_slice(name);
         strings.push(0);
     }
@@ -150,6 +150,21 @@ pub fn append(file: &mut Vec<u8>, inputs: &Inputs<'_>, warnings: &mut Vec<String
     file[coff + 12..coff + 16].copy_from_slice(&count.to_le_bytes());
     file.extend_from_slice(&records);
     file.extend_from_slice(&strings);
+}
+
+// COFF reserves // followed by six base-64 digits for large string offsets.
+fn long_section_name(offset: usize) -> Vec<u8> {
+    if offset <= 9_999_999 {
+        return format!("/{offset}").into_bytes();
+    }
+    let mut name = b"//AAAAAA".to_vec();
+    let mut offset = offset;
+    const DIGITS: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    for digit in name[2..].iter_mut().rev() {
+        *digit = DIGITS[offset & 63];
+        offset >>= 6;
+    }
+    name
 }
 
 /// The inputs' named symbols where they stand in the image, then the
@@ -267,5 +282,72 @@ fn symbols(inputs: &Inputs<'_>, table: &mut Table<'_>) {
     linker.dedup_by(|a, b| a.0 == b.0);
     for (name, value, section, kind) in linker {
         table.push(&name, value, section, kind, IMAGE_SYM_CLASS_EXTERNAL);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn long_section_offsets_fit_the_eight_byte_header() {
+        for offset in [4usize, 9_999_999, 10_000_000, u32::MAX as usize] {
+            let field = long_section_name(offset);
+            assert!(field.len() <= 8);
+            let decoded = if field.starts_with(b"//") {
+                field[2..].iter().fold(0usize, |value, byte| {
+                    let digits =
+                        b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+                    value * 64 + digits.iter().position(|digit| digit == byte).unwrap()
+                })
+            } else {
+                std::str::from_utf8(&field[1..]).unwrap().parse().unwrap()
+            };
+            assert_eq!(decoded, offset);
+        }
+    }
+    #[test]
+    fn a_large_symbol_table_does_not_overwrite_the_long_named_section_header() {
+        let name = "x".repeat(10_000_000);
+        let id = OutputSectionId::from_usize_unchecked(0);
+        let definitions = NameMap::from_groups(
+            &[vec![(name.as_bytes(), Def::synthetic(0x1000, id))]],
+            |_, _| {},
+        );
+        let outsecs = [OutSec {
+            name: b".longsection".to_vec(),
+            chars: 0x40000040,
+            align: 1,
+            size: 4,
+            rva: 0x1000,
+            file_off: 0x200,
+            has_raw: true,
+        }];
+        let inputs = Inputs {
+            objects: &[],
+            placements: &[],
+            outsecs: &outsecs,
+            order: &[id],
+            section_numbers: &[1],
+            local_rvas: &[],
+            definitions: &definitions,
+            absolutes: &FxHashMap::default(),
+            import_slots: &FxHashMap::default(),
+            import_thunks: &FxHashMap::default(),
+            symbols: true,
+            referenced_only: false,
+            discardable_long_names: false,
+            warn_long_names: false,
+            short_names: false,
+            discard_locals: false,
+            retain: None,
+        };
+        let mut image = vec![0; 0x204];
+        image[60..64].copy_from_slice(&0x80u32.to_le_bytes());
+        image[0xa0..0xa4].copy_from_slice(&4u32.to_le_bytes()); // VirtualSize
+        append(&mut image, &inputs, &mut Vec::new());
+        assert!(image[0x98..0xa0].starts_with(b"//"));
+        assert_eq!(&image[0xa0..0xa4], &4u32.to_le_bytes());
+        assert!(image.ends_with(b".longsection\0"));
     }
 }

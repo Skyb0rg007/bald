@@ -47,6 +47,7 @@ pub struct Prepared<'a> {
     pub directive_aliases: Vec<(&'a [u8], &'a [u8])>,
     pub alternate_by_source: FxHashMap<&'a [u8], &'a [u8]>,
     pub weak_aliases: Vec<(&'a [u8], &'a [u8])>,
+    pub has_local_weak: bool,
     pub coff_weak_by_source: FxHashMap<&'a [u8], &'a [u8]>,
     /// lld-link's one-pass `/ALTERNATENAME` (`PrepareOptions`).
     pub one_hop_alternates: bool,
@@ -258,11 +259,29 @@ pub fn prepare_timed<'a>(
         FxHashSet::default()
     };
     let unresolved = |name: &[u8]| {
-        !(symbols.defined.contains_key(name)
-            || symbols.alternate_by_source.contains_key(name)
-            || symbols.coff_weak_by_source.contains_key(name)
-            || symbols.common_place.contains_key(name)
-            || thunk_names.contains(name))
+        let mut name = name;
+        for _ in 0..=symbols.coff_weak_by_source.len() + symbols.alternate_by_source.len() {
+            if symbols.defined.contains_key(name) {
+                return false;
+            }
+            if symbols.absolute_names.contains(name) {
+                return true;
+            }
+            let Some(&next) = symbols
+                .coff_weak_by_source
+                .get(name)
+                .or_else(|| symbols.alternate_by_source.get(name))
+            else {
+                break;
+            };
+            name = next;
+        }
+        force_unresolved
+            && !(symbols.defined.contains_key(name)
+                || symbols.alternate_by_source.contains_key(name)
+                || symbols.coff_weak_by_source.contains_key(name)
+                || symbols.common_place.contains_key(name)
+                || thunk_names.contains(name))
     };
     let synthetics = synthetics::plan(
         objects,
@@ -270,7 +289,8 @@ pub fn prepare_timed<'a>(
         opts.synthetics,
         &mut sections,
         (&imports, &exports),
-        force_unresolved.then_some(&unresolved as &dyn Fn(&[u8]) -> bool),
+        (force_unresolved || arm64 && !symbols.absolute_names.is_empty())
+            .then_some(&unresolved as &dyn Fn(&[u8]) -> bool),
     )?;
 
     let SectionPlan {
@@ -283,9 +303,11 @@ pub fn prepare_timed<'a>(
         deferred_merges,
     } = sections;
     let symbols::SymbolPlan {
+        absolute_names: _,
         directive_aliases,
         alternate_by_source,
         weak_aliases,
+        has_local_weak,
         coff_weak_by_source,
         ctor_list_out,
         dtor_list_out,
@@ -339,6 +361,7 @@ pub fn prepare_timed<'a>(
         directive_aliases,
         alternate_by_source,
         weak_aliases,
+        has_local_weak,
         coff_weak_by_source,
         one_hop_alternates: opts.one_hop_alternates,
         ctor_list_out,

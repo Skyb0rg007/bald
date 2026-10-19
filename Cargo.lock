@@ -7292,6 +7292,8 @@ dependencies = [
  "bald-pe-driver-types",
  "bald-pe-write-plan",
  "bald-pool",
+ "bald-test-support-lld",
+ "tempfile",
 ]
 
 [[package]]

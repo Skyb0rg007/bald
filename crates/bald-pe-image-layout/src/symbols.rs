@@ -171,6 +171,7 @@ pub fn resolve<'a>(
         local_rvas.push(local);
     }
     add_synthetic_definitions(&mut definitions, prepared);
+    resolve_local_weak_aliases(objects, prepared, &local_rvas, &mut definitions, &absolutes);
     resolve_aliases(&mut definitions, &mut absolutes, prepared);
     for &name in &prepared.forced_symbols {
         if !definitions.contains_key(name)
@@ -262,6 +263,48 @@ fn add_synthetic_definitions<'a>(definitions: &mut NameMap<'a, Def>, prepared: &
         // The linker's list wins over an input's (see GNU ld's script).
         if let Some(out) = out {
             definitions.insert(name, Def::synthetic(prepared.outsecs[out.index()].rva, out));
+        }
+    }
+}
+
+fn resolve_local_weak_aliases<'a>(
+    objects: &'a [CoffObject<'a>],
+    prepared: &Prepared<'a>,
+    locals: &[Vec<u64>],
+    definitions: &mut NameMap<'a, Def>,
+    absolutes: &FxHashMap<&'a [u8], u64>,
+) {
+    if !prepared.has_local_weak {
+        return;
+    }
+    // A weak auxiliary index can name a static symbol. Such a target has no
+    // global spelling, and two objects may use the same local name.
+    let mut seen = rustc_hash::FxHashSet::default();
+    for (oi, object) in objects.iter().enumerate() {
+        for (index, symbol) in object.symbols.iter().enumerate() {
+            let Some(id) =
+                object.weak_fallback_index(bald_coff_types::SymbolId::from_usize_unchecked(index))
+            else {
+                continue;
+            };
+            let name = object.symbol_name(symbol);
+            if !seen.insert(name) || definitions.contains_key(name) || absolutes.contains_key(name)
+            {
+                continue;
+            }
+            let Some(fallback) = object.symbols.get(id.index()) else {
+                continue;
+            };
+            if fallback.storage_class == bald_coff_types::IMAGE_SYM_CLASS_EXTERNAL
+                || fallback.section_number <= 0
+            {
+                continue;
+            }
+            let rva = locals[oi][id.index()];
+            if rva != NO_RVA {
+                let placement = prepared.placements[oi][fallback.section_number as usize - 1];
+                definitions.insert(name, Def::from_input(rva, placement.out, oi, id.index()));
+            }
         }
     }
 }

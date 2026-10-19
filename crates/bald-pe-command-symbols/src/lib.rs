@@ -36,7 +36,7 @@ fn u32_at(data: &[u8], at: usize) -> Option<u32> {
 pub fn rewrite(data: &[u8], renames: &FxHashMap<Vec<u8>, Vec<u8>>) -> Option<Vec<u8>> {
     let bigobj = data.get(..4)? == [0, 0, 0xff, 0xff];
     let (table, count, size) = if bigobj {
-        (u32_at(data, 44)?, u32_at(data, 48)?, 20)
+        (u32_at(data, 48)?, u32_at(data, 52)?, 20)
     } else {
         (u32_at(data, 8)?, u32_at(data, 12)?, 18)
     };
@@ -73,6 +73,7 @@ pub fn rewrite(data: &[u8], renames: &FxHashMap<Vec<u8>, Vec<u8>>) -> Option<Vec
     if renamed.is_empty() {
         return None;
     }
+    let trailing = strings_end < data.len();
     let mut out = data.get(..strings_end)?.to_vec();
     if strings_end == strings {
         // No string table: start one.
@@ -91,7 +92,16 @@ pub fn rewrite(data: &[u8], renames: &FxHashMap<Vec<u8>, Vec<u8>>) -> Option<Vec
     }
     let total = u32::try_from(out.len() - strings).ok()?;
     out[strings..strings + 4].copy_from_slice(&total.to_le_bytes());
-    out.extend_from_slice(data.get(strings_end..)?);
+    if trailing {
+        // COFF permits raw data after the tables. Append replacement tables
+        // instead of shifting those bytes out from under their header pointers.
+        let replacement = out.get(table..)?.to_vec();
+        out = data.to_vec();
+        let offset = u32::try_from(out.len()).ok()?;
+        let header = if bigobj { 48 } else { 8 };
+        out[header..header + 4].copy_from_slice(&offset.to_le_bytes());
+        out.extend_from_slice(&replacement);
+    }
     Some(out)
 }
 

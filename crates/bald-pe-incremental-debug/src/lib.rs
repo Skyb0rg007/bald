@@ -453,7 +453,11 @@ pub fn record(
                         Some(numbers[id.index()]),
                     )
                 } else {
-                    (None, None)
+                    (
+                        None,
+                        matches!(r.rtype, 10 | 13)
+                            .then(|| numbers.iter().copied().max().unwrap_or(0).wrapping_add(1)),
+                    )
                 };
                 relocs.push(Reloc {
                     call: sh.characteristics & IMAGE_SCN_CNT_CODE != 0

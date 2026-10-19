@@ -91,7 +91,9 @@ fn resolve(
                 object.name
             ));
         }
-    } else if symbol.section_number == IMAGE_SYM_ABSOLUTE {
+    } else if symbol.section_number == IMAGE_SYM_ABSOLUTE
+        && symbol.storage_class != bald_coff_types::IMAGE_SYM_CLASS_EXTERNAL
+    {
         return Ok(Target {
             absolute: true,
             rva: u64::from(symbol.value),
@@ -238,7 +240,11 @@ fn relocate(
         let number = target
             .out
             .and_then(|out| numbers.get(out as usize).copied())
-            .filter(|&n| n != 0);
+            .filter(|&n| n != 0)
+            .or_else(|| {
+                (target.out.is_none() && matches!(r.rtype, 10 | 13))
+                    .then(|| numbers.iter().copied().max().unwrap_or(0).wrapping_add(1))
+            });
         if section_relative(state.arm64(), r.rtype) && number.is_none() {
             return Err(format!(
                 "{} has a section-relative relocation to a symbol outside any section",

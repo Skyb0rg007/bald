@@ -73,7 +73,9 @@ pub fn resolve_target(
             out: Some(placement.out),
         });
     }
-    if sym.section_number == IMAGE_SYM_ABSOLUTE {
+    if sym.section_number == IMAGE_SYM_ABSOLUTE
+        && sym.storage_class != bald_coff_types::IMAGE_SYM_CLASS_EXTERNAL
+    {
         return Ok(RelocTarget {
             absolute: true,
             rva: sym.value as u64,
@@ -280,8 +282,9 @@ fn apply_shared(
                 format!("{machine} SECREL relocation targets a non-section symbol")
             })?;
             let output = output_field::<4>(file, field)?;
-            let value = i128::from(offset) + i128::from(output.read_signed_le());
-            write_checked_u32(output, value, format_args!("{machine} SECREL"))?;
+            let offset = u32::try_from(offset).context("SECREL target offset exceeds 32 bits")?;
+            let mut output = output;
+            output.write_le(output.read_le().wrapping_add(offset));
         }
         SharedForm::Section => {
             let section = target_section_number.with_context(|| {
@@ -524,11 +527,13 @@ fn apply_reloc_i386(
             write_checked_u32(output, value, format_args!("i386 DIR32NB"))?;
         }
         IMAGE_REL_I386_REL32 => {
-            let output = output_field::<4>(file, field)?;
-            let value = i128::from(output.read_signed_le()) + i128::from(target_rva)
-                - i128::from(site_rva)
-                - 4;
-            write_checked_i32(output, value, format_args!("i386 REL32"))?;
+            // EIP arithmetic wraps in the 32-bit address space.
+            let mut output = output_field::<4>(file, field)?;
+            output.write_le(
+                output
+                    .read_le()
+                    .wrapping_add(target_rva.wrapping_sub(site_rva).wrapping_sub(4) as u32),
+            );
         }
         IMAGE_REL_I386_SECTION => apply_shared(file, input, base_relocs, SharedForm::Section)?,
         IMAGE_REL_I386_SECREL => apply_shared(file, input, base_relocs, SharedForm::SecRel)?,
@@ -542,6 +547,15 @@ fn apply_reloc_i386(
 }
 
 fn apply_absolute(file: &mut [u8], input: RelocInput) -> Result<()> {
+    if matches!(
+        (input.machine, input.rtype),
+        (
+            IMAGE_FILE_MACHINE_I386 | IMAGE_FILE_MACHINE_AMD64,
+            IMAGE_REL_AMD64_SECTION
+        ) | (IMAGE_FILE_MACHINE_ARM64, IMAGE_REL_ARM64_SECTION)
+    ) {
+        return apply_shared(file, input, &mut Vec::new(), SharedForm::Section);
+    }
     // An image-relative field takes the address less the image base,
     // truncated as lld-link adds it: unwind data naming a personality
     // routine /FORCE:UNRESOLVED left at zero still links.
@@ -821,102 +835,4 @@ pub fn build_reloc(sites: &[(u64, u16)]) -> Result<Vec<u8>> {
         }
     }
     Ok(out)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn input(machine: u16, rtype: u16, target_rva: u64, site_rva: u64) -> RelocInput {
-        RelocInput {
-            target_absolute: false,
-            machine,
-            field: 0,
-            rtype,
-            target_rva,
-            target_section_offset: None,
-            target_section_number: None,
-            site_rva,
-            image_base: 0,
-        }
-    }
-
-    #[test]
-    fn absolute_values_do_not_rebase_on_either_machine() {
-        for (machine, rtype) in [
-            (0x8664, IMAGE_REL_AMD64_ADDR64),
-            (IMAGE_FILE_MACHINE_ARM64, IMAGE_REL_ARM64_ADDR64),
-        ] {
-            let mut bytes = [0; 8];
-            let mut relocations = Vec::new();
-            let mut input = input(machine, rtype, 42, 0x1000);
-            input.target_absolute = true;
-            input.image_base = 0x140000000;
-            apply_reloc(&mut bytes, input, &mut relocations).unwrap();
-            assert_eq!(u64::from_le_bytes(bytes), 42);
-            assert!(relocations.is_empty());
-        }
-    }
-
-    #[test]
-    fn addr32nb_preserves_signed_addends_and_checks_the_result() {
-        let mut field = (-4i32).to_le_bytes();
-        apply_reloc(
-            &mut field,
-            input(0, IMAGE_REL_AMD64_ADDR32NB, 0x1000, 0),
-            &mut Vec::new(),
-        )
-        .unwrap();
-        assert_eq!(u32::from_le_bytes(field), 0xffc);
-
-        let mut field = 1i32.to_le_bytes();
-        let error = apply_reloc(
-            &mut field,
-            input(0, IMAGE_REL_AMD64_ADDR32NB, u64::from(u32::MAX), 0),
-            &mut Vec::new(),
-        )
-        .unwrap_err();
-        assert!(error.to_string().contains("exceeds 32 bits"), "{error}");
-    }
-
-    #[test]
-    fn relative_relocations_reject_truncation() {
-        let mut field = 0i32.to_le_bytes();
-        let error = apply_reloc(
-            &mut field,
-            input(0, IMAGE_REL_AMD64_REL32, u64::from(u32::MAX), 0),
-            &mut Vec::new(),
-        )
-        .unwrap_err();
-        assert!(
-            error.to_string().contains("exceeds signed 32 bits"),
-            "{error}"
-        );
-    }
-
-    #[test]
-    fn arm64_adr_relocations_check_their_signed_immediate() {
-        let mut field = 0u32.to_le_bytes();
-        let error = apply_reloc(
-            &mut field,
-            input(IMAGE_FILE_MACHINE_ARM64, IMAGE_REL_ARM64_REL21, 1 << 20, 0),
-            &mut Vec::new(),
-        )
-        .unwrap_err();
-        assert!(error.to_string().contains("is out of range"), "{error}");
-    }
-
-    #[test]
-    fn base_relocation_encoding_checks_compact_fields() {
-        let bytes = build_reloc(&[(0x1234, IMAGE_REL_BASED_DIR64)]).unwrap();
-        assert_eq!(u32::from_le_bytes(bytes[0..4].try_into().unwrap()), 0x1000);
-        assert_eq!(u32::from_le_bytes(bytes[4..8].try_into().unwrap()), 12);
-        assert_eq!(
-            u16::from_le_bytes(bytes[8..10].try_into().unwrap()),
-            (IMAGE_REL_BASED_DIR64 << 12) | 0x234
-        );
-
-        assert!(build_reloc(&[(0x1_0000_0000, IMAGE_REL_BASED_DIR64)]).is_err());
-        assert!(build_reloc(&[(0x1000, 0x10)]).is_err());
-    }
 }

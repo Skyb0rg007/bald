@@ -87,7 +87,12 @@ pub fn resolve<'a>(
                     .collect()
             })
             .collect();
-        let definitions = bald_pe_names::names::NameMap::from_groups(&definition_groups, |_, _| {});
+        let definitions =
+            bald_pe_names::names::NameMap::from_groups(&definition_groups, |old, new| {
+                if matches!(old, Target::Absolute(_)) && !matches!(new, Target::Absolute(_)) {
+                    *old = new;
+                }
+            });
         drop(definition_groups);
         definitions
     };
@@ -118,7 +123,9 @@ pub fn resolve<'a>(
                             symbol.value,
                         );
                     }
-                } else if symbol.section_number == IMAGE_SYM_ABSOLUTE {
+                } else if symbol.section_number == IMAGE_SYM_ABSOLUTE
+                    && symbol.storage_class != IMAGE_SYM_CLASS_EXTERNAL
+                {
                     return Target::Absolute(symbol.value);
                 }
                 let name = object.symbol_name(symbol);

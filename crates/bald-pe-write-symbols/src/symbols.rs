@@ -16,9 +16,11 @@ use bald_pe_write_types::OutputSectionId;
 
 pub struct SymbolPlan<'a> {
     pub defined: NameMap<'a, ()>,
+    pub absolute_names: FxHashSet<&'a [u8]>,
     pub directive_aliases: Vec<(&'a [u8], &'a [u8])>,
     pub alternate_by_source: FxHashMap<&'a [u8], &'a [u8]>,
     pub weak_aliases: Vec<(&'a [u8], &'a [u8])>,
+    pub has_local_weak: bool,
     pub coff_weak_by_source: FxHashMap<&'a [u8], &'a [u8]>,
     pub ctor_list_out: Option<OutputSectionId>,
     pub dtor_list_out: Option<OutputSectionId>,
@@ -47,10 +49,10 @@ pub fn plan<'a>(
     sections: &mut SectionPlan<'a>,
     one_hop: Option<OneHop<'_>>,
 ) -> Result<SymbolPlan<'a>> {
-    let (mut defined, references_ctor_list, references_dtor_list) =
+    let (mut defined, references_ctor_list, references_dtor_list, absolute_names) =
         collect_definitions(objects, &sections.placements);
     let mut directive_aliases = bald_coff::alternate_names(objects)?;
-    let weak_aliases = collect_weak_aliases(objects)?;
+    let (weak_aliases, has_local_weak) = collect_weak_aliases(objects)?;
     let mut coff_weak_by_source = FxHashMap::default();
     for &(source, fallback) in &weak_aliases {
         coff_weak_by_source.entry(source).or_insert(fallback);
@@ -88,9 +90,11 @@ pub fn plan<'a>(
 
     Ok(SymbolPlan {
         defined,
+        absolute_names,
         directive_aliases,
         alternate_by_source,
         weak_aliases,
+        has_local_weak,
         coff_weak_by_source,
         ctor_list_out,
         dtor_list_out,
@@ -125,7 +129,7 @@ pub fn constant_import_aliases<'a>(
 fn collect_definitions<'a>(
     objects: &'a [CoffObject<'a>],
     placements: &[Vec<Placement>],
-) -> (NameMap<'a, ()>, bool, bool) {
+) -> (NameMap<'a, ()>, bool, bool, FxHashSet<&'a [u8]>) {
     let scanned: Vec<_> = objects
         .par_iter()
         .enumerate()
@@ -133,6 +137,7 @@ fn collect_definitions<'a>(
             let mut defined = Vec::with_capacity(object.defined_external_count());
             let mut ctor = false;
             let mut dtor = false;
+            let mut absolutes = Vec::new();
             for symbol in &object.symbols {
                 if symbol.storage_class != IMAGE_SYM_CLASS_EXTERNAL {
                     continue;
@@ -142,6 +147,8 @@ fn collect_definitions<'a>(
                     if section < placements[oi].len() && !placements[oi][section].dropped {
                         defined.push((object.symbol_name(symbol), ()));
                     }
+                } else if symbol.section_number == bald_coff_types::IMAGE_SYM_ABSOLUTE {
+                    absolutes.push(object.symbol_name(symbol));
                 } else if symbol.section_number == IMAGE_SYM_UNDEFINED {
                     // i386 spells the C names with one more underscore.
                     match object.symbol_name(symbol) {
@@ -151,13 +158,22 @@ fn collect_definitions<'a>(
                     }
                 }
             }
-            (defined, ctor, dtor)
+            (defined, ctor, dtor, absolutes)
         })
         .collect();
-    let ctor = scanned.iter().any(|(_, flag, _)| *flag);
-    let dtor = scanned.iter().any(|(_, _, flag)| *flag);
-    let groups: Vec<_> = scanned.into_iter().map(|(group, _, _)| group).collect();
-    (NameMap::from_groups(&groups, |_, _| {}), ctor, dtor)
+    let ctor = scanned.iter().any(|(_, flag, _, _)| *flag);
+    let dtor = scanned.iter().any(|(_, _, flag, _)| *flag);
+    let absolutes = scanned
+        .iter()
+        .flat_map(|(_, _, _, names)| names.iter().copied())
+        .collect();
+    let groups: Vec<_> = scanned.into_iter().map(|(group, _, _, _)| group).collect();
+    (
+        NameMap::from_groups(&groups, |_, _| {}),
+        ctor,
+        dtor,
+        absolutes,
+    )
 }
 
 /// lld-link 23 applies the `/ALTERNATENAME:from=to` pairs in byte order of
@@ -342,8 +358,10 @@ pub fn duplicate_weak_definitions(
     duplicates
 }
 
-fn collect_weak_aliases<'a>(objects: &'a [CoffObject<'a>]) -> Result<Vec<(&'a [u8], &'a [u8])>> {
+type WeakAliases<'a> = (Vec<(&'a [u8], &'a [u8])>, bool);
+fn collect_weak_aliases<'a>(objects: &'a [CoffObject<'a>]) -> Result<WeakAliases<'a>> {
     let mut aliases = Vec::new();
+    let mut local = false;
     for object in objects {
         for (index, symbol) in object.symbols.iter().enumerate() {
             let Some(fallback_index) =
@@ -363,10 +381,12 @@ fn collect_weak_aliases<'a>(objects: &'a [CoffObject<'a>]) -> Result<Vec<(&'a [u
                         object.symbols.len()
                     )
                 })?;
+            local |=
+                fallback.storage_class != IMAGE_SYM_CLASS_EXTERNAL && fallback.section_number > 0;
             aliases.push((object.symbol_name(symbol), object.symbol_name(fallback)));
         }
     }
-    Ok(aliases)
+    Ok((aliases, local))
 }
 
 fn synthesize_runtime_list<'a>(
