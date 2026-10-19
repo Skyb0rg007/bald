@@ -720,7 +720,7 @@ mod tests {
         bytes[52..54].copy_from_slice(&1u16.to_le_bytes());
         bytes[72..74].copy_from_slice(&3u16.to_le_bytes());
         bytes[74..79].copy_from_slice(b"local");
-        bytes[86..88].copy_from_slice(&2u16.to_le_bytes());
+        bytes[86..88].copy_from_slice(&1u16.to_le_bytes());
         bytes[90] = 3;
         bytes[92..96].copy_from_slice(&4u32.to_le_bytes());
         let bindings = Bindings {
@@ -731,7 +731,10 @@ mod tests {
         };
         for (symbol_index, error) in [(0u32, 1), (1, 2)] {
             bytes[68..72].copy_from_slice(&symbol_index.to_le_bytes());
-            let object = CoffObject::parse("invalid.obj", &bytes).unwrap();
+            let mut object = CoffObject::parse("invalid.obj", &bytes).unwrap();
+            // Parsing rejects this on disk; exercise defensive graph handling
+            // on an inconsistent in-memory object instead.
+            object.symbols[0].section_number = 2;
             for eligible in [false, true] {
                 let graph = relocation_graph(&object, 0, &[eligible], &bindings);
                 assert_eq!(graph.offsets, [0, 0]);
