@@ -1,9 +1,11 @@
 //! Conservative PC-capture patterns that cannot follow a public entry thunk.
 #![forbid(unsafe_code)]
 
-/// Recognize RIP-relative LEA and local CALL/POP address captures. A local
-/// call may skip inline data before reaching the POP; its return PC is still
-/// the byte after CALL. Relocated fields instead use the named public entry.
+/// Recognize RIP-relative LEA and local CALL address captures. A callee can
+/// read its return PC with POP, a stack load, or after intervening instructions;
+/// its first opcode cannot prove the address unobserved. Relocated fields
+/// instead use the named public entry. Require an in-body CALL destination so
+/// arbitrary displacement bytes are not mistaken for local calls.
 pub fn x86(bytes: &[u8], rip_relative: bool, mut relocated: impl FnMut(usize) -> bool) -> bool {
     bytes.iter().enumerate().any(|(at, &opcode)| {
         let operand = if rip_relative
@@ -20,14 +22,7 @@ pub fn x86(bytes: &[u8], rip_relative: bool, mut relocated: impl FnMut(usize) ->
             let Some(target) = (at + 5).checked_add_signed(delta as isize) else {
                 return false;
             };
-            let pop = match bytes.get(target) {
-                Some(0x58..=0x5f) => true,
-                Some(0x40..=0x4f) if rip_relative => {
-                    matches!(bytes.get(target + 1), Some(0x58..=0x5f))
-                }
-                _ => false,
-            };
-            if !pop {
+            if target >= bytes.len() {
                 return false;
             }
             at + 1
@@ -38,7 +33,9 @@ pub fn x86(bytes: &[u8], rip_relative: bool, mut relocated: impl FnMut(usize) ->
     })
 }
 
-/// ADR computes an instruction-relative address without a relocated operand.
+/// ADR/ADRP expose the instruction's address/page, and BL exposes its return
+/// address through LR. Without a relocation these can observe a moved body
+/// independently of the function's retained public entry.
 pub fn arm64(bytes: &[u8], mut relocated: impl FnMut(usize) -> bool) -> bool {
     bytes
         .as_chunks::<4>()
@@ -46,7 +43,9 @@ pub fn arm64(bytes: &[u8], mut relocated: impl FnMut(usize) -> bool) -> bool {
         .iter()
         .enumerate()
         .any(|(i, word)| {
-            u32::from_le_bytes(*word) & 0x9f00_0000 == 0x1000_0000 && !relocated(i * 4)
+            let word = u32::from_le_bytes(*word);
+            (word & 0x1f00_0000 == 0x1000_0000 || word & 0xfc00_0000 == 0x9400_0000)
+                && !relocated(i * 4)
         })
 }
 
@@ -73,3 +72,6 @@ pub fn relocation_sites(mut sites: impl Iterator<Item = usize>) -> impl FnMut(us
         sorted.get(cursor) == Some(&offset)
     }
 }
+
+#[cfg(test)]
+mod tests;

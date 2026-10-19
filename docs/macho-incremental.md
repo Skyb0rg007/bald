@@ -9,7 +9,7 @@ The localized patch limits work to changed objects and regenerated tables.
 Both arm64 and x86-64 use this path, including newly needed stub/GOT entries,
 archive edits and moved functions. Import lookup, relocation and jump encoding
 follow the image's architecture. A moved function normally leaves a jump at its public address.
-When an assembler-resolved x86 RIP-relative address, a local call/pop PC capture,
+When an assembler-resolved x86 RIP-relative address, a local call PC capture,
 or a nonzero symbol displacement needs the physical body instead, the patch pulls in the source
 objects that refer to the moved names and re-relocates those consumers. The public
 names then follow their bodies. The conservative scan never rewrites bytes on the
@@ -177,8 +177,9 @@ By name bytes, since name IDs are per link:
    calls from its own object go straight to the moved code. Data that would
    move still falls back.
    Assembler-resolved PC captures must agree with the function's physical
-   address: x86 RIP-relative `lea`, local call/pop sequences (including calls
-   over inline data), and ARM64 `adr` bring retained consumers into the patch
+   address: x86 RIP-relative `lea`, local calls (whether the return PC is read
+   by `pop` or a stack load, including calls over inline data), and ARM64
+   `adr`, `adrp` and local `bl` bring retained consumers into the patch
    instead of using an entry thunk. Executable status follows the merged
    output section, whose instruction flags may come from another input.
    Only section definitions use `N_WEAK_DEF`; an absolute symbol remains

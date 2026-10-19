@@ -1,0 +1,43 @@
+use super::{arm64, relocation_sites, x86};
+
+#[test]
+fn local_calls_expose_return_addresses_beyond_an_immediate_pop() {
+    for bytes in [
+        // CALL next; MOV (%rsp),%rax; ADD $8,%rsp; RET.
+        &[
+            0xe8, 0, 0, 0, 0, 0x48, 0x8b, 0x04, 0x24, 0x48, 0x83, 0xc4, 8, 0xc3,
+        ][..],
+        // A landing pad can precede the instruction that reads the return PC.
+        &[0xe8, 0, 0, 0, 0, 0xf3, 0x0f, 0x1e, 0xfa, 0x58, 0xc3],
+        // i386 CALL next; MOV (%esp),%eax; ADD $4,%esp; RET.
+        &[0xe8, 0, 0, 0, 0, 0x8b, 0x04, 0x24, 0x83, 0xc4, 4, 0xc3],
+    ] {
+        for wide in [false, true] {
+            assert!(x86(bytes, wide, |_| false));
+            assert!(!x86(bytes, wide, relocation_sites([1].into_iter())));
+        }
+    }
+}
+
+#[test]
+fn call_displacement_bytes_do_not_invent_in_body_targets() {
+    for bytes in [
+        [0xe8, 0xff, 0xff, 0xff, 0x7f, 0x58],
+        [0xe8, 0, 0, 0, 0x80, 0x58],
+        [0xe8, 1, 0, 0, 0, 0x58], // destination is just past the body
+    ] {
+        assert!(!x86(&bytes, true, |_| false));
+    }
+}
+
+#[test]
+fn arm64_pc_pages_and_local_link_registers_need_physical_addresses() {
+    for word in [0x1000_0000u32, 0x9000_0000, 0x9400_0001] {
+        let bytes = word.to_le_bytes();
+        assert!(arm64(&bytes, |_| false));
+        assert!(!arm64(&bytes, relocation_sites([0].into_iter())));
+    }
+    for word in [0x1400_0001u32, 0xd65f_03c0, 0x9100_0000] {
+        assert!(!arm64(&word.to_le_bytes(), |_| false));
+    }
+}

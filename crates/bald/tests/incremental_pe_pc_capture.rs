@@ -38,6 +38,51 @@ fn self_addresses_do_not_return_a_function_entry_thunk() {
     }
 }
 
+#[test]
+fn stack_loads_of_local_return_addresses_follow_physical_bodies() {
+    if !tools() {
+        return;
+    }
+    for (target, code) in [
+        (
+            "x86_64-pc-windows-msvc",
+            "call 1f\n1: movq (%rsp),%rax\naddq $8,%rsp\nsubq $5,%rax\nretq",
+        ),
+        (
+            "i686-pc-windows-msvc",
+            "call 1f\n1: movl (%esp),%eax\naddl $4,%esp\nsubl $5,%eax\nretl",
+        ),
+    ] {
+        for introduce in [false, true] {
+            exercise(target, code, introduce);
+        }
+    }
+}
+
+#[test]
+fn arm64_page_addresses_follow_physical_bodies() {
+    if !tools() {
+        return;
+    }
+    for introduce in [false, true] {
+        exercise("aarch64-pc-windows-msvc", "adrp x0,0\nret", introduce);
+    }
+}
+
+#[test]
+fn arm64_local_link_register_captures_follow_physical_bodies() {
+    if !tools() {
+        return;
+    }
+    for introduce in [false, true] {
+        exercise(
+            "aarch64-pc-windows-msvc",
+            "mov x9,x30\nbl 1f\n1: sub x0,x30,#8\nmov x30,x9\nret",
+            introduce,
+        );
+    }
+}
+
 fn exercise(target: &str, code: &str, introduce: bool) {
     let t = P::new();
     let arm = target.starts_with("aarch64");

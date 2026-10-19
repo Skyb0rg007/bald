@@ -30,8 +30,9 @@ reference keeps its address:
   A function in a contribution addressed relative to a canonical entry
   links in full if it would move: its jump cannot preserve interior addresses.
   The same applies to assembler-resolved self addresses: x86 RIP-relative
-  `lea`, local call/pop sequences (including calls over inline data), and
-  ARM64 `adr`. These are checked only when a pinned function would need a
+  `lea`, local calls whose return PC can be read by `pop` or a stack load
+  (including calls over inline data), and ARM64 `adr`, `adrp` or local `bl`.
+  These are checked only when a pinned function would need a
   jump, including when an edit introduces a capture after an earlier move.
   A changed object introducing a displaced code reference also links in
   full unless that target was recorded already. PE32 can also prove a new

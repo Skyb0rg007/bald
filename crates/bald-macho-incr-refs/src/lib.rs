@@ -117,7 +117,7 @@ fn field(r: RelocationInfo, bytes: &[u8]) -> Option<i64> {
 }
 
 /// Whether code contains a possible assembler-resolved address (x86 LEA,
-/// local call/pop, or ARM64 ADR). False positives only enlarge the dependency
+/// local CALL, or ARM64 ADR/ADRP/BL). False positives only enlarge the dependency
 /// closure; this conservative scan never modifies instruction bytes.
 /// Executable status follows current output placements, including merged flags.
 pub fn implicit_addresses(
