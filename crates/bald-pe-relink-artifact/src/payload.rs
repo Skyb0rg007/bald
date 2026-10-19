@@ -8,6 +8,7 @@ pub struct Artifact {
     digest: [u8; 16],
     size: u64,
     bytes: Option<Mmap>,
+    source: Option<std::fs::File>,
 }
 fn digest(bytes: &[u8]) -> [u8; 16] {
     twox_hash::XxHash3_128::oneshot(bytes).to_le_bytes()
@@ -17,16 +18,20 @@ fn path(base: &Path, index: u32) -> PathBuf {
     name.push(format!(".pe-replay-{index}"));
     name.into()
 }
-fn map(path: &Path) -> Option<Option<Mmap>> {
+fn map(path: &Path) -> Option<(std::fs::File, Option<Mmap>)> {
     let file = bald_input_cache_io::open_regular(path, false).ok()?;
     if file.metadata().ok()?.len() == 0 {
-        return Some(None);
+        return Some((file, None));
     }
     // SAFETY: read-only mapping of a regular file. Our writes replace the file
     // atomically, keeping mappings of the previous generation alive.
-    Some(Some(unsafe { Mmap::map(&file).ok()? }))
+    let bytes = unsafe { Mmap::map(&file).ok()? };
+    Some((file, Some(bytes)))
 }
 impl Artifact {
+    pub fn source(&self) -> Option<&std::fs::File> {
+        self.source.as_ref()
+    }
     pub fn bytes(&self) -> Option<&[u8]> {
         if self.size == 0 {
             Some(&[])
@@ -38,7 +43,7 @@ impl Artifact {
         Self::capture(source, base, self.index)
     }
     fn capture(source: &Path, base: &Path, index: u32) -> Option<Self> {
-        let bytes = map(source)?;
+        let (_file, bytes) = map(source)?;
         let data = bytes.as_deref().unwrap_or_default();
         let hash = digest(data);
         let target = path(base, index);
@@ -52,9 +57,10 @@ impl Artifact {
                 digest: hash,
                 size,
                 bytes: None,
+                source: None,
             });
         }
-        let bytes = map(&path(base, index))?;
+        let (source, bytes) = map(&path(base, index))?;
         let data = bytes.as_deref().unwrap_or_default();
         if data.len() as u64 != size || digest(data) != hash {
             return None;
@@ -64,6 +70,7 @@ impl Artifact {
             digest: hash,
             size,
             bytes,
+            source: Some(source),
         })
     }
 }

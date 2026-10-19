@@ -33,7 +33,9 @@ pub fn try_relink(
     }
     // rustc deletes the image and its PDB before every link; the shared
     // probe restores the image, and the side-output proof checks the PDB.
-    if let (Some(pdb), Some(cache_path)) = (&request.options.pdb, cache.cache_path()) {
+    if cfg!(windows)
+        && let (Some(pdb), Some(cache_path)) = (&request.options.pdb, cache.cache_path())
+    {
         bald_output_retain::restore_side(pdb, cache_path, PDB_KEPT);
     }
     let Some(proof) = Proof::read(cache.read(), request) else {
