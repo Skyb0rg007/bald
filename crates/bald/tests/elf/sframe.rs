@@ -139,7 +139,8 @@ fn the_plt_has_fdes_like_gnu_ld_gives_it() {
         ("lazy", &plain, &["-Wl,-z,lazy"][..], 16, 2),
         ("now", &plain, &["-Wl,-z,now"], 16, 2),
         ("ibtplt", &plain, &["-Wl,-z,ibtplt"], 32, 3),
-        ("ibt", &ibt, &[], 32, 3),
+        // Distribution startup objects need not all carry IBT properties.
+        ("ibt", &ibt, &["-Wl,-z,ibt"], 32, 3),
     ] {
         let (exe, _) = link(&t, name, &[object], flags);
         let sections = readelf_stdout(&["-SW"], &exe);

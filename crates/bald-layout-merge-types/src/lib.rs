@@ -848,7 +848,9 @@ impl<'link> FragMap<'link> {
         // A target before the first fragment wraps the subtraction and
         // fails the length test.
         let delta = in_off.wrapping_sub(f.in_off as u64);
-        if delta < f.len as u64 {
+        // An end label names the end of the final fragment, even when
+        // deduplication put that fragment before other output bytes.
+        if delta < f.len as u64 || (i + 1 == frags.len() && delta == f.len as u64) {
             return Ok(f.out_off as u64 + delta);
         }
         Err(no_frag(in_off))

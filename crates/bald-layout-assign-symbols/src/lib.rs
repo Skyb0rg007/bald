@@ -281,7 +281,9 @@ pub fn section_sym_value(
                 .find(|f| f.in_off as u64 <= sym.st_value)
         {
             let delta = sym.st_value - f.in_off as u64;
-            if delta < f.len as u64 {
+            if delta < f.len as u64
+                || (delta == f.len as u64 && sym.st_value == obj.sections[shndx].sh_size)
+            {
                 return Ok(outsecs[fm.outsec.index()].addr + f.out_off as u64 + delta);
             }
         }

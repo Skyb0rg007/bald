@@ -17,9 +17,9 @@ use bald_parallel_write::prefetch_read;
 use bald_resolve_types::{Definition, Global, Resolution};
 
 /// Where a label inside an input .eh_frame landed in the rebuilt .eh_frame:
-/// the first record at or after `offset` in that section or, past its last
-/// one, in the sections after it (records are laid out in input-section
-/// order, as ld lays the sections out), else the output terminator.
+/// the byte within its surviving record, else the first record at or after
+/// `offset`, including in subsequent input sections (records are laid out
+/// in input-section order, as ld lays the sections out), else the terminator.
 /// crtbeginT's __EH_FRAME_BEGIN__, which static startup code hands to
 /// __register_frame_info, is one such label, at the start of an empty
 /// section: it names the records of the objects linked after it. Its code
@@ -39,6 +39,18 @@ pub fn eh_frame_label(
     let at = eh
         .frags
         .partition_point(|f| (f.section, u64::from(f.in_off)) < (section, offset));
+    // Exact record starts retain the existing lookup. An interior label
+    // belongs to the preceding record, not to the next record's header.
+    if offset != 0
+        && let Some(previous) = at.checked_sub(1).map(|index| &eh.frags[index])
+        && previous.section == section
+        && offset - u64::from(previous.in_off) < u64::from(previous.len)
+    {
+        return Some(
+            layout.sections.outsecs[eh_sec.index()].addr + eh.base + previous.out_off + offset
+                - u64::from(previous.in_off),
+        );
+    }
     let out_off = eh
         .frags
         .get(at)
@@ -426,18 +438,16 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                 }
                 // compiler-rt's crtend defines a hidden global
                 // __EH_FRAME_LIST_END__ on its .eh_frame terminator.
-                if let Some((section, placement)) = placed
+                let value = if let Some((section, placement)) = placed
                     && placement.out_sec == EH_FRAME_SEC
-                    && let Some(address) = eh_frame_label(
+                {
+                    eh_frame_label(
                         self.layout,
                         InputSectionId::new(reference.file, section),
                         symbol.st_value,
                     )
-                {
-                    global.value = SymbolValue::resolved(address);
-                    return Ok(None);
-                }
-                let value =
+                    .context("unwind symbol has no output section")?
+                } else {
                     section_sym_value(object, reference, placed, outsecs, merge, self.deletions)
                         .with_context(|| {
                             format!(
@@ -445,7 +455,8 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                                 String::from_utf8_lossy(global.name),
                                 object.name
                             )
-                        })?;
+                        })?
+                };
                 reserved_check(global.name, value)?;
                 global.value = SymbolValue::resolved(value);
                 // Referenced IFUNCs get a canonical .iplt stub address; the
@@ -475,12 +486,19 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                                 String::from_utf8_lossy(global.name)
                             )
                         })?;
-                        if placement.out_sec == DROPPED || placement.out_sec == EH_FRAME_SEC {
+                        if placement.out_sec == DROPPED {
                             return Ok(None);
                         }
                         symbol_section(if placement.out_sec == MERGE_SEC {
                             let fragment = &merge[placement.merge_map().index()];
                             self.prep.sec_shndx[fragment.outsec.index()]
+                        } else if placement.out_sec == EH_FRAME_SEC {
+                            self.prep.sec_shndx[self
+                                .layout
+                                .synthetic
+                                .eh_sec
+                                .context("unwind symbol has no output section")?
+                                .index()]
                         } else {
                             self.prep.sec_shndx[placement.out_sec.output_index()]
                         })

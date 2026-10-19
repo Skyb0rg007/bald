@@ -148,7 +148,8 @@ fn mark_merge_fragment(frags: &[MergeFrag], live: &FragLive, si: usize, in_off: 
         return false;
     };
     let f = frags[i];
-    if in_off - f.in_off as u64 >= f.len as u64 {
+    let delta = in_off - f.in_off as u64;
+    if delta > f.len as u64 || (delta == f.len as u64 && i + 1 != frags.len()) {
         return false;
     }
     live.mark(si, i);

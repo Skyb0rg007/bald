@@ -33,6 +33,7 @@ use rustc_hash::FxHashMap;
 /// The finalized layout facts used while emitting dynamic symbols.
 pub struct SymbolLayout<'a, 'link> {
     pub common_sec: Option<OutputSectionId>,
+    pub eh_sec: Option<OutputSectionId>,
     pub arch: Arch,
     pub outsecs: &'a [OutputSection],
     pub order: &'a [OutputSectionId],
@@ -231,8 +232,15 @@ pub fn write_symbols<'link>(
                         .internal_context(
                             "internal error: dynamic symbol references missing placement",
                         )?;
-                    if p.out_sec == DROPPED || p.out_sec == EH_FRAME_SEC {
+                    if p.out_sec == DROPPED {
                         SHN_ABS
+                    } else if p.out_sec == EH_FRAME_SEC {
+                        layout
+                            .eh_sec
+                            .and_then(|section| sec_shndx.get(section.index()).copied())
+                            .internal_context(
+                                "internal error: unwind dynamic symbol has no output section",
+                            )?
                     } else if p.out_sec == MERGE_SEC {
                         let merge_index = usize::try_from(p.offset)
                             .context("merge-fragment index exceeds address space")?;

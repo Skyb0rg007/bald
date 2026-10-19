@@ -237,6 +237,7 @@ fn write_parallel(request: ParallelWriteRequest<'_, '_>) -> Result<ParallelWrite
             resolution,
             DynamicLayout {
                 common_sec: layout.sections.common_sec,
+                eh_sec: layout.synthetic.eh_sec,
                 arch: layout.target.arch,
                 outsecs: &layout.sections.outsecs,
                 order: &layout.sections.order,

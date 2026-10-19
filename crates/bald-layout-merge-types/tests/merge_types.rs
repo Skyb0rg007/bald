@@ -175,8 +175,10 @@ fn compact_fragment_radix_matches_wide_across_blocks() {
             "offset {offset}",
         );
     }
-    assert!(compact.map_offset(70_000).is_err());
-    assert!(wide.map_offset(70_000).is_err());
+    assert_eq!(compact.map_offset(70_000).unwrap(), 69_999 * 3 + 1);
+    assert_eq!(wide.map_offset(70_000).unwrap(), 69_999 * 3 + 1);
+    assert!(compact.map_offset(70_001).is_err());
+    assert!(wide.map_offset(70_001).is_err());
 }
 
 #[test]
@@ -206,4 +208,31 @@ fn script_merge_groups_join_and_move_without_overlapping() {
         plan.push_group(section, vec![MergeWrite::new(&BYTES[..4], 22)], 32)
             .is_err()
     );
+}
+
+#[test]
+fn end_offset_names_the_last_fragment_end_without_accepting_gaps() {
+    let storage = LinkStorage::new();
+    let fragments = storage.retain(vec![
+        MergeFrag {
+            in_off: 0,
+            out_off: 40,
+            len: 4,
+            owned: true,
+            shard: 0,
+        },
+        MergeFrag {
+            in_off: 8,
+            out_off: 20,
+            len: 3,
+            owned: true,
+            shard: 0,
+        },
+    ]);
+    for compact in [false, true] {
+        let map = FragMap::new(&storage, OutputSectionId::from_u32(0), fragments, compact);
+        assert!(map.map_offset(4).is_err());
+        assert_eq!(map.map_offset(11).unwrap(), 23);
+        assert!(map.map_offset(12).is_err());
+    }
 }
