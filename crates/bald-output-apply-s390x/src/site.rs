@@ -63,9 +63,8 @@ pub fn apply_site(
     let target_id = InputSymbolId::new(job.section.file(), SymbolId::from_u32(rela.sym()));
     let global = (sym_idx >= obj.first_global)
         .then(|| resolution.file_globals[job.section.file().index()][sym_idx - obj.first_global]);
-    let interposable = layout.dynamic.as_ref().is_some_and(|dynamic| {
-        bald_reloc::interposable_gidx(obj, resolution, dynamic.preemptible, target_id).is_some()
-    });
+    let interposable =
+        layout.dynamic.is_some() && layout.tls_loader_bound(obj, resolution, target_id);
     let tls = tls_form(layout.shared, interposable);
     let ld_relaxed = !layout.shared;
     let slot_of = |entry: fn(GotTarget) -> GotEntry| -> Result<u64> {

@@ -126,9 +126,7 @@ pub fn i386_relaxed_tls(
             job.section.file(),
             bald_input_types::SymbolId::from_u32(rela.sym()),
         );
-        if layout.dynamic.as_ref().is_some_and(|dynamic| {
-            bald_reloc::interposable_gidx(obj, resolution, dynamic.preemptible, target).is_some()
-        }) {
+        if layout.dynamic.is_some() && layout.tls_loader_bound(obj, resolution, target) {
             return None;
         }
     }

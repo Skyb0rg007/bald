@@ -323,7 +323,19 @@ pub fn apply_section<'link, const BE: bool>(
                 }
             }
         }
-        sym_val(idx, addend)
+        let value = sym_val(idx, addend)?;
+        // Undefined weak names keep S = 0 for address-taking references.
+        // A dynamic executable may nevertheless have allocated a PLT entry
+        // for a runtime provider; only its calls use that entry.
+        if value == 0
+            && let Some(dynamic) = layout.dynamic.as_ref().filter(|dynamic| !dynamic.shared)
+            && let Some(index) = (idx as usize).checked_sub(obj.first_global)
+            && let Some(&global) = resolution.file_globals[job.section.file().index()].get(index)
+            && let Some(address) = dynamic.plt_addr(layout.outsecs, global)
+        {
+            return Ok(address as i64);
+        }
+        Ok(value)
     };
 
     // The address of a symbol's GOT slot of a given kind (allocated in scan).
