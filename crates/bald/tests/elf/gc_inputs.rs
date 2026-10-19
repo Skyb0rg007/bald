@@ -1225,15 +1225,56 @@ named_merge_root: .asciz "{named}"
             ),
             &[],
         );
-        let exe = t.link_ok(&["--gc-sections"]);
+        let exe = t.link_ok(&["--gc-sections", "--build-id=none"]);
         assert_eq!(run(&exe).status.code(), Some(b'A' as i32));
-        let bytes = std::fs::read(exe).unwrap();
+        let bytes = std::fs::read(&exe).unwrap();
         let occurrences =
             |needle: &[u8]| bytes.windows(needle.len()).filter(|w| *w == needle).count();
         assert_eq!(occurrences(live.as_bytes()), 1);
         assert_eq!(occurrences(dead.as_bytes()), 0);
         assert_eq!(occurrences(named.as_bytes()), 1);
         assert_eq!(occurrences(b"UNREFERENCED_DEBUG_MUST_SURVIVE"), 1);
+
+        // A prior no-GC parse must not hide named roots when the same cache
+        // is used for GC. Remove each output to require materialization.
+        output_ok(
+            Command::new(env!("CARGO_BIN_EXE_bald"))
+                .args([
+                    "--no-fork",
+                    "--incremental",
+                    "--stats",
+                    "--build-id=none",
+                    "--gc-sections",
+                ])
+                .args(&t.objects)
+                .arg("-o")
+                .arg(&exe)
+                .env("BALD_CACHE", "0"),
+            "fresh incremental merge GC",
+        );
+        let fresh_gc = std::fs::read(&exe).unwrap();
+        for gc in [false, false, true, true, false, true] {
+            std::fs::remove_file(&exe).unwrap();
+            let mut command = Command::new(env!("CARGO_BIN_EXE_bald"));
+            command
+                .args(["--no-fork", "--incremental", "--stats", "--build-id=none"])
+                .args(&t.objects)
+                .arg("-o")
+                .arg(&exe)
+                .env("BALD_CACHE", t.path("transition-cache"));
+            if gc {
+                command.arg("--gc-sections");
+            }
+            output_ok(&mut command, "cached merge GC transition");
+            let current = std::fs::read(&exe).unwrap();
+            assert!(contains(&current, named.as_bytes()));
+            assert_eq!(run(&exe).status.code(), Some(b'A' as i32));
+            if gc {
+                assert_eq!(current, fresh_gc);
+            } else {
+                assert!(contains(&current, dead.as_bytes()));
+            }
+        }
     }
 }
 
