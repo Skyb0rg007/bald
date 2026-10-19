@@ -700,7 +700,12 @@ pub fn parse_defsym(s: &str) -> Result<(String, DefsymRhs)> {
         };
     let rhs = match number {
         Ok(n) => DefsymRhs::Abs(n),
-        Err(_) if ident && !val.starts_with(|c: char| c.is_ascii_digit()) && val != "." => {
+        // `SIZEOF_HEADERS` is a keyword even standing alone, as in GNU ld.
+        Err(_)
+            if ident
+                && !val.starts_with(|c: char| c.is_ascii_digit())
+                && !matches!(val, "." | "SIZEOF_HEADERS") =>
+        {
             DefsymRhs::Alias(val.to_string())
         }
         Err(_) => DefsymRhs::Expr(val.to_string()),

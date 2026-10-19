@@ -83,7 +83,8 @@ impl<'a> From<&'a str> for Source<'a> {
     }
 }
 
-/// GNU accepts actual archive basenames, rather than library-search aliases.
+/// GNU accepts actual archive basenames, rather than library-search aliases:
+/// `libfoo.a` or, as GNU ld's `check_excluded_libs` also matches it, `libfoo`.
 #[inline]
 pub fn archive_member_is_excluded(name: &str, archive_name_len: u32, libs: &[String]) -> bool {
     if libs.is_empty() || archive_name_len == 0 {
@@ -91,5 +92,25 @@ pub fn archive_member_is_excluded(name: &str, archive_name_len: u32, libs: &[Str
     }
     let archive = &name[..archive_name_len as usize];
     let base = archive.rsplit('/').next().unwrap_or(archive);
-    libs.iter().any(|entry| entry == "ALL" || entry == base)
+    let stem = base.strip_suffix(".a");
+    libs.iter()
+        .any(|entry| entry == "ALL" || entry == base || stem == Some(entry.as_str()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::archive_member_is_excluded;
+
+    #[test]
+    fn excluded_library_matches_basename_or_its_stem() {
+        let name = "dir/libfoo.a(foo.o)";
+        let len = "dir/libfoo.a".len() as u32;
+        let excluded = |entry: &str| archive_member_is_excluded(name, len, &[entry.to_string()]);
+        assert!(excluded("libfoo.a"));
+        assert!(excluded("libfoo"));
+        assert!(excluded("ALL"));
+        assert!(!excluded("foo"));
+        assert!(!excluded("libfo"));
+        assert!(!excluded("libfoo."));
+    }
 }
