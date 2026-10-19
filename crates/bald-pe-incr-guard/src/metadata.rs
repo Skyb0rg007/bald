@@ -1,6 +1,6 @@
 //! Match full-link CFG/SafeSEH metadata selection and resolve current targets.
 use bald_coff::CoffObject;
-use bald_coff_types::{IMAGE_SCN_MEM_EXECUTE, IMAGE_SYM_CLASS_STATIC};
+use bald_coff_types::{IMAGE_REL_I386_REL32, IMAGE_SCN_MEM_EXECUTE, IMAGE_SYM_CLASS_STATIC};
 use bald_pe_comdat::Comdat;
 use bald_pe_incr_model::Resolved;
 use bald_pe_incr_place::place::Layout;
@@ -143,9 +143,17 @@ pub fn values(
         }
     }
     if kind == 0 && layout.features & 0x800 == 0 {
+        // A full link scans every linked section, `.pdata` included, which
+        // a layout places in the exception table rather than in `outs`.
+        let pe32 = state.machine == bald_coff_types::IMAGE_FILE_MACHINE_I386;
         for (si, _) in object.sections.iter().enumerate() {
-            if layout.outs.get(si).copied().flatten().is_some() {
+            if layout.outs.get(si).copied().flatten().is_some() || layout.pdata.contains(&si) {
                 for reloc in object.relocs(si) {
+                    // An x86 REL32 is a direct call or jump, as the full
+                    // link (`bald-pe-security`) and lld-link skip it.
+                    if pe32 && reloc.rtype == IMAGE_REL_I386_REL32 {
+                        continue;
+                    }
                     if let Some(rva) = address(
                         state,
                         object,

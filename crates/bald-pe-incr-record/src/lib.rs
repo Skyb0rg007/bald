@@ -707,7 +707,7 @@ fn groups(inputs: &Inputs<'_, '_>) -> Vec<Vec<u8>> {
 /// their records have no place an object keeps, and freeing one by its old
 /// offset would wipe other objects' records.
 fn exception_records(name: &[u8]) -> bool {
-    name == b".pdata" || name.starts_with(b".pdata$")
+    name == b".pdata" || name.starts_with(b".pdata$") || name.starts_with(b".pdata.")
 }
 
 fn detail(inputs: &Inputs<'_, '_>, oi: usize, object: &CoffObject<'_>) -> ObjectDetail {

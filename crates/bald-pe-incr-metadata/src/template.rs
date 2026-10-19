@@ -96,6 +96,28 @@ pub fn prepare(
     if out.size == size {
         return Ok(None);
     }
+    // The optional header's size totals count each section's virtual size
+    // rounded to the file alignment, as a full link writes them.
+    let file_align = u64::from(headers.file_alignment.max(1));
+    let (before, after) = (
+        out.size.next_multiple_of(file_align),
+        size.next_multiple_of(file_align),
+    );
+    if before != after {
+        let total_at = headers.optional
+            + if out.chars & bald_coff_types::IMAGE_SCN_CNT_CODE != 0 {
+                4
+            } else if out.chars & bald_coff_types::IMAGE_SCN_CNT_UNINITIALIZED_DATA != 0 {
+                12
+            } else {
+                8
+            };
+        let total = (u64::from(super::read32(image, total_at)?) + after)
+            .checked_sub(before)
+            .and_then(|n| u32::try_from(n).ok())
+            .ok_or("the TLS section's size total is out of range")?;
+        image.write(total_at, &total.to_le_bytes())?;
+    }
     out.size = size;
     image.write(header.at + 8, &(size as u32).to_le_bytes())?;
     let mut updated = headers.clone();

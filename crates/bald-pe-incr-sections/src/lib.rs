@@ -49,6 +49,10 @@ pub fn prepare(
             ]
             .contains(&name)
                 || state.outputs.iter().any(|o| o.name == name && o.rva != 0)
+                // A `/MERGE` sends it into a section the image has.
+                || state.merges.iter().any(|(merged, out)| {
+                    merged == name && state.outputs.get(*out as usize).is_some_and(|o| o.rva != 0)
+                })
             {
                 continue;
             }

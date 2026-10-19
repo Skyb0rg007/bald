@@ -254,7 +254,8 @@ pub fn place(
         }
         let header = &object.sections[si];
         let name = object.section_name_at(si);
-        if name == b".pdata" || name.starts_with(b".pdata$") {
+        // GNU-style `.pdata.*` joins `.pdata` too (`bald-pe-section-discovery`).
+        if name == b".pdata" || name.starts_with(b".pdata$") || name.starts_with(b".pdata.") {
             pdata.push(si);
             continue;
         }
@@ -332,11 +333,12 @@ pub fn place(
             .into_iter()
             .flatten()
             .find_map(|&(value, rva)| {
-                let &(_, slot_out, slot_off, slot_capacity) =
-                    state.vacated.iter().find(|v| v.0 == rva)?;
-                let off = (rva - state.outputs[out as usize].rva).checked_sub(value)?;
-                let fits = slot_out == out
-                    && off >= slot_off
+                let &(_, _, slot_off, slot_capacity) =
+                    state.vacated.iter().find(|v| v.0 == rva && v.1 == out)?;
+                let off = rva
+                    .checked_sub(state.outputs[out as usize].rva)?
+                    .checked_sub(value)?;
+                let fits = off >= slot_off
                     && off + size <= slot_off + slot_capacity
                     && (state.outputs[out as usize].rva + off).is_multiple_of(align);
                 let capacity = slot_off + slot_capacity - off;

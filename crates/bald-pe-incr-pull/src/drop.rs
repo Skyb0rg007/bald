@@ -185,7 +185,8 @@ pub fn dropped(state: &State, objects: &[(usize, CoffObject<'_>)]) -> Option<Str
                     .detail
                     .iter()
                     .flat_map(|d| &d.sections)
-                    .any(|s| fixed_position(&s.key)))
+                    // A plain section's key is its name, then `\0#ordinal`.
+                    .any(|s| fixed_position(s.key.split(|&b| b == 0).next().unwrap_or(&[]))))
     });
     effects.then(|| {
         format!(

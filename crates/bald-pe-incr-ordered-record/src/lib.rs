@@ -19,7 +19,7 @@ struct Capture {
     owners: Vec<Owner>,
 }
 fn exception_records(name: &[u8]) -> bool {
-    name == b".pdata" || name.starts_with(b".pdata$")
+    name == b".pdata" || name.starts_with(b".pdata$") || name.starts_with(b".pdata.")
 }
 
 pub fn record(

@@ -370,9 +370,14 @@ pub fn project(
                     .saturating_add((end - at).max(32))
                     .min(out.reserve.1.saturating_sub(at));
                 if end > out.reserve.1 {
+                    // Worded so the next full link grows this reserve.
                     return Err(Decline::new(
                         Kind::Capacity,
-                        "ordered callbacks exceed their output reserve",
+                        format!(
+                            "the reserve of {} is full (ordered callbacks need {:#x} bytes)",
+                            String::from_utf8_lossy(&out.name),
+                            end - at
+                        ),
                     ));
                 }
                 out.cursor = at + capacity;
