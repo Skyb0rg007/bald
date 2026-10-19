@@ -41,6 +41,12 @@ impl Boundaries {
         self.sections.is_empty() && self.segments.is_empty()
     }
 
+    /// The output sections named, which layout must not pad past their
+    /// contents.
+    pub fn section_ids(&self) -> Vec<OutputSectionId> {
+        self.sections.iter().map(|boundary| boundary.section).collect()
+    }
+
     /// The segments named, each once, which layout must emit even if empty.
     pub fn segment_names(&self) -> Vec<String> {
         let mut names: Vec<String> = Vec::new();

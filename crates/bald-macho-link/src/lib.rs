@@ -309,6 +309,9 @@ pub fn link<'link>(
                 segprot: opts.segprot,
                 header: &opts.header,
                 segments: &section_boundaries.segment_names(),
+                bounded: &(section_boundaries.section_ids().into_iter())
+                    .chain(synthetic.sectcreate.iter().copied())
+                    .collect::<Vec<_>>(),
                 platform_version: opts.platform_version,
             },
             objects: &objects,

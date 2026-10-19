@@ -25,7 +25,7 @@ pub fn merge(
     objects: &[MachoObject],
     folds: &Folds,
     live: Option<&LiveSections>,
-    incremental: bool,
+    (incremental, bounded): (bool, &[(&str, &str)]),
 ) -> Result<Plan> {
     use rayon::prelude::*;
     let visit = visit_order(order_file, objects);
@@ -126,8 +126,11 @@ pub fn merge(
         out.size = checked_align_up(out.size, alignment, "merged output section")?;
         let offset = out.size;
         out.parts.push((atom, offset));
-        // An incremental image gives atoms a slot to grow into.
-        let slot = if incremental {
+        // An incremental image gives atoms a slot to grow into, except in a
+        // section whose `section$` bounds would then span the gaps.
+        let slot = if incremental
+            && !bounded.contains(&(out.segname.as_str(), out.sectname.as_str()))
+        {
             bald_macho_core::incremental_atom_slot(
                 &out.segname,
                 &out.sectname,

@@ -5,6 +5,7 @@ use bald_macho_input::{MachoObject, MachoSection};
 use bald_macho_types::{
     ARM64_RELOC_AUTHENTICATED_POINTER, ARM64_RELOC_BRANCH26, ARM64_RELOC_PAGE21,
     ARM64_RELOC_PAGEOFF12, ARM64_RELOC_SUBTRACTOR, ARM64_RELOC_UNSIGNED, CPU_TYPE_ARM64,
+    S_CSTRING_LITERALS,
     X86_64_RELOC_BRANCH, X86_64_RELOC_SIGNED, X86_64_RELOC_SIGNED_1, X86_64_RELOC_SIGNED_2,
     X86_64_RELOC_SIGNED_4, X86_64_RELOC_SUBTRACTOR, X86_64_RELOC_UNSIGNED,
 };
@@ -28,6 +29,20 @@ pub fn has_implicit_addend(arm64: bool, kind: u8) -> bool {
                 | X86_64_RELOC_BRANCH
         )
     }
+}
+
+/// Whether `symbol + addend`, the input address `target`, stays in the
+/// symbol's own atom `section`, its end included: a past-the-end pointer
+/// (`&array[N]`) is the end of its array, as ld64 and ld64.lld resolve it,
+/// not the start of whatever follows, which may be placed elsewhere. C
+/// string pieces are cut finer than the assembler's atoms, so there a
+/// label's base symbol plus an offset reaching the end names the next one.
+#[inline]
+pub fn within_own_atom(section: &MachoSection, target: u64) -> bool {
+    target >= section.addr
+        && (target - section.addr < section.size
+            || (target - section.addr == section.size
+                && section.sect_type() != S_CSTRING_LITERALS))
 }
 
 /// Relocation application maps local `symbol + addend` through the atom
@@ -101,10 +116,10 @@ pub fn additional_target(
     let original = *object.sym_sect.get(symbol_index)?;
     let section = object.sections.get(original.index())?;
     let target = symbol.n_value.wrapping_add_signed(offset);
-    let contains = |atom: &MachoSection| target >= atom.addr && target - atom.addr < atom.size;
-    if contains(section) {
+    if within_own_atom(section, target) {
         return None;
     }
+    let contains = |atom: &MachoSection| target >= atom.addr && target - atom.addr < atom.size;
     // This exceptional path can reach an earlier or a later literal. Do
     // not interpret a negative displacement as an unsigned forward offset.
     let same_section =
@@ -124,4 +139,36 @@ pub fn additional_target(
             .map(|distance| original.index() + distance + 1)
     }?;
     Some(InputSectionId::from_usize_unchecked(index))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn atom(flags: u32) -> MachoSection {
+        MachoSection {
+            segname: "__DATA".into(),
+            sectname: "__data".into(),
+            addr: 0x100,
+            size: 0x20,
+            offset: 0,
+            align_pow2: 3,
+            flags,
+            input_section: InputSectionId::from_usize_unchecked(0),
+            relocs: Vec::new(),
+            rewritten: None,
+        }
+    }
+
+    #[test]
+    fn past_the_end_stays_in_its_atom_except_for_string_pieces() {
+        let data = atom(0);
+        assert!(within_own_atom(&data, 0x100));
+        assert!(within_own_atom(&data, 0x120));
+        assert!(!within_own_atom(&data, 0x121));
+        assert!(!within_own_atom(&data, 0xff));
+        let strings = atom(S_CSTRING_LITERALS);
+        assert!(within_own_atom(&strings, 0x11f));
+        assert!(!within_own_atom(&strings, 0x120));
+    }
 }

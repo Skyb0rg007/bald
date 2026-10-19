@@ -128,11 +128,11 @@ pub fn proof(
                 // symbol_plus looks up the input coordinate after adding an
                 // explicit or implicit addend; retain that query's origin.
                 key.word(sym.n_value);
-                if arch == Arch::X86_64 {
-                    let section = &object.sections[object.sym_sect[id.index()].index()];
-                    key.word(section.addr);
-                    key.word(section.size);
-                }
+                // Whether the lookup stays in the symbol's own atom.
+                let section = &object.sections[object.sym_sect[id.index()].index()];
+                key.word(section.addr);
+                key.word(section.size);
+                key.word(u64::from(section.flags));
             }
             key.bytes(object.sym_name(sym));
             let input = InputSymbolId::new(oi, id);

@@ -119,7 +119,8 @@ impl<'a> RelocContext<'a> {
     }
 
     /// A nonzero symbol displacement may address a different split atom.
-    /// New x86 local lookups stay off references within their original atom.
+    /// One within the symbol's own atom, its end included (see
+    /// `within_own_atom`), resolves through that atom.
     #[inline]
     fn symbol_plus(&self, oi: ObjectId, symbol: Option<SymbolId>, addend: i64) -> Option<u64> {
         if addend == 0 {
@@ -134,11 +135,9 @@ impl<'a> RelocContext<'a> {
             return None;
         }
         let value = sym.n_value.wrapping_add_signed(addend);
-        if object.cputype == CPU_TYPE_X86_64 {
-            let section = &object.sections[object.sym_sect[symbol_id.index()].index()];
-            if value >= section.addr && value - section.addr < section.size {
-                return None;
-            }
+        let section = &object.sections[object.sym_sect[symbol_id.index()].index()];
+        if bald_macho_reloc_target::liveness::within_own_atom(section, value) {
+            return None;
         }
         self.sections
             .addr_in_object(self.out_secs, self.placements, oi, value)
@@ -365,6 +364,7 @@ pub fn apply_relocs_arm64(
                 } else {
                     section_in_addr(objects, oi, r)
                 };
+                unsigned_width(r, &obj.name)?;
                 let mut output = relocation_field(out, field, r.field_width(), &obj.name)?;
                 check_literal_target(objects, oi, r, i128::from(output.read_signed()))?;
                 // A 4-byte field's addend is signed, as lld reads it.
@@ -507,6 +507,7 @@ pub fn apply_relocs_x86_64(
                 .get(idx + 1)
                 .context("X86_64_RELOC_SUBTRACTOR without its paired relocation")?;
             let span = subtractor_span(&target_context, oi, sec, r, r2)?;
+            unsigned_width(r, &obj.name)?;
             context.apply_subtractor(out, field, oi, (r, r2), span, 0)?;
             idx += 2;
             continue;
@@ -567,7 +568,7 @@ pub fn apply_relocs_x86_64(
 
         match rtype {
             X86_64_RELOC_UNSIGNED => {
-                let w = r.field_width();
+                let w = unsigned_width(r, &obj.name)?;
                 let s = reloc_target(&target_context, oi, r)?;
                 let mut output = relocation_field(out, field, w, &obj.name)?;
                 // Non-extern fields hold the target's in-object address; rebase.
@@ -657,6 +658,20 @@ pub fn apply_relocs_x86_64(
     Ok(())
 }
 
+/// The width of an UNSIGNED or SUBTRACTOR field, which holds a 32- or
+/// 64-bit value: ld64 and ld64.lld reject the 1- and 2-byte lengths the
+/// format can encode, which would otherwise be silently truncated.
+fn unsigned_width(r: RelocationInfo, object: &str) -> Result<usize> {
+    match r.field_width() {
+        w @ (4 | 8) => Ok(w),
+        w => bail!(
+            "{object}: relocation type {} at {:#x} has a {w}-byte field; it must be 4 or 8 bytes",
+            r.r_type(),
+            r.r_address
+        ),
+    }
+}
+
 /// `a - b` exactly. The operands are output addresses and targets derived
 /// from the input, so a malformed object can make an `i64` difference wrap
 /// into a value the range checks would accept.
@@ -687,6 +702,18 @@ mod tests {
         assert_eq!(difference(0, u64::MAX), -i128::from(u64::MAX));
         // An i64 subtraction would wrap this to 2: inside every range check.
         assert_eq!(difference(1, (1 << 63) + 1), -(1i128 << 63));
+    }
+
+    #[test]
+    fn narrow_absolute_fields_are_refused() {
+        let with_length = |length: u32| RelocationInfo {
+            r_address: 0,
+            r_info: length << 25,
+        };
+        assert!(unsigned_width(with_length(0), "o").is_err());
+        assert!(unsigned_width(with_length(1), "o").is_err());
+        assert_eq!(unsigned_width(with_length(2), "o").unwrap(), 4);
+        assert_eq!(unsigned_width(with_length(3), "o").unwrap(), 8);
     }
 
     #[test]

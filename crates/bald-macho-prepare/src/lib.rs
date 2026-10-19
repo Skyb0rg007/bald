@@ -201,6 +201,11 @@ pub fn prepare<'link>(
         &object_names,
     );
     phase("macho-icf");
+    // A `section$end$` bound takes in any room left inside its section.
+    let bounded: Vec<(&str, &str)> = (boundary_names.iter())
+        .filter_map(|&(_, name)| bald_macho_link_synthetics::boundaries::parse(name))
+        .map(|(segment, section, _)| (segment, section))
+        .collect();
     let sections::Plan {
         output: mut out_secs,
         placements,
@@ -209,7 +214,7 @@ pub fn prepare<'link>(
         &objects,
         &folds,
         live.as_ref(),
-        opts.header.incremental,
+        (opts.header.incremental, &bounded),
     )?;
     phase("macho-merge");
     let symbols::Plan {

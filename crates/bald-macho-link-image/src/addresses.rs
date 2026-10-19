@@ -150,7 +150,10 @@ pub fn resolve(request: AddressRequest<'_>) -> Result<ResolvedAddresses> {
     let mut common_symbols = Vec::new();
     if let Some(section) = synthetic.common {
         let base = out_secs[section.index()].addr;
-        let section_number = out_sec_number(&section_order, section) as u8;
+        // nlist's n_sect is a byte: refuse, as the symbol-table writer does,
+        // rather than name another section.
+        let section_number = u8::try_from(out_sec_number(&section_order, section))
+            .map_err(|_| anyhow::anyhow!("Mach-O section number exceeds u8"))?;
         for &(name, offset, private) in &synthetic.common_layout {
             let address = base + offset;
             globals.insert(name, Def::Common { addr: address });

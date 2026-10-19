@@ -43,6 +43,12 @@ pub struct LayoutOptions<'a> {
     pub header: &'a bald_macho_core::HeaderOptions,
     /// Segments `segment$` bounds name: emitted, empty, if nothing fills them.
     pub segments: &'a [String],
+    /// Sections whose size must stay their contents: those `section$`
+    /// bounds name, whose `section$end$` would take in an incremental
+    /// reserve (a registry walked from start to end would read zeros; an
+    /// image with such bounds is never patched anyway), and `-sectcreate`
+    /// data, which a patch never rewrites and a reader takes whole.
+    pub bounded: &'a [OutputSectionId],
     /// (platform, minimum OS, SDK): which version command the image has.
     pub platform_version: (u32, u32, u32),
 }
@@ -199,7 +205,10 @@ fn layout_regions(
             .max()
             .unwrap_or(3)
             .max(3);
-        for os in out_secs.iter_mut() {
+        for (index, os) in out_secs.iter_mut().enumerate() {
+            if opts.bounded.contains(&OutputSectionId::from_usize_unchecked(index)) {
+                continue;
+            }
             os.size += bald_macho_core::incremental_reserve(os);
             if os.segname == "__DATA" && os.sectname == "__data" {
                 os.align_pow2 = os.align_pow2.max(selector_align);
@@ -641,6 +650,7 @@ mod tests {
                 segprot: &[],
                 header: &HEADER,
                 segments: &[],
+                bounded: &[],
                 platform_version: (1, 0x000b_0000, 0),
             },
             objects: &[],
