@@ -108,6 +108,10 @@ fn first_directory_and_overflow_indexes_survive_growth() {
     );
     super::grow::grow(&mut blob, 0, 2, 0x4000, 0x4000, true).unwrap();
     let at = 32 + field(&blob, 36);
+    // The new first record precedes the second segment's, which moved.
+    assert!(at < 32 + field(&blob, 40));
+    let second = 32 + field(&blob, 40);
+    assert_eq!(&blob[second + 22..second + 30], bytes(&[0x8003, 0xffff, 0xffff, 0x8008]));
     assert_eq!(word(&blob, at + 6), 12);
     assert_eq!(word(&blob, at + 20), 2);
     assert_eq!(&blob[at + 22..at + 26], bytes(&[0xffff, 0xffff]));

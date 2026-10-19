@@ -28,8 +28,15 @@ pub(super) fn grow(
     let at;
     let end;
     if old == 0 {
-        at = imports;
-        end = imports;
+        // Keep the records in segment order, as a full link writes them:
+        // LLVM's reader rejects a record that starts before an earlier
+        // segment's.
+        at = (infos.iter().enumerate())
+            .filter(|&(index, &info)| index > root && info != 0)
+            .map(|(_, &info)| starts + info as usize)
+            .min()
+            .unwrap_or(imports);
+        end = at;
         let size = 22 + usize::from(pages) * 2;
         record.extend_from_slice(&(size as u32).to_le_bytes());
         record.extend_from_slice(&(page_size as u16).to_le_bytes());
