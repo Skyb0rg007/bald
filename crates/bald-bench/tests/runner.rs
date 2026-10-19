@@ -52,8 +52,10 @@ esac
 "#,
         );
         let plan = root.join("plan.json");
+        // Concurrent macOS exec checks can exceed one second under CI load.
+        // Keep fixture scheduling headroom independent of benchmark timing.
         fs::write(&plan,serde_json::to_vec(&json!({"binaries":{"base":linker,"cand":linker,"sham":linker},
-            "seed":"fixture","blocks":32,"validation":"reference","timeout":1,
+            "seed":"fixture","blocks":32,"validation":"reference","timeout":5,
             "comparisons":[{"before":"base","after":"cand"},{"before":"base","after":"sham","equivalence":true}],
             "workloads":[{"name":"row","cwd":root,"args":extra,"expected":0,"rounds":6}]})).unwrap()).unwrap();
         Self {
@@ -206,6 +208,7 @@ fn nonidentical_control_is_rejected() {
 #[test]
 fn interrupt_keeps_a_readable_invalid_report() {
     let f = Fixture::new(&["--hang"]);
+    f.change(|plan| plan["timeout"] = json!(60));
     let mut child = f
         .command(true)
         .stdout(std::process::Stdio::null())

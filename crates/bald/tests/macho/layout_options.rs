@@ -353,7 +353,7 @@ fn dylib_versions_are_recorded_and_validated() {
 /// invalid values reach their own error.
 #[test]
 fn macho_flags_starting_with_m_are_not_read_as_emulations() {
-    let Some(sdk) = native_sdk() else {
+    let Some(sdk) = link_sdk() else {
         return;
     };
     let t = Md::new();
@@ -366,7 +366,7 @@ fn macho_flags_starting_with_m_are_not_read_as_emulations() {
             &[&o],
             &sdk.with(&extra),
         );
-        assert_eq!(exit_code(&exe), Some(42), "{extra:?} changed the output");
+        check_exit(&exe, 42);
     }
 
     let exe = t.link_to_ok(
@@ -374,7 +374,7 @@ fn macho_flags_starting_with_m_are_not_read_as_emulations() {
         &[&o],
         &sdk.with(&["-max_default_common_align", "8"]),
     );
-    assert_eq!(exit_code(&exe), Some(42));
+    check_exit(&exe, 42);
     let (_, out) = t.link_to(
         "bad-common-align.out",
         &[&o],
