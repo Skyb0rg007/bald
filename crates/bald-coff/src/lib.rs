@@ -84,6 +84,11 @@ impl<'a> CoffObject<'a> {
         // offset its header left it at, and `sec_off` carries the object's
         // own size_of_optional_header.
         let bigobj = bald_coff_archive::is_bigobj(data);
+        if !bigobj && data.starts_with(&[0, 0, 0xff, 0xff]) {
+            return Err(bald_error::unsupported(format!(
+                "{name}: not a native COFF object (an MSVC /GL object?); recompile without /GL"
+            )));
+        }
         let (header, sec_off, symbol_size) = if bigobj {
             let h = FixedRecord::<56>::at(data, 0).context("truncated bigobj header")?;
             if h.u16_le::<4>() != 2 {
@@ -971,5 +976,17 @@ mod tests {
             parse_short_import(&export_as).unwrap().import_name,
             "actual_export"
         );
+    }
+
+    #[test]
+    fn archived_gl_objects_are_members_not_bad_imports() {
+        let mut anonymous = short_import(IMPORT_NAME_EXPORTAS, b"x\0y.dll\0");
+        put16(&mut anonymous, 4, 1);
+        let archive = archive_member("gl.obj/", &anonymous, anonymous.len());
+        let parsed = Archive::parse(&archive).unwrap();
+        assert!(matches!(
+            parsed.members[0].1,
+            bald_coff_archive::Member::Coff(_)
+        ));
     }
 }

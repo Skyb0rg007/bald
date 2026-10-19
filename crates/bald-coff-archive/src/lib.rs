@@ -157,6 +157,11 @@ impl<'a> Archive<'a> {
                     // An ARM64X library's ARM64EC import, which only the
                     // ARM64EC index names.
                     Member::Meta
+                } else if FixedRecord::<6>::at(body, 0).is_some_and(|h| h.u16_le::<4>() != 0) {
+                    // An anonymous object, not an import (version 0): MSVC's
+                    // /GL objects. As in lld-link, it is refused only if
+                    // extraction selects it, not for being in the library.
+                    Member::Coff(body)
                 } else {
                     // Validate every member eagerly, but retain the borrowed
                     // record and allocate its strings only if archive

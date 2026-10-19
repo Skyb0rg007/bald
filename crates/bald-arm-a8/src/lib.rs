@@ -80,7 +80,10 @@ pub fn branch(insn: u32) -> Option<Branch> {
         0xf000_9000 => Some(Branch::B),
         0xf000_d000 => Some(Branch::Bl),
         0xf000_c000 => Some(Branch::Blx),
-        0xf000_8000 if insn & 0x07f0_0000 != 0x0380_0000 => Some(Branch::Bcc((insn >> 22) & 0xf)),
+        // T3 with cond<3:1> == 0b111 is no branch but the miscellaneous
+        // control space (hints, barriers, MRS/MSR, ERET), whatever bits
+        // 21:20 hold.
+        0xf000_8000 if insn & 0x0380_0000 != 0x0380_0000 => Some(Branch::Bcc((insn >> 22) & 0xf)),
         _ => None,
     }
 }
@@ -300,6 +303,21 @@ mod tests {
         let (first, second) = encode(Branch::Blx, 0x8ffe, 0x2_0000).unwrap();
         let insn = u32::from(first) << 16 | u32::from(second);
         assert_eq!(decode(insn, 0x8ffe), Some((Branch::Blx, 0x2_0000)));
+    }
+
+    #[test]
+    fn miscellaneous_control_is_no_branch() {
+        // nop.w, dmb ish, mrs r0, apsr, eret, msr apsr_nzcvq, r0.
+        for insn in [
+            0xf3af_8000,
+            0xf3bf_8f5b,
+            0xf3ef_8000,
+            0xf3de_8f00,
+            0xf380_8800,
+        ] {
+            assert_eq!(super::branch(insn), None, "{insn:#x}");
+        }
+        assert_eq!(super::branch(0xf040_8000), Some(Branch::Bcc(1)));
     }
 
     #[test]

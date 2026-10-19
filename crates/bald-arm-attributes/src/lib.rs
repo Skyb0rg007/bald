@@ -20,15 +20,23 @@ const TAG_CPU_RAW_NAME: u64 = 4;
 const TAG_CPU_NAME: u64 = 5;
 const TAG_CPU_ARCH: u64 = 6;
 const TAG_CPU_ARCH_PROFILE: u64 = 7;
+const TAG_FP_ARCH: u64 = 10;
+const TAG_ABI_PCS_RW_DATA: u64 = 14;
+const TAG_ABI_PCS_RO_DATA: u64 = 15;
 const TAG_ABI_PCS_WCHAR_T: u64 = 18;
 const TAG_ABI_FP_NUMBER_MODEL: u64 = 23;
 const TAG_ABI_ALIGN_PRESERVED: u64 = 25;
 const TAG_ABI_ENUM_SIZE: u64 = 26;
 const TAG_ABI_VFP_ARGS: u64 = 28;
-const TAG_CPU_UNALIGNED_ACCESS: u64 = 34;
 const TAG_NODEFAULTS: u64 = 64;
 const TAG_ALSO_COMPATIBLE_WITH: u64 = 65;
 const TAG_CONFORMANCE: u64 = 67;
+/// The tags GNU ld merges to their smallest value.
+const SMALLEST: [u64; 3] = [
+    TAG_ABI_PCS_RW_DATA,
+    TAG_ABI_PCS_RO_DATA,
+    TAG_ABI_ALIGN_PRESERVED,
+];
 /// Tag_ABI_VFP_args: arguments in VFP registers, and "uses no FP args".
 const VFP_ARGS_VFP: u64 = 1;
 const VFP_ARGS_COMPATIBLE: u64 = 3;
@@ -78,6 +86,34 @@ fn merge_arch(a: u64, b: u64) -> Option<u64> {
         21 if low < 18 => V8_1M_WITH.contains(&low).then_some(21),
         _ => Some(high),
     }
+}
+
+/// Tag_FP_arch of objects for `a` and `b` linked together, as GNU ld
+/// merges them: the later VFP version and the larger register file, so
+/// VFPv3 (32 D registers) with VFPv3-D16 is VFPv3, not the higher-numbered
+/// VFPv3-D16. Values past the known ones merge to the higher.
+fn merge_fp_arch(a: u64, b: u64) -> u64 {
+    // (version, D registers) per Tag_FP_arch value.
+    const VFP: [(u8, u8); 9] = [
+        (0, 0),
+        (1, 16),
+        (2, 16),
+        (3, 32),
+        (3, 16),
+        (4, 32),
+        (4, 16),
+        (8, 32),
+        (8, 16),
+    ];
+    if a == 0 || b == 0 || a.max(b) >= VFP.len() as u64 {
+        return a.max(b);
+    }
+    let ((va, ra), (vb, rb)) = (VFP[a as usize], VFP[b as usize]);
+    let wanted = (va.max(vb), ra.max(rb));
+    (1..VFP.len())
+        .rev()
+        .find(|&value| VFP[value] == wanted)
+        .map_or(a.max(b), |value| value as u64)
 }
 
 fn arch_name(arch: u64) -> String {
@@ -143,24 +179,29 @@ fn merge(out: &mut BTreeMap<u64, Value>, input: BTreeMap<u64, Value>, name: &str
         merge_profile(int(out, TAG_CPU_ARCH_PROFILE), profile, name)?
     };
     // Tag_ABI_VFP_args: a mismatch matters only when both sides pass
-    // floating-point values at all.
+    // floating-point values at all. As in GNU ld, an input that uses no
+    // floating point leaves a "compatible" output alone.
     let (a, b) = (int(out, TAG_ABI_VFP_ARGS), int(&input, TAG_ABI_VFP_ARGS));
-    let vfp_args =
-        if first || a == b || int(out, TAG_ABI_FP_NUMBER_MODEL) == 0 || a == VFP_ARGS_COMPATIBLE {
-            b
-        } else if int(&input, TAG_ABI_FP_NUMBER_MODEL) == 0 || b == VFP_ARGS_COMPATIBLE {
-            a
+    let input_fp = int(&input, TAG_ABI_FP_NUMBER_MODEL) != 0;
+    let vfp_args = if first
+        || a == b
+        || int(out, TAG_ABI_FP_NUMBER_MODEL) == 0
+        || (a == VFP_ARGS_COMPATIBLE && input_fp)
+    {
+        b
+    } else if !input_fp || b == VFP_ARGS_COMPATIBLE {
+        a
+    } else {
+        let (uses, other) = if b == VFP_ARGS_VFP {
+            ("uses", "does not")
         } else {
-            let (uses, other) = if b == VFP_ARGS_VFP {
-                ("uses", "does not")
-            } else {
-                ("does not use", "does")
-            };
-            bail!(
-                "{name} {uses} VFP register arguments and earlier inputs {other}; \
-             hard-float and soft-float code cannot be linked together"
-            );
+            ("does not use", "does")
         };
+        bail!(
+            "{name} {uses} VFP register arguments and earlier inputs {other}; \
+             hard-float and soft-float code cannot be linked together"
+        );
+    };
     // The CPU names follow the architecture: the input's (or none) when the
     // merge took its architecture, none when it took a third.
     if !first && arch != was {
@@ -171,8 +212,22 @@ fn merge(out: &mut BTreeMap<u64, Value>, input: BTreeMap<u64, Value>, name: &str
             };
         }
     }
-    let preserved = int(out, TAG_ABI_ALIGN_PRESERVED).min(int(&input, TAG_ABI_ALIGN_PRESERVED));
-    let unaligned = int(out, TAG_CPU_UNALIGNED_ACCESS).min(int(&input, TAG_CPU_UNALIGNED_ACCESS));
+    // What every input must promise (8-byte alignment) or the weakest
+    // addressing any uses: the smallest value, as in GNU ld. The first
+    // input's value stands alone: an empty `out` reads as 0, which would
+    // drop it. (Tag_CPU_unaligned_access says the code may make unaligned
+    // accesses, so it takes the largest value, as other integer tags do.)
+    let smallest = SMALLEST.map(|tag| {
+        let theirs = int(&input, tag);
+        (
+            tag,
+            if first {
+                theirs
+            } else {
+                int(out, tag).min(theirs)
+            },
+        )
+    });
     for (tag, value) in input {
         match (tag, value) {
             (TAG_NODEFAULTS, _) => {}
@@ -182,6 +237,9 @@ fn merge(out: &mut BTreeMap<u64, Value>, input: BTreeMap<u64, Value>, name: &str
                 }
             }
             (TAG_CPU_ARCH | TAG_CPU_ARCH_PROFILE, _) => {}
+            (TAG_FP_ARCH, Value::Int(v)) => {
+                out.insert(tag, Value::Int(merge_fp_arch(int(out, tag), v)));
+            }
             (TAG_ABI_PCS_WCHAR_T | TAG_ABI_ENUM_SIZE, value) => {
                 if int(out, tag) == 0 {
                     out.insert(tag, value);
@@ -205,11 +263,7 @@ fn merge(out: &mut BTreeMap<u64, Value>, input: BTreeMap<u64, Value>, name: &str
         }
     }
     let known = !first;
-    for (tag, v) in [
-        (TAG_ABI_VFP_ARGS, vfp_args),
-        (TAG_ABI_ALIGN_PRESERVED, preserved),
-        (TAG_CPU_UNALIGNED_ACCESS, unaligned),
-    ] {
+    for (tag, v) in [(TAG_ABI_VFP_ARGS, vfp_args)].into_iter().chain(smallest) {
         if known || out.contains_key(&tag) {
             if v == 0 {
                 out.remove(&tag);
@@ -309,6 +363,8 @@ mod tests {
     use super::*;
     use bald_binary_write::write_uleb128;
 
+    const TAG_CPU_UNALIGNED_ACCESS: u64 = 34;
+
     fn section(attrs: &[(u64, u64)]) -> Vec<u8> {
         let mut body = Vec::new();
         for &(tag, v) in attrs {
@@ -362,6 +418,29 @@ mod tests {
     }
 
     #[test]
+    fn alignment_and_unaligned_access_survive_when_every_input_has_them() {
+        let both: &[(u64, u64)] = &[(TAG_ABI_ALIGN_PRESERVED, 1), (TAG_CPU_UNALIGNED_ACCESS, 1)];
+        let out = merged(&[both]).unwrap();
+        assert_eq!(int(&out, TAG_ABI_ALIGN_PRESERVED), 1);
+        let out = merged(&[both, both]).unwrap();
+        assert_eq!(int(&out, TAG_ABI_ALIGN_PRESERVED), 1);
+        assert_eq!(int(&out, TAG_CPU_UNALIGNED_ACCESS), 1);
+        let out = merged(&[both, &[(TAG_CPU_UNALIGNED_ACCESS, 1)]]).unwrap();
+        assert_eq!(int(&out, TAG_ABI_ALIGN_PRESERVED), 0);
+        // NEON's VFPv3 (32 D registers) with VFPv3-D16 needs VFPv3.
+        assert_eq!(merge_fp_arch(3, 4), 3);
+        assert_eq!(merge_fp_arch(4, 5), 5);
+        assert_eq!(merge_fp_arch(2, 4), 4);
+        assert_eq!(merge_fp_arch(0, 6), 6);
+        // PC-relative read-only data with absolute: absolute.
+        let out = merged(&[&[(TAG_ABI_PCS_RO_DATA, 1)], &[(6, 10)]]).unwrap();
+        assert_eq!(int(&out, TAG_ABI_PCS_RO_DATA), 0);
+        // Code that may access unaligned data keeps the output's claim.
+        let out = merged(&[&[(TAG_ABI_ALIGN_PRESERVED, 1)], both]).unwrap();
+        assert_eq!(int(&out, TAG_CPU_UNALIGNED_ACCESS), 1);
+    }
+
+    #[test]
     fn vfp_argument_conflict_is_refused_only_for_fp_users() {
         let mut out = BTreeMap::new();
         merge(
@@ -386,5 +465,14 @@ mod tests {
         assert_eq!(int(&out, TAG_ABI_VFP_ARGS), 1);
         let soft = parse(&section(&[(23, 3), (28, 0)]), false, &mut BTreeMap::new()).unwrap();
         assert!(merge(&mut out, soft, "c").is_err());
+    }
+
+    /// GNU ld: an input without floating point does not turn a "compatible"
+    /// output into a soft-float one that a later hard-float input conflicts
+    /// with.
+    #[test]
+    fn non_fp_input_keeps_compatible_vfp_args() {
+        let out = merged(&[&[(23, 3), (28, 3)], &[(6, 10)], &[(23, 3), (28, 1)]]).unwrap();
+        assert_eq!(int(&out, TAG_ABI_VFP_ARGS), VFP_ARGS_VFP);
     }
 }

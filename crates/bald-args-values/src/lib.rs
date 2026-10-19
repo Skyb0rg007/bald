@@ -464,7 +464,8 @@ pub fn check_emulation(emu: &str) -> Result<Option<bool>> {
         "elf64ppc" | "elf64_s390" | "elf64_sparc" => Ok(Some(true)),
         // GNU ld's RV32 emulations name the float ABI; the objects' e_flags
         // decide that, and are checked against each other.
-        "elf32lriscv" | "elf32lriscv_ilp32f" | "elf32lriscv_ilp32" => Ok(Some(false)),
+        "elf32lriscv" | "elf32lriscv_ilp32f" | "elf32lriscv_ilp32" | "elf64lriscv_lp64f"
+        | "elf64lriscv_lp64" => Ok(Some(false)),
         // 32-bit PowerPC, as mold and GNU ld name it.
         "elf32ppc" | "elf32ppclinux" => Ok(Some(true)),
         // Little-endian SH-4; mold accepts the same two spellings.
