@@ -17,6 +17,7 @@ impl<'a> Tables<'a> {
         objects: &[Object<'a>],
         refs: &[Ref],
         type_maps: &[Vec<u32>],
+        names: Option<&bald_wasm_import_names::ImportNames<'a>>,
         indirect: Option<(bool, TableType)>,
     ) -> Result<Self> {
         let mut out = Self {
@@ -43,21 +44,28 @@ impl<'a> Tables<'a> {
             Ok(ty)
         };
         let mut imports = HashMap::new();
+        let mut symbols = HashMap::<&str, u32>::new();
         for &r in refs {
             let o = &objects[r.0];
             let s = &o.symbols[r.1];
             if s.kind != 5 || !s.undefined() || s.name == INDIRECT {
                 continue;
             }
-            let import = &o.tables[s.index as usize];
+            let mut import = o.tables[s.index as usize].clone();
+            if let Some(&(_, module, name, _)) = names.and_then(|names| names.get(s.name)) {
+                import.module = module;
+                import.name = name.unwrap_or(import.name);
+            }
             let ty = output_type(r, s.index)?;
             let key = (import.module, import.name, ty.clone());
-            let index = if let Some(&index) = imports.get(&key) {
+            let index = if let Some(&index) = symbols.get(s.name) {
                 ensure!(
                     out.imports[index as usize].1 == ty,
                     "table import type mismatch for {}",
                     s.name
                 );
+                index
+            } else if let Some(&index) = imports.get(&key) {
                 index
             } else {
                 let index = out.imports.len() as u32;
@@ -65,6 +73,7 @@ impl<'a> Tables<'a> {
                 imports.insert(key, index);
                 index
             };
+            symbols.insert(s.name, index);
             out.values.insert(r, index);
         }
         if let Some((false, ty)) = indirect {

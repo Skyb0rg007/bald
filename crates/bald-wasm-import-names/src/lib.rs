@@ -3,12 +3,24 @@
 use anyhow::{Result, ensure};
 use bald_input_archive::display_name as member;
 use bald_wasm_definitions::definitions::Definitions;
-use bald_wasm_object::object::Object;
+use bald_wasm_object::object::{Import, Object};
 use bald_wasm_resolution::link::{same_function_type, signature_mismatch};
 use hashbrown::{HashMap, HashSet};
 
 /// Kind, import module, explicit import name and first referring input.
 pub type ImportNames<'a> = HashMap<&'a str, (u8, &'a str, Option<&'a str>, usize)>;
+
+/// An explicit import spelling applies to every declaration of its symbol.
+pub fn spelling<'a>(names: &ImportNames<'a>, symbol: &str, import: &Import<'a>) -> Import<'a> {
+    let Some(&(_, module, name, _)) = names.get(symbol) else {
+        return import.clone();
+    };
+    Import {
+        module,
+        name: name.unwrap_or(import.name),
+        ..import.clone()
+    }
+}
 
 /// Like wasm-ld, every reference to a symbol shares its one import: an
 /// explicit import name or module must agree with the references before it,

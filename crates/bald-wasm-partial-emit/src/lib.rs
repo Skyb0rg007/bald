@@ -355,12 +355,20 @@ pub fn emit(
     let mut custom_slots = HashMap::new();
     let mut custom_bases = HashMap::new();
     for &(oi, object) in &live {
+        let comdat_sections = common::custom_comdats(object);
         for custom in &object.custom {
             if custom.chunk.discarded || !opts.keep_custom(&custom.name) {
                 continue;
             }
             let (bytes, mut relocs) = patcher.patch(oi, &custom.chunk, None, true, 0)?;
-            let slot = *custom_slots.entry(custom.name.as_str()).or_insert_with(|| {
+            // A COMDAT section must remain independently discardable after -r.
+            let key = (
+                custom.name.as_str(),
+                comdat_sections
+                    .contains(&custom.section)
+                    .then_some((oi, custom.section)),
+            );
+            let slot = *custom_slots.entry(key).or_insert_with(|| {
                 customs.push((custom.name.as_str(), vec![], vec![]));
                 customs.len() - 1
             });
@@ -390,7 +398,7 @@ pub fn emit(
             r.addend += section_bases.get(&r.index).copied().unwrap_or(0);
             // DWARF readers use the stored offset, as wasm-ld writes it.
             let field = &mut payload[r.offset..r.offset + r.width()];
-            r.write_value(field, u64::try_from(r.addend)?)?;
+            r.write_value(field, u64::from(r.addend as u32))?;
         }
         let index = out.custom(label, &payload);
         slot_ids.push(index);
@@ -444,6 +452,7 @@ pub fn emit(
                     1 => function_ids.get(&(oi, index as usize - object.imports.len())),
                     2 => global_ids.get(&(oi, index as usize - object.globals.len())),
                     3 => tag_ids.get(&(oi, index as usize - object.tag_imports.len())),
+                    5 => custom_ids.get(&(oi, index as usize)),
                     _ => None,
                 };
                 if let Some(&new) = new {

@@ -6,7 +6,7 @@ use crate::{
 use anyhow::{Result, ensure};
 use bald_input_archive::display_name as member;
 use bald_wasm_dso::interface::ExternalKind;
-use bald_wasm_import_names::{check_tls_signature, import_names, signature_conflicts};
+use bald_wasm_import_names::{check_tls_signature, import_names, signature_conflicts, spelling};
 use bald_wasm_metadata::metadata::display_name;
 use bald_wasm_resolution::link::function_type_index;
 use bald_wasm_select::select::{add_export, function_signature_is};
@@ -160,6 +160,7 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
     // calls it; taking its address goes through a GOT.func import alone.
     // Built on first use: most links have no undefined function to ask about.
     let called_directly = std::cell::OnceCell::new();
+    let exported_functions = std::cell::OnceCell::new();
     let called_directly = || {
         called_directly.get_or_init(|| {
             let mut functions = live_code
@@ -370,7 +371,13 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
             );
         }
         match (s.kind, s.name) {
-            (0, "__wasm_call_ctors") => want_ctors = true,
+            (0, "__wasm_call_ctors") => {
+                ensure!(
+                    function_signature_is(&objects, *r, &[])?,
+                    "invalid __wasm_call_ctors signature"
+                );
+                want_ctors = true;
+            }
             (0, name) if tls_base_functions.contains(name) => {
                 let (index, _) = import_symbols[name];
                 // Clang 23's wasm64-wasip3 objects declare these with i32
@@ -545,7 +552,12 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
                         || stubs.contains_key(s.name)
                         || s.flags & 0x40 != 0,
                 );
-                if opts.pic() && !called_directly().contains(r) {
+                if opts.pic()
+                    && !called_directly().contains(r)
+                    && !exported_functions
+                        .get_or_init(|| exports.values().copied().collect::<HashSet<_>>())
+                        .contains(r)
+                {
                     address_only.insert(*r);
                     continue;
                 }
@@ -557,20 +569,13 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
                     }
                     index
                 } else {
-                    let (module, name) = import_names
-                        .get(s.name)
-                        .map_or((import.module, import.name), |&(_, module, name, _)| {
-                            (module, name.unwrap_or(import.name))
+                    let import = spelling(&import_names, s.name, import);
+                    let index = *import_ids
+                        .entry((import.module, import.name, ty))
+                        .or_insert_with(|| {
+                            imports.push((import.clone(), ty));
+                            imports.len() as u32 - 1
                         });
-                    let index = *import_ids.entry((module, name, ty)).or_insert_with(|| {
-                        let import = Import {
-                            module,
-                            name,
-                            ..import.clone()
-                        };
-                        imports.push((import, ty));
-                        imports.len() as u32 - 1
-                    });
                     import_symbols.insert(s.name, (index, ty));
                     index
                 };
@@ -607,6 +612,7 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
                         );
                         index
                     } else {
+                        let import = spelling(&import_names, s.name, import);
                         let key = (import.module, import.name, ty);
                         let index = *global_symbol_ids.entry(key).or_insert_with(|| {
                             global_imports.push(Import {
@@ -630,6 +636,7 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
                         );
                         index
                     } else {
+                        let import = spelling(&import_names, s.name, import);
                         let key = (import.module, import.name, ty);
                         let index = *tag_import_ids.entry(key).or_insert_with(|| {
                             tag_imports.push((import.clone(), ty));
@@ -928,7 +935,24 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
     let weak_functions = if weak_functions.is_empty() {
         Vec::new()
     } else {
-        bald_wasm_stubs::order_stubs(&objects, &live_code, &live_data, resolve, weak_functions)
+        let initializers = !live_globals.is_empty()
+            || objects
+                .iter()
+                .zip(&active)
+                .any(|(o, a)| *a && o.runtime_element_segments);
+        bald_wasm_stubs::order_stubs(
+            &objects,
+            &live_code,
+            &live_data,
+            resolve,
+            |r| {
+                (initializers && called_directly().contains(&r))
+                    || exported_functions
+                        .get_or_init(|| exports.values().copied().collect())
+                        .contains(&r)
+            },
+            weak_functions,
+        )
     };
     timer.phase("wasm-imports");
     Ok(Imports {

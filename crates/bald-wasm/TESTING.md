@@ -51,6 +51,12 @@ identity, signature recovery in global initializers, cooperative TLS ABIs,
 relocation widths, retained custom types, map offsets and export collisions.
 Its binary fixtures need Node 22+ but no compiler or LTO backend.
 
+`scripts/test-wasm-link-audit.py target/ci-test/bald-wasm` checks additional
+import spelling and type conflicts, partial COMDAT and signed-offset round
+trips, type retention, global initializer dependencies, synthetic constructor
+ABIs, weak function references and PIC re-exports. It uses the same fixture
+helpers and requires Node 22+.
+
 `scripts/bench-wasm-instructions.py --output FILE` compares retired
 instructions with LLD on synthetic links. Instruction counts are not wall-time
 claims; the standard scorecard is in the

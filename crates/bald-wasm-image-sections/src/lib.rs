@@ -17,7 +17,7 @@ pub struct Input<'ctx, 'a> {
     pub tls_base: u64,
     pub tls_size: u64,
     pub tls_alignment: u32,
-    pub live_globals: &'ctx BTreeSet<(usize, usize)>,
+    pub live_globals: &'ctx [(usize, usize)],
     pub code_offsets: &'ctx bald_wasm_compress::compress::locations::Locations,
     pub exports: BTreeMap<String, (usize, usize)>,
     pub wrapper_ids: &'ctx hashbrown::HashMap<Ref, u32>,

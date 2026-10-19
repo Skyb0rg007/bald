@@ -20,7 +20,7 @@ pub fn image(input: Image<'_, '_>) -> Result<Linked> {
             local_got_count: _,
             table_size,
             import_table: _,
-            tables,
+            mut tables,
             table_ids,
             emit_ctors,
             mut wrappers,
@@ -57,7 +57,7 @@ pub fn image(input: Image<'_, '_>) -> Result<Linked> {
         features,
         function_ids,
         functions,
-        global_imports,
+        mut global_imports,
         mut imports,
         init_flag,
         initial,
@@ -117,6 +117,9 @@ pub fn image(input: Image<'_, '_>) -> Result<Linked> {
         active: &active,
         functions: &functions,
         live_tags: &live_tags,
+        live_globals: &live_globals,
+        global_imports: &mut global_imports,
+        tables: &mut tables,
         type_maps: &mut type_maps,
         types: &mut types,
         imports: &mut imports,
@@ -128,7 +131,7 @@ pub fn image(input: Image<'_, '_>) -> Result<Linked> {
         ctors: emit_ctors,
         tls: tls_id.is_some(),
         void_later: emit_memory_init || emit_data_relocs || emit_global_relocs,
-    });
+    })?;
     let resolution_cache = resolution_cache.freeze();
     let startup_tls_base = opts.startup_tls_base(&synthetic_globals);
     // PIC imports __memory_base, __table_base and a used __stack_pointer

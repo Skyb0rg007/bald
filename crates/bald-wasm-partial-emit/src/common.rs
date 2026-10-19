@@ -1,6 +1,16 @@
 use bald_wasm_binary::Ref;
 use bald_wasm_object::object::Object;
-use hashbrown::HashMap;
+use hashbrown::{HashMap, HashSet};
+
+pub(super) fn custom_comdats(object: &Object<'_>) -> HashSet<usize> {
+    object
+        .comdats
+        .iter()
+        .flat_map(|group| &group.entries)
+        .filter(|&&(kind, _)| kind == 5)
+        .map(|&(_, index)| index as usize)
+        .collect()
+}
 
 /// Large common sets need one metadata scan. Small sets keep the direct
 /// path, and only retained names occupy temporary storage.

@@ -18,6 +18,7 @@ pub fn order_stubs(
     live_code: &Reachable,
     live_data: &Reachable,
     resolve: impl Fn((usize, usize)) -> (usize, usize),
+    function_index: impl Fn((usize, usize)) -> bool,
     references: Vec<((usize, usize), u32, bool)>,
 ) -> Vec<Stub> {
     let symbol = |r: (usize, usize)| &objects[r.0].symbols[r.1];
@@ -68,7 +69,7 @@ pub fn order_stubs(
         .filter(|&(r, _, weak)| {
             let s = symbol(r);
             (!s.weak() || !strong.contains(s.name))
-                && (!weak || called.contains(s.name))
+                && (!weak || called.contains(s.name) || function_index(r))
                 && seen.insert(s.name)
         })
         .map(|(symbol, ty, weak)| Stub {

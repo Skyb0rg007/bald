@@ -4,6 +4,8 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-wasm-global-order = { path = "../bald-wasm-global-order" }
+bald-wasm-import-names = { path = "../bald-wasm-import-names" }
 bald-wasm-binary = { path = "../bald-wasm-binary" }
 bald-wasm-data-order = { path = "../bald-wasm-data-order" }
 bald-wasm-definitions = { path = "../bald-wasm-definitions" }

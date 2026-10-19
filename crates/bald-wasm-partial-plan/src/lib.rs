@@ -41,6 +41,7 @@ pub fn plan<'view, 'a>(
     active: &[bool],
     defs: &bald_wasm_definitions::definitions::Definitions<'a>,
 ) -> Result<Plan<'view, 'a>> {
+    let import_names = bald_wasm_import_names::import_names(objects, active, defs)?;
     let live: Vec<_> = objects
         .iter()
         .enumerate()
@@ -133,8 +134,10 @@ pub fn plan<'view, 'a>(
             ensure!(compatible, "symbol type mismatch for {}", s.name);
             refs.insert(r);
             // Visibility belongs to the selected definition. Hidden losing
-            // copies and declarations must not hide a public winner.
-            *extra_flags.entry(r).or_default() |= s.flags & (0x20 | 0x80);
+            // copies and declarations must not hide a public winner. Explicit
+            // import names propagate only while the selected symbol is undefined.
+            *extra_flags.entry(r).or_default() |=
+                s.flags & (0x20 | 0x80) | if other.undefined() { s.flags & 0x40 } else { 0 };
         }
     }
     let refs: Vec<_> = refs
@@ -151,6 +154,7 @@ pub fn plan<'view, 'a>(
         objects,
         &refs,
         &type_maps,
+        Some(&import_names),
         need_table.then_some((
             true,
             bald_wasm_types::table_type::TableType {
@@ -219,6 +223,7 @@ pub fn plan<'view, 'a>(
             _ => &object.tag_imports,
         }[s.index as usize]
             .clone();
+        import = bald_wasm_import_names::spelling(&import_names, s.name, &import);
         if s.kind != 2 {
             import.ty = type_maps[r.0][import.ty as usize];
         } else {
@@ -273,6 +278,7 @@ pub fn plan<'view, 'a>(
             }
         }
     }
+    bald_wasm_global_order::order(objects, &mut globals, resolve)?;
     let function_ids = IndexedValues::from_entries(
         objects.iter().map(|o| o.code.len()),
         functions

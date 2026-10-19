@@ -35,6 +35,8 @@ pub fn layout<'ctx, 'a>(input: MemoryInputs<'ctx, 'a>) -> Result<LaidOut<'ctx, '
     } = input;
     let resolve =
         |r| resolution_cache.resolve(r, || bald_wasm_resolution::link::resolve(objects, &defs, r));
+    let mut live_globals: Vec<_> = live_globals.into_iter().collect();
+    bald_wasm_global_order::order(objects, &mut live_globals, resolve)?;
     let functions = live_code.into_sorted_positions();
     let mut function_ids =
         RaggedTable::filled(objects.iter().map(|object| object.code.len()), None);

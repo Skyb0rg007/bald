@@ -11,6 +11,9 @@ pub struct Uses<'r, 'a> {
     pub active: &'r [bool],
     pub functions: &'r [(usize, usize)],
     pub live_tags: &'r std::collections::BTreeSet<(usize, usize)>,
+    pub live_globals: &'r [(usize, usize)],
+    pub global_imports: &'r mut [Import<'a>],
+    pub tables: &'r mut bald_wasm_tables::tables::Tables<'a>,
     pub type_maps: &'r mut [Vec<u32>],
     pub types: &'r mut bald_wasm_types::types::Types,
     pub imports: &'r mut [(Import<'a>, u32)],
@@ -33,13 +36,16 @@ pub struct Uses<'r, 'a> {
 /// index order, which puts the linker's own functions first, then the
 /// tags'. Inputs with GC or typed-reference types keep every type:
 /// their types and code refer to type indices that are not relocated.
-pub fn retain(uses: Uses<'_, '_>) {
+pub fn retain(uses: Uses<'_, '_>) -> anyhow::Result<()> {
     let Uses {
         opts,
         objects,
         active,
         functions,
         live_tags,
+        live_globals,
+        global_imports,
+        tables,
         type_maps,
         types,
         imports,
@@ -54,7 +60,7 @@ pub fn retain(uses: Uses<'_, '_>) {
     } = uses;
     let inputs = || (objects.iter().zip(active)).filter(|(_, active)| **active);
     if inputs().any(|(object, _)| object.modern_types()) {
-        return;
+        return Ok(());
     }
     let mut order = Vec::with_capacity(types.values.len());
     let mut new = vec![u32::MAX; types.values.len()];
@@ -108,6 +114,34 @@ pub fn retain(uses: Uses<'_, '_>) {
     for &(_, ty) in imports.iter().chain(tag_imports.iter()) {
         add(&mut new, &mut order, ty);
     }
+    for global in global_imports.iter() {
+        if let Some(ty) = bald_wasm_value_types::concrete(global.ty) {
+            add(&mut new, &mut order, ty);
+        }
+    }
+    for table in tables
+        .imports
+        .iter()
+        .map(|(_, ty)| ty)
+        .chain(&tables.definitions)
+    {
+        if let Some(ty) = bald_wasm_value_types::concrete(table.element) {
+            add(&mut new, &mut order, ty);
+        }
+    }
+    for &(oi, gi) in live_globals {
+        let object = &objects[oi];
+        if let Some(ty) = bald_wasm_value_types::concrete(object.global_types[gi]) {
+            add(&mut new, &mut order, type_maps[oi][ty as usize]);
+        }
+        for reference in object.global_refs[gi].iter().filter(|r| r.kind == 6) {
+            add(
+                &mut new,
+                &mut order,
+                type_maps[oi][reference.index as usize],
+            );
+        }
+    }
     if ctors {
         add(&mut new, &mut order, *void_type);
     }
@@ -142,7 +176,7 @@ pub fn retain(uses: Uses<'_, '_>) {
     }
     if order.len() == types.values.len() && order.iter().enumerate().all(|(i, &ty)| ty == i as u32)
     {
-        return;
+        return Ok(());
     }
     let mut values = std::mem::take(&mut types.values);
     types.values = order
@@ -157,6 +191,18 @@ pub fn retain(uses: Uses<'_, '_>) {
     tag_imports.iter_mut().for_each(|(_, ty)| map(ty));
     stubs.iter_mut().for_each(|stub| map(&mut stub.ty));
     wrappers.iter_mut().for_each(|(ty, _)| map(ty));
+    for global in global_imports.iter_mut() {
+        global.ty = bald_wasm_value_types::remap_value(global.ty, &new)?;
+    }
+    for table in tables
+        .imports
+        .iter_mut()
+        .map(|(_, ty)| ty)
+        .chain(&mut tables.definitions)
+    {
+        table.element = bald_wasm_value_types::remap_value(table.element, &new)?;
+    }
     map(tls_type);
     map(void_type);
+    Ok(())
 }

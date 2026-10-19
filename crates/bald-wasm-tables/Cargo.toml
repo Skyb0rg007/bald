@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-wasm-import-names = { path = "../bald-wasm-import-names" }
 bald-wasm-value-types = { path = "../bald-wasm-value-types" }
 bald-wasm-binary = { path = "../bald-wasm-binary" }
 bald-wasm-types = { path = "../bald-wasm-types" }

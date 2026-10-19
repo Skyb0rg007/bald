@@ -34,7 +34,7 @@ pub struct Image<'ctx, 'a> {
     pub init_flag: u64,
     pub initial: u64,
     pub libraries: Vec<bald_wasm_dso::dso::Library>,
-    pub live_globals: BTreeSet<(usize, usize)>,
+    pub live_globals: Vec<(usize, usize)>,
     pub live_tags: BTreeSet<(usize, usize)>,
     pub maximum: Option<u64>,
     pub memory64: bool,
@@ -315,10 +315,21 @@ pub fn prepare<'ctx, 'a>(mut input: Image<'ctx, 'a>) -> Result<(Image<'ctx, 'a>,
     // Like wasm-ld, --import-table imports the table only when something
     // uses it.
     let import_table = opts.import_table && need_table;
+    // Ordinary LLVM tables use only the reserved ABI symbol. Build the name
+    // map again only for application-owned imports needing spelling inheritance.
+    let table_names = symbols
+        .iter()
+        .any(|&(oi, si)| {
+            let s = &objects[oi].symbols[si];
+            s.kind == 5 && s.undefined() && s.name != bald_wasm_types::table_type::INDIRECT
+        })
+        .then(|| bald_wasm_import_names::import_names(objects, active, defs))
+        .transpose()?;
     let tables = crate::tables::Tables::layout(
         objects,
         symbols,
         type_maps,
+        table_names.as_ref(),
         need_table.then_some((
             import_table,
             bald_wasm_types::table_type::TableType {

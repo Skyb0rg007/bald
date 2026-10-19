@@ -1,0 +1,13 @@
+[package]
+name = "bald-wasm-global-order"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+bald-wasm-binary = { path = "../bald-wasm-binary" }
+bald-wasm-object = { path = "../bald-wasm-object" }
+hashbrown.workspace = true
+
+[lints]
+workspace = true

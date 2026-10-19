@@ -49,7 +49,7 @@ pub struct MemoryState<'ctx, 'a> {
     pub imports: Vec<(Import<'a>, u32)>,
     pub init_flag: u64,
     pub initial: u64,
-    pub live_globals: BTreeSet<(usize, usize)>,
+    pub live_globals: Vec<(usize, usize)>,
     pub live_tags: BTreeSet<(usize, usize)>,
     pub maximum: Option<u64>,
     pub memory64: bool,
