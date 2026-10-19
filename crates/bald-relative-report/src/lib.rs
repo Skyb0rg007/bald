@@ -42,8 +42,17 @@ pub fn report(
                 FileId::from_usize_unchecked(file_index),
                 SymbolId::from_u32(relocation.sym()),
             );
+            // The writer's own test: a SIZE site, and an i386 word naming an
+            // IFUNC (R_386_IRELATIVE), take no RELATIVE record.
             let flags = &layout.relocations.global_flags;
-            if !bald_reloc::base_relative_target_cached(object, resolution, flags, target) {
+            if !bald_reloc::base_relative_site(
+                object,
+                resolution,
+                flags,
+                target,
+                arch,
+                relocation.rtype(),
+            ) {
                 continue;
             }
             let symbol = &object.symbols[target.sym.index()];
@@ -72,7 +81,16 @@ pub fn report(
                 }
                 _ => object.sym_name(symbol),
             };
-            let offset = output_section.addr + placement.offset + relocation.r_offset;
+            // `.ctors`/`.dtors` words placed in `.init_array`/`.fini_array`
+            // move, as the writer moves their records.
+            let offset = output_section.addr
+                + placement.offset
+                + bald_layout_placement::legacy::offset(
+                    object,
+                    section,
+                    &output_section.name,
+                    relocation.r_offset,
+                )?;
             let info = r_relative(arch);
             let addend = if arch.uses_rela() {
                 format!(", addend: {value:#x}")

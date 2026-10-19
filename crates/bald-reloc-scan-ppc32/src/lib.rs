@@ -96,7 +96,16 @@ impl RelocScan for Ppc32 {
         let shared = s.shared();
         let obj = s.cx.obj;
         match rtype {
-            R_PPC_ADDR32 | R_PPC_UADDR32 => out.absolute_word(s),
+            // In a position-dependent executable's read-only data, which
+            // no dynamic relocation may write, an import's address is its
+            // canonical PLT entry or its copy, as in GNU ld and mold.
+            R_PPC_ADDR32 | R_PPC_UADDR32 => {
+                if self.pic {
+                    out.absolute_word(s);
+                } else {
+                    out.absolute_word_or_canonical(s);
+                }
+            }
             // Halves of an address and absolute branches.
             R_PPC_ADDR16
             | R_PPC_ADDR16_LO

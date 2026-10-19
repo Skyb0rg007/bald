@@ -34,6 +34,22 @@ fn field(out: u64, input: u64, mask: u64, what: &str, name: &str) -> Result<u64>
     )
 }
 
+/// Merge Tag_GNU_Power_ABI_Vector as GNU ld does: generic (1) code only
+/// passes vectors in memory, so it agrees with AltiVec (2) or SPE (3) code,
+/// which then names the output's ABI.
+fn vector(out: u64, input: u64, name: &str) -> Result<u64> {
+    let (a, b) = (out & 3, input & 3);
+    if b == 0 || b == a || (b == 1 && a != 0) {
+        Ok(a)
+    } else if a <= 1 {
+        Ok(b)
+    } else {
+        bail!(
+            "{name} uses a different vector ABI (attribute value {b:#x}) than earlier inputs ({a:#x})"
+        )
+    }
+}
+
 fn merge(out: &mut BTreeMap<u64, Value>, input: BTreeMap<u64, Value>, name: &str) -> Result<()> {
     let fp = field(
         int(out, TAG_FP),
@@ -43,13 +59,7 @@ fn merge(out: &mut BTreeMap<u64, Value>, input: BTreeMap<u64, Value>, name: &str
         name,
     )?;
     let fp = field(fp, int(&input, TAG_FP), 0xc, "long double", name)?;
-    let vector = field(
-        int(out, TAG_VECTOR),
-        int(&input, TAG_VECTOR),
-        u64::MAX,
-        "vector",
-        name,
-    )?;
+    let vector = vector(int(out, TAG_VECTOR), int(&input, TAG_VECTOR), name)?;
     let struct_return = field(
         int(out, TAG_STRUCT_RETURN),
         int(&input, TAG_STRUCT_RETURN),
@@ -125,6 +135,15 @@ mod tests {
         // Soft float against hard float, and 64-bit against IBM long double.
         assert!(merged(&[&[(4, 1)], &[(4, 2)]]).is_err());
         assert!(merged(&[&[(4, 5)], &[(4, 9)]]).is_err());
-        assert!(merged(&[&[(8, 1)], &[(8, 2)]]).is_err());
+        assert!(merged(&[&[(8, 2)], &[(8, 3)]]).is_err());
+        // Generic vector code agrees with AltiVec or SPE code, either order.
+        assert_eq!(
+            int(&merged(&[&[(8, 1)], &[(8, 2)]]).unwrap(), TAG_VECTOR),
+            2
+        );
+        assert_eq!(
+            int(&merged(&[&[(8, 3)], &[(8, 1)]]).unwrap(), TAG_VECTOR),
+            3
+        );
     }
 }

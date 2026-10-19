@@ -26,9 +26,10 @@ use bald_layout_types::GotEntry;
 use bald_layout_types::GotTarget;
 use bald_layout_types::ImportKind;
 use bald_reloc_scan::{
-    GF_BASE_REL, GF_DYNAMIC, GF_INTERPOSABLE, GotUse, ScanCommonInputs, ScanResult, X86ScanOptions,
-    absolute_global, absolute_pc_error, classify_gotpcrel, gotpcrel_relaxable, gottpoff_relaxable,
-    pic_error, target_of, tlsdesc_relaxable, tlsgd_form, tlsld_form,
+    GF_BASE_REL, GF_DYNAMIC, GF_INTERPOSABLE, GF_UNDEFINED_WEAK, GotUse, ScanCommonInputs,
+    ScanResult, X86ScanOptions, absolute_global, absolute_pc_error, classify_gotpcrel,
+    gotpcrel_relaxable, gottpoff_relaxable, pic_error, target_of, tlsdesc_relaxable, tlsgd_form,
+    tlsld_form,
 };
 use bald_reloc_scan_loop::demands::Demands;
 use bald_reloc_scan_loop::{EhField, FileCx, RelocScan, Site, scan_eh_frame, scan_sections};
@@ -278,7 +279,7 @@ impl RelocScan for X86<'_> {
                 // Nothing could carry it out: the loader may bind the name
                 // elsewhere, and a PLT entry is not the data's address.
                 RK_DIRECT
-                    if s.shared()
+                    if (s.shared() || loader_weak(s.cx, s.flags()))
                         && matches!(
                             s.rtype(),
                             R_X86_64_PC32
@@ -288,13 +289,7 @@ impl RelocScan for X86<'_> {
                                 | R_X86_64_GOTOFF64
                         ) =>
                 {
-                    return Err(pic_error(
-                        rtype_name,
-                        s.cx.obj,
-                        s.rtype(),
-                        s.si(),
-                        "cannot bind to a preemptible symbol in a shared library",
-                    ));
+                    return Err(direct_binding_error(s.cx, s.rela));
                 }
                 RK_DIRECT => out.import(global, ImportKind::Direct),
                 RK_ABSREF => out.import(global, ImportKind::AbsRef),
@@ -368,6 +363,31 @@ fn unsupported_relocation(cx: &FileCx<'_>, relocation: &Rela) -> anyhow::Error {
     ))
 }
 
+/// A PIE's weak reference nothing defines but the loader may still bind:
+/// a link-time PC- or GOT-relative offset to it would be wrong if it does,
+/// and a canonical PLT entry would make its address non-null. GNU ld
+/// refuses these too ("can not be used when making a PIE object").
+#[inline(always)]
+fn loader_weak(cx: &FileCx<'_>, flags: u8) -> bool {
+    cx.common.pic && flags & GF_UNDEFINED_WEAK != 0
+}
+
+#[cold]
+fn direct_binding_error(cx: &FileCx<'_>, relocation: &Rela) -> anyhow::Error {
+    let si = SymbolId::from_u32(relocation.sym()).index();
+    pic_error(
+        rtype_name,
+        cx.obj,
+        relocation.rtype(),
+        si,
+        if cx.shared {
+            "cannot bind to a preemptible symbol in a shared library"
+        } else {
+            "cannot bind to an undefined weak symbol the loader may bind in a PIE"
+        },
+    )
+}
+
 #[cold]
 fn unsupported_imported_tls(obj: &ObjectFile<'_>, relocation: &Rela) -> anyhow::Error {
     bald_error::unsupported(format!(
@@ -398,18 +418,12 @@ fn record_interposable_import(
         | R_X86_64_GOTPCREL64
         | R_X86_64_GOTPLT64 => out.import(global, ImportKind::Got),
         R_X86_64_PC32 | R_X86_64_PC64 | R_X86_64_PC16 | R_X86_64_PC8 | R_X86_64_GOTOFF64
-            if s.shared() =>
+            if s.shared() || loader_weak(s.cx, s.flags) =>
         {
             // The full path is selected for every relative relocation when
             // any object defines an absolute symbol. Keep the fast path's
             // preemption check even when this particular target is ordinary.
-            return Err(pic_error(
-                rtype_name,
-                s.cx.obj,
-                s.rtype,
-                s.si,
-                "cannot bind to a preemptible symbol in a shared library",
-            ));
+            return Err(direct_binding_error(s.cx, s.rela));
         }
         R_X86_64_GOTOFF64 => out.import(global, ImportKind::Direct),
         R_X86_64_GOTTPOFF

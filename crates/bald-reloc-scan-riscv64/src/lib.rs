@@ -9,9 +9,10 @@ use bald_elf_types::{
     R_RISCV_PCREL_LO12_I, R_RISCV_PCREL_LO12_S, R_RISCV_RELAX, R_RISCV_RVC_BRANCH,
     R_RISCV_RVC_JUMP, R_RISCV_SET_ULEB128, R_RISCV_SET6, R_RISCV_SET8, R_RISCV_SET16,
     R_RISCV_SET32, R_RISCV_SUB_ULEB128, R_RISCV_SUB6, R_RISCV_SUB8, R_RISCV_SUB16, R_RISCV_SUB32,
-    R_RISCV_SUB64, R_RISCV_TLS_GD_HI20, R_RISCV_TLS_GOT_HI20, R_RISCV_TLSDESC_ADD_LO12,
-    R_RISCV_TLSDESC_CALL, R_RISCV_TLSDESC_HI20, R_RISCV_TLSDESC_LOAD_LO12, R_RISCV_TPREL_ADD,
-    R_RISCV_TPREL_HI20, R_RISCV_TPREL_LO12_I, R_RISCV_TPREL_LO12_S, SHF_WRITE,
+    R_RISCV_SUB64, R_RISCV_TLS_DTPREL32, R_RISCV_TLS_DTPREL64, R_RISCV_TLS_GD_HI20,
+    R_RISCV_TLS_GOT_HI20, R_RISCV_TLSDESC_ADD_LO12, R_RISCV_TLSDESC_CALL, R_RISCV_TLSDESC_HI20,
+    R_RISCV_TLSDESC_LOAD_LO12, R_RISCV_TPREL_ADD, R_RISCV_TPREL_HI20, R_RISCV_TPREL_LO12_I,
+    R_RISCV_TPREL_LO12_S, SHF_WRITE,
 };
 use bald_input_types::{FileId, ObjectFile};
 use bald_layout_placement::Placement;
@@ -160,6 +161,9 @@ impl<const RV32: bool, const PIC: bool, const IMPORTS: bool> RelocScan
             | R_RISCV_ADD32 | R_RISCV_ADD64 | R_RISCV_SUB8 | R_RISCV_SUB16 | R_RISCV_SUB32
             | R_RISCV_SUB64 | R_RISCV_SET6 | R_RISCV_SUB6 | R_RISCV_SET8 | R_RISCV_SET16
             | R_RISCV_SET32 | R_RISCV_SET_ULEB128 | R_RISCV_SUB_ULEB128 => true,
+            // GCC's DWARF location of a thread-local (`.dtpreldword`): a
+            // link-time offset in this module's block.
+            R_RISCV_TLS_DTPREL32 | R_RISCV_TLS_DTPREL64 => !alloc,
             // Scanned in a dynamic link, where the thread-local may be a
             // shared library's (`Site::local_exec`).
             R_RISCV_TPREL_HI20 | R_RISCV_TPREL_LO12_I | R_RISCV_TPREL_LO12_S => {
@@ -263,6 +267,7 @@ impl<const RV32: bool, const PIC: bool, const IMPORTS: bool> RelocScan
             // TLS descriptors, as for aarch64. The low parts name the
             // auipc's label and need no slot.
             R_RISCV_TLSDESC_HI20 if alloc => out.tls_descriptor(s),
+            R_RISCV_TLS_DTPREL32 | R_RISCV_TLS_DTPREL64 if !alloc => {}
             R_RISCV_TLSDESC_HI20
             | R_RISCV_TLSDESC_LOAD_LO12
             | R_RISCV_TLSDESC_ADD_LO12

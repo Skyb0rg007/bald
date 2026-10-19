@@ -118,9 +118,12 @@ impl RelocScan for Aarch64<'_> {
                     if symbol != self.direct_symbol.get() {
                         let needed = if let Some(global) = cx.global(symbol as usize) {
                             let flags = cx.global_flags[global.index()];
+                            // `scan`'s refusals: in a PIE too, a weak
+                            // reference the loader may bind (no DSO's).
                             self.pic
                                 && (absolute_global(flags)
-                                    || cx.shared && flags & GF_INTERPOSABLE != 0)
+                                    || flags & GF_INTERPOSABLE != 0
+                                        && (cx.shared || flags & GF_DYNAMIC == 0))
                                 || !cx.shared && flags & GF_DYNAMIC != 0
                         } else {
                             self.pic

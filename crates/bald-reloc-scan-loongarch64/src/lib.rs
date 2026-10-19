@@ -348,6 +348,18 @@ impl RelocScan for LoongArch {
                 out.call(s);
             }
             R_LARCH_B16 | R_LARCH_B21 => out.call(s),
+            // The absolute forms name their slot by its link-time address,
+            // which a PIC image moves and no dynamic relocation can patch in
+            // code (lld refuses them too). The low halves pair with these.
+            R_LARCH_GOT_HI20 | R_LARCH_TLS_IE_HI20 | R_LARCH_TLS_GD_HI20 | R_LARCH_TLS_LD_HI20
+                if s.cx.common.pic =>
+            {
+                return Err(refuse(
+                    obj,
+                    rtype,
+                    "cannot be used in a position-independent output; recompile with -fPIC",
+                ));
+            }
             R_LARCH_GOT_PCADD_HI20 | R_LARCH_GOT_PC_HI20 | R_LARCH_GOT_HI20 => out.got_address(s),
             R_LARCH_TLS_IE_PCADD_HI20 | R_LARCH_TLS_IE_PC_HI20 | R_LARCH_TLS_IE_HI20 => {
                 out.tp_offset(s)

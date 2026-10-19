@@ -71,11 +71,10 @@ impl<'a, 'link> Calls<'a, 'link> {
             self.resolution.globals[global.index()].def,
             Definition::WeakUndef
         );
-        let bound = if self.shared {
-            self.preemptible.is_some_and(|set| set.contains(&global))
-        } else {
-            weak
-        };
+        // A weak reference the loader may still bind has a PLT entry in a
+        // library as in an executable: its value is 0, not that entry.
+        let bound =
+            weak || self.shared && self.preemptible.is_some_and(|set| set.contains(&global));
         if bound
             && let Some((base, map)) = self.plt
             && let Some(slot) = map.get(&global)

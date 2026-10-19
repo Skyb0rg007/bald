@@ -47,7 +47,7 @@ use bald_elf_types::{STT_FUNC, STT_GNU_IFUNC};
 use bald_input_types::{FileId, FileRef, ObjectFile};
 use bald_layout_placement::Placement;
 use bald_layout_types::{GotEntry, ImportKind};
-use bald_reloc_scan::{ScanInputs, ScanResult};
+use bald_reloc_scan::{ScanInputs, ScanResult, pic_error};
 use bald_reloc_scan_loop::demands::Demands;
 use bald_reloc_scan_loop::{EhField, FileCx, RelocScan, Site, scan_eh_frame, scan_file};
 use bald_resolve_types::{Definition, Resolution};
@@ -434,6 +434,16 @@ impl<A: Abi> RelocScan for Ppc64<A> {
             _ if address_form(rtype) => {
                 let dso = if image_relative(rtype) {
                     s.pc_relative_dso(name)?
+                } else if s.cx.common.pic && s.moves() {
+                    // An absolute field narrower than a pointer, or one
+                    // built in registers: no dynamic relocation fills it.
+                    return Err(pic_error(
+                        name,
+                        s.cx.obj,
+                        rtype,
+                        s.si(),
+                        "cannot be used in a position-independent output",
+                    ));
                 } else {
                     s.dso()
                 };
