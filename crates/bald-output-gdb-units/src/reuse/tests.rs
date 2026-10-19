@@ -26,6 +26,7 @@ fn record(s: &DebugSections<'_>) -> Vec<u8> {
     let ranges = coalesce(
         decoded_ranges(s, &unit, &mut trace).unwrap(),
         s.zero_is_mapped,
+        unit.addr_size,
     );
     encode(s, spans, &ranges).unwrap()
 }
@@ -217,4 +218,14 @@ fn a_formerly_missing_address_slot_cannot_silently_keep_an_empty_result() {
     };
     assert!(decode(&bytes, &s).is_none());
     assert_eq!(decode(&record(&s), &s), Some(vec![(0x100, 0x200)]));
+}
+#[test]
+fn tombstones_are_read_at_the_unit_address_width() {
+    let ranges = vec![
+        (0xffff_ffff, 0x1_0000_0010),
+        (0xffff_fffe, 0xffff_ffff),
+        (0x100, 0x110),
+    ];
+    assert_eq!(coalesce(ranges.clone(), false, 4), [(0x100, 0x110)]);
+    assert_eq!(coalesce(ranges, false, 8).len(), 2);
 }

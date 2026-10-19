@@ -2,8 +2,9 @@
 use anyhow::{Context, Result, bail};
 use bald_binary_read::endian::Endian;
 use bald_dwarf_read::{
-    DW_AT_ADDR_BASE, DW_AT_HIGH_PC, DW_AT_LOW_PC, DW_AT_RANGES, DW_AT_RNGLISTS_BASE,
-    DW_FORM_RNGLISTX, Reader, Value, parse_abbrevs_traced, read_form, short,
+    DW_AT_ADDR_BASE, DW_AT_HIGH_PC, DW_AT_LOW_PC, DW_AT_RANGES, DW_AT_RNGLISTS_BASE, DW_FORM_ADDRX,
+    DW_FORM_ADDRX1, DW_FORM_ADDRX2, DW_FORM_ADDRX3, DW_FORM_ADDRX4, DW_FORM_RNGLISTX, Reader,
+    Value, parse_abbrevs_traced, read_form, short,
 };
 pub mod reuse;
 /// Everything the builder reads out of the image.
@@ -150,7 +151,8 @@ fn decoded_ranges(
         );
     };
     let mut low_pc: Option<Value> = None;
-    let mut high_pc: Option<Value> = None;
+    // (is the value a .debug_addr index, the value)
+    let mut high_pc: Option<(bool, Value)> = None;
     // (is the value an index into the rnglists offset table, the value)
     let mut ranges: Option<(bool, u64)> = None;
     // Without DW_AT_addr_base/DW_AT_rnglists_base, the tables start after
@@ -168,7 +170,17 @@ fn decoded_ranges(
         )?;
         match spec.attr {
             DW_AT_LOW_PC => low_pc = Some(value),
-            DW_AT_HIGH_PC => high_pc = Some(value),
+            DW_AT_HIGH_PC => {
+                let indexed = matches!(
+                    spec.form,
+                    DW_FORM_ADDRX
+                        | DW_FORM_ADDRX1
+                        | DW_FORM_ADDRX2
+                        | DW_FORM_ADDRX3
+                        | DW_FORM_ADDRX4
+                );
+                high_pc = Some((indexed, value));
+            }
             DW_AT_RANGES => {
                 if let Value::Num(v) = value {
                     // DW_FORM_rnglistx is an index into the unit's offset
@@ -273,13 +285,17 @@ fn decoded_ranges(
     };
     // DW_AT_high_pc is an address when its form is an address form and a
     // LENGTH when it is a constant — the DWARF 4 change that every reader
-    // has to know about.
+    // has to know about. An indexed address (DW_FORM_addrx*) is an address.
     let high = match high {
-        Value::Addr(a) => a,
-        Value::Num(n) => low
+        (_, Value::Addr(a)) => a,
+        (true, Value::Num(n)) => match addrx(n) {
+            Some(a) => a,
+            None => return Ok(Vec::new()),
+        },
+        (false, Value::Num(n)) => low
             .checked_add(n)
             .context("DWARF high_pc overflows the address space")?,
-        Value::Other => return Ok(Vec::new()),
+        (_, Value::Other) => return Ok(Vec::new()),
     };
     if high <= low {
         return Ok(Vec::new());

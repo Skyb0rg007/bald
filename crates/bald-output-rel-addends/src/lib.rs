@@ -76,12 +76,20 @@ pub fn write_rel_addends(
             let field = &mut out[at..at + width];
             let addend = relocation.r_addend;
             if arch.is_arm() {
-                let kind = bald_elf_arm::field(relocation.rtype())
-                    .context("ARM relocation without a field")?;
-                if arch.big_endian() {
-                    rewrite_arm::<true>(field, kind, addend);
+                let rtype = relocation.rtype();
+                let kind = bald_elf_arm::field(rtype).context("ARM relocation without a field")?;
+                let kept = if arch.big_endian() {
+                    rewrite_arm::<true>(field, kind, rtype, addend)
                 } else {
-                    rewrite_arm::<false>(field, kind, addend);
+                    rewrite_arm::<false>(field, kind, rtype, addend)
+                };
+                if !kept {
+                    bail!(
+                        "{} at {offset:#x} in section {}: addend {addend:#x} does not fit the \
+                         field a REL relocation keeps it in",
+                        bald_elf_arm::names::rtype_name(rtype),
+                        name()
+                    );
                 }
             } else {
                 bald_elf_byteorder::write(field, 0, width, arch.big_endian(), addend as u64);
@@ -91,9 +99,65 @@ pub fn write_rel_addends(
     Ok(())
 }
 
-/// Re-encode an ARM field around its instruction bits.
-fn rewrite_arm<const BE: bool>(field: &mut [u8], kind: bald_elf_arm::Field, addend: i64) {
+/// Re-encode an ARM field around its instruction bits. False when the
+/// field cannot hold `addend`, so the final link would read another one: a
+/// MOVT or branch rebased past its immediate's range. Data words, a MOVW and
+/// the Thumb-1 address bytes keep only low bits of the result, which the
+/// truncated addend still gives.
+fn rewrite_arm<const BE: bool>(
+    field: &mut [u8],
+    kind: bald_elf_arm::Field,
+    rtype: u32,
+    addend: i64,
+) -> bool {
+    use bald_elf_arm::{
+        Field, R_ARM_MOVW_ABS_NC, R_ARM_MOVW_PREL_NC, R_ARM_THM_MOVW_ABS_NC, R_ARM_THM_MOVW_PREL_NC,
+    };
     let word = bald_elf_arm::load::<BE>(field, kind);
     let new = bald_elf_arm::encode::write(kind, word, addend as u32);
     bald_elf_arm::store::<BE>(field, kind, new);
+    matches!(
+        kind,
+        Field::Word | Field::Half | Field::Byte | Field::ThumbImm8
+    ) || matches!(
+        rtype,
+        R_ARM_MOVW_ABS_NC | R_ARM_MOVW_PREL_NC | R_ARM_THM_MOVW_ABS_NC | R_ARM_THM_MOVW_PREL_NC
+    ) || bald_elf_arm::rel_addend::<BE>(rtype, field, 0) == addend
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_movt_addend_past_its_immediate_is_refused() {
+        // movw r0, #0; movt r0, #0
+        let mut code = [0x00, 0x00, 0x00, 0xe3, 0x00, 0x00, 0x40, 0xe3];
+        let field = bald_elf_arm::Field::ArmMov;
+        let (movw, movt) = code.split_at_mut(4);
+        assert!(rewrite_arm::<false>(
+            movw,
+            field,
+            bald_elf_arm::R_ARM_MOVW_ABS_NC,
+            0x1_3888
+        ));
+        assert!(!rewrite_arm::<false>(
+            movt,
+            field,
+            bald_elf_arm::R_ARM_MOVT_ABS,
+            0x1_3888
+        ));
+        assert!(rewrite_arm::<false>(
+            movt,
+            field,
+            bald_elf_arm::R_ARM_MOVT_ABS,
+            0x7ff8
+        ));
+        assert!(rewrite_arm::<false>(
+            movt,
+            field,
+            bald_elf_arm::R_ARM_MOVT_ABS,
+            -8
+        ));
+    }
 }

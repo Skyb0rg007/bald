@@ -49,10 +49,17 @@ fn decode(bytes: &[u8], s: &DebugSections<'_>) -> Option<Vec<(u64, u64)>> {
         })
         .collect()
 }
-fn coalesce(mut ranges: Vec<(u64, u64)>, zero: bool) -> Vec<(u64, u64)> {
-    ranges.retain(|&(low, high)| {
-        (low != 0 || zero) && low != u64::MAX && low != u64::MAX - 1 && high > low
-    });
+/// Drop empty ranges and discarded code's: a zero start (unless code is
+/// mapped there) or an all-ones tombstone, -1 or -2 at the unit's address
+/// width (a 32-bit field holds `-z dead-reloc-in-nonalloc`'s value narrowed).
+fn coalesce(mut ranges: Vec<(u64, u64)>, zero: bool, addr_size: u8) -> Vec<(u64, u64)> {
+    let ones = if addr_size == 4 {
+        u64::from(u32::MAX)
+    } else {
+        u64::MAX
+    };
+    ranges
+        .retain(|&(low, high)| (low != 0 || zero) && low != ones && low != ones - 1 && high > low);
     ranges.sort_unstable();
     let mut merged: Vec<(u64, u64)> = Vec::with_capacity(ranges.len());
     for (low, high) in ranges {
@@ -71,10 +78,14 @@ pub fn ranges(
     reuse: Option<&Session>,
 ) -> Result<Vec<(u64, u64)>> {
     let Some(session) = reuse else {
-        return Ok(coalesce(super::unit_ranges(s, unit)?, s.zero_is_mapped));
+        return Ok(coalesce(
+            super::unit_ranges(s, unit)?,
+            s.zero_is_mapped,
+            unit.addr_size,
+        ));
     };
     let mut key = Key::default();
-    key.bytes(b"gdb-cu-ranges-v1");
+    key.bytes(b"gdb-cu-ranges-v2");
     key.word(match s.endian {
         Endian::Little => 0,
         Endian::Big => 1,
@@ -106,7 +117,11 @@ pub fn ranges(
             spans.push((kind, at, len, present));
         }
     };
-    let ranges = coalesce(decoded_ranges(s, unit, &mut trace)?, s.zero_is_mapped);
+    let ranges = coalesce(
+        decoded_ranges(s, unit, &mut trace)?,
+        s.zero_is_mapped,
+        unit.addr_size,
+    );
     if let Some(bytes) = encode(s, dependencies, &ranges) {
         session.record(key, &bytes);
     }
