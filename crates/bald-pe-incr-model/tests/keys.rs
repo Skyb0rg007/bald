@@ -66,3 +66,95 @@ fn sparse_keys_match_canonical_ordinals_and_forward_associative_parents() {
         );
     }
 }
+
+fn object_bytes(names: &[&[u8]]) -> Vec<u8> {
+    let mut bytes = vec![0; 20 + names.len() * 40];
+    bytes[..2].copy_from_slice(&0x8664u16.to_le_bytes());
+    bytes[2..4].copy_from_slice(&(names.len() as u16).to_le_bytes());
+    for (index, name) in names.iter().enumerate() {
+        bytes[20 + index * 40..20 + index * 40 + name.len()].copy_from_slice(name);
+    }
+    bytes
+}
+
+#[test]
+fn associative_siblings_with_equal_names_have_distinct_identities() {
+    let bytes = object_bytes(&[b".text", b".rdata", b".rdata", b".rdata"]);
+    let object = CoffObject::parse("siblings.obj", &bytes).unwrap();
+    let roles = [
+        Some(Comdat::Leader {
+            key: b"entry",
+            selection: IMAGE_COMDAT_SELECT_ANY,
+        }),
+        Some(Comdat::Associative {
+            parent: InputSectionId::from_usize_unchecked(0),
+        }),
+        Some(Comdat::Associative {
+            parent: InputSectionId::from_usize_unchecked(0),
+        }),
+        Some(Comdat::Associative {
+            parent: InputSectionId::from_usize_unchecked(0),
+        }),
+    ];
+    let keys = section_keys(&object, &roles);
+    assert_ne!(keys[1], keys[2]);
+    assert_ne!(keys[2], keys[3]);
+    for (index, key) in keys.iter().enumerate() {
+        assert_eq!(&section_key(&object, &roles, index, 0), key);
+    }
+}
+
+#[test]
+fn forward_association_chains_include_their_distinct_roots() {
+    let bytes = object_bytes(&[b".data", b".data", b".rdata", b".rdata", b".text", b".text"]);
+    let object = CoffObject::parse("forward.obj", &bytes).unwrap();
+    let roles = [
+        Some(Comdat::Associative {
+            parent: InputSectionId::from_usize_unchecked(2),
+        }),
+        Some(Comdat::Associative {
+            parent: InputSectionId::from_usize_unchecked(3),
+        }),
+        Some(Comdat::Associative {
+            parent: InputSectionId::from_usize_unchecked(4),
+        }),
+        Some(Comdat::Associative {
+            parent: InputSectionId::from_usize_unchecked(5),
+        }),
+        Some(Comdat::Leader {
+            key: b"first",
+            selection: IMAGE_COMDAT_SELECT_ANY,
+        }),
+        Some(Comdat::Leader {
+            key: b"second",
+            selection: IMAGE_COMDAT_SELECT_ANY,
+        }),
+    ];
+    let keys = section_keys(&object, &roles);
+    assert_ne!(keys[0], keys[1]);
+    for (index, key) in keys.iter().enumerate() {
+        assert_eq!(&section_key(&object, &roles, index, 0), key);
+    }
+}
+
+#[test]
+fn deep_associations_keep_bounded_keys_without_recursive_expansion() {
+    let names = vec![b".rdata".as_slice(); 4096];
+    let bytes = object_bytes(&names);
+    let object = CoffObject::parse("deep.obj", &bytes).unwrap();
+    let mut roles = vec![Some(Comdat::Leader {
+        key: b"root",
+        selection: IMAGE_COMDAT_SELECT_ANY,
+    })];
+    roles.extend((1..names.len()).map(|index| {
+        Some(Comdat::Associative {
+            parent: InputSectionId::from_usize_unchecked(index - 1),
+        })
+    }));
+    let keys = section_keys(&object, &roles);
+    assert!(keys.iter().all(|key| key.len() == 19));
+    assert_eq!(
+        section_key(&object, &roles, names.len() - 1, 0),
+        *keys.last().unwrap()
+    );
+}

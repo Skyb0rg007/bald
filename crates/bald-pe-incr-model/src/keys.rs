@@ -32,7 +32,13 @@ fn base_key(
             );
             key.extend_from_slice(leader);
         }
-        Some(Comdat::Associative { .. }) => {}
+        Some(Comdat::Associative { .. }) => {
+            // One leader can own several equally named contributions. Their
+            // input order distinguishes siblings, just as for plain sections.
+            if ordinal != 0 {
+                key.extend_from_slice(format!("\0#{ordinal}").as_bytes());
+            }
+        }
         _ => key.extend_from_slice(format!("\0#{ordinal}").as_bytes()),
     }
     key
@@ -50,29 +56,83 @@ fn compact(key: &mut Vec<u8>) {
 /// A section's stable name/ordinal or COMDAT/associative identity.
 pub fn section_keys(object: &CoffObject<'_>, comdats: &[Option<Comdat<'_>>]) -> Vec<Vec<u8>> {
     let mut ordinals: FxHashMap<&[u8], usize> = FxHashMap::default();
+    let mut siblings = FxHashMap::default();
+    let mut associative = false;
     let mut keys: Vec<_> = (0..object.sections.len())
         .map(|si| {
             let role = comdats.get(si).copied().flatten();
-            let ordinal = if numbered(role) {
-                let next = ordinals.entry(object.section_name_at(si)).or_default();
-                let value = *next;
-                *next += 1;
-                value
-            } else {
-                0
+            let next = match role {
+                Some(Comdat::Associative { parent }) => {
+                    associative = true;
+                    Some(
+                        siblings
+                            .entry((object.section_name_at(si), parent.index()))
+                            .or_insert(0),
+                    )
+                }
+                _ if numbered(role) => {
+                    Some(ordinals.entry(object.section_name_at(si)).or_default())
+                }
+                _ => None,
             };
-            base_key(object, role, si, ordinal)
+            let ordinal = next.map_or(0, |next| {
+                let ordinal = *next;
+                *next += 1;
+                ordinal
+            });
+            let mut key = base_key(object, role, si, ordinal);
+            if !matches!(role, Some(Comdat::Associative { .. })) {
+                compact(&mut key);
+            }
+            key
         })
         .collect();
-    for si in 0..keys.len() {
-        if let Some(Some(Comdat::Associative { parent })) = comdats.get(si) {
-            let parent = keys[parent.index()].clone();
-            keys[si].extend_from_slice(b"\0a\0");
-            keys[si].extend_from_slice(&parent);
-        }
+    if !associative {
+        return keys;
     }
-    for key in &mut keys {
-        compact(key);
+    // Resolve complete ancestry even when parents follow their children.
+    // Compact each level before copying it: deep association trees otherwise
+    // retain quadratically many bytes and forward chains lose their roots.
+    let mut status: Vec<u8> = (0..keys.len())
+        .map(|si| {
+            if matches!(comdats.get(si), Some(Some(Comdat::Associative { .. }))) {
+                0
+            } else {
+                2
+            }
+        })
+        .collect();
+    let mut pending = Vec::new();
+    for start in 0..keys.len() {
+        let mut current = start;
+        while status[current] == 0 {
+            status[current] = 1;
+            pending.push(current);
+            match comdats.get(current).copied().flatten() {
+                Some(Comdat::Associative { parent }) => current = parent.index(),
+                _ => break,
+            }
+        }
+        // Selection diagnoses cyclic associations before these keys are used.
+        // Keep this helper bounded for a malformed graph as well.
+        if status[current] == 1 && pending.last().copied() != Some(current) {
+            for &index in &pending {
+                keys[index].extend_from_slice(format!("\0cycle#{index}").as_bytes());
+                status[index] = 2;
+            }
+        }
+        while let Some(index) = pending.pop() {
+            if status[index] == 2 {
+                continue;
+            }
+            if let Some(Some(Comdat::Associative { parent })) = comdats.get(index) {
+                let parent = keys[parent.index()].clone();
+                keys[index].extend_from_slice(b"\0a\0");
+                keys[index].extend_from_slice(&parent);
+            }
+            compact(&mut keys[index]);
+            status[index] = 2;
+        }
     }
     keys
 }
@@ -85,40 +145,58 @@ pub fn section_key(
     si: usize,
     ordinal: usize,
 ) -> Vec<u8> {
-    fn expanded(
-        object: &CoffObject<'_>,
-        roles: &[Option<Comdat<'_>>],
-        si: usize,
-        ordinal: usize,
-    ) -> Vec<u8> {
-        let role = roles.get(si).copied().flatten();
+    let role = comdats.get(si).copied().flatten();
+    if !matches!(role, Some(Comdat::Associative { .. })) {
         let mut key = base_key(object, role, si, ordinal);
-        if let Some(Comdat::Associative { parent }) = role {
-            let parent = parent.index();
-            let prole = roles.get(parent).copied().flatten();
-            let ordinal = if numbered(prole) {
-                (0..parent)
-                    .filter(|&i| {
-                        numbered(roles.get(i).copied().flatten())
-                            && object.section_name_at(i) == object.section_name_at(parent)
-                    })
-                    .count()
-            } else {
-                0
-            };
-            // Preserve the canonical pass's input-order expansion: later
-            // associative parents still have their unexpanded base key.
-            let parent = if parent < si {
-                expanded(object, roles, parent, ordinal)
-            } else {
-                base_key(object, prole, parent, ordinal)
-            };
+        compact(&mut key);
+        return key;
+    }
+    let ordinal_of = |index: usize| {
+        let role = comdats.get(index).copied().flatten();
+        (0..index)
+            .filter(|&previous| {
+                if object.section_name_at(previous) != object.section_name_at(index) {
+                    return false;
+                }
+                let other = comdats.get(previous).copied().flatten();
+                match role {
+                    Some(Comdat::Associative { parent }) => {
+                        matches!(other, Some(Comdat::Associative { parent: p }) if p == parent)
+                    }
+                    _ => numbered(other),
+                }
+            })
+            .count()
+    };
+    let mut path = Vec::new();
+    let mut current = si;
+    loop {
+        path.push(current);
+        if path.len() > 64 {
+            return section_keys(object, comdats).swap_remove(si);
+        }
+        match comdats.get(current).copied().flatten() {
+            Some(Comdat::Associative { parent }) => current = parent.index(),
+            _ => break,
+        }
+    }
+    let mut parent: Option<Vec<u8>> = None;
+    for index in path.into_iter().rev() {
+        let role = comdats.get(index).copied().flatten();
+        let ordinal = if index == si && numbered(role) {
+            ordinal
+        } else if numbered(role) || matches!(role, Some(Comdat::Associative { .. })) {
+            ordinal_of(index)
+        } else {
+            0
+        };
+        let mut key = base_key(object, role, index, ordinal);
+        if let Some(parent) = parent {
             key.extend_from_slice(b"\0a\0");
             key.extend_from_slice(&parent);
         }
-        key
+        compact(&mut key);
+        parent = Some(key);
     }
-    let mut key = expanded(object, comdats, si, ordinal);
-    compact(&mut key);
-    key
+    parent.unwrap_or_default()
 }

@@ -1543,6 +1543,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-args-common",
+ "bald-args-diagnostics",
  "bald-args-elf",
  "bald-elf-incr-endbr",
  "bald-elf-incr-errata",
@@ -1719,6 +1720,7 @@ name = "bald-fast-relink"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-args-diagnostics",
  "bald-fast-relink-commit",
  "bald-fast-relink-plan",
  "bald-input-cache-state",
@@ -3523,7 +3525,6 @@ dependencies = [
  "anyhow",
  "bald-args-diagnostics",
  "bald-dynamic",
- "bald-input-cache-state",
  "bald-input-origin",
  "bald-input-types",
  "bald-layout-dyn-common",
@@ -4554,6 +4555,7 @@ dependencies = [
  "anyhow",
  "bald-error",
  "bald-input-load",
+ "bald-input-probe",
  "bald-input-storage",
  "bald-macho-core",
  "bald-macho-dylib",
@@ -5010,6 +5012,7 @@ version = "0.1.0"
 dependencies = [
  "bald-input-cache-notes",
  "bald-input-load",
+ "bald-input-probe",
  "bald-macho-core",
  "bald-macho-driver-dylibs",
  "bald-macho-dylib",

@@ -178,6 +178,7 @@ pub fn complete(
     output: &std::path::Path,
     map: Option<&std::path::Path>,
     transaction: &OutputTransaction,
+    diagnostics: &bald_args_diagnostics::Diagnostics,
     stats: bool,
     timer: &mut Timer,
 ) -> Option<Result<()>> {
@@ -187,6 +188,7 @@ pub fn complete(
         output,
         transaction,
         plan.mode,
+        diagnostics,
         stats,
         timer,
     )?;

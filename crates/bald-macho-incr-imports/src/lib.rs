@@ -106,14 +106,18 @@ fn arch_name(arch: bald_macho_core::Arch) -> &'static str {
     }
 }
 
-fn locate(search: &DylibSearch<'_>, install: &str) -> Option<PathBuf> {
+fn locate(context: &InputContext<'_>, search: &DylibSearch<'_>, install: &str) -> Option<PathBuf> {
     (search.overrides.iter().rev())
         .find(|(name, _)| name == install)
         .map(|(_, path)| path.clone())
-        .or_else(|| bald_macho_driver_dylibs::tbd_for_install_name(search.syslibroot, install))
+        .or_else(|| {
+            bald_macho_driver_dylibs::tbd_for_install_name(search.syslibroot, install, |path| {
+                bald_input_probe::exists(context.cache_recorder(), path)
+            })
+        })
         .or_else(|| {
             let path = PathBuf::from(install);
-            path.exists().then_some(path)
+            bald_input_probe::exists(context.cache_recorder(), &path).then_some(path)
         })
 }
 
@@ -124,7 +128,8 @@ fn parse(
     install: &str,
     needed: Option<&FxHashSet<&[u8]>>,
 ) -> Option<bald_macho_dylib::MachoDylib> {
-    let path = locate(search, install).or_else(|| search.recorded_path(context, arch, install))?;
+    let path = locate(context, search, install)
+        .or_else(|| search.recorded_path(context, arch, install))?;
     let data = bald_input_load::mmap_input(context, &path).ok()?;
     if bald_macho_dylib::is_tbd(data) {
         bald_macho_dylib::parse_tbd_bytes(&path, data, Some(arch_name(arch)), &|name| {
@@ -145,19 +150,27 @@ fn exports(
     needed: &FxHashSet<&[u8]>,
 ) -> Option<Exports> {
     let dylib = parse(arch, context, search, install, Some(needed))?;
-    let mut public_weak = Vec::new();
-    let own_count = dylib.own_exports.min(dylib.exports.len());
+    let mut excluded_weak = Vec::new();
+    let own_count = dylib
+        .inlined
+        .first()
+        .map_or(dylib.own_exports, |library| library.exports.start)
+        .min(dylib.exports.len());
     let mut public = FxHashSet::default();
     // An inlined public library the stub re-exports is its own dylib.
-    let mut inlined = vec![false; own_count];
+    let mut inlined = vec![false; dylib.exports.len()];
     for library in &dylib.inlined {
-        if search.implicit_dylibs
-            && library.reexported
+        if !library.reexported {
+            excluded_weak.push(library.weak_exports.clone());
+            for index in library.exports.clone() {
+                inlined[index] = true;
+            }
+        } else if search.implicit_dylibs
             && !library.allowable_clients
             && bald_macho_driver_dylibs::is_public_location(&library.install_name)
         {
-            public_weak.push(library.weak_exports.clone());
-            for index in library.exports.clone().filter(|&index| index < own_count) {
+            excluded_weak.push(library.weak_exports.clone());
+            for index in library.exports.clone() {
                 inlined[index] = true;
                 public.insert(dylib.exports[index].clone());
             }
@@ -171,15 +184,16 @@ fn exports(
         .enumerate()
         .filter(|(index, name)| {
             needed.contains(name.as_slice())
-                && !public_weak.iter().any(|range| range.contains(index))
+                && !excluded_weak.iter().any(|range| range.contains(index))
         })
         .map(|(_, name)| name)
         .collect();
-    let own: FxHashSet<Vec<u8>> = (dylib.exports[..own_count].iter().zip(&inlined))
-        .filter(|(_, inlined)| !**inlined)
-        .map(|(name, _)| name.clone())
-        .collect();
-    let mut reexported: FxHashSet<Vec<u8>> = dylib.exports[own_count..].iter().cloned().collect();
+    let own: FxHashSet<Vec<u8>> = dylib.exports[..own_count].iter().cloned().collect();
+    let mut reexported: FxHashSet<Vec<u8>> =
+        (dylib.exports[own_count..].iter().zip(&inlined[own_count..]))
+            .filter(|(_, excluded)| !**excluded)
+            .map(|(name, _)| name.clone())
+            .collect();
     // Each re-exported library, and whether a public one re-exports it.
     let mut queue: Vec<(String, bool)> = (dylib.reexported.into_iter())
         .map(|name| (name, false))

@@ -649,7 +649,6 @@ pub fn finish_link_expanded<'link>(
     bald_elf_diagnostics::check(
         bald_elf_diagnostics::PostLayoutChecks {
             diagnostics,
-            cache: input_context.cache_recorder(),
             output_transaction,
             post_layout: bald_elf_diagnostics::PostLayoutOptions {
                 symbol_uses: bald_elf_diagnostics::SymbolUseOptions {

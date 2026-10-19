@@ -4,6 +4,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 /// Per-link warning and diagnostic policy.
 pub struct Diagnostics {
     warnings: AtomicU64,
+    retained: Mutex<Option<Vec<String>>>,
     color: AtomicBool,
     quiet: AtomicBool,
     demangle: AtomicBool,
@@ -17,6 +18,7 @@ impl Default for Diagnostics {
     fn default() -> Self {
         Self {
             warnings: AtomicU64::new(0),
+            retained: Mutex::new(None),
             color: AtomicBool::new(false),
             quiet: AtomicBool::new(false),
             // ld and mold demangle symbol names in diagnostics by default.
@@ -36,11 +38,25 @@ impl Diagnostics {
             return;
         }
         self.warnings.fetch_add(1, Ordering::Relaxed);
+        if let Ok(mut retained) = self.retained.lock()
+            && let Some(messages) = retained.as_mut()
+        {
+            messages.push(what.to_string());
+        }
         if self.color.load(Ordering::Relaxed) {
             eprintln!("bald: \x1b[1;35mwarning:\x1b[0m {what}");
         } else {
             eprintln!("bald: warning: {what}");
         }
+    }
+
+    /// Retain warnings for replay by a successful incremental link.
+    pub fn retain_warnings(&self) {
+        *self.retained.lock().unwrap() = Some(Vec::new());
+    }
+
+    pub fn take_retained_warnings(&self) -> Vec<String> {
+        self.retained.lock().unwrap().take().unwrap_or_default()
     }
 
     pub fn set_color(&self, enabled: bool) {

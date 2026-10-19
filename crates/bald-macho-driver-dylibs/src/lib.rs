@@ -49,7 +49,11 @@ pub fn is_public_location(path: &str) -> bool {
 /// dyld shared cache — and the stub sits at the framework's top level rather
 /// than under `Versions/A`, so the install name needs rewriting rather than
 /// just rooting.
-pub fn tbd_for_install_name(syslibroot: &Option<PathBuf>, install: &str) -> Option<PathBuf> {
+pub fn tbd_for_install_name(
+    syslibroot: &Option<PathBuf>,
+    install: &str,
+    mut exists: impl FnMut(&Path) -> bool,
+) -> Option<PathBuf> {
     let root = syslibroot.clone().unwrap_or_else(|| PathBuf::from("/"));
     let rel = install.trim_start_matches('/');
     let joined = root.join(rel);
@@ -74,7 +78,7 @@ pub fn tbd_for_install_name(syslibroot: &Option<PathBuf>, install: &str) -> Opti
             candidates.push(base);
         }
     }
-    candidates.into_iter().find(|candidate| candidate.exists())
+    candidates.into_iter().find(|candidate| exists(candidate))
 }
 
 pub struct ParsedDylibs {
@@ -201,9 +205,11 @@ pub fn parse(request: DylibRequest<'_, '_>) -> Result<ParsedDylibs> {
                     .find(|(name, _)| name == &install_name)
                     .map(|(_, path)| path.clone());
                 let explicit = replacement.is_some();
-                let Some(stub) =
-                    replacement.or_else(|| tbd_for_install_name(syslibroot, &install_name))
-                else {
+                let Some(stub) = replacement.or_else(|| {
+                    tbd_for_install_name(syslibroot, &install_name, |path| {
+                        bald_input_probe::exists(input_context.cache_recorder(), path)
+                    })
+                }) else {
                     continue;
                 };
                 let nested = mmap_input(input_context, &stub).and_then(|data| {

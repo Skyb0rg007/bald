@@ -1,6 +1,6 @@
 use bald_binary_read::{read_u32_le as rd_u32, read_u64_le as rd_u64};
 use bald_binary_write::{write_u32_le as put_u32, write_u64_le as put_u64};
-use bald_input_cache_check::{blob_check, table_check};
+use bald_input_cache_check::{blob_check, fields_check, table_check};
 #[cfg(windows)]
 use bald_input_name::file_identity;
 #[cfg(unix)]
@@ -19,7 +19,7 @@ const MAGIC: &[u8; 8] = b"BALDHCE\0";
 /// [16..24] entry count, [24..32] total file len, [32..40] args hash
 /// (0 = null path disabled), [40..44] the notes blob's `blob_check`,
 /// rewritten with every note field, [44..60] full-record generation,
-/// [60..72] reserved, [72..80] notes
+/// [60..64] immutable header checksum, [64..72] reserved, [72..80] notes
 /// blob offset, [80..88] notes blob len, [88..96] build-id descriptor
 /// offset in the output, [96..100] its length, [100..101] its kind,
 /// [101..102] incremental mode, [102..103] recent fast-relink hint,
@@ -36,6 +36,7 @@ const OUTPUT_END: usize = 200;
 const HEADER_CODE_ROOT: usize = 200;
 const HEADER_ARGS: usize = 32;
 const HEADER_GENERATION: usize = 44;
+const HEADER_STATIC_CHECK: usize = 60;
 const HEADER_OUT_SIZE: usize = 120;
 const HEADER_OUT_MTIME: usize = 128;
 const HEADER_OUT_CTIME: usize = 136;
@@ -79,6 +80,7 @@ const ENTRY_MTIME: usize = 24;
 const ENTRY_NSYMS: usize = 32;
 const ENTRY_FIRST_GLOBAL: usize = 36;
 const ENTRY_STRTAB_LEN: usize = 40;
+const ENTRY_KEY_CHECK: usize = 44;
 const ENTRY_META_OFF: usize = 48;
 const ENTRY_SYMTAB_HASH: usize = 56;
 const ENTRY_META_COUNT: usize = 64;
@@ -257,12 +259,22 @@ pub struct CacheHeader {
 }
 
 impl CacheHeader {
+    fn static_check(data: &[u8]) -> u32 {
+        fields_check([
+            &data[..HEADER_ARGS],
+            &data[64..HEADER_RECENT_RELINK],
+            &data[HEADER_SIZE_RELOCATIONS..HEADER_RENAME_ARGS],
+        ])
+    }
     pub fn data_offset(entry_count: usize) -> Option<usize> {
         ENTRIES_OFFSET.checked_add(entry_count.checked_mul(ENTRY_LEN)?)
     }
 
     fn decode(data: &[u8]) -> Option<Self> {
         if data.len() < ENTRIES_OFFSET || &data[..8] != MAGIC {
+            return None;
+        }
+        if rd_u32(data, HEADER_STATIC_CHECK)? != Self::static_check(data) {
             return None;
         }
         let running_exe = exe_identity();
@@ -336,6 +348,7 @@ impl CacheHeader {
         for (i, key) in name_hash_keys.words().iter().enumerate() {
             put_u64(data, HEADER_LEN + i * 8, *key);
         }
+        put_u32(data, HEADER_STATIC_CHECK, Self::static_check(data));
     }
 
     pub fn code_root_patch(value: [u8; 16]) -> CacheHeaderPatch<16> {
@@ -578,6 +591,9 @@ impl CacheEntryRecord {
         let entry = data.get_mut(wire_offset..wire_offset.checked_add(ENTRY_LEN)?)?;
         put_u32(entry, ENTRY_TABLE_CHECK, tables);
         put_u32(entry, ENTRY_PATCH_CHECK, patch);
+        let path = region_path(data, record.path_offset, record.path_len)?;
+        let check = entry_key_check(data, wire_offset, path)?;
+        put_u32(data, wire_offset + ENTRY_KEY_CHECK, check);
         Some(())
     }
 
@@ -585,6 +601,19 @@ impl CacheEntryRecord {
     pub fn stamp_field_offset(mtime_field_offset: usize) -> usize {
         mtime_field_offset - ENTRY_MTIME + ENTRY_STAMP
     }
+}
+
+fn region_path(data: &[u8], offset: usize, len: usize) -> Option<&[u8]> {
+    data.get(offset..offset.checked_add(len)?)
+}
+fn entry_key_check(data: &[u8], offset: usize, path: &[u8]) -> Option<u32> {
+    let mut entry: [u8; ENTRY_LEN] = region_path(data, offset, ENTRY_LEN)?.try_into().ok()?;
+    // Exclude only fields that timestamp refreshes and patch commits rewrite.
+    // One stack copy and hash keeps descriptor validation cheap on null links.
+    for range in [12..16, 24..32, 44..48, 84..88] {
+        entry[range].fill(0);
+    }
+    Some(blob_check(path) ^ blob_check(&entry))
 }
 
 fn entry_offset(index: usize) -> Option<usize> {
@@ -631,6 +660,7 @@ pub struct EntryView<'link> {
 }
 
 pub struct Loaded<'link> {
+    entries: &'link [u8],
     pub generation: [u8; 16],
     pub code_root: [u8; 16],
     pub index: FxHashMap<&'link [u8], EntryView<'link>>,
@@ -662,6 +692,17 @@ pub struct Loaded<'link> {
 }
 
 impl Loaded<'_> {
+    /// Refresh only the path binding after a proved positional rename.
+    pub fn renamed_key_check(
+        &self,
+        entry: &EntryView<'_>,
+        old: &[u8],
+        new: &[u8],
+    ) -> Option<(usize, u32)> {
+        let offset = entry.entry_off + ENTRY_KEY_CHECK;
+        let check = rd_u32(self.entries, offset.checked_sub(ENTRIES_OFFSET)?)?;
+        Some((offset, check ^ blob_check(old) ^ blob_check(new)))
+    }
     /// The output identity this cache recorded.
     pub fn output(&self) -> CacheOutputIdentity {
         CacheOutputIdentity {
@@ -801,6 +842,10 @@ pub fn load<'link>(storage: &'link LinkStorage, path: &Path) -> Option<Loaded<'l
         } = CacheEntryRecord::decode_at(data, i)?;
         let (path_off, path_len) = (entry.path_offset, entry.path_len);
         let path = span(path_off, path_len, 1)?;
+        let key_check = rd_u32(data, entry_off + ENTRY_KEY_CHECK)?;
+        if entry_key_check(data, entry_off, path)? != key_check {
+            continue;
+        }
         let meta_len = entry.metadata_count.checked_mul(size_of::<GsymMeta>())?;
         let meta = span(entry.metadata_offset, meta_len, align_of::<GsymMeta>())?;
         let sig_len = entry.signature_count.checked_mul(size_of::<GsymMeta>())?;
@@ -840,6 +885,7 @@ pub fn load<'link>(storage: &'link LinkStorage, path: &Path) -> Option<Loaded<'l
         );
     }
     Some(Loaded {
+        entries: data.get(ENTRIES_OFFSET..CacheHeader::data_offset(header.entry_count)?)?,
         generation: header.generation,
         code_root: header.code_root,
         file: identity,

@@ -229,6 +229,11 @@ fn write_cache_rename_fields(file: &std::fs::File, plan: &CacheRenamePlan) -> bo
             return false;
         }
     }
+    for &(offset, check) in &plan.key_checks {
+        if !write_exact_at(file, &check.to_le_bytes(), offset) {
+            return false;
+        }
+    }
     if !write_header_patch(file, &CacheHeader::args_hash_patch(plan.args_hash)) {
         return false;
     }
@@ -323,6 +328,9 @@ fn commit_patch_mapped(
         fields_valid &= write(invalid.offset(), invalid.bytes());
         for (offset, path) in &rename.writes {
             fields_valid &= write(*offset, path.as_bytes());
+        }
+        for &(offset, check) in &rename.key_checks {
+            fields_valid &= write(offset, &check.to_le_bytes());
         }
         let args = CacheHeader::args_hash_patch(rename.args_hash);
         fields_valid &= write(args.offset(), args.bytes());

@@ -147,6 +147,7 @@ pub struct CacheMtimeRepair {
 /// The relaxed header is invalidated first and restored last, so a torn
 /// update can only force a later full link.
 pub struct CacheRenamePlan {
+    pub key_checks: Vec<(usize, u32)>,
     pub writes: Vec<(usize, String)>,
     /// Each renamed direct input, from its cached path to its current one.
     pub renamed: Vec<(String, String)>,

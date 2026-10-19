@@ -68,7 +68,6 @@ pub struct PostLayoutOptions<'a> {
 
 pub struct PostLayoutChecks<'a, 'link> {
     pub diagnostics: &'a Diagnostics,
-    pub cache: bald_input_cache_state::CacheRecorder<'link>,
     pub output_transaction: &'a OutputTransaction,
     pub post_layout: PostLayoutOptions<'a>,
     pub files: &'a [FileRef<'link>],
@@ -96,7 +95,6 @@ pub fn check<'link>(
 ) -> Result<()> {
     let PostLayoutChecks {
         diagnostics,
-        cache,
         output_transaction,
         post_layout,
         files,
@@ -138,7 +136,7 @@ pub fn check<'link>(
     {
         diagnostics.warn(format_args!("creating a DT_TEXTREL in an output file"));
     }
-    report_link_warnings(files, layout.link_warnings, diagnostics, cache);
+    report_link_warnings(files, layout.link_warnings, diagnostics);
     check_shared_objects(
         diagnostics,
         post_layout.shared_objects,
@@ -299,7 +297,6 @@ fn report_link_warnings(
     files: &[FileRef<'_>],
     warnings: &[LinkWarning<'_>],
     diagnostics: &Diagnostics,
-    cache: bald_input_cache_state::CacheRecorder<'_>,
 ) {
     // `.gnu.warning.SYM`: report a warning only when some other input
     // references the symbol, not merely because its defining object exists.
@@ -319,9 +316,6 @@ fn report_link_warnings(
             let text = String::from_utf8_lossy(warning.text);
             let text = text.trim_end_matches('\0');
             diagnostics.warn(format_args!("{text}"));
-            if cache.is_enabled() && !diagnostics.silenced() {
-                bald_input_cache_state::note_warning(cache, text);
-            }
         }
     }
 }

@@ -111,6 +111,7 @@ pub fn try_relink(
         verdict,
         request.output,
         request.output_transaction,
+        request.diagnostics,
         stats,
         timer,
     );

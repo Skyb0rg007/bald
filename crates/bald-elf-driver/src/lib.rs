@@ -66,6 +66,9 @@ pub fn link<'arg: 'link, 'link>(
     if args.elf.output_kind.is_shared() {
         output_transaction.reuse_in_place_only_when_unused();
     }
+    if input_context.cache_recorder().is_enabled() {
+        diagnostics.retain_warnings();
+    }
     let result = link_inner(
         input_context,
         diagnostics,
@@ -76,6 +79,11 @@ pub fn link<'arg: 'link, 'link>(
         cache_commit,
     )
     .with_kind(ErrorKind::MalformedInput);
+    for text in diagnostics.take_retained_warnings() {
+        if !input_cache::fast_relink_committed(input_context.cache_read()) {
+            input_cache::note_warning(input_context.cache_recorder(), &text);
+        }
+    }
     if result.is_ok()
         && let Some(map) = &args.common.map_file
     {
@@ -170,6 +178,7 @@ fn link_inner<'arg: 'link, 'link>(
         &args.common.output,
         args.common.map_file.as_deref(),
         output_transaction,
+        diagnostics,
         args.common.stats,
         timer,
     ) {
@@ -510,6 +519,7 @@ fn link_full_two_stage<'arg: 'link, 'link>(
             &args.common.output,
             args.common.map_file.as_deref(),
             output_transaction,
+            diagnostics,
             args.common.stats,
             timer,
         ) {
@@ -531,6 +541,7 @@ fn link_full_two_stage<'arg: 'link, 'link>(
             &args.common.output,
             args.common.map_file.as_deref(),
             output_transaction,
+            diagnostics,
             args.common.stats,
             timer,
         ) {

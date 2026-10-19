@@ -15,6 +15,7 @@ pub fn complete_fast_relink(
     verdict: FastVerdict,
     output_path: &std::path::Path,
     output_transaction: &OutputTransaction,
+    diagnostics: &bald_args_diagnostics::Diagnostics,
     stats: bool,
     timer: &mut Timer,
 ) -> Option<Result<()>> {
@@ -24,6 +25,7 @@ pub fn complete_fast_relink(
         output_path,
         output_transaction,
         bald_output_io::OutputMode::Executable,
+        diagnostics,
         stats,
         timer,
     )
@@ -35,13 +37,14 @@ pub fn complete_fast_relink_mode(
     output_path: &std::path::Path,
     output_transaction: &OutputTransaction,
     mode: bald_output_io::OutputMode,
+    diagnostics: &bald_args_diagnostics::Diagnostics,
     stats: bool,
     timer: &mut Timer,
 ) -> Option<Result<()>> {
     // GNU ld repeats some warnings on every link; the full link kept them.
     let replay = |warnings: &[String]| {
         for text in warnings {
-            eprintln!("bald: warning: {text}");
+            diagnostics.warn(format_args!("{text}"));
         }
     };
     match verdict {

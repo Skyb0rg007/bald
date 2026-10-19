@@ -81,12 +81,3 @@ fn header_and_entry_codec_preserve_the_existing_wire_layout() {
     let output = CacheHeader::decode(&data).unwrap().output;
     assert_eq!((output.mtime_ns, output.ctime_ns), (909, 919));
 }
-
-#[test]
-fn root_and_output_commit_marker_have_disjoint_wire_fields() {
-    let root = CacheHeader::code_root_patch([0xa9; 16]);
-    let identity = CacheHeader::output_identity_patch(CacheOutputIdentity::default());
-    assert_eq!(identity.bytes().len(), 80);
-    assert_eq!(identity.offset() + identity.bytes().len(), root.offset());
-    assert_eq!(root.offset() + root.bytes().len(), CacheHeader::PREFIX_LEN);
-}

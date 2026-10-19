@@ -866,8 +866,6 @@ fn prepare<'link>(
     let mut bin = bin_res?;
     dynamic_options.output.ibt_plt |= bin.metadata.landing_pads;
     dynamic_options.info.diagnostics = Some(diagnostics);
-    let replay = bald_layout_dyn_refs::replay_into(cache);
-    dynamic_options.info.replay_warning = Some(&replay);
     let shape_pre = Some(scan_res?);
     // Dynamic sizing and read-only unwind/jump scans run in parallel.
     // Publish local weak bindings only after those readers join.
