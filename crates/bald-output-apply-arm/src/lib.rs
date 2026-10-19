@@ -28,6 +28,8 @@ use bald_elf_types::R_ARM_ABS32;
 const ARM_NOP: u32 = 0xe320_f000;
 /// `nop.w`, as the word its two halfwords make.
 const THUMB_NOP_W: u32 = 0x8000_f3af;
+/// `nop` (Thumb, 16-bit).
+const THUMB_NOP: u32 = 0xbf00;
 
 /// What a TLS descriptor sequence becomes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -218,6 +220,12 @@ pub fn apply<const BE: bool>(
             };
             store::<BE>(&mut dst[off..], Field::ThumbBranch25, insn);
         }
+        // A branch to an undefined weak symbol nothing bound falls through,
+        // as calls and B.W do (lld branches to the next instruction).
+        R_ARM_THM_JUMP8 | R_ARM_THM_JUMP11 | R_ARM_THM_JUMP19 if input.undef_weak => {
+            let nop = if width == 2 { THUMB_NOP } else { THUMB_NOP_W };
+            store::<BE>(&mut dst[off..], field, nop);
+        }
         R_ARM_THM_JUMP8 | R_ARM_THM_JUMP11 | R_ARM_THM_JUMP19 => {
             let bits = match rtype {
                 R_ARM_THM_JUMP8 => 9,
@@ -230,7 +238,7 @@ pub fn apply<const BE: bool>(
             if !fits(v, bits) {
                 return Err(err("is out of range"));
             }
-            if !input.thumb_target && !input.plt_entry && !input.undef_weak {
+            if !input.thumb_target && !input.plt_entry {
                 return Err(err("branches to ARM code, which a Thumb B cannot reach"));
             }
             put(dst, v);
@@ -247,9 +255,18 @@ pub fn apply<const BE: bool>(
     Ok(())
 }
 
+/// How far ahead of a Thumb and an ARM branch its PC reads.
+const THUMB_BIAS: i64 = 4;
+const ARM_BIAS: i64 = 8;
+
 /// Calls and jumps: direct when the instruction can reach the target in its
 /// state, BL/BLX rewritten as needed, and through the planned thunk when
 /// not. A weak call to nothing falls through to the next instruction.
+///
+/// The thunk already jumps to the symbol plus the addend
+/// (`bald_elf_arm::branch::thunk_target`), so a branch enters it with only
+/// the pipeline bias: the addend of `bl f+8` must not move it 8 bytes into
+/// the thunk.
 fn apply_branch<const BE: bool>(
     dst: &mut [u8],
     input: ApplyInput,
@@ -283,7 +300,7 @@ fn apply_branch<const BE: bool>(
                 // (`--fix-arm1176` forbids the rewrite).
                 encode(Field::ThumbBranch25, word, aligned as u32) & !0x1000_0000
             } else {
-                let v = thunk(0)? + a - p;
+                let v = thunk(0)? - p - THUMB_BIAS;
                 encode(Field::ThumbBranch25, word, v as u32) | 0x1000_0000
             }
         }
@@ -294,7 +311,11 @@ fn apply_branch<const BE: bool>(
             if (thumb_target || input.plt_entry) && fits(v, 25) {
                 encode(Field::ThumbBranch25, word, v as u32)
             } else {
-                encode(Field::ThumbBranch25, word, (thunk(0)? + a - p) as u32)
+                encode(
+                    Field::ThumbBranch25,
+                    word,
+                    (thunk(0)? - p - THUMB_BIAS) as u32,
+                )
             }
         }
         R_ARM_CALL => {
@@ -307,7 +328,11 @@ fn apply_branch<const BE: bool>(
             } else if fits(v, 26) && !thumb_target {
                 encode(Field::ArmBranch, 0xeb00_0000, v as u32)
             } else {
-                encode(Field::ArmBranch, 0xeb00_0000, (thunk(4)? + a - p) as u32)
+                encode(
+                    Field::ArmBranch,
+                    0xeb00_0000,
+                    (thunk(4)? - p - ARM_BIAS) as u32,
+                )
             }
         }
         // R_ARM_JUMP24, R_ARM_PLT32: B<cond> keeps its condition.
@@ -316,7 +341,7 @@ fn apply_branch<const BE: bool>(
             if !thumb_target && fits(v, 26) {
                 encode(Field::ArmBranch, word, v as u32)
             } else {
-                encode(Field::ArmBranch, word, (thunk(4)? + a - p) as u32)
+                encode(Field::ArmBranch, word, (thunk(4)? - p - ARM_BIAS) as u32)
             }
         }
     };

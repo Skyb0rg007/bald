@@ -1493,12 +1493,29 @@ fn cortex_a8_scan_follows_calls_through_the_plt() {
         t.bald_ok(&args);
         let site = (t.symbol("a8r", "_start").unwrap() & !1) + 0xffe;
         let insn = text_word(&t, "a8r", site);
-        assert_eq!(
-            insn & 0xd000_f800 == 0x9000_f000,
-            stub,
-            "{flags:?}: {insn:#x}"
-        );
+        // The call stays a `bl`, as GNU ld keeps it: to g's PLT entry, to g,
+        // or to a stub that goes on to g.
+        assert_eq!(insn & 0xd000_f800, 0xd000_f000, "{flags:?}: {insn:#x}");
+        let target = thumb_bl_target(insn, site);
+        let plt = t.readelf(&["-SW"], "a8r").lines().find_map(|line| {
+            let fields: Vec<&str> = line.split_once(']')?.1.split_whitespace().collect();
+            (*fields.first()? == ".plt").then_some(())?;
+            let start = u64::from_str_radix(fields.get(2)?, 16).ok()?;
+            Some(start..start + u64::from_str_radix(fields.get(4)?, 16).ok()?)
+        });
+        let direct = target == t.symbol("a8r", "g").unwrap() & !1
+            || plt.is_some_and(|plt| plt.contains(&target));
+        assert_eq!(!direct, stub, "{flags:?}: {insn:#x} to {target:#x}");
     }
+}
+
+/// Where the Thumb `bl` read by `text_word` at `at` goes.
+fn thumb_bl_target(word: u32, at: u64) -> u64 {
+    let (first, second) = (word & 0xffff, word >> 16);
+    let s = (first >> 10) & 1;
+    let (i1, i2) = (!((second >> 13) & 1 ^ s) & 1, !((second >> 11) & 1 ^ s) & 1);
+    let raw = s << 24 | i1 << 23 | i2 << 22 | (first & 0x3ff) << 12 | (second & 0x7ff) << 1;
+    (at + 4).wrapping_add_signed(i64::from((raw << 7) as i32 >> 7))
 }
 
 #[test]
@@ -2313,4 +2330,88 @@ fn arm_state_calls_reach_thirty_two_megabytes() {
             plain + 4
         );
     }
+}
+
+/// A thunk jumps to the symbol plus the branch's addend, so the branch
+/// enters it at its start: `bl far+8` used to land 8 bytes into the thunk
+/// (its literal, from ARM; its ARM half, from Thumb).
+#[test]
+fn thunked_branches_with_addends_enter_their_thunks() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = "\t.syntax unified\n\t.arch armv7-a\n\t.text\n\t.globl _start\n\
+                  \t.type _start, %function\n_start:\n\tbl far+8\n\tb far+4\n\
+                  \t.thumb\n\t.type tcall, %function\n\t.thumb_func\n\
+                  tcall:\n\tbl far+8\n\tb.w far+4\n\tbx lr\n\
+                  \t.section .far,\"ax\",%progbits\n\t.arm\n\t.globl far\n\
+                  \t.type far, %function\nfar:\n\tnop\n\tnop\n\tnop\n\tbx lr\n";
+    if !elf_tools::available("clang") {
+        eprintln!("skipping: no clang");
+        return;
+    }
+    let src = dir.path().join("addend.s");
+    let object = elf_tools::clang_object(&src, source, &["--target=armv7a-none-eabi"]);
+    let script = dir.path().join("l.ld");
+    std::fs::write(
+        &script,
+        "SECTIONS { .text 0x10000 : { *(.text) } .far 0x8000000 : { *(.far) } }\n",
+    )
+    .unwrap();
+    let image = dir.path().join("addend.elf");
+    elf_tools::bald_ok(&image, &["-T", script.to_str().unwrap()], &[&object]);
+    let far = sym_addr(&image, "far");
+    let word =
+        |addr: u64| u32::from_le_bytes(elf_tools::read_at_va(&image, addr, 4).try_into().unwrap());
+    // The Interworking thunk: `bx pc; nop` (Thumb), then `ldr ip, [pc];
+    // add pc, ip, pc` and `.word target - (thunk + 16)`.
+    let thunk_target =
+        |thunk: u64| (thunk + 16).wrapping_add_signed(i64::from(word(thunk + 12) as i32));
+    let start = sym_addr(&image, "_start");
+    for (site, offset) in [(start, 8), (start + 4, 4)] {
+        let insn = word(site);
+        let entry = (site + 8).wrapping_add_signed(i64::from(((insn << 8) as i32) >> 6));
+        assert_eq!(
+            word(entry),
+            0xe59f_c000,
+            "ARM branch at {site:#x} enters {entry:#x}"
+        );
+        assert_eq!(
+            thunk_target(entry - 4) & 0xffff_ffff,
+            far + offset,
+            "{site:#x}"
+        );
+    }
+    let tcall = sym_addr(&image, "tcall") & !1;
+    for (site, offset) in [(tcall, 8), (tcall + 4, 4)] {
+        let entry = thumb_branch_target(site, &elf_tools::read_at_va(&image, site, 4));
+        assert_eq!(
+            word(entry) & 0xffff,
+            0x4778,
+            "Thumb branch at {site:#x} enters {entry:#x}"
+        );
+        assert_eq!(thunk_target(entry) & 0xffff_ffff, far + offset, "{site:#x}");
+    }
+}
+
+/// A conditional Thumb branch to an undefined weak symbol nothing binds
+/// falls through, as a call to one does (it went to address 0).
+#[test]
+fn conditional_thumb_branch_to_an_unbound_weak_symbol_falls_through() {
+    if !elf_tools::available("clang") {
+        eprintln!("skipping: no clang");
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let source = "\t.syntax unified\n\t.arch armv7-a\n\t.thumb\n\t.weak wk\n\t.text\n\
+                  \t.globl _start\n\t.type _start, %function\n\t.thumb_func\n\
+                  _start:\n\tbeq.w wk\n\tbx lr\n";
+    let src = dir.path().join("weak.s");
+    let object = elf_tools::clang_object(&src, source, &["--target=armv7a-none-eabi"]);
+    let image = dir.path().join("weak.elf");
+    elf_tools::bald_ok(&image, &[], &[&object]);
+    let start = sym_addr(&image, "_start") & !1;
+    // nop.w
+    assert_eq!(
+        elf_tools::read_at_va(&image, start, 4),
+        [0xaf, 0xf3, 0x00, 0x80]
+    );
 }
