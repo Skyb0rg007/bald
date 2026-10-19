@@ -198,6 +198,13 @@ fn numbers_take_their_readers_base_prefixes() {
             .image_base
     };
     assert_eq!([base(false), base(true)], [Some(0x200000); 2]);
+    // GNU ld's name is optional before its BASE keyword.
+    let parsed = parse_module_definition("api.def", b"LIBRARY BASE=0x10000000\n", true).unwrap();
+    assert_eq!((parsed.name, parsed.image_base), (None, Some(0x1000_0000)));
+    let parsed =
+        parse_module_definition("api.def", b"SECTIONS\n.shared READ, WRITE, SHARED\n", true)
+            .unwrap();
+    assert_eq!(parsed.directives, ["/section:.shared,RWS"]);
 }
 
 #[test]

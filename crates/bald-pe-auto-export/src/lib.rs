@@ -16,17 +16,25 @@ const EXCLUDED_LIBRARIES: &[&str] = &[
     "libgcj",
     "libclang_rt.builtins",
     "libclang_rt.builtins-aarch64",
+    "libclang_rt.builtins-arm",
+    "libclang_rt.builtins-i386",
     "libclang_rt.builtins-x86_64",
     "libclang_rt.profile",
     "libclang_rt.profile-aarch64",
+    "libclang_rt.profile-arm",
+    "libclang_rt.profile-i386",
     "libclang_rt.profile-x86_64",
     "libc++",
     "libc++abi",
+    "libFortran_main",
+    "libFortranRuntime",
+    "libFortranDecimal",
     "libunwind",
     "libmsvcrt",
     "libmsvcrt-os",
     "libucrt",
     "libucrtbase",
+    "libucrtapp",
 ];
 /// Startup objects, by file name.
 const EXCLUDED_OBJECTS: &[&str] = &[
@@ -56,6 +64,8 @@ const EXCLUDED_PREFIXES: &[&str] = &[
     "__profd_",
     "__profvp_",
     "_head_",
+    // i386's spelling, its C names with their leading underscore.
+    "__head_",
 ];
 const EXCLUDED_SUFFIXES: &[&str] = &["_iname", "_NULL_THUNK_DATA"];
 const EXCLUDED_SYMBOLS: &[&str] = &[
@@ -70,10 +80,23 @@ const EXCLUDED_SYMBOLS: &[&str] = &[
     "DllMain",
     "DllEntryPoint",
     "DllMainCRTStartup",
+    // i386's spellings (lld's i386 list): C names take a leading
+    // underscore there, and the entry points their stdcall decoration.
+    "__pei386_runtime_relocator",
+    "_do_pseudo_reloc",
+    "__impure_ptr",
+    "__fmode",
+    "_environ",
+    "___dso_handle",
+    "_DllMain@12",
+    "_DllEntryPoint@12",
+    "_DllMainCRTStartup@12",
 ];
 
 /// GNU ld's built-in automatic-export exclusions (pe-dll.c's autofilter
-/// lists, which lld's MinGW driver shares), for a 64-bit image.
+/// lists, which lld's MinGW driver shares). i386 spells the symbols with
+/// its leading underscore; both spellings are excluded, as no other
+/// image has symbols named so.
 pub fn default_allows(object: &str, symbol: &[u8]) -> bool {
     let Ok(symbol) = std::str::from_utf8(symbol) else {
         return true;

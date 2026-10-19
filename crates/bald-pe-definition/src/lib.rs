@@ -606,6 +606,10 @@ fn section_spec(source: &str, line: usize, tokens: &[Token]) -> Result<String> {
     }
     let mut flags = String::new();
     for token in &tokens[at..] {
+        // GNU ld's `attr_list opt_comma attr`: a comma may part two.
+        if matches!(token, Token::Comma) && !flags.is_empty() {
+            continue;
+        }
         let (word, _) = token
             .word()
             .with_context(|| format!("{source}:{line}: section attribute expected"))?;
@@ -685,6 +689,9 @@ pub fn parse_module_definition(source: &str, data: &[u8], gnu: bool) -> Result<M
         if is_keyword(&tokens[0], "LIBRARY") || is_keyword(&tokens[0], "NAME") {
             (in_exports, in_sections) = (false, false);
             let name = match tokens.get(1).and_then(Token::word) {
+                // GNU ld's `LIBRARY BASE=...`: BASE is its keyword, the
+                // name optional.
+                Some(_) if gnu && is_keyword(&tokens[1], "BASE") => None,
                 Some((name, _)) if !name.is_empty() => Some(name.to_string()),
                 Some(_) => bail!("{source}:{line_number}: module name is empty"),
                 None => None,

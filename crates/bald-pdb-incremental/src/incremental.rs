@@ -507,6 +507,15 @@ fn prepare_checked(
             }
         }
     }
+    if replacing {
+        // A re-placed module's sources may change (a header it now
+        // includes): so do its DBI file-info entries, as a full link's.
+        let changed = (changes.iter())
+            .filter(|c| c.contributions.is_some())
+            .map(|c| Ok((index_of(c.module)?, c.input.sources.as_slice())))
+            .collect::<Result<Vec<_>>>()?;
+        bald_pdb_incremental_edits::modules::replace_file_info(&mut dbi, &changed)?;
+    }
     if changes.iter().any(|c| c.contributions.is_some()) || inserted || !edits.is_empty() {
         let mut replaced: Vec<(usize, Vec<bald_pdb_model::Contribution>)> = Vec::new();
         for c in changes {

@@ -9,6 +9,7 @@ use bald_pdb_index::index::{
 use bald_pdb_model::{hash_string_v1, push32};
 use rayon::prelude::*;
 use rustc_hash::FxHashSet;
+use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 
 /// The name of a record in the global record stream, for its hash entry.
 fn global_name(record: &[u8]) -> Result<&[u8]> {
@@ -203,21 +204,37 @@ pub fn replace_procedures(
     let procedure = |kind: u16| matches!(kind, 0x110f | 0x1110);
     let a = global_records(old, old_size)?;
     let b = global_records(new, new_size)?;
-    fn data<'r>(records: &[GlobalRecord<'r>]) -> FxHashSet<&'r [u8]> {
-        records
-            .iter()
-            .filter(|r| !matches!(r.kind, 0x110f | 0x1110 | 0x1107 | 0x1108))
-            .map(|r| r.record)
-            .collect()
+    // Data records are not deduplicated: other modules may hold identical
+    // ones (a selectany or C++ inline variable's S_GDATA32 in every module
+    // that defines it), so the module's copies of each are counted, and
+    // only the copies it lost leave the hash.
+    let data = |r: &&GlobalRecord<'_>| !matches!(r.kind, 0x110f | 0x1110 | 0x1107 | 0x1108);
+    let mut copies: rustc_hash::FxHashMap<&[u8], [usize; 2]> = rustc_hash::FxHashMap::default();
+    for (side, records) in [&a, &b].into_iter().enumerate() {
+        for r in records.iter().filter(data) {
+            copies.entry(r.record).or_default()[side] += 1;
+        }
     }
-    let (old_data, new_data) = (data(&a), data(&b));
-    let gone: FxHashSet<&[u8]> = old_data.difference(&new_data).copied().collect();
-    let gone_names: Vec<&[u8]> = a
-        .iter()
-        .filter(|r| gone.contains(r.record))
+    let quota: rustc_hash::FxHashMap<&[u8], AtomicUsize> = (copies.iter())
+        .filter(|(_, [old, new])| old > new)
+        .map(|(&record, [old, new])| (record, AtomicUsize::new(old - new)))
+        .collect();
+    let gone_names: Vec<&[u8]> = (a.iter())
+        .filter(|r| quota.contains_key(r.record))
         .map(|r| r.name)
         .collect();
-    let _ = hash.remove_all(&gone_names, global, |record| gone.contains(record));
+    let _ = hash.remove_all(&gone_names, global, |record| {
+        quota.get(record).is_some_and(|left| {
+            let mut n = left.load(Relaxed);
+            while n != 0 {
+                match left.compare_exchange_weak(n, n - 1, Relaxed, Relaxed) {
+                    Ok(_) => return true,
+                    Err(actual) => n = actual,
+                }
+            }
+            false
+        })
+    });
     let imod = u16::try_from(module + 1).context("PDB module index exceeds u16")?;
     let retired = |record: &[u8]| {
         u16_at(record, 2).is_ok_and(|kind| matches!(kind, 0x1125 | 0x1127))
@@ -244,10 +261,12 @@ pub fn replace_procedures(
         global.extend_from_slice(&record);
         added.push((r.name, offset));
     }
-    for r in b
-        .iter()
-        .filter(|r| new_data.contains(r.record) && !old_data.contains(r.record))
-    {
+    // The copies the module gained are appended.
+    for r in b.iter().filter(data) {
+        let Some(count) = copies.get_mut(r.record).filter(|count| count[1] > count[0]) else {
+            continue;
+        };
+        count[1] -= 1;
         let offset = u32::try_from(global.len()).context("PDB symbols size overflow")?;
         global.extend_from_slice(r.record);
         added.push((r.name, offset));
@@ -558,5 +577,29 @@ mod globals_hash_tests {
         let fresh = end + named_record_size(b"public_5").unwrap() as u32;
         entries.push(("fresh".into(), fresh));
         assert_eq!(replaced, publics_stream(&entries, &global));
+    }
+
+    /// Another module's identical data record (an inline variable's
+    /// S_GDATA32) keeps its entry when a re-placed module drops its own.
+    #[test]
+    fn dropped_data_records_leave_other_modules_copies() {
+        let mut gdata = vec![0u8; 16];
+        gdata[..2].copy_from_slice(&14u16.to_le_bytes());
+        gdata[2..4].copy_from_slice(&0x110du16.to_le_bytes());
+        gdata[14..16].copy_from_slice(b"v\0");
+        let global = [gdata.clone(), gdata.clone()].concat();
+        let entries = [(b"v".as_slice(), 0u32), (b"v".as_slice(), 16)]
+            .map(|(name, offset)| Entry { name, offset });
+        let mut hash = GlobalsHash::parse(&hash_stream(&entries).unwrap()).unwrap();
+        let old = [4u32.to_le_bytes().as_slice(), &gdata].concat();
+        let new = 4u32.to_le_bytes().to_vec();
+        let mut patched = global.clone();
+        replace_procedures(&old, old.len() as u32, &new, 4, 0, &mut patched, &mut hash).unwrap();
+        assert_eq!(patched, global);
+        let kept = [Entry {
+            name: b"v",
+            offset: 16,
+        }];
+        assert_eq!(hash.encode().unwrap(), hash_stream(&kept).unwrap());
     }
 }
