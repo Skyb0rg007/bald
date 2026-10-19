@@ -378,7 +378,19 @@ pub fn apply_section<'link>(
         {
             continue;
         }
-        let (s, a) = if symbol_flags
+        let (s, a) = if symbol_flags[sym] & bald_input_types::symbol_flags::DISCARDED != 0 {
+            (
+                bald_output_apply_routing::discarded::value(
+                    job,
+                    obj,
+                    layout,
+                    sym,
+                    rela.r_offset,
+                    rela.r_addend,
+                )?,
+                0,
+            )
+        } else if symbol_flags
             .get(sym)
             .is_some_and(|flags| flags & bald_input_types::symbol_flags::MERGE != 0)
         {

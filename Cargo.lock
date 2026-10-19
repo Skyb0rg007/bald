@@ -6098,6 +6098,7 @@ dependencies = [
  "bald-error",
  "bald-input-types",
  "bald-layout-types",
+ "bald-output-apply-routing",
  "bald-output-apply-types",
  "bald-output-apply-util",
  "bald-reloc",
@@ -6142,6 +6143,7 @@ dependencies = [
  "bald-error",
  "bald-input-types",
  "bald-layout-types",
+ "bald-output-apply-routing",
  "bald-output-apply-types",
  "bald-output-apply-util",
  "bald-reloc-scan",
@@ -6161,6 +6163,7 @@ dependencies = [
  "bald-error",
  "bald-input-types",
  "bald-layout-types",
+ "bald-output-apply-routing",
  "bald-output-apply-types",
  "bald-ppc64-calls",
  "bald-reloc",
@@ -6181,6 +6184,7 @@ dependencies = [
  "bald-error",
  "bald-input-types",
  "bald-layout-types",
+ "bald-output-apply-routing",
  "bald-output-apply-types",
  "bald-output-apply-util",
  "bald-ragged-table",
@@ -6208,6 +6212,7 @@ dependencies = [
  "bald-output-apply-types",
  "bald-reloc",
  "bald-resolve-types",
+ "bald-symbol-pattern",
 ]
 
 [[package]]
@@ -6248,6 +6253,7 @@ dependencies = [
  "bald-error",
  "bald-input-types",
  "bald-layout-types",
+ "bald-output-apply-routing",
  "bald-output-apply-types",
  "bald-output-apply-util",
  "bald-reloc",

@@ -33,7 +33,7 @@ impl Plan {
     ) -> Option<Self> {
         let session = Session::open_derived(cache, "elf-gc")?;
         let mut key = Key::default();
-        key.bytes(b"elf-gc-closure-v5");
+        key.bytes(b"elf-gc-closure-v6");
         key.word(args_identity(cache)?.args_hash());
         let mut recorded = cache.recorded_inputs();
         recorded.sort_by(|a, b| a.path.cmp(&b.path).then_with(|| a.data.cmp(b.data)));
@@ -98,6 +98,11 @@ impl Plan {
             }
             for section in file.sections {
                 key.bytes(file.section_name(section));
+            }
+            // Group membership is a GC edge too. Header geometry and the
+            // relocation graph can stay identical while these edges change.
+            for group in file.comdat_groups {
+                key.bytes(bytemuck::cast_slice(group.members));
             }
             // This current precompute is already available before resolution.
             // Prove exactly its graph, FDE skeleton and merge-root outputs,

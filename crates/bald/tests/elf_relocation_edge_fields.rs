@@ -1,0 +1,149 @@
+#![cfg(target_os = "linux")]
+use bald_test_support_base::bald_executable;
+use bald_test_support_base::elf_core::TestDir;
+use bald_test_support_base::elf_tools::{
+    available, clang_object, read_at_va, readelf_stdout, sym_addr,
+};
+use std::path::Path;
+use std::process::{Command, Output};
+
+fn ready() -> bool {
+    if available("clang") {
+        true
+    } else {
+        eprintln!("skipping: clang required for cross ELF relocation tests");
+        false
+    }
+}
+fn link(image: &Path, objects: &[&Path], flags: &[&str]) -> Output {
+    Command::new(bald_executable())
+        .env("BALD_CACHE", "off")
+        .args(["--no-fork", "--threads=1"])
+        .args(flags)
+        .args(objects)
+        .arg("-o")
+        .arg(image)
+        .output()
+        .unwrap()
+}
+fn success(out: Output) {
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+#[test]
+fn arm_narrow_absolute_fields_use_elf32_arithmetic() {
+    if !ready() {
+        return;
+    }
+    let t = TestDir::new();
+    for (target, big) in [("arm-linux-gnueabi", false), ("armeb-linux-gnueabi", true)] {
+        let provider = clang_object(
+            &t.path("provider.s"),
+            ".globl value\n.set value,-2\n",
+            &["-target", target],
+        );
+        let object = clang_object(
+            &t.path("input.s"),
+            ".text\n.globl _start\n_start: bx lr\n.data\n.globl field\nfield: .short value\n.byte value\n",
+            &["-target", target],
+        );
+        let image = t.path("image");
+        let flags = if big { &["--be8"][..] } else { &[][..] };
+        success(link(&image, &[&object, &provider], flags));
+        assert_eq!(
+            read_at_va(&image, sym_addr(&image, "field"), 3),
+            if big {
+                [0xff, 0xfe, 0xfe]
+            } else {
+                [0xfe, 0xff, 0xfe]
+            }
+        );
+        for value in [-129i64, 256] {
+            let provider = clang_object(
+                &t.path("provider.s"),
+                &format!(".globl value\n.set value,{value}\n"),
+                &["-target", target],
+            );
+            let out = link(&image, &[&object, &provider], flags);
+            assert!(!out.status.success());
+            assert!(String::from_utf8_lossy(&out.stderr).contains("out of range"));
+        }
+    }
+}
+#[test]
+fn s390x_gotoff_requires_local_binding_and_imports_get_copies() {
+    if !ready() {
+        return;
+    }
+    let t = TestDir::new();
+    let target = &["-target", "s390x-linux-gnu"];
+    let source = ".text\n.globl _start\n_start: br %r14\n.globl _GLOBAL_OFFSET_TABLE_\n.data\n.globl field\nfield: .reloc .,R_390_GOTOFF64,value+5\n.quad 0\n";
+    let object = clang_object(&t.path("input.s"), source, target);
+    let provider = clang_object(
+        &t.path("provider.s"),
+        ".data\n.globl value\n.type value,@object\n.size value,8\nvalue: .quad 42\n",
+        target,
+    );
+    let library = t.path("libvalue.so");
+    success(link(&library, &[&provider], &["-shared"]));
+    let image = t.path("image");
+    let out = link(&image, &[&object, &provider], &["-shared"]);
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("R_390_GOTOFF64"));
+    success(link(&image, &[&object, &library], &[]));
+    let records = readelf_stdout(&["-rW"], &image);
+    assert!(records.contains("R_390_COPY"), "{records}");
+    let field = u64::from_be_bytes(
+        read_at_va(&image, sym_addr(&image, "field"), 8)
+            .try_into()
+            .unwrap(),
+    );
+    assert_eq!(
+        field,
+        sym_addr(&image, "value")
+            .wrapping_add(5)
+            .wrapping_sub(sym_addr(&image, "_GLOBAL_OFFSET_TABLE_"))
+    );
+    let hidden = clang_object(&t.path("hidden.s"), ".hidden value\n", target);
+    success(link(&image, &[&object, &provider, &hidden], &["-shared"]));
+}
+#[test]
+fn ppc64_bounds_follow_the_actual_integer_field_in_both_byte_orders() {
+    if !ready() {
+        return;
+    }
+    let t = TestDir::new();
+    for target in ["powerpc64le-linux-gnu", "powerpc64-linux-gnu"] {
+        for (kind, width) in [
+            ("R_PPC64_ADDR64", 8),
+            ("R_PPC64_REL64", 8),
+            ("R_PPC64_ADDR32", 4),
+            ("R_PPC64_TOC", 8),
+        ] {
+            for offset in [0, 1, 3] {
+                for truncated in [false, true] {
+                    let size = offset + width - usize::from(truncated);
+                    let symbol = if kind == "R_PPC64_TOC" { "" } else { ",_start" };
+                    let source = format!(
+                        ".text\n.globl _start\n_start: .long 0\n.data\n.reloc .+{offset},{kind}{symbol}\n.fill {size},1,0\n"
+                    );
+                    let object = clang_object(&t.path("input.s"), &source, &["-target", target]);
+                    let out = link(&t.path("image"), &[&object], &[]);
+                    let error = String::from_utf8_lossy(&out.stderr);
+                    assert_eq!(
+                        out.status.success(),
+                        !truncated,
+                        "{target}/{kind}/{offset}/{size}: {error}"
+                    );
+                    if truncated {
+                        assert!(error.contains("out-of-bounds offset"), "{error}");
+                        assert!(!error.contains("panicked"), "{error}");
+                    }
+                }
+            }
+        }
+    }
+}

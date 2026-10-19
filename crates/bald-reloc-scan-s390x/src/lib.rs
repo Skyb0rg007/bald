@@ -121,8 +121,13 @@ impl RelocScan for S390x {
             R_390_GOT12 | R_390_GOT16 | R_390_GOT20 | R_390_GOT32 | R_390_GOT64
             | R_390_GOTPLT12 | R_390_GOTPLT16 | R_390_GOTPLT20 | R_390_GOTPLT32
             | R_390_GOTPLT64 | R_390_GOTENT | R_390_GOTPLTENT => out.got_address(s),
-            // Relative to the GOT itself: only its address is needed.
-            R_390_GOTOFF16 | R_390_GOTOFF32 | R_390_GOTOFF64 | R_390_GOTPC | R_390_GOTPCDBL => {}
+            // S+A-GOT needs the same binding as S+A-P: a preemptible
+            // export cannot be baked in, and an executable needs a copy
+            // or canonical PLT address for an import.
+            R_390_GOTOFF16 | R_390_GOTOFF32 | R_390_GOTOFF64 => {
+                out.pc_relative(s, rtype_name)?;
+            }
+            R_390_GOTPC | R_390_GOTPCDBL => {}
             // The slot's absolute address: nothing relocates it.
             R_390_TLS_IE32 | R_390_TLS_IE64 if pic => {
                 return Err(pic_error(

@@ -30,7 +30,9 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         // --unresolved-symbols=report-all with it.
         "-Bgroup" => {
             state.elf_link.z.flags.dt_flags_1 |= bald_elf_types::DF_1_GROUP;
-            state.elf_link.set_unresolved(bald_args_elf::Unresolved::ReportAll);
+            state
+                .elf_link
+                .set_unresolved(bald_args_elf::Unresolved::ReportAll);
         }
         // A linker optimization level. Only branch-to-branch follows it, as
         // lld's does (from -O2); everything else is always at its best.

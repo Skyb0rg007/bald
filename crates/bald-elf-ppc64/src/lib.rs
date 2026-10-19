@@ -666,6 +666,25 @@ pub fn reloc_width(rtype: u32) -> usize {
     }
 }
 
+/// Bounds begin at the field for plain integers (which may be unaligned),
+/// and at the enclosing instruction for its halfwords and TLS markers.
+pub fn relocation_start(rtype: u32, offset: usize) -> usize {
+    if matches!(
+        rtype,
+        bald_elf_ppc64_abi::R_PPC64_ADDR64
+            | bald_elf_ppc64_abi::R_PPC64_TOC
+            | R_PPC64_REL64
+            | R_PPC64_DTPREL64
+            | R_PPC64_TPREL64
+            | R_PPC64_ADDR32
+            | R_PPC64_REL32
+    ) {
+        offset
+    } else {
+        field::insn(offset)
+    }
+}
+
 /// The relocations that only rewrite the 16-bit field at their offset.
 pub fn halfword_field(rtype: u32) -> bool {
     matches!(

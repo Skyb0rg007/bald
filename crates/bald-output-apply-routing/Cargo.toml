@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-symbol-pattern = { path = "../bald-symbol-pattern" }
 anyhow.workspace = true
 bald-elf-arm = { path = "../bald-elf-arm" }
 bald-output-apply-m68k = { path = "../bald-output-apply-m68k" }

@@ -847,16 +847,24 @@ pub fn plan<'link>(
                             {
                                 Some((out_sec, offset)) => Some((
                                     section_symbol(out_sec)?,
-                                    i64::try_from(offset)
-                                        .context("COMDAT survivor offset exceeds i64")?,
+                                    i64::try_from(add_u64(
+                                        offset,
+                                        sym.st_value,
+                                        "COMDAT survivor value",
+                                    )?)
+                                    .context("COMDAT survivor offset exceeds i64")?,
                                 )),
                                 None => None,
                             }
                         } else if let Some(output_section) = tp.out_sec.output_section() {
                             Some((
                                 section_symbol(output_section.get())?,
-                                i64::try_from(tp.offset)
-                                    .context("section-symbol addend exceeds i64")?,
+                                i64::try_from(add_u64(
+                                    tp.offset,
+                                    sym.st_value,
+                                    "section-symbol value",
+                                )?)
+                                .context("section-symbol addend exceeds i64")?,
                             ))
                         } else {
                             Some((0, 0))

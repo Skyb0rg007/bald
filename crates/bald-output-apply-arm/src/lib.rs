@@ -170,7 +170,10 @@ pub fn apply<const BE: bool>(
         // Signed or unsigned, as GNU ld checks them.
         R_ARM_ABS16 | R_ARM_ABS8 => {
             let bits = if rtype == R_ARM_ABS16 { 16 } else { 8 };
-            let v = s + a;
+            // ELF32 symbol values arrive zero-extended. Interpret the
+            // address modulo 2^32 before checking a narrow signed/unsigned
+            // field, just as for i386 and m68k.
+            let v = i64::from((s + a) as i32);
             if !(-(1 << (bits - 1))..1 << bits).contains(&v) {
                 return Err(err("is out of range"));
             }

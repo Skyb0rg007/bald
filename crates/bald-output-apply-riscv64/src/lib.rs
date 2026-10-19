@@ -301,6 +301,13 @@ pub fn apply_section<'link, const BE: bool>(
         if i >= obj.symbols.len() {
             bail!("{}: relocation references bad symbol index {i}", obj.name);
         }
+        if symbol_flags[i] & bald_input_types::symbol_flags::DISCARDED != 0 {
+            return Ok(
+                (bald_output_apply_routing::discarded::value(job, obj, layout, i, 0, addend)?
+                    as i64)
+                    .wrapping_sub(addend),
+            );
+        }
         if addend != 0
             && symbol_flags
                 .get(i)
@@ -364,6 +371,12 @@ pub fn apply_section<'link, const BE: bool>(
 
     // The address of a symbol's GOT slot of a given kind (allocated in scan).
     let slot_of = |sym: u32, kind: fn(GotTarget) -> GotEntry| -> Result<i64> {
+        if symbol_flags
+            .get(sym as usize)
+            .is_some_and(|flags| flags & bald_input_types::symbol_flags::DISCARDED != 0)
+        {
+            bald_output_apply_routing::discarded::value(job, obj, layout, sym as usize, 0, 0)?;
+        }
         let id = InputSymbolId::new(job.section.file(), SymbolId::from_u32(sym));
         Ok(layout.got_slot(obj, resolution, id, kind)? as i64)
     };

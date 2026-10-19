@@ -280,6 +280,9 @@ pub fn build<'link>(inputs: EmitRelocInputs<'_, 'link>) -> Result<EmitRelocOutpu
                                         (
                                             section_sym[tp.out_sec.output_index()],
                                             (tp.offset as i64)
+                                                .wrapping_add(
+                                                    deletions.remap(input, local.st_value) as i64,
+                                                )
                                                 .wrapping_add(addend)
                                                 .wrapping_sub(rela.r_addend),
                                         )

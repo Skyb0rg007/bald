@@ -511,17 +511,9 @@ fn build_object_symbols<'a, 'link, const CURSOR: bool>(
         let global_index = file_globals[global_offset];
         let global = &context.resolution.globals[global_index.index()];
         values[index] = global.value;
-        // Only zero values take the discarded-target arm. Match its original
-        // input-section test, including named globals and extended indices.
+        // A surviving definition at address zero is not a discarded target.
         let discarded = global.value.get() == Some(0)
-            && (object
-                .sym_real_section(index)
-                .and_then(|section| placements[file_index].get(section.index()))
-                .is_some_and(|placement| placement.out_sec == DROPPED)
-                || matches!(
-                    global.def,
-                    bald_resolve_types::Definition::DiscardedCommon { .. }
-                ));
+            && discarded_global(context, object, file_index, index, global.def);
         symbol_flags[index].write(
             (u8::from(
                 symbol_type == STT_SECTION
@@ -553,4 +545,31 @@ fn build_object_symbols<'a, 'link, const CURSOR: bool>(
             &[]
         },
     }
+}
+
+/// The zero-valued global's winning definition determines whether it was
+/// discarded. A lost weak copy may resolve to a live absolute zero elsewhere.
+#[cold]
+fn discarded_global(
+    context: &FileSymbolContext<'_, '_, '_>,
+    object: FileRef<'_>,
+    file_index: usize,
+    symbol: usize,
+    definition: bald_resolve_types::Definition,
+) -> bool {
+    use bald_resolve_types::Definition;
+    let (object, file, symbol) = match definition {
+        Definition::DiscardedCommon { .. } => return true,
+        Definition::Section(target) => (
+            context.files[target.file.index()],
+            target.file.index(),
+            target.sym.index(),
+        ),
+        Definition::WeakUndef | Definition::DeferredUndef => (object, file_index, symbol),
+        _ => return false,
+    };
+    object
+        .sym_real_section(symbol)
+        .and_then(|section| context.layout.sections.placements[file].get(section.index()))
+        .is_some_and(|placement| placement.out_sec == DROPPED)
 }

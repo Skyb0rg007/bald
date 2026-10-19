@@ -179,7 +179,10 @@ fn print_memory_usage(regions: &[MemoryRegionUsage], requested: bool) {
         let pct = if region.length == 0 {
             String::new()
         } else {
-            format!(" {:>9.2}%", region.used as f64 * 100.0 / region.length as f64)
+            format!(
+                " {:>9.2}%",
+                region.used as f64 * 100.0 / region.length as f64
+            )
         };
         println!(
             "{:>17} {:>13} {:>12}{pct}",

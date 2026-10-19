@@ -200,11 +200,23 @@ impl Section<'_, '_> {
     /// S + A, with a section symbol in a merged section mapped through the
     /// fragment its addend selects.
     fn value_of(&self, rela: &Rela, sym: usize) -> Result<i64> {
+        use bald_input_types::symbol_flags::{DISCARDED, MERGE};
         let file = self.job.section.file().index();
-        if self.layout.symbol_flags[file]
+        let flags = self.layout.symbol_flags[file]
             .get(sym)
-            .is_some_and(|flags| flags & bald_input_types::symbol_flags::MERGE != 0)
-        {
+            .copied()
+            .unwrap_or(0);
+        if flags & (DISCARDED | MERGE) != 0 {
+            if flags & DISCARDED != 0 {
+                return Ok(bald_output_apply_routing::discarded::value(
+                    self.job,
+                    self.obj,
+                    self.layout,
+                    sym,
+                    rela.r_offset,
+                    rela.r_addend,
+                )? as i64);
+            }
             let shndx = SectionId::from_u32(self.obj.sym_shndx(sym));
             let placement = &self.layout.placements[file][shndx.index()];
             let map = &self.layout.merge[placement.merge_map().index()];
@@ -229,6 +241,19 @@ impl Section<'_, '_> {
 
     /// The address of this symbol's GOT slot of the given kind.
     fn slot(&self, sym: usize, kind: fn(GotTarget) -> GotEntry) -> Result<i64> {
+        if self.layout.symbol_flags[self.job.section.file().index()][sym]
+            & bald_input_types::symbol_flags::DISCARDED
+            != 0
+        {
+            bald_output_apply_routing::discarded::value(
+                self.job,
+                self.obj,
+                self.layout,
+                sym,
+                0,
+                0,
+            )?;
+        }
         let target = got_target(
             self.obj,
             self.resolution,
@@ -305,12 +330,12 @@ fn apply_in<'link, A: Abi>(
         let off = rela.r_offset as usize;
         // Markers at an odd offset name the instruction a byte before them.
         let insn = marker_insn(rela.r_offset) as usize;
-        // A plain 16-bit field touches its halfword alone, which may be
-        // data (`.short sym`) at the end of a section rather than half an
-        // instruction: asked only when the instruction is out of bounds.
-        if insn
-            .checked_add(reloc_width(rtype))
-            .is_none_or(|end| end > dst.len())
+        // The widest field is eight bytes; only a tail needs precise bounds.
+        // Plain halfwords can end a section without a whole instruction.
+        if dst.len() < off.saturating_add(8)
+            && bald_elf_ppc64::relocation_start(rtype, off)
+                .checked_add(reloc_width(rtype))
+                .is_none_or(|end| end > dst.len())
             && !(halfword_field(rtype) && off.checked_add(2).is_some_and(|end| end <= dst.len()))
         {
             return Err(s.err(rtype, sym, "has out-of-bounds offset"));

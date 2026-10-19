@@ -237,7 +237,10 @@ pub fn allocate(
                     &mini.objects,
                     def,
                 );
-                (target, !matches!(def, bald_macho_core::Def::Absolute { .. }))
+                (
+                    target,
+                    !matches!(def, bald_macho_core::Def::Absolute { .. }),
+                )
             }
         };
         added.push(NewSlots {
