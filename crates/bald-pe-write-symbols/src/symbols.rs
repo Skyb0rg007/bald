@@ -7,7 +7,7 @@ use bald_arithmetic::align_up_pow2 as align_up;
 use bald_coff::CoffObject;
 use bald_coff_archive::ShortImport;
 use bald_coff_types::{
-    IMAGE_SCN_CNT_INITIALIZED_DATA, IMAGE_SCN_CNT_UNINITIALIZED_DATA, IMAGE_SCN_MEM_READ,
+    IMAGE_SCN_CNT_CODE, IMAGE_SCN_CNT_INITIALIZED_DATA, IMAGE_SCN_CNT_UNINITIALIZED_DATA, IMAGE_SCN_MEM_READ,
     IMAGE_SCN_MEM_WRITE, IMAGE_SYM_CLASS_EXTERNAL, IMAGE_SYM_UNDEFINED, SymbolId,
 };
 use bald_pe_section_plan::SectionPlan;
@@ -44,10 +44,13 @@ pub struct OneHop<'r> {
 
 /// `one_hop`: apply `/ALTERNATENAME` as lld-link does (see
 /// [`one_hop_alternate_names`]) rather than following every chain.
+/// `lld_link`: align commons as lld-link and link.exe do (up to 32 bytes)
+/// rather than as GNU ld does (up to 16).
 pub fn plan<'a>(
     objects: &'a [CoffObject<'a>],
     sections: &mut SectionPlan<'a>,
     one_hop: Option<OneHop<'_>>,
+    lld_link: bool,
 ) -> Result<SymbolPlan<'a>> {
     let (mut defined, references_ctor_list, references_dtor_list, absolute_names) =
         collect_definitions(objects, &sections.placements);
@@ -77,7 +80,7 @@ pub fn plan<'a>(
         .then(|| synthesize_runtime_list(sections, &mut defined, b".dtors", dtor, width))
         .flatten();
     let (common_place, common_out, common_spans) =
-        allocate_commons(objects, sections, &mut defined)?;
+        allocate_commons(objects, sections, &mut defined, if lld_link { 32 } else { 16 })?;
     if let Some(one_hop) = one_hop {
         one_hop_alternate_names(
             objects,
@@ -434,8 +437,9 @@ fn allocate_commons<'a>(
     objects: &'a [CoffObject<'a>],
     sections: &mut SectionPlan<'a>,
     defined: &mut NameMap<'a, ()>,
+    max_align: u64,
 ) -> Result<CommonLayout<'a>> {
-    let mut commons = collect_commons(objects, defined);
+    let mut commons = collect_commons(objects, defined, max_align);
     if commons.is_empty() {
         return Ok((FxHashMap::default(), None, Vec::new()));
     }
@@ -454,7 +458,11 @@ fn allocate_commons<'a>(
         false,
     );
     let output = &mut sections.outsecs[index.index()];
-    output.chars |= IMAGE_SCN_CNT_UNINITIALIZED_DATA;
+    // `/MERGE:.bss=.data` points `.bss` at an initialized section: the
+    // commons are zeros in its raw data there, and it stays initialized.
+    if output.chars & (IMAGE_SCN_CNT_INITIALIZED_DATA | IMAGE_SCN_CNT_CODE) == 0 {
+        output.chars |= IMAGE_SCN_CNT_UNINITIALIZED_DATA;
+    }
     let mut placements = FxHashMap::default();
     let mut spans = Vec::with_capacity(commons.len());
     for &(name, size, align) in &commons {
@@ -527,9 +535,12 @@ fn output_section(
     index
 }
 
+/// Each common's size and natural alignment, the latter capped at
+/// `max_align`.
 fn collect_commons<'a>(
     objects: &'a [CoffObject<'a>],
     defined: &NameMap<'a, ()>,
+    max_align: u64,
 ) -> Vec<(&'a [u8], u64, u64)> {
     let mut commons: Vec<(&[u8], u64, u64)> = Vec::new();
     let mut indices: FxHashMap<&[u8], usize> = FxHashMap::default();
@@ -543,7 +554,7 @@ fn collect_commons<'a>(
                 continue;
             }
             let size = size as u64;
-            let align = size.next_power_of_two().clamp(1, 16);
+            let align = size.next_power_of_two().clamp(1, max_align);
             match indices.get(name) {
                 Some(&index) => {
                     commons[index].1 = commons[index].1.max(size);

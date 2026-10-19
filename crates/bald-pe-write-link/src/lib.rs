@@ -261,6 +261,7 @@ fn link_output<'a>(
     phase("pe-symbols");
     let mut file = image::build(&prepared, &image_layout)?;
     bald_pe_directory_merge::zero_storage(&mut file, objects, &prepared)?;
+    bald_pe_write_prepare::zero_code_storage(&mut file, objects, &prepared)?;
     let mut section_numbers = layout::section_numbers(&prepared)?;
     phase("pe-image-copy");
 

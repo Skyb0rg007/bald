@@ -301,6 +301,14 @@ fn write_headers_inner(file: &mut [u8], inputs: &HeaderInputs<'_>) -> Diagnostic
     } else {
         file[0] = b'M';
         file[1] = b'Z';
+        // As lld-link: the DOS program's size (last-page bytes and pages),
+        // its 4-paragraph header and relocation table offset, so DOS loads
+        // the stub's code at CS:0 rather than running the header.
+        let dos_size = 64 + DOS_STUB.len();
+        put16(file, 2, (dos_size % 512) as u16);
+        put16(file, 4, dos_size.div_ceil(512) as u16);
+        put16(file, 8, 4);
+        put16(file, 0x18, 64);
         file[64..64 + DOS_STUB.len()].copy_from_slice(DOS_STUB);
     }
     put32(file, 0x3C, pe_offset);
@@ -580,7 +588,10 @@ fn section_flags(os: &OutSec) -> u32 {
 
 /// Canonical PE header flags for accumulated contribution content/permissions.
 pub fn section_characteristics(chars: u32) -> u32 {
-    let mut f = chars & 0xFF00_0000; // MEM_* perms
+    // MEM_* perms. Bit 24 is IMAGE_SCN_LNK_NRELOC_OVFL, an object's
+    // extended-relocation marker: in an image header it would make readers
+    // take a relocation count from offset 0 (lld-link masks it too).
+    let mut f = chars & 0xFE00_0000;
     let code = chars & IMAGE_SCN_CNT_CODE;
     f |= code;
     if chars & IMAGE_SCN_CNT_UNINITIALIZED_DATA != 0 {

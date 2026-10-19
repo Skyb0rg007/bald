@@ -130,6 +130,8 @@ pub fn plan_with_security_timed<'a>(
         slotted,
     )?;
     if discovery.warn_multiple {
+        // Ahead of what placement reported (`/MERGE` conflicts).
+        warnings.append(&mut plan.warnings);
         plan.warnings = warnings;
     }
     Ok(plan)

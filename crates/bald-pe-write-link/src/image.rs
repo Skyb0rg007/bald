@@ -73,6 +73,12 @@ fn write_debug_directory(file: &mut [u8], prepared: &Prepared<'_>) -> Result<()>
         .file_off
         .checked_add(debug.directory_off)
         .context("PE debug-directory file offset overflows u64")?;
+    // A code section merged over them was trap-filled: zero what the debug
+    // data leaves zero (reserved fields, the path's NUL, a zeroed record).
+    let end = (debug.cet_off).map_or(debug.record_off + u64::from(debug.record_size), |at| at + 4);
+    let span = usize::try_from(end - debug.directory_off)?;
+    let zeroed = output_range(file.len(), directory_offset, span, "debug directory")?;
+    file[zeroed].fill(0);
     if let Some(cet) = debug.cet_off {
         let directory = directory_offset + if debug.record_size == 0 { 0 } else { 28 };
         let directory = output_range(

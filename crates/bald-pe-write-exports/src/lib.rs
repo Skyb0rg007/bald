@@ -354,7 +354,10 @@ fn add_all_symbols(
             }
             // i386 exports the C name, under the C name's exclusions too.
             let c_name = c_name(symbol_name, i386);
-            if i386 && !filter.allows(&object.name, undecorated(c_name)) {
+            if i386
+                && (!filter.allows(&object.name, c_name)
+                    || !filter.allows(&object.name, undecorated(c_name)))
+            {
                 continue;
             }
             let target = String::from_utf8_lossy(symbol_name).into_owned();

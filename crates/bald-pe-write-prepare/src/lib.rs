@@ -187,6 +187,20 @@ pub fn prepare_timed<'a>(
     // including decorated names that resolve through weak/alternate aliases.
     let export_requests =
         bald_pe_write_exports::collect(objects, source_imports, opts.exports, i386)?;
+    // lld-link takes an i386 `/ORDER` file's undecorated names as C names.
+    let mingw = opts.exports.stdcall.mingw;
+    let order: Vec<String> = (opts.call_graph.order.iter())
+        .map(
+            |name| match bald_pe_write_types::lld_decorated(name.as_bytes(), mingw) {
+                false if i386 => format!("_{name}"),
+                _ => name.clone(),
+            },
+        )
+        .collect();
+    let call_graph = bald_pe_section_plan::CallGraphOptions {
+        order: &order,
+        ..opts.call_graph
+    };
     let mut sections = plan_sections(
         objects,
         opts.gc_entry.map(|entry| GcOptions {
@@ -205,7 +219,7 @@ pub fn prepare_timed<'a>(
         },
         opts.discovery,
         opts.slotted,
-        opts.call_graph,
+        call_graph,
         phase,
     )?;
     phase("pe-section-layout");
@@ -218,7 +232,7 @@ pub fn prepare_timed<'a>(
         roots: &roots,
         imports: source_imports,
     });
-    let mut symbols = symbols::plan(objects, &mut sections, one_hop)?;
+    let mut symbols = symbols::plan(objects, &mut sections, one_hop, opts.exports.stdcall.msvc)?;
     if let Some(warn) = opts.duplicate_weak {
         let duplicates = symbols::duplicate_weak_definitions(objects, &symbols.defined);
         if let Some(first) = duplicates.first().filter(|_| !warn) {
@@ -417,4 +431,41 @@ pub fn reserve_rdata(prepared: &mut Prepared<'_>, size: u64) -> Result<(OutputSe
     section.align = section.align.max(4);
     section.has_raw = true;
     Ok((index, offset))
+}
+
+/// Zero the uninitialized storage that `/MERGE` put into a code section
+/// (`/MERGE:.bss=.text`), which the image's trap fill would otherwise
+/// leave reading as padding: as lld-link, only gaps get the fill.
+pub fn zero_code_storage(
+    file: &mut [u8],
+    objects: &[CoffObject<'_>],
+    prepared: &Prepared<'_>,
+) -> Result<()> {
+    use bald_coff_types::{IMAGE_SCN_CNT_CODE, IMAGE_SCN_CNT_UNINITIALIZED_DATA};
+    let code = |out: OutputSectionId| {
+        let section = &prepared.outsecs[out.index()];
+        (section.has_raw && section.chars & IMAGE_SCN_CNT_CODE != 0).then_some(section.file_off)
+    };
+    let mut ranges = Vec::new();
+    for (object, placements) in objects.iter().zip(&prepared.placements) {
+        for (header, placement) in object.sections.iter().zip(placements) {
+            if !placement.dropped
+                && header.characteristics & IMAGE_SCN_CNT_UNINITIALIZED_DATA != 0
+                && let Some(start) = code(placement.out)
+            {
+                let size = header.size_of_raw_data.max(header.virtual_size);
+                ranges.push((start + placement.off, u64::from(size)));
+            }
+        }
+    }
+    if let Some(start) = prepared.common_out.and_then(code) {
+        let spans = prepared.common_spans.iter();
+        ranges.extend(spans.map(|&(offset, size)| (start + offset, size)));
+    }
+    for (offset, size) in ranges {
+        let size = usize::try_from(size)?;
+        let range = bald_pe_write_plan::output_range(file.len(), offset, size, "code zero fill")?;
+        file[range].fill(0);
+    }
+    Ok(())
 }

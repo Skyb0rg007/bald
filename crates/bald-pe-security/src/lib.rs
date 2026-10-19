@@ -1,7 +1,7 @@
 //! Control-flow guard tables: reserve space before layout, resolve RVAs afterwards.
 use anyhow::{Context, Result, ensure};
 use bald_coff::CoffObject;
-use bald_coff_types::{IMAGE_SCN_MEM_EXECUTE, SymbolId};
+use bald_coff_types::{IMAGE_REL_I386_REL32, IMAGE_SCN_MEM_EXECUTE, SymbolId};
 use bald_pe_comdat::{Comdat, comdat_info};
 use bald_pe_image_layout::symbols::{ImportAddresses, Symbols};
 use bald_pe_incr_synthetic::{COUNT_NAMES, FLAGS_NAME, FLAGS_OWNED, Guard, TABLE_NAMES, mangle};
@@ -140,6 +140,12 @@ pub fn reserve(
                     }
                 } else if !cf && !prepared.placements[oi][si].dropped {
                     for reloc in object.relocs(si) {
+                        // As lld-link: an x86 REL32 is a direct call or
+                        // jump, not an address taken (on AMD64 it also
+                        // forms addresses, so it counts there).
+                        if prepared.i386 && reloc.rtype == IMAGE_REL_I386_REL32 {
+                            continue;
+                        }
                         entries[0].push(Target::Input(oi, reloc.symbol, false));
                     }
                 }

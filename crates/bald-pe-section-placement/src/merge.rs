@@ -35,12 +35,15 @@ pub(super) fn apply<'a>(objects: &'a [CoffObject<'a>], plan: &mut SectionPlan<'a
                 !matches!(from, b".rsrc" | b".reloc") && !matches!(to, b".rsrc" | b".reloc"),
                 "/MERGE cannot merge .rsrc or .reloc with any section"
             );
-            if let Some(previous) = rules.insert(from, to) {
-                ensure!(
-                    previous == to,
-                    "conflicting /MERGE destinations for `{}`",
-                    String::from_utf8_lossy(from)
-                );
+            // As lld-link: the first destination stays, and another warns.
+            let previous = *rules.entry(from).or_insert(to);
+            if previous != to {
+                plan.warnings.push(format!(
+                    "{}={}: already merged into {}",
+                    String::from_utf8_lossy(from),
+                    String::from_utf8_lossy(to),
+                    String::from_utf8_lossy(previous)
+                ));
             }
         }
     }

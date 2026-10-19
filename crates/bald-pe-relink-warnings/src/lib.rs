@@ -51,14 +51,14 @@ fn local_import(warning: &str) -> Option<(&str, &str, &str)> {
     Some((file, symbol, definer))
 }
 
-/// Whether an input's bytes, an object, have an external symbol `symbol`,
-/// defined or not.
-fn has_symbol(name: &str, bytes: &[u8], symbol: &str, defined: bool) -> bool {
+/// Whether an input's bytes, an object, have an external symbol, defined
+/// or not, whose name `matches`.
+fn has_symbol(name: &str, bytes: &[u8], matches: impl Fn(&[u8]) -> bool, defined: bool) -> bool {
     bald_coff::CoffObject::parse(name, bytes).is_ok_and(|object| {
         object.symbols.iter().any(|s| {
             s.storage_class == IMAGE_SYM_CLASS_EXTERNAL
                 && (s.section_number > 0) == defined
-                && object.symbol_name(s) == symbol.as_bytes()
+                && matches(object.symbol_name(s))
         })
     })
 }
@@ -97,14 +97,21 @@ pub fn replay<'d>(
             return Err(refused());
         }
         let defines = match bytes(definer) {
-            Some(data) => has_symbol(definer, data, symbol, true),
+            Some(data) => has_symbol(definer, data, |name| name == symbol.as_bytes(), true),
             None => !removed.contains(&definer),
         };
         if !defines {
             return Err(refused());
         }
+        let slot = format!("__imp_{symbol}");
         let imports = match bytes(file) {
-            Some(data) => has_symbol(file, data, &format!("__imp_{symbol}"), false),
+            Some(data) if has_symbol(file, data, |name| name == slot.as_bytes(), false) => true,
+            // The warning names an alias's target, which the object may
+            // import by the alias's name: only a full link tells.
+            Some(data) if has_symbol(file, data, |name| name.starts_with(b"__imp_"), false) => {
+                return Err(refused());
+            }
+            Some(_) => false,
             None => !removed.contains(&file),
         };
         if imports {
