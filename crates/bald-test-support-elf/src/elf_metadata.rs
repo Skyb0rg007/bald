@@ -122,8 +122,9 @@ pub fn comparable_program_headers(text: &str) -> impl Iterator<Item = Vec<&str>>
             && fields.len() >= 8
             && fields[1].starts_with("0x")
             && fields[0] != "LOAD"
-            && !fields[0].starts_with("RISCV"))
-        .then_some(fields)
+            && !fields[0].starts_with("RISCV")
+            && fields[0] != "ATTRIBUTES")
+            .then_some(fields)
     })
 }
 

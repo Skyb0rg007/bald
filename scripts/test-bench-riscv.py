@@ -49,7 +49,7 @@ class ScorecardTests(unittest.TestCase):
                 '--arms', str(arms), '--directory', str(root/'campaign'), '--threads', '1']))
             stack.enter_context(patch('sys.stdout', io.StringIO()))
             stack.enter_context(patch.object(Path, 'read_text', read))
-            stack.enter_context(patch.object(MODULE.os, 'sched_getaffinity', return_value={0}))
+            stack.enter_context(patch.object(MODULE.os, 'sched_getaffinity', return_value={0}, create=True))
             stack.enter_context(patch.object(MODULE.shutil, 'which', return_value='/tool'))
             stack.enter_context(patch.object(MODULE.bench_manifest, 'linux_host_controls', return_value={}))
             stack.enter_context(patch.object(MODULE.bench_manifest, 'file_identities', return_value={}))

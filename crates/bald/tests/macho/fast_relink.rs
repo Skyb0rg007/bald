@@ -615,10 +615,15 @@ fn incremental_edits_patch(chained: bool) {
         "main.c",
         &MAIN.replace("#include <stdio.h>", "int printf(const char *, ...);"),
     );
-    let scale_o = p.object("scale.c", &scale(1));
+    // LLVM 23 aligns the edited conditional's text to 64 bytes. Reserve that
+    // alignment initially so this fixture exercises growth within a stable base.
+    let scale_o = p.object(
+        "scale.c",
+        &format!("__attribute__((aligned(64))) {}", scale(1)),
+    );
     let lib = p.archive("liboffset.a", &[&p.object("offset.c", &offset(2))]);
     let check = |stats: &str, out: &Path, expect: &str, patch: bool| {
-        assert_eq!(patched(stats), patch, "{stats}");
+        assert_eq!(patched(stats), patch, "{expect}: {stats}");
         if can_execute_macho() {
             assert_eq!(String::from_utf8_lossy(&run(out).stdout), expect, "{stats}");
         }
@@ -1658,7 +1663,9 @@ fn incremental_patches_name_new_imports_and_drop_unused_ones_in_full() {
     let (_, stats) = link_incremental(&p, &[&main, &p.object("a.c", plain)], false);
     assert!(!patched(&stats), "{stats}");
     p.settle();
-    let pointer = "int puts(const char *);\nint (*volatile put)(const char *) = puts;\n\
+    // This checks import changes, independently of classic weak-bind export
+    // notifications required by SDKs that provide weak definitions.
+    let pointer = "int puts(const char *);\n__attribute__((visibility(\"hidden\"))) int (*volatile put)(const char *) = puts;\n\
                    int f(int x) { return x + (put != 0); }\n";
     let (out, stats) = link_incremental(&p, &[&main, &p.object("a.c", pointer)], false);
     assert!(patched(&stats), "{stats}");
@@ -1693,7 +1700,11 @@ fn incremental_readded_got_data_patch(chained: bool) {
     let source = |on: bool| {
         let s = format!(
             "int d = 7;\n__attribute__((noinline)) int g(int x) {{ return x * 3 + d; }}\n{}",
-            if on { "int (*fp)(int) = g;\n" } else { "" }
+            if on {
+                "__attribute__((visibility(\"hidden\"))) int (*fp)(int) = g;\n"
+            } else {
+                ""
+            }
         );
         let m = format!(
             "int printf(const char *, ...);\nint g(int);\n{}\

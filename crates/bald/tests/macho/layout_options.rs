@@ -350,7 +350,7 @@ fn dylib_versions_are_recorded_and_validated() {
 }
 
 /// Mach-O flags beginning with `-m` are not ELF `-m<emulation>` flags, and
-/// unimplemented ones reach their own error.
+/// invalid values reach their own error.
 #[test]
 fn macho_flags_starting_with_m_are_not_read_as_emulations() {
     let Some(sdk) = native_sdk() else {
@@ -369,20 +369,27 @@ fn macho_flags_starting_with_m_are_not_read_as_emulations() {
         assert_eq!(exit_code(&exe), Some(42), "{extra:?} changed the output");
     }
 
-    let (_, out) = t.link_to(
+    let exe = t.link_to_ok(
         "max-common-align.out",
         &[&o],
-        &["-max_default_common_align", "8"],
+        &sdk.with(&["-max_default_common_align", "8"]),
+    );
+    assert_eq!(exit_code(&exe), Some(42));
+    let (_, out) = t.link_to(
+        "bad-common-align.out",
+        &[&o],
+        &sdk.with(&["-max_default_common_align", "bad!"]),
     );
     assert!(
         !out.status.success(),
-        "an unimplemented alignment cap was ignored"
+        "an invalid alignment cap was accepted"
     );
     let error = String::from_utf8_lossy(&out.stderr);
     assert!(
-        error.contains("-max_default_common_align is not implemented")
+        error.contains("-max_default_common_align")
+            && error.contains("expected a hexadecimal number")
             && !error.contains("unsupported emulation"),
-        "the Mach-O option was misclassified:\n{error}"
+        "{error}"
     );
 }
 

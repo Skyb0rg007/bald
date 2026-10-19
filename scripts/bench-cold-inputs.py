@@ -46,12 +46,14 @@ DEFAULT_WORKLOADS = ("clang-debug", "firefox-release", "chrome-release-x86_64")
 # files. A cold timing with most of its input still cached is a warm timing.
 MAX_RESIDENT_FRACTION = 0.05
 
-_libc = ctypes.CDLL("libc.so.6", use_errno=True)
-_libc.mmap.restype = ctypes.c_void_p
-_libc.mmap.argtypes = [ctypes.c_void_p, ctypes.c_size_t, ctypes.c_int,
-                       ctypes.c_int, ctypes.c_int, ctypes.c_long]
-_libc.munmap.argtypes = [ctypes.c_void_p, ctypes.c_size_t]
-_libc.mincore.argtypes = [ctypes.c_void_p, ctypes.c_size_t, ctypes.c_char_p]
+_libc = None
+if sys.platform.startswith("linux"):
+    _libc = ctypes.CDLL("libc.so.6", use_errno=True)
+    _libc.mmap.restype = ctypes.c_void_p
+    _libc.mmap.argtypes = [ctypes.c_void_p, ctypes.c_size_t, ctypes.c_int,
+                           ctypes.c_int, ctypes.c_int, ctypes.c_long]
+    _libc.munmap.argtypes = [ctypes.c_void_p, ctypes.c_size_t]
+    _libc.mincore.argtypes = [ctypes.c_void_p, ctypes.c_size_t, ctypes.c_char_p]
 PAGE = os.sysconf("SC_PAGE_SIZE")
 
 
@@ -138,6 +140,9 @@ def parse_args() -> argparse.Namespace:
 
 def main() -> int:
     args = parse_args()
+    if not sys.platform.startswith("linux"):
+        print("cold-inputs: Linux page-cache controls are required", file=sys.stderr)
+        return 2
     output_root = args.output_root.resolve()
     output_root.mkdir(parents=True, exist_ok=True)
     fs = filesystem(output_root)

@@ -17,6 +17,9 @@ pub fn output_ok(command: &mut Command, what: &str) -> Output {
 /// Can this host assemble (and run) the x86-64 Linux ELF these tests are
 /// built from? Callers skip visibly ("skipping:") when it cannot.
 pub fn elf_x86_64_host() -> bool {
+    if !cfg!(all(target_os = "linux", target_arch = "x86_64")) {
+        return false;
+    }
     static OK: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *OK.get_or_init(|| {
         let Ok(d) = tempfile::tempdir() else {

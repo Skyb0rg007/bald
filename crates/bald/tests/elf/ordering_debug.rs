@@ -1773,22 +1773,35 @@ fn clang_dwarf5_indexes_follow_big_endian_indexed_addresses_and_range_lists() {
                 "clang DWARF verification",
             );
         }
-        let ours = readelf_stdout(&["--debug-dump=gdb_index"], &executable);
-        let theirs = readelf_stdout(&["--debug-dump=gdb_index"], &reference);
-        for name in ["one:", "spare:", "main:"] {
+        let dump = |image: &Path| {
+            let output = output_ok(
+                Command::new("llvm-dwarfdump").arg("--gdb-index").arg(image),
+                "dump GDB index",
+            );
+            String::from_utf8(output.stdout).unwrap()
+        };
+        let ours = dump(&executable);
+        let theirs = dump(&reference);
+        for name in [
+            "String name: one,",
+            "String name: spare,",
+            "String name: main,",
+        ] {
             assert!(
                 ours.contains(name) && theirs.contains(name),
                 "{target}: {ours}\n{theirs}"
             );
         }
         let unit_table = |dump: &str| {
-            dump.split("CU table:")
+            dump.split("CU list offset =")
                 .nth(1)
                 .unwrap()
-                .split("TU table:")
+                .split("Types CU list offset =")
                 .next()
                 .unwrap()
-                .split_whitespace()
+                .lines()
+                .skip(1)
+                .flat_map(str::split_whitespace)
                 .collect::<Vec<_>>()
                 .join(" ")
         };

@@ -341,7 +341,7 @@ fn operator_new_replacement_serves_the_library_too() {
         return;
     };
     let t = Md::new();
-    let o = t.cc(
+    let o = t.cc_with(
         "new.cpp",
         "#include <cstdlib>\n#include <new>\n#include <sstream>\n\
          static int count;\n\
@@ -350,6 +350,7 @@ fn operator_new_replacement_serves_the_library_too() {
          int main(){ std::ostringstream s;\n\
            for (int i = 0; i < 100; ++i) s << \"long enough to allocate \" << i;\n\
            return count > 0 ? 7 : 1; }",
+        &["-isysroot", &sdk.path],
     );
     let exe = t.link_ok(&[&o], &sdk.with(&["-lc++"]));
     assert!(

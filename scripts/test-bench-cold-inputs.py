@@ -20,6 +20,7 @@ cold = load_script("bench-cold-inputs.py")
 
 
 class ColdInputs(unittest.TestCase):
+    @unittest.skipUnless(sys.platform.startswith("linux"), "requires Linux page-cache eviction")
     def test_eviction_empties_the_page_cache(self):
         with tempfile.TemporaryDirectory(dir=Path(__file__).parent) as directory:
             if cold.filesystem(Path(directory)) == "tmpfs":

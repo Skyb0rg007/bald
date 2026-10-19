@@ -333,15 +333,27 @@ fn check_without_host_llvm(target: &Path, extra: Option<&Path>, cxx: Option<&Pat
 #[test]
 fn cargo_builds_without_a_usable_sdk_unless_one_is_named() {
     let directory = TempDir::new().unwrap();
-    let output = check_without_host_llvm(directory.path(), None, None);
-    assert!(output.status.success(), "{output:?}");
-    let warnings = String::from_utf8_lossy(&output.stderr);
-    for text in [
-        "no LLVM development SDK found",
-        "without an embedded LTO helper",
-        "bald-lto-build",
-    ] {
-        assert!(warnings.contains(text), "missing {text}: {warnings}");
+    // PATH isolation cannot hide Homebrew's absolute fallback locations.
+    // The empty candidate search is tested independently in sdk's unit tests.
+    if [
+        "/opt/homebrew/opt/llvm/bin/llvm-config",
+        "/usr/local/opt/llvm/bin/llvm-config",
+    ]
+    .iter()
+    .any(|path| Path::new(path).is_file())
+    {
+        eprintln!("skipping: no-SDK Cargo fixture; absolute Homebrew SDK is installed");
+    } else {
+        let output = check_without_host_llvm(directory.path(), None, None);
+        assert!(output.status.success(), "{output:?}");
+        let warnings = String::from_utf8_lossy(&output.stderr);
+        for text in [
+            "no LLVM development SDK found",
+            "without an embedded LTO helper",
+            "bald-lto-build",
+        ] {
+            assert!(warnings.contains(text), "missing {text}: {warnings}");
+        }
     }
 
     // An SDK on PATH whose helper cannot be built: a static LLVM.

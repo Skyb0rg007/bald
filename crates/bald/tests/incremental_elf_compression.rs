@@ -47,7 +47,7 @@ fn compression(triple: &str) {
                     args.push("-r");
                 }
                 let log = link(dir, &args, false);
-                let sections = Command::new("readelf")
+                let sections = Command::new(bald_test_support_base::elf_tools::readelf())
                     .current_dir(dir)
                     .args(["-SW", "out"])
                     .output()
@@ -248,7 +248,7 @@ fn compressed_debug_observes_symbol_size_only_edits_in_another_object() {
                 );
                 link(dir, &args, false);
                 fresh_equal(dir, &args);
-                let dump = Command::new("readelf")
+                let dump = Command::new(bald_test_support_base::elf_tools::readelf())
                     .current_dir(dir)
                     .args(["-z", "-x", ".debug_blob", "out"])
                     .output()

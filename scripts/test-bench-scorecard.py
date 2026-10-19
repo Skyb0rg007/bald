@@ -43,15 +43,30 @@ def main() -> None:
     assert scorecard.WILD == scorecard.WILD_REPO / "target" / "release" / "wild"
     assert scorecard.MOLD.name == "mold"
     assert "pgo" not in str(scorecard.MOLD).lower()
-    custom = next(
-        workload
-        for workload in scorecard.workload_matrix()
-        if workload.name == "custom-sections"
-    )
+    with tempfile.TemporaryDirectory() as temporary_text:
+        bench = Path(temporary_text)
+        for name in ["dso-rel/score.expected", "archive-density/main01.expected",
+                     "archive-density/main25.expected", "archive-density/main100.expected"]:
+            path = bench / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("23\n")
+        with mock.patch.object(scorecard, "BENCH", bench):
+            custom = next(workload for workload in scorecard.workload_matrix()
+                          if workload.name == "custom-sections")
     assert custom.population == "held-out"
     assert custom.verify == ("exit-sections", 23)
     assert "--no-gc-sections" in custom.args
-    assert scorecard.elf_section_count(Path("/bin/true")) > 0
+    with tempfile.TemporaryDirectory() as temporary_text:
+        elf = Path(temporary_text) / "fixture.elf"
+        header = bytearray(64)
+        header[:6] = b"\x7fELF\x02\x01"
+        header[60:62] = (17).to_bytes(2, "little")
+        elf.write_bytes(header)
+        assert scorecard.elf_section_count(elf) == 17
+        header[60:62] = b"\0\0"
+        header[40:48] = (64).to_bytes(8, "little")
+        elf.write_bytes(header + bytes(32) + (65540).to_bytes(8, "little"))
+        assert scorecard.elf_section_count(elf) == 65540
     with tempfile.TemporaryDirectory() as temporary_text:
         manifest = Path(temporary_text) / "Cargo.toml"
         manifest.write_text(
@@ -79,7 +94,8 @@ def main() -> None:
         ):
             assert key not in environment
         assert environment["BALD_CACHE"] == "0"
-        assert scorecard.filesystem_type(Path("/tmp"))
+        if sys.platform.startswith("linux"):
+            assert scorecard.filesystem_type(Path("/tmp"))
     finally:
         os.environ.clear()
         os.environ.update(saved)

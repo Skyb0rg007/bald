@@ -40,6 +40,10 @@ pub fn find() -> Result<OsString> {
         "/opt/homebrew/opt/llvm/bin/llvm-config".into(),
         "/usr/local/opt/llvm/bin/llvm-config".into(),
     ]);
+    find_from(candidates)
+}
+
+fn find_from(candidates: Vec<OsString>) -> Result<OsString> {
     if let Some(program) = candidates
         .into_iter()
         .find(|program| query(program, &["--version"]).is_ok())
@@ -69,4 +73,17 @@ pub fn prerequisites() -> &'static str {
      Windows: run scripts/setup-windows.ps1 (builds the shared PE LLVM SDK),\n\
      then load scripts/windows-env.ps1. The standard LLVM installer alone is insufficient.\n\
      Set LLVM_CONFIG to the SDK's llvm-config and CXX to its C++ compiler if needed."
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn an_empty_sdk_search_reports_the_missing_sdk() {
+        assert!(
+            super::find_from(Vec::new())
+                .unwrap_err()
+                .to_string()
+                .contains("no LLVM development SDK found")
+        );
+    }
 }

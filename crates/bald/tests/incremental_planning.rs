@@ -167,7 +167,7 @@ fn elf_branch_route_changes_keep_unrelated_relocations_and_update_current_calls(
                         == std::fs::read(dir.join("scratch/out")).unwrap(),
                     "{triple}: {log}"
                 );
-                if !arm {
+                if !arm && cfg!(all(target_os = "linux", target_arch = "x86_64")) {
                     let expected = match target {
                         Some("target_a") => 11,
                         Some(_) => 19,
@@ -896,6 +896,10 @@ fn pe_and_macho_gc_and_folding_plans_match_fresh_links_after_body_edits() {
 
 #[test]
 fn wasm_bitcode_archive_order_reuses_current_generated_symbols() {
+    let run_wasm = bald_test_support_base::elf_tools::available("node");
+    if !run_wasm {
+        eprintln!("skipping: Node unavailable; checking linked Wasm bytes without execution");
+    }
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();
     compile(
@@ -995,6 +999,9 @@ fn wasm_bitcode_archive_order_reuses_current_generated_symbols() {
             std::fs::read(dir.join("scratch/out.wasm")).unwrap(),
             "{log}"
         );
+        if !run_wasm {
+            continue;
+        }
         let result = Command::new("node").args(["-e", "WebAssembly.instantiate(require('fs').readFileSync(process.argv[1]),{}).then(({instance})=>{console.log(instance.exports.edit())})"]).arg(dir.join("out.wasm")).output().unwrap();
         assert!(
             result.status.success(),

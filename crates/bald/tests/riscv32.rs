@@ -340,6 +340,15 @@ fn readelf_out(args: &[&str], file: &Path) -> String {
     String::from_utf8_lossy(&out.stdout).into_owned()
 }
 
+fn dynamic_tag(text: &str, tag: &str) -> String {
+    text.lines()
+        .find_map(|line| {
+            line.split_once(tag)
+                .map(|(_, value)| value.split_whitespace().collect::<Vec<_>>().join(" "))
+        })
+        .unwrap_or_default()
+}
+
 /// A little-endian u32 at virtual address `va` of an ELF32 image.
 fn word_at(file: &Path, va: u64) -> u32 {
     let data = std::fs::read(file).unwrap();
@@ -433,8 +442,9 @@ fn static_pie_relocates_itself_with_rela_and_relr() {
     let relr = t.bald_ok(&relr_flags, &objs, "spie-relr");
     // Elf32_Rela: twelve bytes a record, and the tags say RELA.
     let dynamic = readelf_out(&["-d", "-S"], &pie);
-    assert!(
-        dynamic.contains("(RELAENT)                    12 (bytes)"),
+    assert_eq!(
+        dynamic_tag(&dynamic, "(RELAENT)"),
+        "12 (bytes)",
         "{dynamic}"
     );
     assert!(
@@ -452,10 +462,7 @@ fn static_pie_relocates_itself_with_rela_and_relr() {
     );
     // RELR words are four bytes at ELFCLASS32.
     let packed = readelf_out(&["-d", "-S"], &relr);
-    assert!(
-        packed.contains("(RELRENT)                    4 (bytes)"),
-        "{packed}"
-    );
+    assert_eq!(dynamic_tag(&packed, "(RELRENT)"), "4 (bytes)", "{packed}");
     assert!(
         packed
             .lines()
@@ -634,7 +641,7 @@ fn dynamic_executable_plt_and_tls() {
         assert!(relocs.contains("R_RISCV_JUMP_SLOT"), "{relocs}");
         assert!(relocs.contains("R_RISCV_TLS_TPREL32"), "{relocs}");
         let tags = readelf_out(&["-d"], image);
-        assert!(tags.contains("(PLTREL)                     RELA"), "{tags}");
+        assert_eq!(dynamic_tag(&tags, "(PLTREL)"), "RELA", "{tags}");
         assert!(tags.contains("(PLTRELSZ)"), "{tags}");
     }
     // The PLT: PLT0 scales the entry offset by 2 (4-byte .got.plt slots)

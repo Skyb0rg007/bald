@@ -458,7 +458,7 @@ fn bundle_binds_to_its_loader() {
         return;
     };
     let t = Md::new();
-    let host = t.cc(
+    let host = t.cc_with(
         "host.c",
         r#"#include <dlfcn.h>
 int host_value(void) { return 40; }
@@ -468,6 +468,7 @@ int main(int argc, char **argv) {
     int (*plugin)(void) = (int (*)(void))dlsym(handle, "plugin_value");
     return plugin();
 }"#,
+        &["-isysroot", &sdk.path],
     );
     let plugin = t.cc(
         "plugin.c",

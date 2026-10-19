@@ -889,6 +889,10 @@ fn fork_reports_a_link_process_killed_by_a_signal() {
 
 #[test]
 fn a_link_killed_outright_never_leaves_a_torn_output() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: requires x86-64 Linux execution");
+        return;
+    }
     // SIGKILL to the whole process group (a CI timeout) leaves no chance to
     // clean up. Outputs are written under a working name and renamed into
     // place complete, so the path holds the old output, the new one, or
@@ -956,6 +960,10 @@ fn working_files(directory: &Path) -> Vec<String> {
 
 #[test]
 fn an_interrupted_link_removes_its_working_file() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: requires x86-64 Linux execution");
+        return;
+    }
     // SIGTERM to a --no-fork link (no parent to clean up after it): the
     // link process removes its own working file before it dies.
     let mut t = TestDir::new();
@@ -987,6 +995,10 @@ fn an_interrupted_link_removes_its_working_file() {
 
 #[test]
 fn a_link_sweeps_working_files_of_dead_links() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: requires x86-64 Linux execution");
+        return;
+    }
     // A link killed with its parent leaves its working file and, mid-publish,
     // the previous output moved aside. The next link of that output removes
     // a dead process's leftovers and keeps a live one's.

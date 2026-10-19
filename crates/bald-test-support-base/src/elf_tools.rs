@@ -57,6 +57,8 @@ pub fn readelf() -> &'static str {
     PICK.get_or_init(|| {
         if available("readelf") {
             "readelf"
+        } else if available("greadelf") {
+            "greadelf"
         } else {
             "llvm-readelf"
         }
@@ -65,11 +67,7 @@ pub fn readelf() -> &'static str {
 
 /// The standard output of `readelf <args> <image>`.
 pub fn readelf_stdout(args: &[&str], image: &Path) -> String {
-    let output = Command::new(readelf())
-        .args(args)
-        .arg(image)
-        .output()
-        .unwrap();
+    let output = output_ok(Command::new(readelf()).args(args).arg(image), "readelf");
     String::from_utf8_lossy(&output.stdout).into_owned()
 }
 

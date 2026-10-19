@@ -146,7 +146,15 @@ impl Md {
         let s = self.path(name);
         std::fs::write(&s, src).unwrap();
         let exe = s.with_extension("");
-        let out = Command::new("clang")
+        let mut compiler = Command::new(if cfg!(target_os = "macos") {
+            "xcrun"
+        } else {
+            "clang"
+        });
+        if cfg!(target_os = "macos") {
+            compiler.arg("clang");
+        }
+        let out = compiler
             .args(flags)
             .arg(&s)
             .arg("-o")
@@ -362,14 +370,6 @@ pub fn fixups_text(exe: &Path) -> String {
 
 /// Exported symbols as text, whichever encoding the image uses.
 pub fn exports_text(exe: &Path) -> String {
-    if let Ok(o) = Command::new("dyld_info")
-        .args(["-exports"])
-        .arg(exe)
-        .output()
-        && o.status.success()
-    {
-        return String::from_utf8_lossy(&o.stdout).to_string();
-    }
     objdump(&["--macho", "--exports-trie"], exe)
 }
 

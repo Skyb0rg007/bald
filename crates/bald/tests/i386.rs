@@ -2340,8 +2340,15 @@ fn elf32_compressed_debug_sections_are_read() {
             "{}",
             String::from_utf8_lossy(&cc.stderr)
         );
-        let has_debug_info =
-            |path: &Path| readelf_stdout(&["--debug-dump=info"], path).contains("compressed_fn");
+        let has_debug_info = |path: &Path| {
+            let output = Command::new("llvm-dwarfdump")
+                .arg("--debug-info")
+                .arg(path)
+                .output()
+                .unwrap();
+            assert!(output.status.success(), "{output:?}");
+            String::from_utf8_lossy(&output.stdout).contains("compressed_fn")
+        };
         let partial = dir.path().join(format!("{target}-r.o"));
         bald(emulation, &[], &object, &partial);
         assert!(has_debug_info(&partial), "{target}");

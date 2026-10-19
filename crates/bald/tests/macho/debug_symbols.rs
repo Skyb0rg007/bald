@@ -135,12 +135,17 @@ fn the_debug_map_names_thin_archive_members_by_their_stored_name() {
     std::fs::create_dir_all(t.path("sub/deep")).unwrap();
     let member = t.cc_with("sub/deep/f.c", "int f(void){ return 42; }\n", &["-g"]);
     assert_eq!(member, t.path("sub/deep/f.o"));
-    let out = Command::new("ar")
+    let out = bald_test_support_macho::macho::llvm_tool("llvm-ar")
         .current_dir(t.path("sub"))
         .args(["rcT", "libt.a", "deep/f.o"])
         .output()
         .unwrap();
     assert_success(&out, "ar");
+    assert!(
+        std::fs::read(t.path("sub/libt.a"))
+            .unwrap()
+            .starts_with(b"!<thin>\n")
+    );
     let exe = t.link_to_ok("thin.out", &[&main, &t.path("sub/libt.a")], &sdk.libs());
     let oso: Vec<String> = symbol_table(&std::fs::read(&exe).unwrap())
         .into_iter()
