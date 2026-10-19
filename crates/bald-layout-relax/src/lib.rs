@@ -43,7 +43,7 @@ use bald_elf_types::{
     R_RISCV_ALIGN, R_RISCV_CALL, R_RISCV_CALL_PLT, R_RISCV_HI20, R_RISCV_LO12_I, R_RISCV_LO12_S,
     R_RISCV_PCREL_HI20, R_RISCV_PCREL_LO12_I, R_RISCV_PCREL_LO12_S, R_RISCV_RELAX,
     R_RISCV_TPREL_ADD, R_RISCV_TPREL_HI20, R_RISCV_TPREL_LO12_I, R_RISCV_TPREL_LO12_S, SHF_ALLOC,
-    SHF_EXECINSTR,
+    SHF_EXECINSTR, SHF_TLS,
 };
 use bald_input_types::{FileRef, InputSectionId, SectionFold, SymbolId, SymbolValue};
 use bald_layout_merge_types::OutputSection;
@@ -320,8 +320,11 @@ impl GpWindow {
         let mut near: Vec<usize> = (0..outsecs.len())
             .filter(|&i| {
                 let s = &outsecs[i];
+                // `.tbss` takes no address space: its range overlaps the
+                // sections after it, which would then be found in it.
                 s.flags & SHF_ALLOC != 0
                     && s.flags & SHF_EXECINSTR == 0
+                    && !(s.flags & SHF_TLS != 0 && s.is_nobits())
                     && s.addr < gp + 4096
                     && s.addr + s.size + 4096 > gp
             })

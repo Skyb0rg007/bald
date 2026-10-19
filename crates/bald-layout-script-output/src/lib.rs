@@ -6,7 +6,7 @@ use anyhow::{Context, Result};
 use rustc_hash::FxHashMap;
 
 use bald_elf_abi::Phdr;
-use bald_elf_types::{PF_R, PT_LOAD, PT_PHDR, SHF_ALLOC, SHT_NOBITS};
+use bald_elf_types::{PF_R, PT_LOAD, PT_PHDR, PT_TLS, SHF_ALLOC, SHF_TLS, SHT_NOBITS};
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_placement::ehdr_size;
 use bald_layout_script_state::{
@@ -139,7 +139,10 @@ pub fn declared_phdrs(inputs: &DeclaredPhdrInputs<'_>) -> Result<Vec<Phdr>> {
         let mut mem_end = 0u64;
         // A LOAD's memory size runs by load address, as its file layout
         // does (ld's p_memsz): OVERLAY members at one address take a share
-        // each.
+        // each. A member whose load address falls inside the ones before it
+        // starts after them instead, as BFD moves it ("lma adjusted"): a
+        // NOBITS one never advances its LMA region, so one after another
+        // shares its load address.
         let mut lma_end = 0u64;
         // Flags and alignment come from the sections that land in the
         // segment; an empty one carries neither, as ld's does.
@@ -149,8 +152,13 @@ pub fn declared_phdrs(inputs: &DeclaredPhdrInputs<'_>) -> Result<Vec<Phdr>> {
             let o = &outsecs[si];
             vaddr = Some(vaddr.map_or(o.addr, |current| current.min(o.addr)));
             paddr = Some(paddr.map_or(o.lma, |current| current.min(o.lma)));
-            mem_end = mem_end.max(o.addr + o.size);
-            lma_end = lma_end.max(o.lma + o.size);
+            // `.tbss` takes no room outside PT_TLS: its range overlaps the
+            // sections after it (BFD's ELF_TBSS_SPECIAL).
+            let tbss = o.flags & SHF_TLS != 0 && o.is_nobits();
+            if !tbss || d.p_type == PT_TLS {
+                mem_end = mem_end.max(o.addr + o.size);
+                lma_end = o.lma.max(lma_end) + o.size;
+            }
             if !o.is_nobits() {
                 offset = Some(offset.map_or(o.offset, |current| current.min(o.offset)));
                 file_end = file_end.max(o.offset + o.size);
@@ -240,9 +248,11 @@ pub fn declared_phdrs(inputs: &DeclaredPhdrInputs<'_>) -> Result<Vec<Phdr>> {
         if let Some(e) = &d.flags {
             flags = bald_script_expr::eval(e, &env)
                 .map_err(|m| anyhow::anyhow!("PHDRS FLAGS: {m}"))? as u32;
-        } else if secs.is_empty() && d.p_type == PT_PHDR {
-            // ld's default for the segment that describes the table.
-            flags = PF_R;
+        } else if (secs.is_empty() && d.p_type == PT_PHDR) || d.filehdr || d.phdrs {
+            // ld's default for the segment that describes the table, and
+            // for one mapping the headers (BFD adds PF_R for FILEHDR and
+            // PHDRS): the startup code reads them through AT_PHDR.
+            flags |= PF_R;
         }
         out.push(Phdr {
             p_type: d.p_type,
@@ -432,7 +442,8 @@ pub fn write_relocatable_bytes(
         sections: &sections,
     });
     let data = data_writes(sc, outsecs, symbols, objects, sites, page, 0)?;
-    for write in fills.iter().chain(&data) {
+    let fills = fills.iter().map(|write| (write, false));
+    for (write, value) in fills.chain(data.iter().map(|write| (write, true))) {
         let index = write.out_sec.index();
         if outsecs.get(index).is_none_or(OutputSection::is_nobits) || write.plen == 0 {
             continue;
@@ -445,10 +456,12 @@ pub fn write_relocatable_bytes(
             .and_then(|at| Some(at..at.checked_add(usize::try_from(write.len).ok()?)?))
             .filter(|range| range.end <= out.len())
             .context("script data exceeds the relocatable output")?;
-        // Stored little-endian; a big-endian target writes it reversed.
-        let mut value = write.pattern;
-        let pattern = &mut value[..usize::from(write.plen)];
-        if big_endian {
+        // A data command's value is stored little-endian, and a big-endian
+        // target writes it reversed. A fill pattern is already its bytes,
+        // most significant first on every target, as GNU ld and lld write it.
+        let mut bytes = write.pattern;
+        let pattern = &mut bytes[..usize::from(write.plen)];
+        if big_endian && value {
             pattern.reverse();
         }
         for (i, byte) in out[range].iter_mut().enumerate() {

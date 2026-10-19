@@ -478,11 +478,14 @@ pub fn scan_prepare(
             let exported_vis = match g.def {
                 Definition::Section(r) => {
                     let obj = &files[r.file.index()];
+                    // After LTO the names recorded at claim time say what
+                    // --exclude-libs hides, as in the export scan above.
                     !archive_member_is_excluded(
                         obj.name,
                         obj.origin.archive_name_len(),
                         exclude_libs,
-                    ) && matches!(g.visibility(), 0 | 3)
+                    ) && !(has_excluded_lto && excluded_lto_symbols.contains(g.name))
+                        && matches!(g.visibility(), 0 | 3)
                 }
                 Definition::Common { .. } | Definition::DiscardedCommon { .. } => {
                     matches!(g.visibility(), 0 | 3)

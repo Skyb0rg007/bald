@@ -75,7 +75,10 @@ pub fn check_excluded_references(
                 continue;
             }
             let definer = match g.def {
-                Definition::Section(r) => Some(&files[r.file.index()]).filter(excluded),
+                // After LTO the defining file is the plugin's own object:
+                // the names recorded at claim time carry the exclusion.
+                Definition::Section(r) => Some(&files[r.file.index()])
+                    .filter(|obj| excluded(obj) || opts.excluded_lto_symbols.contains(g.name)),
                 // A COMMON is hidden if any excluded member declares it.
                 Definition::Common { .. } => files.iter().enumerate().find_map(|(i, obj)| {
                     (excluded(&obj)

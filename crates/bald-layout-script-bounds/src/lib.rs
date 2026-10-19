@@ -6,7 +6,7 @@
 //! output sections as they stand, so the walk's passes converge on the
 //! values the finished image gives them.
 
-use bald_elf_types::{SHF_ALLOC, SHF_EXECINSTR};
+use bald_elf_types::{SHF_ALLOC, SHF_EXECINSTR, SHF_TLS};
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 
 /// Where one of those names lies, recomputed on every pass of the walk.
@@ -68,8 +68,11 @@ impl Bound {
     }
 
     /// The section that ends highest among those the bound measures.
+    /// `.tbss` takes no address space (its range overlaps what follows it),
+    /// so it ends no part of the image, as the segment layout has it.
     fn last(self, outsecs: &[OutputSection]) -> Option<OutputSectionId> {
         allocated(outsecs)
+            .filter(|(_, section)| !(section.flags & SHF_TLS != 0 && section.is_nobits()))
             .filter(|(_, section)| match self {
                 Self::FileBackedEnd => !section.is_nobits(),
                 Self::ExecEnd => section.flags & SHF_EXECINSTR != 0,
