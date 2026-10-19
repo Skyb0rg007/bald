@@ -82,6 +82,16 @@ pub fn resolve_target(
             out: None,
         });
     }
+    if sym.section_number > 0
+        && sym.storage_class != bald_coff_types::IMAGE_SYM_CLASS_EXTERNAL
+        && sym.storage_class != bald_coff_types::IMAGE_SYM_CLASS_WEAK_EXTERNAL
+    {
+        bail!(
+            "{}: relocation against local symbol `{}` in a discarded section",
+            o.name,
+            String::from_utf8_lossy(o.symbol_name(sym))
+        );
+    }
     // GNU COFF uses IMAGE_WEAK_EXTERN_SEARCH_NOLIBRARY with an
     // absolute-zero fallback for optional hooks such as
     // `__cxa_pure_virtual`. Absolute symbols are intentionally absent
@@ -145,15 +155,16 @@ pub fn resolve_name(
         let ns = String::from_utf8_lossy(name);
         // `__imp_<X>` is the address of X's IAT slot; a bare code import
         // resolves to its jump thunk.
-        if let Some(x) = ns.strip_prefix("__imp_") {
-            if let Some(&slot) = context.import_slot_rvas.get(x) {
-                return Ok(RelocTarget {
-                    absolute: false,
-                    rva: slot,
-                    out: None,
-                });
-            }
-        } else if let Some(&t) = context.thunk_rvas.get(ns.as_ref()) {
+        if let Some(x) = ns.strip_prefix("__imp_")
+            && let Some(&slot) = context.import_slot_rvas.get(x)
+        {
+            return Ok(RelocTarget {
+                absolute: false,
+                rva: slot,
+                out: None,
+            });
+        }
+        if let Some(&t) = context.thunk_rvas.get(ns.as_ref()) {
             return Ok(RelocTarget {
                 absolute: false,
                 rva: t,
@@ -166,6 +177,33 @@ pub fn resolve_name(
         name = next;
     }
     bail!("undefined symbol `{}`", String::from_utf8_lossy(original));
+}
+
+/// Relocations whose value depends on an output section's coordinates.
+pub fn section_relative(machine: u16, kind: u16) -> bool {
+    if machine == IMAGE_FILE_MACHINE_ARM64 {
+        matches!(kind, 8..=11 | 13)
+    } else {
+        matches!(kind, IMAGE_REL_AMD64_SECTION | IMAGE_REL_AMD64_SECREL)
+    }
+}
+
+/// Find a loader-visible section for a synthetic address. Hidden merged
+/// ranges share the parent's section number; the earliest RVA is the parent.
+pub fn section_at_rva(
+    sections: &[bald_pe_write_plan::OutSec],
+    numbers: &[u16],
+    rva: u64,
+) -> Option<bald_pe_write_types::OutputSectionId> {
+    sections
+        .iter()
+        .zip(numbers)
+        .enumerate()
+        .filter(|(_, (section, number))| {
+            **number != 0 && section.rva <= rva && rva - section.rva < section.size
+        })
+        .min_by_key(|(_, (section, _))| section.rva)
+        .map(|(index, _)| bald_pe_write_types::OutputSectionId::from_usize_unchecked(index))
 }
 
 /// Bounds-check a relocation field before any arm reads or writes it.

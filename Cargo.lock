@@ -7423,6 +7423,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-pe-debug-relocations"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-coff",
+ "bald-coff-types",
+ "bald-output-field",
+ "bald-pe-names",
+ "bald-pe-write-plan",
+ "bald-pe-write-reloc",
+ "bald-pe-write-types",
+]
+
+[[package]]
 name = "bald-pe-definition"
 version = "0.1.0"
 dependencies = [
@@ -7870,6 +7884,7 @@ dependencies = [
  "bald-pdb-model",
  "bald-pe-export",
  "bald-pe-image-layout",
+ "bald-pe-import",
  "bald-pe-pdb",
  "bald-pe-pdb-synthetic",
  "bald-pe-write-debug",
@@ -8052,6 +8067,7 @@ dependencies = [
  "bald-pe-incr-state",
  "bald-pe-write-plan",
  "bald-pe-write-reloc",
+ "bald-pe-write-types",
 ]
 
 [[package]]
@@ -8234,6 +8250,7 @@ dependencies = [
  "bald-pdb-model",
  "bald-pdb-uses",
  "bald-pe-incr-directories",
+ "bald-pe-incr-emit",
  "bald-pe-incr-image",
  "bald-pe-incr-place",
  "bald-pe-incr-state",
@@ -8464,6 +8481,7 @@ dependencies = [
  "bald-pdb-incremental-state",
  "bald-pdb-model",
  "bald-pe-comdat",
+ "bald-pe-debug-relocations",
  "bald-pe-image-layout",
  "bald-pe-image-metadata",
  "bald-pe-names",
@@ -8828,6 +8846,7 @@ dependencies = [
  "bald-output-field",
  "bald-pdb-model",
  "bald-pe-comdat",
+ "bald-pe-debug-relocations",
  "bald-pe-names",
  "bald-pe-write-plan",
  "memchr",
@@ -8967,6 +8986,7 @@ dependencies = [
  "bald-output-field",
  "bald-pe-names",
  "bald-pe-write-plan",
+ "bald-pe-write-types",
  "rustc-hash",
 ]
 

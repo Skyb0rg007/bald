@@ -31,8 +31,13 @@ pub fn extract_coff_inputs<'a>(
                 .iter()
                 .any(|object| object.header.machine == bald_coff_types::IMAGE_FILE_MACHINE_I386);
             let policy = format!(
-                "{entry}|{:?}|{}|{}|{}|{}|{lazy:?}",
-                exports.requests, exports.i386, exports.msvc, exports.mingw, exports.fixup
+                "{entry}|{:?}|{}|{}|{}|{}|{lazy:?}|{}",
+                exports.requests,
+                exports.i386,
+                exports.msvc,
+                exports.mingw,
+                exports.fixup,
+                cache.eager_imports.len()
             );
             let retained = bald_pe_extraction_reuse::Plan::open(
                 persistent,

@@ -263,6 +263,25 @@ pub fn pdb(
     };
     let record_patches =
         options.incremental && options.incremental_record && !options.icf.enabled();
+    let debug_target = |oi: usize, reloc: bald_coff_types::Reloc| {
+        let object = &objects[oi];
+        bald_pe_write_reloc::resolve_target(
+            object,
+            object.symbols.get(reloc.symbol.index())?,
+            reloc.symbol,
+            &RelocTargetContext {
+                absolutes: &symbols.absolutes,
+                definitions: &symbols.definitions,
+                alternate_names: &prepared.alternate_by_source,
+                coff_weak: &prepared.coff_weak_by_source,
+                local_rvas: &symbols.local_rvas[oi],
+                placements: &prepared.placements[oi],
+                import_slot_rvas: &imports.slots,
+                thunk_rvas: &imports.thunks,
+            },
+        )
+        .ok()
+    };
     let mut modules = collect_pdb_modules_with_metadata(
         objects,
         &prepared.placements,
@@ -272,6 +291,8 @@ pub fn pdb(
         section_numbers,
         ModuleMetadata {
             record_patches,
+            relocation_target: &debug_target,
+            image_base: options.image_base,
             patch_inputs: options.incremental_inputs.as_ref(),
             comdats: Some(&prepared.comdats),
             public_sources: symbols.public_sources.as_deref(),
@@ -549,21 +570,14 @@ fn import_publics(
     section_numbers: &[u16],
 ) -> Vec<(String, u16, u32, bool)> {
     let place = |rva: u64| {
-        prepared
-            .outsecs
-            .iter()
-            .zip(section_numbers)
-            .find(|&(section, &number)| {
-                number != 0 && section.rva <= rva && rva < section.rva + section.size.max(1)
-            })
-            .and_then(|(section, &number)| Some((number, u32::try_from(rva - section.rva).ok()?)))
+        prepared.order.iter().find_map(|out| {
+            let section = &prepared.outsecs[out.index()];
+            (section.rva <= rva && rva - section.rva < section.size)
+                .then(|| (section_numbers[out.index()], (rva - section.rva) as u32))
+        })
     };
     let slots = imports.slots.iter().map(|(name, &rva)| {
-        let name = if name.starts_with("__imp_") {
-            name.clone()
-        } else {
-            format!("__imp_{name}")
-        };
+        let name = format!("__imp_{name}");
         (name, rva, false)
     });
     let thunks = imports
@@ -710,6 +724,75 @@ pub fn set_tls_alignment(
     let value = (value & !bald_coff_types::IMAGE_SCN_ALIGN_MASK) | bits;
     field.copy_from_slice(&value.to_le_bytes());
     providers
+}
+
+pub fn write_delay_imports(
+    file: &mut [u8],
+    prepared: &Prepared<'_>,
+    symbols: &Symbols<'_>,
+    addresses: &ImportAddresses,
+    image_base: u64,
+) -> Result<Vec<(u64, u16)>> {
+    let Some(layout) = prepared.delay_layout else {
+        return Ok(Vec::new());
+    };
+    // The helper is stdcall on x86: `___delayLoadHelper2@8`.
+    let helper_name: &[u8] = if prepared.i386 {
+        b"___delayLoadHelper2@8"
+    } else {
+        b"__delayLoadHelper2"
+    };
+    let helper = bald_pe_write_reloc::resolve_name(
+        helper_name,
+        &bald_pe_write_reloc::RelocTargetContext {
+            absolutes: &symbols.absolutes,
+            definitions: &symbols.definitions,
+            alternate_names: &prepared.alternate_by_source,
+            coff_weak: &prepared.coff_weak_by_source,
+            local_rvas: &[],
+            placements: &[],
+            import_slot_rvas: &addresses.slots,
+            thunk_rvas: &addresses.thunks,
+        },
+        || None,
+    )
+    .with_context(|| {
+        format!(
+            "undefined delay import helper {}",
+            String::from_utf8_lossy(helper_name)
+        )
+    })?;
+    let helper_rva = if helper.absolute {
+        helper.rva.wrapping_sub(image_base)
+    } else {
+        helper.rva
+    };
+    let rva = |id: bald_pe_write_types::OutputSectionId, offset| {
+        prepared.outsecs[id.index()].rva + offset
+    };
+    let output = bald_pe_import::delay::write(
+        &prepared.delay_plan,
+        rva(layout.data, 0),
+        rva(layout.text, layout.text_off),
+        rva(layout.xdata, layout.xdata_off),
+        image_base,
+        helper_rva,
+    )?;
+    for (id, offset, bytes) in [
+        (layout.data, 0, &output.data),
+        (layout.text, layout.text_off, &output.text),
+        (layout.pdata, layout.pdata_off, &output.pdata),
+        (layout.xdata, layout.xdata_off, &output.xdata),
+    ] {
+        let range = bald_pe_write_plan::output_range(
+            file.len(),
+            prepared.outsecs[id.index()].file_off + offset,
+            bytes.len(),
+            "delayed imports",
+        )?;
+        file[range].copy_from_slice(bytes);
+    }
+    Ok(output.base_relocations)
 }
 
 #[cfg(test)]

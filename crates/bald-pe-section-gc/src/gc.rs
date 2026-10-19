@@ -13,6 +13,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 #[derive(Clone, Copy, Debug)]
 pub struct GcOptions<'a> {
     pub entry: &'a str,
+    pub i386: bool,
     /// Parsed exports with targets resolved to COFF spellings.
     pub exports: &'a [ExportRequest],
     pub export_all: bool,
@@ -293,12 +294,18 @@ pub fn retain_reachable_reusing<'a>(
         }
     }
     // The i386 spellings carry one more underscore.
-    let fixed: [&[u8]; 5] = [
+    let fixed: [&[u8]; 3] = [
         options.entry.as_bytes(),
-        b"_tls_used",
-        b"_load_config_used",
-        b"__tls_used",
-        b"__load_config_used",
+        if options.i386 {
+            b"__tls_used"
+        } else {
+            b"_tls_used"
+        },
+        if options.i386 {
+            b"__load_config_used"
+        } else {
+            b"_load_config_used"
+        },
     ];
     for name in fixed.into_iter().chain(collect_forced_symbols(objects)?) {
         if let Some(target) = bindings.resolve(name) {
@@ -642,6 +649,7 @@ mod tests {
             let roles = vec![vec![None]; objects.len()];
             let mut kept = vec![vec![true]; objects.len()];
             let options = GcOptions {
+                i386: false,
                 entry: "target",
                 exports: &[],
                 export_all: false,

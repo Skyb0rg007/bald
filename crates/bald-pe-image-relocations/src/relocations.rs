@@ -206,8 +206,9 @@ fn apply_section(
             proof.record(reloc, local_rvas[reloc.symbol.index()], target.rva, code);
         }
         let (target_section_offset, target_section_number) =
-            target_section(target, prepared, section_numbers, reloc.rtype)?;
+            target_section(target, prepared, section_numbers, opts.machine, reloc.rtype)?;
         if target.out.is_none()
+            && target_section_offset.is_none()
             && matches!(
                 (opts.machine, reloc.rtype),
                 (0x8664 | 0x14c, 10) | (0xaa64, 13)
@@ -277,9 +278,17 @@ fn target_section(
     target: bald_pe_write_plan::RelocTarget,
     prepared: &Prepared<'_>,
     section_numbers: &[u16],
+    machine: u16,
     rtype: u16,
 ) -> Result<(Option<u64>, Option<u16>)> {
-    let Some(out) = target.out else {
+    let synthetic = || {
+        (!target.absolute && bald_pe_write_reloc::section_relative(machine, rtype))
+            .then(|| {
+                bald_pe_write_reloc::section_at_rva(&prepared.outsecs, section_numbers, target.rva)
+            })
+            .flatten()
+    };
+    let Some(out) = target.out.or_else(synthetic) else {
         // MSVC's SECTION sentinel for absolute and synthetic header symbols.
         return Ok((
             None,

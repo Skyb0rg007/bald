@@ -138,6 +138,7 @@ fn traditional_import(
     };
     match null_start {
         None => {
+            let inserted = align_up(20, outsecs[idata_out.index()].align.max(4));
             for (oi, object) in objects.iter().enumerate() {
                 for (si, _) in object.sections.iter().enumerate() {
                     let placement = &mut placements[oi][si];
@@ -148,7 +149,7 @@ fn traditional_import(
                     {
                         placement.off = placement
                             .off
-                            .checked_add(20)
+                            .checked_add(inserted)
                             .context("traditional import layout exceeds 64 bits")?;
                     }
                 }
@@ -156,7 +157,7 @@ fn traditional_import(
             let idata = &mut outsecs[idata_out.index()];
             idata.size = idata
                 .size
-                .checked_add(20)
+                .checked_add(inserted)
                 .context("traditional import layout exceeds 64 bits")?;
         }
         Some(start) if start < descriptors_end || null_end - start < 20 => {

@@ -316,10 +316,11 @@ fn link_output<'a>(
         &import_addresses,
         i386_base,
     )?);
-    base_relocations.extend(image::write_delay_imports(
+    base_relocations.extend(metadata::write_delay_imports(
         &mut file,
         &prepared,
         &symbols,
+        &import_addresses,
         opts.image_base,
     )?);
     base_relocations.extend(local_imports.write(

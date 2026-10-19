@@ -1,7 +1,5 @@
-//! Synthesis of the PE import table (`.idata`) from the set of imports a link
-//! actually references. This mirrors what lld does: rather than merge the
-//! `.idata$N` fragments an import library ships, we build the directory,
-//! import-lookup / import-address tables, and hint/name table ourselves.
+//! PE import table synthesis: directory, ILTs, IATs and hint/name records
+//! for referenced imports, rather than merging an import library's `.idata$N`.
 
 pub mod delay;
 
@@ -175,10 +173,8 @@ pub fn plan(needed: &[Needed], entry: u64) -> bald_error::Result<Idata> {
 }
 
 fn plan_inner(needed: &[Needed], entry: u64) -> DiagnosticResult<Idata> {
-    // An import-free image has no import table at all. A single zero
-    // descriptor is a terminator for a non-empty table, not an empty table in
-    // its own right; advertising it also leaves a non-zero IAT RVA with size
-    // zero in the optional header.
+    // A zero descriptor terminates a non-empty table. An import-free image
+    // has no directory or IAT; do not advertise a non-zero RVA with zero size.
     if needed.is_empty() {
         return Ok(Idata {
             size: 0,
@@ -234,8 +230,7 @@ fn plan_mixed_inner(
     plan_at(&groups, dir_off, dir_size, body_off, iat_off, entry)
 }
 
-/// Serialize the planned `.idata` at image RVA `rva`, storing hints from
-/// `needed`. Returns the section bytes.
+/// Serialize the planned `.idata` at image RVA `rva`.
 pub fn write(idata: &Idata, rva: u64) -> bald_error::Result<Vec<u8>> {
     write_inner(idata, rva)
         .map_err(|diagnostic| bald_error::categorize(ErrorKind::InternalInvariant, diagnostic))
@@ -253,15 +248,14 @@ fn planned_size(idata: &Idata) -> DiagnosticResult<usize> {
 fn write_inner(idata: &Idata, rva: u64) -> DiagnosticResult<Vec<u8>> {
     let size = planned_size(idata)?;
     let mut buf = vec![0u8; size];
-    // This buffer is private until success, so writes can be applied while
-    // they are validated; a later error simply discards it.
-    visit_writes(idata, rva, size, |write| {
+    visit_writes::<false>(idata, rva, size, |write| {
         apply_validated_write(&mut buf, write)
     })?;
     Ok(buf)
 }
 
 enum ValidatedWrite<'a> {
+    Zero(usize, usize),
     U16(usize, u16),
     U32(usize, u32),
     U64(usize, u64),
@@ -298,12 +292,20 @@ fn encoded_rva(rva: u64, offset: u64, field: &str) -> DiagnosticResult<u32> {
         .map_err(|_| invariant(format!("PE import {field} RVA {value:#x} exceeds u32")))
 }
 
-fn visit_writes<'a>(
+// Fresh tables are zeroed; only overlays need explicit terminator writes.
+fn visit_writes<'a, const OVERLAY: bool>(
     idata: &'a Idata,
     rva: u64,
     planned_size: usize,
     mut visit: impl FnMut(ValidatedWrite<'a>),
 ) -> DiagnosticResult<()> {
+    if OVERLAY && !idata.dlls.is_empty() {
+        let null = add(idata.dir_off, bytes_for(idata.dlls.len(), 0, 20)?)?;
+        visit(ValidatedWrite::Zero(
+            checked_range(null, 20, planned_size, "null descriptor")?,
+            20,
+        ));
+    }
     for (index, dll) in idata.dlls.iter().enumerate() {
         let descriptor = add(
             idata.dir_off,
@@ -369,6 +371,9 @@ fn visit_writes<'a>(
                 let offset = checked_range(import.hint_name_off, width, planned_size, "hint/name")?;
                 visit(ValidatedWrite::U16(offset, import.hint));
                 visit(ValidatedWrite::Bytes(offset + 2, import.name.as_bytes()));
+                if OVERLAY {
+                    visit(ValidatedWrite::Zero(offset + 2 + import.name.len(), 1));
+                }
             }
         }
         let name_width = dll
@@ -378,6 +383,19 @@ fn visit_writes<'a>(
             .ok_or_else(|| invariant("PE DLL name range overflows usize"))?;
         let name_offset = checked_range(dll.name_rva_off, name_width, planned_size, "DLL name")?;
         visit(ValidatedWrite::Bytes(name_offset, dll.name.as_bytes()));
+        if OVERLAY {
+            visit(ValidatedWrite::Zero(name_offset + dll.name.len(), 1));
+            let end = bytes_for(dll.imports.len(), 0, idata.entry)?;
+            for start in [dll.ilt_off, dll.iat_off] {
+                let offset = checked_range(
+                    add(start, end)?,
+                    idata.entry as usize,
+                    planned_size,
+                    "null thunk",
+                )?;
+                visit(ValidatedWrite::Zero(offset, idata.entry as usize));
+            }
+        }
     }
     Ok(())
 }
@@ -385,6 +403,7 @@ fn visit_writes<'a>(
 #[inline]
 fn apply_validated_write(buf: &mut [u8], write: ValidatedWrite<'_>) {
     match write {
+        ValidatedWrite::Zero(offset, length) => buf[offset..offset + length].fill(0),
         ValidatedWrite::U16(offset, value) => {
             buf[offset..offset + 2].copy_from_slice(&value.to_le_bytes());
         }
@@ -421,7 +440,7 @@ fn write_into_inner(idata: &Idata, rva: u64, buf: &mut [u8]) -> DiagnosticResult
     // every fallible offset/RVA first and mutate only after the whole plan is
     // known to fit.
     let mut writes = Vec::new();
-    visit_writes(idata, rva, planned_size, |write| writes.push(write))?;
+    visit_writes::<true>(idata, rva, planned_size, |write| writes.push(write))?;
     for write in writes {
         apply_validated_write(buf, write);
     }

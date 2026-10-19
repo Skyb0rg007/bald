@@ -107,12 +107,13 @@ pub fn load<'link>(
     };
     // `.drectve` may name the entry (unless the command line did) and the
     // subsystem; it is read again as the live objects change.
+    let mut defaulted_entry = !request.entry_explicit && requested_entry == "_start";
     let mut requested_entry = requested_entry.to_owned();
     let mut directive_entries = rustc_hash::FxHashSet::default();
     let mut settings;
     let mut entry = if pe_args.no_entry {
         String::new()
-    } else if requested_entry == "_start" {
+    } else if defaulted_entry {
         default_entry.to_string()
     } else {
         requested_entry.to_string()
@@ -370,18 +371,13 @@ pub fn load<'link>(
                 && library_data_machine(data) == Some(bald_coff_types::IMAGE_FILE_MACHINE_I386)
         });
     if i386 && !pe_args.no_entry {
-        entry = i386_entry(
-            &entry,
-            requested_entry == "_start",
-            dll,
-            msvc_entries,
-            pe_args.lld_link,
-        );
+        entry = i386_entry(&entry, defaulted_entry, dll, msvc_entries, pe_args.lld_link);
     }
-    let mut lazy = inputs::expand_whole_archives(&mut paths, &mut datas, object_modes, |path| {
-        mmap_input(input_context, path)
-            .with_context(|| format!("cannot read thin archive member {}", path.display()))
-    })?;
+    let (mut lazy, mut whole_imports) =
+        inputs::expand_whole_archives(&mut paths, &mut datas, object_modes, |path| {
+            mmap_input(input_context, path)
+                .with_context(|| format!("cannot read thin archive member {}", path.display()))
+        })?;
     // `--wrap`: every object's references are renamed before it is read:
     // the inputs' here, archive members' as their archive is indexed.
     // lld-link's `-wrap` also redirects references to an object's own
@@ -442,7 +438,25 @@ pub fn load<'link>(
     .with_inputs(&datas)
     .with_wrap(wrap, i386)
     .with_output(request.output);
+    inputs::unique_whole_imports(
+        &mut whole_imports,
+        (
+            pe_args.force_multiple || allow_multiple_definition,
+            pe_args.force_multiple,
+        ),
+        &mut warnings,
+    )?;
     let mut command_directives = pe_args.directives.clone();
+    if !request.gc_sections {
+        // /OPT:NOREF keeps every eagerly loaded import chunk. Under /OPT:REF
+        // providers still participate in resolution, but unused imports die.
+        for import in &whole_imports {
+            command_directives.push(format!("/include:__imp_{}", import.name));
+            if import.import_type == coff_archive::IMPORT_TYPE_CODE {
+                command_directives.push(format!("/include:{}", import.name));
+            }
+        }
+    }
     if let Some(definition) = &module_definition {
         command_directives.extend(definition.directives.iter().cloned());
     }
@@ -512,8 +526,15 @@ pub fn load<'link>(
     }
     // Default-library discovery can revisit extraction. Thin members are real
     // inputs: stage each path once and retain the same bytes for every round.
+    for import in &mut whole_imports {
+        import.member.0 = paths
+            .iter()
+            .position(|path| path.to_string_lossy() == import.library)
+            .context("whole import archive disappeared from inputs")?;
+    }
     let mut extraction_cache = ExtractionCache {
         rewrite_member,
+        eager_imports: whole_imports.clone(),
         ..ExtractionCache::default()
     };
     let mut generated_slots: Vec<usize> = Vec::new();
@@ -569,7 +590,7 @@ pub fn load<'link>(
         // named one. Each is tried once, so an entry whose root drops the
         // object naming another cannot cycle.
         if !pe_args.no_entry
-            && (requested_entry == "_start" || directive_entries.contains(&requested_entry))
+            && (defaulted_entry || directive_entries.contains(&requested_entry))
             && let Some(name) = settings.entry.clone()
             && directive_entries.insert(name.clone())
         {
@@ -579,6 +600,7 @@ pub fn load<'link>(
                 name.clone()
             };
             requested_entry = name;
+            defaulted_entry = false;
             continue;
         }
         let subsystem = settings.subsystem(pe_args.subsystem.as_deref());
@@ -591,26 +613,20 @@ pub fn load<'link>(
         {
             i386 = true;
             if !pe_args.no_entry {
-                entry = i386_entry(
-                    &entry,
-                    requested_entry == "_start",
-                    dll,
-                    msvc_entries,
-                    pe_args.lld_link,
-                );
+                entry = i386_entry(&entry, defaulted_entry, dll, msvc_entries, pe_args.lld_link);
                 continue;
             }
         }
         // lld-link's /entry:name, with no `_name`, may be a decorated one.
         if pe_args.lld_link
             && !pe_args.no_entry
-            && requested_entry != "_start"
+            && !defaulted_entry
             && let Some(mangled) = mangled_entry(&entry, i386, &extraction_cache)
         {
             entry = mangled;
             continue;
         }
-        if !dll && requested_entry == "_start" && !wdm {
+        if !dll && defaulted_entry && !wdm {
             // Infer the CRT startup from application definitions, including
             // lazy archive symbols. Do this before discovering more CRT
             // libraries: pulling mainCRTStartup for a wmain application
@@ -671,6 +687,7 @@ pub fn load<'link>(
                 datas.push(input_context.storage().retain(bytes).as_slice());
                 extraction_cache = ExtractionCache {
                     rewrite_member,
+                    eager_imports: whole_imports.clone(),
                     ..ExtractionCache::default()
                 };
                 eager_entry_definitions = None;
@@ -690,6 +707,7 @@ pub fn load<'link>(
                 datas.push(input_context.storage().retain(bytes).as_slice());
                 extraction_cache = ExtractionCache {
                     rewrite_member,
+                    eager_imports: whole_imports.clone(),
                     ..ExtractionCache::default()
                 };
                 eager_entry_definitions = None;
@@ -730,6 +748,7 @@ pub fn load<'link>(
                 // runtime calls introduced by code generation on the next pass.
                 extraction_cache = ExtractionCache {
                     rewrite_member,
+                    eager_imports: whole_imports.clone(),
                     ..ExtractionCache::default()
                 };
                 eager_entry_definitions = None;

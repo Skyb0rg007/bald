@@ -199,7 +199,7 @@ pub fn order(
             if object.section_name_at(si) != b".idata$2" || section.size_of_raw_data == 0 {
                 continue;
             }
-            let group = object
+            let Some(group) = object
                 .symbols
                 .iter()
                 .find(|symbol| {
@@ -207,12 +207,9 @@ pub fn order(
                         && symbol.section_number as usize == si + 1
                 })
                 .map(|symbol| object.symbol_name(symbol).to_vec())
-                .with_context(|| {
-                    format!(
-                        "{}: traditional import descriptor has no external header symbol",
-                        object.name
-                    )
-                })?;
+            else {
+                continue;
+            };
             import_heads.insert(group.clone());
             import_group[oi] = Some(group.clone());
             import_role[oi] = 0;

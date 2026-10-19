@@ -17,16 +17,18 @@ pub struct InputMode {
 
 /// Replace each whole archive's members by eager inputs, named
 /// `archive(member)`, ahead of the archive itself. The archive stays, so its
-/// import members still bind lazily. Returns which inputs are lazy.
+/// import metadata can retain its original member identity. Short imports are
+/// returned separately as eager symbol providers, before reachability runs.
 pub fn expand_whole_archives<'a>(
     paths: &mut Vec<PathBuf>,
     datas: &mut Vec<&'a [u8]>,
     modes: Vec<InputMode>,
     mut load_thin: impl FnMut(&std::path::Path) -> Result<&'a [u8]>,
-) -> Result<Vec<bool>> {
+) -> Result<(Vec<bool>, Vec<coff_archive::ShortImport>)> {
     let mut out_paths = Vec::with_capacity(paths.len());
     let mut out_datas = Vec::with_capacity(datas.len());
     let mut lazy = Vec::with_capacity(paths.len());
+    let mut whole_imports = Vec::new();
     for ((path, data), mode) in paths.drain(..).zip(datas.drain(..)).zip(modes) {
         if mode.whole && coff_archive::is_archive(data) {
             let archive = coff_archive::Archive::parse(data)
@@ -35,7 +37,7 @@ pub fn expand_whole_archives<'a>(
                 .members
                 .iter()
                 .any(|(_, member)| matches!(member, coff_archive::Member::Import(_)));
-            for ((_, member), name) in archive.members.iter().zip(&archive.names) {
+            for ((offset, member), name) in archive.members.iter().zip(&archive.names) {
                 let bytes = match member {
                     // An import library's import descriptor and terminators:
                     // the link writes its own import directory.
@@ -49,7 +51,14 @@ pub fn expand_whole_archives<'a>(
                             .unwrap_or_else(|| std::path::Path::new("."))
                             .join(name),
                     )?,
-                    coff_archive::Member::Import(_) | coff_archive::Member::Meta => continue,
+                    coff_archive::Member::Import(import) => {
+                        let mut import = coff_archive::parse_short_import(import)?;
+                        import.library = path.display().to_string();
+                        import.member = (out_paths.len(), *offset);
+                        whole_imports.push(import);
+                        continue;
+                    }
+                    coff_archive::Member::Meta => continue,
                 };
                 out_paths.push(PathBuf::from(format!("{}({name})", path.display())));
                 out_datas.push(bytes);
@@ -62,7 +71,45 @@ pub fn expand_whole_archives<'a>(
     }
     *paths = out_paths;
     *datas = out_datas;
-    Ok(lazy)
+    Ok((lazy, whole_imports))
+}
+
+/// Diagnose duplicate eagerly loaded short-import definitions. /FORCE keeps
+/// the first and reports the duplicates even if their chunks are collected.
+pub fn unique_whole_imports(
+    imports: &mut Vec<coff_archive::ShortImport>,
+    (allow, warn): (bool, bool),
+    warnings: &mut Vec<String>,
+) -> Result<()> {
+    let mut names = rustc_hash::FxHashSet::default();
+    let mut duplicate = None;
+    imports.retain(|import| {
+        let slot = format!("__imp_{}", import.name);
+        let public = import.import_type != coff_archive::IMPORT_TYPE_DATA;
+        let fresh = (!public || !names.contains(&import.name)) && !names.contains(&slot);
+        if fresh {
+            if public {
+                names.insert(import.name.clone());
+            }
+            names.insert(slot);
+        }
+        if !fresh {
+            let message = format!(
+                "duplicate import symbol `{}` in {}",
+                import.name, import.library
+            );
+            if warn {
+                warnings.push(message);
+            } else if !allow {
+                duplicate.get_or_insert(message);
+            }
+        }
+        fresh
+    });
+    if let Some(message) = duplicate {
+        anyhow::bail!(message);
+    }
+    Ok(())
 }
 
 /// Whether a member defines only an import library's helper names: its

@@ -164,6 +164,10 @@ pub fn update(
             &numbers,
             bald_pe_write_debug::ModuleMetadata {
                 record_patches: false,
+                relocation_target: &|_, reloc| {
+                    bald_pe_incr_emit::debug_target(state, object, layout, reloc.symbol.index())
+                },
+                image_base: state.image_base,
                 patch_inputs: None,
                 comdats: None,
                 public_sources: Some(&[Vec::new()]),

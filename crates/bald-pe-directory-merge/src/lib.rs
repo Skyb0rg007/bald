@@ -144,7 +144,28 @@ pub fn zero_storage(
     objects: &[CoffObject<'_>],
     prepared: &Prepared<'_>,
 ) -> Result<()> {
-    if prepared.merged.is_empty() {
+    if let Some(import) = prepared.traditional_import {
+        let section = &prepared.outsecs[import.out.index()];
+        let range = bald_pe_write_plan::output_range(
+            file.len(),
+            section.file_off + import.dir_off + import.dir_size - 20,
+            20,
+            "traditional null import descriptor",
+        )?;
+        file[range].fill(0);
+    }
+    // Most images need no visit to their input sections: zero-backed output
+    // storage was already zeroed when the image buffer was allocated. Early
+    // merges retain aliases in out_index; coalesced code/BSS retains both flags.
+    if prepared.merged.is_empty()
+        && !prepared.out_index.iter().any(|(name, id)| {
+            let section = &prepared.outsecs[id.index()];
+            section.has_raw
+                && section.chars & IMAGE_SCN_CNT_CODE != 0
+                && (*name != section.name.as_slice()
+                    || section.chars & IMAGE_SCN_CNT_UNINITIALIZED_DATA != 0)
+        })
+    {
         return Ok(());
     }
     for (object, placements) in objects.iter().zip(&prepared.placements) {
@@ -169,13 +190,15 @@ pub fn zero_storage(
     if let Some(out) = prepared.common_out {
         let section = &prepared.outsecs[out.index()];
         if prepared.outsecs[prepared.canonical(out).index()].has_raw {
-            let range = bald_pe_write_plan::output_range(
-                file.len(),
-                section.file_off,
-                usize::try_from(prepared.original_size(out))?,
-                "merged common storage",
-            )?;
-            file[range].fill(0);
+            for &(offset, size) in &prepared.common_spans {
+                let range = bald_pe_write_plan::output_range(
+                    file.len(),
+                    section.file_off + offset,
+                    usize::try_from(size)?,
+                    "merged common storage",
+                )?;
+                file[range].fill(0);
+            }
         }
     }
     Ok(())

@@ -101,6 +101,7 @@ impl archive_extract::SymbolIds for ArchiveSymbols {
 /// in command-line order, including weak aliases and first-definition choices.
 #[derive(Default)]
 pub struct ExtractionCache<'a> {
+    pub eager_imports: Vec<coff_archive::ShortImport>,
     pub names: ArchiveNames<'a>,
     pub indexed_inputs: usize,
     pub object_slots: Vec<usize>,

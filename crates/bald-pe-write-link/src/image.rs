@@ -57,6 +57,18 @@ fn write_list_sentinels(file: &mut [u8], prepared: &Prepared<'_>) -> Result<()> 
             "constructor-list sentinel",
         )?;
         file[range].fill(0xff);
+        let used = prepared
+            .reserves
+            .get(out.index())
+            .filter(|reserve| reserve.1 != 0)
+            .map_or(prepared.original_size(out), |reserve| reserve.0);
+        let range = output_range(
+            file.len(),
+            section.file_off + used - width as u64,
+            width,
+            "constructor-list terminator",
+        )?;
+        file[range].fill(0);
     }
     Ok(())
 }
@@ -223,55 +235,6 @@ pub fn write_imports(
     Ok(base_relocations)
 }
 
-pub fn write_delay_imports(
-    file: &mut [u8],
-    prepared: &Prepared<'_>,
-    symbols: &crate::symbols::Symbols<'_>,
-    image_base: u64,
-) -> Result<Vec<(u64, u16)>> {
-    let Some(layout) = prepared.delay_layout else {
-        return Ok(Vec::new());
-    };
-    // The helper is stdcall on x86: `___delayLoadHelper2@8`.
-    let helper_name: &[u8] = if prepared.i386 {
-        b"___delayLoadHelper2@8"
-    } else {
-        b"__delayLoadHelper2"
-    };
-    let helper = symbols.definitions.get(helper_name).with_context(|| {
-        format!(
-            "undefined delay import helper {}",
-            String::from_utf8_lossy(helper_name)
-        )
-    })?;
-    let rva = |id: bald_pe_write_types::OutputSectionId, offset| {
-        prepared.outsecs[id.index()].rva + offset
-    };
-    let output = import::delay::write(
-        &prepared.delay_plan,
-        rva(layout.data, 0),
-        rva(layout.text, layout.text_off),
-        rva(layout.xdata, layout.xdata_off),
-        image_base,
-        helper.rva,
-    )?;
-    for (id, offset, bytes) in [
-        (layout.data, 0, &output.data),
-        (layout.text, layout.text_off, &output.text),
-        (layout.pdata, layout.pdata_off, &output.pdata),
-        (layout.xdata, layout.xdata_off, &output.xdata),
-    ] {
-        let range = output_range(
-            file.len(),
-            prepared.outsecs[id.index()].file_off + offset,
-            bytes.len(),
-            "delayed imports",
-        )?;
-        file[range].copy_from_slice(bytes);
-    }
-    Ok(output.base_relocations)
-}
-
 /// The image edits that follow the headers: `/DEPENDENTLOADFLAG`, then the
 /// `/Brepro` timestamps and the `/RELEASE` checksum, which cover the rest.
 pub fn finish(
@@ -284,10 +247,12 @@ pub fn finish(
     // /GUARD:CF marks the image, but the loader reads the guard tables from
     // the load configuration: without one, the protection never starts.
     // i386's C name for the load configuration has one more underscore.
-    let load_config = symbols
-        .definitions
-        .get(b"_load_config_used".as_slice())
-        .or_else(|| symbols.definitions.get(b"__load_config_used".as_slice()));
+    let name: &[u8] = if prepared.i386 {
+        b"__load_config_used"
+    } else {
+        b"_load_config_used"
+    };
+    let load_config = symbols.definitions.get(name);
     if opts.guard_cf && load_config.is_none() {
         warnings.push(bald_pe_write_headers::MISSING_GUARD_CONFIG_WARNING.into());
     }

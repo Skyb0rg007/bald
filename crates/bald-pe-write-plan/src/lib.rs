@@ -685,8 +685,14 @@ pub fn select_import(name: &[u8], selection: &mut ImportSelection<'_>) -> bool {
         let Ok(symbol) = std::str::from_utf8(current) else {
             return false;
         };
-        let base = symbol.strip_prefix("__imp_").unwrap_or(symbol);
-        if let Some(import) = selection.available.get(base) {
+        let (base, slot, import) = match symbol.strip_prefix("__imp_") {
+            Some(base) => match selection.available.get(base) {
+                Some(import) => (base, true, Some(import)),
+                None => (symbol, false, selection.available.get(symbol)),
+            },
+            None => (symbol, false, selection.available.get(symbol)),
+        };
+        if let Some(import) = import {
             if !selection.needed_seen.contains(base) {
                 selection.needed_seen.insert(base.to_string());
                 selection.needed.push(import::Needed {
@@ -700,7 +706,7 @@ pub fn select_import(name: &[u8], selection: &mut ImportSelection<'_>) -> bool {
             // A bare code reference (no __imp_ prefix) needs a thunk. A forced
             // data import has no relocation to resolve, but still keeps its
             // IAT entry and import descriptor live.
-            if symbol == base
+            if !slot
                 && import.import_type == IMPORT_TYPE_CODE
                 && !selection.thunk_seen.contains(base)
             {

@@ -306,10 +306,10 @@ fn import_address(
     name: &[u8],
 ) -> Option<(u64, usize)> {
     let name = std::str::from_utf8(name).ok()?;
-    let &rva = match name.strip_prefix("__imp_") {
-        Some(key) => import_addresses.slots.get(key)?,
-        None => import_addresses.thunks.get(name)?,
-    };
+    let &rva = name
+        .strip_prefix("__imp_")
+        .and_then(|key| import_addresses.slots.get(key))
+        .or_else(|| import_addresses.thunks.get(name))?;
     let out = prepared.order.iter().find(|out| {
         let section = &prepared.outsecs[out.index()];
         (section.rva..section.rva + section.size).contains(&rva)

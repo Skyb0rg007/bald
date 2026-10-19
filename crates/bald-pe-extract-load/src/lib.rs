@@ -177,7 +177,7 @@ pub fn prepare<'a>(
     // copying every object's symbol names twice to construct archive liveness
     // sets that cannot select anything.
     if ar_index.is_empty() {
-        return Ok(Prepared::Complete(objects, Vec::new()));
+        return Ok(Prepared::Complete(objects, cache.eager_imports.clone()));
     }
     Ok(Prepared::Eager(objects))
 }

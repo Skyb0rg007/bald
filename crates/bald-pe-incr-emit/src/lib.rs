@@ -157,6 +157,23 @@ fn resolve(
     }
 }
 
+/// The target a PDB relocation sees after re-placement.
+pub fn debug_target(
+    state: &State,
+    object: &CoffObject<'_>,
+    layout: &Layout,
+    index: usize,
+) -> Option<bald_pe_write_plan::RelocTarget> {
+    let target = resolve(state, object, layout, index, true).ok()?;
+    Some(bald_pe_write_plan::RelocTarget {
+        absolute: target.absolute,
+        rva: target.rva,
+        out: target
+            .out
+            .map(bald_pe_write_types::OutputSectionId::from_u32),
+    })
+}
+
 // An unchanged contribution still containing this named entry has no jump
 // replacing it. Retained COMDAT bodies must still own the name's pin; an old
 // provider cannot prove the new provider's canonical entry.
@@ -237,12 +254,23 @@ fn relocate(
                 }
             }
         }
-        let number = target
-            .out
+        let out = target.out.or_else(|| {
+            (!target.absolute && section_relative(state.arm64(), r.rtype))
+                .then(|| {
+                    state
+                        .outputs
+                        .iter()
+                        .enumerate()
+                        .find(|(_, o)| o.rva <= target.rva && target.rva - o.rva < o.size)
+                        .map(|(i, _)| i as u32)
+                })
+                .flatten()
+        });
+        let number = out
             .and_then(|out| numbers.get(out as usize).copied())
             .filter(|&n| n != 0)
             .or_else(|| {
-                (target.out.is_none() && matches!(r.rtype, 10 | 13))
+                (out.is_none() && matches!(r.rtype, 10 | 13))
                     .then(|| numbers.iter().copied().max().unwrap_or(0).wrapping_add(1))
             });
         if section_relative(state.arm64(), r.rtype) && number.is_none() {
@@ -251,8 +279,7 @@ fn relocate(
                 object.name
             ));
         }
-        let section_offset = target
-            .out
+        let section_offset = out
             .and_then(|out| state.outputs.get(out as usize))
             .map(|o| target.rva.wrapping_sub(o.rva));
         apply_reloc(

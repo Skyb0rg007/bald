@@ -209,7 +209,7 @@ fn shape(o: &CoffObject<'_>, c: &Context) -> Result<([u8; 16], Vec<[u8; 16]>), &
         .flat_map(|s| &s.relocs)
         .map(|r| (r.symbol, r.kind))
         .collect();
-    let mut head = Vec::new();
+    let mut head = Vec::from(b"pe-debug-bindings-v2".as_slice());
     prove_header(&mut head, o);
     let mut proofs = Vec::with_capacity(o.sections.len());
     let mut out = Vec::new();
@@ -412,6 +412,9 @@ pub fn record(
         import_slot_rvas: &imports.slots,
         thunk_rvas: &imports.thunks,
     };
+    if has_pdb {
+        bald_pe_debug_relocations::record_missing(o, &targets, &p.outsecs, numbers, &mut c.defs)?;
+    }
     for (si, sh) in o.sections.iter().enumerate() {
         let name = o.section_name_at(si);
         let placement = p.placements[oi][si];
@@ -681,7 +684,13 @@ fn decode(bytes: &[u8]) -> Option<Context> {
         defs.push(if rva == usize::MAX && out == usize::MAX {
             None
         } else {
-            if out >= outputs.len() {
+            if out >= outputs.len()
+                && ![
+                    bald_pe_debug_relocations::HEADER_OUT as usize,
+                    bald_pe_debug_relocations::ABSOLUTE_OUT as usize,
+                ]
+                .contains(&out)
+            {
                 return None;
             }
             Some((
@@ -912,7 +921,8 @@ impl Change {
             .iter()
             .enumerate()
             .filter_map(|(i, d)| {
-                d.map(|(rva, out)| (o.symbol_name(&o.symbols[i]), Def::synthetic(rva, out)))
+                d.filter(|(_, out)| out.index() < c.outputs.len())
+                    .map(|(rva, out)| (o.symbol_name(&o.symbols[i]), Def::synthetic(rva, out)))
             })
             .collect();
         let defs = bald_pe_names::names::NameMap::from_groups(&[defs], |_, _| {});
@@ -925,6 +935,12 @@ impl Change {
             &c.numbers,
             bald_pe_write_debug::ModuleMetadata {
                 record_patches: false,
+                relocation_target: &|_, reloc| {
+                    c.defs
+                        .get(reloc.symbol.index())?
+                        .map(|(rva, out)| bald_pe_debug_relocations::retained(rva, out))
+                },
+                image_base: c.image_base,
                 patch_inputs: None,
                 comdats: None,
                 public_sources: Some(std::slice::from_ref(&c.publics)),

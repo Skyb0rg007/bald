@@ -42,7 +42,10 @@ pub fn handle(
     };
     match key.to_ascii_lowercase().as_str() {
         "out" => state.common.output = required()?.into(),
-        "entry" => state.common.entry = required()?.into(),
+        "entry" => {
+            state.common.entry = required()?.into();
+            state.common.entry_explicit = true;
+        }
         "dll" => {
             no_value()?;
             state.common.shared = true;

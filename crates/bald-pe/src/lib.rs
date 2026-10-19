@@ -38,6 +38,7 @@ impl NativeBackend for Backend {
             output_name: &args.common.output_name,
             output_transaction,
             entry: &args.common.entry,
+            entry_explicit: args.common.entry_explicit || args.common.entry_from_script,
             shared: args.common.shared,
             image_base: args.common.image_base,
             allow_multiple_definition: args.common.allow_multiple_def,

@@ -34,6 +34,7 @@ pub fn extract<'a>(
     } = input;
     let ExtractionCache {
         names,
+        eager_imports,
         object_slots,
         definers: ar_index,
         archives,
@@ -43,9 +44,20 @@ pub fn extract<'a>(
         pending_export_mangles,
         ..
     } = cache;
-    let mut imports: Vec<coff_archive::ShortImport> = Vec::new();
+    let mut imports = eager_imports.clone();
     // The public and `__imp_` name IDs of each selected import.
-    let mut import_ids: Vec<(usize, usize)> = Vec::new();
+    let mut import_ids: Vec<(usize, usize)> = imports
+        .iter()
+        .map(|import| {
+            let slot = names.intern_owned(format!("__imp_{}", import.name).into_bytes());
+            let public = if import.import_type == coff_archive::IMPORT_TYPE_DATA {
+                slot
+            } else {
+                names.intern(import.name.as_bytes())
+            };
+            (public, slot)
+        })
+        .collect();
     // Cache compact symbol IDs once per object. Repeated reachability rounds
     // must not clone and rehash every long C++ name in the corpus.
     let keyed: Vec<_> = objects
@@ -83,7 +95,8 @@ pub fn extract<'a>(
     // a member defines a name its payload does not. Remember both the selected
     // location and the triggering claim across outer fixpoint rounds, or the
     // same lying member is appended again each time extraction restarts.
-    let mut loaded_archive_members: rustc_hash::FxHashSet<(usize, u64)> = Default::default();
+    let mut loaded_archive_members: rustc_hash::FxHashSet<(usize, u64)> =
+        imports.iter().map(|import| import.member).collect();
     let mut archive_claims: rustc_hash::FxHashSet<usize> = Default::default();
     let mut previous_state: Option<archive_extract::IdState> = None;
     // Members already considered for speculative parsing.
@@ -100,9 +113,11 @@ pub fn extract<'a>(
         // The entry is a root even if no object references it (test frameworks
         // routinely ship main in a static library).
         eager.undefined.push(names.intern(entry.as_bytes()));
-        eager.undefined.push(names.intern(b"_load_config_used"));
-        // i386's C name for it has one more underscore.
-        eager.undefined.push(names.intern(b"__load_config_used"));
+        eager.undefined.push(names.intern(if exports.i386 {
+            b"__load_config_used"
+        } else {
+            b"_load_config_used"
+        }));
         eager
             .undefined
             .extend(export_roots.iter().map(|&(id, _)| id));

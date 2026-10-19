@@ -479,9 +479,7 @@ impl Security {
     pub fn no_seh(&self, symbols: &Symbols<'_>) -> bool {
         self.safe_seh
             && (self.tables[SAFE_SEH].values.is_empty()
-                || ![b"_load_config_used".as_slice(), b"__load_config_used"]
-                    .iter()
-                    .any(|name| symbols.definitions.contains_key(name)))
+                || !symbols.definitions.contains_key(b"__load_config_used"))
     }
 }
 
@@ -492,10 +490,12 @@ pub fn load_config(
     symbols: &Symbols<'_>,
 ) -> Result<[u64; 2]> {
     // i386's C name for it has one more underscore.
-    let Some(def) = [b"_load_config_used".as_slice(), b"__load_config_used"]
-        .iter()
-        .find_map(|name| symbols.definitions.get(name))
-    else {
+    let name: &[u8] = if prepared.i386 {
+        b"__load_config_used"
+    } else {
+        b"_load_config_used"
+    };
+    let Some(def) = symbols.definitions.get(name) else {
         return Ok([0, 0]);
     };
     let section = &prepared.outsecs[def.out.index()];

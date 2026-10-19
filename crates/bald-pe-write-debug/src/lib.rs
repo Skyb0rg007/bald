@@ -5,18 +5,16 @@ mod gc;
 use anyhow::{Context, Result, bail};
 use bald_binary_read::{read_u16_le, read_u32_le};
 use bald_coff::CoffObject;
+#[cfg(test)]
+use bald_coff_types::IMAGE_FILE_MACHINE_AMD64;
 use bald_coff_types::{
-    IMAGE_COMDAT_SELECT_ANY, IMAGE_FILE_MACHINE_AMD64, IMAGE_FILE_MACHINE_ARM64,
-    IMAGE_REL_AMD64_ADDR32NB, IMAGE_REL_AMD64_SECREL, IMAGE_REL_AMD64_SECTION,
-    IMAGE_REL_ARM64_ADDR32NB, IMAGE_REL_ARM64_SECREL, IMAGE_REL_ARM64_SECTION, IMAGE_SCN_CNT_CODE,
-    IMAGE_SYM_CLASS_EXTERNAL, is_codeview_type_section,
+    IMAGE_COMDAT_SELECT_ANY, IMAGE_SCN_CNT_CODE, IMAGE_SYM_CLASS_EXTERNAL, is_codeview_type_section,
 };
-use bald_coff_types::{
-    IMAGE_FILE_MACHINE_I386, IMAGE_REL_I386_DIR32NB, IMAGE_REL_I386_SECREL, IMAGE_REL_I386_SECTION,
-};
-use bald_output_field::Field;
 use bald_pdb_model::{C13Patch, Module, PublicSymbol};
 use bald_pe_comdat::{Comdat, comdat_info};
+use bald_pe_debug_relocations::{
+    Context as DebugRelocationContext, relocate as relocate_debug_section,
+};
 use bald_pe_names::names::NameMap;
 use bald_pe_write_plan::{Def, NO_RVA, OutSec, Placement};
 use rayon::prelude::*;
@@ -25,16 +23,6 @@ use std::ops::Range;
 fn checked_range(start: usize, width: usize, what: &str) -> Result<Range<usize>> {
     bald_arithmetic::checked_range(start, width)
         .with_context(|| format!("{what} range overflows usize"))
-}
-
-fn relocation_field<'a, const N: usize>(
-    debug: &'a mut [u8],
-    at: usize,
-    object_name: &str,
-    name: &str,
-) -> Result<Field<'a, N>> {
-    Field::at(debug, at)
-        .with_context(|| format!("{object_name}: debug {name} field is out of bounds"))
 }
 
 pub struct ModuleMetadata<'a, 'data> {
@@ -47,6 +35,8 @@ pub struct ModuleMetadata<'a, 'data> {
     /// GNU ld's `--pdb` rule for public functions: any definition in a code
     /// section. Otherwise lld-link's: the COFF function type alone.
     pub code_publics: bool,
+    pub relocation_target: &'a bald_pe_debug_relocations::Fallback<'a>,
+    pub image_base: u64,
 }
 
 pub fn collect_pdb_modules_with_metadata<'a>(
@@ -64,6 +54,8 @@ pub fn collect_pdb_modules_with_metadata<'a>(
         local_rvas: local_rva,
         output_sections: outsecs,
         pe_section_numbers: out_to_pe_section,
+        fallback: metadata.relocation_target,
+        image_base: metadata.image_base,
     };
     // Indexed collection retains object order for stable PDB stream numbers
     // and deterministic error selection while each module is independent.
@@ -291,142 +283,6 @@ fn collect_pdb_module<'a>(
         }));
     }
     Ok(module)
-}
-
-struct DebugRelocationContext<'a, 'data> {
-    placements: &'a [Vec<Placement>],
-    definitions: &'a NameMap<'data, Def>,
-    local_rvas: &'a [Vec<u64>],
-    output_sections: &'a [OutSec],
-    pe_section_numbers: &'a [u16],
-}
-
-impl<'a> DebugRelocationContext<'a, '_> {
-    /// One object's local symbol RVAs and section placements; `state` names
-    /// the consumer in the error for a missing object.
-    fn object(
-        &self,
-        object: &CoffObject,
-        object_index: usize,
-        state: &str,
-    ) -> Result<(&'a [u64], &'a [Placement])> {
-        let rvas = self.local_rvas.get(object_index).with_context(|| {
-            format!(
-                "{}: {state} symbol state is missing object {object_index}",
-                object.name
-            )
-        })?;
-        let placements = self.placements.get(object_index).with_context(|| {
-            format!(
-                "{}: {state} placement state is missing object {object_index}",
-                object.name
-            )
-        })?;
-        Ok((rvas, placements))
-    }
-}
-
-fn relocate_debug_section(
-    object: &CoffObject,
-    section_index: usize,
-    debug: &mut [u8],
-    object_index: usize,
-    context: &DebugRelocationContext<'_, '_>,
-) -> Result<()> {
-    let (local_rvas, placements) = context.object(object, object_index, "debug")?;
-    // CodeView emits SECREL/SECTION relocation pairs for the same record and
-    // symbol. Keep the immediately preceding resolution so the second half of
-    // each pair need not repeat symbol, placement, and definition lookups.
-    let mut cached_target = None;
-    for reloc in object.relocs(section_index) {
-        let target = if let Some((symbol, target)) = cached_target
-            && symbol == reloc.symbol
-        {
-            target
-        } else {
-            let sym = object.symbols.get(reloc.symbol.index()).with_context(|| {
-                format!(
-                    "{}: debug relocation names symbol {} but the table has {}",
-                    object.name,
-                    reloc.symbol.get(),
-                    object.symbols.len()
-                )
-            })?;
-            let local_rva = *local_rvas.get(reloc.symbol.index()).with_context(|| {
-                format!(
-                    "{}: debug symbol state is missing symbol {}",
-                    object.name,
-                    reloc.symbol.get()
-                )
-            })?;
-            let target = if local_rva != NO_RVA {
-                let input = sym
-                    .section_number
-                    .checked_sub(1)
-                    .and_then(|section| usize::try_from(section).ok())
-                    .with_context(|| {
-                        format!("{}: local debug target has no section", object.name)
-                    })?;
-                let out = placements
-                    .get(input)
-                    .with_context(|| {
-                        format!(
-                            "{}: local debug target names missing section {}",
-                            object.name, sym.section_number
-                        )
-                    })?
-                    .out;
-                Some(Def::synthetic(local_rva, out))
-            } else {
-                context.definitions.get(object.symbol_name(sym)).copied()
-            };
-            cached_target = Some((reloc.symbol, target));
-            target
-        };
-        let Some(target) = target else {
-            continue;
-        };
-        let at = reloc.virtual_address as usize;
-        let section_number = *context
-            .pe_section_numbers
-            .get(target.out.index())
-            .context("debug relocation target has no PE section number")?;
-        let output_section = context
-            .output_sections
-            .get(target.out.index())
-            .context("debug relocation target has no output section")?;
-        let section_offset = target
-            .rva
-            .checked_sub(output_section.rva)
-            .context("debug relocation target precedes its PE section")?;
-        match (object.header.machine, reloc.rtype) {
-            (IMAGE_FILE_MACHINE_AMD64, IMAGE_REL_AMD64_SECREL)
-            | (IMAGE_FILE_MACHINE_ARM64, IMAGE_REL_ARM64_SECREL)
-            | (IMAGE_FILE_MACHINE_I386, IMAGE_REL_I386_SECREL) => {
-                let mut field = relocation_field::<4>(debug, at, &object.name, "SECREL")?;
-                let offset = u32::try_from(section_offset)
-                    .context("debug SECREL target offset exceeds 32 bits")?;
-                field.write_le(field.read_le().wrapping_add(offset));
-            }
-            (IMAGE_FILE_MACHINE_AMD64, IMAGE_REL_AMD64_SECTION)
-            | (IMAGE_FILE_MACHINE_ARM64, IMAGE_REL_ARM64_SECTION)
-            | (IMAGE_FILE_MACHINE_I386, IMAGE_REL_I386_SECTION) => {
-                let mut field = relocation_field::<2>(debug, at, &object.name, "SECTION")?;
-                field.write_le(field.read_le().wrapping_add(section_number));
-            }
-            (IMAGE_FILE_MACHINE_AMD64, IMAGE_REL_AMD64_ADDR32NB)
-            | (IMAGE_FILE_MACHINE_ARM64, IMAGE_REL_ARM64_ADDR32NB)
-            | (IMAGE_FILE_MACHINE_I386, IMAGE_REL_I386_DIR32NB) => {
-                let mut field = relocation_field::<4>(debug, at, &object.name, "ADDR32NB")?;
-                let addend = field.read_signed_le();
-                let value = u32::try_from(i128::from(target.rva) + i128::from(addend))
-                    .context("debug ADDR32NB relocation value exceeds 32 bits")?;
-                field.write_le(value);
-            }
-            _ => {}
-        }
-    }
-    Ok(())
 }
 
 fn c13_strings(debug: &[u8]) -> Result<Option<&[u8]>> {
@@ -753,6 +609,8 @@ mod tests {
                     comdats: None,
                     public_sources: sources,
                     code_publics: false,
+                    relocation_target: &|_, _| None,
+                    image_base: 0,
                 },
             )
             .unwrap()

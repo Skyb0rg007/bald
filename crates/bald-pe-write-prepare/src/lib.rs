@@ -204,6 +204,7 @@ pub fn prepare_timed<'a>(
     let mut sections = plan_sections(
         objects,
         opts.gc_entry.map(|entry| GcOptions {
+            i386,
             entry,
             exports: &export_requests,
             export_all: opts.exports.all_symbols,

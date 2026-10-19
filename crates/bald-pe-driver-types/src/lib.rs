@@ -67,6 +67,7 @@ pub struct LinkRequest<'view, 'arg> {
     pub output_name: &'view std::path::Path,
     pub output_transaction: &'view bald_output_io::OutputTransaction,
     pub entry: &'view str,
+    pub entry_explicit: bool,
     pub shared: bool,
     pub image_base: Option<u64>,
     pub allow_multiple_definition: bool,
