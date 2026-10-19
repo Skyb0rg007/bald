@@ -97,9 +97,13 @@ fn code_sections(data: &[u8]) -> Option<Vec<(usize, usize)>> {
 pub fn relocations(object: &Object<'_>, chunk: &Chunk<'_>) -> u64 {
     let mut hash = 0x9E37_79B9_7F4A_7C15u64;
     for relocation in object.relocs(chunk).iter() {
-        hash = mix(hash, u64::from(relocation.kind));
-        hash = mix(hash, u64::from(relocation.index));
-        hash = mix(hash, relocation.addend as u64);
+        // Hash the tuple before combining it: two edited 64-bit addends
+        // can otherwise cancel exactly in the reversible multiply-xor chain.
+        let mut tuple = [0; 16];
+        tuple[..4].copy_from_slice(&u32::from(relocation.kind).to_le_bytes());
+        tuple[4..8].copy_from_slice(&relocation.index.to_le_bytes());
+        tuple[8..].copy_from_slice(&relocation.addend.to_le_bytes());
+        hash = mix(hash, probe_hash(&tuple));
     }
     hash
 }

@@ -34,7 +34,11 @@ pub struct Relocated {
     pub frames: Vec<(u64, Vec<u8>)>,
 }
 
-pub fn relocate(mini: &Mini, image: &OutputImage) -> Result<Relocated, String> {
+pub fn relocate(
+    mini: &Mini,
+    image: &OutputImage,
+    optimize_hints: bool,
+) -> Result<Relocated, String> {
     let len = usize::try_from(image.file_len).map_err(|_| "the output is too large")?;
     let mut buffer = memmap2::MmapMut::map_anon(len).map_err(|error| error.to_string())?;
     let file_offset = |object: usize, atom: usize| -> Option<usize> {
@@ -78,7 +82,7 @@ pub fn relocate(mini: &Mini, image: &OutputImage) -> Result<Relocated, String> {
         arch: image.arch,
         // The hints may rewrite the instructions the thunks' references
         // are patched in afterwards.
-        optimize_hints: mini.thunks.is_empty(),
+        optimize_hints: optimize_hints && mini.thunks.is_empty(),
         demangle: false,
         weak_defs: &no_weak,
         // The scratch buffer holds no GOT, so GOT loads stay as they are.

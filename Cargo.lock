@@ -4970,6 +4970,7 @@ dependencies = [
  "bald-input-archive",
  "bald-input-fingerprint",
  "bald-input-load",
+ "bald-macho-driver-ld64",
  "bald-macho-incr-state",
  "bald-macho-input",
  "bald-macho-patch-snapshot",
@@ -5007,6 +5008,7 @@ dependencies = [
 name = "bald-macho-incr-imports"
 version = "0.1.0"
 dependencies = [
+ "bald-input-cache-notes",
  "bald-input-load",
  "bald-macho-core",
  "bald-macho-driver-dylibs",

@@ -153,6 +153,33 @@ fn search<'a>(request: &'a LoadRequest<'_, '_>) -> Search<'a> {
     }
 }
 
+/// Resolve only `-hidden-l` inputs when applying visibility to a patch.
+pub fn hidden_archives(
+    context: &InputContext<'_>,
+    request: &LoadRequest<'_, '_>,
+) -> Result<Vec<PathBuf>> {
+    let mut paths = Vec::with_capacity(request.options.hidden_inputs.len());
+    for input in request
+        .options
+        .hidden_inputs
+        .iter()
+        .filter_map(|&index| request.inputs.get(index))
+    {
+        paths.extend(
+            resolve_input_paths(
+                context,
+                &LoadRequest {
+                    inputs: std::slice::from_ref(input),
+                    ..*request
+                },
+            )?
+            .into_iter()
+            .map(|(path, _, _)| path),
+        );
+    }
+    Ok(paths)
+}
+
 fn resolve_input_paths(
     input_context: &InputContext<'_>,
     request: &LoadRequest<'_, '_>,

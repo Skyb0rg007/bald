@@ -442,3 +442,26 @@ pub fn changed_objects(
         candidates,
     })
 }
+
+/// Parse changed inputs and apply the same archive visibility as a full link.
+pub fn parse(
+    changed: &[Changed],
+    hidden_archives: &[std::path::PathBuf],
+    no_inits: bool,
+) -> Result<Vec<bald_macho_input::MachoObject<'static>>, String> {
+    use rayon::prelude::*;
+    let mut objects: Vec<_> = changed
+        .par_iter()
+        .map(|object| bald_macho_input::parse_bytes(object.name.clone(), object.data))
+        .collect::<Result<_, _>>()
+        .map_err(|error| error.to_string())?;
+    if no_inits
+        && let Some(object) = objects
+            .iter()
+            .find(|object| bald_macho_driver_ld64::has_initializer(object))
+    {
+        return Err(format!("static initializer found in '{}'", object.name));
+    }
+    bald_macho_driver_ld64::hide_archives(&mut objects, hidden_archives);
+    Ok(objects)
+}

@@ -8,7 +8,7 @@ use bald_macho_incr_changed::Changed;
 use bald_macho_incr_live::match_atoms::{
     ClaimInputs, anchor_atoms, claim_old_selves, literal, literal_index, resolve_names, skipped,
 };
-use bald_macho_incr_live::placement::{defines_external, extend_tails, slot};
+use bald_macho_incr_live::placement::{defines_external, extend_tails, raise_alignment, slot};
 use bald_macho_incr_live::{atom_keys, atom_symbols, live_atoms};
 use bald_macho_incr_refs::implicit_addresses;
 use bald_macho_incr_state::{AtomState, GlobalState, StateView};
@@ -58,6 +58,7 @@ pub struct Mini {
     pub interior: FxHashSet<NameId>,
     pub placements: MachoPlacements,
     pub out_secs: Vec<OutSec>,
+    pub alignments_changed: bool,
     /// Each placed atom's new state, by (object, atom).
     pub placed: Vec<(usize, usize, AtomState)>,
     /// The old atoms' `[addr, addr + slot)`: what the patch frees.
@@ -104,16 +105,6 @@ impl From<&str> for Refusal {
 
 fn fail<T>(message: impl Into<String>) -> Result<T, Refusal> {
     Err(Refusal::Fail(bald_relink_reason::Decline::proof(message)))
-}
-
-/// The changed objects, parsed, in parallel: [`prepare`] takes them.
-pub fn parse(changed: &[Changed]) -> Result<Vec<MachoObject<'static>>, Refusal> {
-    use rayon::prelude::*;
-    let objects: Vec<MachoObject<'static>> = (changed.par_iter())
-        .map(|object| bald_macho_input::parse_bytes(object.name.clone(), object.data))
-        .collect::<Result<_, _>>()
-        .map_err(|error| Refusal::Fail(error.to_string().into()))?;
-    Ok(objects)
 }
 
 /// `old_bytes(address, len)` reads the image as it is; `new_imports` are
@@ -331,7 +322,7 @@ pub fn prepare(
                         object.name, global.name
                     ));
                 }
-                if global.addr == 0 {
+                if global.addr == 0 && global.flags & GlobalState::ABSOLUTE == 0 {
                     // Dead stripping dropped it: its object joins the patch.
                     pull.push(global.definer as usize);
                     continue;
@@ -447,7 +438,7 @@ pub fn prepare(
             }
         }
     }
-    let out_secs: Vec<OutSec> = (0..state.section_count())
+    let mut out_secs: Vec<OutSec> = (0..state.section_count())
         .map(|index| {
             let section = state.section(index);
             OutSec {
@@ -468,6 +459,7 @@ pub fn prepare(
             }
         })
         .collect();
+    let mut alignments_changed = false;
     let mut cursors: Vec<u64> = (0..state.section_count())
         .map(|i| state.section(i).cursor)
         .collect();
@@ -478,6 +470,11 @@ pub fn prepare(
     let mut old_atoms: Vec<Vec<AtomState>> = (old_all.iter())
         .map(|&index| state.atoms(index).collect())
         .collect();
+    if !bald_macho_incr_live::placement::attributes_preserved(
+        &objects, &live, &old_atoms, &out_secs, state, &old_all,
+    ) {
+        return fail("the changed objects change section attributes");
+    }
     extend_tails(
         &objects,
         &keys,
@@ -556,6 +553,7 @@ pub fn prepare(
             if atom.flags & bald_macho_types::SECTION_TYPE != old_kind {
                 return fail(format!("{} changes section type", object.name));
             }
+            alignments_changed |= raise_alignment(atom, &mut out_secs[out])?;
             // Elsewhere an atom may only go back where it was: those sections
             // keep no room, and the runtime reads some of them as arrays.
             let room =
@@ -654,6 +652,7 @@ pub fn prepare(
                     size,
                     slot,
                     out_sec: out as u32,
+                    section_attrs: atom.flags & !bald_macho_types::SECTION_TYPE,
                     pinned,
                     // The copy folded into its old self still lands here.
                     shared: reuse.is_some_and(|(changed, index)| old_atoms[changed][index].shared),
@@ -781,6 +780,7 @@ pub fn prepare(
         interior,
         placements,
         out_secs,
+        alignments_changed,
         placed,
         old_ranges,
         cursors,

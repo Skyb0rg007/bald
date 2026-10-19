@@ -44,6 +44,7 @@ fn states_round_trip_and_reject_truncation() {
             refs: vec!["_main".into(), "_absent".into(), "_printf".into()],
             weak_copies: vec![("_main".into(), true), ("_absent".into(), false)],
             atoms: vec![AtomState {
+                section_attrs: 0x8000_0400,
                 key: key(b"_main"),
                 addr: 0x1_0000_4000,
                 size: 0x40,
@@ -94,6 +95,7 @@ fn states_round_trip_and_reject_truncation() {
     );
     assert_eq!(view.object_name(0), "main.o");
     let atom = view.atoms(0).next().unwrap();
+    assert_eq!(atom.section_attrs, 0x8000_0400);
     assert!(atom.pinned && atom.slot == 0x80 && atom.key == key(b"_main"));
     assert_eq!(
         view.refs(0).collect::<Vec<_>>(),

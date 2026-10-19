@@ -63,13 +63,7 @@ pub fn apply(
     };
     // ld64 checks every loaded object, live or not.
     if args.no_inits
-        && let Some(object) = objects.iter().find(|object| {
-            (object.sections.iter()).any(|section| {
-                section.flags & bald_macho_types::SECTION_TYPE
-                    == bald_macho_types::S_MOD_INIT_FUNC_POINTERS
-                    && section.size != 0
-            })
-        })
+        && let Some(object) = objects.iter().find(|object| has_initializer(object))
     {
         bail!("static initializer found in '{}'", object.name);
     }
@@ -258,4 +252,34 @@ pub fn data_const_by_default((platform, minos, _): (u32, u32, u32), no_pie: bool
             5 => at_least((4, 0)),
             _ => true,
         }
+}
+
+/// Make definitions from `-hidden-l` archives private to the image.
+pub fn hide_archives(
+    objects: &mut [bald_macho_input::MachoObject<'_>],
+    archives: &[std::path::PathBuf],
+) {
+    for archive in archives {
+        let prefix = format!("{}(", archive.display());
+        for object in objects
+            .iter_mut()
+            .filter(|object| object.name.starts_with(&prefix))
+        {
+            for symbol in &mut object.symbols {
+                if symbol.is_ext()
+                    && (symbol.is_defined_sect() || symbol.is_common() || symbol.is_absolute())
+                {
+                    symbol.n_type |= bald_macho_types::N_PEXT;
+                }
+            }
+        }
+    }
+}
+
+/// Whether an object has any static initializer, even in discarded sections.
+pub fn has_initializer(object: &bald_macho_input::MachoObject<'_>) -> bool {
+    object.sections.iter().any(|section| {
+        section.flags & bald_macho_types::SECTION_TYPE == bald_macho_types::S_MOD_INIT_FUNC_POINTERS
+            && section.size != 0
+    })
 }

@@ -96,6 +96,7 @@ pub fn dropped_definers(
                         .global_index_bytes(parsed.sym_name(symbol))
                         .map(|index| state.global_at(index))
                         && global.addr == 0
+                        && global.flags & bald_macho_incr_state::GlobalState::ABSOLUTE == 0
                         && global.definer != u32::MAX
                     {
                         definers.push(global.definer as usize);
@@ -124,7 +125,11 @@ pub fn dependency_closure(
         for global in state.refs(index) {
             let global = state.global_at(global);
             let definer = global.definer as usize;
-            if global.addr == 0 && global.definer != u32::MAX && present.insert(definer) {
+            if global.addr == 0
+                && global.flags & bald_macho_incr_state::GlobalState::ABSOLUTE == 0
+                && global.definer != u32::MAX
+                && present.insert(definer)
+            {
                 queue.push(definer);
             }
         }

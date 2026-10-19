@@ -24,6 +24,9 @@ pub struct PatchRequest<'a, 'link, 'cache> {
     pub symbols: SymbolOptions<'a>,
     pub dylibs: bald_macho_incr_imports::DylibSearch<'a>,
     pub no_weak_imports: bool,
+    pub optimize_hints: bool,
+    pub no_inits: bool,
+    pub hidden_archives: &'a [std::path::PathBuf],
     /// Names command-line roots require to remain defined. Their values may
     /// change when no retained address consumer prevents it.
     pub required: &'a [&'a str],
@@ -153,10 +156,6 @@ pub fn patch(
     };
     // Objects whose dropped definitions the changed ones need join them up
     // front; another round finds any this misses.
-    let refusal = |refusal| match refusal {
-        bald_macho_incr_place::place::Refusal::Fail(reason) => reason,
-        _ => bald_relink_reason::Decline::proof("the changed objects cannot be parsed"),
-    };
     // Weak names this image exports (MH_WEAK_DEFINES) may have been
     // coalesced with by other images; its own references to weak names
     // (MH_BINDS_TO_WEAK) go through dyld.
@@ -166,11 +165,16 @@ pub fn patch(
         binds_to_weak: header_flags & 0x1_0000 != 0,
         ..request.split
     };
-    let mut parsed = bald_macho_incr_place::place::parse(&changed).map_err(refusal)?;
+    let mut parsed =
+        bald_macho_incr_changed::parse(&changed, request.hidden_archives, request.no_inits)?;
     let pulled = crate::pull::dropped_definers(&changed, &parsed, &state, &removed);
     if !pulled.is_empty() {
         let loaded = crate::pull::load_objects(request.context, &state, &pulled, &renamed)?;
-        parsed.extend(bald_macho_incr_place::place::parse(&loaded).map_err(refusal)?);
+        parsed.extend(bald_macho_incr_changed::parse(
+            &loaded,
+            request.hidden_archives,
+            request.no_inits,
+        )?);
         changed.extend(loaded);
     }
     let mut parsed = Some(parsed);
@@ -196,7 +200,9 @@ pub fn patch(
         let before = (changed.len(), new_imports.len());
         let objects = match parsed.take() {
             Some(objects) => objects,
-            None => bald_macho_incr_place::place::parse(&changed).map_err(refusal)?,
+            None => {
+                bald_macho_incr_changed::parse(&changed, request.hidden_archives, request.no_inits)?
+            }
         };
         match bald_macho_incr_place::place::prepare(
             image.arch,
@@ -392,7 +398,8 @@ pub fn patch(
         }
     }
     phase("patch-place");
-    let mut relocated = bald_macho_incr_tables::relocate::relocate(&mini, &image)?;
+    let mut relocated =
+        bald_macho_incr_tables::relocate::relocate(&mini, &image, request.optimize_hints)?;
     let (writes, fixups) = bald_macho_incr_imports::contents(&slots, &image)?;
     let mut replaced_fixups = bald_macho_incr_body::repair(
         &mini,

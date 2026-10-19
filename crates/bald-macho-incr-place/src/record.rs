@@ -67,6 +67,7 @@ pub fn record(uuid: [u8; 16], source: &PatchSource<'_>) -> Option<IncrState> {
                 size: atom.size,
                 slot,
                 out_sec: u32::try_from(placement.out_sec.index()).ok()?,
+                section_attrs: atom.flags & !bald_macho_types::SECTION_TYPE,
                 pinned: defines_external(object, &by_atom[atom_index]) || shared.contains(&id),
                 shared: shared.contains(&id),
             });

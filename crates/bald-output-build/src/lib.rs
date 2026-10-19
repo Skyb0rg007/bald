@@ -478,6 +478,9 @@ pub fn build_jobs<'link>(
             if record && !file_jobs.is_empty() {
                 cache::record_jobs(cache_session, obj.cache_record, file_jobs, file_dels);
             }
+            if record && !layout.icf_folded.is_empty() {
+                record_folded_comdats(cache_session, file_idx, obj, layout.icf_folded);
+            }
             // SAFETY: slots 0..n were each initialized exactly once above;
             // slots n.. are never exposed.
             let out = unsafe { assume_init_prefix(out, n) };
@@ -663,6 +666,9 @@ fn build_sparse_jobs(
             if record && !records.is_empty() {
                 cache::record_jobs(cache_session, object.cache_record, records, deletions);
             }
+            if record && !layout.icf_folded.is_empty() {
+                record_folded_comdats(cache_session, fi, object, layout.icf_folded);
+            }
             jobs
         })
         .collect();
@@ -825,4 +831,28 @@ fn validate_job_inputs(
             Ok(())
         })?;
     Ok(ValidatedJobInputs)
+}
+
+/// Folded COMDATs still feed ICF, unlike discarded duplicate COMDAT copies.
+/// Keep ordinary folded sections on their existing ICF drift proof path.
+pub fn record_folded_comdats(
+    cache: cache::CacheRecorder<'_>,
+    file_index: usize,
+    object: FileRef<'_>,
+    folded: &bald_folded_sections::FoldedSections,
+) {
+    let sections: Vec<_> = object
+        .comdat_groups
+        .iter()
+        .flat_map(|group| group.members.iter().copied())
+        .filter(|section| {
+            folded.contains(&InputSectionId::from_usize_unchecked(
+                file_index,
+                section.index(),
+            ))
+        })
+        .collect();
+    if !sections.is_empty() {
+        cache.record_opaque(object.cache_record, sections);
+    }
 }

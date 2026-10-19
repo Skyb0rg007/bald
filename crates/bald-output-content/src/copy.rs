@@ -574,6 +574,14 @@ fn run_fresh<'link>(
             if record && !file_jobs.is_empty() {
                 cache::record_jobs(cache_ref, object.cache_record, file_jobs, file_dels);
             }
+            if record && !writer.icf_folded.is_empty() {
+                bald_output_build::record_folded_comdats(
+                    cache_ref,
+                    file_index,
+                    object,
+                    writer.icf_folded,
+                );
+            }
             Ok(())
         };
         let largest = bald_output_policy::output::PRODUCTION

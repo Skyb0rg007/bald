@@ -84,3 +84,114 @@ pub fn extend_tails(
         }
     }
 }
+
+/// Preserve merged attributes, checking retained state only when contributions change.
+pub fn attributes_preserved(
+    objects: &[MachoObject<'_>],
+    live: &[Vec<bool>],
+    old: &[Vec<AtomState>],
+    sections: &[OutSec],
+    state: &bald_macho_incr_state::StateView<'_>,
+    replaced: &[usize],
+) -> bool {
+    use rustc_hash::{FxHashMap, FxHashSet};
+    const INSTRUCTIONS: u32 =
+        bald_macho_types::S_ATTR_PURE_INSTRUCTIONS | bald_macho_types::S_ATTR_SOME_INSTRUCTIONS;
+    // These linker-only input hints are consumed by the current liveness pass.
+    // They do not affect the loader or the retained output's layout policy.
+    const LIVENESS: u32 =
+        bald_macho_types::S_ATTR_NO_DEAD_STRIP | bald_macho_types::S_ATTR_LIVE_SUPPORT;
+    const OTHER: u32 = !(INSTRUCTIONS | LIVENESS | bald_macho_types::SECTION_TYPE);
+    fn summarize(items: impl Iterator<Item = (usize, u32)>) -> FxHashMap<usize, u32> {
+        let mut flags: FxHashMap<usize, u32> = FxHashMap::default();
+        for (out, attrs) in items {
+            *flags.entry(out).or_insert(attrs) |= attrs & INSTRUCTIONS;
+        }
+        flags
+    }
+    let output = |atom: &bald_macho_input::MachoSection| {
+        sections.iter().position(|section| {
+            section.segname == atom.segname && section.sectname == atom.sectname
+        })
+    };
+    let mut affected = FxHashSet::default();
+    for oi in 0..old.len().max(objects.len()) {
+        let before = summarize(
+            old.get(oi)
+                .into_iter()
+                .flatten()
+                .map(|atom| (atom.out_sec as usize, atom.section_attrs & !LIVENESS)),
+        );
+        let after = summarize(objects.get(oi).zip(live.get(oi)).into_iter().flat_map(
+            |(object, live)| {
+                object.sections.iter().enumerate().filter_map(|(ai, atom)| {
+                    if !live[ai] || crate::match_atoms::skipped(atom) {
+                        return None;
+                    }
+                    Some((
+                        output(atom)?,
+                        atom.flags & !(bald_macho_types::SECTION_TYPE | LIVENESS),
+                    ))
+                })
+            },
+        ));
+        for &out in before.keys().chain(after.keys()) {
+            if before.get(&out).copied().unwrap_or(0) != after.get(&out).copied().unwrap_or(0) {
+                affected.insert(out);
+            }
+        }
+    }
+    if affected.is_empty() {
+        return true;
+    }
+    // Adding/removing code can leave the output attributes unchanged because
+    // other inputs still contribute them. No unchanged object is reparsed.
+    let mut now: FxHashMap<usize, u32> = affected.iter().map(|&out| (out, 0)).collect();
+    for (oi, object) in objects.iter().enumerate() {
+        for (ai, atom) in object.sections.iter().enumerate() {
+            if !live[oi][ai] || crate::match_atoms::skipped(atom) {
+                continue;
+            }
+            let Some(out) = output(atom).filter(|out| affected.contains(out)) else {
+                continue;
+            };
+            if atom.flags & OTHER != sections[out].flags & OTHER {
+                return false;
+            }
+            *now.get_mut(&out).unwrap() |= atom.flags & INSTRUCTIONS;
+        }
+    }
+    let replaced: FxHashSet<_> = replaced.iter().copied().collect();
+    for oi in 0..state.object_count() {
+        if replaced.contains(&oi) {
+            continue;
+        }
+        for atom in state.atoms(oi) {
+            let out = atom.out_sec as usize;
+            if let Some(flags) = now.get_mut(&out) {
+                if atom.section_attrs & OTHER != sections[out].flags & OTHER {
+                    return false;
+                }
+                *flags |= atom.section_attrs & INSTRUCTIONS;
+            }
+        }
+    }
+    now.into_iter()
+        .all(|(out, flags)| flags == sections[out].flags & INSTRUCTIONS)
+}
+
+/// A stronger section alignment can keep its base only if it already satisfies it.
+#[inline]
+pub fn raise_alignment(atom: &MachoSection, out: &mut OutSec) -> Result<bool, &'static str> {
+    if atom.align_pow2 <= out.align_pow2 {
+        return Ok(false);
+    }
+    let align = 1u64 << atom.align_pow2;
+    if !out.addr.is_multiple_of(align)
+        || (!out.zerofill && !u64::from(out.offset).is_multiple_of(align))
+    {
+        return Err("an increased section alignment requires moving its base");
+    }
+    out.align_pow2 = atom.align_pow2;
+    Ok(true)
+}

@@ -114,6 +114,8 @@ pub struct AtomState {
     /// The room from `addr` that it may fill.
     pub slot: u64,
     pub out_sec: u32,
+    /// Input section attributes, excluding its type.
+    pub section_attrs: u32,
     /// It defines a name other objects may refer to, so it must stay put.
     pub pinned: bool,
     /// Another object's identical atom was folded into it: its bytes serve
@@ -121,7 +123,7 @@ pub struct AtomState {
     pub shared: bool,
 }
 
-const MAGIC: &[u8; 8] = b"BMOINC21";
+const MAGIC: &[u8; 8] = b"BMOINC22";
 /// The XXH3-128 of everything before it ends the file.
 const CHECKSUM: usize = 16;
 const HEADER: usize = 8 + 16 + 24 + 16 * (TABLES + 1);
@@ -317,7 +319,8 @@ impl IncrState {
                     atoms.extend_from_slice(&value.to_le_bytes());
                 }
                 atoms.extend_from_slice(&atom.out_sec.to_le_bytes());
-                let flags = u32::from(atom.pinned) | u32::from(atom.shared) << 1;
+                let flags =
+                    atom.section_attrs | u32::from(atom.pinned) | u32::from(atom.shared) << 1;
                 atoms.extend_from_slice(&flags.to_le_bytes());
             }
         }
@@ -782,6 +785,7 @@ impl<'a> StateView<'a> {
                 size: u64_at(record, 16),
                 slot: u64_at(record, 24),
                 out_sec: u32_at(record, 32),
+                section_attrs: u32_at(record, 36) & !0xff,
                 pinned: u32_at(record, 36) & 1 != 0,
                 shared: u32_at(record, 36) & 2 != 0,
             }

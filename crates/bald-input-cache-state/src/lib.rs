@@ -129,9 +129,14 @@ impl<'link> CacheRecorder<'link> {
         }
     }
 
-    pub fn record_opaque(self, id: Option<CacheRecordId>, sections: Vec<SectionId>) {
+    pub fn record_opaque(self, id: Option<CacheRecordId>, mut sections: Vec<SectionId>) {
         if let (Some(session), Some(id)) = (self.0, id) {
-            session.with_record_mut(id, |r| r.opaque = sections.into_boxed_slice());
+            session.with_record_mut(id, |r| {
+                sections.extend_from_slice(&r.opaque);
+                sections.sort_unstable();
+                sections.dedup();
+                r.opaque = sections.into_boxed_slice();
+            });
         }
     }
 
@@ -211,7 +216,6 @@ pub struct Record<'link> {
     pub seclens: &'link [SectionNameLength],
     pub gcpre: Option<GcPreParts<'link>>,
     pub mergescan: Vec<MergeScanSec<'link>>,
-    /// The file's mapped bytes, for the teardown child's fingerprinting.
     pub data: &'link [u8],
     /// Output placements of this file's copied sections, recorded by the
     /// write phase.
@@ -220,14 +224,11 @@ pub struct Record<'link> {
     pub opaque: Box<[SectionId]>,
     /// Relaxation deletions in those sections, recorded with them.
     pub deletions: Vec<SectionDeletion>,
-    /// (input symbol index, output symtab entry index), recorded by the
-    /// write phase for the st_size drift repair.
+    /// Input/output symtab indices for st_size repairs.
     pub sym_slots: Vec<SymbolSlot<SymbolTableId>>,
-    /// (FDE's section-relative input offset, absolute output offset of its
-    /// pc_range field), recorded by the eh_frame writer.
+    /// FDE input offsets and absolute output pc_range offsets from the unwind writer.
     pub fde_slots: Vec<FdeOutputSlot>,
-    /// (input symbol index, output dynsym entry index), recorded by the
-    /// dynamic writer for exported-symbol st_size repair.
+    /// Input/output dynsym indices for exported st_size repairs.
     pub dynsym_slots: Vec<SymbolSlot<DynamicSymbolId>>,
 }
 
@@ -432,7 +433,6 @@ impl<'link> CacheSession<'link> {
 pub struct Note<'link> {
     pub path: String,
     pub size: u64,
-    /// The times the link read the file with.
     pub time: bald_input_name::NoteTime,
     /// Changed just before the link read it: record a zero stamp.
     pub racy: bool,

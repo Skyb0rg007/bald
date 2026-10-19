@@ -20,6 +20,9 @@ pub fn repair(
     entry: Option<&str>,
     init: Option<&str>,
 ) -> Result<Vec<(u64, u64)>, String> {
+    if mini.alignments_changed {
+        repair_alignments(mini, image, relocated)?;
+    }
     let mut moved = FxHashMap::default();
     for (&name, &def) in &mini.globals {
         if !matches!(def, Def::Section { .. }) || mini.thunks.iter().any(|thunk| thunk.name == name)
@@ -132,4 +135,32 @@ pub fn repair(
         relocated.writes.push((at, offset.to_le_bytes().to_vec()));
     }
     Ok(replaced)
+}
+
+/// Publish raised alignments before signing the changed header page.
+fn repair_alignments(
+    mini: &Mini,
+    image: &OutputImage,
+    relocated: &mut Relocated,
+) -> Result<(), String> {
+    let mut index = 0;
+    for segment in &image.segments {
+        let count = read_u32_le(&image.head, segment.command + 64).ok_or("bad section count")?;
+        for i in 0..count as usize {
+            let header = segment.command + 72 + i * 80;
+            let section = image.sections.get(index).ok_or("missing section header")?;
+            index += 1;
+            let out = mini
+                .out_secs
+                .iter()
+                .find(|out| out.segname == section.segname && out.sectname == section.sectname)
+                .ok_or("missing output section")?;
+            if read_u32_le(&image.head, header + 52) != Some(out.align_pow2) {
+                relocated
+                    .writes
+                    .push(((header + 52) as u64, out.align_pow2.to_le_bytes().to_vec()));
+            }
+        }
+    }
+    Ok(())
 }

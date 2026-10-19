@@ -242,6 +242,26 @@ fn link_inner(
             }
             #[cfg(unix)]
             ForeignVerdict::Changed(changes) => {
+                let hidden_archives = if incremental && !macho_args.hidden_inputs.is_empty() {
+                    bald_macho_driver_load::hidden_archives(
+                        input_context,
+                        &LoadRequest {
+                            inputs,
+                            lib_dirs,
+                            entry,
+                            shared,
+                            relocatable,
+                            init,
+                            undefined,
+                            trace,
+                            why_load,
+                            llvm_options,
+                            options: macho_args,
+                        },
+                    )?
+                } else {
+                    Vec::new()
+                };
                 let entry = (!shared && !macho_args.bundle).then_some(entry);
                 let entries = entry
                     .map(bald_macho_core::entry_candidates)
@@ -278,10 +298,14 @@ fn link_inner(
                                 aliases: &macho_args.aliases,
                             },
                             no_weak_imports: macho_args.no_weak_imports,
-                            dylibs: bald_macho_incr_imports::DylibSearch {
-                                syslibroot: &macho_args.syslibroot,
-                                overrides: &macho_args.dylib_files,
-                            },
+                            optimize_hints: !macho_args.ignore_optimization_hints,
+                            no_inits: macho_args.no_inits,
+                            hidden_archives: &hidden_archives,
+                            dylibs: bald_macho_incr_imports::DylibSearch::new(
+                                &macho_args.syslibroot,
+                                &macho_args.dylib_files,
+                                !macho_args.no_implicit_dylibs && !macho_args.flat_namespace,
+                            ),
                             required: &required,
                             entry,
                             init,
@@ -667,25 +691,12 @@ fn link_inner(
     options.record_patch &= options.icf == IcfMode::None && options.header.patchable();
     write_dependency_info(macho_args, &paths, output, output_transaction)?;
     timer.phase("dylibs");
-    // -hidden-l: what the archive's members define is private to the image.
-    for index in &macho_args.hidden_inputs {
-        let Some(archive) = paths.get(*index) else {
-            continue;
-        };
-        let prefix = format!("{}(", archive.display());
-        for object in objects
-            .iter_mut()
-            .filter(|object| object.name.starts_with(&prefix))
-        {
-            for symbol in &mut object.symbols {
-                if symbol.is_ext()
-                    && (symbol.is_defined_sect() || symbol.is_common() || symbol.is_absolute())
-                {
-                    symbol.n_type |= bald_macho_types::N_PEXT;
-                }
-            }
-        }
-    }
+    let hidden_archives: Vec<_> = macho_args
+        .hidden_inputs
+        .iter()
+        .filter_map(|&index| paths.get(index).cloned())
+        .collect();
+    bald_macho_driver_ld64::hide_archives(&mut objects, &hidden_archives);
     let dylib_uses = bald_macho_driver_ld64::dylib_uses(
         diagnostics,
         macho_args,

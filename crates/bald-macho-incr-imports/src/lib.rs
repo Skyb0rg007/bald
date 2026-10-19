@@ -26,7 +26,84 @@ type Contents = (Vec<(u64, Vec<u8>)>, Vec<(u64, Fixup)>);
 /// Where the link found dylibs: the SDK, and `-dylib_file` overrides.
 pub struct DylibSearch<'a> {
     pub syslibroot: &'a Option<PathBuf>,
+    pub implicit_dylibs: bool,
     pub overrides: &'a [(String, PathBuf)],
+    recorded: std::cell::OnceCell<FxHashMap<String, Option<PathBuf>>>,
+}
+
+impl<'a> DylibSearch<'a> {
+    pub fn new(
+        syslibroot: &'a Option<PathBuf>,
+        overrides: &'a [(String, PathBuf)],
+        implicit_dylibs: bool,
+    ) -> Self {
+        Self {
+            syslibroot,
+            overrides,
+            implicit_dylibs,
+            recorded: std::cell::OnceCell::new(),
+        }
+    }
+
+    /// Install names need not exist on the build machine. Recover their proven
+    /// source files only when normal lookup fails, once per patch.
+    fn recorded_path(
+        &self,
+        context: &InputContext<'_>,
+        arch: bald_macho_core::Arch,
+        install: &str,
+    ) -> Option<PathBuf> {
+        let paths = self.recorded.get_or_init(|| {
+            let mut paths: FxHashMap<String, Option<PathBuf>> = FxHashMap::default();
+            let Some(loaded) = context.cache_read().loaded() else {
+                return paths;
+            };
+            let Some(mut notes) =
+                bald_input_cache_notes::DecodedCacheNotes::decode(loaded.notes, loaded.notes_off)
+            else {
+                return paths;
+            };
+            for _ in 0..notes.counts.notes {
+                let Some(note) = notes.cursor.next_note() else {
+                    break;
+                };
+                let path = PathBuf::from(note.path);
+                let Ok(data) = bald_input_load::mmap_input(context, &path) else {
+                    continue;
+                };
+                let library = if bald_macho_dylib::is_tbd(data) {
+                    bald_macho_dylib::parse_tbd_metadata_bytes(&path, data, Some(arch_name(arch)))
+                } else {
+                    // Ordinary object files dominate the notes; do not parse them.
+                    if data.get(12..16) != Some(&bald_macho_types::MH_DYLIB.to_le_bytes())
+                        && data.get(..4) == Some(&0xfeed_facfu32.to_le_bytes())
+                    {
+                        continue;
+                    }
+                    bald_macho_dylib::parse_dylib_bytes(note.path, data, arch.cputype())
+                };
+                if let Ok(library) = library {
+                    paths
+                        .entry(library.install_name)
+                        .and_modify(|source| {
+                            if source.as_ref() != Some(&path) {
+                                *source = None;
+                            }
+                        })
+                        .or_insert(Some(path));
+                }
+            }
+            paths
+        });
+        paths.get(install)?.clone()
+    }
+}
+
+fn arch_name(arch: bald_macho_core::Arch) -> &'static str {
+    match arch {
+        bald_macho_core::Arch::Arm64 => "arm64",
+        bald_macho_core::Arch::X86_64 => "x86_64",
+    }
 }
 
 fn locate(search: &DylibSearch<'_>, install: &str) -> Option<PathBuf> {
@@ -47,18 +124,12 @@ fn parse(
     install: &str,
     needed: Option<&FxHashSet<&[u8]>>,
 ) -> Option<bald_macho_dylib::MachoDylib> {
-    let path = locate(search, install)?;
+    let path = locate(search, install).or_else(|| search.recorded_path(context, arch, install))?;
     let data = bald_input_load::mmap_input(context, &path).ok()?;
     if bald_macho_dylib::is_tbd(data) {
-        bald_macho_dylib::parse_tbd_bytes(
-            &path,
-            data,
-            Some(match arch {
-                bald_macho_core::Arch::Arm64 => "arm64",
-                bald_macho_core::Arch::X86_64 => "x86_64",
-            }),
-            &|name| needed.is_none_or(|names| names.contains(name)),
-        )
+        bald_macho_dylib::parse_tbd_bytes(&path, data, Some(arch_name(arch)), &|name| {
+            needed.is_none_or(|names| names.contains(name))
+        })
         .ok()
     } else {
         bald_macho_dylib::parse_dylib_bytes(&path.display().to_string(), data, arch.cputype()).ok()
@@ -80,7 +151,8 @@ fn exports(
     // An inlined public library the stub re-exports is its own dylib.
     let mut inlined = vec![false; own_count];
     for library in &dylib.inlined {
-        if library.reexported
+        if search.implicit_dylibs
+            && library.reexported
             && !library.allowable_clients
             && bald_macho_driver_dylibs::is_public_location(&library.install_name)
         {
@@ -118,9 +190,10 @@ fn exports(
             continue;
         }
         if let Some(nested) = parse(arch, context, search, &name, Some(needed)) {
-            let public_here = under_public
-                || (bald_macho_driver_dylibs::is_public_location(&name)
-                    && nested.install_name == name);
+            let public_here = search.implicit_dylibs
+                && (under_public
+                    || (bald_macho_driver_dylibs::is_public_location(&name)
+                        && nested.install_name == name));
             let into = if public_here {
                 &mut public
             } else {

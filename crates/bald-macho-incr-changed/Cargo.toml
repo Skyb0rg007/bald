@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-macho-driver-ld64 = { path = "../bald-macho-driver-ld64" }
 rayon.workspace = true
 bald-ar = { path = "../bald-ar" }
 bald-fast-relink-plan = { path = "../bald-fast-relink-plan" }
