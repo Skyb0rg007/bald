@@ -8721,6 +8721,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-pe-unresolved"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-coff",
+ "bald-coff-archive",
+ "bald-coff-types",
+ "bald-pe-image-layout",
+ "bald-pe-write-prepare",
+ "bald-pe-write-reloc",
+ "rayon",
+ "rustc-hash",
+]
+
+[[package]]
 name = "bald-pe-write-debug"
 version = "0.1.0"
 dependencies = [
@@ -8796,6 +8811,7 @@ dependencies = [
  "bald-pe-section-discovery",
  "bald-pe-section-plan",
  "bald-pe-security",
+ "bald-pe-unresolved",
  "bald-pe-write-exports",
  "bald-pe-write-headers",
  "bald-pe-write-plan",

@@ -1,14 +1,39 @@
 //! Relocation targets nothing resolves, found before relocations apply.
 
-use crate::symbols::{ImportAddresses, Symbols};
 use anyhow::{Result, bail};
 use bald_coff::CoffObject;
 use bald_coff_archive::{IMPORT_TYPE_CODE, ShortImport};
 use bald_coff_types::IMAGE_SYM_CLASS_EXTERNAL;
+use bald_pe_image_layout::symbols::{ImportAddresses, Symbols};
 use bald_pe_write_prepare::Prepared;
 use bald_pe_write_reloc::{RelocTargetContext, resolve_name, resolve_target};
 use rayon::prelude::*;
 use rustc_hash::FxHashSet;
+
+/// Own option-root spellings separately from the mutable output-section plan.
+/// Only /FORCE needs to retain these additional absolute-zero definitions.
+pub fn roots(prepared: &Prepared<'_>, entry: Option<&str>, force: bool) -> Vec<String> {
+    if !force {
+        return Vec::new();
+    }
+    entry
+        .into_iter()
+        .map(str::to_owned)
+        .chain(
+            prepared
+                .export_requests
+                .iter()
+                .filter(|r| !r.forwarder)
+                .map(|r| r.target.clone()),
+        )
+        .chain(
+            prepared
+                .dropped_exports
+                .iter()
+                .map(|(_, target)| target.clone()),
+        )
+        .collect()
+}
 
 /// Report the relocation targets no definition, import or alias resolves.
 /// Live sections' references are checked as relocations apply; this checks
@@ -25,6 +50,7 @@ pub fn report<'a>(
     symbols: &mut Symbols<'a>,
     (imports, library_imports): (&ImportAddresses, &[ShortImport]),
     (force, lld_link): (bool, bool),
+    roots: &'a [String],
     warnings: &mut Vec<String>,
 ) -> Result<()> {
     if !force && !lld_link {
@@ -42,6 +68,34 @@ pub fn report<'a>(
         }
         warnings.push(message);
         symbols.absolutes.insert(name, 0);
+    }
+    if force {
+        // These undefined references originate in options, so an object's
+        // relocation or symbol table need not mention them at all.
+        let context = RelocTargetContext {
+            absolutes: &symbols.absolutes,
+            definitions: &symbols.definitions,
+            alternate_names: &prepared.alternate_by_source,
+            coff_weak: &prepared.coff_weak_by_source,
+            local_rvas: &[],
+            placements: &[],
+            import_slot_rvas: &imports.slots,
+            thunk_rvas: &imports.thunks,
+        };
+        let missing: FxHashSet<_> = roots
+            .iter()
+            .map(String::as_bytes)
+            .filter(|name| resolve_name(name, &context, || None).is_err())
+            .collect();
+        let mut missing: Vec<_> = missing.into_iter().collect();
+        missing.sort_unstable();
+        for name in missing {
+            warnings.push(format!(
+                "undefined symbol `{}` referenced by <root>",
+                String::from_utf8_lossy(name)
+            ));
+            symbols.absolutes.insert(name, 0);
+        }
     }
     Ok(())
 }

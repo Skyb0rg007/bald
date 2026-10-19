@@ -92,7 +92,26 @@ impl<'a> Archive<'a> {
             let stored_size = if external { 0 } else { size };
             let body = bald_ar::member_body(data, body_off, stored_size)
                 .with_context(|| format!("archive member at {off:#x} extends past end of file"))?;
-            let member = if matches!(name, "/" | "/SYM64/" | "") {
+            let (name, body) = if name.starts_with("#1/") && !thin {
+                let member = header
+                    .regular_member(data, &mut long_names)
+                    .context("invalid BSD archive inline member name")?;
+                let name = std::str::from_utf8(member.name.unwrap_or_default())
+                    .context("BSD archive member name is not UTF-8")?;
+                (name, member.data)
+            } else {
+                (name, body)
+            };
+            let member = if matches!(
+                name,
+                "__.SYMDEF" | "__.SYMDEF SORTED" | "__.SYMDEF_64" | "__.SYMDEF_64 SORTED"
+            ) {
+                if !linker_member_seen {
+                    parse_bsd_linker_member(body, &mut index, name.contains("_64"))?;
+                }
+                linker_member_seen = true;
+                Member::Meta
+            } else if matches!(name, "/" | "/SYM64/" | "") {
                 if !linker_member_seen {
                     parse_first_linker_member(body, &mut index, name == "/SYM64/")?;
                 }
@@ -237,6 +256,54 @@ fn parse_first_linker_member<'a>(
         }
         index.push((&rest[..length], offset));
         name_cur += length + 1;
+    }
+    Ok(())
+}
+
+/// BSD ranlib tables use byte lengths and (string offset, member offset)
+/// pairs, unlike Microsoft's big-endian count followed by member offsets.
+fn parse_bsd_linker_member<'a>(
+    body: &'a [u8],
+    index: &mut Vec<(&'a [u8], u64)>,
+    wide: bool,
+) -> Result<()> {
+    let width = if wide { 8 } else { 4 };
+    let word = |at, big| -> Option<u64> {
+        match (wide, big) {
+            (true, true) => bald_binary_read::read_u64_be(body, at),
+            (true, false) => bald_binary_read::read_u64_le(body, at),
+            (false, true) => bald_binary_read::read_u32_be(body, at).map(u64::from),
+            (false, false) => bald_binary_read::read_u32_le(body, at).map(u64::from),
+        }
+    };
+    // Either endian is used by BSD archives; only one normally fits the file.
+    let layout = |big| -> Option<(usize, &'a [u8])> {
+        let size = usize::try_from(word(0, big)?).ok()?;
+        if !size.is_multiple_of(2 * width) {
+            return None;
+        }
+        let end = bald_binary_read::range_end(body, width, size)?;
+        let strings_size = usize::try_from(word(end, big)?).ok()?;
+        let strings = bald_binary_read::slice(body, end.checked_add(width)?, strings_size)?;
+        Some((size / (2 * width), strings))
+    };
+    let (big, (count, strings)) = layout(false)
+        .map(|layout| (false, layout))
+        .or_else(|| layout(true).map(|layout| (true, layout)))
+        .context("invalid BSD archive symbol-index layout")?;
+    index.reserve(count);
+    for i in 0..count {
+        let at = width + i * 2 * width;
+        let string = usize::try_from(word(at, big).unwrap())
+            .context("BSD archive string offset exceeds usize")?;
+        let name = strings
+            .get(string..)
+            .context("BSD archive symbol name is out of bounds")?;
+        let end = memchr::memchr(0, name).context("unterminated BSD archive symbol name")?;
+        if end == 0 {
+            bail!("empty BSD archive symbol name");
+        }
+        index.push((&name[..end], word(at + width, big).unwrap()));
     }
     Ok(())
 }

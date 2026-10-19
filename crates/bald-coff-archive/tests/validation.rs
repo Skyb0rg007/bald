@@ -3,6 +3,43 @@ use bald_coff_archive::{Archive, Member, parse_short_import};
 use bald_test_support_codecs::fixtures::archive_member as member;
 
 #[test]
+fn bsd_ranlib_indices_support_both_widths_and_byte_orders() {
+    for wide in [false, true] {
+        for big in [false, true] {
+            let width = if wide { 8 } else { 4 };
+            let word = |value: u64| -> Vec<u8> {
+                match (wide, big) {
+                    (true, true) => value.to_be_bytes().to_vec(),
+                    (true, false) => value.to_le_bytes().to_vec(),
+                    (false, true) => (value as u32).to_be_bytes().to_vec(),
+                    (false, false) => (value as u32).to_le_bytes().to_vec(),
+                }
+            };
+            let offset = 8 + 60 + width * 4 + 4;
+            let mut table = word(2 * width);
+            table.extend(word(0));
+            table.extend(word(offset));
+            table.extend(word(4));
+            table.extend(b"foo\0");
+            let mut bytes = b"!<arch>\n".to_vec();
+            member(
+                &mut bytes,
+                if wide { "__.SYMDEF_64" } else { "__.SYMDEF" },
+                &table,
+            );
+            member(&mut bytes, "foo.obj/", b"object");
+            let archive = Archive::parse(&bytes).unwrap();
+            assert!(matches!(archive.members[0].1, Member::Meta));
+            assert_eq!(archive.index, [(b"foo".as_slice(), offset)]);
+            assert_eq!(archive.names[1], "foo.obj");
+            // A ranlib name cannot escape the declared string pool.
+            bytes[68 + width as usize..68 + 2 * width as usize].copy_from_slice(&word(u64::MAX));
+            assert!(Archive::parse(&bytes).is_err());
+        }
+    }
+}
+
+#[test]
 fn short_imports_require_their_signature() {
     let mut bytes = vec![0u8; 20];
     bytes[6..8].copy_from_slice(&0x8664u16.to_le_bytes());

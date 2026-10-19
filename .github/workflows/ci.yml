@@ -436,6 +436,8 @@ jobs:
           -- --nocapture
       - name: PE linking regressions
         run: uv run --managed-python --script scripts/test-pe-link-regressions.py target/release/bald.exe
+      - name: PE/COFF audit regressions
+        run: uv run --managed-python --script scripts/test-pe-coff-audit.py target/release/bald.exe
 
   windows-gnullvm:
     # MSVC rustc speaks link.exe syntax. This host toolchain exercises the

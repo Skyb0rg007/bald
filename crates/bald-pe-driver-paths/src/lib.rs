@@ -17,7 +17,7 @@ fn find_pe_default_library(
     dirs: &[PathBuf],
     recorder: bald_input_cache_state::CacheRecorder<'_>,
     overlay: Option<&bald_vfs_overlay::Overlay>,
-) -> Result<PathBuf> {
+) -> Result<(PathBuf, bool)> {
     let name = std::str::from_utf8(name).context("/DEFAULTLIB name is not valid UTF-8")?;
     if name.is_empty() {
         bail!("/DEFAULTLIB has an empty library name");
@@ -31,22 +31,24 @@ fn find_pe_default_library(
     if let Some(overlay) = overlay {
         let mapped = self::overlay::find_file(&path, dirs, overlay, recorder);
         if bald_input_probe::exists(recorder, &mapped) {
-            return Ok(mapped);
+            return Ok((mapped, true));
         }
     }
     if path.is_absolute() {
-        return Ok(path);
+        let found = bald_input_probe::exists(recorder, &path);
+        return Ok((path, found));
+    }
+    // As findFile in lld-link: a relative file in the working directory
+    // takes precedence over the library search directories.
+    if bald_input_probe::exists(recorder, &path) {
+        return Ok((path, true));
     }
     for dir in dirs {
         let candidate = dir.join(&path);
         if bald_input_probe::exists(recorder, &candidate) {
-            return Ok(candidate);
+            return Ok((candidate, true));
         }
     }
-    if bald_input_probe::exists(recorder, &path) {
-        return Ok(path);
-    }
-
     if !filename.contains(['/', '\\']) {
         let stem = Path::new(&filename)
             .file_stem()
@@ -56,15 +58,15 @@ fn find_pe_default_library(
         for dir in dirs {
             let candidate = dir.join(&mingw);
             if bald_input_probe::exists(recorder, &candidate) {
-                return Ok(candidate);
+                return Ok((candidate, true));
             }
         }
         if bald_input_probe::exists(recorder, Path::new(&mingw)) {
-            return Ok(PathBuf::from(mingw));
+            return Ok((PathBuf::from(mingw), true));
         }
     }
     // Preserve the Windows spelling in the eventual diagnostic.
-    Ok(path)
+    Ok((path, false))
 }
 
 /// Stage each path once while preserving every command-line occurrence. Input
@@ -132,12 +134,19 @@ fn pe_library_key(path: &Path) -> String {
 
 // Input paths and search directories are fixed for a link. Cache filesystem
 // identity across extraction restarts, while evaluating directive order afresh.
+#[derive(Clone)]
+struct ResolvedLibrary {
+    path: PathBuf,
+    key: String,
+    found: bool,
+}
+
 #[derive(Default)]
 pub struct DefaultLibraryCache {
     overlay: Option<bald_vfs_overlay::Overlay>,
     loaded: FxHashSet<String>,
     loaded_names: FxHashSet<Vec<u8>>,
-    resolved: FxHashMap<Vec<u8>, (PathBuf, String)>,
+    resolved: FxHashMap<Vec<u8>, ResolvedLibrary>,
 }
 impl DefaultLibraryCache {
     pub fn with_overlay(overlay: Option<bald_vfs_overlay::Overlay>) -> Self {
@@ -159,11 +168,13 @@ impl DefaultLibraryCache {
         name: &[u8],
         dirs: &[PathBuf],
         recorder: bald_input_cache_state::CacheRecorder<'_>,
-    ) -> Result<&(PathBuf, String)> {
+    ) -> Result<&ResolvedLibrary> {
         if !self.resolved.contains_key(name) {
-            let path = find_pe_default_library(name, dirs, recorder, self.overlay.as_ref())?;
+            let (path, found) =
+                find_pe_default_library(name, dirs, recorder, self.overlay.as_ref())?;
             let key = pe_library_key(&path);
-            self.resolved.insert(name.to_vec(), (path, key));
+            self.resolved
+                .insert(name.to_vec(), ResolvedLibrary { path, key, found });
         }
         Ok(&self.resolved[name])
     }
@@ -197,7 +208,7 @@ pub fn next_pe_default_library(
                 if name.is_empty() {
                     continue;
                 }
-                suppressed.insert(cache.resolve(name, dirs, recorder)?.1.clone());
+                suppressed.insert(cache.resolve(name, dirs, recorder)?.key.clone());
                 continue;
             }
             if !option.eq_ignore_ascii_case(b"defaultlib") {
@@ -223,18 +234,20 @@ pub fn next_pe_default_library(
                     continue;
                 }
             }
-            let (path, key) = cache.resolve(name, dirs, recorder)?.clone();
-            if suppressed.contains(&key) || cache.loaded.contains(&key) {
+            let library = cache.resolve(name, dirs, recorder)?.clone();
+            if suppressed.contains(&library.key) || cache.loaded.contains(&library.key) {
                 continue;
             }
-            if !path.exists() {
+            // Resolution already tested the selected file. Retain that result
+            // instead of issuing a duplicate stat after every cache lookup.
+            if !library.found {
                 bail!(
                     "{}: cannot find default library `{}`",
                     object.name,
                     String::from_utf8_lossy(name)
                 );
             }
-            return Ok(Some((path, object.name.clone())));
+            return Ok(Some((library.path, object.name.clone())));
         }
     }
     Ok(None)

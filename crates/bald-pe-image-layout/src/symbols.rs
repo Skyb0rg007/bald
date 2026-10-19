@@ -124,6 +124,12 @@ pub fn resolve<'a>(
                             "conflicting absolute symbol {}",
                             String::from_utf8_lossy(name)
                         );
+                        if warn_multiple && old != value {
+                            warnings.push(format!(
+                                "duplicate absolute symbol `{}`: keeping {old:#x}, ignoring {value:#x}",
+                                String::from_utf8_lossy(name)
+                            ));
+                        }
                     }
                     absolutes.entry(name).or_insert(value);
                 }
@@ -171,7 +177,13 @@ pub fn resolve<'a>(
         local_rvas.push(local);
     }
     add_synthetic_definitions(&mut definitions, prepared);
-    resolve_local_weak_aliases(objects, prepared, &local_rvas, &mut definitions, &absolutes);
+    resolve_local_weak_aliases(
+        objects,
+        prepared,
+        &local_rvas,
+        &mut definitions,
+        &mut absolutes,
+    );
     resolve_aliases(&mut definitions, &mut absolutes, prepared);
     for &name in &prepared.forced_symbols {
         if !definitions.contains_key(name)
@@ -272,7 +284,7 @@ fn resolve_local_weak_aliases<'a>(
     prepared: &Prepared<'a>,
     locals: &[Vec<u64>],
     definitions: &mut NameMap<'a, Def>,
-    absolutes: &FxHashMap<&'a [u8], u64>,
+    absolutes: &mut FxHashMap<&'a [u8], u64>,
 ) {
     if !prepared.has_local_weak {
         return;
@@ -295,9 +307,14 @@ fn resolve_local_weak_aliases<'a>(
             let Some(fallback) = object.symbols.get(id.index()) else {
                 continue;
             };
-            if fallback.storage_class == bald_coff_types::IMAGE_SYM_CLASS_EXTERNAL
-                || fallback.section_number <= 0
-            {
+            if fallback.storage_class == bald_coff_types::IMAGE_SYM_CLASS_EXTERNAL {
+                continue;
+            }
+            if fallback.section_number == bald_coff_types::IMAGE_SYM_ABSOLUTE {
+                absolutes.insert(name, u64::from(fallback.value));
+                continue;
+            }
+            if fallback.section_number <= 0 {
                 continue;
             }
             let rva = locals[oi][id.index()];

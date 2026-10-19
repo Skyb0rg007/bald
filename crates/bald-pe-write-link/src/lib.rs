@@ -222,6 +222,11 @@ fn link_output<'a>(
         bald_pe_write_headers::pe_offset(opts.dos_stub.as_deref()),
         opts.replan.as_deref(),
     )?;
+    let forced_roots = bald_pe_unresolved::roots(
+        &prepared,
+        (!opts.dll || opts.require_entry).then_some(opts.entry.as_str()),
+        opts.force_unresolved,
+    );
     let mut symbols = symbols::resolve(objects, opts, &prepared)?;
     let mut warnings = std::mem::take(&mut prepared.warnings);
     warnings.append(&mut symbols.warnings);
@@ -238,13 +243,14 @@ fn link_output<'a>(
         &mut warnings
     };
     local_imports.resolve(objects, &prepared, &mut symbols, local_warnings);
-    bald_pe_image_layout::unresolved::report(
+    bald_pe_unresolved::report(
         objects,
         &prepared,
         &mut symbols,
         (&import_addresses, imports),
         // `gnu_symbols`: a GNU-style link, which checks only what it keeps.
         (opts.force_unresolved, !opts.gnu_symbols),
+        &forced_roots,
         &mut warnings,
     )?;
     if !prepared.merged.is_empty() {
@@ -353,23 +359,8 @@ fn link_output<'a>(
     let exception_directory =
         metadata::exception_directory(&mut file, &prepared, opts.replan.as_deref())?;
     section_attributes::apply(objects, &mut prepared.outsecs)?;
-    // IMAGE_TLS_DIRECTORY: 40 bytes, or 24 in a 32-bit x86 image, whose C
-    // name for it has one more underscore.
-    let (tls_name, tls_size): (&[u8], u64) = if i386 {
-        (b"__tls_used", 24)
-    } else {
-        (b"_tls_used", 40)
-    };
-    let tls_directory = symbols
-        .definitions
-        .get(tls_name)
-        .map_or([0, 0], |definition| [definition.rva, tls_size]);
-    let tls_alignments = symbols
-        .definitions
-        .get(tls_name)
-        .map_or_else(Vec::new, |definition| {
-            metadata::set_tls_alignment(&mut file, objects, &prepared, definition, i386, record)
-        });
+    let (tls_directory, tls_alignments) =
+        metadata::tls(&mut file, objects, &prepared, &symbols, i386, record)?;
     let entry_rva = match entry_definition
         .map(|definition| definition.rva)
         .or_else(|| {

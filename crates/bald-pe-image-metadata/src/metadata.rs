@@ -119,6 +119,15 @@ pub fn exception_directory(
         .filter(|reserve| reserve.1 != 0)
         .map_or(prepared.original_size(index), |reserve| reserve.0);
     let section_size = usize::try_from(size).context("PE .pdata size exceeds usize")?;
+    if prepared.i386 {
+        // x86 has no x64 RUNTIME_FUNCTION format. Preserve the input table
+        // and advertise its range as LLD does, without sorting x64 records.
+        return Ok(if section.rva == 0 || size == 0 {
+            [0, 0]
+        } else {
+            [section.rva, size]
+        });
+    }
     ensure!(
         section_size.is_multiple_of(record_size),
         "unexpected .pdata size: {section_size} is not a multiple of {record_size}"
@@ -316,20 +325,17 @@ pub fn pdb(
     // lld-link's publics include each import's `__imp_` slot and its
     // thunk, as linker-defined symbols.
     let import_publics = import_publics(prepared, symbols, imports, section_numbers);
-    if let Some(module) = modules.last_mut() {
-        module.symbols.extend(
-            import_publics
-                .iter()
-                .map(
-                    |(name, section, offset, function)| bald_pdb_model::PublicSymbol {
-                        name: name.as_bytes(),
-                        section: *section,
-                        offset: *offset,
-                        function: *function,
-                    },
-                ),
-        );
-    }
+    let linker_publics: Vec<_> = import_publics
+        .iter()
+        .map(
+            |(name, section, offset, function)| bald_pdb_model::PublicSymbol {
+                name: name.as_bytes(),
+                section: *section,
+                offset: *offset,
+                function: *function,
+            },
+        )
+        .collect();
     phase("pe-pdb-collect-modules");
     // Keep module/input-section order while each object's contribution scan
     // runs independently. The first contribution still identifies its module.
@@ -405,6 +411,7 @@ pub fn pdb(
     });
     phase("pe-pdb-synthetic");
     let build_options = pdb::BuildOptions {
+        publics: &linker_publics,
         linker_contributions: &synthetic.contributions,
         groups: &synthetic.groups,
         imports: &synthetic.imports,
@@ -588,9 +595,60 @@ pub fn source_path(base: &str, path: &str) -> String {
     bald_pe_write_types::pdb_absolute_path(base, path)
 }
 
-/// lld-link's setTlsAlignment(): the TLS directory's Characteristics carry
-/// the largest alignment of the `.tls` input sections, which the loader
-/// gives each thread's copy.
+type TlsMetadata = ([u64; 2], Vec<(u32, u16)>);
+
+pub fn tls(
+    file: &mut [u8],
+    objects: &[CoffObject<'_>],
+    prepared: &Prepared<'_>,
+    symbols: &Symbols<'_>,
+    i386: bool,
+    record: bool,
+) -> Result<TlsMetadata> {
+    let (name, size): (&[u8], u64) = if i386 {
+        (b"__tls_used", 24)
+    } else {
+        (b"_tls_used", 40)
+    };
+    let Some(definition) = symbols.definitions.get(name) else {
+        return Ok(([0, 0], Vec::new()));
+    };
+    let directory = tls_directory(objects, prepared, definition, size)?;
+    let alignments = set_tls_alignment(file, objects, prepared, definition, i386, record);
+    Ok((directory, alignments))
+}
+
+/// A TLS directory must fit initialized storage before its fields are patched
+/// or its fixed-size data-directory entry is advertised to the loader.
+fn tls_directory(
+    objects: &[CoffObject<'_>],
+    prepared: &Prepared<'_>,
+    definition: &bald_pe_write_plan::Def,
+    size: u64,
+) -> Result<[u64; 2]> {
+    let section = &prepared.outsecs[definition.out.index()];
+    ensure!(
+        section.has_raw
+            && definition
+                .rva
+                .checked_sub(section.rva)
+                .and_then(|offset| offset.checked_add(size))
+                .is_some_and(|end| end <= section.size),
+        "TLS directory extends past its initialized output section"
+    );
+    if let Some((object, symbol)) = definition.source() {
+        let object = &objects[object];
+        let symbol = &object.symbols[symbol];
+        let section = &object.sections[symbol.section_number as usize - 1];
+        ensure!(
+            u64::from(symbol.value) + size <= u64::from(section.size_of_raw_data),
+            "TLS directory extends past its containing input section"
+        );
+    }
+    Ok([definition.rva, size])
+}
+
+/// The TLS directory's Characteristics carry the largest input TLS alignment.
 pub fn set_tls_alignment(
     file: &mut [u8],
     objects: &[CoffObject<'_>],

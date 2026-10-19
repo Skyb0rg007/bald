@@ -3,7 +3,7 @@
 use crate::types::{cstring_end, numeric_end, record_iter, u16_at, u32_at};
 use anyhow::{Context, Result, ensure};
 use bald_parallel_write::SharedMut;
-use bald_pdb_model::{Module, hash_string_v1, push32, put32};
+use bald_pdb_model::{Module, PublicSymbol, hash_string_v1, push32, put32};
 #[cfg(test)]
 use bald_pdb_model::{begin_symbol_record, finish_symbol_record};
 use hashbrown::HashTable;
@@ -194,6 +194,7 @@ fn global_record_offset<'a>(
 
 pub fn build(
     modules: &[Module<'_>],
+    linker_publics: &[PublicSymbol<'_>],
     streams: &[Vec<u8>],
     sizes: &[u32],
     module_globals: &[Vec<u8>],
@@ -209,7 +210,11 @@ pub fn build(
     let mut public_size = 0usize;
     // The record stream has no sorting requirement. Its PSI hash and address
     // indexes below supply their own required order; retain module order here.
-    for p in modules.iter().flat_map(|m| &m.symbols) {
+    for p in modules
+        .iter()
+        .flat_map(|m| &m.symbols)
+        .chain(linker_publics)
+    {
         let size = named_record_size(p.name)?;
         let offset = u32::try_from(public_size)?;
         public_entries.push(Entry {
@@ -492,7 +497,15 @@ mod tests {
         let mut stream = 4u32.to_le_bytes().to_vec();
         stream.extend_from_slice(&udt);
         let size = stream.len() as u32;
-        let indexes = build(&[module], &[stream], &[size], &[Vec::new()], &mut |_| {}).unwrap();
+        let indexes = build(
+            &[module],
+            &[],
+            &[stream],
+            &[size],
+            &[Vec::new()],
+            &mut |_| {},
+        )
+        .unwrap();
         let output = records(&indexes.records).unwrap();
         assert_eq!(output.len(), 2);
         assert_eq!(u16_at(output[0], 2).unwrap(), 0x110e);
@@ -543,7 +556,7 @@ mod tests {
             [udt.clone(), constant].concat(),
             [other, udt.clone()].concat(),
         ];
-        let indexes = build(&[], &streams, &sizes, &globals, &mut |_| {}).unwrap();
+        let indexes = build(&[], &[], &streams, &sizes, &globals, &mut |_| {}).unwrap();
         let output = records(&indexes.records).unwrap();
         // Each distinct record appears once; procedures still get references.
         assert_eq!(
@@ -621,6 +634,7 @@ mod tests {
             .map(|stream| stream.len() as u32)
             .collect::<Vec<_>>();
         let indexes = build(
+            &[],
             &[],
             &streams,
             &sizes,

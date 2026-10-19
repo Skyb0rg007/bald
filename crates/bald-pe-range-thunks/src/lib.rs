@@ -154,7 +154,8 @@ pub fn sites<'a>(
     sites.retain(|site| {
         matches!(site.target, Target::Absolute(..))
             || !sections.deferred_merges.is_empty()
-            || upper >= 1u64 << (site.bits - 1)
+            || upper.saturating_add(u64::from(site.addend().unsigned_abs()))
+                >= 1u64 << (site.bits - 1)
             || unresolved.is_some_and(
                 |unresolved| matches!(site.target, Target::Name(name, _) if unresolved(name)),
             )

@@ -46,6 +46,8 @@ pub fn prepare_types<'a>(
 
 #[derive(Default, Clone, Copy)]
 pub struct BuildOptions<'a> {
+    /// Linker-defined publics, including when no input object has a module.
+    pub publics: &'a [bald_pdb_model::PublicSymbol<'a>],
     pub incremental_inputs: Option<&'a rustc_hash::FxHashSet<String>>,
     pub page_size: Option<u32>,
     /// Final image directory, used after the recorded and object-relative PDB paths.
@@ -251,7 +253,14 @@ pub fn write_pdb_with_prepared_types_timed(
     let id_hash_index = hash_index
         .checked_add(1)
         .context("too many PDB module streams")?;
-    let indexes = index::build(modules, &module_streams, &sym_sizes, &module_globals, phase)?;
+    let indexes = index::build(
+        modules,
+        options.publics,
+        &module_streams,
+        &sym_sizes,
+        &module_globals,
+        phase,
+    )?;
     drop(module_globals);
     let mut reference_bytes = Vec::with_capacity(module_streams.len());
     for (stream, refs) in module_streams.iter_mut().zip(&indexes.module_refs) {

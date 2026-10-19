@@ -381,8 +381,9 @@ fn collect_weak_aliases<'a>(objects: &'a [CoffObject<'a>]) -> Result<WeakAliases
                         object.symbols.len()
                     )
                 })?;
-            local |=
-                fallback.storage_class != IMAGE_SYM_CLASS_EXTERNAL && fallback.section_number > 0;
+            local |= fallback.storage_class != IMAGE_SYM_CLASS_EXTERNAL
+                && (fallback.section_number > 0
+                    || fallback.section_number == bald_coff_types::IMAGE_SYM_ABSOLUTE);
             aliases.push((object.symbol_name(symbol), object.symbol_name(fallback)));
         }
     }
