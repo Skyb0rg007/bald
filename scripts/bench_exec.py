@@ -71,9 +71,13 @@ def wait_for_process_group(process_group: int, timeout: float = 30.0) -> bool:
         except ProcessLookupError:
             return True
         except PermissionError:
-            if sys.platform == "darwin" and darwin_process_group_exists(process_group) is False:
+            if sys.platform != "darwin":
+                return False
+            exists = darwin_process_group_exists(process_group)
+            if exists is False:
                 return True
-            return False
+            if exists is None:
+                return False
         time.sleep(0.0005)
     return False
 

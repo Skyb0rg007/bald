@@ -16,9 +16,11 @@ use std::ffi::{CStr, CString, c_char, c_int, c_void};
 use std::os::fd::{AsRawFd, OwnedFd};
 use std::path::PathBuf;
 
-use bald_lto_abi::{LDPL_ERROR, LDPL_FATAL, LDPL_WARNING, PluginSym};
+#[cfg(unix)]
+use bald_lto_abi::OnloadFailed;
 #[cfg(all(unix, not(all(target_vendor = "apple", target_arch = "aarch64"))))]
-use bald_lto_abi::{OnloadFailed, format_message};
+use bald_lto_abi::format_message;
+use bald_lto_abi::{LDPL_ERROR, LDPL_FATAL, LDPL_WARNING, PluginSym};
 use std::{cell::Cell, ptr};
 
 // The GNU plugin ABI is a Unix file-descriptor interface. Windows PE links
