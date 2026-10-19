@@ -503,6 +503,7 @@ pub fn place(
     // (section, actual, symbol, old pin if any)
     let mut externals = Vec::new();
     let mut shared = vec![false; object.sections.len()];
+    let mut implicit = None;
     for (i, symbol) in object.symbols.iter().enumerate() {
         if symbol.storage_class != IMAGE_SYM_CLASS_EXTERNAL || actual[i] == NO_RVA {
             continue;
@@ -522,6 +523,10 @@ pub fn place(
                                 object.sections[si].characteristics,
                             ))
                         || state.code.entry.binary_search(&pin.rva).is_ok()
+                        || *implicit.get_or_insert_with(|| vec![None; object.sections.len()])[si]
+                            .get_or_insert_with(|| {
+                                bald_pe_incr_refs::implicit::addresses(object, si)
+                            })
                         || blocked
                             .partition_point(|range| range.0 <= pin.rva)
                             .checked_sub(1)

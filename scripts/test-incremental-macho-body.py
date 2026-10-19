@@ -22,7 +22,7 @@ audit = load_script('test-incremental-fallbacks.py')
 TARGET = audit.Target('macho-x64', 'macho', '', 'x86_64')
 
 class BodyTests(unittest.TestCase):
-    def exercise(self, chained, addend=0, got=False, init=False, executable=False, prior_thunk=False, aliases=False, public=False, capture=False):
+    def exercise(self, chained, addend=0, got=False, init=False, executable=False, prior_thunk=False, aliases=False, public=False, capture=False, skip_data=False, mixed=False):
         with tempfile.TemporaryDirectory(prefix='bald-macho-body-') as directory:
             d = Path(directory)
             (d/'scratch').mkdir()
@@ -34,7 +34,8 @@ class BodyTests(unittest.TestCase):
             def compile_unit(name, source):
                 (d/f'{name}.s').write_text(source)
                 run(['clang', '-target', 'x86_64-apple-macos13', '-c', f'{name}.s', '-o', f'{name}.o'])
-            compile_unit('other', f'.text\n.globl _padding\n_padding: .space 65536,0x90\n.globl _entry\n_entry: jmp _run\n.data\n.globl _callback\n_callback: .quad _run{addend:+}\n.subsections_via_symbols\n')
+            code_section = '.section __TEXT,__mixed,regular,pure_instructions' if mixed else '.text'
+            compile_unit('other', f'{code_section}\n.globl _padding\n_padding: .space 65536,0x90\n.globl _entry\n_entry: jmp _run\n.data\n.globl _callback\n_callback: .quad _run{addend:+}\n.subsections_via_symbols\n')
             if aliases:
                 source = (d/'other.s').read_text() + '.data\n.globl _alias_callback\n_alias_callback: .quad _alias\n'
                 compile_unit('other', source)
@@ -50,13 +51,15 @@ class BodyTests(unittest.TestCase):
                 opaque = not prior_thunk or step >= 2
                 body = f'.rept {nops}\n nop\n.endr\n'
                 if opaque:
-                    body += (f'call 9f\n9: popq %rax\nsubq ${nops+5}, %rax\n' if capture else
+                    inline_data = '.quad 0\n' if skip_data else ''
+                    body += (f'call 9f\n{inline_data}9: popq %rax\nsubq ${nops+5}, %rax\n' if capture else
                              f'leaq _run{addend:+}(%rip), %rax\n')
                     body += 'cmpq _callback(%rip), %rax\njne 1f\n'
                 if got:
                     body += 'leaq _run@GOTPCREL(%rip), %r11\nmovq (%r11), %r11\nleaq _run(%rip), %rax\ncmpq %rax, %r11\njne 1f\n'
                 body += f'movl ${value}, %eax\nret\n1: movl $-1, %eax\nret\n'
-                compile_unit('edit', '.text\n.globl _run\n' + ('' if public else '.private_extern _run\n') + ('.globl _alias\n.private_extern _alias\n_alias:\n' + ('nop\n' if step else '') if aliases else '') + '_run:\n' + body + '.subsections_via_symbols\n')
+                edit_section = '.section __TEXT,__mixed,regular' if mixed else '.text'
+                compile_unit('edit', edit_section + '\n.globl _run\n' + ('' if public else '.private_extern _run\n') + ('.globl _alias\n.private_extern _alias\n_alias:\n' + ('nop\n' if step else '') if aliases else '') + '_run:\n' + body + '.subsections_via_symbols\n')
                 log = run([*flags, '-o', 'out'])
                 run([*flags, '-o', 'scratch/out'], True)
                 if step: self.assertIn('patch-link:', log)
@@ -102,6 +105,14 @@ class BodyTests(unittest.TestCase):
             for prior_thunk in [False, True]:
                 with self.subTest(chained=chained, prior_thunk=prior_thunk):
                     self.exercise(chained, prior_thunk=prior_thunk, capture=True)
+    def test_call_over_inline_data(self):
+        for chained in [False, True]:
+            with self.subTest(chained=chained):
+                self.exercise(chained, capture=True, skip_data=True)
+    def test_pc_capture_in_merged_executable_section(self):
+        for chained in [False, True]:
+            with self.subTest(chained=chained):
+                self.exercise(chained, capture=True, mixed=True)
     def test_initializer(self):
         for chained in [False, True]:
             with self.subTest(chained=chained): self.exercise(chained, init=True)

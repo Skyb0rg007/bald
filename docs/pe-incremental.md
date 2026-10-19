@@ -29,6 +29,10 @@ reference keeps its address:
   using the old address, so function identity holds.
   A function in a contribution addressed relative to a canonical entry
   links in full if it would move: its jump cannot preserve interior addresses.
+  The same applies to assembler-resolved self addresses: x86 RIP-relative
+  `lea`, local call/pop sequences (including calls over inline data), and
+  ARM64 `adr`. These are checked only when a pinned function would need a
+  jump, including when an edit introduces a capture after an earlier move.
   A changed object introducing a displaced code reference also links in
   full unless that target was recorded already. PE32 can also prove a new
   displaced call when its target still occupies its canonical body, in an
@@ -400,8 +404,10 @@ in full.
    public. What a patch may leave behind may stay (publics of definitions
    nothing uses, thunks no code calls and their DLLs' modules, the modules
    of objects that are gone, groups and sections no longer needed, and
-   an empty input section's contribution in such a section), and
-   the linker module's contributions, which describe each image's own
+   an empty input section's contribution in such a section). Zero-length
+   contributions cover no bytes and are ignored on both sides; a newly
+   materialized section can introduce one only in the fresh link. The
+   linker module's contributions, which describe each image's own
    layout, must name the output sections the fresh link's do.
 
 A link tries the re-placing patch first and the in-place patch second;

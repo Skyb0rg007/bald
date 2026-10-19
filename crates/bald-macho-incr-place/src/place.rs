@@ -10,6 +10,7 @@ use bald_macho_incr_live::match_atoms::{
 };
 use bald_macho_incr_live::placement::{defines_external, extend_tails, slot};
 use bald_macho_incr_live::{atom_keys, atom_symbols, live_atoms};
+use bald_macho_incr_refs::implicit_addresses;
 use bald_macho_incr_state::{AtomState, GlobalState, StateView};
 use bald_macho_input::MachoObject;
 use bald_macho_names::{NameId, NameTable, ObjectNames};
@@ -660,11 +661,9 @@ pub fn prepare(
             ));
         }
     }
-    // A name an unchanged object uses, that a GOT slot holds, or that the
-    // linker's own tables name, keeps its address: those references are not
-    // revisited. A function that must
-    // move leaves a thunk there, which every reference but a direct call
-    // from its own object then takes, so that its address stays one.
+    // Retained source users and synthetic tables keep public addresses.
+    // A moved function normally leaves an entry jump, unless PC captures
+    // or displaced references require its physical body instead.
     let interior = bald_macho_incr_refs::displaced(&objects, &object_names, |oi, si| {
         placements
             .get(AtomId::from_indices_unchecked(oi, si))
@@ -706,7 +705,7 @@ pub fn prepare(
         let body_address = global.flags & GlobalState::INTERIOR != 0
             || interior.contains(&name)
             || *implicit[obj.index()].get_or_insert_with(|| {
-                bald_macho_incr_refs::implicit_addresses(&objects[obj.index()])
+                implicit_addresses(&objects[obj.index()], obj, &placements, &out_secs)
             });
         if body_address {
             if used(index) {

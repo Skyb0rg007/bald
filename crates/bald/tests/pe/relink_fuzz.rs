@@ -632,10 +632,6 @@ fn same_records(live: &PdbSummary, scratch: &PdbSummary) -> Result<(), String> {
                 .is_some()
         })
     };
-    let scratch_sections: BTreeSet<&str> = (scratch.modules.values())
-        .flat_map(|m| &m.contributions)
-        .filter_map(|c| c.split_once("] ").map(|(section, _)| section))
-        .collect();
     let same = |name: &str, have: &ModuleRecords, want: &ModuleRecords| {
         if have.object != want.object {
             return false;
@@ -683,23 +679,23 @@ fn same_records(live: &PdbSummary, scratch: &PdbSummary) -> Result<(), String> {
         } else if name.starts_with("Import:") {
             contains(&have.symbols, &want.symbols)
         } else {
-            // An empty input section keeps a contribution in a section the
-            // patched image keeps but a fresh link no longer has.
-            let kept = |c: &String| {
-                c.split_once("] ").is_none_or(|(section, rest)| {
-                    rest.split(" |").next() != Some("0") || scratch_sections.contains(section)
-                })
-            };
-            let have = ModuleRecords {
-                contributions: have
+            // Zero-length contributions describe no bytes. A new output
+            // section can make a scratch link add one for an unchanged
+            // module, just as a retained output can leave one behind.
+            // Symbols and all nonempty contributions must still agree.
+            let meaningful = |module: &ModuleRecords| ModuleRecords {
+                contributions: module
                     .contributions
                     .iter()
-                    .filter(|c| kept(c))
+                    .filter(|c| {
+                        c.split_once("] ")
+                            .is_none_or(|(_, rest)| rest.split(" |").next() != Some("0"))
+                    })
                     .cloned()
                     .collect(),
-                ..have.clone()
+                ..module.clone()
             };
-            have == *want
+            meaningful(have) == meaningful(want)
         }
     };
     // A patch adds a module for an object it re-places under a new path,
@@ -799,4 +795,27 @@ fn pe_scenarios_match_scratch_links() {
     if let Some(pe) = Pe::new() {
         eprintln!("{:?}", scenario(&pe, 301, SCENARIO));
     }
+}
+
+#[test]
+fn empty_pdb_contributions_do_not_mask_real_record_differences() {
+    let summary = |contributions: &[&str]| PdbSummary {
+        modules: BTreeMap::from([(
+            "unit".into(),
+            ModuleRecords {
+                object: "unit.obj".into(),
+                contributions: contributions.iter().map(|s| (*s).into()).collect(),
+                ..Default::default()
+            },
+        )]),
+        ..Default::default()
+    };
+    let empty = summary(&["SC[.data] 0 | crc 0"]);
+    let absent = summary(&[]);
+    assert!(same_records(&empty, &absent).is_ok());
+    assert!(same_records(&absent, &empty).is_ok());
+    let nonempty = summary(&["SC[.data] 4 | crc 1"]);
+    assert!(same_records(&nonempty, &empty).is_err());
+    assert!(same_records(&empty, &nonempty).is_err());
+    assert!(same_records(&nonempty, &summary(&["SC[.data] 4 | crc 2"])).is_err());
 }

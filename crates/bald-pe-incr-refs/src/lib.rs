@@ -1,6 +1,7 @@
 //! Input proofs for PE incremental placement and relocation.
 #![forbid(unsafe_code)]
 
+pub mod implicit;
 pub mod policy;
 
 use bald_binary_read::{read_u32_le, read_u64_le};

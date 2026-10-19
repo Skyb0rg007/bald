@@ -176,6 +176,11 @@ By name bytes, since name IDs are per link:
    changed objects' own address-taking references use it, and only direct
    calls from its own object go straight to the moved code. Data that would
    move still falls back.
+   Assembler-resolved PC captures must agree with the function's physical
+   address: x86 RIP-relative `lea`, local call/pop sequences (including calls
+   over inline data), and ARM64 `adr` bring retained consumers into the patch
+   instead of using an entry thunk. Executable status follows the merged
+   output section, whose instruction flags may come from another input.
    Only section definitions use `N_WEAK_DEF`; an absolute symbol remains
    strong even if its descriptor contains that bit. Weakness belongs to the
    selected symbol's name, independently of other names at the same address.

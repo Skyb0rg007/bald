@@ -4,7 +4,7 @@
 pub mod commons;
 pub mod slots;
 
-use bald_macho_core::Def;
+use bald_macho_core::{Def, MachoPlacements, OutSec};
 use bald_macho_ids::{AtomId, InputSymbolId, ObjectId, SymbolId};
 use bald_macho_incr_state::GlobalState;
 use bald_macho_input::MachoObject;
@@ -119,42 +119,34 @@ fn field(r: RelocationInfo, bytes: &[u8]) -> Option<i64> {
 /// Whether code contains a possible assembler-resolved address (x86 LEA,
 /// local call/pop, or ARM64 ADR). False positives only enlarge the dependency
 /// closure; this conservative scan never modifies instruction bytes.
-pub fn implicit_addresses(object: &MachoObject<'_>) -> bool {
-    object.sections.iter().any(|atom| {
-        atom.flags & bald_macho_types::S_ATTR_PURE_INSTRUCTIONS != 0
-            && if object.cputype == CPU_TYPE_ARM64 {
-                object
-                    .section_bytes(atom)
-                    .as_chunks::<4>()
-                    .0
-                    .iter()
-                    .enumerate()
-                    .any(|(i, word)| {
-                        u32::from_le_bytes(*word) & 0x9f00_0000 == 0x1000_0000
-                            && !atom.relocs.iter().any(|r| r.r_address as usize == i * 4)
-                    })
+/// Executable status follows current output placements, including merged flags.
+pub fn implicit_addresses(
+    object: &MachoObject<'_>,
+    oi: ObjectId,
+    placements: &MachoPlacements,
+    out_secs: &[OutSec],
+) -> bool {
+    let executable = |si| {
+        placements
+            .get(AtomId::new(
+                oi,
+                bald_macho_ids::InputSectionId::from_usize_unchecked(si),
+            ))
+            .is_some_and(|p| {
+                out_secs[p.out_sec.index()].flags & bald_macho_types::S_ATTR_PURE_INSTRUCTIONS != 0
+            })
+    };
+    object.sections.iter().enumerate().any(|(si, atom)| {
+        executable(si) && {
+            let relocated = bald_code_addresses::relocation_sites(
+                atom.relocs.iter().map(|r| r.r_address as usize),
+            );
+            if object.cputype == CPU_TYPE_ARM64 {
+                bald_code_addresses::arm64(object.section_bytes(atom), relocated)
             } else {
-                object
-                    .section_bytes(atom)
-                    .windows(6)
-                    .enumerate()
-                    .any(|(offset, field)| {
-                        let operand = if field[0] == 0x8d && field[1] & 0xc7 == 0x05 {
-                            offset + 2
-                        } else if field[0] == 0xe8
-                            && field[1..5] == [0, 0, 0, 0]
-                            && matches!(field[5], 0x58..=0x5f | 0x41)
-                        {
-                            // CALL next; POP reg captures its own PC. A REX
-                            // prefix may precede a high-register POP. An
-                            // external CALL's zero placeholder is relocated.
-                            offset + 1
-                        } else {
-                            return false;
-                        };
-                        !atom.relocs.iter().any(|r| r.r_address as usize == operand)
-                    })
+                bald_code_addresses::x86(object.section_bytes(atom), true, relocated)
             }
+        }
     })
 }
 

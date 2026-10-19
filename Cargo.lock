@@ -713,6 +713,10 @@ name = "bald-chroot"
 version = "0.1.0"
 
 [[package]]
+name = "bald-code-addresses"
+version = "0.1.0"
+
+[[package]]
 name = "bald-code-rewrite"
 version = "0.1.0"
 
@@ -5115,6 +5119,7 @@ dependencies = [
 name = "bald-macho-incr-refs"
 version = "0.1.0"
 dependencies = [
+ "bald-code-addresses",
  "bald-macho-core",
  "bald-macho-ids",
  "bald-macho-incr-slots-state",
@@ -8216,6 +8221,7 @@ version = "0.1.0"
 dependencies = [
  "bald-binary-read",
  "bald-cache-codec",
+ "bald-code-addresses",
  "bald-coff",
  "bald-coff-types",
  "bald-pe-comdat",

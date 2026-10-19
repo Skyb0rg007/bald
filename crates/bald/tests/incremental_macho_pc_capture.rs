@@ -11,18 +11,43 @@ fn x86_call_pop_self_addresses_agree_with_external_function_pointers() {
         eprintln!("skipping: LLVM Mach-O tools unavailable");
         return;
     }
-    exercise(false);
-    exercise(true);
+    exercise(false, false, false);
+    exercise(true, false, false);
 }
 
-fn exercise(introduce: bool) {
+#[test]
+fn x86_call_over_inline_data_preserves_self_addresses() {
+    if !have_tools() {
+        eprintln!("skipping: LLVM Mach-O tools unavailable");
+        return;
+    }
+    exercise(false, true, false);
+}
+
+#[test]
+fn self_addresses_in_sections_without_pure_instruction_flags_are_preserved() {
+    if !have_tools() {
+        eprintln!("skipping: LLVM Mach-O tools unavailable");
+        return;
+    }
+    exercise(false, false, true);
+}
+
+fn exercise(introduce: bool, distant: bool, mixed: bool) {
     let t = Md::new();
     let object = |name, source: &str| {
         t.cc_for("x86_64-apple-macos11", name, source);
     };
     object(
         "anchor.s",
-        ".text\n.globl _anchor\n_anchor: retq\n.space 8192\n.subsections_via_symbols\n",
+        &format!(
+            "{}\n.globl _anchor\n_anchor: retq\n.space 8192\n.subsections_via_symbols\n",
+            if mixed {
+                ".section __TEXT,__mixed,regular,pure_instructions"
+            } else {
+                ".text"
+            }
+        ),
     );
     object(
         "caller.s",
@@ -82,8 +107,14 @@ fn exercise(introduce: bool) {
         }
         // call next; pop %rax; sub $5,%rax returns exactly `body`.
         assert_eq!(
-            read_at_vmaddr(&image, body, 11).unwrap(),
-            [0xe8, 0, 0, 0, 0, 0x58, 0x48, 0x83, 0xe8, 5, 0xc3]
+            read_at_vmaddr(&image, body, if distant { 19 } else { 11 }).unwrap(),
+            if distant {
+                vec![
+                    0xe8, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x58, 0x48, 0x83, 0xe8, 5, 0xc3,
+                ]
+            } else {
+                vec![0xe8, 0, 0, 0, 0, 0x58, 0x48, 0x83, 0xe8, 5, 0xc3]
+            }
         );
         assert_eq!(
             pointer, body,
@@ -96,9 +127,18 @@ fn exercise(introduce: bool) {
         object(
             "helper.s",
             &format!(
-                ".text\n.globl _helper\n.private_extern _helper\n_helper: {}\n{}.subsections_via_symbols\n",
+                "{}\n.globl _helper\n.private_extern _helper\n_helper: {}\n{}.subsections_via_symbols\n",
+                if mixed {
+                    ".section __TEXT,__mixed,regular"
+                } else {
+                    ".text"
+                },
                 if capture {
-                    "call 1f\n1: popq %rax\nsubq $5,%rax\nretq"
+                    if distant {
+                        "call 1f\n.quad 0\n1: popq %rax\nsubq $5,%rax\nretq"
+                    } else {
+                        "call 1f\n1: popq %rax\nsubq $5,%rax\nretq"
+                    }
                 } else {
                     // The CALL has a zero placeholder too, followed by a POP,
                     // but its relocation proves it is not a local PC capture.
