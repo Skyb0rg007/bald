@@ -153,7 +153,7 @@ fn digest(
 
 fn digest_sized(file: &std::fs::File, size: u64, build_id_at: Option<u64>) -> Option<OutputDigest> {
     let Some(at) = build_id_at else {
-        let partials = partials_of(file, size, 0..0)?;
+        let partials = partials_of(file, size, 0..0, None)?;
         let bytes = bald_output_digest::digest_finish(&partials, usize::try_from(size).ok()?);
         return Some(OutputDigest::new(None, bytes));
     };
@@ -231,7 +231,7 @@ fn holds(path: &Path, size: u64, digest: OutputDigest, keep: Option<&OutputDiges
         return false;
     };
     let whole = zeroed.is_empty();
-    let Some(partials) = partials_of(&file, size, zeroed) else {
+    let Some(partials) = partials_of(&file, size, zeroed, Some(digest.bytes())) else {
         return false;
     };
     if bald_output_digest::digest_finish(&partials, len) != digest.bytes() {
@@ -254,12 +254,25 @@ fn partials_of(
     file: &std::fs::File,
     size: u64,
     zeroed: std::ops::Range<usize>,
+    expected_id: Option<[u8; OUTPUT_DIGEST_LEN]>,
 ) -> Option<Vec<DigestPartial>> {
     if file.metadata().ok()?.len() != size || zeroed.end as u64 > size {
         return None;
     }
     let len = usize::try_from(size).ok()?;
-    bald_output_digest::partials_reading(len, zeroed, |buffer, at| {
-        crate::read_exact_at(file, buffer, at).is_ok()
+    bald_output_digest::partials_reading(len, zeroed.clone(), |buffer, at| {
+        if crate::read_exact_at(file, buffer, at).is_err() {
+            return false;
+        }
+        // The digest excludes its own descriptor. Check that descriptor too,
+        // using the bytes already read, before the hasher zeros them. Handle
+        // IDs straddling digest chunks without another file read.
+        let start = zeroed.start.max(at as usize);
+        let end = zeroed.end.min(at as usize + buffer.len());
+        start >= end
+            || expected_id.is_none_or(|id| {
+                buffer[start - at as usize..end - at as usize]
+                    == id[start - zeroed.start..end - zeroed.start]
+            })
     })
 }

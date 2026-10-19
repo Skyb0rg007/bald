@@ -46,6 +46,22 @@ pub fn patch(request: &PatchRequest<'_, '_, '_>, changes: &ForeignChanges) -> Re
         .cache_read()
         .loaded()
         .ok_or_else(|| String::from("no relink cache"))?;
+    if snapshot.generation != loaded.generation {
+        return Err("the patch snapshot describes another cache generation".into());
+    }
+    let incoming = changes
+        .cache
+        .rename
+        .as_ref()
+        .map_or(&[][..], |rename| rename.renamed.as_slice());
+    let renamed = snapshot
+        .input_renames(loaded.notes, loaded.notes_off, incoming)
+        .ok_or("the snapshot input positions do not match the cache")?
+        .paths;
+    let previous: rustc_hash::FxHashMap<_, _> = renamed
+        .iter()
+        .map(|(old, new)| (new.as_str(), old.as_str()))
+        .collect();
     let identity = bald_input_cache_io::stat_file(&file)
         .ok_or_else(|| String::from("the output cannot be read"))?;
     if (
@@ -74,8 +90,12 @@ pub fn patch(request: &PatchRequest<'_, '_, '_>, changes: &ForeignChanges) -> Re
     // as `archive(member)` under the archive's old path.
     let mut member_renames = Vec::new();
     for changed in &changes.files {
+        let original = previous
+            .get(changed.path.as_str())
+            .copied()
+            .unwrap_or(&changed.path);
         let record = (snapshot.files.iter_mut())
-            .find(|file| file.path == changed.cache_path)
+            .find(|file| file.path == original)
             .ok_or_else(|| {
                 String::from("a changed input is not an object or archive the snapshot recorded")
             })?;
@@ -87,13 +107,8 @@ pub fn patch(request: &PatchRequest<'_, '_, '_>, changes: &ForeignChanges) -> Re
             &mut member_renames,
         )?;
     }
-    let renamed = changes
-        .cache
-        .rename
-        .as_ref()
-        .map_or(&[][..], |rename| &rename.renamed);
     if !renamed.is_empty() || !member_renames.is_empty() {
-        rename_debug_map(&file, &image, renamed, &member_renames, &mut pages)?;
+        rename_debug_map(&file, &image, &renamed, &member_renames, &mut pages)?;
         for file in &mut snapshot.files {
             if let Some((_, new)) = renamed.iter().find(|(old, _)| *old == file.path) {
                 file.path.clone_from(new);

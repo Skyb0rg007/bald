@@ -9,8 +9,8 @@ The localized patch limits work to changed objects and regenerated tables.
 Both arm64 and x86-64 use this path, including newly needed stub/GOT entries,
 archive edits and moved functions. Import lookup, relocation and jump encoding
 follow the image's architecture. A moved function normally leaves a jump at its public address.
-When an assembler-resolved x86 RIP-relative address or a nonzero symbol
-displacement needs the physical body instead, the patch pulls in the source
+When an assembler-resolved x86 RIP-relative address, a local call/pop PC capture,
+or a nonzero symbol displacement needs the physical body instead, the patch pulls in the source
 objects that refer to the moved names and re-relocates those consumers. The public
 names then follow their bodies. The conservative scan never rewrites bytes on the
 assumption that they are instructions, and arbitrary address addends are preserved
@@ -23,6 +23,14 @@ intentionally link in full. Independent weak/flat coalescing restrictions apply.
 Active thunks remain the public symbol/export addresses, while unwind, debug and
 function-start metadata describe physical code. Retiring a thunk replaces all
 recorded source consumers and clears its state flag.
+
+Patch snapshots also name their full-link cache generation. Identical image
+bytes and UUIDs cannot certify a snapshot recorded under an earlier folding
+policy or source plan; null links and successful patches retain the generation.
+Snapshots bind direct inputs by position as well as name. When a name-free null
+link retargets the primary manifest, the next patch recovers the current names
+from those positions. Swapping identical archives therefore preserves which
+archive supplied each member, without adding snapshot writes to null links.
 
 Without `--incremental`, a relink can still patch edits that keep every
 section's size, symbols and relocations (see `bald-macho-patch`): those

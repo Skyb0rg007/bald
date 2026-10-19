@@ -101,6 +101,30 @@ fn a_content_hash_build_id_is_the_digest() {
     std::fs::remove_file(&path).unwrap();
 }
 
+#[test]
+fn editing_only_the_build_id_invalidates_output_reuse() {
+    for at in [4096, bald_output_digest::DIGEST_CHUNK - 7] {
+        let (bytes, _) = build_id_image(at, 251);
+        let path = scratch("edited-build-id", &bytes);
+        let recorded = seal(identity_at(&path, COARSE), &path, Some(at as u64), None);
+        let released = take(&path, Some(at as u64), None);
+        assert!(matches(recorded, &path, None));
+        for offset in [0, OUTPUT_DIGEST_LEN - 1] {
+            let mut edited = bytes.clone();
+            edited[at + offset] ^= 1;
+            std::fs::write(&path, edited).unwrap();
+            assert!(!matches(recorded, &path, None));
+            for time in [FINE, COARSE] {
+                assert_eq!(
+                    confirm(identity_at(&path, time), &path, released),
+                    identity_at(&path, time).disowned()
+                );
+            }
+        }
+        std::fs::remove_file(path).unwrap();
+    }
+}
+
 /// An output whose identity settles only after the build was released: the
 /// digest taken at release decides what teardown records.
 #[test]
@@ -286,7 +310,9 @@ fn reading_the_output_proves_what_mapping_it_did() {
 }
 
 fn build_id_image(at: usize, modulus: usize) -> (Vec<u8>, [u8; OUTPUT_DIGEST_LEN]) {
-    let mut bytes: Vec<u8> = (0..3 * 4096).map(|i| (i % modulus) as u8).collect();
+    let mut bytes: Vec<u8> = (0..(3 * 4096).max(at + OUTPUT_DIGEST_LEN + 100))
+        .map(|i| (i % modulus) as u8)
+        .collect();
     bytes[at..at + OUTPUT_DIGEST_LEN].fill(0);
     let id = bald_output_digest::build_id_digest(&bytes);
     bytes[at..at + OUTPUT_DIGEST_LEN].copy_from_slice(&id);

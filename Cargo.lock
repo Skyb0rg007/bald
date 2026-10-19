@@ -5462,6 +5462,7 @@ dependencies = [
  "bald-atomic-write",
  "bald-binary-read",
  "bald-cache-codec",
+ "bald-input-cache-notes",
  "bald-input-fingerprint",
  "bald-macho-atoms",
  "bald-macho-core",

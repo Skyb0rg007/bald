@@ -86,7 +86,13 @@ pub struct InputFile<'a> {
 }
 
 /// The snapshot of a link whose output has `uuid`.
-pub fn record(uuid: [u8; 16], files: &[InputFile<'_>], linked: &PatchSource<'_>) -> Snapshot {
+pub fn record(
+    uuid: [u8; 16],
+    generation: [u8; 16],
+    direct_files: Vec<Option<usize>>,
+    files: &[InputFile<'_>],
+    linked: &PatchSource<'_>,
+) -> Snapshot {
     let mut by_name: FxHashMap<&str, Option<usize>> =
         FxHashMap::with_capacity_and_hasher(linked.objects.len(), Default::default());
     for (index, object) in linked.objects.iter().enumerate() {
@@ -136,7 +142,12 @@ pub fn record(uuid: [u8; 16], files: &[InputFile<'_>], linked: &PatchSource<'_>)
             },
         })
         .collect();
-    Snapshot { uuid, files }
+    Snapshot {
+        uuid,
+        generation,
+        direct_files,
+        files,
+    }
 }
 
 /// A member's own name, inside the archive's `path(...)`.

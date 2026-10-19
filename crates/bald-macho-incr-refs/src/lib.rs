@@ -116,9 +116,9 @@ fn field(r: RelocationInfo, bytes: &[u8]) -> Option<i64> {
     }
 }
 
-/// Whether code contains a possible assembler-resolved address (x86 LEA or
-/// ARM64 ADR). False positives only enlarge the dependency closure; bytes are
-/// never decoded or modified on the strength of this conservative scan.
+/// Whether code contains a possible assembler-resolved address (x86 LEA,
+/// local call/pop, or ARM64 ADR). False positives only enlarge the dependency
+/// closure; this conservative scan never modifies instruction bytes.
 pub fn implicit_addresses(object: &MachoObject<'_>) -> bool {
     object.sections.iter().any(|atom| {
         atom.flags & bald_macho_types::S_ATTR_PURE_INSTRUCTIONS != 0
@@ -139,12 +139,20 @@ pub fn implicit_addresses(object: &MachoObject<'_>) -> bool {
                     .windows(6)
                     .enumerate()
                     .any(|(offset, field)| {
-                        field[0] == 0x8d
-                            && field[1] & 0xc7 == 0x05
-                            && !atom
-                                .relocs
-                                .iter()
-                                .any(|r| r.r_address as usize == offset + 2)
+                        let operand = if field[0] == 0x8d && field[1] & 0xc7 == 0x05 {
+                            offset + 2
+                        } else if field[0] == 0xe8
+                            && field[1..5] == [0, 0, 0, 0]
+                            && matches!(field[5], 0x58..=0x5f | 0x41)
+                        {
+                            // CALL next; POP reg captures its own PC. A REX
+                            // prefix may precede a high-register POP. An
+                            // external CALL's zero placeholder is relocated.
+                            offset + 1
+                        } else {
+                            return false;
+                        };
+                        !atom.relocs.iter().any(|r| r.r_address as usize == operand)
                     })
             }
     })

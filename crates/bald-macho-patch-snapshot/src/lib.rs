@@ -11,6 +11,7 @@ use bald_cache_codec::{Cursor, write_blob, write_u64, write_usize};
 
 pub mod fingerprint;
 pub mod loading;
+pub mod names;
 pub mod providers;
 pub mod record;
 
@@ -18,6 +19,12 @@ pub mod record;
 pub struct Snapshot {
     /// The output's `LC_UUID`, which identifies the image this describes.
     pub uuid: [u8; 16],
+    /// The full cache recording: identical image bytes can have different
+    /// input coordinates or patch policies. Null links and patches retain it.
+    pub generation: [u8; 16],
+    /// Snapshot files by direct-input position. Names can change on null links
+    /// without changing which input contribution each position represents.
+    pub direct_files: Vec<Option<usize>>,
     pub files: Vec<FileRecord>,
 }
 
@@ -74,13 +81,14 @@ pub struct AtomRecord {
     pub output: u64,
 }
 
-const MAGIC: &[u8; 8] = b"BMOPATC2";
+const MAGIC: &[u8; 8] = b"BMOPATC3";
 
 impl Snapshot {
     pub fn encode(&self) -> Vec<u8> {
         // Snapshots are saved on every patch. Reserve their final size once
         // rather than repeatedly growing and copying the metadata buffer.
-        let size = 32
+        let size = 56
+            + self.direct_files.len() * 8
             + self
                 .files
                 .iter()
@@ -110,6 +118,11 @@ impl Snapshot {
         let mut out = Vec::with_capacity(size);
         out.extend_from_slice(MAGIC);
         out.extend_from_slice(&self.uuid);
+        out.extend_from_slice(&self.generation);
+        write_usize(&mut out, self.direct_files.len());
+        for file in &self.direct_files {
+            write_u64(&mut out, file.map_or(u64::MAX, |index| index as u64));
+        }
         write_usize(&mut out, self.files.len());
         for file in &self.files {
             write_blob(&mut out, file.path.as_bytes());
@@ -177,6 +190,13 @@ impl Snapshot {
     pub fn decode(bytes: &[u8]) -> Option<Self> {
         let mut input = Cursor::new(bytes.strip_prefix(MAGIC.as_slice())?);
         let uuid = input.array()?;
+        let generation = input.array()?;
+        let direct_files = (0..input.count(8)?)
+            .map(|_| match input.word()? {
+                u64::MAX => Some(None),
+                index => Some(Some(usize::try_from(index).ok()?)),
+            })
+            .collect::<Option<Vec<_>>>()?;
         let files = input.list(24, |input| {
             let path = input.string()?;
             let archive = input.word()? != 0;
@@ -247,7 +267,17 @@ impl Snapshot {
                 members,
             })
         })?;
-        input.is_done().then_some(Self { uuid, files })
+        (input.is_done()
+            && direct_files
+                .iter()
+                .flatten()
+                .all(|&index| index < files.len()))
+        .then_some(Self {
+            uuid,
+            generation,
+            direct_files,
+            files,
+        })
     }
 
     /// Replace the snapshot at `path` atomically.
@@ -288,6 +318,8 @@ mod tests {
     fn snapshots_round_trip_and_reject_truncation() {
         let snapshot = Snapshot {
             uuid: [7; 16],
+            generation: [11; 16],
+            direct_files: vec![Some(0), None],
             files: vec![FileRecord {
                 path: "lib.rlib".into(),
                 archive: true,

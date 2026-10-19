@@ -76,6 +76,7 @@ pub fn check_archive_imports(
     snapshot: &Snapshot,
     changes: &ForeignChanges,
     archives: &[(String, Vec<ArchiveMember>)],
+    renamed: &[(String, String)],
     imports: &[String],
 ) -> Result<(), String> {
     let wanted: Vec<u64> = imports
@@ -88,7 +89,13 @@ pub fn check_archive_imports(
                 .members
                 .iter()
                 .any(|m| matches!(m.kind, MemberKind::Unlinked { .. }))
-                || changes.files.iter().any(|c| c.cache_path == file.path))
+                || changes.files.iter().any(|c| {
+                    let current = renamed
+                        .iter()
+                        .find(|(old, _)| *old == file.path)
+                        .map_or(file.path.as_str(), |(_, new)| new.as_str());
+                    c.path == current
+                }))
     }) {
         let may_provide = |providers: &Providers| {
             wanted
@@ -102,17 +109,14 @@ pub fn check_archive_imports(
         if !possible {
             continue;
         }
-        let data = if let Some(changed) = changes.files.iter().find(|c| c.cache_path == file.path) {
+        let current = renamed
+            .iter()
+            .find(|(old, _)| *old == file.path)
+            .map_or(file.path.as_str(), |(_, new)| new.as_str());
+        let data = if let Some(changed) = changes.files.iter().find(|c| c.path == current) {
             changed.data
         } else {
-            let path = changes
-                .cache
-                .rename
-                .iter()
-                .flat_map(|r| &r.renamed)
-                .find(|(old, _)| *old == file.path)
-                .map_or(file.path.as_str(), |(_, new)| new.as_str());
-            bald_input_load::mmap_input(context, std::path::Path::new(path))
+            bald_input_load::mmap_input(context, std::path::Path::new(current))
                 .map_err(|_| "an archive's current providers cannot be read")?
         };
         let path = context.storage().retain(file.path.clone());
@@ -163,15 +167,71 @@ pub fn changed_objects(
     let mut candidates = Vec::new();
     let mut archives = Vec::new();
     let mut unlinked_defines = rustc_hash::FxHashSet::default();
-    let mut renamed: Vec<(String, String)> = (changes.cache.rename.iter())
-        .flat_map(|rename| rename.renamed.iter().cloned())
+    let loaded = context.cache_read().loaded().ok_or("no relink cache")?;
+    let incoming = changes
+        .cache
+        .rename
+        .as_ref()
+        .map_or(&[][..], |r| r.renamed.as_slice());
+    let aliases = snapshot
+        .input_renames(loaded.notes, loaded.notes_off, incoming)
+        .ok_or("the snapshot input positions do not match the cache")?;
+    if aliases.historical {
+        let paths: rustc_hash::FxHashSet<_> =
+            snapshot.files.iter().map(|f| f.path.as_str()).collect();
+        let archives: rustc_hash::FxHashSet<_> = snapshot
+            .files
+            .iter()
+            .filter(|f| f.archive)
+            .map(|f| f.path.as_str())
+            .collect();
+        if (0..state.object_count()).any(|index| {
+            let name = state.object_name(index);
+            !paths.contains(name)
+                && !(name.ends_with(')')
+                    && name
+                        .rmatch_indices('(')
+                        .any(|(at, _)| archives.contains(&name[..at])))
+        }) {
+            return Err("a renamed object's source position was not recorded".into());
+        }
+    }
+    let mut renamed = aliases.paths;
+    let previous: rustc_hash::FxHashMap<_, _> = renamed
+        .iter()
+        .map(|(old, new)| (new.as_str(), old.as_str()))
         .collect();
+    let mut member_renames = Vec::new();
+    // An archive can be unchanged while another input is patched. Its linked
+    // members must follow a null rename too, both for pulls in this patch and
+    // for the state saved for the next one. Per-member renames below override
+    // these when a rebuild also changed a member's own name.
+    if !renamed.is_empty() {
+        let current: rustc_hash::FxHashMap<_, _> = renamed
+            .iter()
+            .map(|(old, new)| (old.as_str(), new.as_str()))
+            .collect();
+        for index in 0..state.object_count() {
+            let name = state.object_name(index);
+            if name.ends_with(')')
+                && let Some((at, new)) = name
+                    .rmatch_indices('(')
+                    .find_map(|(at, _)| Some((at, current.get(&name[..at])?)))
+            {
+                member_renames.push((name.to_owned(), format!("{new}{}", &name[at..])));
+            }
+        }
+    }
     for changed in &changes.files {
         let data: &'static [u8] = changed.data;
         // rustc deletes the object it writes for each link (symbols.o) as
         // soon as the link returns, before the snapshot is taken: a loose
         // object the state holds is found by its name there.
-        let file = (snapshot.files.iter()).find(|file| file.path == changed.cache_path);
+        let original = previous
+            .get(changed.path.as_str())
+            .copied()
+            .unwrap_or(&changed.path);
+        let file = (snapshot.files.iter()).find(|file| file.path == original);
         let Some(file) = file else {
             let index = (!data.starts_with(bald_ar::ARCHIVE_MAGIC))
                 .then(|| index_of(&changed.cache_path))
@@ -193,7 +253,7 @@ pub fn changed_objects(
             if file.members.len() != 1 || Loading::of(data) != Some(file.members[0].loading) {
                 return Err("a changed object's loading dependencies changed".into());
             }
-            let index = index_of(&changed.cache_path).ok_or("a changed object was not linked")?;
+            let index = index_of(&file.path).ok_or("a changed object was not linked")?;
             objects.push(Changed {
                 index,
                 name: changed.path.clone(),
@@ -307,10 +367,10 @@ pub fn changed_objects(
                 recorded: Some(recorded_index),
                 unlinked: None,
             });
-            let old = format!("{}({})", changed.cache_path, recorded.name);
+            let old = format!("{}({})", file.path, recorded.name);
             if hash == recorded.content {
                 if old != member.name {
-                    renamed.push((old, member.name.to_owned()));
+                    member_renames.push((old, member.name.to_owned()));
                 }
                 continue;
             }
@@ -365,12 +425,14 @@ pub fn changed_objects(
                 return Err("a removed archive member had autolink commands".into());
             }
             if !matched[index] && matches!(recorded.kind, MemberKind::Linked(_)) {
-                let old = format!("{}({})", changed.cache_path, recorded.name);
+                let old = format!("{}({})", file.path, recorded.name);
                 removed.push(index_of(&old).ok_or("a lost member was not linked")?);
             }
         }
-        archives.push((changed.cache_path.clone(), now_members));
+        archives.push((file.path.clone(), now_members));
     }
+    drop(previous);
+    renamed.extend(member_renames);
     Ok(Changes {
         objects,
         removed,

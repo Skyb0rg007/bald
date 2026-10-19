@@ -767,9 +767,14 @@ fn link_inner(
         );
     }
     if let Some(source) = patch {
+        let direct = bald_macho_patch::record::direct_positions(
+            &paths,
+            bald_fast_relink_probe::direct_input_paths(inputs),
+        );
         bald_macho_patch::record::record_after_link(
             input_context,
             paths,
+            direct,
             source,
             output.to_path_buf(),
             uuid,

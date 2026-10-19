@@ -22,7 +22,7 @@ audit = load_script('test-incremental-fallbacks.py')
 TARGET = audit.Target('macho-x64', 'macho', '', 'x86_64')
 
 class BodyTests(unittest.TestCase):
-    def exercise(self, chained, addend=0, got=False, init=False, executable=False, prior_thunk=False, aliases=False, public=False):
+    def exercise(self, chained, addend=0, got=False, init=False, executable=False, prior_thunk=False, aliases=False, public=False, capture=False):
         with tempfile.TemporaryDirectory(prefix='bald-macho-body-') as directory:
             d = Path(directory)
             (d/'scratch').mkdir()
@@ -50,7 +50,9 @@ class BodyTests(unittest.TestCase):
                 opaque = not prior_thunk or step >= 2
                 body = f'.rept {nops}\n nop\n.endr\n'
                 if opaque:
-                    body += f'leaq _run{addend:+}(%rip), %rax\ncmpq _callback(%rip), %rax\njne 1f\n'
+                    body += (f'call 9f\n9: popq %rax\nsubq ${nops+5}, %rax\n' if capture else
+                             f'leaq _run{addend:+}(%rip), %rax\n')
+                    body += 'cmpq _callback(%rip), %rax\njne 1f\n'
                 if got:
                     body += 'leaq _run@GOTPCREL(%rip), %r11\nmovq (%r11), %r11\nleaq _run(%rip), %rax\ncmpq %rax, %r11\njne 1f\n'
                 body += f'movl ${value}, %eax\nret\n1: movl $-1, %eax\nret\n'
@@ -62,7 +64,7 @@ class BodyTests(unittest.TestCase):
                     image = bytearray(output.read_bytes())
                     chains.verify_signature(image)
                     syms = chains.symbols(image)
-                    if opaque: self.assertEqual(image[chains.file_offset(image, syms['_run'])], 0x90 if nops else 0x48)
+                    if opaque and not capture: self.assertEqual(image[chains.file_offset(image, syms['_run'])], 0x90 if nops else 0x48)
                     if public:
                         text = subprocess.check_output(['llvm-objdump', '--macho', '--exports-trie', str(output)]).decode()
                         address = next(int(line.split()[0], 16) for line in text.splitlines() if line.split()[-1:] == ['_run'])
@@ -95,6 +97,11 @@ class BodyTests(unittest.TestCase):
     def test_local_got(self):
         for chained in [False, True]:
             with self.subTest(chained=chained): self.exercise(chained, got=True)
+    def test_local_call_pop_pc_capture(self):
+        for chained in [False, True]:
+            for prior_thunk in [False, True]:
+                with self.subTest(chained=chained, prior_thunk=prior_thunk):
+                    self.exercise(chained, prior_thunk=prior_thunk, capture=True)
     def test_initializer(self):
         for chained in [False, True]:
             with self.subTest(chained=chained): self.exercise(chained, init=True)

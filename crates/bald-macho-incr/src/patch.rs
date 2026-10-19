@@ -61,6 +61,9 @@ pub fn patch(
         .cache_read()
         .loaded()
         .ok_or("no relink cache")?;
+    if snapshot.generation != loaded.generation {
+        return Err("the patch snapshot describes another cache generation".into());
+    }
     let identity = bald_input_cache_io::stat_file(&file).ok_or("the output cannot be read")?;
     // A restored copy of the output is a new file with the old contents.
     let same_file = changes.cache.output_restored
@@ -241,6 +244,7 @@ pub fn patch(
                         &snapshot,
                         changes,
                         &archives,
+                        &renamed,
                         &imports,
                     )?;
                     let optional = if header_flags & 0x80 == 0 {
@@ -352,6 +356,7 @@ pub fn patch(
             &snapshot,
             changes,
             &archives,
+            &renamed,
             &newly_used,
         )?;
     }
@@ -652,19 +657,19 @@ fn update_snapshot(
     archives: &[(String, Vec<bald_macho_incr_changed::ArchiveMember>)],
     renamed: &[(String, String)],
 ) {
+    let previous: rustc_hash::FxHashMap<_, _> = renamed
+        .iter()
+        .map(|(old, new)| (new.as_str(), old.as_str()))
+        .collect();
     for changed in &changes.files {
-        let Some(file) = snapshot
-            .files
-            .iter_mut()
-            .find(|file| file.path == changed.cache_path)
-        else {
+        let original = previous
+            .get(changed.path.as_str())
+            .copied()
+            .unwrap_or(&changed.path);
+        let Some(file) = snapshot.files.iter_mut().find(|file| file.path == original) else {
             continue;
         };
-        file.path.clone_from(&changed.path);
-        if let Some((_, members)) = archives
-            .iter()
-            .find(|(path, _)| *path == changed.cache_path)
-        {
+        if let Some((_, members)) = archives.iter().find(|(path, _)| *path == file.path) {
             // Members now, each keeping what was recorded of the member it
             // was; a new one is linked, and no same-size patch's to take.
             let mut was: Vec<Option<MemberRecord>> = std::mem::take(&mut file.members)
@@ -699,8 +704,12 @@ fn update_snapshot(
             member.content = changed.content_hash;
         }
     }
-    for (old, new) in renamed {
-        if let Some(file) = snapshot.files.iter_mut().find(|file| file.path == *old) {
+    let current: rustc_hash::FxHashMap<_, _> = renamed
+        .iter()
+        .map(|(old, new)| (old.as_str(), new))
+        .collect();
+    for file in &mut snapshot.files {
+        if let Some(new) = current.get(file.path.as_str()) {
             file.path.clone_from(new);
         }
     }

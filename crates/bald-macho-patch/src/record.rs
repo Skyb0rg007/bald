@@ -3,12 +3,28 @@ use bald_macho_patch_snapshot::record::{InputFile, PatchSource, record};
 use bald_macho_patch_snapshot::{image_uuid, path_beside};
 use std::path::{Path, PathBuf};
 
+/// Positions in the resolved input list, without retaining or cloning argv.
+pub fn direct_positions<'a>(
+    paths: &[PathBuf],
+    direct: impl Iterator<Item = &'a str>,
+) -> Vec<Option<usize>> {
+    let positions: rustc_hash::FxHashMap<_, _> = paths
+        .iter()
+        .enumerate()
+        .map(|(index, path)| (path.as_path(), index))
+        .collect();
+    direct
+        .map(|path| positions.get(Path::new(path)).copied())
+        .collect()
+}
+
 /// After a full link, record the snapshot a later link patches from. It
 /// runs in the forked child once the link is complete; on any failure the
 /// old snapshot is removed, since its UUID no longer matches anyway.
 pub fn record_after_link<'link>(
     context: &InputContext<'link>,
     inputs: Vec<PathBuf>,
+    direct: Vec<Option<usize>>,
     source: PatchSource<'link>,
     output: PathBuf,
     uuid: Option<[u8; 16]>,
@@ -44,7 +60,8 @@ pub fn record_after_link<'link>(
             .iter()
             .map(|note| (note.path.as_str(), note.data))
             .collect();
-        let snapshot = uuid.and_then(|uuid| snapshot(context, &inputs, &source, uuid, &original));
+        let snapshot =
+            uuid.and_then(|uuid| snapshot(context, &inputs, &direct, &source, uuid, &original));
         // An incremental image's state, without which a later link cannot
         // re-place changed objects; a stale one names another UUID.
         let state = uuid.and_then(|uuid| bald_macho_incr_place::record::record(uuid, &source));
@@ -80,6 +97,7 @@ pub fn record_after_link<'link>(
 fn snapshot<'link>(
     context: &InputContext<'link>,
     inputs: &[PathBuf],
+    direct: &[Option<usize>],
     source: &PatchSource<'_>,
     uuid: [u8; 16],
     original: &rustc_hash::FxHashMap<&str, &'link [u8]>,
@@ -107,7 +125,22 @@ fn snapshot<'link>(
             files.push(file);
         }
     }
-    Some(record(uuid, &files, source))
+    let positions: rustc_hash::FxHashMap<_, _> = files
+        .iter()
+        .enumerate()
+        .map(|(index, file)| (file.path.as_str(), index))
+        .collect();
+    let direct_files = direct
+        .iter()
+        .map(|position| Some(positions.get(inputs.get((*position)?)?.to_str()?).copied()))
+        .collect::<Option<Vec<_>>>()?;
+    Some(record(
+        uuid,
+        context.cache_recorder().next_generation(),
+        direct_files,
+        &files,
+        source,
+    ))
 }
 
 /// Parse original loose-object or archive bytes without reopening the path.
