@@ -457,8 +457,8 @@ pub fn scan_prepare(
     }
 
     let library_exports = exports.len();
-    // Auto-exports for executables. A regular definition (section or
-    // common) whose name a participating shared library also DEFINES or
+    // Auto-exports for executables. An output definition (including a
+    // script or command-line one) a participating shared library DEFINES or
     // REFERENCES must appear in the executable's dynsym even without
     // --export-dynamic: the runtime linker resolves the library's
     // references through the global scope, and the executable's copy —
@@ -488,9 +488,12 @@ pub fn scan_prepare(
                     matches!(g.visibility(), 0 | 3)
                 }
                 Definition::LinkerDefined => {
-                    g.visibility() == 0
-                        && bald_resolve_types::STANDARD_LINKER_SYMBOLS.contains(&g.name)
+                    matches!(g.visibility(), 0 | 3)
+                        && (script_defined.contains(g.name)
+                            || resolution.is_defsym_alias(gidx)
+                            || bald_resolve_types::STANDARD_LINKER_SYMBOLS.contains(&g.name))
                 }
+                Definition::Absolute(_) => matches!(g.visibility(), 0 | 3),
                 _ => false,
             };
             if !exported_vis {

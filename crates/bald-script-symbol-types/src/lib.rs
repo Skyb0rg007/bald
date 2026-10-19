@@ -79,6 +79,37 @@ pub fn script_symbols(
             });
         }
     }
+    // Direct aliases inherit metadata before relocation scanning, as their
+    // values and sections already do in layout. Keep them out of the script's
+    // assignment history: DEFINED(alias) can see a command-line definition
+    // even before any script statement. The script's own overrides still win.
+    if !resolution.linker_aliases.is_empty() && !symbols.is_empty() {
+        let scripted: rustc_hash::FxHashSet<_> = script
+            .symbols()
+            .into_iter()
+            .map(|(name, ..)| name.as_bytes())
+            .collect();
+        let mut inherited: FxHashMap<_, _> = symbols
+            .iter()
+            .map(|symbol| (resolution.globals[symbol.global.index()].name, *symbol))
+            .collect();
+        for &(alias, target) in &resolution.linker_aliases {
+            if scripted.contains(alias) {
+                continue;
+            }
+            if let Some(mut symbol) = inherited.get(target).copied()
+                && let Some(global) = resolution.lookup_idx(alias)
+                && matches!(
+                    resolution.globals[global.index()].def,
+                    Definition::LinkerDefined
+                )
+            {
+                symbol.global = global;
+                inherited.insert(alias, symbol);
+                symbols.push(symbol);
+            }
+        }
+    }
     symbols.sort_unstable_by_key(|symbol| symbol.global);
     symbols.dedup_by_key(|symbol| symbol.global);
     symbols
@@ -102,6 +133,7 @@ fn assignment_types(
     resolution: &Resolution<'_>,
     ld_lld: bool,
 ) -> Vec<u8> {
+    let condition_values = std::cell::OnceCell::new();
     let mut previous = (assigned.len() != last.len()).then(FxHashMap::default);
     let mut sources = Vec::with_capacity(assigned.len());
     for (index, &(name, expr)) in assigned.iter().enumerate() {
@@ -142,7 +174,13 @@ fn assignment_types(
                     )
                 })
             };
-            let condition = |expr: &Expr| condition::value(expr, files, resolution, &defined);
+            let value = |name: &str| {
+                condition_values
+                    .get_or_init(|| condition::Assignments::new(assigned, files, resolution))
+                    .value(name, index)
+            };
+            let condition =
+                |expr: &Expr| condition::value(expr, files, resolution, &defined, &value);
             symbols_named(expr, &mut named, &condition);
             let mut defined = named.into_iter().filter_map(source);
             match (defined.next(), defined.next()) {
@@ -222,7 +260,8 @@ fn symbols_named<'e>(
             }
         }
         Expr::Cond(c, a, b) => {
-            symbols_named(c, out, condition);
+            // The condition chooses a value, but its symbols do not supply
+            // that value's ELF type (GNU ld's assign_src follows the arm).
             match condition(c) {
                 Some(0) => symbols_named(b, out, condition),
                 Some(_) => symbols_named(a, out, condition),

@@ -7,7 +7,7 @@ use bald_layout_dyn_select::{ImportFlags, RefFlags};
 use bald_layout_placement::Placement;
 use bald_layout_script_types::OutSecs;
 use bald_layout_types::{GlobalSet, GotTable, ImportKind, IpltTable};
-use bald_resolve_types::Resolution;
+use bald_resolve_types::{Definition, Resolution};
 
 pub struct DynamicInputs {
     pub exports: Vec<GlobalId>,
@@ -105,7 +105,7 @@ pub fn collect(
     // used leaves .dynsym, and needs no library, as in lld (GNU ld drops
     // the symbol too, but keeps an --as-needed library). A live call a TLS
     // relaxation dropped still counts, as in lld and GNU ld.
-    let naked_dynamic_imports: Vec<GlobalId> = match scan_options.prepare.gc_sections {
+    let mut naked_dynamic_imports: Vec<GlobalId> = match scan_options.prepare.gc_sections {
         true => {
             let mut seen = rustc_hash::FxHashSet::default();
             (relaxed_imports.into_iter())
@@ -117,6 +117,17 @@ pub fn collect(
             .filter(|gidx| !import_flags.contains_key(gidx))
             .collect(),
     };
+    // Undefined classification precedes direct --defsym binding. A reference
+    // that became a regular definition is no longer a naked import: exports
+    // already select it, or intentionally keep it private.
+    if !resolution.defsym_aliases.is_empty() {
+        naked_dynamic_imports.retain(|id| {
+            matches!(
+                resolution.globals[id.index()].def,
+                Definition::Dynamic { .. }
+            )
+        });
+    }
 
     Ok(DynamicInputs {
         exports,

@@ -45,8 +45,10 @@ fn next(bytes: &[u8], at: &mut usize) -> Result<u64> {
 
 fn indexed(bytes: &[u8]) -> Result<Vec<Vec<Vec<u8>>>> {
     let version = word(bytes, 8)?;
+    // Version 13 changes the frontend counter hash, not the MD5 name index
+    // or temporal trace layout. Counter records are opaque to this reader.
     ensure!(
-        (10..=12).contains(&(version & 0xffff_ffff)),
+        (10..=13).contains(&(version & 0xffff_ffff)),
         "unsupported LLVM indexed profile version {}",
         version & 0xffff_ffff
     );
