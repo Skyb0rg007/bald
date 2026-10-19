@@ -1,8 +1,4 @@
-//! Branch-site to veneer redirects for aarch64 range-extension thunks.
-//!
-//! Chrome's arm64 link redirects millions of branches. One hash map took tens
-//! of milliseconds to fill on a single thread; shards keyed by site fill in
-//! parallel, and a lookup costs one extra index.
+//! Sharded redirects for range-extension veneers and branch chains.
 
 pub mod calls;
 #[cfg(any(test, all(target_os = "linux", target_arch = "x86_64")))]
@@ -30,6 +26,16 @@ pub struct VeneerRoutes {
 /// is under its file offset (see [`VeneerRoutes::get_at`]).
 pub const ALIASED: u64 = u64::MAX;
 
+/// A validated shard array, borrowed once outside a relocation loop.
+#[derive(Clone, Copy)]
+pub struct ShardedLookup<'a>(&'a [FxHashMap<u64, u64>; SHARDS]);
+impl ShardedLookup<'_> {
+    #[inline(always)]
+    pub fn get(self, site: u64) -> Option<u64> {
+        self.0[shard_of(site)].get(&site).copied()
+    }
+}
+
 #[inline]
 fn shard_of(site: u64) -> usize {
     // Branch sites are 4-byte aligned; mix the rest so dense runs spread.
@@ -37,6 +43,11 @@ fn shard_of(site: u64) -> usize {
 }
 
 impl VeneerRoutes {
+    #[inline]
+    pub fn lookup(&self) -> Option<ShardedLookup<'_>> {
+        Some(ShardedLookup(self.shards.as_slice().try_into().ok()?))
+    }
+
     /// Build from (site, veneer) pairs. A repeated site keeps its last pair,
     /// as sequential insertion would.
     pub fn from_pairs(pairs: &[(u64, u64)]) -> Self {

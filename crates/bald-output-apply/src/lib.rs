@@ -355,6 +355,11 @@ fn apply_relocations_arch<
         .as_ref()
         .is_some_and(|dynamic| !dynamic.shared)
         && obj.sections[shndx].sh_flags & bald_elf_types::SHF_EXECINSTR != 0;
+    // Only executable inputs can carry a branch instruction field.
+    let branch_routes = layout
+        .branch_routes
+        .filter(|_| obj.sections[shndx].sh_flags & bald_elf_types::SHF_EXECINSTR != 0)
+        .and_then(|routes| routes.lookup());
     // DTP (what __tls_get_addr would return for offset 0) is the start of
     // the TLS block; our LD→LE rewrite materializes exactly that in %rax.
     let dtp = layout.tls_vaddr as i64;
@@ -781,6 +786,7 @@ fn apply_relocations_arch<
                 src,
                 rela,
                 shared_dyn,
+                branch_routes,
                 off,
                 rtype,
                 sym_idx,

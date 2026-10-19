@@ -62,11 +62,15 @@ pub(crate) fn apply(dst: &mut [u8], input: ApplyInput<'_, '_>, kind: Kind) -> Re
             unsafe { write32_at_off(dst, off, v as u32) };
         }
         Kind::PcRelative32 => {
-            // With no shared libraries a PLT is unnecessary: calls go
-            // straight to the definition. In a shared library, a call to
-            // a preemptible export routes through its PLT entry so the
-            // loader can interpose it. (Imports already carry their
-            // canonical PLT address as their value.)
+            // PLT32 data records need L even when weak imports keep S=0.
+            let s = if s == 0 && rtype == bald_elf_types::R_X86_64_PLT32 && !layout.shared {
+                bald_output_apply_routing::plt_address(obj, resolution, layout, job, sym_idx)
+                    .unwrap_or(s)
+            } else {
+                s
+            };
+            // A shared library's preemptible exports route through L so
+            // the loader can interpose them. Other imports already carry L.
             let sv = preemptible_plt_target(
                 s,
                 sym_idx,
@@ -75,23 +79,28 @@ pub(crate) fn apply(dst: &mut [u8], input: ApplyInput<'_, '_>, kind: Kind) -> Re
                 shared_dyn,
                 layout.outsecs,
             );
-            let mut v = sv.wrapping_add(a).wrapping_sub(p);
-            // PLT32 denotes an address-insignificant code reference. Preserve
-            // PC32 data/address references even when their bytes resemble a jump.
+            // Only thread PLT32 branches; preserve PC32 address references.
             if rtype == bald_elf_types::R_X86_64_PLT32
-                && let Some(routes) = layout.branch_routes
+                && let Some(routes) = input.branch_routes
             {
                 // The relocation addend includes the field's -4 bias, even
                 // for a named symbol. Only the complete destination can be
                 // threaded: f+5 need not execute the jump at f.
                 let target = sv.wrapping_add(a).wrapping_add(4);
-                if let Some(destination) = routes.get(target as u64) {
+                if let Some(destination) = routes.get(target as u64)
+                    && bald_output_apply_util::x86_branch_field(
+                        input.src,
+                        input.rela.r_offset as usize,
+                    )
+                {
                     let redirected = (destination as i64).wrapping_sub(4).wrapping_sub(p);
                     if check_i32(redirected).is_ok() {
-                        v = redirected;
+                        unsafe { write32_at_off(dst, off, redirected as u32) };
+                        return Ok(());
                     }
                 }
             }
+            let v = sv.wrapping_add(a).wrapping_sub(p);
             check_i32(v)
                 .map_err(|_| reloc_err(obj, rtype, sym_idx, "out of range (target too far)"))?;
             unsafe { write32_at_off(dst, off, v as u32) };

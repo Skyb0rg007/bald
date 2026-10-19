@@ -1,0 +1,146 @@
+use bald_elf_abi::{Rela, Shdr};
+use bald_elf_types::{
+    SHF_ALLOC, SHT_CREL, SHT_LLVM_CALL_GRAPH_PROFILE, SHT_PROGBITS, SHT_REL, SHT_RELA, SHT_SYMTAB,
+};
+use bald_input_relocations::parse;
+use bald_input_storage::LinkStorage;
+
+fn headers(kind: u32, alloc: bool) -> Vec<Shdr> {
+    let mut sections: Vec<Shdr> = vec![bytemuck::Zeroable::zeroed(); 4];
+    sections[1].sh_type = SHT_PROGBITS;
+    sections[1].sh_flags = if alloc { SHF_ALLOC } else { 0 };
+    sections[1].sh_size = 8;
+    sections[2].sh_type = SHT_SYMTAB;
+    sections[3].sh_type = kind;
+    sections[3].sh_link = 2;
+    sections[3].sh_info = 1;
+    sections[3].sh_entsize = size_of::<Rela>() as u64;
+    sections
+}
+
+fn error(sections: &[Shdr], bytes: &[u8]) -> String {
+    parse(
+        &LinkStorage::new(),
+        "contract.o",
+        bytes,
+        sections,
+        (1, Some(&sections[2])),
+        true,
+    )
+    .err()
+    .expect("invalid table must fail")
+    .to_string()
+}
+
+#[test]
+fn elf64_rel_cannot_be_silently_ignored() {
+    let sections = headers(SHT_REL, true);
+    assert!(error(&sections, &[]).contains("ELF64 REL relocations are not supported"));
+}
+
+#[test]
+fn llvm_profile_rel_keeps_its_metadata_reader_and_table_contract() {
+    let storage = LinkStorage::new();
+    let mut sections = headers(SHT_REL, false);
+    sections[1].sh_type = SHT_LLVM_CALL_GRAPH_PROFILE;
+    sections[3].sh_entsize = 16;
+    let parsed = parse(
+        &storage,
+        "profile.o",
+        &[],
+        &sections,
+        (1, Some(&sections[2])),
+        true,
+    )
+    .unwrap();
+    assert!(parsed.relas.get(1).is_empty());
+    assert_eq!(parsed.alloc_rela_count, 0);
+    sections.push(sections[3]);
+    assert!(error(&sections, &[]).contains("multiple relocation sections"));
+    sections.pop();
+    sections[3].sh_link = 0;
+    assert!(error(&sections, &[]).contains("does not link"));
+    sections[3].sh_link = 2;
+    sections[1].sh_flags = SHF_ALLOC;
+    assert!(error(&sections, &[]).contains("ELF64 REL relocations are not supported"));
+}
+
+#[test]
+fn rela_records_must_have_the_declared_stride() {
+    for stride in [0, 8, 16, 32, u64::MAX] {
+        let mut sections = headers(SHT_RELA, true);
+        sections[3].sh_entsize = stride;
+        assert!(error(&sections, &[]).contains("invalid RELA entry size"));
+    }
+}
+
+#[test]
+fn every_table_must_name_the_selected_symbol_table() {
+    for kind in [SHT_RELA, SHT_CREL] {
+        for link in [0, 1, 3, u32::MAX, 4] {
+            let mut sections = headers(kind, false);
+            sections.push(sections[2]); // A different, well-typed symbol table is insufficient.
+            sections[3].sh_link = link;
+            assert!(error(&sections, &[8, 0]).contains("does not link"));
+        }
+    }
+}
+
+#[test]
+fn duplicate_tables_cannot_overwrite_eager_or_lazy_records() {
+    for alloc in [false, true] {
+        for first in [SHT_RELA, SHT_CREL] {
+            for second in [SHT_RELA, SHT_CREL] {
+                let mut sections = headers(first, alloc);
+                if first == SHT_CREL {
+                    // One relocation with zero deltas. Non-allocated CREL
+                    // stays lazy; RELA below is empty but still owns its target.
+                    sections[3].sh_size = 2;
+                }
+                let mut later = sections[3];
+                later.sh_type = second;
+                sections.push(later);
+                assert!(error(&sections, &[8, 0]).contains("multiple relocation sections"));
+            }
+        }
+    }
+}
+
+#[test]
+fn lazy_crel_cannot_target_null_itself_or_another_relocation_table() {
+    for target in [0, 3, 4, u32::MAX] {
+        let mut sections = headers(SHT_CREL, false);
+        sections[3].sh_size = 2;
+        sections[3].sh_info = target;
+        sections.push(sections[3]);
+        assert!(error(&sections, &[8, 0]).contains("invalid target section"));
+    }
+}
+
+#[test]
+fn ordinary_rela_and_deferred_crel_keep_their_records() {
+    for kind in [SHT_RELA, SHT_CREL] {
+        for alloc in [false, true] {
+            let storage = LinkStorage::new();
+            let mut sections = headers(kind, alloc);
+            let bytes: &[u8] = if kind == SHT_CREL { &[8, 0] } else { &[0; 24] };
+            sections[3].sh_size = bytes.len() as u64;
+            let parsed = parse(
+                &storage,
+                "valid.o",
+                bytes,
+                &sections,
+                (1, Some(&sections[2])),
+                true,
+            )
+            .unwrap();
+            if !alloc && kind == SHT_CREL {
+                assert_eq!(parsed.lazy.len(), 1);
+                assert_eq!(parsed.lazy[0].decoded(&storage).unwrap().len(), 1);
+            } else {
+                assert_eq!(parsed.relas.get(1).len(), 1);
+            }
+            assert_eq!(parsed.alloc_rela_count, usize::from(alloc));
+        }
+    }
+}

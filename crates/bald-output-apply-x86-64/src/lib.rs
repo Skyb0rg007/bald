@@ -112,6 +112,7 @@ pub struct ApplyInput<'a, 'link> {
     pub src: &'link [u8],
     pub rela: &'a Rela,
     pub shared_dyn: Option<&'a DynamicLayout<'a>>,
+    pub branch_routes: Option<bald_veneer_routes::ShardedLookup<'a>>,
     pub off: usize,
     pub rtype: u32,
     pub sym_idx: usize,

@@ -91,6 +91,22 @@ pub fn undefined_weak(
     global_ref.is_undefined_weak().then_some(global)
 }
 
+/// A noncanonical PLT entry, including imports whose address value stays zero.
+/// Keep this rare lookup outside the architecture's inlined relocation loop.
+#[cold]
+#[inline(never)]
+pub fn plt_address(
+    obj: &ObjectFile<'_>,
+    resolution: &Resolution<'_>,
+    layout: &RelocationLayout<'_, '_>,
+    job: &Job,
+    sym_idx: usize,
+) -> Option<i64> {
+    let index = sym_idx.checked_sub(obj.first_global)?;
+    let global = *resolution.file_globals[job.section.file().index()].get(index)?;
+    Some(layout.dynamic.as_ref()?.plt_addr(layout.outsecs, global)? as i64)
+}
+
 /// Whether the scan relaxed this i386 GD/LD sequence to local-exec: in an
 /// executable, for LD always and for GD when the variable is this image's
 /// own, provided the bytes are the psABI sequence.

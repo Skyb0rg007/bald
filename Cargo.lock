@@ -630,6 +630,7 @@ dependencies = [
  "bald-input-types",
  "bald-layout-types",
  "bald-output-apply-types",
+ "bald-output-apply-util",
  "bald-reloc",
  "bald-resolve-types",
  "bald-veneer-routes",
@@ -6061,6 +6062,7 @@ dependencies = [
  "bald-error",
  "bald-input-types",
  "bald-layout-types",
+ "bald-output-apply-routing",
  "bald-output-apply-types",
  "bald-reloc",
  "bald-reloc-scan",
@@ -6277,11 +6279,13 @@ dependencies = [
  "bald-input-types",
  "bald-layout-merge-types",
  "bald-layout-types",
+ "bald-output-apply-routing",
  "bald-output-apply-types",
  "bald-output-apply-util",
  "bald-reloc",
  "bald-reloc-scan",
  "bald-resolve-types",
+ "bald-veneer-routes",
 ]
 
 [[package]]

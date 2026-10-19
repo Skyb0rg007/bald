@@ -54,6 +54,15 @@ pub(super) fn rewrite<'link>(
                 };
                 let x86 =
                     view.arch == Arch::X86_64 && (rela.rtype() == R_X86_64_PLT32 || flip.is_some());
+                if x86
+                    && (file.sections[si].sh_flags & bald_elf_types::SHF_EXECINSTR == 0
+                        || !bald_output_apply_util::x86_branch_field(
+                            file.section_bytes(si)?,
+                            rela.r_offset as usize,
+                        ))
+                {
+                    continue;
+                }
                 let arm = view.arch.is_aarch64()
                     && matches!(rela.rtype(), R_AARCH64_CALL26 | R_AARCH64_JUMP26);
                 if !x86 && !arm {

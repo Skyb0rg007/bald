@@ -46,6 +46,17 @@ pub fn reloc_width(rtype: u32) -> usize {
     }
 }
 
+/// A PC32 field of an x86 call/jump instruction, whose target has a
+/// four-byte end-of-field bias. PLT32 data records do not imply that bias.
+#[inline]
+pub fn x86_branch_field(bytes: &[u8], offset: usize) -> bool {
+    matches!(bytes.get(offset.wrapping_sub(1)), Some(0xe8 | 0xe9))
+        || bytes.get(offset.wrapping_sub(2)) == Some(&0x0f)
+            && bytes
+                .get(offset.wrapping_sub(1))
+                .is_some_and(|byte| byte & 0xf0 == 0x80)
+}
+
 #[inline]
 pub fn read32(src: &[u8], off: usize) -> u32 {
     u32::from_le_bytes([src[off], src[off + 1], src[off + 2], src[off + 3]])

@@ -9,7 +9,7 @@ use bald_elf_types::{
     Arch, EI_OSABI, EI_TRANSCODED_MSB, EI_WIDENED_ELF32, ELFCLASS32, ELFDATA2MSB, ELFOSABI_GNU,
     ET_REL, GRP_COMDAT, SHF_COMPRESSED, SHN_LORESERVE, SHN_UNDEF, SHN_XINDEX,
     SHT_AARCH64_ATTRIBUTES, SHT_CREL, SHT_GROUP, SHT_LLVM_ADDRSIG, SHT_LLVM_CALL_GRAPH_PROFILE,
-    SHT_LLVM_DEPENDENT_LIBRARIES, SHT_NOBITS, SHT_NULL, SHT_RELA, SHT_STRTAB, SHT_SYMTAB,
+    SHT_LLVM_DEPENDENT_LIBRARIES, SHT_NOBITS, SHT_NULL, SHT_REL, SHT_RELA, SHT_STRTAB, SHT_SYMTAB,
     SHT_SYMTAB_SHNDX,
 };
 use bald_elf64_view::Elf64View;
@@ -274,7 +274,7 @@ fn scan_sections<'link>(
             SHT_NULL | SHT_NOBITS => continue,
             SHT_SYMTAB => scan.symtab = scan.symtab.or(Some(shdr)),
             SHT_SYMTAB_SHNDX => scan.shndx_ext = scan.shndx_ext.or(Some(shdr)),
-            SHT_RELA | SHT_CREL => scan.has_relocations = true,
+            SHT_REL | SHT_RELA | SHT_CREL => scan.has_relocations = true,
             SHT_LLVM_CALL_GRAPH_PROFILE => scan.has_cg_profile = true,
             SHT_LLVM_DEPENDENT_LIBRARIES => scan.has_deplibs = true,
             SHT_AARCH64_ATTRIBUTES if scan.attributes_section.is_none() => {
@@ -780,7 +780,7 @@ fn object_parse_impl<'link>(
         name,
         headers.data,
         headers.sections,
-        symbols.symbols.len(),
+        (symbols.symbols.len(), scan.symtab),
         scan.has_relocations,
     )?;
     let decompressed = parse_compressed_sections(storage, name, headers, scan.has_compressed)?;

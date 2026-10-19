@@ -4,7 +4,9 @@ pub mod lazy;
 
 use anyhow::{Context, Result, bail};
 use bald_elf_abi::{Rela, Shdr};
-use bald_elf_types::{SHF_ALLOC, SHT_CREL, SHT_REL, SHT_RELA};
+use bald_elf_types::{
+    SHF_ALLOC, SHT_CREL, SHT_LLVM_CALL_GRAPH_PROFILE, SHT_REL, SHT_RELA, SHT_SYMTAB,
+};
 use bald_input_storage::LinkStorage;
 use lazy::LazyRelocations;
 
@@ -52,26 +54,12 @@ struct TableBuilder<'link> {
 }
 
 impl<'link> TableBuilder<'link> {
-    /// Set `target`'s table, replacing one an earlier section installed.
+    /// Set `target`'s table after proving no earlier section installed one.
     fn install(&mut self, slots: &mut [u32], target: usize, table: &'link [Rela]) {
-        match slots[target] {
-            0 => {
-                self.buf[self.len].write(table);
-                self.len += 1;
-                slots[target] = self.len as u32;
-            }
-            slot => {
-                self.buf[slot as usize - 1].write(table);
-            }
-        }
-    }
-
-    fn get(&self, slot: u32) -> &'link [Rela] {
-        match slot {
-            0 => &[],
-            // SAFETY: a nonzero slot names an entry `install` wrote.
-            slot => unsafe { self.buf[slot as usize - 1].assume_init() },
-        }
+        debug_assert_eq!(slots[target], 0);
+        self.buf[self.len].write(table);
+        self.len += 1;
+        slots[target] = self.len as u32;
     }
 
     fn finish(self) -> &'link [&'link [Rela]] {
@@ -93,7 +81,7 @@ pub fn parse<'link>(
     name: &str,
     data: &'link [u8],
     sections: &'link [Shdr],
-    symbol_count: usize,
+    (symbol_count, symbol_table): (usize, Option<&Shdr>),
     has_relocations: bool,
 ) -> Result<Parsed<'link>> {
     // Map each section to its RELA section so relocation application can
@@ -121,9 +109,53 @@ pub fn parse<'link>(
     let nsyms = symbol_count as u32;
     if has_relocations {
         for shdr in sections {
+            if !is_relocation_table(shdr.sh_type) {
+                continue;
+            }
+            // Validate before the lazy CREL path too: neither an empty nor
+            // a deferred table may bypass its target/symbol-table contract.
+            let target = shdr.sh_info as usize;
+            let Some(target_header) = sections.get(target).filter(|header| {
+                target != 0 && !std::ptr::eq(*header, shdr) && !is_relocation_table(header.sh_type)
+            }) else {
+                bail!("{name}: relocation section names invalid target section {target}");
+            };
+            if slots[target] != 0 {
+                bail!(
+                    "{name}: multiple relocation sections for target section {target} are not supported"
+                );
+            }
+            let linked = sections.get(shdr.sh_link as usize);
+            if !linked.is_some_and(|linked| {
+                linked.sh_type == SHT_SYMTAB
+                    && symbol_table.is_some_and(|table| std::ptr::eq(linked, table))
+            }) {
+                bail!("{name}: relocation section does not link to the object's symbol table");
+            }
+            if shdr.sh_type == SHT_REL {
+                // LLVM profiles use raw symbol pairs, decoded by the ordering
+                // reader rather than applied to section contents.
+                if target_header.sh_type != SHT_LLVM_CALL_GRAPH_PROFILE
+                    || target_header.sh_flags & SHF_ALLOC != 0
+                {
+                    bail!("{name}: ELF64 REL relocations are not supported (use RELA or CREL)");
+                }
+                if shdr.sh_entsize != 16 {
+                    bail!("{name}: invalid call-graph profile REL entry size (expected 16)");
+                }
+                tables.install(slots, target, &[]);
+                continue;
+            }
             // Whether the arm already proved every symbol index in range.
             let (secrelas, symbols_checked): (&'link [Rela], bool) = match shdr.sh_type {
                 SHT_RELA => {
+                    if shdr.sh_entsize != size_of::<Rela>() as u64 {
+                        let size = shdr.sh_entsize;
+                        bail!(
+                            "{name}: invalid RELA entry size {size} (expected {})",
+                            size_of::<Rela>()
+                        );
+                    }
                     let bytes = bald_binary_read::slice_u64(data, shdr.sh_offset, shdr.sh_size)
                         .with_context(|| format!("{name}: bad relocation section"))?;
                     if bytes.len() % size_of::<Rela>() != 0 {
@@ -142,14 +174,9 @@ pub fn parse<'link>(
                         .with_context(|| format!("{name}: bad CREL section"))?;
                     let invalid = || format!("{name}: invalid CREL relocation table");
                     let count = bald_elf_crel::count(bytes).with_context(invalid)?;
-                    let target = shdr.sh_info as usize;
-                    if count > 0
-                        && target < sections.len()
-                        && sections[target].sh_flags & SHF_ALLOC == 0
-                    {
+                    if count > 0 && target_header.sh_flags & SHF_ALLOC == 0 {
                         // Non-allocated targets skip symbol validation (see
                         // above), so nothing needs the records before use.
-                        lazy.retain(|table| table.target as usize != target);
                         tables.install(slots, target, &[]);
                         lazy.push(LazyRelocations::new(target as u32, bytes, count));
                         continue;
@@ -159,11 +186,7 @@ pub fn parse<'link>(
                         bald_elf_crel::decode_into(bytes, out).with_context(invalid)?;
                     // SAFETY: decode_into initialized every record.
                     let decoded: &'link [Rela] = unsafe { &*(out as *mut [_] as *const [Rela]) };
-                    if count > 0
-                        && max_symbol >= nsyms
-                        && target < sections.len()
-                        && sections[target].sh_flags & SHF_ALLOC != 0
-                    {
+                    if count > 0 && max_symbol >= nsyms && target_header.sh_flags & SHF_ALLOC != 0 {
                         bail!(
                             "{name}: relocation references symbol {} but the table has {}",
                             decoded
@@ -176,13 +199,6 @@ pub fn parse<'link>(
                     (decoded, true)
                 }
                 _ => continue,
-            };
-            let target = shdr.sh_info as usize;
-            lazy.retain(|table| table.target as usize != target);
-            let Some(target_header) = sections.get(target).filter(|header| {
-                target != 0 && !std::ptr::eq(*header, shdr) && !is_relocation_table(header.sh_type)
-            }) else {
-                bail!("{name}: relocation section names invalid target section {target}");
             };
             if target_header.sh_flags & SHF_ALLOC != 0 {
                 // Allocated targets' offsets are proved here, once, so the
@@ -211,8 +227,6 @@ pub fn parse<'link>(
                         nsyms
                     );
                 }
-                let previous = tables.get(slots[target]).len();
-                alloc_rela_count -= previous;
                 alloc_rela_count += secrelas.len();
             }
             tables.install(slots, target, secrelas);

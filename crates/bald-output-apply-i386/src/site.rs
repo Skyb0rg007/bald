@@ -110,10 +110,16 @@ pub fn apply_site(
     } else if rtype == R_386_PC32 && layout.pie && !layout.shared && loader_pc32(&site, target) {
         // The loader adds S - P to the addend kept in place.
         (job.addr + offset as u64) as i64
-    } else if rtype == R_386_PLT32 && site.shared_dyn.is_some() {
-        // A call to a preemptible export of this library goes through its
-        // PLT entry, where the loader can interpose it.
-        site.call_symbol(true)
+    } else if rtype == R_386_PLT32 {
+        // L+A-P applies to data tables too. Weak imports have S=0, so
+        // they need L explicitly when the code-only routing did not run.
+        let symbol = site.call_symbol(true);
+        if symbol == 0 && !layout.shared {
+            bald_output_apply_routing::plt_address(obj, resolution, layout, job, target.sym.index())
+                .unwrap_or(symbol)
+        } else {
+            symbol
+        }
     } else {
         site.symbol
     };
