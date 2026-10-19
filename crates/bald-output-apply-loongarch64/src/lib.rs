@@ -209,8 +209,10 @@ fn pcadd_high<'a>(
 }
 
 /// Bytes a relocation's field takes at its offset, for the bounds check.
-fn width(rtype: u32, rebased: bool) -> usize {
+/// A relaxed `call36` lost its `pcaddu18i`: one word is left to rewrite.
+fn width(rtype: u32, rebased: bool, removed: bool) -> usize {
     match rtype {
+        R_LARCH_CALL36 if removed => 4,
         R_LARCH_ADD6 | R_LARCH_SUB6 | R_LARCH_ADD8 | R_LARCH_SUB8 => 1,
         // At least one byte; the decoder checks the rest.
         R_LARCH_ADD_ULEB128 | R_LARCH_SUB_ULEB128 => 1,
@@ -336,7 +338,7 @@ pub fn apply_section<'link>(
         // width matter.
         if dst.len() < off.saturating_add(8)
             && off
-                .checked_add(width(rtype, rebase_got))
+                .checked_add(width(rtype, rebase_got, removed))
                 .is_none_or(|end| end > dst.len())
         {
             bail!(

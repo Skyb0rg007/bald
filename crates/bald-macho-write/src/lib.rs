@@ -12,7 +12,8 @@ use bald_macho_ids::{
 use bald_macho_input::MachoObject;
 use bald_macho_names::{NameId, NameTable, ObjectNames};
 use bald_macho_types::{
-    N_EXT, N_PEXT, N_SECT, N_UNDF, N_WEAK_REF, Nlist64, REFERENCED_DYNAMICALLY,
+    BIND_SPECIAL_DYLIB_MAIN_EXECUTABLE, N_EXT, N_PEXT, N_SECT, N_UNDF, N_WEAK_REF, Nlist64,
+    REFERENCED_DYNAMICALLY,
 };
 
 mod records;
@@ -400,6 +401,9 @@ impl<'data> SymtabBuilder<'data> {
             {
                 value if value >= 1 => u16::try_from(value)
                     .context("Mach-O import ordinal exceeds the n_desc field")?,
+                // `-bundle_loader`'s exports: EXECUTABLE_ORDINAL, as ld64 and
+                // lld write it; anything else is DYNAMIC_LOOKUP_ORDINAL.
+                value if value == i64::from(BIND_SPECIAL_DYLIB_MAIN_EXECUTABLE) => 0xff,
                 _ => 0xfe,
             };
             import_index.insert(

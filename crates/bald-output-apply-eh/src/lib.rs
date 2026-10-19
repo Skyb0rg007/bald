@@ -43,6 +43,8 @@ enum EhReloc {
     Pc32,
     Unsigned32,
     Abs32S,
+    /// An absolute 32-bit field read either way, signed or unsigned.
+    Abs32,
     Wrap32,
     /// riscv read-modify-write of `w` bytes (Set6/Sub6 use the low 6 bits of 1).
     Rv(RvKind, usize),
@@ -53,14 +55,22 @@ impl EhReloc {
     fn absolute(self) -> bool {
         matches!(
             self,
-            EhReloc::Abs64 | EhReloc::Unsigned32 | EhReloc::Abs32S | EhReloc::Wrap32
+            EhReloc::Abs64
+                | EhReloc::Unsigned32
+                | EhReloc::Abs32S
+                | EhReloc::Abs32
+                | EhReloc::Wrap32
         )
     }
 
     fn width(self) -> usize {
         match self {
             EhReloc::Abs64 | EhReloc::Pc64 => 8,
-            EhReloc::Pc32 | EhReloc::Unsigned32 | EhReloc::Abs32S | EhReloc::Wrap32 => 4,
+            EhReloc::Pc32
+            | EhReloc::Unsigned32
+            | EhReloc::Abs32S
+            | EhReloc::Abs32
+            | EhReloc::Wrap32 => 4,
             EhReloc::Rv(_, w) => w,
         }
     }
@@ -134,7 +144,8 @@ fn eh_reloc_kind(arch: Arch, rt: u32) -> Option<EhReloc> {
             R_AARCH64_ABS64 => EhReloc::Abs64,
             R_AARCH64_PREL64 => EhReloc::Pc64,
             R_AARCH64_PREL32 => EhReloc::Pc32,
-            R_AARCH64_ABS32 => EhReloc::Abs32S,
+            // [-2^31, 2^32), as the section writer and lld check it.
+            R_AARCH64_ABS32 => EhReloc::Abs32,
             _ => return None,
         },
         Arch::S390x => match rt {
@@ -461,6 +472,13 @@ fn write_run<const BE: bool>(
                     checked_unsigned32(s.checked_add_signed(a).ok_or_else(relocation_error)?)?,
                 ),
                 EhReloc::Abs32S => write32(out, field, checked_signed32(absolute as i64)?),
+                EhReloc::Abs32 => write32(
+                    out,
+                    field,
+                    signed32(absolute as i64)
+                        .or_else(|| unsigned32(absolute))
+                        .ok_or_else(relocation_error)?,
+                ),
                 // i386 and RISC-V specify their absolute 32-bit relocation
                 // result modulo the field width.
                 EhReloc::Wrap32 => write32(out, field, absolute as u32),
@@ -747,6 +765,11 @@ mod tests {
         assert!(matches!(
             eh_reloc_kind(Arch::X86_64, R_X86_64_32),
             Some(EhReloc::Unsigned32)
+        ));
+        // AAELF64 checks ABS32 as -2^31 <= X < 2^32.
+        assert!(matches!(
+            eh_reloc_kind(Arch::Aarch64, R_AARCH64_ABS32),
+            Some(EhReloc::Abs32)
         ));
     }
 }
