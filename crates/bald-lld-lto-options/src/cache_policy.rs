@@ -1,10 +1,12 @@
 /// An unsigned integer as LLVM's `getAsInteger` with radix 0 reads one:
-/// decimal, `0x` hex, `0b` binary, or octal after a leading `0`.
+/// decimal, `0x` hex, `0b` binary, or octal after `0o` or a leading `0`.
 fn llvm_integer(text: &str) -> Option<u64> {
     let (digits, radix) = if let Some(hex) = text.strip_prefix("0x").or(text.strip_prefix("0X")) {
         (hex, 16)
     } else if let Some(binary) = text.strip_prefix("0b").or(text.strip_prefix("0B")) {
         (binary, 2)
+    } else if let Some(octal) = text.strip_prefix("0o") {
+        (octal, 8)
     } else if text.len() > 1 && text.starts_with('0') {
         (&text[1..], 8)
     } else {
@@ -70,6 +72,7 @@ mod tests {
             "0Xff",
             "0b11",
             "0B11",
+            "0o17",
             "18446744073709551615",
         ] {
             let entry = format!("cache_size_files={value}");

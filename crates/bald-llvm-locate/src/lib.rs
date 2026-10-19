@@ -280,10 +280,25 @@ pub fn find_in(installs: &[Install], files: &[&str]) -> Option<Found> {
     installs.iter().find_map(|install| {
         files.iter().find_map(|file| {
             let path = install.root.join(file);
-            path.is_file().then_some(Found {
-                major: install.major,
-                path,
-            })
+            // Debian's and Ubuntu's runtime packages (`llvm-18-linker-tools`)
+            // ship only the versioned `libLTO.so.18.1` (`.so.17` before LLVM
+            // 18); the bare name is a symlink in the `-dev` package.
+            let versioned = file.ends_with(".so").then(|| {
+                let major = install.major;
+                [format!("{file}.{major}.1"), format!("{file}.{major}")]
+            });
+            std::iter::once(path)
+                .chain(
+                    versioned
+                        .into_iter()
+                        .flatten()
+                        .map(|file| install.root.join(file)),
+                )
+                .find(|path| path.is_file())
+                .map(|path| Found {
+                    major: install.major,
+                    path,
+                })
         })
     })
 }
@@ -413,7 +428,18 @@ mod tests {
                 path: opt.canonicalize().unwrap().join("lib/LLVMgold.so"),
             })
         );
-        let found = installs_in(24, bin.as_os_str(), &[lib]);
+        let found = installs_in(24, bin.as_os_str(), std::slice::from_ref(&lib));
         assert_eq!(find_in(&found, &["lib/LLVMgold.so"]).unwrap().major, 25);
+        // A runtime-only install has just the versioned shared library.
+        std::fs::write(lib.join("llvm-24/lib/libLTO.so.24.1"), b"").unwrap();
+        assert_eq!(
+            find_in(&found, &["lib/libLTO.so"]).map(|found| found.path),
+            Some(
+                lib.join("llvm-24")
+                    .canonicalize()
+                    .unwrap()
+                    .join("lib/libLTO.so.24.1")
+            )
+        );
     }
 }

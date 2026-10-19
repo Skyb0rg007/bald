@@ -76,7 +76,7 @@ pub enum SymbolKind {
 /// reader understands: callers must then treat the module as opaque.
 pub fn linker_symbols(data: &[u8]) -> Option<Vec<Symbol<'_>>> {
     let tables = bitstream::extract(data).ok()?;
-    read_symbols(tables.symbols, tables.strings).ok()?
+    read_symbols(tables.symbols, tables.strings, tables.modules).ok()?
 }
 
 /// The target triple bitcode `data` was compiled for, from its symbol table
@@ -155,8 +155,9 @@ pub fn archive_producer_major(data: &[u8]) -> Option<u32> {
     newest
 }
 
-fn read_symbols<'a>(table: &[u8], strings: &'a [u8]) -> Result<Option<Vec<Symbol<'a>>>> {
-    if !has_symbol_layout(table) {
+/// A table for other modules than the file holds (`llvm-cat -b`) LLVM rebuilds.
+fn read_symbols<'a>(table: &[u8], strings: &'a [u8], n: usize) -> Result<Option<Vec<Symbol<'a>>>> {
+    if !has_symbol_layout(table) || word(table, 16)? != n {
         return Ok(None);
     }
     let symbols = range(table, 28, table, SYMBOL_SIZE)?;
@@ -201,6 +202,7 @@ mod tests {
             table[at..at + 4].copy_from_slice(&(value as u32).to_le_bytes());
         };
         put(&mut table, 0, 3);
+        put(&mut table, 16, 1);
         put(&mut table, 28, 76);
         put(&mut table, 32, symbols.len());
         for (name, flags) in symbols {
@@ -258,6 +260,9 @@ mod tests {
         assert!(linker_symbols(&bitcode_with_symtab(&table, &strings)).is_none());
         assert!(linker_symbols(b"BC\xc0\xde").is_none());
         assert!(linker_symbols(b"not bitcode").is_none());
+        let (mut table, strings) = self::table(&[("def", FB_GLOBAL)]);
+        table[16] = 2; // Another module count than the file's.
+        assert!(linker_symbols(&bitcode_with_symtab(&table, &strings)).is_none());
     }
 
     /// Bitcode led by an IDENTIFICATION block naming `producer`, as LLVM

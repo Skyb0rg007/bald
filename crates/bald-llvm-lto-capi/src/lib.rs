@@ -426,10 +426,23 @@ struct Pruning {
 }
 
 fn pruning(policy: &str) -> Result<Pruning> {
+    // Radix 0, as LLVM's `getAsInteger` reads the policy (`0x10`, octal
+    // `010`), saturated to the 32 bits libLTO's setters take.
     let number = |text: &str| -> Result<u32> {
-        (text.parse()).with_context(|| {
-            format!("cache policy {policy}: '{text}' is not a number libLTO takes")
-        })
+        let (digits, radix) = match text.as_bytes() {
+            [b'0', b'x' | b'X', ..] => (&text[2..], 16),
+            [b'0', b'b' | b'B', ..] => (&text[2..], 2),
+            [b'0', b'o', ..] => (&text[2..], 8),
+            [b'0', b'0'..=b'9', ..] => (&text[1..], 8),
+            _ => (text, 10),
+        };
+        (!digits.starts_with('+'))
+            .then(|| u64::from_str_radix(digits, radix).ok())
+            .flatten()
+            .map(|value| u32::try_from(value).unwrap_or(u32::MAX))
+            .with_context(|| {
+                format!("cache policy {policy}: '{text}' is not a number libLTO takes")
+            })
     };
     let mut pruning = Pruning::default();
     for pair in policy.split(':').filter(|pair| !pair.is_empty()) {
@@ -501,6 +514,11 @@ mod tests {
         assert_eq!(settings.percent, Some(50));
         let settings = pruning("cache_size_bytes=4k:cache_size_files=3").unwrap();
         assert_eq!((settings.bytes, settings.files), (Some(4096), Some(3)));
+        // LLVM's radix 0, and sizes past 32 bits saturate.
+        let settings = pruning("cache_size_files=010:prune_after=0x10s").unwrap();
+        assert_eq!((settings.files, settings.expiration), (Some(8), Some(16)));
+        let settings = pruning("cache_size_bytes=8589934592").unwrap();
+        assert_eq!(settings.bytes, Some(u32::MAX));
         assert!(pruning("prune_after=5d").is_err());
         assert!(pruning("bogus=1").is_err());
     }
