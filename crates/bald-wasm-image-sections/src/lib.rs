@@ -102,6 +102,10 @@ pub fn emit(input: Input<'_, '_>) -> Result<usize> {
     // --export-all exports the table wasm-ld defines (not one imported).
     let export_table = opts.export_table || (opts.export_all && !opts.pic() && !opts.import_table);
     if let Some(table) = tables.indirect.filter(|_| export_table) {
+        ensure!(
+            opts.export_memory.as_deref() != Some("__indirect_function_table"),
+            "conflicting export name: __indirect_function_table"
+        );
         if let Some(r) = exports.get("__indirect_function_table") {
             ensure!(
                 objects[r.0].symbols[r.1].kind == 5 && values.get(r) == Some(&u64::from(table)),
@@ -307,8 +311,14 @@ pub fn emit(input: Input<'_, '_>) -> Result<usize> {
     // As in wasm-ld, output exports its constructors only when asked: as
     // the entry (a shared library's default), or by name. Code calling
     // __wasm_call_ctors (a reactor's _initialize) does not export it.
-    if want_ctors && asked && !export_rows.iter().any(|(n, _, _)| n == ctors) {
-        export_rows.push(("__wasm_call_ctors".into(), 0, ctors_id));
+    if want_ctors && asked {
+        ensure!(
+            opts.export_memory.as_deref() != Some(ctors),
+            "conflicting export name: {ctors}"
+        );
+        if !export_rows.iter().any(|(n, _, _)| n == ctors) {
+            export_rows.push(("__wasm_call_ctors".into(), 0, ctors_id));
+        }
     }
     for name in runtime_exports {
         let (kind, index) = if name == "__wasm_init_tls" {

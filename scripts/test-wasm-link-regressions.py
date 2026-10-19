@@ -232,6 +232,29 @@ class LinkingRegressions(unittest.TestCase):
         self.assertIn('conflicting export name: memory', self.link([obj], '--export=memory', ok=False))
         self.assertEqual(out.read_bytes(), b'previous')
 
+    def test_memory_export_alias_cannot_replace_generated_exports(self):
+        obj = self.object('alias', types=[I32_RESULT], functions=[('answer', 0, b'\0\x41\x2a\x0b')])
+        for alias, flags in [
+            ('__indirect_function_table', ['--export-table']),
+            ('__indirect_function_table', ['--export-all', '--export-table']),
+            ('__wasm_call_ctors', ['--export=__wasm_call_ctors']),
+            ('__wasm_call_ctors', ['--export-all']),
+            ('__wasm_call_ctors', ['--entry=__wasm_call_ctors']),
+        ]:
+            with self.subTest(alias=alias, flags=flags):
+                self.assertIn('conflicting export name: ' + alias,
+                              self.link([obj], '--export-memory=' + alias, *flags, ok=False))
+        for alias in ('__indirect_function_table', '__wasm_call_ctors'):
+            out = self.link([obj], '--export-memory=' + alias)
+            self.assertEqual(self.execute(out, 'WebAssembly.Module.exports(m)'),
+                             [{'name': alias, 'kind': 'memory'}])
+        out = self.link([obj], '--export-memory=heap', '--export-table', '--export=__wasm_call_ctors')
+        self.assertCountEqual(self.execute(out, 'WebAssembly.Module.exports(m)'), [
+            {'name': 'heap', 'kind': 'memory'},
+            {'name': '__wasm_call_ctors', 'kind': 'function'},
+            {'name': '__indirect_function_table', 'kind': 'table'},
+        ])
+
 
 if __name__ == '__main__':
     unittest.main()
