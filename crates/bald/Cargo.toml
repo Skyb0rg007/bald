@@ -451,3 +451,7 @@ mold-mimalloc-sys = { version = "=0.1.49", features = ["override", "v2", "extend
 
 [build-dependencies]
 bald-lto-build = { path = "../bald-lto-build" }
+
+[[test]]
+name = "elf_plain_cie_reuse"
+path = "tests/elf/plain_cie_reuse.rs"
