@@ -164,12 +164,13 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         "--dependency-file" => state.common.dependency_file = Some(PathBuf::from(next(arg)?)),
         // Audit and filter libraries: names the loader acts on, carried
         // into .dynamic and nothing more.
-        "--audit" | "-P" => state.elf_dynamic.audit.push(next(arg)?.to_string()),
+        "--audit" => state.elf_dynamic.audit.push(next(arg)?.to_string()),
         s if s.starts_with("--audit=") => state
             .elf_dynamic
             .audit
             .push(s["--audit=".len()..].to_string()),
-        "--depaudit" => state.elf_dynamic.depaudit.push(next(arg)?.to_string()),
+        // GNU ld's `-P` is `--depaudit`'s short form, not `--audit`'s.
+        "--depaudit" | "-P" => state.elf_dynamic.depaudit.push(next(arg)?.to_string()),
         s if s.starts_with("--depaudit=") => state
             .elf_dynamic
             .depaudit

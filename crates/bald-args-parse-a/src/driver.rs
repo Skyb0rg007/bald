@@ -70,7 +70,12 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         "-l" | "--library" => state.input.push(InputKind::Lib(next("-l")?.to_string())),
         "--stats" => state.common.stats = true,
         "-s" | "--strip-all" => state.common.strip_all = true,
-        "-S" | "--strip-debug" => state.common.strip_debug = true,
+        // GNU ld and lld keep one strip mode: a later -S undoes -s. ld64
+        // ignores its obsolete -s anyway.
+        "-S" | "--strip-debug" => {
+            state.common.strip_debug = true;
+            state.common.strip_all &= state.macho.ld64_syntax;
+        }
         "--no-fork" | "-no-fork" => state.common.fork = false,
         "--fork" | "-fork" => state.common.fork = true,
         // mold's --perf prints its per-pass timers; bald's per-phase timers

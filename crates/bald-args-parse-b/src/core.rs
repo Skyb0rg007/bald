@@ -26,8 +26,12 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
     let mut next = |flag: &str| bald_args_values::required_value(argv, flag);
     match arg {
         // -Bgroup: the loader resolves this object's references inside
-        // its own dependency group first.
-        "-Bgroup" => state.elf_link.z.flags.dt_flags_1 |= bald_elf_types::DF_1_GROUP,
+        // its own dependency group first. GNU ld implies
+        // --unresolved-symbols=report-all with it.
+        "-Bgroup" => {
+            state.elf_link.z.flags.dt_flags_1 |= bald_elf_types::DF_1_GROUP;
+            state.elf_link.set_unresolved(bald_args_elf::Unresolved::ReportAll);
+        }
         // A linker optimization level. Only branch-to-branch follows it, as
         // lld's does (from -O2); everything else is always at its best.
         "-O" => state.optimization.opt_level = Some(opt_level(next("-O")?)?),
@@ -158,10 +162,16 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         }
         // -X discards compiler-temporary (`.L`) locals; --discard-none keeps
         // even those in SHF_MERGE sections, which GNU ld's default drops.
+        // GNU ld and lld keep one discard mode, so either undoes an earlier
+        // -x; ld64's -X does nothing.
         "-X" | "--discard-locals" | "-discard-locals" => {
-            state.common.temporaries = bald_args_common::Temporaries::None
+            state.common.temporaries = bald_args_common::Temporaries::None;
+            state.common.discard_locals &= state.macho.ld64_syntax;
         }
-        "--discard-none" => state.common.temporaries = bald_args_common::Temporaries::All,
+        "--discard-none" => {
+            state.common.temporaries = bald_args_common::Temporaries::All;
+            state.common.discard_locals = false;
+        }
         // -x discards ALL ordinary local symbols while retaining the
         // static symbol table and its globals. Every backend reads the
         // shared setting after the input format is known.

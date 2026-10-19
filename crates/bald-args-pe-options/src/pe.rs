@@ -94,7 +94,11 @@ pub fn handle(
         }
         "osversion" => state.pe.os_version = version_pair(required()?)?,
         "version" => state.pe.image_version = version_pair(required()?)?,
-        "base" => state.common.image_base = Some(number(required()?)?),
+        // `/BASE:address[,size]`: lld-link ignores the size.
+        "base" => {
+            let address = required()?.split(',').next().unwrap_or_default();
+            state.common.image_base = Some(number(address)?);
+        }
         "stack" | "heap" => {
             let (reserve, commit) = bald_args_pe_values::size_pair(required()?)?;
             let (reserve_field, commit_field) = if key.eq_ignore_ascii_case("stack") {

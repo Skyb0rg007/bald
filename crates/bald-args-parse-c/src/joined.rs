@@ -268,6 +268,7 @@ fn apply_script(state: &mut State<'_, '_>, path: &str, default: bool) -> Result<
         },
         ScriptInputMode {
             as_needed: state.input.as_needed,
+            copy_needed: state.input.copy_needed,
             whole_archive: state.input.whole_archive,
             link_static: state.input.link_static,
             group: if state.input.in_group {

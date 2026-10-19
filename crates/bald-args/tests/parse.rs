@@ -1533,3 +1533,30 @@ fn warn_ifunc_textrel_is_accepted_as_lld_accepts_it() {
     assert!(p(&["--warn-ifunc-textrel", "o.o"]).is_ok());
     assert!(p(&["--no-warn-ifunc-textrel", "o.o"]).is_ok());
 }
+
+/// GNU ld's `-P` is `--depaudit`; `-Bgroup` implies report-all; the last
+/// of `-x`/`-X`/`--discard-none` and of `-s`/`-S` decides; ld64 reads
+/// `-sectalign` in hexadecimal; lld-link's `/BASE` ignores a size; the
+/// last of `-bundle`/`-dylib` decides.
+#[test]
+fn short_aliases_and_last_wins_modes_follow_the_reference_linkers() {
+    let a = ok(&["-P", "libaudit.so", "a.o"]);
+    assert_eq!(a.elf.dynamic.depaudit, ["libaudit.so"]);
+    assert!(a.elf.dynamic.audit.is_empty());
+    assert_eq!(
+        ok(&["-Bgroup", "a.o"]).elf.linking.unresolved,
+        Unresolved::ReportAll
+    );
+    assert!(!ok(&["-x", "--discard-none", "a.o"]).common.discard_locals);
+    assert!(!ok(&["-x", "-X", "a.o"]).common.discard_locals);
+    assert!(ok(&["-X", "-x", "a.o"]).common.discard_locals);
+    let stripped = ok(&["-s", "-S", "a.o"]);
+    assert!(!stripped.common.strip_all && stripped.common.strip_debug);
+    assert!(ok(&["-S", "-s", "a.o"]).common.strip_all);
+    let a = ok(&["-sectalign", "__TEXT", "__text", "1000", "a.o"]);
+    assert_eq!(a.macho.sectalign, [("__TEXT".into(), "__text".into(), 12)]);
+    assert!(p(&["-sectalign", "__TEXT", "__text", "16384", "a.o"]).is_err());
+    let a = ok(&["/base:0x180000000,0x100000", "/out:a.dll", "a.obj"]);
+    assert_eq!(a.common.image_base, Some(0x1_8000_0000));
+    assert!(!ok(&["-bundle", "-dylib", "a.o"]).macho.bundle);
+}

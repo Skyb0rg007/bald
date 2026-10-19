@@ -54,7 +54,11 @@ pub fn handle<'arg, I: Iterator<Item = &'arg str>>(
         }
         // ld64 spells the link map `-map <file>`; GNU spells it `-Map`.
         "-map" => state.common.map_file = Some(PathBuf::from(next(arg)?)),
-        "-dylib" | "--dylib" => state.common.shared = true,
+        // The last of -execute, -dylib and -bundle decides, as in ld64.
+        "-dylib" | "--dylib" => {
+            state.common.shared = true;
+            state.macho.bundle = false;
+        }
         "-install_name" | "--install_name" | "-dylib_install_name" => {
             state.common.soname = Some(next(arg)?.to_string())
         }
@@ -165,16 +169,13 @@ pub fn handle<'arg, I: Iterator<Item = &'arg str>>(
         // back to decide what to rebuild. See `write_dependency_info`.
         "-dependency_info" => state.macho.dependency_info = Some(PathBuf::from(next(arg)?)),
         // -sectalign <segment> <section> <alignment>: raise a section's
-        // alignment.
+        // alignment, hexadecimal with or without 0x, as ld64 and ld64.lld
+        // read it (`1000` is 4096).
         "-sectalign" => {
             let seg = next(arg)?.to_string();
             let sect = next(arg)?.to_string();
             let v = next(arg)?;
-            let n = match v.strip_prefix("0x").or_else(|| v.strip_prefix("0X")) {
-                Some(hex) => u64::from_str_radix(hex, 16).ok(),
-                None => v.parse::<u64>().ok(),
-            }
-            .ok_or_else(|| anyhow::anyhow!("-sectalign {seg},{sect}: bad alignment {v}"))?;
+            let n = hex_size(arg, v)?;
             if n == 0 || !n.is_power_of_two() {
                 bail!("-sectalign {seg},{sect}: alignment {v} is not a power of two");
             }

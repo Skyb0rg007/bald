@@ -607,8 +607,8 @@ fn sectalign_raises_a_sections_alignment() {
     let plain = t.link_to_ok("sa_plain.out", &[&o], &sdk.libs());
     let before = text_addr(&plain);
 
-    // Both spellings ld64 accepts for the same value.
-    for spelling in ["0x4000", "16384"] {
+    // Both spellings ld64 accepts for the same value: it reads hexadecimal.
+    for spelling in ["0x4000", "4000"] {
         let exe = t.link_to_ok(
             &format!("sa_{spelling}.out"),
             &[&o],

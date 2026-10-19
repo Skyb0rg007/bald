@@ -110,6 +110,8 @@ pub struct LinkerScriptState<'a, 'arg> {
 #[derive(Clone, Copy)]
 pub struct ScriptInputMode {
     pub as_needed: bool,
+    /// `--copy-dt-needed-entries` in force where the script appeared.
+    pub copy_needed: bool,
     pub whole_archive: bool,
     pub link_static: bool,
     /// The `--start-group` the script was read in, or zero.
@@ -136,7 +138,7 @@ pub fn apply_linker_script(
             kind: InputKind::File(path.to_owned().into()),
             direct: false,
             as_needed: mode.as_needed,
-            copy_needed: false,
+            copy_needed: mode.copy_needed,
             weak: false,
             whole_archive: mode.whole_archive,
             link_static: mode.link_static,
@@ -374,8 +376,8 @@ fn push_script_inputs<'arg>(
         inputs.push(Input {
             kind,
             direct: false,
-            as_needed: e.as_needed,
-            copy_needed: false,
+            as_needed: mode.as_needed || e.as_needed,
+            copy_needed: mode.copy_needed,
             weak: false,
             whole_archive: mode.whole_archive,
             link_static: mode.link_static,
