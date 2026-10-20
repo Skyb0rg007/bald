@@ -8,6 +8,37 @@ use bald_coff_types::IMAGE_SYM_CLASS_EXTERNAL;
 use bald_pe_incr_model::Pinned;
 use bald_pe_incr_state::state::{State, name_key};
 use rustc_hash::{FxHashMap, FxHashSet};
+pub mod source;
+/// A proved append receives a fresh physical owner slot; no old slot is reused.
+pub fn append<'d>(
+    owners: &mut Vec<bald_pe_incr_model::ObjectState>,
+    objects: &mut Vec<(usize, CoffObject<'d>)>,
+    name: String,
+    body: &'d [u8],
+) -> Result<(), String> {
+    let object =
+        CoffObject::parse(name.clone(), body).map_err(|_| "a member to pull in does not parse")?;
+    if has_directives(&object) {
+        return Err(format!("{name} would be pulled in with directives"));
+    }
+    owners.push(bald_pe_incr_model::ObjectState {
+        name,
+        digest: bald_pe_write_plan::coff_content_digest(&object),
+        invariants: 0,
+        discarded_comdats: 0,
+        has_directives: false,
+        private_weak: false,
+        section_flags: Default::default(),
+        detail: Some(bald_pe_incr_model::ObjectDetail {
+            sections: Vec::new(),
+            pinned: Vec::new(),
+            pdb_state: Vec::new(),
+        }),
+        ranges: Vec::new(),
+    });
+    objects.push((owners.len() - 1, object));
+    Ok(())
+}
 
 pub mod drop;
 pub mod provide;
@@ -129,6 +160,7 @@ pub fn next<'a>(
     archives: &[(&str, bald_coff_archive::Archive<'a>)],
     objects: &[(usize, CoffObject<'_>)],
     given_up: &FxHashMap<u128, Pinned>,
+    inputs: &'a source::Inputs,
 ) -> Result<Vec<(String, &'a [u8])>, String> {
     let needed = needed_keys(state, objects, given_up);
     if needed.is_empty() {
@@ -154,25 +186,44 @@ pub fn next<'a>(
                 .members
                 .binary_search_by_key(&offset, |(offset, _)| *offset)
                 .map_err(|_| format!("{path}'s index names a missing member"))?;
-            let body = match archive.members[at].1 {
-                bald_coff_archive::Member::Coff(body)
-                    if !body.starts_with(b"BC\xC0\xDE")
-                        && !body.starts_with(&[0xDE, 0xC0, 0x17, 0x0B]) =>
-                {
-                    body
-                }
-                // Imports bind elsewhere; anything else links in full.
-                bald_coff_archive::Member::Import(_) => continue,
-                _ => return Err(format!("{path} would add a member a patch cannot place")),
-            };
             let member = &archive.names[at];
             if member.is_empty() {
                 return Err(format!("{path} would add a member that shares its name"));
             }
-            let object = format!("{path}({member})");
-            if !linked.contains(object.as_str()) && !pulls.iter().any(|(n, _)| *n == object) {
-                pulls.push((object, body));
+            let external = match archive.members[at].1 {
+                bald_coff_archive::Member::Thin(member) => Some(
+                    std::path::Path::new(path)
+                        .parent()
+                        .unwrap_or_else(|| std::path::Path::new("."))
+                        .join(member),
+                ),
+                _ => None,
+            };
+            let object = if let Some(pathname) = &external {
+                format!("{path}({})", pathname.display())
+            } else {
+                format!("{path}({member})")
+            };
+            if linked.contains(object.as_str()) || pulls.iter().any(|(n, _)| *n == object) {
+                continue;
             }
+            let body = match archive.members[at].1 {
+                bald_coff_archive::Member::Coff(body) => body,
+                bald_coff_archive::Member::Thin(_) => inputs.read(
+                    external
+                        .as_ref()
+                        .and_then(|p| p.to_str())
+                        .ok_or("thin member path is not UTF-8")?,
+                )?,
+                bald_coff_archive::Member::Import(_) => continue,
+                _ => return Err(format!("{path} would add a member a patch cannot place")),
+            };
+            if body.starts_with(b"BC\xC0\xDE") || body.starts_with(&[0xDE, 0xC0, 0x17, 0x0B]) {
+                return Err(format!(
+                    "{path} would add bitcode requiring the LTO frontend"
+                ));
+            }
+            pulls.push((object, body));
         }
     }
     Ok(pulls)

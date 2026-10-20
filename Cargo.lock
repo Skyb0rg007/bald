@@ -2282,6 +2282,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-input-cache-manifest"
+version = "0.1.0"
+dependencies = [
+ "bald-input-cache-format",
+ "bald-input-cache-io",
+ "bald-input-cache-notes",
+ "bald-input-cache-state",
+ "bald-input-fingerprint",
+ "bald-input-name",
+ "memmap2",
+ "tempfile",
+]
+
+[[package]]
 name = "bald-input-cache-notes"
 version = "0.1.0"
 dependencies = [
@@ -7707,6 +7721,7 @@ dependencies = [
  "bald-pdb-linker",
  "bald-pe-driver-directives",
  "bald-pe-driver-relink",
+ "bald-pe-driver-relink-commit",
  "bald-pe-driver-types",
  "bald-pe-gnu-defaults",
  "bald-pe-implib",
@@ -7821,6 +7836,7 @@ dependencies = [
  "bald-input-cache-fingerprint",
  "bald-input-cache-format",
  "bald-input-cache-io",
+ "bald-input-cache-manifest",
  "bald-input-cache-notes",
  "bald-input-cache-state",
  "bald-input-fingerprint",
@@ -7830,6 +7846,7 @@ dependencies = [
  "bald-output-patch-mapped",
  "bald-output-retain",
  "bald-pdb-uses",
+ "bald-pe-driver-relink-commit",
  "bald-pe-driver-types",
  "bald-pe-incr",
  "bald-pe-incr-absolute",
@@ -7850,6 +7867,33 @@ dependencies = [
  "bald-timing",
  "memmap2",
  "rustc-hash",
+]
+
+[[package]]
+name = "bald-pe-driver-relink-commit"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-args-common",
+ "bald-cache-metadata-types",
+ "bald-error",
+ "bald-fast-relink-commit",
+ "bald-input-cache-format",
+ "bald-input-cache-io",
+ "bald-input-cache-manifest",
+ "bald-input-cache-state",
+ "bald-input-load",
+ "bald-input-name",
+ "bald-output-io",
+ "bald-output-patch-mapped",
+ "bald-output-retain",
+ "bald-pdb-uses",
+ "bald-pe-driver-types",
+ "bald-pe-incr-source-state",
+ "bald-pe-incremental",
+ "bald-pe-relink-artifact",
+ "bald-pe-relink-warnings",
+ "bald-timing",
 ]
 
 [[package]]
@@ -8169,6 +8213,7 @@ dependencies = [
  "bald-coff",
  "bald-coff-archive",
  "bald-coff-types",
+ "bald-input-cache-manifest",
  "bald-input-cache-state",
  "bald-pdb-globals",
  "bald-pdb-incremental",
@@ -8354,6 +8399,7 @@ dependencies = [
  "bald-pe-comdat",
  "bald-pe-incr-archive",
  "bald-pe-incr-model",
+ "bald-pe-incr-pull",
  "bald-pe-incr-selection",
  "bald-pe-incr-state",
  "bald-pe-incremental",
@@ -8644,9 +8690,13 @@ dependencies = [
  "bald-coff",
  "bald-coff-archive",
  "bald-coff-types",
+ "bald-input-cache-manifest",
+ "bald-input-storage",
+ "bald-pe-incr-archive",
  "bald-pe-incr-model",
  "bald-pe-incr-refs",
  "bald-pe-incr-state",
+ "bald-pe-write-plan",
  "memmap2",
  "rustc-hash",
 ]

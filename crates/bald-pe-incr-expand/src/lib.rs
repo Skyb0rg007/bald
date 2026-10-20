@@ -107,14 +107,7 @@ pub fn changed_objects<'d, D: AsRef<[u8]>>(
     let mut gone = Vec::new();
     for (index, object) in state.objects.iter().enumerate() {
         known.insert(object.name.as_str());
-        let thin = state.indexes.iter().find_map(|(archive, _, index)| {
-            bald_pe_incr_archive::selection::is_thin(index).filter(|thin| *thin)?;
-            object
-                .name
-                .strip_prefix(archive)?
-                .strip_prefix('(')?
-                .strip_suffix(')')
-        });
+        let thin = bald_pe_incr_pull::source::thin_path(state, &object.name);
         if let Some(path) = thin {
             known.insert(path);
         }
@@ -228,11 +221,9 @@ pub fn changed_objects<'d, D: AsRef<[u8]>>(
             .into());
         }
     }
-    if let Some(path) = changed
-        .keys()
-        .find(|path| !known.contains(path.as_str()) && !rebuilt.contains(&path.as_str()))
-    {
-        return Err(format!("{path} is not an object or archive of the last link").into());
+    let unknown: Vec<_> = changed.keys().filter(|path| !known.contains(path.as_str()) && !rebuilt.contains(&path.as_str())).map(String::as_str).collect();
+    if !bald_pe_incr_pull::source::external_paths(state, &unknown) {
+        return Err(format!("{} is not an object or archive of the last link", unknown[0]).into());
     }
     Ok((found, updates, gone, selected.is_some()))
 }
@@ -460,6 +451,16 @@ fn unlinked_changes_select_alike<D: AsRef<[u8]>>(
     true
 }
 
+/// A COFF object with nothing in it: what a removed input becomes.
+pub fn empty_object(machine: u16) -> Vec<u8> {
+    let mut out = machine.to_le_bytes().to_vec();
+    out.extend_from_slice(&[0; 6]);
+    out.extend_from_slice(&20u32.to_le_bytes());
+    out.extend_from_slice(&[0; 8]);
+    out.extend_from_slice(&4u32.to_le_bytes());
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::index_changes;
@@ -491,14 +492,4 @@ mod tests {
             assert!(index_changes(([5; 16], new), &[5; 16], &old, true).is_none());
         }
     }
-}
-
-/// A COFF object with nothing in it: what a removed input becomes.
-pub fn empty_object(machine: u16) -> Vec<u8> {
-    let mut out = machine.to_le_bytes().to_vec();
-    out.extend_from_slice(&[0; 6]);
-    out.extend_from_slice(&20u32.to_le_bytes());
-    out.extend_from_slice(&[0; 8]);
-    out.extend_from_slice(&4u32.to_le_bytes());
-    out
 }

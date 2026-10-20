@@ -58,6 +58,7 @@ impl From<&str> for Miss {
 }
 
 pub struct Patched {
+    pub extra_inputs: Vec<bald_input_cache_manifest::Note>,
     pub absolute: Option<bald_pe_incr_source_state::Pending>,
     pub revision: [u8; 16],
     /// The image's changed ranges, and its new length.
@@ -82,6 +83,7 @@ fn once<D: AsRef<[u8]>>(
     // Archives a patch reads to pull in new members, mapped once when it
     // needs them; they outlive the objects that borrow them.
     let mut maps: Vec<Option<memmap2::Mmap>> = Vec::new();
+    let inputs = pull::source::Inputs::default();
     let mut state = State::decode(encoded).ok_or("the re-placing state is unreadable")?;
     let known = state.objects.len();
     // The relink cache proves the output is the last link's; the state may
@@ -109,6 +111,10 @@ fn once<D: AsRef<[u8]>>(
     // rustc's new codegen-unit objects: objects the patch adds.
     for name in changed.keys() {
         if name.ends_with(".rcgu.o")
+            && source
+                .added_units
+                .as_ref()
+                .is_none_or(|units| units.contains(name))
             && !state.objects.iter().any(|o| &o.name == name)
             && !state.archives.iter().any(|(path, _)| path == name)
         {
@@ -132,6 +138,7 @@ fn once<D: AsRef<[u8]>>(
     bald_pe_incr_selection_order::begin(&mut state, source.cache, source.selected.as_ref())?;
     let (mut found, archives, gone, selection_proven) =
         expand::changed_objects(&state, changed, source.selected.as_ref())?;
+    inputs.complete(&state, &mut found, removed, &source.removed_paths)?;
     weak::selection(
         state.binding_root,
         selection_proven,
@@ -173,6 +180,7 @@ fn once<D: AsRef<[u8]>>(
         // Rebuilt inputs whose objects are all unchanged: nothing to write.
         state.revision = bald_cache_generation::fresh();
         return Ok(Patched {
+            extra_inputs: Vec::new(),
             absolute: None,
             revision: state.revision,
             writes: Vec::new(),
@@ -278,32 +286,12 @@ fn once<D: AsRef<[u8]>>(
             })
             .collect();
         loop {
-            let pulls = pull::next(&state, &archives, &objects, &given_up)?;
+            let pulls = pull::next(&state, &archives, &objects, &given_up, &inputs)?;
             if pulls.is_empty() {
                 break;
             }
             for (name, body) in pulls {
-                let object = bald_coff::CoffObject::parse(name.clone(), body)
-                    .map_err(|_| Miss::from("a member to pull in does not parse"))?;
-                if pull::has_directives(&object) {
-                    return Err(format!("{name} would be pulled in with directives").into());
-                }
-                state.objects.push(bald_pe_incr_model::ObjectState {
-                    name,
-                    digest: bald_pe_write_plan::coff_content_digest(&object),
-                    invariants: 0,
-                    discarded_comdats: 0,
-                    has_directives: false,
-                    private_weak: false,
-                    section_flags: Default::default(),
-                    detail: Some(bald_pe_incr_model::ObjectDetail {
-                        sections: Vec::new(),
-                        pinned: Vec::new(),
-                        pdb_state: Vec::new(),
-                    }),
-                    ranges: Vec::new(),
-                });
-                objects.push((state.objects.len() - 1, object));
+                pull::append(&mut state.objects, &mut objects, name, body)?;
             }
         }
         phase("pe-replace-pull");
@@ -394,12 +382,17 @@ fn once<D: AsRef<[u8]>>(
         chunks,
         retired,
     };
-    finish(state, objects, tables, image, pdb, phase).map_err(|mut miss| {
-        if miss.cold.is_empty() {
-            miss.cold = cold;
-        }
-        miss
-    })
+    finish(state, objects, tables, image, pdb, phase)
+        .map(|mut patched| {
+            patched.extra_inputs = inputs.take_notes();
+            patched
+        })
+        .map_err(|mut miss| {
+            if miss.cold.is_empty() {
+                miss.cold = cold;
+            }
+            miss
+        })
 }
 
 /// What `finish` needs besides the state and objects: the image's headers,
@@ -794,6 +787,7 @@ fn finish(
     let (writes, len) = image.into_writes();
     state.revision = bald_cache_generation::fresh();
     Ok(Patched {
+        extra_inputs: Vec::new(),
         absolute: tables.absolute.pending,
         revision: state.revision,
         writes,

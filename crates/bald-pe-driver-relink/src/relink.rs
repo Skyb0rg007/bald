@@ -3,22 +3,13 @@ use bald_fast_relink_plan::{FastRelinkMiss, FastVerdict};
 use bald_input_cache_io::stat_path;
 use bald_input_cache_state::{CacheCommit, veto_null};
 use bald_input_load::InputContext;
-use bald_output_retain::side::{read_bounded, save_bytes};
+use bald_output_retain::side::read_bounded;
 use bald_pe_driver_types::LinkRequest;
 use bald_pe_incr_files::{STATE_LIMIT, grow_reserve, mark_hot, patch_path, state_path, uses_paths};
 use bald_pe_relink_artifact::{Proof, Update};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
-const PDB_KEPT: &str = ".pdb-output";
-
-/// Keep the image and PDB beside the cache, so a relink can patch them after
-/// rustc deletes them. Run once the outputs are in place.
-pub fn retain_outputs(output: &Path, pdb: Option<&Path>, cache: &Path) {
-    bald_output_retain::retain(output, cache);
-    if let Some(pdb) = pdb {
-        bald_output_retain::retain_side(pdb, cache, PDB_KEPT);
-    }
-}
+use bald_pe_driver_relink_commit::{Commit, PDB_KEPT, commit};
 
 /// Attempt the early native route and report whether fresh extraction can help.
 pub fn try_relink(
@@ -249,11 +240,32 @@ fn patch(
     let mut changed = BTreeMap::new();
     let mut repairs = Vec::new();
     let mut budget = 0u64;
-    let mut noted = rustc_hash::FxHashSet::default();
+    let mut extra_inputs = Vec::new();
     let mut removed = Vec::new();
     let mut recorded = Vec::with_capacity(notes.counts.notes);
     for _ in 0..notes.counts.notes {
         recorded.push(notes.cursor.next_note().ok_or(CACHE)?);
+    }
+    // Direct provenance distinguishes compiler units from thin-library
+    // dependencies whose filenames also end in .rcgu.o. Index only the direct
+    // manifest, replacing the old set of every noted dependency.
+    for _ in 0..notes.counts.misses {
+        notes.cursor.next_path().ok_or(CACHE)?;
+    }
+    let old_direct = (0..notes.counts.direct_inputs)
+        .map(|_| {
+            notes
+                .cursor
+                .next_path()
+                .map(|p| (bald_input_name::stable_input_name(p.path), p.path))
+                .ok_or(CACHE)
+        })
+        .collect::<Result<rustc_hash::FxHashMap<_, _>, _>>()?;
+    if old_direct.len() != notes.counts.direct_inputs {
+        return Err("ambiguous prior direct input manifest".into());
+    }
+    if !notes.cursor.is_finished() {
+        return Err(CACHE.into());
     }
     // Each input's current path and stat, in parallel: a big link has tens
     // of thousands, and Windows opens each one to stat it. A codegen unit
@@ -263,9 +275,18 @@ fn patch(
         recorded
             .par_iter()
             .map(|note| {
-                let name = bald_input_name::stable_input_name(note.path);
+                let stable = bald_input_name::stable_input_name(note.path);
+                let direct = old_direct
+                    .get(stable.as_ref())
+                    .is_some_and(|path| *path == note.path);
+                let name = if direct {
+                    stable
+                } else {
+                    std::borrow::Cow::Borrowed(note.path)
+                };
                 if churn_matches
                     && name.ends_with(".rcgu.o")
+                    && direct
                     && !current.contains_key(name.as_ref())
                 {
                     return (name, None);
@@ -285,7 +306,6 @@ fn patch(
             .collect()
     };
     for (note, (name, checked)) in recorded.iter().zip(checks) {
-        noted.insert(name.clone().into_owned());
         let Some((path, stat)) = checked else {
             removed.push(name.into_owned());
             continue;
@@ -354,13 +374,19 @@ fn patch(
     // the patch adds (or added before, and proves by their bytes).
     let mut added = false;
     for (name, path) in &current {
-        if churn_matches && name.ends_with(".rcgu.o") && !noted.contains(name) {
+        if churn_matches && name.ends_with(".rcgu.o") && !old_direct.contains_key(name.as_str()) {
             added = true;
-            let data = std::fs::read(path).map_err(|_| format!("{path} is unreadable"))?;
-            changed.insert(name.clone(), InputBytes::Owned(data));
+            let source = bald_input_cache_manifest::read(path)
+                .ok_or_else(|| format!("{path} changed while it was read"))?;
+            extra_inputs.push(source.note.clone());
+            changed.insert(name.clone(), InputBytes::Source(source));
         }
     }
-    // The cache keeps naming the full link's units: its strict hash stays.
+    // A successful membership change will publish a complete current manifest.
+    let removed_paths: Vec<_> = removed
+        .iter()
+        .filter_map(|name| old_direct.get(name.as_str()).map(|path| (*path).to_owned()))
+        .collect();
     let churned = added || !removed.is_empty();
     renamed |= churned;
     if changed.is_empty() && removed.is_empty() {
@@ -405,6 +431,9 @@ fn patch(
         replace(
             Commit {
                 absolute: None,
+                extra_inputs: extra_inputs.clone(),
+                removed_inputs: removed.clone(),
+                removed_paths: removed_paths.clone(),
                 context,
                 cache,
                 request,
@@ -438,6 +467,7 @@ fn patch(
     if churned
         || request.options.auto_import
         || pseudo
+        || replace_miss.reason.contains("input manifest")
         || replace_miss
             .reason
             .contains("archive selection dependencies changed")
@@ -522,6 +552,9 @@ fn patch(
     commit(
         &Commit {
             absolute: None,
+            extra_inputs,
+            removed_inputs: removed.clone(),
+            removed_paths,
             context,
             cache,
             request,
@@ -696,6 +729,13 @@ fn replace(
             paths.get(name).cloned().unwrap_or_else(|| name.to_owned())
         };
         let mut source = bald_pe_incr::replay::Output::new(&output, c.cache.read());
+        source.added_units = Some(
+            c.extra_inputs
+                .iter()
+                .map(|n| bald_input_name::stable_input_name(&n.path).into_owned())
+                .collect(),
+        );
+        source.removed_paths = c.removed_paths.clone();
         source.selected = selected;
         bald_pe_incr::replay::patch(
             &state,
@@ -736,6 +776,7 @@ fn replace(
     drop(output);
     drop(uses);
     c.absolute = patched.absolute;
+    c.extra_inputs.extend(patched.extra_inputs);
     c.writes = patched.writes;
     c.revision = patched.revision;
     if let (Some((path, id, map)), Some(writes)) = (pdb, patched.pdb) {
@@ -768,6 +809,7 @@ fn replace(
 enum InputBytes {
     Owned(Vec<u8>),
     Mapped(memmap2::Mmap),
+    Source(bald_input_cache_manifest::Source),
 }
 
 impl AsRef<[u8]> for InputBytes {
@@ -775,209 +817,7 @@ impl AsRef<[u8]> for InputBytes {
         match self {
             InputBytes::Owned(bytes) => bytes,
             InputBytes::Mapped(map) => map,
+            InputBytes::Source(source) => source.bytes(),
         }
     }
-}
-
-/// Everything a patch writes, prepared before any of it is.
-struct Commit<'r, 'c, 'k, 'v, 'a> {
-    absolute: Option<bald_pe_incr_source_state::Pending>,
-    context: &'r InputContext<'c>,
-    cache: CacheCommit<'k>,
-    request: &'r LinkRequest<'v, 'a>,
-    identity: bald_input_name::MetadataIdentity,
-    pdb: Option<(
-        &'r PathBuf,
-        bald_input_name::MetadataIdentity,
-        bald_pe_incremental::incremental::PdbPlan,
-    )>,
-    writes: Vec<(usize, Vec<u8>)>,
-    revision: [u8; 16],
-    /// The image's new length, if it changes.
-    len: Option<u64>,
-    /// Patch state files to write, and to remove, once the image is written.
-    saves: Vec<(PathBuf, Vec<u8>)>,
-    /// State files to rewrite in place: writes at offsets, and new lengths.
-    tails: Vec<(PathBuf, bald_pdb_uses::uses::FileWrites)>,
-    removes: Vec<PathBuf>,
-    /// Cache note fields to rewrite: an offset and its little-endian bytes.
-    repairs: Vec<(usize, Vec<u8>)>,
-    renamed: bool,
-    old_args_hash: u64,
-    args: bald_cache_metadata_types::ArgumentIdentity,
-    warnings: Vec<String>, // The full link's warnings that still hold.
-    warnings_changed: bool,
-}
-
-/// Write a prepared patch: the cache is invalidated first, so a crash
-/// leaves no reusable proof for a partly written image.
-fn commit(
-    c: &Commit<'_, '_, '_, '_, '_>,
-    timer: &mut bald_timing::Timer,
-) -> Result<bald_error::Result<()>, bald_pe_incremental::incremental::Miss> {
-    use bald_input_cache_format::CacheHeader;
-    use bald_input_cache_io::{stat_file, write_all_at};
-    const CACHE: &str = "the relink cache is unreadable";
-    let request = c.request;
-    let side_outputs = Proof::read(c.cache.read(), request)
-        .ok_or("the side outputs changed during patch preparation")?;
-    // Open all destinations and recheck identities before modifying anything.
-    let raced = "the output or PDB changed during the patch";
-    let file = std::fs::OpenOptions::new()
-        .read(true)
-        .write(true)
-        .open(request.output)
-        .map_err(|e| format!("cannot open the output: {e}"))?;
-    if stat_file(&file) != Some(c.identity) {
-        return Err(raced.into());
-    }
-    let pdb_file = if let Some((path, id, writes)) = &c.pdb {
-        let file = std::fs::OpenOptions::new()
-            .read(true)
-            .write(true)
-            .open(path)
-            .map_err(|e| format!("cannot open the PDB: {e}"))?;
-        if stat_file(&file) != Some(*id) {
-            return Err(raced.into());
-        }
-        Some((*path, file, writes))
-    } else {
-        None
-    };
-    let cache_file = c
-        .cache
-        .cache_path()
-        .zip(c.cache.read().loaded())
-        .and_then(|(path, loaded)| bald_input_cache_io::open_loaded_cache(path, loaded.file))
-        .ok_or(CACHE)?;
-    let result = (|| -> anyhow::Result<()> {
-        side_outputs.stage(request)?;
-        // Invalidate both argument routes before mutation.
-        for patch in [
-            CacheHeader::args_hash_patch(0),
-            CacheHeader::rename_args_hash_patch(0),
-        ] {
-            write_all_at(&cache_file, patch.bytes(), patch.offset() as u64)?;
-        }
-        // Staged, so a patch interrupted outright leaves neither torn.
-        bald_output_io::stage_for_patch(
-            request.output,
-            &file,
-            request.output_transaction,
-            bald_output_io::OutputMode::Executable,
-        )?;
-        if let Some((path, pdb, _)) = &pdb_file {
-            bald_output_io::stage_for_patch(
-                path,
-                pdb,
-                request.output_transaction,
-                bald_output_io::OutputMode::Regular,
-            )?;
-        }
-        bald_output_patch_mapped::write_mapped(&file, &c.writes, c.len)?;
-        if let Some((_, pdb, writes)) = &pdb_file {
-            bald_output_patch_mapped::write_mapped(pdb, &writes.writes, Some(writes.len as u64))?;
-        }
-        request.output_transaction.publish()?;
-        if let Some(digests) = bald_input_cache_state::output_digests(c.cache.read()) {
-            let dirty: Vec<_> = (c.writes.iter()).map(|(at, b)| *at..at + b.len()).collect();
-            digests.note_patched(request.output, &dirty);
-        }
-        // No fsync, as full links write without one: the next link proves the
-        // outputs by identity and hash. Syncing flushed every page a recent
-        // full link left dirty, over a second for a 1 GiB PDB.
-        bald_input_cache_io::touch_modified(request.output)?;
-        timer.phase("pe-patch-write");
-        // Commit the new patch state before restoring the reusable cache header.
-        let mut valid = c
-            .saves
-            .iter()
-            .all(|(path, bytes)| save_bytes(path, bytes).is_some());
-        for (path, (writes, len)) in &c.tails {
-            let rewritten = std::fs::OpenOptions::new()
-                .write(true)
-                .open(path)
-                .and_then(|file| {
-                    for (at, bytes) in writes {
-                        write_all_at(&file, bytes, *at)?;
-                    }
-                    file.set_len(*len)
-                });
-            if rewritten.is_err() {
-                let _ = std::fs::remove_file(path);
-                valid = false;
-            }
-        }
-        for path in &c.removes {
-            let _ = std::fs::remove_file(path);
-        }
-        timer.phase("pe-patch-state");
-        for (at, bytes) in &c.repairs {
-            valid &= write_all_at(&cache_file, bytes, *at as u64).is_ok();
-        }
-        valid &= bald_fast_relink_commit::reseal_notes(&cache_file);
-        valid &= side_outputs.finish(
-            c.cache.read(),
-            request,
-            if c.pdb.is_some() {
-                Update::Pdb
-            } else {
-                Update::Image
-            },
-        );
-        timer.phase("pe-patch-proof");
-        if valid && let Some((md, id)) = stat_path(request.output) {
-            let revision = CacheHeader::code_root_patch(c.revision);
-            write_all_at(&cache_file, revision.bytes(), revision.offset() as u64)?;
-            let identity_patch =
-                CacheHeader::output_identity_patch(bald_input_cache_io::output_digest::seal(
-                    bald_input_cache_format::CacheOutputIdentity::of(&md, id),
-                    request.output,
-                    None,
-                    bald_input_cache_state::output_digests(c.cache.read()),
-                ));
-            write_all_at(
-                &cache_file,
-                identity_patch.bytes(),
-                identity_patch.offset() as u64,
-            )?;
-            for patch in [
-                CacheHeader::rename_args_hash_patch(c.args.rename_args_hash()),
-                CacheHeader::args_hash_patch(if c.renamed {
-                    c.old_args_hash
-                } else {
-                    c.args.args_hash()
-                }),
-            ] {
-                write_all_at(&cache_file, patch.bytes(), patch.offset() as u64)?;
-            }
-            if let Some(pending) = &c.absolute {
-                pending.record();
-            }
-        }
-        c.context.record_cached_dependencies();
-        bald_input_cache_state::mark_fast_relink_committed(c.cache);
-        timer.phase("pe-patch-cache");
-        let warnings = bald_pe_relink_warnings::refresh_metadata(
-            &c.warnings,
-            request.options.dependent_load_flags.is_some(),
-            request.options.guard_cf,
-            request.output,
-        )?;
-        if let Some(cache_path) = c.cache.cache_path() {
-            retain_outputs(request.output, request.options.pdb.as_deref(), cache_path);
-            // Reuse the verified ledger when neither input replay nor metadata
-            // changed its contents. A failed previous write leaves an absent
-            // ledger, which the next attempt already rejects before patching.
-            if c.warnings_changed || warnings.as_ref() != c.warnings {
-                bald_pe_relink_warnings::save(cache_path, &warnings);
-            }
-        }
-        timer.phase("patch-link");
-        warnings
-            .iter()
-            .for_each(|w| request.diagnostics.warn(format_args!("{w}")));
-        Ok(())
-    })();
-    Ok(result.map_err(|e| bald_error::categorize(bald_error::ErrorKind::Environment, e)))
 }

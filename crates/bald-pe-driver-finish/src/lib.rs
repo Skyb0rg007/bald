@@ -1,5 +1,4 @@
 use bald_pe_driver_directives as directives;
-use bald_pe_driver_relink::relink;
 use bald_pe_driver_types::LinkRequest;
 use bald_pe_incr_files as relink_files;
 use bald_pe_resources::resources;
@@ -647,7 +646,9 @@ pub fn finish<'link>(
                 pe_args.pdb.clone(),
                 cache.to_path_buf(),
             );
-            input_context.defer(move |_| relink::retain_outputs(&output, pdb.as_deref(), &cache));
+            input_context.defer(move |_| {
+                bald_pe_driver_relink_commit::retain_outputs(&output, pdb.as_deref(), &cache)
+            });
         }
     }
     timer.phase("pe-write");

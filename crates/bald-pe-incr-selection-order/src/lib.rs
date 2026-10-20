@@ -235,9 +235,21 @@ pub fn prepare(
         id(&tree, 3).ok_or("selected definitions root is absent")?,
     )
     .ok_or("selected definitions are absent")?;
-    let mut valid = tree.get(6).flatten().as_deref() == Some(&[1]);
+    let retired = objects
+        .iter()
+        .any(|(oi, _)| state.objects[*oi].name == "<removed>");
+    if retired && state.guid_imports.is_some() {
+        return Err(
+            "archive selection dependencies changed: GUID owner retirement needs current selection"
+                .into(),
+        );
+    }
+    let mut valid = tree.get(6).flatten().as_deref() == Some(&[1]) && !retired;
     let mut born = false;
-    for (oi, object) in objects.iter().filter(|(_, o)| semantic(&o.name)) {
+    for (oi, object) in objects
+        .iter()
+        .filter(|(oi, _)| semantic(&state.objects[*oi].name))
+    {
         let digest = bald_pe_write_plan::coff_content_digest(object);
         let previous = owners
             .get(*oi as u128)
@@ -327,7 +339,7 @@ pub fn prepare(
         tree.set(6, Some(&[0]))
             .ok_or("selected dependency mode publication failed")?;
     }
-    if born {
+    if born || retired {
         // Without a GUID no consumer needs historical logical order. Freeze
         // the new physical membership and retain selection-only mode: a later
         // permutation still needs a complete commutative namespace proof.

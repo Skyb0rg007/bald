@@ -266,7 +266,7 @@ impl CacheHeader {
         ENTRIES_OFFSET.checked_add(entry_count.checked_mul(ENTRY_LEN)?)
     }
 
-    fn decode(data: &[u8]) -> Option<Self> {
+    pub fn decode(data: &[u8]) -> Option<Self> {
         if data.len() < ENTRIES_OFFSET || &data[..8] != MAGIC {
             return None;
         }
@@ -311,7 +311,7 @@ impl CacheHeader {
         (Self::data_offset(header.entry_count)? <= data.len()).then_some(header)
     }
 
-    fn decode_name_hash_keys(data: &[u8]) -> Option<[u64; NH_KEY_WORDS]> {
+    pub fn decode_name_hash_keys(data: &[u8]) -> Option<[u64; NH_KEY_WORDS]> {
         let keys = data.get(HEADER_LEN..ENTRIES_OFFSET)?;
         let mut decoded = [0u64; NH_KEY_WORDS];
         for (i, key) in decoded.iter_mut().enumerate() {

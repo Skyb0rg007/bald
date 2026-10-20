@@ -6,6 +6,9 @@ use std::borrow::Cow;
 use std::collections::BTreeMap;
 
 pub struct Output<'a, 'c> {
+    /// Caller-proved loose CGU additions; thin dependencies cannot create them.
+    pub added_units: Option<Vec<String>>,
+    pub removed_paths: Vec<String>,
     pub selected: Option<bald_pe_incr_selection::Selected>,
     pub bytes: &'a [u8],
     pub chunks: std::cell::OnceCell<Vec<u128>>,
@@ -16,6 +19,8 @@ impl<'a, 'c> Output<'a, 'c> {
     pub fn new(bytes: &'a [u8], cache: bald_input_cache_state::CacheRead<'c>) -> Self {
         Self {
             bytes,
+            added_units: None,
+            removed_paths: Vec::new(),
             selected: None,
             cache,
             chunks: std::cell::OnceCell::new(),
