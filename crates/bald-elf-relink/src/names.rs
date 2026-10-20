@@ -90,9 +90,6 @@ fn repairs(cache: CacheRead<'_>, renamed: &[(String, String)]) -> Option<Vec<Fie
         let Some(slot) = blob.sym_slots.get(&SymbolId::from_u32(0)) else {
             continue;
         };
-        if before.len() != after.len() {
-            return None;
-        }
         if image.is_none() {
             let file = std::fs::File::open(cache.output_path()?).ok()?;
             // SAFETY: the fast-relink proof authenticated this read-only output.
@@ -127,6 +124,37 @@ fn repairs(cache: CacheRead<'_>, renamed: &[(String, String)]) -> Option<Vec<Fie
             return None;
         }
         let relative = usize::try_from(name).ok()?;
+        // Full emission appends strings in symbol order. The next nonzero
+        // name offset seals this FILE entry's allocation, including unused
+        // suffix bytes after a previous shortening. Only the adjacent string
+        // boundary is read; no input provider is scanned.
+        let table_at = usize::try_from(symtab.sh_offset).ok()?;
+        let table_len = usize::try_from(symtab.sh_size).ok()?;
+        let table = image.get(table_at..table_at.checked_add(table_len)?)?;
+        if !table.len().is_multiple_of(width) || slot.index() >= table.len() / width {
+            return None;
+        }
+        let strings_len = usize::try_from(strings.sh_size).ok()?;
+        let limit = table
+            .chunks_exact(width)
+            .skip(slot.index().checked_add(1)?)
+            .map(|row| {
+                let word: [u8; 4] = row[..4].try_into().expect("symbol width is at least 16");
+                if little {
+                    u32::from_le_bytes(word)
+                } else {
+                    u32::from_be_bytes(word)
+                }
+            })
+            .find(|offset| *offset != 0)
+            .map_or(Some(strings_len), |offset| usize::try_from(offset).ok())?;
+        if limit > strings_len
+            || limit <= relative
+            || before.len().checked_add(1)? > limit - relative
+            || after.len().checked_add(1)? > limit - relative
+        {
+            return None;
+        }
         let end = relative.checked_add(before.len())?;
         if end.checked_add(1)? > usize::try_from(strings.sh_size).ok()? {
             return None;
@@ -139,12 +167,19 @@ fn repairs(cache: CacheRead<'_>, renamed: &[(String, String)]) -> Option<Vec<Fie
         {
             return None;
         }
-        repairs.extend(after.iter().enumerate().map(|(i, &byte)| FieldWrite {
-            target: bald_input_cache_patch::FieldTarget::SymbolName,
-            output_offset: (start + i) as u64,
-            value: u64::from(byte),
-            width: 1,
-        }));
+        repairs.extend(
+            after
+                .iter()
+                .copied()
+                .chain(std::iter::once(0))
+                .enumerate()
+                .map(|(i, byte)| FieldWrite {
+                    target: bald_input_cache_patch::FieldTarget::SymbolName,
+                    output_offset: (start + i) as u64,
+                    value: u64::from(byte),
+                    width: 1,
+                }),
+        );
     }
     Some(repairs)
 }
