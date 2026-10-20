@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-pe-weak = { path = "../bald-pe-weak" }
 bald-relink-reuse = { path = "../bald-relink-reuse" }
 bald-layout-sequence = { path = "../bald-layout-sequence" }
 bald-pe-symbol-events = { path = "../bald-pe-symbol-events" }

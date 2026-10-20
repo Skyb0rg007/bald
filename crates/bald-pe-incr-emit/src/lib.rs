@@ -103,13 +103,6 @@ fn resolve(
     let mut name = object.symbol_name(symbol);
     let mut fallback = object.weak_fallback_index(SymbolId::from_usize_unchecked(index));
     loop {
-        if matches!(name, b"__ImageBase" | b"___ImageBase" | b"__image_base__") {
-            return Ok(Target {
-                absolute: false,
-                rva: 0,
-                out: None,
-            });
-        }
         match state.resolve(name) {
             Some(Resolved::Defined { rva, out }) => {
                 return Ok(Target {
@@ -133,6 +126,13 @@ fn resolve(
                 });
             }
             Some(Resolved::Gone) | None => {}
+        }
+        if matches!(name, b"__ImageBase" | b"___ImageBase" | b"__image_base__") {
+            return Ok(Target {
+                absolute: false,
+                rva: 0,
+                out: None,
+            });
         }
         match fallback.take() {
             Some(next) => {

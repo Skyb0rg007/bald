@@ -300,7 +300,10 @@ pub fn handle<'arg>(
             pe.pdb_streams.push((name.to_owned(), PathBuf::from(file)));
         }
         "print-symbol-order" => pe.print_symbol_order = Some(PathBuf::from(required()?)),
-        "sectionlayout" => pe.section_layout = Some(PathBuf::from(required()?)),
+        "sectionlayout" => {
+            let path = required()?;
+            pe.section_layout = Some(PathBuf::from(path.strip_prefix('@').unwrap_or(path)));
+        }
         "print-search-paths" => {
             no_value()?;
             pe.print_search_paths = true;

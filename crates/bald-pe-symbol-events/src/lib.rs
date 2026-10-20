@@ -10,7 +10,7 @@ pub enum Definition<'a> {
     /// A definition in a COMDAT that /OPT:REF collected: never chosen,
     /// but still a duplicate of any other definition.
     Collected(&'a [u8]),
-    Absolute(&'a [u8], u64),
+    Absolute(&'a [u8], u64, usize),
     Error(anyhow::Error),
 }
 
@@ -29,6 +29,7 @@ fn fresh<'a>(
                 events.push(Definition::Absolute(
                     object.symbol_name(symbol),
                     u64::from(symbol.value),
+                    symbol_index,
                 ));
             }
             continue;
@@ -63,7 +64,7 @@ fn fresh<'a>(
 }
 fn key(index: usize, o: &CoffObject<'_>, p: &Prepared<'_>) -> [u8; 16] {
     let mut k = Key::default();
-    k.bytes(b"pe-symbol-events-v1");
+    k.bytes(b"pe-symbol-events-v2");
     k.word(index as u64);
     k.bytes(o.name.as_bytes());
     k.word(o.symbols.len() as u64);
@@ -110,7 +111,7 @@ fn decode<'a>(
                 )
             }
             1 => Definition::Collected(name),
-            2 => Definition::Absolute(name, value),
+            2 => Definition::Absolute(name, value, si),
             _ => return None,
         });
     }
@@ -144,7 +145,7 @@ pub fn events<'a>(
             .map(|e| match e {
                 Definition::Input(_, d, si) => Some((0, *si, d.out.index(), d.rva)),
                 Definition::Collected(name) => Some((1, *names.get(name)?, 0, 0)),
-                Definition::Absolute(name, value) => Some((2, *names.get(name)?, 0, *value)),
+                Definition::Absolute(_, value, si) => Some((2, *si, 0, *value)),
                 Definition::Error(_) => None,
             })
             .collect();

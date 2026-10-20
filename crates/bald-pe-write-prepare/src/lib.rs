@@ -47,7 +47,7 @@ pub struct Prepared<'a> {
     pub directive_aliases: Vec<(&'a [u8], &'a [u8])>,
     pub alternate_by_source: FxHashMap<&'a [u8], &'a [u8]>,
     pub weak_aliases: Vec<(&'a [u8], &'a [u8])>,
-    pub has_local_weak: bool,
+    pub local_weak: Vec<bald_pe_weak::Alias<'a>>,
     pub coff_weak_by_source: FxHashMap<&'a [u8], &'a [u8]>,
     /// lld-link's one-pass `/ALTERNATENAME` (`PrepareOptions`).
     pub one_hop_alternates: bool,
@@ -205,6 +205,7 @@ pub fn prepare_timed<'a>(
         objects,
         opts.gc_entry.map(|entry| GcOptions {
             i386,
+            prefer_nonzero_weak: opts.duplicate_weak.is_none(),
             entry,
             exports: &export_requests,
             export_all: opts.exports.all_symbols,
@@ -233,9 +234,16 @@ pub fn prepare_timed<'a>(
         roots: &roots,
         imports: source_imports,
     });
-    let mut symbols = symbols::plan(objects, &mut sections, one_hop, opts.exports.stdcall.msvc)?;
+    let mut symbols = symbols::plan(
+        objects,
+        &mut sections,
+        one_hop,
+        opts.exports.stdcall.msvc,
+        opts.duplicate_weak.is_none(),
+    )?;
     if let Some(warn) = opts.duplicate_weak {
-        let duplicates = symbols::duplicate_weak_definitions(objects, &symbols.defined);
+        let duplicates =
+            symbols::duplicate_weak_definitions(objects, &symbols.defined, &symbols.absolute_names);
         if let Some(first) = duplicates.first().filter(|_| !warn) {
             anyhow::bail!("{first}");
         }
@@ -322,7 +330,7 @@ pub fn prepare_timed<'a>(
         directive_aliases,
         alternate_by_source,
         weak_aliases,
-        has_local_weak,
+        local_weak,
         coff_weak_by_source,
         ctor_list_out,
         dtor_list_out,
@@ -376,7 +384,7 @@ pub fn prepare_timed<'a>(
         directive_aliases,
         alternate_by_source,
         weak_aliases,
-        has_local_weak,
+        local_weak,
         coff_weak_by_source,
         one_hop_alternates: opts.one_hop_alternates,
         ctor_list_out,

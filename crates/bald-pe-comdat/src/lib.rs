@@ -305,7 +305,7 @@ fn merge_comdat(
         candidate.selection = IMAGE_COMDAT_SELECT_LARGEST;
     }
     // GCC marks typeinfo SAME_SIZE where clang writes ANY. lld in MinGW mode
-    // merges the two as ANY, and GNU ld never compares selections.
+    // merges the two as SAME_SIZE, including the auxiliary-length fallback.
     if mingw
         && matches!(
             (previous.selection, candidate.selection),
@@ -313,8 +313,8 @@ fn merge_comdat(
                 | (IMAGE_COMDAT_SELECT_SAME_SIZE, IMAGE_COMDAT_SELECT_ANY)
         )
     {
-        previous.selection = IMAGE_COMDAT_SELECT_ANY;
-        return Ok(());
+        previous.selection = IMAGE_COMDAT_SELECT_SAME_SIZE;
+        candidate.selection = IMAGE_COMDAT_SELECT_SAME_SIZE;
     }
     if previous.selection != candidate.selection {
         bail!(
@@ -337,7 +337,24 @@ fn merge_comdat(
         ),
         IMAGE_COMDAT_SELECT_ANY => {}
         IMAGE_COMDAT_SELECT_SAME_SIZE => {
-            if old.size_of_raw_data != new.size_of_raw_data {
+            let auxiliary_length = |object: &CoffObject<'_>, section: usize| {
+                object.symbols.iter().enumerate().find_map(|(i, symbol)| {
+                    (symbol.storage_class == IMAGE_SYM_CLASS_STATIC
+                        && symbol.section_number == (section + 1) as i32
+                        && symbol.value == 0
+                        && symbol.sym_type == 0)
+                        .then(|| object.first_aux_record(i))
+                        .flatten()
+                        .map(|aux| u32::from_le_bytes(aux[..4].try_into().unwrap()))
+                })
+            };
+            if old.size_of_raw_data != new.size_of_raw_data
+                && !(mingw
+                    && auxiliary_length(object, section_index).is_some_and(|length| {
+                        auxiliary_length(&objects[previous_object], previous_section)
+                            == Some(length)
+                    }))
+            {
                 bail!(
                     "COMDAT `{}` has different sizes in {} ({}) and {} ({})",
                     String::from_utf8_lossy(key),

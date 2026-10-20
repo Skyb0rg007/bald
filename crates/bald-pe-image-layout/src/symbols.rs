@@ -117,7 +117,16 @@ pub fn resolve<'a>(
         for (event_index, event) in events.into_iter().enumerate() {
             match event {
                 Definition::Error(error) => return Err(error),
-                Definition::Absolute(name, value) => {
+                Definition::Absolute(name, value, symbol_index) => {
+                    // Input section definitions already encountered override
+                    // absolutes, so their shadowed values cannot conflict.
+                    if definitions
+                        .get(name)
+                        .and_then(|def| def.source())
+                        .is_some_and(|source| source < (object_index, symbol_index))
+                    {
+                        continue;
+                    }
                     if let Some(&old) = absolutes.get(name) {
                         ensure!(
                             allow_multiple_definition || old == value,
@@ -286,37 +295,20 @@ fn resolve_local_weak_aliases<'a>(
     definitions: &mut NameMap<'a, Def>,
     absolutes: &mut FxHashMap<&'a [u8], u64>,
 ) {
-    if !prepared.has_local_weak {
-        return;
-    }
-    // A weak auxiliary index can name a static symbol. Such a target has no
-    // global spelling, and two objects may use the same local name.
-    let mut seen = rustc_hash::FxHashSet::default();
-    for (oi, object) in objects.iter().enumerate() {
-        for (index, symbol) in object.symbols.iter().enumerate() {
-            let Some(id) =
-                object.weak_fallback_index(bald_coff_types::SymbolId::from_usize_unchecked(index))
-            else {
-                continue;
-            };
-            let name = object.symbol_name(symbol);
-            if !seen.insert(name) || definitions.contains_key(name) || absolutes.contains_key(name)
-            {
-                continue;
-            }
-            let Some(fallback) = object.symbols.get(id.index()) else {
-                continue;
-            };
-            if fallback.storage_class == bald_coff_types::IMAGE_SYM_CLASS_EXTERNAL {
-                continue;
-            }
-            if fallback.section_number == bald_coff_types::IMAGE_SYM_ABSOLUTE {
-                absolutes.insert(name, u64::from(fallback.value));
-                continue;
-            }
-            if fallback.section_number <= 0 {
-                continue;
-            }
+    for alias in &prepared.local_weak {
+        let name = alias.name;
+        if definitions.contains_key(name) || absolutes.contains_key(name) {
+            continue;
+        }
+        let oi = alias.object;
+        let id = alias.target;
+        let fallback = &objects[oi].symbols[id.index()];
+        if fallback.storage_class == bald_coff_types::IMAGE_SYM_CLASS_EXTERNAL {
+            continue;
+        }
+        if fallback.section_number == bald_coff_types::IMAGE_SYM_ABSOLUTE {
+            absolutes.insert(name, u64::from(fallback.value));
+        } else if fallback.section_number > 0 {
             let rva = locals[oi][id.index()];
             if rva != NO_RVA {
                 let placement = prepared.placements[oi][fallback.section_number as usize - 1];

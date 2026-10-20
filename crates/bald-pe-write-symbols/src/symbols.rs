@@ -1,4 +1,4 @@
-use anyhow::{Context, Result, bail};
+use anyhow::{Result, bail};
 use bald_pe_names::names::NameMap;
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -21,7 +21,7 @@ pub struct SymbolPlan<'a> {
     pub directive_aliases: Vec<(&'a [u8], &'a [u8])>,
     pub alternate_by_source: FxHashMap<&'a [u8], &'a [u8]>,
     pub weak_aliases: Vec<(&'a [u8], &'a [u8])>,
-    pub has_local_weak: bool,
+    pub local_weak: Vec<bald_pe_weak::Alias<'a>>,
     pub coff_weak_by_source: FxHashMap<&'a [u8], &'a [u8]>,
     pub ctor_list_out: Option<OutputSectionId>,
     pub dtor_list_out: Option<OutputSectionId>,
@@ -52,15 +52,22 @@ pub fn plan<'a>(
     sections: &mut SectionPlan<'a>,
     one_hop: Option<OneHop<'_>>,
     lld_link: bool,
+    prefer_nonzero_weak: bool,
 ) -> Result<SymbolPlan<'a>> {
     let (mut defined, references_ctor_list, references_dtor_list, absolute_names) =
         collect_definitions(objects, &sections.placements);
     let mut directive_aliases = bald_coff::alternate_names(objects)?;
-    let (weak_aliases, has_local_weak) = collect_weak_aliases(objects)?;
-    let mut coff_weak_by_source = FxHashMap::default();
-    for &(source, fallback) in &weak_aliases {
-        coff_weak_by_source.entry(source).or_insert(fallback);
+    let mut choices = bald_pe_weak::Selection::default();
+    for (oi, object) in objects.iter().enumerate() {
+        for index in 0..object.symbols.len() {
+            if let Some(alias) = bald_pe_weak::Alias::at(object, oi, index)? {
+                choices.insert::<true>(objects, alias, prefer_nonzero_weak);
+            }
+        }
     }
+    let weak_aliases = choices.ordered;
+    let local_weak = choices.local;
+    let coff_weak_by_source = choices.names;
 
     // GNU/MinGW's `__main` expects sentinel-terminated constructor and
     // destructor lists even when the input contributions themselves are empty.
@@ -74,12 +81,16 @@ pub fn plan<'a>(
         (b"__CTOR_LIST__", b"__DTOR_LIST__")
     };
     let width = if i386 { 4 } else { 8 };
-    let ctor_list_out = references_ctor_list
-        .then(|| synthesize_runtime_list(sections, &mut defined, b".ctors", ctor, width))
-        .flatten();
-    let dtor_list_out = references_dtor_list
-        .then(|| synthesize_runtime_list(sections, &mut defined, b".dtors", dtor, width))
-        .flatten();
+    // Keep Bald's GNU-list compatibility for otherwise undefined names,
+    // while MSVC-style links preserve explicit input definitions.
+    let ctor_list_out = (references_ctor_list
+        && (!lld_link || !(defined.contains_key(ctor) || absolute_names.contains(ctor))))
+    .then(|| synthesize_runtime_list(sections, &mut defined, b".ctors", ctor, width))
+    .flatten();
+    let dtor_list_out = (references_dtor_list
+        && (!lld_link || !(defined.contains_key(dtor) || absolute_names.contains(dtor))))
+    .then(|| synthesize_runtime_list(sections, &mut defined, b".dtors", dtor, width))
+    .flatten();
     let (common_place, common_out, common_spans) = allocate_commons(
         objects,
         sections,
@@ -102,7 +113,7 @@ pub fn plan<'a>(
         directive_aliases,
         alternate_by_source,
         weak_aliases,
-        has_local_weak,
+        local_weak,
         coff_weak_by_source,
         ctor_list_out,
         dtor_list_out,
@@ -335,26 +346,50 @@ impl<'o, 'a> LazyTable<'o, 'a> {
 pub fn duplicate_weak_definitions(
     objects: &[CoffObject<'_>],
     defined: &NameMap<'_, ()>,
+    absolute_names: &FxHashSet<&[u8]>,
 ) -> Vec<String> {
-    let mut first: FxHashMap<&[u8], &[u8]> = FxHashMap::default();
+    #[derive(PartialEq)]
+    enum Target<'a> {
+        External(&'a [u8]),
+        Local(*const bald_coff_types::Symbol),
+    }
+    let mut first = FxHashMap::default();
+    let mut absolute = FxHashSet::default();
     let mut duplicates = Vec::new();
     for object in objects {
+        // COFF reads all ordinary definitions before applying this object's
+        // weak auxiliary records, irrespective of their symbol-table order.
+        if !absolute_names.is_empty() {
+            absolute.extend(
+                object
+                    .symbols
+                    .iter()
+                    .filter(|symbol| {
+                        symbol.storage_class == IMAGE_SYM_CLASS_EXTERNAL
+                            && symbol.section_number == bald_coff_types::IMAGE_SYM_ABSOLUTE
+                    })
+                    .map(|symbol| object.symbol_name(symbol)),
+            );
+        }
         for (index, symbol) in object.symbols.iter().enumerate() {
-            let Some(fallback) = object
-                .weak_fallback_index(SymbolId::from_usize_unchecked(index))
-                .and_then(|fallback| object.symbols.get(fallback.index()))
-            else {
+            let Some(id) = object.weak_fallback_index(SymbolId::from_usize_unchecked(index)) else {
                 continue;
             };
-            let (name, fallback) = (object.symbol_name(symbol), object.symbol_name(fallback));
-            if defined.contains_key(name) {
+            let Some(fallback) = object.symbols.get(id.index()) else {
+                continue;
+            };
+            let target = if fallback.storage_class == IMAGE_SYM_CLASS_EXTERNAL {
+                Target::External(object.symbol_name(fallback))
+            } else {
+                Target::Local(fallback as *const _)
+            };
+            let name = object.symbol_name(symbol);
+            if defined.contains_key(name) || absolute.contains(name) {
                 continue;
             }
             match first.get(name) {
-                None => _ = first.insert(name, fallback),
-                // lld-link names only the second: the first is an undefined
-                // symbol with a weak alias, which has no file.
-                Some(&previous) if previous != fallback => duplicates.push(format!(
+                None => _ = first.insert(name, target),
+                Some(previous) if *previous != target => duplicates.push(format!(
                     "duplicate symbol: {}\n>>> defined at {}",
                     String::from_utf8_lossy(name),
                     object.name
@@ -364,38 +399,6 @@ pub fn duplicate_weak_definitions(
         }
     }
     duplicates
-}
-
-type WeakAliases<'a> = (Vec<(&'a [u8], &'a [u8])>, bool);
-fn collect_weak_aliases<'a>(objects: &'a [CoffObject<'a>]) -> Result<WeakAliases<'a>> {
-    let mut aliases = Vec::new();
-    let mut local = false;
-    for object in objects {
-        for (index, symbol) in object.symbols.iter().enumerate() {
-            let Some(fallback_index) =
-                object.weak_fallback_index(SymbolId::from_usize_unchecked(index))
-            else {
-                continue;
-            };
-            let fallback = object
-                .symbols
-                .get(fallback_index.index())
-                .with_context(|| {
-                    format!(
-                        "{}: weak symbol {} names fallback {}, but the table has {} entries",
-                        object.name,
-                        String::from_utf8_lossy(object.symbol_name(symbol)),
-                        fallback_index.get(),
-                        object.symbols.len()
-                    )
-                })?;
-            local |= fallback.storage_class != IMAGE_SYM_CLASS_EXTERNAL
-                && (fallback.section_number > 0
-                    || fallback.section_number == bald_coff_types::IMAGE_SYM_ABSOLUTE);
-            aliases.push((object.symbol_name(symbol), object.symbol_name(fallback)));
-        }
-    }
-    Ok((aliases, local))
 }
 
 fn synthesize_runtime_list<'a>(

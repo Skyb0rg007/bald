@@ -64,7 +64,7 @@ pub fn key(
                 && (referenced[oi][index] || referenced_names.contains(object.symbol_name(symbol)));
             key.word(if reads_value {
                 u64::from(symbol.value)
-            } else if !contents && symbol.section_number == 0 {
+            } else if !contents && matches!(symbol.section_number, 0 | -1) {
                 u64::from(symbol.value != 0)
             } else {
                 0

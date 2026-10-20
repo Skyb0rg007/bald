@@ -118,13 +118,6 @@ pub fn resolve_name(
     // `apply_reloc`, which produces the loader-visible virtual address.
     let mut name = original;
     for _ in 0..=context.alternate_names.len() + context.coff_weak.len() {
-        if matches!(name, b"__ImageBase" | b"___ImageBase" | b"__image_base__") {
-            return Ok(RelocTarget {
-                absolute: false,
-                rva: 0,
-                out: None,
-            });
-        }
         if let Some(d) = context.definitions.get(name) {
             return Ok(RelocTarget {
                 absolute: false,
@@ -136,6 +129,13 @@ pub fn resolve_name(
             return Ok(RelocTarget {
                 absolute: true,
                 rva: value,
+                out: None,
+            });
+        }
+        if matches!(name, b"__ImageBase" | b"___ImageBase" | b"__image_base__") {
+            return Ok(RelocTarget {
+                absolute: false,
+                rva: 0,
                 out: None,
             });
         }
@@ -230,6 +230,13 @@ fn write_checked_i32(mut field: Field<'_, 4>, value: i128, name: fmt::Arguments)
 }
 
 fn write_checked_u32(mut field: Field<'_, 4>, value: i128, name: fmt::Arguments) -> Result<()> {
+    // A COFF word can also encode a positive unsigned addend. When its
+    // signed interpretation stays negative, use the unsigned interpretation.
+    let value = if value < 0 {
+        value + (1i128 << 32)
+    } else {
+        value
+    };
     let value = u32::try_from(value)
         .with_context(|| format!("{name} relocation value {value:#x} exceeds 32 bits"))?;
     field.write_le(value);

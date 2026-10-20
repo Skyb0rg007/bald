@@ -275,7 +275,7 @@ fn link_output<'a>(
         && prepared.merged.is_empty()
         // Re-placing currently tracks external definitions by name. A local
         // weak fallback must retain its object-qualified auxiliary identity.
-        && !prepared.has_local_weak
+        && prepared.local_weak.is_empty()
         && (entry_definition.is_some() || opts.dll)
         && !opts.icf.enabled()
         && !opts.fixed

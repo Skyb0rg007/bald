@@ -1,0 +1,13 @@
+[package]
+name = "bald-pe-weak"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+rustc-hash.workspace = true
+bald-coff = { path = "../bald-coff" }
+bald-coff-types = { path = "../bald-coff-types" }
+
+[lints]
+workspace = true

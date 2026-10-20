@@ -7862,6 +7862,7 @@ dependencies = [
  "bald-pe-directory-merge",
  "bald-pe-names",
  "bald-pe-symbol-events",
+ "bald-pe-weak",
  "bald-pe-write-headers",
  "bald-pe-write-plan",
  "bald-pe-write-prepare",
@@ -8708,6 +8709,7 @@ dependencies = [
  "bald-pe-comdat",
  "bald-pe-export-request",
  "bald-pe-names",
+ "bald-pe-weak",
  "bald-pe-write-plan",
  "bald-pe-write-types",
  "bald-relink-reuse",
@@ -8841,6 +8843,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-pe-weak"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-coff",
+ "bald-coff-types",
+ "rustc-hash",
+]
+
+[[package]]
 name = "bald-pe-write-debug"
 version = "0.1.0"
 dependencies = [
@@ -8970,6 +8982,7 @@ dependencies = [
  "bald-pe-section-gc",
  "bald-pe-section-icf",
  "bald-pe-section-plan",
+ "bald-pe-weak",
  "bald-pe-write-exports",
  "bald-pe-write-plan",
  "bald-pe-write-reloc",
@@ -9028,6 +9041,7 @@ dependencies = [
  "bald-pe-import",
  "bald-pe-names",
  "bald-pe-section-plan",
+ "bald-pe-weak",
  "bald-pe-write-plan",
  "bald-pe-write-types",
  "rayon",

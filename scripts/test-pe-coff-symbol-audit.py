@@ -1,0 +1,273 @@
+#!/usr/bin/env python3
+"""Ten PE/COFF regressions, with raw objects and the pinned LLD as oracle.
+
+Usage: python3 scripts/test-pe-coff-symbol-audit.py /path/to/bald-pe
+No cross compiler or Windows runtime is required. Every test fails on f07199ab9.
+"""
+import os
+from pathlib import Path
+import struct
+import subprocess
+import sys
+import tempfile
+import unittest
+
+from reference_lld import reference_lld
+
+BINARY = str(Path(sys.argv.pop(1)).resolve())
+LLD = str(reference_lld('lld-link'))
+TEXT = 0x60100020  # code, read/execute, byte aligned
+DATA = 0xc0100040
+READ = 0x40100040
+
+
+def u16(data, at):
+    return struct.unpack_from('<H', data, at)[0]
+
+
+def u32(data, at):
+    return struct.unpack_from('<I', data, at)[0]
+
+
+class Image:
+    def __init__(self, data):
+        pe = u32(data, 60)
+        optional = pe + 24
+        self.base = (struct.unpack_from('<Q', data, optional + 24)[0]
+                     if u16(data, optional) == 0x20b else u32(data, optional + 28))
+        self.sections = {}
+        at = optional + u16(data, pe + 20)
+        for i in range(u16(data, pe + 6)):
+            header = at + i * 40
+            size, rva, raw, offset = struct.unpack_from('<IIII', data, header + 8)
+            name = data[header:header + 8].rstrip(b'\0').decode()
+            self.sections[name] = (rva, data[offset:offset + min(raw, size)])
+
+    def address(self, name):
+        return self.base + self.sections[name][0]
+
+    def pointer(self):
+        return int.from_bytes(self.sections['.rdata'][1][:8], 'little')
+
+
+class CoffSymbols(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory(prefix='bald-pe-symbol-audit-')
+        self.addCleanup(self.temp.cleanup)
+        self.directory = Path(self.temp.name)
+        self.env = dict(os.environ, BALD_CACHE='0', DEBUGINFOD_URLS='')
+        self.entry = self.object('entry', [('.text', b'\xc3', TEXT, [])], [('entry', 0, 1, 2)])
+
+    def object(self, name, sections=(), symbols=(), machine=0x8664):
+        data = bytearray(20 + 40 * len(sections))
+        struct.pack_into('<HH', data, 0, machine, len(sections))
+        strings = bytearray(4)
+
+        def string_offset(text):
+            offset = len(strings)
+            strings.extend(text.encode() + b'\0')
+            return offset
+
+        for i, (section, body, chars, relocations) in enumerate(sections):
+            at = 20 + i * 40
+            encoded = (section.encode() if len(section) <= 8
+                       else f'/{string_offset(section)}'.encode())
+            data[at:at + 8] = encoded.ljust(8, b'\0')
+            struct.pack_into('<II', data, at + 16, len(body), len(data))
+            data.extend(body)
+            struct.pack_into('<I', data, at + 24, len(data))
+            struct.pack_into('<H', data, at + 32, len(relocations))
+            struct.pack_into('<I', data, at + 36, chars)
+            for relocation in relocations:
+                data.extend(struct.pack('<IIH', *relocation))
+        table = len(data)
+        for symbol in symbols:
+            text, value, section, kind, *auxiliary = symbol
+            aux = auxiliary[0] if auxiliary else b''
+            encoded = (text.encode().ljust(8, b'\0') if len(text) <= 8
+                       else struct.pack('<II', 0, string_offset(text)))
+            data.extend(encoded + struct.pack('<IhHBB', value, section, 0, kind, len(aux) // 18) + aux)
+        struct.pack_into('<II', data, 8, table, (len(data) - table) // 18)
+        struct.pack_into('<I', strings, 0, len(strings))
+        data.extend(strings)
+        path = self.directory / (name + '.obj')
+        path.write_bytes(data)
+        return path
+
+    def link(self, inputs, flags=(), reference=False, success=True, cache=False):
+        binary = LLD if reference else BINARY
+        output = self.directory / ('lld.exe' if reference else 'bald.exe')
+        command = [binary, '/entry:entry', '/subsystem:console', '/nodefaultlib',
+                   '/safeseh:no', '/opt:noref', '/out:' + str(output), *flags, *map(str, inputs)]
+        result = subprocess.run(command, env=dict(self.env, BALD_CACHE=str(output) + '.cache') if cache else self.env,
+                                capture_output=True, text=True, timeout=90)
+        if success:
+            self.assertEqual(result.returncode, 0, result.stderr)
+            return Image(output.read_bytes())
+        self.assertNotEqual(result.returncode, 0, str(command))
+        self.assertNotIn('panicked', result.stderr)
+        return result
+
+    def reference(self, name, machine=0x8664, addend=0, kind=1, width=8):
+        return self.object('reference', [('.rdata', addend.to_bytes(width, 'little'), READ,
+                                        [(0, 0, kind)])], [(name, 0, 0, 2)], machine)
+
+    def weak(self, filename, fallback, value=0, section=-1, body=b'', comdat=False):
+        aux = struct.pack('<II', 2, 3) + bytes(10)
+        sections = [('.data', body, DATA, [])] if section > 0 else []
+        symbols = [('value', 0, 0, 105, aux), (fallback, value, section, 3)]
+        if comdat:
+            sections = [('.text', body, TEXT | 0x1000, [])]
+            section_aux = bytearray(18)
+            section_aux[14] = 2
+            aux = struct.pack('<II', 4, 3) + bytes(10)
+            symbols = [('value', 0, 0, 105, aux), ('.text', 0, 1, 3, section_aux),
+                       (fallback, value, section, 3)]
+        return self.object(filename, sections, symbols)
+
+    def test_mingw_comdat_size_rules(self):
+        for selections in [(2, 3), (3, 2), (3, 3)]:
+            for lengths in [(1, 2), (2, 2)]:
+                inputs = [self.entry]
+                for i, (selection, size, length) in enumerate(zip(selections, [1, 2], lengths)):
+                    aux = bytearray(18)
+                    struct.pack_into('<I', aux, 0, length)
+                    aux[14] = selection
+                    inputs.append(self.object(str(i), [('.text', b'\xc3' * size, TEXT | 0x1000, [])],
+                                              [('.text', 0, 1, 3, aux), ('value', 0, 1, 2)]))
+                with self.subTest(selections=selections, lengths=lengths):
+                    for reference in [False, True]:
+                        self.link(inputs, ['-lldmingw'], reference, success=lengths[0] == lengths[1])
+
+    def test_shadowed_absolute_values_do_not_conflict(self):
+        strong = self.object('strong', [('.data', bytes(8), DATA, [])], [('value', 0, 1, 2)])
+        absolute = [self.object(f'abs{i}', symbols=[('value', value, -1, 2)])
+                    for i, value in enumerate([42, 43])]
+        ref = self.reference('value')
+        for reference in [False, True]:
+            image = self.link([self.entry, strong, *absolute, ref], reference=reference)
+            self.assertEqual(image.pointer(), image.address('.data'))
+            self.link([self.entry, *absolute, strong, ref], reference=reference, success=False)
+            for symbols, success in [([('value', 0, 1, 2), ('value', 42, -1, 2),
+                                       ('value', 43, -1, 2)], True),
+                                     ([('value', 42, -1, 2), ('value', 43, -1, 2),
+                                       ('value', 0, 1, 2)], False)]:
+                combined = self.object('combined', [('.data', bytes(8), DATA, [])], symbols)
+                self.link([self.entry, combined, ref], reference=reference, success=success)
+
+    def test_image_base_user_definition_wins(self):
+        strong = self.object('strong', [('.data', bytes(8), DATA, [])], [('__ImageBase', 0, 1, 2)])
+        ref = self.reference('__ImageBase')
+        for reference in [False, True]:
+            image = self.link([self.entry, strong, ref], reference=reference)
+            self.assertEqual(image.pointer(), image.address('.data'))
+        # Changed references must also obey precedence during incremental emission.
+        for addend in [0, 8]:
+            ref = self.reference('__ImageBase', addend=addend)
+            image = self.link([self.entry, strong, ref], ['/incremental'], cache=True)
+            self.assertEqual(image.pointer(), image.address('.data') + addend)
+
+    def test_msvc_constructor_symbols_keep_input_definitions(self):
+        for name in ['__CTOR_LIST__', '__DTOR_LIST__']:
+            strong = self.object('strong', [('.data', bytes(8), DATA, [])], [(name, 0, 1, 2)])
+            ref = self.reference(name)
+            for reference in [False, True]:
+                image = self.link([self.entry, strong, ref], reference=reference)
+                self.assertEqual(image.pointer(), image.address('.data'))
+
+    def test_section_layout_at_file_and_cache_dependency(self):
+        layout = self.directory / 'layout.txt'
+        data = self.object('data', [('.data', bytes(8), DATA, [])])
+        for names in ['.data\n.text\n', '.text\n.data\n']:
+            layout.write_text(names)
+            for reference in [False, True]:
+                image = self.link([self.entry, data], ['/sectionlayout:@' + str(layout)],
+                                  reference=reference, cache=True)
+                self.assertEqual(list(image.sections)[0], names.splitlines()[0])
+
+    def test_absolute_definition_suppresses_duplicate_weak_diagnostics(self):
+        strong = self.object('strong', symbols=[('value', 42, -1, 2)])
+        inputs = [self.entry, strong, self.weak('weak1', 'first'),
+                  self.weak('weak2', 'second', 1), self.reference('value')]
+        for reference in [False, True]:
+            self.assertEqual(self.link(inputs, reference=reference).pointer(), 42)
+            combined = self.object('combined', symbols=[
+                ('value', 0, 0, 105, struct.pack('<II', 4, 3) + bytes(10)),
+                ('value', 0, 0, 105, struct.pack('<II', 5, 3) + bytes(10)),
+                ('first', 0, -1, 3), ('second', 1, -1, 3), ('value', 42, -1, 2)])
+            self.assertEqual(self.link([self.entry, combined, self.reference('value')],
+                                       reference=reference).pointer(), 42)
+
+    def test_object_local_fallback_identity_is_not_its_name(self):
+        for section in [-1, 1]:
+            inputs = [self.entry, self.weak('weak1', 'local', 0, section, b'A'),
+                      self.weak('weak2', 'local', 1 if section < 0 else 0, section, b'B')]
+            for reference in [False, True]:
+                result = self.link(inputs, reference=reference, success=False)
+                self.assertIn('duplicate symbol', result.stderr)
+
+    def test_real_weak_definition_replaces_optional_zero(self):
+        for comdat in [False, True]:
+            for flags in [['/lld-allow-duplicate-weak'], ['-lldmingw']]:
+                zero = self.weak('zero', 'fallback0')
+                real = self.weak('real', 'fallback1', 0, 1, b'\xc3', comdat)
+                inputs = [self.entry, self.reference('value'), zero, real]
+                for reference in [False, True]:
+                    image = self.link(inputs, [*flags, '/opt:ref'], reference=reference)
+                    name = '.text' if comdat else '.data'
+                    # The selected local COMDAT follows entry in .text.
+                    self.assertEqual(image.pointer(), image.address(name) + int(comdat))
+                if comdat:
+                    # GC plans must notice an absolute fallback changing from
+                    # nonzero to zero, making the other COMDAT reachable.
+                    self.weak('zero', 'fallback0', 1)
+                    image = self.link(inputs, [*flags, '/opt:ref'], cache=True)
+                    self.assertEqual(image.pointer(), 1)
+                    self.weak('zero', 'fallback0', 0)
+                    image = self.link(inputs, [*flags, '/opt:ref'], cache=True)
+                    self.assertEqual(image.pointer(), image.address('.text') + 1)
+
+        # Many replacements stay linear, including local slots becoming
+        # external definitions. Both phases must use the selected identity.
+        count = 256
+        for old_class in [2, 3]:
+            for new_class in [2, 3]:
+                optional, real, refs = [], [], []
+                for i in range(count):
+                    aux = struct.pack('<II', 3 * i + 2, 3) + bytes(10)
+                    optional.extend([(f'weak{i}', 0, 0, 105, aux),
+                                     (f'zero{i}', 0, -1, old_class)])
+                    real.extend([(f'weak{i}', 0, 0, 105, aux),
+                                 (f'real{i}', i * 8, 1, new_class)])
+                    refs.append((f'weak{i}', 0, 0, 2))
+                zero = self.object('zeros', symbols=optional)
+                strong = self.object('real', [('.data', bytes(count * 8), DATA, [])], real)
+                ref = self.object('references', [('.rdata', bytes(count * 8), READ,
+                                  [(i * 8, i, 1) for i in range(count)])], refs)
+                for reference in [False, True]:
+                    image = self.link([self.entry, zero, strong, ref],
+                                      ['/lld-allow-duplicate-weak', '/opt:ref'], reference=reference)
+                    values = struct.unpack('<' + 'Q' * count, image.sections['.rdata'][1])
+                    self.assertEqual(values, tuple(image.address('.data') + i * 8 for i in range(count)))
+
+    def test_custom_debug_prefix_is_loaded_data(self):
+        data = self.object('debug', [('.debugme', b'payload', READ, [])])
+        for reference in [False, True]:
+            image = self.link([self.entry, data], reference=reference)
+            self.assertIn('.debugme', image.sections)
+            self.assertEqual(image.sections['.debugme'][1], b'payload')
+
+    def test_unsigned_address_addends(self):
+        for machine, kind, name, code in [(0x8664, 2, 'entry', b'\xc3'),
+                                         (0xaa64, 1, 'entry', bytes.fromhex('c0035fd6')),
+                                         (0x14c, 6, '_entry', b'\xc3')]:
+            entry = self.object('entry', [('.text', code, TEXT, [])], [(name, 0, 1, 2)], machine)
+            for addend in [0x80000000, 0xffff0000, 0xffffffff]:
+                ref = self.reference(name, machine, addend, kind, 4)
+                for reference in [False, True]:
+                    image = self.link([entry, ref], ['/base:0x10000'], reference=reference)
+                    self.assertEqual(image.pointer(), (image.address('.text') + addend) & 0xffffffff)
+
+
+if __name__ == '__main__':
+    unittest.main()

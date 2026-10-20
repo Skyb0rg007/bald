@@ -1,0 +1,139 @@
+//! One weak-external choice shared by PE reachability and address resolution.
+use anyhow::{Context, Result};
+use bald_coff::CoffObject;
+use bald_coff_types::{
+    IMAGE_SYM_ABSOLUTE, IMAGE_SYM_CLASS_EXTERNAL, IMAGE_SYM_CLASS_WEAK_EXTERNAL, SymbolId,
+};
+use rustc_hash::{FxHashMap, FxHashSet};
+
+#[derive(Clone, Copy)]
+pub struct Alias<'a> {
+    pub name: &'a [u8],
+    pub fallback: &'a [u8],
+    pub object: usize,
+    pub target: SymbolId,
+}
+
+impl<'a> Alias<'a> {
+    #[inline]
+    pub fn at(object: &'a CoffObject<'a>, oi: usize, index: usize) -> Result<Option<Self>> {
+        if object.symbols[index].storage_class != IMAGE_SYM_CLASS_WEAK_EXTERNAL {
+            return Ok(None);
+        }
+        let Some(target) = object.weak_fallback_index(SymbolId::from_usize_unchecked(index)) else {
+            return Ok(None);
+        };
+        let fallback = object.symbols.get(target.index()).with_context(|| {
+            format!(
+                "{}: weak symbol {} names missing fallback {}",
+                object.name,
+                String::from_utf8_lossy(object.symbol_name(&object.symbols[index])),
+                target.get()
+            )
+        })?;
+        Ok(Some(Self {
+            name: object.symbol_name(&object.symbols[index]),
+            fallback: object.symbol_name(fallback),
+            object: oi,
+            target,
+        }))
+    }
+}
+
+/// Ordinary aliases need just the existing name map. Track object-qualified
+/// local targets, and optional-zero choices, only when such aliases occur.
+#[derive(Default)]
+pub struct Selection<'a> {
+    pub names: FxHashMap<&'a [u8], &'a [u8]>,
+    pub local: Vec<Alias<'a>>,
+    pub ordered: Vec<(&'a [u8], &'a [u8])>,
+    zero: FxHashMap<&'a [u8], (Alias<'a>, usize, usize)>,
+    nonzero: Option<FxHashSet<&'a [u8]>>,
+}
+impl<'a> Selection<'a> {
+    #[inline]
+    pub fn insert<const ORDERED: bool>(
+        &mut self,
+        objects: &'a [CoffObject<'a>],
+        alias: Alias<'a>,
+        prefer_nonzero: bool,
+    ) {
+        let target = &objects[alias.object].symbols[alias.target.index()];
+        let zero = target.section_number == IMAGE_SYM_ABSOLUTE && target.value == 0;
+        let position;
+        let mut local_position = usize::MAX;
+        match self.names.entry(alias.name) {
+            std::collections::hash_map::Entry::Vacant(entry) => {
+                entry.insert(alias.fallback);
+                position = if ORDERED { self.ordered.len() } else { 0 };
+                if ORDERED {
+                    self.ordered.push((alias.name, alias.fallback));
+                }
+            }
+            std::collections::hash_map::Entry::Occupied(mut entry) => {
+                if !prefer_nonzero || zero {
+                    return;
+                }
+                let Some((old, index, local)) = self.zero.remove(alias.name) else {
+                    return;
+                };
+                // Resolve public fallback strength once, lazily, rather than
+                // scanning all input symbols for each optional hook.
+                if objects[old.object].symbols[old.target.index()].storage_class
+                    == IMAGE_SYM_CLASS_EXTERNAL
+                    && self
+                        .nonzero
+                        .get_or_insert_with(|| nonzero_definitions(objects))
+                        .contains(old.fallback)
+                {
+                    return;
+                }
+                entry.insert(alias.fallback);
+                position = index;
+                if ORDERED {
+                    self.ordered[index].1 = alias.fallback;
+                }
+                local_position = local;
+                if local != usize::MAX {
+                    self.local[local] = alias;
+                }
+            }
+        }
+        if target.storage_class != IMAGE_SYM_CLASS_EXTERNAL
+            && (target.section_number > 0 || target.section_number == IMAGE_SYM_ABSOLUTE)
+            && local_position == usize::MAX
+        {
+            local_position = self.local.len();
+            self.local.push(alias);
+        }
+        if prefer_nonzero && zero {
+            self.zero
+                .insert(alias.name, (alias, position, local_position));
+        }
+    }
+}
+
+// Only public absolute-zero fallbacks whose aliases are replaced need this
+// index. Regular/common definitions override absolutes; the first absolute
+// wins when /FORCE:MULTIPLE permits conflicting values.
+#[cold]
+fn nonzero_definitions<'a>(objects: &'a [CoffObject<'a>]) -> FxHashSet<&'a [u8]> {
+    let mut definitions = FxHashMap::default();
+    for object in objects {
+        for symbol in &object.symbols {
+            if symbol.storage_class != IMAGE_SYM_CLASS_EXTERNAL {
+                continue;
+            }
+            let name = object.symbol_name(symbol);
+            if symbol.section_number > 0 || symbol.common_size().is_some() {
+                definitions.insert(name, true);
+            } else if symbol.section_number == IMAGE_SYM_ABSOLUTE {
+                definitions.entry(name).or_insert(symbol.value != 0);
+            }
+        }
+    }
+    definitions
+        .into_iter()
+        .filter_map(|(name, nonzero)| nonzero.then_some(name))
+        .collect()
+}

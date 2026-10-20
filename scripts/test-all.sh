@@ -125,6 +125,7 @@ uv run --managed-python --script scripts/test-verify-coff-relocs.py target/relea
 uv run --managed-python --script scripts/test-pe-link-regressions.py target/release/bald || exit 1
 uv run --managed-python --script scripts/test-pe-coff-audit.py target/release/bald || exit 1
 uv run --managed-python --script scripts/test-pe-coff-edges.py target/release/bald || exit 1
+uv run --managed-python --script scripts/test-pe-coff-symbol-audit.py target/release/bald || exit 1
 echo
 
 echo "== test suite =="

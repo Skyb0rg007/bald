@@ -2,7 +2,7 @@
 use anyhow::{Context, Result};
 use bald_coff::CoffObject;
 use bald_coff_archive::ShortImport;
-use bald_coff_types::{IMAGE_SYM_CLASS_EXTERNAL, SymbolId};
+use bald_coff_types::IMAGE_SYM_CLASS_EXTERNAL;
 use bald_pe_comdat::Comdat;
 use bald_pe_export_request::ExportRequest;
 use bald_pe_write_plan::collect_forced_symbols;
@@ -14,6 +14,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 pub struct GcOptions<'a> {
     pub entry: &'a str,
     pub i386: bool,
+    pub prefer_nonzero_weak: bool,
     /// Parsed exports with targets resolved to COFF spellings.
     pub exports: &'a [ExportRequest],
     pub export_all: bool,
@@ -161,6 +162,9 @@ pub fn retain_reachable_reusing<'a>(
             let mut definitions = Vec::new();
             let mut weak = Vec::new();
             for (index, symbol) in object.symbols.iter().enumerate() {
+                if let Some(alias) = bald_pe_weak::Alias::at(object, oi, index)? {
+                    weak.push(alias);
+                }
                 if symbol.storage_class == IMAGE_SYM_CLASS_EXTERNAL {
                     let name = object.symbol_name(symbol);
                     if symbol.section_number > 0 {
@@ -189,45 +193,33 @@ pub fn retain_reachable_reusing<'a>(
                         ));
                     }
                 }
-                if let Some(fallback) =
-                    object.weak_fallback_index(SymbolId::from_usize_unchecked(index))
-                {
-                    let fallback = object
-                        .symbols
-                        .get(fallback.index())
-                        .context("COFF weak fallback is outside the symbol table")?;
-                    let local = (fallback.storage_class != IMAGE_SYM_CLASS_EXTERNAL
-                        && fallback.section_number > 0)
-                        .then(|| fallback.section_number as usize - 1)
-                        .filter(|&section| kept[oi].get(section) == Some(&true))
-                        .map(|section| {
-                            Definition::Section(
-                                InputSectionRef::from_indices_unchecked(oi, section),
-                                fallback.value,
-                            )
-                        });
-                    weak.push((
-                        object.symbol_name(symbol),
-                        object.symbol_name(fallback),
-                        local,
-                    ));
-                }
             }
             Ok((definitions, weak))
         })
         .collect();
     let mut definition_groups = Vec::with_capacity(objects.len());
-    let mut weak = FxHashMap::default();
-    let mut local_weak = Vec::new();
+    let mut choices = bald_pe_weak::Selection::default();
     for scanned in scanned {
         let (definitions, aliases) = scanned?;
         definition_groups.push(definitions);
-        for (name, fallback, local) in aliases {
-            if let std::collections::hash_map::Entry::Vacant(entry) = weak.entry(name) {
-                entry.insert(fallback);
-                if let Some(definition) = local {
-                    local_weak.push((name, definition));
-                }
+        for alias in aliases {
+            choices.insert::<false>(objects, alias, options.prefer_nonzero_weak);
+        }
+    }
+    let weak = choices.names;
+    let mut local_weak = Vec::new();
+    for alias in choices.local {
+        let fallback = &objects[alias.object].symbols[alias.target.index()];
+        if fallback.section_number > 0 && fallback.storage_class != IMAGE_SYM_CLASS_EXTERNAL {
+            let si = fallback.section_number as usize - 1;
+            if kept[alias.object].get(si) == Some(&true) {
+                local_weak.push((
+                    alias.name,
+                    Definition::Section(
+                        InputSectionRef::from_indices_unchecked(alias.object, si),
+                        fallback.value,
+                    ),
+                ));
             }
         }
     }
@@ -649,6 +641,7 @@ mod tests {
             let roles = vec![vec![None]; objects.len()];
             let mut kept = vec![vec![true]; objects.len()];
             let options = GcOptions {
+                prefer_nonzero_weak: false,
                 i386: false,
                 entry: "target",
                 exports: &[],
