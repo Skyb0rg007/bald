@@ -269,8 +269,19 @@ pub(super) fn bin<'link, const COMMON: bool>(
             if relocatable {
                 // Retain contributor flags and entsize for the final link,
                 // excluding SHF_COMPRESSED because the contents are decompressed.
+                // As in ld, SHF_MERGE and SHF_STRINGS stay only while every
+                // input with contents agrees on them and on the entsize.
+                let merge = SHF_MERGE | bald_elf_types::SHF_STRINGS;
+                let differs = osec.flags & merge != shdr.sh_flags & merge
+                    || (shdr.sh_flags & SHF_MERGE != 0 && osec.entsize != shdr.sh_entsize);
+                if osec.size == 0 {
+                    (osec.flags, osec.entsize) = (osec.flags & !merge, 0);
+                }
                 osec.flags |= shdr.sh_flags & !bald_elf_types::SHF_COMPRESSED;
                 osec.entsize = osec.entsize.max(shdr.sh_entsize);
+                if osec.size != 0 && differs {
+                    (osec.flags, osec.entsize) = (osec.flags & !merge, 0);
+                }
             }
             if osec.sh_type == SHT_NOBITS && shdr.sh_type != SHT_NOBITS {
                 osec.sh_type = shdr.sh_type;

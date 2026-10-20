@@ -808,6 +808,23 @@ pub fn region_index(sections: &Sections, regions: &[Region], name: &str) -> Resu
         .ok_or_else(|| anyhow::anyhow!("linker script: no memory region `{name}`"))
 }
 
+/// The region a description names, as ld's parser records it: its `>`
+/// region or, with neither that nor an address, its `AT>` region, which then
+/// holds its run-time address too. An attribute-picked region is not one.
+pub fn declared_region(
+    sections: &Sections,
+    regions: &[Region],
+    output: &bald_script_sections::OutputSection,
+) -> Result<Option<usize>> {
+    let load = output
+        .lma_region
+        .as_deref()
+        .filter(|_| output.addr.is_none());
+    let name = output.region.as_deref().or(load);
+    name.map(|name| region_index(sections, regions, name))
+        .transpose()
+}
+
 /// Where ld puts a symbol taken from `.` outside every section (its
 /// `section_for_dot`): in the previous allocated section, or — after an
 /// assignment to `.`, which sets up the next section's address — in the next
@@ -907,7 +924,7 @@ impl PassInputs<'_> {
                 .plans
                 .iter()
                 .find(|plan| plan.out_sec.index() == section)
-                .is_some_and(|plan| {
+                .is_none_or(|plan| {
                     plan.items
                         .iter()
                         .all(bald_layout_script_types::ScriptItem::input_like)
@@ -952,7 +969,9 @@ impl PassInputs<'_> {
             .iter()
             .find(|plan| plan.out_sec.index() == section)
         else {
-            return false;
+            // An orphan: ld drops it, empty, without moving `.` for its alignment.
+            let made = |input: &LinkerMade| input.id.is_some_and(|id| id.index() == section);
+            return self.assign_addresses && !self.linker_made.iter().any(made);
         };
         if plan.kept_inputs() {
             return false;

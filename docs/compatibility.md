@@ -781,8 +781,9 @@ their own sections below.
   ld. `-r` writes data commands and fill patterns too.
 - `MEMORY`, `> region`, `AT> region`, `AT(...)`, `ALIGN_WITH_INPUT`,
   `LOADADDR`, `ORIGIN`/`LENGTH`, `REGION_ALIAS`. Load addresses follow ld's
-  rules: a section with no `AT`, `AT>` or address that runs in the same
-  region as the one before it inherits its load region, and otherwise keeps
+  rules: a section with no `AT`, `AT>` or address that names the same
+  region as the one before it (`>`, or `AT>` alone, which also sets where it
+  runs; not a region its attributes pick) inherits its load region, and otherwise keeps
   the address-to-load-address difference of the last section in its region,
   rounded up to its alignment. A script of `MEMORY` without `SECTIONS`
   lays the image out as an empty `SECTIONS` would, each section in the

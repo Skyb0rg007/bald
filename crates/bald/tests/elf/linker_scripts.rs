@@ -1230,6 +1230,123 @@ fn an_overlays_trailing_phdrs_apply_to_its_members() {
     assert_eq!(headers(&ours), headers(&theirs));
 }
 
+/// Every member of an `OVERLAY ... >region` advances the region past its
+/// end, as in GNU ld: the next section in the region starts after the
+/// largest member, not the first, and its load address follows the last
+/// member's in the `AT>` region.
+#[test]
+fn an_overlay_in_a_region_advances_it_past_its_largest_member() {
+    if !x86_64_host() {
+        return;
+    }
+    let Some(ld) = system_ld() else {
+        eprintln!("skipping: no system ld to compare against");
+        return;
+    };
+    let mut t = TestDir::new();
+    let obj = t.compile(
+        "o.s",
+        ".text\n.globl _start\n_start: ret\n.section .ov1,\"ax\"\n.byte 1,1\n\
+         .section .ov2,\"ax\"\n.byte 2,2,2\n.section .ov3,\"ax\"\n.byte 3\n\
+         .section .after,\"aw\"\n.byte 9\n",
+        &[],
+    );
+    let script = write_file(
+        &t,
+        "o.ld",
+        "MEMORY { ROM (rx) : ORIGIN = 0x100000, LENGTH = 64K\n\
+         RAM (rwx) : ORIGIN = 0x200000, LENGTH = 64K }\n\
+         SECTIONS { .text : { *(.text) } >ROM\n\
+         OVERLAY : { .ov1 { *(.ov1) } .ov2 { *(.ov2) } .ov3 { *(.ov3) } } >RAM AT>ROM\n\
+         .after : { *(.after) } >RAM }\n",
+    );
+    let ours = t.link_ok(&["-T", script.to_str().unwrap()]);
+    let theirs = t.path("gnu.out");
+    gnu_ld(ld, &[], &theirs, &script, &obj);
+    assert_eq!(find(&allocated(&ours), ".after").1, 0x200003);
+    assert_eq!(allocated(&ours), allocated(&theirs));
+    assert_eq!(load_segments(&ours), load_segments(&theirs));
+}
+
+/// An output section that receives no input but defines symbols takes the
+/// address its region gives it, as in GNU ld and lld: `heap_start` is in
+/// RAM, not where the ROM section before it ended.
+#[test]
+fn an_empty_section_defining_symbols_is_placed_in_its_region() {
+    if !x86_64_host() {
+        return;
+    }
+    let Some(ld) = system_ld() else {
+        eprintln!("skipping: no system ld to compare against");
+        return;
+    };
+    let mut t = TestDir::new();
+    let obj = t.compile(
+        "o.s",
+        ".text\n.globl _start\n_start: ret\n.data\n.byte 9\n",
+        &[],
+    );
+    let script = write_file(
+        &t,
+        "o.ld",
+        "MEMORY { ROM (rx) : ORIGIN = 0x100000, LENGTH = 64K\n\
+         RAM (w) : ORIGIN = 0x200000, LENGTH = 64K }\n\
+         SECTIONS { .text : { *(.text) } >ROM\n\
+         .heap (NOLOAD) : { heap_start = .; heap_plus = 5; } >RAM\n\
+         after = .;\n.data : { *(.data) } >RAM }\n",
+    );
+    let ours = t.link_ok(&["-T", script.to_str().unwrap()]);
+    let theirs = t.path("gnu.out");
+    gnu_ld(ld, &[], &theirs, &script, &obj);
+    assert_eq!(symbol_value(&ours, "heap_start"), Some(0x200000));
+    for sym in ["heap_start", "heap_plus", "after"] {
+        assert_eq!(
+            symbol_value(&ours, sym),
+            symbol_value(&theirs, sym),
+            "{sym}"
+        );
+    }
+}
+
+/// Every member of an OVERLAY starts at the group's address, even one whose
+/// inputs are more aligned than it: GNU ld gives the members after the
+/// first `ADDR(first)` as their address, so an aligned input is padded
+/// inside the member rather than moving its start.
+#[test]
+fn overlay_members_share_an_unaligned_address() {
+    if !x86_64_host() {
+        return;
+    }
+    let Some(ld) = system_ld() else {
+        eprintln!("skipping: no system ld to compare against");
+        return;
+    };
+    let mut t = TestDir::new();
+    let obj = t.compile(
+        "o.s",
+        ".text\n.globl _start\n_start: ret\n.section .ov1,\"ax\"\n.byte 1,1\n\
+         .section .ov2,\"ax\"\n.p2align 5\n.byte 2,2,2\n.section .after,\"aw\"\n.byte 9\n",
+        &[],
+    );
+    let script = write_file(
+        &t,
+        "o.ld",
+        "SECTIONS { .text 0x100000 : { *(.text) }\n\
+         OVERLAY 0x200004 : AT(0x300000) { .ov1 { *(.ov1) } .ov2 { *(.ov2) } }\n\
+         .after : { *(.after) } }\n",
+    );
+    let ours = t.link_ok(&["-T", script.to_str().unwrap()]);
+    let theirs = t.path("gnu.out");
+    gnu_ld(ld, &[], &theirs, &script, &obj);
+    let secs = allocated(&ours);
+    assert_eq!(find(&secs, ".ov2").1, 0x200004, "{secs:?}");
+    assert_eq!(secs, allocated(&theirs));
+    assert_eq!(
+        symbol_value(&ours, "_start"),
+        symbol_value(&theirs, "_start")
+    );
+}
+
 /// A script of MEMORY alone lays the image out as an empty SECTIONS
 /// command would, every section placed in the region its attributes pick:
 /// GNU ld's layout under `-T`. Read as an input file it is accepted too,
@@ -2510,10 +2627,25 @@ fn load_addresses_follow_gnu_lds_rules() {
         ". = 0x1000; .text : { *(.text) } .data : AT(0x5003) { *(.data) } . = 0x2000; .data2 : { *(.data2) }",
         ". = 0x1000; .text : AT(0x8001) { *(.text) } .rodata 0x3000 : { *(.rodata) } .data : { *(.data) }",
     ];
+    // A region its attributes pick is not one the section names, so the
+    // previous section's load region does not pass to it, and `AT>` alone
+    // also gives the run-time region.
+    let picked = "MEMORY { rom (rx) : ORIGIN = 0x1000, LENGTH = 4K  ram (rw!x) : ORIGIN = 0x8004, LENGTH = 4K }";
+    let attributed = [
+        ".text : { *(.text) } .rodata : { *(.rodata) } .data : { *(.data) } >ram AT>rom \
+         .data2 : { *(.data2) } .bss : { *(.bss) }",
+        ".text : { *(.text) } .data : { *(.data) } AT>rom .data2 : { *(.data2) } \
+         .rodata : { *(.rodata) }",
+    ];
     let scripts = cases
         .iter()
         .map(|body| format!("{memory} SECTIONS {{ {body} }}"))
-        .chain(bare.iter().map(|body| format!("SECTIONS {{ {body} }}")));
+        .chain(bare.iter().map(|body| format!("SECTIONS {{ {body} }}")))
+        .chain(
+            attributed
+                .iter()
+                .map(|body| format!("{picked} SECTIONS {{ {body} }}")),
+        );
     let addresses = |exe: &Path| -> Vec<String> {
         let o = Command::new("objdump")
             .arg("-h")

@@ -8,7 +8,7 @@ use bald_layout_script_order::events::events;
 use bald_layout_script_output::region_fits;
 use bald_layout_script_state::{
     DotSections, EmptySections, Event, LayoutEnv, Overlay, PassInputs, PassResult, Region,
-    RelroBounds, Replayed, evaluate_memory_regions, is_tbss, region_index,
+    RelroBounds, Replayed, declared_region, evaluate_memory_regions, is_tbss, region_index,
 };
 use bald_layout_script_types::{
     LoadTracking, MemoryRegionUsage, ReplayOut, ScriptItem, region_slot,
@@ -104,9 +104,8 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
             data_segment: Cell::new(None),
             placed: vec![false; outsecs.len()],
             assertion_failures: RefCell::new(Vec::new()),
-            // A script's location counter starts at 0, as ld's does; only an
-            // INSERT script, read against the built-in layout, starts where
-            // that layout does.
+            // A script's location counter starts at 0, as ld's does; an INSERT
+            // script, read against the built-in layout, starts where that layout does.
             dot: if inputs.assign_addresses {
                 0
             } else {
@@ -152,9 +151,8 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                 }
                 if self.section_resume.is_some() {
                     match &self.inputs.layout.sections.commands[index] {
-                        // Even an unused PROVIDE commits the counter after a
-                        // nonallocated body. A bare output description resumes
-                        // the counter from before that body instead.
+                        // Even an unused PROVIDE commits the counter after a nonallocated
+                        // body; a bare output description resumes it from before.
                         Command::Assign(_) | Command::Assert(_, _) => self.section_resume = None,
                         Command::Output(_) => {
                             if let Some(resume) = self.section_resume.take() {
@@ -240,11 +238,18 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                 }
             }
             Command::Output(output) => {
-                let before = self.dot;
-                // Nothing went in it: ld drops it without moving `.`, but
-                // it has the address it would have had.
+                let (before, inputs) = (self.dot, self.inputs);
+                let assigns = output.body.iter().filter_map(|command| match command {
+                    SecCommand::Assign(a) if !a.is_dot() && !inputs.unused_provide(a) => Some(a),
+                    _ => None,
+                });
+                // Nothing went in it: ld drops it without moving `.`, but it has the
+                // address it would have had, in its region when it defines a symbol.
+                let region = declared_region(inputs.layout.sections, &self.regions, output)?;
                 let start = if output.overwrite_orphan && output.nonalloc {
                     0
+                } else if let Some(index) = region.filter(|_| assigns.clone().next().is_some()) {
+                    self.regions[index].cursor
                 } else {
                     self.dot
                 };
@@ -262,22 +267,10 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                     (self.empty.listed).insert(output.name.clone().into_bytes(), place);
                     body_dot = place.0;
                 }
-                for command in &output.body {
-                    if let SecCommand::Assign(assignment) = command
-                        && !assignment.is_dot()
-                        && !self.inputs.unused_provide(assignment)
-                    {
-                        let result = self.eval_in(
-                            &assignment.expr,
-                            body_dot,
-                            Some(&SectionRef::Name(output.name.clone())),
-                        )?;
-                        self.define(
-                            &assignment.name,
-                            result,
-                            Some(&SectionRef::Name(output.name.clone())),
-                        );
-                    }
+                let section = SectionRef::Name(output.name.clone());
+                for assignment in assigns {
+                    let result = self.eval_in(&assignment.expr, body_dot, Some(&section))?;
+                    self.define(&assignment.name, result, Some(&section));
                 }
                 self.dot = body_dot;
                 self.section_resume = Some(before);
@@ -363,11 +356,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
         if let Some(Command::Output(output)) = command.and_then(|index| script.commands.get(index))
         {
             let fixed_address = output.has_fixed_addr() || start.is_some();
-            let explicit_region = output
-                .region
-                .as_deref()
-                .map(|name| region_index(script, &self.regions, name))
-                .transpose()?;
+            let explicit_region = declared_region(script, &self.regions, output)?;
             let implicit_region = if explicit_region.is_none() && !fixed_address {
                 self.implicit_region(section)?
             } else {
@@ -389,7 +378,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                 vma_region = explicit_region;
             } else if output.overlay.is_some() && self.overlay.group == output.overlay {
                 self.dot = self.overlay.vma;
-                vma_region = None;
+                vma_region = explicit_region;
             } else if let Some(index) = explicit_region.or(implicit_region) {
                 self.dot = self.regions[index].cursor;
                 vma_region = Some(index);
@@ -431,7 +420,9 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
             }
         }
         if let Some(Command::Output(output)) = command.and_then(|index| script.commands.get(index))
-            && (output.addr.is_some() || start.is_some())
+            && (output.addr.is_some()
+                || start.is_some()
+                || (output.overlay.is_some() && self.overlay.group == output.overlay))
         {
             align = match &output.align {
                 Some(expression) => power_of_two(self.eval(expression, self.dot)?),
@@ -474,13 +465,13 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
             .enumerate()
             .rev()
             .find_map(|(index, command)| match command {
-                Command::Output(output) if !script.dropped(index) => Some(output.region.as_deref()),
+                Command::Output(output) if !script.dropped(index) => Some(output),
                 _ => None,
-            })
-            .flatten();
-        declared
-            .map(|name| region_index(script, &self.regions, name))
-            .transpose()
+            });
+        Ok(declared
+            .map(|output| declared_region(script, &self.regions, output))
+            .transpose()?
+            .flatten())
     }
 
     fn implicit_region(&self, section: usize) -> Result<Option<usize>> {
@@ -686,12 +677,18 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
         let overlay_group = output.and_then(|output| output.overlay);
         let in_overlay = overlay_group.is_some() && overlay_group == self.overlay.group;
         let at = output.and_then(|output| output.at.as_ref());
+        // ld passes on the previous section's load region when both name the
+        // same region; one its attributes pick is not named.
+        let declared = match output {
+            Some(output) => declared_region(script, &self.regions, output)?,
+            None => self.orphan_region(section)?,
+        };
         let lma_region = match output.and_then(|output| output.lma_region.as_deref()) {
             Some(name) => Some(region_index(script, &self.regions, name)?),
             None if at.is_none() && !in_overlay && output.is_none_or(|o| o.addr.is_none()) => self
                 .loads
                 .previous
-                .filter(|&(previous, _)| previous == vma_region)
+                .filter(|&(previous, _)| previous == declared)
                 .and_then(|(_, load)| load),
             None => None,
         };
@@ -738,7 +735,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
         if tracked && lma_region.is_none() {
             self.loads.last[region_slot(vma_region)] = Some((address, lma));
         }
-        self.loads.previous = Some((vma_region, lma_region));
+        self.loads.previous = Some((declared, lma_region));
         if let Some(index) = lma_region
             && !nobits
         {

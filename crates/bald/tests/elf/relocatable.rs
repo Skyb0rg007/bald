@@ -154,6 +154,39 @@ fn relocatable_output_keeps_merge_flags() {
 }
 
 #[test]
+fn relocatable_output_drops_merge_flags_its_inputs_disagree_on() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    // As in ld: a plain input joining mergeable strings, or merge inputs of
+    // different entry sizes, leave a plain section (lld refuses the others).
+    let t = TestDir::new();
+    let sources = [
+        (
+            "m1.s",
+            ".section .rodata.x,\"aMS\",@progbits,1\n.asciz \"hi\"\n",
+        ),
+        (
+            "m2.s",
+            ".section .rodata.x,\"a\"\n.byte 1,2\n.section .rodata.y,\"aM\",@progbits,4\n.long 1\n",
+        ),
+        ("m3.s", ".section .rodata.y,\"aM\",@progbits,8\n.quad 2\n"),
+    ];
+    for (name, text) in sources {
+        std::fs::write(t.path(name), text).unwrap();
+    }
+    let args = ["-r", "-nostdlib", "-o", "mixed.o", "m1.s", "m2.s", "m3.s"];
+    with_bald_in_dir(&t, "gcc", &args);
+    let sections = readelf_stdout(&["-SW"], &t.path("mixed.o"));
+    for name in [".rodata.x", ".rodata.y"] {
+        let line = (sections.lines())
+            .find(|l| l.split_whitespace().any(|field| field == name))
+            .unwrap_or_else(|| panic!("no {name}:\n{sections}"));
+        assert!(!line.contains(" AM"), "{name} kept SHF_MERGE: {line}");
+    }
+}
+
+#[test]
 fn relocatable_output_keeps_function_section_granularity() {
     if !elf_x86_64_host() || !glibc_static_available() {
         eprintln!("skipping: host cannot build/run x86-64 Linux ELF");
