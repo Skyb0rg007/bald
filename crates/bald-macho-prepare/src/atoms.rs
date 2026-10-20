@@ -43,6 +43,16 @@ pub struct Split {
 
 /// Split atoms when ICF or dead stripping wants them.
 pub fn split(opts: AtomOptions<'_>, objects: &mut [MachoObject]) -> Split {
+    // A thunk island follows its calling atom. Split oversized ARM64 code
+    // at symbols so early branches can reach that island, even without GC
+    // or ICF. Match the planner's 1/8 branch-range safety margin.
+    let large_arm64 = objects.iter().any(|object| {
+        object.cputype == bald_macho_types::CPU_TYPE_ARM64
+            && object.flags & bald_macho_types::MH_SUBSECTIONS_VIA_SYMBOLS != 0
+            && object.sections.iter().any(|section| {
+                bald_macho_atoms::splittable(section) && section.size >= (1 << 27) - (1 << 24)
+            })
+    });
     // Without dead stripping, only weak functions need atoms: to coalesce
     // their copies, and for deduplication to fold them.
     if !opts.dead_strip
@@ -50,6 +60,7 @@ pub fn split(opts: AtomOptions<'_>, objects: &mut [MachoObject]) -> Split {
         && !opts.incremental
         && !matches!(opts.icf, IcfMode::All | IcfMode::Safe)
         && opts.deduplicate_strings != Some(true)
+        && !large_arm64
     {
         bald_macho_atoms::split_weak_functions(objects, opts.icf == IcfMode::Deduplicate);
         bald_macho_eh_prune::implicit::explicit_frame_pointers(objects);
@@ -62,6 +73,7 @@ pub fn split(opts: AtomOptions<'_>, objects: &mut [MachoObject]) -> Split {
         && !opts.dead_strip
         && !opts.ordered
         && !opts.incremental
+        && !large_arm64
     {
         bald_macho_atoms::split_icf_atoms(objects);
     } else {
