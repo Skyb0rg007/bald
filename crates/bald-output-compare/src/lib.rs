@@ -1,7 +1,7 @@
 //! An optional bounded scratch writer; ordinary copy functions stay separate.
 pub mod scratch;
 use anyhow::Result;
-use bald_elf_types::{Arch, SHF_EXECINSTR};
+use bald_elf_types::{Arch, SHF_ALLOC, SHF_EXECINSTR};
 use bald_input_types::FileRef;
 use bald_output_apply_types::{Job, JobGap, JobSpan, RelocationLayout, prefetch_job_source};
 use bald_parallel_write::SharedMut;
@@ -17,10 +17,10 @@ pub struct Context<'a, 'link> {
 }
 
 impl Context<'_, '_> {
-    fn render(&self, job: &Job, destination: &mut [u8]) -> Result<bool> {
+    fn render(&self, job: &Job, destination: &mut [u8], limit: usize) -> Result<bool> {
         let object = self.files[job.section.file().index()];
         let index = job.section.section().index();
-        let large = destination.len() > scratch::LIMIT;
+        let large = destination.len() > limit;
         if large && (self.reuse.is_some() || object.relocation_count(index) != 0) {
             // Leave lazy CREL decoding to the canonical scratch reader. Do not
             // retain a large debug relocation table to decide it is nonempty.
@@ -53,7 +53,7 @@ impl Context<'_, '_> {
         if large {
             return Ok(false);
         }
-        scratch::update(destination, |buffer| {
+        scratch::update_bounded(destination, limit, |buffer| {
             let identity = self
                 .reuse
                 .and_then(|r| r.key(job, source, &relaxed, self.layout, self.resolution));
@@ -120,9 +120,28 @@ pub unsafe fn run<F>(
     F: Fn(&Job, (JobGap, Option<Arch>)) + Sync,
 {
     let (all_jobs, spans, gaps) = plan;
+    // Eight 1MiB buffers fit in half of the selected class's smallest LLC.
+    // Only large reused images have enough debug content to amortize them.
+    // The existing routing retains fresh, partial-affinity and wider hosts.
+    let metadata_limit = if context.reuse.is_none()
+        && output.len() >= 1 << 30
+        && rayon::current_num_threads() == 8
+        && bald_output_compare_policy::enabled(output.len(), true)
+    {
+        scratch::METADATA_LIMIT
+    } else {
+        scratch::LIMIT
+    };
+
     spans.par_iter().for_each(|span| {
         let section = &context.layout.outsecs[span.output_section.index()];
         let code = (section.flags & SHF_EXECINSTR != 0).then_some(context.layout.arch);
+        let limit = if section.flags & SHF_ALLOC == 0 {
+            metadata_limit
+        } else {
+            scratch::LIMIT
+        };
+
         let range = span.range();
         let jobs = &all_jobs[range.clone()];
         jobs.par_iter().enumerate().for_each(|(index, job)| {
@@ -132,7 +151,7 @@ pub unsafe fn run<F>(
             let end = job.output.end();
             let result = (|| -> Result<bool> {
                 // SAFETY: caller proved disjoint in-bounds ownership and lengths.
-                if !context.render(job, unsafe { output.range(start..end) })? {
+                if !context.render(job, unsafe { output.range(start..end) }, limit)? {
                     return Ok(false);
                 }
                 // SAFETY: each validated gap belongs exclusively to this job.

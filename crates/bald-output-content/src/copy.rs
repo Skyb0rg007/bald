@@ -192,6 +192,7 @@ struct MergeWriter<'a> {
     output: SharedMut<'a, u8>,
     early_digest: Option<(EarlyDigest<'a>, &'a EarlyChunks)>,
     validated: ValidatedOutput,
+    compare_metadata: bool,
 }
 
 impl MergeWriter<'_> {
@@ -203,6 +204,7 @@ impl MergeWriter<'_> {
                 return;
             }
             let base = self.validated.offset(output_section.offset);
+            let compare = self.compare_metadata && output_section.flags & SHF_ALLOC == 0;
             let write_chunk = |writes: &[MergeWrite<'_>]| {
                 for write in writes {
                     let start = base + write.out_off as usize;
@@ -211,7 +213,9 @@ impl MergeWriter<'_> {
                     // SAFETY: dedup assigned each retained merge write a
                     // distinct in-bounds fragment range.
                     let destination = unsafe { self.output.range(start..start + len) };
-                    copy_bytes(destination, source);
+                    if !compare || destination != source {
+                        copy_bytes(destination, source);
+                    }
                 }
             };
             if let Some(chunk) = split_chunk.filter(|&size| group.writes().len() > size * 2) {
@@ -345,6 +349,7 @@ impl OrderedCopy<'_, '_, '_> {
 pub(super) struct CopyRun {
     overlap_merge: bool,
     validated: ValidatedOutput,
+    compare_metadata: bool,
 }
 
 impl CopyRun {
@@ -399,12 +404,20 @@ pub(super) fn run<'a>(
         output,
         validated,
     };
+    // The existing comparison route already proves the compact resource class.
+    // Raw merged metadata has no relocations; exact identity avoids stores.
+    let compare_metadata = request.mode.reused
+        && request.mode.compare_reused
+        && request.inputs.reuse.is_none()
+        && output_len >= 1 << 30
+        && rayon::current_num_threads() == 8;
     let merge = MergeWriter {
         groups: request.inputs.layout.merge_writes.groups(),
         outsecs: request.inputs.layout.relocation.outsecs,
         output,
         early_digest: request.early_digest.zip(chunks),
         validated,
+        compare_metadata,
     };
     if request.mode.reused && request.mode.compare_reused {
         run_compared(&writer, request, output);
@@ -445,6 +458,7 @@ pub(super) fn run<'a>(
     Ok(CopyRun {
         overlap_merge,
         validated,
+        compare_metadata,
     })
 }
 
@@ -462,6 +476,7 @@ pub(super) fn write_retained_merge(
         output,
         early_digest,
         validated: proof.validated,
+        compare_metadata: proof.compare_metadata,
     }
     .write(split);
 }
