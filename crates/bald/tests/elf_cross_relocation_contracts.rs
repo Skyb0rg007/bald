@@ -788,3 +788,57 @@ fn ppc64_toc_words_ignore_the_encoded_symbol_in_both_byte_orders() {
         }
     }
 }
+
+#[test]
+fn thumb_conditional_branches_get_reachable_state_changing_and_far_thunks() {
+    if !clang_ready() {
+        return;
+    }
+    let t = TestDir::new();
+    for thumb in [false, true] {
+        let state = if thumb { ".thumb\n.thumb_func" } else { ".arm" };
+        let object = clang_object(
+            &t.path("conditional.s"),
+            &format!(
+                ".syntax unified\n.arch armv7-a\n.thumb\n.section .caller,\"ax\"\n.globl _start\n.thumb_func\n_start: beq.w target\n bx lr\n.section .target,\"ax\"\n.globl target\n.type target,%function\n{state}\ntarget: bx lr\n"
+            ),
+            &["--target=armv7-linux-gnueabihf"],
+        );
+        let script = t.path("conditional.ld");
+        std::fs::write(
+            &script,
+            format!(
+                "SECTIONS {{ .caller 0x10000 : {{ *(.caller) }} .target {} : {{ *(.target) }} }}",
+                if thumb { "0x300000" } else { "0x10100" }
+            ),
+        )
+        .unwrap();
+        for threads in ["--threads=1", "--threads=4"] {
+            let image = t.path("conditional");
+            success(link(
+                &image,
+                &[&object],
+                &["-T", script.to_str().unwrap()],
+                threads,
+            ));
+            let pc = sym_addr(&image, "_start") & !1;
+            let code = read_at_va(&image, pc, 4);
+            let lo = u16::from_le_bytes(code[..2].try_into().unwrap()) as u32;
+            let hi = u16::from_le_bytes(code[2..].try_into().unwrap()) as u32;
+            assert_eq!(lo & 0x3c0, 0, "EQ condition must survive");
+            let imm = ((lo >> 10 & 1) << 20)
+                | ((hi >> 11 & 1) << 19)
+                | ((hi >> 13 & 1) << 18)
+                | ((lo & 63) << 12)
+                | ((hi & 2047) << 1);
+            let displacement = ((imm << 11) as i32 >> 11) as i64;
+            let thunk = (pc + 4).wrapping_add_signed(displacement);
+            let bytes = read_at_va(&image, thunk, 16);
+            let delta = u32::from_le_bytes(bytes[12..16].try_into().unwrap());
+            assert_eq!(
+                (thunk as u32 + 16).wrapping_add(delta),
+                sym_addr(&image, "target") as u32 | u32::from(thumb)
+            );
+        }
+    }
+}

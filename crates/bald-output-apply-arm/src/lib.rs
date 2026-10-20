@@ -226,7 +226,20 @@ pub fn apply<const BE: bool>(
             let nop = if width == 2 { THUMB_NOP } else { THUMB_NOP_W };
             store::<BE>(&mut dst[off..], field, nop);
         }
-        R_ARM_THM_JUMP8 | R_ARM_THM_JUMP11 | R_ARM_THM_JUMP19 => {
+        R_ARM_THM_JUMP19 => {
+            let s = if input.plt_entry { s - 4 } else { s };
+            let direct = s + a - p;
+            let value = if (input.thumb_target || input.plt_entry) && fits(direct, 21) {
+                direct
+            } else {
+                thunk(0)? - p - THUMB_BIAS
+            };
+            if !fits(value, 21) {
+                return Err(err("conditional branch thunk is out of range"));
+            }
+            put(dst, value);
+        }
+        R_ARM_THM_JUMP8 | R_ARM_THM_JUMP11 => {
             let bits = match rtype {
                 R_ARM_THM_JUMP8 => 9,
                 R_ARM_THM_JUMP11 => 12,

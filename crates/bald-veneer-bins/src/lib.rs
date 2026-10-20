@@ -5,6 +5,7 @@ use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use rayon::prelude::*;
 
 const SHIFT: u32 = 20;
+pub const ARM_CONDITIONAL_RANGE: i64 = (1 << 20) - 32;
 
 /// One branch relocation of a thunk-capable output section.
 #[derive(Clone, Copy)]
@@ -51,6 +52,11 @@ impl Origin {
         ..Self::UNKNOWN
     };
 
+    pub const UNKNOWN_SHORT: Self = Self {
+        addend: 3,
+        ..Self::UNKNOWN
+    };
+
     #[inline]
     #[must_use]
     pub fn known(self) -> bool {
@@ -72,6 +78,11 @@ impl Call {
         if !o.known() && o.addend == Origin::UNKNOWN_FORCED.addend {
             return false;
         }
+        let range = if !o.known() && o.addend == Origin::UNKNOWN_SHORT.addend {
+            range.min(ARM_CONDITIONAL_RANGE)
+        } else {
+            range
+        };
         let wide = !o.known() && o.addend == Origin::UNKNOWN_WIDE.addend;
         let (back, ahead) = if wide {
             (2 * range + 56, 2 * range + 68)

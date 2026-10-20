@@ -9,8 +9,8 @@
 //! Thumb stub.
 
 use crate::{
-    R_ARM_CALL, R_ARM_JUMP24, R_ARM_PLT32, R_ARM_THM_CALL, R_ARM_THM_JUMP24, R_ARM_THM_TLS_CALL,
-    R_ARM_TLS_CALL,
+    R_ARM_CALL, R_ARM_JUMP24, R_ARM_PLT32, R_ARM_THM_CALL, R_ARM_THM_JUMP19, R_ARM_THM_JUMP24,
+    R_ARM_THM_TLS_CALL, R_ARM_TLS_CALL,
 };
 
 /// Branch reach used to plan thunks: the Thumb range, less mold's margin,
@@ -107,7 +107,7 @@ impl BranchContext {
 pub fn is_thumb_reloc(rtype: u32) -> bool {
     matches!(
         rtype,
-        R_ARM_THM_CALL | R_ARM_THM_JUMP24 | R_ARM_THM_TLS_CALL
+        R_ARM_THM_CALL | R_ARM_THM_JUMP19 | R_ARM_THM_JUMP24 | R_ARM_THM_TLS_CALL
     )
 }
 
@@ -138,7 +138,8 @@ pub fn thunk_target(
     let thumb = is_thumb_reloc(rtype);
     match rtype {
         R_ARM_TLS_CALL | R_ARM_THM_TLS_CALL => return ctx.shared.then_some(TLSDESC_TRAMPOLINE),
-        R_ARM_CALL | R_ARM_JUMP24 | R_ARM_PLT32 | R_ARM_THM_CALL | R_ARM_THM_JUMP24 => {}
+        R_ARM_CALL | R_ARM_JUMP24 | R_ARM_PLT32 | R_ARM_THM_CALL | R_ARM_THM_JUMP19
+        | R_ARM_THM_JUMP24 => {}
         _ => return None,
     }
     if undef_weak {
@@ -150,7 +151,7 @@ pub fn thunk_target(
     let in_plt = dest >= ctx.plt.0 && dest < ctx.plt.1;
     let forced = match rtype {
         R_ARM_JUMP24 | R_ARM_PLT32 => to_thumb,
-        R_ARM_THM_JUMP24 => !to_thumb && !in_plt,
+        R_ARM_THM_JUMP19 | R_ARM_THM_JUMP24 => !to_thumb && !in_plt,
         R_ARM_CALL => to_thumb && ctx.no_blx,
         R_ARM_THM_CALL => !to_thumb && !in_plt && ctx.no_blx,
         _ => false,

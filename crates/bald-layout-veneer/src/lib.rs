@@ -1,5 +1,4 @@
 #![doc = include_str!("../README.txt")]
-
 use bald_elf_types::SHF_ALLOC;
 use bald_input_types::FileRef;
 use bald_layout_bin_types::Bin;
@@ -15,7 +14,6 @@ use bald_veneer_pads::{PAD_SIZE, PAD_TAG, Pads};
 use bald_veneer_routes::{calls::CallRoutes, first_use_targets, merge_keys};
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
-
 const VENEER_SIZE: u64 = 16;
 const REAL_THUNK_MARGIN: u64 = 1024 * 1024;
 /// A branch shorter than the range by an eighth of it (16 MiB) stays in
@@ -23,7 +21,6 @@ const REAL_THUNK_MARGIN: u64 = 1024 * 1024;
 /// ends (Chrome plans three to seven 1 MiB islands). Routing detects a
 /// violation and the caller then plans every branch.
 const NEAR_SLACK_SHIFT: u32 = 3;
-
 /// The planned group of an out-of-range call routed through group
 /// `planned` (one-based), checked against the plan.
 fn route_group(plan: &Plan, planned: u32, call: &Call) -> anyhow::Result<usize> {
@@ -49,7 +46,6 @@ fn route_group(plan: &Plan, planned: u32, call: &Call) -> anyhow::Result<usize> 
     }
     Ok(group)
 }
-
 /// One executable output section containing thunk groups. Positions are
 /// offsets in the island-free section; counts are the reserved entries.
 #[derive(Clone)]
@@ -70,6 +66,7 @@ impl IslandSection {
 /// The injectable thunk groups for one layout pass.
 #[derive(Clone, Default)]
 pub struct Islands {
+    range: i64,
     sections: Vec<IslandSection>,
     /// Bytes per thunk slot: `VENEER_SIZE`, or ppc32's longer thunks.
     stride: u64,
@@ -320,6 +317,7 @@ struct FileWalk {
     /// Calls that might leave the range, indexed within the file.
     far: Vec<Call>,
     out_of_range: bool,
+    short: bool,
     /// Every far call's origin is known.
     exact: bool,
     /// The output sections holding far calls.
@@ -360,10 +358,13 @@ pub fn plan(
                 count: 0,
                 far: Vec::new(),
                 out_of_range: false,
+                short: false,
                 exact: true,
                 outputs: Vec::new(),
             };
             file_calls(files, layout, file_idx, |mut call| {
+                walk.short |=
+                    !call.origin.known() && call.origin.addend == Origin::UNKNOWN_SHORT.addend;
                 let in_reach = call.in_reach(range);
                 walk.out_of_range |= !in_reach;
                 if !in_reach || call.target.abs_diff(call.site) >= near_limit {
@@ -386,6 +387,15 @@ pub fn plan(
         .collect::<anyhow::Result<Vec<_>>>()?;
     if !walked.iter().any(|walk| walk.out_of_range) {
         return Ok(None);
+    }
+    if range > bald_veneer_bins::ARM_CONDITIONAL_RANGE && walked.iter().any(|walk| walk.short) {
+        return plan(
+            files,
+            layout,
+            bald_veneer_bins::ARM_CONDITIONAL_RANGE,
+            skip_near,
+            stub_ends,
+        );
     }
     let mut bases = Vec::with_capacity(files.len() + 1);
     let mut total = 0usize;
@@ -597,6 +607,7 @@ pub fn plan(
 
     Ok(Some(Plan {
         islands: Islands {
+            range: range as i64,
             sections,
             stride,
             ppc64: layout.ppc64.is_some(),
@@ -820,6 +831,7 @@ pub fn route(
     plan: &Plan,
     islands: &Islands,
 ) -> anyhow::Result<Option<Route>> {
+    let range = range.min(plan.islands.range);
     let bases = &plan.bases;
     let total = bases.last().copied().unwrap_or(0);
     if bases.len() != files.len() + 1 || total != plan.routes.len() {
@@ -893,6 +905,7 @@ pub fn finalize(
     route: &Route,
     range: i64,
 ) -> anyhow::Result<()> {
+    let range = range.min(islands.range);
     if !veneer_route.is_empty() {
         return Err(bald_error::internal(
             "aarch64 veneer redirects were finalized twice",

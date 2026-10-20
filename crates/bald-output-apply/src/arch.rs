@@ -82,7 +82,12 @@ pub(super) fn apply_arm<const BE: bool>(dst: &mut [u8], input: ApplyInput<'_, '_
     };
     let branch = matches!(
         rtype,
-        R_ARM_CALL | R_ARM_JUMP24 | R_ARM_PLT32 | R_ARM_THM_CALL | R_ARM_THM_JUMP24
+        R_ARM_CALL
+            | R_ARM_JUMP24
+            | R_ARM_PLT32
+            | R_ARM_THM_CALL
+            | bald_elf_arm::R_ARM_THM_JUMP19
+            | R_ARM_THM_JUMP24
     );
     // A call to a preemptible export of this library goes through its PLT
     // entry; the addend keeps the assembler's pipeline bias. So does an

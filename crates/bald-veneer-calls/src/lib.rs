@@ -327,6 +327,8 @@ pub fn file_calls(
                         target,
                         origin: if wide {
                             Origin::UNKNOWN_WIDE
+                        } else if rela.rtype() == bald_elf_arm::R_ARM_THM_JUMP19 {
+                            Origin::UNKNOWN_SHORT
                         } else {
                             Origin::UNKNOWN
                         },
