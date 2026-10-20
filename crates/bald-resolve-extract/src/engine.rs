@@ -66,6 +66,7 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
         lto,
         ld_lld,
         keep_commons,
+        skip_backward,
     } = roots;
     let wrap_rename = bald_resolve_types::build_wrap_rename(storage, wrap);
     let rename = |name: &[u8]| wrap_rename.get(name).copied();
@@ -73,6 +74,9 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
     let mut lazy = build_lazy_table(name_hash_keys, files, &lazy_metadata);
     if ld_lld {
         lazy.choose_as_lld();
+    }
+    if skip_backward {
+        lazy.skip_backward();
     }
     if keep_commons {
         lazy.keep_commons();

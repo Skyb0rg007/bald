@@ -223,6 +223,10 @@ impl LazyTable {
             .map(EntryRef)
     }
 
+    pub fn skip_backward(&mut self) {
+        self.order.skip_backward();
+    }
+
     pub fn order(&self) -> &ScanOrder {
         &self.order
     }

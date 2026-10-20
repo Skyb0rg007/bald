@@ -298,6 +298,7 @@ pub fn finish_link_expanded<'link>(
             dsos: &dsos,
             undefined: &undefined,
             file_indices: &file_indices,
+            dso_indices: &dso_indices,
             merge_pipeline: merge_pipeline.as_ref(),
             bin_options: bald_layout_build_options::bin_options(&opts),
             phase1,

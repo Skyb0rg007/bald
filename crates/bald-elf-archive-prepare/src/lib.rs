@@ -40,6 +40,8 @@ pub struct Roots<'a> {
     pub ld_lld: bool,
     /// No archive member upgrades a common symbol.
     pub keep_commons: bool,
+    /// GNU references allowed to remain undefined do not extract backward.
+    pub skip_backward: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -275,6 +277,7 @@ fn prepare_population<'link, P: ArchivePopulation<'link>>(
                 lto: options.roots.lto,
                 ld_lld: options.roots.ld_lld,
                 keep_commons: options.roots.keep_commons,
+                skip_backward: options.roots.skip_backward,
             },
             pre.as_ref(),
             (merge_pipeline.is_some() || gc_pipeline.is_some())

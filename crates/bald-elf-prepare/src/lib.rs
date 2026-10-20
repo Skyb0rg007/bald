@@ -26,6 +26,14 @@ pub fn prepare_link_expanded<'link>(
 ) -> Result<PreparedLink<'link>> {
     // No archive member upgrades a common: lld's default, or asked for.
     let linking = &args.elf.linking;
+    let skip_backward = args.elf.linking.undef_action != bald_args_elf::UndefAction::Fail
+        || matches!(
+            linking.unresolved,
+            bald_args_elf::Unresolved::IgnoreAll | bald_args_elf::Unresolved::IgnoreInObjectFiles
+        )
+        || (args.elf.output_kind.is_shared()
+            && !linking.no_undefined
+            && linking.unresolved == bald_args_elf::Unresolved::Default);
     let keep_commons = !linking.fortran_common.unwrap_or(!linking.ld_lld);
     let lto_output_kind = match args.elf.output_kind {
         ElfOutputKind::Executable => lto::OutputKind::Executable,
@@ -107,6 +115,7 @@ pub fn prepare_link_expanded<'link>(
                         lto: bald_resolve_extract::LtoObjects::default(),
                         ld_lld: args.elf.linking.ld_lld,
                         keep_commons,
+                        skip_backward,
                     },
                 },
                 libraries: lto::LibraryOptions {
@@ -146,6 +155,7 @@ pub fn prepare_link_expanded<'link>(
             wrap: &args.elf.dynamic.wrap,
             ld_lld: args.elf.linking.ld_lld,
             keep_commons,
+            skip_backward,
             lto: bald_resolve_extract::LtoObjects {
                 start: lto_objects.start,
                 count: lto_objects.count,
@@ -362,7 +372,46 @@ fn copy_needed<'link>(
     if !line.iter().any(|dso| dso.copy_needed) {
         return Ok(raw);
     }
-    let copied = bald_elf_needed::copied(input_context, args, &line)?;
+    let libraries: Vec<_> = raw
+        .iter()
+        .enumerate()
+        .filter_map(|(index, unit)| {
+            matches!(unit, input_types::RawInput::Dso(dso) if dso.as_needed).then_some(index)
+        })
+        .collect();
+    let mut kept = vec![true; line.len()];
+    if !libraries.is_empty() {
+        let mut roots = args.elf.dynamic.undefined.clone();
+        roots.extend(extraction_roots(args));
+        let live = bald_resolve_extract::select_live_raw(
+            input_context.storage(),
+            &raw,
+            bald_resolve_extract::Roots {
+                undefined: &roots,
+                forced: &args.elf.dynamic.undefined,
+                wrap: &args.elf.dynamic.wrap,
+                ..Default::default()
+            },
+        )?
+        .unwrap_or_else(|| vec![true; raw.len()]);
+        let demanded = bald_resolve_extract_demand::as_needed_libraries_demanded(
+            input_context.storage().name_hash().keys(),
+            &raw,
+            &libraries,
+            &live,
+            &mut None,
+        );
+        let mut dso_index = 0;
+        for (input, unit) in raw.iter().enumerate() {
+            if matches!(unit, input_types::RawInput::Dso(_)) {
+                if let Ok(at) = libraries.binary_search(&input) {
+                    kept[dso_index] = demanded[at];
+                }
+                dso_index += 1;
+            }
+        }
+    }
+    let copied = bald_elf_needed::copied(input_context, args, &line, &kept)?;
     drop(line);
     raw.extend((copied.into_iter()).map(|library| input_types::RawInput::Dso(Box::new(library))));
     Ok(raw)

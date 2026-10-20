@@ -89,8 +89,15 @@ pub fn copied<'link>(
     input_context: &InputContext<'link>,
     args: &LinkArgs<'_, '_>,
     dsos: &[&SharedObject<'link>],
+    kept: &[bool],
 ) -> Result<Vec<SharedObject<'link>>> {
-    let found = search(input_context, args, dsos, |dso| dso.copy_needed)?;
+    let found = search(input_context, args, dsos, |dso| {
+        dso.copy_needed
+            && dsos
+                .iter()
+                .position(|other| std::ptr::eq(*other, dso))
+                .is_some_and(|index| kept[index])
+    })?;
     let mut libraries = found.libraries;
     for library in &mut libraries {
         library.as_needed = true;

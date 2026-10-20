@@ -1290,6 +1290,7 @@ dependencies = [
  "bald-layout-placement",
  "bald-output-io",
  "bald-relink-reuse",
+ "bald-resolve-dso-commons",
  "bald-resolve-run",
  "bald-resolve-shards",
  "bald-resolve-types",
@@ -1538,6 +1539,7 @@ dependencies = [
  "bald-output-prepopulate",
  "bald-performance-policy",
  "bald-resolve-extract",
+ "bald-resolve-extract-demand",
  "bald-timing",
 ]
 
@@ -9567,6 +9569,18 @@ dependencies = [
  "bald-input-types",
  "bald-resolve-types",
  "rustc-hash",
+]
+
+[[package]]
+name = "bald-resolve-dso-commons"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-args-elf",
+ "bald-dynamic",
+ "bald-input-types",
+ "bald-layout-dyn-select",
+ "bald-resolve-types",
 ]
 
 [[package]]

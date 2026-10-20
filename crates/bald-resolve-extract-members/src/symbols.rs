@@ -94,7 +94,10 @@ where
                 if live[provider.index()] {
                     continue;
                 }
-                entries.push(QueueEntry::picked(entry, provider));
+                entries.push(QueueEntry {
+                    blocked: lazy.order().blocks(provider.index(), member),
+                    ..QueueEntry::picked(entry, provider)
+                });
                 if want_why {
                     member_causes.push((rename(name).unwrap_or(name), referrer));
                 }
