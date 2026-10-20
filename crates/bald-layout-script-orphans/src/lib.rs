@@ -233,6 +233,7 @@ pub fn positions(
     let mut class_anchor: [Option<Entry>; 7] = [None; 7];
     let mut class_last: [Option<Entry>; 7] = [None; 7];
     let mut note_group_seen = false;
+    let mut note_class = None;
     for (index, class) in CLASSES.iter().enumerate() {
         if let Some((name, _)) = class.anchor() {
             class_anchor[index] = (commands.iter().enumerate())
@@ -253,13 +254,15 @@ pub fn positions(
                 Entry::Orphan(index) => outsecs[index].name.as_ref() == name,
             })
             };
-            class = if exists(b".interp") {
-                Class::Interp
-            } else if exists(b".rodata") {
-                Class::Rodata
-            } else {
-                Class::Text
-            };
+            class = *note_class.get_or_insert_with(|| {
+                if exists(b".interp") {
+                    Class::Interp
+                } else if exists(b".rodata") {
+                    Class::Rodata
+                } else {
+                    Class::Text
+                }
+            });
         }
         let ci = CLASSES.iter().position(|c| *c == class).unwrap_or(0);
         let entry = Entry::Orphan(oi);
@@ -280,6 +283,15 @@ pub fn positions(
         let at = insert_after(&list, commands, after, &statement_of);
         list.insert(at, entry);
         class_last[ci] = Some(entry);
+        // Membership only grows: update a cached fallback when an orphan
+        // creates a preferred anchor, without searching every note again.
+        if note_class.is_some() {
+            if o.name.as_ref() == b".interp" {
+                note_class = Some(Class::Interp);
+            } else if o.name.as_ref() == b".rodata" && note_class != Some(Class::Interp) {
+                note_class = Some(Class::Rodata);
+            }
+        }
     }
 
     let mut out = vec![None; outsecs.len()];

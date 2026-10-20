@@ -41,13 +41,34 @@ fn base_key(
         }
         _ => key.extend_from_slice(format!("\0#{ordinal}").as_bytes()),
     }
+    if !matches!(role, Some(Comdat::Associative { .. })) {
+        compact(&mut key, name);
+    }
     key
 }
-fn compact(key: &mut Vec<u8>) {
-    for mark in [b"\0c\0", b"\0u\0"] {
-        if key.windows(3).any(|w| w == mark) {
+/// A compact COMDAT key keeps its sharing kind and its own section's effects.
+/// The third marker byte is 1 for initializer/TLS contributions, otherwise 0.
+pub fn fixed_position(key: &[u8]) -> bool {
+    if key.len() == 19 && key[0] == 0 && matches!(key[1], b'c' | b'u') {
+        key[2] == 1
+    } else {
+        bald_pe_incr_refs::policy::fixed_position(key.split(|&b| b == 0).next().unwrap_or(key))
+    }
+}
+
+pub fn shared(key: &[u8]) -> bool {
+    key.len() == 19 && key[0] == 0 && key[1] == b'c' && key[2] <= 1
+}
+
+fn compact(key: &mut Vec<u8>, name: &[u8]) {
+    for kind in *b"cu" {
+        if key
+            .windows(3)
+            .any(|w| w[0] == 0 && w[1] == kind && w[2] <= 1)
+        {
             let hash = twox_hash::XxHash3_128::oneshot(key).to_le_bytes();
-            *key = [mark.as_slice(), &hash].concat();
+            let fixed = u8::from(bald_pe_incr_refs::policy::fixed_position(name));
+            *key = [[0, kind, fixed].as_slice(), &hash].concat();
             break;
         }
     }
@@ -80,11 +101,7 @@ pub fn section_keys(object: &CoffObject<'_>, comdats: &[Option<Comdat<'_>>]) -> 
                 *next += 1;
                 ordinal
             });
-            let mut key = base_key(object, role, si, ordinal);
-            if !matches!(role, Some(Comdat::Associative { .. })) {
-                compact(&mut key);
-            }
-            key
+            base_key(object, role, si, ordinal)
         })
         .collect();
     if !associative {
@@ -130,7 +147,7 @@ pub fn section_keys(object: &CoffObject<'_>, comdats: &[Option<Comdat<'_>>]) -> 
                 keys[index].extend_from_slice(b"\0a\0");
                 keys[index].extend_from_slice(&parent);
             }
-            compact(&mut keys[index]);
+            compact(&mut keys[index], object.section_name_at(index));
             status[index] = 2;
         }
     }
@@ -147,9 +164,7 @@ pub fn section_key(
 ) -> Vec<u8> {
     let role = comdats.get(si).copied().flatten();
     if !matches!(role, Some(Comdat::Associative { .. })) {
-        let mut key = base_key(object, role, si, ordinal);
-        compact(&mut key);
-        return key;
+        return base_key(object, role, si, ordinal);
     }
     let ordinal_of = |index: usize| {
         let role = comdats.get(index).copied().flatten();
@@ -195,7 +210,9 @@ pub fn section_key(
             key.extend_from_slice(b"\0a\0");
             key.extend_from_slice(&parent);
         }
-        compact(&mut key);
+        if matches!(role, Some(Comdat::Associative { .. })) {
+            compact(&mut key, object.section_name_at(index));
+        }
         parent = Some(key);
     }
     parent.unwrap_or_default()

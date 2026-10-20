@@ -9,6 +9,8 @@ use bald_macho_incr_state::{GlobalState, StateView};
 use bald_macho_patch_snapshot::Snapshot;
 use rustc_hash::FxHashMap;
 
+const UNSELECTED: usize = usize::MAX - 1;
+
 pub type Inputs<'a, 'link> = (
     &'a InputContext<'link>,
     &'a Snapshot,
@@ -76,9 +78,25 @@ pub fn retained(
             graph.roots.push(index);
         }
     }
+    // An ambiguous reference might select a previously unused member before
+    // a retained member supplies the same name. Membership of old members
+    // alone cannot certify the absence of that extra extraction (or error).
+    if graph
+        .refs
+        .iter()
+        .flatten()
+        .any(|name| graph.providers.get(name) == Some(&UNSELECTED))
+    {
+        return None;
+    }
     for (&name, &provider) in &graph.providers {
-        if provider != usize::MAX && std::str::from_utf8(name).is_ok_and(required) {
-            graph.roots.push(provider);
+        if std::str::from_utf8(name).is_ok_and(required) {
+            if provider == UNSELECTED {
+                return None;
+            }
+            if provider < state.object_count() {
+                graph.roots.push(provider);
+            }
         }
     }
     let mut reached = vec![false; state.object_count()];
@@ -88,7 +106,7 @@ pub fn retained(
         }
         for name in &graph.refs[index] {
             if let Some(&provider) = graph.providers.get(name)
-                && provider != usize::MAX
+                && provider < state.object_count()
             {
                 graph.roots.push(provider);
             }
@@ -100,8 +118,8 @@ pub fn retained(
 }
 
 struct Graph<'a> {
-    // MAX means multiple providers, or an unselected member. Such a name
-    // cannot certify which retained member a full extraction would select.
+    // MAX means multiple retained providers; UNSELECTED means at least one
+    // unused member provides the name. Neither can certify a retained edge.
     providers: FxHashMap<&'a [u8], usize>,
     refs: Vec<Vec<&'a [u8]>>,
     seen: Vec<bool>,
@@ -115,8 +133,14 @@ impl<'a> Graph<'a> {
         for name in symbols.defined {
             self.providers
                 .entry(name)
-                .and_modify(|provider| *provider = usize::MAX)
-                .or_insert(index.unwrap_or(usize::MAX));
+                .and_modify(|provider| {
+                    *provider = if *provider == UNSELECTED || index.is_none() {
+                        UNSELECTED
+                    } else {
+                        usize::MAX
+                    };
+                })
+                .or_insert(index.unwrap_or(UNSELECTED));
         }
         if let Some(index) = index {
             if std::mem::replace(&mut self.seen[index], true) {

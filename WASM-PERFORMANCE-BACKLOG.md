@@ -2,13 +2,13 @@
 
 ## Open
 
-- Reduce the extra retained-relocation work introduced by the correctness fixes
-  without losing live aliases, COMDATs or synthetic-global debug relocations.
-  The [matched release diagnostic](scripts/results/wasm-correctness-perf-2026-10-20/README.md)
-  measures 6–11% longer `--emit-relocs` links in two generated workloads and
-  5.5–11.3% more software-counted instructions. Debug retained-relocation RSS
-  rises about 1.9 MiB. The larger C++ name fixture is faster but uses about
-  3.9 MiB more peak RSS. Ordinary-link timing parity remains unqualified.
+- Reduce the remaining memory costs of the correctness fixes. Debug
+  retained-relocation RSS remains about 2 MiB higher than the pre-fix build;
+  the faster large C++ name fixture still uses about 3.9 MiB more peak RSS.
+  The [matched recovery diagnostic](scripts/results/wasm-retained-perf-2026-10-20/README.md)
+  recovers the retained-relocation instruction overhead and lowers affected
+  medians 5–13% against the corrected build. Ordinary-link timing parity
+  remains unqualified.
 - Extend differential, malformed-input and fuzz coverage for aliases, unordered
   relocations, segment boundaries and retired LTO objects.
 - Profile new workloads before proposing more indexing or concurrency. Keep
@@ -35,6 +35,16 @@ Read these records before retrying:
   peak RSS ([host gaps](scripts/results/wasm-2026-09-11/host-gaps.md)).
 
 ## Records
+
+The [2026-10-20 retained-relocation recovery](scripts/results/wasm-retained-perf-2026-10-20/README.md)
+reuses dense layout values, lazily indexes extra aliases, skips empty COMDAT
+bookkeeping and caches global sort keys. Both affected workloads now execute
+fewer software-counted instructions than before the correctness fixes. Two
+fixed 24-round release diagnostics lower dense retained-relocation medians
+12–13% and full-debug medians 5–8% against the corrected build. One
+four-worker repeat is inconclusive, and shared-host A/A controls do not qualify
+1% timing parity. Outputs are byte-identical to the corrected build; the
+remaining memory costs stay open above.
 
 The [2026-10-16 LTO follow-up](scripts/results/wasm-lto-wins-2026-10-16/README.md)
 addresses the eight slower/inconclusive matched-LLVM settings with direct LLVM

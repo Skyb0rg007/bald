@@ -415,7 +415,6 @@ pub fn patch(
         &mini,
         &state,
         &image,
-        &file,
         &mut relocated,
         entry_target,
         init_target,

@@ -280,6 +280,32 @@ class Backlog(unittest.TestCase):
                     self.assertEqual(image.symbols['_entry'], entry)
                     self.assertEqual(struct.unpack_from('<Q', image.commands[0x80000028], 8)[0] + 0x100000000, entry)
 
+    def test_retaining_old_members_must_not_select_an_extra_provider(self):
+        for arch in ('arm64', 'x86_64'):
+            with self.subTest(arch=arch):
+                import shutil
+                shutil.rmtree(self.root / 'cache', ignore_errors=True)
+                pad = self.assemble(arch, '.text\n.globl _pad\n_pad: .space 65536\n')
+                main = self.assemble(arch, '.data\n.globl _ref\n_ref: .quad _f\n', 'main.s')
+                earlier = self.assemble(arch, '.text\n.globl _shared\n_shared: ret\n', 'earlier.s')
+                selected = self.assemble(arch, '.text\n.globl _f, _shared\n_f: ret\n_shared: ret\n', 'selected.s')
+                bridge = self.assemble(arch, '.text\n.globl _c\n_c: ret\n.data\n.quad _f\n', 'bridge.s')
+                archive = self.root / 'extra-provider.a'
+                archive.unlink(missing_ok=True)
+                self.tool('llvm-ar', 'rcs', archive, earlier, selected, bridge)
+                objects = [pad, main, archive]
+                flags = ['-u', '_c', '-u', '_shared']
+                self.link(arch, objects, flags, cache=True)
+                self.assemble(arch, '.data\n.globl _ref\n_ref: .quad 0\n', 'main.s')
+                for cache in (True, False):
+                    result = subprocess.run(list(map(str, [BALD, '--no-fork', '--threads=1',
+                                            '-arch', arch, '-dylib', '-platform_version', 'macos', '13', '13',
+                                            '--incremental', '--stats', *flags, *objects, '-o', self.root / 'cached.dylib'])),
+                                            capture_output=True, text=True,
+                                            env=dict(os.environ, BALD_CACHE=str(self.root / 'cache') if cache else '0'))
+                    self.assertNotEqual(result.returncode, 0, 'must match the cold duplicate-definition failure')
+                    self.assertIn('duplicate symbol', result.stderr)
+
     def test_explicit_chains_do_not_enable_offsets_on_older_targets(self):
         for arch in ('arm64', 'x86_64'):
             obj = self.assemble(arch, '.text\n.globl _first\n_first: ret\n')
@@ -299,7 +325,7 @@ class Backlog(unittest.TestCase):
             command = self.tool('llvm-objdump', '--macho', '--private-headers', self.root / f'image-{self.serial}.dylib')
             self.assertIn('LC_ROUTINES_64', command)
 
-    def test_legacy_init_precedes_aligned_source_pointers(self):
+    def test_init_command_precedes_aligned_source_pointers(self):
         for arch in ('arm64', 'x86_64'):
             obj = self.assemble(arch, '.text\n.globl _first, _second, _third\n_first: ret\n_second: ret\n_third: ret\n'
                                 '.section __DATA_CONST,__aaa,mod_init_funcs\n.p2align 5\n.globl _aligned\n_aligned: .quad _second\n'
@@ -308,25 +334,22 @@ class Backlog(unittest.TestCase):
                 for extra in ([], ['-no_fixup_chains']):
                     with self.subTest(arch=arch, version=version, extra=extra):
                         image, _ = self.link(arch, [obj], ['-init', '_first', *extra], version=version)
-                        # Legacy -init uses dyld's first initializer command.
-                        # Newer chained images retain the offset form.
+                        self.assertNotIn(('__TEXT', '__init_offsets'), image.sections)
+                        self.assertEqual(struct.unpack_from('<Q', image.commands[0x1a], 8)[0], image.symbols['_first'])
+                        sections = [(key, value) for key, value in image.sections.items() if value[3] & 0xff == 9]
+                        sections.sort(key=lambda item: item[1][0])
+                        pointers = [image.read(start + offset) for _, (start, size, _, _) in sections for offset in range(0, size, 8)]
                         classic = 0x80000022 in image.commands
+                        if not classic:
+                            pointers = [value & ((1 << 36) - 1) for value in pointers]
+                        self.assertEqual(pointers, [image.symbols['_second'], image.symbols['_third']])
+                        self.assertEqual(image.symbols['_aligned'] % 32, 0)
+                        path = self.root / f'image-{self.serial}.dylib'
+                        decoded = self.tool('llvm-objdump', '--macho', '--private-headers', path)
+                        self.assertIn('LC_ROUTINES_64', decoded)
                         if classic:
-                            self.assertNotIn(('__TEXT', '__init_offsets'), image.sections)
-                            sections = [(key, value) for key, value in image.sections.items() if value[3] & 0xff == 9]
-                            sections.sort(key=lambda item: item[1][0])
-                            self.assertEqual(struct.unpack_from('<Q', image.commands[0x1a], 8)[0], image.symbols['_first'])
-                            address = sections[0][1][0]
-                            pointers = [image.read(start + offset) for _, (start, size, _, _) in sections for offset in range(0, size, 8)]
-                            self.assertEqual(pointers, [image.symbols['_second'], image.symbols['_third']])
-                            self.assertEqual(image.symbols['_aligned'] % 32, 0)
-                            # LLVM independently decodes the actual rebase stream.
-                            path = self.root / f'image-{self.serial}.dylib'
                             rebases = self.tool('llvm-objdump', '--macho', '--rebase', path)
-                            self.assertIn(f'0x{address:08X}', rebases)
-                        else:
-                            address, _, _, _ = image.sections['__TEXT', '__init_offsets']
-                            self.assertEqual(image.read(address, '<I'), image.symbols['_first'])
+                            self.assertIn(f'0x{sections[0][1][0]:08X}', rebases)
 
     def test_large_arm64_section_reaches_thunks_in_both_directions(self):
         obj = self.assemble('arm64', '.text\n.globl _near\n_near: bl _far\nret\n'

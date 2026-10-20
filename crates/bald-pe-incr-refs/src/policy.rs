@@ -293,21 +293,20 @@ pub fn tail_capacity(previous: usize) -> usize {
 /// is their meaning (initializer tables, RTC tables, TLS templates, and
 /// GNU-style constructor and destructor lists, with or without a
 /// priority suffix).
+#[inline]
 pub fn fixed_position(name: &[u8]) -> bool {
-    [b".CRT$".as_slice(), b".rtc$", b".tls$"]
-        .iter()
-        .any(|prefix| name.starts_with(prefix))
-        || [
-            b".ctors".as_slice(),
-            b".dtors",
-            b".init_array",
-            b".fini_array",
-        ]
-        .iter()
-        .any(|list| {
-            name.strip_prefix(*list)
-                .is_some_and(|rest| rest.is_empty() || rest[0] == b'.')
-        })
+    let list = match name.get(1) {
+        Some(b'C') => return name.starts_with(b".CRT$"),
+        Some(b'r') => return name.starts_with(b".rtc$"),
+        Some(b't') => return name.starts_with(b".tls$"),
+        Some(b'c') => b".ctors".as_slice(),
+        Some(b'd') => b".dtors".as_slice(),
+        Some(b'i') => b".init_array".as_slice(),
+        Some(b'f') => b".fini_array".as_slice(),
+        _ => return false,
+    };
+    name.strip_prefix(list)
+        .is_some_and(|rest| rest.is_empty() || rest[0] == b'.')
 }
 
 /// A grouped section's group: its name before its last `$`, if it has one.

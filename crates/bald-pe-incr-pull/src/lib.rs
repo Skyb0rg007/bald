@@ -33,7 +33,7 @@ pub fn given_up(
             }
             let comdat = state
                 .slot_of(detail, pin.rva)
-                .is_some_and(|s| s.key.windows(3).any(|w| w == b"\0c\0"));
+                .is_some_and(|s| bald_pe_incr_model::keys::shared(&s.key));
             if comdat {
                 comdats.push(pin.clone());
             } else {

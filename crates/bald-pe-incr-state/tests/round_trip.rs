@@ -61,7 +61,6 @@ fn fixture() -> State<'static> {
                 detail: Some(ObjectDetail {
                     sections: vec![SectionState {
                         key: b".text\0#0".to_vec(),
-                        fixed_position: false,
                         out: 0,
                         off: 0x10,
                         len: 5,
@@ -153,10 +152,9 @@ fn state_round_trips() {
 fn compact_section_keys_preserve_fixed_position_in_state_and_patch_tails() {
     let mut state = fixture();
     let section = &mut state.objects[0].detail.as_mut().unwrap().sections[0];
-    section.key = [b"\0c\0".as_slice(), &[7; 16]].concat();
-    section.fixed_position = true;
+    section.key = [b"\0c\x01".as_slice(), &[7; 16]].concat();
     let encoded = state.encode();
-    for magic in [b"BPEINCRR", b"BPEINCRS"] {
+    for magic in [b"BPEINCRR", b"BPEINCRS", b"BPEINCRT", b"BPEINCRU"] {
         let mut previous = encoded.clone();
         previous[..8].copy_from_slice(magic);
         assert!(State::decode(&previous).is_none());
@@ -168,16 +166,20 @@ fn compact_section_keys_preserve_fixed_position_in_state_and_patch_tails() {
         .unwrap()
         + key.len();
     let mut malformed = encoded.clone();
-    malformed[at..at + 8].copy_from_slice(&(1u64 << 33).to_le_bytes());
+    malformed[at..at + 8].copy_from_slice(&(1u64 << 32).to_le_bytes());
     assert!(State::decode(&malformed).is_none());
     let mut decoded = State::decode(&encoded).unwrap();
-    assert!(decoded.objects[0].detail.as_ref().unwrap().sections[0].fixed_position);
-    decoded.objects[0].detail.as_mut().unwrap().sections[0].fixed_position = false;
+    assert!(bald_pe_incr_model::keys::fixed_position(
+        &decoded.objects[0].detail.as_ref().unwrap().sections[0].key
+    ));
+    decoded.objects[0].detail.as_mut().unwrap().sections[0].key[2] = 0;
     let (at, tail) = decoded.tail();
     let mut spliced = encoded[..at].to_vec();
     spliced.extend_from_slice(&tail);
     let decoded = State::decode(&spliced).unwrap();
-    assert!(!decoded.objects[0].detail.as_ref().unwrap().sections[0].fixed_position);
+    assert!(!bald_pe_incr_model::keys::fixed_position(
+        &decoded.objects[0].detail.as_ref().unwrap().sections[0].key
+    ));
 }
 
 #[test]
@@ -264,7 +266,7 @@ fn loader_facts_preserve_full_width_flags_and_validate_provider_ownership() {
 
 #[test]
 fn old_import_roles_are_not_reused() {
-    for magic in [b"BPEINCRR", b"BPEINCRS", b"BPEINCRT"] {
+    for magic in [b"BPEINCRR", b"BPEINCRS", b"BPEINCRT", b"BPEINCRU"] {
         let mut bytes = fixture().encode();
         bytes[..8].copy_from_slice(magic);
         assert!(State::decode(&bytes).is_none());

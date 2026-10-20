@@ -256,12 +256,8 @@ pub fn link<'link>(
     if opts.flat_namespace {
         bald_macho_dylib_plan::flatten(&mut import_ordinal);
     }
-    let init_offsets = opts.chained_fixups
-        && bald_macho_link_synthetics::init_offsets_supported(opts.platform_version);
     let synthetic = bald_macho_link_synthetics::add(SyntheticRequest {
         sectcreate: opts.sectcreate,
-        has_init: opts.init.is_some(),
-        init_offsets,
         out_secs: &mut out_secs,
         names: &names,
         tlvp_names: &tlvp_names,
@@ -307,7 +303,7 @@ pub fn link<'link>(
                 sectalign: opts.sectalign,
                 install_name: opts.install_name,
                 chained_fixups: opts.chained_fixups,
-                init_routine: opts.init.is_some() && !init_offsets,
+                init_routine: opts.init.is_some(),
                 rpaths: opts.rpaths,
                 headerpad: opts.headerpad,
                 headerpad_max: opts.headerpad_max,
@@ -383,7 +379,6 @@ pub fn link<'link>(
         options: ImageOptions {
             arch,
             page,
-            base,
             init: opts.init,
             demangle: opts.demangle,
             sectcreate: opts.sectcreate,
