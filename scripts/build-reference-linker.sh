@@ -6,9 +6,9 @@
 #   scripts/build-reference-linker.sh wild|mold
 #
 # Repositories come from BALD_WILD_REPO / BALD_MOLD_REPO
-# (default /home/user/reference/<name>). Wild builds with the Rust
-# version its workspace declares; Mold builds with the Rust toolchain
-# BALD_MOLD_TOOLCHAIN (default stable) or, for a C++ checkout, with CMake.
+# (default /home/user/reference/<name>). Wild builds with Bald's pinned
+# Rust toolchain; Mold builds with BALD_MOLD_TOOLCHAIN (default the same
+# pinned toolchain) or, for a C++ checkout, with CMake.
 set -eu
 
 NAME=${1:?usage: build-reference-linker.sh wild|mold}
@@ -27,17 +27,14 @@ unset CARGO_ENCODED_RUSTFLAGS CARGO_MAKEFLAGS CARGO_TARGET_DIR MAKEFLAGS MFLAGS 
     RUST_LIB_BACKTRACE RUST_MIN_STACK
 export LANG=C LC_ALL=C TZ=UTC
 
-declared_rust_version() {
-    uv run --managed-python --no-project python -c \
-        'import sys,tomllib; print(tomllib.load(open(sys.argv[1], "rb"))["workspace"]["package"]["rust-version"])' \
-        "$1/Cargo.toml"
-}
+# Bald's own pin, rather than the checkouts' (`stable`, or an older release).
+TOOLCHAIN=$(sed -n 's/^channel = "\(.*\)"$/\1/p' "$(dirname "$0")/../rust-toolchain.toml")
 
 case $NAME in
     wild)
         REPO=${BALD_WILD_REPO:-/home/user/reference/wild}
         [ -f "$REPO/Cargo.toml" ] || { echo "build-reference-linker: no Wild checkout at $REPO" >&2; exit 1; }
-        (cd "$REPO" && rustup run "$(declared_rust_version "$REPO")" \
+        (cd "$REPO" && rustup run "$TOOLCHAIN" \
             cargo build --release --locked --bin wild) >&2
         echo "$REPO/target/release/wild"
         ;;
@@ -45,7 +42,7 @@ case $NAME in
         REPO=${BALD_MOLD_REPO:-/home/user/reference/mold}
         JOBS=${BALD_MOLD_BUILD_JOBS:-$(nproc)}
         if [ -f "$REPO/Cargo.toml" ]; then
-            (cd "$REPO" && rustup run "${BALD_MOLD_TOOLCHAIN:-stable}" \
+            (cd "$REPO" && rustup run "${BALD_MOLD_TOOLCHAIN:-$TOOLCHAIN}" \
                 cargo build --release --locked --bin mold -j "$JOBS") >&2
             echo "$REPO/target/release/mold"
         elif [ -f "$REPO/CMakeLists.txt" ]; then

@@ -48,13 +48,17 @@ if [ "$(id -u)" -ne 0 ]; then SUDO="sudo"; fi
 
 log() { echo "==> $*"; }
 
-# The test suite needs only the packages and Rust targets below. Reference
-# linker builds and benchmark workloads take most of the setup time, so they
-# run only for benchmark sessions: BALD_SETUP_BENCH=1.
+# The benchmark workloads (bench-setup.sh and the C++ mold they link) take
+# most of the setup time and the test suite uses none of them, so they are
+# built only with BALD_SETUP_BENCH=1. The reference linkers are always built.
 BENCH=${BALD_SETUP_BENCH:-0}
+# Mold and Wild pin their own toolchains (`stable`, an older release); build
+# them with Bald's instead, so setup installs one toolchain and every
+# competitor binary comes from the same pinned compiler.
+REF_TOOLCHAIN=$(sed -n 's/^channel = "\(.*\)"$/\1/p' "$ROOT/rust-toolchain.toml")
 
 # --- reference checkouts --------------------------------------------------
-[ "$BENCH" = 0 ] || BALD_REFERENCE="$REF" "$ROOT/scripts/update-benchmark-linkers.sh"
+BALD_REFERENCE="$REF" "$ROOT/scripts/update-benchmark-linkers.sh"
 
 # --- apt packages ---------------------------------------------------------
 # Everything the test suite and benchmarks need beyond the base image:
@@ -148,47 +152,41 @@ else
     log "llvm-config not found; native LTO tests will skip"
 fi
 
-if [ "$BENCH" != 0 ]; then
-    # --- build mold (cmake/ninja, release) ------------------------------------
-    if [ -f "$REF/mold/Cargo.toml" ]; then
-        log "building Rust mold (locked; benchmarks use this plain build)"
-        (cd "$REF/mold" && cargo build --release --locked --bin mold)
-        "$REF/mold/target/release/mold" --version
-        # W6/W8 remain the historical C++ workload, independent of Mold's rewrite.
-        if [ ! -x "$REF/mold/build/mold" ]; then
-            CORPUS_REV=32626eba5d4d578d2a23f633e811d4d865d813a6
-            if [ ! -d "$REF/mold-corpus/.git" ]; then
-                git clone --no-checkout https://github.com/rui314/mold.git "$REF/mold-corpus"
-                git -C "$REF/mold-corpus" checkout --detach "$CORPUS_REV"
-            fi
-            cmake -S "$REF/mold-corpus" -B "$REF/mold/build" -G Ninja \
-                -DCMAKE_BUILD_TYPE=Release -DMOLD_USE_MIMALLOC=OFF
-            cmake --build "$REF/mold/build" -j "$(nproc)"
+# --- build mold (cmake/ninja, release) ------------------------------------
+if [ -f "$REF/mold/Cargo.toml" ]; then
+    log "building Rust mold (locked; benchmarks use this plain build)"
+    (cd "$REF/mold" && rustup run "$REF_TOOLCHAIN" cargo build --release --locked --bin mold)
+    "$REF/mold/target/release/mold" --version
+    # W6/W8 remain the historical C++ workload, independent of Mold's rewrite.
+    # Only the benchmarks and perf tools link it, and its build is most of
+    # setup's time, so it is built with them.
+    if [ "$BENCH" != 0 ] && [ ! -x "$REF/mold/build/mold" ]; then
+        CORPUS_REV=32626eba5d4d578d2a23f633e811d4d865d813a6
+        if [ ! -d "$REF/mold-corpus/.git" ]; then
+            git clone --no-checkout https://github.com/rui314/mold.git "$REF/mold-corpus"
+            git -C "$REF/mold-corpus" checkout --detach "$CORPUS_REV"
         fi
-    elif [ -x "$REF/mold/build/mold" ]; then
-        log "mold already built"
-    else
-        log "building mold"
-        cmake -S "$REF/mold" -B "$REF/mold/build" -G Ninja \
+        cmake -S "$REF/mold-corpus" -B "$REF/mold/build" -G Ninja \
             -DCMAKE_BUILD_TYPE=Release -DMOLD_USE_MIMALLOC=OFF
         cmake --build "$REF/mold/build" -j "$(nproc)"
     fi
-    [ ! -x "$REF/mold/build/mold" ] || "$REF/mold/build/mold" --version | head -1
-
-    # --- build wild (cargo, release) ------------------------------------------
-    # Build the ordinary reference binary with the exact minimum toolchain declared
-    # by this Wild checkout. Competitive benchmarks use this same plain build
-    # (scripts/build-reference-linker.sh); there is no PGO on either side.
-    WILD_TOOLCHAIN=$(uv run --managed-python --no-project python -c \
-        'import sys,tomllib; print(tomllib.load(open(sys.argv[1], "rb"))["workspace"]["package"]["rust-version"])' \
-        "$REF/wild/Cargo.toml")
-    log "building wild (Rust $WILD_TOOLCHAIN, locked; benchmarks use this plain build)"
-    # `rustup run` does not install a missing toolchain.
-    rustup toolchain install --profile minimal "$WILD_TOOLCHAIN"
-    ( cd "$REF/wild" && rustup run "$WILD_TOOLCHAIN" \
-        cargo build --release --locked --bin wild )
-    "$REF/wild/target/release/wild" --version | head -1
+elif [ -x "$REF/mold/build/mold" ]; then
+    log "mold already built"
+else
+    log "building mold"
+    cmake -S "$REF/mold" -B "$REF/mold/build" -G Ninja \
+        -DCMAKE_BUILD_TYPE=Release -DMOLD_USE_MIMALLOC=OFF
+    cmake --build "$REF/mold/build" -j "$(nproc)"
 fi
+[ ! -x "$REF/mold/build/mold" ] || "$REF/mold/build/mold" --version | head -1
+
+# --- build wild (cargo, release) ------------------------------------------
+# Competitive benchmarks use this same plain build
+# (scripts/build-reference-linker.sh); there is no PGO on either side.
+log "building wild (Rust $REF_TOOLCHAIN, locked; benchmarks use this plain build)"
+( cd "$REF/wild" && rustup run "$REF_TOOLCHAIN" \
+    cargo build --release --locked --bin wild )
+"$REF/wild/target/release/wild" --version | head -1
 
 # --- reference LLD ---------------------------------------------------------
 # Tests compare against the pinned Rust toolchain's rust-lld in every flavor
@@ -202,7 +200,7 @@ if [ "$BENCH" != 0 ]; then
     bash "$ROOT/scripts/bench-setup.sh" \
         || log "bench-setup failed (benchmarks unavailable; tests unaffected)"
 else
-    log "skipping reference linkers and benchmark workloads (BALD_SETUP_BENCH=1 builds them)"
+    log "skipping benchmark workloads and the C++ mold workload (BALD_SETUP_BENCH=1 builds them)"
 fi
 
 log "environment ready"

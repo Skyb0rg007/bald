@@ -67,13 +67,7 @@ def main() -> None:
         header[40:48] = (64).to_bytes(8, "little")
         elf.write_bytes(header + bytes(32) + (65540).to_bytes(8, "little"))
         assert scorecard.elf_section_count(elf) == 65540
-    with tempfile.TemporaryDirectory() as temporary_text:
-        manifest = Path(temporary_text) / "Cargo.toml"
-        manifest.write_text(
-            "[workspace.package]\n"
-            "rust-version = '1.97.1' # accepted by the fallback parser\n"
-        )
-        assert scorecard.workspace_rust_version(manifest, None) == "1.97.1"
+    assert scorecard.reference_toolchain().count(".") == 2
     saved = dict(os.environ)
     try:
         os.environ.update({

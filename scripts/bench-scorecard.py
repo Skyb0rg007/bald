@@ -48,11 +48,6 @@ import threading
 import time
 from pathlib import Path
 
-try:
-    import tomllib
-except ModuleNotFoundError:  # macOS ships Python 3.9; tomllib starts in 3.11.
-    tomllib = None
-
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import bench_env
 import bench_exec
@@ -98,38 +93,14 @@ LINKER_ENV_EXACT = bench_env.SCRUB_EXACT
 CUSTOM_SECTION_COUNT = 12_288
 
 
-def workspace_rust_version(manifest: Path, toml_module=tomllib) -> str:
-    if toml_module is not None:
-        with manifest.open("rb") as source:
-            return toml_module.load(source)["workspace"]["package"]["rust-version"]
-
-    # The scorecard needs one scalar from one known section. Keep the stock
-    # macOS Python usable without vendoring a TOML package solely for that
-    # lookup; malformed or non-string values still fail loudly.
-    in_workspace_package = False
-    for raw_line in manifest.read_text().splitlines():
-        line = raw_line.strip()
-        if line.startswith("["):
-            in_workspace_package = line == "[workspace.package]"
-            continue
-        if not in_workspace_package or not line.startswith("rust-version"):
-            continue
-        name, separator, raw_value = line.partition("=")
-        value = raw_value.split("#", 1)[0].strip()
-        if (
-            separator
-            and name.strip() == "rust-version"
-            and len(value) >= 2
-            and value[0] == value[-1]
-            and value[0] in "\"'"
-        ):
-            return value[1:-1]
-        break
-    raise RuntimeError(f"{manifest}: [workspace.package] rust-version is missing or invalid")
-
-
-def wild_toolchain() -> str:
-    return workspace_rust_version(WILD_REPO / "Cargo.toml")
+def reference_toolchain() -> str:
+    """Bald's pinned toolchain, which build-reference-linker.sh builds Wild
+    and Mold with."""
+    for line in (ROOT / "rust-toolchain.toml").read_text().splitlines():
+        name, separator, value = line.partition("=")
+        if separator and name.strip() == "channel":
+            return value.strip().strip("\"'")
+    raise RuntimeError("rust-toolchain.toml has no channel")
 
 
 @dataclasses.dataclass(frozen=True)
@@ -975,7 +946,7 @@ def main() -> int:
         "host_controls_start": host_controls(),
         "bald_rustc": subprocess.run(["rustc", "--version", "--verbose"], capture_output=True,
                                      text=True, check=True).stdout.strip(),
-        "wild_rustc": subprocess.run(["rustup", "run", wild_toolchain(), "rustc", "--version", "--verbose"],
+        "wild_rustc": subprocess.run(["rustup", "run", reference_toolchain(), "rustc", "--version", "--verbose"],
                                      capture_output=True, text=True, check=True).stdout.strip(),
         "bald_git": git_identity(ROOT),
         "bald_source_sha256": preparation["bald_source_sha256"],
@@ -984,7 +955,7 @@ def main() -> int:
         "wild_source_sha256": preparation["wild_source_sha256"],
         "wild_sha256": sha256(WILD),
         "mold_compiler": subprocess.run(
-            (["rustup", "run", "stable", "rustc", "-Vv"]
+            (["rustup", "run", reference_toolchain(), "rustc", "-Vv"]
              if (MOLD_REPO / "Cargo.toml").is_file() else ["clang++", "--version"]), capture_output=True,
                                    text=True, check=True).stdout.strip(),
         "mold_git": git_identity(MOLD_REPO),

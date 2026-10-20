@@ -13,7 +13,7 @@ BUILD_JOBS=${BALD_MOLD_BUILD_JOBS:-$(nproc)}
 CC_BIN=${BALD_MOLD_CC:-clang}
 CXX_BIN=${BALD_MOLD_CXX:-clang++}
 PROFDATA=${BALD_MOLD_PROFDATA:-llvm-profdata}
-TOOLCHAIN=${BALD_MOLD_TOOLCHAIN:-stable}
+TOOLCHAIN=${BALD_MOLD_TOOLCHAIN:-$(sed -n 's/^channel = "\(.*\)"$/\1/p' "$(dirname "$0")/../rust-toolchain.toml")}
 GEN_BUILD=$PGO_ROOT/generate
 USE_BUILD=$PGO_ROOT/use
 PROFILE=$PGO_ROOT/mold.profdata
