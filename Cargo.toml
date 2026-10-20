@@ -4,6 +4,8 @@ members = ["crates/*"]
 exclude = ["fuzz", "third-party/rayon", "third-party/rayon-core", "third-party/wasmparser"]
 
 [workspace.package]
+license = "MIT"
+license-file = "LICENSE"
 # Internal packages inherit this; supported libraries override it.
 description = "External use not supported. This will break."
 version = "0.1.0"

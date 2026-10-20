@@ -1,5 +1,7 @@
 [package]
 name = "bald"
+license.workspace = true
+license-file.workspace = true
 description = "A linker for ELF, Mach-O, PE/COFF and WebAssembly, with an embeddable API."
 version.workspace = true
 edition.workspace = true

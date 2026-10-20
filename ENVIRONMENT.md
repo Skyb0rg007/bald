@@ -37,5 +37,7 @@ Test suites read `BALD_MOLD`, `BALD_TEST_CLANG`, `BALD_TEST_LTO_ADAPTER`,
 `BALD_TEST_LTO_LIBRARY`, `BALD_TEST_WASM_METADATA_BACKEND`,
 `BALD_REQUIRE_LLVM_MC` and `BALD_REQUIRE_PE_LTO` to locate or require
 optional tools. `BALD_REFERENCE_LLD` replaces the pinned toolchain's
-`rust-lld` as the reference LLD (see the [README](README.md#development)). `BALD_TEST_CONFIGURED_RUNTIME_CHILD` and
+`rust-lld` as the reference LLD (see the [README](README.md#development)).
+`BALD_REFERENCE_GNU_LD` replaces the host `ld` as the GNU reference in the
+script-layout suites, which follow GNU ld 2.44. `BALD_TEST_CONFIGURED_RUNTIME_CHILD` and
 `BALD_TEST_LARGE_PAGE_BACKOFF_CHILD` mark test subprocesses.

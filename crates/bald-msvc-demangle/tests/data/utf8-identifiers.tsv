@@ -1,0 +1,5 @@
+??4Δ@café@@QEAAAEAU01@$$QEAU01@@Z	public: struct café::Δ& __cdecl café::Δ::operator=(struct café::Δ&&)
+??4Δ@café@@QEAAAEAU01@AEBU01@@Z	public: struct café::Δ& __cdecl café::Δ::operator=(struct café::Δ const &)
+?méthode@Δ@café@@QEAAHH@Z	public: int __cdecl café::Δ::méthode(int)
+?naïve@café@@YAHH@Z	int __cdecl café::naïve(int)
+?関数@名前@@YAHH@Z	int __cdecl 名前::関数(int)

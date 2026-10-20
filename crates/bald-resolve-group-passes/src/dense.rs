@@ -1,0 +1,171 @@
+//! Immutable name lookup plus mutable, dense group-rescan state.
+use bald_input_name::{NameHashKeys, name_confirm};
+use bald_input_types::{GsymMeta, LazySym};
+use bald_resolve_lazy_table::EntryRef;
+use bald_resolve_scan_order::Visit;
+use hashbrown::HashTable;
+use rustc_hash::FxHashSet;
+use std::borrow::Cow;
+
+pub(super) const SEEN: u8 = 1;
+pub(super) const DEFINED: u8 = 2;
+struct State<'link> {
+    name: &'link [u8],
+    hash: u64,
+    flags: u8,
+}
+pub(super) struct DensePasses<'link> {
+    keys: &'link NameHashKeys,
+    lookup: HashTable<usize>,
+    states: Vec<State<'link>>,
+    eager: Vec<(Visit, usize, u8)>,
+    read: usize,
+    changed: FxHashSet<(u32, u32)>,
+    prepared: Vec<Option<super::prepared::Actions>>,
+}
+impl<'link> DensePasses<'link> {
+    pub(super) fn new(
+        keys: &'link NameHashKeys,
+        names: FxHashSet<&'link [u8]>,
+        eager: Vec<(Visit, Cow<'link, [u8]>, u8)>,
+        roots: &[String],
+    ) -> Self {
+        let mut lookup = HashTable::with_capacity(names.len());
+        let mut states = Vec::with_capacity(names.len());
+        for name in names {
+            let hash = name_confirm(keys, name);
+            let id = states.len();
+            states.push(State {
+                name,
+                hash,
+                flags: 0,
+            });
+            lookup.insert_unique(hash, id, |&id| states[id].hash);
+        }
+        let mut result = Self {
+            keys,
+            lookup,
+            states,
+            eager: Vec::new(),
+            read: 0,
+            changed: FxHashSet::default(),
+            prepared: Vec::new(),
+        };
+        for root in roots {
+            if let Some(id) = result.find(name_confirm(keys, root.as_bytes()), root.as_bytes()) {
+                result.states[id].flags |= SEEN;
+            }
+        }
+        // The caller has already sorted the complete original event stream.
+        // Removing irrelevant events here preserves every equal-visit tie.
+        result.eager = eager
+            .into_iter()
+            .filter_map(|(visit, name, kind)| {
+                result
+                    .find(name_confirm(keys, &name), &name)
+                    .map(|id| (visit, id, kind))
+            })
+            .collect();
+        result
+    }
+    pub(super) fn find(&self, hash: u64, name: &[u8]) -> Option<usize> {
+        self.lookup
+            .find(hash, |&id| self.states[id].name == name)
+            .copied()
+    }
+    pub(super) fn allows(&mut self, visit: Visit) -> bool {
+        while let Some(&(at, id, kind)) = self.eager.get(self.read) {
+            if at > visit {
+                break;
+            }
+            let flags = &mut self.states[id].flags;
+            if kind == 2 {
+                *flags |= DEFINED;
+            } else if *flags & (SEEN | DEFINED) == 0 {
+                *flags |= SEEN;
+                self.changed.insert(at.group_pass());
+            }
+            self.read += 1;
+        }
+        let (rank, pass) = visit.group_pass();
+        pass == 0 || self.changed.contains(&(rank, pass - 1))
+    }
+    pub(super) fn extracted(
+        &mut self,
+        visit: Visit,
+        symbols: &[LazySym<'link>],
+        metadata: &[GsymMeta],
+        entries: &[Option<EntryRef<'_>>],
+    ) {
+        let keys = self.keys;
+        let hash = |index: usize, name: &[u8]| {
+            metadata
+                .get(index)
+                .map_or_else(|| name_confirm(keys, name), |meta| meta.c)
+        };
+        for (index, (symbol, entry)) in symbols.iter().zip(entries).enumerate() {
+            if let LazySym::StrongUndef(name) | LazySym::Common(name) = symbol
+                && let Some(id) = self.find(hash(index, name), name)
+            {
+                let flags = &mut self.states[id].flags;
+                if *flags & DEFINED == 0
+                    && (matches!(symbol, LazySym::Common(_))
+                        || entry.is_none_or(|entry| entry.state_and_members().0 == 0))
+                    && *flags & SEEN == 0
+                {
+                    *flags |= SEEN;
+                    self.changed.insert(visit.group_pass());
+                }
+            }
+        }
+        for (index, symbol) in symbols.iter().enumerate() {
+            if let LazySym::Def(name) | LazySym::StrongDef(name) = symbol
+                && let Some(id) = self.find(hash(index, name), name)
+            {
+                self.states[id].flags |= DEFINED;
+            }
+        }
+    }
+
+    pub(super) fn prepare<T: bald_resolve_extract_types::ExtractionInput<'link>>(
+        &mut self,
+        files: &[T],
+    ) {
+        self.prepared = super::prepared::collect(files, self.keys, self);
+    }
+
+    pub(super) fn extracted_member(
+        &mut self,
+        member: usize,
+        visit: Visit,
+        symbols: &[LazySym<'link>],
+        metadata: &[GsymMeta],
+        entries: &[Option<EntryRef<'_>>],
+    ) {
+        let Some(Some(actions)) = self.prepared.get(member) else {
+            self.extracted(visit, symbols, metadata, entries);
+            return;
+        };
+        let mut grew = false;
+        for &(id, symbol, common) in &actions.references {
+            if let Some(entry) = entries.get(symbol) {
+                let flags = &mut self.states[id].flags;
+                if *flags & (DEFINED | SEEN) == 0
+                    && (common || entry.is_none_or(|entry| entry.state_and_members().0 == 0))
+                {
+                    *flags |= SEEN;
+                    grew = true;
+                }
+            }
+        }
+        if grew {
+            self.changed.insert(visit.group_pass());
+        }
+        for &id in &actions.definitions {
+            self.states[id].flags |= DEFINED;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

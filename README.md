@@ -3,6 +3,11 @@
 Bald is a linker for ELF, Mach-O, PE/COFF, and WebAssembly, with parallel
 linking and incremental relink support.
 
+## License
+
+Bald's original code is licensed under [MIT](LICENSE). Vendored dependencies
+retain their own licenses and notices.
+
 ## Supported formats
 
 | Format | Targets | Outputs |

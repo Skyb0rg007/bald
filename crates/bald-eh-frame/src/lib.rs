@@ -439,8 +439,7 @@ fn collect_parallel<'link>(
         frags,
         size,
         fde_count,
-        base: 0,
-        unsorted: Vec::new(),
+        ..EhFrames::default()
     };
     if !eh.frags.is_empty() {
         eh.size += 4; // null terminator record

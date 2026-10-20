@@ -1,0 +1,92 @@
+use super::*;
+use crate::GroupPasses;
+use bald_input_name::NameHashContext;
+use bald_resolve_extract_types::{ExtractionInput, ExtractionView};
+use bald_resolve_scan_order::ScanOrder;
+
+struct Input(&'static str);
+impl ExtractionInput<'static> for Input {
+    fn extraction_view(&self) -> ExtractionView<'_, 'static> {
+        ExtractionView::Summary {
+            name: self.0,
+            data: &[],
+            syms: &[],
+            meta: &[],
+            lazy: true,
+        }
+    }
+    fn archive_name_len(&self) -> u32 {
+        3
+    }
+    fn rank(&self) -> u32 {
+        2
+    }
+}
+
+#[test]
+fn dense_flags_and_pass_growth_match_the_original_tracker() {
+    let context = NameHashContext::default();
+    let keys = context.keys();
+    let names: [&[u8]; 3] = [b"a", b"b", b"c"];
+    let order = ScanOrder::new(&[Input("one(a)"), Input("two(b)")]);
+    for root in [None, Some("a"), Some("c")] {
+        let roots: Vec<_> = root.into_iter().map(str::to_owned).collect();
+        let eager = vec![(order.read(0), Cow::Borrowed(names[0]), 2)];
+        let mut original = GroupPasses {
+            eager: eager.clone(),
+            ..Default::default()
+        };
+        original.seen.extend(
+            roots
+                .iter()
+                .map(|root| Cow::Owned(root.as_bytes().to_vec())),
+        );
+        let mut dense = DensePasses::new(keys, names.into_iter().collect(), eager, &roots);
+        let mut visit = order.read(0);
+        for index in 0..80 {
+            visit = order.next_visit(index % 2, visit);
+            assert_eq!(original.allows(visit), dense.allows(visit));
+            let name = names[index % names.len()];
+            let symbols = match index % 4 {
+                0 => vec![LazySym::StrongUndef(name), LazySym::StrongDef(name)],
+                1 => vec![LazySym::Common(name)],
+                2 => vec![
+                    LazySym::WeakUndef(name),
+                    LazySym::Def(names[(index + 1) % 3]),
+                ],
+                _ => vec![LazySym::StrongUndef(name)],
+            };
+            let entries = vec![None; symbols.len()];
+            original.extracted(visit, &symbols, &entries);
+            dense.extracted(visit, &symbols, &[], &entries);
+            assert_eq!(original.changed, dense.changed);
+            for name in names {
+                let id = dense.find(name_confirm(keys, name), name).unwrap();
+                let flags = dense.states[id].flags;
+                assert_eq!(flags & SEEN != 0, original.seen.contains(name));
+                assert_eq!(flags & DEFINED != 0, original.defined.contains(name));
+            }
+        }
+    }
+}
+
+#[test]
+fn lookup_collisions_keep_complete_name_identity_across_growth() {
+    let context = NameHashContext::default();
+    let names: Vec<_> = (0..512).map(|i| format!("name_{i}")).collect();
+    let queries = names.iter().map(|name| name.as_bytes()).collect();
+    let mut dense = DensePasses::new(context.keys(), queries, vec![], &[]);
+    dense.lookup = HashTable::new();
+    for (id, state) in dense.states.iter_mut().enumerate() {
+        state.hash = 7;
+        dense.lookup.insert_unique(7, id, |_| 7);
+    }
+    let mut ids = FxHashSet::default();
+    for name in &names {
+        let id = dense.find(7, name.as_bytes()).unwrap();
+        assert_eq!(dense.states[id].name, name.as_bytes());
+        assert!(ids.insert(id));
+    }
+    assert_eq!(ids.len(), names.len());
+    assert!(dense.find(7, b"absent").is_none());
+}

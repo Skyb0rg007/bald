@@ -415,6 +415,15 @@ pub fn apply_script_order(
             bald_script_sections::Place::Discard => None,
         })
         .collect();
+    // A linker-made section no pattern claims is an orphan, which ld and lld
+    // put at the end of the (first) description of its own name.
+    let mut own_orphans: Vec<&(&'static [u8], u64)> = if relocatable || sc.insert().is_some() {
+        Vec::new()
+    } else {
+        (bald_script_sections::LINKER_MADE.iter())
+            .filter(|&&(name, flags)| sc.place(sc.linker_file(), name, flags).is_none())
+            .collect()
+    };
     for (ci, cmd) in sc.commands.iter().enumerate() {
         let Command::Output(os) = cmd else {
             continue;
@@ -422,6 +431,15 @@ pub fn apply_script_order(
         if sc.dropped(ci) {
             continue;
         }
+        // Only a body with no contents of its own: one with inputs or data
+        // exists anyway, and an absent table must not type or fill it.
+        let own_orphan = own_orphans
+            .iter()
+            .position(|(name, _)| *name == os.name.as_bytes())
+            .map(|at| own_orphans.swap_remove(at))
+            .filter(|_| {
+                !(os.body.iter()).any(|c| matches!(c, SecCommand::Input(_) | SecCommand::Data(_)))
+            });
         let writes_bytes = os.body.iter().any(|c| matches!(c, SecCommand::Data(_)));
         // A body that only moves the location counter reserves space: the
         // kernel's `.orc_lookup` is `{ orc_lookup = .; . += <expr>;
@@ -455,7 +473,7 @@ pub fn apply_script_order(
                 empty_output_type(os.name.as_bytes()),
                 ci,
             ),
-            None if reserves => {
+            None if reserves && own_orphan.is_none() => {
                 let sh_type = if relocatable && os.name.starts_with(".note") {
                     bald_elf_types::SHT_NOTE
                 } else {
@@ -498,10 +516,10 @@ pub fn apply_script_order(
                     })
                     .collect();
                 // ld's output section takes the type of its first input.
-                let Some(&&(first, _)) = claimed.first() else {
+                let Some(&&(first, _)) = claimed.first().or(own_orphan.as_ref()) else {
                     continue;
                 };
-                let flags = claimed.iter().fold(0, |acc, (_, f)| acc | f);
+                let flags = claimed.iter().chain(&own_orphan).fold(0, |acc, (_, f)| acc | f);
                 outsecs.get_script_sec(os.name.as_bytes(), flags, if relocatable && first == b".note.gnu.property" { bald_elf_types::SHT_NOTE } else { linker_made_type(first) }, ci)
             }
         };
@@ -633,6 +651,9 @@ pub fn apply_script_order(
                     }
                 }
             }
+        }
+        if let Some(&(name, _)) = own_orphan {
+            items.push(ScriptItem::Synthetic { name });
         }
         if let Some(&(own, _)) = linker_made.iter().find(|(n, _)| *n == os.name.as_bytes())
             && !bald_layout_script_types::metadata_name(own)

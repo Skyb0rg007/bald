@@ -1,5 +1,7 @@
 [package]
 name = "bald-pe"
+license.workspace = true
+license-file.workspace = true
 description = "An embeddable PE/COFF linker."
 version.workspace = true
 edition.workspace = true

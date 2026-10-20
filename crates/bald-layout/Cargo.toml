@@ -1,5 +1,7 @@
 [package]
 name = "bald-layout"
+license.workspace = true
+license-file.workspace = true
 description.workspace = true
 version.workspace = true
 edition.workspace = true
@@ -36,6 +38,7 @@ bald-layout-dyn-scan = { path = "../bald-layout-dyn-scan" }
 bald-layout-relax = { path = "../bald-layout-relax" }
 bald-layout-types = { path = "../bald-layout-types" }
 bald-layout-retain = { path = "../bald-layout-retain" }
+bald-layout-settle = { path = "../bald-layout-settle" }
 bald-reloc = { path = "../bald-reloc" }
 bald-layout-options = { path = "../bald-layout-options" }
 bald-output-io = { path = "../bald-output-io" }

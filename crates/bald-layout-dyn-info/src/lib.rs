@@ -137,6 +137,7 @@ pub fn build_dyn_info(request: DynInfoRequest<'_>) -> Result<DynamicMetadata> {
             auxiliary: options.auxiliary,
         },
     )?;
+    let displaced = bald_layout_dyn_copies::displaced_commons(&imports.copies, resolution);
     let aliases = aliases::build_copy_aliases(
         &imports.copies,
         aliases::AliasTables {
@@ -151,6 +152,7 @@ pub fn build_dyn_info(request: DynInfoRequest<'_>) -> Result<DynamicMetadata> {
             cache_hashes: symbols.cached_hashes,
             retained_dsos: &retained_dsos,
             dso_name_globals,
+            displaced: &displaced,
         },
     )?;
     let defined = imports
@@ -212,6 +214,7 @@ pub fn build_dyn_info(request: DynInfoRequest<'_>) -> Result<DynamicMetadata> {
     );
     bald_layout_dyn_copies::allocate(
         &mut imports.copies,
+        &displaced,
         &mut copy_aliases,
         dsos,
         resolution,

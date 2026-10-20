@@ -1,0 +1,142 @@
+//! Sizes a layout can only know from its own addresses: `.relr.dyn`'s
+//! encoding and the width of `.eh_frame_hdr`'s search table. Each pass
+//! sizes them from the one before, as lld's address-dependent loop does,
+//! until both fit. A script's ASSERTs are checked against the last.
+
+use anyhow::{Result, bail};
+use bald_elf_types::SHF_ALLOC;
+use bald_input_types::FileRef;
+use bald_layout_merge_types::OutputSectionId;
+use bald_layout_script_types::FragKind;
+use bald_layout_types::Layout;
+use bald_reloc_records::Relocations;
+use bald_resolve_types::Resolution;
+
+/// What a layout pass sizes from the pass before.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct SizeHints {
+    /// `.relr.dyn`'s size, or zero to estimate it.
+    pub relr: u64,
+    /// `.eh_frame_hdr` holds 8-byte (sdata8) pointers.
+    pub wide_eh_frame_hdr: bool,
+}
+
+impl SizeHints {
+    /// A first pass: estimate `.relr.dyn`, narrow `.eh_frame_hdr`.
+    pub const NONE: Self = Self {
+        relr: 0,
+        wide_eh_frame_hdr: false,
+    };
+}
+
+const PASSES: usize = 16;
+
+/// Lay out again with `relayout` until `relr` holds `layout`'s relative
+/// sites and `.eh_frame_hdr` reaches its addresses, keeping the RELR
+/// encoding for output. Growing either can move the other's addresses.
+pub fn settle<'link>(
+    files: &[FileRef<'link>],
+    resolution: &mut Resolution<'link>,
+    mut layout: Layout<'link>,
+    (relr, word): (Option<OutputSectionId>, u64),
+    mut relayout: impl FnMut(&mut Resolution<'link>, SizeHints) -> Result<Layout<'link>>,
+) -> Result<Layout<'link>> {
+    let mut hints = SizeHints::NONE;
+    for _ in 0..PASSES {
+        let mut relr_fits = true;
+        let words = match relr {
+            Some(relr) => {
+                let words = bald_reloc::relr_words(files, resolution, &layout, word)?;
+                let size = layout.sections.outsecs[relr.index()].size;
+                let needed = words.len() as u64 * word;
+                relr_fits = needed <= size;
+                hints.relr = if relr_fits { size } else { needed };
+                Some(words)
+            }
+            None => None,
+        };
+        // Once wide, a table stays wide: the loop cannot oscillate.
+        let wide = hints.wide_eh_frame_hdr || wide_eh_frame_hdr(files, &layout)?;
+        if relr_fits && wide == hints.wide_eh_frame_hdr {
+            // Only the settled image's ASSERTs count.
+            if let Some(message) = &layout.script.assertion_failure {
+                return Err(bald_error::invalid_invocation(format!(
+                    "linker script assertion failed: {message}"
+                )));
+            }
+            layout.relocations.relr = words;
+            return Ok(layout);
+        }
+        hints.wide_eh_frame_hdr = wide;
+        layout = relayout(resolution, hints)?;
+    }
+    bail!(
+        "internal error: .relr.dyn and .eh_frame_hdr sizes did not converge after {PASSES} layouts"
+    )
+}
+
+/// Whether `.eh_frame_hdr` needs lld's sdata8 table: its `.eh_frame`
+/// pointer, or an FDE's address or function, is beyond a signed 32-bit
+/// offset from it. Every one lies in an allocated section, so an image
+/// spanning less than that needs no look at the FDEs.
+pub fn wide_eh_frame_hdr(files: &[FileRef<'_>], layout: &Layout<'_>) -> Result<bool> {
+    let synthetic = &layout.synthetic;
+    let (Some(eh_sec), Some(hdr_sec)) = (synthetic.eh_sec, synthetic.eh_hdr_sec) else {
+        return Ok(false);
+    };
+    let outsecs = &layout.sections.outsecs;
+    let hdr = outsecs[hdr_sec.index()].addr;
+    let fits = |address: u64| i32::try_from(address.wrapping_sub(hdr) as i64).is_ok();
+    let (low, high) = (outsecs.iter())
+        .filter(|section| section.flags & SHF_ALLOC != 0 && section.size != 0)
+        .fold((hdr, hdr), |(low, high), section| {
+            (low.min(section.addr), high.max(section.addr + section.size))
+        });
+    if fits(low) && fits(high.saturating_sub(1)) {
+        return Ok(false);
+    }
+    let eh = &synthetic.eh;
+    let eh_addr = outsecs[eh_sec.index()].addr + eh.base;
+    if !fits(eh_addr.wrapping_sub(4)) {
+        return Ok(true);
+    }
+    let mut sorted = None;
+    for frag in &eh.frags {
+        let FragKind::Fde { .. } = frag.kind else {
+            continue;
+        };
+        if !fits(eh_addr + frag.out_off) {
+            return Ok(true);
+        }
+        let (file, shndx) = (frag.section.file().index(), frag.section.section().index());
+        let obj = &files[file];
+        let relas = if eh.unsorted.binary_search(&frag.section).is_ok() {
+            if sorted.as_ref().is_none_or(|(id, _)| *id != frag.section) {
+                sorted = Some((frag.section, bald_eh_frame::sorted_relas(obj, shndx)?));
+            }
+            Relocations::Full(sorted.as_ref().map_or(&[], |(_, relas)| relas.as_slice()))
+        } else {
+            *obj.relas_for(shndx)?
+        };
+        // The function is pc_begin's target: a section and an offset in it.
+        let at = u64::from(frag.in_off) + 8;
+        let pc = (bald_eh_frame::relas_for_frag(&relas, frag).iter())
+            .find(|rela| rela.r_offset == at)
+            .and_then(|rela| {
+                let symbol = rela.sym() as usize;
+                let section = obj.sym_real_section(symbol)?;
+                let placement = layout.sections.placements[file].get(section.index())?;
+                let output = placement.out_sec.output_section()?;
+                Some(
+                    (outsecs[output.index()].addr + placement.offset)
+                        .wrapping_add(obj.symbols[symbol].st_value)
+                        .wrapping_add_signed(rela.r_addend),
+                )
+            });
+        // An FDE whose function this cannot place is assumed out of reach.
+        if !pc.is_some_and(fits) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
