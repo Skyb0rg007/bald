@@ -6,6 +6,7 @@ use bald_wasm_partial_types::Plan;
 use bald_wasm_reports::reports::{self, Location, MapSymbol};
 use bald_wasm_wrap::wrap::{export_name, output_name};
 use hashbrown::HashMap;
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 
 mod common;
@@ -84,7 +85,9 @@ pub fn emit(
         memory64 || data_end <= 1 << 32,
         "relocatable output data exceeds 4 GiB"
     );
+    let section_offsets = common::section_offsets(opts, &live);
     let patcher = Patcher {
+        section_offsets: &section_offsets,
         replan: opts.replan.as_deref(),
         objects,
         resolution: &resolution,
@@ -246,7 +249,12 @@ pub fn emit(
             }
             .context("export missing symbol")?;
             let value = values[&resolve((oi, si))];
-            if let Some(old) = exports.insert(label, value) {
+            let label = if opts.wrap.is_empty() {
+                Cow::Borrowed(label.as_str())
+            } else {
+                Cow::Owned(export_name(opts, label))
+            };
+            if let Some(old) = exports.insert(label.clone(), value) {
                 ensure!(old == value, "conflicting export {label}");
             }
         }
@@ -255,7 +263,7 @@ pub fn emit(
         p.clear();
         uint(&mut p, exports.len() as u32);
         for (label, index) in exports {
-            name(&mut p, label);
+            name(&mut p, &label);
             p.push(0);
             uint(&mut p, index);
         }
@@ -381,25 +389,8 @@ pub fn emit(
             rels.extend(relocs);
         }
     }
-    let mut section_bases = HashMap::new();
-    for &(oi, object) in &live {
-        for (si, s) in object.symbols.iter().enumerate() {
-            if s.kind == 3
-                && let Some(&id) = symbol_ids.get(&(oi, si))
-                && let Some(&(_, base)) = custom_bases.get(&(oi, s.index as usize))
-            {
-                section_bases.insert(id, base as i64);
-            }
-        }
-    }
     let mut slot_ids = vec![];
-    for (label, mut payload, mut relocs) in customs {
-        for r in relocs.iter_mut().filter(|r| r.kind == 9) {
-            r.addend += section_bases.get(&r.index).copied().unwrap_or(0);
-            // DWARF readers use the stored offset, as wasm-ld writes it.
-            let field = &mut payload[r.offset..r.offset + r.width()];
-            r.write_value(field, u64::from(r.addend as u32))?;
-        }
+    for (label, payload, relocs) in customs {
         let index = out.custom(label, &payload);
         slot_ids.push(index);
         if !relocs.is_empty() {

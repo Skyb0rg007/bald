@@ -288,7 +288,7 @@ pub fn prepare<'ctx, 'a>(mut input: Image<'ctx, 'a>) -> Result<(Image<'ctx, 'a>,
     for &(oi, gi) in live_globals {
         for reference in &objects[oi].global_refs[gi] {
             if reference.kind == 0 {
-                let si = objects[oi].initializer_symbol(reference)?;
+                let si = objects[oi].global_symbol(gi, reference)?;
                 let value = values[&resolve((oi, si))];
                 if tabled.insert(value) {
                     table_functions.push(value);

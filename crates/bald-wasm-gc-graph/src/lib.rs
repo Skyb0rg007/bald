@@ -66,15 +66,19 @@ pub fn compute(
             (&object.defined_globals, p.global),
         ] {
             for (i, chunk) in chunks.iter().enumerate() {
-                for relocation in object.relocs(chunk).iter().filter(|r| r.kind != 6) {
+                for relocation in object
+                    .relocs(chunk)
+                    .iter()
+                    .filter(|r| !matches!(r.kind, 6 | 9))
+                {
                     chunk_refs[base + i].push(resolve((o, relocation.index())));
                 }
             }
         }
         for (i, refs) in object.global_refs.iter().enumerate() {
             let mut first = Vec::new();
-            for r in refs.iter().filter(|r| r.kind != 6) {
-                match object.initializer_symbol(r) {
+            for r in refs.iter().filter(|r| !matches!(r.kind, 6 | 9)) {
+                match object.global_symbol(i, r) {
                     Ok(s) => first.push(resolve((o, s))),
                     Err(_) => invalid[p.global + i] = true,
                 }

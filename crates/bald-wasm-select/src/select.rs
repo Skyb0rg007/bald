@@ -515,6 +515,7 @@ pub fn recover_signature_mismatches<'a>(
         }
         let other = &objects[target.0].symbols[target.1];
         ensure!(s.kind == other.kind, "symbol kind mismatch for {}", s.name);
+        bald_wasm_resolution::link::check_data_tls(objects, (i, si), target)?;
         if s.kind == 0 && !same_function_type(objects, (i, si), target)? {
             // --wrap renames the wrapped definition, whose body its __real_
             // alias keeps, after the wrapper; its signature can differ.

@@ -125,6 +125,8 @@ pub struct Final<'a, 'b> {
     pub symbols: &'a [Ref],
     pub values: &'a values::SymbolValues,
     pub functions: &'a [(usize, usize)],
+    pub globals: &'a [(usize, usize)],
+    pub synthetic_globals: usize,
     pub data: &'a [(usize, usize)],
     pub passive_data: &'a [(usize, usize)],
     pub data_addrs: &'a bald_ragged_table::RaggedTable<Option<u64>>,
@@ -151,6 +153,7 @@ impl Final<'_, '_> {
         let mut sections = HashMap::new();
         let mut custom_sections = BTreeMap::new();
         let mut data_offsets = Vec::new();
+        let mut global_fields = Vec::new();
         let mut index = 0u32;
         while !reader.done() {
             let id = reader.byte()?;
@@ -164,6 +167,23 @@ impl Final<'_, '_> {
                 }
             } else {
                 sections.insert(id, index);
+            }
+            if id == 6
+                && self
+                    .globals
+                    .iter()
+                    .any(|&(oi, gi)| !self.objects[oi].defined_globals[gi].relocs.is_empty())
+            {
+                for gi in 0..body.u32()? as usize {
+                    bald_wasm_value_types::read_global(&mut body)?;
+                    let start = body.pos;
+                    let refs = bald_wasm_const_expr::global::read(&mut body)?;
+                    if gi >= self.synthetic_globals
+                        && gi - self.synthetic_globals < self.globals.len()
+                    {
+                        global_fields.push((start, refs));
+                    }
+                }
             }
             if id == 11 {
                 for _ in 0..body.u32()? {
@@ -459,6 +479,9 @@ impl Final<'_, '_> {
                         .iter()
                         .find(|c| c.section == input_section)
                         .context("missing relocation section")?;
+                    if !self.custom_offsets.contains_key(&(oi, input_section)) {
+                        return Ok(());
+                    }
                     new.index = section_symbols
                         .get(input.name.as_str())
                         .copied()
@@ -498,7 +521,7 @@ impl Final<'_, '_> {
                         new.addend =
                             (i128::from(address) - i128::from(self.values[&target])).try_into()?;
                     }
-                    if matches!(rel.kind, 8 | 22) && !s.undefined() {
+                    if matches!(rel.kind, 8 | 22) && !s.undefined() && rel.addend >= 0 {
                         let ci = s.index as usize - self.objects[target.0].imports.len();
                         if let Some(location) = self.code_offsets.get((target.0, ci)) {
                             // Relocation addends are signed, including references
@@ -525,6 +548,29 @@ impl Final<'_, '_> {
                     "CODE",
                     location.address(rel.offset.try_into()?)?.try_into()?,
                 )?;
+            }
+        }
+        for (&(oi, gi), (base, output_refs)) in self.globals.iter().zip(global_fields) {
+            let object = &self.objects[oi];
+            let input_refs = &object.global_refs[gi];
+            ensure!(
+                input_refs.len() == output_refs.len(),
+                "global initializer operands changed"
+            );
+            for rel in object.relocs(&object.defined_globals[gi]) {
+                let shift: isize = input_refs
+                    .iter()
+                    .zip(&output_refs)
+                    .filter(|(input, _)| input.end <= rel.offset)
+                    .map(|(input, output)| {
+                        (output.end - output.start) as isize - (input.end - input.start) as isize
+                    })
+                    .sum();
+                let offset = rel
+                    .offset
+                    .checked_add_signed(shift)
+                    .context("global relocation offset overflow")?;
+                add(oi, &rel, sections[&6], "GLOBAL", base + offset)?;
             }
         }
         for &(oi, di) in self.data {

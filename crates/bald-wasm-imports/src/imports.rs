@@ -328,6 +328,12 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
             let library = &libraries[index];
             let export = &library.exports[s.name];
             ensure!(
+                s.kind != 1 || (s.flags ^ export.flags) & 0x100 == 0,
+                "TLS attribute mismatch for {} in {}",
+                s.name,
+                library.name
+            );
+            ensure!(
                 export.flags & 0x100 == 0
                     || (opts.shared_memory && s.kind == 1 && s.flags & 0x100 != 0),
                 "dynamic TLS import {} requires a TLS declaration and --shared-memory",

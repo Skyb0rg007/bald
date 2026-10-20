@@ -11,6 +11,15 @@ pub fn resolve(objects: &[Object], defs: &Definitions<'_>, r: Ref) -> Ref {
         defs.get(s.name).copied().unwrap_or(r)
     }
 }
+pub fn check_data_tls(objects: &[Object<'_>], a: Ref, b: Ref) -> Result<()> {
+    let (a, b) = (&objects[a.0].symbols[a.1], &objects[b.0].symbols[b.1]);
+    ensure!(
+        a.kind != 1 || (a.flags ^ b.flags) & 0x100 == 0,
+        "TLS attribute mismatch for {}",
+        a.name
+    );
+    Ok(())
+}
 pub fn function_type_index(objects: &[Object<'_>], r: Ref) -> Result<u32> {
     let o = &objects[r.0];
     let s = &o.symbols[r.1];

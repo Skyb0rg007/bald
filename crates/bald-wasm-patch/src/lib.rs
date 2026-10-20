@@ -152,14 +152,16 @@ impl<R: Fn((usize, usize)) -> (usize, usize), S: Fn(u64) -> bool> Patcher<'_, '_
                     .index
                     .checked_sub(obj.imports.len() as u32)
                     .and_then(|ci| code_offsets.get((target.0, ci as usize)))
-                    .map(|location| location.address(r.addend))
+                    .map(|location| location.relocation_address(r.addend))
                     .transpose()?
             } else if r.kind == 9 {
-                Some(u64::from(
-                    *custom_offsets
-                        .get(&(oi, objects[oi].symbols[r.index()].index as usize))
-                        .context("relocation to missing custom section")?,
-                ))
+                let offset =
+                    custom_offsets.get(&(oi, objects[oi].symbols[r.index()].index as usize));
+                ensure!(
+                    debug || offset.is_some(),
+                    "relocation to missing custom section"
+                );
+                offset.map(|&offset| u64::from(offset))
             } else {
                 values
                     .get(&target.expect("symbol relocation target"))

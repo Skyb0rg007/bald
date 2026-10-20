@@ -134,7 +134,19 @@ pub fn retain(uses: Uses<'_, '_>) -> anyhow::Result<()> {
         if let Some(ty) = bald_wasm_value_types::concrete(object.global_types[gi]) {
             add(&mut new, &mut order, type_maps[oi][ty as usize]);
         }
+        object
+            .relocs(&object.defined_globals[gi])
+            .each_of_kind(6, |index| {
+                add(&mut new, &mut order, type_maps[oi][index as usize]);
+            });
         for reference in object.global_refs[gi].iter().filter(|r| r.kind == 6) {
+            if object
+                .relocs(&object.defined_globals[gi])
+                .iter()
+                .any(|r| r.offset == reference.start)
+            {
+                continue;
+            }
             add(
                 &mut new,
                 &mut order,

@@ -15,7 +15,7 @@ fn push_relocs(queue: &mut Vec<(usize, usize)>, object: &Object<'_>, oi: usize, 
         object
             .relocs(chunk)
             .iter()
-            .filter(|r| r.kind != 6)
+            .filter(|r| !matches!(r.kind, 6 | 9))
             .map(|r| (oi, r.index())),
     );
 }
@@ -207,7 +207,7 @@ pub fn walk<'ctx, 'a>(prepared: Prepared<'ctx, 'a>) -> Result<Live<'a>> {
                 live_globals.insert((i, gi));
                 for reference in &o.global_refs[gi] {
                     if reference.kind != 6 {
-                        queue.push((i, o.initializer_symbol(reference)?));
+                        queue.push((i, o.global_symbol(gi, reference)?));
                     }
                 }
                 push_relocs(&mut queue, o, i, global);
@@ -399,7 +399,7 @@ pub fn walk<'ctx, 'a>(prepared: Prepared<'ctx, 'a>) -> Result<Live<'a>> {
                         }
                         for reference in &o.global_refs[gi] {
                             if reference.kind != 6 {
-                                queue.push((r.0, o.initializer_symbol(reference)?));
+                                queue.push((r.0, o.global_symbol(gi, reference)?));
                             }
                         }
                         &o.defined_globals[gi]

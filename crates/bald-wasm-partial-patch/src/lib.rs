@@ -21,6 +21,7 @@ pub struct Patcher<'view, 'a> {
     /// its offset within its output segment.
     pub segment_addresses: &'view IndexedValues<u64>,
     pub segment_offsets: &'view IndexedValues<usize>,
+    pub section_offsets: &'view HashMap<Ref, u64>,
 }
 impl Patcher<'_, '_> {
     pub fn patch(
@@ -108,6 +109,16 @@ impl Patcher<'_, '_> {
             }
             let value = match rel.kind {
                 6 => Some(u64::from(type_maps[oi][rel.index()])),
+                9 => {
+                    let target = r.unwrap();
+                    let section = objects[target.0].symbols[target.1].index as usize;
+                    rel.addend += *self
+                        .section_offsets
+                        .get(&(target.0, section))
+                        .context("missing partial section offset")?
+                        as i64;
+                    Some(u64::from(rel.addend as u32))
+                }
                 7 | 13 => Some(u64::from(
                     *got.get(&r.unwrap())
                         .or_else(|| values.get(&r.unwrap()))

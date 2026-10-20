@@ -13,7 +13,7 @@ impl Patcher<'_, '_> {
         edits: &[(Reloc, usize)],
     ) -> [u8; 16] {
         let mut key = Key::default();
-        key.bytes(b"wasm-partial-transform-v2");
+        key.bytes(b"wasm-partial-transform-v3");
         key.bytes(chunk.bytes);
         key.word(u64::from(debug));
         for (rel, width) in edits {
@@ -36,6 +36,10 @@ impl Patcher<'_, '_> {
                 continue;
             }
             match rel.kind {
+                9 => {
+                    let section = self.objects[target.0].symbols[target.1].index as usize;
+                    key.optional(self.section_offsets.get(&(target.0, section)).copied());
+                }
                 7 | 13 => key.optional(
                     self.got
                         .get(&target)

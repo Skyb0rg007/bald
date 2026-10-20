@@ -19,5 +19,8 @@ anyhow.workspace = true
 hashbrown.workspace = true
 bald-ragged-table = { path = "../bald-ragged-table" }
 
+bald-wasm-value-types = { path = "../bald-wasm-value-types" }
+bald-wasm-const-expr = { path = "../bald-wasm-const-expr" }
+
 [lints]
 workspace = true

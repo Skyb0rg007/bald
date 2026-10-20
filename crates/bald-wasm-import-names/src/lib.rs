@@ -7,12 +7,12 @@ use bald_wasm_object::object::{Import, Object};
 use bald_wasm_resolution::link::{same_function_type, signature_mismatch};
 use hashbrown::{HashMap, HashSet};
 
-/// Kind, import module, explicit import name and first referring input.
-pub type ImportNames<'a> = HashMap<&'a str, (u8, &'a str, Option<&'a str>, usize)>;
+/// Kind, TLS attribute, import module, explicit name and first referring input.
+pub type ImportNames<'a> = HashMap<&'a str, (u8, bool, &'a str, Option<&'a str>, usize)>;
 
 /// An explicit import spelling applies to every declaration of its symbol.
 pub fn spelling<'a>(names: &ImportNames<'a>, symbol: &str, import: &Import<'a>) -> Import<'a> {
-    let Some(&(_, module, name, _)) = names.get(symbol) else {
+    let Some(&(_, _, module, name, _)) = names.get(symbol) else {
         return import.clone();
     };
     Import {
@@ -46,11 +46,13 @@ pub fn import_names<'a>(
             let import = imports.get(s.index as usize);
             let import_module = import.map_or("", |i| i.module);
             let name = import.filter(|_| s.flags & 0x40 != 0).map(|i| i.name);
-            let (kind, module, first_name, first) =
+            let tls = s.kind == 1 && s.flags & 0x100 != 0;
+            let (kind, first_tls, module, first_name, first) =
                 names
                     .entry(s.name)
-                    .or_insert((s.kind, import_module, name, oi));
+                    .or_insert((s.kind, tls, import_module, name, oi));
             ensure!(*kind == s.kind, "symbol kind mismatch for {}", s.name);
+            ensure!(*first_tls == tls, "TLS attribute mismatch for {}", s.name);
             if let Some(name) = name {
                 let existing = *first_name.get_or_insert(name);
                 ensure!(
@@ -115,7 +117,7 @@ pub fn initializer_functions(
 ) {
     for &(oi, gi) in globals {
         for reference in objects[oi].global_refs[gi].iter().filter(|r| r.kind == 0) {
-            if let Ok(si) = objects[oi].initializer_symbol(reference) {
+            if let Ok(si) = objects[oi].global_symbol(gi, reference) {
                 functions.insert(resolve((oi, si)));
             }
         }

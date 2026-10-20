@@ -37,7 +37,7 @@ pub fn key(
     policy: &[u8],
 ) -> [u8; 16] {
     let mut key = Key::default();
-    key.bytes(b"wasm-gc-closure-v2");
+    key.bytes(b"wasm-gc-closure-v3");
     key.bytes(policy);
     key.bytes(&serde_json::to_vec(active).unwrap());
     key.bytes(&serde_json::to_vec(&seeds.code.iter().collect::<Vec<_>>()).unwrap());
@@ -72,10 +72,17 @@ pub fn key(
             key.word(symbol as u64);
         }
         key.word(object.global_refs.len() as u64);
-        for references in &object.global_refs {
+        for (gi, references) in object.global_refs.iter().enumerate() {
+            let relocated = object
+                .defined_globals
+                .get(gi)
+                .is_some_and(|c| !c.relocs.is_empty());
             for reference in references.iter().filter(|r| r.kind != 6) {
-                // Initializer lookup uses kind/index; encoded positions and
-                // type-only operands do not introduce reachability edges.
+                // Matching an explicit relocation consumes the operand position.
+                // Purely implicit initializers depend only on kind/index.
+                if relocated {
+                    key.word(reference.start as u64);
+                }
                 key.word(u64::from(reference.kind));
                 key.word(u64::from(reference.index));
             }
@@ -99,9 +106,16 @@ pub fn key(
                 key.word(u64::from(chunk.discarded));
                 key.word(u64::from(chunk.retain));
                 // Preserve edge order and duplicates for sparse/PIC discovery.
-                // Type relocations are not edges; all other kinds enqueue the
-                // same symbol regardless of byte offset, addend or encoding.
-                for relocation in object.relocs(chunk).iter().filter(|r| r.kind != 6) {
+                // Type and section offsets are not runtime edges. Only global
+                // initializer binding additionally consumes relocation positions.
+                for relocation in object
+                    .relocs(chunk)
+                    .iter()
+                    .filter(|r| !matches!(r.kind, 6 | 9))
+                {
+                    if std::ptr::eq(chunks, &object.defined_globals) {
+                        key.word(relocation.offset as u64);
+                    }
                     key.word(u64::from(relocation.index));
                 }
                 key.word(u64::MAX);

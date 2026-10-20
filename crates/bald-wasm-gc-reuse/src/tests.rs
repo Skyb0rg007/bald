@@ -99,7 +99,7 @@ fn geometry_payload_and_unconsumed_runtime_positions_are_not_graph_dependencies(
 #[test]
 fn relocation_positions_addends_and_non_type_encoding_changes_preserve_edges() {
     let original = proof(&fixture());
-    for kind in (0..28).filter(|&k| k != 6) {
+    for kind in (0..28).filter(|&k| !matches!(k, 6 | 9)) {
         let mut object = fixture();
         object.relocations = Wide::finish(vec![
             Reloc {
@@ -198,4 +198,34 @@ fn root_classification_discard_policy_and_initializer_bindings_remain_proved() {
         }
         assert_ne!(original, proof(&object), "change={change}");
     }
+}
+
+#[test]
+fn global_relocation_matching_and_section_only_edges_invalidate() {
+    let mut object = fixture();
+    let mut global = Chunk::new(&[0; 32], 0);
+    global.relocs = 0..1;
+    object.defined_globals.push(global);
+    let records = |offset, kind| {
+        Wide::finish(vec![
+            Reloc {
+                kind,
+                index: 0,
+                offset,
+                addend: 0,
+            },
+            Reloc {
+                kind: 6,
+                index: 99,
+                offset: 8,
+                addend: 0,
+            },
+        ])
+    };
+    object.relocations = records(1, 7);
+    let original = proof(&object);
+    object.relocations = records(2, 7);
+    assert_ne!(original, proof(&object));
+    object.relocations = records(1, 9);
+    assert_ne!(original, proof(&object));
 }

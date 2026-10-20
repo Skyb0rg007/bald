@@ -69,7 +69,7 @@ impl Reloc {
     /// Partial links retain these input fields while remapping their relocation
     /// records. A localized patch must copy their current bytes too.
     pub fn preserves_partial_field(&self) -> bool {
-        matches!(self.kind, 1 | 2 | 8 | 9 | 12 | 18 | 19 | 22 | 24)
+        matches!(self.kind, 1 | 2 | 8 | 12 | 18 | 19 | 22 | 24)
     }
 
     #[inline]
@@ -296,9 +296,11 @@ impl<'a> Object<'a> {
                         }
                     }
                 }
-                for reference in self.global_refs.iter().flatten().filter(|r| r.kind == 0) {
-                    if let Ok(si) = self.initializer_symbol(reference) {
-                        marks[si] = true;
+                for (gi, refs) in self.global_refs.iter().enumerate() {
+                    for reference in refs.iter().filter(|r| r.kind == 0) {
+                        if let Ok(si) = self.global_symbol(gi, reference) {
+                            marks[si] = true;
+                        }
                     }
                 }
                 marks
@@ -306,6 +308,18 @@ impl<'a> Object<'a> {
             .get(symbol)
             .copied()
             .unwrap_or(false)
+    }
+
+    /// Explicit relocations own their operands; input bytes can be placeholders.
+    pub fn global_symbol(&self, global: usize, reference: &GlobalRef) -> Result<usize> {
+        if let Some(rel) = self
+            .relocs(&self.defined_globals[global])
+            .iter()
+            .find(|rel| rel.offset == reference.start && rel.kind != 6)
+        {
+            return Ok(rel.index());
+        }
+        self.initializer_symbol(reference)
     }
 
     pub fn initializer_symbol(&self, reference: &GlobalRef) -> Result<usize> {

@@ -4647,7 +4647,9 @@ counter:
                 out = self.link([main,archive], '--export=result',
                                 *(['-mwasm64'] if width == 64 else []), linker=LLD)
                 self.assertEqual(self.execute(out, 'e.result()'), 42)
-                bad_native = self.dir/'bad-native.o'; bad_native.write_bytes(b'bad native')
+                # Foreign archive members are skipped; use a recognized but
+                # malformed Wasm object to exercise ordered native decoding.
+                bad_native = self.dir/'bad-native.o'; bad_native.write_bytes(b'\0asm\1\0\0\0')
                 bad_bitcode = self.dir/'bad-bitcode.o'; bad_bitcode.write_bytes(b'BC\xc0\xdeinvalid')
                 bad_archive = self.dir/'parallel-bad.a'
                 bad_archive.unlink(missing_ok=True)

@@ -17,7 +17,7 @@ impl<R: Fn((usize, usize)) -> (usize, usize), S: Fn(u64) -> bool> Patcher<'_, '_
         // Reserve the common header and binding facts without small-buffer
         // growth, preserving the established allocation policy.
         let mut key = Key::with_capacity(192);
-        key.bytes(b"wasm-relocation-transform-v6");
+        key.bytes(b"wasm-relocation-transform-v7");
         key.bytes(input);
         key.optional(tombstone);
         key.word(chunk.relocs.len() as u64);
@@ -103,7 +103,7 @@ impl<R: Fn((usize, usize)) -> (usize, usize), S: Fn(u64) -> bool> Patcher<'_, '_
                     .checked_sub(object.imports.len())
                     .filter(|_| symbol.kind == 0 && !symbol.undefined())
                     .and_then(|ci| code.get((target.0, ci)))
-                    .and_then(|location| location.address(relocation.addend).ok());
+                    .and_then(|location| location.relocation_address(relocation.addend).ok());
                 key.optional(address);
             }
             if relocation.kind == 9 {

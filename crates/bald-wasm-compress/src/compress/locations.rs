@@ -13,6 +13,14 @@ pub struct View<'a> {
     removed: &'a [(usize, i64)],
 }
 impl View<'_> {
+    /// Relocation values wrap below zero; byte coordinates remain checked.
+    pub fn relocation_address(&self, addend: i64) -> anyhow::Result<u64> {
+        if addend < 0 {
+            Ok(u64::from(self.start).wrapping_add_signed(addend))
+        } else {
+            self.address(addend)
+        }
+    }
     pub fn address(&self, addend: i64) -> anyhow::Result<u64> {
         super::address(self.start, self.removed, addend)
     }

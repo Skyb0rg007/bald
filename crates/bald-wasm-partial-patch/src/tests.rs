@@ -18,6 +18,7 @@ struct Fixture {
     code: HashMap<(usize, usize), Location>,
     addresses: IndexedValues<u64>,
     offsets: IndexedValues<usize>,
+    sections: HashMap<(usize, usize), u64>,
     relocation: Reloc,
     place: u64,
     debug: bool,
@@ -53,6 +54,7 @@ impl Fixture {
             code: HashMap::new(),
             addresses: IndexedValues::from_entries([1], [((0, 0), 64)]),
             offsets: IndexedValues::from_entries([1], [((0, 0), 16)]),
+            sections: HashMap::from([((0, 0), 0), ((0, 1), 0)]),
             relocation: Reloc {
                 kind,
                 offset: 1,
@@ -79,6 +81,7 @@ impl Fixture {
         let mut chunk = Chunk::new(&bytes, 0);
         chunk.relocs = 0..1;
         let patcher = Patcher {
+            section_offsets: &self.sections,
             replan: None,
             objects: &self.objects,
             resolution: &self.resolution,
@@ -113,7 +116,7 @@ fn equal_proofs_preserve_results_or_current_failures_for_every_form() {
         let mut base = Fixture::new(kind);
         let (key, result) = base.evaluate();
         assert!(result.is_ok(), "kind={kind}: {result:?}");
-        for change in 0..20 {
+        for change in 0..22 {
             let mut edited = Fixture::new(kind);
             match change {
                 0 => {
@@ -172,6 +175,12 @@ fn equal_proofs_preserve_results_or_current_failures_for_every_form() {
                 }
                 18 => {
                     edited.objects[0].symbols[0].kind = 0;
+                }
+                20 => {
+                    edited.sections.insert((0, 0), 128);
+                }
+                21 => {
+                    edited.sections.clear();
                 }
                 _ => {
                     edited.objects[0].symbols[0].offset = 5;

@@ -39,3 +39,34 @@ pub(super) fn sizes<'a>(
     }
     Some(sizes)
 }
+
+/// Custom relocation fields retain their width in -r output. Their input
+/// lengths therefore determine concatenation offsets before patching begins.
+pub(super) fn section_offsets(
+    opts: &bald_wasm_options::Options,
+    live: &[(usize, &Object<'_>)],
+) -> HashMap<Ref, u64> {
+    let mut sizes = HashMap::new();
+    let mut offsets = HashMap::new();
+    for &(oi, object) in live {
+        if object.custom.is_empty() {
+            continue;
+        }
+        let comdats = custom_comdats(object);
+        for custom in &object.custom {
+            if custom.chunk.discarded || !opts.keep_custom(&custom.name) {
+                continue;
+            }
+            let key = (
+                custom.name.as_str(),
+                comdats
+                    .contains(&custom.section)
+                    .then_some((oi, custom.section)),
+            );
+            let size = sizes.entry(key).or_insert(0);
+            offsets.insert((oi, custom.section), *size);
+            *size += custom.chunk.bytes.len() as u64;
+        }
+    }
+    offsets
+}

@@ -52,7 +52,7 @@ impl<'a> Tables<'a> {
                 continue;
             }
             let mut import = o.tables[s.index as usize].clone();
-            if let Some(&(_, module, name, _)) = names.and_then(|names| names.get(s.name)) {
+            if let Some(&(_, _, module, name, _)) = names.and_then(|names| names.get(s.name)) {
                 import.module = module;
                 import.name = name.unwrap_or(import.name);
             }

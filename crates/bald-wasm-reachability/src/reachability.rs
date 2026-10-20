@@ -114,7 +114,11 @@ impl Graph<'_, '_> {
                 for (di, name) in object.data_names.iter().enumerate() {
                     let chunk = &object.data[di];
                     if name == section && !chunk.discarded && self.data.mark((oi, di)) {
-                        for rel in object.relocs(chunk).iter().filter(|r| r.kind != 6) {
+                        for rel in object
+                            .relocs(chunk)
+                            .iter()
+                            .filter(|r| !matches!(r.kind, 6 | 9))
+                        {
                             self.enqueue((oi, rel.index()), found);
                         }
                     }
@@ -146,7 +150,7 @@ impl Graph<'_, '_> {
                 }
                 for reference in &o.global_refs[index] {
                     if reference.kind != 6 {
-                        self.enqueue((r.0, o.initializer_symbol(reference).ok()?), found);
+                        self.enqueue((r.0, o.global_symbol(index, reference).ok()?), found);
                     }
                 }
                 &o.defined_globals[index]
@@ -159,7 +163,7 @@ impl Graph<'_, '_> {
             5 => return Some(()),
             _ => return None,
         };
-        for rel in o.relocs(chunk).iter().filter(|r| r.kind != 6) {
+        for rel in o.relocs(chunk).iter().filter(|r| !matches!(r.kind, 6 | 9)) {
             self.enqueue((r.0, rel.index()), found);
         }
         Some(())

@@ -107,6 +107,7 @@ pub fn plan<'view, 'a>(
                 continue;
             }
             ensure!(s.kind == other.kind, "symbol kind mismatch for {}", s.name);
+            bald_wasm_resolution::link::check_data_tls(objects, (oi, si), r)?;
             let compatible = match s.kind {
                 0 => {
                     bald_wasm_resolution::link::same_function_type(objects, (oi, si), r)?
