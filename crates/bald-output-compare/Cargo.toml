@@ -7,6 +7,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-output-compare-policy = { path = "../bald-output-compare-policy" }
 anyhow.workspace = true
 rayon.workspace = true
 bald-elf-types = { path = "../bald-elf-types" }

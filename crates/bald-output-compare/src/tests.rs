@@ -60,3 +60,37 @@ fn exact_unchanged_bytes_do_not_dirty_the_mapping() {
     assert_eq!(&map[..], expected);
     assert_ne!(file.metadata().unwrap().modified().unwrap(), old);
 }
+
+#[test]
+fn metadata_budget_keeps_full_canonical_render_and_transactional_errors() {
+    use super::scratch::{METADATA_LIMIT, update_bounded};
+    for len in [LIMIT + 1, METADATA_LIMIT, METADATA_LIMIT + 1] {
+        let mut output = vec![0xa5; len];
+        let before = output.clone();
+        let handled = update_bounded(&mut output, METADATA_LIMIT, |bytes| {
+            bytes.fill(0);
+            bytes[len - 1] = 0x37;
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(handled, len <= METADATA_LIMIT);
+        if !handled {
+            assert_eq!(output, before);
+            continue;
+        }
+        assert!(output[..len - 1].iter().all(|b| *b == 0));
+        assert_eq!(output[len - 1], 0x37);
+        let before = output.clone();
+        assert!(
+            update_bounded(&mut output, METADATA_LIMIT, |bytes| {
+                bytes.fill(0x19);
+                anyhow::bail!("canonical relocation rejected")
+            })
+            .is_err()
+        );
+        assert_eq!(output, before);
+        assert!(!update(&mut output, |_| panic!("ordinary bound grew")).unwrap());
+    }
+    let mut output = vec![0x71; METADATA_LIMIT + 1];
+    assert!(!update_bounded(&mut output, usize::MAX, |_| panic!("hard cap grew")).unwrap());
+}
