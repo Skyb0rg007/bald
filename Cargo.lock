@@ -9871,6 +9871,7 @@ version = "0.1.0"
 dependencies = [
  "bald-pool-topology",
  "bald-rayon",
+ "bald-resolve-scan-order",
 ]
 
 [[package]]

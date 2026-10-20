@@ -6,6 +6,8 @@
 
 const NONE: usize = usize::MAX;
 
+pub mod scan;
+
 struct Node {
     position: usize,
     next: usize,
@@ -124,5 +126,8 @@ impl Waiting {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod scan_tests;
 
 pub mod initial;
