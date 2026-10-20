@@ -369,6 +369,7 @@ fn link_full<'arg: 'link, 'link>(
         start_layout_prepopulate(
             &args.common.inputs,
             runtime.primed_sizes,
+            input_estimate.bytes,
             output_transaction,
             &args.common.output,
             args.elf.output_kind.is_relocatable(),
@@ -568,6 +569,7 @@ fn link_full_two_stage<'arg: 'link, 'link>(
         start_layout_prepopulate(
             &args.common.inputs,
             runtime.primed_sizes,
+            input_estimate.bytes,
             output_transaction,
             &args.common.output,
             args.elf.output_kind.is_relocatable(),

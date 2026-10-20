@@ -59,6 +59,7 @@ pub fn compact_wide_arena(
 pub fn start_layout_prepopulate(
     inputs: &[Input<'_>],
     primed: Option<&PrimedSizes>,
+    estimated_input_bytes: Option<u64>,
     output_transaction: &bald_output_io::OutputTransaction,
     output: &std::path::Path,
     relocatable: bool,
@@ -93,6 +94,12 @@ pub fn start_layout_prepopulate(
         )? {
             return Ok(Some(prepared));
         }
+    }
+    // Reuse the startup estimate before pricing the many-input endpoints.
+    // Tiny links cannot hide useful work under a large output reservation;
+    // keep the compact-input routes and concrete existing-output advice.
+    if inputs.len() >= 200 && estimated_input_bytes.is_some_and(|bytes| bytes <= 4 << 20) {
+        return Ok(None);
     }
     let (mib, held_mib) =
         if let Some(route) = compact_layout_prepopulate_mib(inputs, primed, gc_sections) {

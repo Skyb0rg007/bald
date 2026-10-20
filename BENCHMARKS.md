@@ -36,6 +36,21 @@ uv run --script scripts/bench-article.py \
   --output-dir /tmp/bald-iteration
 ```
 
+For already prepared scorecard inputs, use the same short loop without
+building binaries or preparing the suite:
+
+```sh
+uv run --script scripts/bench-scorecard-dev.py \
+  --control /tmp/base/bald --candidate target/release/bald \
+  --workloads shared-dso,musl --rival mold \
+  --output-dir /tmp/bald-scorecard-iteration
+```
+
+This defaults to three paired rounds, fresh outputs, and four threads. It
+checks warm-up and final output bytes and runtime behavior, requires byte
+identity between source variants, and records binary hashes and commands.
+Use a new output directory each time; `--threads 0` selects automatic width.
+
 Choose the relevant fresh/reuse and fork modes, and run correctness checks
 alongside the affected cases. These short runs guide development; their
 intervals do not establish a qualified ranking. Reserve the complete scorecard
