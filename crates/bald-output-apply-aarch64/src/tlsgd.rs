@@ -77,6 +77,7 @@ pub fn apply(dst: &mut [u8], input: ApplyInput, err: &dyn Fn(&str) -> Error) -> 
         shared,
         got_slot,
         got_addr,
+        ..
     } = input;
     let pg = |x: i64| x & !0xfff;
     let tprel = symbol + addend - tp;

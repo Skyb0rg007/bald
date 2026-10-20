@@ -28,6 +28,7 @@ fn small(shared: bool, slot: Option<u64>) -> [u32; 4] {
             shared,
             got_slot: slot,
             got_addr: 0x2_0000,
+            prel_unsigned: false,
         };
         if rtype != R_AARCH64_CALL26 {
             consumed = tlsgd::apply(&mut bytes, input, &err).unwrap();
@@ -79,6 +80,7 @@ fn trailing_movw_requires_extra_instructions_only_for_relaxation() {
             shared: true,
             got_slot: Some(0x32348),
             got_addr: 0x20000,
+            prel_unsigned: false,
         };
         assert!(!tlsgd::apply(&mut bytes, input, &err).unwrap());
         assert_eq!(&bytes[..offset], vec![0xa5; offset]);

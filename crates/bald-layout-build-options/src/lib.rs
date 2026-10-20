@@ -120,6 +120,7 @@ fn assign_options<'opts>(opts: &Options<'opts>) -> bald_layout_assign::AssignOpt
             gnu_osabi: opts.target.gnu_osabi,
             x86_call_nop: opts.target.x86_call_nop,
             x86_relax: opts.target.relax,
+            lld: opts.dynamic.lld_exports,
             arm: opts.target.arm,
             no_section_headers: opts.image.no_section_headers,
             gnu_stack: opts.image.gnu_stack,

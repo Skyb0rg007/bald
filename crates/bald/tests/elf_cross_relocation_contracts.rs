@@ -677,3 +677,69 @@ fn generic_relative_words_refuse_loader_bound_weak_symbols_in_pie() {
         }
     }
 }
+
+#[test]
+fn aarch64_prel_unsigned_positive_values_follow_the_selected_driver() {
+    if !clang_ready() {
+        return;
+    }
+    let t = TestDir::new();
+    let lld = t.path("ld.lld");
+    std::os::unix::fs::symlink(bald_executable(), &lld).unwrap();
+    for (rtype, width, value) in [
+        ("R_AARCH64_PREL16", 2, 0x9000u64),
+        ("R_AARCH64_PREL32", 4, 0x90000000),
+    ] {
+        let object = clang_object(
+            &t.path("prel.s"),
+            &format!(
+                ".data\n.globl _start\n_start:\n.reloc ., {rtype}, high\n.zero {width}\n.globl high\n.set high,{value}\n"
+            ),
+            &["--target=aarch64-linux-gnu"],
+        );
+        let script = t.path("prel.ld");
+        std::fs::write(&script, "SECTIONS { .data 0x1000 : { *(.data) } }").unwrap();
+        for (linker, unsigned) in [(bald_executable(), false), (lld.clone(), true)] {
+            let image = t.path("prel");
+            let out = Command::new(linker)
+                .env("BALD_CACHE", "off")
+                .args(["--no-fork", "-T"])
+                .arg(&script)
+                .arg(&object)
+                .arg("-o")
+                .arg(&image)
+                .output()
+                .unwrap();
+            assert_eq!(out.status.success(), unsigned, "{rtype}: {out:?}");
+            if unsigned {
+                let bytes = read_at_va(&image, 0x1000, width);
+                assert_eq!(bytes, (value - 0x1000).to_le_bytes()[..width]);
+            }
+        }
+    }
+}
+
+#[test]
+fn aarch64_executable_tls_ie_nonzero_addends_are_diagnosed() {
+    if !clang_ready() {
+        return;
+    }
+    let t = TestDir::new();
+    let object = clang_object(
+        &t.path("tls-addend.s"),
+        ".text\n.globl _start\n_start:\n.reloc .,R_AARCH64_TLSIE_ADR_GOTTPREL_PAGE21,tv+8\nadrp x0,0\n.reloc .,R_AARCH64_TLSIE_LD64_GOTTPREL_LO12_NC,tv+8\nldr x1,[x0]\nret\n.section .tdata,\"awT\",@progbits\n.globl tv\n.type tv,@tls_object\ntv: .quad 1,2\n",
+        &["--target=aarch64-linux-gnu"],
+    );
+    let out = link(&t.path("tls"), &[&object], &[], "--threads=1");
+    assert!(!out.status.success());
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("symbol plus addend"),
+        "{out:?}"
+    );
+    success(link(
+        &t.path("tls.so"),
+        &[&object],
+        &["-shared"],
+        "--threads=1",
+    ));
+}

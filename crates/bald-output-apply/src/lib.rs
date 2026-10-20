@@ -585,6 +585,7 @@ fn apply_relocations_arch<
                     shared: false,
                     got_slot: None,
                     got_addr: 0,
+                    prel_unsigned: layout.lld,
                 },
                 &|what| reloc_err(obj, rtype, sym_idx, what),
             )?;

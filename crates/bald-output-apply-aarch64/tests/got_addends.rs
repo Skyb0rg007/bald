@@ -18,6 +18,7 @@ fn input(rtype: u32, addend: i64) -> ApplyInput {
         shared: true,
         got_slot: Some(0x1ff8),
         got_addr: 0x1000,
+        prel_unsigned: false,
     }
 }
 
@@ -100,4 +101,22 @@ fn got_literals_and_offsets_include_addends() {
         run(input(R_AARCH64_TLSDESC_ADD_LO12, -8), 0x9100_0003).unwrap(),
         0x913f_c003
     );
+}
+
+#[test]
+fn executable_tls_got_addends_are_refused_before_any_instruction_is_written() {
+    for rtype in [
+        R_AARCH64_TLSIE_ADR_GOTTPREL_PAGE21,
+        R_AARCH64_TLSIE_LD64_GOTTPREL_LO12_NC,
+        R_AARCH64_TLSDESC_ADR_PAGE21,
+        R_AARCH64_TLSDESC_LD64_LO12,
+    ] {
+        let mut at = input(rtype, 8);
+        at.shared = false;
+        let mut bytes = 0x90000000u32.to_le_bytes();
+        let before = bytes;
+        let error = apply::<false>(&mut bytes, at, &|s| anyhow::anyhow!(s.to_owned())).unwrap_err();
+        assert!(error.to_string().contains("symbol plus addend"));
+        assert_eq!(bytes, before);
+    }
 }

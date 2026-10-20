@@ -161,6 +161,7 @@ pub struct ApplyInput {
     pub shared: bool,
     pub got_slot: Option<u64>,
     pub got_addr: u64,
+    pub prel_unsigned: bool,
 }
 
 // Keep per-site argument setup and field checks fused into the writing loop.
@@ -180,6 +181,7 @@ pub fn apply<const BE: bool>(
         shared,
         got_slot,
         got_addr,
+        prel_unsigned,
     } = input;
     let width = match rtype {
         R_AARCH64_NONE => return Ok(()),
@@ -189,6 +191,25 @@ pub fn apply<const BE: bool>(
     };
     if off + width > dst.len() {
         return Err(err("has out-of-bounds offset"));
+    }
+    if !shared
+        && a != 0
+        && (matches!(
+            rtype,
+            R_AARCH64_TLSIE_ADR_GOTTPREL_PAGE21
+                | R_AARCH64_TLSIE_LD64_GOTTPREL_LO12_NC
+                | R_AARCH64_TLSIE_LD_GOTTPREL_PREL19
+                | R_AARCH64_TLSIE_MOVW_GOTTPREL_G1
+                | R_AARCH64_TLSIE_MOVW_GOTTPREL_G0_NC
+        ) || (got_slot.is_some()
+            && matches!(
+                rtype,
+                R_AARCH64_TLSDESC_ADR_PAGE21
+                    | R_AARCH64_TLSDESC_LD64_LO12
+                    | R_AARCH64_TLSDESC_ADD_LO12
+            )))
+    {
+        return Err(err("TLS symbol plus addend cannot be placed into the GOT"));
     }
     let sa = s + a;
     let pg = |x: i64| x & !0xfff; // page base
@@ -222,14 +243,26 @@ pub fn apply<const BE: bool>(
         }
         R_AARCH64_PREL32 => {
             let v = sa - p;
-            if i32::try_from(v).is_err() {
+            if v < i32::MIN as i64
+                || v > if prel_unsigned {
+                    u32::MAX as i64
+                } else {
+                    i32::MAX as i64
+                }
+            {
                 return Err(err("out of range for PREL32"));
             }
             put32::<BE>(&mut dst[off..], v as u32);
         }
         R_AARCH64_PREL16 => {
             let v = sa - p;
-            if i16::try_from(v).is_err() {
+            if v < i16::MIN as i64
+                || v > if prel_unsigned {
+                    u16::MAX as i64
+                } else {
+                    i16::MAX as i64
+                }
+            {
                 return Err(err("out of range for PREL16"));
             }
             put16::<BE>(&mut dst[off..], v as u16);
