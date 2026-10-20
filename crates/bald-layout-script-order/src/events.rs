@@ -41,11 +41,17 @@ pub fn events(
     let mut late_orphans = Vec::new();
     // Each INSERT's commands run where it puts them; a script that replaces
     // the layout is one run of commands.
-    let groups: Vec<Range<usize>> = if sections.insert().is_some() {
+    let mut groups: Vec<Range<usize>> = if sections.insert().is_some() {
         sections.insert_groups().map(|(_, range)| range).collect()
     } else {
         std::iter::once(0..commands.len()).collect()
     };
+    let trailing = sections.insert_trailing();
+    let leading = (!trailing.is_empty()).then(|| {
+        let group = groups.len();
+        groups.push(trailing);
+        group
+    });
     // INSERT's trailing commands belong at the insertion point, before the
     // ordinary sections that follow it, even when every described section
     // is nonallocated and thus appears at the physical end of the file.
@@ -112,6 +118,9 @@ pub fn events(
     // Commands run where the sections around them say: an orphan anchored
     // between the image's first `. =` and a second one (see `order_keys`)
     // comes between them, as in ld.
+    if let Some(group) = leading {
+        run_to(&mut events, &mut cursors, group, usize::MAX);
+    }
     for (position, &section) in order.iter().enumerate() {
         for group in (0..insert_ends.len()).filter(|&g| insert_ends[g] == Some(position)) {
             run_to(&mut events, &mut cursors, group, usize::MAX);

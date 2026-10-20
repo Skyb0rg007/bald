@@ -220,3 +220,83 @@ fn separate_code_places_headers_in_their_own_readonly_load() {
     assert!(loads.iter().skip(1).any(|load| load.6));
     assert!(Command::new(image).status().unwrap().success());
 }
+
+#[test]
+fn ignored_empty_sections_keep_symbol_dot_separate_from_later_section_placement() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    let object = t.obj("empty.s", ".text\n.globl _start\n_start: ret\n", &[]);
+    for aligned in [false, true] {
+        let script = if aligned {
+            "SECTIONS { .text 0x400000 : { *(.text) } .empty ALIGN(0x1000)+8 : { *(.missing) } . = ALIGN(8); after = .; .data : { BYTE(7); } }"
+        } else {
+            "SECTIONS { .text 0x400000 : { *(.text) } .empty 0x500000 : { *(.missing) } after = .; .data : { BYTE(7); } }"
+        };
+        let result = link(&t, &object, script, &[]);
+        assert!(
+            result.status.success(),
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        assert_eq!(
+            bald_test_support_base::elf_tools::sym_addr(&t.path("image"), "after"),
+            if aligned { 0x400008 } else { 0x400001 }
+        );
+    }
+}
+
+#[test]
+fn alignof_next_section_uses_the_next_live_output_section() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    let object = t.obj(
+        "next.s",
+        ".data\n.byte 1\n.section .bss,\"aw\",@nobits\n.p2align 5\n.zero 64\n",
+        &[],
+    );
+    let result = link(
+        &t,
+        &object,
+        "SECTIONS { .data 0x400000 : { *(.data) } .empty : { *(.missing) } . = ALIGN(ALIGNOF(NEXT_SECTION)); __bss_start = .; .bss : { *(.bss) } }",
+        &[],
+    );
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    assert_eq!(
+        bald_test_support_base::elf_tools::sym_addr(&t.path("image"), "__bss_start"),
+        0x400020
+    );
+}
+
+#[test]
+fn commands_after_the_last_insert_run_before_the_default_layout() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    let object = t.obj("insert.s", ".text\n.globl _start\n_start: ret\n", &[]);
+    let result = link(
+        &t,
+        &object,
+        "SECTIONS { .extra : { BYTE(0x42); } inside = .; } INSERT AFTER .text; trailing = .;",
+        &[],
+    );
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let image = t.path("image");
+    assert_eq!(
+        bald_test_support_base::elf_tools::sym_addr(&image, "trailing"),
+        0
+    );
+    assert!(bald_test_support_base::elf_tools::sym_addr(&image, "inside") > 0x400000);
+}

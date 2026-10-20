@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-layout-script-body-index = { path = "../bald-layout-script-body-index" }
 bald-script-eval-reuse = { path = "../bald-script-eval-reuse" }
 bald-layout-script-replay = { path = "../bald-layout-script-replay" }
 bald-layout-placement = { path = "../bald-layout-placement" }

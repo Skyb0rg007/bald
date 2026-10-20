@@ -331,6 +331,20 @@ pub fn order_keys(sc: &Sections, outsecs: &[OutputSection], fed: &[bool]) -> Vec
 /// INSERT moves its own commands, in turn, as GNU ld applies them.
 pub fn insert_order(sc: &Sections, outsecs: &[OutputSection], order: &mut Vec<OutputSectionId>) {
     let names: Vec<&[u8]> = sc.names().collect();
+    let trailing = sc.insert_trailing();
+    let mut leading = Vec::new();
+    order.retain(|&section| {
+        if outsecs[section.index()]
+            .script_index()
+            .is_some_and(|ci| trailing.contains(&ci))
+        {
+            leading.push(section);
+            false
+        } else {
+            true
+        }
+    });
+    order.splice(0..0, leading);
     for (ins, commands) in sc.insert_groups() {
         let anchor = ins.section.as_bytes();
         // No name: after the last allocated section the script does not own.

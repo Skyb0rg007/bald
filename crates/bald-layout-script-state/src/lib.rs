@@ -35,6 +35,7 @@ const _: [(); 24] = [(); std::mem::size_of::<SectionSnapshot>()];
 /// read the address and alignment it would have had.
 #[derive(Default)]
 pub struct EmptySections {
+    pub next_section: Option<usize>,
     /// The sections GNU ld's backend makes in every link of the target, with
     /// their alignment: they exist to measure whether or not the script
     /// lists them, and a listed empty one is aligned as they are.
@@ -319,7 +320,6 @@ impl LayoutEnv<'_> {
             .map(|(o, _)| o)
     }
 }
-
 impl Env for LayoutEnv<'_> {
     fn effect_checkpoint(&self) -> Option<Box<dyn FnOnce() + '_>> {
         let (relro, data) = (self.relro_end.get(), self.dataseg.get());
@@ -328,7 +328,6 @@ impl Env for LayoutEnv<'_> {
             self.dataseg.set(data);
         }))
     }
-
     fn dot(&self) -> u64 {
         self.dot
     }
@@ -492,6 +491,12 @@ impl Env for LayoutEnv<'_> {
             .map(|r| (r.origin, r.length))
     }
     fn section_align(&self, name: &str) -> Option<u64> {
+        if name == "NEXT_SECTION" {
+            return self
+                .empty
+                .next_section
+                .map(|index| self.outsecs[index].align);
+        }
         let made = self.empty.made_align(name);
         self.outsecs
             .iter()
@@ -515,7 +520,6 @@ impl Env for LayoutEnv<'_> {
         self.sc.common_page_size()
     }
 }
-
 /// Script and symbol inputs shared by replacing and INSERT layout walks.
 #[derive(Clone, Copy)]
 pub struct ScriptLayoutInputs<'a> {
@@ -539,7 +543,6 @@ pub struct ScriptLayoutInputs<'a> {
     /// [`EmptySections::made`] for the target.
     pub always_made: &'static [(&'static [u8], u64)],
 }
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RelroBounds {
     pub start: u64,
@@ -548,7 +551,6 @@ pub struct RelroBounds {
     /// The largest alignment of a section in the region.
     pub align: u64,
 }
-
 /// Everything one iteration of the linker-script layout walk decided.
 pub struct PassResult {
     pub segments: Vec<Segment>,
@@ -568,7 +570,6 @@ pub struct PassResult {
     /// [`EmptySections::listed`], for the next pass's forward references.
     pub empty_sections: FxHashMap<Vec<u8>, (u64, u64)>,
 }
-
 /// The bytes and marks a pass's replay of the script's sections produced.
 #[derive(Default)]
 pub struct Replayed {
@@ -577,7 +578,6 @@ pub struct Replayed {
     pub fills: Vec<ScriptWrite>,
     pub bases: bald_layout_script_types::BlockBases,
 }
-
 impl Replayed {
     /// What the pass's replays produced. `absorbed` is (linker-made section,
     /// section holding it, offset there): a linker-made section described under
@@ -635,6 +635,7 @@ impl Replayed {
 
 /// One command of the script, or one output section to place, in the order
 /// the walk meets them.
+#[derive(Clone, Copy)]
 pub enum Event {
     /// Run script command `i` (an assignment, an assertion, or an output
     /// section that placed nothing).

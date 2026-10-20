@@ -1,0 +1,14 @@
+[package]
+name = "bald-layout-script-body-index"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+rustc-hash.workspace = true
+bald-error = { path = "../bald-error" }
+bald-script-expr = { path = "../bald-script-expr" }
+bald-script-sections = { path = "../bald-script-sections" }
+
+[lints]
+workspace = true

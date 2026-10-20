@@ -3766,6 +3766,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-layout-script-body-index"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-error",
+ "bald-script-expr",
+ "bald-script-sections",
+ "rustc-hash",
+]
+
+[[package]]
 name = "bald-layout-script-bounds"
 version = "0.1.0"
 dependencies = [
@@ -3980,6 +3991,7 @@ dependencies = [
  "bald-layout-bin-script",
  "bald-layout-merge-types",
  "bald-layout-placement",
+ "bald-layout-script-body-index",
  "bald-layout-script-order",
  "bald-layout-script-output",
  "bald-layout-script-replay",

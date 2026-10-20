@@ -1,0 +1,42 @@
+//! Index section-body assignments for script evaluation and replay.
+use anyhow::Result;
+use bald_script_expr::{Assign, AssignId, Expr};
+use bald_script_sections::{Command, SecCommand, Sections};
+use rustc_hash::FxHashMap;
+
+pub type BodyAssignment<'a> = (Option<Vec<u8>>, &'a Expr);
+
+pub fn build<'a>(
+    sections: &'a Sections,
+    unused: impl Fn(&Assign) -> bool,
+) -> Result<FxHashMap<AssignId, BodyAssignment<'a>>> {
+    let mut body_assignments = FxHashMap::default();
+    for body in sections
+        .commands
+        .iter()
+        .filter_map(|command| match command {
+            Command::Output(output) => Some(&output.body),
+            _ => None,
+        })
+    {
+        for command in body {
+            let SecCommand::Assign(assignment) = command else {
+                continue;
+            };
+            if unused(assignment) {
+                continue;
+            }
+            let value = (
+                (!assignment.is_dot()).then(|| assignment.name.clone().into_bytes()),
+                &assignment.expr,
+            );
+            if body_assignments.insert(assignment.id, value).is_some() {
+                return Err(bald_error::internal(format!(
+                    "internal error: script assignment ID {:?} occurs twice",
+                    assignment.id
+                )));
+            }
+        }
+    }
+    Ok(body_assignments)
+}

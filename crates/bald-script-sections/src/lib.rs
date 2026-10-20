@@ -881,24 +881,20 @@ impl Sections {
         self.inserts.first()
     }
 
-    /// Each `INSERT` with the commands it moves; the last takes any after it.
+    /// Each INSERT moves only commands preceding that statement.
     pub fn insert_groups(&self) -> impl Iterator<Item = (&Insert, std::ops::Range<usize>)> {
-        let last = self.inserts.len().saturating_sub(1);
-        let ends = self.inserts.iter().enumerate().map(move |(i, insert)| {
-            (
-                insert,
-                if i == last {
-                    self.commands.len()
-                } else {
-                    insert.end.min(self.commands.len())
-                },
-            )
-        });
-        ends.scan(0, |start, (insert, end)| {
+        self.inserts.iter().scan(0, |start, insert| {
+            let end = insert.end.min(self.commands.len());
             let range = (*start).min(end)..end;
             *start = end;
             Some((insert, range))
         })
+    }
+    /// Commands following the final INSERT stay before the default script.
+    pub fn insert_trailing(&self) -> std::ops::Range<usize> {
+        self.inserts
+            .last()
+            .map_or(self.commands.len(), |insert| insert.end)..self.commands.len()
     }
 
     /// The `MEMORY` regions the script declares.
