@@ -80,7 +80,9 @@ fn empty_code_unwind_entries_never_shadow_live_arm_functions() {
                             }
                         };
                         let entries: Vec<_> = bytes[offset..offset + size]
-                            .chunks_exact(8)
+                            .as_chunks::<8>()
+                            .0
+                            .iter()
                             .enumerate()
                             .map(|(i, entry)| {
                                 let delta = ((word(&entry[..4]) << 1) as i32) >> 1;
