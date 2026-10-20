@@ -284,6 +284,9 @@ pub fn prepare<'ctx, 'a>(input: LiveInputs<'ctx, 'a>) -> Result<Prepared<'ctx, '
     // A --wrap'ed name looks up its wrapper, which wasm-ld does not find
     // when no input defines it.
     let defined = |(object, symbol): Ref| !objects[object].symbols[symbol].undefined();
+    // A shared library's export is a definition to wasm-ld: --export and
+    // --entry find it, and export nothing, the name staying an import.
+    let shared = |name: &str| libraries.iter().any(|lib| lib.exports.contains_key(name));
     // wasm-ld stops at a missing entry before it checks the exports.
     if let Some(entry) = opts
         .entry
@@ -291,7 +294,9 @@ pub fn prepare<'ctx, 'a>(input: LiveInputs<'ctx, 'a>) -> Result<Prepared<'ctx, '
         .filter(|entry| roots.iter().any(|n| n == entry))
     {
         ensure!(
-            synthesized(entry) || defs.get(&entry_name(entry)).is_some_and(|&r| defined(r)),
+            synthesized(entry)
+                || defs.get(&entry_name(entry)).is_some_and(|&r| defined(r))
+                || shared(entry),
             "entry symbol not defined (pass --no-entry to suppress): {entry}"
         );
     }
@@ -321,6 +326,9 @@ pub fn prepare<'ctx, 'a>(input: LiveInputs<'ctx, 'a>) -> Result<Prepared<'ctx, '
             continue;
         }
         let Some(&r) = defs.get(name.as_str()).filter(|&&r| defined(r)) else {
+            if shared(&name) {
+                continue;
+            }
             // The other roots are stub-library dependencies, which wasm-ld
             // requires whatever the unresolved-symbol policy.
             ensure!(

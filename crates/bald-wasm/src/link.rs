@@ -163,11 +163,17 @@ fn link_impl<'a>(
         shared_definitions,
         stubs,
         files: input_files,
+        skipped_members,
     } = bald_wasm_load::load::run(bald_wasm_load::load::LoadedInputs {
         context,
         opts,
         storage,
     })?;
+    for member in skipped_members {
+        diagnostics.warn(format_args!(
+            "archive member '{member}' is neither Wasm object file nor LLVM bitcode"
+        ));
+    }
     *files = input_files;
     // Code generation from bitcode is not something a stat sweep proves.
     if lto.input_count() > 0

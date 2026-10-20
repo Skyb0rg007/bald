@@ -275,7 +275,11 @@ impl Final<'_, '_> {
                 continue;
             };
             let s = &self.objects[r.0].symbols[r.1];
-            let value = self.values[&r];
+            // A weak undefined function taken only by address has no index:
+            // it gets no symbol, and `add` drops relocations against it.
+            let Some(&value) = self.values.get(&r) else {
+                continue;
+            };
             if s.undefined() {
                 if let Some(&id) = undefined_ids.get(&(s.kind, s.name, value)) {
                     symbol_ids.insert(r, id);

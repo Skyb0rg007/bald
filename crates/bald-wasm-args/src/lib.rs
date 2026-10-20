@@ -39,6 +39,8 @@ fn option_key(key: &str) -> &str {
         "--rpath",
         "--rsp-quoting",
         "--shared",
+        "--stack-first",
+        "--no-stack-first",
         "--start-lib",
         "--strip-all",
         "--strip-debug",

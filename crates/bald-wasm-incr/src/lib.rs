@@ -91,9 +91,9 @@ pub fn patch(
     {
         return Err("a patch lies outside the output".into());
     }
-    if let Some(id) = &opts.build_id
-        && !opts.relocatable
-    {
+    // A `-r` output carries its build ID last too, hashed over the whole
+    // image like a final link's; `refresh` checks the recorded section.
+    if let Some(id) = &opts.build_id {
         build_id::refresh(id, &mut file, &mut writes, output_size)?;
     }
     write_staged(&opts.output, file, &writes, output_size)?;

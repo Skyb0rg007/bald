@@ -64,7 +64,7 @@ pub struct Referrers<'a> {
 pub type Bitcode<'b, 'a> = (&'b str, &'b [(std::borrow::Cow<'a, [u8]>, u32)]);
 
 impl<'a> Referrers<'a> {
-    /// The first active input with an undefined reference to `symbol`, or
+    /// The first active input with a strong undefined reference to `symbol`, or
     /// else the option that asked for it, named as wasm-ld names it.
     pub fn first(
         &mut self,
@@ -76,7 +76,8 @@ impl<'a> Referrers<'a> {
         symbol: &str,
     ) -> String {
         for (index, object) in objects.iter().enumerate().skip(self.scanned) {
-            for s in object.symbols.iter().filter(|s| s.undefined()) {
+            // A weak reference never extracts a member.
+            for s in object.symbols.iter().filter(|s| s.undefined() && !s.weak()) {
                 let referrers = self.objects.entry(s.name).or_default();
                 if referrers.last() != Some(&index) {
                     referrers.push(index);
@@ -88,11 +89,8 @@ impl<'a> Referrers<'a> {
         self.bitcode_scanned = self.bitcode_scanned.min(bitcode.len());
         for (index, &(file, symbols)) in bitcode.iter().enumerate().skip(self.bitcode_scanned) {
             let position = bitcode_positions.get(index).map_or(objects.len(), |p| p.0);
-            // libLTO's undefined and weak undefined definitions.
-            for (name, _) in symbols
-                .iter()
-                .filter(|(_, f)| matches!(f & 0x700, 0x400 | 0x500))
-            {
+            // libLTO's (strong) undefined definitions.
+            for (name, _) in symbols.iter().filter(|(_, f)| f & 0x700 == 0x400) {
                 let name = String::from_utf8_lossy(name).into_owned();
                 self.bitcode
                     .entry(name)

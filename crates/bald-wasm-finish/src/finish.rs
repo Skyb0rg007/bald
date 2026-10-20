@@ -264,9 +264,11 @@ pub fn finish(input: Finish<'_, '_>) -> Result<Linked> {
         let segment_index = crate::segments::AddressIndex::new(&output_segments);
         let rows = symbols
             .iter()
-            .map(|&r| {
+            .filter_map(|&r| {
                 let s = &objects[r.0].symbols[r.1];
-                let value = values[&r];
+                // A weak undefined function taken only by address has no
+                // index, and no address in wasm-ld's map either.
+                let &value = values.get(&r)?;
                 let location = if s.kind == 0 {
                     crate::reports::Location::Function(value as u32)
                 } else if s.kind == 1 {
@@ -289,12 +291,12 @@ pub fn finish(input: Finish<'_, '_>) -> Result<Linked> {
                 } else {
                     crate::reports::Location::Index(value)
                 };
-                crate::reports::MapSymbol {
+                Some(crate::reports::MapSymbol {
                     location,
                     size: s.size,
                     name: s.name.to_owned(),
                     source: objects[r.0].name.clone(),
-                }
+                })
             })
             .collect();
         crate::reports::map(opts, &output, imports.len() as u32, rows)?;

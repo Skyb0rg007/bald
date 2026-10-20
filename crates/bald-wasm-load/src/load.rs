@@ -32,6 +32,9 @@ pub struct Loaded<'ctx, 'a> {
     pub stubs: hashbrown::HashMap<String, Vec<String>>,
     /// Every input as the link read it, for a patch snapshot.
     pub files: Vec<InputFile<'a>>,
+    /// Lazy archive members that are neither Wasm nor bitcode, which
+    /// wasm-ld skips with a warning.
+    pub skipped_members: Vec<String>,
 }
 
 pub fn run<'ctx, 'a>(input: LoadedInputs<'ctx, 'a>) -> Result<Loaded<'ctx, 'a>> {
@@ -48,6 +51,7 @@ pub fn run<'ctx, 'a>(input: LoadedInputs<'ctx, 'a>) -> Result<Loaded<'ctx, 'a>> 
     let mut libraries = Vec::<crate::dso::Library>::new();
     let mut library_paths = Vec::new();
     let mut library_positions = Vec::new();
+    let mut skipped_members = Vec::new();
     // Lookup-only maps: input/library order decides winners, not iteration.
     let mut shared_definitions = HashMap::new();
     let mut stubs = HashMap::<String, Vec<String>>::new();
@@ -223,6 +227,15 @@ pub fn run<'ctx, 'a>(input: LoadedInputs<'ctx, 'a>) -> Result<Loaded<'ctx, 'a>> 
                 file.kind = InputKind::Archive(members.iter().map(|m| (m.name, m.data)).collect());
             }
             members.retain(|m| !m.name.ends_with(".rmeta)") && !m.name.ends_with(".rmeta"));
+            if !whole {
+                members.retain(|m| {
+                    let usable = m.data.starts_with(b"\0asm") || bald_llvm_lto::is_bitcode(m.data);
+                    if !usable {
+                        skipped_members.push(bald_input_archive::display_name(m.name).into_owned());
+                    }
+                    usable
+                });
+            }
             if !whole && members.iter().all(|m| !bald_llvm_lto::is_bitcode(m.data)) {
                 // Consecutive native archives share one metadata scan. Rust
                 // archives often have just one object, so per-archive joins
@@ -326,5 +339,6 @@ pub fn run<'ctx, 'a>(input: LoadedInputs<'ctx, 'a>) -> Result<Loaded<'ctx, 'a>> 
         shared_definitions,
         stubs,
         files,
+        skipped_members,
     })
 }
