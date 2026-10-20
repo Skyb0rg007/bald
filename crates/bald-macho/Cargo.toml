@@ -4,15 +4,23 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 
+[features]
+default = ["cli"]
+cli = ["dep:bald-native-process", "dep:bald-bumpalloc"]
+
+[[bin]]
+name = "bald-macho"
+path = "src/main.rs"
+required-features = ["cli"]
+
 [dependencies]
-bald-native-runtime = { path = "../bald-native-runtime" }
+bald-link-isolate = { path = "../bald-link-isolate" }
+bald-link-api = { path = "../bald-link-api" }
+bald-macho-frontend = { path = "../bald-macho-frontend" }
 bald-native-types = { path = "../bald-native-types" }
-bald-native-process = { path = "../bald-native-process" }
-bald-input-format = { path = "../bald-input-format" }
+bald-native-process = { path = "../bald-native-process", optional = true }
 bald-error = { path = "../bald-error" }
-bald-bumpalloc = { path = "../bald-bumpalloc" }
-bald-macho-driver = { path = "../bald-macho-driver" }
-bald-pool = { path = "../bald-pool" }
+bald-bumpalloc = { path = "../bald-bumpalloc", optional = true }
 
 [lints]
 workspace = true

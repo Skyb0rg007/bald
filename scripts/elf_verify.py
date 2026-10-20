@@ -338,8 +338,10 @@ class Checker:
         idx = sym["shndx"]
         where = f"{tab['name']} {name}"
         if idx == 0:
+            # .symtab may spell a versioned import `func@v1`; .dynsym says `func`.
+            plain = sym["name"].split("@", 1)[0]
             if self.final and tab["type"] == SHT_SYMTAB and sym["value"] and \
-                    sym["name"] not in dyn_undef and sym["bind"] != 2:
+                    plain not in dyn_undef and sym["bind"] != 2:
                 self.bad("undefined-with-value",
                          f"{where} is undefined but has value {sym['value']:#x} "
                          "(a defined symbol written as undefined?)")

@@ -2,6 +2,7 @@
 
 use bald_elf_estimate::{InputEstimate, PrimedSizes};
 use bald_error::ErrorKind;
+use bald_input_format::InputFormat;
 use bald_pool_policy::AutomaticRoute;
 
 /// A failed link: the error to report and the status to exit with.
@@ -29,6 +30,10 @@ impl CliFailure {
 
     pub fn with_exit_code(self, exit_code: i32) -> Self {
         Self { exit_code, ..self }
+    }
+
+    pub fn into_error(self) -> bald_error::Error {
+        self.error
     }
 
     pub fn error(&self) -> &bald_error::Error {
@@ -74,6 +79,7 @@ impl From<bald_error::Error> for CliFailure {
 #[derive(Clone, Copy)]
 pub struct Invocation<'program> {
     one_shot: bool,
+    maximum: Option<std::num::NonZeroUsize>,
     start: std::time::Instant,
     program: Option<&'program std::ffi::OsStr>,
 }
@@ -86,6 +92,14 @@ impl<'program> Invocation<'program> {
 
     pub fn program(self) -> Option<&'program std::ffi::OsStr> {
         self.program
+    }
+
+    pub fn with_max_threads(self, maximum: Option<std::num::NonZeroUsize>) -> Self {
+        Self { maximum, ..self }
+    }
+
+    pub fn max_threads(self) -> Option<std::num::NonZeroUsize> {
+        self.maximum
     }
 
     pub fn is_one_shot(self) -> bool {
@@ -103,6 +117,7 @@ impl<'program> Invocation<'program> {
     pub fn one_shot_process(start: std::time::Instant) -> Self {
         Self {
             one_shot: true,
+            maximum: None,
             start,
             program: None,
         }
@@ -110,10 +125,12 @@ impl<'program> Invocation<'program> {
 
     /// One of any number of links in this process, concurrent or in turn:
     /// it never forks (`--fork` is ignored), sets no process-wide policy,
-    /// and drops everything it built before `link` returns.
+    /// and releases link-owned resources before returning. LLVM runtime images
+    /// and their immutable backend-option registries may remain process-owned.
     pub fn embedded() -> Self {
         Self {
             one_shot: false,
+            maximum: None,
             start: std::time::Instant::now(),
             program: None,
         }
@@ -178,4 +195,35 @@ pub trait NativeBackend: Sync {
         &self,
         request: LinkRequest<'arg, 'link, '_>,
     ) -> bald_error::Result<()>;
+}
+
+/// `--help` names the executable, says which formats it links and whose
+/// options it takes besides the GNU ld options it lists.
+pub fn help_for(text: String, target: Option<InputFormat>) -> String {
+    let Some(rest) = text.strip_prefix("bald — a fast ELF linker\n\nUSAGE: bald ") else {
+        return text;
+    };
+    let (name, title) = match target {
+        None => (
+            "bald",
+            "a fast linker for ELF, Mach-O, PE/COFF and WebAssembly\n\n\
+             It takes GNU ld's options, listed below, and ld64's for Mach-O inputs,\n\
+             lld-link's /-style ones for PE/COFF, and wasm-ld's after --wasm or run as\n\
+             wasm-ld; see docs/compatibility.md.",
+        ),
+        Some(InputFormat::Elf) => ("bald-elf", "a fast ELF linker"),
+        Some(InputFormat::Macho) => (
+            "bald-macho",
+            "a fast Mach-O linker\n\n\
+             It takes ld64's and ld64.lld's options; docs/compatibility.md lists them.\n\
+             The GNU ld options below are mostly the ELF linker's.",
+        ),
+        Some(InputFormat::Coff) => (
+            "bald-pe",
+            "a fast PE/COFF linker\n\n\
+             It takes MinGW's GNU ld options, listed below, and lld-link's /-style ones;\n\
+             run as lld-link it applies lld-link's defaults (see docs/compatibility.md).",
+        ),
+    };
+    format!("{name} — {title}\n\nUSAGE: {name} {rest}")
 }

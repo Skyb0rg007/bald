@@ -12,7 +12,7 @@ pub fn parallel_hashes(inputs: &[&[u8]]) -> Vec<u64> {
         return inputs.iter().map(|input| probe_hash(input)).collect();
     }
     let per = inputs.len().div_ceil(threads);
-    std::thread::scope(|scope| {
+    bald_execution::threads::scope(|scope| {
         let workers: Vec<_> = (inputs.chunks(per))
             .map(|part| {
                 scope.spawn(|| {

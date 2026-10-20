@@ -88,6 +88,9 @@ impl Runtime {
             .filter(|s| !matches!(s.as_str(), "-O0" | "-O1" | "-O2" | "-O3"))
             .map(|s| CString::new(s.as_str()))
             .collect::<std::result::Result<Vec<_>, _>>()?;
+        if bald_execution::embedded() && !values.is_empty() {
+            return Err(bald_error::unsupported("LLVM backend command-line options require LinkOptions::with_isolated_linker; their parser may terminate its process"));
+        }
         let mut options = OPTIONS
             .lock()
             .map_err(|_| anyhow::anyhow!("LLVM option registry poisoned"))?;

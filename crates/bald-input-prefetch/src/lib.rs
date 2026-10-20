@@ -41,7 +41,8 @@ pub fn start(paths: Vec<PathBuf>) -> Prefetch {
     #[cfg(target_os = "linux")]
     {
         Prefetch {
-            shared: (paths.len() >= MIN_INPUTS).then(|| linux::start(paths)),
+            shared: (!bald_execution::embedded() && paths.len() >= MIN_INPUTS)
+                .then(|| linux::start(paths)),
         }
     }
     #[cfg(not(target_os = "linux"))]

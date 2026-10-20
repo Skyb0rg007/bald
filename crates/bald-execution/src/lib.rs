@@ -1,0 +1,169 @@
+//! Scoped host policy for embedded links. CLI processes use the default policy.
+
+use std::cell::RefCell;
+use std::io;
+use std::num::NonZeroUsize;
+use std::sync::{Arc, Condvar, Mutex};
+
+pub mod threads;
+
+thread_local! {
+    static CURRENT: RefCell<Option<Arc<State>>> = const { RefCell::new(None) };
+}
+
+struct State {
+    maximum: Option<NonZeroUsize>,
+    mask: u32,
+    workers: Mutex<usize>,
+    stopped: Condvar,
+}
+
+/// Restores the caller's policy, then waits for all of this link's workers.
+/// Declare before link resources so pools are dropped before this guard.
+pub struct Scope {
+    state: Arc<State>,
+    previous: Option<Arc<State>>,
+    not_send: std::marker::PhantomData<std::rc::Rc<()>>,
+}
+
+impl Scope {
+    pub fn enter(maximum: Option<NonZeroUsize>) -> io::Result<Self> {
+        let state = Arc::new(State {
+            maximum,
+            mask: creation_mask()?,
+            workers: Mutex::new(0),
+            stopped: Condvar::new(),
+        });
+        let previous = CURRENT.with(|slot| slot.replace(Some(state.clone())));
+        Ok(Self {
+            state,
+            previous,
+            not_send: std::marker::PhantomData,
+        })
+    }
+}
+
+impl Drop for Scope {
+    fn drop(&mut self) {
+        CURRENT.with(|slot| slot.replace(self.previous.take()));
+        let mut workers = self.state.workers.lock().unwrap_or_else(|p| p.into_inner());
+        while *workers != 0 {
+            workers = self
+                .state
+                .stopped
+                .wait(workers)
+                .unwrap_or_else(|p| p.into_inner());
+        }
+    }
+}
+
+pub fn embedded() -> bool {
+    CURRENT.with(|slot| slot.borrow().is_some())
+}
+
+pub fn maximum() -> Option<NonZeroUsize> {
+    CURRENT.with(|slot| slot.borrow().as_ref().and_then(|state| state.maximum))
+}
+
+pub fn limit(workers: usize) -> usize {
+    maximum().map_or(workers, |max| {
+        if workers == 0 {
+            max.get()
+        } else {
+            workers.min(max.get())
+        }
+    })
+}
+
+pub fn mask() -> Option<u32> {
+    CURRENT.with(|slot| slot.borrow().as_ref().map(|state| state.mask))
+}
+
+/// Propagate the scope to dedicated workers; never register the host thread
+/// in Rayon. A ticket also makes pool teardown observable at call completion.
+pub fn builder(builder: rayon::ThreadPoolBuilder) -> rayon::ThreadPoolBuilder {
+    if !embedded() {
+        return builder;
+    }
+    let count = limit(builder.get_num_threads());
+    builder.num_threads(count)
+}
+
+/// Even early input probes run inside a private pool, so incidental parallel
+/// iterators cannot initialize or borrow the host's global Rayon pool.
+pub fn install<F, R>(operation: F) -> Result<R, rayon::ThreadPoolBuildError>
+where
+    F: FnOnce() -> R + Send,
+    R: Send,
+{
+    if !embedded() {
+        return Ok(operation());
+    }
+    let pool = build(rayon::ThreadPoolBuilder::new().num_threads(1))?;
+    Ok(pool.install(operation))
+}
+
+pub fn build(
+    builder: rayon::ThreadPoolBuilder,
+) -> Result<rayon::ThreadPool, rayon::ThreadPoolBuildError> {
+    let state = CURRENT.with(|slot| slot.borrow().clone());
+    let Some(state) = state else {
+        return builder.build();
+    };
+    let count = limit(builder.get_num_threads());
+    builder
+        .num_threads(count)
+        .spawn_handler(move |thread| {
+            let ticket = Ticket::new(state.clone());
+            let mut host = std::thread::Builder::new();
+            if let Some(name) = thread.name() {
+                host = host.name(name.to_owned());
+            }
+            if let Some(stack) = thread.stack_size() {
+                host = host.stack_size(stack);
+            }
+            host.spawn(move || {
+                CURRENT.with(|slot| slot.replace(Some(ticket.0.clone())));
+                thread.run();
+                CURRENT.with(|slot| slot.replace(None));
+                drop(ticket);
+            })
+            .map(|_| ())
+        })
+        .build()
+}
+
+struct Ticket(Arc<State>);
+impl Ticket {
+    fn new(state: Arc<State>) -> Self {
+        *state.workers.lock().unwrap_or_else(|p| p.into_inner()) += 1;
+        Self(state)
+    }
+}
+impl Drop for Ticket {
+    fn drop(&mut self) {
+        let mut workers = self.0.workers.lock().unwrap_or_else(|p| p.into_inner());
+        *workers -= 1;
+        self.0.stopped.notify_all();
+    }
+}
+
+// Let the kernel apply umask to a private probe. Unlike umask(2), this does
+// not temporarily change permissions used by unrelated host threads.
+fn creation_mask() -> io::Result<u32> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+        let directory = tempfile::tempdir()?;
+        let file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o777)
+            .open(directory.path().join("mode"))?;
+        Ok(!file.metadata()?.permissions().mode() & 0o777)
+    }
+    #[cfg(not(unix))]
+    {
+        Ok(0)
+    }
+}

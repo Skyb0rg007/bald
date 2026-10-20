@@ -1,0 +1,16 @@
+[package]
+name = "bald-native-dispatch"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bald-elf-frontend = { path = "../bald-elf-frontend" }
+bald-macho-frontend = { path = "../bald-macho-frontend" }
+bald-pe-frontend = { path = "../bald-pe-frontend" }
+bald-input-format = { path = "../bald-input-format" }
+bald-native-types = { path = "../bald-native-types" }
+bald-native-runtime = { path = "../bald-native-runtime" }
+bald-error = { path = "../bald-error" }
+
+[lints]
+workspace = true

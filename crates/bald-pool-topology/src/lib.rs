@@ -37,7 +37,11 @@ impl TopologySnapshot {
 
     /// Prefer performance cores, then report the affinity the kernel applied.
     pub fn place_on_performance_cores() -> Self {
-        placed_topology().capped(cpu_budget())
+        if bald_execution::embedded() {
+            Self::current()
+        } else {
+            placed_topology().capped(cpu_budget())
+        }
     }
 
     /// At most `cpus` workers' worth of CPUs, whatever the affinity mask
@@ -45,8 +49,10 @@ impl TopologySnapshot {
     /// less CPU time than the mask has CPUs, and the extra workers would only
     /// be throttled.
     fn capped(mut self, cpus: usize) -> Self {
-        self.logical_cpus = self.logical_cpus.min(cpus).max(1);
-        self.performance_cores = self.performance_cores.map(|cores| cores.min(cpus).max(1));
+        self.logical_cpus = bald_execution::limit(self.logical_cpus.min(cpus).max(1));
+        self.performance_cores = self
+            .performance_cores
+            .map(|cores| bald_execution::limit(cores.min(cpus).max(1)));
         self
     }
 
@@ -54,6 +60,9 @@ impl TopologySnapshot {
     /// Call before creating workers, which inherit the calling thread's mask.
     /// Explicit thread choices and workload eligibility belong to the caller.
     pub fn prefer_distinct_physical_cores(cores: usize) {
+        if bald_execution::embedded() {
+            return;
+        }
         let _ = cores;
         #[cfg(target_os = "linux")]
         {
@@ -85,6 +94,9 @@ impl TopologySnapshot {
     /// physical core. Clang's debug link resolved 90 ms sooner on 48 cores,
     /// but its write, bound by page-cache locks, took 120 ms longer.
     pub fn prefer_distinct_physical_cores_for_output(cores: usize) {
+        if bald_execution::embedded() {
+            return;
+        }
         let _ = cores;
         #[cfg(target_os = "linux")]
         {
@@ -124,6 +136,10 @@ impl TopologySnapshot {
     /// counting one worker per core. Other hosts are unaffected.
     pub fn welcome_efficiency_cores() {
         #[cfg(target_os = "linux")]
+        if bald_execution::embedded() {
+            return;
+        }
+        #[cfg(target_os = "linux")]
         if performance_cpu_mask().is_some() {
             EFFICIENCY_CORES_WELCOME.store(true, std::sync::atomic::Ordering::Relaxed);
         }
@@ -133,6 +149,10 @@ impl TopologySnapshot {
     /// [`Self::prefer_distinct_physical_cores_for_output`] deferred one.
     /// Threads created afterwards inherit it from their creator.
     pub fn enter_output_placement() {
+        #[cfg(target_os = "linux")]
+        if bald_execution::embedded() {
+            return;
+        }
         #[cfg(target_os = "linux")]
         {
             let Some(mask) = OUTPUT_MASK.get() else {

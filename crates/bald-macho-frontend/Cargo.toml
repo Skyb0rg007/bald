@@ -1,0 +1,19 @@
+[package]
+name = "bald-macho-frontend"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+bald-native-runtime = { path = "../bald-native-runtime" }
+bald-native-types = { path = "../bald-native-types" }
+bald-input-format = { path = "../bald-input-format" }
+bald-error = { path = "../bald-error" }
+bald-macho-driver = { path = "../bald-macho-driver" }
+bald-pool = { path = "../bald-pool" }
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+bald-test-support-macho = { path = "../bald-test-support-macho" }

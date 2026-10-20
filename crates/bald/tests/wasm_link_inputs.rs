@@ -84,9 +84,10 @@ fn foreign_archive_members_are_skipped_with_a_warning() {
         &[],
     );
     std::fs::write(dir.join("junk.txt"), "hello\n").unwrap();
+    // Keep the fixture identical on hosts where llvm-ar defaults to Darwin.
     let output = Command::new("llvm-ar")
         .current_dir(dir)
-        .args(["rc", "junk.a", "junk.txt", "x.o"])
+        .args(["--format=gnu", "rc", "junk.a", "junk.txt", "x.o"])
         .output()
         .unwrap();
     assert!(output.status.success());

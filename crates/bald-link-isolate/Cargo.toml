@@ -1,0 +1,11 @@
+[package]
+name = "bald-link-isolate"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bald-link-api = { path = "../bald-link-api" }
+bald-error = { path = "../bald-error" }
+
+[lints]
+workspace = true

@@ -66,13 +66,13 @@ impl GroupPasses {
     }
 
     pub fn allows(&mut self, visit: Visit) -> bool {
-        while let Some((at, name, kind)) = self.eager.get(self.read) {
+        while let Some((at, name, kind)) = self.eager.get_mut(self.read) {
             if *at > visit {
                 break;
             }
             if *kind == 2 {
-                self.defined.insert(name.clone());
-            } else if !self.defined.contains(name) && self.seen.insert(name.clone()) {
+                self.defined.insert(std::mem::take(name));
+            } else if !self.defined.contains(name) && self.seen.insert(std::mem::take(name)) {
                 self.changed.insert(at.group_pass());
             }
             self.read += 1;
@@ -92,15 +92,78 @@ impl GroupPasses {
                 && !self.defined.contains(*name)
                 && (matches!(symbol, LazySym::Common(_))
                     || entry.is_none_or(|entry| entry.state_and_members().0 == 0))
-                && self.seen.insert(name.to_vec())
+                && insert_new_name(&mut self.seen, name)
             {
                 self.changed.insert(visit.group_pass());
             }
         }
         for symbol in symbols {
             if let LazySym::Def(name) | LazySym::StrongDef(name) = symbol {
-                self.defined.insert(name.to_vec());
+                insert_new_name(&mut self.defined, name);
             }
         }
+    }
+}
+
+// Most member references and COMDAT definitions repeat names already seen.
+// Check the borrowed spelling before allocating its retained copy.
+fn insert_new_name(set: &mut FxHashSet<Vec<u8>>, name: &[u8]) -> bool {
+    if set.contains(name) {
+        return false;
+    }
+    set.insert(name.to_vec())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn read_eager_names_transfer_their_allocation() {
+        let definition = b"definition".to_vec();
+        let reference = b"reference".to_vec();
+        let pointers = [definition.as_ptr(), reference.as_ptr()];
+        let mut passes = GroupPasses {
+            eager: vec![
+                (Visit::default(), definition, 2),
+                (Visit::default(), reference, 0),
+            ],
+            ..Default::default()
+        };
+        assert!(passes.allows(Visit::default()));
+        assert_eq!(
+            passes
+                .defined
+                .get(b"definition".as_slice())
+                .unwrap()
+                .as_ptr(),
+            pointers[0]
+        );
+        assert_eq!(
+            passes.seen.get(b"reference".as_slice()).unwrap().as_ptr(),
+            pointers[1]
+        );
+        assert_eq!(passes.read, 2);
+        assert!(passes.allows(Visit::default()));
+        assert_eq!(passes.defined.len(), 1);
+        assert_eq!(passes.seen.len(), 1);
+        assert!(passes.eager.iter().all(|(_, name, _)| name.is_empty()));
+    }
+
+    #[test]
+    fn repeated_member_names_do_not_grow_tracking() {
+        let mut passes = GroupPasses::default();
+        let symbols = [
+            LazySym::StrongUndef(b"need"),
+            LazySym::StrongDef(b"provide"),
+        ];
+        for _ in 0..4 {
+            passes.extracted(Visit::default(), &symbols, &[None, None]);
+        }
+        assert_eq!(passes.seen.len(), 1);
+        assert_eq!(passes.defined.len(), 1);
+        assert_eq!(passes.changed.len(), 1);
+        assert!(!insert_new_name(&mut passes.seen, b"need"));
+        assert!(insert_new_name(&mut passes.seen, b"different"));
     }
 }

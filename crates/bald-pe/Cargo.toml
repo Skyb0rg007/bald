@@ -4,21 +4,23 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 
+[features]
+default = ["cli"]
+cli = ["dep:bald-native-process", "dep:bald-bumpalloc"]
+
+[[bin]]
+name = "bald-pe"
+path = "src/main.rs"
+required-features = ["cli"]
+
 [dependencies]
-bald-native-runtime = { path = "../bald-native-runtime" }
+bald-link-isolate = { path = "../bald-link-isolate" }
+bald-link-api = { path = "../bald-link-api" }
+bald-pe-frontend = { path = "../bald-pe-frontend" }
 bald-native-types = { path = "../bald-native-types" }
-bald-native-process = { path = "../bald-native-process" }
-bald-input-format = { path = "../bald-input-format" }
+bald-native-process = { path = "../bald-native-process", optional = true }
 bald-error = { path = "../bald-error" }
-bald-bumpalloc = { path = "../bald-bumpalloc" }
-bald-pe-driver = { path = "../bald-pe-driver" }
-bald-pe-driver-types = { path = "../bald-pe-driver-types" }
-bald-pe-driver-relink = { path = "../bald-pe-driver-relink" }
-bald-pe-write-plan = { path = "../bald-pe-write-plan" }
-bald-args-common = { path = "../bald-args-common" }
-bald-args-elf = { path = "../bald-args-elf" }
-bald-elf-estimate = { path = "../bald-elf-estimate" }
-bald-pool = { path = "../bald-pool" }
+bald-bumpalloc = { path = "../bald-bumpalloc", optional = true }
 
 [lints]
 workspace = true

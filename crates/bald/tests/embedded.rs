@@ -1,0 +1,399 @@
+//! Exercise the public APIs as a host application, without Bald's CLI startup.
+use bald_link_api::LinkOptions;
+use std::num::NonZeroUsize;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+type Link = fn(&[&str], &LinkOptions) -> bald_error::Result<()>;
+
+fn compiler() -> PathBuf {
+    let homebrew = Path::new("/opt/homebrew/opt/llvm/bin/clang");
+    if homebrew.is_file() {
+        homebrew.to_owned()
+    } else {
+        PathBuf::from("clang")
+    }
+}
+
+fn object(root: &Path, format: &str) -> Option<PathBuf> {
+    let target = match format {
+        "elf" => "x86_64-unknown-linux-gnu",
+        "riscv" => "riscv64-unknown-linux-gnu",
+        "macho" => "arm64-apple-macos13",
+        "pe" => "x86_64-pc-windows-msvc",
+        _ => "wasm32-unknown-unknown",
+    };
+    let source = root.join("entry.c");
+    std::fs::write(&source, "int entry(void) { return 0; }\n").unwrap();
+    let output = root.join(format!("{format}.o"));
+    let compiled = Command::new(compiler())
+        .args([
+            "-target",
+            target,
+            "-c",
+            "-ffreestanding",
+            "-fno-stack-protector",
+        ])
+        .arg(&source)
+        .arg("-o")
+        .arg(&output)
+        .output();
+    match compiled {
+        Ok(result) if result.status.success() => Some(output),
+        other => {
+            eprintln!("skipping {format}: compiler target unavailable: {other:?}");
+            None
+        }
+    }
+}
+
+fn arguments(input: &Path, format: &str, output: &Path) -> Vec<String> {
+    let flags = match format {
+        "elf" | "riscv" => vec!["-e", "entry", "--fork", "--quick-exit"],
+        "macho" => vec![
+            "-static",
+            "-arch",
+            "arm64",
+            "-e",
+            "_entry",
+            "-platform_version",
+            "macos",
+            "13.0",
+            "13.0",
+        ],
+        "pe" => vec!["/entry:entry", "/subsystem:console", "/nodefaultlib"],
+        _ => vec!["--wasm", "--no-entry", "--export=entry"],
+    };
+    let mut args: Vec<String> = flags.into_iter().map(str::to_owned).collect();
+    args.extend([
+        "-o".to_owned(),
+        output.display().to_string(),
+        input.display().to_string(),
+    ]);
+    args
+}
+
+fn run(link: Link, args: &[String], options: &LinkOptions) -> bald_error::Result<()> {
+    link(
+        &args.iter().map(String::as_str).collect::<Vec<_>>(),
+        options,
+    )
+}
+
+#[test]
+fn all_frontends_support_repetition_concurrency_nested_pools_and_failure_recovery() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
+    let options = LinkOptions::default().with_max_threads(NonZeroUsize::new(2).unwrap());
+    let host = rayon::ThreadPoolBuilder::new()
+        .num_threads(3)
+        .build()
+        .unwrap();
+    for (format, link) in [
+        ("elf", bald_elf::link as Link),
+        ("riscv", bald_elf::link),
+        ("macho", bald_macho::link),
+        ("pe", bald_pe::link),
+        ("wasm", bald_wasm::link),
+    ] {
+        let Some(input) = object(root, format) else {
+            continue;
+        };
+        let output = root.join(format!("{format}-first"));
+        let args = arguments(&input, format, &output);
+        run(link, &args, &options).unwrap_or_else(|e| panic!("{format}: {e:#}"));
+        assert!(std::fs::metadata(&output).unwrap().len() > 0);
+        let mut failed = args.clone();
+        *failed.last_mut().unwrap() = root.join("missing.o").display().to_string();
+        assert!(run(link, &failed, &options).is_err());
+        for _ in 0..2 {
+            run(link, &args, &options).unwrap();
+        }
+        host.install(|| {
+            let index = rayon::current_thread_index();
+            run(link, &args, &options).unwrap();
+            assert_eq!(rayon::current_thread_index(), index);
+            assert_eq!(rayon::current_num_threads(), 3);
+        });
+        std::thread::scope(|threads| {
+            for i in 0..3 {
+                let args = arguments(
+                    &input,
+                    format,
+                    &root.join(format!("{format}-concurrent-{i}")),
+                );
+                let options = &options;
+                threads.spawn(move || run(link, &args, options).unwrap());
+            }
+        });
+        let mut explicit = arguments(&input, format, &root.join(format!("{format}-explicit")));
+        explicit.insert(0, "--threads=32".to_owned());
+        run(link, &explicit, &options).unwrap();
+        run(bald::link, &args, &options).unwrap();
+        std::fs::remove_file(output).unwrap();
+    }
+}
+
+#[test]
+fn isolated_links_and_plugin_errors_return_control_to_the_host() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
+    let Some(input) = object(root, "elf") else {
+        return;
+    };
+    let mut args = arguments(&input, "elf", &root.join("isolated"));
+    let options = LinkOptions::default()
+        .with_max_threads(NonZeroUsize::new(2).unwrap())
+        .with_isolated_linker(env!("CARGO_BIN_EXE_bald"));
+    run(bald::link, &args, &options).unwrap();
+    let bitcode = root.join("entry.bc");
+    let compiled = Command::new(compiler())
+        .args(["-target", "x86_64-unknown-linux-gnu", "-flto", "-c"])
+        .arg(root.join("entry.c"))
+        .arg("-o")
+        .arg(&bitcode)
+        .status()
+        .unwrap();
+    assert!(compiled.success());
+    *args.last_mut().unwrap() = bitcode.display().to_string();
+    args.splice(
+        0..0,
+        [
+            "-plugin".to_owned(),
+            root.join("missing-plugin.so").display().to_string(),
+        ],
+    );
+    let error = run(bald_elf::link, &args, &LinkOptions::default()).unwrap_err();
+    assert_eq!(error.kind(), bald_error::ErrorKind::UnsupportedFeature);
+    assert!(format!("{error:#}").contains("with_isolated_linker"));
+    let error = run(bald::link, &args, &options).unwrap_err();
+    assert!(format!("{error:#}").contains("isolated linker"));
+    // A failed plugin load must not poison the next ordinary in-process link.
+    args.drain(..2);
+    *args.last_mut().unwrap() = input.display().to_string();
+    run(bald_elf::link, &args, &LinkOptions::default()).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn embedded_umask_child() {
+    if std::env::var_os("BALD_EMBEDDED_UMASK_CHILD").is_none() {
+        return;
+    }
+    use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    };
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
+    let Some(input) = object(root, "elf") else {
+        return;
+    };
+    // This test runs alone in a child process, before its host worker starts.
+    unsafe {
+        libc::umask(0o077);
+    }
+    let done = Arc::new(AtomicBool::new(false));
+    std::thread::scope(|threads| {
+        let stop = done.clone();
+        threads.spawn(move || {
+            for index in 0..20_000 {
+                if stop.load(Ordering::Acquire) {
+                    break;
+                }
+                let path = root.join(format!("host-{index}"));
+                let file = std::fs::OpenOptions::new()
+                    .write(true)
+                    .create_new(true)
+                    .mode(0o666)
+                    .open(&path)
+                    .unwrap();
+                assert_eq!(file.metadata().unwrap().permissions().mode() & 0o077, 0);
+                std::fs::remove_file(path).unwrap();
+            }
+        });
+        for i in 0..8 {
+            let output = root.join(format!("masked-{i}"));
+            run(
+                bald_elf::link,
+                &arguments(&input, "elf", &output),
+                &LinkOptions::default(),
+            )
+            .unwrap();
+            assert_eq!(
+                std::fs::metadata(output).unwrap().permissions().mode() & 0o777,
+                0o700
+            );
+        }
+        done.store(true, Ordering::Release);
+    });
+    assert_eq!(unsafe { libc::umask(0o077) }, 0o077);
+}
+
+#[cfg(unix)]
+#[test]
+fn embedded_output_creation_preserves_the_hosts_umask() {
+    let status = Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "embedded_umask_child", "--nocapture"])
+        .env("BALD_EMBEDDED_UMASK_CHILD", "1")
+        .status()
+        .unwrap();
+    assert!(status.success());
+}
+
+#[test]
+fn llvm_lto_sessions_are_repeatable_and_reject_process_owned_option_parsing() {
+    use bald_test_support_lto::{helper::native_helper, llvm_toolchain};
+    let Some(helper) = native_helper(Path::new(env!("CARGO_BIN_EXE_bald"))) else {
+        return;
+    };
+    let (bin, library) = llvm_toolchain();
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
+    let source = root.join("entry.c");
+    std::fs::write(&source, "int entry(void) { return 7; }\n").unwrap();
+    for (format, target, link) in [
+        ("macho", "arm64-apple-macos13", bald_macho::link as Link),
+        ("pe", "x86_64-pc-windows-msvc", bald_pe::link),
+        ("wasm", "wasm32-unknown-unknown", bald_wasm::link),
+    ] {
+        for mode in ["-flto", "-flto=thin"] {
+            let input = root.join(format!("{format}.bc"));
+            let compiled = Command::new(bin.join("clang"))
+                .args(["-target", target, mode, "-c"])
+                .arg(&source)
+                .arg("-o")
+                .arg(&input)
+                .output()
+                .unwrap();
+            assert!(compiled.status.success(), "{compiled:?}");
+            let mut args = arguments(&input, format, &root.join(format!("{format}-lto")));
+            args.splice(
+                0..0,
+                [
+                    if format == "macho" {
+                        "-lto_library"
+                    } else {
+                        "--lto-library"
+                    }
+                    .to_owned(),
+                    library.display().to_string(),
+                    "--lto-adapter".to_owned(),
+                    helper.display().to_string(),
+                ],
+            );
+            for maximum in [1, 2] {
+                let options =
+                    LinkOptions::default().with_max_threads(NonZeroUsize::new(maximum).unwrap());
+                run(link, &args, &options).unwrap_or_else(|e| panic!("{format} {mode}: {e:#}"));
+            }
+            std::thread::scope(|scope| {
+                for (index, maximum) in [1, 2, 1].into_iter().enumerate() {
+                    let mut args = args.clone();
+                    let output = args.iter().position(|arg| arg == "-o").unwrap() + 1;
+                    args[output] = root
+                        .join(format!("{format}-lto-concurrent-{index}"))
+                        .display()
+                        .to_string();
+                    scope.spawn(move || {
+                        let options = LinkOptions::default()
+                            .with_max_threads(NonZeroUsize::new(maximum).unwrap());
+                        run(link, &args, &options)
+                            .unwrap_or_else(|e| panic!("concurrent {format} {mode}: {e:#}"));
+                    });
+                }
+            });
+            let mut invalid = args.clone();
+            invalid.splice(
+                0..0,
+                [
+                    "-mllvm".to_owned(),
+                    "-bald-invalid-backend-option".to_owned(),
+                ],
+            );
+            let error = run(link, &invalid, &LinkOptions::default()).unwrap_err();
+            assert_eq!(
+                error.kind(),
+                bald_error::ErrorKind::UnsupportedFeature,
+                "{error:#}"
+            );
+            assert!(format!("{error:#}").contains("with_isolated_linker"));
+            run(link, &args, &LinkOptions::default()).unwrap();
+        }
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_fatal_gnu_plugin_only_terminates_the_isolated_linker() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
+    let Some(input) = object(root, "elf") else {
+        return;
+    };
+    let bitcode = root.join("entry.bc");
+    assert!(
+        Command::new(compiler())
+            .args(["-target", "x86_64-unknown-linux-gnu", "-flto", "-c"])
+            .arg(root.join("entry.c"))
+            .arg("-o")
+            .arg(&bitcode)
+            .status()
+            .unwrap()
+            .success()
+    );
+    let source = root.join("fatal.c");
+    std::fs::write(
+        &source,
+        r#"
+struct transfer { int tag; union { int value; void *pointer; } value; };
+int onload(struct transfer *vector) {
+    for (; vector->tag; ++vector) {
+        if (vector->tag == 11) {
+            int (*message)(int, const char *, ...) = vector->value.pointer;
+            message(3, "embedded-test fatal plugin");
+        }
+    }
+    return 0;
+}
+"#,
+    )
+    .unwrap();
+    let plugin = root.join(if cfg!(target_os = "macos") {
+        "fatal.dylib"
+    } else {
+        "fatal.so"
+    });
+    let mut compile = Command::new(compiler());
+    compile.args(if cfg!(target_os = "macos") {
+        vec!["-dynamiclib"]
+    } else {
+        vec!["-shared", "-fPIC"]
+    });
+    assert!(
+        compile
+            .arg(source)
+            .arg("-o")
+            .arg(&plugin)
+            .status()
+            .unwrap()
+            .success()
+    );
+    let mut args = arguments(&bitcode, "elf", &root.join("plugin-output"));
+    args.splice(0..0, ["-plugin".to_owned(), plugin.display().to_string()]);
+    let error = run(bald_elf::link, &args, &LinkOptions::default()).unwrap_err();
+    assert_eq!(error.kind(), bald_error::ErrorKind::UnsupportedFeature);
+    let isolated = LinkOptions::default().with_isolated_linker(env!("CARGO_BIN_EXE_bald"));
+    let error = run(bald::link, &args, &isolated).unwrap_err();
+    assert!(
+        format!("{error:#}").contains("embedded-test fatal plugin"),
+        "{error:#}"
+    );
+    run(
+        bald_elf::link,
+        &arguments(&input, "elf", &root.join("after-fatal")),
+        &LinkOptions::default(),
+    )
+    .unwrap();
+}

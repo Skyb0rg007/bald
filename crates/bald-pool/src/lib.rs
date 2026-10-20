@@ -164,10 +164,10 @@ pub fn allows_automatic_route(
 /// Workers to run the parallel phases with.
 pub fn threads(environment: bald_env::WorkerConfig, requested: Option<usize>) -> usize {
     if let Some(n) = requested {
-        return n.max(1);
+        return bald_execution::limit(n.max(1));
     }
     if let Some(n) = environment.threads() {
-        return n;
+        return bald_execution::limit(n);
     }
     automatic_threads(TopologySnapshot::current())
 }
@@ -370,15 +370,14 @@ pub fn build_sized(
     two_direct_files: bool,
     small_dynamic_link: bool,
 ) -> Result<rayon::ThreadPool, rayon::ThreadPoolBuildError> {
-    sized_builder(
+    bald_execution::build(sized_builder(
         environment,
         requested,
         inputs,
         bytes,
         two_direct_files,
         small_dynamic_link,
-    )
-    .build()
+    ))
 }
 
 /// Apply the same placement and worker budget before configuring pool lifetime
@@ -421,7 +420,7 @@ pub fn sized_builder(
             full,
         )
     };
-    rayon::ThreadPoolBuilder::new().num_threads(n)
+    bald_execution::builder(rayon::ThreadPoolBuilder::new().num_threads(n))
 }
 
 pub fn build(
@@ -433,7 +432,7 @@ pub fn build(
     } else {
         threads(environment, requested)
     };
-    rayon::ThreadPoolBuilder::new().num_threads(n).build()
+    bald_execution::build(rayon::ThreadPoolBuilder::new().num_threads(n))
 }
 
 /// Run one link stage in an explicitly owned pool. A one-shot link keeps its
@@ -530,18 +529,25 @@ pub fn build_seeded(
     use_caller: bool,
     startup_wait: StartupWait,
 ) -> Result<rayon::ThreadPool, rayon::ThreadPoolBuildError> {
-    let use_caller = use_caller && rayon::current_thread_index().is_none();
+    let builder = bald_execution::builder(builder);
+    let use_caller =
+        use_caller && !bald_execution::embedded() && rayon::current_thread_index().is_none();
     let startup = (use_caller
         && builder.get_num_threads() > 32
         && !matches!(startup_wait, StartupWait::WorkerIdle))
     .then(|| StartupGuard(std::sync::Arc::new(std::sync::OnceLock::new())));
-    let seed = seed.map(std::sync::Arc::new);
+    let seed = seed.map(|seed| {
+        std::sync::Arc::new(std::sync::Mutex::new((
+            builder.get_num_threads(),
+            Some(seed),
+        )))
+    });
     let builder = if seed.is_some() || startup.is_some() {
         let worker_seed = seed.clone();
         let ready = startup.as_ref().map(|guard| guard.0.clone());
         builder.start_handler(move |index| {
             if let Some(seed) = &worker_seed {
-                seed.install_worker(index);
+                install_seed(seed, index);
             }
             if let Some(ready) = &ready {
                 startup_wait.wait(ready);
@@ -554,11 +560,26 @@ pub fn build_seeded(
         let pool = builder.use_current_thread().build()?;
         // Rayon's caller-owned lane does not run the start handler.
         if let Some(seed) = seed {
-            seed.install_worker(0);
+            install_seed(&seed, 0);
         }
         Ok(pool)
     } else {
-        builder.build()
+        bald_execution::build(builder)
+    }
+}
+
+// Once all workers have started, discard the start handler's storage owner.
+// Otherwise storage -> retained pool -> start handler -> storage forms a cycle.
+type SharedSeed =
+    std::sync::Arc<std::sync::Mutex<(usize, Option<bald_input_storage::CompactArenaSeed>)>>;
+fn install_seed(shared: &SharedSeed, index: usize) {
+    let mut seed = shared.lock().unwrap_or_else(|p| p.into_inner());
+    if let Some(value) = &seed.1 {
+        value.install_worker(index);
+    }
+    seed.0 -= 1;
+    if seed.0 == 0 {
+        seed.1 = None;
     }
 }
 

@@ -157,7 +157,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "rayon-core"
+name = "bald-rayon-core"
 version = "1.13.0"
 dependencies = [
  "crossbeam-deque",

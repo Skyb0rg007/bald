@@ -755,7 +755,7 @@ fn write_inner(
     // Truncating an estimate-prepared fresh output drops its dirty excess
     // pages serially (Firefox release: 50 ms), so shrink beside the writes.
     let current_len = file.metadata()?.len();
-    let shrink = (!reused && current_len > total_size)
+    let shrink = (!bald_execution::embedded() && !reused && current_len > total_size)
         .then(|| {
             file.try_clone()
                 .map(|f| std::thread::spawn(move || f.set_len(total_size)))

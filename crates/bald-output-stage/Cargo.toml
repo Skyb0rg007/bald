@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-execution = { path = "../bald-execution" }
 libc.workspace = true
 
 [target.'cfg(windows)'.dependencies]

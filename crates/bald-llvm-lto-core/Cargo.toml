@@ -4,6 +4,8 @@ version = "0.1.0"
 edition = "2021"
 
 [dependencies]
+bald-execution = { path = "../bald-execution" }
+bald-error = { path = "../bald-error" }
 bald-sha256 = { path = "../bald-sha256" }
 bald-dynamic-library = { path = "../bald-dynamic-library" }
 bald-llvm-lto-types = { path = "../bald-llvm-lto-types" }

@@ -315,6 +315,11 @@ fn compile_thin(
     options: CompileOptions<'_>,
     cache_policy: Option<&str>,
 ) -> Result<Vec<Vec<u8>>> {
+    if bald_execution::maximum().is_some() {
+        return Err(bald_error::unsupported(
+            "libLTO's ThinLTO C API cannot enforce an embedded thread limit; use a matching LLVM helper or LinkOptions::with_isolated_linker",
+        ));
+    }
     let pruning = cache_policy.map(pruning).transpose()?.unwrap_or_default();
     let create = symbol!(handle, "thinlto_create_codegen", Create);
     let dispose = symbol!(handle, "thinlto_codegen_dispose", Dispose);

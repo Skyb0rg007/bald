@@ -172,9 +172,7 @@ fn load_plugin<'link>(
     wrap: &[String],
 ) -> Result<Option<PluginSetup<'link>>> {
     let storage = input_context.storage();
-    // Without -plugin, GNU ld leaves a fat object to its machine code (only
-    // slim IR needs a plugin there), and `gcc -fno-lto` or `-r` without
-    // -flto rely on that. A plugin is found only for IR with nothing else.
+    // Without -plugin, only slim IR requires a plugin; fat objects retain native code.
     if config.path.is_none()
         && !raw.iter().any(|unit| {
             matches!(unit, RawInput::Lto(unit) if is_slim_lto(storage, unit.name, unit.data))
@@ -182,7 +180,11 @@ fn load_plugin<'link>(
     {
         return Ok(None);
     }
-    // LLVM bitcode needs the LLVM plugin; GCC's would decline it.
+    if bald_execution::embedded() {
+        return Err(bald_error::unsupported(
+            "GNU LTO plugins require LinkOptions::with_isolated_linker for embedded linking",
+        ));
+    }
     let llvm = raw
         .iter()
         .any(|unit| matches!(unit, RawInput::Lto(unit) if bald_input_scan::is_bitcode(unit.data)));
@@ -207,8 +209,6 @@ fn load_plugin<'link>(
              or -plugin <LLVMgold.so>, or recompile without -flto / with -ffat-lto-objects)"
         );
     };
-    // A static frontend must exec its companion before wrapper directories
-    // and resolution files acquire cleanup owners that exec would discard.
     LtoPlugin::prepare_runtime()?;
     let gcc = Path::new(&plugin_path)
         .file_name()

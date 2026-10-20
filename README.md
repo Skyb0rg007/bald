@@ -96,6 +96,61 @@ Rights Assignment (or through Group Policy); it takes effect at the next
 sign-in. Without it, or when memory is too fragmented to supply large pages,
 Bald uses ordinary pages.
 
+## Using Bald as a library
+
+`bald`, `bald-elf`, `bald-macho`, `bald-pe` and `bald-wasm` expose the same
+synchronous `link` API. Host controls come from `bald-link-api`; errors are
+`bald_error::Error`, with a stable `kind()` and a descriptive message.
+For library dependencies, use `default-features = false` to omit the default
+`cli` feature and its allocator/process-wrapper dependencies. Cargo installs
+continue to build the command-line tools by default.
+
+```rust,no_run
+use bald_link_api::LinkOptions;
+use std::num::NonZeroUsize;
+
+let options = LinkOptions::default()
+    .with_max_threads(NonZeroUsize::new(4).unwrap());
+bald_elf::link(&["input.o", "-o", "program"], &options)?;
+# Ok::<(), bald_error::Error>(())
+```
+
+Arguments exclude the executable name and must already have response files
+expanded. `with_program("lld-link")` or `with_program("ld.lld")` selects that
+driver's conventions. Universal dispatch uses `--wasm` (or a Wasm invocation
+name) for WebAssembly; the dedicated frontends select their own formats.
+
+Automatic workload-based pool sizing remains enabled. `--threads` overrides
+`RAYON_NUM_THREADS`; the optional per-call maximum caps both automatic and
+explicit pool widths and supported LLVM backend jobs. Concurrent calls have
+independent budgets. Embedded links omit overlapping output prepopulation,
+leave the caller's affinity and process settings alone, and release their
+link-owned resources before returning. They can run inside a host Rayon pool.
+Bald's private Rayon fork is a direct dependency; consumers need no Cargo
+patches and can use upstream Rayon independently.
+LLVM runtime libraries and their immutable option registries may remain loaded.
+
+Warnings and requested help/reports retain their CLI streams; returned errors
+are not printed automatically. Relative paths use the host's working directory;
+do not change it or the process environment while links are running. Concurrent
+calls must use distinct output artifacts, including map, PDB and cache files.
+Output replacement and failure behavior follow the CLI, including in-place
+incremental updates; there is no promise to preserve all prior outputs after
+writing begins, or of crash durability when the call returns.
+
+GNU LTO plugins must run in a dedicated process: configure
+`options.with_isolated_linker("/path/to/bald-elf")` (or the appropriate Bald
+executable) to run the entire invocation there. LLVM backend command-line
+options also require isolation because LLVM's option parser may terminate its
+process. Ordinary LLVM LTO remains available in process with scoped compiler
+objects. The maximum bounds Bald's scheduling requests; external plugins can
+have additional resource controls of their own. Missing helpers and child
+failures return errors to the embedding application.
+For isolated calls, a maximum is passed as a fixed child worker request
+(preserving smaller explicit requests); the child otherwise uses CLI sizing.
+The fallback libLTO ThinLTO C API has no per-call thread control: capped
+embedded ThinLTO needs a matching LLVM helper or an isolated invocation.
+
 ## Development
 
 `cargo build` builds all Bald code from source, including the LLVM LTO helper

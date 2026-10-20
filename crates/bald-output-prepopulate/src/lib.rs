@@ -109,6 +109,9 @@ impl LayoutPrepopulate {
         allow_tmpfs: bool,
         deferred: bool,
     ) -> Result<Option<Self>> {
+        if bald_execution::embedded() {
+            return Ok(None);
+        }
         #[cfg(not(target_os = "linux"))]
         let _ = reserve;
         // Prepared at the working file, as `open_staged` opens it: an output
