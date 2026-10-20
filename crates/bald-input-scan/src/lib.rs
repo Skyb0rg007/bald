@@ -367,7 +367,7 @@ fn scan_member_impl<'link>(
             .file_range(data.len())
             .map(|range| &data[range])
             .with_context(|| format!("{name}: bad strtab"))?;
-        validate_elf_string_table(name, strtab, "symbol string table")?;
+        let strtab = validate_elf_string_table(name, strtab, "symbol string table")?;
         let nglobals = symtab.global_count();
         let (sym_slots, globals) = storage.with_arena(|arena| {
             // SAFETY: the count comes from a validated suffix of the ELF Sym

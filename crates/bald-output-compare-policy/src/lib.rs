@@ -14,14 +14,14 @@ pub fn enabled(len: usize, reused: bool) -> bool {
         }
         // Completed canonical units compare readable content before stores.
         let workers = rayon::current_num_threads();
-        if workers != 8 {
+        if !matches!(workers, 8 | 16) {
             return false;
         }
         let inherited = bald_pool_topology::inherited_cpus().map_or_else(
             || bald_pool_topology::affinity_topology().map(|(n, _)| n),
             |cpus| Some(cpus.len()),
         );
-        if inherited != Some(8) {
+        if !matches!(inherited, Some(8 | 32)) {
             return false;
         }
         let topology = bald_pool_topology::TopologySnapshot::current();
@@ -35,7 +35,9 @@ pub fn enabled(len: usize, reused: bool) -> bool {
                 topology.performance_cores(),
             ),
             inherited,
-            bald_pool_topology::cache::shared_last_level_bytes(),
+            (workers == 8)
+                .then(bald_pool_topology::cache::shared_last_level_bytes)
+                .flatten(),
         )
     }
     #[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
@@ -53,15 +55,45 @@ fn class(
     inherited: Option<usize>,
     cache: Option<usize>,
 ) -> bool {
-    reused
-        && (128 << 20..MAX_IMAGE).contains(&len)
-        && workers == 8
+    let compact = workers == 8
         && topology == (8, 1, None)
         && inherited == Some(8)
-        && cache.is_some_and(|n| (16 << 20..=32 << 20).contains(&n))
+        && cache.is_some_and(|n| (16 << 20..=32 << 20).contains(&n));
+    // Preparation and writing both use sixteen workers on the full SMT mask.
+    let smt = workers == 16 && topology == (32, 2, None) && inherited == Some(32);
+    reused && (128 << 20..MAX_IMAGE).contains(&len) && (compact || smt)
 }
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn smt_comparison_requires_the_full_matching_resource_class() {
+        let class = super::class;
+        for len in [128 << 20, 555 << 20, super::MAX_IMAGE - 1] {
+            assert!(class(len, true, 16, (32, 2, None), Some(32), None));
+        }
+        for (workers, topology, inherited) in [
+            (8, (32, 2, None), Some(32)),
+            (32, (32, 2, None), Some(32)),
+            (16, (16, 1, None), Some(32)),
+            (16, (32, 1, None), Some(32)),
+            (16, (32, 2, Some(16)), Some(32)),
+            (16, (32, 2, None), Some(16)),
+            (16, (32, 2, None), None),
+        ] {
+            assert!(!class(555 << 20, true, workers, topology, inherited, None));
+        }
+        assert!(!class(127 << 20, true, 16, (32, 2, None), Some(32), None));
+        assert!(!class(
+            super::MAX_IMAGE,
+            true,
+            16,
+            (32, 2, None),
+            Some(32),
+            None
+        ));
+        assert!(!class(555 << 20, false, 16, (32, 2, None), Some(32), None));
+    }
+
     #[test]
     fn other_resource_classes_keep_the_ordinary_writer() {
         let class = super::class;

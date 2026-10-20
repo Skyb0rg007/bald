@@ -82,3 +82,47 @@ fn prehashed_globals_do_not_hide_slim_lto() {
         assert!(format!("{error:#}").contains("slim LTO"), "{error:#}");
     }
 }
+
+#[test]
+fn empty_symbol_string_tables_preserve_unnamed_symbols() {
+    // ELF permits an empty string table: offset zero still names no string,
+    // while every nonzero offset is invalid. Include a local section symbol
+    // so a full parse must preserve the section identity used by relocations.
+    for global in [false, true] {
+        let mut bytes = object(false);
+        put64(&mut bytes, 64 + 2 * 64 + 32, 0);
+        let symbol_header = 64 + 3 * 64;
+        let symbols_at = u64::from_le_bytes(
+            bytes[symbol_header + 24..symbol_header + 32]
+                .try_into()
+                .unwrap(),
+        ) as usize;
+        put32(&mut bytes, symbols_at + 24, 0);
+        if !global {
+            bytes[symbols_at + 28] = 3; // STB_LOCAL, STT_SECTION.
+            put16(&mut bytes, symbols_at + 30, 4);
+            put32(&mut bytes, 64 + 3 * 64 + 44, 2);
+        }
+        for name_offset in [0, 1, u32::MAX] {
+            put32(&mut bytes, symbols_at + 24, name_offset);
+            let storage = LinkStorage::new();
+            let parsed = parse_object(&storage, "empty.o", &bytes);
+            let scan = scan_elf_member(&storage, "empty.o", &bytes);
+            if name_offset == 0 {
+                let parsed = parsed.unwrap();
+                assert_eq!(parsed.symbols.len(), 2);
+                let section = parsed.symbols[1].st_shndx;
+                assert_eq!(section, if global { 0xfff1 } else { 4 });
+                let scan = scan.unwrap();
+                let prehashed =
+                    parse_object_prehashed(&storage, "empty.o", &bytes, scan.metadata).unwrap();
+                assert_eq!(prehashed.symbols.len(), 2);
+            } else {
+                assert!(parsed.is_err(), "accepted offset {name_offset}");
+                if global {
+                    assert!(scan.is_err(), "archive scan accepted offset {name_offset}");
+                }
+            }
+        }
+    }
+}

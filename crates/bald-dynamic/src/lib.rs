@@ -297,7 +297,7 @@ impl<'link> SharedObject<'link> {
                         "dynsym",
                         "dynstr",
                     )?;
-                    validate_elf_string_table(&name, strtab, ".dynstr")?;
+                    let strtab = validate_elf_string_table(&name, strtab, ".dynstr")?;
                     // Pre-size to the dynsym count (libc etc. export thousands
                     // of symbols) so the maps don't grow-and-rehash repeatedly.
                     // `defs` also holds a "base@version" key per versioned symbol
@@ -444,7 +444,7 @@ impl<'link> SharedObject<'link> {
                         ".dynamic",
                         ".dynamic strtab",
                     )?;
-                    validate_elf_string_table(&name, strtab, ".dynamic string table")?;
+                    let strtab = validate_elf_string_table(&name, strtab, ".dynamic string table")?;
                     for d in dyns {
                         if d.d_tag == bald_elf_types::DT_NULL {
                             break;
@@ -616,7 +616,7 @@ fn parse_verdef<'link>(
         .checked_add(strtab_hdr.sh_size as usize)
         .and_then(|e| data.get(vstart..e))
         .with_context(|| format!("{name}: verdef strtab out of range"))?;
-    validate_elf_string_table(name, strtab, "verdef string table")?;
+    let strtab = validate_elf_string_table(name, strtab, "verdef string table")?;
     let base = vd_hdr.sh_offset as usize;
     let end = base
         .checked_add(vd_hdr.sh_size as usize)
@@ -753,12 +753,18 @@ fn c_str(strtab: &[u8], off: u64) -> Option<&[u8]> {
     Some(bald_input_name::c_str(rest, 0))
 }
 
-/// Reject an ELF string table that does not begin and end with a NUL byte.
-pub fn validate_elf_string_table(name: &str, table: &[u8], what: &str) -> Result<()> {
-    if table.first() != Some(&0) || table.last() != Some(&0) {
-        bail!("{name}: {what} must begin and end with a NUL byte");
+/// Validate a nonempty ELF string table's bounding NUL bytes. ELF also permits
+/// an empty table, where only the no-name index zero is valid. A borrowed NUL
+/// preserves that rule under the callers' existing bounds checks and name reads.
+#[inline]
+pub fn validate_elf_string_table<'a>(name: &str, table: &'a [u8], what: &str) -> Result<&'a [u8]> {
+    if table.first() == Some(&0) && table.last() == Some(&0) {
+        return Ok(table);
     }
-    Ok(())
+    if table.is_empty() {
+        return Ok(b"\0");
+    }
+    bail!("{name}: {what} must begin and end with a NUL byte")
 }
 
 #[cfg(test)]

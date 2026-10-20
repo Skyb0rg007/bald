@@ -378,7 +378,7 @@ fn parse_symbol_tables<'link>(
             bail!("{name}: symbol string table has type {sh_type} (expected SHT_STRTAB)");
         }
         strtab = section_data(headers.data, headers.sections, shdr.sh_link as usize, name)?;
-        validate_elf_string_table(name, strtab, "symbol string table")?;
+        strtab = validate_elf_string_table(name, strtab, "symbol string table")?;
         // Prove both compact indices in one pass. Name access and placement
         // lookup downstream can then remain branch-free.
         for (i, symbol) in symbols.iter().enumerate() {

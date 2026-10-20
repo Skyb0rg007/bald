@@ -184,14 +184,20 @@ fn rewrite(
 fn referenced_heads(layout: EndbrLayout<'_, '_>, file: usize, object: &FileRef<'_>) -> Vec<usize> {
     let mut heads = Vec::new();
     for (section, header) in object.sections.iter().enumerate() {
-        if header.sh_flags & SHF_ALLOC == 0 || placed(layout, file, section).is_none() {
+        if header.sh_flags & SHF_ALLOC == 0 {
             continue;
         }
         let Ok(relocations) = object.relas_for(section) else {
             continue;
         };
+        // Most function sections have no references. Avoid a placement lookup
+        // unless this section can contribute an address-taken target.
+        if relocations.is_empty() || placed(layout, file, section).is_none() {
+            continue;
+        }
+        let direct = header.sh_flags & SHF_EXECINSTR != 0;
         for relocation in relocations {
-            if header.sh_flags & SHF_EXECINSTR != 0 && is_call(layout.arch, relocation.rtype()) {
+            if direct && is_call(layout.arch, relocation.rtype()) {
                 continue;
             }
             let index = relocation.sym() as usize;
