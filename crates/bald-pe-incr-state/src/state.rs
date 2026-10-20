@@ -643,6 +643,7 @@ impl<'proof> State<'proof> {
             put(out, detail.sections.len());
             for s in &detail.sections {
                 blob(out, &s.key);
+                put(out, usize::from(s.fixed_position));
                 for n in [u64::from(s.out), s.off, s.len, s.capacity] {
                     put(out, n as usize);
                 }
@@ -846,6 +847,7 @@ impl<'proof> State<'proof> {
                     let key = c.blob()?.to_vec();
                     sections.push(SectionState {
                         key,
+                        fixed_position: c.flag()?,
                         out: u32::try_from(c.num()?).ok()?,
                         off: num(&mut c)?,
                         len: num(&mut c)?,

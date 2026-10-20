@@ -175,6 +175,56 @@ class Linking(unittest.TestCase):
                                             if arch == 'aarch64' else b'\xb8\x25\0\0\0\xc3')
                                 self.assertEqual(self.exported_code(image, len(expected)), expected)
 
+    def test_hot_fixed_sections_leave_with_unneeded_archive_members(self):
+        for arch in ARCHES:
+            for section in ('.CRT$XCU', '.tls$M', '.ctors', '.rdata'):
+                for role in ('associative', 'discard'):
+                    with self.subTest(arch=arch, section=section, role=role):
+                        self.fixed_archive_case(arch, section, role)
+
+    def fixed_archive_case(self, arch, section, role):
+        prefix = '_' if arch == 'i686' else ''
+        word = '.long' if arch == 'i686' else '.quad'
+        case = arch + section.replace('$', '-') + '-' + role
+        cache = self.directory / ('cache-' + case)
+        self.env['BALD_CACHE'] = str(cache)
+        entry = self.entry(arch, f'.data\n{word} {prefix}foo\n')
+        library = self.directory / ('initializers-' + case + '.lib')
+        flags = ('--no-fork', '--stats', '/incremental', '/opt:noref,noicf')
+        output_section = section.split('$')[0].encode()
+        leader = 'anchor' if role == 'associative' else 'init_table'
+        for value in (41, 42):
+            body = f'mov w0,#{value}\nret' if arch == 'aarch64' else f'mov ${value},%eax\nret'
+            obj = self.cc('initializer-' + arch,
+                          '.text\n'
+                          f'.globl {prefix}foo\n{prefix}foo:{body}\n'
+                          '.text\ninit:ret\n'
+                          '.section .data,"dw",discard,anchor\n.globl anchor\nanchor:.long 0\n'
+                          f'.section {section},"dr",{role},{leader}\n'
+                          + ('.globl init_table\ninit_table:\n' if role == 'discard' else '')
+                          + f'{word} init\n', arch)
+            library.unlink(missing_ok=True)
+            self.tool(['llvm-ar', 'rcs', library, obj])
+            image, log = self.link('incremental-' + case, [entry, library], *flags)
+            if value == 42 and 'patch-link:' not in log.stderr:
+                self.assertIn(obj.name, Path(str(cache) + '.pe-hot').read_text())
+            self.assertIn(output_section, image.sections)
+        # The first edit either reconstructs a detail from cold runs, or
+        # records the member as hot in a full link. Both compact COMDAT keys.
+        entry = self.entry(arch)
+        image, result = self.link('incremental-' + case, [entry, library], *flags)
+        self.env['BALD_CACHE'] = '0'
+        fresh, _ = self.link('cold-' + case, [entry, library])
+        self.env['BALD_CACHE'] = str(cache)
+        self.assertNotIn(output_section, fresh.sections)
+        if section == '.rdata':
+            # Ordinary unused COMDAT data can stay without observable effects.
+            self.assertIn('patch-link:', result.stderr)
+        else:
+            self.assertNotIn(output_section, image.sections, result.stderr)
+        self.assertIn('null-link:', self.link('incremental-' + case,
+                                             [entry, library], *flags)[1].stderr)
+
     def test_i386_pdata_is_not_an_x64_exception_table(self):
         for payload in (b'\x55' * 4, struct.pack('<6I', 9, 1, 2, 3, 4, 5)):
             size = len(payload)

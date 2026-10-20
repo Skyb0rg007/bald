@@ -726,6 +726,7 @@ fn detail(inputs: &Inputs<'_, '_>, oi: usize, object: &CoffObject<'_>) -> Object
         let header = &object.sections[si];
         sections.push(SectionState {
             key: keys[si].clone(),
+            fixed_position: bald_pe_incr_refs::policy::fixed_position(object.section_name_at(si)),
             out: u32::try_from(placement.out.index()).unwrap_or(u32::MAX),
             off: placement.off,
             len: u64::from(header.size_of_raw_data),

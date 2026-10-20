@@ -148,7 +148,7 @@ reference keeps its address:
   * per object: a digest of rejected COMDAT names and selection policies,
     and a digest of its fixed bindings and `.drectve` sections. A changed
     object whose directives (exports, aliases) changed links in full;
-  * per hot object: its content digest; its sections (key, output
+  * per hot object: its content digest; its sections (key, fixed-position flag, output
     section, offset, length, slot; not `.pdata`, whose records the patch
     sorts again and removes by code range); its pinned definitions (name, RVA,
     whether code); the extent of its old ranges;

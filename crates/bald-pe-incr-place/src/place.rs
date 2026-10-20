@@ -491,6 +491,7 @@ pub fn place(
         };
         sections.push(SectionState {
             key: keys[si].clone(),
+            fixed_position: bald_pe_incr_refs::policy::fixed_position(name),
             out,
             off,
             len,
