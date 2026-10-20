@@ -4562,6 +4562,7 @@ dependencies = [
  "bald-macho-dylib",
  "bald-macho-input",
  "bald-macho-load-types",
+ "bald-macho-tbd-syntax",
  "bald-macho-types",
  "bald-name-table",
  "bald-performance-policy",
@@ -4668,6 +4669,7 @@ dependencies = [
  "bald-error",
  "bald-macho-fat",
  "bald-macho-read",
+ "bald-macho-tbd-syntax",
  "bald-macho-types",
  "bytemuck",
  "memchr",
@@ -5026,6 +5028,7 @@ dependencies = [
  "bald-macho-incr-slots",
  "bald-macho-incr-state",
  "bald-macho-incr-tables",
+ "bald-macho-tbd-syntax",
  "bald-macho-types",
  "rustc-hash",
 ]
@@ -5677,6 +5680,13 @@ dependencies = [
  "rayon",
  "rustc-hash",
  "serde_json",
+]
+
+[[package]]
+name = "bald-macho-tbd-syntax"
+version = "0.1.0"
+dependencies = [
+ "memchr",
 ]
 
 [[package]]

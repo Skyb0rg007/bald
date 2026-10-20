@@ -42,7 +42,7 @@ fn version(library: &Value, key: &str) -> Result<Option<u32>> {
 
 /// Whether `targets` (`arm64-macos`, ...) name the link's architecture.
 fn arch_matches<'a>(arch: Option<&str>, mut targets: impl Iterator<Item = &'a str>) -> bool {
-    arch.is_none_or(|a| targets.any(|t| t.split('-').next() == Some(a)))
+    arch.is_none_or(|a| targets.any(|t| bald_macho_tbd_syntax::matches_target(a, t)))
 }
 
 pub(crate) fn parse<const EXPORTS: bool>(

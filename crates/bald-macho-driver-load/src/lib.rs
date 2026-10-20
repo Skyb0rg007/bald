@@ -94,6 +94,11 @@ pub fn load<'link>(
         &mut foreign_objects,
     );
 
+    if state.objects.is_empty() && Arch::from_cputype(target_cputype).is_some() {
+        state
+            .objects
+            .push(macho_input::MachoObject::empty(target_cputype));
+    }
     // -arch_errors_fatal: what ld64 would skip is an error instead.
     if request.options.arch_errors_fatal
         && let Some(error) = foreign_objects.first()

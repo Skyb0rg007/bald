@@ -27,6 +27,7 @@ type Contents = (Vec<(u64, Vec<u8>)>, Vec<(u64, Fixup)>);
 pub struct DylibSearch<'a> {
     pub syslibroot: &'a Option<PathBuf>,
     pub implicit_dylibs: bool,
+    pub platform: u32,
     pub overrides: &'a [(String, PathBuf)],
     recorded: std::cell::OnceCell<FxHashMap<String, Option<PathBuf>>>,
 }
@@ -36,11 +37,13 @@ impl<'a> DylibSearch<'a> {
         syslibroot: &'a Option<PathBuf>,
         overrides: &'a [(String, PathBuf)],
         implicit_dylibs: bool,
+        platform: u32,
     ) -> Self {
         Self {
             syslibroot,
             overrides,
             implicit_dylibs,
+            platform,
             recorded: std::cell::OnceCell::new(),
         }
     }
@@ -72,7 +75,15 @@ impl<'a> DylibSearch<'a> {
                     continue;
                 };
                 let library = if bald_macho_dylib::is_tbd(data) {
-                    bald_macho_dylib::parse_tbd_metadata_bytes(&path, data, Some(arch_name(arch)))
+                    bald_macho_dylib::parse_tbd_metadata_bytes(
+                        &path,
+                        data,
+                        Some(&format!(
+                            "{}-{}",
+                            arch_name(arch),
+                            bald_macho_tbd_syntax::platform_name(self.platform)
+                        )),
+                    )
                 } else {
                     // Ordinary object files dominate the notes; do not parse them.
                     if data.get(12..16) != Some(&bald_macho_types::MH_DYLIB.to_le_bytes())
@@ -132,9 +143,16 @@ fn parse(
         .or_else(|| search.recorded_path(context, arch, install))?;
     let data = bald_input_load::mmap_input(context, &path).ok()?;
     if bald_macho_dylib::is_tbd(data) {
-        bald_macho_dylib::parse_tbd_bytes(&path, data, Some(arch_name(arch)), &|name| {
-            needed.is_none_or(|names| names.contains(name))
-        })
+        bald_macho_dylib::parse_tbd_bytes(
+            &path,
+            data,
+            Some(&format!(
+                "{}-{}",
+                arch_name(arch),
+                bald_macho_tbd_syntax::platform_name(search.platform)
+            )),
+            &|name| needed.is_none_or(|names| names.contains(name)),
+        )
         .ok()
     } else {
         bald_macho_dylib::parse_dylib_bytes(&path.display().to_string(), data, arch.cputype()).ok()
@@ -150,6 +168,7 @@ fn exports(
     needed: &FxHashSet<&[u8]>,
 ) -> Option<Exports> {
     let dylib = parse(arch, context, search, install, Some(needed))?;
+    let strong_own = bald_macho_driver_dylibs::strong_own_exports(&dylib, &dylib.exports);
     let mut excluded_weak = Vec::new();
     let own_count = dylib
         .inlined
@@ -184,6 +203,7 @@ fn exports(
         .enumerate()
         .filter(|(index, name)| {
             needed.contains(name.as_slice())
+                && !strong_own.contains(name.as_slice())
                 && !excluded_weak.iter().any(|range| range.contains(index))
         })
         .map(|(_, name)| name)
@@ -215,7 +235,12 @@ fn exports(
             };
             into.extend(nested.exports);
             if !public_here {
-                weak.extend(nested.weak_exports);
+                weak.extend(
+                    nested
+                        .weak_exports
+                        .into_iter()
+                        .filter(|name| !strong_own.contains(name.as_slice())),
+                );
             }
             queue.extend(
                 nested

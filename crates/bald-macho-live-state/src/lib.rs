@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 pub struct LiveSections {
     pub sections: RaggedTable<bool>,
     /// By name index: whether a live atom or a root names it. `None` when
-    /// every global is kept.
+    /// liveness did not strip names (for example, weak-copy coalescing).
     pub names: Option<Vec<bool>>,
     /// For `-why_live`: each live atom's first referrer; roots have none.
     pub parents: Option<RaggedTable<Option<AtomId>>>,

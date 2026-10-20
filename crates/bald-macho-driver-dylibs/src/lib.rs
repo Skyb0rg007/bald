@@ -19,6 +19,8 @@ pub struct DylibRequest<'a, 'link> {
     pub inputs: &'a [(PathBuf, DylibKind, bool, &'link [u8])],
     pub objects: &'a [MachoObject<'link>],
     pub target_cputype: i32,
+    pub platform: u32,
+    pub export_patterns: &'a [String],
     pub syslibroot: &'a Option<PathBuf>,
     /// Link the public libraries a dylib re-exports directly, as ld64 does
     /// unless `-no_implicit_dylibs`; see `is_public_location`.
@@ -99,6 +101,8 @@ pub fn parse(request: DylibRequest<'_, '_>) -> Result<ParsedDylibs> {
         inputs,
         objects,
         target_cputype,
+        platform,
+        export_patterns,
         syslibroot,
         implicit_dylibs,
         roots,
@@ -111,6 +115,9 @@ pub fn parse(request: DylibRequest<'_, '_>) -> Result<ParsedDylibs> {
         })
     });
 
+    let target =
+        arch_name.map(|arch| format!("{arch}-{}", bald_macho_tbd_syntax::platform_name(platform)));
+    let arch_name = target.as_deref();
     // For large stubs, subtract object definitions from their undefined names
     // so the parser sees only imports a dylib could actually satisfy.
     let stub_bytes = inputs
@@ -139,7 +146,8 @@ pub fn parse(request: DylibRequest<'_, '_>) -> Result<ParsedDylibs> {
         &alias_roots
     };
     // Without any import, only a stub's metadata matters.
-    let metadata_only = roots.is_empty()
+    let metadata_only = export_patterns.is_empty()
+        && roots.is_empty()
         && !objects.par_iter().any(|object| {
             (object.symbols.iter()).any(|symbol| {
                 !symbol.is_stab() && symbol.is_ext() && symbol.is_undef() && !symbol.is_common()
@@ -173,6 +181,11 @@ pub fn parse(request: DylibRequest<'_, '_>) -> Result<ParsedDylibs> {
             if let Some(first) = dylib.inlined.first() {
                 dylib.own_exports = first.exports.start;
             }
+            let strong_own = if dylib.inlined.is_empty() {
+                FxHashSet::default()
+            } else {
+                strong_own_exports(&dylib, &dylib.weak_exports)
+            };
             let mut dependency_paths = Vec::new();
             // A public library the dylib re-exports is linked on its own
             // (and so loses its own load command if nothing is used from
@@ -186,6 +199,11 @@ pub fn parse(request: DylibRequest<'_, '_>) -> Result<ParsedDylibs> {
                 } else if !inlined.allowable_clients && public(&inlined.install_name) {
                     implicit.push((split_inlined(&mut dylib, inlined), true));
                 }
+            }
+            if !strong_own.is_empty() {
+                dylib
+                    .weak_exports
+                    .retain(|name| !strong_own.contains(name.as_slice()));
             }
             // Each re-exported install name, and the index in `implicit` of
             // the library re-exporting it (None: the input itself).
@@ -237,6 +255,10 @@ pub fn parse(request: DylibRequest<'_, '_>) -> Result<ParsedDylibs> {
                         Some(index) => &mut implicit[index].0,
                         None => &mut dylib,
                     };
+                    let strong = strong_own_exports(into, &nested.weak_exports);
+                    nested
+                        .weak_exports
+                        .retain(|name| !strong.contains(name.as_slice()));
                     into.exports.append(&mut nested.exports);
                     into.weak_exports.append(&mut nested.weak_exports);
                     owner
@@ -274,6 +296,7 @@ pub fn parse(request: DylibRequest<'_, '_>) -> Result<ParsedDylibs> {
             &is_stub,
             (objects, roots),
             resolve_stub_imports,
+            export_patterns,
         );
     }
     Ok(result)
@@ -305,6 +328,7 @@ fn keep_imported_exports(
     is_stub: &[bool],
     (objects, roots): (&[MachoObject], &[&[u8]]),
     subtract_definitions: bool,
+    patterns: &[String],
 ) {
     const IMPORTED: u8 = 1;
     const DEFINED: u8 = 2;
@@ -365,6 +389,16 @@ fn keep_imported_exports(
     for root in roots {
         if let Some(id) = find(root, bald_name_table::hash_bytes(root)) {
             marks[id].fetch_or(IMPORTED, Ordering::Relaxed);
+        }
+    }
+    if !patterns.is_empty() {
+        for &(hash, d, e) in &table {
+            let name = &dylibs[d].exports[e];
+            if bald_macho_core::matches_symbol_pattern(name, patterns)
+                && let Some(id) = find(name, hash)
+            {
+                marks[id].fetch_or(IMPORTED, Ordering::Relaxed);
+            }
         }
     }
     // Selector stubs call the dispatcher itself, which no object names.
@@ -445,9 +479,35 @@ mod tests {
             stub(&[b"_b", b"_c"]),
             stub(&[b"_d"]),
         ];
-        keep_imported_exports(&mut dylibs, &[true, true, false], (&[], &[]), false);
+        keep_imported_exports(&mut dylibs, &[true, true, false], (&[], &[]), false, &[]);
         assert!(dylibs[0].exports.is_empty());
         assert!(dylibs[1].exports.is_empty());
         assert_eq!(dylibs[2].exports, [b"_d".to_vec()]);
     }
+}
+
+/// Own strong exports outrank weak copies reexported by this library.
+pub fn strong_own_exports(dylib: &MachoDylib, candidates: &[Vec<u8>]) -> FxHashSet<Vec<u8>> {
+    if candidates.is_empty() {
+        return FxHashSet::default();
+    }
+    let own = dylib
+        .inlined
+        .first()
+        .map_or(dylib.own_exports, |lib| lib.exports.start)
+        .min(dylib.exports.len());
+    let weak_end = dylib
+        .inlined
+        .first()
+        .map_or(dylib.weak_exports.len(), |lib| lib.weak_exports.start);
+    let weak: FxHashSet<&[u8]> = dylib.weak_exports[..weak_end]
+        .iter()
+        .map(Vec::as_slice)
+        .collect();
+    let candidates: FxHashSet<&[u8]> = candidates.iter().map(Vec::as_slice).collect();
+    dylib.exports[..own]
+        .iter()
+        .filter(|name| candidates.contains(name.as_slice()) && !weak.contains(name.as_slice()))
+        .cloned()
+        .collect()
 }

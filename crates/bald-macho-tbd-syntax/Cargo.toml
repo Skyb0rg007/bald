@@ -1,0 +1,10 @@
+[package]
+name = "bald-macho-tbd-syntax"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+memchr.workspace = true
+
+[lints]
+workspace = true

@@ -28,14 +28,14 @@ fn add_compact_unwind_edges(object: &MachoObject, object_id: ObjectId, row: &mut
         .filter(|section| section.sectname == "__compact_unwind")
     {
         let record_count = section.size / 32;
-        // A section without LSDA relocations cannot add any edges here.
+        // Without LSDA or personality relocations there are no edges here.
         // Detect that once instead of searching its full relocation list
         // twice per record. Leave single-record sections on the small path.
         if record_count > 1
             && !section
                 .relocs
                 .iter()
-                .any(|reloc| reloc.r_address as u64 % 32 == 24)
+                .any(|reloc| matches!(reloc.r_address as u64 % 32, 16 | 24))
         {
             continue;
         }
@@ -48,6 +48,18 @@ fn add_compact_unwind_edges(object: &MachoObject, object_id: ObjectId, row: &mut
             let lsda = relocation_at(relocs, offset + 24).and_then(|reloc| atom(object, reloc));
             if let (Some(function), Some(lsda)) = (function, lsda) {
                 row[function.index()].push(AtomId::new(object_id, lsda));
+            }
+            let personality = relocation_at(relocs, offset + 16)
+                .filter(|r| {
+                    !r.is_extern()
+                        || object
+                            .symbols
+                            .get(r.symbolnum() as usize)
+                            .is_some_and(|s| !s.is_ext())
+                })
+                .and_then(|reloc| atom(object, reloc));
+            if let (Some(function), Some(personality)) = (function, personality) {
+                row[function.index()].push(AtomId::new(object_id, personality));
             }
         }
     }

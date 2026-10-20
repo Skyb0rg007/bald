@@ -7,6 +7,7 @@ use bald_error::{ErrorKind, ResultExt as _};
 use std::path::Path;
 
 mod tbd_v5;
+use bald_macho_tbd_syntax::{matches_platform, matches_target, tbd_list, tbd_records, tbd_unquote};
 
 use bald_macho_fat::{fat_slice, is_fat};
 use bald_macho_read::{array_bounds, command_iter, filetype, read_at, validate_string_table};
@@ -366,165 +367,6 @@ pub fn parse_tbd_metadata_bytes(
     parse_tbd_bytes_impl::<false>(path, data, arch, &|_| false).with_kind(ErrorKind::MalformedInput)
 }
 
-fn tbd_unquote(value: &str) -> &str {
-    let value = value.trim();
-    value
-        .strip_prefix('\'')
-        .and_then(|rest| rest.strip_suffix('\''))
-        .or_else(|| {
-            value
-                .strip_prefix('"')
-                .and_then(|rest| rest.strip_suffix('"'))
-        })
-        .unwrap_or(value)
-}
-
-// Scan delimiters outside quoted YAML scalars. A doubled single quote and
-// backslash-escaped double quote stay inside their scalar.
-fn tbd_delimiters(text: &str, records: bool) -> impl Iterator<Item = usize> + '_ {
-    let bytes = text.as_bytes();
-    let mut offset = 0;
-    let mut quote = 0;
-    let mut depth = 0usize;
-    let mut comment = false;
-    let mut structure_at = None;
-    std::iter::from_fn(move || {
-        while offset < bytes.len() {
-            let tail = &bytes[offset..];
-            let next = if comment {
-                memchr::memchr(b'\n', tail)
-            } else if quote == b'"' {
-                memchr::memchr2(b'"', b'\\', tail)
-            } else if quote == b'\'' {
-                memchr::memchr(b'\'', tail)
-            } else if records {
-                // Retain the next structural byte across scalar delimiters
-                // so repeated quotes or hashes never rescan the suffix.
-                let at = match structure_at {
-                    Some(at) if at >= offset => at,
-                    _ => {
-                        let at =
-                            offset + memchr::memchr3(b'[', b']', b'\n', tail).unwrap_or(tail.len());
-                        structure_at = Some(at);
-                        at
-                    }
-                };
-                let end = (at + 1).min(bytes.len()) - offset;
-                memchr::memchr3(b'\'', b'"', b'#', &tail[..end])
-                    .or_else(|| (at < bytes.len()).then_some(at - offset))
-            } else {
-                memchr::memchr3(b',', b'\'', b'"', tail)
-            };
-            let Some(next) = next else {
-                offset = bytes.len();
-                return None;
-            };
-            offset += next;
-            let at = offset;
-            let byte = bytes[offset];
-            offset += 1;
-            if comment && byte != b'\n' {
-                continue;
-            }
-            if quote != 0 {
-                if quote == b'"' && byte == b'\\' {
-                    offset = (offset + 1).min(bytes.len());
-                } else if byte == quote {
-                    if quote == b'\'' && bytes.get(offset) == Some(&quote) {
-                        offset += 1;
-                    } else {
-                        quote = 0;
-                    }
-                }
-                continue;
-            }
-            match byte {
-                b'\'' | b'"' => quote = byte,
-                b'#' if records && (at == 0 || bytes[at - 1].is_ascii_whitespace()) => {
-                    comment = true;
-                    return Some(at);
-                }
-                b'[' if records => depth += 1,
-                b']' if records => depth = depth.saturating_sub(1),
-                b'\n' if records => {
-                    comment = false;
-                    if depth == 0 {
-                        return Some(at);
-                    }
-                }
-                b',' if !records => return Some(at),
-                _ => {}
-            }
-        }
-        None
-    })
-}
-
-fn tbd_list(value: &str) -> impl Iterator<Item = &str> {
-    let inner = value
-        .trim()
-        .strip_prefix('[')
-        .and_then(|rest| rest.strip_suffix(']'))
-        .unwrap_or(value);
-    let mut delimiters = tbd_delimiters(inner, false);
-    let unquoted = memchr::memchr2(b'\'', b'"', inner.as_bytes()).is_none();
-    let mut plain = inner.split(',');
-    let mut start = 0;
-    let mut done = false;
-    std::iter::from_fn(move || {
-        if unquoted {
-            return plain.next().map(tbd_unquote);
-        }
-        if done {
-            return None;
-        }
-        let end = delimiters.next().unwrap_or_else(|| {
-            done = true;
-            inner.len()
-        });
-        let item = tbd_unquote(&inner[start..end]);
-        start = end + 1;
-        Some(item)
-    })
-    .filter(|item| !item.is_empty())
-}
-
-fn tbd_records(text: &str) -> impl Iterator<Item = std::borrow::Cow<'_, str>> {
-    let mut delimiters = tbd_delimiters(text, true);
-    let mut start = 0;
-    let mut done = false;
-    let mut filtered: Option<String> = None;
-    std::iter::from_fn(move || {
-        if done {
-            return None;
-        }
-        loop {
-            let end = delimiters.next().unwrap_or_else(|| {
-                done = true;
-                text.len()
-            });
-            if text.as_bytes().get(end) == Some(&b'#') {
-                filtered
-                    .get_or_insert_with(String::new)
-                    .push_str(&text[start..end]);
-                // Keep the newline as whitespace between multiline list items.
-                start = end
-                    + memchr::memchr(b'\n', &text.as_bytes()[end..]).unwrap_or(text.len() - end);
-                continue;
-            }
-            let record = match filtered.take() {
-                Some(mut record) => {
-                    record.push_str(&text[start..end]);
-                    std::borrow::Cow::Owned(record)
-                }
-                None => std::borrow::Cow::Borrowed(&text[start..end]),
-            };
-            start = end + 1;
-            return Some(record);
-        }
-    })
-}
-
 /// An Objective-C name from a stub's objc lists, without the underscore tbd
 /// v2 attached (`_NSObject`). Later versions write names bare, so a leading
 /// underscore there is part of the name, as in Swift's `_TtCs12_SwiftObject`.
@@ -557,7 +399,7 @@ fn parse_tbd_text_impl<const EXPORTS: bool>(
     let arch_matches = |entries: &str| -> bool {
         match arch {
             None => true,
-            Some(a) => tbd_list(entries).any(|t| t == a || t.split('-').next() == Some(a)),
+            Some(a) => tbd_list(entries).any(|t| matches_target(a, t)),
         }
     };
 
@@ -635,13 +477,22 @@ fn parse_tbd_text_impl<const EXPORTS: bool>(
                 .strip_prefix("targets:")
                 .or_else(|| trimmed.strip_prefix("archs:"))
             {
-                document_live = arch_matches(v);
+                document_live &= arch_matches(v);
                 if doc_index <= 0 && !document_live {
                     bail!(
                         "text stub is incompatible with architecture {}",
                         arch.unwrap_or_default()
                     );
                 }
+            }
+            if let Some(v) = trimmed.strip_prefix("platform:")
+                && let Some((_, platform)) = arch.and_then(|a| a.split_once('-'))
+                && !matches_platform(platform, tbd_unquote(v))
+            {
+                if doc_index <= 0 {
+                    bail!("text stub is incompatible with platform {platform}");
+                }
+                document_live = false;
             }
             if let Some(v) = trimmed.strip_prefix("install-name:") {
                 document_install_name = Some(tbd_unquote(v).to_string());

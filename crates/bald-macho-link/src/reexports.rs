@@ -16,6 +16,7 @@ pub(crate) struct Request<'a> {
     pub objects: &'a [MachoObject<'a>],
     pub names: &'a NameTable<'a>,
     pub globals: &'a FxHashMap<NameId, Def>,
+    pub commons: &'a FxHashMap<NameId, bald_macho_link_synthetics::common::Definition>,
     pub import_aliases: &'a FxHashMap<NameId, NameId>,
     pub import_ordinal: &'a FxHashMap<NameId, DylibOrdinal>,
 }
@@ -32,6 +33,7 @@ pub(crate) fn plan<'a>(
         objects,
         names,
         globals,
+        commons,
         import_ordinal,
         import_aliases,
     } = request;
@@ -46,6 +48,7 @@ pub(crate) fn plan<'a>(
     let canonical = |id: &NameId| import_aliases.get(id).copied().unwrap_or(*id);
     let from_dylib = |id: &NameId| {
         !globals.contains_key(id)
+            && !commons.contains_key(id)
             && import_ordinal
                 .get(&canonical(id))
                 .is_some_and(|ordinal| ordinal.raw() > 0)
@@ -80,6 +83,26 @@ pub(crate) fn plan<'a>(
         || (reexported.is_none() && opts.exported_symbols.is_none() && import_aliases.is_empty())
     {
         return Ok(Vec::new());
+    }
+    if reexported
+        .into_iter()
+        .chain(opts.exported_symbols)
+        .flatten()
+        .any(|name| name.bytes().any(|byte| b"*?[".contains(&byte)))
+    {
+        for id in import_ordinal.keys().filter(|id| from_dylib(id)) {
+            let name = &names[*id];
+            if reexported.is_some_and(|p| matches_symbol_pattern(name, p))
+                || opts
+                    .exported_symbols
+                    .is_some_and(|p| matches_symbol_pattern(name, p))
+                    && !opts
+                        .unexported_symbols
+                        .is_some_and(|p| matches_symbol_pattern(name, p))
+            {
+                imports.insert(*id);
+            }
+        }
     }
     let mut reexports: Vec<(NameId, NameId)> = (imports.iter().copied())
         .filter(|id| from_dylib(id))

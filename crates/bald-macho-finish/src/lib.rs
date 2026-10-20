@@ -14,7 +14,7 @@ use bald_macho_finish_relocate::{RelocateInput, UnwindInput, relocate, write_unw
 use bald_macho_ids::{DylibOrdinal, OutputSectionId, PersonalityId, TlvpSlotId};
 use bald_macho_input::MachoObject;
 use bald_macho_link_synthetics::common::Symbol as CommonSymbol;
-use bald_macho_names::{NameId, NameTable, ObjectNames};
+use bald_macho_names::{NameId, NameTable, ObjectNames, SymbolKey};
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::path::Path;
 
@@ -51,7 +51,7 @@ pub struct FinishDynamic<'a> {
     pub weak_imports: &'a FxHashSet<NameId>,
     pub local_got_names: &'a [NameId],
     pub tlvp_names: &'a [NameId],
-    pub pers_idx: &'a FxHashMap<NameId, PersonalityId>,
+    pub pers_idx: &'a FxHashMap<SymbolKey, PersonalityId>,
     pub stub_names: &'a [NameId],
     pub got_names: &'a [NameId],
     /// Exported weak definitions dyld may coalesce; see

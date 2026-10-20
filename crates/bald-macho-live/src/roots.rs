@@ -23,10 +23,10 @@ pub(crate) fn collect(
     definitions: &Definitions,
     names: &NameTable,
     object_names: &ObjectNames,
-) -> (Vec<AtomId>, Vec<bald_macho_names::NameId>) {
+) -> (Vec<AtomId>, Vec<bald_macho_names::NameId>, bool) {
     use rayon::prelude::*;
     // Each object's roots depend on it alone; keep object order.
-    let per_object: Vec<(Vec<AtomId>, Vec<bald_macho_names::NameId>)> = objects
+    let per_object: Vec<(Vec<AtomId>, Vec<bald_macho_names::NameId>, bool)> = objects
         .par_iter()
         .enumerate()
         .map(|(object_index, object)| {
@@ -38,17 +38,20 @@ pub(crate) fn collect(
                 .map(|(section, _)| AtomId::from_indices_unchecked(object_index, section))
                 .collect();
             let mut commons = Vec::new();
+            let mut private_common = false;
             for (symbol_index, symbol) in object.symbols.iter().enumerate() {
                 if symbol.is_stab() {
                     continue;
                 }
                 if !symbol.is_defined_sect() {
+                    private_common |= symbol.is_common() && symbol.is_private_ext();
                     if symbol.is_common()
                         && (symbol.n_desc & N_NO_DEAD_STRIP != 0
                             || (!symbol.is_private_ext()
-                                && globals
-                                    .exported
-                                    .is_some_and(|exported| exported(object.sym_name(symbol)))))
+                                && (globals.all
+                                    || globals.exported.is_some_and(|exported| {
+                                        exported(object.sym_name(symbol))
+                                    }))))
                     {
                         commons.push(object_names.get(InputSymbolId::from_indices_unchecked(
                             object_index,
@@ -87,11 +90,13 @@ pub(crate) fn collect(
                     ));
                 }
             }
-            (roots, commons)
+            (roots, commons, private_common)
         })
         .collect();
     let (mut roots, mut commons) = (Vec::new(), Vec::new());
-    for (atoms, names) in per_object {
+    let mut private_common = false;
+    for (atoms, names, private) in per_object {
+        private_common |= private;
         roots.extend(atoms);
         commons.extend(names);
     }
@@ -102,7 +107,7 @@ pub(crate) fn collect(
             roots.extend_from_slice(atoms);
         }
     }
-    (roots, commons)
+    (roots, commons, private_common)
 }
 
 /// The atoms of `live_support` sections, which no root list names: each

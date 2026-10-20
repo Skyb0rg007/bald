@@ -316,6 +316,7 @@ fn link_inner(
                                 &macho_args.syslibroot,
                                 &macho_args.dylib_files,
                                 !macho_args.no_implicit_dylibs && !macho_args.flat_namespace,
+                                macho_args.platform_version.0,
                             ),
                             required: &required,
                             entry,
@@ -502,6 +503,12 @@ fn link_inner(
         inputs: &dylib_paths,
         objects: &objects,
         target_cputype,
+        platform: macho_args.platform_version.0,
+        export_patterns: &(macho_args.exported_symbols.iter().flatten())
+            .chain(macho_args.reexported_symbols.iter().flatten())
+            .filter(|name| name.bytes().any(|byte| b"*?[".contains(&byte)))
+            .cloned()
+            .collect::<Vec<_>>(),
         syslibroot: &macho_args.syslibroot,
         implicit_dylibs: !macho_args.no_implicit_dylibs && !macho_args.flat_namespace,
         // Names the command line needs from a dylib if no object does.

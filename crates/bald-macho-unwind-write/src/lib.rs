@@ -10,7 +10,7 @@ use bald_macho_ids::{
     InputSectionId, InputSymbolId, ObjectId, OutputSectionId, PersonalityId, SymbolId,
 };
 use bald_macho_input::MachoObject;
-use bald_macho_names::{NameId, ObjectNames};
+use bald_macho_names::{ObjectNames, SymbolKey};
 use bald_macho_reloc_target::{final_addr, section_out_addr};
 use bald_macho_types::{
     RelocationInfo, S_ATTR_PURE_INSTRUCTIONS, S_ATTR_SOME_INSTRUCTIONS, UNWIND_ARM64_MODE_DWARF,
@@ -81,7 +81,7 @@ pub struct UnwindInfoInputs<'a> {
     pub objects: &'a [MachoObject<'a>],
     pub imports: &'a Imports,
     pub object_names: &'a ObjectNames,
-    pub personality_indices: &'a FxHashMap<NameId, PersonalityId>,
+    pub personality_indices: &'a FxHashMap<SymbolKey, PersonalityId>,
     /// Each FDE, sorted by function address, with one entry per address.
     pub fde_offsets: &'a [Fde],
     pub base: u64,
@@ -255,12 +255,15 @@ pub fn personalities(inputs: &UnwindInfoInputs<'_>) -> Result<Vec<u32>> {
     // ordered by their assigned index. The slot is the import GOT's for a
     // dylib's personality, the local GOT's for one defined here.
     let mut personalities = vec![0u32; pers_idx.len()];
-    for (name, &i) in pers_idx {
-        if let Some(&slot) = imports
-            .got
-            .get(name)
-            .or_else(|| imports.local_got.get(name))
-        {
+    for (key, &i) in pers_idx {
+        let slot = match key {
+            SymbolKey::Name(name) => imports
+                .got
+                .get(name)
+                .or_else(|| imports.local_got.get(name)),
+            SymbolKey::Local(symbol) => imports.local_got_symbol.get(symbol),
+        };
+        if let Some(&slot) = slot {
             let personality = personalities
                 .get_mut(i.index())
                 .context("Mach-O compact-unwind personality index is out of range")?;
@@ -345,7 +348,7 @@ pub fn object_entries(inputs: &UnwindInfoInputs<'_>, oi: usize) -> Result<(Vec<U
                 let Some(symbol_id) = obj.pointer_symbol(cu, r) else {
                     bail!(
                         "{}: compact-unwind record {e} names its personality by section, at an \
-                         address no external symbol is defined at",
+                         address no symbol is defined at",
                         obj.name
                     );
                 };
@@ -353,7 +356,11 @@ pub fn object_entries(inputs: &UnwindInfoInputs<'_>, oi: usize) -> Result<(Vec<U
                     ObjectId::from_usize_unchecked(oi),
                     symbol_id,
                 ));
-                if let Some(&pi) = pers_idx.get(&name) {
+                let input_symbol =
+                    InputSymbolId::new(ObjectId::from_usize_unchecked(oi), symbol_id);
+                let key =
+                    SymbolKey::new(name, input_symbol, obj.symbols[symbol_id.index()].is_ext());
+                if let Some(&pi) = pers_idx.get(&key) {
                     let pi = pi
                         .get()
                         .checked_add(1)

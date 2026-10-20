@@ -192,7 +192,7 @@ class ChainTests(unittest.TestCase):
                 if step: self.assertIn('patch-link:', log)
                 image, fresh = [(d/p).read_bytes() for p in ['out.dylib', 'scratch/out.dylib']]
                 self.assertEqual(u32(image, 8) & 0x00ffffff, 2 if arch == 'arm64e' else 3 if arch == 'x86_64' else 0)
-                if versioned: self.assertEqual(u32(image, 8), 0x80000002)
+                if versioned: self.assertEqual(u32(image, 8), 0x81000002)  # canonical arm64e ABI v1
                 verify_signature(image)
                 verify_signature(fresh)
                 current, fmt = decoded_chains(image)

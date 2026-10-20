@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-macho-tbd-syntax = { path = "../bald-macho-tbd-syntax" }
 bald-input-probe = { path = "../bald-input-probe" }
 bald-macho-types = { path = "../bald-macho-types" }
 bald-macho-load-types = { path = "../bald-macho-load-types" }

@@ -7,7 +7,7 @@ use bald_macho_ids::{InputSymbolId, ObjectId, OutputSectionId, PersonalityId, Sy
 use bald_macho_incr_image::image::OutputImage;
 use bald_macho_incr_image::overlay::Overlay;
 use bald_macho_incr_place::place::Mini;
-use bald_macho_names::NameId;
+use bald_macho_names::SymbolKey;
 use bald_macho_unwind::{Fde, UnwindEntry};
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -81,7 +81,7 @@ pub fn rewrite(
     let freed = bald_macho_incr_image::ranges::Ranges::new(&mini.old_ranges);
     entries.retain(|entry| !freed.contains(base + u64::from(entry.func_off)));
     // The changed objects' personalities, by the GOT slot the array names.
-    let mut personality_indices: FxHashMap<NameId, PersonalityId> = FxHashMap::default();
+    let mut personality_indices: FxHashMap<SymbolKey, PersonalityId> = FxHashMap::default();
     for (object_index, object) in mini.objects.iter().enumerate() {
         // Section relocations repeat the same personality across handlers.
         // Resolve each pointer once, rather than scanning the symbol table
@@ -113,15 +113,25 @@ pub fn rewrite(
                     ObjectId::from_usize_unchecked(object_index),
                     symbol,
                 ));
-                let slot = (mini.imports.got.get(&name))
-                    .or_else(|| mini.imports.local_got.get(&name))
-                    .ok_or("a changed object needs a personality's GOT slot the image lacks")?;
+                let input_symbol =
+                    InputSymbolId::new(ObjectId::from_usize_unchecked(object_index), symbol);
+                let key =
+                    SymbolKey::new(name, input_symbol, object.symbols[symbol.index()].is_ext());
+                let slot = match key {
+                    SymbolKey::Name(name) => mini
+                        .imports
+                        .got
+                        .get(&name)
+                        .or_else(|| mini.imports.local_got.get(&name)),
+                    SymbolKey::Local(symbol) => mini.imports.local_got_symbol.get(&symbol),
+                }
+                .ok_or("a changed object needs a personality's GOT slot the image lacks")?;
                 let offset =
                     u32::try_from(slot - base).map_err(|_| "a personality lies out of reach")?;
                 let index = (personalities.iter())
                     .position(|&known| known == offset)
                     .ok_or("a changed object needs a new personality")?;
-                personality_indices.insert(name, PersonalityId::from_usize_unchecked(index));
+                personality_indices.insert(key, PersonalityId::from_usize_unchecked(index));
             }
         }
     }

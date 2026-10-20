@@ -1,5 +1,4 @@
 //! Shared native invocation setup, reporting, and output lifecycle.
-
 use bald_args as args;
 use bald_args_diagnostics::Diagnostics;
 use bald_args_types::Args;
@@ -7,16 +6,14 @@ use bald_elf_types::Arch as ElfArch;
 use bald_error::ErrorKind;
 use bald_fast_relink_probe::direct_input_paths;
 use bald_input_format::{Detection, InputFormat, detect_with_elf_arch};
+use bald_native_types::{
+    CliFailure, Completion, Invocation, LinkExecution, LinkRequest, LinkRuntime, NativeBackend,
+};
 use bald_output_io::OutputTransaction;
 use bald_pool as pool;
 use bald_process_lifetime::LinkLifetime;
 use bald_subprocess as subprocess;
 use bald_timing::Timer;
-
-use bald_native_types::{
-    CliFailure, Completion, Invocation, LinkExecution, LinkRequest, LinkRuntime, NativeBackend,
-};
-
 /// Run one link with the expanded command line `argv` (no program name).
 pub fn link(
     argv: &[&str],
@@ -36,7 +33,6 @@ pub fn link(
         .unwrap_or(false);
     run(argv, invocation, color, target, backend).map_err(|failure| failure.with_color(color))
 }
-
 /// `--help` names the executable, says which formats it links and whose
 /// options it takes besides the GNU ld options it lists.
 pub fn help_for(text: String, target: Option<InputFormat>) -> String {
@@ -295,7 +291,11 @@ fn run(
         Detection::Recognized(format) => format,
         // Plain text may be a GNU linker script, which the ELF input layer
         // recognizes.
-        Detection::Unknown { .. } => target.unwrap_or(InputFormat::Elf),
+        Detection::Unknown { .. } => target.unwrap_or(if parsed.macho.arch.is_some() {
+            InputFormat::Macho
+        } else {
+            InputFormat::Elf
+        }),
         Detection::Unreadable(error) => {
             // PE-only options are diagnosed ahead of the I/O error.
             if bald_driver_reports::uses_pe_only_options(&parsed) {

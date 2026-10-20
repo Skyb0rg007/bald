@@ -44,6 +44,23 @@ impl NameId {
     }
 }
 
+/// External identity is a name; a file-local identity includes its object.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum SymbolKey {
+    Name(NameId),
+    Local(InputSymbolId),
+}
+
+impl SymbolKey {
+    pub fn new(name: NameId, symbol: InputSymbolId, external: bool) -> Self {
+        if external {
+            Self::Name(name)
+        } else {
+            Self::Local(symbol)
+        }
+    }
+}
+
 /// Each distinct Mach-O symbol name exactly once for the duration of a link.
 ///
 /// The hash table stores compact IDs rather than another copy of each key.

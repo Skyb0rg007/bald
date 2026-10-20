@@ -219,6 +219,7 @@ pub fn link<'link>(
             objects: &objects,
             names: &names,
             globals: &globals,
+            commons: &commons,
             import_ordinal: &import_ordinal,
             import_aliases: &import_aliases,
         },

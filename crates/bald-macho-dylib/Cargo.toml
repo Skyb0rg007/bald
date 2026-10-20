@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-macho-tbd-syntax = { path = "../bald-macho-tbd-syntax" }
 bald-macho-read = { path = "../bald-macho-read" }
 bytemuck.workspace = true
 anyhow.workspace = true

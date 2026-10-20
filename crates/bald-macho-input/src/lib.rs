@@ -231,6 +231,32 @@ impl<'link> MachoObject<'link> {
 }
 
 impl MachoObject<'_> {
+    /// An explicit target can link only dylibs or synthetic sections.
+    pub fn empty(cputype: i32) -> Self {
+        const HEADER: &[u8] =
+            b"\xcf\xfa\xed\xfe\x0c\0\0\x01\0\0\0\0\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0";
+        let mut object = parse_bytes("<linker>".into(), HEADER).expect("valid empty Mach-O object");
+        object.cputype = cputype;
+        object.cpusubtype = if cputype == bald_macho_types::CPU_TYPE_X86_64 {
+            bald_macho_types::CPU_SUBTYPE_X86_64_ALL
+        } else {
+            0
+        };
+        object.sections.push(MachoSection {
+            segname: "__TEXT".into(),
+            sectname: "__text".into(),
+            addr: 0,
+            size: 0,
+            offset: 0,
+            align_pow2: 0,
+            flags: S_ATTR_PURE_INSTRUCTIONS,
+            input_section: InputSectionId::from_u32(0),
+            relocs: Vec::new(),
+            rewritten: None,
+        });
+        object
+    }
+
     /// The validated string-table target of an N_INDR symbol.
     pub fn indirect_target(&self, symbol: &Nlist64) -> &[u8] {
         let rest = &self.data
@@ -305,7 +331,7 @@ impl MachoObject<'_> {
     }
 
     /// The symbol a pointer relocation in `bytes`, its section's contents,
-    /// names: its own for an extern relocation, else the external symbol at
+    /// names: its own for an extern relocation, else a defined symbol at
     /// the in-object address the field holds.
     pub fn pointer_symbol(&self, bytes: &[u8], r: &RelocationInfo) -> Option<SymbolId> {
         if r.is_extern() {
@@ -320,7 +346,18 @@ impl MachoObject<'_> {
             )),
             _ => return None,
         };
-        self.external_symbol_at(section, address)
+        self.external_symbol_at(section, address).or_else(|| {
+            self.symbols
+                .iter()
+                .enumerate()
+                .find(|&(index, symbol)| {
+                    !symbol.is_stab()
+                        && symbol.is_defined_sect()
+                        && self.sym_sect[index] == section
+                        && symbol.n_value == address
+                })
+                .map(|(index, _)| SymbolId::from_usize_unchecked(index))
+        })
     }
 
     /// Raw bytes of a section (empty for zerofill).

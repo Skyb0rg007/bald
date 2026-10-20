@@ -64,8 +64,8 @@ pub fn compute_reusing(
     record_parents: bool,
     reuse: Option<&bald_relink_reuse::Session>,
 ) -> LiveSections {
-    let definitions = graph::definitions(objects, object_names, names.len());
-    let (roots, commons) = roots::collect(
+    let definitions = graph::definitions(objects, object_names, names);
+    let (roots, commons, private_common) = roots::collect(
         objects,
         root_candidates,
         globals,
@@ -106,7 +106,7 @@ pub fn compute_reusing(
             record_parents,
         )
     };
-    live.names = (!globals.all).then(|| {
+    live.names = (!globals.all || private_common).then(|| {
         taken
             .iter()
             .map(|taken| taken.load(Ordering::Relaxed))
@@ -132,7 +132,7 @@ pub fn compute_selected(
     // The patch already resolved original object order and weak winners.
     // Take its table directly instead of scanning and allocating it again.
     let definitions = graph::Definitions::from_selected(selected);
-    let (mut roots, _) = roots::collect(
+    let (mut roots, _, _) = roots::collect(
         objects,
         &[],
         roots::Globals {
@@ -267,5 +267,3 @@ fn reachable(
         }),
     }
 }
-#[cfg(test)]
-mod tests;

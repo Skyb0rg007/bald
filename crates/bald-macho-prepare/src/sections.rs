@@ -187,11 +187,11 @@ fn visit_order(order_file: Option<&[String]>, objects: &[MachoObject]) -> Vec<At
     let Some(order) = order_file else {
         return default();
     };
-    let rank: FxHashMap<&[u8], usize> = order
-        .iter()
-        .enumerate()
-        .map(|(index, name)| (name.as_bytes(), index))
-        .collect();
+    let mut rank: FxHashMap<&[u8], usize> =
+        FxHashMap::with_capacity_and_hasher(order.len(), Default::default());
+    for (index, name) in order.iter().enumerate() {
+        rank.entry(name.as_bytes()).or_insert(index);
+    }
     let mut ranked = Vec::new();
     let mut rest = Vec::new();
     for (object_index, object) in objects.iter().enumerate() {

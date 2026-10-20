@@ -1,6 +1,6 @@
 use bald_macho_ids::{AtomId, InputSectionId, InputSymbolId, ObjectId, SymbolId};
 use bald_macho_input::{MachoObject, MachoSection};
-use bald_macho_names::ObjectNames;
+use bald_macho_names::{NameTable, ObjectNames};
 use bald_macho_types::{ARM64_RELOC_ADDEND, CPU_TYPE_X86_64, RelocationInfo};
 use bald_macho_unwind_graph::subtractor_type;
 use bald_ragged_table::RaggedTable;
@@ -72,12 +72,12 @@ type Edges = RaggedTable<Vec<AtomId>>;
 pub fn definitions(
     objects: &[MachoObject],
     object_names: &ObjectNames,
-    name_count: usize,
+    names: &NameTable,
 ) -> Definitions {
     // Name IDs are already contiguous within the link; indexing them directly
     // avoids hashing for every definition and every reached named relocation.
     let mut definitions = Definitions {
-        targets: vec![None; name_count],
+        targets: vec![None; names.len()],
     };
     for (object_index, object) in objects.iter().enumerate() {
         for (symbol_index, symbol) in object.symbols.iter().enumerate() {
@@ -95,6 +95,23 @@ pub fn definitions(
                     AtomId::new(ObjectId::from_usize_unchecked(object_index), section),
                     symbol.is_weak_def(),
                 );
+            }
+        }
+    }
+    // Selector stubs synthesize a call to the dispatcher. When it is defined
+    // locally, a live selector call must retain it even with export filtering.
+    if let Some(dispatcher) = names.find(b"_objc_msgSend")
+        && let Some(target) = definitions.targets[dispatcher.index()]
+    {
+        for (oi, object) in objects.iter().enumerate() {
+            for (si, symbol) in object.symbols.iter().enumerate() {
+                if symbol.is_undef()
+                    && !symbol.is_stab()
+                    && object.sym_name(symbol).starts_with(b"_objc_msgSend$")
+                {
+                    let name = object_names.get(InputSymbolId::from_indices_unchecked(oi, si));
+                    definitions.targets[name.index()].get_or_insert(target);
+                }
             }
         }
     }
@@ -187,7 +204,15 @@ fn add_compact_unwind_dependencies(
     dependencies: &mut Vec<AtomId>,
 ) {
     for reloc in &section.relocs {
-        if !(reloc.r_address as u64).is_multiple_of(32) {
+        // Local metadata follows its function through unwind edges; rooting
+        // it from the table would retain dead functions' LSDAs/personalities.
+        if !(reloc.r_address as u64).is_multiple_of(32)
+            && reloc.is_extern()
+            && object
+                .symbols
+                .get(reloc.symbolnum() as usize)
+                .is_some_and(|s| s.is_ext())
+        {
             add_named_target(
                 object,
                 object_id,
@@ -245,8 +270,10 @@ fn add_section_dependencies(
                     dependencies.push(AtomId::new(object_index, target));
                 }
             }
-            let name = object_names.get(InputSymbolId::new(object_index, symbol_id));
-            definitions.take_into(name.index(), dependencies);
+            if symbol.is_ext() {
+                let name = object_names.get(InputSymbolId::new(object_index, symbol_id));
+                definitions.take_into(name.index(), dependencies);
+            }
         } else if let Some(section_id) = InputSectionId::from_macho_ordinal(reloc.symbolnum())
             && section_id.index() < object.sections.len()
         {
@@ -264,10 +291,19 @@ fn add_named_target(
     dependencies: &mut Vec<AtomId>,
 ) {
     if !reloc.is_extern() {
+        if let Some(section) = InputSectionId::from_macho_ordinal(reloc.symbolnum()) {
+            dependencies.push(AtomId::new(object_id, section));
+        }
         return;
     }
     let symbol_id = SymbolId::from_raw(reloc.symbolnum());
-    if symbol_id.index() >= object.symbols.len() {
+    let Some(symbol) = object.symbols.get(symbol_id.index()) else {
+        return;
+    };
+    if !symbol.is_ext() {
+        if symbol.is_defined_sect() {
+            dependencies.push(AtomId::new(object_id, object.sym_sect[symbol_id.index()]));
+        }
         return;
     }
     let name = object_names.get(InputSymbolId::new(object_id, symbol_id));

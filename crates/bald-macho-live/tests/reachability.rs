@@ -1,6 +1,8 @@
-use super::*;
+use bald_macho_ids::AtomId;
 use bald_macho_ids::InputSectionId;
 use bald_macho_input::{MachoSection, parse_bytes};
+use bald_macho_live::{compute, compute_with_edges, unwind_edges};
+use bald_macho_live_state::index::names as index_names;
 use bald_macho_types::{
     CPU_TYPE_ARM64, MH_MAGIC_64, MH_OBJECT, N_EXT, N_SECT, Nlist64, RelocationInfo,
 };
@@ -86,25 +88,14 @@ fn reached_names_expand_once_without_consuming_unreached_names() {
     // such as dylib exports. They must not introduce any roots.
     names.intern_unchecked(b"imported_only");
     for root in [b"entry".as_slice(), b"shared".as_slice()] {
-        let definitions = graph::definitions(&objects, &object_names, names.len());
-        let (roots, _) = roots::collect(
+        let live = compute_with_edges(
             &objects,
             &[root],
-            roots::Globals {
-                all: false,
-                exported: None,
-            },
-            &definitions,
-            &names,
-            &object_names,
+            false,
+            (&names, &object_names),
+            unwind_edges(&objects),
+            false,
         );
-        let edges = graph::unwind_edges(&objects);
-        let taken = not_taken(names.len());
-        let taker = graph::Taken {
-            definitions: &definitions,
-            taken: Some(&taken),
-        };
-        let live = reachable(&objects, &object_names, &taker, &edges, roots, false);
         // "shared" is defined in sections 3 and 2 here and once in the
         // other object; only the definition resolution chooses, the
         // first (section 3), is reached through the name.
@@ -117,8 +108,7 @@ fn reached_names_expand_once_without_consuming_unreached_names() {
                 Some(expected)
             );
         }
-        let taken_name =
-            |name: &[u8]| taken[names.find(name).unwrap().index()].load(Ordering::Relaxed);
+        let taken_name = |name: &[u8]| live.name_is_referenced(names.find(name).unwrap().index());
         assert!(taken_name(b"shared"));
         assert!(!taken_name(b"unused"));
         assert_eq!(live.sections[1], [false, false]);

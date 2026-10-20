@@ -347,6 +347,7 @@ fn write_objc(
     let msg_send_got = imports
         .got
         .get(&objc_msg_send)
+        .or_else(|| imports.local_got.get(&objc_msg_send))
         .copied()
         .context("Objective-C stubs are missing the _objc_msgSend GOT slot")?;
     let mut rebases = Vec::with_capacity(names.len());

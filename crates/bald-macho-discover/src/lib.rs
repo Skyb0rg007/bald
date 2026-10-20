@@ -10,7 +10,7 @@ use bald_macho_ids::{
     SymbolId, TlvpSlotId,
 };
 use bald_macho_input::MachoObject;
-use bald_macho_names::{NameId, NameTable, ObjectNames};
+use bald_macho_names::{NameId, NameTable, ObjectNames, SymbolKey};
 use bald_macho_types::BIND_SPECIAL_DYLIB_FLAT_LOOKUP;
 
 pub struct DiscoveryInputs<'a> {
@@ -41,7 +41,7 @@ pub struct Discovery {
     /// are told apart by object and index, not by name.
     pub local_got_owner: Vec<Option<InputSymbolId>>,
     pub pers_names: Vec<NameId>,
-    pub pers_idx: FxHashMap<NameId, PersonalityId>,
+    pub pers_idx: FxHashMap<SymbolKey, PersonalityId>,
     /// An upper bound on the `__unwind_info` entries.
     pub cu_entry_count: usize,
     pub cu_lsda_count: usize,
@@ -164,7 +164,7 @@ pub fn discover(inputs: DiscoveryInputs<'_>) -> Discovery {
     let mut seen_got: FxHashSet<NameId> = FxHashSet::default();
     let objc_msg_send = names
         .find(b"_objc_msgSend")
-        .filter(|&name| import_ord_of(name).is_some());
+        .filter(|&name| globals.contains_key(&name) || import_ord_of(name).is_some());
     // Every referenced import (any ref kind), for the apply pass to recognize.
     let mut import_all: FxHashSet<NameId> = FxHashSet::default();
     let add_got = |name: NameId, got_names: &mut Vec<NameId>, seen_got: &mut FxHashSet<NameId>| {
@@ -255,8 +255,10 @@ pub fn discover(inputs: DiscoveryInputs<'_>) -> Discovery {
                     if seen_objc_stubs.insert(name) {
                         objc_stub_names.push(name);
                     }
-                    import_all.insert(msg_send);
-                    add_got(msg_send, &mut got_names, &mut seen_got);
+                    if !globals.contains_key(&msg_send) {
+                        import_all.insert(msg_send);
+                        add_got(msg_send, &mut got_names, &mut seen_got);
+                    }
                 }
                 ImportEvent::Call => {
                     import_all.insert(name);
@@ -292,6 +294,14 @@ pub fn discover(inputs: DiscoveryInputs<'_>) -> Discovery {
     let mut local_got_def: Vec<Option<Def>> = Vec::new();
     let mut local_got_owner: Vec<Option<InputSymbolId>> = Vec::new();
     let mut local_got_idx: FxHashMap<SlotKey, LocalGotSlotId> = FxHashMap::default();
+    if !objc_stub_names.is_empty()
+        && let Some(name) = objc_msg_send.filter(|name| globals.contains_key(name))
+    {
+        local_got_idx.insert(SlotKey::Name(name), LocalGotSlotId::from_usize_unchecked(0));
+        local_got_names.push(name);
+        local_got_def.push(None);
+        local_got_owner.push(None);
+    }
     // Thread-local variable references (TLVP): each unique TLV descriptor a
     // TLVP_LOAD reloc points at gets a slot in __DATA,__thread_ptrs holding
     // the descriptor's address. dyld reads the slot, calls the descriptor's
@@ -445,7 +455,7 @@ pub fn discover(inputs: DiscoveryInputs<'_>) -> Discovery {
     // through the GOT; discover them and assign a 1-based index. LSDAs are
     // local sections, resolved later.
     let mut pers_names: Vec<NameId> = Vec::new();
-    let mut pers_idx: FxHashMap<NameId, PersonalityId> = FxHashMap::default();
+    let mut pers_idx: FxHashMap<SymbolKey, PersonalityId> = FxHashMap::default();
     let mut cu_entry_count = 0usize;
     let mut cu_lsda_count = 0usize;
     // Each object's live compact-unwind records, counted, and the
@@ -543,7 +553,9 @@ pub fn discover(inputs: DiscoveryInputs<'_>) -> Discovery {
             // personality field: a personality function referenced
             // through the GOT (imported, or flat for a dylib).
             let sym = &obj.symbols[symbol_id.index()];
-            if !has_dyld || pers_idx.contains_key(&name) {
+            let input_symbol = InputSymbolId::new(object_id, symbol_id);
+            let key = SymbolKey::new(name, input_symbol, sym.is_ext());
+            if !has_dyld || pers_idx.contains_key(&key) {
                 continue;
             }
             if !sym.is_defined_sect()
@@ -551,24 +563,20 @@ pub fn discover(inputs: DiscoveryInputs<'_>) -> Discovery {
                 && import_ord_of(name).is_some()
             {
                 import_all.insert(name);
-                pers_idx.insert(name, PersonalityId::from_usize_unchecked(pers_names.len()));
+                pers_idx.insert(key, PersonalityId::from_usize_unchecked(pers_names.len()));
                 pers_names.push(name);
                 add_got(name, &mut got_names, &mut seen_got);
             } else if sym.is_defined_sect() || globals.contains_key(&name) {
-                // Defined in this image rather than imported, as Rust's
-                // _rust_eh_personality is. The personality array holds
-                // image offsets of pointer slots, so a local definition
-                // still needs one.
-                pers_idx.insert(name, PersonalityId::from_usize_unchecked(pers_names.len()));
+                pers_idx.insert(key, PersonalityId::from_usize_unchecked(pers_names.len()));
                 pers_names.push(name);
-                // Found by name, as the personality array is.
+                let owner = slot_owner(obj, object_id, symbol_id);
                 if let std::collections::hash_map::Entry::Vacant(slot) =
-                    local_got_idx.entry(SlotKey::Name(name))
+                    local_got_idx.entry(SlotKey::new(name, owner))
                 {
                     slot.insert(LocalGotSlotId::from_usize_unchecked(local_got_names.len()));
                     local_got_names.push(name);
                     local_got_def.push(section_def(obj, object_id, symbol_id));
-                    local_got_owner.push(None);
+                    local_got_owner.push(owner);
                 }
             }
         }
