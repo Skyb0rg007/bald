@@ -281,7 +281,11 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                     let result = self.eval_in(&assignment.expr, body_dot, Some(&section))?;
                     self.define(&assignment.name, result, Some(&section));
                 }
-                self.dot = body_dot;
+                self.dot = if !has_assignments && inputs.lld {
+                    before
+                } else {
+                    body_dot
+                };
                 if !has_assignments {
                     self.ignored_dot.get_or_insert(before);
                 }
@@ -508,7 +512,6 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
             String::from_utf8_lossy(&self.outsecs[section].name)
         )))
     }
-
     fn replay_body(&mut self, section: usize) -> Result<()> {
         let Some(plan) = self.inputs.plans.iter().find(|plan| {
             plan.out_sec.index() == section
@@ -616,7 +619,6 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
         self.replay.push(output);
         Ok(())
     }
-
     fn write_body_symbols(&mut self, section: usize, command: Option<usize>) -> Result<()> {
         if self.body_assignments.is_empty() {
             return Ok(());
@@ -652,7 +654,6 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
         }
         Ok(())
     }
-
     /// Choose the load address from AT, the load-region cursor, or inherited VMA/LMA bias.
     fn place_lma(
         &mut self,
@@ -766,7 +767,6 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
         self.advance_dot(overlay_group, address, lma, size, section);
         Ok(())
     }
-
     fn advance_dot(
         &mut self,
         overlay_group: Option<u32>,

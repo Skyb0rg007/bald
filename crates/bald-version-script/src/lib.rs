@@ -79,7 +79,6 @@ impl DynamicList {
             self.add_str(prefix);
         }
     }
-
     pub fn matches(&self, name: &[u8], is_data: bool) -> bool {
         (self.all_data && is_data)
             || self.exact.contains(name)
@@ -91,7 +90,6 @@ impl DynamicList {
             })
     }
 }
-
 /// One version node: `NAME { global: ...; local: ...; } PARENT;`
 #[derive(Debug, Clone, Default)]
 pub struct VersionNode {
@@ -106,7 +104,6 @@ pub struct VersionNode {
     cpp_locals: Vec<Pattern>,
     filters: [Wildcards; 4],
 }
-
 #[derive(Debug, Clone, Default)]
 pub struct VersionScript {
     pub nodes: Vec<VersionNode>,
@@ -124,19 +121,16 @@ pub struct VersionScript {
     default_node: Option<usize>,
     memo: GlobalMemo,
 }
-
 /// [`VersionScript::classify_global`] answers (0 unknown, 1 hidden, 2 base,
 /// 3 + node): GC roots and dynamic exports classify the same globals.
 #[derive(Debug, Default)]
 struct GlobalMemo(std::sync::OnceLock<(usize, Box<[AtomicU32]>)>);
 use std::sync::atomic::AtomicU32;
-
 impl Clone for GlobalMemo {
     fn clone(&self) -> Self {
         Self::default() // entries describe one link's table
     }
 }
-
 /// An exported symbol either belongs to a specific script node or keeps the
 /// ELF base/global version. Hidden symbols are represented by `None` from
 /// [`VersionScript::classify`], so no numeric value has two meanings.
@@ -145,7 +139,6 @@ pub enum ExportVersion {
     Base,
     Node(usize),
 }
-
 /// Each exported global's version-script node, indexed by global. Large
 /// shared links export over a million symbols, which a hash map took
 /// 10 ms to collect on one thread.
@@ -153,10 +146,8 @@ pub enum ExportVersion {
 pub struct ExportNodes {
     nodes: Vec<u32>,
 }
-
 impl ExportNodes {
     const NONE: u32 = u32::MAX;
-
     /// Record that `global`, one of `globals`, is exported under `node`.
     pub fn insert(&mut self, globals: usize, global: usize, node: usize) {
         if self.nodes.is_empty() {
@@ -164,7 +155,6 @@ impl ExportNodes {
         }
         self.nodes[global] = u32::try_from(node).unwrap_or(Self::NONE);
     }
-
     #[inline]
     pub fn get(&self, global: usize) -> Option<usize> {
         self.nodes
@@ -174,14 +164,12 @@ impl ExportNodes {
             .map(|node| node as usize)
     }
 }
-
 impl VersionScript {
     pub fn parse(text: &str) -> bald_error::Result<VersionScript> {
         Self::parse_inner(text, false)
             .and_then(|script| script.validate().map(|()| script))
             .map_err(|error| bald_error::message(error.kind(), error.message()))
     }
-
     /// Check one file's grammar only: several scripts merge into one, and a
     /// node may inherit from a node of an earlier file, so the checks on
     /// the nodes as a whole wait for [`Self::parse`] of the merged text.
@@ -190,7 +178,6 @@ impl VersionScript {
             .map(drop)
             .map_err(|error| bald_error::message(error.kind(), error.message()))
     }
-
     /// GNU ld's checks on the nodes as a whole: an anonymous node stands
     /// alone, names are unique, a parent precedes its child, and no name
     /// is both global and local.
@@ -247,7 +234,6 @@ impl VersionScript {
         }
         Ok(())
     }
-
     fn parse_inner(text: &str, dynamic_list: bool) -> Result<VersionScript, ParseError> {
         let toks = tokenize(text)?;
         let mut p = Parser {
@@ -269,6 +255,9 @@ impl VersionScript {
         if nodes.is_empty() {
             return Err("empty version script".into());
         }
+        Ok(Self::indexed(nodes))
+    }
+    fn indexed(nodes: Vec<VersionNode>) -> Self {
         // Index the exact (literal) patterns for O(1) lookup in `classify`.
         // The first node listing a global wins.
         let mut exact_global: FxHashMap<Vec<u8>, usize> = FxHashMap::default();
@@ -287,7 +276,7 @@ impl VersionScript {
                 }
             }
         }
-        Ok(VersionScript {
+        VersionScript {
             nodes,
             exact_global_max: exact_global.keys().map(Vec::len).max().unwrap_or(0),
             exact_local_max: exact_local.iter().map(Vec::len).max().unwrap_or(0),
@@ -296,7 +285,18 @@ impl VersionScript {
             has_cpp,
             default_node: None,
             memo: GlobalMemo::default(),
-        })
+        }
+    }
+    /// Append an input script's VERSION nodes, including dependencies on earlier nodes.
+    pub fn append_text(&mut self, text: &str) -> bald_error::Result<()> {
+        let extra = Self::parse_inner(text, false)
+            .map_err(|error| bald_error::message(error.kind(), error.message()))?;
+        let default_node = self.default_node;
+        self.nodes.extend(extra.nodes);
+        *self = Self::indexed(std::mem::take(&mut self.nodes));
+        self.default_node = default_node;
+        self.validate()
+            .map_err(|error| bald_error::message(error.kind(), error.message()))
     }
 
     /// Does this script name at least one version (i.e. need verdef records)?

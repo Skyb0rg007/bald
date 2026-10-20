@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-args-implicit-directives = { path = "../bald-args-implicit-directives" }
 bald-args-script-aliases = { path = "../bald-args-script-aliases" }
 bald-chroot = { path = "../bald-chroot" }
 anyhow.workspace = true

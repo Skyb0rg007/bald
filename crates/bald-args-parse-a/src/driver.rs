@@ -19,7 +19,10 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
 ) -> Result<ParseAction> {
     let mut next = |flag: &str| bald_args_values::required_value(argv, flag);
     match arg {
-        "-o" | "--output" => state.common.output = PathBuf::from(next("-o")?),
+        "-o" | "--output" => {
+            state.common.output = PathBuf::from(next("-o")?);
+            state.common.output_explicit = true;
+        }
         "-e" | "--entry" => {
             state.common.entry = next("-e")?.to_string();
             state.common.entry_explicit = true;

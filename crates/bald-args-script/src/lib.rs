@@ -137,6 +137,7 @@ pub fn apply_linker_script(
         ScriptInputs::WholeScript => state.inputs.push(Input {
             kind: InputKind::File(path.to_owned().into()),
             direct: false,
+            script_applied: true,
             as_needed: mode.as_needed,
             copy_needed: mode.copy_needed,
             weak: false,
@@ -376,6 +377,7 @@ fn push_script_inputs<'arg>(
         inputs.push(Input {
             kind,
             direct: false,
+            script_applied: false,
             as_needed: mode.as_needed || e.as_needed,
             copy_needed: mode.copy_needed,
             weak: false,
@@ -606,12 +608,7 @@ pub fn implicit_script_args<'arg>(
     args: &bald_args_elf::LinkArgs<'_, 'arg>,
     scripts: &mut Vec<bald_input_script::ImplicitScript>,
 ) -> Result<Option<(bald_args_common::CommonArgs<'arg>, bald_args_elf::ElfArgs)>> {
-    scripts.retain(|s| {
-        s.entry.is_some()
-            || !s.externs.is_empty()
-            || !s.assignments.is_empty()
-            || s.sections.is_some()
-    });
+    scripts.retain(bald_input_script::ImplicitScript::has_directives);
     if scripts.is_empty() {
         return Ok(None);
     }
@@ -632,6 +629,7 @@ pub fn apply_implicit_scripts(
 ) -> Result<()> {
     let mut assigns = Vec::new();
     for mut script in scripts {
+        bald_args_implicit_directives::apply(common, elf, &mut script)?;
         if let Some(layout) = script.sections.take() {
             replace_layout(elf, common, &script.path, layout)?;
         }
@@ -846,6 +844,7 @@ fn load_named_files_first(
                 Input {
                     kind: InputKind::File(path.into()),
                     direct: false,
+                    script_applied: false,
                     as_needed: position.as_needed,
                     copy_needed: false,
                     whole_archive: position.whole_archive,

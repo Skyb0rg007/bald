@@ -12,7 +12,15 @@ use bald_script_sections::Sections;
 use bald_script_types::{IncludeLoader, Script};
 
 /// What an implicit script asks of the link besides its files.
+#[derive(Default)]
 pub struct ImplicitScript {
+    pub output: Option<String>,
+    pub startup: Option<String>,
+    pub version: Vec<String>,
+    pub no_cross_refs: Vec<bald_script_types::NoCrossRefs>,
+    pub force_common: bool,
+    pub inhibit_common: bool,
+    pub force_group_allocation: bool,
     pub path: String,
     /// `ENTRY(symbol)`: the entry point, unless `-e` named one.
     pub entry: Option<String>,
@@ -24,6 +32,22 @@ pub struct ImplicitScript {
     /// A SECTIONS command that describes output sections: GNU ld warns
     /// that `-T` was probably meant, and lld applies it as `-T` would.
     pub sections: Option<Sections>,
+}
+
+impl ImplicitScript {
+    pub fn has_directives(&self) -> bool {
+        self.entry.is_some()
+            || !self.externs.is_empty()
+            || !self.assignments.is_empty()
+            || self.sections.is_some()
+            || self.output.is_some()
+            || self.startup.is_some()
+            || !self.version.is_empty()
+            || !self.no_cross_refs.is_empty()
+            || self.force_common
+            || self.inhibit_common
+            || self.force_group_allocation
+    }
 }
 
 /// Parse text that may be a linker script. Returns None for data that
@@ -44,7 +68,14 @@ pub fn parse(data: &[u8], load: Option<&IncludeLoader<'_>>) -> Result<Option<Scr
         && script.entry.is_none()
         && script.externs.is_empty()
         && script.search_dirs.is_empty()
-        && script.target_constraints.is_empty();
+        && script.target_constraints.is_empty()
+        && script.output.is_none()
+        && script.startup.is_none()
+        && script.version.is_empty()
+        && script.no_cross_refs.is_empty()
+        && !script.force_common
+        && !script.inhibit_common
+        && !script.force_group_allocation;
     Ok((!empty).then_some(script))
 }
 
@@ -66,6 +97,13 @@ pub fn directives(path: &str, script: &mut Script) -> Result<ImplicitScript> {
         Some(None) => (Vec::new(), script.sections.take()),
     };
     Ok(ImplicitScript {
+        output: script.output.take(),
+        startup: script.startup.take(),
+        version: std::mem::take(&mut script.version),
+        no_cross_refs: std::mem::take(&mut script.no_cross_refs),
+        force_common: script.force_common,
+        inhibit_common: script.inhibit_common,
+        force_group_allocation: script.force_group_allocation,
         path: path.to_string(),
         entry: script.entry.take(),
         externs: std::mem::take(&mut script.externs),

@@ -121,6 +121,7 @@ fn other<'arg>(arg: &'arg str, state: &mut ParseState<'arg>, flags: &mut Flags) 
         state.input.inputs.push(Input {
             kind: InputKind::File(value.into()),
             direct: false,
+            script_applied: false,
             as_needed: state.input.as_needed,
             copy_needed: false,
             weak: false,

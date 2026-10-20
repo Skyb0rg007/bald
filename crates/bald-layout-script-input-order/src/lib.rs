@@ -226,12 +226,11 @@ pub fn order(
                     )
                     .then_with(|| {
                         let kind = group.patterns.as_ref().map_or(group.kind, |spec| {
-                            let source = files[source_a.0.min(files.len() - 1)];
-                            bald_script_pattern_order::kind(
-                                spec,
-                                source.origin.source(source.name),
-                                an,
-                            )
+                            let source = files
+                                .get(source_a.0)
+                                .or_else(|| files.first())
+                                .map_or_else(|| "".into(), |file| file.origin.source(file.name));
+                            bald_script_pattern_order::kind(spec, source, an)
                         });
                         compare_sections(kind, (an, aa), (bn, ba))
                     })

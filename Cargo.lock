@@ -220,6 +220,17 @@ name = "bald-args-elf-formats"
 version = "0.1.0"
 
 [[package]]
+name = "bald-args-implicit-directives"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-args-common",
+ "bald-args-elf",
+ "bald-input-script",
+ "bald-version-script",
+]
+
+[[package]]
 name = "bald-args-lto"
 version = "0.1.0"
 dependencies = [
@@ -384,6 +395,7 @@ dependencies = [
  "anyhow",
  "bald-args-common",
  "bald-args-elf",
+ "bald-args-implicit-directives",
  "bald-args-script-aliases",
  "bald-args-state",
  "bald-args-values",
@@ -1146,7 +1158,9 @@ dependencies = [
  "bald-input",
  "bald-input-cache-state",
  "bald-input-elf32",
+ "bald-input-libsearch",
  "bald-input-load",
+ "bald-input-rank",
  "bald-input-types",
  "bald-output-io",
  "bald-parallel-write",

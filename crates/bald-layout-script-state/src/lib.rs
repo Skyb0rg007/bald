@@ -632,7 +632,6 @@ impl Replayed {
         Ok(combined)
     }
 }
-
 /// One command of the script, or one output section to place, in the order
 /// the walk meets them.
 #[derive(Clone, Copy)]
@@ -662,6 +661,7 @@ pub struct PassInputs<'a> {
     /// A `-r` link: orphans sit at address 0 and the walk goes on from their
     /// end, as ld's do, and there are no segments.
     pub relocatable: bool,
+    pub lld: bool,
     /// Per output section, the bytes the linker added after a script
     /// section's last contribution (a thunk group), which replaying its body
     /// cannot see.

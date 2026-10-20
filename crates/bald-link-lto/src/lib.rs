@@ -3,7 +3,6 @@
 //! resolutions, collect the plugin's compiled objects) and splice the
 //! generated machine-code objects back into the raw input list. Non-IR
 //! inputs pass through untouched.
-
 #![cfg_attr(windows, allow(dead_code))]
 
 use anyhow::{Context, Result, bail};
@@ -367,6 +366,7 @@ fn integrate_generated<'link>(
                 weak: false,
                 kind: InputKind::Lib(library.trim_start_matches("-l").to_string()),
                 direct: false,
+                script_applied: false,
                 as_needed: false,
                 copy_needed: false,
                 whole_archive: false,

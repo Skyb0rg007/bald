@@ -165,6 +165,7 @@ pub fn assign_reusing(
                 headers_size: bald_layout_placement::ehdr_size(arch),
                 assign_addresses: true,
                 relocatable: true,
+                lld: false,
                 injected_tails: &[],
                 linker_made: &linker_made,
             },

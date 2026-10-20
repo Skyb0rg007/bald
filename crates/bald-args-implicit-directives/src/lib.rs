@@ -1,0 +1,49 @@
+//! Non-layout directives of scripts read as input files.
+use anyhow::{Context, Result, bail};
+use bald_args_common::CommonArgs;
+use bald_args_elf::ElfArgs;
+use bald_input_script::ImplicitScript;
+
+pub fn apply(
+    common: &mut CommonArgs<'_>,
+    elf: &mut ElfArgs,
+    script: &mut ImplicitScript,
+) -> Result<()> {
+    if let Some(output) = script.output.take()
+        && !common.output_explicit
+    {
+        common.output_name = output.into();
+        common.output = common.output_name.clone();
+        common.output_explicit = true;
+    }
+    if let Some(startup) = script.startup.take() {
+        elf.script
+            .startup
+            .get_or_insert_with(|| (script.path.clone(), startup));
+    }
+    elf.linking.force_common |= script.force_common;
+    elf.linking.no_define_common |= script.inhibit_common;
+    elf.script.force_group_allocation |= script.force_group_allocation;
+    if elf.linking.no_define_common && !common.shared {
+        bail!(
+            "{}: INHIBIT_COMMON_ALLOCATION requires -shared",
+            script.path
+        );
+    }
+    for group in std::mem::take(&mut script.no_cross_refs) {
+        elf.linking.no_cross_refs.push((
+            group.to_only,
+            group.sections.into_iter().map(String::into_bytes).collect(),
+        ));
+    }
+    if !script.version.is_empty() {
+        let text = std::mem::take(&mut script.version).join("\n");
+        match &mut elf.dynamic.version_script {
+            Some(version) => version.append_text(&text),
+            None => bald_version_script::VersionScript::parse(&text)
+                .map(|version| elf.dynamic.version_script = Some(version)),
+        }
+        .with_context(|| format!("{}: VERSION", script.path))?;
+    }
+    Ok(())
+}

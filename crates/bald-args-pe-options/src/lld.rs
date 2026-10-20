@@ -152,6 +152,7 @@ pub fn handle<'arg>(
             Some(path) => state.input.inputs.push(Input {
                 kind: InputKind::File(path.into()),
                 direct: true,
+                script_applied: false,
                 as_needed: false,
                 copy_needed: false,
                 weak: false,

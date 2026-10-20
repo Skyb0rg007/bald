@@ -1,0 +1,14 @@
+[package]
+name = "bald-args-implicit-directives"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+bald-args-common = { path = "../bald-args-common" }
+bald-args-elf = { path = "../bald-args-elf" }
+bald-input-script = { path = "../bald-input-script" }
+bald-version-script = { path = "../bald-version-script" }
+
+[lints]
+workspace = true
