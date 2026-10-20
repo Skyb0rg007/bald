@@ -352,7 +352,7 @@ impl<'a> TopParser for Parser<'a> {
                 _ => {
                     // Either `symbol = expr;` or an output section.
                     self.pos = save;
-                    let name = self.optional_ident()?.unwrap_or_else(|| w.clone());
+                    let name = self.optional_statement_name()?.unwrap_or_else(|| w.clone());
                     if let Some(a) = self.assign_rest(name, false, false)? {
                         out.push(Command::Assign(a));
                         continue;
@@ -979,7 +979,9 @@ fn parse_top_assignment(
     command: &str,
 ) -> Result<()> {
     parser.pos = command_start;
-    let name = parser.ident()?;
+    let name = parser
+        .optional_statement_name()?
+        .ok_or_else(|| format!("unknown script command `{command}` {}", parser.here()))?;
     match parser.assign_rest(name, false, false)? {
         Some(assignment) => {
             acc.commands.push(Command::Assign(assignment));

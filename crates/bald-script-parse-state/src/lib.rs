@@ -428,6 +428,32 @@ impl<'a> Parser<'a> {
         }
     }
 
+    /// [`Parser::optional_ident`] where a statement starts, the name an
+    /// assignment there gives: GNU ld's lexer keeps `-` in it (`a-b = 1`
+    /// assigns `a-b`); only in an expression is `-` an operator. A `-` just
+    /// before `=` is the `-=` operator.
+    pub fn optional_statement_name(&mut self) -> Result<Option<String>> {
+        self.skip_ws();
+        if self.peek() == Some(b'"') {
+            return self.string().map(Some);
+        }
+        let start = self.pos;
+        let mut end = start;
+        while end < self.src.len() && (ident_char(self.src[end]) || self.src[end] == b'-') {
+            end += 1;
+        }
+        if end > start + 1 && self.src[end - 1] == b'-' && self.src.get(end) == Some(&b'=') {
+            end -= 1;
+        }
+        if end == start || self.src[start] == b'-' {
+            return Ok(None);
+        }
+        self.pos = end;
+        Ok(Some(
+            String::from_utf8_lossy(&self.src[start..end]).into_owned(),
+        ))
+    }
+
     /// The section or region name `SIZEOF(...)` and its kin take. GNU ld
     /// reads it as a script-mode name, so `-`, `+`, `,` and `:` belong to
     /// it: `SIZEOF(.note.gnu.build-id)`.
