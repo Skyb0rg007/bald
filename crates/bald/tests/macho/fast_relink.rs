@@ -1418,14 +1418,14 @@ fn incremental_patches_keep_the_entry_and_init_and_trap_freed_code() {
             .parse::<u64>()
             .unwrap()
     };
+    // `-init` is LC_ROUTINES_64's address, as an offset like the entry's.
     let init_of = |image: &Path| {
-        let text = objdump(&["--macho", "-s", "-j", "__init_offsets"], image);
-        let line = (text.lines())
-            .find(|line| line.starts_with(' '))
+        let headers = objdump(&["--macho", "--private-headers"], image);
+        let address = (headers.lines())
+            .find_map(|line| line.trim().strip_prefix("init_address 0x"))
             .unwrap()
-            .to_owned();
-        let word = line.split_whitespace().nth(1).unwrap();
-        u64::from(u32::from_str_radix(word, 16).unwrap().swap_bytes())
+            .trim();
+        u64::from_str_radix(address, 16).unwrap() - BASE
     };
     let (entry, init_at) = (entry_of(&out), init_of(&out));
     let old_main = bald_test_support_macho::macho::sym_addr(&out, "_main");

@@ -37,6 +37,9 @@ pub struct Plan {
     /// Each MEMORY region and how much of it the link spent, for
     /// `--print-memory-usage`.
     pub regions: Vec<MemoryRegionUsage>,
+    /// The first ASSERT that failed. Only the settled image's counts: sizes
+    /// from the image's own addresses can still grow (`settle`).
+    pub assertion_failure: Option<String>,
 }
 
 /// Sort key per output section: script order, with orphans inserted after the

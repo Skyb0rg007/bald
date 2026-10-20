@@ -1,5 +1,5 @@
 use anyhow::Result;
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use bald_args_elf::HashStyle;
 use bald_elf_types::STT_OBJECT;
@@ -29,6 +29,8 @@ pub(super) struct AliasPolicy<'a> {
     pub cache_hashes: bool,
     pub retained_dsos: &'a [DsoId],
     pub dso_name_globals: &'a [Option<GlobalId>],
+    /// Copies of the executable's own COMMON: they lead no alias group.
+    pub displaced: &'a FxHashSet<GlobalId>,
 }
 
 pub(super) fn build_copy_aliases<'link>(
@@ -60,6 +62,7 @@ pub(super) fn build_copy_aliases<'link>(
     struct AddressAliases<'link> {
         copied_names: Vec<&'link [u8]>,
         records: Vec<AliasRecord<'link>>,
+        led: bool,
     }
     let mut by_dso: FxHashMap<DsoId, FxHashMap<u64, AddressAliases<'link>>> = FxHashMap::default();
     let mut sources = Vec::new();
@@ -90,8 +93,10 @@ pub(super) fn build_copy_aliases<'link>(
             .or_default()
             .entry(original.value)
             .or_default();
+        // A displaced COMMON's name is still copied, so no group exports it.
         address.copied_names.push(split_symver(global.name).0);
-        if address.copied_names.len() == 1 {
+        if !address.led && !policy.displaced.contains(&copy.global) {
+            address.led = true;
             sources.push((copy_index, dso, global.name, original.value));
         }
     }

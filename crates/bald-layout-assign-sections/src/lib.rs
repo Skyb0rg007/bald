@@ -3,7 +3,6 @@ use anyhow::{Context, Result};
 use bald_args_diagnostics::Diagnostics;
 use bald_args_elf::{Magic, OrphanHandling};
 use bald_arithmetic::align_up_pow2 as align_up;
-use bald_elf_abi::Phdr;
 use bald_elf_types::{Arch, SHF_ALLOC, SHF_TLS};
 use bald_input_types::FileRef;
 use bald_layout_assign_state::{
@@ -21,9 +20,7 @@ use bald_layout_script_order::{Plan, anchors, fed_sections, insert_order, order_
 use bald_layout_script_output::data_writes;
 use bald_layout_script_pass as script;
 use bald_layout_script_state::{ObjSym, ScriptLayoutInputs, ScriptSymbols};
-use bald_layout_script_types::{
-    EhFrames, MemoryRegionUsage, OutSecs, ScriptDataSite, ScriptDot, ScriptWrite,
-};
+use bald_layout_script_types::{EhFrames, OutSecs, ScriptDataSite, ScriptDot, ScriptWrite};
 use bald_layout_segments::{
     build_load_segments, note_groups, tls_layout, validate_elf_program_header_count,
     validate_section_addresses, validate_tls_adjacent,
@@ -193,11 +190,9 @@ struct AssignedAddresses {
     vaddr: u64,
     file_data_end: u64,
     block_bases: bald_layout_script_types::BlockBases,
-    script_writes: Vec<ScriptWrite>,
+    script: PreparedScript,
     script_syms: FxHashMap<Vec<u8>, u64>,
     script_sym_sections: FxHashMap<Vec<u8>, SymbolSection>,
-    script_phdrs: Option<Vec<Phdr>>,
-    script_regions: Vec<MemoryRegionUsage>,
     relro_addr: u64,
     relro_offset: u64,
     relro_size: u64,
@@ -244,8 +239,7 @@ fn assign_addresses(
     };
     let mut relro_start = None;
     let mut relro_end = 0;
-    let mut script_phdrs = None;
-    let mut script_regions = Vec::new();
+    let mut prepared_script = PreparedScript::default();
     let mut script_relro = None;
     let mut block_bases = Default::default();
     let mut replay_objects = None;
@@ -253,8 +247,9 @@ fn assign_addresses(
         segments = plan.segments;
         off = plan.file_off;
         vaddr = plan.image_end;
-        script_phdrs = plan.phdrs;
-        script_regions = plan.regions;
+        prepared_script.script_phdrs = plan.phdrs;
+        prepared_script.script_regions = plan.regions;
+        prepared_script.assertion_failure = plan.assertion_failure;
         script_relro = plan.relro;
         script_data = plan.replayed.data;
         script_fills = plan.replayed.fills;
@@ -366,11 +361,12 @@ fn assign_addresses(
         vaddr,
         file_data_end: off,
         block_bases,
-        script_writes: script_fills,
+        script: PreparedScript {
+            script_writes: script_fills,
+            ..prepared_script
+        },
         script_syms,
         script_sym_sections,
-        script_phdrs,
-        script_regions,
         relro_addr,
         relro_offset,
         relro_size,
@@ -420,11 +416,9 @@ fn ordered_addresses(
         vaddr: ordered.vaddr,
         file_data_end: off,
         block_bases: Default::default(),
-        script_writes: Vec::new(),
+        script: PreparedScript::default(),
         script_syms: ordered.symbols,
         script_sym_sections: FxHashMap::default(),
-        script_phdrs: None,
-        script_regions: Vec::new(),
         relro_addr,
         relro_offset,
         relro_size,
@@ -778,11 +772,9 @@ pub fn prepare<'link>(
         vaddr,
         file_data_end,
         block_bases,
-        script_writes,
+        script,
         script_syms,
         script_sym_sections,
-        script_phdrs,
-        script_regions,
         relro_addr,
         relro_offset,
         relro_size,
@@ -965,11 +957,7 @@ pub fn prepare<'link>(
                 filler: opts.control.filler,
                 incremental: opts.incremental,
             },
-            script: PreparedScript {
-                script_writes,
-                script_phdrs,
-                script_regions,
-            },
+            script,
         },
         symbols: PreparedSymbols {
             by_name,

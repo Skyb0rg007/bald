@@ -750,6 +750,8 @@ pub struct ScriptLayout {
     /// The program header table a script's PHDRS command declared. When it is present the writer
     /// emits exactly this — the script decided the segments, their types and their order.
     pub script_phdrs: Option<Vec<Phdr>>,
+    /// A failed ASSERT, reported once the image's sizes settle.
+    pub assertion_failure: Option<String>,
 }
 
 /// A surviving GNU link-warning section. Both slices borrow the link-owned

@@ -1,0 +1,21 @@
+[package]
+name = "bald-layout-settle"
+description.workspace = true
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+bald-eh-frame = { path = "../bald-eh-frame" }
+bald-elf-types = { path = "../bald-elf-types" }
+bald-error = { path = "../bald-error" }
+bald-input-types = { path = "../bald-input-types" }
+bald-layout-merge-types = { path = "../bald-layout-merge-types" }
+bald-layout-script-types = { path = "../bald-layout-script-types" }
+bald-layout-types = { path = "../bald-layout-types" }
+bald-reloc = { path = "../bald-reloc" }
+bald-reloc-records = { path = "../bald-reloc-records" }
+bald-resolve-types = { path = "../bald-resolve-types" }
+
+[lints]
+workspace = true

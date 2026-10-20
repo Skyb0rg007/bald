@@ -1,8 +1,9 @@
 #![cfg(target_os = "linux")]
 //! LLD lit cases the 2026-10-20 differential rerun still split on: a script
 //! alias of a symbol in an empty section, a script `.got` whose file pattern
-//! also made it the COMMON home, ARM PLT entries far from `.got.plt`, and
-//! `.eh_frame` CIEs whose augmentation has no `z` length.
+//! also made it the COMMON home, ARM PLT entries far from `.got.plt`,
+//! `.eh_frame` CIEs whose augmentation has no `z` length, and
+//! `.eh_frame_hdr` pointers beyond sdata4's reach.
 
 use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_core::TestDir;
@@ -254,5 +255,109 @@ fn eh_frame_hdr_reads_pointers_a_bare_augmentation_encodes() {
             let initial = hdr.wrapping_add_signed(i64::from(field(offset + 12)));
             assert_eq!(initial, sym_addr(&image, "foo"), "{name} {linker:?}");
         }
+    }
+}
+
+/// eh-frame-hdr-sdata8.s's input: two FDEs with 8-byte pc_begin fields,
+/// and RELR sites whose encoding grows past 63 words between them.
+fn sdata8_object(t: &TestDir) -> PathBuf {
+    let source = t.path("sdata8.s");
+    std::fs::write(
+        &source,
+        ".text\n.global _start\n_start:\n.cfi_startproc\nnop\n.cfi_endproc\n\
+         .cfi_startproc\nnop\n.cfi_endproc\n\
+         .data\n.balign 8\n.dc.a __ehdr_start\n.dc.a __ehdr_start\n\
+         .section .data.1,\"aw\"\n.balign 8\n.dc.a __ehdr_start\n",
+    )
+    .unwrap();
+    let object = t.path("sdata8.o");
+    let output = Command::new("llvm-mc")
+        .args(["-filetype=obj", "-triple=x86_64", "--large-code-model"])
+        .arg(&source)
+        .arg("-o")
+        .arg(&object)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    object
+}
+
+fn section_bytes(image: &Path, name: &str) -> Vec<u8> {
+    let (_, _, _, offset, size) = section(image, name);
+    std::fs::read(image).unwrap()[offset..offset + size].to_vec()
+}
+
+/// A table pointer beyond a signed 32-bit offset (`.text` or `.eh_frame`
+/// placed above 4 GiB) makes the table sdata8, as lld does. Its size moves
+/// `.relr.dyn`'s sites in the third script, and both settle together before
+/// the script's ASSERT is checked.
+#[test]
+fn eh_frame_hdr_switches_to_sdata8_beyond_32_bit_reach() {
+    let t = TestDir::new();
+    let object = sdata8_object(&t);
+    let scripts = [
+        "SECTIONS { . = 0x1000; .eh_frame_hdr : {} .eh_frame : {} \
+         .text 0x100002000 : AT(0x2000) {} }",
+        "SECTIONS { . = 0x1000; .text : {} .eh_frame_hdr : {} \
+         .eh_frame 0x100002000 : AT(0x2000) {} }",
+        "SECTIONS { .eh_frame_hdr : {} .eh_frame : {} .relr.dyn : {} \
+         .data : { *(.data) . += 63*8-40 + SIZEOF(.eh_frame_hdr); *(.data.*) } \
+         . = SIZEOF(.relr.dyn) > 16 ? 0x100008000 : 0x3000; .text : AT(0x2000) {} \
+         ASSERT(SIZEOF(.relr.dyn) > 16, \".relr.dyn size should increase\") }",
+    ];
+    for (case, script) in scripts.iter().enumerate() {
+        let path = t.path(&format!("sdata8-{case}.lds"));
+        std::fs::write(&path, script).unwrap();
+        let script = path.to_str().unwrap();
+        let mut flags = vec!["--eh-frame-hdr", "-T", script];
+        if case == 2 {
+            flags.extend(["-pie", "-z", "pack-relative-relocs"]);
+        }
+        let [bald, lld] = linkers(&t).map(|linker| {
+            let image = t.path(&format!("sdata8-{case}"));
+            link(&linker, &image, &[&object], &flags);
+            let hdr = section_bytes(&image, ".eh_frame_hdr");
+            let addresses =
+                [".eh_frame_hdr", ".eh_frame", ".text"].map(|name| section(&image, name).2);
+            (hdr, addresses)
+        });
+        assert_eq!(bald.0[..4], [1, 0x1c, 0x03, 0x3c], "case {case}");
+        assert_eq!(bald, lld, "case {case}");
+    }
+}
+
+/// An empty-bodied description of a section the linker makes holds it, as
+/// an orphan joins the output section of its name: its address, alignment
+/// and position in the script count.
+#[test]
+fn empty_script_sections_hold_the_linker_sections_of_their_name() {
+    let t = TestDir::new();
+    let object = clang_object(
+        &t.path("cfi.s"),
+        ".text\n.globl _start\n_start:\n.cfi_startproc\nnop\n.cfi_endproc\n.data\n.quad 1\n",
+        &["--target=x86_64-linux-gnu"],
+    );
+    for (case, body) in [
+        ".eh_frame_hdr 0x5000 : {} .eh_frame : {}",
+        ".eh_frame_hdr : {} .eh_frame 0x5000 : {}",
+        ".eh_frame ALIGN(0x1000) : {}",
+        ".eh_frame : { . = . ; }",
+    ]
+    .iter()
+    .enumerate()
+    {
+        let path = t.path(&format!("empty-{case}.lds"));
+        std::fs::write(
+            &path,
+            format!("SECTIONS {{ . = 0x1000; .text : {{}} {body} }}"),
+        )
+        .unwrap();
+        let flags = ["--eh-frame-hdr", "-T", path.to_str().unwrap()];
+        let [bald, lld] = linkers(&t).map(|linker| {
+            let image = t.path(&format!("empty-{case}"));
+            link(&linker, &image, &[&object], &flags);
+            [".eh_frame_hdr", ".eh_frame", ".data"].map(|name| section(&image, name).2)
+        });
+        assert_eq!(bald, lld, "{body}");
     }
 }

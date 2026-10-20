@@ -39,9 +39,15 @@ fn unchanged(
         let name = state.object_name(index);
         name.ends_with(')') && name.contains('(')
     };
+    // A removed member's code is freed like any removed object's, and the
+    // check below covers what it demanded, so losing a demand on it is no
+    // selection change.
     let archive_demand = |object: usize, global: usize| {
         let definer = state.global_at(global).definer as usize;
-        definer < state.object_count() && definer != object && member(definer)
+        definer < state.object_count()
+            && definer != object
+            && member(definer)
+            && !removed.contains(&definer)
     };
     for (changed, object) in changed.iter().zip(parsed) {
         if changed.index >= state.object_count() {
