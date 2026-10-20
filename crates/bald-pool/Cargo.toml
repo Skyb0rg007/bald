@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-execution = { path = "../bald-execution" }
 bald-env = { path = "../bald-env" }
 bald-input-storage = { path = "../bald-input-storage" }
 bald-pool-policy = { path = "../bald-pool-policy" }

@@ -4,6 +4,8 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-execution = { path = "../bald-execution" }
+bald-error = { path = "../bald-error" }
 bald-input-origin = { path = "../bald-input-origin" }
 bald-gcc-lto-discovery = { path = "../bald-gcc-lto-discovery" }
 bald-resolve-extract = { path = "../bald-resolve-extract" }

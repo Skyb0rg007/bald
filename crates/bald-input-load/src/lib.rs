@@ -63,11 +63,8 @@ pub struct InputContext<'a> {
     /// Known-length inputs up to this size are read instead of mapped.
     read_cutoff: usize,
     racy_hash_limit: AtomicUsize,
-    /// Work that may borrow the inputs but need not delay the link's
-    /// completion: see [`InputContext::defer`]. Never dropped, so the
-    /// context has no destructor that could reach borrowed inputs: a job
-    /// that never runs is leaked with the exiting process.
-    deferred: std::mem::ManuallyDrop<Mutex<Vec<(bool, DeferredJob<'a>)>>>,
+    /// Best-effort jobs are discarded on failure before input storage drops.
+    deferred: Mutex<Vec<(bool, DeferredJob<'a>)>>,
 }
 type DeferredJob<'a> = Box<dyn FnOnce(&InputContext<'a>) + Send + 'a>;
 impl<'a> InputContext<'a> {
@@ -98,7 +95,7 @@ impl<'a> InputContext<'a> {
             read_medium_windows_inputs: AtomicBool::new(false),
             read_cutoff: bald_performance_policy::input::PRODUCTION.read_cutoff(None, None),
             racy_hash_limit: AtomicUsize::new(usize::MAX),
-            deferred: std::mem::ManuallyDrop::new(Mutex::new(Vec::new())),
+            deferred: Mutex::new(Vec::new()),
         }
     }
 
@@ -347,7 +344,7 @@ impl<'a> InputContext<'a> {
                     .min(chunks.len());
                 pool.install(|| (0..workers).into_par_iter().for_each(|_| discard()));
             } else {
-                std::thread::scope(|scope| {
+                bald_execution::threads::scope(|scope| {
                     for _ in 1..workers {
                         scope.spawn(discard);
                     }
@@ -689,7 +686,7 @@ fn mmap_opened_hinted<'link>(
         });
         if let Some(len) = len.filter(|len| (8 * 1024 * 1024..=512 * 1024 * 1024).contains(len)) {
             let bytes = if len >= 2 * READ_CHUNK {
-                read_in_chunks(context.chroot(), path, len)
+                read_in_chunks(context.chroot.as_deref(), path, len)
             } else {
                 let mut bytes = Vec::with_capacity(len);
                 let mut reader = file;

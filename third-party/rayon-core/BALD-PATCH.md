@@ -5,6 +5,11 @@ licenses. The default worker wait policy retains the upstream 32-round idle
 search through 32 workers. Wider pools use a separate 256-round search loop
 before entering the same condition-variable sleep protocol.
 
+The package and `links` identities are `bald-rayon-core`; the library name
+remains `rayon_core`. The sibling `bald-rayon` package depends on this directory
+directly. This avoids requiring consumer Cargo patches and permits a host's
+upstream Rayon to retain its own registry and global pool.
+
 Bald runs many short dependent parallel phases. On a 96-thread pool the
 upstream window repeatedly parked workers just before the next phase published
 work. The longer wide-only window reduced fixed-96 cold links by roughly 17%

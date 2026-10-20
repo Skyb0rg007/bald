@@ -790,7 +790,7 @@ fn parallel_map<T: Sync, R: Send>(
         done
     };
     let mut slots: Vec<Option<R>> = std::iter::repeat_with(|| None).take(items.len()).collect();
-    std::thread::scope(|scope| {
+    bald_execution::threads::scope(|scope| {
         let helpers: Vec<_> = (1..threads).map(|_| scope.spawn(worker)).collect();
         let own = worker();
         for (index, value) in helpers

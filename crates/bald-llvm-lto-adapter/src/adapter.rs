@@ -410,8 +410,8 @@ fn compile_request<'a>(
         flags,
         opt: u32::from(request.optimize),
         cgo: u32::from(opts.codegen_level.unwrap_or(2)),
-        threads: request.threads.try_into()?,
-        partitions: opts.partitions.unwrap_or(1).try_into()?,
+        threads: bald_execution::limit(request.threads).try_into()?,
+        partitions: bald_execution::limit(opts.partitions.unwrap_or(1)).try_into()?,
         strings: [
             optional_path(opts.save_temps.then_some(request.output))?,
             optional_path(opts.linked_objects.as_deref())?,

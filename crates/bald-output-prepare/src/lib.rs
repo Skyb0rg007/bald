@@ -510,7 +510,8 @@ pub fn map_output(request: MapRequest<'_>) -> Result<MappedOutput> {
     }
 
     let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let populate = POPULATE_AVAILABLE
+    let populate = !bald_execution::embedded()
+        && POPULATE_AVAILABLE
         && !sparse
         && bald_output_policy::output::PRODUCTION.populate_output(total_size, streaming_write);
     let compare_reused = populate && compare_reused;

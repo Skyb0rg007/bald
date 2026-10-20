@@ -62,7 +62,7 @@ pub fn prime_input_sizes(inputs: &[Input]) -> Option<PrimedSizes> {
     if workers == 1 {
         price_chunk(&mut bytes, inputs);
     } else {
-        std::thread::scope(|scope| {
+        bald_execution::threads::scope(|scope| {
             for (out, inputs) in bytes.chunks_mut(chunk).zip(inputs.chunks(chunk)) {
                 scope.spawn(move || price_chunk(out, inputs));
             }

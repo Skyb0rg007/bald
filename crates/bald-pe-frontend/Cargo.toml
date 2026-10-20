@@ -1,0 +1,26 @@
+[package]
+name = "bald-pe-frontend"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+bald-native-runtime = { path = "../bald-native-runtime" }
+bald-native-types = { path = "../bald-native-types" }
+bald-input-format = { path = "../bald-input-format" }
+bald-error = { path = "../bald-error" }
+bald-pe-driver = { path = "../bald-pe-driver" }
+bald-pe-driver-types = { path = "../bald-pe-driver-types" }
+bald-pe-driver-relink = { path = "../bald-pe-driver-relink" }
+bald-pe-write-plan = { path = "../bald-pe-write-plan" }
+bald-args-common = { path = "../bald-args-common" }
+bald-args-elf = { path = "../bald-args-elf" }
+bald-elf-estimate = { path = "../bald-elf-estimate" }
+bald-pool = { path = "../bald-pool" }
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+bald-test-support-lld = { path = "../bald-test-support-lld" }

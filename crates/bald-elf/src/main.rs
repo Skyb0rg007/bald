@@ -4,5 +4,5 @@
 static GLOBAL: bald_bumpalloc::Bump = bald_bumpalloc::Bump;
 
 fn main() {
-    bald_native_process::main(bald_elf::link, None);
+    bald_native_process::main(bald_elf_frontend::link, None);
 }

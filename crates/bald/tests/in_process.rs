@@ -102,8 +102,8 @@ impl Inputs {
 
 fn link_in_process(args: &[String]) {
     let argv: Vec<&str> = args.iter().map(String::as_str).collect();
-    if let Err(failure) = bald::link(&argv, bald_native_types::Invocation::embedded()) {
-        panic!("in-process link {args:?} failed: {:#}", failure.error());
+    if let Err(failure) = bald::link(&argv, &bald_link_api::LinkOptions::default()) {
+        panic!("in-process link {args:?} failed: {:#}", failure);
     }
 }
 

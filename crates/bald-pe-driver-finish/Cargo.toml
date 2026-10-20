@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-execution = { path = "../bald-execution" }
 bald-pe-incr-files = { path = "../bald-pe-incr-files" }
 bald-pe-incr-container = { path = "../bald-pe-incr-container" }
 bald-relink-reuse = { path = "../bald-relink-reuse" }

@@ -20,7 +20,7 @@ pub fn run(replay: bool) {
             let args = bald_loader_host::retain(&mut arguments);
             #[cfg(not(target_os = "linux"))]
             let _ = replay;
-            bald_wasm::run_one_shot(&args.iter().collect::<Vec<_>>())
+            bald_wasm_frontend::run_one_shot(&args.iter().collect::<Vec<_>>())
         });
     if let Err(error) = result {
         eprintln!("bald-wasm: {error:#}");

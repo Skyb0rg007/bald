@@ -1,0 +1,18 @@
+[package]
+name = "bald-elf-frontend"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+bald-native-runtime = { path = "../bald-native-runtime" }
+bald-native-types = { path = "../bald-native-types" }
+bald-input-format = { path = "../bald-input-format" }
+bald-error = { path = "../bald-error" }
+bald-elf-driver = { path = "../bald-elf-driver" }
+bald-args-elf = { path = "../bald-args-elf" }
+bald-driver-reports = { path = "../bald-driver-reports" }
+bald-script-decls = { path = "../bald-script-decls" }
+
+[lints]
+workspace = true

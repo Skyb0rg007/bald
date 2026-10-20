@@ -21,6 +21,14 @@ pub fn link(
     target: Option<InputFormat>,
     backend: &impl NativeBackend,
 ) -> Result<Completion, CliFailure> {
+    let _scope = if invocation.is_one_shot() {
+        None
+    } else {
+        Some(
+            bald_execution::Scope::enter(invocation.max_threads())
+                .map_err(|e| CliFailure::categorized(ErrorKind::Environment, e, 1))?,
+        )
+    };
     // The last of these colours this link's errors.
     let color = argv
         .iter()
@@ -31,38 +39,12 @@ pub fn link(
             _ => None,
         })
         .unwrap_or(false);
-    run(argv, invocation, color, target, backend).map_err(|failure| failure.with_color(color))
+    bald_execution::install(|| run(argv, invocation, color, target, backend))
+        .map_err(|e| CliFailure::categorized(ErrorKind::Environment, e, 1))?
+        .map_err(|failure| failure.with_color(color))
 }
-/// `--help` names the executable, says which formats it links and whose
-/// options it takes besides the GNU ld options it lists.
-pub fn help_for(text: String, target: Option<InputFormat>) -> String {
-    let Some(rest) = text.strip_prefix("bald — a fast ELF linker\n\nUSAGE: bald ") else {
-        return text;
-    };
-    let (name, title) = match target {
-        None => (
-            "bald",
-            "a fast linker for ELF, Mach-O, PE/COFF and WebAssembly\n\n\
-             It takes GNU ld's options, listed below, and ld64's for Mach-O inputs,\n\
-             lld-link's /-style ones for PE/COFF, and wasm-ld's after --wasm or run as\n\
-             wasm-ld; see docs/compatibility.md.",
-        ),
-        Some(InputFormat::Elf) => ("bald-elf", "a fast ELF linker"),
-        Some(InputFormat::Macho) => (
-            "bald-macho",
-            "a fast Mach-O linker\n\n\
-             It takes ld64's and ld64.lld's options; docs/compatibility.md lists them.\n\
-             The GNU ld options below are mostly the ELF linker's.",
-        ),
-        Some(InputFormat::Coff) => (
-            "bald-pe",
-            "a fast PE/COFF linker\n\n\
-             It takes MinGW's GNU ld options, listed below, and lld-link's /-style ones;\n\
-             run as lld-link it applies lld-link's defaults (see docs/compatibility.md).",
-        ),
-    };
-    format!("{name} — {title}\n\nUSAGE: {name} {rest}")
-}
+
+use bald_native_types::help_for;
 
 /// An input named on the command line by path (not a `-l` search, which
 /// GNU ld exempts) that is the existing output file, which the link would
@@ -495,7 +477,7 @@ fn run(
                 );
                 let startup_wait =
                     pool::direct_startup_wait(short_search, builder.get_num_threads());
-                pool::build_seeded(builder, seed, true, startup_wait).map(Some)
+                pool::build_seeded(builder, seed, one_shot, startup_wait).map(Some)
             } else {
                 #[cfg(all(target_os = "linux", target_arch = "aarch64"))]
                 let builder = if one_shot

@@ -254,7 +254,12 @@ fn link_inner<'arg: 'link, 'link>(
                 builder.get_num_threads(),
             );
             let startup_wait = pool::direct_startup_wait(short_search, builder.get_num_threads());
-            pool::build_seeded(builder, seed, true, startup_wait)?
+            pool::build_seeded(
+                builder,
+                seed,
+                input_context.storage().is_one_shot(),
+                startup_wait,
+            )?
         } else {
             pool::build_for_link(
                 builder,

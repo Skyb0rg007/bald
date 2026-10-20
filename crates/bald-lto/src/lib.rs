@@ -574,6 +574,11 @@ impl<'link> LtoPlugin<'link> {
         input_fd_policy: InputFdPolicy,
         wrap: &[String],
     ) -> Result<LtoPlugin<'link>> {
+        if bald_execution::embedded() {
+            return Err(bald_error::unsupported(
+                "GNU LTO plugins require an isolated linker process for embedded linking",
+            ));
+        }
         Self::prepare_runtime()?;
         let session = PLUGIN_SESSION
             .lock()

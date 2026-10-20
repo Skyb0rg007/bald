@@ -489,7 +489,7 @@ pub fn finish<'link>(
         }
     }
     relink_files::forget_state(input_context);
-    let linked = std::thread::scope(|scope| -> Result<_> {
+    let linked = bald_execution::threads::scope(|scope| -> Result<_> {
         if let Some(sender) = archive_sender {
             let (paths, datas, delay_load) = (&paths, &datas, &pe_args.delay_load);
             let auto_import = opts.auto_import;

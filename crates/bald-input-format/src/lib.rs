@@ -287,7 +287,7 @@ fn read_headers(
     let chunk = inputs.len().div_ceil(workers);
     let mut headers: Vec<Option<std::io::Result<Header>>> =
         std::iter::repeat_with(|| None).take(inputs.len()).collect();
-    std::thread::scope(|scope| {
+    bald_execution::threads::scope(|scope| {
         for (out, inputs) in headers.chunks_mut(chunk).zip(inputs.chunks(chunk)) {
             scope.spawn(move || {
                 for (out, input) in out.iter_mut().zip(inputs) {

@@ -478,10 +478,11 @@ pub fn build_primed_route_pool(
     workers: usize,
     empty_checks: bool,
 ) -> anyhow::Result<rayon::ThreadPool> {
-    let pool = rayon::ThreadPoolBuilder::new()
-        .num_threads(workers)
-        .skip_empty_stealers(empty_checks)
-        .build()?;
+    let pool = bald_execution::build(
+        rayon::ThreadPoolBuilder::new()
+            .num_threads(workers)
+            .skip_empty_stealers(empty_checks),
+    )?;
     // Local pools may return from `build` before every worker is ready.
     pool.broadcast(|_| ());
     Ok(pool)

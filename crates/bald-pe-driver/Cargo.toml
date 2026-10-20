@@ -6,6 +6,7 @@ edition.workspace = true
 [dependencies]
 bald-pe-driver-relink = { path = "../bald-pe-driver-relink" }
 bald-pe-incr-selection = { path = "../bald-pe-incr-selection" }
+bald-execution = { path = "../bald-execution" }
 bald-pe-relink-artifact = { path = "../bald-pe-relink-artifact" }
 bald-output-io = { path = "../bald-output-io" }
 bald-pe-driver-types = { path = "../bald-pe-driver-types" }

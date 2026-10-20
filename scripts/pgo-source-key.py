@@ -54,9 +54,10 @@ def release_inputs(root: Path) -> list[Path]:
         if source.is_dir():
             inputs.extend(sorted(source.rglob("*.rs")))
 
-    rayon = root / "third-party" / "rayon-core"
-    inputs.extend((rayon / "Cargo.toml", rayon / "Cargo.lock", rayon / "build.rs"))
-    inputs.extend(sorted((rayon / "src").rglob("*.rs")))
+    for name in ("rayon", "rayon-core"):
+        rayon = root / "third-party" / name
+        inputs.extend((rayon / "Cargo.toml", rayon / "Cargo.lock", rayon / "build.rs"))
+        inputs.extend(sorted((rayon / "src").rglob("*.rs")))
     return [path for path in inputs if path.is_file()]
 
 

@@ -454,7 +454,7 @@ fn link_output<'a>(
     let interiors = interiors
         .map(bald_pe_incr_refs::InteriorTargets::into_targets)
         .unwrap_or_default();
-    let (pdb, recorded) = std::thread::scope(|scope| -> Result<_> {
+    let (pdb, recorded) = bald_execution::threads::scope(|scope| -> Result<_> {
         // The re-placing state needs the PDB only for its modules' type
         // states: record the rest while the PDB is written.
         let recorded = record.then(|| {

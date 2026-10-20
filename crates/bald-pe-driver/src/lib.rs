@@ -77,9 +77,7 @@ fn link_inner<'link>(
     });
     let finish = move || bald_pe_driver_finish::finish(input_context, request, loaded, timer);
     if let Some(workers) = post_workers.filter(|&workers| workers != rayon::current_num_threads()) {
-        let pool = rayon::ThreadPoolBuilder::new()
-            .num_threads(workers)
-            .build()
+        let pool = bald_execution::build(rayon::ThreadPoolBuilder::new().num_threads(workers))
             .map_err(|error| bald_error::categorize(ErrorKind::Environment, error))?;
         bald_pool::install_one_shot(pool, input_context.storage().is_one_shot(), finish)
     } else {

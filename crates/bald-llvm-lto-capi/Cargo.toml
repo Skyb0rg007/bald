@@ -4,6 +4,8 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-execution = { path = "../bald-execution" }
+bald-error = { path = "../bald-error" }
 anyhow.workspace = true
 bald-dynamic-library = { path = "../bald-dynamic-library" }
 bald-llvm-lto-core = { path = "../bald-llvm-lto-core" }

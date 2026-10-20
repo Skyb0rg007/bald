@@ -8,71 +8,32 @@ default-run = "bald-wasm"
 [[bin]]
 name = "bald-wasm"
 path = "src/main.rs"
+required-features = ["cli"]
 
 [[bin]]
 name = "bald-wasm-lto"
 path = "src/lto_main.rs"
+required-features = ["cli"]
 
 [features]
-fuzzing = []
+default = ["cli"]
+cli = ["dep:bald-bumpalloc", "dep:bald-response", "dep:bald-loader-host", "dep:mold-mimalloc-sys"]
 
 [dependencies]
-bald-wasm-incr-state = { path = "../bald-wasm-incr-state" }
-bald-wasm-archive-plan = { path = "../bald-wasm-archive-plan" }
-bald-relink-reuse = { path = "../bald-relink-reuse" }
-bald-relink-artifact = { path = "../bald-relink-artifact" }
-bald-special-output = { path = "../bald-special-output" }
-bald-wasm-memory-types = { path = "../bald-wasm-memory-types" }
-bald-wasm-gc-types = { path = "../bald-wasm-gc-types" }
-bald-wasm-image-layout = { path = "../bald-wasm-image-layout" }
-bald-wasm-args = { path = "../bald-wasm-args" }
-bald-wasm-image = { path = "../bald-wasm-image" }
-bald-wasm-memory = { path = "../bald-wasm-memory" }
-bald-wasm-imports = { path = "../bald-wasm-imports" }
-bald-wasm-gc = { path = "../bald-wasm-gc" }
-bald-wasm-archive-resolve = { path = "../bald-wasm-archive-resolve" }
-bald-wasm-load = { path = "../bald-wasm-load" }
-bald-wasm-select = { path = "../bald-wasm-select" }
-bald-wasm-wrap = { path = "../bald-wasm-wrap" }
-bald-wasm-reports = { path = "../bald-wasm-reports" }
-bald-wasm-resolution = { path = "../bald-wasm-resolution" }
-bald-wasm-partial = { path = "../bald-wasm-partial" }
-bald-wasm-parse = { path = "../bald-wasm-parse" }
-bald-wasm-output = { path = "../bald-wasm-output" }
-bald-wasm-features = { path = "../bald-wasm-features" }
-bald-wasm-dso = { path = "../bald-wasm-dso" }
-bald-wasm-archive = { path = "../bald-wasm-archive" }
-bald-wasm-options = { path = "../bald-wasm-options" }
-bald-wasm-binary = { path = "../bald-wasm-binary" }
-bald-wasm-incr = { path = "../bald-wasm-incr" }
-bald-wasm-incr-snapshot = { path = "../bald-wasm-incr-snapshot" }
-bald-input-cache-io = { path = "../bald-input-cache-io" }
-bald-input-name = { path = "../bald-input-name" }
-bald-bumpalloc = { path = "../bald-bumpalloc" }
+bald-link-isolate = { path = "../bald-link-isolate" }
+bald-wasm-frontend = { path = "../bald-wasm-frontend" }
+bald-error = { path = "../bald-error" }
+bald-link-api = { path = "../bald-link-api" }
+bald-execution = { path = "../bald-execution" }
+bald-bumpalloc = { path = "../bald-bumpalloc", optional = true }
 anyhow.workspace = true
-bald-args-diagnostics = { path = "../bald-args-diagnostics" }
-hashbrown.workspace = true
-bald-input-load = { path = "../bald-input-load" }
-bald-input-storage = { path = "../bald-input-storage" }
-bald-input-cache-state = { path = "../bald-input-cache-state" }
-bald-input-cache-store = { path = "../bald-input-cache-store" }
-bald-env = { path = "../bald-env" }
-bald-fast-relink-cache = { path = "../bald-fast-relink-cache" }
-bald-fast-relink-commit = { path = "../bald-fast-relink-commit" }
-bald-fast-relink-plan = { path = "../bald-fast-relink-plan" }
-bald-llvm-lto = { path = "../bald-llvm-lto" }
-bald-response = { path = "../bald-response" }
-bald-reproduce = { path = "../bald-reproduce" }
-bald-output-io = { path = "../bald-output-io" }
-bald-output-stage = { path = "../bald-output-stage" }
-tempfile.workspace = true
-bald-timing = { path = "../bald-timing" }
+bald-response = { path = "../bald-response", optional = true }
 
 [target.'cfg(target_os = "linux")'.dependencies]
-bald-loader-host = { path = "../bald-loader-host" }
+bald-loader-host = { path = "../bald-loader-host", optional = true }
 
 [target.'cfg(all(target_os = "linux", target_env = "gnu"))'.dependencies]
-mold-mimalloc-sys = { version = "=0.1.49", features = ["override", "v2", "extended"] }
+mold-mimalloc-sys = { optional = true, version = "=0.1.49", features = ["override", "v2", "extended"] }
 
 [lints]
 workspace = true

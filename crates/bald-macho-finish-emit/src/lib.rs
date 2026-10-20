@@ -262,7 +262,7 @@ pub fn emit(
             .all(|&b| b == 0)
     });
     let (head, tail) = image.split_at_mut(split);
-    let (emitted, early) = std::thread::scope(|scope| {
+    let (emitted, early) = bald_execution::threads::scope(|scope| {
         let early = early_output.filter(|_| !tail.is_empty()).map(|file| {
             let (tail, holes): (&[u8], &[_]) = (tail, &holes);
             scope.spawn(move || -> std::io::Result<Vec<[u8; 32]>> {
@@ -436,7 +436,7 @@ fn emit_parts(
     let before_pieces = before_layout.pieces(&before_symtab);
     let symtab_at = before_layout.symtab as usize;
     let symtab_page = symtab_at / page_size * page_size;
-    std::thread::scope(|scope| -> Result<Parts> {
+    bald_execution::threads::scope(|scope| -> Result<Parts> {
         let first = early_file.map(|file| {
             scope.spawn(move || -> Result<Vec<[u8; 32]>> {
                 bald_macho_linkedit::write_and_hash(

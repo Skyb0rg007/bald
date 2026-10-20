@@ -57,13 +57,12 @@ bald-script-parse = { path = "../crates/bald-script-parse" }
 bald-version-script = { path = "../crates/bald-version-script" }
 bald-symbol-pattern = { path = "../crates/bald-symbol-pattern" }
 bald-itanium-demangle = { path = "../crates/bald-itanium-demangle" }
-bald-wasm = { path = "../crates/bald-wasm", features = ["fuzzing"] }
+bald-wasm-frontend = { path = "../crates/bald-wasm-frontend", features = ["fuzzing"] }
 
 # This is a separate cargo-fuzz workspace, so it does not inherit the root
-# workspace's performance patches automatically.
+# workspace's development-only oracle patch automatically.
 [patch.crates-io]
 wasmparser = { path = "../third-party/wasmparser" }
-rayon-core = { path = "../third-party/rayon-core" }
 
 [[bin]]
 name = "codecs"
