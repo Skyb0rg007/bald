@@ -913,16 +913,14 @@ fn write_inner(
         tail_partials: &tail_partials,
         boundary_chunk,
         tail_chunk,
-        // Any post-link rewrite (`--gdb-index`, `--debug-names`) rehashes
-        // from this state, in place or not, so its ID covers the final bytes.
+        // Rehash any post-link rewrite from this state to cover final bytes.
         retain: retained_build_id.filter(|_| tail_follows || !final_bytes),
         digests: cache::output_digests(cache.read())
             .filter(|_| final_bytes && !tail_follows && needed(&file)),
     });
 
-    // No msync: the page cache is coherent for any subsequent reader, and
-    // the kernel writes dirty pages back on its own. An explicit flush would
-    // serialize on disk I/O for no correctness benefit.
+    // No msync: coherent page-cache bytes are written back by the kernel;
+    // an explicit flush would serialize I/O for no correctness benefit.
     //
     // The munmap DOES stay on the critical path, and must: a writable shared
     // mapping holds the inode's writecount, so a build that links and then

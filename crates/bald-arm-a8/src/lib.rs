@@ -323,21 +323,33 @@ mod tests {
         // bl 0x1800 at 0x1ffe, stub at 0x3000: the site calls the stub,
         // which goes on to the target, so LR stays in the caller.
         let mut out = [0u8; 0x1010];
-        put(&mut out, 0xffe, encode(Branch::Bl, 0x1ffe, 0x1800).unwrap(), false);
+        put(
+            &mut out,
+            0xffe,
+            encode(Branch::Bl, 0x1ffe, 0x1800).unwrap(),
+            false,
+        );
         assert!(write(&mut out, (0xffe, 0x1ffe), (0x1004, 0x3000), false));
         let site = thumb32(&out, 0xffe, false);
         assert_eq!(decode(site, 0x1ffe), Some((Branch::Bl, 0x3000)));
         let stub = thumb32(&out, 0x1004, false);
         assert_eq!(decode(stub, 0x3000), Some((Branch::B, 0x1800)));
         // A BLX to ARM code at 0x1800: the stub interworks by `bx ip`.
-        put(&mut out, 0xffe, encode(Branch::Blx, 0x1ffe, 0x1800).unwrap(), false);
+        put(
+            &mut out,
+            0xffe,
+            encode(Branch::Blx, 0x1ffe, 0x1800).unwrap(),
+            false,
+        );
         assert!(write(&mut out, (0xffe, 0x1ffe), (0x1004, 0x3000), false));
         let site = thumb32(&out, 0xffe, false);
         assert_eq!(decode(site, 0x1ffe), Some((Branch::Bl, 0x3000)));
         // movw ip, #0xe7f4; movt ip, #0xffff; add ip, pc; bx ip
         assert_eq!(
             out[0x1004..0x1010],
-            [0x4e, 0xf2, 0xf4, 0x7c, 0xcf, 0xf6, 0xff, 0x7c, 0xfc, 0x44, 0x60, 0x47]
+            [
+                0x4e, 0xf2, 0xf4, 0x7c, 0xcf, 0xf6, 0xff, 0x7c, 0xfc, 0x44, 0x60, 0x47
+            ]
         );
     }
 

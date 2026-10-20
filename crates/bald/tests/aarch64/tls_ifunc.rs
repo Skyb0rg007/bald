@@ -518,7 +518,10 @@ fn ifunc_static_iplt_and_irelative() {
         fp, stub,
         "fp does not hold the canonical ifunc stub address"
     );
-    assert_eq!(myfn, resolve, "the IFUNC's record does not name its resolver");
+    assert_eq!(
+        myfn, resolve,
+        "the IFUNC's record does not name its resolver"
+    );
 }
 
 #[test]

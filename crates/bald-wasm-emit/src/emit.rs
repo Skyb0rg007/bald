@@ -402,8 +402,8 @@ impl Final<'_, '_> {
             name(&mut info, ".data");
             uint(&mut info, alignments[self.passive_data.len()]);
             uint(&mut info, 0);
-            for segment in (self.segments.iter())
-                .filter(|s| self.opts.cooperative_threading && s.runtime.tls)
+            for segment in
+                (self.segments.iter()).filter(|s| self.opts.cooperative_threading && s.runtime.tls)
             {
                 if let Some(index) = segment.runtime.index {
                     name(&mut info, &segment.name);

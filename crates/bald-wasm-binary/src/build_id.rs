@@ -27,10 +27,7 @@ impl BuildId {
                         .ok()
                         .filter(|digits| digits.bytes().all(|b| b.is_ascii_hexdigit()));
                     let Some(digits) = digits else {
-                        bail!(
-                            "not a hexadecimal value: {}",
-                            String::from_utf8_lossy(pair)
-                        );
+                        bail!("not a hexadecimal value: {}", String::from_utf8_lossy(pair));
                     };
                     bytes.push(u8::from_str_radix(digits, 16)?);
                 }

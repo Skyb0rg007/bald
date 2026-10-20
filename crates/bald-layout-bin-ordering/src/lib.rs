@@ -202,7 +202,11 @@ pub fn apply_symbol_order(
             .filter_map(|(_, section)| seen.insert(section).then_some(section))
             .collect();
         if warn_missing {
-            for (name, _) in symbol_order.iter().zip(&found).filter(|(_, found)| !**found) {
+            for (name, _) in symbol_order
+                .iter()
+                .zip(&found)
+                .filter(|(_, found)| !**found)
+            {
                 diagnostics.warn(format_args!(
                     "symbol ordering file: no section defines `{}`",
                     String::from_utf8_lossy(name)

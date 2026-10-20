@@ -78,7 +78,7 @@ fn parse_with_diagnostics_inner<'arg, I: Iterator<Item = &'arg str>>(
                 use std::io::Write as _;
                 let _ = writeln!(std::io::stdout(), "{VERSION}");
             }
-            finish_parse(diagnostics, state, pe_gnu).map(ControlFlow::Continue)
+            finish_parse(diagnostics, state).map(ControlFlow::Continue)
         }
         ControlFlow::Break(request) => Ok(ControlFlow::Break(print_text(request))),
     }
@@ -843,7 +843,6 @@ fn build_elf_args(
 fn finish_parse<'arg>(
     diagnostics: &Diagnostics,
     mut state: ParseState<'arg>,
-    pe_gnu: bool,
 ) -> Result<Args<'arg>> {
     let warn = |warning: &str| diagnostics.warn(format_args!("{warning}"));
     bald_args_pe_compat::mingw_guard(&mut state.pe, warn);
@@ -915,7 +914,7 @@ fn finish_parse<'arg>(
     );
     let (gcc_plugin, llvm_options) = (elf_link.plugin.is_some(), &common.llvm_options);
     let plugin_opts = &elf_link.plugin_opts;
-    bald_args_pe_compat::mingw_lto(gcc_plugin, pe_gnu, plugin_opts, llvm_options, &mut pe)?;
+    bald_args_pe_compat::mingw_lto(gcc_plugin, plugin_opts, llvm_options, &mut pe)?;
     pe.excluded_libraries = elf_dynamic.exclude_libs.clone();
     pe.call_graph_profile_sort = optimization.call_graph_profile_sort.enabled();
     pe.call_graph_order = optimization.call_graph_order.clone();
