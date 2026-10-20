@@ -2802,6 +2802,7 @@ dependencies = [
  "bald-layout-placement",
  "bald-layout-types",
  "bald-reloc",
+ "bald-reloc-scan",
  "bald-resolve-types",
  "rayon",
  "rustc-hash",

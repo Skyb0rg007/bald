@@ -7,7 +7,7 @@ use rustc_hash::FxHashSet;
 
 use bald_args_common::Temporaries;
 use bald_elf_abi::Sym;
-use bald_elf_types::{SHN_ABS, STT_GNU_IFUNC, STT_SECTION, STT_TLS, plain_binding};
+use bald_elf_types::{SHN_ABS, STT_FILE, STT_GNU_IFUNC, STT_SECTION, STT_TLS, plain_binding};
 use bald_input_storage::LinkStorage;
 use bald_input_types::symbol_flags::{DISCARDED, MERGE};
 use bald_input_types::{
@@ -524,7 +524,7 @@ fn build_object_symbols<'a, 'link, const CURSOR: bool>(
     }
     // SAFETY: each slot below local_count was initialized exactly
     // once; the MaybeUninit suffix is never exposed.
-    let local_symbols = unsafe {
+    let mut local_symbols = unsafe {
         std::slice::from_raw_parts(
             local_symbols.as_ptr().cast::<(Sym, &'link [u8])>(),
             local_count.min(local_symbols.len()),
@@ -535,15 +535,54 @@ fn build_object_symbols<'a, 'link, const CURSOR: bool>(
     let symbol_flags = unsafe {
         std::slice::from_raw_parts(symbol_flags.as_ptr().cast::<u8>(), symbol_flags.len())
     };
+    let mut indices: &'link [u32] = if context.prep.record_origins {
+        &local_indices[..local_count]
+    } else {
+        &[]
+    };
+    if !local_symbols.is_empty()
+        && !object.symbols[..local_capacity]
+            .iter()
+            .any(|symbol| symbol.sym_type() == STT_FILE)
+    {
+        let (path, member) = object.origin.file_names(object.name);
+        let name = member
+            .unwrap_or(path)
+            .rsplit(['/', '\\'])
+            .next()
+            .unwrap_or(path)
+            .as_bytes();
+        context.storage.with_arena(|arena| {
+            let records = arena.slice_uninit::<(Sym, &'link [u8])>(local_count + 1);
+            records[0].write((
+                Sym {
+                    st_info: STT_FILE,
+                    st_shndx: SHN_ABS,
+                    st_name: 0,
+                    st_other: 0,
+                    st_value: 0,
+                    st_size: 0,
+                },
+                name,
+            ));
+            for (slot, &record) in records[1..].iter_mut().zip(local_symbols) {
+                slot.write(record);
+            }
+            // SAFETY: the FILE record and every copied local initialize the full slice.
+            local_symbols =
+                unsafe { std::slice::from_raw_parts(records.as_ptr().cast(), records.len()) };
+            if context.prep.record_origins {
+                let grown = arena.slice_zeroed::<u32>(local_count + 1);
+                grown[1..].copy_from_slice(indices);
+                indices = grown;
+            }
+        });
+    }
     FileSymbols {
         values,
         symbol_flags,
         local_symbols,
-        local_indices: if context.prep.record_origins {
-            &local_indices[..local_count]
-        } else {
-            &[]
-        },
+        local_indices: indices,
     }
 }
 

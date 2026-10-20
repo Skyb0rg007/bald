@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-reloc-scan = { path = "../bald-reloc-scan" }
 bald-reloc = { path = "../bald-reloc" }
 bald-folded-sections = { path = "../bald-folded-sections" }
 bald-layout-placement = { path = "../bald-layout-placement" }

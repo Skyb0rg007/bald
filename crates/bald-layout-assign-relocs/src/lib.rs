@@ -35,6 +35,11 @@ pub struct EmitRelocInputs<'a, 'link> {
     /// --icf: folded copies, whose records `plan_sections` left out.
     pub icf_folded: &'a bald_folded_sections::FoldedSections,
     pub merge: &'a [FragMap<'link>],
+    pub values: &'a [&'link [bald_input_types::SymbolValue]],
+    pub global_flags: &'a [u8],
+    pub x86_relax: bool,
+    pub pic: bool,
+    pub call_nop_suffix: bool,
 }
 
 #[derive(Default)]
@@ -60,6 +65,11 @@ pub fn build<'link>(inputs: EmitRelocInputs<'_, 'link>) -> Result<EmitRelocOutpu
         placements,
         icf_folded,
         merge,
+        values,
+        global_flags,
+        x86_relax,
+        pic,
+        call_nop_suffix,
     } = inputs;
     if emit_reloc_secs.is_empty() || !emit_symtab {
         return Ok(EmitRelocOutput::default());
@@ -172,11 +182,11 @@ pub fn build<'link>(inputs: EmitRelocInputs<'_, 'link>) -> Result<EmitRelocOutpu
                         Some(sd) => sd.remap(rela.r_offset),
                         None => rela.r_offset,
                     };
-                    let r_offset = legacy
+                    let mut r_offset = legacy
                         .as_ref()
                         .map_or(r_offset, |array| array.offset(r_offset));
                     // A call whose `jalr` relaxation removed is a `jal` now.
-                    let rtype = match rela.rtype() {
+                    let mut rtype = match rela.rtype() {
                         R_RISCV_CALL | R_RISCV_CALL_PLT
                             if sec_dels.is_some_and(|sd| sd.deleted_at(rela.r_offset + 4)) =>
                         {
@@ -218,6 +228,49 @@ pub fn build<'link>(inputs: EmitRelocInputs<'_, 'link>) -> Result<EmitRelocOutpu
                             r_addend: 0,
                         });
                         continue;
+                    }
+                    let mut addend = rela.r_addend;
+                    if obj.e_machine == EM_X86_64 && x86_relax {
+                        use bald_reloc_scan::{
+                            GotReach, GotUse, absolute_global, classify_gotpcrel, gotpcrel_reach,
+                            gotpcrel_relaxable,
+                        };
+                        let global = si
+                            .checked_sub(obj.first_global)
+                            .map(|index| global_flags[resolution.file_globals[fi][index].index()]);
+                        if gotpcrel_relaxable(global, &obj.symbols[si], pic) {
+                            let kind = classify_gotpcrel(
+                                rtype,
+                                obj.section_bytes(shndx)?,
+                                rela.r_offset,
+                                addend,
+                                obj.sections[shndx].sh_flags & SHF_EXECINSTR != 0,
+                            );
+                            if kind != GotUse::Slot {
+                                let absolute = global
+                                    .map_or_else(|| obj.symbols[si].is_abs(), absolute_global);
+                                let symbol = values[fi][si].get().unwrap_or(0) as i64;
+                                match gotpcrel_reach(
+                                    kind,
+                                    pic,
+                                    absolute,
+                                    (symbol, addend, (sec_addr + p.offset + r_offset) as i64),
+                                    0,
+                                ) {
+                                    GotReach::PcRelative => {
+                                        rtype = R_X86_64_PC32;
+                                        if kind == GotUse::RelaxCallToDirect && call_nop_suffix {
+                                            r_offset -= 1;
+                                        }
+                                    }
+                                    GotReach::Immediate => {
+                                        rtype = bald_elf_types::R_X86_64_32S;
+                                        addend = 0;
+                                    }
+                                    GotReach::Slot => {}
+                                }
+                            }
+                        }
                     }
                     let (sym, extra) = if si == 0 {
                         (0, 0)
@@ -337,7 +390,7 @@ pub fn build<'link>(inputs: EmitRelocInputs<'_, 'link>) -> Result<EmitRelocOutpu
                         r_addend: if obj.e_machine == Arch::Sh4.e_machine() {
                             0
                         } else {
-                            rela.r_addend + extra
+                            addend + extra
                         },
                     });
                 }

@@ -455,6 +455,11 @@ pub fn assign_addresses<'link>(
         placements: &layout.sections.placements,
         icf_folded: &icf_folded,
         merge: &layout.sections.merge,
+        values: &values,
+        global_flags: &layout.synthetic.global_flags,
+        x86_relax: options.finish.x86_relax,
+        pic: options.finish.pie || options.finish.shared,
+        call_nop_suffix: options.finish.x86_call_nop.suffix,
     })?;
     if let Some(section_syms) = section_syms {
         // SAFETY: metadata teardown drops owned containers without reading borrowed input.

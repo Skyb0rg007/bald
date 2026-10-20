@@ -25,8 +25,8 @@ use bald_input_types::{
 use bald_layout_placement::{DROPPED, EH_FRAME_SEC, MERGE_SEC, Placement};
 use bald_layout_types::GotTarget;
 use bald_reloc_scan::{
-    GF_DYNAMIC, GF_INTERPOSABLE, ScanCommonInputs, ScanResult, absolute_global, absolute_pc_error,
-    ifunc_target, pic_error, target_moves, target_of,
+    GF_DYNAMIC, GF_INTERPOSABLE, GF_UNDEFINED_WEAK, ScanCommonInputs, ScanResult, absolute_global,
+    absolute_pc_error, ifunc_target, pic_error, target_moves, target_of,
 };
 use demands::Demands;
 use std::ops::Range;
@@ -351,6 +351,19 @@ impl Site<'_> {
                 self.cx.obj,
                 self.rtype(),
                 self.si(),
+            ));
+        }
+        if self.cx.common.pic
+            && !self.shared()
+            && flags & (GF_INTERPOSABLE | GF_UNDEFINED_WEAK)
+                == (GF_INTERPOSABLE | GF_UNDEFINED_WEAK)
+        {
+            return Err(pic_error(
+                name,
+                self.cx.obj,
+                self.rtype(),
+                self.si(),
+                "cannot bind directly to a loader-bound weak symbol in a position-independent output",
             ));
         }
         Ok((flags & GF_DYNAMIC != 0).then_some(g))

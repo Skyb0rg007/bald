@@ -631,3 +631,49 @@ fn arm_erratum_veneers_stop_the_preceding_unwind_description() {
         }
     }
 }
+
+#[test]
+fn generic_relative_words_refuse_loader_bound_weak_symbols_in_pie() {
+    if !clang_ready() {
+        return;
+    }
+    let t = TestDir::new();
+    for (triple, rtype) in [
+        ("i386-linux-gnu", "R_386_PC32"),
+        ("armv7-linux-gnueabihf", "R_ARM_REL32"),
+        ("s390x-linux-gnu", "R_390_PC32"),
+        ("sparc64-linux-gnu", "R_SPARC_DISP32"),
+        ("powerpc-linux-gnu", "R_PPC_REL32"),
+        ("loongarch64-linux-gnu", "R_LARCH_32_PCREL"),
+    ] {
+        let object = clang_object(
+            &t.path("weak.s"),
+            &format!(
+                ".data\n.globl _start\n_start:\n.reloc ., {rtype}, missing\n.long 0\n.weak missing\n"
+            ),
+            &[&format!("--target={triple}")],
+        );
+        for threads in ["--threads=1", "--threads=4"] {
+            let out = link(
+                &t.path("image"),
+                &[&object],
+                &["-pie", "--dynamic-linker=/lib/ld.so"],
+                threads,
+            );
+            assert!(
+                !out.status.success(),
+                "{triple}: link must refuse an unfixable runtime displacement"
+            );
+            assert!(
+                String::from_utf8_lossy(&out.stderr).contains("loader-bound weak"),
+                "{triple}: {out:?}"
+            );
+            success(link(
+                &t.path("image"),
+                &[&object],
+                &["-static", "-no-pie", "--image-base=0x10000"],
+                threads,
+            ));
+        }
+    }
+}

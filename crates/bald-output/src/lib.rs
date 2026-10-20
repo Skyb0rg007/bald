@@ -688,6 +688,10 @@ fn write_inner(
         let mut entry = 1u32;
         for (fi, idxs) in local_idxs.iter().enumerate() {
             for (k, &in_idx) in idxs.iter().enumerate() {
+                // Index zero marks a synthesized FILE record, with no input origin.
+                if in_idx == 0 {
+                    continue;
+                }
                 per_file[fi].push(SymbolSlot::new(
                     SymbolId::from_u32(in_idx),
                     SymbolTableId::from_u32(entry + k as u32),
