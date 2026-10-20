@@ -154,3 +154,59 @@ fn symbols_of_a_removed_lowest_section_stay_defined() {
         );
     }
 }
+
+/// GNU ld's lexer keeps `-` in a name where a statement starts, so these
+/// assign `a-b`; only in an expression is `-` subtraction.
+#[test]
+fn hyphenated_names_assign_where_a_statement_starts() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    let t = TestDir::new();
+    let object = assemble(&t, "a", ".globl _start\n_start: ret\n");
+    let object = object.to_str().unwrap();
+    for script in [
+        "SECTIONS { .text : { *(.text) } } a-b = 7;",
+        "SECTIONS { .text : { a-b = .; *(.text) } }",
+        "SECTIONS { a-b = 7; .text : { *(.text) } }",
+    ] {
+        std::fs::write(t.path("s.t"), script).unwrap();
+        let mut values = Vec::new();
+        for linker in linkers() {
+            let out = link(&linker, &t, &["-T", "s.t", object, "-o", "exe"]);
+            assert!(out.status.success(), "{linker:?} {script}: {out:?}");
+            let symbols = readelf_stdout(&["-sW"], &t.path("exe"));
+            let row = symbols
+                .lines()
+                .find(|l| l.ends_with(" a-b"))
+                .map(str::to_owned);
+            values.push(row.map(|r| r.split_whitespace().nth(1).unwrap().to_string()));
+        }
+        assert!(values[0].is_some(), "{script}");
+        assert_eq!(values[0], values[1], "{script}");
+    }
+}
+
+/// `-P` takes its library joined as well: `-Paudit.so` is `--depaudit`.
+#[test]
+fn joined_short_depaudit_names_its_library() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    let t = TestDir::new();
+    let object = assemble(&t, "f", ".globl f\nf: ret\n");
+    let object = object.to_str().unwrap();
+    for linker in linkers() {
+        let out = link(
+            &linker,
+            &t,
+            &["-shared", "-Paudit.so", object, "-o", "lib.so"],
+        );
+        assert!(out.status.success(), "{linker:?}: {out:?}");
+        let dynamic = readelf_stdout(&["-dW"], &t.path("lib.so"));
+        assert!(
+            dynamic.contains("Dependency audit library: [audit.so]"),
+            "{linker:?}: {dynamic}"
+        );
+    }
+}
