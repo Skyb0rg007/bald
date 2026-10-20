@@ -1,5 +1,6 @@
 [package]
 name = "bald-macho-icf-types"
+description.workspace = true
 version.workspace = true
 edition.workspace = true
 

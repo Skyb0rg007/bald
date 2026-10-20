@@ -1,5 +1,6 @@
 [package]
 name = "bald-macho-incr-image"
+description.workspace = true
 version.workspace = true
 edition.workspace = true
 

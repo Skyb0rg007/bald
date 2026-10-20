@@ -1,5 +1,6 @@
 [package]
 name = "bald-pe-range-thunks"
+description.workspace = true
 version.workspace = true
 edition.workspace = true
 

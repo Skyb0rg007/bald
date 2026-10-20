@@ -1,5 +1,6 @@
 [package]
 name = "bald-input-ppc64-opd"
+description.workspace = true
 version.workspace = true
 edition.workspace = true
 

@@ -1,5 +1,6 @@
 [package]
 name = "bald-macho-graph-key"
+description.workspace = true
 version.workspace = true
 edition.workspace = true
 [dependencies]

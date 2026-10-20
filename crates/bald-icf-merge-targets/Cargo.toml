@@ -1,5 +1,6 @@
 [package]
 name = "bald-icf-merge-targets"
+description.workspace = true
 version.workspace = true
 edition.workspace = true
 

@@ -1,5 +1,6 @@
 [package]
 name = "bald-elf-archive-prepare"
+description.workspace = true
 version.workspace = true
 edition.workspace = true
 

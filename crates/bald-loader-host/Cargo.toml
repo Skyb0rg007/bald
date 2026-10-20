@@ -1,5 +1,6 @@
 [package]
 name = "bald-loader-host"
+description.workspace = true
 version.workspace = true
 edition.workspace = true
 

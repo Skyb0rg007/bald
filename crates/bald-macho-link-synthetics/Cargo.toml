@@ -1,5 +1,6 @@
 [package]
 name = "bald-macho-link-synthetics"
+description.workspace = true
 version.workspace = true
 edition.workspace = true
 

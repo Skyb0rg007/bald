@@ -1,5 +1,6 @@
 [package]
 name = "bald-wasm-definition-cache"
+description.workspace = true
 version.workspace = true
 edition.workspace = true
 [dependencies]

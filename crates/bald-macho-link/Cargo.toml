@@ -1,5 +1,6 @@
 [package]
 name = "bald-macho-link"
+description.workspace = true
 version.workspace = true
 edition.workspace = true
 

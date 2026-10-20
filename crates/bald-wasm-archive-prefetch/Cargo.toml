@@ -1,5 +1,6 @@
 [package]
 name = "bald-wasm-archive-prefetch"
+description.workspace = true
 version.workspace = true
 edition.workspace = true
 

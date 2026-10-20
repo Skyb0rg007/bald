@@ -1,5 +1,6 @@
 [package]
 name = "bald-input-archive"
+description.workspace = true
 version.workspace = true
 edition.workspace = true
 

@@ -1,5 +1,6 @@
 [package]
 name = "bald-gc-start-stop"
+description.workspace = true
 version.workspace = true
 edition.workspace = true
 

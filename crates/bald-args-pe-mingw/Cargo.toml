@@ -1,5 +1,6 @@
 [package]
 name = "bald-args-pe-mingw"
+description.workspace = true
 version.workspace = true
 edition.workspace = true
 

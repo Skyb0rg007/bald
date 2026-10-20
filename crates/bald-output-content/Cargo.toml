@@ -1,5 +1,6 @@
 [package]
 name = "bald-output-content"
+description.workspace = true
 version.workspace = true
 edition.workspace = true
 

@@ -1,5 +1,6 @@
 [package]
 name = "bald-lto-request"
+description.workspace = true
 version.workspace = true
 edition.workspace = true
 

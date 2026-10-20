@@ -1,5 +1,6 @@
 [package]
 name = "bald-icf-prefilter"
+description.workspace = true
 version.workspace = true
 edition.workspace = true
 

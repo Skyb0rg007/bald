@@ -1,5 +1,6 @@
 [package]
 name = "bald-response"
+description.workspace = true
 version.workspace = true
 edition.workspace = true
 

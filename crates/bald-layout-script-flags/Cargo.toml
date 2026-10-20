@@ -1,5 +1,6 @@
 [package]
 name = "bald-layout-script-flags"
+description.workspace = true
 version.workspace = true
 edition.workspace = true
 

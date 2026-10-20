@@ -1,5 +1,6 @@
 [package]
 name = "bald-output-apply-s390x"
+description.workspace = true
 version.workspace = true
 edition.workspace = true
 

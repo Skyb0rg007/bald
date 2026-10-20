@@ -1,5 +1,6 @@
 [package]
 name = "bald-vfs-overlay"
+description.workspace = true
 version.workspace = true
 edition.workspace = true
 

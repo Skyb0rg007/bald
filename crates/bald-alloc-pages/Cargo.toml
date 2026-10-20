@@ -1,5 +1,6 @@
 [package]
 name = "bald-alloc-pages"
+description.workspace = true
 version.workspace = true
 edition.workspace = true
 

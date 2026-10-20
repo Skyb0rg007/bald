@@ -1,5 +1,6 @@
 [package]
 name = "bald-balanced-order"
+description.workspace = true
 version.workspace = true
 edition.workspace = true
 

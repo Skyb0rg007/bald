@@ -1,5 +1,6 @@
 [package]
 name = "bald-gc-pre"
+description.workspace = true
 version.workspace = true
 edition.workspace = true
 

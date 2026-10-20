@@ -1,5 +1,6 @@
 [package]
 name = "bald-resolve-run"
+description.workspace = true
 version.workspace = true
 edition.workspace = true
 

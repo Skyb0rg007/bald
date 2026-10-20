@@ -1,5 +1,6 @@
 [package]
 name = "bald-macho-incr-place"
+description.workspace = true
 version.workspace = true
 edition.workspace = true
 

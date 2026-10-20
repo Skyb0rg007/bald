@@ -9,6 +9,7 @@ The package and `links` identities are `bald-rayon-core`; the library name
 remains `rayon_core`. The sibling `bald-rayon` package depends on this directory
 directly. This avoids requiring consumer Cargo patches and permits a host's
 upstream Rayon to retain its own registry and global pool.
+The package description marks this private fork as unsupported for external use.
 
 Bald runs many short dependent parallel phases. On a 96-thread pool the
 upstream window repeatedly parked workers just before the next phase published

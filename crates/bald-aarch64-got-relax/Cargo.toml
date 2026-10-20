@@ -1,5 +1,6 @@
 [package]
 name = "bald-aarch64-got-relax"
+description.workspace = true
 version.workspace = true
 edition.workspace = true
 

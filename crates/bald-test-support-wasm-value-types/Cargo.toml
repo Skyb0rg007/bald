@@ -1,5 +1,6 @@
 [package]
 name = "bald-test-support-wasm-value-types"
+description.workspace = true
 version.workspace = true
 edition.workspace = true
 publish = false

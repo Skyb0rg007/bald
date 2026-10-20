@@ -1,5 +1,6 @@
 [package]
 name = "bald-llvm-locate"
+description.workspace = true
 version.workspace = true
 edition.workspace = true
 

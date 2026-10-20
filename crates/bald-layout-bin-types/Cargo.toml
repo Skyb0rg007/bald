@@ -1,5 +1,6 @@
 [package]
 name = "bald-layout-bin-types"
+description.workspace = true
 version.workspace = true
 edition.workspace = true
 
