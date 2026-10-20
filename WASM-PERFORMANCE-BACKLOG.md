@@ -2,6 +2,13 @@
 
 ## Open
 
+- Reduce the extra retained-relocation work introduced by the correctness fixes
+  without losing live aliases, COMDATs or synthetic-global debug relocations.
+  The [matched release diagnostic](scripts/results/wasm-correctness-perf-2026-10-20/README.md)
+  measures 6–11% longer `--emit-relocs` links in two generated workloads and
+  5.5–11.3% more software-counted instructions. Debug retained-relocation RSS
+  rises about 1.9 MiB. The larger C++ name fixture is faster but uses about
+  3.9 MiB more peak RSS. Ordinary-link timing parity remains unqualified.
 - Extend differential, malformed-input and fuzz coverage for aliases, unordered
   relocations, segment boundaries and retired LTO objects.
 - Profile new workloads before proposing more indexing or concurrency. Keep
