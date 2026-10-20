@@ -86,6 +86,14 @@ impl ImageEdits {
             let (placements, outsecs) = (&sections.placements, &sections.outsecs);
             let thunks: Vec<u64> = (layout.relocations.veneers.iter())
                 .map(|veneer| veneer.address)
+                .chain(
+                    layout
+                        .relocations
+                        .erratum_patches
+                        .iter()
+                        .filter(|patch| !patch.adr)
+                        .map(|patch| patch.stub),
+                )
                 .collect();
             bald_arm_exidx::finish(out, files, placements, outsecs, &thunks, big, merge)?;
         }

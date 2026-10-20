@@ -305,6 +305,23 @@ impl Patches {
         });
     }
 
+    /// Starts of patch groups after applying them, before thunk islands move them.
+    pub fn stub_starts(
+        &self,
+        files: &[FileRef],
+        placements: &[&mut [Placement]],
+    ) -> Vec<(OutputSectionId, u64)> {
+        self.groups
+            .iter()
+            .map(|group| {
+                let (file, section) = (group.anchor.file().index(), group.anchor.section().index());
+                let end =
+                    placements[file][section].offset + files[file].section_geometry(section).0;
+                (group.output, bald_arithmetic::align_up_pow2(end, 4))
+            })
+            .collect()
+    }
+
     /// Where each group's stubs end in `placements`, the binning of a
     /// layout these patches were applied to, by output section. A thunk
     /// group after the last input section goes past the stubs there, as one

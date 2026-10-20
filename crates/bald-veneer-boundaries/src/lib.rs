@@ -186,6 +186,7 @@ mod tests {
             placements,
             values: &[],
             arm: None,
+            resolution: None,
             ppc64: None,
             ppc32: None,
             shared_plt: None,

@@ -16,6 +16,7 @@ pub fn of<'view, 'link>(
         outsecs: &layout.sections.outsecs,
         placements: &layout.sections.placements,
         values: &layout.symbols.values,
+        resolution: Some(resolution),
         arm: arch.is_arm().then(|| bald_elf_arm::branch::BranchContext {
             plt: (layout.dynamic.info.as_ref())
                 .and_then(|dynamic| dynamic.layout.plt.entries())

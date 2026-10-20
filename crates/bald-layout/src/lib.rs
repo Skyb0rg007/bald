@@ -968,7 +968,9 @@ fn finish<'link>(
     if let Some(stubs) = stubs {
         stubs.patches.apply(inputs.files, &mut bin);
         // Before the islands go in: their positions are island-free.
-        bald_arm_exidx::reserve_thunks(inputs.files, &mut bin, &stubs.islands.groups());
+        let mut groups = stubs.islands.groups();
+        groups.extend(stubs.patches.stub_starts(inputs.files, &bin.placements));
+        bald_arm_exidx::reserve_thunks(inputs.files, &mut bin, &groups);
         stubs.islands.apply(&mut bin);
     }
     // --icf: every phase so far treated folded sections as discarded (no

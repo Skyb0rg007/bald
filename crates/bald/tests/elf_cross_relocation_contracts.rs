@@ -519,3 +519,115 @@ fn sparc_olo10_checks_signed_secondary_addend_and_low_part_sum() {
         }
     }
 }
+
+#[test]
+fn arm_defined_zero_is_a_thunk_target_but_undefined_weak_falls_through() {
+    if !clang_ready() {
+        return;
+    }
+    let t = TestDir::new();
+    for weak in [false, true] {
+        let object = clang_object(
+            &t.path("zero.s"),
+            &format!(
+                ".syntax unified\n.arch armv7-a\n.thumb\n.section .caller,\"ax\"\n.globl _start\n.thumb_func\n_start: b.w target\n bx lr\n{}\n",
+                if weak {
+                    ".weak target"
+                } else {
+                    ".arm\n.section .zero,\"ax\"\n.globl target\n.type target,%function\ntarget: bx lr"
+                }
+            ),
+            &["--target=armv7-linux-gnueabihf"],
+        );
+        let script = t.path("zero.ld");
+        std::fs::write(
+            &script,
+            "SECTIONS { .zero 0 : { *(.zero) } .caller 0x10000 : { *(.caller) } }",
+        )
+        .unwrap();
+        for threads in ["--threads=1", "--threads=4"] {
+            let image = t.path("image");
+            success(link(
+                &image,
+                &[&object],
+                &["-T", script.to_str().unwrap()],
+                threads,
+            ));
+            let pc = sym_addr(&image, "_start") & !1;
+            let code = read_at_va(&image, pc, 4);
+            if weak {
+                assert_eq!(code, [0xaf, 0xf3, 0x00, 0x80]);
+            } else {
+                assert_eq!(sym_addr(&image, "target"), 0);
+                let thunk = thumb_branch_target(&code, pc);
+                assert_ne!(thunk, 0);
+                let bytes = read_at_va(&image, thunk, 16);
+                let delta = u32::from_le_bytes(bytes[12..16].try_into().unwrap());
+                assert_eq!((thunk as u32 + 16).wrapping_add(delta), 0);
+            }
+        }
+    }
+}
+
+#[test]
+fn arm_erratum_veneers_stop_the_preceding_unwind_description() {
+    if !clang_ready() {
+        return;
+    }
+    let t = TestDir::new();
+    let object = clang_object(
+        &t.path("unwind.s"),
+        ".syntax unified\n.arch armv7-a\n.fpu vfpv3-d16\n.text\n.arm\n.globl _start\n.type _start,%function\n_start:\n.fnstart\n.save {r4,lr}\nvmul.f32 s0,s1,s2\nvldr s1,[r0,#8]\nbx lr\n.fnend\n",
+        &["--target=armv7-linux-gnueabihf"],
+    );
+    for merge in ["--merge-exidx-entries", "--no-merge-exidx-entries"] {
+        for threads in ["--threads=1", "--threads=4"] {
+            let image = t.path("image");
+            success(link(
+                &image,
+                &[&object],
+                &[
+                    "--vfp11-denorm-fix=scalar",
+                    "--unresolved-symbols=ignore-all",
+                    merge,
+                ],
+                threads,
+            ));
+            let start = sym_addr(&image, "_start");
+            let insn = u32::from_le_bytes(read_at_va(&image, start, 4).try_into().unwrap());
+            assert_eq!(insn >> 24, 0xea, "VFP instruction must branch to a veneer");
+            let delta = (((insn << 8) as i32) >> 6) as i64;
+            let stub = start.wrapping_add_signed(delta + 8);
+            let table = section_address(&image, ".ARM.exidx");
+            let rows = readelf_stdout(&["-uW"], &image);
+            assert!(rows.contains("cantunwind"), "{rows}");
+            let sections = readelf_stdout(&["-SW"], &image);
+            let fields: Vec<_> = sections
+                .lines()
+                .find(|line| line.contains(".ARM.exidx"))
+                .unwrap()
+                .split_whitespace()
+                .collect();
+            let index = fields
+                .iter()
+                .position(|field| *field == ".ARM.exidx")
+                .unwrap();
+            let hex = |at| usize::from_str_radix(fields[at], 16).unwrap();
+            let bytes = std::fs::read(&image).unwrap();
+            let entries = &bytes[hex(index + 3)..hex(index + 3) + hex(index + 4)];
+            let mut at = table;
+            let mut found = false;
+            for words in entries.chunks_exact(8) {
+                let offset = u32::from_le_bytes(words[..4].try_into().unwrap());
+                let function = at.wrapping_add_signed((((offset << 1) as i32) >> 1) as i64);
+                if function == stub {
+                    assert_eq!(&words[4..], &1u32.to_le_bytes());
+                    found = true;
+                    break;
+                }
+                at += 8;
+            }
+            assert!(found, "no CANTUNWIND for veneer {stub:#x}: {rows}");
+        }
+    }
+}

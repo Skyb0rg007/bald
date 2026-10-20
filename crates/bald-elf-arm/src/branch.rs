@@ -133,6 +133,7 @@ pub fn thunk_target(
     value: u64,
     addend: i64,
     place_symbol: bool,
+    undef_weak: bool,
 ) -> Option<u64> {
     let thumb = is_thumb_reloc(rtype);
     match rtype {
@@ -140,7 +141,7 @@ pub fn thunk_target(
         R_ARM_CALL | R_ARM_JUMP24 | R_ARM_PLT32 | R_ARM_THM_CALL | R_ARM_THM_JUMP24 => {}
         _ => return None,
     }
-    if value == 0 {
+    if undef_weak {
         return None;
     }
     let bias = if thumb { 4 } else { 8 };

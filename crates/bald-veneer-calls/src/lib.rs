@@ -19,6 +19,8 @@ pub struct VeneerLayout<'view, 'link> {
     pub values: &'view [&'link [SymbolValue]],
     /// A 32-bit ARM link, whose thunks also change state.
     pub arm: Option<bald_elf_arm::branch::BranchContext>,
+    /// Resolution distinguishes defined address zero from a weak undefined call.
+    pub resolution: Option<&'view Resolution<'link>>,
     /// A ppc64 link, whose calls may need a thunk at any distance too (see
     /// `bald_reloc_scan_ppc64::calls`); the key says which.
     pub ppc64: Option<bald_ppc64_calls::Calls<'view, 'link>>,
@@ -303,7 +305,17 @@ pub fn file_calls(
                     let place = obj.symbols.get(sym).is_some_and(|s| {
                         sym < obj.first_global && s.sym_type() != bald_elf_types::STT_FUNC
                     });
-                    let Some(target) = thunk_target(arm, rela.rtype(), value, rela.r_addend, place)
+                    let undef_weak = value == 0
+                        && sym >= obj.first_global
+                        && layout.resolution.is_some_and(|resolution| {
+                            let global = resolution.file_globals[file_idx][sym - obj.first_global];
+                            matches!(
+                                resolution.globals[global.index()].def,
+                                bald_resolve_types::Definition::WeakUndef
+                            )
+                        });
+                    let Some(target) =
+                        thunk_target(arm, rela.rtype(), value, rela.r_addend, place, undef_weak)
                     else {
                         continue;
                     };
