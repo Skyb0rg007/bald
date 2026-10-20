@@ -273,7 +273,10 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
     // A missing --wrap wrapper is undefined in the object that wrapping adds
     // for it, so name the objects whose live code or data call it instead.
     let undefined = |r: (usize, usize)| {
-        let name = objects[r.0].symbols[r.1].name;
+        let name = bald_wasm_metadata::metadata::display_name(
+            bald_wasm_wrap::wrap::output_name(opts, objects[r.0].symbols[r.1].name),
+            opts.demangle,
+        );
         let mut referrers = BTreeSet::from([r.0]);
         if bald_wasm_wrap::wrap::is_missing_wrapper(&objects[r.0]) {
             let callers: BTreeSet<_> = (live_code.iter())

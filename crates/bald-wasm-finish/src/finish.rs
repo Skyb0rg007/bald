@@ -94,7 +94,9 @@ pub fn finish(input: Finish<'_, '_>) -> Result<Linked> {
                     && let Some(&index) = values.get(r)
                     && (index as usize) < imports.len()
                 {
-                    names[index as usize].get_or_insert(Cow::Borrowed(sym.name));
+                    names[index as usize].get_or_insert(Cow::Borrowed(
+                        bald_wasm_wrap::wrap::output_name(opts, sym.name),
+                    ));
                 }
             }
             for (name, (import, _)) in names.iter_mut().zip(&imports) {

@@ -10706,6 +10706,7 @@ dependencies = [
  "bald-wasm-reports",
  "bald-wasm-segments",
  "bald-wasm-values",
+ "bald-wasm-wrap",
  "hashbrown 0.15.5",
 ]
 

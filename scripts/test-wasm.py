@@ -1868,6 +1868,25 @@ int main(int argc, char **argv) { return i(argc) + f(2) + Pc(3) + St(4) + alias(
             symbols = set(re.findall(r':\((\w+)\)$', map_file.read_text(), re.M))
             self.assertLessEqual(expected - {'alias'}, symbols, flags)
 
+    def test_undefined_display_names_and_wrapped_imports(self):
+        obj = self.obj('undefined_names', 'int missing(void) __asm__("_Z7missingv"); '
+                       'int result(void){return missing();}')
+        wrapped = self.obj('undefined_wrapped', 'int __real_ext(void); '
+                           'int ext(void); int result(void){return __real_ext()+ext();} '
+                           'int __wrap_ext(void){return 1;}')
+        for obj, extra, name in [(obj, [], 'missing()'), (wrapped, ['--wrap=ext'], 'ext')]:
+            for flags in [[], ['--no-demangle'], ['--warn-unresolved-symbols']]:
+                expected_name = '_Z7missingv' if '--no-demangle' in flags and not extra else name
+                for linker in [BINARY, LLD]:
+                    result = run(linker, '--no-entry', '--export=result', *extra, *flags,
+                                 obj, '-o', self.dir/'undefined.wasm', ok=False)
+                    self.assertIn('undefined symbol: '+expected_name, result.stderr, (linker, flags))
+            names = []
+            for linker in [BINARY, LLD]:
+                out = self.link([obj], '--export=result', '--allow-undefined', *extra, linker=linker)
+                names.append(self.function_names(out))
+            self.assertEqual(names[0], names[1])
+
     def test_exception_reference_function_type(self):
         def section(kind,body):return bytes([kind,len(body)])+body
         def string(s):return bytes([len(s)])+s.encode()
