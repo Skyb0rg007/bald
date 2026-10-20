@@ -208,11 +208,14 @@ pub fn emit(input: Prefix<'_, '_>) -> Result<(Vec<u8>, Vec<u8>)> {
         section(&mut output, 0, &p);
         p.clear();
     }
-    uint(&mut p, types.values.len() as u32);
-    for ty in types.values {
-        p.extend(ty);
+    // As in wasm-ld, a module without types or functions has neither section.
+    if !types.values.is_empty() {
+        uint(&mut p, types.values.len() as u32);
+        for ty in types.values {
+            p.extend(ty);
+        }
+        section(&mut output, 1, &p);
     }
-    section(&mut output, 1, &p);
     if !imports.is_empty()
         || !global_imports.is_empty()
         || !tag_imports.is_empty()
@@ -307,7 +310,9 @@ pub fn emit(input: Prefix<'_, '_>) -> Result<(Vec<u8>, Vec<u8>)> {
     for _ in 0..u32::from(emit_global_relocs) * (1 + u32::from(emit_memory_init)) {
         uint(&mut p, void_type);
     }
-    section(&mut output, 3, &p);
+    if function_count != 0 {
+        section(&mut output, 3, &p);
+    }
     if !tables.definitions.is_empty() {
         p.clear();
         uint(&mut p, tables.definitions.len() as u32);

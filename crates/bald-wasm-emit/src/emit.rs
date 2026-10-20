@@ -139,6 +139,10 @@ pub struct Final<'a, 'b> {
     pub dynamic_got: &'a BTreeMap<Ref, u32>,
     /// The indirect function table's index, when the output has one.
     pub indirect_table: Option<u32>,
+    /// The functions whose exports call them through a command wrapper.
+    pub wrapper_ids: &'a HashMap<Ref, u32>,
+    /// The constructors by priority, as `__wasm_call_ctors` calls them.
+    pub constructors: &'a [(u32, Ref)],
 }
 impl Final<'_, '_> {
     pub fn append(&self, output: &mut Vec<u8>) -> Result<()> {
@@ -152,7 +156,12 @@ impl Final<'_, '_> {
             let id = reader.byte()?;
             let mut body = Reader::new(reader.blob()?);
             if id == 0 {
-                custom_sections.insert(body.name()?, index);
+                // Only input custom sections get section symbols, as in
+                // wasm-ld; dylink.0 is the linker's own.
+                let label = body.name()?;
+                if label != "dylink.0" {
+                    custom_sections.insert(label, index);
+                }
             } else {
                 sections.insert(id, index);
             }
@@ -291,6 +300,14 @@ impl Final<'_, '_> {
             if s.kind == 5 && s.name == TABLE && flags & 0x10 == 0 {
                 flags = 4;
             }
+            // wasm-ld makes the entry symbol visible, as it exports it,
+            // unless a command wrapper takes over its exports: then the
+            // wrapped function is hidden and no longer exported.
+            if self.wrapper_ids.contains_key(&r) {
+                flags = (flags | 4) & !0x20;
+            } else if !s.local() && !s.undefined() && self.opts.entry.as_deref() == Some(s.name) {
+                flags &= !4;
+            }
             // As in wasm-ld, an import's name is its symbol's unless the
             // symbol names it explicitly.
             let named = flags & 0x10 == 0 || flags & 0x40 != 0;
@@ -372,20 +389,29 @@ impl Final<'_, '_> {
             uint(&mut info, self.objects[oi].data[di].alignment());
             uint(&mut info, u32::from(self.objects[oi].data[di].retain) << 2);
         }
+        let mut alignments = vec![0; data_offsets.len()];
+        for &(oi, di) in self.data {
+            if let Some((index, _)) = self.data_addrs[oi][di].and_then(data_location) {
+                alignments[index as usize] =
+                    alignments[index as usize].max(self.objects[oi].data[di].alignment());
+            }
+        }
         if combined && data_offsets.len() > self.passive_data.len() {
+            // The one segment at __memory_base is as aligned as its data;
+            // cooperative threading's TLS templates follow it.
             name(&mut info, ".data");
+            uint(&mut info, alignments[self.passive_data.len()]);
             uint(&mut info, 0);
-            uint(&mut info, 0);
-        } else {
-            let mut alignments = vec![0; data_offsets.len()];
-            for &(oi, di) in self.data {
-                if let Some((index, _)) =
-                    data_location(self.data_addrs[oi][di].expect("missing data address"))
-                {
-                    alignments[index as usize] =
-                        alignments[index as usize].max(self.objects[oi].data[di].alignment());
+            for segment in (self.segments.iter())
+                .filter(|s| self.opts.cooperative_threading && s.runtime.tls)
+            {
+                if let Some(index) = segment.runtime.index {
+                    name(&mut info, &segment.name);
+                    uint(&mut info, alignments[index as usize]);
+                    uint(&mut info, 2);
                 }
             }
+        } else {
             for segment in self.segments.iter().filter(|s| s.runtime.index.is_some()) {
                 name(&mut info, &segment.name);
                 uint(
@@ -395,8 +421,25 @@ impl Final<'_, '_> {
                 uint(&mut info, u32::from(segment.runtime.tls) << 1);
             }
         }
-        linking.push(5);
-        blob(&mut linking, &info);
+        // As in wasm-ld, a module without data segments has no segment
+        // info, and the init functions follow it.
+        if !data_offsets.is_empty() {
+            linking.push(5);
+            blob(&mut linking, &info);
+        }
+        let init: Vec<_> = (self.constructors.iter())
+            .filter_map(|&(priority, r)| symbol_ids.get(&r).map(|&id| (priority, id)))
+            .collect();
+        if !init.is_empty() {
+            info.clear();
+            uint(&mut info, init.len().try_into()?);
+            for (priority, id) in init {
+                uint(&mut info, priority);
+                uint(&mut info, id.try_into()?);
+            }
+            linking.push(6);
+            blob(&mut linking, &info);
+        }
         custom(output, "linking", &linking);
         let mut groups: BTreeMap<(u32, String), Vec<Reloc>> = BTreeMap::new();
         let mut add =

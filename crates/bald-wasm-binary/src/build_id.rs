@@ -1,7 +1,7 @@
 //! LLVM-compatible build identifiers over the completed output, including a
 //! space-filled identifier placeholder. Hashes use LLVM's 1 MiB chunk tree.
 use crate::binary::{name, section, uint};
-use anyhow::{Result, bail, ensure};
+use anyhow::{Result, bail};
 use sha1::{Digest, Sha1};
 
 #[derive(Clone, Debug)]
@@ -19,17 +19,22 @@ impl BuildId {
             "sha1" | "tree" => Self::Sha1,
             "uuid" => Self::Uuid,
             hex if hex.starts_with("0x") => {
-                let hex = &hex[2..];
-                ensure!(
-                    hex.len().is_multiple_of(2) && hex.is_ascii(),
-                    "invalid hexadecimal build ID"
-                );
-                Self::Hex(
-                    (0..hex.len())
-                        .step_by(2)
-                        .map(|i| u8::from_str_radix(&hex[i..i + 2], 16))
-                        .collect::<std::result::Result<_, _>>()?,
-                )
+                // As in lld, digits pair up from the left; an odd last digit
+                // is a byte of its own.
+                let mut bytes = Vec::with_capacity(hex.len() / 2);
+                for pair in hex.as_bytes()[2..].chunks(2) {
+                    let digits = std::str::from_utf8(pair)
+                        .ok()
+                        .filter(|digits| digits.bytes().all(|b| b.is_ascii_hexdigit()));
+                    let Some(digits) = digits else {
+                        bail!(
+                            "not a hexadecimal value: {}",
+                            String::from_utf8_lossy(pair)
+                        );
+                    };
+                    bytes.push(u8::from_str_radix(digits, 16)?);
+                }
+                Self::Hex(bytes)
             }
             _ => bail!("unknown build ID style: {value}"),
         }))
@@ -84,4 +89,26 @@ fn uuid(mut bytes: Vec<u8>, version: u8) -> Vec<u8> {
     bytes[6] = (version << 4) | (bytes[6] & 0x0f);
     bytes[8] = (bytes[8] & 0x3f) | 0x80;
     bytes
+}
+
+#[cfg(test)]
+mod tests {
+    use super::BuildId;
+
+    #[test]
+    fn hex_digits_pair_from_the_left_like_lld() {
+        let hex = |text| match BuildId::parse(text).unwrap() {
+            Some(BuildId::Hex(bytes)) => bytes,
+            _ => panic!("not a hexadecimal build ID"),
+        };
+        assert_eq!(hex("0xABC"), [0xab, 0x0c]);
+        assert_eq!(hex("0x0102"), [1, 2]);
+        assert!(hex("0x").is_empty());
+        for (text, pair) in [("0xzz", "zz"), ("0x+1", "+1"), ("0x12g", "g")] {
+            assert_eq!(
+                BuildId::parse(text).unwrap_err().to_string(),
+                format!("not a hexadecimal value: {pair}")
+            );
+        }
+    }
 }

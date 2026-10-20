@@ -16,7 +16,8 @@ pub struct Input<'ctx, 'a> {
     pub pointer_type: u8,
     pub tls_base: u64,
     pub tls_size: u64,
-    pub tls_alignment: u32,
+    /// The TLS block's alignment (log2), when the output has TLS data.
+    pub tls_alignment: Option<u32>,
     pub live_globals: &'ctx [(usize, usize)],
     pub code_offsets: &'ctx bald_wasm_compress::compress::locations::Locations,
     pub exports: BTreeMap<String, (usize, usize)>,
@@ -144,14 +145,8 @@ pub fn emit(input: Input<'_, '_>) -> Result<usize> {
                 },
             ),
             "__tls_size" => (false, tls_size),
-            "__tls_align" => (
-                false,
-                if tls_size == 0 {
-                    0
-                } else {
-                    1u64 << tls_alignment
-                },
-            ),
+            // As in wasm-ld, a TLS segment sets it even when it is empty.
+            "__tls_align" => (false, tls_alignment.map_or(0, |log2| 1u64 << log2)),
             _ => unreachable!(),
         };
         let mut init = Vec::new();
@@ -398,14 +393,17 @@ pub fn emit(input: Input<'_, '_>) -> Result<usize> {
                 .unwrap_or_else(|| order.rank(name))
         }
     });
-    p.clear();
-    uint(p, export_rows.len() as u32);
-    for (n, k, i) in export_rows {
-        name(p, &n);
-        p.push(k);
-        uint(p, i);
+    // As in wasm-ld, a module that exports nothing has no export section.
+    if !export_rows.is_empty() {
+        p.clear();
+        uint(p, export_rows.len() as u32);
+        for (n, k, i) in export_rows {
+            name(p, &n);
+            p.push(k);
+            uint(p, i);
+        }
+        section(output, 7, p);
     }
-    section(output, 7, p);
     let start = match (emit_memory_init, emit_global_relocs) {
         (true, true) => Some(start_id),
         (true, false) => Some(init_memory_id),

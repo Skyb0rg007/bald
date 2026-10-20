@@ -321,6 +321,12 @@ pub fn prepare<'ctx, 'a>(input: LiveInputs<'ctx, 'a>) -> Result<Prepared<'ctx, '
             continue;
         }
         let Some(&r) = defs.get(name.as_str()).filter(|&&r| defined(r)) else {
+            // The other roots are stub-library dependencies, which wasm-ld
+            // requires whatever the unresolved-symbol policy.
+            ensure!(
+                opts.entry.as_deref() == Some(name.as_str()) || opts.exports.contains(&name),
+                "undefined symbol: {name}. Required by a stub library symbol"
+            );
             let entry = opts.entry.as_deref() == Some(name.as_str()) && !entry_exported;
             // wasm-ld 18 defines a weak undefined function in a final non-PIC
             // link as a hidden stub, which --export finds but cannot export.

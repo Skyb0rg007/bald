@@ -6,8 +6,6 @@ use bald_wasm_object::object::TRAP_BODY;
 use bald_wasm_output::output::Linked;
 use bald_wasm_resolution::link::function_type_index;
 use std::borrow::Cow;
-use std::collections::BTreeMap;
-use std::collections::btree_map::Entry;
 
 pub fn image(input: Image<'_, '_>) -> Result<Linked> {
     let (
@@ -250,7 +248,8 @@ pub fn image(input: Image<'_, '_>) -> Result<Linked> {
         pointer_type,
         tls_base,
         tls_size,
-        tls_alignment,
+        tls_alignment: (data.iter().any(|&(oi, di)| objects[oi].data[di].tls))
+            .then_some(tls_alignment),
         live_globals: &live_globals,
         code_offsets: &code_offsets,
         exports,
@@ -454,10 +453,10 @@ pub fn image(input: Image<'_, '_>) -> Result<Linked> {
     } else {
         data_count
     };
-    // As in wasm-ld, threads need the data count for their TLS templates.
-    if opts.shared_memory
-        || !passive_data.is_empty()
-        || (opts.cooperative_threading && output_data_count != 0)
+    // As in wasm-ld, threads need the data count for their TLS templates;
+    // without data segments there is no count section.
+    if output_data_count != 0
+        && (opts.shared_memory || !passive_data.is_empty() || opts.cooperative_threading)
     {
         p.clear();
         uint(&mut p, output_data_count);
@@ -466,6 +465,8 @@ pub fn image(input: Image<'_, '_>) -> Result<Linked> {
     // Size the small synthesized suffix before reserving the native body
     // span. Its errors are reported only after native emission, which has
     // first-error precedence.
+    // Constructors run in priority order, input order within one.
+    constructors.sort_by_key(|(priority, _)| *priority);
     let code_tail = (|| -> Result<Vec<u8>> {
         let mut tail = Vec::new();
         for _ in &weak_functions {
@@ -479,8 +480,7 @@ pub fn image(input: Image<'_, '_>) -> Result<Linked> {
         }
         if emit_ctors {
             let mut body = vec![0];
-            constructors.sort_by_key(|(priority, _)| *priority);
-            for (_, r) in constructors {
+            for &(_, r) in &constructors {
                 body.push(0x10);
                 uint(&mut body, values[&r].try_into()?);
                 // Like wasm-ld, drop whatever a constructor returns.
@@ -706,12 +706,20 @@ pub fn image(input: Image<'_, '_>) -> Result<Linked> {
         }
         section(&mut output, 11, &p);
     }
-    let mut custom_output = BTreeMap::<String, Cow<'_, [u8]>>::new();
+    // As in wasm-ld, custom sections keep the order in which the inputs
+    // first name them.
+    let mut custom_output = Vec::<(&str, Cow<'_, [u8]>)>::new();
+    let mut custom_index = hashbrown::HashMap::<&str, usize>::new();
     for (oi, object) in objects.iter().enumerate().filter(|(i, _)| active[*i]) {
         for custom in &object.custom {
-            if custom_offsets.contains_key(&(oi, custom.section))
-                && custom_strings.pool((oi, custom.section)).is_none()
-            {
+            if !custom_offsets.contains_key(&(oi, custom.section)) {
+                continue;
+            }
+            let at = *custom_index.entry(custom.name.as_str()).or_insert_with(|| {
+                custom_output.push((custom.name.as_str(), Cow::Borrowed(&[])));
+                custom_output.len() - 1
+            });
+            if custom_strings.pool((oi, custom.section)).is_none() {
                 let bytes = patcher.patch(
                     oi,
                     &custom.chunk,
@@ -719,23 +727,25 @@ pub fn image(input: Image<'_, '_>) -> Result<Linked> {
                     Some(bald_wasm_patch::tombstone(&custom.name)),
                     &code_offsets,
                 )?;
-                match custom_output.entry(custom.name.clone()) {
-                    Entry::Vacant(entry) => {
-                        entry.insert(Cow::Owned(bytes));
-                    }
-                    Entry::Occupied(mut entry) => {
-                        entry.get_mut().to_mut().extend(bytes);
-                    }
+                let contents = &mut custom_output[at].1;
+                if contents.is_empty() {
+                    *contents = Cow::Owned(bytes);
+                } else {
+                    contents.to_mut().extend(bytes);
                 }
             }
         }
     }
     for pool in &custom_strings.pools {
-        custom_output.insert(pool.name.clone(), Cow::Borrowed(&pool.bytes));
+        let bytes = Cow::Borrowed(pool.bytes.as_slice());
+        match custom_index.get(pool.name.as_str()) {
+            Some(&at) => custom_output[at].1 = bytes,
+            None => custom_output.push((pool.name.as_str(), bytes)),
+        }
     }
     for (section_name, bytes) in custom_output {
         p.clear();
-        name(&mut p, &section_name);
+        name(&mut p, section_name);
         p.extend_from_slice(&bytes);
         section(&mut output, 0, &p);
     }
@@ -767,6 +777,8 @@ pub fn image(input: Image<'_, '_>) -> Result<Linked> {
             ],
             dynamic_got: &dynamic_got,
             indirect_table: tables.indirect,
+            wrapper_ids: &wrapper_ids,
+            constructors: &constructors,
         }
         .append(&mut output)?;
     }

@@ -36,6 +36,11 @@ pub fn emit(input: Input<'_, '_>) -> Result<()> {
         output_data_count,
         output_segments,
     } = input;
+    // As in wasm-ld, a module without functions has no code section.
+    if function_count == 0 {
+        code_tail?;
+        return Ok(());
+    }
     let opts = patcher.opts;
     let objects = patcher.objects;
     // Padding is an object property. Scanning all its bodies for each emitted
