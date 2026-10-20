@@ -93,6 +93,9 @@ impl MapWalk {
                 self.inspect(members, member);
             }
         }
+        if self.at.is_some_and(|(old, _, _)| old != visit) {
+            self.skipped.clear();
+        }
         while let Some(&(input, state, value)) = definitions.get(self.read)
             && order.read(input) <= visit
         {

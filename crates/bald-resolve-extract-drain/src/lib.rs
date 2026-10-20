@@ -349,6 +349,9 @@ where
     // other is to them).
     let mut defined: (Visit, FxHashSet<usize>) = Default::default();
     while let Some((visit, sweep, position)) = pending.pop() {
+        if !chosen.group_passes.allows(visit) {
+            continue;
+        }
         chosen.map_walk.advance(
             lazy,
             members,
@@ -378,6 +381,9 @@ where
         };
         if let Some(visits) = &mut chosen.visits {
             visits[extracted] = visit;
+        }
+        if let Some((symbols, _, entries)) = members(extracted) {
+            chosen.group_passes.extracted(visit, symbols, entries);
         }
         for (symbol, entry) in members(extracted)
             .into_iter()

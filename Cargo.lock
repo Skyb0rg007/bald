@@ -9604,6 +9604,7 @@ dependencies = [
  "bald-input-types",
  "bald-resolve-extract-queue",
  "bald-resolve-extract-types",
+ "bald-resolve-group-passes",
  "bald-resolve-lazy-table",
  "bald-resolve-scan-order",
  "rayon",
@@ -9701,6 +9702,18 @@ dependencies = [
 [[package]]
 name = "bald-resolve-extract-waiting"
 version = "0.1.0"
+
+[[package]]
+name = "bald-resolve-group-passes"
+version = "0.1.0"
+dependencies = [
+ "bald-elf-types",
+ "bald-input-types",
+ "bald-resolve-extract-types",
+ "bald-resolve-lazy-table",
+ "bald-resolve-scan-order",
+ "rustc-hash",
+]
 
 [[package]]
 name = "bald-resolve-lazy-table"

@@ -195,6 +195,11 @@ pub struct Visit {
 }
 
 impl Visit {
+    /// The group rank and its pass number.
+    pub fn group_pass(self) -> (u32, u32) {
+        (self.rank, self.pass)
+    }
+
     /// This visit's `sweep` of its archive's map as one number, which
     /// orders as the two do.
     #[inline]

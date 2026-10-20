@@ -175,6 +175,7 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
     }
     let mut chosen = Chosen::in_scan_order(&lazy, files.len());
     chosen.map_walk.track_commons(name_hash_keys, files, &lazy);
+    chosen.group_passes.seed(files, lazy.order(), undefined);
     extract(&link, &lazy, eager_inputs(files), &mut chosen, why)
 }
 

@@ -183,3 +183,74 @@ fn an_unneeded_dso_does_not_shadow_an_archive_definition() {
         assert!(sym_addr_opt(&image, "marker").is_some());
     }
 }
+
+#[test]
+fn common_group_upgrades_require_new_undefined_names_and_a_fresh_map_walk() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    let main = t.obj(
+        "gm.s",
+        ".text\n.globl _start\n_start: call x; call y\n",
+        &[],
+    );
+    let weak = t.obj("gw.s", ".text\n.globl x\nx: ret\n.weak s4\ns4: ret\n", &[]);
+    let data = t.obj(
+        "gd.s",
+        ".data\n.globl s4\n.type s4,@object\ns4: .quad 7\n.globl gd_m\n.set gd_m,23\n",
+        &[],
+    );
+    let z = t.obj("gz.s", ".text\n.globl z\nz: ret\n", &[]);
+    for new_undefined in [false, true] {
+        for data_first in [false, true] {
+            let common = t.obj(
+                "gc.s",
+                &format!(
+                    ".text\n.globl y\ny: {}\n.comm s4,8,8\n",
+                    if new_undefined { "call z; ret" } else { "ret" }
+                ),
+                &[],
+            );
+            let first = t.path("libfirst.a");
+            let second = t.path("libsecond.a");
+            let _ = std::fs::remove_file(&first);
+            let _ = std::fs::remove_file(&second);
+            let mut ar = Command::new("ar");
+            ar.arg("rcs").arg(&first);
+            if data_first {
+                ar.arg(&data).arg(&weak);
+            } else {
+                ar.arg(&weak).arg(&data);
+            }
+            output_ok(&mut ar, "ar first");
+            output_ok(
+                Command::new("ar")
+                    .arg("rcs")
+                    .arg(&second)
+                    .arg(&common)
+                    .arg(&z),
+                "ar second",
+            );
+            let image = t.path("group.out");
+            output_ok(
+                Command::new(bald_executable())
+                    .env("BALD_CACHE", "off")
+                    .arg("--no-fork")
+                    .arg(&main)
+                    .arg("--start-group")
+                    .arg(&first)
+                    .arg(&second)
+                    .arg("--end-group")
+                    .arg("-o")
+                    .arg(&image),
+                "group link",
+            );
+            assert_eq!(
+                sym_addr_opt(&image, "gd_m").is_some(),
+                new_undefined,
+                "new={new_undefined} data_first={data_first}"
+            );
+        }
+    }
+}
