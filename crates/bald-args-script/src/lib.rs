@@ -16,6 +16,28 @@ fn chroot<'p, P: AsRef<Path> + ?Sized>(
     bald_chroot::resolve(root, path.as_ref())
 }
 
+/// Where ld reads a script, version script or dynamic list named on the
+/// command line: the name as given, else the first `-L` directory (of those
+/// before it) holding it. The choice folds into `aux_hash`: creating the
+/// file elsewhere must not reuse a relink that read the other one.
+fn find_command_file(
+    root: Option<&Path>,
+    path: &str,
+    lib_dirs: &[PathBuf],
+    aux_hash: &mut u64,
+) -> String {
+    let found = if Path::new(path).is_absolute() || chroot(root, path).exists() {
+        None
+    } else {
+        (lib_dirs.iter())
+            .map(|dir| dir.join(path))
+            .find(|candidate| chroot(root, candidate).is_file())
+    };
+    let found = found.map_or_else(|| path.to_string(), |p| p.to_string_lossy().into_owned());
+    *aux_hash = aux_hash.rotate_left(9) ^ fnv1a(found.as_bytes());
+    found
+}
+
 /// Whether `-R PATH` names a `--just-symbols` file: ld's rule is one stat,
 /// an existing file is, anything else is an rpath. The answer folds into
 /// `aux_hash`, so creating or removing the file must not reuse a relink
@@ -170,6 +192,8 @@ enum ScriptInputs {
 /// not an input: the SECTIONS command, ENTRY, SEARCH_DIR.
 fn load_linker_script(path: &str, state: &mut LinkerScriptState<'_, '_>) -> Result<ScriptInputs> {
     let root = state.root;
+    let found = find_command_file(root, path, state.lib_dirs, state.aux_hash);
+    let path = found.as_str();
     state.aux_files.push(path.into());
     let text = std::fs::read_to_string(chroot(root, path))
         .with_context(|| format!("cannot read linker script {path}"))?;
@@ -396,11 +420,13 @@ fn push_script_inputs<'arg>(
 /// nodes and ld merges them the same way.
 pub fn load_version_script(
     aux_files: &mut Vec<PathBuf>,
-    root: Option<&Path>,
+    (root, lib_dirs): (Option<&Path>, &[PathBuf]),
     path: &str,
     text_out: &mut Vec<String>,
     aux_hash: &mut u64,
 ) -> Result<()> {
+    let found = find_command_file(root, path, lib_dirs, aux_hash);
+    let path = found.as_str();
     aux_files.push(path.into());
     let text = std::fs::read_to_string(chroot(root, path))
         .with_context(|| format!("cannot read version script {path}"))?;
@@ -416,11 +442,13 @@ pub fn load_version_script(
 
 pub fn load_dynamic_list(
     aux_files: &mut Vec<PathBuf>,
-    root: Option<&Path>,
+    (root, lib_dirs): (Option<&Path>, &[PathBuf]),
     path: &str,
     list: &mut Option<bald_version_script::DynamicList>,
     aux_hash: &mut u64,
 ) -> Result<()> {
+    let found = find_command_file(root, path, lib_dirs, aux_hash);
+    let path = found.as_str();
     aux_files.push(path.into());
     let text = std::fs::read_to_string(chroot(root, path))
         .with_context(|| format!("cannot read dynamic list {path}"))?;

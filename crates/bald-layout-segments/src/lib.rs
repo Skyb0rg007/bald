@@ -115,7 +115,8 @@ fn empty_segment(flags: u32, pos: usize) -> Segment {
 /// Each output section's index in the section header table: its position in
 /// `order` (plus the null header), or — for a section with no header of its
 /// own, emptied out or lying inside another — the allocated section around
-/// or below its address, as ld moves the symbols of a section it removes.
+/// or below its address (else the first above it), as ld moves the symbols
+/// of a section it removes: none of them becomes undefined.
 /// Past 65279 sections an index no longer fits `st_shndx`: see
 /// `bald_layout_placement::symbol_section`.
 pub fn header_indices(outsecs: &[OutputSection], order: &[OutputSectionId]) -> Vec<u32> {
@@ -139,7 +140,8 @@ pub fn header_indices(outsecs: &[OutputSection], order: &[OutputSectionId]) -> V
             .iter()
             .rev()
             .find(|&&(addr, size, _)| o.addr < addr + size.max(1))
-            .or_else(|| by_addr[..below].last());
+            .or_else(|| by_addr[..below].last())
+            .or_else(|| by_addr.get(below));
         if let Some(&(_, _, index)) = around {
             indices[i] = index;
         }

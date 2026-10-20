@@ -6,6 +6,8 @@ use super::{
 
 pub(super) struct State<'state> {
     pub common: &'state mut CommonState,
+    /// The `-L` directories so far, which ld searches for named scripts.
+    pub lib_dirs: &'state [std::path::PathBuf],
     pub diagnostics: &'state mut DiagnosticsState,
     pub elf_dynamic: &'state mut ElfDynamicState,
     pub elf_layout: &'state mut ElfLayoutState,
@@ -39,7 +41,7 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
             .push(s["--just-symbols=".len()..].to_string()),
         "--version-script" => load_version_script(
             &mut state.common.aux_files,
-            state.common.chroot.as_deref(),
+            (state.common.chroot.as_deref(), state.lib_dirs),
             next(arg)?,
             &mut state.elf_dynamic.version_text,
             &mut state.common.aux_hash,
@@ -49,7 +51,7 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         "--dynamic-list" => {
             load_dynamic_list(
                 &mut state.common.aux_files,
-                state.common.chroot.as_deref(),
+                (state.common.chroot.as_deref(), state.lib_dirs),
                 next(arg)?,
                 &mut state.elf_dynamic.dynamic_list,
                 &mut state.common.aux_hash,
@@ -96,7 +98,7 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         "--export-dynamic-symbol-list" => {
             load_dynamic_list(
                 &mut state.common.aux_files,
-                state.common.chroot.as_deref(),
+                (state.common.chroot.as_deref(), state.lib_dirs),
                 next(arg)?,
                 &mut state.elf_dynamic.dynamic_list,
                 &mut state.common.aux_hash,
