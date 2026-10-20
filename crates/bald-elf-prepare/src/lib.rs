@@ -83,7 +83,10 @@ pub fn prepare_link_expanded<'link>(
                 },
                 symbols: lto::SymbolOptions {
                     entry: &args.common.entry,
-                    init_fini: [args.common.init.as_deref(), args.elf.linking.fini.as_deref()],
+                    init_fini: [
+                        args.common.init.as_deref(),
+                        args.elf.linking.fini.as_deref(),
+                    ],
                     undefined: &lto_roots,
                     wrap: &args.elf.dynamic.wrap,
                     defsym_aliases: &args.elf.dynamic.defsym_aliases,
