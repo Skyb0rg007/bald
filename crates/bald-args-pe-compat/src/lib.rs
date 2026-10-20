@@ -111,9 +111,12 @@ fn jobs(text: &str, option: &str) -> Result<Option<usize>> {
 /// passes them to lld-link. Those for GCC's plugin (`gcc_plugin`) are
 /// GCC's.
 /// `-mllvm` options are among `plugin_opts` too, and are in `llvm_options`
-/// already.
+/// already. The cache directory is taken only in a PE emulation
+/// (`pe_emulation`): a cache directory marks the link as PE/COFF before any
+/// input is read, and ld.lld's ELF driver reads `--thinlto-cache-dir` too.
 pub fn mingw_lto(
     gcc_plugin: bool,
+    pe_emulation: bool,
     plugin_opts: &[String],
     llvm_options: &[String],
     pe: &mut PeArgs,
@@ -139,7 +142,9 @@ pub fn mingw_lto(
         } else if let Some(count) = option.strip_prefix("jobs=") {
             tuning.jobs = jobs(count, "--thinlto-jobs")?;
         } else if let Some(directory) = option.strip_prefix("cache-dir=") {
-            pe.lto_cache = Some(directory.into());
+            if pe_emulation {
+                pe.lto_cache = Some(directory.into());
+            }
         } else if let Some(policy) = option.strip_prefix("cache-policy=") {
             cache_policy(policy)?;
             tuning.cache_policy = Some(policy.to_owned());

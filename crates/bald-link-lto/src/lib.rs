@@ -86,6 +86,8 @@ pub struct PluginOptions<'a> {
 #[derive(Clone, Copy)]
 pub struct SymbolOptions<'a> {
     pub entry: &'a str,
+    /// `-init` and `-fini`: DT_INIT and DT_FINI read them after codegen.
+    pub init_fini: [Option<&'a str>; 2],
     /// Every name that extracts archive members before an input refers to
     /// it: `-u`, expanded `--undefined-glob`, the entry, and what
     /// `--defsym` and script expressions read.
@@ -275,6 +277,9 @@ fn load_plugin<'link>(
                 .set_collect_gcc_options(routed)
                 .context("cannot configure GCC relocatable LTO wrapper")?;
         }
+    }
+    if config.save_temps && !gcc {
+        options.push("save-temps".to_owned()); // As ld.lld: LLVM's stages beside the output.
     }
     let fd_policy = if gcc {
         InputFdPolicy::ReleaseAfterClaim
@@ -487,6 +492,9 @@ fn claim_inputs<'link: 'names, 'names>(
     let mut kept_positions = Vec::with_capacity(raw_count - lto_count);
     let mut native = NativeSymbols::default();
     native.references.insert(symbol_options.entry.as_bytes());
+    for name in symbol_options.init_fini.into_iter().flatten() {
+        native.references.insert(name.as_bytes());
+    }
     for undefined in symbol_options.undefined {
         native.references.insert(undefined.as_bytes());
     }

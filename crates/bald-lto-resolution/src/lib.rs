@@ -59,11 +59,12 @@ impl<'a> NativeSymbols<'a> {
             LazySym::StrongDef(name) => (name, RANK_STRONG),
             LazySym::Common(name) => (name, RANK_COMMON),
             LazySym::Def(name) => (name, RANK_WEAK),
-            LazySym::StrongUndef(name) => {
+            // A weak reference binds to a definition that exists, so the IR
+            // copy must survive codegen as much as for a strong one.
+            LazySym::StrongUndef(name) | LazySym::WeakUndef(name) => {
                 self.references.insert(name);
                 return;
             }
-            LazySym::WeakUndef(_) => return,
         };
         if !loaded {
             return;
@@ -343,6 +344,20 @@ mod tests {
         assert_eq!(resolve(LDPK_WEAKDEF, weak).unwrap(), LDPR_PREEMPTED_REG);
         assert_eq!(resolve(LDPK_WEAKDEF, common).unwrap(), LDPR_PREEMPTED_REG);
         assert_eq!(resolve(LDPK_WEAKDEF, strong).unwrap(), LDPR_PREEMPTED_REG);
+    }
+
+    #[test]
+    fn native_weak_references_keep_ir_definitions() {
+        let claimed = [ClaimedFile {
+            handle: 0,
+            name: "ir.o",
+            position: 1,
+            symbols: vec![symbol("x", LDPK_DEF)],
+        }];
+        let mut native = NativeSymbols::default();
+        native.record(LazySym::WeakUndef(b"x"), "native.o", 0, true);
+        let resolutions = build_resolutions(&claimed, &native, options()).unwrap();
+        assert_eq!(resolutions.values[0].1, [LDPR_PREVAILING_DEF]);
     }
 
     #[test]
