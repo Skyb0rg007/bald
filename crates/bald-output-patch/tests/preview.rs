@@ -33,6 +33,7 @@ fn file(mode: PatchMode, size: u64) -> PatchFile {
         route_changes: Vec::new(),
         member_drifts: None,
         branches_changed: false,
+        symbol_sizes_changed: false,
         path: "edit.o".into(),
         data: (0..24).collect(),
         input_size: 24,

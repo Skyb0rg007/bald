@@ -96,6 +96,7 @@ pub(super) fn build(
         route_changes: Vec::new(),
         member_drifts: None,
         branches_changed: false,
+        symbol_sizes_changed: false,
         path: c.path.to_owned(),
         input_size: data.len() as u64,
         data,

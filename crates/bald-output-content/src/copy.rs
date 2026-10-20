@@ -1,5 +1,3 @@
-use std::sync::Mutex;
-
 use anyhow::{Context, Result};
 use bald_elf_types::{Arch, SHF_ALLOC, SHF_COMPRESSED, SHF_EXECINSTR, SHT_NOBITS};
 use bald_error::InternalErrorExt as _;
@@ -15,6 +13,7 @@ use bald_output_digest::DIGEST_CHUNK;
 use bald_parallel_write::SharedMut;
 use bald_resolve_types::Resolution;
 use rayon::prelude::*;
+use std::sync::Mutex;
 
 use crate::digest::{EarlyChunks, hash_and_discard_chunks, hash_missing_chunks};
 use crate::validate::{validate_jobs, validate_reused_gaps, validate_spans};
@@ -527,7 +526,10 @@ fn run_fresh<'link>(
                     .internal_context(
                         "internal error: fresh copy job references missing output section",
                     )?;
-                if output_section.is_nobits() || output_section.flags & SHF_COMPRESSED != 0 {
+                if output_section.is_nobits()
+                    || output_section.ignores_input_contents()
+                    || output_section.flags & SHF_COMPRESSED != 0
+                {
                     continue;
                 }
                 let source = object.section_bytes(section_index)?;
@@ -568,8 +570,7 @@ fn run_fresh<'link>(
                     );
                 }
                 // SAFETY: size came from the source byte slice minus checked
-                // deletion totals; range() checked bounds, and finalized live
-                // placements are disjoint across the per-file workers.
+                // deletion totals, bounds and disjoint finalized placements.
                 unsafe { writer.run(&job, None, Some(source)) };
             }
             if record && !file_jobs.is_empty() {

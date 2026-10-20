@@ -433,7 +433,7 @@ pub fn build_jobs<'link>(
                     .internal_context(
                         "internal error: copy-job placement references missing output section",
                     )?;
-                if osec.is_nobits() {
+                if osec.is_nobits() || osec.ignores_input_contents() {
                     continue;
                 }
                 // A compressed .debug_* section's bytes come from its pre-built
@@ -638,6 +638,7 @@ fn build_sparse_jobs(
                 if section.sh_type == SHT_NOBITS
                     || section.sh_size == 0
                     || output.is_nobits()
+                    || output.ignores_input_contents()
                     || output.flags & SHF_COMPRESSED != 0
                     || layout.icf_folded.contains(&input)
                 {
@@ -816,6 +817,7 @@ fn validate_job_inputs(
                 if section.sh_type == SHT_NOBITS
                     || section.sh_size == 0
                     || output.is_nobits()
+                    || output.ignores_input_contents()
                     || output.flags & SHF_COMPRESSED != 0
                     || (!layout.icf_folded.is_empty()
                         && layout

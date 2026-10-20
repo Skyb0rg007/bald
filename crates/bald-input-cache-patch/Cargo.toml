@@ -9,6 +9,7 @@ edition.workspace = true
 [dependencies]
 bald-elf-incr-route = { path = "../bald-elf-incr-route" }
 bald-input-patch-compare = { path = "../bald-input-patch-compare" }
+bald-elf-code-fill = { path = "../bald-elf-code-fill" }
 bald-elf64-view = { path = "../bald-elf64-view" }
 bald-input-patch-spans = { path = "../bald-input-patch-spans" }
 bald-code-rewrite = { path = "../bald-code-rewrite" }

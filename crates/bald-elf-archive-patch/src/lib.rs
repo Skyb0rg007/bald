@@ -298,6 +298,7 @@ pub fn build(
         combined.branches_changed |= file.branches_changed;
         combined.route_changes.extend(file.route_changes);
         combined.additional_checks.extend(file.additional_checks);
+        combined.symbol_sizes_changed |= file.symbol_sizes_changed;
         combined.secs.extend(file.secs);
         combined.symsize_commits.extend(file.symsize_commits);
         combined.additional_checks.push((

@@ -55,6 +55,7 @@ fn transplant(map: &[u8], originals: &[FieldWrite], reloc: PatchReloc) -> Vec<u8
         route_changes: Vec::new(),
         member_drifts: None,
         branches_changed: false,
+        symbol_sizes_changed: false,
         path: "input.o".into(),
         data: vec![0; 16],
         input_size: 16,

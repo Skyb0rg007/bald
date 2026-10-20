@@ -67,11 +67,7 @@ pub fn fast_relink<'arg>(
     };
     // A size relocation in any object may name a resized definition in
     // another. Window restoration cannot update its old applied value.
-    if loaded.size_relocations
-        && patch_files
-            .iter()
-            .any(|file| !file.symsize_commits.is_empty())
-    {
+    if loaded.size_relocations && patch_files.iter().any(|file| file.symbol_sizes_changed) {
         return FastVerdict::Full(FastRelinkMiss::PatchProofFailed);
     }
     FastVerdict::Patch(FastPatchPlan {
