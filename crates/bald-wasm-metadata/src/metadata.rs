@@ -104,7 +104,13 @@ pub fn display_name(symbol: &str, demangle: bool) -> Cow<'_, str> {
         && mangled(mangled_name)
         && let Some(name) = bald_itanium_demangle::demangle_llvm(mangled_name.as_bytes())
     {
-        return Cow::Owned(format!("{prefix}{name}"));
+        // Ordinary names already own the demangler's result. Only trap stubs
+        // need a prefix; avoid allocating and copying every other C++ name.
+        return Cow::Owned(if prefix.is_empty() {
+            name
+        } else {
+            format!("{prefix}{name}")
+        });
     }
     Cow::Borrowed(symbol)
 }
@@ -348,6 +354,16 @@ mod tests {
         }
         assert_eq!(display_name("_Z1fv", true), "f()");
         assert_eq!(display_name(MAIN_ARGC_ARGV, false), "main");
+        for prefix in ["undefined_weak:", "signature_mismatch:"] {
+            let symbol = format!("{prefix}_ZN3BoxIS_IiEE1fEv");
+            assert_eq!(
+                display_name(&symbol, true),
+                format!("{prefix}Box<Box<int>>::f()")
+            );
+            assert_eq!(display_name(&symbol, false), symbol);
+            let invalid = format!("{prefix}_Znot_valid");
+            assert_eq!(display_name(&invalid, true), invalid);
+        }
     }
 
     #[test]

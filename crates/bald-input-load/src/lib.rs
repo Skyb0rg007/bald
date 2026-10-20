@@ -11,7 +11,7 @@ use rustc_hash::FxHashSet;
 use std::borrow::Cow;
 use std::fs::File;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Mutex, MutexGuard};
 /// A poisoned lock means another thread already panicked; take the guard and
 /// let that error surface.
@@ -62,6 +62,7 @@ pub struct InputContext<'a> {
     read_medium_windows_inputs: AtomicBool,
     /// Known-length inputs up to this size are read instead of mapped.
     read_cutoff: usize,
+    racy_hash_limit: AtomicUsize,
     /// Work that may borrow the inputs but need not delay the link's
     /// completion: see [`InputContext::defer`]. Never dropped, so the
     /// context has no destructor that could reach borrowed inputs: a job
@@ -96,6 +97,7 @@ impl<'a> InputContext<'a> {
             shared_mappings: std::array::from_fn(|_| Mutex::new(FxHashMap::default())),
             read_medium_windows_inputs: AtomicBool::new(false),
             read_cutoff: bald_performance_policy::input::PRODUCTION.read_cutoff(None, None),
+            racy_hash_limit: AtomicUsize::new(usize::MAX),
             deferred: std::mem::ManuallyDrop::new(Mutex::new(Vec::new())),
         }
     }
@@ -159,6 +161,16 @@ impl<'a> InputContext<'a> {
         self.read_cutoff =
             bald_performance_policy::input::PRODUCTION.read_cutoff(total_input_bytes, workers);
         self
+    }
+
+    /// Avoid computing racy digests above a consumer's inspection budget.
+    /// The consumer must reject these inputs before using content proofs;
+    /// their ledger stamps and parse keys remain explicitly untrusted.
+    pub fn set_racy_hash_limit(&self, bytes: u64) {
+        self.racy_hash_limit.store(
+            usize::try_from(bytes).unwrap_or(usize::MAX),
+            Ordering::Relaxed,
+        );
     }
 
     #[inline]
@@ -500,13 +512,18 @@ fn mmap_input_meta_impl<'link>(
     let known_len = meta.as_ref().and_then(|m| usize::try_from(m.len()).ok());
     let (data, content_hash) =
         mmap_opened_hinted(context, path, &file, known_len, meta.as_ref(), size_hint)?;
+    let source_size = meta.as_ref().map_or(data.len() as u64, |m| m.len());
+    let content_hash = content_hash.or_else(|| {
+        (racy && source_size > context.racy_hash_limit.load(Ordering::Relaxed) as u64)
+            .then_some(bald_input_fingerprint::UNKNOWN_CONTENT_HASH)
+    });
     // Null-link ledger: every file the link consumes, with the identity the
     // next invocation will re-check (see cache::try_null_link).
     cache::note_input_with_size(
         context.cache_recorder(),
         &path.to_string_lossy(),
         data,
-        meta.as_ref().map_or(data.len() as u64, |m| m.len()),
+        source_size,
         time,
         racy,
         content_hash,

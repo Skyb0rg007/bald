@@ -2437,6 +2437,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-chroot",
+ "bald-env",
  "bald-input-be64",
  "bald-input-cache-notes",
  "bald-input-cache-state",

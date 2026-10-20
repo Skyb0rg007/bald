@@ -207,3 +207,53 @@ fn selecting_another_section_name_table_replans_the_output() {
         }
     }
 }
+
+#[test]
+fn oversized_changed_inputs_keep_full_link_fallback_and_current_code() {
+    if !x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    let object = t.compile(
+        "large.s",
+        ".text\n.globl _start\n_start: mov $0,%edi; mov $60,%eax; syscall\n\
+        .section .debug_payload,\"\",@progbits\n.zero 67108865\n",
+        &[],
+    );
+    let flags = ["--no-fork", "--stats", "--incremental", "--strip-debug"];
+    let (image, output) = t.link(&flags);
+    assert_verdict(&output, "full");
+    assert_eq!(run(&image).status.code(), Some(0));
+    // Change executable bytes without changing the file's size or mtime.
+    // A missing content digest must never bless this as an unchanged input.
+    let mut bytes = std::fs::read(&object).unwrap();
+    let view = bald_elf64_view::Elf64View::parse(&bytes).unwrap();
+    let text = (0..view.section_count())
+        .find_map(|i| {
+            let section = view.section(i)?;
+            (view.section_name(section) == Some(b".text")).then_some(section)
+        })
+        .unwrap();
+    let immediate = text.file_range(bytes.len()).unwrap().start + 1;
+    let mtime = std::fs::metadata(&object).unwrap().modified().unwrap();
+    for exit in [7u8, 0, 9] {
+        bytes[immediate] = exit;
+        std::fs::write(&object, &bytes).unwrap();
+        std::fs::File::open(&object)
+            .unwrap()
+            .set_modified(mtime)
+            .unwrap();
+        let (image, output) = t.link(&flags);
+        assert_verdict(&output, "full");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(stderr.contains("candidate bytes exceeds"), "{stderr}");
+        assert_eq!(run(&image).status.code(), Some(exit as i32));
+        assert_eq!(
+            std::fs::read(&image).unwrap(),
+            link_image(&t, "scratch", &flags, UNCACHED)
+        );
+    }
+    // A settled full read restores stamp-based null linking as before.
+    std::thread::sleep(std::time::Duration::from_millis(60));
+    agrees_with_scratch(&t, &flags, Some(9));
+}
