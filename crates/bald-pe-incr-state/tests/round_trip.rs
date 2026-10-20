@@ -90,6 +90,7 @@ fn fixture() -> State<'static> {
         ordered: None,
         tls_alignments: Vec::new(),
         dependent_load_flags: None,
+        exports_all: true,
         pdata: Some((0, 24)),
         merges: vec![(b".CRT".to_vec(), 1)],
         groups: vec![b".rdata$reg".to_vec()],
@@ -130,6 +131,7 @@ fn state_round_trips() {
     assert_eq!(State::recorded_revision(&encoded), Some(state.revision));
     assert_eq!(decoded.code, state.code);
     assert_eq!(decoded.objects[0].discarded_comdats, 0x5678);
+    assert!(decoded.exports_all);
     assert_eq!(decoded.resolve(b"missing"), None,);
     // A patch's tail, spliced over the old one, decodes to its state.
     decoded.add(name_key(b"new"), Resolved::Address(0x40));

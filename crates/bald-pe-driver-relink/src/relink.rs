@@ -502,6 +502,11 @@ fn replace(
     if !bald_env::pe_replace() {
         return Err("re-placing is off (BALD_INTERNAL_TEST_PE_REPLACE=0)".into());
     }
+    // The full link drops these sections from, and applies `--wrap`'s
+    // renames to, every object; the patch reads changed objects as they are.
+    if !c.request.options.discard_sections.is_empty() || !c.request.wrap.is_empty() {
+        return Err("re-placing applies neither /DISCARD-SECTION nor --wrap".into());
+    }
     let Some((state_path, state)) = state_path(c.context.cache_read()).and_then(|path| {
         preloaded
             .or_else(|| read_bounded(&path, STATE_LIMIT))

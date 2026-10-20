@@ -7,7 +7,7 @@ use bald_coff_types::{
     align_of_characteristics,
 };
 use bald_pe_comdat::Comdat;
-use bald_pe_incr_model::{ObjectDetail, Pinned, SectionState};
+use bald_pe_incr_model::{ObjectDetail, Pinned, Resolved, SectionState};
 use bald_pe_incr_state::state::State;
 use bald_pe_write_plan::NO_RVA;
 use rustc_hash::FxHashMap;
@@ -129,6 +129,42 @@ pub fn place(
         .detail
         .as_ref()
         .ok_or_else(|| format!("{} has no patch record yet", object.name))?;
+    // A patch leaves kept DWARF out (`CoffObject::keep_dwarf` is the full
+    // link's): it would clear the object's units, leaving holes in `.debug_*`.
+    let dwarf = |name: &[u8]| name.starts_with(b".debug_");
+    if detail.sections.iter().any(|s| dwarf(&state.outputs[s.out as usize].name))
+        || state.outputs.iter().any(|o| dwarf(&o.name))
+            && (0..object.sections.len()).any(|si| dwarf(object.section_name_at(si)))
+    {
+        return Err(format!("{} has DWARF sections a patch would not rewrite", object.name).into());
+    }
+    // A link without /ENTRY infers its entry point and subsystem from which
+    // of these the image defines (`main_definitions`); a patch keeps both.
+    let mains: [&[u8]; 4] = if state.machine == bald_coff_types::IMAGE_FILE_MACHINE_I386 {
+        [b"_main", b"_wmain", b"_WinMain@16", b"_wWinMain@16"]
+    } else {
+        [b"main", b"wmain", b"WinMain", b"wWinMain"]
+    };
+    let mut defined = [false; 4];
+    for s in &object.symbols {
+        if s.storage_class == IMAGE_SYM_CLASS_EXTERNAL && s.section_number > 0 {
+            let name = object.symbol_name(s);
+            (mains.iter().zip(&mut defined)).for_each(|(m, d)| *d |= *m == name);
+        }
+    }
+    for (name, now) in mains.into_iter().zip(defined) {
+        let before = matches!(state.resolve(name), Some(Resolved::Defined { rva, .. })
+            if state.owner_of(rva) == Some(oi));
+        if now != before {
+            return Err(format!(
+                "{} {} `{}`, which can choose the entry point and subsystem",
+                object.name,
+                if now { "now defines" } else { "no longer defines" },
+                String::from_utf8_lossy(name)
+            )
+            .into());
+        }
+    }
     let old: FxHashMap<&[u8], &SectionState> = detail
         .sections
         .iter()
@@ -548,6 +584,15 @@ pub fn place(
                 public[i] = pin.rva;
             }
             None => {
+                // A full link would export it; the patch writes no exports.
+                if state.exports_all && state.resolve_key(name_key).is_none() {
+                    return Err(format!(
+                        "{} defines `{}`, which a link exporting every symbol would export",
+                        object.name,
+                        String::from_utf8_lossy(name)
+                    )
+                    .into());
+                }
                 if state.resolve_key(name_key).is_some() && !own.contains(&name_key) {
                     return Err(format!(
                         "{} now defines `{}`, which another object defines",

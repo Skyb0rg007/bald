@@ -37,6 +37,9 @@ pub struct State<'a> {
     pub guard: Option<Box<bald_pe_incr_synthetic::Guard<'a>>>,
     pub tls_alignments: Vec<(u32, u16)>,
     pub dependent_load_flags: Option<u16>,
+    /// The image exports every eligible external definition (GNU-style
+    /// automatic exports or `--export-all-symbols`): a new name is an export.
+    pub exports_all: bool,
     /// Sorted by key: the full link's names, which patches leave alone.
     pub names: Vec<(u128, Resolved)>,
     /// Sorted by key: names patches have defined since.
@@ -602,6 +605,7 @@ impl<'proof> State<'proof> {
             self.dependent_load_flags
                 .map_or(0, |flags| usize::from(flags) + 1),
         );
+        put(out, usize::from(self.exports_all));
         put_names(out, &self.added);
         put(out, self.referenced.len());
         for (key, object) in &self.referenced {
@@ -802,6 +806,7 @@ impl<'proof> State<'proof> {
             0 => None,
             flags => Some(u16::try_from(flags - 1).ok()?),
         };
+        let exports_all = c.num()? != 0;
         let added = read_names(&mut c)?;
         let mut referenced = Vec::new();
         for _ in 0..c.count(20)? {
@@ -933,6 +938,7 @@ impl<'proof> State<'proof> {
             guard: guard.map(Box::new),
             tls_alignments,
             dependent_load_flags,
+            exports_all,
             names,
             added,
             used,

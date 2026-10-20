@@ -351,6 +351,11 @@ fn record_inner(inputs: &Inputs<'_, '_>) -> State<'static> {
         }),
         tls_alignments: inputs.tls_alignments.to_vec(),
         dependent_load_flags: inputs.options.dependent_load_flags,
+        // As the export writer decides it: then every new name is an export.
+        exports_all: inputs.options.export_all_symbols
+            || (inputs.options.auto_export_all
+                && inputs.options.exports.is_empty()
+                && (inputs.objects.iter()).all(|o| o.directive_values(b"export").next().is_none())),
         names,
         added: Vec::new(),
         used,
