@@ -150,3 +150,25 @@ fn version_definition_links_need_string_tables() {
     bytes[64 + 3 * 64 + 40..64 + 3 * 64 + 44].copy_from_slice(&2u32.to_le_bytes());
     rejected(&bytes);
 }
+
+#[test]
+fn empty_dynamic_string_tables_allow_only_the_null_name() {
+    for dynamic in [false, true] {
+        let mut bytes = image(dynamic.then_some((SHT_DYNAMIC, 16, &[0; 16][..])), 0);
+        bytes[64 + 64 + 32..64 + 64 + 40].fill(0);
+        for offset in [0u32, 1, u32::MAX] {
+            bytes[360..364].copy_from_slice(&offset.to_le_bytes());
+            let storage = LinkStorage::new();
+            let result =
+                SharedObject::parse(&storage, "empty.so".into(), "empty.so", &bytes, false);
+            if offset == 0 {
+                let dso = result.unwrap();
+                assert!(dso.defs.is_empty());
+                assert!(dso.refs.is_empty());
+                assert_eq!(dso.soname, "empty.so");
+            } else {
+                assert!(result.is_err(), "accepted offset {offset}");
+            }
+        }
+    }
+}
