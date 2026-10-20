@@ -36,6 +36,13 @@ Read these records before retrying:
 
 ## Records
 
+The [display-name follow-up](scripts/results/wasm-backlog-verification-2026-10-20/README.md)
+keeps the LLVM demangler's owned string for ordinary names, removing an
+extra allocation and copy. The 14,966-name fixture executes 3.13% fewer
+software-counted instructions with byte-identical output. Raw/stripped
+controls change by about 0.01%. The fixed 24-round timing diagnostic and
+its A/A controls are inconclusive; no wall-time or RSS recovery is claimed.
+
 The [2026-10-20 retained-relocation recovery](scripts/results/wasm-retained-perf-2026-10-20/README.md)
 reuses dense layout values, lazily indexes extra aliases, skips empty COMDAT
 bookkeeping and caches global sort keys. Both affected workloads now execute
