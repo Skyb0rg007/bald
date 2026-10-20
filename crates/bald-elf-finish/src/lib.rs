@@ -676,7 +676,7 @@ pub fn finish_link_expanded<'link>(
                 },
                 shared_objects: bald_elf_diagnostics::SharedObjectOptions {
                     check_undefined: args.elf.checks_shlib_undefined(),
-                    dynamic_linker: &args.elf.layout.dynamic_linker,
+                    dynamic_linker: opts.dynamic.interp,
                     gc_sections: args.elf.layout.gc_sections,
                     // ld.lld only warns under --noinhibit-exec too.
                     warn: match args.elf.linking.undef_action {
@@ -787,7 +787,7 @@ pub fn finish_link_expanded<'link>(
                 resolution: &resolution,
                 layout: &layout,
                 strip_all: args.common.strip_all,
-                dynamic_linker: &args.elf.layout.dynamic_linker,
+                dynamic_linker: opts.dynamic.interp,
                 debug_blobs: &debug_blobs,
                 prepared_output: layout_prepopulate,
                 tail_follows: bald_elf_link_options::omit_gnu_pubnames(args, arch),

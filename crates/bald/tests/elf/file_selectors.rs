@@ -1006,3 +1006,50 @@ fn input_cases() -> impl Iterator<Item = (bool, &'static str, usize)> {
         .flat_map(move |mode| (0..5).map(move |shape| (elf32, mode, shape)))
     })
 }
+
+/// `ar rcsT` over regular archives writes members named `/N:ORIGIN`: the
+/// nested archive's path and its member's header offset there. They are
+/// that member, as GNU ld reads them, not the whole nested archive.
+#[test]
+fn thin_archive_members_of_nested_archives_are_their_members() {
+    if !x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    let start = t.obj(
+        "start.s",
+        ".globl _start\n_start: call a\n mov %eax,%edi\n mov $60,%eax\n syscall\n",
+        &[],
+    );
+    let a = t.obj("a.s", ".globl a\na: call b\n inc %eax\n ret\n", &[]);
+    let b = t.obj("b.s", ".globl b\nb: mov $6,%eax\n ret\n", &[]);
+    for (name, member) in [("liba.a", &a), ("libb.a", &b)] {
+        let status = Command::new("ar")
+            .arg("rcs")
+            .arg(t.path(name))
+            .arg(member)
+            .status()
+            .unwrap();
+        assert!(status.success());
+    }
+    let nest = t.path("libnest.a");
+    let status = Command::new("ar")
+        .arg("rcsT")
+        .arg(&nest)
+        .arg(t.path("liba.a"))
+        .arg(t.path("libb.a"))
+        .status()
+        .unwrap();
+    assert!(status.success());
+    let exe = t.path("out");
+    let out = Command::new(bald_executable())
+        .arg("-o")
+        .arg(&exe)
+        .arg(&start)
+        .arg(&nest)
+        .output()
+        .unwrap();
+    assert_success(&out);
+    let ran = Command::new(&exe).status().unwrap();
+    assert_eq!(ran.code(), Some(7));
+}

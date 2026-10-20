@@ -4492,3 +4492,101 @@ fn static_reference_pair(t: &TestDir) -> (PathBuf, PathBuf) {
     );
     (gnu, exe)
 }
+
+/// ld.lld does not count an R_*_NONE as a reference that makes an undefined
+/// symbol an error (ARM exidx names `__aeabi_unwind_cpp_pr0` this way); GNU
+/// ld does, and any other relocation to the name still does in both.
+#[test]
+fn ld_lld_ignores_undefined_symbols_named_only_by_r_none() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    let start = ".globl _start\n_start: ret\n.globl nosuch\n.reloc ., R_X86_64_NONE, nosuch\n";
+    let none = t.obj("none.s", start, &[]);
+    let abs = t.obj(
+        "abs.s",
+        &format!("{start}.reloc ., R_X86_64_64, nosuch\n"),
+        &[],
+    );
+    let bald_lld = t.path("ld.lld");
+    bald_test_support_base::fs::make_file_link(bald_executable(), &bald_lld).unwrap();
+    for (linker, object, ok) in [
+        (&bald_lld, &none, true),
+        (&bald_lld, &abs, false),
+        (&bald_executable(), &none, false),
+    ] {
+        let out = Command::new(linker)
+            .args(["-static", "-o"])
+            .arg(t.path("out"))
+            .arg(object)
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.success(), ok, "{}: {stderr}", linker.display());
+        if !ok {
+            assert!(stderr.contains("undefined symbol: nosuch"), "{stderr}");
+        }
+    }
+}
+
+/// Only a strong data definition with file contents takes a name over from
+/// a regular COMMON (GNU ld's `_bfd_elf_merge_symbol`), so only such a
+/// definition makes an `--as-needed` library needed for it; a weak, function
+/// or `.bss` definition leaves the library out, as GNU ld does.
+#[test]
+fn as_needed_libraries_answer_a_common_only_with_strong_data() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    let start = t.obj(
+        "start.s",
+        ".globl _start\n_start: ret\n.comm cvar,4,4\n",
+        &[],
+    );
+    for (name, source, needed) in [
+        (
+            "libdata.so",
+            ".data\n.globl cvar\n.type cvar,@object\ncvar: .long 7\n",
+            true,
+        ),
+        (
+            "libweak.so",
+            ".data\n.weak cvar\n.type cvar,@object\ncvar: .long 9\n",
+            false,
+        ),
+        (
+            "libfunc.so",
+            ".text\n.globl cvar\n.type cvar,@function\ncvar: ret\n",
+            false,
+        ),
+        (
+            "libbss.so",
+            ".bss\n.globl cvar\n.type cvar,@object\ncvar: .zero 4\n",
+            false,
+        ),
+    ] {
+        let object = t.obj(&format!("{name}.s"), source, &[]);
+        let library = t.path(name);
+        output_ok(
+            Command::new(bald_executable())
+                .args(["-shared", "-o"])
+                .arg(&library)
+                .arg(&object),
+            name,
+        );
+        let exe = t.path("out");
+        output_ok(
+            Command::new(bald_executable())
+                .arg("-o")
+                .arg(&exe)
+                .arg(&start)
+                .arg("--as-needed")
+                .arg(&library),
+            &format!("link with {name}"),
+        );
+        let dynamic = readelf_stdout(&["-dW"], &exe);
+        assert_eq!(dynamic.contains(name), needed, "{name}:\n{dynamic}");
+    }
+}

@@ -480,3 +480,77 @@ fn build_cross(t: &TestDir, cc: &str, args: &[&str]) {
         &format!("{cc} {args:?}"),
     );
 }
+
+/// Without `-dynamic-linker`, a dynamic executable names its own target's
+/// glibc loader (by float ABI where glibc's name has one), not x86-64's.
+#[test]
+fn default_interpreter_follows_the_target() {
+    if !x86_64_host() || !available("clang") || !available(readelf()) {
+        return;
+    }
+    let t = TestDir::new();
+    let lib_src = write_file(&t, "lib.c", "int f(void) { return 1; }\n");
+    let main_src = write_file(
+        &t,
+        "main.c",
+        "int f(void);\nint _start(void) { return f(); }\n",
+    );
+    for (target, flags, interpreter) in [
+        ("x86_64-linux-gnu", &[][..], "/lib64/ld-linux-x86-64.so.2"),
+        ("i386-linux-gnu", &[], "/lib/ld-linux.so.2"),
+        ("aarch64-linux-gnu", &[], "/lib/ld-linux-aarch64.so.1"),
+        ("riscv64-linux-gnu", &[], "/lib/ld-linux-riscv64-lp64d.so.1"),
+        (
+            "riscv64-linux-gnu",
+            &["-march=rv64imac", "-mabi=lp64"],
+            "/lib/ld-linux-riscv64-lp64.so.1",
+        ),
+        ("armv7a-linux-gnueabihf", &[], "/lib/ld-linux-armhf.so.3"),
+        ("armv7a-linux-gnueabi", &[], "/lib/ld-linux.so.3"),
+        ("powerpc64le-linux-gnu", &[], "/lib64/ld64.so.2"),
+        ("powerpc64-linux-gnu", &[], "/lib64/ld64.so.1"),
+        ("s390x-linux-gnu", &[], "/lib64/ld64.so.1"),
+        (
+            "loongarch64-linux-gnu",
+            &[],
+            "/lib64/ld-linux-loongarch-lp64d.so.1",
+        ),
+    ] {
+        let compile = |src: &std::path::Path, out: &str| {
+            let object = t.path(out);
+            output_ok(
+                std::process::Command::new("clang")
+                    .arg(format!("--target={target}"))
+                    .args(flags)
+                    .args(["-fPIC", "-c"])
+                    .arg(src)
+                    .arg("-o")
+                    .arg(&object),
+                &format!("compile for {target}"),
+            );
+            object
+        };
+        let lib = t.path("libf.so");
+        output_ok(
+            std::process::Command::new(bald_test_support_base::bald_executable())
+                .args(["-shared", "-o"])
+                .arg(&lib)
+                .arg(compile(&lib_src, "lib.o")),
+            &format!("{target} library"),
+        );
+        let exe = t.path("exe");
+        output_ok(
+            std::process::Command::new(bald_test_support_base::bald_executable())
+                .arg("-o")
+                .arg(&exe)
+                .arg(compile(&main_src, "main.o"))
+                .arg(&lib),
+            &format!("{target} executable"),
+        );
+        let headers = readelf_stdout(&["-lW"], &exe);
+        assert!(
+            headers.contains(&format!("interpreter: {interpreter}]")),
+            "{target} {flags:?}:\n{headers}"
+        );
+    }
+}

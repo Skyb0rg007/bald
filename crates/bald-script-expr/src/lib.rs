@@ -462,10 +462,23 @@ pub struct Assign {
 }
 
 impl Assign {
-    /// Explicit empty section markers retained by GNU ld.
+    /// Explicit empty section markers retained by GNU ld. Like ld's
+    /// `exp_fold_tree_1`, `. = 0` and `. = ALIGN(. != 0 ? x : 1)` (the
+    /// default scripts' `.ldata`/`.lbss` tails) keep nothing.
     pub fn is_dot_marker(&self) -> bool {
         self.is_dot()
-            && !matches!(&self.expr, Expr::Bin(BinOp::Add, left, _) if **left == Expr::Dot)
+            && !match &self.expr {
+                Expr::Num(0) => true,
+                Expr::Bin(BinOp::Add, left, _) => **left == Expr::Dot,
+                Expr::Align(None, align) => matches!(
+                    &**align,
+                    Expr::Cond(test, _, otherwise)
+                        if **otherwise == Expr::Num(1)
+                            && matches!(&**test, Expr::Bin(BinOp::Ne, l, r)
+                                if **l == Expr::Dot && **r == Expr::Num(0))
+                ),
+                _ => false,
+            }
     }
 
     pub fn is_dot(&self) -> bool {

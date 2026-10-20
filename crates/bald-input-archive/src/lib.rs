@@ -199,9 +199,14 @@ fn parse_archive_impl<'link, const UNIQUE_NAMES: bool>(
                 .parent()
                 .unwrap_or_else(|| Path::new("."))
                 .join(&*name);
-            let data = bald_input_load::mmap_input_meta_hinted(context, &member_path, size)
-                .with_context(|| format!("{archive_name}: thin archive member"))?
-                .0;
+            let data = match nested_origin(&hdr[..16]) {
+                Some(origin) => nested_member(context, &member_path, origin, archive_name)?,
+                None => {
+                    bald_input_load::mmap_input_meta_hinted(context, &member_path, size)
+                        .with_context(|| format!("{archive_name}: thin archive member"))?
+                        .0
+                }
+            };
             let name = if joined_thin_names {
                 Cow::Owned(member_path.to_string_lossy().into_owned())
             } else {
@@ -251,6 +256,46 @@ fn parse_archive_impl<'link, const UNIQUE_NAMES: bool>(
         members,
         member_bytes,
     })
+}
+
+/// A thin archive's reference to a member of a nested regular archive,
+/// `/<long-name offset>:<origin>`: the origin is that member's header offset
+/// in the archive the long name names (bfd's `_bfd_get_elt_at_filepos`).
+fn nested_origin(field: &[u8]) -> Option<usize> {
+    let rest = field.strip_prefix(b"/")?;
+    let colon = rest.iter().position(|&b| b == b':')?;
+    (colon > 0 && rest[..colon].iter().all(u8::is_ascii_digit))
+        .then(|| dec_field(&rest[colon + 1..]))?
+}
+
+fn nested_member<'link>(
+    context: &InputContext<'link>,
+    path: &Path,
+    origin: usize,
+    archive_name: &str,
+) -> Result<&'link [u8]> {
+    let nested = bald_input_load::mmap_input_meta(context, path)
+        .with_context(|| format!("{archive_name}: thin archive member"))?
+        .0;
+    if !nested.starts_with(ARCHIVE_MAGIC) {
+        bail!(
+            "{archive_name}: {}: only a regular archive's members can be nested",
+            path.display()
+        );
+    }
+    let header = bald_ar::Header::at(nested, origin)
+        .ok()
+        .filter(|_| origin >= ARCHIVE_MAGIC.len())
+        .ok_or_else(|| {
+            anyhow!(
+                "{archive_name}: no member of {} at {origin}",
+                path.display()
+            )
+        })?;
+    let Some(size) = dec_field(header.size_field()) else {
+        bail!("{}: bad member size at offset {origin}", path.display());
+    };
+    member_body(nested, header.body_start(), size, archive_name)
 }
 
 fn member_body<'link>(

@@ -14,8 +14,8 @@ use bald_elf_abi::{
 use bald_elf_types::{
     Arch, DT_NEEDED, DT_RPATH, DT_RUNPATH, DT_SONAME, ELF_MAGIC, ELFCLASS64, ELFDATA2LSB,
     EM_AARCH64, ET_DYN, SHT_DYNAMIC, SHT_DYNSYM, SHT_GNU_VERDEF, SHT_GNU_VERNEED, SHT_GNU_VERSYM,
-    SHT_NOTE, SHT_STRTAB, STB_LOCAL, STB_WEAK, STT_FUNC, STT_GNU_IFUNC, STT_NOTYPE, VER_NDX_GLOBAL,
-    VERSYM_HIDDEN, parse_gnu_properties,
+    SHT_NOBITS, SHT_NOTE, SHT_STRTAB, STB_LOCAL, STB_WEAK, STT_FUNC, STT_GNU_IFUNC, STT_NOTYPE,
+    VER_NDX_GLOBAL, VERSYM_HIDDEN, parse_gnu_properties,
 };
 use bald_input_storage::LinkStorage;
 
@@ -171,6 +171,17 @@ impl<'link> SharedObject<'link> {
             log2 = log2.min(section.sh_addralign.max(1).trailing_zeros());
         }
         if log2 > 31 { 1 } else { 1 << log2 }
+    }
+
+    /// Whether `symbol` takes a name over from a regular object's COMMON, as
+    /// in GNU ld's `_bfd_elf_merge_symbol`: only a strong data definition
+    /// with file contents does. A weak or function one, or one in NOBITS (a
+    /// "dynamic common"), leaves the COMMON the output's own.
+    pub fn displaces_common(&self, symbol: &DsoSym<'_>) -> bool {
+        !symbol.weak
+            && !matches!(symbol.sym_type, STT_FUNC | STT_GNU_IFUNC)
+            && (self.sections.get(usize::from(symbol.shndx)))
+                .is_none_or(|section| section.sh_type != SHT_NOBITS)
     }
 }
 

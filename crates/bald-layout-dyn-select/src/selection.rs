@@ -398,10 +398,11 @@ fn collect_nonpositional_common<'link>(
     state: &mut DemandState<'link>,
 ) {
     for dso in dsos {
-        for name in dso.defs.keys() {
-            if resolution
-                .lookup(name)
-                .is_some_and(|global| matches!(global.def, Definition::Common { .. }))
+        for (name, symbol) in &dso.defs {
+            if dso.displaces_common(symbol)
+                && resolution
+                    .lookup(name)
+                    .is_some_and(|global| matches!(global.def, Definition::Common { .. }))
             {
                 state.unresolved.entry(name).or_default().common = true;
                 state.available_regular_defs.insert(name);
@@ -431,16 +432,19 @@ fn walk_occurrences<'link>(
         let already_available = state.available_dsos.contains(&identities[index]);
         // Whether any unresolved name is defined here: probe from the smaller
         // side. TensorFlow walks 1,166 DSOs with 10k unresolved names, most
-        // DSOs defining far fewer.
+        // DSOs defining far fewer. Only a displacing definition answers a COMMON.
+        let answers =
+            |d: &Demand, symbol| d.regular || d.dso || !d.common || dso.displaces_common(symbol);
         let demanded_directly = if dso.defs.len() < state.unresolved.len() {
-            dso.defs
-                .keys()
-                .any(|name| state.unresolved.contains_key(name))
+            (dso.defs.iter()).any(|(name, symbol)| {
+                state
+                    .unresolved
+                    .get(name)
+                    .is_some_and(|d| answers(d, symbol))
+            })
         } else {
-            state
-                .unresolved
-                .keys()
-                .any(|name| dso.defs.contains_key(*name))
+            (state.unresolved.iter())
+                .any(|(name, demand)| dso.defs.get(*name).is_some_and(|s| answers(demand, s)))
         };
         if dso.as_needed && !demanded_directly {
             if already_available {

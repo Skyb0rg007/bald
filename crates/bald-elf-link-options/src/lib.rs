@@ -67,6 +67,55 @@ pub fn apply_dynamic_relocs(args: &LinkArgs<'_, '_>, arch: Arch) -> bool {
         ))
 }
 
+/// The PT_INTERP path: `-dynamic-linker`'s, none after `--no-dynamic-linker`,
+/// and otherwise the target's glibc loader, as its GCC driver would name it
+/// (GNU ld's own built-in defaults, such as x86-64's `/lib/ld64.so.1`, name
+/// loaders no Linux system has).
+fn dynamic_linker<'a>(args: &'a LinkArgs<'_, '_>, arch: Arch, e_flags: u32) -> &'a str {
+    let given = &args.elf.layout.dynamic_linker;
+    if args.elf.layout.dynamic_linker_given || given.is_empty() {
+        return given;
+    }
+    // EF_RISCV_FLOAT_ABI: soft, single, double (quad has no glibc port).
+    let riscv = e_flags & 0x6;
+    let loongarch = e_flags & bald_elf_loongarch::EF_LOONGARCH_ABI_MODIFIER_MASK;
+    match arch {
+        Arch::X86_64 => "/lib64/ld-linux-x86-64.so.2",
+        Arch::X86 => "/lib/ld-linux.so.2",
+        Arch::Aarch64 => "/lib/ld-linux-aarch64.so.1",
+        Arch::Aarch64Be => "/lib/ld-linux-aarch64_be.so.1",
+        Arch::Riscv64 | Arch::Riscv64Be => match riscv {
+            0 => "/lib/ld-linux-riscv64-lp64.so.1",
+            2 => "/lib/ld-linux-riscv64-lp64f.so.1",
+            _ => "/lib/ld-linux-riscv64-lp64d.so.1",
+        },
+        Arch::Riscv32 | Arch::Riscv32Be => match riscv {
+            0 => "/lib/ld-linux-riscv32-ilp32.so.1",
+            2 => "/lib/ld-linux-riscv32-ilp32f.so.1",
+            _ => "/lib/ld-linux-riscv32-ilp32d.so.1",
+        },
+        Arch::Arm | Arch::ArmBe if e_flags & bald_elf_arm::EF_ARM_ABI_FLOAT_HARD != 0 => {
+            "/lib/ld-linux-armhf.so.3"
+        }
+        Arch::Arm | Arch::ArmBe => "/lib/ld-linux.so.3",
+        Arch::Ppc64 | Arch::Ppc64Be => "/lib64/ld64.so.2",
+        Arch::Ppc64V1 | Arch::S390x => "/lib64/ld64.so.1",
+        Arch::Ppc32 | Arch::M68k => "/lib/ld.so.1",
+        Arch::LoongArch64 => match loongarch {
+            1 => "/lib64/ld-linux-loongarch-lp64s.so.1",
+            2 => "/lib64/ld-linux-loongarch-lp64f.so.1",
+            _ => "/lib64/ld-linux-loongarch-lp64d.so.1",
+        },
+        Arch::LoongArch32 => match loongarch {
+            1 => "/lib32/ld-linux-loongarch-ilp32s.so.1",
+            2 => "/lib32/ld-linux-loongarch-ilp32f.so.1",
+            _ => "/lib32/ld-linux-loongarch-ilp32d.so.1",
+        },
+        Arch::Sparc64 => "/lib64/ld-linux.so.2",
+        Arch::Sh4 | Arch::Sh4Be => "/lib/ld-linux.so.2",
+    }
+}
+
 pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
     let LinkOptionsInputs {
         tuning,
@@ -484,7 +533,7 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
         discard_sections: &args.elf.layout.content.discard_sections,
     };
     let dynamic = DynamicOptions {
-        interp: &args.elf.layout.dynamic_linker,
+        interp: dynamic_linker(args, arch, e_flags),
         interp_given: args.elf.layout.dynamic_linker_given,
         android_relr_tags: args.elf.optimization.android_relr_tags,
         dt_flags_1: args.elf.linking.z_flags.dt_flags_1,

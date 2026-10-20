@@ -110,6 +110,8 @@ pub struct UndefinedDiagnosticInputs<'a, 'link> {
     /// A shared library (not `-r`) cannot import an unprovided
     /// `name@VERSION`, so no unresolved-symbols policy waives it.
     pub shared: bool,
+    /// ld.lld's personality: a symbol named only by R_*_NONE is no reference.
+    pub ld_lld: bool,
 }
 
 struct MergedResolution<'link> {
@@ -580,6 +582,9 @@ fn diagnose_undefined<'link>(
     let noload = inputs
         .script
         .filter(|script| bald_layout_script_flags::has_noload(script));
+    // ld.lld never reports a symbol named only by an R_*_NONE (type 0 on
+    // every machine), such as ARM exidx's `__aeabi_unwind_cpp_pr0` marker.
+    let skip_none = inputs.ld_lld;
     let per_file: Vec<(Vec<GlobalId>, Vec<GlobalId>)> = inputs
         .files
         .par_iter()
@@ -617,6 +622,7 @@ fn diagnose_undefined<'link>(
                 for relocation in relocations {
                     let symbol = bald_input_types::SymbolId::from_u32(relocation.sym()).index();
                     if symbol >= object.first_global
+                        && !(skip_none && relocation.rtype() == 0)
                         && let Some(&global) =
                             file_globals[file_index].get(symbol - object.first_global)
                         && match candidate[global.index()] {

@@ -470,6 +470,7 @@ pub fn run<'link>(
             ignore_unresolved: resolve.ignore_unresolved,
             require_defined: resolve.require_defined,
             shared: resolve.shared && !resolve.relocatable,
+            ld_lld: resolve.symbols.ld_lld,
         },
     )?;
     if let Some(before) = before_gc {

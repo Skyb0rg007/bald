@@ -423,6 +423,85 @@ fn none_phdr_puts_a_section_in_no_segment() {
     assert!(phdrs.contains("01     .data .bss"), "{phdrs}");
 }
 
+/// A LOAD's `AT` moves its sections' load addresses, so the PT_TLS and
+/// PT_NOTE over them carry the moved address as p_paddr, as in GNU ld (BFD
+/// tools derive `.tdata`'s load address from PT_TLS too).
+#[test]
+fn phdrs_at_moves_the_other_segments_over_its_sections() {
+    if !x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    t.compile(
+        "a.s",
+        ".text\n.globl _start\n_start: ret\n\
+         .section .note.x,\"a\",@note\n.long 4,4,1\n.ascii \"abc\\0\"\n.long 0\n\
+         .data\n.long 7\n.section .tdata,\"awT\"\n.long 3\n",
+        &[],
+    );
+    let exe = link_ok(
+        &t,
+        "at",
+        "PHDRS { text PT_LOAD FILEHDR PHDRS AT(0x1000000); data PT_LOAD AT(0x2000000);\n\
+         note PT_NOTE; tls PT_TLS; }\n\
+         SECTIONS { . = 0x400000 + SIZEOF_HEADERS; .text : { *(.text) } :text\n\
+         .note : { *(.note.*) } :text :note . = ALIGN(0x1000);\n\
+         .tdata : { *(.tdata) } :data :tls .data : { *(.data) } :data }\n",
+        &[],
+    );
+    let phdrs = readelf_ok(&["-lW"], &exe);
+    let paddr = |kind: &str| {
+        let line = (phdrs.lines())
+            .find(|l| l.trim_start().starts_with(kind))
+            .unwrap_or_else(|| panic!("no {kind}:\n{phdrs}"));
+        let f: Vec<&str> = line.split_whitespace().collect();
+        (
+            u64::from_str_radix(f[2].trim_start_matches("0x"), 16).unwrap(),
+            u64::from_str_radix(f[3].trim_start_matches("0x"), 16).unwrap(),
+        )
+    };
+    let (vaddr, note) = paddr("NOTE");
+    assert_eq!(note, 0x1000000 + (vaddr - 0x400000), "{phdrs}");
+    assert_eq!(paddr("TLS"), (0x401000, 0x2000000), "{phdrs}");
+}
+
+/// `. = ALIGN(. != 0 ? x : 1)` and `. = 0` keep no empty output section, as
+/// in GNU ld: `ld --verbose`'s `.ldata` tail must not leave an empty section
+/// a page past `.bss` with `_end` after it.
+#[test]
+fn conditional_dot_alignment_keeps_no_empty_section() {
+    if !x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    t.compile("a.s", OBJECT, &[]);
+    for body in [
+        "*(.ldata) . = ALIGN(. != 0 ? 64 / 8 : 1);",
+        "*(.ldata) . = 0;",
+    ] {
+        let exe = link_ok(
+            &t,
+            "ldata",
+            &format!(
+                "SECTIONS {{ . = 0x400000; .text : {{ *(.text) }} .data : {{ *(.data) }}\n\
+                 .bss : {{ *(.bss) }} .ldata ALIGN(0x1000) + (. & 0xfff) :\n\
+                 {{ {body} }} _end = .; }}\n"
+            ),
+            &[],
+        );
+        let sections = section_table(&exe);
+        assert!(
+            sections.iter().all(|(name, _, _)| name != ".ldata"),
+            "{body}: {sections:?}"
+        );
+        let (_, addr, size) = (sections.iter())
+            .find(|(name, _, _)| name == ".bss")
+            .unwrap()
+            .clone();
+        assert_eq!(sym(&exe, "_end"), addr + size, "{body}: {sections:?}");
+    }
+}
+
 /// A `:phdr` on a section that comes out empty still says where the
 /// sections after it go, and an orphan with nothing in it (the empty
 /// `.data` and `.bss` every `as` object carries) joins no segment: GNU ld

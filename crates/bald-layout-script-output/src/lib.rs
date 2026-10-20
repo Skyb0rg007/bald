@@ -273,6 +273,27 @@ pub fn declared_phdrs(inputs: &DeclaredPhdrInputs<'_>) -> Result<Vec<Phdr>> {
             },
         });
     }
+    // A LOAD's `AT` moves the load address of every section in it (BFD's
+    // "lma adjusted"), so another segment over those sections — PT_TLS,
+    // PT_NOTE — takes its p_paddr from the moved LOAD, as in GNU ld: BFD
+    // tools derive the sections' load addresses from both.
+    for (index, d) in decls.iter().enumerate() {
+        if d.p_type == PT_LOAD || d.at.is_some() || members[index].is_empty() {
+            continue;
+        }
+        let vaddr = out[index].p_vaddr;
+        let moved = (decls.iter().zip(&out))
+            .find(|(load, p)| {
+                load.p_type == PT_LOAD
+                    && load.at.is_some()
+                    && p.p_vaddr <= vaddr
+                    && vaddr < p.p_vaddr + p.p_memsz
+            })
+            .map(|(_, load)| load.p_paddr + (vaddr - load.p_vaddr));
+        if let Some(paddr) = moved {
+            out[index].p_paddr = paddr;
+        }
+    }
     // A segment of nothing but headers — `headers PT_PHDR PHDRS;` — is
     // where the LOAD that maps them puts them, and holds the table (and
     // the ELF header with FILEHDR) and nothing more.
