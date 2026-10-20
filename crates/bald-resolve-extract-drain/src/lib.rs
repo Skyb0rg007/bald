@@ -385,7 +385,7 @@ where
         if let Some((symbols, metadata, entries)) = members(extracted) {
             chosen
                 .group_passes
-                .extracted(visit, symbols, metadata, entries);
+                .extracted(extracted, visit, symbols, metadata, entries);
         }
         for (symbol, entry) in members(extracted)
             .into_iter()

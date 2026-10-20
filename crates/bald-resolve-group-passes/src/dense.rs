@@ -7,8 +7,8 @@ use hashbrown::HashTable;
 use rustc_hash::FxHashSet;
 use std::borrow::Cow;
 
-const SEEN: u8 = 1;
-const DEFINED: u8 = 2;
+pub(super) const SEEN: u8 = 1;
+pub(super) const DEFINED: u8 = 2;
 struct State<'link> {
     name: &'link [u8],
     hash: u64,
@@ -21,6 +21,7 @@ pub(super) struct DensePasses<'link> {
     eager: Vec<(Visit, usize, u8)>,
     read: usize,
     changed: FxHashSet<(u32, u32)>,
+    prepared: Vec<Option<super::prepared::Actions>>,
 }
 impl<'link> DensePasses<'link> {
     pub(super) fn new(
@@ -48,6 +49,7 @@ impl<'link> DensePasses<'link> {
             eager: Vec::new(),
             read: 0,
             changed: FxHashSet::default(),
+            prepared: Vec::new(),
         };
         for root in roots {
             if let Some(id) = result.find(name_confirm(keys, root.as_bytes()), root.as_bytes()) {
@@ -66,7 +68,7 @@ impl<'link> DensePasses<'link> {
             .collect();
         result
     }
-    fn find(&self, hash: u64, name: &[u8]) -> Option<usize> {
+    pub(super) fn find(&self, hash: u64, name: &[u8]) -> Option<usize> {
         self.lookup
             .find(hash, |&id| self.states[id].name == name)
             .copied()
@@ -122,6 +124,45 @@ impl<'link> DensePasses<'link> {
             {
                 self.states[id].flags |= DEFINED;
             }
+        }
+    }
+
+    pub(super) fn prepare<T: bald_resolve_extract_types::ExtractionInput<'link>>(
+        &mut self,
+        files: &[T],
+    ) {
+        self.prepared = super::prepared::collect(files, self.keys, self);
+    }
+
+    pub(super) fn extracted_member(
+        &mut self,
+        member: usize,
+        visit: Visit,
+        symbols: &[LazySym<'link>],
+        metadata: &[GsymMeta],
+        entries: &[Option<EntryRef<'_>>],
+    ) {
+        let Some(Some(actions)) = self.prepared.get(member) else {
+            self.extracted(visit, symbols, metadata, entries);
+            return;
+        };
+        let mut grew = false;
+        for &(id, symbol, common) in &actions.references {
+            if let Some(entry) = entries.get(symbol) {
+                let flags = &mut self.states[id].flags;
+                if *flags & (DEFINED | SEEN) == 0
+                    && (common || entry.is_none_or(|entry| entry.state_and_members().0 == 0))
+                {
+                    *flags |= SEEN;
+                    grew = true;
+                }
+            }
+        }
+        if grew {
+            self.changed.insert(visit.group_pass());
+        }
+        for &id in &actions.definitions {
+            self.states[id].flags |= DEFINED;
         }
     }
 }

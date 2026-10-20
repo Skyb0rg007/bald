@@ -15,6 +15,7 @@ bald-resolve-extract-types = { path = "../bald-resolve-extract-types" }
 bald-resolve-lazy-table = { path = "../bald-resolve-lazy-table" }
 bald-resolve-scan-order = { path = "../bald-resolve-scan-order" }
 rustc-hash.workspace = true
+rayon.workspace = true
 
 [lints]
 workspace = true

@@ -1,5 +1,6 @@
 //! GNU group passes repeat only after the undefined list grows.
 mod dense;
+mod prepared;
 mod queries;
 pub mod tracking;
 use bald_input_types::LazySym;

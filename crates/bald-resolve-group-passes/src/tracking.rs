@@ -29,7 +29,9 @@ impl<'link> GroupTracking<'link> {
         self.0 = if lazy.is_partitioned() {
             base.seed(files, lazy.order(), &[]);
             let names = queries::collect(files, lazy, keys, rename);
-            Mode::Dense(Box::new(DensePasses::new(keys, names, base.eager, roots)))
+            let mut dense = DensePasses::new(keys, names, base.eager, roots);
+            dense.prepare(files);
+            Mode::Dense(Box::new(dense))
         } else {
             base.seed(files, lazy.order(), roots);
             Mode::All(base)
@@ -43,6 +45,7 @@ impl<'link> GroupTracking<'link> {
     }
     pub fn extracted(
         &mut self,
+        member: usize,
         visit: Visit,
         symbols: &[LazySym<'link>],
         metadata: &[GsymMeta],
@@ -50,7 +53,7 @@ impl<'link> GroupTracking<'link> {
     ) {
         match &mut self.0 {
             Mode::All(base) => base.extracted(visit, symbols, entries),
-            Mode::Dense(dense) => dense.extracted(visit, symbols, metadata, entries),
+            Mode::Dense(dense) => dense.extracted_member(member, visit, symbols, metadata, entries),
         }
     }
 }
