@@ -54,11 +54,16 @@ pub fn refer(
                     .owner(owner)
                     .ok_or("unreadable old auto-import source scope")?
             } else {
-                if state
-                    .objects
-                    .get(owner as usize)
-                    .is_none_or(|o| o.detail.is_some() || !o.ranges.is_empty())
-                {
+                // Appended owners already carry an empty placement detail.
+                // A placed owner must still have its authenticated old scope.
+                if state.objects.get(owner as usize).is_none_or(|o| {
+                    !o.ranges.is_empty()
+                        || o.detail.as_ref().is_some_and(|d| {
+                            !d.sections.is_empty()
+                                || !d.pinned.is_empty()
+                                || !d.pdb_state.is_empty()
+                        })
+                }) {
                     return Err("a retained owner is missing its auto-import source scope".into());
                 }
                 Vec::new()

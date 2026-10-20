@@ -90,15 +90,25 @@ fn attempt(
     // side-output proof above has checked the map is the one it wrote.
     // So does a base file.
     let maps = !request.map_files().is_empty() || request.options.base_file.is_some();
-    let patchable = matches!(
-        verdict,
-        FastVerdict::Full(
-            FastRelinkMiss::PatchProofFailed
-                | FastRelinkMiss::CommandChanged
-                | FastRelinkMiss::InspectionBytePolicy { .. }
-                | FastRelinkMiss::InspectionFilePolicy { .. }
-        )
-    );
+    // A prior CGU birth keeps the cold positional manifest. Its count no
+    // longer matches; invite the independent native proof only when the
+    // authenticated non-CGU arguments still match exactly.
+    let churned_manifest = matches!(verdict, FastVerdict::Full(FastRelinkMiss::ManifestRejected))
+        && bald_input_cache_state::args_identity(cache.read()).is_some_and(|args| {
+            args.churn_args_hash() != 0
+                && bald_pe_incr_files::churn_hash(cache.read())
+                    .is_some_and(|hash| hash == args.churn_args_hash().to_le_bytes())
+        });
+    let patchable = churned_manifest
+        || matches!(
+            verdict,
+            FastVerdict::Full(
+                FastRelinkMiss::PatchProofFailed
+                    | FastRelinkMiss::CommandChanged
+                    | FastRelinkMiss::InspectionBytePolicy { .. }
+                    | FastRelinkMiss::InspectionFilePolicy { .. }
+            )
+        );
     if maps && matches!(verdict, FastVerdict::Full(FastRelinkMiss::CommandChanged)) {
         if stats {
             eprintln!("bald: incremental patch skipped: a link map was requested");

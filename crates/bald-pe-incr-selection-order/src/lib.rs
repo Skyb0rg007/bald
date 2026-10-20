@@ -14,7 +14,7 @@ use bald_relink_reuse::Session;
 use bald_relink_state_map::{Tree, initial};
 use std::collections::{BTreeMap, BTreeSet};
 type Id = [u8; 16];
-const MAGIC: &[u8] = b"PEORDR03";
+const MAGIC: &[u8] = b"PEORDR04";
 fn semantic(name: &str) -> bool {
     !matches!(name, "<auto-import>" | "<incremental>" | "<removed>")
 }
@@ -111,6 +111,7 @@ fn record_present(inputs: &Inputs<'_, '_>, states: &[ObjectState]) -> Option<Box
             (4, encode(&order)),
             (5, vec![1]),
             (6, vec![u8::from(commutative)]),
+            (7, (states.len() as u64).to_le_bytes().to_vec()),
         ],
     )?;
     Some(Box::new(Order { root, owners: None }))
@@ -235,23 +236,56 @@ pub fn prepare(
     )
     .ok_or("selected definitions are absent")?;
     let mut valid = tree.get(6).flatten().as_deref() == Some(&[1]);
+    let mut born = false;
     for (oi, object) in objects.iter().filter(|(_, o)| semantic(&o.name)) {
+        let digest = bald_pe_write_plan::coff_content_digest(object);
         let previous = owners
             .get(*oi as u128)
-            .flatten()
-            .ok_or("selected namespace owner is absent")?;
-        if previous.len() != 48 || previous[..16] != state.objects[*oi].digest {
-            return Err("selected namespace owner is stale".into());
+            .ok_or("selected owner lookup failed")?;
+        if let Some(previous) = &previous {
+            if previous.len() != 48 || previous[..16] != state.objects[*oi].digest {
+                return Err("selected namespace owner is stale".into());
+            }
+        } else {
+            // Native append paths prove new CGU/member bytes and bindings.
+            // Only new slots beyond the authenticated old owner ceiling may
+            // initialize rows. Keep all old dependency checks: a missing
+            // historical row is an error.
+            let ceiling = tree
+                .get(7)
+                .flatten()
+                .and_then(|v| Some(u64::from_le_bytes(v.as_ref().try_into().ok()?)))
+                .ok_or("selected owner ceiling is absent")?;
+            let new_cgu = state.objects[*oi].digest == [0; 16] && object.name.ends_with(".rcgu.o");
+            let new_member =
+                archive(&object.name, state).is_some() && state.objects[*oi].digest == digest;
+            if (*oi as u64) < ceiling
+                || !(new_cgu || new_member)
+                || state.guid_imports.is_some()
+                || state
+                    .roots
+                    .as_ref()
+                    .unwrap()
+                    .selection_order
+                    .as_ref()
+                    .unwrap()
+                    .owners
+                    .is_some()
+            {
+                return Err("selected namespace owner is absent".into());
+            }
+            born = true;
+            valid = false;
         }
         let dependencies = namespace::dependencies(object);
-        if previous[32..] != dependencies && !selection_proven {
+        if previous.as_ref().is_some_and(|p| p[32..] != dependencies) && !selection_proven {
             return Err("archive selection dependencies changed".into());
         }
         let scope = namespace::parse(object);
         let mut guard = [0; 16];
         if let Some(scope) = scope {
             guard = scope.guard;
-            if previous[16..32] != scope.guard
+            if previous.as_ref().is_some_and(|p| p[16..32] != scope.guard)
                 || scope
                     .common
                     .iter()
@@ -262,7 +296,7 @@ pub fn prepare(
         } else {
             valid = false;
         }
-        let mut row = bald_pe_write_plan::coff_content_digest(object).to_vec();
+        let mut row = digest.to_vec();
         row.extend_from_slice(&guard);
         row.extend_from_slice(&dependencies);
         owners
@@ -292,6 +326,16 @@ pub fn prepare(
         }
         tree.set(6, Some(&[0]))
             .ok_or("selected dependency mode publication failed")?;
+    }
+    if born {
+        // Without a GUID no consumer needs historical logical order. Freeze
+        // the new physical membership and retain selection-only mode: a later
+        // permutation still needs a complete commutative namespace proof.
+        let physical = indices(state).ok_or("physical owner index overflows")?;
+        tree.set(4, Some(&encode(&physical)))
+            .ok_or("selected membership publication failed")?;
+        tree.set(7, Some(&(state.objects.len() as u64).to_le_bytes()))
+            .ok_or("selected owner ceiling publication failed")?;
     }
     tree.set(2, Some(&owners.root()))
         .ok_or("selected owner directory publication failed")?;
