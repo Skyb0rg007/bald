@@ -2,41 +2,63 @@ use crate::emit::Final;
 use anyhow::Result;
 use bald_wasm_binary::Ref;
 use bald_wasm_binary::binary::{blob, name, uint};
+use bald_wasm_values::values::SymbolValues;
 use hashbrown::HashMap;
+use std::cell::OnceCell;
 use std::collections::BTreeMap;
+
+pub(crate) struct Retained<'a> {
+    pub symbols: Vec<Ref>,
+    live: &'a SymbolValues,
+    extra: HashMap<Ref, u64>,
+}
+impl Retained<'_> {
+    pub fn get(&self, r: &Ref) -> Option<&u64> {
+        self.live.get(r).or_else(|| self.extra.get(r))
+    }
+}
 
 impl Final<'_, '_> {
     /// Retention follows live chunks, including aliases never visited by GC.
     /// Keep these extra values local to --emit-relocs emission.
-    pub(crate) fn retained_values(&self) -> HashMap<Ref, u64> {
-        let mut values: HashMap<_, _> = self
-            .symbols
-            .iter()
-            .filter_map(|r| self.values.get(r).map(|&v| (*r, v)))
-            .collect();
-        let chunks: HashMap<_, _> = self
-            .functions
-            .iter()
-            .enumerate()
-            .map(|(i, &(oi, ci))| {
-                (
-                    (oi, 0, self.objects[oi].imports.len() + ci),
-                    (self.imported[0] + i) as u64,
-                )
-            })
-            .chain(self.globals.iter().enumerate().map(|(i, &(oi, gi))| {
-                (
-                    (oi, 2, self.objects[oi].globals.len() + gi),
-                    (self.imported[2] + self.synthetic_globals + i) as u64,
-                )
-            }))
-            .chain(self.tags.iter().enumerate().map(|(i, &(oi, ti))| {
-                (
-                    (oi, 4, self.objects[oi].tag_imports.len() + ti),
-                    (self.imported[4] + i) as u64,
-                )
-            }))
-            .collect();
+    pub(crate) fn retained_values(&self) -> Retained<'_> {
+        let mut retained = Retained {
+            symbols: self
+                .symbols
+                .iter()
+                .copied()
+                .filter(|r| self.values.get(r).is_some())
+                .collect(),
+            live: self.values,
+            extra: HashMap::new(),
+        };
+        // Most symbols already have dense layout values. Build the reverse
+        // chunk map only if an unvisited alias needs it.
+        let chunks = OnceCell::new();
+        let chunk_values = || {
+            self.functions
+                .iter()
+                .enumerate()
+                .map(|(i, &(oi, ci))| {
+                    (
+                        (oi, 0, self.objects[oi].imports.len() + ci),
+                        (self.imported[0] + i) as u64,
+                    )
+                })
+                .chain(self.globals.iter().enumerate().map(|(i, &(oi, gi))| {
+                    (
+                        (oi, 2, self.objects[oi].globals.len() + gi),
+                        (self.imported[2] + self.synthetic_globals + i) as u64,
+                    )
+                }))
+                .chain(self.tags.iter().enumerate().map(|(i, &(oi, ti))| {
+                    (
+                        (oi, 4, self.objects[oi].tag_imports.len() + ti),
+                        (self.imported[4] + i) as u64,
+                    )
+                }))
+                .collect::<HashMap<_, _>>()
+        };
         for (oi, object) in self
             .objects
             .iter()
@@ -45,7 +67,7 @@ impl Final<'_, '_> {
         {
             for (si, s) in object.symbols.iter().enumerate() {
                 let r = (oi, si);
-                if values.contains_key(&r)
+                if self.values.get(&r).is_some()
                     || object.discarded(s)
                     || (!s.local() && (self.resolve)(r) != r)
                 {
@@ -62,15 +84,24 @@ impl Final<'_, '_> {
                             self.data_addrs[oi][s.index as usize]
                                 .and_then(|v| v.checked_add(s.offset))
                         })
+                } else if matches!(s.kind, 0 | 2 | 4) {
+                    chunks
+                        .get_or_init(chunk_values)
+                        .get(&(oi, s.kind, s.index as usize))
+                        .copied()
                 } else {
-                    chunks.get(&(oi, s.kind, s.index as usize)).copied()
+                    None
                 };
                 if let Some(value) = value {
-                    values.insert(r, value);
+                    retained.extra.insert(r, value);
+                    retained.symbols.push(r);
                 }
             }
         }
-        values
+        if !retained.extra.is_empty() {
+            retained.symbols.sort_unstable();
+        }
+        retained
     }
 
     pub(crate) fn append_comdats(
@@ -100,6 +131,9 @@ impl Final<'_, '_> {
                     }
                 }
             }
+        }
+        if code.is_empty() && data.is_empty() {
+            return Ok(());
         }
         for (index, &(oi, ci)) in self.functions.iter().enumerate() {
             if let Some(&group) = code.get(&(oi, self.objects[oi].imports.len() + ci)) {

@@ -218,8 +218,7 @@ impl Final<'_, '_> {
                 .and_then(|s| s.runtime.index.map(|i| (i, value - s.runtime.address)))
         };
         let retained = self.retained_values();
-        let mut symbols: Vec<_> = retained.keys().copied().collect();
-        symbols.sort_unstable();
+        let symbols = &retained.symbols;
         let mut symbol_ids =
             values::IndexedValues::new(self.objects.iter().map(|o| o.symbols.len()));
         let mut symtab = vec![];
@@ -278,7 +277,8 @@ impl Final<'_, '_> {
             globals.push(None);
         }
         let table_rank = first_seen.get(TABLE).copied().unwrap_or((usize::MAX, 0));
-        globals.sort_by_key(|r| r.map_or(table_rank, |r| rank(&r)));
+        // Ranking resolves input names; compute it once per retained global.
+        globals.sort_by_cached_key(|r| r.map_or(table_rank, |r| rank(&r)));
         let ordered = globals.into_iter().chain(
             (symbols.iter())
                 .filter(|r| self.objects[r.0].symbols[r.1].local())
@@ -531,8 +531,11 @@ impl Final<'_, '_> {
                         && let Some(address) =
                             self.strings.address((target.0, s.index as usize), offset)
                     {
-                        new.addend =
-                            (i128::from(address) - i128::from(retained[&target])).try_into()?;
+                        new.addend = (i128::from(address)
+                            - i128::from(
+                                *retained.get(&target).expect("retained relocation target"),
+                            ))
+                        .try_into()?;
                     }
                     if matches!(rel.kind, 8 | 22) && !s.undefined() && rel.addend >= 0 {
                         let ci = s.index as usize - self.objects[target.0].imports.len();
