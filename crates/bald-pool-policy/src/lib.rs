@@ -476,7 +476,14 @@ impl RoutingPolicy {
             return 2.min(full);
         }
         if shape.small_dynamic_link {
-            return self.widths.minimum.min(full);
+            // A small main object can still carry a substantial library list.
+            // Do not serialize their loading and archive scans on four workers.
+            return if self.byte_large(shape.workload) {
+                self.widths.wide
+            } else {
+                self.widths.minimum
+            }
+            .min(full);
         }
         if self.dense_fan_in(shape.workload) {
             return self.widths.dense_fan_in.min(full);

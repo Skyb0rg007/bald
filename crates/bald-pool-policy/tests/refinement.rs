@@ -1,4 +1,4 @@
-use bald_pool_policy::{ExpandedWorkload, PRODUCTION, Workload};
+use bald_pool_policy::{ExpandedWorkload, PRODUCTION, SinglePoolWorkload, Workload};
 
 #[test]
 fn late_and_archive_refinements_are_stable() {
@@ -94,5 +94,25 @@ fn hidden_archives_refine_from_materialized_work() {
             ),
             None
         );
+    }
+}
+
+#[test]
+fn library_heavy_small_main_respects_work_and_capacity() {
+    for (bytes, expected) in [(None, 4), (Some((24 << 20) - 1), 4), (Some(24 << 20), 12)] {
+        for capacity in [2, 4, 8, 16, 32] {
+            let shape = SinglePoolWorkload {
+                workload: Workload {
+                    command_inputs: 84,
+                    estimated_bytes: bytes,
+                },
+                two_direct_files: false,
+                small_dynamic_link: true,
+            };
+            assert_eq!(
+                PRODUCTION.single_workers(shape, capacity),
+                expected.min(capacity)
+            );
+        }
     }
 }
