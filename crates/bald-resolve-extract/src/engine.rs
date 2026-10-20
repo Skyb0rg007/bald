@@ -3,24 +3,22 @@ use rayon::prelude::*;
 use std::cell::Cell;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use crate::{Roots, Selection};
 use bald_input_materialize::PreParsed;
 use bald_input_name::NameHashKeys;
 use bald_input_types::{FileId, GsymMeta, LazySym, ObjectFile};
+use bald_performance_policy::extraction::PRODUCTION as EXTRACTION;
+use bald_resolve_extract_chosen::Chosen;
 use bald_resolve_extract_demand::{DemandScan, as_needed_libraries_demanded};
+use bald_resolve_extract_drain::{DrainState, ReadDefinition};
 use bald_resolve_extract_members::{MemberResolver, ResolvedMembers, resolve_lazy_members};
+use bald_resolve_extract_queue::{Cause, NO_DEF, QueueEntry, REAL_DEF, WEAK_DEF};
 use bald_resolve_extract_seeds::shadows::{DsoShadows, dso_shadows};
 use bald_resolve_extract_seeds::{FileSeed, collect_eager_seeds};
+use bald_resolve_extract_types::{ExtractionInput, ExtractionView, WhyExtract, WhyReferrer};
 use bald_resolve_lazy_table::{LazyTable, build_lazy_table};
 use bald_resolve_scan_order::ScanOrder;
 use bald_resolve_types::{name_confirm, name_hash};
-
-use crate::{Roots, Selection};
-use bald_performance_policy::extraction::PRODUCTION as EXTRACTION;
-use bald_resolve_extract_types::{ExtractionInput, ExtractionView, WhyExtract, WhyReferrer};
-
-use bald_resolve_extract_chosen::Chosen;
-use bald_resolve_extract_drain::{DrainState, ReadDefinition};
-use bald_resolve_extract_queue::{Cause, NO_DEF, QueueEntry, REAL_DEF, WEAK_DEF};
 
 struct Worklist<'link, 'table> {
     lazy: &'table LazyTable,
@@ -184,7 +182,9 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
     }
     let mut chosen = Chosen::in_scan_order(&lazy, files.len());
     chosen.map_walk.track_commons(name_hash_keys, files, &lazy);
-    chosen.group_passes.seed(files, lazy.order(), undefined);
+    chosen
+        .group_passes
+        .seed(files, &lazy, undefined, name_hash_keys, &rename);
     extract(&link, &lazy, eager_inputs(files), &mut chosen, why)
 }
 // Ordered LLD drains finish as-needed activation even if COMMON tracking contests them.

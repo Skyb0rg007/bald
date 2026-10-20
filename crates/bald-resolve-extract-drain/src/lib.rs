@@ -382,8 +382,10 @@ where
         if let Some(visits) = &mut chosen.visits {
             visits[extracted] = visit;
         }
-        if let Some((symbols, _, entries)) = members(extracted) {
-            chosen.group_passes.extracted(visit, symbols, entries);
+        if let Some((symbols, metadata, entries)) = members(extracted) {
+            chosen
+                .group_passes
+                .extracted(visit, symbols, metadata, entries);
         }
         for (symbol, entry) in members(extracted)
             .into_iter()

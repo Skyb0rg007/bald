@@ -9859,10 +9859,12 @@ name = "bald-resolve-group-passes"
 version = "0.1.0"
 dependencies = [
  "bald-elf-types",
+ "bald-input-name",
  "bald-input-types",
  "bald-resolve-extract-types",
  "bald-resolve-lazy-table",
  "bald-resolve-scan-order",
+ "hashbrown 0.15.5",
  "rustc-hash",
 ]
 

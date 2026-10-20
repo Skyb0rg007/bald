@@ -190,6 +190,11 @@ impl LazyTable {
         self.bloom[word] & mask != 0
     }
 
+    /// Whether the namespace already uses the parallel partitioned path.
+    pub fn is_partitioned(&self) -> bool {
+        self.shard_mask != 0
+    }
+
     #[inline]
     pub fn find(&self, hash: u64, confirm: u64, name_len: usize) -> Option<LazyMatch<'_>> {
         if !self.may_contain(hash) {
@@ -271,6 +276,16 @@ impl LazyTable {
             return entry.0.real_member;
         }
         self.pick_among(entry, referrer, |provider| provider.strong)
+    }
+
+    /// Visit the member identifying every possible provider archive.
+    pub fn for_each_provider(&self, entry: EntryRef<'_>, mut visit: impl FnMut(usize)) {
+        visit(entry.0.any_member.index());
+        if let Some(providers) = self.providers.get(&entry.key()) {
+            for provider in providers {
+                visit(provider.member.index());
+            }
+        }
     }
 
     #[cold]
