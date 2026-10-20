@@ -39,7 +39,7 @@ struct Pipeline<'a, 'link> {
     archive_bytes: usize,
     on_parsed: Option<&'a (dyn Fn(usize, &'link ObjectFile<'link>) + Sync)>,
     why: Option<&'a mut Vec<WhyExtract<'link>>>,
-    chosen: &'a mut Chosen,
+    chosen: &'a mut Chosen<'link>,
 }
 
 pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
@@ -188,7 +188,7 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
     extract(&link, &lazy, eager_inputs(files), &mut chosen, why)
 }
 // Ordered LLD drains finish as-needed activation even if COMMON tracking contests them.
-fn initial_choice(ld_lld: bool, compact: bool) -> Chosen {
+fn initial_choice<'link>(ld_lld: bool, compact: bool) -> Chosen<'link> {
     let mut chosen = Chosen::default();
     chosen.lld_order = ld_lld && compact;
     chosen.lld_watch = ld_lld && !chosen.lld_order;
@@ -248,7 +248,7 @@ fn extract<'link, 'table, T, R>(
     link: &Link<'_, 'link, 'table, T, R>,
     lazy: &'table LazyTable,
     live: Vec<bool>,
-    chosen: &mut Chosen,
+    chosen: &mut Chosen<'link>,
     mut why: Option<&mut Vec<WhyExtract<'link>>>,
 ) -> Result<Selection>
 where
@@ -751,7 +751,7 @@ fn drain<'link, 'table, T, R, S>(
     resolved: &ResolvedMembers<'_, 'link, 'table>,
     rename: &R,
     want_why: bool,
-    (mut why, chosen): (Option<&mut Vec<WhyExtract<'link>>>, &mut Chosen),
+    (mut why, chosen): (Option<&mut Vec<WhyExtract<'link>>>, &mut Chosen<'link>),
     worklist: &mut Worklist<'link, 'table>,
     own_pool: &Cell<bool>,
     mut spawn: S,
