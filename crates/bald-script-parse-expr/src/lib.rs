@@ -134,7 +134,7 @@ impl<'a> ExprParser for Parser<'a> {
         }
         // `sym = expr;` / `. = expr;`
         self.pos = save;
-        let name = self.optional_ident()?.unwrap_or_else(|| w.clone());
+        let name = self.optional_statement_name()?.unwrap_or_else(|| w.clone());
         if let Some(a) = self.assign_rest(name, false, false)? {
             return Ok(SecCommand::Assign(a));
         }
