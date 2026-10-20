@@ -1,0 +1,18 @@
+[package]
+name = "bald-output-record-copy"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+bald-layout-types = { path = "../bald-layout-types" }
+bald-elf-abi = { path = "../bald-elf-abi" }
+bytemuck.workspace = true
+rayon.workspace = true
+
+[dev-dependencies]
+memmap2.workspace = true
+tempfile.workspace = true
+
+[lints]
+workspace = true

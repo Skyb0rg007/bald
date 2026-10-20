@@ -329,7 +329,11 @@ fn uncovered(mut start: u64, end: u64, nested: &[(u64, u64)]) -> Vec<(u64, u64)>
 
 // Both lists describe file ranges. Coalesce clear ranges, then omit only
 // bytes covered by validated, contiguous merge writes.
-fn subtract_covered(mut clear: Vec<(u64, u64)>, mut covered: Vec<(u64, u64)>) -> Vec<(u64, u64)> {
+/// Remove fully owned writer ranges after the final image policy is known.
+pub fn subtract_covered(
+    mut clear: Vec<(u64, u64)>,
+    mut covered: Vec<(u64, u64)>,
+) -> Vec<(u64, u64)> {
     clear.sort_unstable();
     covered.sort_unstable();
     let mut merged: Vec<(u64, u64)> = Vec::new();
@@ -388,6 +392,7 @@ pub fn retained_merge_output_bytes(groups: &[bald_layout_merge_types::MergeWrite
 }
 
 pub struct MapRequest<'a> {
+    pub compare_reused: bool,
     pub path: &'a Path,
     pub file: &'a std::fs::File,
     pub prepared_map: Option<MmapMut>,
@@ -427,6 +432,7 @@ pub struct MappedOutput {
 
 pub fn map_output(request: MapRequest<'_>) -> Result<MappedOutput> {
     let MapRequest {
+        compare_reused,
         path,
         file,
         prepared_map,
@@ -507,30 +513,49 @@ pub fn map_output(request: MapRequest<'_>) -> Result<MappedOutput> {
     let populate = POPULATE_AVAILABLE
         && !sparse
         && bald_output_policy::output::PRODUCTION.populate_output(total_size, streaming_write);
-    let handle = populate.then(|| {
-        let base = map.as_mut_ptr() as usize;
-        let len = mapped_len;
-        let stop = stop.clone();
-        std::thread::spawn(move || {
-            const POP_CHUNK: usize = 2 << 20;
-            let run = |from: usize, to: usize| {
-                let mut offset = from;
-                while offset < to {
-                    if stop.load(std::sync::atomic::Ordering::Relaxed) {
-                        return false;
-                    }
-                    let len = POP_CHUNK.min(to - offset);
-                    populate_write((base + offset) as *mut _, len);
-                    offset += len;
-                }
-                true
-            };
-            let page_floor = content_len & !4095;
-            if run(page_floor, len) {
-                run(0, page_floor);
-            }
+    let compare_reused = populate && compare_reused;
+    let handle = if compare_reused && !arch.big_endian() {
+        // Selected little-endian links compare table units before stores.
+        // Retain readable pages without dirtying the symbol/string tail.
+        None
+    } else if compare_reused {
+        // Big-endian tables still use the ordinary writer and final byte swap.
+        // SAFETY: Population joins the worker before map is dropped or resized;
+        // the map preflight proved content_len<=mapped_len.
+        Some(unsafe {
+            bald_output_populate::spawn_tail_write(
+                map.as_ptr() as usize,
+                mapped_len,
+                content_len & !4095,
+                stop.clone(),
+            )
         })
-    });
+    } else {
+        populate.then(|| {
+            let base = map.as_mut_ptr() as usize;
+            let len = mapped_len;
+            let stop = stop.clone();
+            std::thread::spawn(move || {
+                const POP_CHUNK: usize = 2 << 20;
+                let run = |from: usize, to: usize| {
+                    let mut offset = from;
+                    while offset < to {
+                        if stop.load(std::sync::atomic::Ordering::Relaxed) {
+                            return false;
+                        }
+                        let len = POP_CHUNK.min(to - offset);
+                        populate_write((base + offset) as *mut _, len);
+                        offset += len;
+                    }
+                    true
+                };
+                let page_floor = content_len & !4095;
+                if run(page_floor, len) {
+                    run(0, page_floor);
+                }
+            })
+        })
+    };
 
     if reused {
         const ZERO_CHUNK: usize = 2 << 20;
@@ -638,6 +663,7 @@ mod tests {
             population,
             ..
         } = map_output(MapRequest {
+            compare_reused: false,
             path: file.path(),
             file: file.as_file(),
             prepared_map: Some(map),
@@ -663,6 +689,7 @@ mod tests {
         file.as_file().set_len(8192).unwrap();
         let map = unsafe { MmapMut::map_mut(file.as_file()) }.unwrap();
         let result = map_output(MapRequest {
+            compare_reused: false,
             path: file.path(),
             file: file.as_file(),
             prepared_map: Some(map),

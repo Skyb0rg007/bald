@@ -155,6 +155,8 @@ struct TailWritePlan<'a, 'link> {
 
 #[derive(Clone, Copy)]
 struct ParallelWriteMode {
+    compare_reused: bool,
+    preserved_unwind: bool,
     reused: bool,
     prepared_covers_output: bool,
     retained_merge_bytes: u64,
@@ -199,6 +201,7 @@ fn write_parallel(request: ParallelWriteRequest<'_, '_>) -> Result<ParallelWrite
         mode,
         population,
     } = request;
+    let compare_reused = mode.compare_reused;
     let serial = rayon::current_num_threads() == 1;
     let symtab_off = tail_plan.symbols.symtab_off;
     let shoff = tail_plan.sections.shoff;
@@ -236,6 +239,7 @@ fn write_parallel(request: ParallelWriteRequest<'_, '_>) -> Result<ParallelWrite
             files,
             resolution,
             DynamicLayout {
+                compare_reused,
                 common_sec: layout.sections.common_sec,
                 eh_sec: layout.synthetic.eh_sec,
                 arch: layout.target.arch,
@@ -262,7 +266,13 @@ fn write_parallel(request: ParallelWriteRequest<'_, '_>) -> Result<ParallelWrite
             },
             interp_path,
         )?;
-        write_eh_frame(cache, out, files, EhLayout::new(layout, resolution))?;
+        write_eh_frame(
+            cache,
+            mode.preserved_unwind,
+            out,
+            files,
+            EhLayout::new(layout, resolution),
+        )?;
         Ok(addends)
     };
     let content_side = || -> Result<()> {
@@ -290,6 +300,7 @@ fn write_parallel(request: ParallelWriteRequest<'_, '_>) -> Result<ParallelWrite
                         ordered_chunk_bytes: mode.ordered_chunk_bytes,
                     },
                     mode: bald_output_content::CopyMode {
+                        compare_reused,
                         reused: mode.reused,
                         prepared_covers_output: mode.prepared_covers_output,
                         retained_merge_bytes: mode.retained_merge_bytes,
@@ -329,6 +340,7 @@ fn write_parallel(request: ParallelWriteRequest<'_, '_>) -> Result<ParallelWrite
                 symbols: tail_plan.symbols,
                 sections: tail_plan.sections,
                 mode: bald_output_tail::TailMode {
+                    compare_reused,
                     hash_id,
                     tail_chunk,
                     streaming_write: mode.streaming_write,
@@ -751,7 +763,18 @@ fn write_inner(
     } else {
         shoff + shnum * shdr_size(layout.target.arch)
     };
-
+    let compare_reused = bald_output_compare_policy::enabled(total_size as usize, reused);
+    let unwind = bald_output_record_copy::coverage::unwind_plan(layout, compare_reused)?;
+    let preserved_unwind = unwind.is_some();
+    let upfront = if compare_reused {
+        let covered = bald_output_record_copy::coverage::plan(layout)?
+            .into_iter()
+            .chain(unwind)
+            .collect();
+        bald_output_prepare::subtract_covered(upfront, covered)
+    } else {
+        upfront
+    };
     // Shrinking a reused output truncates its dirty page cache, which ext4
     // flushes synchronously first. When a post-link step rewrites the tail
     // (an in-place .gdb_index), keep the longer file: that step sets the
@@ -766,7 +789,11 @@ fn write_inner(
                 .map(|f| std::thread::spawn(move || f.set_len(total_size)))
         })
         .transpose()?;
-    if shrink.is_none() && !(reused && tail_follows && current_len > total_size) {
+    let same_size_compare = current_len == total_size && compare_reused;
+    if shrink.is_none()
+        && !(reused && tail_follows && current_len > total_size)
+        && !same_size_compare
+    {
         file.set_len(total_size)?;
     }
     let MappedOutput {
@@ -774,6 +801,7 @@ fn write_inner(
         prepared_covers_output,
         population,
     } = map_output(MapRequest {
+        compare_reused,
         path,
         file: &file,
         prepared_map,
@@ -839,6 +867,8 @@ fn write_inner(
             shnum,
         },
         mode: ParallelWriteMode {
+            compare_reused,
+            preserved_unwind,
             reused,
             prepared_covers_output,
             retained_merge_bytes,

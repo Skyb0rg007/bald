@@ -18,7 +18,7 @@ use std::path::{Path, PathBuf};
 /// here removes a serialized shared-mapping write fault from the output path.
 pub struct LayoutPrepopulate {
     control: std::sync::Arc<bald_output_populate::Control>,
-    handle: Option<std::thread::JoinHandle<(std::fs::File, MmapMut)>>,
+    handle: Option<bald_output_populate::preparation::Preparation>,
     /// The final path, until `finish` hands the output to a transaction.
     cleanup_path: Option<PathBuf>,
     /// The staging of the link this output belongs to.
@@ -187,7 +187,7 @@ impl LayoutPrepopulate {
     /// Prepare a fresh working file for `path`.
     #[expect(
         clippy::too_many_arguments,
-        reason = "the fresh output and its preparation schedule stay explicit"
+        reason = "the fresh output and its preparation policy stay explicit"
     )]
     fn fresh(
         staging: &Staging,
@@ -342,6 +342,11 @@ impl LayoutPrepopulate {
         // reused maps contend with input mappings; giant maps need the lead
         // time and small maps retain ordinary overlap.
         let reused_window = (512 << 20..bald_output_populate::GROWABLE_MIN).contains(&len);
+        // The reservation may be capped below the old image. Route by the
+        // image itself so a small estimate cannot disable preparation of a
+        // large, ineligible output.
+        let old_size = usize::try_from(metadata.len()).unwrap_or(usize::MAX);
+        let compare = bald_output_compare_policy::enabled(old_size, reused);
         let control = std::sync::Arc::new(if deferred && (!reused || reused_window) {
             control.with_deferred_start()
         } else {
@@ -352,7 +357,19 @@ impl LayoutPrepopulate {
         if !reused && reserve {
             control.reserve_first(len);
         }
-        let handle = bald_output_populate::start(file, map, control.clone(), workers, reused);
+        let handle = if compare {
+            // Comparisons fault readable prefix pages only when needed, after
+            // input processing. Retain ownership without starting a worker.
+            bald_output_populate::preparation::Preparation::Mapped(file, map)
+        } else {
+            bald_output_populate::preparation::Preparation::Worker(bald_output_populate::start(
+                file,
+                map,
+                control.clone(),
+                workers,
+                reused,
+            ))
+        };
         Ok(Some(Self {
             control,
             handle: Some(handle),
@@ -511,7 +528,6 @@ fn abandon(
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
     use super::*;
-
     #[test]
     fn extent_reservation_skips_tmpfs() {
         assert!(!prepopulate_supported_for_type(TMPFS_MAGIC));

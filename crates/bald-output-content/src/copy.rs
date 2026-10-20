@@ -381,9 +381,11 @@ pub(super) fn run<'a>(
             request.inputs.layout.relocation.outsecs,
         )?;
     }
-    let overlap_merge = should_overlap_merge(
+    let overlap_merge = bald_output_content_tables::merge::overlap_retained(
         request.inputs.layout.merge_writes.groups(),
-        request.mode,
+        request.mode.reused,
+        request.mode.prepared_covers_output,
+        request.mode.retained_merge_bytes,
         output_len,
     );
     let layout = request.inputs.layout;
@@ -404,7 +406,9 @@ pub(super) fn run<'a>(
         early_digest: request.early_digest.zip(chunks),
         validated,
     };
-    if request.mode.reused {
+    if request.mode.reused && request.mode.compare_reused {
+        run_compared(&writer, request, output);
+    } else if request.mode.reused {
         // Jobs pad their own gaps, so executable sections need no separate
         // code-fill pass over bytes the jobs just wrote.
         let arch = layout.relocation.arch;
@@ -460,24 +464,6 @@ pub(super) fn write_retained_merge(
         validated: proof.validated,
     }
     .write(split);
-}
-
-fn should_overlap_merge(
-    groups: &[MergeWriteGroup<'_>],
-    mode: crate::CopyMode,
-    output_len: usize,
-) -> bool {
-    let retained_writes = groups
-        .iter()
-        .map(|group| group.writes().len())
-        .sum::<usize>();
-    bald_output_policy::output::PRODUCTION.overlap_merge(
-        mode.reused,
-        mode.prepared_covers_output,
-        mode.retained_merge_bytes,
-        output_len,
-        retained_writes,
-    )
 }
 
 fn run_fresh<'link>(
@@ -656,5 +642,32 @@ fn run_fresh<'link>(
         result
     } else {
         run()
+    }
+}
+
+// Keep optional materialization and its callback out of the ordinary copy loop.
+#[inline(never)]
+fn run_compared(
+    writer: &JobWriter<'_, '_>,
+    request: &CopyRequest<'_, '_>,
+    output: SharedMut<'_, u8>,
+) {
+    let context = bald_output_compare::Context {
+        files: writer.files,
+        resolution: writer.resolution,
+        layout: writer.layout,
+        reuse: writer.reuse,
+    };
+    // SAFETY: the ordinary run preflight validated these same jobs/spans/gaps
+    // and their ownership before selecting either writer. Fallback jobs use
+    // the same proof and original writer without an alternate destination.
+    unsafe {
+        bald_output_compare::run(
+            &context,
+            (request.plan.jobs, request.plan.spans, request.plan.job_gaps),
+            output,
+            writer.error,
+            |job, gap| writer.run(job, Some(gap), None),
+        );
     }
 }

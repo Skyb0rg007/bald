@@ -23,6 +23,7 @@ use bald_resolve_types::Resolution;
 
 #[derive(Clone, Copy)]
 pub(super) struct RelocationLayout<'view, 'link> {
+    pub compare_reused: bool,
     pub arch: Arch,
     pub outsecs: &'view [OutputSection],
     pub placements: &'view [&'link mut [Placement]],
@@ -129,6 +130,8 @@ pub(super) fn write_dynamic(
         let symbolic = collect_non_pie_symbolic(files, resolution, layout, dynamic)?;
         (symbolic, Vec::new())
     };
+    let prefix = (rela_dyn.offset, dynamic.relacount, stride);
+    bald_output_record_copy::coverage::check_end(prefix, relative_offset)?;
     for (address, global_index, kind, addend) in symbolic {
         let global = GlobalId::from_u32(global_index);
         let symbol = dynamic.dynsym_map.get(global).with_internal_context(|| {
@@ -536,12 +539,10 @@ fn put_relocation_runs(
     let mut pieces = Vec::with_capacity(runs.len());
     for run in runs {
         let (head, rest) = region.split_at_mut(run.relative.len() * STRIDE);
-        pieces.push((head, &run.relative));
+        pieces.push((head, run.relative.as_slice()));
         region = rest;
     }
-    pieces.into_par_iter().for_each(|(bytes, relocations)| {
-        bytes.copy_from_slice(bytemuck::cast_slice(relocations));
-    });
+    bald_output_record_copy::write(pieces, layout.compare_reused && !layout.arch.big_endian());
     *offset = end;
     Ok(())
 }

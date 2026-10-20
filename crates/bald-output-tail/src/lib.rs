@@ -81,6 +81,7 @@ pub struct SectionHeaderPlan<'a> {
 
 #[derive(Clone, Copy)]
 pub struct TailMode {
+    pub compare_reused: bool,
     pub hash_id: bool,
     pub tail_chunk: usize,
     pub streaming_write: bool,
@@ -260,6 +261,7 @@ pub fn write_tail(
             },
         mode:
             TailMode {
+                compare_reused,
                 hash_id,
                 tail_chunk,
                 streaming_write,
@@ -387,6 +389,7 @@ pub fn write_tail(
             entries: &'a [(Sym, &'link [u8])],
             symbol_index: usize,
             string_offset: usize,
+            name_bytes: usize,
         }
         // Many small local chunks can cause Rayon to group the following
         // large global chunks into one leaf. Keep large string-table batches
@@ -416,6 +419,7 @@ pub fn write_tail(
                 entries,
                 symbol_index: si,
                 string_offset: so,
+                name_bytes,
             });
             si = si
                 .checked_add(entries.len())
@@ -428,6 +432,26 @@ pub fn write_tail(
         // one leaf behind Chrome's 40k file units, they ran alone for 18 ms.
         let (local_units, global_units) = units.split_at(local_chunks.len());
         let write_unit = |unit: &SymtabUnit| -> Result<(), Elf32RangeError> {
+            if compare_reused && !big_endian {
+                let first = unit.symbol_index;
+                let end = first + unit.entries.len();
+                let start = unit.string_offset;
+                // SAFETY: checked table lengths and prefix sums above prove
+                // every unit owns disjoint in-bounds ranges in all tables.
+                let matches = unsafe {
+                    bald_output_tail_compare::unchanged(
+                        unit.entries,
+                        view.0.range(first * stride..end * stride),
+                        view.1.range(start..start + unit.name_bytes),
+                        view.2.map(|indices| &*indices.range(first * 4..end * 4)),
+                        start,
+                        class32,
+                    )?
+                };
+                if matches {
+                    return Ok(());
+                }
+            }
             let symp = view.0.as_mut_ptr();
             let strp = view.1.as_mut_ptr();
             let (mut si, mut so) = (unit.symbol_index, unit.string_offset);

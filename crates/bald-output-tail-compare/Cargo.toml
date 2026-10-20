@@ -1,0 +1,12 @@
+[package]
+name = "bald-output-tail-compare"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bald-elf-abi = { path = "../bald-elf-abi" }
+bald-elf-types = { path = "../bald-elf-types" }
+bytemuck.workspace = true
+
+[lints]
+workspace = true

@@ -1,4 +1,6 @@
 //! Background preparation of writable output pages without changing old bytes.
+pub mod preparation;
+
 use memmap2::MmapMut;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
@@ -384,6 +386,46 @@ pub fn page_size() -> usize {
     let mut information = unsafe { std::mem::zeroed::<SYSTEM_INFO>() };
     unsafe { GetSystemInfo(&mut information) };
     (information.dwPageSize as usize).max(1)
+}
+
+/// Prefault only the suffix that metadata writers will overwrite.
+///
+/// # Safety
+/// `address..address+len` must be a writable mapping retained until the
+/// returned thread joins. `tail` must be in bounds. Advice changes page
+/// preparation, not byte contents, and may overlap disjoint output writers.
+pub unsafe fn spawn_tail_write(
+    address: usize,
+    len: usize,
+    tail: usize,
+    stop: Arc<AtomicBool>,
+) -> std::thread::JoinHandle<()> {
+    std::thread::spawn(move || {
+        #[cfg(target_os = "linux")]
+        {
+            const CHUNK: usize = 2 << 20;
+            let page = page_size();
+            let mut offset = tail - tail % page;
+            while offset < len {
+                if stop.load(Ordering::Relaxed) {
+                    break;
+                }
+                let size = CHUNK.min(len - offset);
+                // SAFETY: the caller retains the writable mapping until join;
+                // the rounded tail and each bounded chunk lie inside it.
+                unsafe {
+                    libc::madvise(
+                        (address + offset) as *mut _,
+                        size,
+                        libc::MADV_POPULATE_WRITE,
+                    );
+                }
+                offset += size;
+            }
+        }
+        #[cfg(not(target_os = "linux"))]
+        let _ = (address, len, tail, stop);
+    })
 }
 
 #[cfg(test)]

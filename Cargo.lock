@@ -5936,6 +5936,7 @@ dependencies = [
  "bald-output-apply-types",
  "bald-output-binary",
  "bald-output-build",
+ "bald-output-compare-policy",
  "bald-output-content",
  "bald-output-digest",
  "bald-output-dyn",
@@ -5947,6 +5948,7 @@ dependencies = [
  "bald-output-policy",
  "bald-output-prepare",
  "bald-output-prepopulate",
+ "bald-output-record-copy",
  "bald-output-synthetic",
  "bald-output-tail",
  "bald-output-unmap",
@@ -6066,9 +6068,12 @@ dependencies = [
  "bald-layout-placement",
  "bald-layout-script-types",
  "bald-layout-types",
+ "bald-output-compare",
  "bald-reloc-scan",
  "bald-resolve-types",
+ "memmap2",
  "rayon",
+ "tempfile",
 ]
 
 [[package]]
@@ -6389,6 +6394,34 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-output-compare"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-elf-code-fill",
+ "bald-elf-reuse",
+ "bald-elf-types",
+ "bald-input-types",
+ "bald-layout-placement",
+ "bald-output-apply",
+ "bald-output-apply-types",
+ "bald-output-bytes",
+ "bald-parallel-write",
+ "bald-resolve-types",
+ "memmap2",
+ "rayon",
+ "tempfile",
+]
+
+[[package]]
+name = "bald-output-compare-policy"
+version = "0.1.0"
+dependencies = [
+ "bald-pool-topology",
+ "rayon",
+]
+
+[[package]]
 name = "bald-output-content"
 version = "0.1.0"
 dependencies = [
@@ -6412,6 +6445,7 @@ dependencies = [
  "bald-output-build",
  "bald-output-bytes",
  "bald-output-code-fill",
+ "bald-output-compare",
  "bald-output-content-tables",
  "bald-output-digest",
  "bald-output-io",
@@ -6443,6 +6477,7 @@ dependencies = [
  "bald-output-bytes",
  "bald-output-digest",
  "bald-output-io",
+ "bald-output-policy",
  "bald-parallel-write",
  "bald-performance-policy",
  "bald-reloc-scan",
@@ -6499,6 +6534,7 @@ dependencies = [
  "bald-output-dyn-symbols",
  "bald-output-dyn-tables",
  "bald-output-plt",
+ "bald-output-record-copy",
  "bald-parallel-write",
  "bald-reloc",
  "bald-reloc-scan",
@@ -6840,6 +6876,7 @@ dependencies = [
  "bald-output-build",
  "bald-output-io",
  "bald-output-policy",
+ "bald-output-populate",
  "bald-output-prepopulate",
  "bald-parallel-write",
  "bald-performance-policy",
@@ -6854,11 +6891,25 @@ name = "bald-output-prepopulate"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-output-compare-policy",
  "bald-output-io",
  "bald-output-populate",
  "bald-output-stage",
  "bald-pool-topology",
  "libc",
+ "memmap2",
+ "rayon",
+ "tempfile",
+]
+
+[[package]]
+name = "bald-output-record-copy"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-elf-abi",
+ "bald-layout-types",
+ "bytemuck",
  "memmap2",
  "rayon",
  "tempfile",
@@ -7055,10 +7106,20 @@ dependencies = [
  "bald-layout-placement",
  "bald-layout-types",
  "bald-output-digest",
+ "bald-output-tail-compare",
  "bald-parallel-write",
  "bytemuck",
  "libc",
  "rayon",
+]
+
+[[package]]
+name = "bald-output-tail-compare"
+version = "0.1.0"
+dependencies = [
+ "bald-elf-abi",
+ "bald-elf-types",
+ "bytemuck",
 ]
 
 [[package]]

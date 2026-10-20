@@ -1,0 +1,25 @@
+[package]
+name = "bald-output-compare"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+rayon.workspace = true
+bald-elf-types = { path = "../bald-elf-types" }
+bald-elf-code-fill = { path = "../bald-elf-code-fill" }
+bald-elf-reuse = { path = "../bald-elf-reuse" }
+bald-input-types = { path = "../bald-input-types" }
+bald-layout-placement = { path = "../bald-layout-placement" }
+bald-output-apply = { path = "../bald-output-apply" }
+bald-output-apply-types = { path = "../bald-output-apply-types" }
+bald-output-bytes = { path = "../bald-output-bytes" }
+bald-parallel-write = { path = "../bald-parallel-write" }
+bald-resolve-types = { path = "../bald-resolve-types" }
+
+[dev-dependencies]
+memmap2.workspace = true
+tempfile.workspace = true
+
+[lints]
+workspace = true

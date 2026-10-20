@@ -362,7 +362,7 @@ fn put64<const BE: bool>(out: &mut [u8], at: usize, value: u64) {
 /// Copy and relocate one ascending run of records. `run` begins at output
 /// `.eh_frame` offset `base` and contains every byte of those records.
 /// `BE`: the target is big-endian, and so is every field written here.
-fn write_run<const BE: bool>(
+fn write_run<const BE: bool, const CLEAR_GAPS: bool>(
     context: &FragContext<'_, '_, '_>,
     frags: &[Frag],
     base: usize,
@@ -375,7 +375,22 @@ fn write_run<const BE: bool>(
         osec,
         recording,
     } = *context;
-    let mut written = WrittenRun::default();
+    let mut written = if CLEAR_GAPS {
+        // Every fragment emits at most one FDE and one recorded slot. Bounded
+        // canonical runs need no geometric reallocations while rendering.
+        WrittenRun {
+            fdes: Vec::with_capacity(frags.len()),
+            slots: if recording {
+                Vec::with_capacity(frags.len())
+            } else {
+                Vec::new()
+            },
+        }
+    } else {
+        WrittenRun::default()
+    };
+    let mut previous_end = 0;
+
     // A section's records are consecutive: sort its relocations (rarely
     // needed) once for all of them.
     let mut section_relas: Option<(InputSectionId, Cow<'_, [Rela]>)> = None;
@@ -400,6 +415,9 @@ fn write_run<const BE: bool>(
         let dst_off = (frag.out_off as usize)
             .checked_sub(base)
             .context(".eh_frame record precedes its output run")?;
+        if CLEAR_GAPS && previous_end < dst_off {
+            clear_gap(&mut run[previous_end..dst_off]);
+        }
         let frag_addr = osec.addr + layout.eh.base + frag.out_off;
         run.get_mut(dst_off..dst_off + bytes.len())
             .context(".eh_frame record exceeds its output run")?
@@ -573,12 +591,25 @@ fn write_run<const BE: bool>(
                 ));
             }
         }
+        if CLEAR_GAPS {
+            previous_end = dst_off + bytes.len();
+        }
+    }
+    if CLEAR_GAPS {
+        clear_gap(&mut run[previous_end..]);
     }
     Ok(written)
 }
 
+fn clear_gap(bytes: &mut [u8]) {
+    if bytes.iter().any(|&byte| byte != 0) {
+        bytes.fill(0);
+    }
+}
+
 pub fn write_eh_frame<'link>(
     cache_session: cache::CacheRecorder<'_>,
+    preserve: bool,
     out: &mut [u8],
     files: &[FileRef<'link>],
     layout: EhLayout<'_, 'link>,
@@ -627,6 +658,11 @@ pub fn write_eh_frame<'link>(
             .checked_add(u64::from(frag.len))
             .is_some_and(|end| end <= layout.eh.size)
     });
+    let compare_runs = preserve && disjoint;
+    if preserve && !disjoint {
+        // Irregular plans retain the original whole-region zero + serial writer.
+        eh_out.fill(0);
+    }
     const RUN: usize = 4096;
     let mut runs: Vec<(&[Frag], usize, &mut [u8])> = Vec::new();
     if disjoint && frags.len() > RUN {
@@ -638,11 +674,17 @@ pub fn write_eh_frame<'link>(
                 .last()
                 .map(|frag| frag.out_off as usize + frag.len as usize)
                 .unwrap_or(first);
-            let (_, tail) = std::mem::take(&mut rest).split_at_mut(first - base);
+            let (gap, tail) = std::mem::take(&mut rest).split_at_mut(first - base);
+            if preserve {
+                clear_gap(gap);
+            }
             let (run, tail) = tail.split_at_mut(end - first);
             runs.push((chunk, first, run));
             rest = tail;
             base = end;
+        }
+        if preserve {
+            clear_gap(rest);
         }
     } else {
         runs.push((frags, 0, eh_out));
@@ -655,12 +697,19 @@ pub fn write_eh_frame<'link>(
     };
     let results = runs
         .into_par_iter()
-        .map(|(chunk, base, run)| {
-            if layout.arch.big_endian() {
-                write_run::<true>(&context, chunk, base, run)
-            } else {
-                write_run::<false>(&context, chunk, base, run)
+        .map(|(chunk, base, run)| -> Result<WrittenRun> {
+            let render = |bytes: &mut [u8]| match (layout.arch.big_endian(), compare_runs) {
+                (true, true) => write_run::<true, true>(&context, chunk, base, bytes),
+                (false, true) => write_run::<false, true>(&context, chunk, base, bytes),
+                (true, false) => write_run::<true, false>(&context, chunk, base, bytes),
+                (false, false) => write_run::<false, false>(&context, chunk, base, bytes),
+            };
+            if compare_runs
+                && let Some(written) = bald_output_compare::scratch::materialize(run, render)?
+            {
+                return Ok(written);
             }
+            render(run)
         })
         .collect::<Vec<_>>();
     let mut fde_table: Vec<(u64, u64)> = Vec::with_capacity(layout.eh.fde_count);
@@ -776,5 +825,27 @@ mod tests {
             eh_reloc_kind(Arch::Aarch64, R_AARCH64_ABS32),
             Some(EhReloc::Abs32)
         ));
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod gap_tests {
+    #[test]
+    fn zero_holes_remain_clean_and_corrupted_holes_are_repaired() {
+        use std::io::Write;
+        use std::time::{Duration, UNIX_EPOCH};
+        let mut file = tempfile::tempfile().unwrap();
+        file.write_all(&[0; 8193]).unwrap();
+        file.sync_all().unwrap();
+        // SAFETY: the exclusively owned backing file stays mapped and is never resized.
+        let mut map = unsafe { memmap2::MmapMut::map_mut(&file).unwrap() };
+        let old = UNIX_EPOCH + Duration::from_secs(1_000_000_000);
+        file.set_times(std::fs::FileTimes::new().set_modified(old))
+            .unwrap();
+        super::clear_gap(&mut map);
+        assert_eq!(file.metadata().unwrap().modified().unwrap(), old);
+        map[4095..4098].fill(0xa5);
+        super::clear_gap(&mut map[4096..4098]);
+        assert_eq!(&map[4095..4099], &[0xa5, 0, 0, 0]);
     }
 }

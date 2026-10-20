@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-output-compare-policy = { path = "../bald-output-compare-policy" }
 anyhow.workspace = true
 bald-output-io = { path = "../bald-output-io" }
 bald-output-populate = { path = "../bald-output-populate" }

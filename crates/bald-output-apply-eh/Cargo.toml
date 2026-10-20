@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-output-compare = { path = "../bald-output-compare" }
 bald-binary-write = { path = "../bald-binary-write" }
 bald-elf-ppc64-abi = { path = "../bald-elf-ppc64-abi" }
 bald-elf-m68k = { path = "../bald-elf-m68k" }
@@ -35,3 +36,7 @@ bald-resolve-types = { path = "../bald-resolve-types" }
 
 [lints]
 workspace = true
+
+[dev-dependencies]
+memmap2.workspace = true
+tempfile.workspace = true

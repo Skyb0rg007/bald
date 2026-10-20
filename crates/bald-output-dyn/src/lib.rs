@@ -19,6 +19,7 @@ use bald_resolve_types::Resolution;
 
 #[derive(Clone, Copy)]
 pub struct DynamicLayout<'a, 'link> {
+    pub compare_reused: bool,
     pub common_sec: Option<OutputSectionId>,
     pub eh_sec: Option<OutputSectionId>,
     pub arch: Arch,
@@ -128,6 +129,7 @@ pub fn write_dynamic<'link>(
         },
     )?;
     let relocation_layout = relocs::RelocationLayout {
+        compare_reused: layout.compare_reused,
         arch: layout.arch,
         outsecs: layout.outsecs,
         placements: layout.placements,

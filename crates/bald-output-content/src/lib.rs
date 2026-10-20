@@ -202,6 +202,7 @@ pub struct CopyPlan<'a> {
 
 #[derive(Clone, Copy)]
 pub struct CopyMode {
+    pub compare_reused: bool,
     pub reused: bool,
     pub prepared_covers_output: bool,
     pub retained_merge_bytes: u64,

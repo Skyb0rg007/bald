@@ -157,3 +157,21 @@ impl ValidatedMergeOutput {
         offset as usize
     }
 }
+
+/// Whether independent retained merge fragments can overlap input copying.
+pub fn overlap_retained(
+    groups: &[bald_layout_merge_types::MergeWriteGroup<'_>],
+    reused: bool,
+    prepared: bool,
+    retained_bytes: u64,
+    output_len: usize,
+) -> bool {
+    let writes = groups.iter().map(|group| group.writes().len()).sum();
+    bald_output_policy::output::PRODUCTION.overlap_merge(
+        reused,
+        prepared,
+        retained_bytes,
+        output_len,
+        writes,
+    )
+}
