@@ -1,10 +1,12 @@
 //! How a long option is spelled: GNU ld and lld take one dash or two.
 
+include!(concat!(env!("OUT_DIR"), "/long_options.rs"));
+
 /// GNU and lld both accept a long option with one dash or two; bald's arms
 /// each spell it one way. This maps the other spelling onto the arm's, value
 /// and all. A name in the wrong table turns a working option into "unknown
 /// flag".
-pub fn canonical_option(arg: &str) -> Option<String> {
+pub fn canonical_option(arg: &str, lld: bool) -> Option<String> {
     /// Arms spelled with ONE dash: fold `--x` down to `-x`.
     const TO_SINGLE: &[&str] = &[
         "assert",
@@ -296,7 +298,13 @@ pub fn canonical_option(arg: &str) -> Option<String> {
     }
     let rest = arg.strip_prefix('-')?;
     let name = rest.split('=').next().unwrap_or(rest);
-    (TO_DOUBLE.contains(&name) || GNU_LONG.contains(&name)).then(|| format!("--{rest}"))
+    (TO_DOUBLE.contains(&name)
+        || GNU_LONG.contains(&name)
+        || parsed_long_option(name)
+            && (lld || !short_with_one_dash(name))
+            && !TO_SINGLE.contains(&name)
+            && (lld || !matches!(name, "undefined" | "demangle")))
+    .then(|| format!("--{rest}"))
 }
 
 /// Whether `-name=value` (`one_dash`) or `--name=value` is an option whose
@@ -372,11 +380,16 @@ pub fn demangle_option(arg: &str) -> Option<bool> {
 pub struct JoinedValues<'a, 'arg, I> {
     rest: &'a mut I,
     value: Option<&'arg str>,
+    lld: bool,
 }
 
 impl<'a, 'arg, I: Iterator<Item = &'arg str>> JoinedValues<'a, 'arg, I> {
-    pub fn new(rest: &'a mut I) -> Self {
-        Self { rest, value: None }
+    pub fn new(rest: &'a mut I, lld: bool) -> Self {
+        Self {
+            rest,
+            value: None,
+            lld,
+        }
     }
 
     /// The option part of a joined `--name=value`, queueing the value as
@@ -386,7 +399,7 @@ impl<'a, 'arg, I: Iterator<Item = &'arg str>> JoinedValues<'a, 'arg, I> {
         let Some((name, value)) = arg[dashes.min(arg.len())..].split_once('=') else {
             return arg;
         };
-        if !splits_joined_value(name, dashes == 1) {
+        if !splits_joined_value(name, dashes == 1 && !self.lld) {
             return arg;
         }
         self.value = Some(value);

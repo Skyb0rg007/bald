@@ -172,8 +172,12 @@ pub(crate) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         Some((name, value)) if name.starts_with("--") => (name, Some(value)),
         _ => (arg, None),
     };
-    if let Some((_, why)) = UNSUPPORTED.iter().find(|(option, _)| *option == name) {
-        bail!("option {name} is not supported by bald: {why}");
+    if state.macho.ld64_syntax
+        && let Some((option, why)) = UNSUPPORTED
+            .iter()
+            .find(|(option, _)| option.trim_start_matches('-') == name.trim_start_matches('-'))
+    {
+        bail!("option {option} is not supported by bald: {why}");
     }
     // In a GNU command line these are `-l` libraries.
     if matches!(arg, "-ld_classic" | "-ld_new") && !state.macho.ld64_syntax {

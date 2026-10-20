@@ -113,7 +113,9 @@ fn other<'arg>(arg: &'arg str, state: &mut ParseState<'arg>, flags: &mut Flags) 
         state.pe.exports.push(value.to_string());
         return Ok(true);
     }
-    if let Some(value) = strip_prefix_ignore_case(arg, "/def:") {
+    if let Some(value) =
+        strip_prefix_ignore_case(arg, "/def:").or_else(|| strip_prefix_ignore_case(arg, "-def:"))
+    {
         if value.is_empty() {
             bail!("/DEF: requires a module-definition path");
         }
