@@ -19,6 +19,15 @@ pub(super) struct Owner {
     pub declarations: Vec<Declaration>,
 }
 impl Owner {
+    pub fn sections(&self) -> std::collections::BTreeSet<u128> {
+        self.declarations
+            .iter()
+            .filter_map(|row| match row.candidate.source {
+                Source::Section { section, .. } => Some(section),
+                _ => None,
+            })
+            .collect()
+    }
     pub fn parse(object: &CoffObject<'_>, owner: u32, rank: u64) -> Option<Self> {
         let mut fixed = Key::default();
         fixed.bytes(b"pe-fixed-public-weak-owner-v1");
@@ -44,27 +53,44 @@ impl Owner {
                 continue;
             };
             let target = object.symbols.get(alias.target.index())?;
-            // This first consumer qualifies ABS defaults; other source forms
-            // retain the full resolver until their placement proofs exist.
-            if target.section_number != IMAGE_SYM_ABSOLUTE {
+            let source = if target.section_number == IMAGE_SYM_ABSOLUTE {
+                Source::Absolute(target.value)
+            } else if target.section_number > 0 && target.storage_class != IMAGE_SYM_CLASS_EXTERNAL
+            {
+                let si = target.section_number as usize - 1;
+                if object.sections.get(si)?.characteristics & bald_coff_types::IMAGE_SCN_LNK_COMDAT
+                    != 0
+                {
+                    return None;
+                }
+                let roles = vec![None; object.sections.len()];
+                let keys = bald_pe_incr_model::keys::section_keys(object, &roles);
+                Source::Section {
+                    section: name_key(keys.get(si)?),
+                    offset: target.value,
+                }
+            } else {
                 return None;
-            }
+            };
             let candidate = Candidate {
                 owner,
                 symbol: u32::try_from(i).ok()?,
                 target: alias.target.get(),
                 fallback: name_key(alias.fallback),
                 public: target.storage_class == IMAGE_SYM_CLASS_EXTERNAL,
-                source: Source::Absolute(target.value),
+                source,
             };
             let mut frozen = candidate;
             frozen.symbol = 0;
             frozen.target = 0;
-            frozen.source = Source::Absolute(if candidate.public {
-                u32::from(target.value != 0)
-            } else {
-                0
-            });
+            frozen.source = match source {
+                Source::Section { section, .. } => Source::Section { section, offset: 0 },
+                _ => Source::Absolute(if candidate.public {
+                    u32::from(target.value != 0)
+                } else {
+                    0
+                }),
+            };
             fixed.word(u64::from(symbol.sym_type));
             fixed.word(symbol.section_number as u64);
             fixed.word(u64::from(symbol.value));
@@ -92,7 +118,7 @@ impl Owner {
         })
     }
     pub fn encode(&self) -> Vec<u8> {
-        let mut bytes = b"PWEAKO04".to_vec();
+        let mut bytes = b"PWEAKO05".to_vec();
         bytes.extend_from_slice(&self.digest);
         bytes.extend_from_slice(&self.fixed);
         bytes.extend_from_slice(&self.rank.to_le_bytes());
@@ -110,7 +136,7 @@ impl Owner {
         bytes
     }
     pub fn decode(bytes: &[u8]) -> Option<Self> {
-        let mut c = Cursor::new(bytes.strip_prefix(b"PWEAKO04")?);
+        let mut c = Cursor::new(bytes.strip_prefix(b"PWEAKO05")?);
         let digest = c.array::<16>()?;
         let fixed = c.array::<16>()?;
         let rank = c.word()?;

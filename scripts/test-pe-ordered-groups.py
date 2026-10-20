@@ -52,6 +52,15 @@ class OrderedGroups(unittest.TestCase):
     def test_merged_callbacks_use_the_existing_rdata_reserve(self):
         self.exercise('callbacks', steps=24, merge=True)
 
+    def test_renamed_tls_output_can_change_initialized_content(self):
+        self.exercise('bss-template', merge='tls')
+
+    def test_renamed_bss_callbacks_gain_initialized_file_backing(self):
+        self.exercise('bss-callbacks', merge='crt')
+
+    def test_renamed_callbacks_keep_pdb_section_headers_current(self):
+        self.exercise('bss-callbacks', merge='crt', artifact='pdb')
+
     def test_zero_fill_tls_contributions_grow_and_become_initialized(self):
         self.exercise('bss')
 
@@ -154,7 +163,7 @@ class OrderedGroups(unittest.TestCase):
                 asm('fixed',f'.text\n.globl {pre}entry\n{pre}entry:{code}\n.data\n.globl {pre}observed,{pre}tls_index\n{pre}observed:.long 0\n{pre}tls_index:.long 0\n.section .rdata$offsets,"dr"\noffsets:.secrel32 {pre}foo\n.secrel32 {pre}bar\n.section .tls$AAA,"dw"\n.p2align 4\n.globl {pre}tls_start\n{pre}tls_start:\n.section .tls$ZZZ,"dw"\n.globl {pre}tls_end\n{pre}tls_end:\n.section .CRT$XLA,"dr"\n.p2align {2 if x86 else 3}\ncallbacks:{word} 0\n.section .CRT$XLZ,"dr"\n{word} 0\n.section .rdata$tls,"dr"\n.p2align {2 if x86 else 3}\n.globl {pre}_tls_used\n{pre}_tls_used:{word} {pre}tls_start,{pre}tls_end,{pre}tls_index,callbacks+{width}\n.long 0,0\n')
                 asm('peer',callback('callback_b',2)+f'.section .tls$N,"dw"\n.p2align 2\n.globl {pre}bar\n{pre}bar:.long 40\n.section .CRT$XLD,"dr"\n.p2align {2 if x86 else 3}\n{word} {pre}callback_b\n')
                 flags=['--no-fork','--threads=1','--stats','/incremental','/nodefaultlib','/entry:entry','/subsystem:console','/safeseh:no','/opt:noref','fixed.obj','edit.obj','peer.obj']
-                if merge:flags+=['/merge:.CRT=.rdata']
+                if merge:flags+=['/merge:.tls=.renamed' if merge=='tls' else '/merge:.CRT=.renamed' if merge=='crt' else '/merge:.CRT=.rdata']
                 if artifact=='pdb':flags+=['/debug:full','/pdb:out.pdb','/pdbaltpath:out.pdb']
                 if archive:
                     run(['llvm-ar','rcs','peer.lib','peer.obj'])

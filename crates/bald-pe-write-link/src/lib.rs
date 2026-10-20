@@ -558,6 +558,16 @@ fn link_output<'a>(
     } else {
         None
     };
+    // A section-backed private weak source gained native admission above.
+    // If its election/placement forest cannot publish, retain the previous
+    // full-link behavior rather than introducing an unproved legacy snapshot.
+    let recorded = recorded.filter(|(_, state, _)| {
+        state.is_some()
+            || prepared.local_weak.iter().all(|alias| {
+                objects[alias.object].symbols[alias.target.index()].section_number
+                    == bald_coff_types::IMAGE_SYM_ABSOLUTE
+            })
+    });
     let incremental = recorded.map(|(archives, state, digests)| {
         let fallback =
             bald_pe_incr_record::fallback::inputs(objects, &prepared, opts, state.is_some());

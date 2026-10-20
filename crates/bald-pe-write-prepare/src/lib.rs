@@ -90,8 +90,12 @@ impl Prepared<'_> {
     ) -> bool {
         opts.incremental
         && opts.incremental_record
-        // Local ABS defaults can publish an exact owner/election forest.
-        && self.local_weak.iter().all(|a| objects[a.object].symbols[a.target.index()].section_number == bald_coff_types::IMAGE_SYM_ABSOLUTE)
+        // Private ABS and section defaults publish an exact owner/election
+        // forest. The recorder still requires that forest before saving state.
+        && self.local_weak.iter().all(|a| {
+            let section = objects[a.object].symbols[a.target.index()].section_number;
+            section == bald_coff_types::IMAGE_SYM_ABSOLUTE || section > 0
+        })
         && !opts.icf.enabled()
         && !opts.fixed
         && !(opts.call_graph_profile_sort

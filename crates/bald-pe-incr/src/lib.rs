@@ -223,6 +223,7 @@ fn once<D: AsRef<[u8]>>(
         .filter(|(index, _)| state.objects[*index].detail.is_none())
         .map(|(index, _)| state.objects[*index].name.clone())
         .collect();
+    weak::seed_cold(&mut state, &objects, source.cache)?;
     bald_pe_incr_root_patch::private::prepare(&mut state, &objects)?;
     let mut cold_given_up = Vec::new();
     // Names the patch's objects stop defining, which nothing else used.

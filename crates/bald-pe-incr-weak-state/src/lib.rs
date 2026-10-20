@@ -15,11 +15,12 @@ struct Roots {
     count: usize,
     users: Id,
     user_owners: Id,
+    placements: Id,
 }
 impl Roots {
     fn open(session: &Session, root: Id) -> Option<Self> {
         let tree = Tree::new(session, root)?;
-        if tree.get(5)??.as_ref() != b"PWEAKF04" {
+        if tree.get(5)??.as_ref() != b"PWEAKF05" {
             return None;
         }
         let get = |key| tree.get(key)??.as_ref().try_into().ok();
@@ -37,6 +38,7 @@ impl Roots {
             count,
             users: get(6)?,
             user_owners: get(7)?,
+            placements: get(8)?,
         })
     }
 }

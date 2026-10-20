@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-pe-incr-weak-placement = { path = "../bald-pe-incr-weak-placement" }
 bald-pe-incr-weak-users = { path = "../bald-pe-incr-weak-users" }
 bald-pe-incr-selection = { path = "../bald-pe-incr-selection" }
 bald-pe-incr-root-patch = { path = "../bald-pe-incr-root-patch" }

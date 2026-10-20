@@ -20,8 +20,59 @@ pub struct Prepared {
     session: Arc<Session>,
     root: Id,
     roots: Roots,
-    owners: Vec<(u128, Vec<u8>)>,
+    owners: Vec<(u128, Vec<u8>, BTreeSet<u128>)>,
     groups: BTreeMap<u128, Updated>,
+}
+/// Cold range reconstruction must not mistake an elected private alias for
+/// a public definition that its declaration owner has stopped defining.
+pub fn seed_cold(
+    state: &mut State<'_>,
+    objects: &[(usize, CoffObject<'_>)],
+    cache: CacheRead<'_>,
+) -> Result<(), String> {
+    if state.binding_root == [0; 16]
+        || !objects
+            .iter()
+            .any(|(oi, _)| state.objects[*oi].detail.is_none() && state.objects[*oi].private_weak)
+    {
+        return Ok(());
+    }
+    let session = Session::open_proven(cache, "pe").ok_or("cold weak session is unavailable")?;
+    let roots =
+        Roots::open(&session, state.binding_root).ok_or("cold weak directory is unavailable")?;
+    let owners = Tree::new(&session, roots.owners).ok_or("cold weak owners are unavailable")?;
+    let groups = Tree::new(&session, roots.groups).ok_or("cold weak groups are unavailable")?;
+    for (oi, _) in objects {
+        if state.objects[*oi].detail.is_some() || !state.objects[*oi].private_weak {
+            continue;
+        }
+        let bytes = owners
+            .get(*oi as u128)
+            .flatten()
+            .ok_or("cold weak owner is absent")?;
+        let owner = Owner::decode(&bytes).ok_or("cold weak owner is invalid")?;
+        if owner.digest != state.objects[*oi].digest {
+            return Err("cold weak owner is stale".into());
+        }
+        for declaration in owner.declarations {
+            if !matches!(declaration.candidate.source, Source::Section { .. }) {
+                continue;
+            }
+            let bytes = groups
+                .get(declaration.key)
+                .flatten()
+                .ok_or("cold weak group is absent")?;
+            let group = GroupInfo::decode(&bytes).ok_or("cold weak group is invalid")?;
+            if group.strong {
+                continue;
+            }
+            let value = state
+                .resolve_key(declaration.key)
+                .ok_or("cold weak binding is absent")?;
+            state.add_weak(declaration.key, value);
+        }
+    }
+    Ok(())
 }
 #[inline]
 pub fn selection(
@@ -52,6 +103,7 @@ pub fn finish(
     let changed = plan.apply(
         state,
         objects,
+        layouts,
         layouts
             .iter()
             .flat_map(|l| {
@@ -164,7 +216,7 @@ fn prepare_present(
                 current.candidate,
             ));
         }
-        owners.push((*oi as u128, next.encode()));
+        owners.push((*oi as u128, next.encode(), next.sections()));
     }
     let mut groups = BTreeMap::new();
     for (key, changes) in declarations {
@@ -243,8 +295,30 @@ impl Prepared {
         mut self,
         state: &mut State<'_>,
         objects: &[(usize, CoffObject<'_>)],
+        layouts: &[bald_pe_incr_place::place::Layout],
         changed: impl Iterator<Item = u128>,
     ) -> Result<Vec<u128>, String> {
+        let mut placements = Tree::new(&self.session, self.roots.placements)
+            .ok_or("weak placement directory is absent")?;
+        for (((oi, object), layout), (owner, _, sections)) in
+            objects.iter().zip(layouts).zip(&self.owners)
+        {
+            if *owner != *oi as u128 {
+                return Err("weak placement owner mismatch".into());
+            }
+            if sections.is_empty() {
+                continue;
+            }
+            bald_pe_incr_weak_placement::update(
+                &mut placements,
+                state,
+                *oi,
+                object,
+                layout,
+                sections,
+            )
+            .ok_or("weak private placement update is unproved")?;
+        }
         let mut active = Tree::new(&self.session, self.roots.active)
             .ok_or("active weak dependency directory is absent")?;
         let mut groups =
@@ -353,6 +427,15 @@ impl Prepared {
             } else {
                 match candidate.source {
                     Source::Absolute(value) => Resolved::Absolute(u64::from(value)),
+                    Source::Section { section, offset } => bald_pe_incr_weak_placement::resolve(
+                        &placements,
+                        state,
+                        objects,
+                        candidate.owner,
+                        section,
+                        offset,
+                    )
+                    .ok_or("weak selected private section is unproved")?,
                     _ => return Err("weak fallback placement is unproved".into()),
                 }
             };
@@ -384,7 +467,7 @@ impl Prepared {
                 .set(key, Some(&frontier.root()))
                 .ok_or("weak dependency publication failed")?;
         }
-        for (key, bytes) in self.owners.drain(..) {
+        for (key, bytes, _) in self.owners.drain(..) {
             owners
                 .set(key, Some(&bytes))
                 .ok_or("weak owner publication failed")?;
@@ -402,6 +485,7 @@ impl Prepared {
             (2, active.root()),
             (6, users),
             (7, user_owners),
+            (8, placements.root()),
         ] {
             root.set(key, Some(&id))
                 .ok_or("weak root publication failed")?;

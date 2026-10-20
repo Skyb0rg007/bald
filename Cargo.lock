@@ -8905,6 +8905,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-pe-incr-weak-placement"
+version = "0.1.0"
+dependencies = [
+ "bald-cache-codec",
+ "bald-coff",
+ "bald-pe-incr-model",
+ "bald-pe-incr-place",
+ "bald-pe-incr-record-types",
+ "bald-pe-incr-state",
+ "bald-pe-write-plan",
+ "bald-relink-state-map",
+]
+
+[[package]]
 name = "bald-pe-incr-weak-state"
 version = "0.1.0"
 dependencies = [
@@ -8921,6 +8935,7 @@ dependencies = [
  "bald-pe-incr-source-state",
  "bald-pe-incr-state",
  "bald-pe-incr-weak-frontier",
+ "bald-pe-incr-weak-placement",
  "bald-pe-incr-weak-users",
  "bald-pe-weak",
  "bald-pe-write-plan",

@@ -153,7 +153,10 @@ class GuardBindings(unittest.TestCase):
                     fresh = run([CONTROL, *flags, '/out:scratch/control.exe'], True)
                     diagnostic = lambda log:[s.split('warning:',1)[1] for s in log.splitlines() if 'warning:' in s and 'load_config_used' in s]
                     self.assertEqual(diagnostic(log), diagnostic(fresh))
-                    wanted = {prefix+'entry', *[prefix+f'target_{i}' for i in selected], *([fn] if shared else [])} if instrumented else {prefix+'entry',fn}
+                    # i386 REL32 calls do not take a function's address, as
+                    # the current full linker and independent LLD oracle agree.
+                    wanted = ({prefix+'entry', *[prefix+f'target_{i}' for i in selected], *([fn] if shared else [])}
+                              if instrumented else {prefix+'entry', *([] if x86 else [fn])})
                     iat_live = imports and not hints_only and instrumented and (step > 0 if shared_iat else step%2)
                     for path in [d/'out.exe', d/'scratch/control.exe']:
                         image = pe.parse(path.read_bytes()); syms = symbols(path)

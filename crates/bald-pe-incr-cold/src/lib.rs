@@ -189,6 +189,9 @@ pub fn detail(state: &State, oi: usize, object: &CoffObject<'_>) -> Result<Cold,
     }
     let mut gone = Vec::new();
     for (key, resolved) in state.names.iter() {
+        if state.weak_binding(key) {
+            continue;
+        }
         if state.roots.as_ref().is_some_and(|roots| {
             !roots.suppressed(key)
                 && roots

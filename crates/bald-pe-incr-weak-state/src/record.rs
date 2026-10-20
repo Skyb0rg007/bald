@@ -54,6 +54,7 @@ pub fn record(inputs: &Inputs<'_, '_>, states: &[ObjectState]) -> Option<Proofs>
     let session = inputs.options.replan.as_deref()?;
     let mut groups = BTreeMap::<u128, Vec<_>>::new();
     let mut owners = Vec::new();
+    let mut placements = Vec::new();
     let mut spellings = BTreeMap::new();
     let mut public = BTreeMap::new();
     let mut absolutes = FxHashSet::default();
@@ -73,6 +74,13 @@ pub fn record(inputs: &Inputs<'_, '_>, states: &[ObjectState]) -> Option<Proofs>
                     .symbol_name(&object.symbols[row.candidate.symbol as usize])
                     .to_vec(),
             );
+        }
+        let sections = owner.sections();
+        if !sections.is_empty() {
+            placements.push((
+                oi as u128,
+                bald_pe_incr_weak_placement::cold(inputs, owner.digest, &sections, oi)?,
+            ));
         }
         owners.push((oi as u128, owner.encode()));
         for symbol in &object.symbols {
@@ -166,7 +174,8 @@ pub fn record(inputs: &Inputs<'_, '_>, states: &[ObjectState]) -> Option<Proofs>
             (4, count),
             (6, users.to_vec()),
             (7, user_owners.to_vec()),
-            (5, b"PWEAKF04".to_vec()),
+            (5, b"PWEAKF05".to_vec()),
+            (8, initial(session, placements)?.to_vec()),
         ],
     )?;
     Some(Proofs {
