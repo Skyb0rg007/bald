@@ -31,6 +31,34 @@ pub fn comdat_leaders<'a>(object: &'a CoffObject<'a>) -> Vec<(usize, &'a [u8])> 
     leaders
 }
 
+/// `/ORDER` names that lead no COMDAT section, which lld-link warns about.
+pub fn missing_order_symbols<'a>(
+    objects: &[CoffObject<'_>],
+    order: &'a [String],
+    i386: bool,
+    mingw: bool,
+) -> Vec<&'a str> {
+    if order.is_empty() {
+        return Vec::new();
+    }
+    let leaders: rustc_hash::FxHashSet<&[u8]> = objects
+        .iter()
+        .flat_map(comdat_leaders)
+        .map(|(_, name)| name)
+        .collect();
+    order
+        .iter()
+        .filter(|name| {
+            if i386 && !bald_pe_write_types::lld_decorated(name.as_bytes(), mingw) {
+                !leaders.contains(format!("_{name}").as_bytes())
+            } else {
+                !leaders.contains(name.as_bytes())
+            }
+        })
+        .map(String::as_str)
+        .collect()
+}
+
 /// Within each run of one output section and one input section name, put
 /// the listed leaders first, in list order; the rest keep their order.
 pub(super) fn apply(

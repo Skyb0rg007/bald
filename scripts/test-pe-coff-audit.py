@@ -86,6 +86,25 @@ class Linking(unittest.TestCase):
                             '/out:' + str(output), *flags, *objects], success)
         return (Image(output), result) if success else result
 
+    def test_order_diagnostics_use_the_same_i386_names_as_layout(self):
+        for arch in ('i686', 'x86_64'):
+            prefix = '_' if arch == 'i686' else ''
+            names = [prefix + 'foo', prefix + 'bar', '@fast@4', '?cpp@@YAXXZ', 'vec@@4']
+            source = ''.join(f'.section .text,"xr",discard,"{name}"\n'
+                             f'.globl "{name}"\n"{name}":mov ${i + 10},%eax\nret\n'
+                             for i, name in enumerate(names))
+            obj = self.entry(arch, source)
+            order = self.directory / 'order.txt'
+            order.write_text('bar\nfoo\n@fast@4\n?cpp@@YAXXZ\nvec@@4\nabsent\n')
+            for mingw in (False, True):
+                for binary in (BINARY, reference_lld('lld-link')):
+                    flags = ['/lldmingw'] if mingw else []
+                    image, result = self.link('ordered', [obj], '/opt:noref,noicf', '/order:@' + str(order),
+                                              *flags, binary=binary)
+                    self.assertEqual(image.section(b'.text')[:6], b'\xb8\x0b\0\0\0\xc3')
+                    self.assertEqual(result.stderr.lower().count('lnk4037'), 1, result.stderr)
+                    self.assertIn('absent', result.stderr)
+
     def test_i386_pdata_is_not_an_x64_exception_table(self):
         for payload in (b'\x55' * 4, struct.pack('<6I', 9, 1, 2, 3, 4, 5)):
             size = len(payload)

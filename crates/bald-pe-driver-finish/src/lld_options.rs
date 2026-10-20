@@ -143,23 +143,6 @@ pub fn dll_characteristics(pe_args: &PeArgs, dll: bool) -> u16 {
     bits
 }
 
-/// `/ORDER` names that lead no COMDAT section, which lld-link warns about.
-pub fn missing_order_symbols<'a>(objects: &[CoffObject<'_>], order: &'a [String]) -> Vec<&'a str> {
-    if order.is_empty() {
-        return Vec::new();
-    }
-    let leaders: rustc_hash::FxHashSet<&[u8]> = objects
-        .iter()
-        .flat_map(bald_pe_section_order::order_file::comdat_leaders)
-        .map(|(_, name)| name)
-        .collect();
-    order
-        .iter()
-        .filter(|name| !leaders.contains(name.as_bytes()))
-        .map(String::as_str)
-        .collect()
-}
-
 /// `/LINKREPROFULLPATHRSP`: each input by absolute path, quoted, one a line.
 pub fn full_path_rsp(paths: &[std::path::PathBuf]) -> Vec<u8> {
     let mut out = String::new();
