@@ -163,6 +163,7 @@ pub fn relocate(
         placements: &mini.placements,
         objects: &mini.objects,
         object_names: &mini.object_names,
+        names: &mini.names,
         imports: &mini.import_ordinal,
         text_segment_index,
         data_segments: &data_segments,

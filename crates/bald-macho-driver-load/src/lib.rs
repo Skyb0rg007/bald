@@ -291,7 +291,13 @@ fn add_loaded_input<'link>(state: &mut LoadedState<'link>, input: LoadedInput<'l
             state.dylibs.push((path, kind, weak, data));
         }
         LoadedInput::Bitcode(name, data) => state.bitcode.push(NativeInput::named(data, name)),
-        LoadedInput::ArchiveBitcode(members, bitcode, whole) => {
+        LoadedInput::ArchiveBitcode {
+            forced,
+            members,
+            bitcode,
+            whole,
+        } => {
+            state.objects.extend(forced);
             state
                 .archive_members
                 .extend(members.into_iter().map(ArchiveMember::Parsed));

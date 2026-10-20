@@ -7,7 +7,7 @@ use bald_macho_dyld::{Bind, Rebase, WeakBind};
 use bald_macho_ids::{AtomId, DylibOrdinal, InputSymbolId, ObjectId, OutputSegmentId, SymbolId};
 use bald_macho_input::{MachoObject, MachoSection};
 use bald_macho_loh::import_ord;
-use bald_macho_names::{NameId, ObjectNames};
+use bald_macho_names::{NameId, NameTable, ObjectNames};
 use bald_macho_types::{
     ARM64_RELOC_AUTHENTICATED_POINTER, ARM64_RELOC_SUBTRACTOR, ARM64_RELOC_UNSIGNED,
     CPU_TYPE_X86_64, LC_UUID, RelocationInfo, S_THREAD_LOCAL_VARIABLES, X86_64_RELOC_SUBTRACTOR,
@@ -292,6 +292,7 @@ pub struct DirectBindInputs<'a> {
     pub placements: &'a MachoPlacements,
     pub objects: &'a [MachoObject<'a>],
     pub object_names: &'a ObjectNames,
+    pub names: &'a NameTable<'a>,
     pub imports: &'a FxHashMap<NameId, DylibOrdinal>,
     pub text_segment_index: OutputSegmentId,
     pub data_segments: &'a [SegOut],
@@ -314,6 +315,7 @@ pub fn collect_direct_binds(input: &DirectBindInputs<'_>) -> Result<Vec<NamedBin
         placements,
         objects,
         object_names,
+        names,
         imports,
         text_segment_index: text_seg_idx,
         data_segments: data_segs,
@@ -366,7 +368,9 @@ pub fn collect_direct_binds(input: &DirectBindInputs<'_>) -> Result<Vec<NamedBin
                                 seg,
                                 seg_off: field_addr - seg_base,
                                 dylib_ordinal: ord,
-                                name: obj.sym_name(&obj.symbols[symbol_id.index()]).to_vec(),
+                                // ObjectNames canonicalizes N_INDR and -alias
+                                // imports; the input nlist still has the alias.
+                                name: names[name].to_vec(),
                                 addend,
                                 weak: weak.contains(&name),
                                 auth: auth_and_addend.map(|(auth, _)| auth),

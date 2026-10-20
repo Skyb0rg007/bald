@@ -14,6 +14,9 @@ pub struct MachoArgs {
     pub static_executable: bool,
     pub objc_load: bool,
     pub undefined_dynamic: bool,
+    /// `suppress` and `warning` require a flat namespace; the last
+    /// `-undefined` option decides, independently of namespace order.
+    pub undefined_flat_only: Option<&'static str>,
     pub flat_namespace: bool,
     pub compatibility_version: Option<u32>,
     pub current_version: Option<u32>,
@@ -185,6 +188,7 @@ impl Default for MachoArgs {
             static_executable: false,
             objc_load: false,
             undefined_dynamic: false,
+            undefined_flat_only: None,
             flat_namespace: false,
             compatibility_version: None,
             current_version: None,

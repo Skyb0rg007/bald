@@ -119,6 +119,14 @@ pub fn find_lib(
     search: &Search<'_>,
 ) -> Option<PathBuf> {
     let dirs = search.dirs(lib_dirs, ["usr/lib", "usr/local/lib"]);
+    // ld64's -lcrt1.o names an object verbatim, without a lib prefix or
+    // library suffix. It follows directory order in either search mode.
+    if name.ends_with(".o") {
+        return dirs
+            .iter()
+            .map(|dir| dir.join(name))
+            .find(|path| search.probe(input_context, path));
+    }
     let passes: &[&[&str]] = if search.dylibs_first {
         &[&["tbd", "dylib", "so"], &["a"]]
     } else {

@@ -189,11 +189,12 @@ pub enum LoadedInput<'link> {
     ),
     /// A bitcode input, with its path.
     Bitcode(String, &'link [u8]),
-    ArchiveBitcode(
-        Vec<macho_input::MachoObject<'link>>,
-        Vec<(String, &'link [u8])>,
-        bool,
-    ),
+    ArchiveBitcode {
+        forced: Vec<macho_input::MachoObject<'link>>,
+        members: Vec<macho_input::MachoObject<'link>>,
+        bitcode: Vec<(String, &'link [u8])>,
+        whole: bool,
+    },
 }
 
 #[derive(Default)]

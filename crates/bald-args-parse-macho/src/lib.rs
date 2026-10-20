@@ -135,14 +135,10 @@ pub fn handle<'arg, I: Iterator<Item = &'arg str>>(
         "-warn_unused_dylibs" => state.macho.warn_unused_dylibs = true,
         "-no_warn_unused_dylibs" => state.macho.warn_unused_dylibs = false,
         "-print_statistics" => state.common.stats = true,
-        // Two-level namespace is what bald already emits (MH_TWOLEVEL).
-        "-twolevel_namespace" => {}
-        // A flat namespace means dyld resolves by name across all images,
-        // so undefined names get the `-undefined dynamic_lookup` treatment.
-        "-flat_namespace" => {
-            state.macho.flat_namespace = true;
-            state.macho.undefined_dynamic = true;
-        }
+        // Namespace and undefined-symbol treatment are independent. The
+        // last namespace option wins without changing the error policy.
+        "-twolevel_namespace" => state.macho.flat_namespace = false,
+        "-flat_namespace" => state.macho.flat_namespace = true,
         // What to do with a symbol no input defines and no dylib exports.
         //   error          the default: fail the link
         //   dynamic_lookup bind it at RUNTIME by flat lookup — how every
@@ -151,8 +147,22 @@ pub fn handle<'arg, I: Iterator<Item = &'arg str>>(
         //   suppress/warning  ld64 accepts these only with -flat_namespace,
         //                  and both mean "do not fail"; same treatment
         "-undefined" | "--undefined-treatment" => match next(arg)? {
-            "error" => state.macho.undefined_dynamic = false,
-            "dynamic_lookup" | "suppress" | "warning" => state.macho.undefined_dynamic = true,
+            "error" => {
+                state.macho.undefined_dynamic = false;
+                state.macho.undefined_flat_only = None;
+            }
+            "dynamic_lookup" => {
+                state.macho.undefined_dynamic = true;
+                state.macho.undefined_flat_only = None;
+            }
+            treatment @ ("suppress" | "warning") => {
+                state.macho.undefined_dynamic = true;
+                state.macho.undefined_flat_only = Some(if treatment == "suppress" {
+                    "suppress"
+                } else {
+                    "warning"
+                });
+            }
             other => bail!("unknown -undefined treatment: {other}"),
         },
         // Dylib versions, recorded in LC_ID_DYLIB. The clang driver passes

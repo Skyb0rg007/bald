@@ -7,6 +7,17 @@ use bald_args_macho::MachoArgs;
 use bald_macho_core::{Arch, DylibUse, OutputKind};
 use std::path::{Path, PathBuf};
 
+/// Check after parsing every option: either namespace spelling may follow
+/// `-undefined`, and a later treatment replaces an earlier one.
+pub fn validate_namespace(args: &MachoArgs) -> Result<()> {
+    if !args.flat_namespace
+        && let Some(treatment) = args.undefined_flat_only
+    {
+        bail!("'-undefined {treatment}' only valid with '-flat_namespace'");
+    }
+    Ok(())
+}
+
 /// `-rpath`s, each once: dyld rejects an image that repeats one. lld drops
 /// the repeats and, unless `--no-warn-duplicate-rpath`, says so.
 pub fn rpaths(diagnostics: &Diagnostics, args: &MachoArgs, rpaths: &[String]) -> Vec<String> {

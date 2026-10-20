@@ -2,7 +2,10 @@ use crate::graph::Definitions;
 use bald_macho_ids::{AtomId, InputSymbolId};
 use bald_macho_input::{MachoObject, MachoSection};
 use bald_macho_names::{NameTable, ObjectNames};
-use bald_macho_types::{N_NO_DEAD_STRIP, S_ATTR_LIVE_SUPPORT, S_ATTR_NO_DEAD_STRIP};
+use bald_macho_types::{
+    N_NO_DEAD_STRIP, S_ATTR_LIVE_SUPPORT, S_ATTR_NO_DEAD_STRIP, S_MOD_INIT_FUNC_POINTERS,
+    S_MOD_TERM_FUNC_POINTERS,
+};
 
 pub type ExportFilter<'a> = dyn Fn(&[u8]) -> bool + Sync + 'a;
 
@@ -40,10 +43,12 @@ pub(crate) fn collect(
                     continue;
                 }
                 if !symbol.is_defined_sect() {
-                    if let Some(exported) = globals.exported
-                        && symbol.is_common()
-                        && !symbol.is_private_ext()
-                        && exported(object.sym_name(symbol))
+                    if symbol.is_common()
+                        && (symbol.n_desc & N_NO_DEAD_STRIP != 0
+                            || (!symbol.is_private_ext()
+                                && globals
+                                    .exported
+                                    .is_some_and(|exported| exported(object.sym_name(symbol)))))
                     {
                         commons.push(object_names.get(InputSymbolId::from_indices_unchecked(
                             object_index,
@@ -115,6 +120,13 @@ pub(crate) fn live_support(objects: &[MachoObject]) -> Vec<AtomId> {
 }
 
 fn is_root(section: &MachoSection) -> bool {
+    // dyld finds initializer/terminator arrays by type, regardless of name.
+    if matches!(
+        section.sect_type(),
+        S_MOD_INIT_FUNC_POINTERS | S_MOD_TERM_FUNC_POINTERS
+    ) {
+        return true;
+    }
     if section.flags & S_ATTR_NO_DEAD_STRIP != 0 || section.segname == "__LD" {
         return true;
     }

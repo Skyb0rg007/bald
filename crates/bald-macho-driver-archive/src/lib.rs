@@ -240,20 +240,41 @@ pub fn load_archive<'link>(
     }))?;
 
     if !bitcode.is_empty() {
-        return Ok(LoadedInput::ArchiveBitcode(parsed, bitcode, whole_archive));
+        // Native selection obeys the same force-load policy even when an
+        // archive also contains bitcode; only the latter needs LTO selection.
+        let (forced, members) = if whole_archive {
+            (parsed, Vec::new())
+        } else if objc_load {
+            parsed.into_iter().partition(has_objc_definitions)
+        } else {
+            (Vec::new(), parsed)
+        };
+        return Ok(LoadedInput::ArchiveBitcode {
+            forced,
+            members,
+            bitcode,
+            whole: whole_archive,
+        });
     }
     if whole_archive {
         return Ok(LoadedInput::WholeArchive(parsed));
     }
     if objc_load {
-        let (objc, rest) = parsed.into_iter().partition(|object| {
-            object.sections.iter().any(|section| {
-                section.sectname.starts_with("__objc_") || section.sectname == "__cfstring"
-            })
-        });
+        let (objc, rest) = parsed.into_iter().partition(has_objc_definitions);
         return Ok(LoadedInput::ObjcArchive(objc, rest));
     }
     Ok(LoadedInput::Archive(
         parsed.into_iter().map(ArchiveMember::Parsed).collect(),
     ))
+}
+
+/// -ObjC extracts class and category definitions. Selector strings, image
+/// info and CFStrings alone do not define either and must remain lazy.
+fn has_objc_definitions(object: &macho_input::MachoObject<'_>) -> bool {
+    object.sections.iter().any(|section| {
+        matches!(
+            section.sectname.as_str(),
+            "__objc_classlist" | "__objc_catlist"
+        )
+    })
 }

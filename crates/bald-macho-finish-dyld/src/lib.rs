@@ -206,11 +206,11 @@ pub fn plan(input: DyldInput<'_>) -> Result<DyldPlan<'_>> {
             weak_defs,
             no_pie,
         })?;
-        // A GOT slot for a coalescible weak definition is weak-bound; dyld
-        // then points it at whichever image's copy wins.
+        // GOT and TLVP slots for coalescible definitions are weak-bound;
+        // dyld points them at whichever image's copy wins.
         let mut weak_slots: FxHashMap<u64, NameId> = FxHashMap::default();
         if !weak_defs.is_empty() {
-            for (name, address) in &imports.local_got {
+            for (name, address) in imports.local_got.iter().chain(&imports.tlv) {
                 if weak_defs.contains(name) {
                     weak_slots.insert(*address, *name);
                 }
@@ -227,10 +227,8 @@ pub fn plan(input: DyldInput<'_>) -> Result<DyldPlan<'_>> {
             });
         }
         let slot_rebases = (tlvp_rebases.iter().map(|&(_, address)| address))
-            .chain(
-                (local_got_rebases.iter().copied())
-                    .filter(|address| !weak_slots.contains_key(address)),
-            )
+            .chain(local_got_rebases.iter().copied())
+            .filter(|address| !weak_slots.contains_key(address))
             .filter(|_| !no_pie);
         for slot_address in slot_rebases {
             let (segment, segment_base) = segment_of(slot_address);
@@ -265,6 +263,7 @@ pub fn plan(input: DyldInput<'_>) -> Result<DyldPlan<'_>> {
             placements,
             objects,
             object_names,
+            names,
             imports: &import_set,
             text_segment_index: text_segment,
             data_segments,

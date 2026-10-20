@@ -23,8 +23,9 @@ struct Global {
     /// hidden. A public copy makes the merged weak definition visible.
     hidden_weak: bool,
     no_dead_strip: bool,
-    /// Size, alignment and whether every common definition is private.
-    common: Option<(u64, u32, bool)>,
+    /// Size, alignment, whether every common is private, and whether any
+    /// common is pinned against dead stripping in a later final link.
+    common: Option<(u64, u32, bool, bool)>,
     weak_ref: bool,
 }
 
@@ -77,12 +78,18 @@ pub fn merge<'a>(objects: &'a [MachoObject], demangle: bool) -> Result<MergedGlo
             if sym.is_common() {
                 let align = sym.comm_align();
                 g.common = Some(match g.common {
-                    Some((sz, al, private)) => (
+                    Some((sz, al, private, pinned)) => (
                         sz.max(sym.n_value),
                         al.max(align),
                         private && sym.is_private_ext(),
+                        pinned || sym.n_desc & N_NO_DEAD_STRIP != 0,
                     ),
-                    None => (sym.n_value, align, sym.is_private_ext()),
+                    None => (
+                        sym.n_value,
+                        align,
+                        sym.is_private_ext(),
+                        sym.n_desc & N_NO_DEAD_STRIP != 0,
+                    ),
                 });
             } else if sym.is_undef() {
                 if sym.n_desc & N_WEAK_REF == 0 {
@@ -318,11 +325,11 @@ pub fn build(inputs: SymbolInputs<'_, '_>) -> Result<SymbolPlan> {
             None => match g.common {
                 // A common stays common: which section it is allocated in is
                 // the final link's decision, not this one's.
-                Some((size, align, private)) => Nlist64 {
+                Some((size, align, private, pinned)) => Nlist64 {
                     n_strx: strx,
                     n_type: N_UNDF | N_EXT | if private { N_PEXT } else { 0 },
                     n_sect: 0,
-                    n_desc: (align as u16) << 8,
+                    n_desc: ((align as u16) << 8) | if pinned { N_NO_DEAD_STRIP } else { 0 },
                     n_value: size,
                 },
                 None => Nlist64 {
