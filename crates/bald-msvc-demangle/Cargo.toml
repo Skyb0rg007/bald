@@ -1,17 +1,15 @@
 [package]
 name = "bald-msvc-demangle"
+license.workspace = true
+license-file.workspace = true
 description = "Microsoft Visual C++ symbol demangling."
 version.workspace = true
 edition.workspace = true
-license = "Apache-2.0 WITH LLVM-exception"
 
 [dependencies]
-bald-msvc-demangle-names = { path = "../bald-msvc-demangle-names" }
-bald-msvc-demangle-nodes = { path = "../bald-msvc-demangle-nodes" }
-bald-msvc-demangle-state = { path = "../bald-msvc-demangle-state" }
+bald-msvc-reader = { path = "../bald-msvc-reader" }
 
 [dev-dependencies]
-bald-test-support-codecs = { path = "../bald-test-support-codecs" }
 ruzstd.workspace = true
 
 [lints]

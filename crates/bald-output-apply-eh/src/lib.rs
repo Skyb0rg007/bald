@@ -760,7 +760,8 @@ pub fn write_eh_frame<'link>(
     }
 
     // .eh_frame_hdr: version 1; eh_frame_ptr as pcrel sdata4; fde_count as
-    // udata4; table entries as datarel (hdr-relative) sdata4 pairs.
+    // udata4; table entries as datarel (hdr-relative) sdata4 pairs. A wide
+    // table makes both pointers sdata8, as lld does when one needs it.
     //
     // There may be no header section: --no-eh-frame-hdr suppresses it while
     // .eh_frame stays.
@@ -768,10 +769,11 @@ pub fn write_eh_frame<'link>(
         return Ok(());
     };
     let hdr = &layout.outsecs[hdr_sec.index()];
+    let width = if layout.eh.wide_hdr { 8 } else { 4 };
     let header_size = fde_table
         .len()
-        .checked_mul(8)
-        .and_then(|size| size.checked_add(12))
+        .checked_mul(2 * width)
+        .and_then(|size| size.checked_add(8 + width))
         .context(".eh_frame_hdr size overflows usize")?;
     let h = usize::try_from(hdr.offset).context(".eh_frame_hdr offset exceeds usize")?;
     let header_end = h
@@ -781,18 +783,48 @@ pub fn write_eh_frame<'link>(
         .get_mut(h..header_end)
         .context(".eh_frame_hdr output range exceeds the image")?;
     header[0] = 1;
-    header[1] = 0x1b; // DW_EH_PE_pcrel | sdata4
     header[2] = 0x03; // DW_EH_PE_udata4
-    header[3] = 0x3b; // DW_EH_PE_datarel | sdata4
     let eh_addr = osec.addr + layout.eh.base;
-    let eh_pointer = signed32(eh_addr.wrapping_sub(hdr.addr.wrapping_add(4)) as i64)
-        .context(".eh_frame pointer is out of .eh_frame_hdr's signed 32-bit range")?;
-    write32(header, 4, eh_pointer);
+    let eh_pointer = eh_addr.wrapping_sub(hdr.addr.wrapping_add(4));
     let fde_count =
         u32::try_from(fde_table.len()).context(".eh_frame_hdr contains more than u32::MAX FDEs")?;
-    write32(header, 8, fde_count);
     bald_bucket_sort::sort_by_position(&mut fde_table, |&(pc, _)| pc);
     let big = layout.arch.big_endian();
+    if layout.eh.wide_hdr {
+        header[1] = 0x1c; // DW_EH_PE_pcrel | sdata8
+        header[3] = 0x3c; // DW_EH_PE_datarel | sdata8
+        let put = |bytes: &mut [u8], at: usize, value: u64| {
+            let value = if big {
+                value.to_be_bytes()
+            } else {
+                value.to_le_bytes()
+            };
+            bytes[at..at + 8].copy_from_slice(&value);
+        };
+        put(header, 4, eh_pointer);
+        let count = if big {
+            fde_count.to_be_bytes()
+        } else {
+            fde_count.to_le_bytes()
+        };
+        header[12..16].copy_from_slice(&count);
+        for (entry, (pc, fde)) in header[16..]
+            .as_chunks_mut::<16>()
+            .0
+            .iter_mut()
+            .zip(&fde_table)
+        {
+            put(entry, 0, pc.wrapping_sub(hdr.addr));
+            put(entry, 8, fde.wrapping_sub(hdr.addr));
+        }
+        return Ok(());
+    }
+    header[1] = 0x1b; // DW_EH_PE_pcrel | sdata4
+    header[3] = 0x3b; // DW_EH_PE_datarel | sdata4
+    let eh_pointer = signed32(eh_pointer as i64)
+        .context(".eh_frame pointer is out of .eh_frame_hdr's signed 32-bit range")?;
+    write32(header, 4, eh_pointer);
+    write32(header, 8, fde_count);
     header[12..]
         .par_chunks_mut(8 * 4096)
         .zip(fde_table.par_chunks(4096))

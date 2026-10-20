@@ -1,0 +1,242 @@
+Independent MSVC demangler implementation report
+2026-10-20
+
+Scope and provenance
+
+This implementation was written in the isolated workspace supplied with SPEC.md,
+the required public API, repository constraints, and corpus.tsv.zst. No existing
+Bald demangler implementation, Git history, LLVM demangler implementation, other
+demangler implementation, or implementation-derived dependency was read. No
+other agents were delegated any implementation task. The new Rust source is MIT
+licensed under the supplied LICENSE. This records the work process; it is not a
+legal certification.
+
+Permitted materials consulted:
+- SPEC.md and the supplied 12,544-entry mangled/output corpus.
+- Parent-supplied symbol/output evidence only: five UTF-8 identifier pairs and
+  20,000 seeded mutation pairs produced through the pinned executable lld-link.
+  No prior demangler source or internal-interface details were supplied.
+- Parent-supplied public-API timing/allocation counts and CPU hotspot summaries
+  measured only this independently written implementation, plus black-box old
+  binary timing comparisons. Those results guided scratch-storage reuse.
+- Public format documentation, Visual C++ name mangling:
+  https://en.wikiversity.org/wiki/Visual_C%2B%2B_name_mangling
+  Its grammar tables describe names, type codes, encoded numbers, qualifiers,
+  backreferences, templates, function properties, RTTI, and string encoding.
+- Microsoft Learn, Decorated names:
+  https://learn.microsoft.com/en-us/cpp/build/reference/decorated-names?view=msvc-170
+- The linked mearie.org format documentation was attempted but unavailable.
+- Black-box Homebrew clang++ 23.1.0, llvm-nm 23.1.0, and llvm-undname 23.1.0.
+  These executables were used only during development/validation. Their source
+  and headers were not inspected. Oracle probes examined declarator spacing,
+  anonymous namespace/backreference behavior, function-pointer variables,
+  constructor/destructor helper labels, dynamic initializer rejection, string
+  lengths, truncation, code unit widths, and escaped bytes.
+
+Architecture
+
+bald-msvc-demangle is the sole supported facade. Demangler is opaque, Default,
+reusable, Send, and Sync, and owns per-instance scratch state. The facade appends
+only after successful parsing/rendering, so failure leaves caller output intact.
+The standalone function uses the same implementation with lazily grown fresh
+storage; it does not initialize a large preallocated arena.
+
+bald-msvc-reader parses the same independent grammar and oracle recovery rules.
+Its scratch state owns reusable vectors for type/name arenas, argument/name
+staging, literal bytes, and a rendering buffer. Every call resets logical lengths,
+including after a failed call, while retaining capacity for subsequent calls.
+The ten-entry name/type reference tables are stack values. Template scopes save
+and restore those tables without heap allocation. Staging uses nested ranges in
+reusable vectors rather than allocating a vector for every name/argument list.
+
+bald-msvc-syntax stores copyable type nodes by stable integer index. Function
+arguments and array dimensions are arena spans. Names refer to validated spans
+of the current input, generated text spans, or static grammar tokens. No input
+borrow/reference is retained in Demangler; input spans are interpreted only
+during the current call and all logical arena entries reset on the next call.
+Generated text uses append/extend-from-within operations instead of per-fragment
+String allocation. Array qualifiers propagate during rendering, avoiding repeated
+cloning of nested array-node chains. Borrowing declarator fragments write into
+reusable rendering storage while preserving oracle spacing and operator labels.
+
+The completed symbol is borrowed from current-call storage just long enough for
+the facade to append or copy it to caller-owned output. There is no extra stored
+result buffer, symbol cache, corpus lookup, platform call, subprocess, LLVM
+library, or runtime third-party dependency. No unsafe Rust was introduced.
+
+Resource limits reject unsupported/pathological inputs: input <=16,384 bytes,
+parse nesting <=80, render/declarator nesting <=256, qualified components and arguments
+<=256, array ranks <=64, final rendered output <=65,536 bytes, and charged name
+expansion <=2,000,000 bytes. Generated name-arena text is also capped at
+2,000,000 bytes; node/list growth is bounded by consumed input and parse limits. Integer decoding uses checked arithmetic. Invalid UTF-8
+and control bytes in the consumed symbol prefix are rejected. Valid UTF-8
+identifiers are accepted. Bytes trailing a complete symbol are ignored except
+for RTTI type descriptors, matching executable-oracle behavior. Valid symbols exceeding a limit
+return failure without changing caller output. Unknown/unsupported encodings
+also return failure. Historical based/managed encodings are not implemented
+exhaustively. Narrow literal code-unit inference is heuristic where the mangled
+format does not encode character width. The generous input and nesting limits are substantially above all corpus cases;
+the work/output limits stop backreferences from amplifying hostile inputs.
+The output limit is checked again at the shared successful-return boundary, so
+all symbol families and MD5-name handling are subject to the same final cap.
+The reader distinguishes hard grammar failures from recoverable oracle status:
+malformed qualifiers/function classes may be accepted when a subsequent return
+pointer type resets that status. This is behavior inferred through black-box
+probes and verified against the mutation oracle; it is not a corpus lookup.
+The corpus remains the formatting
+contract when it includes lld-link-specific quirks.
+
+Validation
+
+The independently authored unseen fixture is tests/data/independent-unseen.cpp.
+It compiles without external headers for x86 and x64 Windows MSVC targets and
+produces 75 unique decorated symbols. The TSV records black-box llvm-undname
+output for those symbols; scripts/msvc-demangle-unseen.py reproduces it. It covers
+inheritance, destructors, calling conventions, variadics, data/member/function
+pointers, arrays, ref qualifiers, templates with symbol-valued arguments,
+noexcept function types, local statics, operators, and Unicode/escaped literals.
+
+Commands run from the isolated workspace:
+  cargo fmt --all
+  cargo clippy --workspace --all-targets -- -D warnings
+  cargo test --workspace
+  cargo test --workspace --release
+  cargo run -q -p bald-msvc-demangle --example compare < corpus.tsv > actual.tsv
+  cmp corpus.tsv actual.tsv
+  cargo run -q -p bald-msvc-demangle --example compare < validation/unseen.tsv
+  cmp validation/unseen.tsv validation/unseen.actual.tsv
+  python3 validation/refresh-unseen.py
+  cargo run -q -p bald-msvc-demangle --example compare < validation/parent-mutations-20k.tsv > validation/parent-mutations-20k.actual.tsv
+  cmp validation/parent-mutations-20k.tsv validation/parent-mutations-20k.actual.tsv
+
+Results:
+- All 12,544 supplied corpus lines match byte-for-byte, including all 14 symbols
+  deliberately left unchanged. No corpus entries were skipped or weakened.
+- All 75 independent compiler-generated symbols match the executable oracle.
+- Parent-side API-only validation additionally passed 90 withheld compiler names
+  from x86/x64/ARM64. Five parent-provided UTF-8 identifier pairs were added as
+  regressions after revealing the initial ASCII-only input restriction. They
+  cover accented Latin, Greek, and Japanese names and type/pointer spacing.
+- All 20,000 parent-supplied seeded mutation oracle pairs match byte-for-byte.
+  Ninety compact compatibility pairs are retained in oracle-compatibility.tsv.
+  This includes accepted suffixes, RTTI family suffix distinctions, malformed
+  qualifier/function-class recovery, raw scope fragments, custom types, and
+  string decoding. Tests explicitly accept arbitrary ignored trailing bytes.
+- All eight behavior integration tests pass in debug and release builds.
+- 100,352 corpus mutation/truncation checks, 12,544 suffix-mutation safety checks,
+  65,536 arbitrary-byte inputs, repeated-byte inputs up to 65,536 bytes, a
+  1,000-pointer-depth input, and all 256 escaped byte values pass without panic,
+  hang, or invalid caller-buffer modification.
+- Append/rollback/reuse behavior and eight concurrent independent instances pass.
+- The new lifetime/reset regression generates 1,024 distinct names, overwrites and
+  drops each input buffer immediately after parsing, interleaves failed calls,
+  preserves earlier caller outputs, and alternates complex reference contexts.
+  A compile-time bound verifies Demangler remains Send + Sync.
+- All workspace clippy checks with warnings denied pass.
+- Source totals after integration and rustfmt: facade 34, reader 942, syntax 547 lines. Every
+  crate is below 1,000 src/**/*.rs lines, inherits workspace lints, and uses no
+  pub use, path attributes, or forbidden wildcard imports.
+
+Performance refinement
+
+The parent public-API counting allocator measured 641,442 allocation/reallocation
+calls and 56,587,870 requested bytes for one 12,544-name corpus pass in the prior
+replacement: 51.14 calls and 4,511 requested bytes per symbol. CPU sampling of only
+that new code showed allocator/free/reallocation, memory copying, and qualified
+name/fragment processing dominating. No older implementation source or profile
+was consulted.
+
+The final rewrite removes Rc/owned type-node allocations, fresh argument vectors,
+owned raw identifiers, repeated name-fragment Strings, and unused output copies.
+Per-instance arenas keep capacity while discarding all parse contents logically
+between calls. It still parses every input normally; no symbol-result cache was
+introduced. The ordinary void-argument encoding is a flag rather than a heap node
+and one-element argument vector. The standalone path retains lazy initialization.
+
+Local release benchmark, 12,544 names x50, identical 141,759,550 output-byte totals:
+  reused Demangler: 437 ms (prior replacement approximately 1.25 s)
+  fresh Demangler:  765 ms (prior replacement approximately 1.218 s)
+  free function:    792 ms (prior replacement approximately 1.214 s)
+
+The reused path is approximately 2.9x faster than the prior replacement and
+provisionally about 1.5x faster than the parent's 654 ms original-binary baseline.
+Cold/fresh paths also improve substantially versus the prior replacement. These
+are local single-run checks; parent paired/reordered measurements and allocation
+counts are authoritative for final reporting. No additional implementation changes
+are planned pending those independent checks.
+
+Integration inventory
+
+Production:
+  crates/bald-msvc-demangle/Cargo.toml (new reader dependency)
+  crates/bald-msvc-demangle/src/lib.rs
+  crates/bald-msvc-reader/Cargo.toml
+  crates/bald-msvc-reader/src/lib.rs
+  crates/bald-msvc-syntax/Cargo.toml
+  crates/bald-msvc-syntax/src/lib.rs
+
+Validation:
+  crates/bald-msvc-demangle/tests/behavior.rs
+  crates/bald-msvc-demangle/tests/data/independent-unseen.cpp
+  crates/bald-msvc-demangle/tests/data/independent-unseen.tsv
+  crates/bald-msvc-demangle/examples/compare.rs
+  crates/bald-msvc-demangle/tests/data/utf8-identifiers.tsv
+  crates/bald-msvc-demangle/tests/data/oracle-compatibility.tsv
+  crates/bald-msvc-demangle/examples/bench.rs
+  scripts/msvc-demangle-unseen.py
+  IMPLEMENTATION-REPORT.txt
+
+The supplied compressed corpus and license were retained. The isolated workspace
+root Cargo manifest was not changed. Parent integration adds project-wide MIT
+licensing, facade API documentation, and reuse/fresh/free benchmark modes, and
+retains the exact 12,544-entry corpus count assertion. Generated target/, temporary
+TSV comparisons, and validation/*.obj files are not integration artifacts.
+The implementation agent did not commit or push.
+
+Parent integration verification and final measurements
+
+The integrated source passed eight debug/release behavior tests, all-target checks,
+strict Clippy for all three crates, and compilation for x86_64-unknown-linux-gnu
+and x86_64-pc-windows-msvc. All 22 PE integration tests passed. The existing
+scripts/msvc-demangle-corpus.py compared actual Bald and pinned lld-link maps for
+all 12,544 corpus names and its default 20,000 seeded mutations: every name
+matched. Independent API checks also passed 90 withheld compiler-generated names
+from x86/x64/ARM64 and five UTF-8 names. Another 99,677 valid-UTF-8 insertion and
+replacement cases passed determinism, buffer rollback and output-limit checks.
+Formatting, crate-size (802 first-party crates including fuzz), path-attribute,
+wildcard-import, and whitespace checks passed. The public API remains unchanged.
+
+Paired release benchmark on the same machine, same external API harness and
+compiler settings: 12,544 names x 50 iterations, three runs per implementation.
+Run order rotated across implementations. Original means the earlier LLVM-derived
+binary; prior replacement means the independent implementation before the arena
+optimization. All implementations produced identical output-byte totals.
+
+Median elapsed seconds:
+  Dataset                 Original      Prior replacement      Optimized
+  Committed corpus         0.650006        1.227401            0.417152
+  Shuffled corpus          0.680532        1.302812            0.444799
+  Distinct simple names    0.076708        0.182505            0.072597
+
+The reused batch path is 2.942x faster than the prior replacement and
+1.558x faster than the original binary on the committed corpus. Shuffled and
+simple workloads also improve. This measures demangling, not whole-link speed.
+
+Same-harness API-mode comparison on the committed corpus, median seconds over
+three paired runs, retaining a binary of the prior replacement for comparison:
+  Mode                Prior replacement      Optimized      Speedup
+  reuse               1.252924            0.421932       2.969x
+  fresh               1.262316            0.788946       1.600x
+  free                1.257837            0.809840       1.553x
+
+The independent public-API counting allocator measured 45 allocation/reallocation
+calls and 59,150 requested bytes for one complete corpus pass with a reused
+Demangler/output buffer, down from 641,442 calls and 56,587,870 requested bytes.
+These totals include initial capacity growth; parsed symbols/results are never
+cached. Standalone calls still initialize fresh scratch storage, so callers
+processing batches benefit from explicitly reusing Demangler.
+
+The retained benchmark example accepts:
+  cargo run --release -p bald-msvc-demangle --example bench -- corpus.tsv 50 reuse
+  cargo run --release -p bald-msvc-demangle --example bench -- corpus.tsv 50 fresh
+  cargo run --release -p bald-msvc-demangle --example bench -- corpus.tsv 50 free

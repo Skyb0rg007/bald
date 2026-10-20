@@ -2,7 +2,7 @@
 //! libraries: one slot per distinct source address.
 
 use anyhow::Result;
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use bald_arithmetic::align_up_pow2 as align_up;
 use bald_elf_types::{SHF_ALLOC, SHF_WRITE, SHT_NOBITS};
@@ -10,9 +10,35 @@ use bald_input_types::GlobalId;
 use bald_layout_dyn_select::EffectiveDynamic;
 use bald_layout_script_types::OutSecs;
 use bald_layout_types::{CopyAlias, CopyRelocation};
-use bald_resolve_types::Resolution;
+use bald_resolve_types::{PositionalHistory, Resolution};
 
 use bald_layout_dyn_strings::base::dynamic_metadata;
+
+/// Copies that replaced the executable's own COMMON definition (GNU binds
+/// one to initialized shared data). The program declared a variable of its
+/// own there, so the copy shares neither its slot nor the library's other
+/// names at that address, as in GNU ld.
+pub fn displaced_commons(
+    copies: &[CopyRelocation],
+    resolution: &Resolution,
+) -> FxHashSet<GlobalId> {
+    if copies.is_empty() {
+        return FxHashSet::default();
+    }
+    let commons: FxHashSet<GlobalId> = (resolution.positional_history.iter())
+        .filter_map(|history| match *history {
+            PositionalHistory::CommonDefinition { global } => Some(global),
+            _ => None,
+        })
+        .collect();
+    if commons.is_empty() {
+        return commons;
+    }
+    (copies.iter())
+        .map(|copy| copy.global)
+        .filter(|global| commons.contains(global))
+        .collect()
+}
 
 /// Give each copied library address one slot in `.bss`, as large as the
 /// largest object the library defines there: names of different sizes may
@@ -20,9 +46,10 @@ use bald_layout_dyn_strings::base::dynamic_metadata;
 /// all of each. The COPY record names that largest object, a copied name
 /// or one of `aliases` (the address's other names), so the loader copies
 /// the whole of it, as GNU ld sizes its copy; the other names share the
-/// slot without a record.
+/// slot without a record. A displaced COMMON has a slot of its own.
 pub fn allocate(
     copies: &mut [CopyRelocation],
+    displaced: &FxHashSet<GlobalId>,
     aliases: &mut [CopyAlias],
     dsos: &[bald_dynamic::SharedObject],
     resolution: &Resolution,
@@ -60,15 +87,18 @@ pub fn allocate(
         let (source_value, alignment) = source.defs.get(global.name).map_or((0, 1), |symbol| {
             (symbol.value, source.copy_alignment(symbol))
         });
-        let slot = *by_source.entry((dso, source_value)).or_insert_with(|| {
-            slots.push(Slot {
-                lead: index,
-                largest: Largest::Copy(index),
-                size: metadata.size,
-                alignment,
+        let solitary = displaced.contains(&global_index).then_some(index);
+        let slot = *by_source
+            .entry((dso, source_value, solitary))
+            .or_insert_with(|| {
+                slots.push(Slot {
+                    lead: index,
+                    largest: Largest::Copy(index),
+                    size: metadata.size,
+                    alignment,
+                });
+                slots.len() - 1
             });
-            slots.len() - 1
-        });
         slot_of_copy.push(slot);
         let slot = &mut slots[slot];
         if metadata.size > slot.size {

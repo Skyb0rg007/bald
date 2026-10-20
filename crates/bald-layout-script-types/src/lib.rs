@@ -519,6 +519,8 @@ pub struct EhFrames {
     /// The input sections whose relocations are out of offset order, in
     /// order: the writer sorts them as the parse did.
     pub unsorted: Vec<InputSectionId>,
+    /// `.eh_frame_hdr` uses sdata8 pointers: one is out of sdata4's reach.
+    pub wide_hdr: bool,
 }
 
 /// Script input-spec identity to output-description identity.

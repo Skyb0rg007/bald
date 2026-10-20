@@ -80,10 +80,12 @@ pub struct PreparedImage {
     pub incremental: bool,
 }
 
+#[derive(Default)]
 pub struct PreparedScript {
     pub script_writes: Vec<ScriptWrite>,
     pub script_phdrs: Option<Vec<Phdr>>,
     pub script_regions: Vec<MemoryRegionUsage>,
+    pub assertion_failure: Option<String>,
 }
 
 pub struct PreparedSymbols {

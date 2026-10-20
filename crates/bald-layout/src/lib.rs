@@ -2,7 +2,7 @@
 //! addresses and file offsets, place the TLS template, resolve every symbol
 //! value, and assemble the final Layout.
 
-use anyhow::{Result, bail};
+use anyhow::Result;
 use bald_error::{ErrorKind, ResultExt as _};
 
 use bald_args_diagnostics::Diagnostics;
@@ -18,6 +18,7 @@ use bald_layout_merge_types::{MergeRoot, OutputSectionId};
 use bald_layout_options::Options;
 use bald_layout_placement::Deletions;
 use bald_layout_retain::{Prepared, Retained};
+use bald_layout_settle::SizeHints as Hints;
 use bald_layout_types::Layout;
 
 use bald_layout_errata as errata;
@@ -186,7 +187,7 @@ fn compute_impl<'link>(
         // passes, and nothing before address assignment reads it, so pass 2
         // reuses pass 1's binning and shape (it re-binned from scratch).
         let (b, o, d) = (&plan.build_inputs, &plan.build_options, Deletions::default);
-        let mut prepared = prepare(diagnostics, cache, b, o, resolution, &d(), pre, 0)?;
+        let mut prepared = prepare(diagnostics, cache, b, o, resolution, &d(), pre, Hints::NONE)?;
         let relr = (prepared.shape.dyn_info.as_ref()).and_then(|d| d.layout.relr_dyn_sec);
         let finish_with = |prepared, strip, res: &mut Resolution<'link>| {
             finish(
@@ -201,46 +202,36 @@ fn compute_impl<'link>(
             )
         };
         let Some(relr) = relr else {
-            return finish_with(prepared, false, resolution);
+            let layout = finish_with(prepared, false, resolution)?;
+            return settle(diagnostics, cache, &plan, resolution, layout, None);
         };
         let planning = finish_with(prepared.duplicate(b.storage), true, resolution)?;
         let size = bald_reloc::relr_size(b.files, resolution, &planning, retry.arch.word_size())?;
         prepared.bin.outsecs.secs[relr.index()].size = size;
         let layout = finish_with(prepared, false, resolution)?;
-        return settle_relr(diagnostics, cache, &plan, resolution, layout, relr);
+        return settle(diagnostics, cache, &plan, resolution, layout, Some(relr));
     }
-    let l0 = compute_inner(diagnostics, cache, &plan, resolution, pre, 0)?;
-    match l0.dynamic.info.as_ref().and_then(|d| d.layout.relr_dyn_sec) {
-        Some(relr) if pack_relative_relocs => {
-            settle_relr(diagnostics, cache, &plan, resolution, l0, relr)
-        }
-        _ => Ok(l0),
-    }
+    let l0 = compute_inner(diagnostics, cache, &plan, resolution, pre, Hints::NONE)?;
+    let relr = (l0.dynamic.info.as_ref()).and_then(|d| d.layout.relr_dyn_sec);
+    let relr = relr.filter(|_| pack_relative_relocs);
+    settle(diagnostics, cache, &plan, resolution, l0, relr)
 }
 
-/// Grow `.relr.dyn` and lay out again (from scratch: pass 1 consumed `pre`)
-/// until `layout`'s relative sites fit, keeping their encoding for output.
-fn settle_relr<'link>(
+/// Size `.relr.dyn` and `.eh_frame_hdr` from `layout`'s addresses, laying
+/// out again (from scratch: pass 1 consumed `pre`) until they fit.
+fn settle<'link>(
     diagnostics: &Diagnostics,
     cache: CacheRecorder<'link>,
     plan: &LayoutPlan<'_, 'link>,
     resolution: &mut Resolution<'link>,
-    mut layout: Layout<'link>,
-    relr: OutputSectionId,
+    layout: Layout<'link>,
+    relr: Option<OutputSectionId>,
 ) -> Result<Layout<'link>> {
     let (files, word) = (plan.build_inputs.files, plan.retry.arch.word_size());
-    for _ in 0..RELR_PASSES {
-        let words = bald_reloc::relr_words(files, resolution, &layout, word)?;
-        let needed = words.len() as u64 * word;
-        if needed <= layout.sections.outsecs[relr.index()].size {
-            layout.relocations.relr = Some(words);
-            return Ok(layout);
-        }
-        layout = compute_inner(diagnostics, cache, plan, resolution, None, needed)?;
-    }
-    bail!("internal error: .relr.dyn size did not converge after {RELR_PASSES} layouts")
+    bald_layout_settle::settle(files, resolution, layout, (relr, word), |res, hints| {
+        compute_inner(diagnostics, cache, plan, res, None, hints)
+    })
 }
-const RELR_PASSES: usize = 16;
 
 fn compute_inner<'link>(
     diagnostics: &Diagnostics,
@@ -248,7 +239,7 @@ fn compute_inner<'link>(
     plan: &LayoutPlan<'_, 'link>,
     resolution: &mut Resolution<'link>,
     pre: Option<PreLayout<'link>>,
-    relr_size_hint: u64,
+    hints: Hints,
 ) -> Result<Layout<'link>> {
     let files = plan.build_inputs.files;
     let retry = plan.retry;
@@ -264,7 +255,7 @@ fn compute_inner<'link>(
         resolution,
         &Deletions::default(),
         pre,
-        relr_size_hint,
+        hints,
     )?;
     // Thunk retries reuse binning and shape. Only an image at least half a
     // branch range long can contain an out-of-range call.
@@ -317,7 +308,7 @@ fn compute_inner<'link>(
         Deletions::default(),
     )?;
     if retry.arch == Arch::X86_64 && retry.optimize_bb_jumps {
-        return relax_basic_blocks(diagnostics, cache, plan, resolution, layout, relr_size_hint);
+        return relax_basic_blocks(diagnostics, cache, plan, resolution, layout, hints);
     }
     if retry.arch.is_riscv() {
         if !retry.relax {
@@ -330,7 +321,7 @@ fn compute_inner<'link>(
             &plan.build_options,
             resolution,
             layout,
-            relr_size_hint,
+            hints,
             retained.prepared.take().zip(rebin),
             |layout, resolution| {
                 let plt = bald_veneer_calls::SharedPlt::of(&resolution.file_globals, layout);
@@ -358,7 +349,7 @@ fn compute_inner<'link>(
             &plan.build_options,
             resolution,
             layout,
-            relr_size_hint,
+            hints,
             retained.prepared.take().zip(rebin),
             |layout, resolution| {
                 bald_layout_relax_loongarch64::plan_layout(
@@ -381,7 +372,7 @@ fn compute_inner<'link>(
         .info
         .as_ref()
         .and_then(|d| d.layout.relr_dyn_sec);
-    if let (Some(relr), Some(prepared), 0) = (relr, retained.prepared.as_mut(), relr_size_hint) {
+    if let (Some(relr), Some(prepared), 0) = (relr, retained.prepared.as_mut(), hints.relr) {
         let word = retry.arch.word_size();
         prepared.bin.outsecs.secs[relr.index()].size =
             bald_reloc::relr_size(plan.build_inputs.files, resolution, &layout, word)?;
@@ -395,7 +386,7 @@ fn compute_inner<'link>(
         (layout, long),
         &mut retained,
         &patches,
-        relr_size_hint,
+        hints,
     )?;
     let errata = errata::settled(errata, retry.cortex_a8, layout.target.arm_v7a);
     if !errata.any() {
@@ -414,7 +405,7 @@ fn compute_inner<'link>(
                 resolution,
                 &Deletions::default(),
                 None,
-                relr_size_hint,
+                hints,
             )?,
         };
         let range = errata::stub_range(errata, retry.aarch64_branch_range);
@@ -432,7 +423,7 @@ fn compute_inner<'link>(
             Some(prepared),
             stubs,
             long,
-            relr_size_hint,
+            hints,
         )?;
         layout = thunk_layout(
             diagnostics,
@@ -442,7 +433,7 @@ fn compute_inner<'link>(
             (planning, long),
             &mut retained,
             &patches,
-            relr_size_hint,
+            hints,
         )?;
     }
     let view = ErrataLayout::of(&layout, resolution);
@@ -466,7 +457,7 @@ fn thunk_layout<'link>(
     (mut planning, stripped): (Layout<'link>, bool),
     retained: &mut Retained<'link>,
     patches: &errata::Patches,
-    relr_size_hint: u64,
+    hints: Hints,
 ) -> Result<Layout<'link>> {
     let files = plan.build_inputs.files;
     let storage = plan.build_inputs.storage;
@@ -504,7 +495,7 @@ fn thunk_layout<'link>(
                 prepared,
                 stubs,
                 false,
-                relr_size_hint,
+                hints,
             );
         };
         let islands = veneer_plan.islands().clone();
@@ -521,7 +512,7 @@ fn thunk_layout<'link>(
             prepared,
             stubs,
             false,
-            relr_size_hint,
+            hints,
         )?;
         let view = bald_layout_veneer_view::of(&layout, resolution);
         if let Some(route) = veneer::route(files, view, range, &veneer_plan, &islands)? {
@@ -550,7 +541,7 @@ fn thunk_layout<'link>(
             prepared,
             stubs,
             false,
-            relr_size_hint,
+            hints,
         )?;
         let view = bald_layout_veneer_view::of(&layout, resolution);
         route = veneer::route(files, view, range, &veneer_plan, &islands)?
@@ -589,7 +580,7 @@ fn island_build<'link>(
     prepared: Option<Prepared<'link>>,
     stubs: Stubs<'_>,
     strip: bool,
-    relr_size_hint: u64,
+    hints: Hints,
 ) -> Result<Layout<'link>> {
     let prepared = match prepared {
         Some(prepared) => prepared,
@@ -601,7 +592,7 @@ fn island_build<'link>(
             resolution,
             &Deletions::default(),
             None,
-            relr_size_hint,
+            hints,
         )?,
     };
     finish(
@@ -633,7 +624,7 @@ fn relax_basic_blocks<'link>(
     plan: &LayoutPlan<'_, 'link>,
     resolution: &mut Resolution<'link>,
     mut layout: Layout<'link>,
-    relr_size_hint: u64,
+    hints: Hints,
 ) -> Result<Layout<'link>> {
     let mut cycle = RelaxationCycle::new(layout.relocations.deletions.clone());
     loop {
@@ -659,7 +650,7 @@ fn relax_basic_blocks<'link>(
             resolution,
             next.deletions,
             None,
-            relr_size_hint,
+            hints,
         )?;
     }
 }
@@ -677,7 +668,7 @@ fn relax_layout<'link>(
     options: &BuildOptions<'_>,
     resolution: &mut Resolution<'link>,
     mut unrelaxed: Layout<'link>,
-    relr_size_hint: u64,
+    hints: Hints,
     rebin: Option<(Prepared<'link>, CodeRebin<'_, 'link>)>,
     plan: impl FnOnce(&Layout<'link>, &Resolution<'link>) -> Result<Deletions>,
 ) -> Result<Layout<'link>> {
@@ -710,7 +701,7 @@ fn relax_layout<'link>(
         resolution,
         dels,
         prepared,
-        relr_size_hint,
+        hints,
     )
 }
 
@@ -727,7 +718,7 @@ fn build<'link>(
     resolution: &mut Resolution<'link>,
     deletions: Deletions,
     prepared: Option<Prepared<'link>>,
-    relr_size_hint: u64,
+    hints: Hints,
 ) -> Result<Layout<'link>> {
     let prepared = match prepared {
         Some(prepared) => prepared,
@@ -739,7 +730,7 @@ fn build<'link>(
             resolution,
             &deletions,
             None,
-            relr_size_hint,
+            hints,
         )?,
     };
     finish(
@@ -766,7 +757,7 @@ fn prepare<'link>(
     resolution: &mut Resolution<'link>,
     deletions: &Deletions,
     pre: Option<PreLayout<'link>>,
-    relr_size_hint: u64,
+    hints: Hints,
 ) -> Result<Prepared<'link>> {
     let BuildInputs {
         storage,
@@ -880,7 +871,7 @@ fn prepare<'link>(
                 &mut bin.outsecs,
                 &bin.placements,
                 dynamic_options,
-                relr_size_hint,
+                hints.relr,
                 shape_pre,
                 deletions,
             )
@@ -920,7 +911,8 @@ fn prepare<'link>(
     if scan_options.prepare.dynamic_undefined_weak == Some(false) {
         bald_layout_dyn_inputs::weak::settle(resolution, &shape.global_flags);
     }
-    let eh = eh?;
+    let mut eh = eh?;
+    eh.wide_hdr = hints.wide_eh_frame_hdr;
     let jump_sites = jump_sites?;
     (shape.eh_sec, shape.eh_hdr_sec) =
         bald_layout_dyn::attach_eh_frame(&mut bin.outsecs, &eh, eh_frame_hdr);

@@ -2755,6 +2755,7 @@ dependencies = [
  "bald-layout-relax",
  "bald-layout-relax-loongarch64",
  "bald-layout-retain",
+ "bald-layout-settle",
  "bald-layout-types",
  "bald-layout-veneer",
  "bald-layout-veneer-view",
@@ -4108,6 +4109,23 @@ dependencies = [
  "anyhow",
  "bald-arithmetic",
  "bald-relink-reuse",
+]
+
+[[package]]
+name = "bald-layout-settle"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-eh-frame",
+ "bald-elf-types",
+ "bald-error",
+ "bald-input-types",
+ "bald-layout-merge-types",
+ "bald-layout-script-types",
+ "bald-layout-types",
+ "bald-reloc",
+ "bald-reloc-records",
+ "bald-resolve-types",
 ]
 
 [[package]]
@@ -5935,31 +5953,20 @@ dependencies = [
 name = "bald-msvc-demangle"
 version = "0.1.0"
 dependencies = [
- "bald-msvc-demangle-names",
- "bald-msvc-demangle-nodes",
- "bald-msvc-demangle-state",
- "bald-test-support-codecs",
+ "bald-msvc-reader",
  "ruzstd",
 ]
 
 [[package]]
-name = "bald-msvc-demangle-names"
+name = "bald-msvc-reader"
 version = "0.1.0"
 dependencies = [
- "bald-msvc-demangle-nodes",
- "bald-msvc-demangle-state",
+ "bald-msvc-syntax",
 ]
 
 [[package]]
-name = "bald-msvc-demangle-nodes"
+name = "bald-msvc-syntax"
 version = "0.1.0"
-
-[[package]]
-name = "bald-msvc-demangle-state"
-version = "0.1.0"
-dependencies = [
- "bald-msvc-demangle-nodes",
-]
 
 [[package]]
 name = "bald-name-table"
@@ -9885,10 +9892,13 @@ name = "bald-resolve-group-passes"
 version = "0.1.0"
 dependencies = [
  "bald-elf-types",
+ "bald-input-name",
  "bald-input-types",
+ "bald-rayon",
  "bald-resolve-extract-types",
  "bald-resolve-lazy-table",
  "bald-resolve-scan-order",
+ "hashbrown 0.15.5",
  "rustc-hash",
 ]
 

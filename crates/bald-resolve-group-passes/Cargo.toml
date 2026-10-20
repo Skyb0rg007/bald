@@ -1,16 +1,21 @@
 [package]
 name = "bald-resolve-group-passes"
+license.workspace = true
+license-file.workspace = true
 description.workspace = true
 version.workspace = true
 edition.workspace = true
 
 [dependencies]
+hashbrown.workspace = true
+bald-input-name = { path = "../bald-input-name" }
 bald-elf-types = { path = "../bald-elf-types" }
 bald-input-types = { path = "../bald-input-types" }
 bald-resolve-extract-types = { path = "../bald-resolve-extract-types" }
 bald-resolve-lazy-table = { path = "../bald-resolve-lazy-table" }
 bald-resolve-scan-order = { path = "../bald-resolve-scan-order" }
 rustc-hash.workspace = true
+rayon.workspace = true
 
 [lints]
 workspace = true

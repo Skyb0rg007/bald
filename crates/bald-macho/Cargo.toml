@@ -1,5 +1,7 @@
 [package]
 name = "bald-macho"
+license.workspace = true
+license-file.workspace = true
 description = "An embeddable Mach-O linker."
 version.workspace = true
 edition.workspace = true

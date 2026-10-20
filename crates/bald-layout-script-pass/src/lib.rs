@@ -241,10 +241,10 @@ pub fn assign(
                 && previous.common_block == common_block
         }) && (declared.is_some() || pass.segments.len() as u64 == nseg);
         if settled {
-            // The addresses are final, so an ASSERT that is false now is
-            // false about the image — on an earlier pass it was only false
-            // about a guess.
-            check_assertions(&pass.assertion_failures)?;
+            // The addresses are final for these sizes, so an ASSERT that is
+            // false now is false about the image unless a later layout grows
+            // `.relr.dyn` or `.eh_frame_hdr`; that layout's pass decides.
+            let assertion_failure = pass.assertion_failures.first().cloned();
             // A script that packs sections of different permissions into one
             // page leaves one LOAD segment carrying both — GNU ld warns
             // rather than spreading the sections out, and so does this
@@ -315,6 +315,7 @@ pub fn assign(
                     relro,
                     replayed: pass.replayed,
                     regions: pass.regions,
+                    assertion_failure,
                 },
                 object_symbols: objsyms,
             });

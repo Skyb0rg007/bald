@@ -1,5 +1,7 @@
 [package]
 name = "bald-elf-sparc64-plt"
+license.workspace = true
+license-file.workspace = true
 description.workspace = true
 version.workspace = true
 edition.workspace = true

@@ -298,15 +298,22 @@ impl Sdk {
     /// stem) exporting the C runtime symbols tests declare. Enough to link
     /// arm64 and x86_64 programs on any host; nothing here runs them.
     pub fn stand_in() -> Sdk {
+        Sdk::stand_in_for(&["arm64-macos", "x86_64-macos"])
+    }
+
+    /// [`Sdk::stand_in`] whose libSystem stub lists these TAPI `targets`,
+    /// for links to other platforms.
+    pub fn stand_in_for(targets: &[&str]) -> Sdk {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().to_path_buf();
         let lib = root.join("usr/lib");
         std::fs::create_dir_all(&lib).unwrap();
         let symbols = STAND_IN_SYSTEM.join(", ");
+        let targets = targets.join(", ");
         let tbd = format!(
-            "--- !tapi-tbd\ntbd-version: 4\ntargets: [ arm64-macos, x86_64-macos ]\n\
+            "--- !tapi-tbd\ntbd-version: 4\ntargets: [ {targets} ]\n\
              install-name: '/usr/lib/libSystem.B.dylib'\ncurrent-version: 1319\n\
-             exports:\n  - targets: [ arm64-macos, x86_64-macos ]\n    \
+             exports:\n  - targets: [ {targets} ]\n    \
              symbols: [ {symbols} ]\n...\n"
         );
         for name in ["libSystem.tbd", "libSystem.B.tbd"] {

@@ -1,0 +1,75 @@
+?$TSS0@?1??local@indie@@YAHXZ@4HA	int `int __cdecl indie::local(void)'::`2'::$TSS0
+??$invoke@$1?sum@indie@@YAHHH@Z@indie@@YAHXZ	int __cdecl indie::invoke<&int __cdecl indie::sum(int, int)>(void)
+??$member@$03@indie@@YAHAAUA@0@@Z	int __cdecl indie::member<4>(struct indie::A &)
+??$member@$07@indie@@YAHAEAUA@0@@Z	int __cdecl indie::member<8>(struct indie::A &)
+??$method@$1??_9A@indie@@$B3AE@indie@@YAHAAUA@0@@Z	int __cdecl indie::method<&[thunk]: __thiscall indie::A::`vcall'{4, {flat}}>(struct indie::A &)
+??$method@$1??_9A@indie@@$B7AA@indie@@YAHAEAUA@0@@Z	int __cdecl indie::method<&[thunk]: __cdecl indie::A::`vcall'{8, {flat}}>(struct indie::A &)
+??1A@indie@@UAE@XZ	public: virtual __thiscall indie::A::~A(void)
+??1A@indie@@UEAA@XZ	public: virtual __cdecl indie::A::~A(void)
+??1C@indie@@UAE@XZ	public: virtual __thiscall indie::C::~C(void)
+??1C@indie@@UEAA@XZ	public: virtual __cdecl indie::C::~C(void)
+??BOperators@indie@@QBEHXZ	public: int __thiscall indie::Operators::operator int(void) const
+??BOperators@indie@@QEBAHXZ	public: int __cdecl indie::Operators::operator int(void) const
+??HOperators@indie@@QBEHH@Z	public: int __thiscall indie::Operators::operator+(int) const
+??HOperators@indie@@QEBAHH@Z	public: int __cdecl indie::Operators::operator+(int) const
+??_9A@indie@@$B3AE	[thunk]: __thiscall indie::A::`vcall'{4, {flat}}
+??_9A@indie@@$B7AA	[thunk]: __cdecl indie::A::`vcall'{8, {flat}}
+??_C@_0BA@EPNMKAEB@test?6?7?$AH?$AI?$AM?$AN?$AL?$CC?2?$HP?$IA?$AA@	"test\n\t\a\b\f\r\v\"\\\x7F\x80"
+??_C@_0CI@BALIIKNG@H?$AA?$AA?$AAe?$AA?$AA?$AAl?$AA?$AA?$AAl?$AA?$AA?$AAo?$AA?$AA?$AA?5?$AA?$AA?$AA?$LL?$AD?$AA?$AA?5?$AA?$AA?$AA@	U"Hello \x03BB "...
+??_C@_0O@LFJFGFFP@Hello?5?N?$LL?5?p?$JP?$JI?$IA?$AA@	"Hello \xCE\xBB \xF0\x9F\x98\x80"
+??_C@_1BG@LHOHHCGE@?$AAH?$AAe?$AAl?$AAl?$AAo?$AA?5?$AD?$LL?$AA?5?X?$DN?$NO?$AA?$AA?$AA@	L"Hello \x03BB \xD83D\xDE00"
+??__MOperators@indie@@QBEHABU01@@Z	public: int __thiscall indie::Operators::operator<=>(struct indie::Operators const &) const
+??__MOperators@indie@@QEBAHAEBU01@@Z	public: int __cdecl indie::Operators::operator<=>(struct indie::Operators const &) const
+?count@A@indie@@2HA	public: static int indie::A::count
+?data_pointer@indie@@3PEQA@1@HEQ21@	int indie::A::*indie::data_pointer
+?data_pointer@indie@@3PQA@1@HQ21@	int indie::A::*indie::data_pointer
+?f@Local@?1??local@indie@@YAHXZ@SAHXZ	public: static int __cdecl `int __cdecl indie::local(void)'::`2'::Local::f(void)
+?fastcall_fn@indie@@YAHF@Z	int __cdecl indie::fastcall_fn(short)
+?fastcall_fn@indie@@YIHF@Z	int __fastcall indie::fastcall_fn(short)
+?function_pointer@indie@@3P6AHHH@ZA	int (__cdecl *indie::function_pointer)(int, int)
+?function_pointer@indie@@3P6AHHH@ZEA	int (__cdecl *indie::function_pointer)(int, int)
+?get@?$Box@M$02@indie@@QEGAAAEAMI@Z	public: float & __cdecl indie::Box<float, 3>::get(unsigned int) &
+?get@?$Box@M$02@indie@@QEHAAMI@Z	public: float __cdecl indie::Box<float, 3>::get(unsigned int) &&
+?get@?$Box@M$02@indie@@QGAEAAMI@Z	public: float & __thiscall indie::Box<float, 3>::get(unsigned int) &
+?get@?$Box@M$02@indie@@QHAEMI@Z	public: float __thiscall indie::Box<float, 3>::get(unsigned int) &&
+?go@A@indie@@UBEHH@Z	public: virtual int __thiscall indie::A::go(int) const
+?go@A@indie@@UEBAHH@Z	public: virtual int __cdecl indie::A::go(int) const
+?go@C@indie@@UBEHH@Z	public: virtual int __thiscall indie::C::go(int) const
+?go@C@indie@@UEBAHH@Z	public: virtual int __cdecl indie::C::go(int) const
+?local@indie@@YAHXZ	int __cdecl indie::local(void)
+?matrix@indie@@3PAY04HA	int (*indie::matrix)[5]
+?member_pointer@indie@@3P8A@1@BEHH@ZQ21@	int (__thiscall indie::A::*indie::member_pointer)(int) const
+?member_pointer@indie@@3P8A@1@EBAHH@ZEQ21@	int (__cdecl indie::A::*indie::member_pointer)(int) const
+?method@A@indie@@QEGCAXN@Z	public: void __cdecl indie::A::method(double) volatile &
+?method@A@indie@@QGCEXN@Z	public: void __thiscall indie::A::method(double) volatile &
+?noexcept_fn@indie@@YAHH@Z	int __cdecl indie::noexcept_fn(int)
+?other@B@indie@@UAEHXZ	public: virtual int __thiscall indie::B::other(void)
+?other@B@indie@@UEAAHXZ	public: virtual int __cdecl indie::B::other(void)
+?other@C@indie@@UAEHXZ	public: virtual int __thiscall indie::C::other(void)
+?other@C@indie@@UEAAHXZ	public: virtual int __cdecl indie::C::other(void)
+?pointer_array@indie@@YAPAY124HXZ	int (* __cdecl indie::pointer_array(void))[3][5]
+?pointer_array@indie@@YAPEAY124HXZ	int (* __cdecl indie::pointer_array(void))[3][5]
+?pointer_chain@indie@@YAPBQBHPBQBH@Z	int const *const * __cdecl indie::pointer_chain(int const *const *)
+?pointer_chain@indie@@YAPEBQEBHPEBQEBH@Z	int const *const * __cdecl indie::pointer_chain(int const *const *)
+?reference_array@indie@@YAAAY124HXZ	int (& __cdecl indie::reference_array(void))[3][5]
+?reference_array@indie@@YAAEAY124HXZ	int (& __cdecl indie::reference_array(void))[3][5]
+?stdcall_fn@indie@@YAHF@Z	int __cdecl indie::stdcall_fn(short)
+?stdcall_fn@indie@@YGHF@Z	int __stdcall indie::stdcall_fn(short)
+?strings@indie@@YAPBDXZ	char const * __cdecl indie::strings(void)
+?strings@indie@@YAPEBDXZ	char const * __cdecl indie::strings(void)
+?sum@indie@@YAHHH@Z	int __cdecl indie::sum(int, int)
+?takes_noexcept@indie@@YAXP6AHH@_E@Z	void __cdecl indie::takes_noexcept(int (__cdecl *)(int) noexcept)
+?u16@indie@@YAPB_SXZ	char16_t const * __cdecl indie::u16(void)
+?u16@indie@@YAPEB_SXZ	char16_t const * __cdecl indie::u16(void)
+?u32@indie@@YAPB_UXZ	char32_t const * __cdecl indie::u32(void)
+?u32@indie@@YAPEB_UXZ	char32_t const * __cdecl indie::u32(void)
+?u8@indie@@YAPB_QXZ	char8_t const * __cdecl indie::u8(void)
+?u8@indie@@YAPEB_QXZ	char8_t const * __cdecl indie::u8(void)
+?value@?$EnumBox@$00@indie@@SAHXZ	public: static int __cdecl indie::EnumBox<1>::value(void)
+?variadic@indie@@YAHHZZ	int __cdecl indie::variadic(int, ...)
+?vector_fn@indie@@YQHMN@Z	int __vectorcall indie::vector_fn(float, double)
+?volatile_pointer@indie@@3P8A@1@EGCAXN@ZEQ21@	void (__cdecl indie::A::*indie::volatile_pointer)(double) volatile &
+?volatile_pointer@indie@@3P8A@1@GCEXN@ZQ21@	void (__thiscall indie::A::*indie::volatile_pointer)(double) volatile &
+?wide@indie@@YAPB_WXZ	wchar_t const * __cdecl indie::wide(void)
+?wide@indie@@YAPEB_WXZ	wchar_t const * __cdecl indie::wide(void)
+?x@?1??local@indie@@YAHXZ@4HA	int `int __cdecl indie::local(void)'::`2'::x

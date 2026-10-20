@@ -142,6 +142,7 @@ pub fn finish<'link>(inputs: FinishInputs<'_, 'link>) -> Result<Layout<'link>> {
                 script_writes,
                 script_phdrs,
                 script_regions,
+                assertion_failure,
             },
     } = prepared;
     let FinishOptions {
@@ -267,6 +268,7 @@ pub fn finish<'link>(inputs: FinishInputs<'_, 'link>) -> Result<Layout<'link>> {
             script_writes,
             script_regions,
             script_phdrs,
+            assertion_failure,
         },
         sections: SectionLayout {
             common_sec,

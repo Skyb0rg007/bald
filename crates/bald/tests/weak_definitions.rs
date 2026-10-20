@@ -391,7 +391,19 @@ fn ppc32_weak_conditional_branches_check_alignment_and_signed_endpoints() {
                     .unwrap();
                 let word =
                     u32::from_be_bytes(read_at_va(&t.path("exe"), address, 4).try_into().unwrap());
-                assert_eq!(word, 0x41820001 | (distance as u32 & 0xfffc));
+                // The prediction hints set the BO "y" bit when the hinted
+                // direction is not the default (backward taken), as GNU ld does.
+                let predict = match relocation {
+                    "R_PPC_REL14_BRTAKEN" => distance >= 0,
+                    "R_PPC_REL14_BRNTAKEN" => distance < 0,
+                    _ => false,
+                };
+                let y = if predict { 0x0020_0000 } else { 0 };
+                assert_eq!(
+                    word,
+                    0x41820001 | y | (distance as u32 & 0xfffc),
+                    "{relocation} distance={distance}"
+                );
             }
         }
     }

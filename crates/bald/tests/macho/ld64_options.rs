@@ -47,11 +47,16 @@ fn base(sdk: &Sdk) -> [&str; 5] {
 
 /// Link `MAIN` (or a library) with `flags`; None when the tools are missing.
 fn link(dylib: bool, flags: &[&str]) -> Option<(Md, PathBuf)> {
+    link_with(Sdk::or_stand_in, dylib, flags)
+}
+
+/// [`link`] against the SDK `sdk` supplies.
+fn link_with(sdk: impl FnOnce() -> Sdk, dylib: bool, flags: &[&str]) -> Option<(Md, PathBuf)> {
     if !have_tools() {
         eprintln!("skipping: no arm64 clang or LLVM tools");
         return None;
     }
-    let sdk = Sdk::or_stand_in();
+    let sdk = sdk();
     let t = Md::new();
     let object = if dylib {
         t.cc("lib.c", "int lib_fn(void) { return 1; }")
@@ -202,8 +207,21 @@ fn other_platform_version_min_options_set_the_platform() {
             "platform ios sdk 16.0 minos 14.0",
         ),
     ];
+    // A macOS SDK's libSystem does not link for these platforms; a stub
+    // listing them does.
+    let sdk = || {
+        Sdk::stand_in_for(&[
+            "arm64-ios",
+            "arm64-ios-simulator",
+            "arm64-tvos",
+            "arm64-tvos-simulator",
+            "arm64-watchos",
+            "arm64-watchos-simulator",
+            "arm64-maccatalyst",
+        ])
+    };
     for (flags, expected) in cases {
-        let Some((_t, exe)) = link(false, flags) else {
+        let Some((_t, exe)) = link_with(sdk, false, flags) else {
             return;
         };
         let headers = private_headers(&exe);

@@ -1,0 +1,59 @@
+//! Keep the original small-table tracker and preseed larger namespaces.
+use super::{GroupPasses, dense::DensePasses, queries};
+use bald_input_name::NameHashKeys;
+use bald_input_types::{GsymMeta, LazySym};
+use bald_resolve_extract_types::ExtractionInput;
+use bald_resolve_lazy_table::{EntryRef, LazyTable};
+use bald_resolve_scan_order::Visit;
+
+pub struct GroupTracking<'link>(Mode<'link>);
+enum Mode<'link> {
+    All(GroupPasses<'link>),
+    Dense(Box<DensePasses<'link>>),
+}
+impl Default for GroupTracking<'_> {
+    fn default() -> Self {
+        Self(Mode::All(GroupPasses::default()))
+    }
+}
+impl<'link> GroupTracking<'link> {
+    pub fn seed<T: ExtractionInput<'link>, R: Fn(&[u8]) -> Option<&'link [u8]>>(
+        &mut self,
+        files: &[T],
+        lazy: &LazyTable,
+        roots: &[String],
+        keys: &'link NameHashKeys,
+        rename: &R,
+    ) {
+        let mut base = GroupPasses::default();
+        self.0 = if lazy.is_partitioned() {
+            base.seed(files, lazy.order(), &[]);
+            let names = queries::collect(files, lazy, keys, rename);
+            let mut dense = DensePasses::new(keys, names, base.eager, roots);
+            dense.prepare(files);
+            Mode::Dense(Box::new(dense))
+        } else {
+            base.seed(files, lazy.order(), roots);
+            Mode::All(base)
+        };
+    }
+    pub fn allows(&mut self, visit: Visit) -> bool {
+        match &mut self.0 {
+            Mode::All(base) => base.allows(visit),
+            Mode::Dense(dense) => dense.allows(visit),
+        }
+    }
+    pub fn extracted(
+        &mut self,
+        member: usize,
+        visit: Visit,
+        symbols: &[LazySym<'link>],
+        metadata: &[GsymMeta],
+        entries: &[Option<EntryRef<'_>>],
+    ) {
+        match &mut self.0 {
+            Mode::All(base) => base.extracted(visit, symbols, entries),
+            Mode::Dense(dense) => dense.extracted_member(member, visit, symbols, metadata, entries),
+        }
+    }
+}
