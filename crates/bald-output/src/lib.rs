@@ -687,17 +687,21 @@ fn write_inner(
         let mut per_file: Vec<Vec<SymbolSlot<SymbolTableId>>> = vec![Vec::new(); files.len()];
         let mut entry = 1u32;
         for (fi, idxs) in local_idxs.iter().enumerate() {
-            for (k, &in_idx) in idxs.iter().enumerate() {
-                // Index zero owns the synthesized FILE name for input renames.
-                per_file[fi].push(SymbolSlot::new(
-                    SymbolId::from_u32(in_idx),
-                    SymbolTableId::from_u32(entry + k as u32),
-                ));
+            if files[fi].cache_record.is_some() {
+                for (k, &in_idx) in idxs.iter().enumerate() {
+                    // Index zero owns the synthesized FILE name for input renames.
+                    per_file[fi].push(SymbolSlot::new(
+                        SymbolId::from_u32(in_idx),
+                        SymbolTableId::from_u32(entry + k as u32),
+                    ));
+                }
             }
             entry += local_chunks[fi].len() as u32;
         }
         for (k, origin) in global_origins.iter().enumerate() {
-            if let Some(origin) = origin {
+            if let Some(origin) = origin
+                && files[origin.file.index()].cache_record.is_some()
+            {
                 per_file[origin.file.index()].push(SymbolSlot::new(
                     origin.sym,
                     SymbolTableId::from_u32(entry + k as u32),
