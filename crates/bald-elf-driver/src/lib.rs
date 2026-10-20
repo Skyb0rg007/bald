@@ -62,6 +62,8 @@ pub fn link<'arg: 'link, 'link>(
     execution: LinkExecution<'_>,
     cache_commit: input_cache::CacheCommit<'link>,
 ) -> bald_error::Result<()> {
+    input_context
+        .set_racy_hash_limit(bald_performance_policy::fast_relink::PRODUCTION.max_rehash_bytes());
     // A loaded shared library must not change under its process.
     if args.elf.output_kind.is_shared() {
         output_transaction.reuse_in_place_only_when_unused();

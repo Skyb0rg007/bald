@@ -21,6 +21,7 @@ bald-input-be64 = { path = "../bald-input-be64" }
 bald-input-fingerprint = { path = "../bald-input-fingerprint" }
 
 [dev-dependencies]
+bald-env = { path = "../bald-env" }
 tempfile.workspace = true
 
 [lints]
