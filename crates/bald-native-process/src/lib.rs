@@ -15,10 +15,17 @@ pub fn configure_static_loader_guard() {
 
 pub type WasmLink = fn(&[&str]) -> anyhow::Result<()>;
 
+#[cfg(unix)]
+mod verify;
+
 pub fn main(
     link: impl Fn(&[&str], Invocation) -> Result<Completion, CliFailure>,
     wasm: Option<WasmLink>,
 ) {
+    #[cfg(unix)]
+    if let Some(verifier) = bald_env::verify_output() {
+        verify::link_then_verify(&verifier);
+    }
     let completion = match run(link, wasm) {
         Ok(completion) => completion,
         Err(failure) => {
