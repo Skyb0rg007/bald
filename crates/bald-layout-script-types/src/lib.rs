@@ -473,7 +473,7 @@ fn empty_section(name: &[u8], flags: u64, sh_type: u32) -> OutputSection {
         lma: 0,
         offset: 0,
         rank: 0,
-        merged: false,
+        inputs: 0,
         script_command: None,
         script_name_primary: true,
         backend_metadata: 0,

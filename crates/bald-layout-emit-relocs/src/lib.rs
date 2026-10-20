@@ -101,7 +101,7 @@ pub fn plan_sections(
                 lma: 0,
                 offset: 0,
                 rank: 0,
-                merged: false,
+                inputs: 0,
                 script_command: None,
                 script_name_primary: true,
                 backend_metadata: 0,

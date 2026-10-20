@@ -358,6 +358,7 @@ pub struct InsertSymbols {
 /// layout has already addressed. Same walk as `assign`, reading the
 /// addresses instead of handing them out.
 pub fn symbols(
+    arch: bald_elf_types::Arch,
     inputs: ScriptLayoutInputs<'_>,
     outsecs: &mut [OutputSection],
     placements: &mut [&mut [Placement]],
@@ -430,6 +431,12 @@ pub fn symbols(
         });
         if repeated {
             check_assertions(&pass.assertion_failures)?;
+            let mut pass = pass;
+            if arch.is_32bit() {
+                pass.symbols
+                    .values_mut()
+                    .for_each(|value| *value &= u64::from(u32::MAX));
+            }
             return Ok(InsertSymbols {
                 symbols: (pass.symbols, pass.symbol_sections),
                 replayed: pass.replayed,

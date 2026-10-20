@@ -159,6 +159,7 @@ pub fn drop_empty_sections(
     order: &mut Vec<OutputSectionId>,
     script: Option<&bald_script_sections::Sections>,
     named: &[bool],
+    keep_inputs: bool,
     fed: impl FnOnce() -> (Vec<bool>, Vec<bool>),
 ) {
     if order.iter().all(|s| outsecs[s.index()].size != 0) {
@@ -174,6 +175,10 @@ pub fn drop_empty_sections(
     let kept = |s: OutputSectionId| {
         let o = &outsecs[s.index()];
         let inputs = || fed().0.get(s.index()).copied().unwrap_or(false);
+        // LLD retains zero-size input sections, including their symbol identity.
+        if keep_inputs && o.inputs != 0 {
+            return true;
+        }
         match replacing.and_then(|sc| bald_layout_script_types::output_description(sc, o)) {
             Some(description) => description.body.iter().any(|c| match c {
                 bald_script_sections::SecCommand::Input(spec) => {

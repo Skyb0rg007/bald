@@ -26,7 +26,7 @@ fn section(offset: u64, addr: u64) -> OutputSection {
         lma: addr,
         offset,
         rank: 0,
-        merged: false,
+        inputs: 0,
         script_name_primary: true,
         backend_metadata: 0,
         script_input_policy: 0,

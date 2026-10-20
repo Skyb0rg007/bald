@@ -90,7 +90,7 @@ fn plan(
             if let Some(oi) = by_command[ci] {
                 if fed.get(oi).copied().unwrap_or(false)
                     || outsecs[oi].backend_metadata != 0
-                    || outsecs[oi].merged
+                    || outsecs[oi].inputs & 2 != 0
                 {
                     let flags = outsecs[oi].flags;
                     inherited = if flags & SHF_WRITE != 0 {
@@ -133,7 +133,7 @@ fn plan(
     let anchor_rank = |entry: Entry| {
         let oi = output_of(entry)?;
         let output = &outsecs[oi];
-        (fed.get(oi).copied().unwrap_or(false) || output.backend_metadata != 0 || output.merged)
+        (fed.get(oi).copied().unwrap_or(false) || output.backend_metadata != 0 || output.inputs & 2 != 0)
             .then(|| rank(output))
     };
     // LLD leaves the initial image-start assignment ahead of every orphan.

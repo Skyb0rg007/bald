@@ -237,7 +237,9 @@ pub(super) fn bin<'link, const COMMON: bool>(
                     !named_by_default_script(in_name)
                 }
             };
-            let idx = if group_member[shndx]
+            // Explicit script outputs merge even group members, as in LLD.
+            // Their placements must name the section whose body replays them.
+            let idx = if (group_member[shndx] && rank.spec().is_none())
                 || (opts.unique_orphans && orphan())
                 || opts.unique.as_ref().is_some_and(|p| p.matches(in_name))
             {
@@ -263,6 +265,7 @@ pub(super) fn bin<'link, const COMMON: bool>(
                 }
             };
             let osec = &mut outsecs.secs[idx.index()];
+            osec.inputs |= 1;
             // Merge flags; a NOBITS output section becomes PROGBITS if any
             // contributor has file contents.
             osec.flags |= shdr.sh_flags & (SHF_ALLOC | SHF_WRITE | SHF_EXECINSTR | SHF_TLS);

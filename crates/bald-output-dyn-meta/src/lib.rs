@@ -366,7 +366,7 @@ mod tests {
             lma: 0,
             offset,
             rank: 0,
-            merged: false,
+            inputs: 0,
             script_command: None,
             script_name_primary: true,
             backend_metadata: 0,

@@ -135,7 +135,7 @@ pub fn plan<'link>(
                 placement.set_merge_map(MergeMapId::from_usize_unchecked(next_map));
                 next_map += 1;
             }
-            outsecs[plan.out_sec.index()].merged = true;
+            outsecs[plan.out_sec.index()].inputs |= 2;
             plan.address_sensitive = true;
             plan.items[item] = ScriptItem::Merged {
                 block: u32::try_from(blocks.len())
