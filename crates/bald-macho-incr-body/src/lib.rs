@@ -109,7 +109,6 @@ pub fn repair(
         }
         at += size;
     }
-    // The full writer appends -init's synthetic section after source sections.
     // Source initializer references join the dependency closure like other
     // relocations; this one has no source object to pull.
     if let Some(&(old, target)) = init.and_then(|name| moved.get(name)) {
@@ -118,12 +117,40 @@ pub fn repair(
             .iter()
             .rev()
             .find(|section| {
-                section.sectname == "__init_offsets"
+                (section.sectname == "__init_offsets"
                     && section.flags & bald_macho_types::SECTION_TYPE
-                        == bald_macho_types::S_INIT_FUNC_OFFSETS
+                        == bald_macho_types::S_INIT_FUNC_OFFSETS)
+                    || (section.sectname == "__init_func"
+                        && section.flags & bald_macho_types::SECTION_TYPE
+                            == bald_macho_types::S_MOD_INIT_FUNC_POINTERS)
             })
-            .ok_or("the image has no synthetic initializer offset")?;
+            .ok_or("the image has no synthetic initializer")?;
         let at = u64::from(section.offset);
+        if section.flags & bald_macho_types::SECTION_TYPE
+            == bald_macho_types::S_MOD_INIT_FUNC_POINTERS
+        {
+            if image.dyld_info.is_some() {
+                let bytes = OutputImage::read_at(file, at, 8)
+                    .ok_or("cannot read the initializer pointer")?;
+                if read_u64_le(&bytes, 0) != Some(old) {
+                    return Err(
+                        "initializer metadata does not name the recorded initializer".into(),
+                    );
+                }
+            }
+            relocated.writes.push((at, target.to_le_bytes().to_vec()));
+            relocated.fixups.push((
+                section.addr,
+                Fixup::Rebase {
+                    target: target
+                        .checked_sub(image.base())
+                        .ok_or("initializer precedes the image")?,
+                    auth: None,
+                },
+            ));
+            replaced.push((section.addr, section.addr + 8));
+            return Ok(replaced);
+        }
         let bytes =
             OutputImage::read_at(file, at, 4).ok_or("cannot read the initializer offset")?;
         if u64::from(read_u32_le(&bytes, 0).ok_or("bad initializer offset")?) + image.base() != old

@@ -7,8 +7,8 @@ use bald_macho_ids::OutputSectionId;
 use bald_macho_names::{NameId, NameTable};
 use bald_macho_types::{
     S_ATTR_NO_DEAD_STRIP, S_ATTR_PURE_INSTRUCTIONS, S_ATTR_SOME_INSTRUCTIONS, S_CSTRING_LITERALS,
-    S_INIT_FUNC_OFFSETS, S_LITERAL_POINTERS, S_NON_LAZY_SYMBOL_POINTERS, S_REGULAR, S_SYMBOL_STUBS,
-    S_THREAD_LOCAL_VARIABLE_POINTERS, S_ZEROFILL,
+    S_INIT_FUNC_OFFSETS, S_LITERAL_POINTERS, S_MOD_INIT_FUNC_POINTERS, S_NON_LAZY_SYMBOL_POINTERS,
+    S_REGULAR, S_SYMBOL_STUBS, S_THREAD_LOCAL_VARIABLE_POINTERS, S_ZEROFILL,
 };
 
 pub mod boundaries;
@@ -19,9 +19,26 @@ pub const OBJC_STUB_SIZE: usize = 32;
 /// `jmpq *_objc_msgSend@GOT(%rip)`, packed without alignment.
 pub const OBJC_STUB_SIZE_X86_64: usize = 13;
 
+/// Minimum deployment versions whose dyld understands S_INIT_FUNC_OFFSETS.
+/// Explicitly requesting chained fixups does not upgrade the deployment OS.
+pub fn init_offsets_supported((platform, minos, _): (u32, u32, u32)) -> bool {
+    let major = minos >> 16;
+    match platform {
+        1 => major >= 12,                 // macOS
+        2 | 3 | 6 | 7 | 8 => major >= 15, // iOS, tvOS, Catalyst and simulators
+        4 | 9 => major >= 8,              // watchOS and simulator
+        5 => major >= 6,                  // bridgeOS
+        10 => major >= 21,                // DriverKit
+        11 | 12 => true,                  // visionOS and simulator
+        _ => false,
+    }
+}
+
 pub struct SyntheticRequest<'a> {
     pub sectcreate: &'a [(String, String, Vec<u8>)],
     pub has_init: bool,
+    /// Offset initializers require a deployment target with dyld4.
+    pub init_offsets: bool,
     pub out_secs: &'a mut Vec<OutSec>,
     pub names: &'a NameTable<'a>,
     pub tlvp_names: &'a [NameId],
@@ -117,6 +134,7 @@ pub fn add(request: SyntheticRequest<'_>) -> Result<SyntheticSections> {
     let SyntheticRequest {
         sectcreate: requested_sections,
         has_init,
+        init_offsets,
         out_secs,
         names,
         tlvp_names,
@@ -162,7 +180,20 @@ pub fn add(request: SyntheticRequest<'_>) -> Result<SyntheticSections> {
     let init = add_section_if(
         out_secs,
         has_init,
-        section("__TEXT", "__init_offsets", S_INIT_FUNC_OFFSETS, 2, 4),
+        if init_offsets {
+            section("__TEXT", "__init_offsets", S_INIT_FUNC_OFFSETS, 2, 4)
+        } else {
+            // A separate array preserves source initializer alignments and
+            // lets -init run first. DATA_CONST precedes DATA, and this name
+            // sorts before the conventional __mod_init_func arrays.
+            section(
+                "__DATA_CONST",
+                "__init_func",
+                S_MOD_INIT_FUNC_POINTERS,
+                3,
+                8,
+            )
+        },
     );
     let unwind_size =
         bald_macho_unwind::section_size(cu_entry_count, cu_lsda_count, personality_count)?;

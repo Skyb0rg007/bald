@@ -163,7 +163,7 @@ pub fn build(request: ImageRequest<'_>) -> Result<BuiltImage> {
         objects,
         out_secs: &out_secs,
     };
-    write_init(&mut output, init, synthetic.init, base, demangle, &linked)?;
+    let init_rebase = write_init(&mut output, init, synthetic.init, base, demangle, &linked)?;
     write_stubs(
         &mut output,
         arch,
@@ -182,6 +182,7 @@ pub fn build(request: ImageRequest<'_>) -> Result<BuiltImage> {
         &addresses.imports,
         &out_secs,
     )?;
+    local_got_rebases.extend(init_rebase);
     write_local_got(
         &mut output,
         synthetic.got,
@@ -256,9 +257,9 @@ fn write_init(
     base: u64,
     demangle: bool,
     linked: &LinkView<'_>,
-) -> Result<()> {
+) -> Result<Option<u64>> {
     let (Some(section), Some(name)) = (section, init_name) else {
-        return Ok(());
+        return Ok(None);
     };
     let address = match linked
         .names
@@ -286,12 +287,15 @@ fn write_init(
             diagnostic_symbol(name.as_bytes(), demangle)
         );
     };
-    write32(
-        output,
-        linked.out_secs[section.index()].offset as usize,
-        (address - base) as u32,
-    );
-    Ok(())
+    let section = &linked.out_secs[section.index()];
+    if section.size == 8 {
+        output[section.offset as usize..][..8].copy_from_slice(&address.to_le_bytes());
+        Ok(Some(section.addr))
+    } else {
+        let offset = u32::try_from(address - base).context("initializer offset exceeds u32")?;
+        write32(output, section.offset as usize, offset);
+        Ok(None)
+    }
 }
 
 fn write_stubs(

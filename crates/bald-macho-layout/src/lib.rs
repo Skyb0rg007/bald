@@ -265,6 +265,11 @@ fn layout_regions(
             seg_rank(&s.segname),
             group,
             u32::from(ty == S_THREAD_LOCAL_ZEROFILL), // initialised before zerofill
+            // -init precedes every source initializer, including arrays with
+            // custom section names. Its separate array preserves alignment.
+            u8::from(
+                !(s.sectname == "__init_func" && ty == bald_macho_types::S_MOD_INIT_FUNC_POINTERS),
+            ),
             if opts.header.incremental && s.sectname == "__objc_selrefs" {
                 ("__data".to_owned(), 1u8)
             } else {

@@ -259,6 +259,8 @@ pub fn link<'link>(
     let synthetic = bald_macho_link_synthetics::add(SyntheticRequest {
         sectcreate: opts.sectcreate,
         has_init: opts.init.is_some(),
+        init_offsets: opts.chained_fixups
+            && bald_macho_link_synthetics::init_offsets_supported(opts.platform_version),
         out_secs: &mut out_secs,
         names: &names,
         tlvp_names: &tlvp_names,

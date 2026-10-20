@@ -78,6 +78,43 @@ class Backlog(unittest.TestCase):
                         *(['--incremental', '--stats'] if cache else []), *flags, *objects, '-o', path, cache=cache)
         return Image(path), log
 
+    def test_explicit_chains_do_not_enable_offsets_on_older_targets(self):
+        for arch in ('arm64', 'x86_64'):
+            obj = self.assemble(arch, '.text\n.globl _first\n_first: ret\n')
+            image, _ = self.link(arch, [obj], ['-init', '_first', '-fixup_chains'], version='11')
+            self.assertNotIn(('__TEXT', '__init_offsets'), image.sections)
+            address, size, _, flags = image.sections['__DATA_CONST', '__init_func']
+            self.assertEqual((size, flags & 0xff), (8, 9))
+            self.assertEqual(image.read(address) & ((1 << 36) - 1), image.symbols['_first'])
+
+    def test_legacy_init_is_first_pointer_and_rebased(self):
+        for arch in ('arm64', 'x86_64'):
+            obj = self.assemble(arch, '.text\n.globl _first, _second, _third\n_first: ret\n_second: ret\n_third: ret\n'
+                                '.section __DATA_CONST,__aaa,mod_init_funcs\n.p2align 5\n.globl _aligned\n_aligned: .quad _second\n'
+                                '.section __DATA,__mod_init_func,mod_init_funcs\n.p2align 3\n.quad _third\n.subsections_via_symbols\n')
+            for version in ('10.14', '11', '13'):
+                for extra in ([], ['-no_fixup_chains']):
+                    with self.subTest(arch=arch, version=version, extra=extra):
+                        image, _ = self.link(arch, [obj], ['-init', '_first', *extra], version=version)
+                        # Classic images must use pointer initializers. Newer
+                        # chained images may retain the existing offset form.
+                        classic = 0x80000022 in image.commands
+                        if classic:
+                            self.assertNotIn(('__TEXT', '__init_offsets'), image.sections)
+                            sections = [(key, value) for key, value in image.sections.items() if value[3] & 0xff == 9]
+                            sections.sort(key=lambda item: item[1][0])
+                            address = sections[0][1][0]
+                            pointers = [image.read(start + offset) for _, (start, size, _, _) in sections for offset in range(0, size, 8)]
+                            self.assertEqual(pointers, [image.symbols['_first'], image.symbols['_second'], image.symbols['_third']])
+                            self.assertEqual(image.symbols['_aligned'] % 32, 0)
+                            # LLVM independently decodes the actual rebase stream.
+                            path = self.root / f'image-{self.serial}.dylib'
+                            rebases = self.tool('llvm-objdump', '--macho', '--rebase', path)
+                            self.assertIn(f'0x{address:08X}', rebases)
+                        else:
+                            address, _, _, _ = image.sections['__TEXT', '__init_offsets']
+                            self.assertEqual(image.read(address, '<I'), image.symbols['_first'])
+
     def test_large_arm64_section_reaches_thunks_in_both_directions(self):
         obj = self.assemble('arm64', '.text\n.globl _near\n_near: bl _far\nret\n'
                             '.globl _pad\n_pad: .space 0x8100000\n'

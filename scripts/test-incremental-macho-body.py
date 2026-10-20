@@ -76,8 +76,9 @@ class BodyTests(unittest.TestCase):
                         main = next(at for command, at in chains.commands(image) if command == 0x80000028)
                         self.assertEqual(chains.u64(image, main+8), syms['_run'])
                     if init:
-                        section = dict(chains.sections(image))['__init_offsets']
-                        self.assertEqual(chains.u32(image, chains.u32(image, section+48)), syms['_run'])
+                        section = dict(chains.sections(image))['__init_offsets' if chained else '__init_func']
+                        read = chains.u32 if chained else chains.u64
+                        self.assertEqual(read(image, chains.u32(image, section+48)), syms['_run'])
                     if chained:
                         pointers, _ = chains.decoded_chains(image)
                         self.assertEqual(pointers[syms['_callback']], ('rebase', syms['_run']+addend, None))
