@@ -5900,6 +5900,7 @@ dependencies = [
  "bald-alloc-pages",
  "bald-bumpalloc",
  "bald-dynamic-library",
+ "bald-env",
  "bald-error",
  "bald-gcc-lto-route",
  "bald-memory-advice",

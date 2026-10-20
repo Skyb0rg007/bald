@@ -125,6 +125,16 @@ pub fn pe_replace() -> bool {
     std::env::var_os("BALD_INTERNAL_TEST_PE_REPLACE").is_none_or(|value| value != "0")
 }
 
+/// The program that checks every output a test link writes, from
+/// `BALD_INTERNAL_VERIFY_OUTPUT`. Test runs set it to make each link run in a
+/// child process and hand its command line to the program afterwards.
+pub fn verify_output() -> Option<std::ffi::OsString> {
+    std::env::var_os(VERIFY_OUTPUT).filter(|program| !program.is_empty())
+}
+
+/// The variable `verify_output` reads, which the checked child must not see.
+pub const VERIFY_OUTPUT: &str = "BALD_INTERNAL_VERIFY_OUTPUT";
+
 #[cfg(test)]
 mod tests {
     use super::*;
