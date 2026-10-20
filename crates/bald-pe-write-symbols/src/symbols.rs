@@ -7,8 +7,9 @@ use bald_arithmetic::align_up_pow2 as align_up;
 use bald_coff::CoffObject;
 use bald_coff_archive::ShortImport;
 use bald_coff_types::{
-    IMAGE_SCN_CNT_CODE, IMAGE_SCN_CNT_INITIALIZED_DATA, IMAGE_SCN_CNT_UNINITIALIZED_DATA, IMAGE_SCN_MEM_READ,
-    IMAGE_SCN_MEM_WRITE, IMAGE_SYM_CLASS_EXTERNAL, IMAGE_SYM_UNDEFINED, SymbolId,
+    IMAGE_SCN_CNT_CODE, IMAGE_SCN_CNT_INITIALIZED_DATA, IMAGE_SCN_CNT_UNINITIALIZED_DATA,
+    IMAGE_SCN_MEM_READ, IMAGE_SCN_MEM_WRITE, IMAGE_SYM_CLASS_EXTERNAL, IMAGE_SYM_UNDEFINED,
+    SymbolId,
 };
 use bald_pe_section_plan::SectionPlan;
 use bald_pe_write_plan::{OutSec, Placement};
@@ -79,8 +80,12 @@ pub fn plan<'a>(
     let dtor_list_out = references_dtor_list
         .then(|| synthesize_runtime_list(sections, &mut defined, b".dtors", dtor, width))
         .flatten();
-    let (common_place, common_out, common_spans) =
-        allocate_commons(objects, sections, &mut defined, if lld_link { 32 } else { 16 })?;
+    let (common_place, common_out, common_spans) = allocate_commons(
+        objects,
+        sections,
+        &mut defined,
+        if lld_link { 32 } else { 16 },
+    )?;
     if let Some(one_hop) = one_hop {
         one_hop_alternate_names(
             objects,

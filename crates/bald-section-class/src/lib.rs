@@ -159,7 +159,10 @@ mod tests {
         };
         use bald_elf_types::{SHF_GROUP, SHT_INIT_ARRAY, SHT_NOTE};
         assert!(is_pinned(b".mynote", &typed(SHT_NOTE, SHF_ALLOC)));
-        assert!(!is_pinned(b".mynote", &typed(SHT_NOTE, SHF_ALLOC | SHF_GROUP)));
+        assert!(!is_pinned(
+            b".mynote",
+            &typed(SHT_NOTE, SHF_ALLOC | SHF_GROUP)
+        ));
         assert!(is_pinned(b".myinit", &typed(SHT_INIT_ARRAY, SHF_ALLOC)));
         let class = SectionClass::of(&alloc);
         assert_eq!(class.gc_name(), None);

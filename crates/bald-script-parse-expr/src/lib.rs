@@ -412,7 +412,10 @@ impl<'a> ExprParser for Parser<'a> {
             open += usize::from(self.src[self.pos - 1] == b'(');
         }
         let text = &self.src[self.pos..end];
-        let width = match text.strip_prefix(b"0x").or_else(|| text.strip_prefix(b"0X")) {
+        let width = match text
+            .strip_prefix(b"0x")
+            .or_else(|| text.strip_prefix(b"0X"))
+        {
             Some(hex) => {
                 // The expression ends past the whitespace and comments after
                 // it (`=0x90 /* nop */`): the literal is the whole of it when

@@ -311,11 +311,7 @@ fn lld_base(
         (_, Base::Unknown, _) | (_, _, Base::Unknown) => Base::Unknown,
         // ld.lld's `add`, `bitAnd`, `bitOr` and `bitXor` keep the section
         // of their relative operand (`x = f & ~15` stays in `f`'s).
-        (
-            BinOp::Add | BinOp::And | BinOp::Or | BinOp::Xor,
-            Base::Relative(g),
-            _,
-        )
+        (BinOp::Add | BinOp::And | BinOp::Or | BinOp::Xor, Base::Relative(g), _)
         | (BinOp::Add | BinOp::And | BinOp::Or | BinOp::Xor, _, Base::Relative(g)) => {
             Base::Relative(g)
         }

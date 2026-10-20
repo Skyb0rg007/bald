@@ -76,11 +76,7 @@ impl MemoryAttributes {
         // `w` is BFD's SEC_DATA, which every non-code section with contents
         // has, `.rodata` included, and a writable `.bss` too: `r` is
         // SEC_READONLY, so a read-only data section answers to both.
-        let mut attributes = if writable {
-            0
-        } else {
-            MEMORY_READ_ONLY
-        };
+        let mut attributes = if writable { 0 } else { MEMORY_READ_ONLY };
         if !executable && (writable || initialized) {
             attributes |= MEMORY_WRITABLE;
         }
