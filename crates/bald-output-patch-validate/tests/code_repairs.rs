@@ -24,6 +24,7 @@ fn image(big: bool) -> Vec<u8> {
 fn empty_plan() -> PatchPlan {
     PatchPlan {
         repairs: Vec::new(),
+
         originals: Vec::new(),
         code_rewrites: Vec::new(),
         files: Vec::new(),
@@ -113,6 +114,7 @@ fn moved_fields_read_original_landing_pads_including_adjacent_bytes() {
             &[0x0f, 0x1f, 0x40, 0]
         });
         let original = FieldWrite {
+            target: bald_input_cache_patch::FieldTarget::Section,
             output_offset: 0x200,
             value: u64::from(u32::from_le_bytes(raw[..4].try_into().unwrap())),
             width: 4,
@@ -143,7 +145,9 @@ fn original_and_final_writes_are_ordered_and_build_id_never_overlaps() {
     let map = image(false);
     let mut plan = PatchPlan {
         repairs: Vec::new(),
+
         originals: vec![FieldWrite {
+            target: bald_input_cache_patch::FieldTarget::Section,
             output_offset: 0x200,
             value: 0xfa1e0ff3,
             width: 4,
@@ -178,32 +182,38 @@ fn untrusted_repairs_cannot_overlap_or_leave_executable_sections() {
     let map = image(false);
     for writes in [
         vec![FieldWrite {
+            target: bald_input_cache_patch::FieldTarget::Section,
             output_offset: 0x100,
             value: 0,
             width: 4,
         }],
         vec![FieldWrite {
+            target: bald_input_cache_patch::FieldTarget::Section,
             output_offset: 0x21e,
             value: 0,
             width: 4,
         }],
         vec![FieldWrite {
+            target: bald_input_cache_patch::FieldTarget::Section,
             output_offset: 0x200,
             value: 0,
             width: 9,
         }],
         vec![FieldWrite {
+            target: bald_input_cache_patch::FieldTarget::Section,
             output_offset: 0x200,
             value: 0,
             width: 0,
         }],
         vec![
             FieldWrite {
+                target: bald_input_cache_patch::FieldTarget::Section,
                 output_offset: 0x200,
                 value: 0,
                 width: 4,
             },
             FieldWrite {
+                target: bald_input_cache_patch::FieldTarget::Section,
                 output_offset: 0x203,
                 value: 0,
                 width: 4,
@@ -239,6 +249,7 @@ fn instruction_repairs_cannot_overwrite_any_byte_of_a_loader_field() {
     let mut plan = PatchPlan {
         originals: Vec::new(),
         repairs: vec![FieldWrite {
+            target: bald_input_cache_patch::FieldTarget::Section,
             output_offset: 0x204,
             value: 0x14000000,
             width: 4,
@@ -250,4 +261,47 @@ fn instruction_repairs_cannot_overwrite_any_byte_of_a_loader_field() {
     assert!(validate_patch_plan(&map, &plan).is_err());
     plan.repairs[0].output_offset = 0x210;
     assert!(validate_patch_plan(&map, &plan).is_ok());
+}
+
+#[test]
+fn filename_repairs_are_confined_to_symbol_string_tables_in_both_byte_orders() {
+    for big in [false, true] {
+        let mut map = image(big);
+        map.resize(0x300, 0);
+        let mut put = |at, width, value| {
+            bald_test_support_base::bytes::write_word(&mut map, at, width, value, big)
+        };
+        put(60, 2, 4);
+        put(192 + 4, 4, 2); // SHT_SYMTAB
+        put(192 + 24, 8, 0x240);
+        put(192 + 32, 8, 24);
+        put(192 + 40, 4, 3);
+        put(256 + 4, 4, 3); // SHT_STRTAB
+        put(256 + 24, 8, 0x280);
+        put(256 + 32, 8, 16);
+        let mut plan = empty_plan();
+        plan.repairs.push(FieldWrite {
+            target: bald_input_cache_patch::FieldTarget::SymbolName,
+            output_offset: 0x281,
+            value: b'x'.into(),
+            width: 1,
+        });
+        let (operations, _) = validate_patch_plan(&map, &plan).unwrap().into_parts();
+        assert!(
+            matches!(&operations[..], [ValidatedPatchOperation::FieldWrite(write)]
+            if write.output().as_range() == (0x281..0x282) && write.bytes() == b"x")
+        );
+        for (offset, width) in [(0x200, 1), (0x270, 1), (0x290, 1), (0x281, 4)] {
+            plan.repairs[0].output_offset = offset;
+            plan.repairs[0].width = width;
+            assert!(validate_patch_plan(&map, &plan).is_err());
+        }
+        plan.repairs[0].output_offset = 0x281;
+        plan.repairs[0].width = 1;
+        bald_test_support_base::bytes::write_word(&mut map, 256 + 8, 8, 2, big);
+        assert!(validate_patch_plan(&map, &plan).is_err()); // allocated string table
+        bald_test_support_base::bytes::write_word(&mut map, 256 + 8, 8, 0, big);
+        bald_test_support_base::bytes::write_word(&mut map, 192 + 4, 4, 11, big);
+        assert!(validate_patch_plan(&map, &plan).is_err()); // dynamic-only strings
+    }
 }

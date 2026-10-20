@@ -137,12 +137,21 @@ fn matches_relaxed_output(
     }))
 }
 
+/// Section writes use their existing context bounds; symbol names require
+/// the explicit non-allocated symbol-string-table contract.
+#[repr(u8)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum FieldTarget {
+    Section,
+    SymbolName,
+}
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct FieldWrite {
     pub output_offset: u64,
     pub value: u64,
     pub width: u8,
+    pub target: FieldTarget,
 }
 
 const _: [(); std::mem::size_of::<(u64, u64, u8)>()] = [(); std::mem::size_of::<FieldWrite>()];
@@ -784,6 +793,7 @@ pub fn build_patch_file(
                     return None;
                 }
                 writes.push(FieldWrite {
+                    target: crate::FieldTarget::Section,
                     output_offset: pb.out_symtab_off + slot.index() as u64 * 24 + 16,
                     value: new_size,
                     width: 8,
@@ -803,6 +813,7 @@ pub fn build_patch_file(
                     return None;
                 }
                 writes.push(FieldWrite {
+                    target: crate::FieldTarget::Section,
                     output_offset: pb.out_dynsym_off + slot.index() as u64 * 24 + 16,
                     value: new_size,
                     width: 8,

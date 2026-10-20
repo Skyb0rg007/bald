@@ -7,6 +7,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-elf-image-headers = { path = "../bald-elf-image-headers" }
 bald-code-rewrite = { path = "../bald-code-rewrite" }
 bald-layout-placement = { path = "../bald-layout-placement" }
 anyhow.workspace = true

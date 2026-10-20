@@ -1361,6 +1361,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-elf-image-headers"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-elf-abi",
+ "bald-elf-types",
+]
+
+[[package]]
 name = "bald-elf-incr-endbr"
 version = "0.1.0"
 dependencies = [
@@ -1582,6 +1591,8 @@ dependencies = [
  "bald-args-common",
  "bald-args-diagnostics",
  "bald-args-elf",
+ "bald-chroot",
+ "bald-elf-image-headers",
  "bald-elf-incr-endbr",
  "bald-elf-incr-errata",
  "bald-elf-types",
@@ -1589,15 +1600,18 @@ dependencies = [
  "bald-fast-relink",
  "bald-fast-relink-plan",
  "bald-fast-relink-probe",
+ "bald-input-cache-fingerprint",
  "bald-input-cache-patch",
  "bald-input-cache-state",
  "bald-input-load",
+ "bald-input-types",
  "bald-layout-bin-names",
  "bald-output-io",
  "bald-relink-artifact",
  "bald-relink-reuse",
  "bald-script-sections",
  "bald-timing",
+ "memmap2",
 ]
 
 [[package]]
@@ -6954,6 +6968,7 @@ dependencies = [
  "anyhow",
  "bald-code-rewrite",
  "bald-elf-abi",
+ "bald-elf-image-headers",
  "bald-elf-types",
  "bald-error",
  "bald-input-cache-patch",

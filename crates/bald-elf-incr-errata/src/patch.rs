@@ -56,6 +56,7 @@ fn intersects(a: (u64, u64), b: (u64, u64)) -> bool {
 }
 fn write(offset: u64, value: u32) -> FieldWrite {
     FieldWrite {
+        target: bald_input_cache_patch::FieldTarget::Section,
         output_offset: offset,
         value: u64::from(value),
         width: 4,

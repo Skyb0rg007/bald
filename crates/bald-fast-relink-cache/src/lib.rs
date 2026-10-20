@@ -77,6 +77,7 @@ pub fn fast_relink<'arg>(
     FastVerdict::Patch(FastPatchPlan {
         output: PatchPlan {
             repairs: Vec::new(),
+
             originals: Vec::new(),
             code_rewrites: Vec::new(),
             files: patch_files,

@@ -12,8 +12,8 @@ use anyhow::{Result, bail};
 use rayon::prelude::*;
 
 use bald_elf_types::{
-    Arch, R_AARCH64_CALL26, R_AARCH64_JUMP26, R_X86_64_PLT32, R_X86_64_PLTOFF64, SHF_ALLOC,
-    SHF_EXECINSTR, STB_LOCAL, STT_FUNC, STT_SECTION,
+    Arch, R_AARCH64_CALL26, R_AARCH64_JUMP26, R_X86_64_PLT32, SHF_ALLOC, SHF_EXECINSTR, STB_LOCAL,
+    STT_FUNC, STT_SECTION,
 };
 use bald_input_types::{FileRef, SectionId};
 use bald_layout_merge_types::OutputSection;
@@ -184,14 +184,20 @@ fn rewrite(
 fn referenced_heads(layout: EndbrLayout<'_, '_>, file: usize, object: &FileRef<'_>) -> Vec<usize> {
     let mut heads = Vec::new();
     for (section, header) in object.sections.iter().enumerate() {
-        if header.sh_flags & SHF_ALLOC == 0 || placed(layout, file, section).is_none() {
+        if header.sh_flags & SHF_ALLOC == 0 {
             continue;
         }
         let Ok(relocations) = object.relas_for(section) else {
             continue;
         };
+        // Most function sections have no references. Avoid a placement lookup
+        // unless this section can contribute an address-taken target.
+        if relocations.is_empty() || placed(layout, file, section).is_none() {
+            continue;
+        }
+        let direct = header.sh_flags & SHF_EXECINSTR != 0;
         for relocation in relocations {
-            if is_call(layout.arch, relocation.rtype()) {
+            if direct && is_call(layout.arch, relocation.rtype()) {
                 continue;
             }
             let index = relocation.sym() as usize;
@@ -224,7 +230,7 @@ fn referenced_heads(layout: EndbrLayout<'_, '_>, file: usize, object: &FileRef<'
 
 fn is_call(arch: Arch, rtype: u32) -> bool {
     match arch {
-        Arch::X86_64 => rtype == R_X86_64_PLT32 || rtype == R_X86_64_PLTOFF64,
+        Arch::X86_64 => rtype == R_X86_64_PLT32,
         _ => rtype == R_AARCH64_CALL26 || rtype == R_AARCH64_JUMP26,
     }
 }

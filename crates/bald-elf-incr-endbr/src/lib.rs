@@ -222,6 +222,7 @@ pub fn prepare(
                         return None;
                     }
                     plan.output.originals.push(FieldWrite {
+                        target: bald_input_cache_patch::FieldTarget::Section,
                         output_offset: head.offset,
                         value: u64::from(u32::from_le_bytes(pad)),
                         width: 4,

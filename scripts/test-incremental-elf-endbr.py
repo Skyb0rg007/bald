@@ -232,11 +232,12 @@ class LandingPads(unittest.TestCase):
                     edit(0,'aaaa.o')
                     if duplicate:(d/'bbbb.o').write_bytes((d/'aaaa.o').read_bytes())
                     flags=['--no-fork','--threads=1','--stats','--incremental','--build-id=sha1','-z','rewrite-endbr','-e','_start','fixed.o','aaaa.o',*(['bbbb.o'] if duplicate else [])]
-                    run([BINARY,*flags,'-o','out']);before=(d/'out').read_bytes()
+                    run([BINARY,*flags,'-o','out'])
                     generation=(d/'cache').read_bytes()[44:60]
                     (d/'aaaa.o').rename(d/'peer.o');flags=[value if value!='aaaa.o' else 'peer.o' for value in flags]
-                    self.assertIn('null-link:',run([BINARY,*flags,'-o','out']))
-                    self.assertEqual(before,(d/'out').read_bytes())
+                    self.assertIn('null-link:' if x64 else 'patch-link:',run([BINARY,*flags,'-o','out']))
+                    run([CONTROL,*flags,'-o','scratch/control'],True)
+                    self.assertEqual((d/'scratch/control').read_bytes(),(d/'out').read_bytes())
                     for step in [1,2,0,3]:
                         edit(step,'peer.o');log=run([BINARY,*flags,'-o','out'])
                         self.assertIn('patch-link:',log,(triple,duplicate,step,log))
