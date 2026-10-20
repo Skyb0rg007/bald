@@ -34,7 +34,10 @@ pub fn empty_arm_exidx(obj: &ObjectFile<'_>, index: usize) -> bool {
     let section = &obj.sections[index];
     section.sh_type == 0x7000_0001
         && obj.e_machine == bald_elf_types::EM_ARM
-        && obj.sections.get(section.sh_link as usize).is_some_and(|code| code.sh_size == 0)
+        && obj
+            .sections
+            .get(section.sh_link as usize)
+            .is_some_and(|code| code.sh_size == 0)
 }
 
 type NameKey<'link> = (&'link [u8], ContribRank);

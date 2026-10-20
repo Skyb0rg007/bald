@@ -133,7 +133,9 @@ fn plan(
     let anchor_rank = |entry: Entry| {
         let oi = output_of(entry)?;
         let output = &outsecs[oi];
-        (fed.get(oi).copied().unwrap_or(false) || output.backend_metadata != 0 || output.inputs & 2 != 0)
+        (fed.get(oi).copied().unwrap_or(false)
+            || output.backend_metadata != 0
+            || output.inputs & 2 != 0)
             .then(|| rank(output))
     };
     // LLD leaves the initial image-start assignment ahead of every orphan.
