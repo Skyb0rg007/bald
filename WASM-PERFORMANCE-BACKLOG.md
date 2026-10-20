@@ -2,17 +2,20 @@
 
 ## Open
 
-- Reduce the remaining memory costs of the correctness fixes. Debug
-  retained-relocation RSS remains about 2 MiB higher than the pre-fix build;
-  the faster large C++ name fixture still uses about 3.9 MiB more peak RSS.
-  The [matched recovery diagnostic](scripts/results/wasm-retained-perf-2026-10-20/README.md)
-  recovers the retained-relocation instruction overhead and lowers affected
-  medians 5–13% against the corrected build. Ordinary-link timing parity
-  remains unqualified.
 - Extend differential, malformed-input and fuzz coverage for aliases, unordered
   relocations, segment boundaries and retired LTO objects.
 - Profile new workloads before proposing more indexing or concurrency. Keep
   format-specific resolution rules and deterministic output and diagnostics.
+
+## Correctness memory costs recovered (2026-10-20)
+
+The [matched follow-up](scripts/results/correctness-open-followups-2026-10-20/README.md)
+reduces the 14,966-name fixture's peak RSS by 6.1 MiB at one/four workers and
+serial debug retained-relocation RSS by 1.9 MiB, returning the latter to the
+historical pre-fix range. Names encode directly into the final buffer; retained
+relocations release maps and intermediate buffers earlier. Output bytes match.
+No selected serial instruction increase exceeds 0.2%; noisy controls leave
+wall-time parity unqualified. The earlier measurements remain historical evidence.
 
 ## Historical comparisons
 

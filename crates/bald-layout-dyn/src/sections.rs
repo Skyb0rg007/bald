@@ -76,8 +76,7 @@ pub(super) fn configure_dynamic_sections(
         opts.shared,
         opts.interp,
     );
-    let symbols =
-        configure_symbol_tables(&metadata, outsecs, nsym, word, opts.arch, opts.hash_style);
+    let symbols = configure_symbol_tables(&metadata, outsecs, nsym, opts);
     let versions = configure_version_sections(&metadata, outsecs, nsym, word);
 
     // No interpreter and not a library: a static PIE, which relocates itself
@@ -243,15 +242,16 @@ fn configure_symbol_tables(
     metadata: &DynamicMetadata,
     outsecs: &mut OutSecs,
     nsym: u64,
-    word: u64,
-    arch: Arch,
-    hash_style: bald_args_elf::HashStyle,
+    opts: DynamicOutputOptions<'_>,
 ) -> SymbolSections {
+    let DynamicOutputOptions {
+        arch, hash_style, ..
+    } = opts;
+    let word = arch.word_size();
     let dynsym = outsecs.get_sec(b".dynsym", SHF_ALLOC, SHT_DYNSYM);
     let section = &mut outsecs.secs[dynsym.index()];
-    let payload_alignment = word;
     section.size = nsym * sym_size(arch);
-    section.set_generated_alignment(payload_alignment);
+    section.set_generated_alignment(word);
 
     let dynstr = outsecs.get_sec(b".dynstr", SHF_ALLOC, SHT_STRTAB);
     outsecs.secs[dynstr.index()].size = metadata.dynstr.len() as u64;
@@ -260,9 +260,9 @@ fn configure_symbol_tables(
     let hash = if hash_style != bald_args_elf::HashStyle::Gnu {
         let hash = outsecs.get_sec(b".hash", SHF_ALLOC, SHT_HASH);
         let section = &mut outsecs.secs[hash.index()];
-        let payload_alignment = word;
-        section.size = arch.sysv_hash_word() * (2 + nsym.max(1) + nsym);
-        section.set_generated_alignment(payload_alignment);
+        let hash_word = arch.sysv_hash_word();
+        section.size = hash_word * (2 + nsym.max(1) + nsym);
+        section.set_generated_alignment(if opts.lld { hash_word } else { word });
         Some(hash)
     } else {
         None
@@ -270,11 +270,10 @@ fn configure_symbol_tables(
     let gnu_hash = if hash_style != bald_args_elf::HashStyle::Sysv {
         let hash = outsecs.get_sec(b".gnu.hash", SHF_ALLOC, SHT_GNU_HASH);
         let section = &mut outsecs.secs[hash.index()];
-        let payload_alignment = word;
         section.size =
             bald_elf_hash::GnuHashShape::new(metadata.gnu_hash_nexports, word as u32 * 8)
                 .table_size(metadata.gnu_hash_nexports, word);
-        section.set_generated_alignment(payload_alignment);
+        section.set_generated_alignment(word);
         Some(hash)
     } else {
         None

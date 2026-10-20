@@ -200,8 +200,11 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                     |command, dot| {
                         match command {
                             SecCommand::Assign(a) => {
-                                let value =
-                                    self.eval_in(&a.expr, dot, Some(&SectionRef::Undefined))?;
+                                let value = self.eval_in(
+                                    (&a.expr, Some(&a.name)),
+                                    dot,
+                                    Some(&SectionRef::Undefined),
+                                )?;
                                 self.define(&a.name, value, Some(&SectionRef::Undefined));
                             }
                             SecCommand::Data(d) => {
@@ -225,7 +228,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                     self.dot_sections.found_end = true;
                 }
                 let result = self
-                    .eval_in(&assignment.expr, self.dot, None)
+                    .eval_in((&assignment.expr, Some(&assignment.name)), self.dot, None)
                     .with_context(|| format!("the assignment to `{}`", assignment.name))?;
                 if assignment.is_dot() {
                     self.dot_sections.prefer_next = result.0 != self.dot;
@@ -245,8 +248,6 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                     SecCommand::Assign(a) if !a.is_dot() && !inputs.unused_provide(a) => Some(a),
                     _ => None,
                 });
-                // Nothing went in it: ld drops it without moving `.`, but it has the
-                // address it would have had, in its region when it defines a symbol.
                 let region = declared_region(inputs.layout.sections, &self.regions, output)?;
                 let start = if output.overwrite_orphan && output.nonalloc {
                     0
@@ -272,7 +273,11 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                 let has_assignments = assigns.clone().next().is_some();
                 let section = SectionRef::Name(output.name.clone());
                 for assignment in assigns {
-                    let result = self.eval_in(&assignment.expr, body_dot, Some(&section))?;
+                    let result = self.eval_in(
+                        (&assignment.expr, Some(&assignment.name)),
+                        body_dot,
+                        Some(&section),
+                    )?;
                     self.define(&assignment.name, result, Some(&section));
                 }
                 self.dot = if !has_assignments && inputs.lld {
@@ -319,7 +324,6 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
         self.replay_body(section)?;
         self.write_body_symbols(section, command)?;
         self.place_lma(section, command, declared_align, vma_region, padding)?;
-        // Empty input-only and assignment-only bodies do not advance the cursor.
         let plan = self
             .inputs
             .plans
@@ -327,7 +331,9 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
             .find(|p| p.out_sec.index() == section);
         if self
             .inputs
-            .restore_empty_cursor(section, &self.outsecs[section])
+            .restore_empty_cursor(section, &self.outsecs[section], |id| {
+                !self.body_assignments.contains_key(&id)
+            })
         {
             self.dot = before;
         }
@@ -344,7 +350,6 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
         }
         Ok(())
     }
-    /// Place the VMA, returning declared alignment, region and padding.
     fn place_vma(
         &mut self,
         section: usize,
@@ -450,7 +455,6 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
         self.placed[section] = true;
         Ok((declared_align, vma_region, self.dot - unaligned))
     }
-    /// A surviving loadable section needs a region when MEMORY declares regions.
     fn needs_region(&self, section: usize) -> bool {
         let output = &self.outsecs[section];
         let kept = output.size != 0
@@ -462,7 +466,6 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
             && !is_tbss(output)
             && kept
     }
-    /// An orphan inherits its preceding script section's region.
     fn orphan_region(&self, section: usize) -> Result<Option<usize>> {
         let script = self.inputs.layout.sections;
         let Some(&anchor) = self.inputs.anchors.get(section) else {
@@ -539,6 +542,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
             let mut set_dot = |id: AssignId, dot: u64| -> Option<u64> {
                 let (name, expression) = body_assignments.get(&id)?;
                 let environment = LayoutEnv {
+                    assignment: name.as_deref(),
                     sc: inputs.layout.sections,
                     dot,
                     syms: symbols,
@@ -604,7 +608,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
             .copied()
             .unwrap_or(0);
         self.inputs
-            .update_output_size(plan, &mut self.outsecs[section], &output, tail);
+            .update_output_size(plan, self.outsecs, &output, tail);
         self.absorbed.extend(
             output
                 .synthetic
@@ -641,7 +645,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                     .copied()
                     .unwrap_or(size);
                 let result = self.eval_in(
-                    &assignment.expr,
+                    (&assignment.expr, Some(&assignment.name)),
                     address + offset,
                     Some(&SectionRef::Output(section as u32)),
                 )?;
@@ -654,7 +658,6 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
         }
         Ok(())
     }
-    /// Choose the load address from AT, the load-region cursor, or inherited VMA/LMA bias.
     fn place_lma(
         &mut self,
         section: usize,
@@ -683,8 +686,6 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
         let overlay_group = output.and_then(|output| output.overlay);
         let in_overlay = overlay_group.is_some() && overlay_group == self.overlay.group;
         let at = output.and_then(|output| output.at.as_ref());
-        // ld passes on the previous section's load region when both name the
-        // same region; one its attributes pick is not named.
         let declared = match output {
             Some(output) => declared_region(script, &self.regions, output)?,
             None => self.orphan_region(section)?,
@@ -728,7 +729,9 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
         self.outsecs[section].lma = lma;
         if self
             .inputs
-            .restore_empty_cursor(section, &self.outsecs[section])
+            .restore_empty_cursor(section, &self.outsecs[section], |id| {
+                !self.body_assignments.contains_key(&id)
+            })
         {
             self.dot = address;
             return Ok(());
@@ -799,16 +802,18 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
     }
 
     fn eval(&self, expression: &Expr, dot: u64) -> Result<u64> {
-        self.eval_in(expression, dot, None).map(|(value, _)| value)
+        self.eval_in((expression, None), dot, None)
+            .map(|(value, _)| value)
     }
 
     fn eval_in(
         &self,
-        expression: &Expr,
+        (expression, assignment): (&Expr, Option<&str>),
         dot: u64,
         section: Option<&SectionRef>,
     ) -> Result<(u64, SymbolSection)> {
         let environment = LayoutEnv {
+            assignment: assignment.map(str::as_bytes),
             sc: self.inputs.layout.sections,
             dot,
             syms: &self.symbols,
@@ -851,7 +856,6 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
             .insert(name.as_bytes().to_vec(), section);
     }
 
-    /// Dot belongs to the allocated body, else the previous or pending next section.
     fn dot_section(&mut self, name: &str, context: Option<&SectionRef>) -> SymbolSection {
         if let Some(section) = context.and_then(|context| {
             if let SectionRef::Output(index) = context {
@@ -893,7 +897,6 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
         SymbolSection::DotIn(SectionRef::Output(section as u32))
     }
 
-    /// Bind pending dot symbols to the next allocated section.
     fn note_section(&mut self, section: usize) {
         let output = &self.outsecs[section];
         let stripped = self.inputs.stripped_output(section, output);
@@ -918,7 +921,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
             }
         }
         let absorbed = std::mem::take(&mut self.absorbed);
-        let replayed = Replayed::collect(
+        let mut replayed = Replayed::collect(
             self.replay,
             self.outsecs,
             self.commons_base,
@@ -968,6 +971,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                 (Vec::new(), 0, 0, None)
             };
         bald_layout_script_output::place_absorbed(self.outsecs, absorbed);
+        replayed.empty = self.empty;
         Ok(PassResult {
             segments,
             file_offset,
@@ -978,7 +982,6 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
             replayed,
             regions: spent,
             assertion_failures: self.assertion_failures.into_inner(),
-            empty_sections: self.empty.listed,
         })
     }
 }

@@ -43,6 +43,7 @@ pub struct DynamicOptions<'a> {
 #[derive(Clone, Copy)]
 pub struct DynamicOutputOptions<'a> {
     pub arch: bald_elf_types::Arch,
+    pub lld: bool,
     pub shared: bool,
     pub pie: bool,
     pub interp: &'a str,

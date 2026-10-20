@@ -1,0 +1,55 @@
+# Nightly run of every bald test and bug hunt: scripts/nightly.sh on a host
+# scripts/provision-test-env.sh prepares.
+#
+# Deliberately outside .github/workflows/, so GitHub never runs it. To turn
+# it on, copy it to .github/workflows/nightly.yml.
+name: Nightly
+
+on:
+  schedule:
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+    inputs:
+      stages:
+        description: "Stages to run (space-separated; empty for all)"
+        required: false
+        default: ""
+
+jobs:
+  nightly:
+    # The multilib packages conflict with the cross GCCs the linux-cross job
+    # installs, so this job has the runner to itself.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 600
+    env:
+      BALD_TEST_PREFIX: /opt/bald-test
+      BALD_FUZZ_SECONDS: "300"
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install uv
+        uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9 # v9.0.0
+        with:
+          enable-cache: false
+      - name: Install uv-managed Python
+        run: uv python install
+      - name: Provision the test toolchain
+        run: sudo scripts/provision-test-env.sh "$BALD_TEST_PREFIX"
+      - name: Cache the binutils testsuite build
+        uses: actions/cache@v5
+        with:
+          path: nightly-gnu-ld
+          key: gnu-ld-testsuite-2.44-${{ runner.os }}
+      - name: Run
+        env:
+          BALD_GNU_LD_WORK: ${{ github.workspace }}/nightly-gnu-ld
+        run: scripts/nightly.sh nightly-out ${{ inputs.stages }}
+      - name: Summary
+        if: always()
+        run: cat nightly-out/summary.txt >> "$GITHUB_STEP_SUMMARY"
+      - name: Keep the logs and mismatches
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: nightly-${{ github.run_id }}
+          path: nightly-out
+          retention-days: 14

@@ -181,6 +181,7 @@ pub fn assign(
     let mut last: Option<SettledState> = None;
     let mut prev_relro_len: Option<(u64, u64)> = None;
     let mut common_block = None;
+    let (mut previous_requested, mut segment_floor) = (None, 0u64);
     // A symbol an expression names can itself move between passes — the
     // input section holding it is placed by the same walk — so each pass
     // starts by re-reading where they landed.
@@ -239,7 +240,9 @@ pub fn assign(
                 && previous.symbols == pass.symbols
                 && previous.symbol_sections == pass.symbol_sections
                 && previous.common_block == common_block
-        }) && (declared.is_some() || pass.segments.len() as u64 == nseg);
+        }) && (declared.is_some()
+            || segment_count as u64 == nseg
+            || segment_floor != 0 && segment_count as u64 <= nseg);
         if settled {
             // The addresses are final for these sizes, so an ASSERT that is
             // false now is false about the image unless a later layout grows
@@ -320,13 +323,21 @@ pub fn assign(
                 object_symbols: objsyms,
             });
         }
-        nseg = pass.segments.len() as u64;
+        let actual = segment_count as u64;
+        // SIZEOF_HEADERS can move a section across a page and alternate the
+        // LOAD count. Reserve the larger header table on a detected cycle;
+        // its unused entries become PT_NULL. Ordinary convergence is unchanged.
+        if previous_requested == Some(actual) && actual != nseg {
+            segment_floor = segment_floor.max(nseg).max(actual);
+        }
+        previous_requested = Some(nseg);
+        nseg = actual.max(segment_floor);
         // The CONTENT length, not the padded one.
         prev_relro_len = pass
             .relro
             .map(|bounds| (bounds.content_end - bounds.start, bounds.align));
         prev = snapshots(outsecs);
-        for (name, &(address, _)) in &pass.empty_sections {
+        for (name, &(address, _)) in &pass.replayed.empty.listed {
             let empty = SectionSnapshot::new(address, address, 0);
             prev.entry(name.clone()).or_insert(empty);
         }

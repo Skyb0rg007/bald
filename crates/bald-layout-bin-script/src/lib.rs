@@ -245,7 +245,7 @@ pub fn apply_script_order(
     page_size: u64,
     files: &[FileRef],
     link_order_inputs: &[InputSectionId],
-    (relocatable, notes): (bool, bald_layout_bin_names::SyntheticNotes),
+    (relocatable, lld, notes): (bool, bool, bald_layout_bin_names::SyntheticNotes),
 ) -> Result<Vec<ScriptSecPlan>> {
     use bald_script_sections::{Command, SecCommand};
     let cenv = bald_script_expr::ConstEnv {
@@ -490,7 +490,7 @@ pub fn apply_script_order(
             }
             // Partial links retain descriptions initialized by assignments or
             // FILL, even without inputs or storage; their symbols stay relative.
-            None if relocatable
+            None if (relocatable || lld && own_orphan.is_none())
                 && os
                     .body
                     .iter()
@@ -805,10 +805,9 @@ pub fn linker_made(outsecs: &[OutputSection]) -> Vec<LinkerMade> {
     bald_script_sections::LINKER_MADE
         .iter()
         .filter_map(|&(name, _)| {
-            let id = outsecs.iter().position(|o| o.name.as_ref() == name)?;
-            if outsecs[id].backend_metadata == 0 {
-                return None;
-            }
+            let id = outsecs
+                .iter()
+                .position(|o| o.name.as_ref() == name && o.backend_metadata != 0)?;
             Some(LinkerMade {
                 name,
                 id: Some(OutputSectionId::from_usize_unchecked(id)),

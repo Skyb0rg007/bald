@@ -380,6 +380,11 @@ impl Expr {
         self.any(&|e| matches!(e, Expr::Absolute(_)))
     }
 
+    /// Whether the expression reads a symbol value, including guarded branches.
+    pub fn reads_value(&self, name: &str) -> bool {
+        self.any(&|e| matches!(e, Expr::Sym(n) if n == name))
+    }
+
     /// Symbol names this expression reads.
     pub fn symbol_refs<'a>(&'a self, out: &mut Vec<&'a str>) {
         self.collect_refs(out);

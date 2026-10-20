@@ -6,7 +6,7 @@ use bald_elf_hash::elf_hash;
 use bald_elf_types::{VER_FLG_BASE, VER_NDX_GLOBAL, VER_NDX_LOCAL, VERSYM_HIDDEN};
 use bald_input_types::{DsoId, GlobalId};
 use bald_layout_dyn_select::EffectiveDynamic;
-use bald_layout_types::{VerDef, VerNeed, VersionRequirement};
+use bald_layout_types::{DynStringOffset, VerDef, VerNeed, VersionRequirement};
 use bald_resolve_types::Resolution;
 use bald_version_script::{ExportNodes, VersionScript};
 
@@ -151,6 +151,7 @@ pub struct Requirements {
 }
 
 pub struct RequirementInputs<'a, 'link> {
+    pub needed_names: &'a [DynStringOffset],
     pub dynsyms: &'a [GlobalId],
     pub verdefs: &'a [VerDef],
     pub definitions: &'a Definitions,
@@ -298,7 +299,16 @@ pub fn build_requirements<'link>(
     if next_version > 2 || !inputs.verdefs.is_empty() {
         for (dso, object) in dsos.iter().enumerate() {
             if let Some(auxes) = per_dso.remove(&DsoId::from_usize_unchecked(dso)) {
-                let soname_off = append_string(dynstr, object.soname.as_bytes());
+                let name = object.soname.as_bytes();
+                let soname_off = inputs
+                    .needed_names
+                    .iter()
+                    .copied()
+                    .find(|offset| {
+                        let tail = &dynstr[offset.get() as usize..];
+                        tail.starts_with(name) && tail.get(name.len()) == Some(&0)
+                    })
+                    .unwrap_or_else(|| append_string(dynstr, name));
                 verneeds.push(VerNeed { soname_off, auxes });
             }
         }

@@ -20,6 +20,7 @@ use bald_resolve_types::Resolution;
 #[derive(Clone, Copy)]
 pub struct DynInfoOptions<'a> {
     pub arch: bald_elf_types::Arch,
+    pub lld: bool,
     pub shared: bool,
     pub pie: bool,
     pub export_dynamic: bool,
@@ -188,6 +189,7 @@ pub fn build_dyn_info(request: DynInfoRequest<'_>) -> Result<DynamicMetadata> {
         resolution,
         &effective_dynamic,
         versions::RequirementInputs {
+            needed_names: if options.lld { &loader.needed } else { &[] },
             dynsyms: &symbols.dynsyms,
             verdefs: &definitions.records,
             definitions: &definitions,

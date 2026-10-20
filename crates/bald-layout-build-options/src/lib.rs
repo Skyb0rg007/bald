@@ -16,7 +16,7 @@ where
             opts.sections.omit_gnu_pubnames,
         )
         .with_gdb_only(opts.sections.strip_debug_gdb),
-        relocatable: opts.image.relocatable,
+        mode: bald_layout_bin_core::LinkMode::new(opts.image.relocatable, opts.dynamic.lld_exports),
         notes: bald_layout_bin_names::NotePolicy::new(
             opts.image.execstack,
             if opts.image.relocatable && opts.script.sections.is_some() {
@@ -54,6 +54,7 @@ pub fn bin_finish_options<'opts>(
 ) -> bald_layout_bin::BinFinishOptions<'opts> {
     bald_layout_bin::BinFinishOptions {
         relocatable: opts.image.relocatable,
+        lld: opts.dynamic.lld_exports,
         script: opts.script.sections,
         build_id: opts.image.build_id,
         symbol_order: opts.symbols.symbol_order,
@@ -166,6 +167,7 @@ where
         },
         info: bald_layout_dyn_info::DynInfoOptions {
             arch: opts.target.arch,
+            lld: opts.dynamic.lld_exports,
             shared: opts.image.shared,
             pie: opts.image.pie,
             export_dynamic: opts.dynamic.export_dynamic,
@@ -184,6 +186,7 @@ where
         },
         output: bald_layout_dyn::DynamicOutputOptions {
             arch: opts.target.arch,
+            lld: opts.dynamic.lld_exports,
             shared: opts.image.shared,
             pie: opts.image.pie,
             interp: opts.dynamic.interp,

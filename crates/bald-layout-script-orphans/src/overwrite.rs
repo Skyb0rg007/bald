@@ -1,4 +1,4 @@
-//! LLD orphan placement for scripts containing unmatched OVERWRITE_SECTIONS.
+//! LLD orphan placement, including unmatched OVERWRITE_SECTIONS.
 //! Keep the descriptions as commands so their bodies are replayed, while
 //! finding their physical position by LLD's rank-proximity rule.
 use crate::OrphanAnchor;
@@ -78,7 +78,14 @@ fn plan(
         .filter_map(|(oi, output)| match output.script_index() {
             Some(ci) if marked(ci) => Some(Entry::Orphan(oi)),
             Some(_) => None,
-            None if sc.claim_linker_made(&output.name).is_none() => Some(Entry::Orphan(oi)),
+            None if sc.claim_linker_made(&output.name).is_none()
+                && (output.backend_metadata == 0
+                    || !outsecs
+                        .iter()
+                        .any(|host| host.name == output.name && host.script_index().is_some())) =>
+            {
+                Some(Entry::Orphan(oi))
+            }
             None => None,
         })
         .collect();
@@ -123,7 +130,29 @@ fn plan(
             Entry::Empty(ci, _) => ci,
             Entry::Command(_) => unreachable!(),
         };
-        (rank_of(entry), ci)
+        let synthetic = match entry {
+            Entry::Orphan(oi) if outsecs[oi].backend_metadata != 0 => {
+                // LLD's createSyntheticSections order breaks equal-rank
+                // ties. Ordinary input orphans keep their input order.
+                match outsecs[oi].name.as_ref() {
+                    b".dynsym" => 1,
+                    b".gnu.version" => 2,
+                    b".gnu.version_d" => 3,
+                    b".gnu.version_r" => 4,
+                    b".gnu.hash" => 5,
+                    b".hash" => 6,
+                    b".dynamic" => 7,
+                    b".dynstr" => 8,
+                    b".rela.dyn" | b".rel.dyn" => 9,
+                    b".relr.dyn" => 10,
+                    b".eh_frame_hdr" => 11,
+                    b".eh_frame" => 12,
+                    _ => 13,
+                }
+            }
+            _ => 0,
+        };
+        (rank_of(entry), ci, synthetic)
     });
     let output_of = |entry: Entry| match entry {
         Entry::Orphan(oi) => Some(oi),

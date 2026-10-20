@@ -43,6 +43,30 @@ pub fn append_loader_strings(
         .filter(|(index, _)| emitted.insert(identities[*index]))
         .map(|(_, dso)| dso)
         .collect();
+    // GNU ld inherits audits even from a dropped as-needed DSO. Merge the
+    // colon-separated names in encounter order without duplicates.
+    let inherited = dsos.iter().any(|dso| !dso.audit.is_empty()).then(|| {
+        let mut seen = FxHashSet::default();
+        let mut joined = Vec::new();
+        let explicit = strings
+            .depaudit
+            .into_iter()
+            .flat_map(|text| text.as_bytes().split(|&b| b == b':'));
+        let inherited = dsos
+            .iter()
+            .flat_map(|dso| &dso.audit)
+            .flat_map(|text| text.split(|&b| b == b':'));
+        for name in explicit.chain(inherited).filter(|name| !name.is_empty()) {
+            if seen.insert(name) {
+                if !joined.is_empty() {
+                    joined.push(b':');
+                }
+                joined.extend_from_slice(name);
+            }
+        }
+        joined
+    });
+    let depaudit = inherited.as_deref().or(strings.depaudit.map(str::as_bytes));
     crate::base::validate_dynstr_growth(
         dynstr.len(),
         needed_dsos
@@ -57,7 +81,7 @@ pub fn append_loader_strings(
                     .map(str::len),
             )
             .chain(strings.audit.into_iter().map(str::len))
-            .chain(strings.depaudit.into_iter().map(str::len))
+            .chain(depaudit.into_iter().map(<[u8]>::len))
             .chain(strings.filter.iter().map(String::len))
             .chain(strings.auxiliary.iter().map(String::len)),
         "dynamic loader",
@@ -72,7 +96,7 @@ pub fn append_loader_strings(
         .filter(|paths| !paths.is_empty())
         .map(|paths| append(dynstr, paths.as_bytes()));
     let audit = strings.audit.map(|text| append(dynstr, text.as_bytes()));
-    let depaudit = strings.depaudit.map(|text| append(dynstr, text.as_bytes()));
+    let depaudit = depaudit.map(|text| append(dynstr, text));
     let filters = strings
         .filter
         .iter()
