@@ -26,6 +26,10 @@ are not user configuration.
   veneers and thunks. Values outside 1 to 2^27 are ignored.
 - `BALD_INTERNAL_TEST_PE_REPLACE=0`: keeps PE relinks to the in-place patch so
   tests can prove it alone.
+- `BALD_INTERNAL_VERIFY_OUTPUT`: a program that checks each output. Bald
+  links in a child process, then runs `PROGRAM -- ARGV0 ARGS...` and fails if
+  it does. `scripts/verify-output.py` is the checker (see
+  [scripts/README.md](scripts/README.md)).
 
 ## Test-only variables
 

@@ -39,6 +39,8 @@ paths, and the filename prefixes are the catalog (see [Families](#families)).
 | Measure section-ordering effects | `uv run --script scripts/bench-section-ordering.py --help` | Compare SQLite/Lua startup, runtime, compressed size and full-link time; [recorded results](results/section-ordering-2026-09-19/README.md). |
 | Check real linked programs | `scripts/corpus-check.sh` | Self-host, sqlite, ICF, and loader/runtime checks when their corpora are available. |
 | Full differential fuzzing | `scripts/difftest.py` | Randomized ELF comparison with the reference linker. |
+| Run LLD's own test suite against Bald | `uv run --script scripts/difftest-lld-lit.py run --suite llvm-project/lld/test --work DIR`, then `report --work DIR` | Runs LLD 23's lit tests (ELF, wasm, COFF, MachO) with the reference LLD. At every linker invocation, `lld_lit_shim.py` also runs Bald on the same inputs. The report sorts invocations into crashes, links Bald rejects or accepts against LLD, warning parity and address-independent output differences (`elf_facts.py`), and ranks first the consistency rules Bald's output breaks and LLD's keeps. Needs `llvm-23-tools` from apt.llvm.org; the script's docstring shows the checkout. `run --mode strict` lets the tests' own CHECK lines judge Bald instead. |
+| Check every output a test suite links | `BALD_INTERNAL_VERIFY_OUTPUT=$PWD/scripts/verify-output.py cargo test -p bald` (or `verify-output.py FILE...`) | Makes each Bald link run in a child process, then checks its output against reference-free ELF consistency rules (`elf_verify.py`): segment and section mapping, symbol ranges, dynamic tags and relocation targets, hash-table lookups, version indices, `.eh_frame_hdr`, `-r` and `--emit-relocs` relocation offsets. A broken rule fails the link. `BALD_VERIFY_LOG=FILE` records every checked output; `BALD_VERIFY_SKIP=rule,...` ignores rules. |
 | Fuzz Mach-O and COFF links end to end | `scripts/fuzz-link-inputs.py BALD OUT --seconds 600` | Mutates clang-built Mach-O (arm64, x86-64) and COFF/CodeView (x64, ARM64) objects and links them; panics, signals and hangs land in `OUT/findings/` with a replay script. Use a build with `-C overflow-checks=on -C debug-assertions=on` to catch silent wraparound. |
 | Check a Mach-O link's relocations | `scripts/verify-macho-relocs.py OUTPUT MAP` | Decodes every relocated instruction and pointer in the output (link with `-map MAP`) and checks it reaches its target, accepting ld64-style rewrites; shares no code with Bald. `test-verify-macho-relocs.py` runs it over a C/C++ corpus in `test-all.sh`. |
 | Check a PE link's relocations | `scripts/verify-coff-relocs.py IMAGE MAP [ARCHIVE...]` | The same for PE/COFF (x64, ARM64): link with `/lldmap:MAP /demangle:no`; checks every relocation, exception-table entry and base relocation. `test-verify-coff-relocs.py` runs it over a C corpus in `test-all.sh`. |
@@ -154,7 +156,11 @@ compiler builds.
   driver invocations and replay them through Bald for the captured-application
   corpus.
 - `difftest-*` compare Bald with a reference linker for ELF cross targets,
-  Mach-O, PE, ICF, and scale cases.
+  Mach-O, PE, ICF, and scale cases, and run LLD's lit suite differentially
+  (`lld_lit_shim.py`, with `elf_facts.py` for address-independent ELF facts).
+- `verify-*` check a linked output without a reference linker.
+  `elf_verify.py` holds the ELF rules; `linker_args.py` finds a command
+  line's output file.
 - `fuzz-*` are semantic or subprocess fuzzers. `fuzz_support.py` contains their
   common helpers. Coverage-guided parser fuzzing lives separately under
   `fuzz/` and is described in `fuzz/corpus/README.md`.
