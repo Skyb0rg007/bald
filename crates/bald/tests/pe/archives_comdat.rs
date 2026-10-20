@@ -95,44 +95,38 @@ fn defaultlib_reconsiders_failed_lookups_even_when_later_members_define_them() {
     index[offset..offset + 7].copy_from_slice(b"omitted");
     std::fs::write(&carrier, bytes).unwrap();
     let late = archive("late", "int primary(void) { return 42; }");
-    let mut outcomes = Vec::new();
+    // `primary` misses carrier's index, so `late` is pulled for it whichever
+    // reference comes first, and carrier (pulled for `carrier`) then defines
+    // it a second time: lld-link reports the duplicate in every order.
     for calls in ["carrier() + primary()", "primary() + carrier()"] {
         let root = t.cc("root.c", &format!(
             "#pragma comment(lib, \"late\")\nint carrier(void); int primary(void); int entry(void) {{ return {calls}; }}"
         ));
-        let mut success = None;
         for explicit in [true, false] {
-            let mut command = Command::new(bald_executable());
-            command
-                .env("LIB", "")
-                .args(["/ENTRY:entry", "/SUBSYSTEM:CONSOLE", "/OPT:NOREF"])
-                .arg(format!("/LIBPATH:{}", t.dir.path().display()))
-                .arg(format!("/OUT:{}", t.path("result.exe").display()))
-                .arg(&root)
-                .arg(&carrier);
-            if explicit {
-                command.arg(&late);
-            }
-            let output = command.output().unwrap();
-            let log = stderr(&output);
-            if !output.status.success() {
+            for linker in [bald_executable(), reference_lld_path(Flavor::LldLink)] {
+                let mut command = Command::new(&linker);
+                command
+                    .env("LIB", "")
+                    .args(["/ENTRY:entry", "/SUBSYSTEM:CONSOLE", "/OPT:NOREF"])
+                    .arg(format!("/LIBPATH:{}", t.dir.path().display()))
+                    .arg(format!("/OUT:{}", t.path("result.exe").display()))
+                    .arg(&root)
+                    .arg(&carrier);
+                if explicit {
+                    command.arg(&late);
+                }
+                let output = command.output().unwrap();
+                let log = stderr(&output);
                 assert!(
-                    log.contains("duplicate") && log.contains("primary"),
-                    "{log}"
+                    !output.status.success()
+                        && log.contains("duplicate")
+                        && log.contains("primary"),
+                    "{} {calls} explicit={explicit}: {log}",
+                    linker.display()
                 );
             }
-            if let Some(previous) = success {
-                assert_eq!(output.status.success(), previous, "{calls}: {log}");
-            }
-            success = Some(output.status.success());
         }
-        outcomes.push(success.unwrap());
     }
-    // Exercise both the early miss and the definition-before-reference order.
-    assert!(
-        outcomes.contains(&true) && outcomes.contains(&false),
-        "{outcomes:?}"
-    );
 }
 
 #[test]

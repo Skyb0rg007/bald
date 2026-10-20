@@ -189,13 +189,25 @@ where
     S: SymbolIds,
 {
     let mut load = load;
-    extend_ids_with_state(
+    extend(
         IdState::new(symbol_count)?,
         defined,
         roots,
         definer,
         |member, name, _: &Frontier<'_>| load(member, name),
+        Order::Stack,
     )
+}
+
+/// The order in which pending references pull their members.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Order {
+    /// The most recent reference first, skipping a name a member selected
+    /// meanwhile defined.
+    Stack,
+    /// lld-link's: a reference to a name nothing defines yet queues the
+    /// name's member at once, and queued members load first-in first-out.
+    Reference,
 }
 
 /// Names waiting on the extraction stack, and the definitions made so far.
@@ -228,8 +240,30 @@ pub fn extend_ids_with_state<M, D, I, F, S>(
     previous: IdState,
     defined: D,
     roots: I,
+    definer: impl FnMut(usize) -> Option<M>,
+    load: F,
+) -> Result<(FxHashSet<M>, IdState)>
+where
+    M: Copy + Eq + Hash,
+    D: IntoIterator<Item = usize>,
+    I: IntoIterator<Item = usize>,
+    F: FnMut(M, &usize, &Frontier<'_>) -> Result<S>,
+    S: SymbolIds,
+{
+    // PE selection follows lld-link: when two libraries define a name, the
+    // first library's member is pulled (and a duplicate reported) however
+    // the referencing object orders its references, and the first-loaded
+    // member's COMDAT copies are the ones kept.
+    extend(previous, defined, roots, definer, load, Order::Reference)
+}
+
+fn extend<M, D, I, F, S>(
+    previous: IdState,
+    defined: D,
+    roots: I,
     mut definer: impl FnMut(usize) -> Option<M>,
     mut load: F,
+    order: Order,
 ) -> Result<(FxHashSet<M>, IdState)>
 where
     M: Copy + Eq + Hash,
@@ -247,15 +281,26 @@ where
     for id in defined {
         mark(&mut state, id, 1)?;
     }
+    // In reference order a name is queued only while nothing defines it, and
+    // `head` is the next to pull; the stack pops from the end instead.
+    let wanted = |state: &[u8], id: usize| order == Order::Stack || state[id] & 1 == 0;
     let mut queue = Vec::new();
+    let mut head = 0;
     for root in roots {
-        if mark(&mut state, root, 2)? {
+        if mark(&mut state, root, 2)? && wanted(&state, root) {
             queue.push(root);
         }
     }
     let mut pulled = FxHashSet::default();
-    while let Some(name) = queue.pop() {
-        if state[name] & 1 != 0 {
+    loop {
+        let name = match order {
+            Order::Stack => queue.pop(),
+            Order::Reference => queue.get(head).copied().inspect(|_| head += 1),
+        };
+        let Some(name) = name else {
+            break;
+        };
+        if order == Order::Stack && state[name] & 1 != 0 {
             continue;
         }
         let Some(member) = definer(name) else {
@@ -264,11 +309,13 @@ where
         if !pulled.insert(member) {
             // Another name claims an already selected member, but that member
             // did not define it. A restart may need to process this claim.
-            unresolved_claims.push(name);
+            if state[name] & 1 == 0 {
+                unresolved_claims.push(name);
+            }
             continue;
         }
         let frontier = Frontier {
-            queue: &queue,
+            queue: &queue[head..],
             state: &state,
         };
         let symbols = load(member, &name, &frontier)?;
@@ -279,7 +326,7 @@ where
             unresolved_claims.push(name);
         }
         for &id in symbols.undefined() {
-            if mark(&mut state, id, 2)? {
+            if mark(&mut state, id, 2)? && wanted(&state, id) {
                 queue.push(id);
             }
         }
@@ -542,7 +589,9 @@ mod tests {
 
     #[test]
     fn alias_continuations_match_full_restarts_in_order_and_state() {
-        for seed in 0..64u64 {
+        for (seed, order) in
+            (0..64u64).flat_map(|seed| [(seed, Order::Stack), (seed, Order::Reference)])
+        {
             let mut random = seed + 1;
             let mut next = || {
                 random = random.wrapping_mul(6364136223846793005).wrapping_add(1);
@@ -580,20 +629,22 @@ mod tests {
                         undefined: members[member].undefined.clone(),
                     })
                 };
-                let (_, restarted) = extract_ids_with_state(
-                    1,
+                let (_, restarted) = extend(
+                    IdState::new(1).unwrap(),
                     eager.iter().copied(),
                     roots.iter().copied(),
                     lookup,
-                    |member, reason| load(member, reason, &mut restarted_order),
+                    |member, reason, _: &Frontier<'_>| load(member, reason, &mut restarted_order),
+                    order,
                 )
                 .unwrap();
-                let (_, continued) = extend_ids_with_state(
+                let (_, continued) = extend(
                     state,
                     eager.iter().copied(),
                     roots.iter().copied(),
                     lookup,
                     |member, reason, _: &Frontier<'_>| load(member, reason, &mut continued_order),
+                    order,
                 )
                 .unwrap();
                 assert_eq!(
@@ -611,6 +662,33 @@ mod tests {
                 selected.extend(continued_order.into_iter().map(|(member, _)| member));
                 state = continued;
             }
+        }
+    }
+
+    #[test]
+    fn pe_order_pulls_each_referenced_names_first_definer() {
+        // Name 0 (`g`) is defined by member 10, the first library's; name 1
+        // (`f2`) by member 11, which defines `g` too. lld-link pulls both, so
+        // the duplicate is reported, whatever order the object lists them in.
+        for roots in [[0, 1], [1, 0]] {
+            let definer = |id: usize| [Some(10), Some(11)].get(id).copied().flatten();
+            let mut loaded = Vec::new();
+            let (pulled, _) = extend_ids_with_state(
+                IdState::new(2).unwrap(),
+                [],
+                roots,
+                definer,
+                |member, _: &usize, _: &Frontier<'_>| {
+                    loaded.push(member);
+                    Ok(Symbols {
+                        defined: if member == 10 { vec![0] } else { vec![0, 1] },
+                        undefined: Vec::new(),
+                    })
+                },
+            )
+            .unwrap();
+            assert_eq!(pulled.len(), 2, "roots {roots:?}");
+            assert_eq!(loaded, roots.map(|id| id + 10), "loads in reference order");
         }
     }
 
