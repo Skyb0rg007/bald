@@ -418,7 +418,15 @@ impl<'proof> State<'proof> {
 
     /// The whole state, as a full link records it.
     pub fn encode(&self) -> Vec<u8> {
-        let mut fixed = if self.pseudo.is_some() {
+        let ordered = self
+            .roots
+            .as_ref()
+            .is_some_and(|r| r.selection_order.is_some());
+        let mut fixed = if ordered && self.pseudo.is_some() {
+            bald_pe_incr_container::ORDERED_PSEUDO_STATE_MAGIC
+        } else if ordered {
+            bald_pe_incr_container::ORDERED_STATE_MAGIC
+        } else if self.pseudo.is_some() {
             bald_pe_incr_container::PSEUDO_STATE_MAGIC
         } else {
             MAGIC
@@ -656,7 +664,11 @@ impl<'proof> State<'proof> {
         let symtab_policy = fixed.blob()?.to_vec();
         let names = bald_pe_incr_names::Names::parse(&mut fixed)?;
         let mut roots = if fixed.flag()? {
-            Some(Box::new(bald_pe_incr_roots::Roots::parse(&mut fixed)?))
+            Some(Box::new(if bald_pe_incr_container::has_order(bytes) {
+                bald_pe_incr_roots::Roots::parse_ordered(&mut fixed)?
+            } else {
+                bald_pe_incr_roots::Roots::parse(&mut fixed)?
+            }))
         } else {
             None
         };

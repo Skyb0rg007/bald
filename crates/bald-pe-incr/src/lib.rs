@@ -129,6 +129,7 @@ fn once<D: AsRef<[u8]>>(
             });
         }
     }
+    bald_pe_incr_selection_order::begin(&mut state, source.cache, source.selected.as_ref())?;
     let (mut found, archives, gone, selection_proven) =
         expand::changed_objects(&state, changed, source.selected.as_ref())?;
     weak::selection(
@@ -216,8 +217,6 @@ fn once<D: AsRef<[u8]>>(
         );
         return Err(miss);
     }
-    // An object's first edit: rebuild its detail from where it lies. If
-    // that fails, the full link records it in detail.
     let cold: Vec<String> = objects
         .iter()
         .filter(|(index, _)| state.objects[*index].detail.is_none())
@@ -226,7 +225,6 @@ fn once<D: AsRef<[u8]>>(
     weak::seed_cold(&mut state, &objects, source.cache)?;
     bald_pe_incr_root_patch::private::prepare(&mut state, &objects)?;
     let mut cold_given_up = Vec::new();
-    // Names the patch's objects stop defining, which nothing else used.
     let mut retired = rustc_hash::FxHashSet::default();
     for (index, object) in &objects {
         if state.objects[*index].detail.is_none() {
@@ -310,7 +308,6 @@ fn once<D: AsRef<[u8]>>(
         }
         phase("pe-replace-pull");
     }
-    // Members a full link would drop now, if dropping one may matter.
     if let Some(reason) = pull::drop::dropped(&state, &objects, |key| {
         bald_pe_incr_pseudo_live::lifecycle::managed(&state, key)
     }) {
@@ -321,8 +318,6 @@ fn once<D: AsRef<[u8]>>(
             replay: None,
         });
     }
-    // A given-up name some object defines now keeps its old address, as a
-    // jump to its new place or, for data, its new place in the old slot.
     state.vacated = pull::vacated(&state, &objects, &given_up);
     for (key, pin) in given_up {
         let owner = objects.iter().find(|(_, object)| {
@@ -350,8 +345,6 @@ fn once<D: AsRef<[u8]>>(
             state.moved.insert(key, pin);
         }
     }
-    // A hashed CodeView GUID mixes the objects' digests in a full link's
-    // order, where a new codegen unit or member need not come last.
     if pdb.is_none() && state.guid_imports.is_some() && state.objects.len() > known {
         return Err(Miss {
             kind: bald_relink_reason::Kind::Proof,
@@ -366,6 +359,12 @@ fn once<D: AsRef<[u8]>>(
         source.cache,
         &mut image,
         &headers,
+    )?;
+    bald_pe_incr_selection_order::prepare(
+        &mut state,
+        &objects,
+        source.cache,
+        &mut binding_plan.bindings.pending,
     )?;
     let weak = weak::prepare(
         &mut state,

@@ -1,0 +1,325 @@
+//! Authenticated logical archive order with stable physical owner indices.
+#![forbid(unsafe_code)]
+mod namespace;
+use bald_cache_codec::{Cursor, write_usize};
+use bald_coff::CoffObject;
+use bald_input_cache_state::CacheRead;
+use bald_pe_incr_model::ObjectState;
+use bald_pe_incr_record_types::Inputs;
+use bald_pe_incr_roots::order::Order;
+use bald_pe_incr_selection::Selected;
+use bald_pe_incr_source_state::Pending;
+use bald_pe_incr_state::state::State;
+use bald_relink_reuse::Session;
+use bald_relink_state_map::{Tree, initial};
+use std::collections::{BTreeMap, BTreeSet};
+type Id = [u8; 16];
+const MAGIC: &[u8] = b"PEORDR02";
+fn semantic(name: &str) -> bool {
+    !matches!(name, "<auto-import>" | "<incremental>" | "<removed>")
+}
+fn indices(state: &State<'_>) -> Option<Vec<u32>> {
+    state
+        .objects
+        .iter()
+        .enumerate()
+        .filter(|(_, o)| semantic(&o.name))
+        .map(|(i, _)| u32::try_from(i).ok())
+        .collect()
+}
+fn encode(owners: &[u32]) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    write_usize(&mut bytes, owners.len());
+    for owner in owners {
+        bytes.extend_from_slice(&owner.to_le_bytes());
+    }
+    bytes
+}
+fn decode(bytes: &[u8], state: &State<'_>) -> Option<Vec<u32>> {
+    let mut c = Cursor::new(bytes);
+    let owners = c.list(4, |c| Some(u32::from_le_bytes(c.array()?)))?;
+    if !c.is_done() {
+        return None;
+    }
+    let actual = indices(state)?;
+    if owners.len() != actual.len()
+        || owners.iter().copied().collect::<BTreeSet<_>>() != actual.into_iter().collect()
+    {
+        return None;
+    }
+    Some(owners)
+}
+#[inline]
+pub fn record(inputs: &Inputs<'_, '_>, states: &[ObjectState]) -> Option<Box<Order>> {
+    if !inputs.options.auto_import || inputs.archives.is_empty() {
+        return None;
+    }
+    record_present(inputs, states)
+}
+#[inline(never)]
+fn record_present(inputs: &Inputs<'_, '_>, states: &[ObjectState]) -> Option<Box<Order>> {
+    if inputs.options.gc_sections
+        || inputs.options.icf.enabled()
+        || !inputs.options.order.is_empty()
+        || !inputs.options.call_graph_order.is_empty()
+    {
+        return None;
+    }
+    let session = inputs.options.replan.as_deref()?;
+    let mut owners = Vec::new();
+    let mut strong = BTreeMap::new();
+    let mut common = BTreeSet::new();
+    let mut order = Vec::new();
+    for (oi, object) in inputs
+        .objects
+        .iter()
+        .enumerate()
+        .filter(|(_, o)| semantic(&o.name))
+    {
+        let scope = namespace::parse(object)?;
+        for key in scope.strong {
+            if strong
+                .insert(key, (oi as u32).to_le_bytes().to_vec())
+                .is_some()
+            {
+                return None;
+            }
+        }
+        common.extend(scope.common);
+        let mut row = states.get(oi)?.digest.to_vec();
+        row.extend_from_slice(&scope.guard);
+        owners.push((oi as u128, row));
+        order.push(u32::try_from(oi).ok()?);
+    }
+    if common.iter().any(|key| strong.contains_key(key)) {
+        return None;
+    }
+    let root = initial(
+        session,
+        vec![
+            (0, MAGIC.to_vec()),
+            (1, inputs.options.incremental_generation.to_vec()),
+            (2, initial(session, owners)?.to_vec()),
+            (3, initial(session, strong.into_iter().collect())?.to_vec()),
+            (4, encode(&order)),
+            (5, vec![1]),
+        ],
+    )?;
+    Some(Box::new(Order { root, owners: None }))
+}
+fn directory<'a>(session: &'a Session, root: Id, generation: Id) -> Option<Tree<'a>> {
+    let tree = Tree::new(session, root)?;
+    if tree.get(0)??.as_ref() != MAGIC || tree.get(1)??.as_ref() != generation {
+        return None;
+    }
+    Some(tree)
+}
+fn id(tree: &Tree<'_>, key: u128) -> Option<Id> {
+    tree.get(key)??.as_ref().try_into().ok()
+}
+fn active(state: &State<'_>) -> Option<Id> {
+    state
+        .roots
+        .as_ref()?
+        .selection_order
+        .as_ref()
+        .map(|o| o.root)
+        .filter(|r| *r != [0; 16])
+}
+fn archive<'a>(name: &'a str, state: &'a State<'_>) -> Option<&'a str> {
+    state.archives.iter().find_map(|(path, _)| {
+        name.strip_prefix(path)?
+            .starts_with('(')
+            .then_some(path.as_str())
+    })
+}
+/// Load only when fresh selection or a deterministic GUID consumes order.
+pub fn begin(
+    state: &mut State<'_>,
+    cache: CacheRead<'_>,
+    selected: Option<&Selected>,
+) -> Result<(), String> {
+    let Some(root) = active(state) else {
+        return Ok(());
+    };
+    if selected.is_none() && state.guid_imports.is_none() {
+        return Ok(());
+    }
+    let session =
+        Session::open_proven(cache, "pe").ok_or("selected order session is unavailable")?;
+    let tree = directory(&session, root, state.generation)
+        .ok_or("selected order directory is unavailable")?;
+    let prior = match decode(
+        &tree.get(4).flatten().ok_or("selected order is absent")?,
+        state,
+    ) {
+        Some(prior) => prior,
+        None if tree.get(5).flatten().as_deref() == Some(&[1]) => {
+            let order = state
+                .roots
+                .as_mut()
+                .unwrap()
+                .selection_order
+                .as_mut()
+                .unwrap();
+            order.root = [0; 16];
+            order.owners = None;
+            return Ok(());
+        }
+        None => return Err("selected order membership changed".into()),
+    };
+    let owners = if let Some(selected) = selected {
+        let names: BTreeMap<_, _> = state
+            .objects
+            .iter()
+            .enumerate()
+            .filter(|(_, o)| semantic(&o.name))
+            .map(|(i, o)| (o.name.as_str(), i as u32))
+            .collect();
+        let current = selected
+            .owner_names()
+            .map(|name| names.get(name).copied())
+            .collect::<Option<Vec<_>>>()
+            .ok_or("selected member is new")?;
+        if current.len() != prior.len()
+            || current.iter().copied().collect::<BTreeSet<_>>().len() != prior.len()
+        {
+            return Err("selected member membership changed".into());
+        }
+        if current != prior {
+            // Expansion still proves archive order and immutable opaque import/
+            // bitcode records. With unique real definitions and coalesced
+            // COMMONs, this real-member permutation cannot choose another DLL.
+            for (&old, &new) in prior.iter().zip(&current).filter(|(a, b)| a != b) {
+                let a = archive(&state.objects[old as usize].name, state);
+                let b = archive(&state.objects[new as usize].name, state);
+                if a.is_none() || a != b {
+                    return Err("selected order crosses an archive boundary".into());
+                }
+            }
+        }
+        current
+    } else {
+        prior
+    };
+    state
+        .roots
+        .as_mut()
+        .unwrap()
+        .selection_order
+        .as_mut()
+        .unwrap()
+        .owners = Some(owners.into_boxed_slice());
+    Ok(())
+}
+/// Validate only dirty namespaces. Shared Pending preserves COMMON source facts.
+pub fn prepare(
+    state: &mut State<'_>,
+    objects: &[(usize, CoffObject<'_>)],
+    cache: CacheRead<'_>,
+    pending: &mut Option<Pending>,
+) -> Result<(), String> {
+    let Some(root) = active(state) else {
+        return Ok(());
+    };
+    let session = Pending::ensure(cache, pending)
+        .ok_or("selected order publication session is unavailable")?;
+    let mut tree = directory(&session, root, state.generation)
+        .ok_or("selected order directory is unavailable")?;
+    let mut owners = Tree::new(
+        &session,
+        id(&tree, 2).ok_or("selected owners root is absent")?,
+    )
+    .ok_or("selected owners are absent")?;
+    let strong = Tree::new(
+        &session,
+        id(&tree, 3).ok_or("selected definitions root is absent")?,
+    )
+    .ok_or("selected definitions are absent")?;
+    let mut valid = true;
+    for (oi, object) in objects.iter().filter(|(_, o)| semantic(&o.name)) {
+        let Some(previous) = owners.get(*oi as u128).flatten() else {
+            valid = false;
+            break;
+        };
+        if previous.len() != 32 || previous[..16] != state.objects[*oi].digest {
+            return Err("selected namespace owner is stale".into());
+        }
+        let Some(scope) = namespace::parse(object) else {
+            valid = false;
+            break;
+        };
+        if previous[16..] != scope.guard
+            || scope
+                .common
+                .iter()
+                .any(|key| strong.get(*key).is_none_or(|row| row.is_some()))
+        {
+            valid = false;
+            break;
+        }
+        let mut row = bald_pe_write_plan::coff_content_digest(object).to_vec();
+        row.extend_from_slice(&scope.guard);
+        owners
+            .set(*oi as u128, Some(&row))
+            .ok_or("selected owner publication failed")?;
+    }
+    if !valid {
+        // An optional identity-order proof can retire without reducing ordinary
+        // native capabilities. A previously permuted graph needs a fresh plan.
+        if tree.get(5).flatten().as_deref() != Some(&[1]) {
+            return Err("changed namespace needs a current order proof".into());
+        }
+        let physical = indices(state).ok_or("physical owner index overflows")?;
+        if state
+            .roots
+            .as_ref()
+            .unwrap()
+            .selection_order
+            .as_ref()
+            .unwrap()
+            .owners
+            .as_deref()
+            .is_some_and(|o| o != physical)
+        {
+            return Err("changed namespace cannot consume reordered selection".into());
+        }
+        let order = state
+            .roots
+            .as_mut()
+            .unwrap()
+            .selection_order
+            .as_mut()
+            .unwrap();
+        order.root = [0; 16];
+        order.owners = None;
+        return Ok(());
+    }
+    tree.set(2, Some(&owners.root()))
+        .ok_or("selected owner directory publication failed")?;
+    if let Some(order) = state
+        .roots
+        .as_ref()
+        .unwrap()
+        .selection_order
+        .as_ref()
+        .unwrap()
+        .owners
+        .as_deref()
+    {
+        tree.set(4, Some(&encode(order)))
+            .ok_or("selected order publication failed")?;
+        let physical = indices(state).ok_or("physical owner index overflows")?;
+        tree.set(5, Some(&[u8::from(order == physical.as_slice())]))
+            .ok_or("selected order identity publication failed")?;
+    }
+    state
+        .roots
+        .as_mut()
+        .unwrap()
+        .selection_order
+        .as_mut()
+        .unwrap()
+        .root = tree.root();
+    Ok(())
+}

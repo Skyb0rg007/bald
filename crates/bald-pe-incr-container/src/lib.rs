@@ -4,10 +4,15 @@
 /// Raw state version shared by the encoder and its optional PE32 container.
 pub const STATE_MAGIC: &[u8; 8] = b"BPEINC13";
 pub const PSEUDO_STATE_MAGIC: &[u8; 8] = b"BPEINC14";
+pub const ORDERED_STATE_MAGIC: &[u8; 8] = b"BPEINC15";
+pub const ORDERED_PSEUDO_STATE_MAGIC: &[u8; 8] = b"BPEINC16";
+pub fn has_order(bytes: &[u8]) -> bool {
+    matches!(bytes.get(..8), Some(magic) if magic == ORDERED_STATE_MAGIC || magic == ORDERED_PSEUDO_STATE_MAGIC)
+}
 pub fn has_pseudo(bytes: &[u8]) -> Option<bool> {
     match bytes.get(..8)? {
-        magic if magic == STATE_MAGIC => Some(false),
-        magic if magic == PSEUDO_STATE_MAGIC => Some(true),
+        magic if magic == STATE_MAGIC || magic == ORDERED_STATE_MAGIC => Some(false),
+        magic if magic == PSEUDO_STATE_MAGIC || magic == ORDERED_PSEUDO_STATE_MAGIC => Some(true),
         _ => None,
     }
 }

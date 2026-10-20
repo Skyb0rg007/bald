@@ -1,6 +1,7 @@
 //! Exact external-root actions, independent of ordinary object users.
 use bald_cache_codec::{Cursor, write_usize};
 use std::collections::{BTreeMap, BTreeSet};
+pub mod order;
 mod owners;
 mod seeds;
 mod updates;
@@ -53,6 +54,7 @@ enum Bytes<'a> {
 }
 #[derive(Clone, Debug)]
 pub struct Roots<'a> {
+    pub selection_order: Option<Box<order::Order>>,
     /// Transient authenticated numeric uses for managed weak bindings. Archive
     /// declarations retain their separate selection dependencies. Never encoded.
     pub numeric_users: Option<Box<BTreeMap<u128, Vec<u32>>>>,
@@ -83,6 +85,7 @@ impl Default for Roots<'_> {
             sources: Bytes::Borrowed(&[]),
             suppressed: BTreeSet::new(),
             numeric_users: None,
+            selection_order: None,
             boundaries: BTreeMap::new(),
             private_sizes: BTreeMap::new(),
             initial_boundaries: Bytes::Borrowed(&[]),
@@ -220,6 +223,7 @@ impl Roots<'static> {
             sources: Bytes::Owned(sources),
             suppressed: BTreeSet::new(),
             numeric_users: None,
+            selection_order: None,
             boundaries: BTreeMap::new(),
             rows: Bytes::Owned(rows.into_iter().flatten().collect()),
             aliases: Bytes::Owned(aliases.into_iter().flatten().collect()),
@@ -306,6 +310,7 @@ impl<'a> Roots<'a> {
             sources: Bytes::Borrowed(sources),
             suppressed: BTreeSet::new(),
             numeric_users: None,
+            selection_order: None,
             boundaries: BTreeMap::new(),
             private_sizes: BTreeMap::new(),
             rows: Bytes::Borrowed(bytes),
@@ -313,7 +318,7 @@ impl<'a> Roots<'a> {
         })
     }
     pub fn is_empty(&self) -> bool {
-        self.bytes().is_empty()
+        self.bytes().is_empty() && self.selection_order.is_none()
     }
     pub fn encode(&self, out: &mut Vec<u8>) {
         write_usize(out, self.bytes().len() / 40);
@@ -334,6 +339,9 @@ impl<'a> Roots<'a> {
                 write_usize(out, seed.slice().len() / width);
                 out.extend_from_slice(seed.slice());
             }
+        }
+        if let Some(order) = &self.selection_order {
+            out.extend_from_slice(&order.root);
         }
     }
     #[inline]

@@ -328,7 +328,7 @@ fn record_inner(inputs: &Inputs<'_, '_>) -> State<'static> {
         .load(std::sync::atomic::Ordering::Relaxed)
         .then(|| bald_pe_incr_weak_state::record::record(inputs, &objects))
         .flatten();
-    let roots = bald_pe_incr_root_record::record(
+    let mut roots = bald_pe_incr_root_record::record(
         &bald_pe_incr_root_record::Inputs {
             prepared: inputs.prepared,
             weak: weak.as_ref(),
@@ -344,6 +344,11 @@ fn record_inner(inputs: &Inputs<'_, '_>) -> State<'static> {
         },
         &observed.into_inner().unwrap(),
     );
+    if weak.is_none()
+        && let Some(order) = bald_pe_incr_selection_order::record(inputs, &objects)
+    {
+        roots.roots.get_or_insert_with(Box::default).selection_order = Some(order);
+    }
     State {
         binding_root: weak.as_ref().map_or([0; 16], |proof| proof.root),
         pseudo: None,

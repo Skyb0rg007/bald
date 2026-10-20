@@ -8188,6 +8188,7 @@ dependencies = [
  "bald-pe-incr-roots",
  "bald-pe-incr-sections",
  "bald-pe-incr-selection",
+ "bald-pe-incr-selection-order",
  "bald-pe-incr-source-state",
  "bald-pe-incr-state",
  "bald-pe-incr-symbol-policy",
@@ -8665,6 +8666,7 @@ dependencies = [
  "bald-pe-incr-record-types",
  "bald-pe-incr-refs",
  "bald-pe-incr-root-record",
+ "bald-pe-incr-selection-order",
  "bald-pe-incr-state",
  "bald-pe-incr-symbol-policy",
  "bald-pe-incr-synthetic",
@@ -8796,6 +8798,26 @@ dependencies = [
  "bald-pe-incr-state",
  "bald-pe-write-plan",
  "twox-hash",
+]
+
+[[package]]
+name = "bald-pe-incr-selection-order"
+version = "0.1.0"
+dependencies = [
+ "bald-cache-codec",
+ "bald-coff",
+ "bald-coff-types",
+ "bald-input-cache-state",
+ "bald-pe-incr-model",
+ "bald-pe-incr-record-types",
+ "bald-pe-incr-roots",
+ "bald-pe-incr-selection",
+ "bald-pe-incr-source-state",
+ "bald-pe-incr-state",
+ "bald-pe-write-plan",
+ "bald-relink-reuse",
+ "bald-relink-state-map",
+ "tempfile",
 ]
 
 [[package]]

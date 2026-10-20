@@ -49,6 +49,12 @@ impl Roots<'_> {
     }
     #[inline(always)]
     pub fn encode_updates(&self, out: &mut Vec<u8>) {
+        self.encode_action_updates(out);
+        if let Some(order) = &self.selection_order {
+            out.extend_from_slice(&order.root);
+        }
+    }
+    fn encode_action_updates(&self, out: &mut Vec<u8>) {
         if self.suppressed.is_empty() && self.boundaries.is_empty() && self.private_sizes.is_empty()
         {
             if self.has_aliases() || self.has_private_sections() || self.has_boundary_sources() {
@@ -78,6 +84,13 @@ impl Roots<'_> {
     }
     #[inline(always)]
     pub fn read_updates(&mut self, c: &mut Cursor<'_>) -> Option<()> {
+        self.read_action_updates(c)?;
+        if let Some(order) = &mut self.selection_order {
+            order.root = c.array()?;
+        }
+        Some(())
+    }
+    fn read_action_updates(&mut self, c: &mut Cursor<'_>) -> Option<()> {
         if !self.has_aliases() && !self.has_private_sections() && !self.has_boundary_sources() {
             return Some(());
         }

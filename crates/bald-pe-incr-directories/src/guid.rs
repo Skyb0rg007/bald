@@ -19,8 +19,34 @@ pub fn offset(image: &[u8], headers: &Headers) -> Option<usize> {
 pub fn hashed(state: &State) -> Option<[u8; 16]> {
     let imports = state.guid_imports.as_ref()?;
     let mut hash = bald_pe_guid::GuidHash::new();
-    for object in state.objects.iter().filter(|o| o.name != "<removed>") {
-        hash.object(&object.name, &object.digest);
+    if let Some(order) = state
+        .roots
+        .as_ref()
+        .and_then(|r| r.selection_order.as_ref())
+        .filter(|o| o.root != [0; 16])
+    {
+        let owners = order.owners.as_deref()?;
+        let mut selected = 0;
+        for original in &state.objects {
+            if original.name == "<removed>" {
+                continue;
+            }
+            let object = if matches!(original.name.as_str(), "<auto-import>" | "<incremental>") {
+                original
+            } else {
+                let index = *owners.get(selected)? as usize;
+                selected += 1;
+                state.objects.get(index)?
+            };
+            hash.object(&object.name, &object.digest);
+        }
+        if selected != owners.len() {
+            return None;
+        }
+    } else {
+        for object in state.objects.iter().filter(|o| o.name != "<removed>") {
+            hash.object(&object.name, &object.digest);
+        }
     }
     let (records, remainder) = imports.as_chunks::<7>();
     if !remainder.is_empty() {

@@ -182,21 +182,21 @@ fn archive_common_providers_coalesce_grow_align_retire_and_restore_imports() {
                             let state = State::decode(&bytes).unwrap();
                             let fresh_bytes = std::fs::read(t.path("fresh.cache.pe-incr")).unwrap();
                             let fresh_state = State::decode(&fresh_bytes).unwrap();
-                            assert_eq!(
-                                state
+
+                            // Physical owner indices remain stable across a logical
+                            // archive permutation. Numeric bindings, PDB records and
+                            // deterministic GUIDs below prove the fresh semantics.
+                            let members = |selected: &State<'_>| {
+                                let mut names = selected
                                     .objects
                                     .iter()
                                     .filter(|o| o.name != "<auto-import>")
-                                    .map(|o| &o.name)
-                                    .collect::<Vec<_>>(),
-                                fresh_state
-                                    .objects
-                                    .iter()
-                                    .filter(|o| o.name != "<auto-import>")
-                                    .map(|o| &o.name)
-                                    .collect::<Vec<_>>(),
-                                "selected real object order differs from a fresh link"
-                            );
+                                    .map(|o| o.name.clone())
+                                    .collect::<Vec<_>>();
+                                names.sort();
+                                names
+                            };
+                            assert_eq!(members(&state), members(&fresh_state));
                             let size = one.into_iter().chain(two).max();
                             let view = View::parse(state.pseudo.as_deref().unwrap()).unwrap();
                             assert_eq!(view.table.used, u32::from(size.is_none()));

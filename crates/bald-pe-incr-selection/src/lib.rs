@@ -18,6 +18,9 @@ fn digest(data: &[u8]) -> u128 {
     twox_hash::XxHash3_128::oneshot(data)
 }
 impl Selected {
+    pub fn owner_names(&self) -> impl Iterator<Item = &str> {
+        self.objects.iter().map(|o| o.0.as_str())
+    }
     pub fn has_imports(&self) -> bool {
         !self.imports.is_empty()
     }
@@ -45,7 +48,17 @@ impl Selected {
     /// Membership and order are exact. Bind any relaxed index proof to the
     /// frontend's bytes; a concurrent archive edit must not borrow its result.
     pub fn matches<D: AsRef<[u8]>>(&self, state: &State, changed: &BTreeMap<String, D>) -> bool {
-        names_match(&self.objects, state.objects.iter().map(|o| o.name.as_str()))
+        let names = if has_order(state) {
+            ordered_indices(state).is_some_and(|indices| {
+                names_match(
+                    &self.objects,
+                    indices.into_iter().map(|i| state.objects[i].name.as_str()),
+                )
+            })
+        } else {
+            names_match(&self.objects, state.objects.iter().map(|o| o.name.as_str()))
+        };
+        names
             && state
                 .archives
                 .iter()
@@ -68,16 +81,58 @@ impl Selected {
         }
     }
     pub fn objects_match(&self, state: &State, found: &[(usize, &[u8])]) -> bool {
-        objects_match(
-            &self.objects,
-            state
-                .objects
-                .iter()
-                .enumerate()
-                .map(|(i, o)| (i, o.name.as_str(), o.digest)),
-            found,
-        )
+        if has_order(state) {
+            ordered_indices(state).is_some_and(|indices| {
+                objects_match(
+                    &self.objects,
+                    indices.into_iter().map(|i| {
+                        let object = &state.objects[i];
+                        (i, object.name.as_str(), object.digest)
+                    }),
+                    found,
+                )
+            })
+        } else {
+            objects_match(
+                &self.objects,
+                state
+                    .objects
+                    .iter()
+                    .enumerate()
+                    .map(|(i, o)| (i, o.name.as_str(), o.digest)),
+                found,
+            )
+        }
     }
+}
+fn has_order(state: &State<'_>) -> bool {
+    state
+        .roots
+        .as_ref()
+        .and_then(|r| r.selection_order.as_ref())
+        .is_some_and(|o| o.owners.is_some())
+}
+#[inline(never)]
+fn ordered_indices(state: &State<'_>) -> Option<Vec<usize>> {
+    let owners = state
+        .roots
+        .as_ref()?
+        .selection_order
+        .as_ref()?
+        .owners
+        .as_deref()?;
+    let mut selected = 0;
+    (0..state.objects.len())
+        .map(|i| {
+            if semantic(&state.objects[i].name) {
+                let index = usize::try_from(*owners.get(selected)?).ok()?;
+                selected += 1;
+                Some(index)
+            } else {
+                Some(i)
+            }
+        })
+        .collect()
 }
 fn names_match<'a>(expected: &[(String, [u8; 16])], actual: impl Iterator<Item = &'a str>) -> bool {
     actual

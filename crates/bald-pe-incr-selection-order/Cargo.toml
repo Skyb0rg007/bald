@@ -1,0 +1,26 @@
+[package]
+name = "bald-pe-incr-selection-order"
+description.workspace = true
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bald-cache-codec = { path = "../bald-cache-codec" }
+bald-coff = { path = "../bald-coff" }
+bald-coff-types = { path = "../bald-coff-types" }
+bald-input-cache-state = { path = "../bald-input-cache-state" }
+bald-pe-incr-model = { path = "../bald-pe-incr-model" }
+bald-pe-incr-record-types = { path = "../bald-pe-incr-record-types" }
+bald-pe-incr-roots = { path = "../bald-pe-incr-roots" }
+bald-pe-incr-selection = { path = "../bald-pe-incr-selection" }
+bald-pe-incr-source-state = { path = "../bald-pe-incr-source-state" }
+bald-pe-incr-state = { path = "../bald-pe-incr-state" }
+bald-pe-write-plan = { path = "../bald-pe-write-plan" }
+bald-relink-reuse = { path = "../bald-relink-reuse" }
+bald-relink-state-map = { path = "../bald-relink-state-map" }
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

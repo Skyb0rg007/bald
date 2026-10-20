@@ -5,6 +5,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-pe-incr-selection-order = { path = "../bald-pe-incr-selection-order" }
 bald-pe-incr-weak-state = { path = "../bald-pe-incr-weak-state" }
 bald-pe-incr-record-types = { path = "../bald-pe-incr-record-types" }
 bald-pe-guid = { path = "../bald-pe-guid" }
