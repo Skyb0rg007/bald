@@ -5,11 +5,6 @@ bin = "bald"
 reason = "Native linker entry point"
 
 [[production]]
-package = "bald"
-bin = "bald-dynamic"
-reason = "Dynamic runtime linker companion"
-
-[[production]]
 package = "bald-elf"
 bin = "bald-elf"
 reason = "Standalone ELF linker entry point"

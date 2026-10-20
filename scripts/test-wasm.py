@@ -4731,10 +4731,6 @@ counter:
         # Installation fixtures must not change the tested executable's ctime:
         # hard-link creation/removal invalidates concurrent derived-cache proofs.
         shutil.copy2(BINARY,executable)
-        # bald loads LTO libraries through the bald-dynamic host installed
-        # beside it; bald-wasm loads them itself.
-        host=Path(BINARY).with_name('bald-dynamic')
-        if host.is_file():shutil.copy2(host,isolated/host.name)
         wrong=isolated/'libbald-lto.so'
         wrong.write_bytes(b'invalid shared library')
         matching=self.dir/'matching';matching.mkdir()

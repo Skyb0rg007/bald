@@ -40,7 +40,7 @@ def main():
     suffix = '.exe' if os.name == 'nt' else ''
     executables = ['bald', 'bald-wasm']
     if sys.platform == 'linux':
-        executables += ['bald-dynamic', 'bald-wasm-lto']
+        executables += ['bald-wasm-lto']
     if args.jobs < 1:
         parser.error('--jobs must be positive')
     output = args.output.absolute()

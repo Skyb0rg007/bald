@@ -9,10 +9,6 @@ default-run = "bald"
 name = "bald"
 path = "src/main.rs"
 
-[[bin]]
-name = "bald-dynamic"
-path = "src/dynamic.rs"
-
 [dependencies]
 bald-elf = { path = "../bald-elf" }
 bald-macho = { path = "../bald-macho" }

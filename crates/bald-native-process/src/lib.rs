@@ -3,19 +3,12 @@
 use bald_error::ErrorKind;
 use bald_native_types::{CliFailure, Completion, Invocation};
 
-/// Configure the companion for a one-shot frontend linked with static glibc.
+/// Diagnose forced-static builds before loading libraries with dynamic TLS.
 #[cfg(target_os = "linux")]
-pub fn configure_static_loader_host() {
-    bald_loader_host::configure("bald-dynamic");
-}
-
-/// A companion forced to use static glibc cannot safely load shared plugins.
-/// Diagnose that build configuration before either plugin loader is entered.
-#[cfg(target_os = "linux")]
-pub fn configure_static_companion_guard() {
+pub fn configure_static_loader_guard() {
     bald_dynamic_library::library::set_process_loader_host(|| {
         anyhow::bail!(
-            "bald-dynamic is statically linked; rebuild without globally forcing crt-static to load shared plugins"
+            "bald cannot load shared plugins with static glibc; rebuild without forcing crt-static"
         )
     });
 }
@@ -26,23 +19,7 @@ pub fn main(
     link: impl Fn(&[&str], Invocation) -> Result<Completion, CliFailure>,
     wasm: Option<WasmLink>,
 ) {
-    main_inner(link, wasm, false);
-}
-
-/// Companion entry point accepting an anonymous expanded-argument handoff.
-pub fn main_dynamic(
-    link: impl Fn(&[&str], Invocation) -> Result<Completion, CliFailure>,
-    wasm: Option<WasmLink>,
-) {
-    main_inner(link, wasm, true);
-}
-
-fn main_inner(
-    link: impl Fn(&[&str], Invocation) -> Result<Completion, CliFailure>,
-    wasm: Option<WasmLink>,
-    replay: bool,
-) {
-    let completion = match run(link, wasm, replay) {
+    let completion = match run(link, wasm) {
         Ok(completion) => completion,
         Err(failure) => {
             failure.report();
@@ -72,7 +49,6 @@ fn main_inner(
 fn run(
     link: impl Fn(&[&str], Invocation) -> Result<Completion, CliFailure>,
     wasm: Option<WasmLink>,
-    replay: bool,
 ) -> Result<Completion, CliFailure> {
     // Read while this process has one thread: see `umask`. Linux reads it
     // from /proc, when first needed.
@@ -91,20 +67,7 @@ fn run(
     bald_bumpalloc::configure_one_shot_process();
     // The expanded command line is both parsed and hashed (keying the
     // null-link fast path).
-    #[cfg_attr(not(target_os = "linux"), expect(unused_mut))]
-    let mut arguments = Some(bald_response::Arguments::load()?);
-    #[cfg(target_os = "linux")]
-    if replay {
-        // SAFETY: this CLI entry point owns the inherited handoff descriptor;
-        // no Rust File has been constructed from it before replay.
-        arguments = Some(unsafe { bald_loader_host::replay(arguments.take().unwrap())? });
-    }
-    #[cfg(not(target_os = "linux"))]
-    let _ = replay;
-    #[cfg(target_os = "linux")]
-    let arguments = bald_loader_host::retain(&mut arguments);
-    #[cfg(not(target_os = "linux"))]
-    let arguments = arguments.as_ref().unwrap();
+    let arguments = bald_response::Arguments::load()?;
     let argv: Vec<&str> = arguments.iter().collect();
     // mold's `bald -run COMMAND...`: does not return when it runs.
     bald_run_wrapper::exec_if_requested(argv.first().copied())

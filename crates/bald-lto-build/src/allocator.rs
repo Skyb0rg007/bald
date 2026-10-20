@@ -1,5 +1,5 @@
-// Export the C allocator only from the plugin host, so SDK allocations share
-// its allocator. The ordinary frontend and embedding libraries remain unchanged.
+// Export the C allocator from binaries that host plugins, so SDK allocations
+// share their allocator. Embedding libraries do not export these symbols.
 pub fn allocator_exports(binary: &str) {
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("linux")
         || std::env::var("CARGO_CFG_TARGET_ENV").as_deref() != Ok("gnu")

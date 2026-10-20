@@ -271,8 +271,8 @@ jobs:
               2>&1 | tee -a install.log
           done
           grep -q "no LLVM development SDK found" install.log
-          file "$RUNNER_TEMP/bald/bin/bald" | grep -q static-pie || \
-            { echo "bald is not a static PIE" >&2; exit 1; }
+          readelf -l "$RUNNER_TEMP/bald/bin/bald" | grep -q INTERP
+          readelf -d "$RUNNER_TEMP/bald/bin/bald" | grep -q NEEDED
       - name: Link with the installed linkers
         working-directory: ${{ runner.temp }}
         run: |

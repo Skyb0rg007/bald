@@ -6,7 +6,7 @@ use std::os::unix::process::ExitStatusExt;
 use std::process::Command;
 
 // Inject the signal after libc has created or renamed the working file,
-// before Rust can register it. The dynamic companion permits interposition.
+// before Rust can register it. The dynamic executable permits interposition.
 const SHIM: &str = r#"
 #define _GNU_SOURCE
 #include <dlfcn.h>
@@ -82,8 +82,8 @@ fn interrupts_between_working_file_mutation_and_registration_leave_no_files() {
             .arg("-ldl"),
         "building signal-injection shim",
     );
-    let dynamic = std::env::var("BALD_TEST_DYNAMIC")
-        .unwrap_or_else(|_| env!("CARGO_BIN_EXE_bald-dynamic").to_owned());
+    let binary =
+        std::env::var("BALD_TEST_BINARY").unwrap_or_else(|_| env!("CARGO_BIN_EXE_bald").to_owned());
     let mut failures = Vec::new();
     for big in [false, true] {
         for operation in ["create", "rename"] {
@@ -98,7 +98,7 @@ fn interrupts_between_working_file_mutation_and_registration_leave_no_files() {
                         std::fs::set_permissions(&output, std::fs::Permissions::from_mode(0o755))
                             .unwrap();
                     }
-                    let mut command = Command::new(&dynamic);
+                    let mut command = Command::new(&binary);
                     command
                         .env("BALD_CACHE", "0")
                         .env("LD_PRELOAD", &shim)

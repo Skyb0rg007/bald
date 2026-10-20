@@ -671,7 +671,7 @@ The runner:
 - runs Bald (and any rival that is a Bald build) using the selected
   `--bald-flavor`, including in A/A controls. The command above selects
   `ld.lld` to match Mold/LLD archive selection. Bald is invoked through an
-  `ld.lld` link in the scratch directory, with `bald-dynamic` beside it;
+  `ld.lld` link in the scratch directory;
   `--bald-flavor ld` selects GNU policy. The default `auto` infers LLD policy
   from LLD-only response-file options and otherwise falls back to GNU.
   Mold's `--reproduce` accepts both dialects, so GNU-compatible options,

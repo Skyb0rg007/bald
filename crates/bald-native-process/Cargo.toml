@@ -17,8 +17,5 @@ bald-response = { path = "../bald-response" }
 bald-run-wrapper = { path = "../bald-run-wrapper" }
 anyhow.workspace = true
 
-[target.'cfg(target_os = "linux")'.dependencies]
-bald-loader-host = { path = "../bald-loader-host" }
-
 [lints]
 workspace = true

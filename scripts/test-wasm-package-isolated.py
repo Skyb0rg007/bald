@@ -41,11 +41,11 @@ def main():
     worker = backend/manifest['helper']
     runtime = {}
     interpreters = set()
-    executables = [package/'bin'/name for name in ['bald', 'bald-wasm', 'bald-dynamic', 'bald-wasm-lto']]
+    executables = [package/'bin'/name for name in ['bald', 'bald-wasm', 'bald-wasm-lto']]
     for path in executables:
         needed = dependencies(path)
         runtime.update(needed)
-        # The static frontend has no PT_INTERP; its dynamic companion does.
+        # Dynamically linked frontends need their ELF interpreters.
         if needed:
             interpreters.add(run('patchelf', '--print-interpreter', path))
     for path in [worker, backend/manifest['library']]:

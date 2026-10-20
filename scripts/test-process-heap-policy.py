@@ -43,14 +43,14 @@ int mallopt(int option, int value) {
 ''')
         subprocess.run(['cc', '-shared', '-fPIC', '-O2', source, '-ldl', '-o', probe], check=True)
         alias = root/'wasm-ld'
-        alias.symlink_to(directory/'bald-dynamic')
+        alias.symlink_to(directory/'bald')
         cases = [(directory/'bald-wasm', [], False),
-                 (directory/'bald-dynamic', ['--wasm'], False),
-                 (directory/'bald-dynamic', ['-mwasm32'], False),
-                 (directory/'bald-dynamic', ['-m', 'wasm64'], False),
-                 (directory/'bald-dynamic', ['-flavor', 'wasm'], False),
+                 (directory/'bald', ['--wasm'], False),
+                 (directory/'bald', ['-mwasm32'], False),
+                 (directory/'bald', ['-m', 'wasm64'], False),
+                 (directory/'bald', ['-flavor', 'wasm'], False),
                  (alias, [], False),
-                 (directory/'bald-dynamic', [], True)]
+                 (directory/'bald', [], True)]
         for binary, arguments, native in cases:
             log.unlink(missing_ok=True)
             env = {**bench_env.controlled_environment(), 'LD_PRELOAD': str(probe),

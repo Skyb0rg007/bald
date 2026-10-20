@@ -611,13 +611,10 @@ class MoldReadmeTests(unittest.TestCase):
             bald = root / "bin" / "bald"
             bald.parent.mkdir()
             bald.write_text("")
-            (root / "bin" / "bald-dynamic").write_text("")
             self.assertEqual(runner.bald_as(bald, "ld", root / "as"), str(bald))
             link = Path(runner.bald_as(bald, "ld.lld", root / "as"))
             self.assertEqual(link, root / "as" / "ld.lld")
             self.assertEqual(link.resolve(), bald.resolve())
-            self.assertEqual((root / "as" / "bald-dynamic").resolve(),
-                             (root / "bin" / "bald-dynamic").resolve())
             # A second workload reuses the links.
             self.assertEqual(Path(runner.bald_as(bald, "ld.lld", root / "as")), link)
 

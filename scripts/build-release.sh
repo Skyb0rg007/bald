@@ -20,21 +20,19 @@ unset CARGO_ENCODED_RUSTFLAGS CARGO_MAKEFLAGS CARGO_TARGET_DIR MAKEFLAGS MFLAGS 
     NUM_JOBS RUSTC_WRAPPER RUSTC_WORKSPACE_WRAPPER RUSTFLAGS RUST_BACKTRACE \
     RUST_LIB_BACKTRACE RUST_MIN_STACK
 export LANG=C LC_ALL=C TZ=UTC
-# The bald package's build.rs owns static PIE and compact relocations, so
+# The bald package's build.rs owns compact relocations, so
 # cargo install and this reproducible build use the same runtime policy.
 # Explicit frontend selections must also ship their plugin hosts.
 select_bin=
 for argument in "$@"; do
     if [ "$select_bin" = yes ]; then
         case "$argument" in
-            bald) set -- "$@" --bin bald-dynamic ;;
             bald-wasm) set -- "$@" --bin bald-wasm-lto ;;
         esac
         select_bin=
     fi
     case "$argument" in
         --bin) select_bin=yes ;;
-        --bin=bald) set -- "$@" --bin bald-dynamic ;;
         --bin=bald-wasm) set -- "$@" --bin bald-wasm-lto ;;
     esac
 done

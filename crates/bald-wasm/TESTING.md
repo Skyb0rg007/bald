@@ -34,8 +34,7 @@ preservation of existing output. LTO tests need the helper beside the binary
 (the build command above writes `target/ci-test/libbald-lto.so`) or
 `BALD_LTO_ADAPTER`; they skip otherwise. `BALD_WASM_ARGS` exercises the
 `bald --wasm` dispatch path: every invocation of the binary, including links
-of it, takes those arguments, and `bald` loads LTO libraries through the
-`bald-dynamic` host that the same build puts beside it.
+of it, takes those arguments. `bald` loads LTO libraries in its own process.
 
 `scripts/test-wasm-relink.py target/ci-test/bald` edits generated objects
 and relinks them with a relink cache: every null, patch or `--incremental`

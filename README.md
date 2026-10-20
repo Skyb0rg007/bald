@@ -28,7 +28,7 @@ cargo install --locked --git https://github.com/kevinheavey/bald bald
 
 | Package | Installs | Links |
 |---|---|---|
-| `bald` | `bald` and its companion `bald-dynamic` | ELF, Mach-O, PE/COFF and WebAssembly (`--wasm`) |
+| `bald` | `bald` | ELF, Mach-O, PE/COFF and WebAssembly (`--wasm`) |
 | `bald-elf` | `bald-elf` | ELF |
 | `bald-macho` | `bald-macho` | Mach-O |
 | `bald-pe` | `bald-pe` | PE/COFF |
@@ -52,10 +52,8 @@ build warns that it embeds no LTO helper. That matters only for LTO:
   helper uses libLTO alone, as Xcode's ld does. See
   [LTO.md](crates/bald-wasm/LTO.md).
 
-On x86-64 GNU/Linux, a release `bald` is a static PIE and hands GNU linker
-plugins (LLVMgold, GCC's LTO plugin) to `bald-dynamic`, which must stay in the
-same directory; `cargo install` puts both there. The standalone linkers are
-dynamically linked and load plugins themselves.
+`bald` and the standalone native linkers are dynamically linked and load
+LLVM libraries and GNU linker plugins in their own processes.
 
 **Using it from a compiler.** Give the linker's absolute path:
 
@@ -165,31 +163,18 @@ See [scripts/README.md](scripts/README.md) for the developer-tooling catalog
 and [fuzz/corpus/README.md](fuzz/corpus/README.md) for the coverage-guided
 parser corpora and their content-addressed filenames.
 
-Cargo release builds, including `cargo install`, automatically build
-`bald` as static PIE on native x86-64 GNU/Linux when the static glibc SDK and
-runtime probes succeed. This can reduce startup work for native object links while preserving
-address randomization. Cargo installs `bald` and `bald-dynamic` together in
-one command. For manual distribution, install `bald-dynamic` beside `bald`:
-GNU linker plugins (including GCC and LLVMgold) and LLVM libraries are handed
-to that companion with the original arguments, because static glibc cannot safely load LLVM's
-dynamic thread-local storage. Normal object links stay in the static process.
-The companion handoff adds another process startup, which can slow small LTO
-links. For builds that use LTO, invoking `bald-dynamic` directly avoids that
-handoff; both executables are installed by the same Cargo command.
-On Linux/glibc the plugin hosts use pinned mimalloc 2.3.2 for C/C++ allocations.
-Parallel LTO hosts commit arena pages on demand; explicitly serial Wasm LTO
-uses eager commitment for lower latency. Explicit `MIMALLOC_*` overrides are
-preserved. LLVM's optimizer settings stay the same. `bald-wasm` also offers its adjacent
-`bald-wasm-lto` host when a link loads LLVM; native-object links run in the
-regular frontend. See [WebAssembly setup](crates/bald-wasm/README.md#use).
-Other hosts, debug builds and installations without a working static SDK
-retain their dynamic runtime defaults. Set `BALD_DYNAMIC_RUNTIME=1` during
-the build to explicitly select the dynamic runtime. Compact RELR relocations
-are enabled when the build-time runtime probe confirms host support.
-Avoid globally forcing `-C target-feature=+crt-static`: that makes the companion
-static too, so it cannot load shared plugins. Bald already selects static PIE
-for its primary executable automatically; a forced-static companion reports
-an error when a plugin is requested.
+Cargo installs one universal linker executable, `bald`. It uses the dynamic
+runtime for both ordinary object links and LTO, loading LLVM libraries and
+GNU linker plugins in the same process. No companion executable is required.
+On Linux/glibc, `bald` uses pinned mimalloc 2.3.2 for C/C++ allocations;
+its arenas commit pages on demand. Explicit `MIMALLOC_*` overrides are preserved.
+Compact RELR relocations are enabled when the build-time runtime probe
+confirms host support. Do not force `-C target-feature=+crt-static` when
+shared plugins are needed: static glibc cannot safely load LLVM's dynamic
+thread-local storage.
+The standalone `bald-wasm` still offers its adjacent `bald-wasm-lto` host
+when a link loads LLVM; native-object links run in the regular frontend.
+See [WebAssembly setup](crates/bald-wasm/README.md#use).
 
 The project is a cargo workspace of small crates, so release builds
 parallelize codegen and an edit recompiles only its crate and dependents.

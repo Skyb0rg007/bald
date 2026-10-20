@@ -64,15 +64,13 @@ CASES = ("fresh.no-fork", "fresh.fork", "reuse.no-fork", "reuse.fork")
 
 def bald_as(binary, flavor, directory):
     """Run Bald under the selected driver name: argv[0] selects its archive
-    and DT_NEEDED policy. The link sits beside bald-dynamic for LTO."""
+    and DT_NEEDED policy."""
     if flavor == "ld":
         return str(binary)
     directory.mkdir(parents=True, exist_ok=True)
-    for name, target in ((flavor, Path(binary)),
-                         ("bald-dynamic", Path(binary).with_name("bald-dynamic"))):
-        link = directory / name
-        if target.is_file() and not link.is_symlink():
-            link.symlink_to(target)
+    link = directory / flavor
+    if not link.is_symlink():
+        link.symlink_to(binary)
     return str(directory / flavor)
 
 
@@ -215,9 +213,6 @@ def aa_control(report, workloads, bald, inputs, env, scratch, cap, save,
     copy = scratch / "bald-copy" / "bald"
     copy.parent.mkdir()
     shutil.copy2(bald, copy)
-    dynamic = Path(bald).with_name("bald-dynamic")
-    if dynamic.is_file():
-        shutil.copy2(dynamic, copy.with_name("bald-dynamic"))
     binaries = {"bald": str(bald), "bald-copy": str(copy)}
     picks = list(dict.fromkeys(
         workloads[(len(workloads) - 1) * i // max(AA_WORKLOADS - 1, 1)]

@@ -7,7 +7,7 @@
 #   scripts/test-installed-linkers.sh BIN --lto    # also LLVM LTO with clang
 #
 # Without --lto no LLVM is needed: ELF links through gcc -B (GCC's own LTO
-# plugin included, which the static-PIE bald hands to bald-dynamic), and
+# plugin included), and
 # Mach-O, PE/COFF and Wasm links use objects made without LLVM. With --lto,
 # each linker also links LLVM bitcode; Wasm, PE and Mach-O LTO use the
 # helper embedded by a build against an LLVM SDK, which is checked.
@@ -26,12 +26,11 @@ fail() { echo "FAIL: $*" >&2; exit 1; }
 magic() { [ "$(od -An -tx1 -N"$2" "$1" | tr -d ' \n')" = "$3" ] || fail "$1 is not $4"; }
 alias_dir() { mkdir -p "$1"; ln -sf "$bin/$2" "$1/$3"; }
 
-for name in bald bald-dynamic bald-elf bald-macho bald-pe bald-wasm bald-wasm-lto bald-lto-build; do
+for name in bald bald-elf bald-macho bald-pe bald-wasm bald-wasm-lto bald-lto-build; do
   [ -x "$bin/$name" ] || fail "$bin/$name is not installed"
   "$bin/$name" --version | grep -q . || fail "$name --version printed nothing"
   "$bin/$name" --help >help || fail "$name --help failed"
   case $name in
-    bald-dynamic) title=bald ;;
     bald-wasm-lto) title=bald-wasm ;;
     bald-lto-build) title=Build ;;
     *) title=$name ;;

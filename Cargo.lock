@@ -5840,7 +5840,6 @@ dependencies = [
  "bald-dynamic-library",
  "bald-error",
  "bald-gcc-lto-route",
- "bald-loader-host",
  "bald-memory-advice",
  "bald-native-types",
  "bald-output-stage",
