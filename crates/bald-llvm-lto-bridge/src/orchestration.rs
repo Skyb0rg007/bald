@@ -32,6 +32,7 @@ pub fn compile<'a>(
             &request.lists[1],
             &request.lists[2],
             &request.lists[3],
+            false,
             |kind, module, bytes| {
                 if kind == 0 {
                     groups.insert(bytes.to_vec());
@@ -99,7 +100,17 @@ fn native_resolutions(
         &request.lists[1],
         &request.lists[2],
         &request.lists[3],
-        |_, module, bytes| result[module] = bytes.to_vec(),
+        request.settings[0] & request_data::FORCE_MULTIPLE != 0,
+        |kind, module, bytes| {
+            if kind == 3 {
+                eprintln!(
+                    "bald: warning: duplicate LLVM symbol: {}",
+                    String::from_utf8_lossy(bytes)
+                );
+            } else {
+                result[module] = bytes.to_vec();
+            }
+        },
     )?;
     Ok(result)
 }

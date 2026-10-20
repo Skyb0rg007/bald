@@ -44,6 +44,7 @@ fn resolutions(
         native,
         visible,
         interposable,
+        false,
         |kind, module, bytes| {
             assert_eq!(kind, 2);
             result[module] = bytes.to_vec();
@@ -80,6 +81,33 @@ fn strong_weak_common_and_undefined_winners() {
     );
 }
 #[test]
+fn force_multiple_warns_and_keeps_the_first_strong_definition() {
+    let files = [
+        file(vec![symbol(b"x", 0, 0, -1)]),
+        file(vec![symbol(b"x", 0, 0, -1)]),
+        file(vec![symbol(b"x", 0, 0, -1)]),
+    ];
+    for mode in [1, 2] {
+        let mut events = Vec::new();
+        plan(mode, &files, &[], &[], &[], true, |kind, module, bytes| {
+            events.push((kind, module, bytes.to_vec()));
+        })
+        .unwrap();
+        let (winner, loser) = if mode == 1 { (5, 4) } else { (11, 10) };
+        assert_eq!(
+            events,
+            vec![
+                (3, 1, b"x".to_vec()),
+                (3, 2, b"x".to_vec()),
+                (2, 0, vec![winner]),
+                (2, 1, vec![loser]),
+                (2, 2, vec![loser]),
+            ]
+        );
+        assert!(plan(mode, &files, &[], &[], &[], false, |_, _, _| {}).is_err());
+    }
+}
+#[test]
 fn visibility_interposition_and_probes() {
     let files = [file(vec![
         symbol(b"native", 0, 0, -1),
@@ -109,6 +137,7 @@ fn dependent_groups_are_probed_and_any_groups_keep_first() {
         &[b"native"],
         &[],
         &[],
+        false,
         |kind, module, bytes| events.push((kind, module, bytes.to_vec())),
     )
     .unwrap();

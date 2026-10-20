@@ -7659,6 +7659,7 @@ dependencies = [
  "bald-pe-command-symbols",
  "bald-pe-export-request",
  "bald-pe-write-plan",
+ "bald-pe-write-types",
  "rayon",
  "rustc-hash",
 ]

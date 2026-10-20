@@ -386,7 +386,12 @@ impl<'ctx, 'link> Lto<'ctx, 'link> {
             backend: &self.backend,
             tuning: Some(&self.tuning),
         };
-        let mut compilation = session.native_link(&modules, options);
+        let mut compilation = session.native_link(&modules, options).with_adapter_options(
+            bald_llvm_lto_adapter::adapter::Options {
+                force_multiple: self.comdats.force_multiple,
+                ..Default::default()
+            },
+        );
         let worker = compilation.adapter(
             self.worker.as_deref(),
             self.library.is_none(),

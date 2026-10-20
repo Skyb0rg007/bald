@@ -18,6 +18,8 @@ pub const NATIVE: u32 = 256;
 /// Each task's optimized bitcode, or assembly, instead of its object.
 pub const EMIT_LLVM: u32 = 512;
 pub const EMIT_ASM: u32 = 1024;
+/// Keep the first strong native IR definition when duplicates are permitted.
+pub const FORCE_MULTIPLE: u32 = 2048;
 #[derive(Default)]
 pub struct Config<'a> {
     pub flags: u32,
@@ -55,7 +57,7 @@ pub fn path(path: &Path) -> Result<&str> {
 }
 pub fn encode(config: &Config<'_>, modules: &[Module<'_>]) -> Result<Vec<u8>> {
     ensure!(
-        config.flags & !(254 | EMIT_LLVM | EMIT_ASM) == 0,
+        config.flags & !(254 | EMIT_LLVM | EMIT_ASM | FORCE_MULTIPLE) == 0,
         "invalid LTO flags"
     );
     ensure!(

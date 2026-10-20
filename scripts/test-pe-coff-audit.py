@@ -105,6 +105,76 @@ class Linking(unittest.TestCase):
                     self.assertEqual(result.stderr.lower().count('lnk4037'), 1, result.stderr)
                     self.assertIn('absent', result.stderr)
 
+    def bitcode(self, name, source, arch, mode, language='c'):
+        path = self.directory / (name + '.' + language)
+        path.write_text(source)
+        obj = path.with_suffix('.bc')
+        self.tool(['clang', '-target', arch + '-pc-windows-msvc', mode,
+                   '-O2', '-c', path, '-o', obj])
+        return obj
+
+    def exported_code(self, image, size=6):
+        export = image.at(u32(image.data, image.directories))
+        self.assertEqual(u32(image.data, export + 20), 1)
+        eat = image.at(u32(image.data, export + 28))
+        at = image.at(u32(image.data, eat))
+        return image.data[at:at + size]
+
+    def test_lto_force_multiple_keeps_the_first_strong_definition(self):
+        for arch in ('i686', 'x86_64'):
+            entry = self.entry(arch)
+            for mode in ('-flto', '-flto=thin'):
+                providers = [self.bitcode('provider-' + str(value),
+                                         f'int foo(void){{return {value};}}', arch, mode)
+                             for value in (31, 73)]
+                for binary in (BINARY, reference_lld('lld-link')):
+                    result = self.link('duplicate-ir', [entry, *providers],
+                                       '/export:foo', success=False, binary=binary)
+                    self.assertNotEqual(result.returncode, 0, result.stderr)
+                    self.assertIn('duplicate', result.stderr)
+                    for objects, value in ((providers, 31), (providers[::-1], 73)):
+                        image, result = self.link('duplicate-ir', [entry, *objects],
+                                                  '/export:foo', '/force:multiple',
+                                                  binary=binary)
+                        self.assertIn('duplicate', result.stderr)
+                        self.assertEqual(self.exported_code(image),
+                                         b'\xb8' + struct.pack('<I', value) + b'\xc3')
+
+    def test_lto_exports_keep_decorated_definitions(self):
+        for arch in ARCHES:
+            entry = self.entry(arch)
+            conventions = ('', '__stdcall', '__fastcall', '__vectorcall') if arch == 'i686' else ('',)
+            for mode in ('-flto', '-flto=thin'):
+                for convention in conventions:
+                    for route in ('command', 'def', 'directive', 'archive'):
+                        with self.subTest(arch=arch, mode=mode, convention=convention, route=route):
+                            # A .drectve export already names its COFF symbol.
+                            target = ('?foo@@YAHXZ' if convention == '' else
+                                      {'__stdcall': '_foo@0', '__fastcall': '@foo@0',
+                                       '__vectorcall': 'foo@@0'}[convention])
+                            pragma = f'#pragma comment(linker,"/export:{target}")\n' if route == 'directive' else ''
+                            language = 'cpp' if convention == '' else 'c'
+                            obj = self.bitcode('exported', pragma +
+                                               f'int {convention} foo(void){{return 37;}}',
+                                               arch, mode, language)
+                            flags = []
+                            if route == 'def':
+                                definition = self.directory / 'exports.def'
+                                definition.write_text('EXPORTS\n  foo\n')
+                                flags.append('/def:' + str(definition))
+                            elif route != 'directive':
+                                flags.append('/export:foo')
+                            if route == 'archive':
+                                library = self.directory / 'exported.lib'
+                                library.unlink(missing_ok=True)
+                                self.tool(['llvm-ar', 'rcs', library, obj])
+                                obj = library
+                            for binary in (BINARY, reference_lld('lld-link')):
+                                image, _ = self.link('export-ir', [entry, obj], *flags, binary=binary)
+                                expected = (b'\xa0\x04\x80\x52\xc0\x03\x5f\xd6'
+                                            if arch == 'aarch64' else b'\xb8\x25\0\0\0\xc3')
+                                self.assertEqual(self.exported_code(image, len(expected)), expected)
+
     def test_i386_pdata_is_not_an_x64_exception_table(self):
         for payload in (b'\x55' * 4, struct.pack('<6I', 9, 1, 2, 3, 4, 5)):
             size = len(payload)

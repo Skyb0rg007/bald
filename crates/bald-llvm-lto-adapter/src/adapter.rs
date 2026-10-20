@@ -1,6 +1,6 @@
 //! Version-matched LLVM shared helper for controls absent from libLTO.
 //! The caller supplies selected modules and per-symbol resolutions.
-use anyhow::{ensure, Context, Result};
+use anyhow::{Context, Result, ensure};
 use bald_llvm_lto_bridge::{Compiler, Select};
 use bald_llvm_lto_core::runtime::Runtime;
 use bald_llvm_lto_types::{Module, NativeSymbols};
@@ -108,6 +108,8 @@ impl Backend {
 
 #[derive(Clone, Debug, Default)]
 pub struct Options {
+    /// Native resolution may keep the first of duplicate strong definitions.
+    pub force_multiple: bool,
     pub helper: Option<PathBuf>,
     /// libLTO was found rather than named: when no helper matches it, build
     /// one with its LLVM's development files (see `build`).
@@ -393,6 +395,7 @@ fn compile_request<'a>(
         (opts.emit_imports, request_data::EMIT_IMPORTS),
         (opts.emit_llvm, request_data::EMIT_LLVM),
         (opts.emit_asm, request_data::EMIT_ASM),
+        (opts.force_multiple, request_data::FORCE_MULTIPLE),
     ] {
         if enabled {
             flags |= bit;
@@ -446,7 +449,7 @@ pub fn split_named(output: &[u8]) -> (&[u8], &[u8]) {
 
 #[cfg(test)]
 mod tests {
-    use super::{helper_message, INSTALL_BUILD_TOOL};
+    use super::{INSTALL_BUILD_TOOL, helper_message};
     use std::path::Path;
 
     #[test]
