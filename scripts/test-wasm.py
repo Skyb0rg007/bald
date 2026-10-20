@@ -868,6 +868,35 @@ console.log(JSON.stringify(EXPRESSION));'''.replace('EXPRESSION',expression).rep
             out=self.link([obj],'--shared','--export=__wasm_call_ctors','--export=result',linker=linker)
             self.assertEqual(self.shared_execute(out,'[a.result(),b.result()]','{value:1024}'),[20,20])
 
+    def test_shared_weak_direct_calls_use_the_loader_definition(self):
+        host_obj = self.obj('weak_host', 'int hook(int x){return x+100;}')
+        host = self.dir/'weak_host.wasm'
+        host.write_bytes(self.link([host_obj], '--export=hook', linker=LLD).read_bytes())
+        js = r"""const fs=require('fs');
+const host=new WebAssembly.Instance(new WebAssembly.Module(fs.readFileSync(process.argv[2]))).exports;
+const m=new WebAssembly.Module(fs.readFileSync(process.argv[1]));
+const memory=new WebAssembly.Memory({initial:4});
+const table=new WebAssembly.Table({element:'anyfunc',initial:128});table.set(1,host.hook);
+const imports={env:{memory,__indirect_function_table:table,__memory_base:4096,__table_base:16,
+    __stack_pointer:new WebAssembly.Global({value:'i32',mutable:true},250000),hook:host.hook},
+    'GOT.func':{hook:new WebAssembly.Global({value:'i32',mutable:true},1)}};
+const e=new WebAssembly.Instance(m,imports).exports;e.__wasm_apply_data_relocs?.();
+console.log(JSON.stringify([e.direct(2),e.indirect(2),e.hook?.(2)??null,
+    WebAssembly.Module.imports(m).some(i=>i.module==='env'&&i.name==='hook')]));"""
+        for visibility in ['default', 'hidden']:
+            obj = self.obj('weak_side', '__attribute__((weak,noinline,visibility("'+visibility+'"))) '
+                           'int hook(int x){return x+20;} '
+                           '__attribute__((visibility("hidden"))) int (*volatile fp)(int)=hook; '
+                           'int direct(int x){return hook(x);} int indirect(int x){return fp(x);}', '-fPIC')
+            for mode in [[], ['-Bsymbolic'], ['--pie']]:
+                expected = [102, 102, 22, True] if visibility == 'default' and mode != ['--pie'] else \
+                           [22, 22, None, False]
+                for linker in [LLD, BINARY]:
+                    flags = mode if mode == ['--pie'] else ['--shared', *mode]
+                    out = self.link([obj], *flags, '--export=direct', '--export=indirect', linker=linker)
+                    actual = json.loads(run(NODE, '-e', js, out, host).stdout)
+                    self.assertEqual(actual, expected, (linker, visibility, mode))
+
     def test_shared_symbolic_binding(self):
         source = '''
             int value=30; int *p=&value;

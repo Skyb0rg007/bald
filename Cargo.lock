@@ -10862,6 +10862,7 @@ dependencies = [
  "bald-wasm-image-patch",
  "bald-wasm-image-prefix",
  "bald-wasm-image-sections",
+ "bald-wasm-import-names",
  "bald-wasm-incr-snapshot",
  "bald-wasm-incr-state",
  "bald-wasm-object",

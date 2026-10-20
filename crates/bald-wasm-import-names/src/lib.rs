@@ -183,3 +183,78 @@ pub fn signature_conflicts(
     ensure!(errors.is_empty(), "{}", errors.join("\n"));
     Ok(())
 }
+
+/// A side module exports its weak body, while calls use the loader's winner.
+/// wasm-ld applies this even under -Bsymbolic.
+pub fn weak_calls<'a>(
+    objects: &[Object<'a>],
+    symbols: &[(usize, usize)],
+    called: &HashSet<(usize, usize)>,
+    type_maps: &[Vec<u32>],
+    imports: &mut Vec<(Import<'a>, u32)>,
+) -> Result<()> {
+    for &r in symbols {
+        let s = &objects[r.0].symbols[r.1];
+        if preemptible(s) && called.contains(&r) {
+            let ty = type_maps[r.0]
+                [bald_wasm_resolution::link::function_type_index(objects, r)? as usize];
+            imports.push((
+                Import {
+                    module: "env",
+                    name: s.name,
+                    ty: 0,
+                },
+                ty,
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn preemptible(s: &bald_wasm_object::object::Symbol<'_>) -> bool {
+    s.kind == 0 && s.weak() && !s.undefined() && !s.local() && s.flags & 4 == 0
+}
+
+pub fn weak_call_indices(
+    objects: &[Object<'_>],
+    symbols: &[(usize, usize)],
+    imports: &[(Import<'_>, u32)],
+) -> HashMap<(usize, usize), u32> {
+    let names: HashMap<_, _> = imports
+        .iter()
+        .enumerate()
+        .filter(|(_, (i, _))| i.module == "env")
+        .map(|(index, (i, _))| (i.name, index as u32))
+        .collect();
+    symbols
+        .iter()
+        .filter_map(|&r| {
+            let s = &objects[r.0].symbols[r.1];
+            preemptible(s)
+                .then(|| names.get(s.name).map(|&index| (r, index)))
+                .flatten()
+        })
+        .collect()
+}
+
+/// Functions referenced by direct calls and constant-expression initializers.
+pub fn direct_calls(
+    objects: &[Object<'_>],
+    active: &[bool],
+    code: impl Iterator<Item = (usize, usize)>,
+    globals: &std::collections::BTreeSet<(usize, usize)>,
+    resolve: impl Fn((usize, usize)) -> (usize, usize),
+) -> HashSet<(usize, usize)> {
+    let mut functions = code
+        .flat_map(|(oi, ci)| {
+            objects[oi]
+                .relocs(&objects[oi].code[ci])
+                .iter()
+                .filter(|rel| rel.kind == 0)
+                .map(|rel| resolve((oi, rel.index())))
+                .collect::<Vec<_>>()
+        })
+        .collect();
+    initializer_functions(objects, active, globals, resolve, &mut functions);
+    functions
+}

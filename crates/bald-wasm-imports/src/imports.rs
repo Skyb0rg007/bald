@@ -158,30 +158,17 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
     let mut symbols = live_symbols.into_sorted_positions();
     // Like wasm-ld, PIC links import an undefined function only when code
     // calls it; taking its address goes through a GOT.func import alone.
-    // Built on first use: most links have no undefined function to ask about.
     let called_directly = std::cell::OnceCell::new();
     let exported_functions = std::cell::OnceCell::new();
     let called_directly = || {
         called_directly.get_or_init(|| {
-            let mut functions = live_code
-                .iter()
-                .flat_map(|(oi, ci)| {
-                    objects[oi]
-                        .relocs(&objects[oi].code[ci])
-                        .iter()
-                        .filter(|rel| rel.kind == 0)
-                        .map(move |rel| resolve((oi, rel.index())))
-                        .collect::<Vec<_>>()
-                })
-                .collect::<hashbrown::HashSet<_>>();
-            bald_wasm_import_names::initializer_functions(
+            bald_wasm_import_names::direct_calls(
                 &objects,
                 &active,
+                live_code.iter(),
                 live_globals,
                 resolve,
-                &mut functions,
-            );
-            functions
+            )
         })
     };
     // As in wasm-ld, one strong reference in any input makes a missing
@@ -961,6 +948,15 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
             weak_functions,
         )
     };
+    if opts.shared {
+        bald_wasm_import_names::weak_calls(
+            &objects,
+            &symbols,
+            called_directly(),
+            &type_maps,
+            &mut imports,
+        )?;
+    }
     timer.phase("wasm-imports");
     Ok(Imports {
         active,
