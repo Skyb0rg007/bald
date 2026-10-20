@@ -217,3 +217,86 @@ fn teardown_hashes_the_rooted_source_instead_of_its_host_shadow() {
         assert_eq!(stored.size, contents.len() as u64);
     });
 }
+
+#[test]
+fn a_racy_parse_key_never_hits_even_an_identical_racy_entry() {
+    let links = Links::new("racy-parse-key");
+    links.full(10, Some(parsed(0, false)), false);
+    links.link(|handles| {
+        assert!(handles.recorder().read().loaded().is_some());
+        assert!(
+            bald_input_cache_store::lookup(
+                handles.recorder().read(),
+                parsed(0, false).key,
+                5,
+                0,
+                0,
+                (0, std::iter::empty()),
+                9,
+            )
+            .is_none()
+        );
+    });
+    // A settled input's same metadata still hits: zero is the refusal reason.
+    links.full(20, Some(parsed(3, false)), false);
+    links.link(|handles| {
+        assert!(
+            bald_input_cache_store::lookup(
+                handles.recorder().read(),
+                parsed(3, false).key,
+                5,
+                0,
+                0,
+                (0, std::iter::empty()),
+                9,
+            )
+            .is_some()
+        );
+    });
+}
+
+#[test]
+fn racy_mapped_inputs_keep_the_digest_of_the_foreground_read() {
+    use std::io::{Seek, SeekFrom, Write};
+    let links = Links::new("racy-mapped-note");
+    let path = links.0.join("input.o");
+    let old = vec![42; 65536];
+    std::fs::write(&path, &old).unwrap();
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(&path)
+        .unwrap();
+    // SAFETY: the file remains the same size and mapped through persistence.
+    let mapped = Box::leak(Box::new(unsafe { memmap2::Mmap::map(&file).unwrap() }));
+    links.link(|handles| {
+        let time = bald_input_name::note_time(&file.metadata().unwrap());
+        note_input(
+            handles.recorder(),
+            path.to_str().unwrap(),
+            &*mapped,
+            time,
+            true,
+            None,
+        );
+        let mut writer = &file;
+        writer.seek(SeekFrom::Start(0)).unwrap();
+        writer.write_all(&vec![99; old.len()]).unwrap();
+        assert_ne!(&mapped[..], old);
+        let finalized = finish_recording(handles.commit(), Vec::new()).unwrap();
+        persist_best_effort(finalized, false);
+    });
+    links.link(|handles| {
+        let loaded = handles.recorder().read().loaded().unwrap();
+        let notes = DecodedCacheNotes::decode(loaded.notes, loaded.notes_off).unwrap();
+        let stored = { notes.cursor }.next_note().unwrap();
+        assert_eq!(
+            stored.content_hash,
+            bald_input_fingerprint::probe_hash(&old)
+        );
+        assert_ne!(
+            stored.content_hash,
+            bald_input_fingerprint::probe_hash(&mapped)
+        );
+    });
+}

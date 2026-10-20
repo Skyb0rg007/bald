@@ -516,9 +516,9 @@ fn mmap_input_meta_impl<'link>(
         content_hash,
     );
     // What a cache entry may record: a racy identity (a write may yet land
-    // in the same timestamp tick) is recorded so that it never matches.
+    // in the same timestamp tick) uses the reserved, unmatchable zero stamp.
     let key_time = NoteTime {
-        stamp: if racy { !time.stamp } else { time.stamp },
+        stamp: if racy { 0 } else { time.stamp },
         ..time
     };
     Ok((data, key_time))

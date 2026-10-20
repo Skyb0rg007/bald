@@ -1,7 +1,6 @@
 use bald_input_cache_io::time_now;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-
 use bald_cache_gc_codec::{GcPreEncodePlan, GcPreParts};
 use bald_input_cache_fingerprint::{PatchBlobInputs, PatchBlobPlan, decode_patch_blob};
 use bald_input_cache_format::{
@@ -23,7 +22,6 @@ use bald_input_cache_state::{
 use bald_input_fingerprint::{UNKNOWN_CONTENT_HASH, eh_records, fingerprint_for_cache, probe_hash};
 use bald_input_name::NoteTime;
 use bald_input_types::{CacheRecordId, GsymMeta, SectionNameLength};
-
 struct CacheLayout(usize);
 
 impl CacheLayout {
@@ -194,6 +192,10 @@ pub fn lookup<'link>(
     (strtab_len, st_names): (u64, impl Iterator<Item = u32>),
     symtab_hash: u64,
 ) -> Option<CachedParseTables<'link>> {
+    // Zero is reserved for racy reads; even another racy entry cannot prove it.
+    if key.stamp == 0 {
+        return None;
+    }
     let loaded = cache.loaded()?;
     let e = loaded.index.get(key.path.as_bytes())?;
     (e.size == size

@@ -1,4 +1,5 @@
 use bald_cache_gc_codec::GcPreParts;
+use bald_cache_metadata_types::{ArgumentIdentity, BuildIdRecord, CacheInvariantError};
 use bald_cache_output_metadata::{OutputMetadata, OutputMetadataSnapshot, ensure_recording};
 use bald_env::CacheMode;
 use bald_input_cache_format::{CacheHeader, CacheOutputIdentity, Loaded, MergeScanSec, load};
@@ -13,25 +14,19 @@ use bald_input_types::{
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, MutexGuard};
-
-use bald_cache_metadata_types::{ArgumentIdentity, BuildIdRecord, CacheInvariantError};
-
 /// Poison is not propagated here: a poisoned lock means another thread
 /// already panicked; take the guard and let that error surface.
 trait LockIgnoringPoison<T> {
     fn lock_ignoring_poison(&self) -> MutexGuard<'_, T>;
 }
-
 impl<T> LockIgnoringPoison<T> for Mutex<T> {
     fn lock_ignoring_poison(&self) -> MutexGuard<'_, T> {
         self.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 }
-
 #[repr(transparent)]
 #[derive(Clone, Copy)]
 pub struct CacheRead<'link>(Option<&'link CacheSession<'link>>);
-
 /// Records a full link's next cache generation and probes existing tables.
 #[repr(transparent)]
 #[derive(Clone, Copy)]
@@ -437,7 +432,7 @@ pub struct Note<'link> {
     /// Changed just before the link read it: record a zero stamp.
     pub racy: bool,
     pub data: &'link [u8],
-    /// Original hash for an object transcoded in place.
+    /// Original hash for transcoded objects and a foreground digest for racy reads.
     pub content_hash: Option<u64>,
 }
 
@@ -477,7 +472,8 @@ pub fn note_input_with_size<'link>(
             time,
             racy,
             data,
-            content_hash,
+            content_hash: content_hash
+                .or_else(|| racy.then(|| bald_input_fingerprint::probe_hash(data))),
         });
     }
 }

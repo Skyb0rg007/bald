@@ -13,7 +13,6 @@ use std::mem::{align_of, size_of};
 use std::path::Path;
 use std::sync::OnceLock;
 use std::sync::atomic::AtomicBool;
-
 const MAGIC: &[u8; 8] = b"BALDHCE\0";
 /// Cache header: [0..8] magic, [8..12] entry len, [12..16] GsymMeta size,
 /// [16..24] entry count, [24..32] total file len, [32..40] args hash
@@ -69,7 +68,6 @@ const HEADER_RECENT_RELINK: usize = 102; // repeated-warm routing hint
 const KEYS_LEN: usize = NH_KEY_WORDS * 8;
 const ENTRY_LEN: usize = 152;
 const ENTRIES_OFFSET: usize = HEADER_LEN + KEYS_LEN;
-
 const ENTRY_PATH_OFF: usize = 0;
 const ENTRY_PATH_LEN: usize = 8;
 /// The input's `NoteTime::stamp` (ino and ctime): with size and mtime, what
@@ -98,7 +96,6 @@ const ENTRY_MERGESCAN_OFF: usize = 120;
 const ENTRY_MERGESCAN_LEN: usize = 128;
 const ENTRY_PATCH_OFF: usize = 136;
 const ENTRY_PATCH_LEN: usize = 144;
-
 /// The output as a link left it: its identity, and its ctime, which an
 /// in-place edit moves even when it puts the mtime back.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -485,7 +482,7 @@ impl CacheEntryRecord {
                 stamp: rd_u32(entry, ENTRY_STAMP)?,
                 symbol_count: rd_u32(entry, ENTRY_NSYMS)?,
                 first_global: rd_u32(entry, ENTRY_FIRST_GLOBAL)?,
-                string_table_len: rd_u64(entry, ENTRY_STRTAB_LEN)?,
+                string_table_len: u64::from(rd_u32(entry, ENTRY_STRTAB_LEN)?),
                 metadata_offset: usize::try_from(rd_u64(entry, ENTRY_META_OFF)?).ok()?,
                 symbol_table_hash: rd_u64(entry, ENTRY_SYMTAB_HASH)?,
                 metadata_count: rd_u32(entry, ENTRY_META_COUNT)? as usize,
@@ -513,7 +510,11 @@ impl CacheEntryRecord {
         put_u32(entry, ENTRY_STAMP, self.stamp);
         put_u32(entry, ENTRY_NSYMS, self.symbol_count);
         put_u32(entry, ENTRY_FIRST_GLOBAL, self.first_global);
-        put_u64(entry, ENTRY_STRTAB_LEN, self.string_table_len);
+        put_u32(
+            entry,
+            ENTRY_STRTAB_LEN,
+            u32::try_from(self.string_table_len).ok()?,
+        );
         put_u64(entry, ENTRY_META_OFF, self.metadata_offset as u64);
         put_u64(entry, ENTRY_SYMTAB_HASH, self.symbol_table_hash);
         put_u32(

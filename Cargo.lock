@@ -2262,6 +2262,7 @@ dependencies = [
  "bald-input-cache-io",
  "bald-input-cache-notes",
  "bald-input-cache-types",
+ "bald-input-fingerprint",
  "bald-input-name",
  "bald-input-storage",
  "bald-input-types",
