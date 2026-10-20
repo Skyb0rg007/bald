@@ -79,7 +79,7 @@ pub fn build_definitions(
                 flags: VER_FLG_BASE,
                 name_off: base_offset,
                 hash: elf_hash(base_name.as_bytes()),
-                parent_name_off: None,
+                parent_name_offsets: Vec::new(),
             });
             let mut next = 2u16;
             let mut name_offsets = FxHashMap::default();
@@ -111,10 +111,12 @@ pub fn build_definitions(
                     flags: 0,
                     name_off: name_offsets[name],
                     hash: elf_hash(name.as_bytes()),
-                    parent_name_off: node
-                        .parent
-                        .as_deref()
-                        .and_then(|parent| name_offsets.get(parent).copied()),
+                    parent_name_offsets: node
+                        .parents
+                        .iter()
+                        .rev()
+                        .filter_map(|parent| name_offsets.get(parent.as_str()).copied())
+                        .collect(),
                 });
             }
         } else {

@@ -290,3 +290,30 @@ fn explicit_version_keeps_its_body_when_a_plain_definition_came_first() {
     assert!(out.status.success(), "{out:?}");
     output_ok(&mut Command::new(t.path("out")), "explicit version binding");
 }
+
+#[test]
+fn multiple_version_dependencies_emit_complete_reversed_auxiliary_chains() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    let object = t.obj(
+        "versions.s",
+        ".text\n.globl foo\n.type foo,@function\nfoo: ret\n",
+        &[],
+    );
+    let script = t.path("versions.map");
+    std::fs::write(&script, "V1 {}; V2 {}; V3 { foo; } V2 V1;").unwrap();
+    let flag = format!("--version-script={}", script.display());
+    let out = link(&t, &[&object], &["-shared", &flag]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let versions = readelf_stdout(&["-VW"], &t.path("out"));
+    let child = versions.split("Name: V3").nth(1).unwrap();
+    assert!(child.contains("Parent 1: V1"), "{versions}");
+    assert!(child.contains("Parent 2: V2"), "{versions}");
+    assert!(!versions.contains("Warning"), "{versions}");
+}

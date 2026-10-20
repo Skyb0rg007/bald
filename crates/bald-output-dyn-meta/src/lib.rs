@@ -297,22 +297,15 @@ pub fn write_version_tables(out: &mut [u8], layout: VersionLayout<'_>) -> Result
     if let Some(vd) = layout.gnu_version_d_sec {
         let required = layout.verdefs.iter().try_fold(0usize, |total, ver| {
             total
-                .checked_add(if ver.parent_name_off.is_some() {
-                    36
-                } else {
-                    28
-                })
+                .checked_add(28 + ver.parent_name_offsets.len() * 8)
                 .context("ELF version-definition table size overflows usize")
         })?;
         let base = section_start(out, layout.outsecs, vd, required, ".gnu.version_d")?;
         let mut off = base;
         for (vi, ver) in layout.verdefs.iter().enumerate() {
             let last = vi + 1 == layout.verdefs.len();
-            let n_aux = if ver.parent_name_off.is_some() {
-                2u16
-            } else {
-                1
-            };
+            let n_aux = u16::try_from(ver.parent_name_offsets.len() + 1)
+                .context("ELF version-definition auxiliary count exceeds u16")?;
             let rec_len = 20 + usize::from(n_aux) * 8;
             let vd_rec = Verdef {
                 vd_version: 1,
@@ -332,15 +325,24 @@ pub fn write_version_tables(out: &mut [u8], layout: VersionLayout<'_>) -> Result
             // Aux 0: this version's own name. Aux 1: the parent version, if any.
             let own_name = Verdaux {
                 vda_name: ver.name_off.get(),
-                vda_next: if ver.parent_name_off.is_some() { 8 } else { 0 },
+                vda_next: if !ver.parent_name_offsets.is_empty() {
+                    8
+                } else {
+                    0
+                },
             };
             out[off + 20..off + 28].copy_from_slice(bytemuck::bytes_of(&own_name));
-            if let Some(parent_name) = ver.parent_name_off {
+            for (index, parent_name) in ver.parent_name_offsets.iter().enumerate() {
                 let parent = Verdaux {
                     vda_name: parent_name.get(),
-                    vda_next: 0,
+                    vda_next: if index + 1 == ver.parent_name_offsets.len() {
+                        0
+                    } else {
+                        8
+                    },
                 };
-                out[off + 28..off + 36].copy_from_slice(bytemuck::bytes_of(&parent));
+                let at = off + 28 + index * 8;
+                out[at..at + 8].copy_from_slice(bytemuck::bytes_of(&parent));
             }
             off += rec_len;
         }

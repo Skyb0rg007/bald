@@ -156,7 +156,7 @@ fn two_nodes_with_parent() {
     assert_eq!(vs.nodes.len(), 2);
     assert_eq!(vs.classify(b"a"), node(0));
     assert_eq!(vs.classify(b"b"), node(1));
-    assert_eq!(vs.nodes[1].parent.as_deref(), Some("V1"));
+    assert_eq!(vs.nodes[1].parents, ["V1"]);
 }
 
 #[test]
@@ -252,4 +252,34 @@ fn escaped_names_without_wildcards_are_exact() {
     assert_eq!(vs.classify(b"a*b"), node(0));
     assert_eq!(vs.classify(b"foo"), node(0));
     assert_eq!(vs.classify(b"foobar"), node(1));
+}
+
+#[test]
+fn several_dependencies_are_kept_and_each_must_precede_the_child() {
+    let script = VersionScript::parse("V1 {}; V2 {}; V3 { foo; } V2 V1;").unwrap();
+    assert_eq!(script.nodes[2].parents, ["V2", "V1"]);
+    for text in ["V1 {}; V2 {} V1 missing;", "V1 {} V2; V2 {};"] {
+        assert!(VersionScript::parse(text).is_err(), "{text}");
+    }
+}
+
+#[test]
+fn dynamic_lists_reject_version_nodes_dependencies_and_visibility_scopes() {
+    use bald_version_script::DynamicList;
+    for text in [
+        "V { foo; };",
+        "{ foo; } V;",
+        "{ global: foo; };",
+        "{ local: foo; };",
+    ] {
+        assert!(DynamicList::parse_file(text).is_err(), "{text}");
+        assert!(DynamicList::default().add_file(text).is_err(), "{text}");
+    }
+    let text = "{ foo; }; { extern \"C++\" { \"bar()\"; }; baz*; };";
+    assert!(DynamicList::parse_file(text).is_ok());
+    let mut list = DynamicList::default();
+    list.add_file(text).unwrap();
+    assert!(list.matches(b"foo", false));
+    assert!(list.matches(b"baz1", false));
+    assert!(list.matches(b"_Z3barv", false));
 }

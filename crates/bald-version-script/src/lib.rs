@@ -4,12 +4,10 @@
 //! more version nodes, each optionally named, each with `global:` and `local:`
 //! symbol lists, an optional parent version, and `*`/glob wildcard patterns.
 //! `extern "C++" { ... }` blocks match Itanium C++ names after demangling.
-
 use bald_symbol_pattern::Pattern;
 use rustc_hash::{FxHashMap, FxHashSet};
 mod filter;
 use filter::Wildcards;
-
 /// The symbol set named by `--dynamic-list` and `--export-dynamic-symbol` and
 /// their variants.
 ///
@@ -30,13 +28,10 @@ pub struct DynamicList {
     /// `extern "C++"` patterns, matched against demangled names.
     cpp: Vec<Pattern>,
 }
-
 impl DynamicList {
-    /// Parse a dynamic-list file. The grammar is a version script's without
-    /// version nodes — `{ name; name; };` — and an unlabelled body defaults to
-    /// `global:`, so the version-script parser reads one as it stands.
+    /// Parse `{ name; ... };` blocks, without version tags, parents or scopes.
     pub fn parse_file(text: &str) -> bald_error::Result<Vec<Pattern>> {
-        let script = VersionScript::parse_inner(text)
+        let script = VersionScript::parse_inner(text, true)
             .map_err(|error| bald_error::message(error.kind(), error.message()))?;
         Ok(script
             .nodes
@@ -44,10 +39,9 @@ impl DynamicList {
             .flat_map(|node| node.globals)
             .collect())
     }
-
     /// Add a dynamic-list file's names, its `extern "C++"` ones included.
     pub fn add_file(&mut self, text: &str) -> bald_error::Result<()> {
-        let script = VersionScript::parse_inner(text)
+        let script = VersionScript::parse_inner(text, true)
             .map_err(|error| bald_error::message(error.kind(), error.message()))?;
         for node in script.nodes {
             node.globals
@@ -57,7 +51,6 @@ impl DynamicList {
         }
         Ok(())
     }
-
     pub fn add(&mut self, pattern: Pattern) {
         match pattern {
             Pattern::Exact(s) => {
@@ -66,15 +59,12 @@ impl DynamicList {
             glob => self.globs.push(glob),
         }
     }
-
     pub fn add_str(&mut self, pattern: &str) {
         self.add(Pattern::parse(pattern));
     }
-
     pub fn add_all_data(&mut self) {
         self.all_data = true;
     }
-
     /// `--dynamic-list-cpp-new`: the global `operator new`/`operator delete`
     /// family, including the sized and `nothrow_t` spellings.
     pub fn add_cpp_new(&mut self) {
@@ -82,7 +72,6 @@ impl DynamicList {
             self.add_str(prefix);
         }
     }
-
     /// `--dynamic-list-cpp-typeinfo`: `typeinfo for X` and `typeinfo name for
     /// X`. Vtables are deliberately absent — GNU ld does not list them.
     pub fn add_cpp_typeinfo(&mut self) {
@@ -108,8 +97,8 @@ impl DynamicList {
 pub struct VersionNode {
     /// Node name; `None` for an anonymous `{ ... };` node.
     pub name: Option<String>,
-    /// Parent version name (`} PARENT;`), if any.
-    pub parent: Option<String>,
+    /// Parent version names (`} PARENT...;`), in source order.
+    pub parents: Vec<String>,
     globals: Vec<Pattern>,
     locals: Vec<Pattern>,
     /// Patterns inside `extern "C++"`, matched against demangled names.
@@ -188,7 +177,7 @@ impl ExportNodes {
 
 impl VersionScript {
     pub fn parse(text: &str) -> bald_error::Result<VersionScript> {
-        Self::parse_inner(text)
+        Self::parse_inner(text, false)
             .and_then(|script| script.validate().map(|()| script))
             .map_err(|error| bald_error::message(error.kind(), error.message()))
     }
@@ -197,7 +186,7 @@ impl VersionScript {
     /// node may inherit from a node of an earlier file, so the checks on
     /// the nodes as a whole wait for [`Self::parse`] of the merged text.
     pub fn check_syntax(text: &str) -> bald_error::Result<()> {
-        Self::parse_inner(text)
+        Self::parse_inner(text, false)
             .map(drop)
             .map_err(|error| bald_error::message(error.kind(), error.message()))
     }
@@ -209,15 +198,16 @@ impl VersionScript {
         if self.nodes.len() > 1 && self.nodes.iter().any(|node| node.name.is_none()) {
             return Err("anonymous version tag cannot be combined with other version tags".into());
         }
-        // The names of the nodes so far, so each check is a lookup rather
-        // than a scan: scripts with tens of thousands of nodes exist.
+        // Validate dependencies in linear time, including large scripts.
         let mut earlier: FxHashSet<&str> = FxHashSet::default();
         for node in &self.nodes {
             if let Some(name) = node.name.as_deref().filter(|name| earlier.contains(name)) {
                 return Err(format!("duplicate version tag `{name}'").into());
             }
-            if let Some(parent) = node.parent.as_deref().filter(|p| !earlier.contains(p)) {
-                return Err(format!("unable to find version dependency `{parent}'").into());
+            for parent in &node.parents {
+                if !earlier.contains(parent.as_str()) {
+                    return Err(format!("unable to find version dependency `{parent}'").into());
+                }
             }
             earlier.extend(node.name.as_deref());
         }
@@ -258,11 +248,12 @@ impl VersionScript {
         Ok(())
     }
 
-    fn parse_inner(text: &str) -> Result<VersionScript, ParseError> {
+    fn parse_inner(text: &str, dynamic_list: bool) -> Result<VersionScript, ParseError> {
         let toks = tokenize(text)?;
         let mut p = Parser {
             toks: &toks,
             pos: 0,
+            dynamic_list,
         };
         let mut nodes = Vec::new();
         while p.peek().is_some() {
@@ -684,6 +675,7 @@ fn tokenize(text: &str) -> Result<Vec<Tok>, ParseError> {
 struct Parser<'a> {
     toks: &'a [Tok],
     pos: usize,
+    dynamic_list: bool,
 }
 
 impl Parser<'_> {
@@ -764,7 +756,9 @@ impl Parser<'_> {
     fn node(&mut self) -> Result<VersionNode, ParseError> {
         let mut node = VersionNode::default();
         // Optional node name before the brace.
-        if let Some(Tok::Word(w)) = self.peek() {
+        if !self.dynamic_list
+            && let Some(Tok::Word(w)) = self.peek()
+        {
             node.name = Some(w.clone());
             self.pos += 1;
         }
@@ -785,6 +779,11 @@ impl Parser<'_> {
                     if self.toks.get(self.pos + 1) == Some(&Tok::Colon)
                         && (w == "global" || w == "local")
                     {
+                        if self.dynamic_list {
+                            return Err(
+                                "syntax error in dynamic list: scope labels are not allowed".into(),
+                            );
+                        }
                         current_global = w == "global";
                         self.pos += 2; // word + colon
                         continue;
@@ -808,9 +807,11 @@ impl Parser<'_> {
                 _ => return Err("unexpected token in version node body".into()),
             }
         }
-        // Optional parent version name, then the terminating ';'.
-        if let Some(Tok::Word(w)) = self.peek() {
-            node.parent = Some(w.clone());
+        // Dependencies precede the terminating semicolon.
+        while !self.dynamic_list
+            && let Some(Tok::Word(w)) = self.peek()
+        {
+            node.parents.push(w.clone());
             self.pos += 1;
         }
         self.semicolon()?;

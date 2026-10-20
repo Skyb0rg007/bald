@@ -314,7 +314,7 @@ fn configure_version_sections(
         let size = metadata
             .verdefs
             .iter()
-            .map(|version| 20 + 8 + u64::from(version.parent_name_off.is_some()) * 8)
+            .map(|version| 20 + 8 + version.parent_name_offsets.len() as u64 * 8)
             .sum();
         let section = &mut outsecs.secs[verdef.index()];
         let payload_alignment = 4;

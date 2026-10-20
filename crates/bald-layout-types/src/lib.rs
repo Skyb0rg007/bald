@@ -634,8 +634,8 @@ pub struct VerDef {
     pub name_off: DynStringOffset,
     /// ELF hash of the version name (vd_hash).
     pub hash: u32,
-    /// Parent version's name dynstr offset, if this node inherits one.
-    pub parent_name_off: Option<DynStringOffset>,
+    /// Parent version names in the order emitted into the Verdaux chain.
+    pub parent_name_offsets: Vec<DynStringOffset>,
 }
 
 /// One .gnu.version_r (Verneed) entry: a DSO and the versions we need from it.
