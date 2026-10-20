@@ -96,6 +96,7 @@ pub const LC_DATA_IN_CODE: u32 = 0x29;
 /// The version of the source the image was built from (`-source_version`).
 pub const LC_SOURCE_VERSION: u32 = 0x2a;
 pub const LC_UNIXTHREAD: u32 = 0x5;
+pub const LC_ROUTINES_64: u32 = 0x1a;
 pub const LC_MAIN: u32 = 0x28 | LC_REQ_DYLD;
 pub const LC_DYLD_INFO: u32 = 0x22;
 pub const LC_DYLD_INFO_ONLY: u32 = 0x22 | LC_REQ_DYLD;

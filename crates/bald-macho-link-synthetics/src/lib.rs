@@ -7,8 +7,8 @@ use bald_macho_ids::OutputSectionId;
 use bald_macho_names::{NameId, NameTable};
 use bald_macho_types::{
     S_ATTR_NO_DEAD_STRIP, S_ATTR_PURE_INSTRUCTIONS, S_ATTR_SOME_INSTRUCTIONS, S_CSTRING_LITERALS,
-    S_INIT_FUNC_OFFSETS, S_LITERAL_POINTERS, S_MOD_INIT_FUNC_POINTERS, S_NON_LAZY_SYMBOL_POINTERS,
-    S_REGULAR, S_SYMBOL_STUBS, S_THREAD_LOCAL_VARIABLE_POINTERS, S_ZEROFILL,
+    S_INIT_FUNC_OFFSETS, S_LITERAL_POINTERS, S_NON_LAZY_SYMBOL_POINTERS, S_REGULAR, S_SYMBOL_STUBS,
+    S_THREAD_LOCAL_VARIABLE_POINTERS, S_ZEROFILL,
 };
 
 pub mod boundaries;
@@ -177,23 +177,11 @@ pub fn add(request: SyntheticRequest<'_>) -> Result<SyntheticSections> {
             ))
         })
         .collect::<Result<_>>()?;
+    // Legacy -init uses LC_ROUTINES_64, avoiding a writable pointer page.
     let init = add_section_if(
         out_secs,
-        has_init,
-        if init_offsets {
-            section("__TEXT", "__init_offsets", S_INIT_FUNC_OFFSETS, 2, 4)
-        } else {
-            // A separate array preserves source initializer alignments and
-            // lets -init run first. DATA_CONST precedes DATA, and this name
-            // sorts before the conventional __mod_init_func arrays.
-            section(
-                "__DATA_CONST",
-                "__init_func",
-                S_MOD_INIT_FUNC_POINTERS,
-                3,
-                8,
-            )
-        },
+        has_init && init_offsets,
+        section("__TEXT", "__init_offsets", S_INIT_FUNC_OFFSETS, 2, 4),
     );
     let unwind_size =
         bald_macho_unwind::section_size(cu_entry_count, cu_lsda_count, personality_count)?;

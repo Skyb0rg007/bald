@@ -159,11 +159,21 @@ class Backlog(unittest.TestCase):
             obj = self.assemble(arch, '.text\n.globl _first\n_first: ret\n')
             image, _ = self.link(arch, [obj], ['-init', '_first', '-fixup_chains'], version='11')
             self.assertNotIn(('__TEXT', '__init_offsets'), image.sections)
-            address, size, _, flags = image.sections['__DATA_CONST', '__init_func']
-            self.assertEqual((size, flags & 0xff), (8, 9))
-            self.assertEqual(image.read(address) & ((1 << 36) - 1), image.symbols['_first'])
+            self.assertEqual(struct.unpack_from('<Q', image.commands[0x1a], 8)[0], image.symbols['_first'])
+            self.assertFalse(any(s[3] & 0xff == 9 for s in image.sections.values()))
 
-    def test_legacy_init_is_first_pointer_and_rebased(self):
+    def test_legacy_init_needs_no_data_page(self):
+        for arch, version in [('arm64', '11'), ('x86_64', '10.14')]:
+            obj = self.assemble(arch, '.text\n.globl _first\n_first: ret\n')
+            ordinary, _ = self.link(arch, [obj], version=version)
+            image, _ = self.link(arch, [obj], ['-init', '_first'], version=version)
+            self.assertEqual(struct.unpack_from('<Q', image.commands[0x1a], 8)[0], image.symbols['_first'])
+            self.assertFalse(any(seg.startswith('__DATA') for seg, _ in image.sections))
+            self.assertEqual(len(image.data), len(ordinary.data))
+            command = self.tool('llvm-objdump', '--macho', '--private-headers', self.root / f'image-{self.serial}.dylib')
+            self.assertIn('LC_ROUTINES_64', command)
+
+    def test_legacy_init_precedes_aligned_source_pointers(self):
         for arch in ('arm64', 'x86_64'):
             obj = self.assemble(arch, '.text\n.globl _first, _second, _third\n_first: ret\n_second: ret\n_third: ret\n'
                                 '.section __DATA_CONST,__aaa,mod_init_funcs\n.p2align 5\n.globl _aligned\n_aligned: .quad _second\n'
@@ -172,16 +182,17 @@ class Backlog(unittest.TestCase):
                 for extra in ([], ['-no_fixup_chains']):
                     with self.subTest(arch=arch, version=version, extra=extra):
                         image, _ = self.link(arch, [obj], ['-init', '_first', *extra], version=version)
-                        # Classic images must use pointer initializers. Newer
-                        # chained images may retain the existing offset form.
+                        # Legacy -init uses dyld's first initializer command.
+                        # Newer chained images retain the offset form.
                         classic = 0x80000022 in image.commands
                         if classic:
                             self.assertNotIn(('__TEXT', '__init_offsets'), image.sections)
                             sections = [(key, value) for key, value in image.sections.items() if value[3] & 0xff == 9]
                             sections.sort(key=lambda item: item[1][0])
+                            self.assertEqual(struct.unpack_from('<Q', image.commands[0x1a], 8)[0], image.symbols['_first'])
                             address = sections[0][1][0]
                             pointers = [image.read(start + offset) for _, (start, size, _, _) in sections for offset in range(0, size, 8)]
-                            self.assertEqual(pointers, [image.symbols['_first'], image.symbols['_second'], image.symbols['_third']])
+                            self.assertEqual(pointers, [image.symbols['_second'], image.symbols['_third']])
                             self.assertEqual(image.symbols['_aligned'] % 32, 0)
                             # LLVM independently decodes the actual rebase stream.
                             path = self.root / f'image-{self.serial}.dylib'
