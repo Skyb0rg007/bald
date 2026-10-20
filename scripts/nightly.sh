@@ -21,6 +21,9 @@
 #   mold       mold's test suite with bald as ld and as ld.lld, GNU ld and
 #              LLD as the references; fails when a test in
 #              scripts/results/mold-testsuite/bald-passes.txt stops passing
+#   wild       Wild's integration tests with bald standing in for wild;
+#              fails when a test in scripts/results/wild-testsuite/
+#              bald-passes.txt stops passing
 #   fuzz       every scripts/fuzz-*.py for $BALD_FUZZ_SECONDS (default 300)
 #              each, seed $BALD_FUZZ_SEED (default the day of the year);
 #              fuzz-relocations only with BALD_FUZZ_CONTROL, a baseline bald
@@ -47,7 +50,7 @@ else
   echo "warning: $prefix/env.sh missing; run scripts/provision-test-env.sh" >&2
 fi
 stages=("$@")
-[ ${#stages[@]} -eq 0 ] && stages=(build suite llvm22 verify relink gnu-ld mold fuzz)
+[ ${#stages[@]} -eq 0 ] && stages=(build suite llvm22 verify relink gnu-ld mold wild fuzz)
 
 # Cases whose inputs need clang 22 (LoongArch PCADD and s390x GOTENT
 # relocations, CFGuard feature symbols); clang 22 in turn lacks the clang 18
@@ -153,6 +156,11 @@ stage_mold() {
   python3 scripts/difftest-mold-testsuite.py "${BALD_MOLD_WORK:-$out/mold}" \
     --bald target/ci-test/bald --gnu-ld "${BALD_REFERENCE_GNU_LD:-/usr/bin/ld.bfd}" \
     --expect scripts/results/mold-testsuite/bald-passes.txt
+}
+
+stage_wild() {
+  python3 scripts/difftest-wild-testsuite.py "${BALD_WILD_WORK:-$out/wild}" \
+    --bald target/ci-test/bald --expect scripts/results/wild-testsuite/bald-passes.txt
 }
 
 stage_fuzz() {
