@@ -1,12 +1,10 @@
-use bald_input_cache_io::time_now;
-use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use bald_cache_gc_codec::{GcPreEncodePlan, GcPreParts};
 use bald_input_cache_fingerprint::{PatchBlobInputs, PatchBlobPlan, decode_patch_blob};
 use bald_input_cache_format::{
     CacheEntryRecord, CacheHeader, CacheOutputIdentity, Key, MergeScanSec, OUTPUT_DIGEST_LEN,
 };
 use bald_input_cache_io::output_digest::{confirm, seal, take};
+use bald_input_cache_io::time_now;
 use bald_input_cache_io::{
     mtime_moves_at_writeback, mtime_moves_at_writeback_at, open_loaded_cache, stat_path,
     touch_modified, write_at,
@@ -22,6 +20,8 @@ use bald_input_cache_state::{
 use bald_input_fingerprint::{UNKNOWN_CONTENT_HASH, eh_records, fingerprint_for_cache, probe_hash};
 use bald_input_name::NoteTime;
 use bald_input_types::{CacheRecordId, GsymMeta, SectionNameLength};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 struct CacheLayout(usize);
 
 impl CacheLayout {
@@ -192,8 +192,8 @@ pub fn lookup<'link>(
     (strtab_len, st_names): (u64, impl Iterator<Item = u32>),
     symtab_hash: u64,
 ) -> Option<CachedParseTables<'link>> {
-    // Zero is reserved for racy reads; even another racy entry cannot prove it.
-    if key.stamp == 0 {
+    // Even another racy entry cannot prove the bytes this invocation read.
+    if key.racy {
         return None;
     }
     let loaded = cache.loaded()?;

@@ -107,7 +107,6 @@ pub struct CacheOutputIdentity {
     ctime_ns: u64,
     digest: Option<OutputDigest>,
 }
-
 /// A digest of the output's bytes (`bald_output_digest`), recorded with its
 /// identity on a filesystem with coarse timestamps: an in-place rewrite at
 /// the same size later in their tick leaves every time as it was.
@@ -624,6 +623,7 @@ fn entry_offset(index: usize) -> Option<usize> {
 /// Identity of a whole regular input file, as the load path saw it.
 #[derive(Clone, Copy)]
 pub struct Key<'link> {
+    pub racy: bool,
     pub path: &'link str,
     pub mtime_ns: u64,
     pub stamp: u32,

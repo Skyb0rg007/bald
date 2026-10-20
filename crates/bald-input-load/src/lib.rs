@@ -5,45 +5,36 @@ use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, MutexGuard};
-
 use anyhow::{Context, Result};
 use memmap2::Mmap;
-
 use bald_input_cache_state as cache;
 use bald_input_name::{NoteTime, changed_recently, note_time};
 use bald_input_storage::LinkStorage;
 #[cfg(target_os = "linux")]
 use rustc_hash::FxHashMap;
 use rustc_hash::FxHashSet;
-
 /// A poisoned lock means another thread already panicked; take the guard and
 /// let that error surface.
 trait LockIgnoringPoison<T> {
     fn lock_ignoring_poison(&self) -> MutexGuard<'_, T>;
 }
-
 impl<T> LockIgnoringPoison<T> for Mutex<T> {
     fn lock_ignoring_poison(&self) -> MutexGuard<'_, T> {
         self.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 }
-
 pub type Remap = Box<dyn Fn(&Path) -> Option<PathBuf> + Send + Sync>;
-
 #[cfg(target_os = "linux")]
 type MappingKey = (u64, u64, u64, i64, i64, i64, i64);
 #[cfg(target_os = "linux")]
 type SharedMapping<'a> = std::sync::Arc<Mutex<Option<&'a [u8]>>>;
-
 #[cfg(target_os = "linux")]
 const LOAD_SHARDS: usize = 64;
-
 #[cfg(target_os = "linux")]
 fn load_shard(key: &impl std::hash::Hash) -> usize {
     use std::hash::{BuildHasher, BuildHasherDefault};
     BuildHasherDefault::<rustc_hash::FxHasher>::default().hash_one(key) as usize % LOAD_SHARDS
 }
-
 /// Per-invocation state needed specifically while opening inputs.
 pub struct InputContext<'a> {
     storage: &'a LinkStorage,
@@ -77,9 +68,7 @@ pub struct InputContext<'a> {
     /// that never runs is leaked with the exiting process.
     deferred: std::mem::ManuallyDrop<Mutex<Vec<(bool, DeferredJob<'a>)>>>,
 }
-
 type DeferredJob<'a> = Box<dyn FnOnce(&InputContext<'a>) + Send + 'a>;
-
 impl<'a> InputContext<'a> {
     #[inline]
     pub fn new(
@@ -432,6 +421,13 @@ pub fn record_file_probe(context: &InputContext<'_>, path: &Path) -> Result<()> 
     Ok(())
 }
 
+/// Parse-cache identity, including whether timestamps can prove the read.
+#[derive(Clone, Copy)]
+pub struct InputTime {
+    pub time: NoteTime,
+    pub racy: bool,
+}
+
 /// `mmap_input` plus the file's timestamps, for the warm-relink cache key. The fstat is on the already-open fd (no path walk) and is
 /// skipped on cache-disabled tiny-object-shaped links. Large-file-shaped
 /// links deliberately use it as their one size lookup; that size is passed
@@ -439,7 +435,7 @@ pub fn record_file_probe(context: &InputContext<'_>, path: &Path) -> Result<()> 
 pub fn mmap_input_meta<'link>(
     context: &InputContext<'link>,
     path: &Path,
-) -> Result<(&'link [u8], NoteTime)> {
+) -> Result<(&'link [u8], InputTime)> {
     mmap_input_meta_impl(context, path, false, None, false)
 }
 
@@ -450,7 +446,7 @@ pub fn mmap_input_meta_hinted<'link>(
     context: &InputContext<'link>,
     path: &Path,
     size_hint: usize,
-) -> Result<(&'link [u8], NoteTime)> {
+) -> Result<(&'link [u8], InputTime)> {
     mmap_input_meta_impl(context, path, false, Some(size_hint), false)
 }
 
@@ -461,7 +457,7 @@ pub fn mmap_input_meta_mode<'link>(
     path: &Path,
     prefer_known_len: bool,
     named: bool,
-) -> Result<(&'link [u8], NoteTime)> {
+) -> Result<(&'link [u8], InputTime)> {
     mmap_input_meta_impl(context, path, prefer_known_len, None, named)
 }
 
@@ -471,7 +467,7 @@ fn mmap_input_meta_impl<'link>(
     prefer_known_len: bool,
     size_hint: Option<usize>,
     named: bool,
-) -> Result<(&'link [u8], NoteTime)> {
+) -> Result<(&'link [u8], InputTime)> {
     let path = &*remapped(context, path);
     let file = File::open(context.resolve(path))
         .with_context(|| format!("cannot open {}", path.display()))?;
@@ -516,12 +512,18 @@ fn mmap_input_meta_impl<'link>(
         content_hash,
     );
     // What a cache entry may record: a racy identity (a write may yet land
-    // in the same timestamp tick) uses the reserved, unmatchable zero stamp.
+    // in the same timestamp tick) is explicitly marked unmatchable.
     let key_time = NoteTime {
-        stamp: if racy { 0 } else { time.stamp },
+        stamp: if racy { !time.stamp } else { time.stamp },
         ..time
     };
-    Ok((data, key_time))
+    Ok((
+        data,
+        InputTime {
+            time: key_time,
+            racy,
+        },
+    ))
 }
 
 /// `--remap-inputs`: a rule set that rewrites an input path just before it is

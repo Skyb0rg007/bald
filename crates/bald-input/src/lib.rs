@@ -22,7 +22,7 @@ use bald_input_archive as archive;
 use bald_input_cache_format::Key;
 use bald_input_cache_state as cache;
 use bald_input_elf32 as elf32;
-use bald_input_name::NoteTime;
+use bald_input_load::InputTime;
 
 use bald_ar::{ARCHIVE_MAGIC, THIN_MAGIC};
 
@@ -648,14 +648,15 @@ fn expand_object<'link>(
     input_context: &InputContext<'link>,
     path: &'link str,
     data: &'link [u8],
-    time: NoteTime,
+    time: InputTime,
     rank: u32,
 ) -> Result<RawGroup<'link>> {
     let recorder = input_context.cache_recorder();
     let key = recorder.is_enabled().then_some(Key {
         path,
-        mtime_ns: time.mtime_ns,
-        stamp: time.stamp,
+        mtime_ns: time.time.mtime_ns,
+        stamp: time.time.stamp,
+        racy: time.racy,
     });
     let unit = eager_unit(
         input_context.storage(),

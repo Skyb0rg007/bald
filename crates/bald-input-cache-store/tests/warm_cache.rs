@@ -19,6 +19,7 @@ use std::path::PathBuf;
 fn parsed(stamp: u32, hit: bool) -> ParsedFileRecord<'static> {
     let key = Key {
         path: "input.o",
+        racy: stamp == 0,
         mtime_ns: 5,
         stamp,
     };
