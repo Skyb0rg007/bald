@@ -760,6 +760,8 @@ pub fn image(input: Image<'_, '_>) -> Result<Linked> {
             functions: &functions,
             globals: &live_globals,
             synthetic_globals: synthetic_global_ids.len(),
+            synthetic_global_indices: &synthetic_global_indices,
+            tags: &live_tags,
             data: &data,
             passive_data: &passive_data,
             data_addrs: &data_addrs,

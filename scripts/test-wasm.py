@@ -5011,6 +5011,94 @@ counter:
                 self.assertEqual(len(re.findall(rf'^\s+Name: {symbol}$', dump, re.M)), 1, (linker, symbol))
             self.assertEqual(self.execute(out, 'e.a(20)', '{env:{ext:x=>1}}'), 22)
 
+    def test_retained_aliases_debug_globals_and_comdats(self):
+        aliases = self.obj('retained_aliases', 'int value=21; '
+                           'extern int alias_value __attribute__((alias("value"))); '
+                           'int result(int x){return value+x;} '
+                           'extern int alias_result(int) __attribute__((alias("result")));', '-g')
+        cpp = self.obj('retained_comdats', 'template<class T> __attribute__((noinline)) '
+                       'T twice(T x){return x*2;} template<class T> T storage=3; '
+                       'extern "C" int result(int x){return twice(x)+storage<int>;} '
+                       'extern "C" __attribute__((constructor(123))) void init(){storage<int> =4;}',
+                       '--driver-mode=g++', '-g')
+        for obj in [aliases, cpp]:
+            for flags in [[], ['--no-gc-sections'], ['--no-merge-data-segments']]:
+                listings = []
+                metadata = []
+                for linker in [LLD, BINARY]:
+                    out = self.link([obj], '--export=result', '--emit-relocs', *flags, linker=linker)
+                    listing = run('llvm-readobj', '--symbols', '--relocations', out).stdout.split('Format:', 1)[1]
+                    listings.append(listing)
+                    payload = self.custom_sections(out)['linking']
+                    version, pos = read_leb(payload, 0)
+                    sections = {}
+                    while pos < len(payload):
+                        kind = payload[pos]
+                        size, pos = read_leb(payload, pos+1)
+                        sections[kind] = payload[pos:pos+size]
+                        pos += size
+                    if 6 in sections:
+                        encoded = sections[6]
+                        count, pos = read_leb(encoded, 0)
+                        init = []
+                        symnames = re.findall(r'^    Name: (.*)$', listing, re.M)
+                        for _ in range(count):
+                            priority, pos = read_leb(encoded, pos)
+                            index, pos = read_leb(encoded, pos)
+                            init.append((priority, symnames[index]))
+                        sections[6] = init
+                    if 7 in sections:
+                        encoded = sections[7]
+                        count, pos = read_leb(encoded, 0)
+                        groups = {}
+                        names = self.function_names(out)
+                        for _ in range(count):
+                            size, pos = read_leb(encoded, pos)
+                            group = encoded[pos:pos+size].decode()
+                            pos += size
+                            _, pos = read_leb(encoded, pos)
+                            n, pos = read_leb(encoded, pos)
+                            entries = []
+                            for _ in range(n):
+                                kind = encoded[pos]
+                                index, pos = read_leb(encoded, pos+1)
+                                entries.append((kind, names[index] if kind == 1 else index))
+                            groups[group] = entries
+                        sections[7] = groups
+                    metadata.append(sections)
+                    run('obj2yaml', out)
+                symbols = lambda text: sorted(re.sub(r'ElementIndex: 0x[0-9A-F]+', 'ElementIndex: <mapped>', s) for s in re.findall(r'  Symbol \{(.*?)\n  \}', text, re.S) if 'Type: SECTION' not in s)
+                self.assertEqual(symbols(listings[0]), symbols(listings[1]), (obj.name, flags))
+                if obj == aliases:
+                    self.assertIn('Name: alias_value', listings[1])
+                    self.assertIn('Name: alias_result', listings[1])
+                else:
+                    for kind in [6, 7]:
+                        self.assertIn(kind, metadata[0])
+                        self.assertEqual(metadata[0][kind], metadata[1][kind], (kind, flags))
+
+    def test_retained_debug_relocations_name_synthetic_globals(self):
+        source = self.dir/'debug_globals.s'
+        source.write_text('.globaltype __stack_pointer, i32\n'
+                          '.globaltype __tls_base, i32, immutable\n'
+                          '.globl result\nresult:\n.functype result () -> (i32)\n'
+                          'i32.const 42\nend_function\n'
+                          '.section .debug_test,"",@\n.int32 __stack_pointer\n.int32 __tls_base\n')
+        obj = source.with_suffix('.o')
+        run(CLANG, '--target=wasm32', '-c', source, '-o', obj)
+        dumps = []
+        for linker in [LLD, BINARY]:
+            out = self.link([obj], '--export-all', '--emit-relocs', linker=linker)
+            dumps.append(run('llvm-readobj', '--symbols', '--relocations', out).stdout.split('Format:', 1)[1])
+            run('obj2yaml', out)
+        for dump in dumps:
+            self.assertIn('R_WASM_GLOBAL_INDEX_I32 __stack_pointer', dump)
+            self.assertIn('R_WASM_GLOBAL_INDEX_I32 __tls_base', dump)
+            self.assertEqual(dump.count('R_WASM_GLOBAL_INDEX_I32'), 2)
+        symbols = lambda text: sorted(re.sub(r'ElementIndex: 0x[0-9A-F]+', 'ElementIndex: <mapped>', s)
+                                     for s in re.findall(r'  Symbol \{(.*?)\n  \}', text, re.S))
+        self.assertEqual(symbols(dumps[0]), symbols(dumps[1]))
+
     def test_emit_relocations(self):
         for wide in [False, True]:
             self.node_flags = MEMORY64_NODE_FLAGS if wide else []
