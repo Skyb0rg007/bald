@@ -152,7 +152,12 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
         topology.logical_per_core(),
         topology.performance_cores(),
     ) && !bald_pool_topology::linux_hybrid_host();
-    let mut chosen = initial_choice(ld_lld, compact || !forced.is_empty());
+    // Conditional providers make speculative definitions provisional; settle them once in order.
+    let conditional = ld_lld
+        && file_seeds
+            .iter()
+            .any(|seed| seed.as_needed && !seed.codegen_shadows.is_empty());
+    let mut chosen = initial_choice(ld_lld, compact || !forced.is_empty() || conditional);
     let selected = extract(&link, &lazy, live, &mut chosen, why.as_deref_mut())?;
     // lld extracts in its own order, whatever GNU ld's scan would: depth
     // first, as it reads the inputs. That differs from the breadth-first
@@ -182,10 +187,7 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
     chosen.group_passes.seed(files, lazy.order(), undefined);
     extract(&link, &lazy, eager_inputs(files), &mut chosen, why)
 }
-
-// Compact physical-core hosts settle LLD references once, depth first.
-// Wider hosts retain their speculative parsing warm-up. An ordered drain
-// must finish as-needed activation even if GNU COMMON tracking contests it.
+// Ordered LLD drains finish as-needed activation even if COMMON tracking contests them.
 fn initial_choice(ld_lld: bool, compact: bool) -> Chosen {
     let mut chosen = Chosen::default();
     chosen.lld_order = ld_lld && compact;

@@ -87,9 +87,7 @@ pub struct OutputSection {
     pub script_command: Option<std::num::NonZeroU32>,
     pub align: u64,
     pub size: u64,
-    /// Fixed record size for SHF_MERGE inputs. Only a relocatable output
-    /// carries it forward: a final link has already done the merging, so it
-    /// emits zero the way GNU ld does.
+    /// SHF_MERGE record size retained by partial links; final links emit zero.
     pub entsize: u64,
     /// Assigned virtual address.
     pub addr: u64,
@@ -102,9 +100,9 @@ pub struct OutputSection {
     /// Assigned file offset (for NOBITS: position where it would start).
     pub offset: u64,
     pub rank: u32,
-    /// Whether a script's merged block lies in it: its inputs' placements
-    /// then name fragment maps, not the section.
-    pub merged: bool,
+    /// Bit 0: ordinary input sections; bit 1: script-merged fragments whose
+    /// placements name fragment maps instead of this output section.
+    pub inputs: u8,
     /// The first live description of this name, used by named script expressions.
     pub script_name_primary: bool,
     /// Low six bits: generated alignment log2 plus one; zero without a producer.

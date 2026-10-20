@@ -136,7 +136,7 @@ pub fn overwrite_flags(
             }
             outsecs.iter().enumerate().find_map(|(oi, output)| {
                 (output.script_index() == Some(ci)
-                    && (fed(oi) || output.backend_metadata != 0 || output.merged))
+                    && (fed(oi) || output.backend_metadata != 0 || output.inputs & 2 != 0))
                     .then_some(output.flags & (SHF_ALLOC | SHF_WRITE))
             })
         })

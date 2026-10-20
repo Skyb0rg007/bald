@@ -11,7 +11,9 @@ pub fn prepare(cache: CacheRead<'_>, verdict: &mut FastVerdict) {
         FastVerdict::Patch(plan) => plan.cache.rename.is_some(),
         FastVerdict::Full(_) => false,
     };
-    if renamed { prepare_renamed(cache, verdict); }
+    if renamed {
+        prepare_renamed(cache, verdict);
+    }
 }
 #[inline(never)]
 fn prepare_renamed(cache: CacheRead<'_>, verdict: &mut FastVerdict) {
@@ -25,16 +27,28 @@ fn prepare_renamed(cache: CacheRead<'_>, verdict: &mut FastVerdict) {
         *verdict = FastVerdict::Full(FastRelinkMiss::InputProofFailed);
         return;
     };
-    if repairs.is_empty() { return; }
+    if repairs.is_empty() {
+        return;
+    }
     match verdict {
         FastVerdict::Patch(plan) => plan.output.repairs.extend(repairs),
         FastVerdict::Null(_) => {
-            let FastVerdict::Null(plan) = std::mem::replace(verdict, FastVerdict::Full(FastRelinkMiss::CacheUnavailable)) else { unreachable!() };
+            let FastVerdict::Null(plan) =
+                std::mem::replace(verdict, FastVerdict::Full(FastRelinkMiss::CacheUnavailable))
+            else {
+                unreachable!()
+            };
             let Some(loaded) = cache.loaded() else { return };
             *verdict = FastVerdict::Patch(FastPatchPlan {
                 output: PatchPlan {
-                    repairs, originals: Vec::new(), code_rewrites: Vec::new(), files: Vec::new(),
-                    build_id: (loaded.bid_kind == 1).then_some(BuildIdDescriptor { output_offset: loaded.bid_off, len: loaded.bid_len }),
+                    repairs,
+                    originals: Vec::new(),
+                    code_rewrites: Vec::new(),
+                    files: Vec::new(),
+                    build_id: (loaded.bid_kind == 1).then_some(BuildIdDescriptor {
+                        output_offset: loaded.bid_off,
+                        len: loaded.bid_len,
+                    }),
                 },
                 cache: plan,
             });

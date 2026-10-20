@@ -180,7 +180,7 @@ struct AddressInputs<'a, 'opts, 'link> {
     page: u64,
     headers_size: u64,
     headerless: bool,
-    big_endian: bool,
+    arch: Arch,
     separate: SeparateCode,
     headers_apart: bool,
     ld_relro: bool,
@@ -227,12 +227,13 @@ fn assign_addresses(
         page,
         headers_size,
         headerless,
-        big_endian,
+        arch,
         separate,
         headers_apart,
         ld_relro,
         relro_enabled,
     } = inputs;
+    let big_endian = arch.big_endian();
     let (inputs_base, mut base) = (base, base);
     // A raw image loads no headers: its first section starts at the base,
     // the file (only a staging copy) a page in to keep offsets congruent.
@@ -286,6 +287,7 @@ fn assign_addresses(
         match script {
             Some(sc) => {
                 let settled = script::symbols(
+                    arch,
                     ScriptLayoutInputs {
                         sections: sc,
                         order,
@@ -607,13 +609,8 @@ pub fn prepare<'link>(
             Some(sc) => sc.marks_relro_end(),
             None => dyn_info.is_some() || !opts.headerless,
         };
-    // Program headers that are not LOAD segments: PT_GNU_STACK [+ PT_TLS]
-    // [+ PT_GNU_EH_FRAME] [+ PT_NOTE] [+ PT_GNU_PROPERTY] [+ PT_GNU_SFRAME]
-    // [+ PT_GNU_RELRO],
-    // and for a dynamic image PT_PHDR + PT_DYNAMIC [+ PT_INTERP].
-    // Allocated notes are only reachable through a PT_NOTE: that is how a
-    // crash handler finds `.note.package`, how the loader reads the ABI tag,
-    // and how anything reads a note without a section header table.
+    // Additional headers describe the stack, TLS, unwinding, notes, RELRO and
+    // dynamic loading. PT_NOTE makes notes accessible without section headers.
     let note_groups = note_groups(&outsecs, &order);
     // The built-in layout has a RELRO region only if a section belongs in
     // it: `-z rodynamic` leaves `.dynamic` read-only, and without `-z now`
@@ -644,11 +641,8 @@ pub fn prepare<'link>(
     // A replacing script needs this count while it iterates layout, before
     // the final LOAD-segment count is known.
     validate_elf_program_header_count(extra_phdrs)?;
-    // Symbols the script's expressions read that the script does not itself
-    // define — `LONG(_start)` in a vector table, `ASSERT(_end < ...)`. They
-    // are captured as (output section, offset) so every pass of the walk
-    // reads the address that pass assigned, and the values converge with the
-    // layout instead of lagging one iteration behind it.
+    // Capture external script references as (output section, offset), so
+    // each pass reads its own assigned addresses and values converge with layout.
     let mut script_objsyms =
         bald_layout_script_state::object_symbols(opts.script, resolution, files, &placements);
     if opts.script.is_some() && (got_sec.is_some() || dyn_info.is_some()) {
@@ -811,7 +805,7 @@ pub fn prepare<'link>(
                 page,
                 headers_size,
                 headerless: opts.headerless,
-                big_endian: arch.big_endian(),
+                arch,
                 // A raw image follows GNU ld's default script: code apart
                 // on x86, nothing apart elsewhere.
                 separate: match (opts.headerless, opts.control.separate_code) {
@@ -851,18 +845,15 @@ pub fn prepare<'link>(
     if let Some(physical) = opts.control.physical_image_base {
         user_placement::apply_physical_image_base(physical, page, &mut segments, &mut outsecs);
     }
-    // Two allocated sections on the same bytes is a mistake — nearly always
-    // a script placing one by hand — and the writer would otherwise catch it
-    // as an internal error about overlapping output ranges, which names
-    // neither section. GNU ld makes this check by default and so does this;
-    // --no-check-sections turns it off.
+    // Diagnose overlapping allocated sections here, before the writer would
+    // report an internal overlap without section names. As in GNU ld,
+    // --no-check-sections disables this validation.
     validate_section_addresses(&outsecs, &order, opts.check_sections, arch, opts.script)?;
     validate_tls_adjacent(&outsecs, &order)?;
     let got_addr = got_sec
         .map(|section| outsecs[section.index()].addr)
         .unwrap_or(0);
-    // What `_GLOBAL_OFFSET_TABLE_` names: `.got.plt` on i386 when there is
-    // one, `.got` otherwise.
+    // `_GLOBAL_OFFSET_TABLE_` names i386's `.got.plt` when present, else `.got`.
     let got_base = if arch == Arch::X86 {
         dyn_info
             .as_ref()
@@ -898,12 +889,19 @@ pub fn prepare<'link>(
     let note_runs: Vec<_> = (note_groups.iter())
         .map(|&(first, last)| (order[first], order[last]))
         .collect();
-    bald_layout_segments::drop_empty_sections(&outsecs, &mut order, opts.script, &named, || {
-        (
-            fed_sections(&outsecs, &placements),
-            script::kept_backend_inputs(&outsecs, arch, opts.script, &script_plans),
-        )
-    });
+    bald_layout_segments::drop_empty_sections(
+        &outsecs,
+        &mut order,
+        opts.script,
+        &named,
+        opts.lld,
+        || {
+            (
+                fed_sections(&outsecs, &placements),
+                script::kept_backend_inputs(&outsecs, arch, opts.script, &script_plans),
+            )
+        },
+    );
     let position = |id| order.iter().position(|&o| o == id);
     let note_groups: Vec<_> = (note_runs.into_iter())
         .filter_map(|(first, last)| Some((position(first)?, position(last)?)))

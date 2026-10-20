@@ -591,7 +591,10 @@ fn repair_writes(
     writes: &[bald_input_cache_patch::FieldWrite],
     destinations: &mut Vec<Range<usize>>,
 ) -> Result<Vec<ValidatedWrite>> {
-    if writes.iter().all(|write| write.target == bald_input_cache_patch::FieldTarget::Section) {
+    if writes
+        .iter()
+        .all(|write| write.target == bald_input_cache_patch::FieldTarget::Section)
+    {
         return code_writes(map, writes);
     }
     name_repairs(map, writes, destinations)
@@ -602,7 +605,9 @@ fn name_repairs(
     writes: &[bald_input_cache_patch::FieldWrite],
     destinations: &mut Vec<Range<usize>>,
 ) -> Result<Vec<ValidatedWrite>> {
-    let (names, code): (Vec<_>, Vec<_>) = writes.iter().copied()
+    let (names, code): (Vec<_>, Vec<_>) = writes
+        .iter()
+        .copied()
         .partition(|write| write.target == bald_input_cache_patch::FieldTarget::SymbolName);
     let mut repairs = code_writes(map, &code)?;
     let strings = code_writes_inner(map, &names, false, true)?;

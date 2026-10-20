@@ -37,6 +37,7 @@ const VALUED: &[(&str, &str)] = &[
 /// Flags: lld's name and the plugin's (empty for lld's default, which
 /// asks the plugin for nothing).
 const FLAGS: &[(&str, &str)] = &[
+    ("--disable-verify", "-disable-llvm-verifier"),
     ("--lto-emit-asm", "emit-asm"),
     ("--lto-emit-llvm", "emit-llvm"),
     ("--lto-cs-profile-generate", "cs-profile-generate"),

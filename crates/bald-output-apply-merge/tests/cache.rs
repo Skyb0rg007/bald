@@ -75,7 +75,7 @@ fn exercise<const PREPARED: bool>() {
         lma: 0x1000,
         offset: 0,
         rank: 0,
-        merged: true,
+        inputs: 2,
         script_name_primary: true,
         backend_metadata: 0,
         script_input_policy: 0,

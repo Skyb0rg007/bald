@@ -70,6 +70,7 @@ fn aarch64_name(rtype: u32) -> Option<&'static str> {
         R_AARCH64_CONDBR19,
         R_AARCH64_JUMP26,
         R_AARCH64_CALL26,
+        R_AARCH64_PLT32,
         R_AARCH64_LDST16_ABS_LO12_NC,
         R_AARCH64_LDST32_ABS_LO12_NC,
         R_AARCH64_LDST64_ABS_LO12_NC,

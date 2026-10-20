@@ -103,7 +103,10 @@ pub(super) fn bin<'link, const COMMON: bool>(
             let shdr = &obj.sections[shndx];
             let comdat_dropped = comdat_mask.is_some_and(|m| m[shndx]);
             // Every placement starts out DROPPED; only kept sections write one.
-            if name_irrelevant_type(shdr.sh_type) || comdat_dropped {
+            if name_irrelevant_type(shdr.sh_type)
+                || comdat_dropped
+                || !relocatable && bald_layout_bin_classify::empty_arm_exidx(obj, shndx)
+            {
                 continue;
             }
             // Legacy -gz=zlib-gnu sections decompress at parse; their output
@@ -237,7 +240,9 @@ pub(super) fn bin<'link, const COMMON: bool>(
                     !named_by_default_script(in_name)
                 }
             };
-            let idx = if group_member[shndx]
+            // Explicit script outputs merge even group members, as in LLD.
+            // Their placements must name the section whose body replays them.
+            let idx = if (group_member[shndx] && rank.spec().is_none())
                 || (opts.unique_orphans && orphan())
                 || opts.unique.as_ref().is_some_and(|p| p.matches(in_name))
             {
@@ -263,6 +268,7 @@ pub(super) fn bin<'link, const COMMON: bool>(
                 }
             };
             let osec = &mut outsecs.secs[idx.index()];
+            osec.inputs |= 1;
             // Merge flags; a NOBITS output section becomes PROGBITS if any
             // contributor has file contents.
             osec.flags |= shdr.sh_flags & (SHF_ALLOC | SHF_WRITE | SHF_EXECINSTR | SHF_TLS);

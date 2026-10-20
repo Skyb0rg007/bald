@@ -20,11 +20,11 @@
 //! room ([`reserve`], [`reserve_thunks`]) before addresses are known, and
 //! the inputs' entries are copied into the table where layout placed them,
 //! so the table keeps at least their room. Once they are relocated,
-//! [`finish`] rewrites it sorted, complete and merged, repeating its last
-//! (CANTUNWIND) entry in any room left over, which a binary search reads as
-//! the one entry: the unwinder sees what ld's table says, in a table that
-//! may be longer. Should a script split the inputs over several output
-//! sections, each is sorted in place, and the first takes the added entries.
+//! [`finish`] rewrites it sorted, complete and merged. Spare slots retain
+//! redundant coverage at distinct real code addresses, preserving strict
+//! address ordering without changing unwind behavior. Should a script split
+//! the inputs over several output sections, each is sorted in place, and
+//! the first takes the added entries.
 
 use anyhow::Result;
 use bald_elf_arm::{EXIDX_CANTUNWIND, SHT_ARM_EXIDX};
@@ -405,6 +405,7 @@ pub fn finish(
         if table == exidx {
             entries.push((text_end, EXIDX_CANTUNWIND, None, false));
         }
+        entries.dedup_by_key(|entry| entry.0);
         write_table(out, &outsecs[table], entries, big, merge)?;
     }
     Ok(())
@@ -415,7 +416,7 @@ pub fn finish(
 fn write_table(
     out: &mut [u8],
     section: &OutputSection,
-    entries: Vec<(u64, u32, Option<u64>, bool)>,
+    mut entries: Vec<(u64, u32, Option<u64>, bool)>,
     big: bool,
     merge: bool,
 ) -> Result<()> {
@@ -423,27 +424,33 @@ fn write_table(
     let table = out
         .get_mut(start..start + section.size as usize)
         .ok_or_else(|| bald_error::internal(".ARM.exidx is outside the output"))?;
-    // ld's walk: no CANTUNWIND for code before the first described function,
-    // and nothing an entry repeats from the one before.
     let mut walk = Walk { last: None, merge };
     let mut described = false;
-    let kept: Vec<(u64, u32, Option<u64>)> = entries
-        .into_iter()
-        .filter(|&(_, unwind, extab, own)| {
-            described |= own;
-            described && walk.keeps(unwind_kind(unwind, extab.is_some()))
-        })
-        .map(|(function, unwind, extab, _)| (function, unwind, extab))
-        .collect();
+    let mut kept = 0;
+    for entry in &mut entries {
+        described |= entry.3;
+        // After coverage selection the ownership bit records a required entry.
+        entry.3 = described && walk.keeps(unwind_kind(entry.1, entry.2.is_some()));
+        kept += usize::from(entry.3);
+    }
     let slots = table.len() / 8;
-    if kept.len() > slots {
+    if kept > slots {
         return Err(bald_error::internal(".ARM.exidx outgrew its reservation"));
     }
-    let last = kept.last().copied();
-    let entries = kept
-        .into_iter()
-        .chain(std::iter::repeat_n(last, slots).flatten());
-    for (i, (function, unwind, extab)) in entries.take(slots).enumerate() {
+    if entries.len() < slots {
+        return Err(bald_error::internal(
+            ".ARM.exidx reservation has no distinct coverage entries",
+        ));
+    }
+    let mut spare = slots - kept;
+    let mut i = 0;
+    for (function, unwind, extab, required) in entries {
+        if !required {
+            if spare == 0 {
+                continue;
+            }
+            spare -= 1;
+        }
         let at = section.addr + i as u64 * 8;
         let word0 = (function.wrapping_sub(at) as u32) & 0x7fff_ffff;
         let word1 = match extab {
@@ -459,6 +466,7 @@ fn write_table(
         };
         table[i * 8..i * 8 + 4].copy_from_slice(&put(word0));
         table[i * 8 + 4..i * 8 + 8].copy_from_slice(&put(word1));
+        i += 1;
     }
     Ok(())
 }

@@ -64,25 +64,6 @@ pub fn help_for(text: String, target: Option<InputFormat>) -> String {
     format!("{name} — {title}\n\nUSAGE: {name} {rest}")
 }
 
-/// Whether `program` was run as ld.lld (or a versioned `ld.lld-18`), with
-/// or without Windows' `.exe`, which lld drops in any case before reading
-/// its name. (`file_stem` would leave `ld` of `ld.lld`.)
-fn names_ld_lld(program: &std::ffi::OsStr) -> bool {
-    let Some(name) = std::path::Path::new(program)
-        .file_name()
-        .and_then(|name| name.to_str())
-    else {
-        return false;
-    };
-    let name = match name.len().checked_sub(4) {
-        Some(stem) if name.is_char_boundary(stem) && name[stem..].eq_ignore_ascii_case(".exe") => {
-            &name[..stem]
-        }
-        _ => name,
-    };
-    name == "ld.lld" || name.starts_with("ld.lld-")
-}
-
 /// An input named on the command line by path (not a `-l` search, which
 /// GNU ld exempts) that is the existing output file, which the link would
 /// overwrite.
@@ -146,7 +127,7 @@ fn run(
         }
         Err(error) => return Err(error.into()),
     };
-    if invocation.program().is_some_and(names_ld_lld) {
+    if invocation.program().is_some_and(args::names_ld_lld) {
         if let Some(error) = parsed.elf.linking.lld_bracket_error {
             return Err(CliFailure::categorized(
                 ErrorKind::InvalidInvocation,
@@ -325,7 +306,7 @@ fn run(
                 // An ELF emulation, or ld.lld's name: ld.lld takes bitcode's
                 // target from the bitcode itself.
                 || parsed.elf.optimization.emulation_big_endian.is_some()
-                || invocation.program().is_some_and(names_ld_lld)
+                || invocation.program().is_some_and(args::names_ld_lld)
             {
                 InputFormat::Elf
             } else {

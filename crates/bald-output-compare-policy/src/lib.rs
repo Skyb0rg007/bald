@@ -1,9 +1,13 @@
 //! Resource routing for bounded reused-output comparison.
+#[cfg(any(test, all(target_os = "linux", target_arch = "x86_64")))]
+// Match the preparation cap; saturating arithmetic also fits the 32-bit test model.
+const MAX_IMAGE: usize = 8usize.saturating_mul(1 << 30);
+
 pub fn enabled(len: usize, reused: bool) -> bool {
     #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
     {
         if !reused
-            || !(128 << 20..1 << 30).contains(&len)
+            || !(128 << 20..MAX_IMAGE).contains(&len)
             || rayon::current_thread_index().is_none()
         {
             return false;
@@ -50,7 +54,7 @@ fn class(
     cache: Option<usize>,
 ) -> bool {
     reused
-        && (128 << 20..1 << 30).contains(&len)
+        && (128 << 20..MAX_IMAGE).contains(&len)
         && workers == 8
         && topology == (8, 1, None)
         && inherited == Some(8)
@@ -109,7 +113,14 @@ mod tests {
         }
         for (len, reused, workers, topology, inherited, cache) in [
             (127 << 20, true, 8, (8, 1, None), Some(8), Some(16 << 20)),
-            (1 << 30, true, 8, (8, 1, None), Some(8), Some(16 << 20)),
+            (
+                super::MAX_IMAGE,
+                true,
+                8,
+                (8, 1, None),
+                Some(8),
+                Some(16 << 20),
+            ),
             (257 << 20, true, 4, (8, 1, None), Some(8), Some(16 << 20)),
             (128 << 20, false, 8, (8, 1, None), Some(8), Some(16 << 20)),
             (128 << 20, true, 4, (4, 1, None), Some(4), Some(16 << 20)),
@@ -123,6 +134,21 @@ mod tests {
             (128 << 20, true, 8, (8, 1, None), Some(8), Some(64 << 20)),
         ] {
             assert!(!class(len, reused, workers, topology, inherited, cache));
+        }
+    }
+
+    #[test]
+    #[cfg(target_pointer_width = "64")]
+    fn large_images_use_the_existing_bounded_writer() {
+        for len in [1 << 30, 2 << 30, 5 << 30, (8 << 30) - 1] {
+            assert!(super::class(
+                len,
+                true,
+                8,
+                (8, 1, None),
+                Some(8),
+                Some(16 << 20)
+            ));
         }
     }
 }

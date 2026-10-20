@@ -64,11 +64,12 @@ fn parse_with_diagnostics_inner<'arg, I: Iterator<Item = &'arg str>>(
     let argv: Vec<&'arg str> = argv.collect();
     let chroot = bald_chroot::prescan(argv.iter().copied());
     let pe_gnu = bald_args_pe_gnu::emulation(program, &argv);
+    let lld = program.is_some_and(names_ld_lld);
     let mut argv = argv.into_iter();
     match parse_options(
         diagnostics,
-        (chroot, pe_gnu, slash::Flags::for_program(program)),
-        &mut bald_args_spelling::JoinedValues::new(&mut argv),
+        (chroot, pe_gnu, slash::Flags::for_program(program), lld),
+        &mut bald_args_spelling::JoinedValues::new(&mut argv, lld),
     )? {
         ControlFlow::Continue(state) => {
             if state.common.print_version {
@@ -88,7 +89,7 @@ type OptionsOutcome<'arg> = ControlFlow<PrintRequest, ParseState<'arg>>;
 
 fn parse_options<'arg, I: Iterator<Item = &'arg str>>(
     diagnostics: &Diagnostics,
-    (chroot, pe_gnu, mut pe_flags): (Option<PathBuf>, bool, slash::Flags),
+    (chroot, pe_gnu, mut pe_flags, lld): (Option<PathBuf>, bool, slash::Flags, bool),
     argv: &mut bald_args_spelling::JoinedValues<'_, 'arg, I>,
 ) -> Result<OptionsOutcome<'arg>> {
     let mut state = ParseState::default();
@@ -116,6 +117,9 @@ fn parse_options<'arg, I: Iterator<Item = &'arg str>>(
         } else {
             arg
         };
+        let original_arg = arg;
+        let canonical = canonical_option(arg, lld);
+        let arg = canonical.as_deref().unwrap_or(arg);
         state.input.lld_options |= bald_args_spelling::lld_only_option(arg);
         if matches!(arg, "--color-diagnostics" | "--no-color-diagnostics") {
             diagnostics.set_color(arg == "--color-diagnostics");
@@ -157,21 +161,19 @@ fn parse_options<'arg, I: Iterator<Item = &'arg str>>(
             }
             continue;
         }
-        if slash::handle(arg, &mut state, diagnostics, &mut pe_flags)? {
+        if slash::handle(original_arg, &mut state, diagnostics, &mut pe_flags)? {
             continue;
         }
         // Any other slash form is an absolute path.
         if !arg.starts_with('-') {
             slash::check_input(arg)?;
-            state.input.push_file(arg);
+            state.input.push_file(original_arg);
             continue;
         }
         // A PE emulation's long options with one dash (GNU's getopt_long_only).
         let long = pe_gnu.then(|| bald_args_pe_gnu::long_option(arg)).flatten();
         let arg = long.as_deref().unwrap_or(arg);
         // One dash or two: the same option either way.
-        let canonical = canonical_option(arg);
-        let arg = canonical.as_deref().unwrap_or(arg);
         pe_flags.gnu_option(arg);
         match bald_args_parse_a::handle(
             diagnostics,
@@ -850,6 +852,11 @@ fn finish_parse<'arg>(
     mut state: ParseState<'arg>,
     pe_gnu: bool,
 ) -> Result<Args<'arg>> {
+    if state.macho.ld64_syntax && state.diagnostics.save_temps {
+        bail!(
+            "option -save-temps is not supported by bald: Mach-O LTO keeps no intermediate files"
+        );
+    }
     let warn = |warning: &str| diagnostics.warn(format_args!("{warning}"));
     bald_args_pe_compat::mingw_guard(&mut state.pe, warn);
     let bp = &state.optimization.balanced_order;
@@ -950,4 +957,23 @@ fn finish_parse<'arg>(
         pe,
         elf,
     })
+}
+
+/// Whether `program` was run as ld.lld (or a versioned `ld.lld-18`), with
+/// or without Windows' `.exe`, which lld drops in any case before reading
+/// its name. (`file_stem` would leave `ld` of `ld.lld`.)
+pub fn names_ld_lld(program: &std::ffi::OsStr) -> bool {
+    let Some(name) = std::path::Path::new(program)
+        .file_name()
+        .and_then(|name| name.to_str())
+    else {
+        return false;
+    };
+    let name = match name.len().checked_sub(4) {
+        Some(stem) if name.is_char_boundary(stem) && name[stem..].eq_ignore_ascii_case(".exe") => {
+            &name[..stem]
+        }
+        _ => name,
+    };
+    name == "ld.lld" || name.starts_with("ld.lld-")
 }
