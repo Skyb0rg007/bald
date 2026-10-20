@@ -574,10 +574,11 @@ pub fn rebuild(
                 continue;
             };
             let section = &mini.out_secs[placement.out_sec.index()];
-            if section.flags & bald_macho_types::S_ATTR_PURE_INSTRUCTIONS == 0 {
+            let input = &object.sections[atom.index()];
+            // An empty atom starts no function (see the full writer's twin).
+            if section.flags & bald_macho_types::S_ATTR_PURE_INSTRUCTIONS == 0 || input.size == 0 {
                 continue;
             }
-            let input = &object.sections[atom.index()];
             starts.push(section.addr + placement.offset + (symbol.n_value - input.addr) - base);
         }
     }

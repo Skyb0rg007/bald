@@ -660,6 +660,9 @@ pub fn prepare(
             ));
         }
     }
+    if bald_macho_incr_live::placement::frees_fixed_entry(&old_atoms, &taken, &out_secs) {
+        return fail("a changed object drops an entry of a section that keeps no room");
+    }
     // Retained source users and synthetic tables keep public addresses.
     // A moved function normally leaves an entry jump, unless PC captures
     // or displaced references require its physical body instead.

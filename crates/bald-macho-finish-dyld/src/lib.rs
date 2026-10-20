@@ -376,12 +376,15 @@ fn build_function_starts(
                 let section_index = object.sym_sect[symbol_index].index();
                 let placement =
                     placements.get(AtomId::from_indices_unchecked(object_index, section_index))?;
+                let input_section = &object.sections[section_index];
+                // An empty atom (a section-start label of an empty `__text`)
+                // starts no function; a patch may place it in the reserve.
                 if sections[placement.out_sec.index()].flags & S_ATTR_PURE_INSTRUCTIONS == 0
+                    || input_section.size == 0
                     || object.sym_name(symbol).starts_with(b"L")
                 {
                     return None;
                 }
-                let input_section = &object.sections[section_index];
                 // A malformed value outside its section gets no function start.
                 let address = sections[placement.out_sec.index()]
                     .addr

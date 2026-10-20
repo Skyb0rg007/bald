@@ -195,3 +195,17 @@ pub fn raise_alignment(atom: &MachoSection, out: &mut OutSec) -> Result<bool, &'
     out.align_pow2 = atom.align_pow2;
     Ok(true)
 }
+
+/// Whether a changed object's old atom that no new atom took back lies in a
+/// section that keeps no room. Some of those (initializer and terminator
+/// pointers, interposing tuples, Objective-C lists) are arrays the runtime
+/// walks, so the freed entry would stay in them: a removed constructor's
+/// pointer would still run.
+pub fn frees_fixed_entry(old: &[Vec<AtomState>], taken: &[Vec<bool>], sections: &[OutSec]) -> bool {
+    old.iter().zip(taken).any(|(atoms, taken)| {
+        atoms.iter().zip(taken).any(|(atom, &taken)| {
+            let out = &sections[atom.out_sec as usize];
+            !taken && !bald_macho_core::incremental_section(&out.segname, &out.sectname, out.flags)
+        })
+    })
+}
