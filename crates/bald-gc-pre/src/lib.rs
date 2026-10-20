@@ -630,7 +630,7 @@ pub fn precompute<'link>(
                             let (lo, hi) = if sorted {
                                 let below = |cursor: &mut usize, bound: usize| {
                                     while *cursor < relas.len()
-                                        && (relas[*cursor].r_offset as usize) < bound
+                                        && (relas.at(*cursor).r_offset as usize) < bound
                                     {
                                         *cursor += 1;
                                     }
@@ -658,7 +658,7 @@ pub fn precompute<'link>(
                                 // One section per link, needed whenever anything
                                 // can throw, so the edge is unconditional, which
                                 // is what GNU ld's collected output keeps too.
-                                for r in &relas[lo..hi] {
+                                for r in &relas.slice(lo..hi) {
                                     let sym = r.sym() as usize;
                                     if sym >= obj.symbols.len() {
                                         continue;
@@ -678,11 +678,11 @@ pub fn precompute<'link>(
                                 }
                             }
                             if record.is_fde() {
-                                let frelas = &relas[lo..hi];
+                                let frelas = &relas.slice(lo..hi);
                                 if let Some(first) = frelas.first() {
                                     fdes.push(first.sym());
                                     fdes.push((frelas.len() - 1) as u32);
-                                    for r in &frelas[1..] {
+                                    for r in &frelas.slice(1..) {
                                         fdes.push(r.sym());
                                     }
                                     for r in frelas {

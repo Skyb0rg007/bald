@@ -117,6 +117,8 @@ pub type Library = ((usize, usize, usize), Vec<usize>);
 /// object list order, which lays out the output.
 #[derive(serde::Serialize, serde::Deserialize)]
 pub struct Order {
+    /// Lazy offers (None) and extractions (Some triggering name) in replay order.
+    pub extractions: Vec<(usize, Option<usize>)>,
     pub parse: Vec<usize>,
     pub list: Vec<usize>,
     /// Definitions that wasm-ld met first although their object is listed
@@ -236,6 +238,7 @@ impl Replay<'_> {
         if std::mem::replace(&mut self.extracted[member], true) {
             return;
         }
+        self.order.extractions.push((member, Some(id)));
         if let Some(object) = self.input.members[member] {
             self.begin(object, true);
         } else if let Some(file) = self.input.bitcode_members[member] {
@@ -250,6 +253,7 @@ impl Replay<'_> {
     }
 
     fn offer(&mut self, member: usize) {
+        self.order.extractions.push((member, None));
         self.offered = member + 1;
         if self.pending[member]
             && let Some(&id) =
@@ -275,6 +279,7 @@ pub fn order(input: &Input<'_>) -> Order {
         first_file: vec![u32::MAX; input.names],
         contested: vec![false; input.names],
         order: Order {
+            extractions: Vec::new(),
             parse: Vec::with_capacity(objects),
             list: Vec::with_capacity(objects),
             first_definitions: Vec::new(),

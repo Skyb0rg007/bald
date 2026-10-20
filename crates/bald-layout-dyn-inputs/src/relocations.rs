@@ -86,7 +86,9 @@ pub fn count_abs64_dynamic_relocations<const SCRIPTED: bool>(
         |(file_idx, object)| -> Result<DynamicRelocCounts> {
             let mut counts = DynamicRelocCounts::default();
             for &site in &abs64_sites[file_idx] {
-                let rela = &object.relas_for(site.section().index())?[site.relocation().index()];
+                let rela = &object
+                    .relas_for(site.section().index())?
+                    .at(site.relocation().index());
                 let target = InputSymbolId::new(
                     FileId::from_usize_unchecked(file_idx),
                     SymbolId::from_u32(rela.sym()),
@@ -196,7 +198,7 @@ pub fn refuse_textrel(
     let section = &object.sections[site.section().index()];
     let (offset, rtype, target) = match object.relas_for(site.section().index()) {
         Ok(relas) => {
-            let rela = &relas[site.relocation().index()];
+            let rela = &relas.at(site.relocation().index());
             let symbol = &object.symbols[rela.sym() as usize];
             let name = String::from_utf8_lossy(object.sym_name(symbol)).into_owned();
             let target = if symbol.binding() != bald_elf_types::STB_LOCAL {

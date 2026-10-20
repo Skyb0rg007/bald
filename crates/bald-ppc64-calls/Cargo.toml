@@ -5,6 +5,7 @@ edition.workspace = true
 
 [dependencies]
 bald-error = { path = "../bald-error" }
+bald-reloc-records = { path = "../bald-reloc-records" }
 bald-elf-ppc64-abi = { path = "../bald-elf-ppc64-abi" }
 anyhow.workspace = true
 rustc-hash.workspace = true

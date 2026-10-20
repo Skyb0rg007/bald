@@ -273,25 +273,48 @@ pub fn collect_call_graph(
                 // ELF32 objects are normalized to ELF64 RELA by the input
                 // reader. Native ELF64 profiles normally use REL, even when
                 // the target's code relocations use RELA.
-                let raw = if rel.sh_type == SHT_CREL {
-                    bytemuck::cast_slice(obj.relas_for(idx)?)
+                let decoded = if rel.sh_type == SHT_CREL {
+                    Some(obj.relas_for(idx)?)
                 } else {
+                    None
+                };
+                let raw = if decoded.is_none() {
                     obj.section_bytes(rel_idx)?
+                } else {
+                    &[]
                 };
                 let stride = if rel.sh_type == SHT_REL { 16 } else { 24 };
+                let count_matches = match decoded {
+                    Some(rows) => {
+                        rows.len().is_multiple_of(2) && rows.len() / 2 == counts.len() / 8
+                    }
+                    None => {
+                        raw.len().is_multiple_of(2 * stride)
+                            && raw.len() / (2 * stride) == counts.len() / 8
+                    }
+                };
                 ensure!(
-                    raw.len().is_multiple_of(2 * stride)
-                        && raw.len() / (2 * stride) == counts.len() / 8,
+                    count_matches,
                     "{}: call-graph profile relocation count does not match weights",
                     obj.name
                 );
-                for (pair, count) in raw.chunks_exact(2 * stride).zip(counts.as_chunks::<8>().0) {
-                    let caller =
-                        FixedRecord::<16>::at(pair, 0).context("call-graph caller relocation")?;
-                    let callee = FixedRecord::<16>::at(pair, stride)
-                        .context("call-graph callee relocation")?;
-                    let from_sym = (caller.u64_le::<8>() >> 32) as usize;
-                    let to_sym = (callee.u64_le::<8>() >> 32) as usize;
+                for (index, count) in counts.as_chunks::<8>().0.iter().enumerate() {
+                    let (from_sym, to_sym) = if let Some(rows) = decoded {
+                        (
+                            rows.at(index * 2).sym() as usize,
+                            rows.at(index * 2 + 1).sym() as usize,
+                        )
+                    } else {
+                        let pair = &raw[index * 2 * stride..(index + 1) * 2 * stride];
+                        let caller = FixedRecord::<16>::at(pair, 0)
+                            .context("call-graph caller relocation")?;
+                        let callee = FixedRecord::<16>::at(pair, stride)
+                            .context("call-graph callee relocation")?;
+                        (
+                            (caller.u64_le::<8>() >> 32) as usize,
+                            (callee.u64_le::<8>() >> 32) as usize,
+                        )
+                    };
                     ensure!(
                         from_sym < obj.symbols.len() && to_sym < obj.symbols.len(),
                         "{}: call-graph profile symbol index out of range",

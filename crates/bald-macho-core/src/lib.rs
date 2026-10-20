@@ -22,6 +22,7 @@ pub const DYSYMTAB_CMD_SIZE: u32 = 80;
 pub const BUILD_VERSION_CMD_SIZE: u32 = 24;
 pub const DYLD_INFO_CMD_SIZE: u32 = 48;
 pub const MAIN_CMD_SIZE: u32 = 24;
+pub const ROUTINES_64_CMD_SIZE: u32 = 72;
 pub const LINKEDIT_DATA_CMD_SIZE: u32 = 16;
 pub const ARM_THREAD_STATE64: u32 = 6;
 pub const ARM_THREAD_STATE64_COUNT: u32 = 68; // 34 u64 registers, counted in u32s

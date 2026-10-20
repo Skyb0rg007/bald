@@ -1,13 +1,8 @@
-//! Itanium C++ names and types, parsed into a [`Tree`] following GNU
-//! libiberty's grammar decisions (which component each production makes,
-//! and which become substitution candidates) so that printing it spells
-//! the name as GNU ld does. Expressions and special names, which recurse
-//! back into these, are `bald-itanium-demangle-expr`'s, reached through
-//! [`Hooks`].
+//! Itanium names and types, with GNU and LLVM template binding rules.
 
 use bald_itanium_demangle_ast::{
-    BFLOAT16, CHAR8, DECIMAL32, FLOAT_N, HALF, Id, Kind, NULLPTR, Node, STANDARD_SUBSTITUTIONS,
-    Text, Tree, operator,
+    BFLOAT16, CHAR8, DECIMAL32, FLOAT_N, HALF, Id, Kind, NULLPTR, STANDARD_SUBSTITUTIONS, Text,
+    Tree, operator,
 };
 
 /// Deeper nesting than this is refused rather than risking the stack.
@@ -25,6 +20,7 @@ pub struct Hooks {
     pub module_name: fn(&mut Parser<'_>, Option<Id>) -> R<Option<Id>>,
     /// `Ul` closure types and `Ut` unnamed types.
     pub unnamed: fn(&mut Parser<'_>) -> R<Id>,
+    pub argument_decl: fn(&mut Parser<'_>) -> R<Id>,
 }
 
 pub struct Parser<'a> {
@@ -33,6 +29,9 @@ pub struct Parser<'a> {
     subs: Vec<Id>,
     last_name: Option<Id>,
     pub is_expression: bool,
+    pub llvm: bool,
+    llvm_params: Vec<Id>,
+    tagging: bool,
     is_conversion: bool,
     /// 1 to try `sr`'s current spelling, -1 once tried, 0 for the old one.
     pub unresolved_state: i8,
@@ -51,6 +50,9 @@ impl<'a> Parser<'a> {
             subs: Vec::new(),
             last_name: None,
             is_expression: false,
+            llvm: false,
+            llvm_params: Vec::new(),
+            tagging: false,
             is_conversion: false,
             unresolved_state,
             depth: 0,
@@ -104,33 +106,13 @@ impl<'a> Parser<'a> {
     }
 
     pub fn name_from(&mut self, start: usize, len: usize) -> Id {
-        self.tree.push(Node {
-            kind: Kind::Name,
-            left: None,
-            right: None,
-            num: 0,
-            text: Text::Input(start as u32, len as u32),
-        })
+        self.tree.name_from(start, len)
     }
-
     pub fn static_name(&mut self, kind: Kind, text: &'static str) -> Id {
-        self.tree.push(Node {
-            kind,
-            left: None,
-            right: None,
-            num: 0,
-            text: Text::Static(text),
-        })
+        self.tree.static_name(kind, text)
     }
-
     pub fn numbered(&mut self, kind: Kind, left: Option<Id>, num: i64) -> Id {
-        self.tree.push(Node {
-            kind,
-            left,
-            right: None,
-            num,
-            text: Text::None,
-        })
+        self.tree.numbered(kind, left, num)
     }
 
     pub fn add_substitution(&mut self, id: Id) {
@@ -158,13 +140,17 @@ impl<'a> Parser<'a> {
         if matches!(self.peek(), b'G' | b'T') {
             return (self.hooks.special_name)(self);
         }
-        let name = self.name()?;
+        let hold = std::mem::replace(&mut self.tagging, true);
+        let name = self.name();
+        self.tagging = hold;
+        let name = name?;
         if matches!(self.peek(), 0 | b'E') {
             return Some(name);
         }
         let mut function = self.bare_function_type(self.has_return_type(name))?;
         // A local name's own return type would read as the enclosing one's.
-        if !top_level
+        if !self.llvm
+            && !top_level
             && self.tree.kind(name) == Kind::LocalName
             && self.tree.kind(function) == Kind::FunctionType
         {
@@ -247,7 +233,7 @@ impl<'a> Parser<'a> {
                 if !subst {
                     self.add_substitution(dc);
                 }
-                let args = self.template_args()?;
+                let args = self.tagged_args()?;
                 Some(self.add(Kind::Template, Some(dc), Some(args)))
             }
             _ => {
@@ -256,7 +242,7 @@ impl<'a> Parser<'a> {
                     return Some(dc);
                 }
                 self.add_substitution(dc);
-                let args = self.template_args()?;
+                let args = self.tagged_args()?;
                 Some(self.add(Kind::Template, Some(dc), Some(args)))
             }
         }
@@ -370,7 +356,7 @@ impl<'a> Parser<'a> {
                 ret = Some(self.ty()?);
             } else if c == b'I' {
                 let left = ret?;
-                let args = self.template_args()?;
+                let args = self.tagged_args()?;
                 ret = Some(self.add(Kind::Template, Some(left), Some(args)));
             } else if c == b'T' {
                 if ret.is_some() {
@@ -617,23 +603,14 @@ impl<'a> Parser<'a> {
             return None;
         }
         // A lone `void` is an empty parameter list.
-        if types.len() == 1 && self.is_builtin(types[0], b'v') {
+        if types.len() == 1 && self.tree.is_builtin(types[0], b'v') {
             return Some(self.add(Kind::ArgList, None, None));
         }
         Some(self.list(Kind::ArgList, types))
     }
 
     pub fn list(&mut self, kind: Kind, items: Vec<Id>) -> Id {
-        let mut list = None;
-        for item in items.into_iter().rev() {
-            list = Some(self.add(kind, Some(item), list));
-        }
-        list.expect("a list has an item")
-    }
-
-    fn is_builtin(&self, id: Id, letter: u8) -> bool {
-        let node = self.tree.node(id);
-        node.kind == Kind::Builtin && node.num == i64::from(letter - b'a')
+        self.tree.list(kind, items)
     }
 
     fn bare_function_type(&mut self, mut has_return_type: bool) -> R<Id> {
@@ -663,7 +640,13 @@ impl<'a> Parser<'a> {
 
     pub fn ty(&mut self) -> R<Id> {
         self.enter()?;
+        let hold = std::mem::replace(&mut self.tagging, false);
+        let params = self.llvm.then(|| self.llvm_params.clone());
         let result = self.ty_inner();
+        self.tagging = hold;
+        if let Some(params) = params {
+            self.llvm_params = params;
+        }
         self.leave(result)
     }
 
@@ -900,32 +883,53 @@ impl<'a> Parser<'a> {
             return None;
         }
         let index = self.compact_number()?;
+        if self.llvm
+            && let Some(&arg) = self.llvm_params.get(index as usize)
+            && self.tree.kind(arg) != Kind::TemplateArgList
+        {
+            return Some(arg);
+        }
         Some(self.numbered(Kind::TemplateParam, None, index))
     }
 
+    fn tagged_args(&mut self) -> R<Id> {
+        self.enter()?;
+        let result = self.template_args_inner(self.tagging);
+        self.leave(result)
+    }
     pub fn template_args(&mut self) -> R<Id> {
         self.enter()?;
-        let result = self.template_args_inner();
+        let result = self.template_args_inner(false);
         self.leave(result)
     }
 
-    fn template_args_inner(&mut self) -> R<Id> {
+    fn template_args_inner(&mut self, tagged: bool) -> R<Id> {
         if !matches!(self.peek(), b'I' | b'J') {
             return None;
         }
         self.pos += 1;
-        self.template_args_1()
+        self.template_args_list(tagged && self.llvm)
     }
 
     /// `<template-arg>* [Q <expression>] E`, after the `I`.
     pub fn template_args_1(&mut self) -> R<Id> {
+        self.template_args_list(false)
+    }
+    fn template_args_list(&mut self, tagged: bool) -> R<Id> {
+        if tagged {
+            self.llvm_params.clear();
+        }
         let hold = self.last_name;
         if self.check(b'E') {
             return Some(self.add(Kind::TemplateArgList, None, None));
         }
         let mut args = Vec::new();
         while args.is_empty() || !matches!(self.peek(), b'E' | b'Q') {
-            args.push(self.template_arg()?);
+            let arg = self.template_arg()?;
+            args.push(arg);
+            if tagged {
+                self.llvm_params.push(arg);
+            }
         }
         let mut list = self.list(Kind::TemplateArgList, args);
         if self.peek() == b'Q' {
@@ -939,6 +943,10 @@ impl<'a> Parser<'a> {
     }
 
     pub fn template_arg(&mut self) -> R<Id> {
+        if self.llvm && self.peek() == b'T' && matches!(self.peek_next(), b'y' | b'n' | b't' | b'p')
+        {
+            return (self.hooks.argument_decl)(self);
+        }
         match self.peek() {
             b'X' => {
                 self.pos += 1;

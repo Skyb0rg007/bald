@@ -430,7 +430,12 @@ pub fn finish<'link>(
     } else if i386 {
         opts.image_base = 0x40_0000;
     }
-    for name in lld_options::missing_order_symbols(&objects, &pe_args.order) {
+    for name in bald_pe_section_order::order_file::missing_order_symbols(
+        &objects,
+        &pe_args.order,
+        i386,
+        pe_args.lld_mingw,
+    ) {
         warnings.push(format!("/order: missing symbol: {name} [LNK4037]"));
     }
     // Conventional suffixes guarantee distinct final path components even on

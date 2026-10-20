@@ -253,6 +253,7 @@ fn finalize_state(diagnostics: &Diagnostics, state: &mut ParseState<'_>) -> Resu
             Input {
                 kind: InputKind::File(file.into()),
                 direct: false,
+                script_applied: false,
                 as_needed: false,
                 copy_needed: false,
                 weak: false,
@@ -264,10 +265,11 @@ fn finalize_state(diagnostics: &Diagnostics, state: &mut ParseState<'_>) -> Resu
             },
         );
     }
-    if state.common.output == *"a.out"
+    if !state.common.output_explicit
         && let Some(output) = state.script.output_from_script.take()
     {
         state.common.output = PathBuf::from(output);
+        state.common.output_explicit = true;
     }
     let dynamic = &mut state.elf_dynamic;
     let ordered_defsyms_only = bald_args_script::ordered_defsym_assignments(
@@ -422,6 +424,7 @@ fn build_common_args<'arg>(
 ) -> CommonArgs<'arg> {
     let CommonState {
         output,
+        output_explicit,
         entry,
         strip_all,
         strip_debug,
@@ -464,6 +467,7 @@ fn build_common_args<'arg>(
         lib_dirs: library_dirs,
         output_name: output.clone(),
         output,
+        output_explicit,
         entry,
         entry_explicit,
         thumb_entry,
@@ -803,6 +807,7 @@ fn build_elf_args(
             print_dependencies,
         },
         script: ScriptArgs {
+            startup: None,
             script_sections: script_sections.map(std::sync::Arc::new),
             script_targets,
             force_group_allocation,

@@ -1,7 +1,9 @@
 pub mod target_record;
 
+#[cfg(test)]
 use bald_elf_abi::Rela;
 use bald_input_types::{InputSectionId, InputSymbolId, SectionFold, SectionId};
+use bald_reloc_records::Relocations;
 use target_record::CompactTarget;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -106,17 +108,22 @@ pub struct FdeRef {
 impl FdeRef {
     /// Narrow a sorted section's relocations to this record. Unsorted sections
     /// retain the full scan and the caller's existing offset filter.
-    pub fn relocations<'a>(&self, relas: &'a [Rela], offset: u32, len: u32) -> &'a [Rela] {
+    pub fn relocations<'a>(
+        &self,
+        relas: &Relocations<'a>,
+        offset: u32,
+        len: u32,
+    ) -> Relocations<'a> {
         if !self.relocations_sorted {
-            return relas;
+            return *relas;
         }
         let (first, count) = Self::range(relas, offset, len);
-        &relas[first as usize..(first + count) as usize]
+        relas.slice(first as usize..(first + count) as usize)
     }
 
     /// The (first index, count) of a sorted table's relocations inside
     /// `offset..offset + len`.
-    pub fn range(relas: &[Rela], offset: u32, len: u32) -> (u32, u32) {
+    pub fn range(relas: &Relocations<'_>, offset: u32, len: u32) -> (u32, u32) {
         let start = u64::from(offset);
         let end = start + u64::from(len);
         let first = relas.partition_point(|rela| rela.r_offset < start);
@@ -126,13 +133,13 @@ impl FdeRef {
 
     /// The FDE's (or, with `cie`, its CIE's) relocations, from the stored
     /// range; the whole table when it is not sorted.
-    pub fn record_relocations<'a>(&self, relas: &'a [Rela], cie: bool) -> &'a [Rela] {
+    pub fn record_relocations<'a>(&self, relas: &Relocations<'a>, cie: bool) -> Relocations<'a> {
         if !self.relocations_sorted {
-            return relas;
+            return *relas;
         }
         let (first, count) = if cie { self.cie_relas } else { self.fde_relas };
         relas
-            .get(first as usize..(first + count) as usize)
+            .get_range(first as usize..(first + count) as usize)
             .unwrap_or_default()
     }
 }
@@ -165,6 +172,7 @@ mod relocation_range_tests {
                 r_addend: 0,
             })
             .collect();
+        let relas = Relocations::Full(&relas);
         let mut fde = FdeRef {
             eh_shndx: SectionId::from_usize_unchecked(0),
             off: 4,
@@ -175,7 +183,7 @@ mod relocation_range_tests {
             fde_relas: FdeRef::range(&relas, 4, 4),
             cie_relas: (0, 0),
         };
-        let offsets = |slice: &[Rela]| slice.iter().map(|r| r.r_offset).collect::<Vec<_>>();
+        let offsets = |slice: Relocations<'_>| slice.iter().map(|r| r.r_offset).collect::<Vec<_>>();
         assert_eq!(offsets(fde.relocations(&relas, 4, 4)), [4, 4, 7]);
         assert_eq!(offsets(fde.record_relocations(&relas, false)), [4, 4, 7]);
         assert!(fde.relocations(&relas, 4, 0).is_empty());

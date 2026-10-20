@@ -296,6 +296,7 @@ fn apply_in<'link, A: Abi>(
     let mut has_ie_markers = None;
     let mut relaxed_call = None;
     for (index, rela) in relas.iter().enumerate() {
+        let rela = &rela;
         let rtype = rela.rtype();
         if rtype == R_PPC64_NONE {
             continue;

@@ -2,6 +2,7 @@
 
 use anyhow::{Context, Result};
 use bald_elf_abi::Rela;
+use bald_reloc_records::CompactRela;
 use std::mem::MaybeUninit;
 
 /// Why a CREL table failed to decode. The hot loop carries this one-byte
@@ -15,6 +16,7 @@ enum Malformed {
     TruncatedRecord,
     CountChanged,
     TrailingBytes,
+    WideRecord,
 }
 
 impl std::fmt::Display for Malformed {
@@ -28,6 +30,7 @@ impl std::fmt::Display for Malformed {
             Self::TruncatedRecord => "truncated CREL record",
             Self::CountChanged => "CREL record count changed",
             Self::TrailingBytes => "trailing bytes in CREL table",
+            Self::WideRecord => "CREL record requires full-width storage",
         })
     }
 }
@@ -57,17 +60,39 @@ pub fn decode_into(bytes: &[u8], out: &mut [MaybeUninit<Rela>]) -> Result<u32> {
     if count != out.len() {
         return Err(Malformed::CountChanged.into());
     }
-    Ok(decode_records(bytes, pos, header, out)?)
+    Ok(decode_records(bytes, pos, header, out, Ok)?)
+}
+
+/// Try compact output. `None` requires decoding the complete original table
+/// with `decode_into`; it never authorizes accepting a partially checked table.
+pub fn try_decode_compact_into(
+    bytes: &[u8],
+    out: &mut [MaybeUninit<CompactRela>],
+) -> Result<Option<u32>> {
+    let mut pos = 0;
+    let header = leb(bytes, &mut pos, false)?;
+    let count = usize::try_from(header >> 3).context("CREL count exceeds address space")?;
+    if count != out.len() {
+        return Err(Malformed::CountChanged.into());
+    }
+    match decode_records(bytes, pos, header, out, |record| {
+        CompactRela::encode(record).ok_or(Malformed::WideRecord)
+    }) {
+        Ok(maximum) => Ok(Some(maximum)),
+        Err(Malformed::WideRecord) => Ok(None),
+        Err(error) => Err(error.into()),
+    }
 }
 
 /// The record loop. A by-value index rather than a `&mut &[u8]` cursor: the
 /// slice form made every LEB128 read store the cursor back to the stack.
 #[inline(always)]
-fn decode_records(
+fn decode_records<T>(
     bytes: &[u8],
     mut pos: usize,
     header: u64,
-    out: &mut [MaybeUninit<Rela>],
+    out: &mut [MaybeUninit<T>],
+    mut convert: impl FnMut(Rela) -> Result<T, Malformed>,
 ) -> Result<u32, Malformed> {
     let addends = header & 4 != 0;
     let flags = if addends { 3 } else { 2 };
@@ -94,11 +119,11 @@ fn decode_records(
         if addends && first & 4 != 0 {
             addend = addend.wrapping_add(leb(bytes, &mut pos, true)?);
         }
-        slot.write(Rela {
+        slot.write(convert(Rela {
             r_offset: offset.wrapping_shl(scale),
             r_info: (u64::from(symbol) << 32) | u64::from(kind),
             r_addend: addend as i64,
-        });
+        })?);
     }
     if pos != bytes.len() {
         return Err(Malformed::TrailingBytes);
@@ -301,5 +326,66 @@ mod tests {
                 .collect();
             assert_eq!(got, relas, "addends={addends} shift={shift}");
         }
+    }
+
+    #[test]
+    fn compact_decode_preserves_full_fields_and_requires_full_fallback() {
+        for rows in [
+            vec![],
+            vec![
+                (0, u32::MAX, u32::MAX, i32::MIN as i64),
+                (u32::MAX as u64, 0, 0, i32::MAX as i64),
+            ],
+        ] {
+            let bytes = encode(&rows, true, 0);
+            let mut compact = vec![MaybeUninit::uninit(); rows.len()];
+            let maximum = try_decode_compact_into(&bytes, &mut compact)
+                .unwrap()
+                .unwrap();
+            assert_eq!(maximum, rows.iter().map(|row| row.1).max().unwrap_or(0));
+            let got: Vec<_> = compact
+                .into_iter()
+                .map(|row| {
+                    // SAFETY: successful complete decoding initialized every slot.
+                    let row = unsafe { row.assume_init() }.decode();
+                    (row.r_offset, row.sym(), row.rtype(), row.r_addend)
+                })
+                .collect();
+            assert_eq!(got, rows);
+        }
+        for row in [
+            (1 << 32, 0, 0, 0),
+            (u64::MAX, u32::MAX, u32::MAX, i64::MIN),
+            (0, 0, 0, i32::MIN as i64 - 1),
+            (0, 0, 0, i32::MAX as i64 + 1),
+            (0, 0, 0, i64::MAX),
+        ] {
+            let bytes = encode(&[row], true, 0);
+            assert_eq!(
+                try_decode_compact_into(&bytes, &mut [MaybeUninit::uninit()]).unwrap(),
+                None
+            );
+            let full = decode(&bytes).unwrap();
+            assert_eq!(
+                (
+                    full[0].r_offset,
+                    full[0].sym(),
+                    full[0].rtype(),
+                    full[0].r_addend
+                ),
+                row
+            );
+            let mut trailing = bytes.clone();
+            trailing.push(0);
+            // The caller MUST fully decode after None, including trailing checks.
+            assert_eq!(
+                try_decode_compact_into(&trailing, &mut [MaybeUninit::uninit()]).unwrap(),
+                None
+            );
+            assert!(decode(&trailing).is_err());
+        }
+        assert!(try_decode_compact_into(&[8, 0], &mut []).is_err());
+        assert!(try_decode_compact_into(&[12, 7, 0x80], &mut [MaybeUninit::uninit()]).is_err());
+        assert!(try_decode_compact_into(&[0, 1], &mut []).is_err());
     }
 }

@@ -55,6 +55,7 @@ pub struct AssignInputs<'a> {
     pub page: u64,
     pub separate_code: bool,
     pub load_headers: bool,
+    pub lld: bool,
 }
 
 fn dot_offsets(script_dots: &[ScriptDot]) -> FxHashMap<AssignId, u64> {
@@ -137,6 +138,7 @@ pub fn assign(
         page,
         separate_code,
         load_headers,
+        lld,
     } = inputs;
     let dots = dot_offsets(script_dots);
     let bounds = linker_bounds(sc, outsecs, base, &objsyms);
@@ -217,6 +219,7 @@ pub fn assign(
                 headers_size,
                 assign_addresses: true,
                 relocatable: false,
+                lld,
                 injected_tails: &injected_tails,
                 linker_made: &linker_made,
             },
@@ -261,6 +264,11 @@ pub fn assign(
                     headers_size,
                     page_size: page,
                     arch,
+                    lld,
+                    relro: pass
+                        .relro
+                        .filter(|bounds| bounds.content_end > bounds.start)
+                        .map(|bounds| (bounds.start, bounds.region_end)),
                 })?)
             } else {
                 None
@@ -409,6 +417,7 @@ pub fn symbols(
                 headers_size,
                 assign_addresses: false,
                 relocatable: false,
+                lld: false,
                 injected_tails: &[],
                 linker_made: &[],
             },

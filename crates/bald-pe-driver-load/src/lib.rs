@@ -720,6 +720,10 @@ pub fn load<'link>(
                     exports: &explicit_exports,
                     export_all: pe_args.export_all_symbols,
                     i386,
+                    stdcall: bald_pe_write_types::StdcallExports {
+                        msvc: pe_args.lld_link,
+                        ..pe_args.stdcall
+                    },
                     filter: bald_pe_write_plan::export_filter::AutoExportFilter {
                         symbols: &pe_args.excluded_symbols,
                         libraries: &pe_args.excluded_libraries,

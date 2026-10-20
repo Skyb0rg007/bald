@@ -47,6 +47,7 @@ use bald_elf_types::{STT_FUNC, STT_GNU_IFUNC};
 use bald_input_types::{FileId, FileRef, ObjectFile};
 use bald_layout_placement::Placement;
 use bald_layout_types::{GotEntry, ImportKind};
+use bald_reloc_records::Relocations;
 use bald_reloc_scan::{ScanInputs, ScanResult, pic_error};
 use bald_reloc_scan_loop::demands::Demands;
 use bald_reloc_scan_loop::{EhField, FileCx, RelocScan, Site, scan_eh_frame, scan_file};
@@ -102,13 +103,13 @@ pub fn ie_form(shared: bool, interposable: bool, markers: bool) -> TlsForm {
 /// Only when every call carries its marker (GCC and binutils have emitted
 /// them since 2009) and no sequence uses the `_HI` forms, which have no
 /// rewrite. Both passes ask this of the same relocations.
-pub fn section_has_tls_markers(obj: &ObjectFile, relas: &[Rela]) -> bool {
+pub fn section_has_tls_markers(obj: &ObjectFile, relas: &Relocations<'_>) -> bool {
     let mut markers = false;
     for (index, rela) in relas.iter().enumerate() {
         match rela.rtype() {
             R_PPC64_TLSGD | R_PPC64_TLSLD => markers = true,
             R_PPC64_GOT_TLSGD16_HI | R_PPC64_GOT_TLSLD16_HI => return false,
-            R_PPC64_REL24 | R_PPC64_REL24_NOTOC | R_PPC64_PLTCALL | R_PPC64_PLTCALL_NOTOC => {
+            R_PPC64_REL24 | R_PPC64_REL24_NOTOC | R_PPC64_PLTCALL | R_PPC64_PLTCALL_NOTOC
                 if !index
                     .checked_sub(1)
                     .and_then(|i| relas.get(i))
@@ -120,10 +121,9 @@ pub fn section_has_tls_markers(obj: &ObjectFile, relas: &[Rela]) -> bool {
                         let name = obj.sym_name_tail(symbol);
                         name.starts_with(b"__tls_get_addr\0")
                             || name.starts_with(b"__tls_get_addr@")
-                    })
-                {
-                    return false;
-                }
+                    }) =>
+            {
+                return false;
             }
             _ => {}
         }
@@ -134,7 +134,7 @@ pub fn section_has_tls_markers(obj: &ObjectFile, relas: &[Rela]) -> bool {
 /// IE-to-LE changes both the GOT load and its marked use of r13. Keep
 /// irregular or legacy sequences intact unless every load/use pair is
 /// explicit. This one section walk is lazy and allocates nothing.
-pub fn section_has_ie_markers(relas: &[Rela]) -> bool {
+pub fn section_has_ie_markers(relas: &Relocations<'_>) -> bool {
     let mut found = false;
     let mut remaining = relas.iter();
     while let Some(rela) = remaining.next() {
@@ -180,12 +180,12 @@ pub enum MarkerSite {
 /// relocations at the same instruction. GNU as puts a Power10 marker on the
 /// `bl` and pairs it with `R_PPC64_REL24_NOTOC`; lld's convention is a
 /// marker one byte further on.
-pub fn marker_site(relas: &[Rela], at: usize) -> MarkerSite {
-    let insn = marker_insn(relas[at].r_offset);
-    let same = |rela: &&Rela| marker_insn(rela.r_offset) == insn;
-    let before = relas[..at].iter().rev().take_while(same);
-    let mut pcrel = relas[at].r_offset & 3 == 1;
-    for rela in relas[at + 1..].iter().take_while(same).chain(before) {
+pub fn marker_site(relas: &Relocations<'_>, at: usize) -> MarkerSite {
+    let insn = marker_insn(relas.at(at).r_offset);
+    let same = |rela: &Rela| marker_insn(rela.r_offset) == insn;
+    let before = relas.slice(..at).iter().rev().take_while(same);
+    let mut pcrel = relas.at(at).r_offset & 3 == 1;
+    for rela in relas.slice(at + 1..).iter().take_while(same).chain(before) {
         match rela.rtype() {
             R_PPC64_PLT16_HA | R_PPC64_PLT16_HI | R_PPC64_PLT16_LO | R_PPC64_PLT16_LO_DS
             | R_PPC64_PLTSEQ | R_PPC64_PLTSEQ_NOTOC => {
@@ -402,7 +402,7 @@ struct Ppc64<A>(PhantomData<A>);
 
 /// What a section's TLS sequences allow, asked once.
 struct Markers<'a> {
-    relas: &'a [Rela],
+    relas: &'a Relocations<'a>,
     has_markers: Option<bool>,
     has_ie_markers: Option<bool>,
     /// The `bl __tls_get_addr` of a sequence being rewritten: its call
@@ -431,7 +431,12 @@ impl<A: Abi> RelocScan for Ppc64<A> {
     type Section<'a> = Markers<'a>;
 
     #[inline(always)]
-    fn section<'a>(&self, _: &FileCx<'a>, _: usize, relas: &'a [Rela]) -> Result<Markers<'a>> {
+    fn section<'a>(
+        &self,
+        _: &FileCx<'a>,
+        _: usize,
+        relas: &'a Relocations<'a>,
+    ) -> Result<Markers<'a>> {
         Ok(Markers {
             relas,
             has_markers: None,

@@ -145,7 +145,10 @@ By name bytes, since name IDs are per link:
    and new output sections fall back, as does an edit that leaves an
    import no object uses (a full link drops it, and a patch would keep its
    binds and undefined symbol); the state counts each import's users for
-   that.
+   that. Losing an old reference to a linked archive member, or a member
+   dropping a recorded definition, replans selection too. This is conservative
+   even if another reference remains: archive cycles cannot prove that the
+   member is still reachable from a loose input or command-line root.
 3. Liveness within the changed objects uses the full link's current root
    and dependency rules, including new exports, `no_dead_strip` annotations,
    unwind dependencies and `live_support` sections. Previously live atoms

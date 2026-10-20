@@ -25,6 +25,7 @@ use bald_layout_placement::Placement;
 use bald_layout_types::GotEntry;
 use bald_layout_types::GotTarget;
 use bald_layout_types::ImportKind;
+use bald_reloc_records::Relocations;
 use bald_reloc_scan::{
     GF_BASE_REL, GF_DYNAMIC, GF_INTERPOSABLE, GF_UNDEFINED_WEAK, GotUse, ScanCommonInputs,
     ScanResult, X86ScanOptions, absolute_global, absolute_pc_error, classify_gotpcrel,
@@ -211,7 +212,7 @@ impl RelocScan for X86<'_> {
         &self,
         cx: &FileCx<'a>,
         shndx: usize,
-        relas: &'a [Rela],
+        relas: &'a Relocations<'a>,
     ) -> Result<X86Section<'a>> {
         if relas.is_empty() {
             return Ok(X86Section {
@@ -311,7 +312,13 @@ impl RelocScan for X86<'_> {
         if !s.shared() && matches!(s.rtype(), R_X86_64_TLSGD | R_X86_64_TLSLD) {
             // Only executable GD/LD rewrites consume the following call.
             // Keep their state and validation out of unrelated scan paths.
-            return scan_tls_call(s.cx, s.rela, section, s.relas.get(s.index + 1), out);
+            return scan_tls_call(
+                s.cx,
+                s.rela,
+                section,
+                s.relas.get(s.index + 1).as_ref(),
+                out,
+            );
         }
         self.full(
             Full {

@@ -4,6 +4,9 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-input-types = { path = "../bald-input-types" }
+bald-resolve-types = { path = "../bald-resolve-types" }
+bald-layout-placement = { path = "../bald-layout-placement" }
 bald-input-cache-state = { path = "../bald-input-cache-state" }
 bald-cache-metadata-types = { path = "../bald-cache-metadata-types" }
 anyhow.workspace = true

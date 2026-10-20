@@ -9,8 +9,9 @@
 //! references whose target has no slot.
 #![forbid(unsafe_code)]
 
-use bald_elf_abi::{Rela, Sym};
+use bald_elf_abi::Sym;
 use bald_elf_types::{R_AARCH64_ADR_GOT_PAGE, R_AARCH64_LD64_GOT_LO12_NC, STT_GNU_IFUNC};
+use bald_reloc_records::Relocations;
 
 /// Whether the GOT load at relocation `index` needs no slot. `global` says
 /// whether a global target is defined in the image at a link-time distance
@@ -18,7 +19,7 @@ use bald_elf_types::{R_AARCH64_ADR_GOT_PAGE, R_AARCH64_LD64_GOT_LO12_NC, STT_GNU
 /// the local `symbol`, which qualifies when defined, not absolute and not an
 /// IFUNC.
 pub fn relaxed(
-    relas: &[Rela],
+    relas: &Relocations<'_>,
     index: usize,
     section: &[u8],
     symbol: &Sym,
@@ -34,8 +35,8 @@ pub fn relaxed(
 /// LD64_GOT_LO12_NC on a 64-bit LDR, against the same symbol with zero
 /// addends, where the LDR loads into the register the ADRP wrote and it
 /// addresses from.
-fn in_relaxable_pair(relas: &[Rela], index: usize, section: &[u8]) -> bool {
-    let start = match relas.get(index).map(Rela::rtype) {
+fn in_relaxable_pair(relas: &Relocations<'_>, index: usize, section: &[u8]) -> bool {
+    let start = match relas.get(index).map(|row| row.rtype()) {
         Some(R_AARCH64_ADR_GOT_PAGE) => index,
         Some(R_AARCH64_LD64_GOT_LO12_NC) if index > 0 => index - 1,
         _ => return false,
@@ -77,6 +78,7 @@ pub const fn add_replacing(ldr: u32, address: u64) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bald_elf_abi::Rela;
 
     fn rela(offset: u64, rtype: u32, sym: u32, addend: i64) -> Rela {
         Rela {
@@ -98,8 +100,8 @@ mod tests {
             rela(0, R_AARCH64_ADR_GOT_PAGE, 7, 0),
             rela(4, R_AARCH64_LD64_GOT_LO12_NC, 7, 0),
         ];
-        assert!(in_relaxable_pair(&pair, 0, &CODE));
-        assert!(in_relaxable_pair(&pair, 1, &CODE));
+        assert!(in_relaxable_pair(&Relocations::Full(&pair), 0, &CODE));
+        assert!(in_relaxable_pair(&Relocations::Full(&pair), 1, &CODE));
         // A different symbol, a nonzero addend, a gap, or an LDR into
         // another register keeps the slot.
         for broken in [
@@ -107,17 +109,21 @@ mod tests {
             [rela(0, R_AARCH64_ADR_GOT_PAGE, 7, 8), pair[1]],
             [pair[0], rela(8, R_AARCH64_LD64_GOT_LO12_NC, 7, 0)],
         ] {
-            assert!(!in_relaxable_pair(&broken, 0, &CODE));
-            assert!(!in_relaxable_pair(&broken, 1, &CODE));
+            assert!(!in_relaxable_pair(&Relocations::Full(&broken), 0, &CODE));
+            assert!(!in_relaxable_pair(&Relocations::Full(&broken), 1, &CODE));
         }
         let other_register = [
             rela(8, R_AARCH64_ADR_GOT_PAGE, 7, 0),
             rela(12, R_AARCH64_LD64_GOT_LO12_NC, 7, 0),
         ];
-        assert!(!in_relaxable_pair(&other_register, 0, &CODE));
+        assert!(!in_relaxable_pair(
+            &Relocations::Full(&other_register),
+            0,
+            &CODE
+        ));
         // A lone load, or a pair running off the section.
-        assert!(!in_relaxable_pair(&pair[1..], 0, &CODE));
-        assert!(!in_relaxable_pair(&pair, 0, &CODE[..6]));
+        assert!(!in_relaxable_pair(&Relocations::Full(&pair[1..]), 0, &CODE));
+        assert!(!in_relaxable_pair(&Relocations::Full(&pair), 0, &CODE[..6]));
     }
 
     #[test]

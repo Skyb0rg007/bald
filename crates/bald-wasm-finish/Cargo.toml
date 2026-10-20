@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-wasm-wrap = { path = "../bald-wasm-wrap" }
 bald-wasm-inputs = { path = "../bald-wasm-inputs" }
 bald-wasm-segments = { path = "../bald-wasm-segments" }
 bald-wasm-reports = { path = "../bald-wasm-reports" }

@@ -10,6 +10,7 @@ pub struct Patcher<'ctx, 'a, R, S> {
     pub objects: &'ctx [bald_wasm_object::object::Object<'a>],
     pub type_maps: &'ctx [Vec<u32>],
     pub custom_offsets: &'ctx hashbrown::HashMap<(usize, usize), u32>,
+    pub call_imports: &'ctx hashbrown::HashMap<(usize, usize), u32>,
     pub values: &'ctx bald_wasm_values::values::SymbolValues,
     pub dynamic_got: &'ctx std::collections::BTreeMap<(usize, usize), u32>,
     pub got: &'ctx std::collections::BTreeMap<(usize, usize), u32>,
@@ -154,6 +155,10 @@ impl<R: Fn((usize, usize)) -> (usize, usize), S: Fn(u64) -> bool> Patcher<'_, '_
                     .and_then(|ci| code_offsets.get((target.0, ci as usize)))
                     .map(|location| location.relocation_address(r.addend))
                     .transpose()?
+            } else if r.kind == 0
+                && let Some(&index) = target.and_then(|t| self.call_imports.get(&t))
+            {
+                Some(u64::from(index))
             } else if r.kind == 9 {
                 let offset =
                     custom_offsets.get(&(oi, objects[oi].symbols[r.index()].index as usize));

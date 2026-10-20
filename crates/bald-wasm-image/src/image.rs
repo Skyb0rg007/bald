@@ -13,7 +13,7 @@ pub fn image(input: Image<'_, '_>) -> Result<Linked> {
         bald_wasm_image_layout::layout::Layout {
             initialize_imported_bss,
             signature_stub_ids,
-            table_functions,
+            mut table_functions,
             got,
             local_got_count: _,
             table_size,
@@ -144,7 +144,24 @@ pub fn image(input: Image<'_, '_>) -> Result<Linked> {
                 .map(|(name, &id)| (name.clone(), global_imports.len() as u64 + u64::from(id))),
         )
         .collect();
+    let call_imports = if opts.shared {
+        bald_wasm_import_names::weak_call_indices(objects, &symbols, &imports)
+    } else {
+        hashbrown::HashMap::new()
+    };
+    if !call_imports.is_empty() {
+        let indices: hashbrown::HashMap<_, _> = call_imports
+            .iter()
+            .map(|(r, &index)| (values[r], u64::from(index)))
+            .collect();
+        for function in &mut table_functions {
+            if let Some(&index) = indices.get(function) {
+                *function = index;
+            }
+        }
+    }
     let patcher = bald_wasm_image_patch::Context {
+        call_imports: &call_imports,
         opts,
         objects,
         type_maps: &type_maps,
@@ -760,6 +777,8 @@ pub fn image(input: Image<'_, '_>) -> Result<Linked> {
             functions: &functions,
             globals: &live_globals,
             synthetic_globals: synthetic_global_ids.len(),
+            synthetic_global_indices: &synthetic_global_indices,
+            tags: &live_tags,
             data: &data,
             passive_data: &passive_data,
             data_addrs: &data_addrs,

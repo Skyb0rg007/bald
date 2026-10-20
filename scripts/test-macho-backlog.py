@@ -78,16 +78,228 @@ class Backlog(unittest.TestCase):
                         *(['--incremental', '--stats'] if cache else []), *flags, *objects, '-o', path, cache=cache)
         return Image(path), log
 
+    def test_incremental_member_losing_its_selected_definition_is_unloaded(self):
+        for arch in ('arm64', 'x86_64'):
+            with self.subTest(arch=arch):
+                import shutil
+                shutil.rmtree(self.root / 'cache', ignore_errors=True)
+                pad = self.assemble(arch, '.text\n.globl _pad\n_pad: .space 65536\n')
+                main = self.assemble(arch, '.data\n.globl _ref\n_ref: .quad _libfn\n')
+                provider = self.root / 'provider.tbd'
+                provider.write_text(f'--- !tapi-tbd\ntbd-version: 4\ntargets: [ {arch}-macos ]\ninstall-name: /provider\nexports:\n  - targets: [ {arch}-macos ]\n    symbols: [ _libfn ]\n...\n')
+                def member(definition):
+                    return self.assemble(arch, f'.text\n.globl {definition}\n{definition}: ret\nLctor: ret\n'
+                                         '.section __DATA,__mod_init_func,mod_init_funcs\n.p2align 3\n.quad Lctor\n', 'selected.s')
+                obj = member('_libfn')
+                archive = self.root / 'selected.a'
+                archive.unlink(missing_ok=True)
+                self.tool('llvm-ar', 'rcs', archive, obj)
+                original, _ = self.link(arch, [pad, main, archive, provider], cache=True)
+                self.assertTrue(any(s[3] & 0xff == 9 for s in original.sections.values()))
+                member('_spare')
+                self.tool('llvm-ar', 'rcs', archive, obj)
+                patched, _ = self.link(arch, [pad, main, archive, provider], cache=True)
+                cold, _ = self.link(arch, [pad, main, archive, provider])
+                reference, _ = self.link(arch, [pad, main, archive, provider], reference=True)
+                for image in (cold, reference, patched):
+                    self.assertFalse(any(s[3] & 0xff in (9, 22) for s in image.sections.values()))
+                    self.assertNotIn('_spare', image.symbols)
+
+    def test_incremental_archive_selection_drops_obsolete_constructors(self):
+        for arch in ('arm64', 'x86_64'):
+            for edit in ('remove', 'define', 'weaken', 'member', 'cycle'):
+                with self.subTest(arch=arch, edit=edit):
+                    # Each transition gets independent state and output.
+                    import shutil
+                    shutil.rmtree(self.root / 'cache', ignore_errors=True)
+                    pad = self.assemble(arch, '.text\n.globl _pad\n_pad: .space 65536\n.subsections_via_symbols\n')
+                    main_source = '.data\n.globl _ref\n_ref: .quad _libfn\n'
+                    main = self.assemble(arch, main_source, 'main.s')
+                    member_source = '.text\n.globl _libfn\n_libfn: ret\n'
+                    if edit in ('member', 'cycle'):
+                        member_source += '.data\n.quad _helper\n'
+                    else:
+                        member_source += '.section __DATA,__mod_init_func,mod_init_funcs\n.p2align 3\n.quad _libfn\n'
+                    member = self.assemble(arch, member_source, 'member.s')
+                    helper = self.assemble(arch, '.text\n.globl _helper\n_helper: ret\n'
+                                           '.section __DATA,__mod_init_func,mod_init_funcs\n.p2align 3\n.quad _helper\n'
+                                           + ('.data\n.quad _libfn\n' if edit == 'cycle' else ''), 'helper.s')
+                    archive = self.root / 'lib.a'
+                    archive.unlink(missing_ok=True)
+                    self.tool('llvm-ar', 'rcs', archive, member, *([helper] if edit in ('member', 'cycle') else []))
+                    original, _ = self.link(arch, [pad, main, archive], cache=True)
+                    dropped = '_helper' if edit == 'member' else '_libfn'
+                    self.assertIn(dropped, original.symbols)
+                    # A body edit retaining its references remains patchable.
+                    self.assemble(arch, main_source + '.quad 1\n', 'main.s')
+                    _, log = self.link(arch, [pad, main, archive], cache=True)
+                    self.assertIn('patch-link:', log)
+                    if edit == 'member':
+                        self.assemble(arch, '.text\n.globl _libfn\n_libfn: ret\n', 'member.s')
+                        self.tool('llvm-ar', 'rcs', archive, member, helper)
+                    else:
+                        replacement = {'remove': '.quad 0\n', 'cycle': '.quad 0\n',
+                                       'define': '.quad _libfn\n.globl _libfn\n_libfn: .quad 0\n',
+                                       'weaken': '.quad _libfn\n.weak_reference _libfn\n'}[edit]
+                        self.assemble(arch, '.data\n.globl _ref\n_ref: ' + replacement, 'main.s')
+                    patched, log = self.link(arch, [pad, main, archive], cache=True)
+                    if edit == 'weaken':
+                        self.assertIn('patch-link:', log)
+                    cold, _ = self.link(arch, [pad, main, archive])
+                    reference, _ = self.link(arch, [pad, main, archive], reference=True)
+                    for mode, image in (('cold', cold), ('reference', reference), ('patched', patched)):
+                        self.assertEqual(any(value[3] & 0xff in (9, 22) for value in image.sections.values()), edit == 'weaken', mode)
+                        if edit not in ('define', 'weaken'):
+                            self.assertNotIn(dropped, image.symbols)
+                        if edit == 'define':
+                            self.assertEqual(image.read(image.symbols['_libfn']), 0)
+
+    def test_redundant_archive_demands_remain_patchable(self):
+        for arch in ('arm64', 'x86_64'):
+            for root in ('loose', 'weak', 'transitive', 'command', 'cycle'):
+                with self.subTest(arch=arch, root=root):
+                    import shutil
+                    shutil.rmtree(self.root / 'cache', ignore_errors=True)
+                    pad = self.assemble(arch, '.text\n.globl _pad\n_pad: .space 65536\n')
+                    main = self.assemble(arch, '.data\n.globl _ref\n_ref: .quad _libfn\n', 'main.s')
+                    other = self.assemble(arch, '.data\n.quad ' + ('_bridge' if root in ('transitive', 'cycle') else '_libfn') + '\n'
+                                          + ('.weak_reference _libfn\n' if root == 'weak' else ''), 'other.s')
+                    member = self.assemble(arch, '.text\n.globl _libfn\n_libfn: ret\n'
+                                           '.section __DATA,__mod_init_func,mod_init_funcs\n.p2align 3\n.quad _libfn\n'
+                                           + ('.data\n.quad _bridge\n' if root == 'cycle' else ''), 'member.s')
+                    bridge = self.assemble(arch, '.text\n.globl _bridge\n_bridge: ret\n.data\n.quad _libfn\n', 'bridge.s')
+                    archive = self.root / 'retained.a'
+                    archive.unlink(missing_ok=True)
+                    self.tool('llvm-ar', 'rcs', archive, member, *([bridge] if root in ('transitive', 'cycle') else []))
+                    objects = [pad, main, *([other] if root != 'command' else []), archive]
+                    flags = ['-u', '_libfn'] if root == 'command' else []
+                    self.link(arch, objects, flags, cache=True)
+                    self.assemble(arch, '.data\n.globl _ref\n_ref: .quad 0\n', 'main.s')
+                    patched, log = self.link(arch, objects, flags, cache=True)
+                    self.assertIn('patch-link:', log)
+                    cold, _ = self.link(arch, objects, flags)
+                    reference, _ = self.link(arch, objects, flags, reference=True)
+                    for image in (patched, cold, reference):
+                        self.assertIn('_libfn', image.symbols)
+                        self.assertTrue(any(s[3] & 0xff in (9, 22) for s in image.sections.values()))
+
+    def test_all_changed_roots_cannot_certify_each_other(self):
+        for arch in ('arm64', 'x86_64'):
+            with self.subTest(arch=arch):
+                import shutil
+                shutil.rmtree(self.root / 'cache', ignore_errors=True)
+                pad = self.assemble(arch, '.text\n.globl _pad\n_pad: .space 65536\n')
+                mains = [self.assemble(arch, '.data\n.quad _libfn\n', f'root-{i}.s') for i in range(2)]
+                member = self.assemble(arch, '.text\n.globl _libfn\n_libfn: ret\n'
+                                       '.section __DATA,__mod_init_func,mod_init_funcs\n.p2align 3\n.quad _libfn\n')
+                archive = self.root / 'roots.a'
+                archive.unlink(missing_ok=True)
+                self.tool('llvm-ar', 'rcs', archive, member)
+                self.link(arch, [pad, *mains, archive], cache=True)
+                for i in range(2):
+                    self.assemble(arch, '.data\n.quad 0\n', f'root-{i}.s')
+                patched, _ = self.link(arch, [pad, *mains, archive], cache=True)
+                cold, _ = self.link(arch, [pad, *mains, archive])
+                for image in (patched, cold):
+                    self.assertNotIn('_libfn', image.symbols)
+                    self.assertFalse(any(s[3] & 0xff in (9, 22) for s in image.sections.values()))
+
+    def test_competing_archive_provider_requires_replanning(self):
+        for arch in ('arm64', 'x86_64'):
+            with self.subTest(arch=arch):
+                import shutil
+                shutil.rmtree(self.root / 'cache', ignore_errors=True)
+                pad = self.assemble(arch, '.text\n.globl _pad\n_pad: .space 65536\n')
+                main = self.assemble(arch, '.data\n.quad _libfn\n', 'main.s')
+                earlier = self.assemble(arch, '.text\n.globl _alternate\n_alternate: ret\n', 'earlier.s')
+                selected = self.assemble(arch, '.text\n.globl _libfn, _alternate\n_libfn: ret\n_alternate: ret\n'
+                                         '.section __DATA,__mod_init_func,mod_init_funcs\n.p2align 3\n.quad _libfn\n', 'selected.s')
+                archive = self.root / 'competing.a'
+                archive.unlink(missing_ok=True)
+                self.tool('llvm-ar', 'rcs', archive, earlier, selected)
+                objects = [pad, main, archive]
+                flags = ['-u', '_alternate']
+                original, _ = self.link(arch, objects, flags, cache=True)
+                self.assertIn('_libfn', original.symbols)
+                self.assemble(arch, '.data\n.quad 0\n', 'main.s')
+                patched, _ = self.link(arch, objects, flags, cache=True)
+                cold, _ = self.link(arch, objects, flags)
+                reference, _ = self.link(arch, objects, flags, reference=True)
+                for image in (patched, cold, reference):
+                    self.assertIn('_alternate', image.symbols)
+                    self.assertNotIn('_libfn', image.symbols)
+                    self.assertFalse(any(s[3] & 0xff in (9, 22) for s in image.sections.values()))
+
+    def test_changed_member_can_drop_a_redundant_transitive_demand(self):
+        for arch in ('arm64', 'x86_64'):
+            with self.subTest(arch=arch):
+                import shutil
+                shutil.rmtree(self.root / 'cache', ignore_errors=True)
+                pad = self.assemble(arch, '.text\n.globl _pad\n_pad: .space 65536\n')
+                main = self.assemble(arch, '.data\n.quad _left, _right\n')
+                def arm(name, refers):
+                    return self.assemble(arch, f'.text\n.globl _{name}\n_{name}: ret\n.data\n.quad ' + ('_helper' if refers else '0') + '\n', name + '.s')
+                left, right = arm('left', True), arm('right', True)
+                helper = self.assemble(arch, '.text\n.globl _helper\n_helper: ret\n'
+                                       '.section __DATA,__mod_init_func,mod_init_funcs\n.p2align 3\n.quad _helper\n')
+                archive = self.root / 'transitive.a'
+                archive.unlink(missing_ok=True)
+                self.tool('llvm-ar', 'rcs', archive, left, right, helper)
+                self.link(arch, [pad, main, archive], cache=True)
+                arm('left', False)
+                self.tool('llvm-ar', 'rcs', archive, left, right, helper)
+                patched, log = self.link(arch, [pad, main, archive], cache=True)
+                self.assertIn('patch-link:', log)
+                cold, _ = self.link(arch, [pad, main, archive])
+                reference, _ = self.link(arch, [pad, main, archive], reference=True)
+                for image in (patched, cold, reference):
+                    self.assertIn('_helper', image.symbols)
+                    self.assertTrue(any(s[3] & 0xff in (9, 22) for s in image.sections.values()))
+
+    def test_legacy_initializer_moves_independently_of_executable_entry(self):
+        for arch in ('arm64', 'x86_64'):
+            with self.subTest(arch=arch):
+                import shutil
+                shutil.rmtree(self.root / 'cache', ignore_errors=True)
+                pad = self.assemble(arch, '.text\n.globl _entry\n_entry: ret\n.space 65536\n.subsections_via_symbols\n')
+                provider = self.root / 'system.tbd'
+                provider.write_text(f'--- !tapi-tbd\ntbd-version: 4\ntargets: [ {arch}-macos ]\ninstall-name: /usr/lib/libSystem.B.dylib\nexports:\n  - targets: [ {arch}-macos ]\n    symbols: [ _unused ]\n...\n')
+                output = self.root / 'executable'
+                entry = None
+                for nops in (0, 512, 0):
+                    init = self.assemble(arch, '.text\n.globl _first\n_first:\n' + 'nop\n' * nops + 'ret\n.subsections_via_symbols\n', 'init.s')
+                    log = self.tool(BALD, '--no-fork', '--threads=1', '--incremental', '--stats', '-arch', arch,
+                                    '-platform_version', 'macos', '11', '11', '-e', '_entry', '-init', '_first',
+                                    '-no_fixup_chains', pad, init, provider, '-o', output, cache=True)
+                    if entry is not None:
+                        self.assertIn('patch-link:', log)
+                    image = Image(output)
+                    self.assertEqual(struct.unpack_from('<Q', image.commands[0x1a], 8)[0], image.symbols['_first'])
+                    if entry is None:
+                        entry = image.symbols['_entry']
+                    self.assertEqual(image.symbols['_entry'], entry)
+                    self.assertEqual(struct.unpack_from('<Q', image.commands[0x80000028], 8)[0] + 0x100000000, entry)
+
     def test_explicit_chains_do_not_enable_offsets_on_older_targets(self):
         for arch in ('arm64', 'x86_64'):
             obj = self.assemble(arch, '.text\n.globl _first\n_first: ret\n')
             image, _ = self.link(arch, [obj], ['-init', '_first', '-fixup_chains'], version='11')
             self.assertNotIn(('__TEXT', '__init_offsets'), image.sections)
-            address, size, _, flags = image.sections['__DATA_CONST', '__init_func']
-            self.assertEqual((size, flags & 0xff), (8, 9))
-            self.assertEqual(image.read(address) & ((1 << 36) - 1), image.symbols['_first'])
+            self.assertEqual(struct.unpack_from('<Q', image.commands[0x1a], 8)[0], image.symbols['_first'])
+            self.assertFalse(any(s[3] & 0xff == 9 for s in image.sections.values()))
 
-    def test_legacy_init_is_first_pointer_and_rebased(self):
+    def test_legacy_init_needs_no_data_page(self):
+        for arch, version in [('arm64', '11'), ('x86_64', '10.14')]:
+            obj = self.assemble(arch, '.text\n.globl _first\n_first: ret\n')
+            ordinary, _ = self.link(arch, [obj], version=version)
+            image, _ = self.link(arch, [obj], ['-init', '_first'], version=version)
+            self.assertEqual(struct.unpack_from('<Q', image.commands[0x1a], 8)[0], image.symbols['_first'])
+            self.assertFalse(any(seg.startswith('__DATA') for seg, _ in image.sections))
+            self.assertEqual(len(image.data), len(ordinary.data))
+            command = self.tool('llvm-objdump', '--macho', '--private-headers', self.root / f'image-{self.serial}.dylib')
+            self.assertIn('LC_ROUTINES_64', command)
+
+    def test_legacy_init_precedes_aligned_source_pointers(self):
         for arch in ('arm64', 'x86_64'):
             obj = self.assemble(arch, '.text\n.globl _first, _second, _third\n_first: ret\n_second: ret\n_third: ret\n'
                                 '.section __DATA_CONST,__aaa,mod_init_funcs\n.p2align 5\n.globl _aligned\n_aligned: .quad _second\n'
@@ -96,16 +308,17 @@ class Backlog(unittest.TestCase):
                 for extra in ([], ['-no_fixup_chains']):
                     with self.subTest(arch=arch, version=version, extra=extra):
                         image, _ = self.link(arch, [obj], ['-init', '_first', *extra], version=version)
-                        # Classic images must use pointer initializers. Newer
-                        # chained images may retain the existing offset form.
+                        # Legacy -init uses dyld's first initializer command.
+                        # Newer chained images retain the offset form.
                         classic = 0x80000022 in image.commands
                         if classic:
                             self.assertNotIn(('__TEXT', '__init_offsets'), image.sections)
                             sections = [(key, value) for key, value in image.sections.items() if value[3] & 0xff == 9]
                             sections.sort(key=lambda item: item[1][0])
+                            self.assertEqual(struct.unpack_from('<Q', image.commands[0x1a], 8)[0], image.symbols['_first'])
                             address = sections[0][1][0]
                             pointers = [image.read(start + offset) for _, (start, size, _, _) in sections for offset in range(0, size, 8)]
-                            self.assertEqual(pointers, [image.symbols['_first'], image.symbols['_second'], image.symbols['_third']])
+                            self.assertEqual(pointers, [image.symbols['_second'], image.symbols['_third']])
                             self.assertEqual(image.symbols['_aligned'] % 32, 0)
                             # LLVM independently decodes the actual rebase stream.
                             path = self.root / f'image-{self.serial}.dylib'

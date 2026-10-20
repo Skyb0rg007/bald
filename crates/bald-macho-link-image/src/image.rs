@@ -66,6 +66,7 @@ pub struct BuiltImage {
     pub common_symbols: Vec<CommonSymbol>,
     pub section_order: Vec<OutputSectionId>,
     pub entry: u64,
+    pub init_routine: Option<u64>,
     pub local_got_rebases: Vec<u64>,
     pub tlvp_rebases: Vec<(u64, u64)>,
     pub tlvp_imports: Vec<(TlvpSlotId, NameId)>,
@@ -163,7 +164,7 @@ pub fn build(request: ImageRequest<'_>) -> Result<BuiltImage> {
         objects,
         out_secs: &out_secs,
     };
-    let init_rebase = write_init(&mut output, init, synthetic.init, base, demangle, &linked)?;
+    let init_routine = write_init(&mut output, init, synthetic.init, base, demangle, &linked)?;
     write_stubs(
         &mut output,
         arch,
@@ -182,7 +183,6 @@ pub fn build(request: ImageRequest<'_>) -> Result<BuiltImage> {
         &addresses.imports,
         &out_secs,
     )?;
-    local_got_rebases.extend(init_rebase);
     write_local_got(
         &mut output,
         synthetic.got,
@@ -213,6 +213,7 @@ pub fn build(request: ImageRequest<'_>) -> Result<BuiltImage> {
         common_symbols: addresses.common_symbols,
         section_order: addresses.section_order,
         entry: addresses.entry,
+        init_routine,
         local_got_rebases,
         tlvp_rebases,
         tlvp_imports,
@@ -258,7 +259,7 @@ fn write_init(
     demangle: bool,
     linked: &LinkView<'_>,
 ) -> Result<Option<u64>> {
-    let (Some(section), Some(name)) = (section, init_name) else {
+    let Some(name) = init_name else {
         return Ok(None);
     };
     let address = match linked
@@ -287,15 +288,13 @@ fn write_init(
             diagnostic_symbol(name.as_bytes(), demangle)
         );
     };
+    let Some(section) = section else {
+        return Ok(Some(address));
+    };
     let section = &linked.out_secs[section.index()];
-    if section.size == 8 {
-        output[section.offset as usize..][..8].copy_from_slice(&address.to_le_bytes());
-        Ok(Some(section.addr))
-    } else {
-        let offset = u32::try_from(address - base).context("initializer offset exceeds u32")?;
-        write32(output, section.offset as usize, offset);
-        Ok(None)
-    }
+    let offset = u32::try_from(address - base).context("initializer offset exceeds u32")?;
+    write32(output, section.offset as usize, offset);
+    Ok(None)
 }
 
 fn write_stubs(

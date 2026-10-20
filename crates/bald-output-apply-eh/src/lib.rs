@@ -17,10 +17,10 @@ use bald_layout_merge_types::{FragMap, OutputSection, OutputSectionId};
 use bald_layout_placement::{MERGE_SEC, Placement};
 use bald_layout_script_types::{EhFrames, Frag};
 use bald_layout_types::Layout;
+use bald_reloc_records::Relocations;
 use bald_reloc_scan::GF_DYNAMIC;
 use bald_resolve_types::Resolution;
 use rayon::prelude::*;
-use std::borrow::Cow;
 
 /// riscv in-place label-difference arithmetic used in `.eh_frame` CFI.
 #[derive(Clone, Copy)]
@@ -359,6 +359,19 @@ fn put64<const BE: bool>(out: &mut [u8], at: usize, value: u64) {
     write64(out, at, if BE { value.swap_bytes() } else { value });
 }
 
+enum SectionRelocations<'a> {
+    Borrowed(&'a Relocations<'a>),
+    Sorted(Vec<Rela>),
+}
+impl SectionRelocations<'_> {
+    fn view(&self) -> Relocations<'_> {
+        match self {
+            Self::Borrowed(rows) => **rows,
+            Self::Sorted(rows) => Relocations::Full(rows),
+        }
+    }
+}
+
 /// Copy and relocate one ascending run of records. `run` begins at output
 /// `.eh_frame` offset `base` and contains every byte of those records.
 /// `BE`: the target is big-endian, and so is every field written here.
@@ -393,7 +406,7 @@ fn write_run<const BE: bool, const CLEAR_GAPS: bool>(
 
     // A section's records are consecutive: sort its relocations (rarely
     // needed) once for all of them.
-    let mut section_relas: Option<(InputSectionId, Cow<'_, [Rela]>)> = None;
+    let mut section_relas: Option<(InputSectionId, SectionRelocations<'_>)> = None;
     for frag in frags {
         let obj = &files[frag.section.file().index()];
         if section_relas
@@ -402,15 +415,15 @@ fn write_run<const BE: bool, const CLEAR_GAPS: bool>(
         {
             let shndx = frag.section.section().index();
             let relas = if layout.eh.unsorted.binary_search(&frag.section).is_ok() {
-                Cow::Owned(bald_eh_frame::sorted_relas(obj, shndx)?)
+                SectionRelocations::Sorted(bald_eh_frame::sorted_relas(obj, shndx)?)
             } else {
-                Cow::Borrowed(obj.relas_for(shndx)?)
+                SectionRelocations::Borrowed(obj.relas_for(shndx)?)
             };
             section_relas = Some((frag.section, relas));
         }
         let relas = section_relas
             .as_ref()
-            .map_or(&[][..], |(_, relas)| &relas[..]);
+            .map_or_else(Relocations::default, |(_, relas)| relas.view());
         let bytes = bald_eh_frame::frag_bytes(files, frag)?;
         let dst_off = (frag.out_off as usize)
             .checked_sub(base)
@@ -425,7 +438,7 @@ fn write_run<const BE: bool, const CLEAR_GAPS: bool>(
         let out = &mut *run;
 
         let values = &layout.values[frag.section.file().index()];
-        for rela in bald_eh_frame::relas_for_frag(relas, frag) {
+        for rela in bald_eh_frame::relas_for_frag(&relas, frag) {
             // A relocatable link neutralizes references from discarded
             // COMDAT copies with type zero, NONE on every supported ELF
             // architecture; skip it before classification and symbol indexing.
@@ -466,7 +479,7 @@ fn write_run<const BE: bool, const CLEAR_GAPS: bool>(
             }
             let (s, a) = layout.section_target(obj, frag.section.file(), si, s, rela.r_addend)?;
             let p = frag_addr.wrapping_add(rel as u64);
-            let relocation_error = || range_error(layout.arch, obj, rela, si);
+            let relocation_error = || range_error(layout.arch, obj, &rela, si);
             let checked_signed32 = |value| signed32(value).ok_or_else(relocation_error);
             let checked_unsigned32 = |value| unsigned32(value).ok_or_else(relocation_error);
             let absolute = s.wrapping_add_signed(a);
@@ -545,7 +558,7 @@ fn write_run<const BE: bool, const CLEAR_GAPS: bool>(
             // x86 basic-block relaxation removes only a tail jump. Its FDE
             // range is a constant (unlike RISC-V label-difference relocations).
             if layout.arch == Arch::X86_64 && !layout.deletions.is_empty() {
-                for rela in bald_eh_frame::relas_for_frag(relas, frag) {
+                for rela in bald_eh_frame::relas_for_frag(&relas, frag) {
                     if rela.r_offset != u64::from(frag.in_off) + 8 {
                         continue;
                     }

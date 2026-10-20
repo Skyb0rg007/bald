@@ -424,7 +424,8 @@ fn pie_file_relocations(
         let section_index = site.section().index();
         let placement = &layout.placements[file_index][section_index];
         let output_section = &layout.outsecs[placement.out_sec.output_index()];
-        let relocation = &object.relas_for(section_index)?[site.relocation().index()];
+        let relas = object.relas_for(section_index)?;
+        let relocation = &relas.at(site.relocation().index());
         let name = &output_section.name;
         let r_offset = layout.deletions.remap(
             InputSectionId::new(FileId::from_usize_unchecked(file_index), site.section()),
@@ -627,7 +628,8 @@ fn non_pie_file_symbolic(
         let section_index = site.section().index();
         let placement = &layout.placements[file_index][section_index];
         let output_section = &layout.outsecs[placement.out_sec.output_index()];
-        let relocation = &object.relas_for(section_index)?[site.relocation().index()];
+        let relas = object.relas_for(section_index)?;
+        let relocation = &relas.at(site.relocation().index());
         let target = InputSymbolId::new(
             FileId::from_usize_unchecked(file_index),
             SymbolId::from_u32(relocation.sym()),

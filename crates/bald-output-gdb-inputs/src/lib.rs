@@ -15,6 +15,7 @@ use bald_layout_bin_names::{
     DebugOutput, SectionDisposition, decompressed_debug_suffix, is_gnu_pubnames_section,
     name_irrelevant_type, section_disposition,
 };
+use bald_reloc_records::Relocations;
 use rayon::prelude::*;
 
 /// One complete unit, including its length field, and the relocated offset of
@@ -126,7 +127,7 @@ fn file_units<'link>(
 fn section_units<'link>(
     obj: &ObjectFile<'link>,
     bytes: &'link [u8],
-    relas: &[Rela],
+    relas: &Relocations<'_>,
     values: &[SymbolValue],
     arch: Arch,
     out: &mut Vec<PubUnit<'link>>,
@@ -161,7 +162,7 @@ fn section_units<'link>(
         let field = start + header + 2;
         let raw = word(field, width)?;
         let unit_offset = match find(relas, sorted, field as u64) {
-            Some(rela) => relocated(obj, rela, values, arch, width)?,
+            Some(rela) => relocated(obj, &rela, values, arch, width)?,
             None => raw,
         };
         out.push(PubUnit {
@@ -173,7 +174,7 @@ fn section_units<'link>(
     Ok(())
 }
 
-fn find(relas: &[Rela], sorted: bool, offset: u64) -> Option<&Rela> {
+fn find(relas: &Relocations<'_>, sorted: bool, offset: u64) -> Option<Rela> {
     if sorted {
         let first = relas.partition_point(|rela| rela.r_offset < offset);
         relas.get(first).filter(|rela| rela.r_offset == offset)

@@ -194,7 +194,7 @@ pub fn apply_section<'link>(
     let file = job.section.file();
     let shndx = job.section.section().index();
     let relas = obj.relas_scratch(shndx)?;
-    let relas = &*relas;
+    let relas = &relas.view();
     let values = &layout.values[file.index()];
     let symbol_flags = &layout.symbol_flags[file.index()];
     let s = Section {
@@ -208,6 +208,7 @@ pub fn apply_section<'link>(
     let got = layout.got_base;
 
     for rela in relas.iter().rev() {
+        let rela = &rela;
         let word = rela.rtype();
         let rtype = r_type(word);
         if rtype == R_SPARC_NONE {

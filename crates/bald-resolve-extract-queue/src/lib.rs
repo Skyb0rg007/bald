@@ -32,6 +32,7 @@ pub struct QueueEntry<'table> {
     pub local: bool,
     /// An explicit -u reference, read before any inputs by LLD.
     pub early: bool,
+    pub blocked: bool,
 }
 
 impl<'table> QueueEntry<'table> {
@@ -49,6 +50,7 @@ impl<'table> QueueEntry<'table> {
             in_group: false,
             local: false,
             early: false,
+            blocked: false,
         }
     }
 
@@ -63,6 +65,7 @@ impl<'table> QueueEntry<'table> {
             in_group: false,
             local: false,
             early: false,
+            blocked: false,
         }
     }
 
@@ -74,6 +77,7 @@ impl<'table> QueueEntry<'table> {
         Self {
             after_provider,
             in_group: after_provider && !lazy.order().backward(member.index(), file),
+            blocked: lazy.order().blocks(member.index(), file),
             ..Self::picked(entry, member)
         }
     }
@@ -95,6 +99,6 @@ impl<'table> QueueEntry<'table> {
         } else {
             self.entry.state_and_members().0
         };
-        self.after_provider && state != NO_DEF
+        self.blocked || (self.after_provider && state != NO_DEF)
     }
 }

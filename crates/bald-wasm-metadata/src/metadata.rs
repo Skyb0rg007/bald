@@ -102,9 +102,7 @@ pub fn display_name(symbol: &str, demangle: bool) -> Cow<'_, str> {
     };
     if demangle
         && mangled(mangled_name)
-        && let Some(name) = cpp_demangle::Symbol::new(mangled_name)
-            .ok()
-            .and_then(|s| s.demangle().ok())
+        && let Some(name) = bald_itanium_demangle::demangle_llvm(mangled_name.as_bytes())
     {
         return Cow::Owned(format!("{prefix}{name}"));
     }
@@ -122,27 +120,8 @@ fn stub_prefix(symbol: &str) -> (&str, &str) {
     ("", symbol)
 }
 
-fn append_display_name(output: &mut Vec<u8>, symbol: &str, demangle: bool, scratch: &mut String) {
-    scratch.clear();
-    let (prefix, mangled_name) = if demangle {
-        stub_prefix(symbol)
-    } else {
-        ("", symbol)
-    };
-    scratch.push_str(prefix);
-    if demangle
-        && mangled(mangled_name)
-        && let Ok(parsed) = cpp_demangle::Symbol::new(mangled_name)
-        && parsed
-            .structured_demangle(scratch, &Default::default())
-            .is_ok()
-    {
-        name(output, scratch);
-    } else {
-        // Rendering can fail after writing a prefix: use the original symbol,
-        // just as display_name does, and clear scratch before the next name.
-        name(output, symbol);
-    }
+fn append_display_name(output: &mut Vec<u8>, symbol: &str, demangle: bool) {
+    name(output, &display_name(symbol, demangle));
 }
 
 // A literal subsection has a known encoded size. Count it before writing so
@@ -194,7 +173,7 @@ pub fn names<S: AsRef<str> + Sync>(
         return names_fresh(output, opts, maps, literal, pool);
     };
     let mut key = bald_relink_reuse::Key::default();
-    key.bytes(b"wasm-names-v2");
+    key.bytes(b"wasm-names-v3");
     key.word(u64::from(opts.keep_metadata("name")));
     key.word(u64::from(opts.demangle));
     key.bytes(module_name(opts).as_bytes());
@@ -288,14 +267,12 @@ fn names_fresh<S: AsRef<str> + Sync>(
                     .par_chunks(64)
                     .map(|chunk| {
                         let mut encoded = Vec::new();
-                        let mut scratch = String::new();
                         for &(index, symbol) in chunk {
                             uint(&mut encoded, index);
                             append_display_name(
                                 &mut encoded,
                                 symbol.as_ref(),
                                 !literal.contains(&(*kind, index)),
-                                &mut scratch,
                             );
                         }
                         encoded
@@ -314,14 +291,12 @@ fn names_fresh<S: AsRef<str> + Sync>(
             }
             continue;
         }
-        let mut scratch = String::new();
         for (index, symbol) in named() {
             uint(&mut entries, index);
             append_display_name(
                 &mut entries,
                 symbol.as_ref(),
                 opts.demangle && matches!(kind, 1 | 7) && !literal.contains(&(*kind, index)),
-                &mut scratch,
             );
         }
         body.push(*kind);
@@ -376,7 +351,7 @@ mod tests {
     }
 
     #[test]
-    fn scratch_rendering_matches_owned_names() {
+    fn encoded_names_match_display_names() {
         let symbols = [
             "plain",
             "",
@@ -388,12 +363,11 @@ mod tests {
             "_ZN5space3fooEibc",
             "_ZNSt3__112basic_stringIcNS_11char_traitsIcEENS_9allocatorIcEEE6appendEPKc",
         ];
-        let mut scratch = String::from("discard this previous result");
         let mut actual = Vec::new();
         let mut expected = Vec::new();
         for demangle in [true, false, true] {
             for symbol in symbols {
-                append_display_name(&mut actual, symbol, demangle, &mut scratch);
+                append_display_name(&mut actual, symbol, demangle);
                 name(&mut expected, &display_name(symbol, demangle));
                 assert_eq!(actual, expected);
             }

@@ -79,7 +79,7 @@ pub fn apply_section<'link>(
     let file = job.section.file();
     let shndx = job.section.section().index();
     let relas = obj.relas_scratch(shndx)?;
-    let relas = &*relas;
+    let relas = &relas.view();
     let values = &layout.values[file.index()];
     let symbol_flags = &layout.symbol_flags[file.index()];
     let alloc = obj.sections[shndx].sh_flags & SHF_ALLOC != 0;
@@ -122,6 +122,7 @@ pub fn apply_section<'link>(
     };
     let mut weak_cache = u64::MAX;
     for rela in relas {
+        let rela = &rela;
         let rtype = rela.rtype();
         if matches!(
             rtype,

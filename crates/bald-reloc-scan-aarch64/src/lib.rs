@@ -28,6 +28,7 @@ use bald_elf_types::{
 use bald_input_types::{FileId, ObjectFile, SymbolId};
 use bald_layout_placement::Placement;
 use bald_layout_types::{GotEntry, GotTarget, ImportKind};
+use bald_reloc_records::Relocations;
 use bald_reloc_scan::{
     GF_BASE_REL, GF_DYNAMIC, GF_IFUNC, GF_INTERPOSABLE, GF_RELAXABLE, ScanInputs, ScanResult,
     absolute_global, pic_error, symbol_name, target_is_absolute,
@@ -100,7 +101,7 @@ impl RelocScan for Aarch64<'_> {
     type Section<'a> = bool;
 
     #[inline(always)]
-    fn section(&self, cx: &FileCx<'_>, shndx: usize, _: &[Rela]) -> Result<bool> {
+    fn section(&self, cx: &FileCx<'_>, shndx: usize, _: &Relocations<'_>) -> Result<bool> {
         Ok(cx.obj.sections[shndx].sh_flags & SHF_WRITE != 0)
     }
 

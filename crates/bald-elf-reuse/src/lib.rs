@@ -3,6 +3,7 @@ use bald_elf_types::{Arch, SHF_ALLOC};
 use bald_input_types::FileRef;
 use bald_output_apply_types::{Job, RelocationLayout};
 use bald_relink_reuse::{Key, Session};
+use bald_reloc_records::Relocations;
 use bald_resolve_types::Resolution;
 use std::sync::Arc;
 mod branches;
@@ -68,7 +69,14 @@ impl Reuse {
         key.bytes(object.section_name(header));
         key.bytes(&layout.outsecs[placement.out_sec.output_index()].name);
         let relas = object.relas_for(section).ok()?;
-        key.bytes(bytemuck::cast_slice(relas));
+        match *relas {
+            Relocations::Full(rows) => key.bytes(bytemuck::cast_slice(rows)),
+            Relocations::Compact(_) => {
+                // The cache proof still hashes the original full ELF records.
+                let rows = relas.to_vec();
+                key.bytes(bytemuck::cast_slice(&rows));
+            }
+        }
         if relas.is_empty() {
             return Some(key.finish());
         }

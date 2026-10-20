@@ -2,16 +2,16 @@
 //! A fingerprint is only a necessary condition for equality: all relocation
 //! fields are ignored, including their surviving instruction bits. Collisions
 //! keep extra candidates; they never decide that two sections may fold.
-use bald_elf_abi::Rela;
 use bald_elf_types::Arch;
 use bald_input_types::{FileId, FileRef, InputSectionId, SectionId};
+use bald_reloc_records::Relocations;
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHasher};
 use std::hash::Hasher;
 
 const SHARDS: usize = 256;
 
-fn fingerprint(arch: Arch, bytes: &[u8], relas: &[Rela]) -> u64 {
+fn fingerprint(arch: Arch, bytes: &[u8], relas: &Relocations<'_>) -> u64 {
     let mut hash = FxHasher::default();
     hash.write_usize(bytes.len());
     let mut position = 0usize;
@@ -134,6 +134,7 @@ mod tests {
     use super::{fingerprint, repeated};
     use bald_elf_abi::Rela;
     use bald_elf_types::{Arch, R_AARCH64_CALL26};
+    use bald_reloc_records::Relocations;
 
     #[test]
     fn collisions_and_unpriced_sections_survive_every_partition() {
@@ -173,17 +174,17 @@ mod tests {
             ..a
         };
         assert_eq!(
-            fingerprint(Arch::Aarch64, &left, &[a]),
-            fingerprint(Arch::Aarch64, &right, &[b])
+            fingerprint(Arch::Aarch64, &left, &Relocations::Full(&[a])),
+            fingerprint(Arch::Aarch64, &right, &Relocations::Full(&[b]))
         );
         right[32] = 1;
         assert_ne!(
-            fingerprint(Arch::Aarch64, &left, &[a]),
-            fingerprint(Arch::Aarch64, &right, &[b])
+            fingerprint(Arch::Aarch64, &left, &Relocations::Full(&[a])),
+            fingerprint(Arch::Aarch64, &right, &Relocations::Full(&[b]))
         );
         assert_ne!(
-            fingerprint(Arch::Aarch64, &left, &[a]),
-            fingerprint(Arch::Aarch64, &left[..63], &[a])
+            fingerprint(Arch::Aarch64, &left, &Relocations::Full(&[a])),
+            fingerprint(Arch::Aarch64, &left[..63], &Relocations::Full(&[a]))
         );
     }
 }

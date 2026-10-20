@@ -40,7 +40,11 @@ fn emit_flags_round_trip() {
         identifier: "m".into(),
         symbols: &symbols,
     }];
-    for flags in [bald_lto_request::EMIT_LLVM, bald_lto_request::EMIT_ASM] {
+    for flags in [
+        bald_lto_request::EMIT_LLVM,
+        bald_lto_request::EMIT_ASM,
+        bald_lto_request::FORCE_MULTIPLE,
+    ] {
         let config = Config {
             flags,
             partitions: 1,
@@ -51,7 +55,7 @@ fn emit_flags_round_trip() {
         assert_eq!(decoded.settings[0], flags);
     }
     let config = Config {
-        flags: 2048,
+        flags: 4096,
         partitions: 1,
         ..Default::default()
     };

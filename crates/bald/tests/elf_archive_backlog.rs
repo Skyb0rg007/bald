@@ -183,3 +183,239 @@ fn an_unneeded_dso_does_not_shadow_an_archive_definition() {
         assert!(sym_addr_opt(&image, "marker").is_some());
     }
 }
+
+#[test]
+fn common_group_upgrades_require_new_undefined_names_and_a_fresh_map_walk() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    let main = t.obj(
+        "gm.s",
+        ".text\n.globl _start\n_start: call x; call y\n",
+        &[],
+    );
+    let weak = t.obj("gw.s", ".text\n.globl x\nx: ret\n.weak s4\ns4: ret\n", &[]);
+    let data = t.obj(
+        "gd.s",
+        ".data\n.globl s4\n.type s4,@object\ns4: .quad 7\n.globl gd_m\n.set gd_m,23\n",
+        &[],
+    );
+    let z = t.obj("gz.s", ".text\n.globl z\nz: ret\n", &[]);
+    for new_undefined in [false, true] {
+        for data_first in [false, true] {
+            let common = t.obj(
+                "gc.s",
+                &format!(
+                    ".text\n.globl y\ny: {}\n.comm s4,8,8\n",
+                    if new_undefined { "call z; ret" } else { "ret" }
+                ),
+                &[],
+            );
+            let first = t.path("libfirst.a");
+            let second = t.path("libsecond.a");
+            let _ = std::fs::remove_file(&first);
+            let _ = std::fs::remove_file(&second);
+            let mut ar = Command::new("ar");
+            ar.arg("rcs").arg(&first);
+            if data_first {
+                ar.arg(&data).arg(&weak);
+            } else {
+                ar.arg(&weak).arg(&data);
+            }
+            output_ok(&mut ar, "ar first");
+            output_ok(
+                Command::new("ar")
+                    .arg("rcs")
+                    .arg(&second)
+                    .arg(&common)
+                    .arg(&z),
+                "ar second",
+            );
+            let image = t.path("group.out");
+            output_ok(
+                Command::new(bald_executable())
+                    .env("BALD_CACHE", "off")
+                    .arg("--no-fork")
+                    .arg(&main)
+                    .arg("--start-group")
+                    .arg(&first)
+                    .arg(&second)
+                    .arg("--end-group")
+                    .arg("-o")
+                    .arg(&image),
+                "group link",
+            );
+            assert_eq!(
+                sym_addr_opt(&image, "gd_m").is_some(),
+                new_undefined,
+                "new={new_undefined} data_first={data_first}"
+            );
+        }
+    }
+}
+
+#[test]
+fn gnu_common_binds_only_strong_initialized_shared_data() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    let main = t.obj("dso-common.s", ".text\n.globl _start\n_start: mov common(%rip),%edi; mov $60,%eax; syscall\n.comm common,8,8\n", &[]);
+    for kind in ["strong", "weak", "bss", "function"] {
+        let body = match kind {
+            "bss" => ".bss\ncommon: .zero 8",
+            "function" => ".text\n.type common,@function\ncommon: ret",
+            _ => ".data\n.type common,@object\ncommon: .quad 19",
+        };
+        let provider = t.obj(
+            "dso-common-provider.s",
+            &format!(
+                ".globl common\n.size common,8\n{}\n{body}\n",
+                if kind == "weak" { ".weak common" } else { "" }
+            ),
+            &[],
+        );
+        let shared = t.path("libcommon.so");
+        output_ok(
+            Command::new("ld")
+                .arg("-shared")
+                .arg(&provider)
+                .arg("-o")
+                .arg(&shared),
+            "ld shared",
+        );
+        for as_needed in [false, true] {
+            for before in [false, true] {
+                let image = t.path("dso-common.out");
+                let mut cmd = Command::new(bald_executable());
+                cmd.env("BALD_CACHE", "off").args([
+                    "--no-fork",
+                    "-dynamic-linker",
+                    "/lib64/ld-linux-x86-64.so.2",
+                ]);
+                if as_needed {
+                    cmd.arg("--as-needed");
+                }
+                if before {
+                    cmd.arg(&shared).arg(&main);
+                } else {
+                    cmd.arg(&main).arg(&shared);
+                }
+                output_ok(cmd.arg("-o").arg(&image), "COMMON DSO link");
+                let expected = if kind == "strong" && (!as_needed || !before) {
+                    19
+                } else {
+                    0
+                };
+                assert_eq!(
+                    Command::new(&image).status().unwrap().code(),
+                    Some(expected),
+                    "{kind} as_needed={as_needed} before={before}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn permitted_unresolved_references_do_not_extract_backward_in_gnu_mode() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    let main = t.obj(
+        "backward-main.s",
+        ".text\n.globl _start\n_start: call helper\n",
+        &[],
+    );
+    let provider = t.obj(
+        "backward-provider.s",
+        ".text\n.globl helper\nhelper: ret\n.globl marker\n.set marker,23\n",
+        &[],
+    );
+    let archive = t.path("libbackward.a");
+    output_ok(
+        Command::new("ar").arg("rcs").arg(&archive).arg(&provider),
+        "ar",
+    );
+    for flags in [
+        vec!["-shared"],
+        vec!["--unresolved-symbols=ignore-all"],
+        vec!["--warn-unresolved-symbols"],
+        vec!["--noinhibit-exec"],
+    ] {
+        let image = t.path("backward.out");
+        output_ok(
+            Command::new(bald_executable())
+                .env("BALD_CACHE", "off")
+                .arg("--no-fork")
+                .args(&flags)
+                .arg(&archive)
+                .arg(&main)
+                .arg("-o")
+                .arg(&image),
+            "backward link",
+        );
+        assert!(sym_addr_opt(&image, "marker").is_none(), "{flags:?}");
+    }
+}
+
+#[test]
+fn copying_needed_entries_requires_a_kept_parent() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    let child = t.obj("child.s", ".text\n.globl bfun\nbfun: ret\n", &[]);
+    let parent = t.obj("parent.s", ".text\n.globl afun\nafun: ret\n", &[]);
+    let child_so = t.path("libchild.so");
+    let parent_so = t.path("libparent.so");
+    output_ok(
+        Command::new("ld")
+            .args(["-shared", "-soname", "libchild.so"])
+            .arg(&child)
+            .arg("-o")
+            .arg(&child_so),
+        "child DSO",
+    );
+    output_ok(
+        Command::new("ld")
+            .arg("-shared")
+            .arg(&parent)
+            .arg(&child_so)
+            .arg("-o")
+            .arg(&parent_so),
+        "parent DSO",
+    );
+    for keep in [false, true] {
+        let main = t.obj(
+            "copy-main.s",
+            &format!(
+                ".text\n.globl _start\n_start: call bfun; {} ret\n",
+                if keep { "call afun;" } else { "" }
+            ),
+            &[],
+        );
+        let result = Command::new(bald_executable())
+            .env("BALD_CACHE", "off")
+            .arg("--no-fork")
+            .arg(&main)
+            .args(["--as-needed", "--copy-dt-needed-entries", "-rpath-link"])
+            .arg(t.path(""))
+            .arg(&parent_so)
+            .arg("-o")
+            .arg(t.path("copy.out"))
+            .output()
+            .unwrap();
+        assert_eq!(
+            result.status.success(),
+            keep,
+            "keep={keep}: {}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        if !keep {
+            assert!(String::from_utf8_lossy(&result.stderr).contains("bfun"));
+        }
+    }
+}

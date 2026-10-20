@@ -102,6 +102,7 @@ struct ExpansionPath<'link> {
     /// that is the output. It reads an input that is a script only later,
     /// so that script's entries are not checked.
     checks_entries: bool,
+    script_applied: bool,
 }
 
 struct ExpansionContext<'work, 'link> {
@@ -168,6 +169,7 @@ fn expand_inputs_mode<'arg: 'link, 'link>(
             rank,
             grouped: input.group != 0,
             checks_entries: !input.direct,
+            script_applied: input.script_applied,
         })
     };
 
@@ -795,7 +797,11 @@ fn expand_input_script<'link>(
     else {
         bail!("{path}: unrecognized file type");
     };
-    let mut scripts = vec![bald_input_script::directives(path, &mut script)?];
+    let mut scripts = if input.script_applied {
+        Vec::new()
+    } else {
+        vec![bald_input_script::directives(path, &mut script)?]
+    };
     let mut units = Vec::new();
     let mut object_bytes = 0u64;
     // SEARCH_DIR adds to the end of the path, for this script's libraries
@@ -873,6 +879,7 @@ fn expand_input_script<'link>(
                 rank: at,
                 grouped: grouped || entry.group != 0,
                 checks_entries: false,
+                script_applied: false,
             },
             context,
             depth + 1,

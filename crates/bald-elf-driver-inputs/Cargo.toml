@@ -4,6 +4,8 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-input-libsearch = { path = "../bald-input-libsearch" }
+bald-input-rank = { path = "../bald-input-rank" }
 bald-args-elf = { path = "../bald-args-elf" }
 bald-error = { path = "../bald-error" }
 bald-parallel-write = { path = "../bald-parallel-write" }

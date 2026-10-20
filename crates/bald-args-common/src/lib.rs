@@ -18,6 +18,8 @@ pub struct Input<'arg> {
     pub kind: InputKind<'arg>,
     /// True only for a plain positional file token from the command line.
     pub direct: bool,
+    /// A -T script whose directives were already applied during argument parsing.
+    pub script_applied: bool,
     pub as_needed: bool,
     /// Under `--copy-dt-needed-entries` (`--add-needed`).
     pub copy_needed: bool,
@@ -100,6 +102,7 @@ pub struct CommonArgs<'arg> {
     /// `-o` as named: what reports call the output (a dependency file's
     /// target, a plugin's output name), wherever it is written.
     pub output_name: PathBuf,
+    pub output_explicit: bool,
     pub entry: String,
     /// Whether `-e` named the entry, rather than the format's default.
     pub entry_explicit: bool,

@@ -3,8 +3,8 @@
 # Update these pins deliberately; benchmark runs must not follow a moving HEAD.
 set -eu
 REF=${BALD_REFERENCE:-/home/user/reference}
-MOLD_REV=c522789231c9de8afb35722bf8c859341f1fcef6
-WILD_REV=0e9e7bf269cd20aa89468f04ff92782150825ab6
+MOLD_REV=605749d515fb4c856fc62d16e246476325470f56
+WILD_REV=37e8911ffb9eb048c0ed8ea83c64f3c2340dd31b
 # ripgrep is a workload, not a linker: the W10 and rust-release links.
 RIPGREP_REV=af60c2de9d85e7f3d81c78601669468cf02dabab  # 15.1.0
 

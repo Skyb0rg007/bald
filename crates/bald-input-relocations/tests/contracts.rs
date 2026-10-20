@@ -144,3 +144,31 @@ fn ordinary_rela_and_deferred_crel_keep_their_records() {
         }
     }
 }
+
+#[test]
+fn aligned_native_rela_remains_borrowed_without_compact_conversion() {
+    let rows = [Rela {
+        r_offset: 0,
+        r_info: 0,
+        r_addend: i64::MIN,
+    }];
+    let bytes = bytemuck::cast_slice(&rows);
+    let mut sections = headers(SHT_RELA, true);
+    sections[3].sh_size = bytes.len() as u64;
+    let storage = LinkStorage::new();
+    let parsed = parse(
+        &storage,
+        "borrow.o",
+        bytes,
+        &sections,
+        (1, Some(&sections[2])),
+        true,
+    )
+    .unwrap();
+    match *parsed.relas.get(1) {
+        bald_reloc_records::Relocations::Full(actual) => {
+            assert!(std::ptr::eq(actual.as_ptr(), rows.as_ptr()))
+        }
+        bald_reloc_records::Relocations::Compact(_) => panic!("native RELA must remain borrowed"),
+    }
+}

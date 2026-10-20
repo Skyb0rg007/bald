@@ -32,6 +32,7 @@ use bald_elf_types::{SHN_ABS, STT_GNU_IFUNC};
 use bald_input_types::{FileId, FileRef, ObjectFile};
 use bald_layout_placement::Placement;
 use bald_layout_types::{GlobalSet, GotEntry, ImportKind};
+use bald_reloc_records::Relocations;
 use bald_reloc_scan::{GF_INTERPOSABLE, ScanInputs, ScanResult};
 use bald_reloc_scan_loop::demands::Demands;
 use bald_reloc_scan_loop::{EhField, FileCx, RelocScan, Site, scan_eh_frame, scan_file};
@@ -92,10 +93,10 @@ fn inert(rtype: u32) -> bool {
 /// Is `relas[i]` blessed by the assembler as relaxable — followed by an
 /// `R_LARCH_RELAX` at the same offset?
 #[inline]
-pub fn relaxable(relas: &[Rela], i: usize) -> bool {
+pub fn relaxable(relas: &Relocations<'_>, i: usize) -> bool {
     relas
         .get(i + 1)
-        .is_some_and(|r| r.rtype() == R_LARCH_RELAX && r.r_offset == relas[i].r_offset)
+        .is_some_and(|r| r.rtype() == R_LARCH_RELAX && r.r_offset == relas.at(i).r_offset)
 }
 
 fn read32(bytes: &[u8], off: u64) -> Option<u32> {
@@ -110,7 +111,7 @@ fn read32(bytes: &[u8], off: u64) -> Option<u32> {
 /// writes the register the high half set.
 #[inline]
 fn relaxable_pair(
-    relas: &[Rela],
+    relas: &Relocations<'_>,
     i: usize,
     bytes: &[u8],
     lo_type: u32,
@@ -121,13 +122,15 @@ fn relaxable_pair(
     };
     if !relaxable(relas, i)
         || lo.rtype() != lo_type
-        || lo.r_offset != relas[i].r_offset + 4
+        || lo.r_offset != relas.at(i).r_offset + 4
         || !relaxable(relas, i + 2)
     {
         return false;
     }
-    let (Some(hi), Some(insn)) = (read32(bytes, relas[i].r_offset), read32(bytes, lo.r_offset))
-    else {
+    let (Some(hi), Some(insn)) = (
+        read32(bytes, relas.at(i).r_offset),
+        read32(bytes, lo.r_offset),
+    ) else {
         return false;
     };
     is_lo(insn) && rd(hi) == rd(insn) && rd(insn) == rj(insn)
@@ -135,13 +138,13 @@ fn relaxable_pair(
 
 /// The `pcalau12i` + `ld.d` GOT load at `relas[i]` that mold rewrites when
 /// the symbol's address is a link-time constant.
-pub fn relaxable_got_load(relas: &[Rela], i: usize, bytes: &[u8]) -> bool {
+pub fn relaxable_got_load(relas: &Relocations<'_>, i: usize, bytes: &[u8]) -> bool {
     relaxable_pair(relas, i, bytes, R_LARCH_GOT_PC_LO12, is_ld_d)
 }
 
 /// The `pcalau12i` + `addi.d` address computation at `relas[i]` that a
 /// `pcaddi` can replace.
-pub fn relaxable_pcala(relas: &[Rela], i: usize, bytes: &[u8]) -> bool {
+pub fn relaxable_pcala(relas: &Relocations<'_>, i: usize, bytes: &[u8]) -> bool {
     relaxable_pair(relas, i, bytes, R_LARCH_PCALA_LO12, is_addi_d)
 }
 
@@ -255,7 +258,7 @@ impl RelocScan for LoongArch {
     const DEBUG: bool = true;
 
     #[inline(always)]
-    fn section(&self, _: &FileCx<'_>, _: usize, _: &[Rela]) -> Result<()> {
+    fn section(&self, _: &FileCx<'_>, _: usize, _: &Relocations<'_>) -> Result<()> {
         Ok(())
     }
 

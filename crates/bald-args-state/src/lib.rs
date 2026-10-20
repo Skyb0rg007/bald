@@ -176,6 +176,7 @@ impl<'arg> InputState<'arg> {
         Input {
             kind,
             direct,
+            script_applied: false,
             as_needed: self.as_needed,
             copy_needed: self.copy_needed,
             weak: false,
@@ -202,6 +203,7 @@ impl<'arg> InputState<'arg> {
 
 pub struct CommonState {
     pub output: PathBuf,
+    pub output_explicit: bool,
     pub entry: String,
     pub strip_all: bool,
     pub strip_debug: bool,
@@ -481,6 +483,7 @@ impl Default for CommonState {
     fn default() -> Self {
         Self {
             output: PathBuf::from("a.out"),
+            output_explicit: false,
             entry: String::from("_start"),
             strip_all: false,
             strip_debug: false,

@@ -31,8 +31,9 @@ class Generations(unittest.TestCase):
                 generation=(d/'cache').read_bytes()[44:60]
                 self.assertNotEqual(generation,b'\0'*16)
                 # Force a complete recording without changing any input or
-                # output bytes; the main cache can otherwise reuse its tables.
-                (d/'cache.pe-outputs').write_bytes(b'force a fresh side-output proof')
+                # output bytes. With no side outputs, their proof is empty;
+                # invalidate the required warning record instead.
+                (d/'cache.pe-warnings').write_bytes(b'force fresh warning metadata')
                 log=run(flags)
                 self.assertNotIn('null-link:',log)
                 self.assertNotIn('patch-link:',log)

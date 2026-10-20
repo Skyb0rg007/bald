@@ -16,6 +16,7 @@ pub struct ScanOrder {
     /// An archive member's real definition never upgrades a common symbol:
     /// lld without `--fortran-common`.
     keeps_commons: bool,
+    skip_backward: bool,
 }
 
 impl ScanOrder {
@@ -52,10 +53,19 @@ impl ScanOrder {
             start,
             lld: false,
             keeps_commons: false,
+            skip_backward: false,
         }
     }
 
     /// No archive member upgrades a common symbol, as in lld by default.
+    pub fn skip_backward(&mut self) {
+        self.skip_backward = true;
+    }
+
+    pub fn blocks(&self, provider: usize, referrer: usize) -> bool {
+        self.skip_backward && self.backward(provider, referrer)
+    }
+
     pub fn keep_commons(&mut self) {
         self.keeps_commons = true;
     }
@@ -195,6 +205,11 @@ pub struct Visit {
 }
 
 impl Visit {
+    /// The group rank and its pass number.
+    pub fn group_pass(self) -> (u32, u32) {
+        (self.rank, self.pass)
+    }
+
     /// This visit's `sweep` of its archive's map as one number, which
     /// orders as the two do.
     #[inline]
@@ -242,6 +257,7 @@ mod tests {
             start: vec![0, 1, 1, 3, 3],
             lld: false,
             keeps_commons: false,
+            skip_backward: false,
         };
         let object = order.read(0);
         let first = order.next_visit(1, object);
@@ -263,6 +279,7 @@ mod tests {
             start: vec![0, 1, 1, 1],
             lld: false,
             keeps_commons: false,
+            skip_backward: false,
         };
         let visit = order.next_visit(2, order.read(0));
         assert_eq!(order.next_sweep(3, (visit, 0), 2), (visit, 0));

@@ -36,6 +36,8 @@ pub struct OutputState {
 pub struct SectionState {
     /// The section's name and its COMDAT key or ordinal, stable across edits.
     pub key: Vec<u8>,
+    /// Initializer/TLS ordering is significant even when `key` is compact.
+    pub fixed_position: bool,
     pub out: u32,
     pub off: u64,
     pub len: u64,

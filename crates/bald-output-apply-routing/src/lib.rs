@@ -10,6 +10,7 @@ use bald_elf_types::{Arch, SHF_ALLOC, SHT_PROGBITS};
 use bald_input_types::{GlobalId, InputSectionId, ObjectFile};
 use bald_layout_placement::DROPPED;
 use bald_output_apply_types::{Job, RelocationLayout};
+use bald_reloc_records::Relocations;
 use bald_resolve_types::Resolution;
 
 /// Repeated calls to one global in a shared section use the same PLT entry.
@@ -127,11 +128,11 @@ pub fn i386_relaxed_tls(
     resolution: &Resolution<'_>,
     layout: &RelocationLayout<'_, '_>,
     job: &Job,
-    relas: &[bald_elf_abi::Rela],
+    relas: &Relocations<'_>,
     index: usize,
     src: &[u8],
 ) -> Option<bald_i386_tls::Call> {
-    let rela = &relas[index];
+    let rela = &relas.at(index);
     if rela.rtype() == bald_elf_types::R_386_TLS_GD {
         let target = bald_input_types::InputSymbolId::new(
             job.section.file(),

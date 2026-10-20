@@ -24,6 +24,7 @@ use bald_input_types::{
 };
 use bald_layout_placement::{DROPPED, EH_FRAME_SEC, MERGE_SEC, Placement};
 use bald_layout_types::GotTarget;
+use bald_reloc_records::Relocations;
 use bald_reloc_scan::{
     GF_DYNAMIC, GF_INTERPOSABLE, GF_UNDEFINED_WEAK, ScanCommonInputs, ScanResult, absolute_global,
     absolute_pc_error, ifunc_target, pic_error, target_moves, target_of,
@@ -70,7 +71,7 @@ pub trait RelocScan {
         &self,
         cx: &FileCx<'a>,
         shndx: usize,
-        relas: &'a [Rela],
+        relas: &'a Relocations<'a>,
     ) -> Result<Self::Section<'a>>;
 
     /// The relocation's class, `None` to skip it, or an error for a type
@@ -176,7 +177,7 @@ pub struct Site<'a> {
     pub cx: &'a FileCx<'a>,
     pub shndx: usize,
     /// The section's relocations, and this one's index among them.
-    pub relas: &'a [Rela],
+    pub relas: &'a Relocations<'a>,
     pub index: usize,
     pub rela: &'a Rela,
     /// Whether the section is allocated (only targets that scan debug
@@ -463,15 +464,16 @@ pub fn scan_eh_frame(
     let first_global = (cx.obj.first_global as u64) << 32;
     let mut scan = |range: std::ops::Range<usize>| -> Result<()> {
         for index in range {
-            if relas[index].r_info >= first_global {
-                let field = field(relas[index].rtype());
+            if relas.at(index).r_info >= first_global {
+                let field = field(relas.at(index).rtype());
                 eh_frame_relocation(cx, shndx, relas, index, field, name, out)?;
             }
         }
         Ok(())
     };
-    let (chunks, rest) = relas.as_chunks::<16>();
-    for (chunk, rela) in chunks.iter().enumerate() {
+    let chunks = relas.len() / 16;
+    for chunk in 0..chunks {
+        let rela = relas.slice(chunk * 16..(chunk + 1) * 16);
         let largest = rela
             .iter()
             .fold(0, |largest, rela| largest.max(rela.r_info));
@@ -479,7 +481,7 @@ pub fn scan_eh_frame(
             scan(chunk * 16..(chunk + 1) * 16)?;
         }
     }
-    scan(relas.len() - rest.len()..relas.len())
+    scan(chunks * 16..relas.len())
 }
 
 /// One `.eh_frame` relocation that may need something: see
@@ -489,7 +491,7 @@ pub fn scan_eh_frame(
 fn eh_frame_relocation(
     cx: &FileCx<'_>,
     shndx: usize,
-    relas: &[Rela],
+    relas: &Relocations<'_>,
     index: usize,
     field: EhField,
     name: fn(u32) -> String,
@@ -500,7 +502,7 @@ fn eh_frame_relocation(
         shndx,
         relas,
         index,
-        rela: &relas[index],
+        rela: &relas.at(index),
         alloc: true,
     };
     match field {
@@ -567,7 +569,7 @@ fn scan_relocations_with_ifuncs<'a, A: RelocScan>(
     arch: &mut A,
     cx: &'a FileCx<'a>,
     shndx: usize,
-    relas: &'a [Rela],
+    relas: &'a Relocations<'a>,
     alloc: bool,
     section: &mut A::Section<'a>,
     out: &mut Demands,
@@ -581,14 +583,14 @@ fn scan_relocations<'a, A: RelocScan, const IFUNCS: bool>(
     arch: &mut A,
     cx: &'a FileCx<'a>,
     shndx: usize,
-    relas: &'a [Rela],
+    relas: &'a Relocations<'a>,
     alloc: bool,
     section: &mut A::Section<'a>,
     out: &mut Demands,
 ) -> Result<()> {
     let mut index = 0;
     while index < relas.len() {
-        let rela = &relas[index];
+        let rela = &relas.at(index);
         let Some(class) = arch.classify(cx, rela, alloc)? else {
             index += 1;
             continue;
@@ -628,7 +630,7 @@ fn scan_relocations<'a, A: RelocScan, const IFUNCS: bool>(
         }
         let consumed = arch.scan(class, &site, section, out)?;
         if consumed != 0 {
-            note_consumed(cx, &relas[index + 1..][..consumed], out);
+            note_consumed(cx, &relas.slice(index + 1..).slice(..consumed), out);
         }
         index += 1 + consumed;
     }
@@ -641,7 +643,7 @@ fn scan_relocations<'a, A: RelocScan, const IFUNCS: bool>(
 /// LLD marks it used before relaxing and GNU ld keeps it too.
 #[cold]
 #[inline(never)]
-fn note_consumed(cx: &FileCx<'_>, relas: &[Rela], out: &mut Demands) {
+fn note_consumed(cx: &FileCx<'_>, relas: &Relocations<'_>, out: &mut Demands) {
     for rela in relas {
         if let Some(global) = cx.global(rela.sym() as usize)
             && cx.global_flags[global.index()] & bald_reloc_scan::GF_DYNAMIC != 0

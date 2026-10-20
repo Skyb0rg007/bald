@@ -86,6 +86,145 @@ class Linking(unittest.TestCase):
                             '/out:' + str(output), *flags, *objects], success)
         return (Image(output), result) if success else result
 
+    def test_order_diagnostics_use_the_same_i386_names_as_layout(self):
+        for arch in ('i686', 'x86_64'):
+            prefix = '_' if arch == 'i686' else ''
+            names = [prefix + 'foo', prefix + 'bar', '@fast@4', '?cpp@@YAXXZ', 'vec@@4']
+            source = ''.join(f'.section .text,"xr",discard,"{name}"\n'
+                             f'.globl "{name}"\n"{name}":mov ${i + 10},%eax\nret\n'
+                             for i, name in enumerate(names))
+            obj = self.entry(arch, source)
+            order = self.directory / 'order.txt'
+            order.write_text('bar\nfoo\n@fast@4\n?cpp@@YAXXZ\nvec@@4\nabsent\n')
+            for mingw in (False, True):
+                for binary in (BINARY, reference_lld('lld-link')):
+                    flags = ['/lldmingw'] if mingw else []
+                    image, result = self.link('ordered', [obj], '/opt:noref,noicf', '/order:@' + str(order),
+                                              *flags, binary=binary)
+                    self.assertEqual(image.section(b'.text')[:6], b'\xb8\x0b\0\0\0\xc3')
+                    self.assertEqual(result.stderr.lower().count('lnk4037'), 1, result.stderr)
+                    self.assertIn('absent', result.stderr)
+
+    def bitcode(self, name, source, arch, mode, language='c'):
+        path = self.directory / (name + '.' + language)
+        path.write_text(source)
+        obj = path.with_suffix('.bc')
+        self.tool(['clang', '-target', arch + '-pc-windows-msvc', mode,
+                   '-O2', '-c', path, '-o', obj])
+        return obj
+
+    def exported_code(self, image, size=6):
+        export = image.at(u32(image.data, image.directories))
+        self.assertEqual(u32(image.data, export + 20), 1)
+        eat = image.at(u32(image.data, export + 28))
+        at = image.at(u32(image.data, eat))
+        return image.data[at:at + size]
+
+    def test_lto_force_multiple_keeps_the_first_strong_definition(self):
+        for arch in ('i686', 'x86_64'):
+            entry = self.entry(arch)
+            for mode in ('-flto', '-flto=thin'):
+                providers = [self.bitcode('provider-' + str(value),
+                                         f'int foo(void){{return {value};}}', arch, mode)
+                             for value in (31, 73)]
+                for binary in (BINARY, reference_lld('lld-link')):
+                    result = self.link('duplicate-ir', [entry, *providers],
+                                       '/export:foo', success=False, binary=binary)
+                    self.assertNotEqual(result.returncode, 0, result.stderr)
+                    self.assertIn('duplicate', result.stderr)
+                    for objects, value in ((providers, 31), (providers[::-1], 73)):
+                        image, result = self.link('duplicate-ir', [entry, *objects],
+                                                  '/export:foo', '/force:multiple',
+                                                  binary=binary)
+                        self.assertIn('duplicate', result.stderr)
+                        self.assertEqual(self.exported_code(image),
+                                         b'\xb8' + struct.pack('<I', value) + b'\xc3')
+
+    def test_lto_exports_keep_decorated_definitions(self):
+        for arch in ARCHES:
+            entry = self.entry(arch)
+            conventions = ('', '__stdcall', '__fastcall', '__vectorcall') if arch == 'i686' else ('',)
+            for mode in ('-flto', '-flto=thin'):
+                for convention in conventions:
+                    for route in ('command', 'def', 'directive', 'archive'):
+                        with self.subTest(arch=arch, mode=mode, convention=convention, route=route):
+                            # A .drectve export already names its COFF symbol.
+                            target = ('?foo@@YAHXZ' if convention == '' else
+                                      {'__stdcall': '_foo@0', '__fastcall': '@foo@0',
+                                       '__vectorcall': 'foo@@0'}[convention])
+                            pragma = f'#pragma comment(linker,"/export:{target}")\n' if route == 'directive' else ''
+                            language = 'cpp' if convention == '' else 'c'
+                            obj = self.bitcode('exported', pragma +
+                                               f'int {convention} foo(void){{return 37;}}',
+                                               arch, mode, language)
+                            flags = []
+                            if route == 'def':
+                                definition = self.directory / 'exports.def'
+                                definition.write_text('EXPORTS\n  foo\n')
+                                flags.append('/def:' + str(definition))
+                            elif route != 'directive':
+                                flags.append('/export:foo')
+                            if route == 'archive':
+                                library = self.directory / 'exported.lib'
+                                library.unlink(missing_ok=True)
+                                self.tool(['llvm-ar', 'rcs', library, obj])
+                                obj = library
+                            for binary in (BINARY, reference_lld('lld-link')):
+                                image, _ = self.link('export-ir', [entry, obj], *flags, binary=binary)
+                                expected = (b'\xa0\x04\x80\x52\xc0\x03\x5f\xd6'
+                                            if arch == 'aarch64' else b'\xb8\x25\0\0\0\xc3')
+                                self.assertEqual(self.exported_code(image, len(expected)), expected)
+
+    def test_hot_fixed_sections_leave_with_unneeded_archive_members(self):
+        for arch in ARCHES:
+            for section in ('.CRT$XCU', '.tls$M', '.ctors', '.rdata'):
+                for role in ('associative', 'discard'):
+                    with self.subTest(arch=arch, section=section, role=role):
+                        self.fixed_archive_case(arch, section, role)
+
+    def fixed_archive_case(self, arch, section, role):
+        prefix = '_' if arch == 'i686' else ''
+        word = '.long' if arch == 'i686' else '.quad'
+        case = arch + section.replace('$', '-') + '-' + role
+        cache = self.directory / ('cache-' + case)
+        self.env['BALD_CACHE'] = str(cache)
+        entry = self.entry(arch, f'.data\n{word} {prefix}foo\n')
+        library = self.directory / ('initializers-' + case + '.lib')
+        flags = ('--no-fork', '--stats', '/incremental', '/opt:noref,noicf')
+        output_section = section.split('$')[0].encode()
+        leader = 'anchor' if role == 'associative' else 'init_table'
+        for value in (41, 42):
+            body = f'mov w0,#{value}\nret' if arch == 'aarch64' else f'mov ${value},%eax\nret'
+            obj = self.cc('initializer-' + arch,
+                          '.text\n'
+                          f'.globl {prefix}foo\n{prefix}foo:{body}\n'
+                          '.text\ninit:ret\n'
+                          '.section .data,"dw",discard,anchor\n.globl anchor\nanchor:.long 0\n'
+                          f'.section {section},"dr",{role},{leader}\n'
+                          + ('.globl init_table\ninit_table:\n' if role == 'discard' else '')
+                          + f'{word} init\n', arch)
+            library.unlink(missing_ok=True)
+            self.tool(['llvm-ar', 'rcs', library, obj])
+            image, log = self.link('incremental-' + case, [entry, library], *flags)
+            if value == 42 and 'patch-link:' not in log.stderr:
+                self.assertIn(obj.name, Path(str(cache) + '.pe-hot').read_text())
+            self.assertIn(output_section, image.sections)
+        # The first edit either reconstructs a detail from cold runs, or
+        # records the member as hot in a full link. Both compact COMDAT keys.
+        entry = self.entry(arch)
+        image, result = self.link('incremental-' + case, [entry, library], *flags)
+        self.env['BALD_CACHE'] = '0'
+        fresh, _ = self.link('cold-' + case, [entry, library])
+        self.env['BALD_CACHE'] = str(cache)
+        self.assertNotIn(output_section, fresh.sections)
+        if section == '.rdata':
+            # Ordinary unused COMDAT data can stay without observable effects.
+            self.assertIn('patch-link:', result.stderr)
+        else:
+            self.assertNotIn(output_section, image.sections, result.stderr)
+        self.assertIn('null-link:', self.link('incremental-' + case,
+                                             [entry, library], *flags)[1].stderr)
+
     def test_i386_pdata_is_not_an_x64_exception_table(self):
         for payload in (b'\x55' * 4, struct.pack('<6I', 9, 1, 2, 3, 4, 5)):
             size = len(payload)

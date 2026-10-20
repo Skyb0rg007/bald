@@ -60,6 +60,8 @@ pub struct InputSpec {
     pub keep: bool,
     /// `SORT...(...)`: how the matched sections are ordered.
     pub sort: SortKind,
+    /// Sort and SORT_NONE scope for each section pattern.
+    pub pattern_sorts: Vec<(SortKind, bool)>,
     /// `SORT_NONE(...)` around the section patterns: input order, which
     /// `--sort-section` must leave alone.
     pub sort_none: bool,
@@ -116,6 +118,7 @@ impl InputSpec {
                 .add_section(self.sections.len(), exclusions);
         }
         self.sections.push(pattern);
+        self.pattern_sorts.push((SortKind::None, false));
     }
 
     pub fn add_common(&mut self, exclusions: Vec<FilePattern>) {
@@ -137,7 +140,7 @@ impl InputSpec {
 
 const _: () = assert!(
     std::mem::size_of::<InputSpec>()
-        == std::mem::size_of::<FilePattern>() + 2 * std::mem::size_of::<Vec<Pattern>>() + 32
+        == std::mem::size_of::<FilePattern>() + 3 * std::mem::size_of::<Vec<Pattern>>() + 32
 );
 
 fn file_sensitive_spec(spec: &InputSpec) -> bool {

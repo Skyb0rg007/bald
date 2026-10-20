@@ -151,6 +151,17 @@ name = "bald-args-elf-formats"
 version = "0.1.0"
 
 [[package]]
+name = "bald-args-implicit-directives"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-args-common",
+ "bald-args-elf",
+ "bald-input-script",
+ "bald-version-script",
+]
+
+[[package]]
 name = "bald-args-lto"
 version = "0.1.0"
 dependencies = [
@@ -315,6 +326,7 @@ dependencies = [
  "anyhow",
  "bald-args-common",
  "bald-args-elf",
+ "bald-args-implicit-directives",
  "bald-args-script-aliases",
  "bald-args-state",
  "bald-args-values",
@@ -564,6 +576,7 @@ dependencies = [
  "bald-layout-types",
  "bald-parallel-write",
  "bald-performance-policy",
+ "bald-reloc-records",
  "bald-resolve-types",
  "rayon",
  "rustc-hash",
@@ -625,6 +638,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-elf-abi",
+ "bald-reloc-records",
 ]
 
 [[package]]
@@ -1094,6 +1108,7 @@ dependencies = [
  "bald-elf-crel",
  "bald-elf-types",
  "bald-input-storage",
+ "bald-reloc-records",
  "bytemuck",
 ]
 
@@ -1155,6 +1170,7 @@ dependencies = [
  "bald-input-script",
  "bald-input-storage",
  "bald-parallel-write",
+ "bald-reloc-records",
  "bald-section-class",
  "bytemuck",
  "rustc-hash",
@@ -1954,6 +1970,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-reloc-records"
+version = "0.1.0"
+dependencies = [
+ "bald-elf-abi",
+]
+
+[[package]]
 name = "bald-reproduce"
 version = "0.1.0"
 dependencies = [
@@ -2613,6 +2636,7 @@ dependencies = [
  "bald-wasm-reports",
  "bald-wasm-segments",
  "bald-wasm-values",
+ "bald-wasm-wrap",
  "hashbrown 0.15.5",
 ]
 
@@ -2739,6 +2763,7 @@ dependencies = [
  "bald-wasm-image-patch",
  "bald-wasm-image-prefix",
  "bald-wasm-image-sections",
+ "bald-wasm-import-names",
  "bald-wasm-incr-snapshot",
  "bald-wasm-incr-state",
  "bald-wasm-object",
@@ -3110,11 +3135,11 @@ dependencies = [
 name = "bald-wasm-metadata"
 version = "0.1.0"
 dependencies = [
+ "bald-itanium-demangle",
  "bald-relink-reuse",
  "bald-wasm-binary",
  "bald-wasm-object",
  "bald-wasm-options",
- "cpp_demangle",
  "hashbrown 0.15.5",
  "rayon",
 ]
@@ -3318,6 +3343,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-input-archive",
+ "bald-wasm-archive",
  "bald-wasm-binary",
  "bald-wasm-metadata",
  "bald-wasm-object",

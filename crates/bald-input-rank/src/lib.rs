@@ -97,7 +97,11 @@ pub fn shifted<'link>(
         RawInput::Member(unit) => RawInput::Member(unsafe {
             arena.boxed_borrowed(MemberUnit {
                 rank,
-                read_until: rank.into(),
+                read_until: unit
+                    .read_until
+                    .load(Ordering::Relaxed)
+                    .saturating_add(shift)
+                    .into(),
                 ..*unit
             })
         }),

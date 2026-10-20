@@ -71,6 +71,7 @@ pub struct ResolutionRequest<'a, 'link> {
     pub dsos: &'a [bald_dynamic::SharedObject<'link>],
     pub undefined: &'a [String],
     pub file_indices: &'a [usize],
+    pub dso_indices: &'a [usize],
     pub merge_pipeline: Option<&'a bald_layout_bin_merge_scan::MergePipeline<'link>>,
     pub bin_options: bald_layout_bin_core::BinOptions<'a>,
     pub phase1: bald_resolve_shards::Phase1<'link>,
@@ -125,6 +126,7 @@ pub fn run<'link>(
         dsos,
         undefined,
         file_indices,
+        dso_indices,
         merge_pipeline,
         bin_options,
         phase1,
@@ -203,6 +205,18 @@ pub fn run<'link>(
                     standard_symbols: resolve.script.is_none(),
                 },
             )?;
+            if result.has_common
+                && !dsos.is_empty()
+                && !resolve.symbols.ld_lld
+                && !resolve.relocatable
+            {
+                bald_resolve_dso_commons::bind(
+                    &mut result,
+                    dsos,
+                    files,
+                    (file_indices, dso_indices),
+                )?;
+            }
             bald_script_rejected::install(rejected, &mut result);
             if let Some(policy) = resolve.archive_visibility {
                 bald_elf_common_policy::hide_excluded(

@@ -1,0 +1,10 @@
+[package]
+name = "bald-reloc-records"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bald-elf-abi = { path = "../bald-elf-abi" }
+
+[lints]
+workspace = true

@@ -108,6 +108,8 @@ impl Backend {
 
 #[derive(Clone, Debug, Default)]
 pub struct Options {
+    /// Native resolution may keep the first of duplicate strong definitions.
+    pub force_multiple: bool,
     pub helper: Option<PathBuf>,
     /// libLTO was found rather than named: when no helper matches it, build
     /// one with its LLVM's development files (see `build`).
@@ -393,6 +395,7 @@ fn compile_request<'a>(
         (opts.emit_imports, request_data::EMIT_IMPORTS),
         (opts.emit_llvm, request_data::EMIT_LLVM),
         (opts.emit_asm, request_data::EMIT_ASM),
+        (opts.force_multiple, request_data::FORCE_MULTIPLE),
     ] {
         if enabled {
             flags |= bit;

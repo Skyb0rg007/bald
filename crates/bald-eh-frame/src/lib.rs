@@ -12,6 +12,7 @@
 //! Both mold and wild parse and rebuild .eh_frame for the same reasons.
 
 use anyhow::{Context, Result, bail};
+use bald_reloc_records::Relocations;
 use rayon::prelude::*;
 use rustc_hash::FxHashMap;
 use std::collections::hash_map::Entry;
@@ -522,7 +523,8 @@ fn parse_section<'link>(
         return Ok((recs, keys, false));
     }
     let sorted = sorted_relas(obj, section.section().index())?;
-    let (recs, keys) = parse(&sorted)?.context("sorted relocations read as unsorted")?;
+    let (recs, keys) =
+        parse(&Relocations::Full(&sorted))?.context("sorted relocations read as unsorted")?;
     Ok((recs, keys, true))
 }
 
@@ -536,7 +538,7 @@ fn parse_records<'link>(
     placements: &[&'link mut [Placement]],
     section: InputSectionId,
     obj: &ObjectFile<'link>,
-    relas: &[bald_elf_abi::Rela],
+    relas: &Relocations<'_>,
 ) -> Result<Option<(Vec<Rec>, Vec<CieKey<'link>>)>> {
     let data = obj.section_bytes(section.section().index())?;
     // The end of the records walked so far. In offset order, every
@@ -592,12 +594,12 @@ fn parse_records<'link>(
         // below the record stops the walk, and the check after it finds
         // the relocation left behind.
         while next_rela < relas.len()
-            && (relas[next_rela].r_offset as usize).wrapping_sub(pos) < end - pos
+            && (relas.at(next_rela).r_offset as usize).wrapping_sub(pos) < end - pos
         {
             next_rela += 1;
         }
         walked_end = end;
-        let record_relas = &relas[record_rela_start..next_rela];
+        let record_relas = &relas.slice(record_rela_start..next_rela);
         // An FDE's pc_begin target symbol, and then its section's placement,
         // are scattered reads: fetch them for the records ahead.
         let target = |ahead: usize| {
@@ -656,8 +658,7 @@ fn parse_records<'link>(
                 .context("FDE pc_begin offset overflows usize")?;
             let pc_rela = record_relas
                 .iter()
-                .find(|rela| rela.r_offset as usize == pc_start)
-                .copied();
+                .find(|rela| rela.r_offset as usize == pc_start);
             if let Some(r) = pc_rela
                 && let Some(sym) = obj.symbols.get(r.sym() as usize)
             {
@@ -703,7 +704,7 @@ fn parse_records<'link>(
     }
     // Anything left must lie past the records (after a terminator), in
     // order; else the table was out of order.
-    let rest = &relas[next_rela..];
+    let rest = &relas.slice(next_rela..);
     if rest
         .first()
         .is_some_and(|r| (r.r_offset as usize) < walked_end)
@@ -730,15 +731,12 @@ pub fn sorted_relas(obj: &ObjectFile<'_>, shndx: usize) -> Result<Vec<bald_elf_a
 }
 
 /// The relocations inside one record, out of its section's `sorted_relas`.
-pub fn relas_for_frag<'r>(
-    relas: &'r [bald_elf_abi::Rela],
-    frag: &Frag,
-) -> &'r [bald_elf_abi::Rela] {
+pub fn relas_for_frag<'r>(relas: &Relocations<'r>, frag: &Frag) -> Relocations<'r> {
     let start = frag.in_off as usize;
     let end = start + frag.len as usize;
     let lo = relas.partition_point(|r| (r.r_offset as usize) < start);
     let hi = relas.partition_point(|r| (r.r_offset as usize) < end);
-    &relas[lo..hi]
+    relas.slice(lo..hi)
 }
 
 fn resolve_target<'link>(

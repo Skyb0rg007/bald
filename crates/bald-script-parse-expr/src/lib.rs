@@ -7,7 +7,6 @@ use bald_script_parse_state::{Parser, Result, section_flag};
 use bald_script_sections::{
     DataCommand, FileSort, Fill, InputSpec, InputSpecId, SecCommand, SortKind,
 };
-use bald_symbol_pattern::Pattern;
 
 /// How deeply an expression may nest. GNU ld's parser gives up somewhere
 /// past ten thousand levels; this is far beyond any real script, and leaves
@@ -207,6 +206,7 @@ impl<'a> ExprParser for Parser<'a> {
             common: false,
             keep: false,
             sort: SortKind::None,
+            pattern_sorts: Vec::new(),
             sort_none: false,
             file_sort: FileSort::None,
             want_flags: 0,
@@ -246,7 +246,7 @@ impl<'a> ExprParser for Parser<'a> {
         }
         if !self.eat("(") {
             // A bare file name: every section of that file.
-            spec.sections.push(Pattern::parse("*"));
+            spec.add_section("*", Vec::new());
             spec.common = true;
             return Ok(spec);
         }
@@ -279,6 +279,8 @@ impl<'a> ExprParser for Parser<'a> {
                             spec.add_common(exclusions);
                         } else {
                             spec.add_section(&name, exclusions);
+                            *spec.pattern_sorts.last_mut().unwrap() =
+                                (kind, chain[0] == "SORT_NONE");
                         }
                     }
                 }

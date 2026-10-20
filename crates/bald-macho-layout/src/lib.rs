@@ -36,6 +36,7 @@ pub struct LayoutOptions<'a> {
     pub sectalign: &'a [(String, String, u32)],
     pub install_name: Option<&'a str>,
     pub chained_fixups: bool,
+    pub init_routine: bool,
     pub rpaths: &'a [String],
     pub headerpad: Option<u64>,
     pub headerpad_max: bool,
@@ -265,11 +266,6 @@ fn layout_regions(
             seg_rank(&s.segname),
             group,
             u32::from(ty == S_THREAD_LOCAL_ZEROFILL), // initialised before zerofill
-            // -init precedes every source initializer, including arrays with
-            // custom section names. Its separate array preserves alignment.
-            u8::from(
-                !(s.sectname == "__init_func" && ty == bald_macho_types::S_MOD_INIT_FUNC_POINTERS),
-            ),
             if opts.header.incremental && s.sectname == "__objc_selrefs" {
                 ("__data".to_owned(), 1u8)
             } else {
@@ -348,6 +344,11 @@ fn layout_regions(
         text_segment_size,        // __TEXT
         data_cmds_size,           // __DATA_CONST, __DATA
         segment_command_size(0)?, // __LINKEDIT
+        if opts.init_routine {
+            bald_macho_core::ROUTINES_64_CMD_SIZE
+        } else {
+            0
+        },
         SYMTAB_CMD_SIZE,
         DYSYMTAB_CMD_SIZE,
         match opts.platform_version {
@@ -652,6 +653,7 @@ mod tests {
                 sectalign: &[],
                 install_name: None,
                 chained_fixups: false,
+                init_routine: false,
                 rpaths: &[],
                 headerpad,
                 headerpad_max: false,

@@ -182,10 +182,12 @@ pub fn order(
                     "internal error: sorted script source keys do not match the body",
                 ));
             }
-            if !matches!(
-                group.kind,
-                SortKind::ByInitPriority | SortKind::ByInitPriorityReverse
-            ) {
+            if group.patterns.is_none()
+                && !matches!(
+                    group.kind,
+                    SortKind::ByInitPriority | SortKind::ByInitPriorityReverse
+                )
+            {
                 insert_rebuilt(items, group, files, made);
                 continue;
             }
@@ -222,13 +224,24 @@ pub fn order(
                         files.get(source_a.0).copied(),
                         files.get(source_b.0).copied(),
                     )
-                    .then_with(|| compare_sections(group.kind, (an, aa), (bn, ba)))
+                    .then_with(|| {
+                        let kind = group.patterns.as_ref().map_or(group.kind, |spec| {
+                            let source = files
+                                .get(source_a.0)
+                                .or_else(|| files.first())
+                                .map_or_else(|| "".into(), |file| file.origin.source(file.name));
+                            bald_script_pattern_order::kind(spec, source, an)
+                        });
+                        compare_sections(kind, (an, aa), (bn, ba))
+                    })
                 })
             };
-            if matches!(
-                group.kind,
-                SortKind::ByInitPriority | SortKind::ByInitPriorityReverse
-            ) {
+            if group.patterns.is_some()
+                || matches!(
+                    group.kind,
+                    SortKind::ByInitPriority | SortKind::ByInitPriorityReverse
+                )
+            {
                 tree_order(&mut indices, compare);
             } else {
                 indices.sort_by(compare);

@@ -127,6 +127,8 @@ pub struct Final<'a, 'b> {
     pub functions: &'a [(usize, usize)],
     pub globals: &'a [(usize, usize)],
     pub synthetic_globals: usize,
+    pub synthetic_global_indices: &'a HashMap<String, u64>,
+    pub tags: &'a std::collections::BTreeSet<(usize, usize)>,
     pub data: &'a [(usize, usize)],
     pub passive_data: &'a [(usize, usize)],
     pub data_addrs: &'a bald_ragged_table::RaggedTable<Option<u64>>,
@@ -215,6 +217,9 @@ impl Final<'_, '_> {
                 .map(|index| &self.segments[index])
                 .and_then(|s| s.runtime.index.map(|i| (i, value - s.runtime.address)))
         };
+        let retained = self.retained_values();
+        let mut symbols: Vec<_> = retained.keys().copied().collect();
+        symbols.sort_unstable();
         let mut symbol_ids =
             values::IndexedValues::new(self.objects.iter().map(|o| o.symbols.len()));
         let mut symtab = vec![];
@@ -250,7 +255,7 @@ impl Final<'_, '_> {
         };
         // As in wasm-ld, the linker's own symbols are listed when an input
         // refers to them.
-        let mut globals: Vec<Option<Ref>> = (self.symbols.iter())
+        let mut globals: Vec<Option<Ref>> = (symbols.iter())
             .filter(|r| !self.objects[r.0].symbols[r.1].local())
             .filter(|r| {
                 !linker(r.0)
@@ -264,7 +269,7 @@ impl Final<'_, '_> {
         // The linker's indirect function table, where an input names it, or
         // after the inputs' symbols.
         let table = self.indirect_table.filter(|_| {
-            !(self.symbols.iter()).any(|r| {
+            !(symbols.iter()).any(|r| {
                 let s = &self.objects[r.0].symbols[r.1];
                 s.kind == 5 && s.name == TABLE
             })
@@ -275,7 +280,7 @@ impl Final<'_, '_> {
         let table_rank = first_seen.get(TABLE).copied().unwrap_or((usize::MAX, 0));
         globals.sort_by_key(|r| r.map_or(table_rank, |r| rank(&r)));
         let ordered = globals.into_iter().chain(
-            (self.symbols.iter())
+            (symbols.iter())
                 .filter(|r| self.objects[r.0].symbols[r.1].local())
                 .map(|&r| Some(r)),
         );
@@ -297,7 +302,7 @@ impl Final<'_, '_> {
             let s = &self.objects[r.0].symbols[r.1];
             // A weak undefined function taken only by address has no index:
             // it gets no symbol, and `add` drops relocations against it.
-            let Some(&value) = self.values.get(&r) else {
+            let Some(&value) = retained.get(&r) else {
                 continue;
             };
             if s.undefined() {
@@ -319,6 +324,13 @@ impl Final<'_, '_> {
                 } else if wrap::output_name(self.opts, s.name) != s.name {
                     flags |= 0x40;
                 }
+            }
+            if s.kind == 2
+                && flags & 0x10 == 0
+                && s.name != self.opts.stack_pointer_name()
+                && self.synthetic_global_indices.contains_key(s.name)
+            {
+                flags |= 4;
             }
             // wasm-ld defines the indirect function table hidden.
             if s.kind == 5 && s.name == TABLE && flags & 0x10 == 0 {
@@ -464,6 +476,7 @@ impl Final<'_, '_> {
             linking.push(6);
             blob(&mut linking, &info);
         }
+        self.append_comdats(&mut linking, &data_location)?;
         custom(output, "linking", &linking);
         let mut groups: BTreeMap<(u32, String), Vec<Reloc>> = BTreeMap::new();
         let mut add =
@@ -519,7 +532,7 @@ impl Final<'_, '_> {
                             self.strings.address((target.0, s.index as usize), offset)
                     {
                         new.addend =
-                            (i128::from(address) - i128::from(self.values[&target])).try_into()?;
+                            (i128::from(address) - i128::from(retained[&target])).try_into()?;
                     }
                     if matches!(rel.kind, 8 | 22) && !s.undefined() && rel.addend >= 0 {
                         let ci = s.index as usize - self.objects[target.0].imports.len();

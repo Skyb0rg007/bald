@@ -476,8 +476,9 @@ class WasmTests(unittest.TestCase):
                             f'--threads={threads}', *inputs, '-o', out)
                 lines = trace.stdout.splitlines()
                 self.assertEqual(lines[0], f'{b}: reference to a')
-                self.assertEqual(len(lines), 2)
-                self.assertIn('definition of a', lines[1])
+                self.assertEqual(len(lines), 3)
+                self.assertIn('lazy definition of a', lines[1])
+                self.assertIn('definition of a', lines[2])
         malformed_metadata = self.dir/'batch_metadata_bad.a'
         archive_bytes = native_archive.read_bytes()
         self.assertIn(b'\x07linking\x02', archive_bytes)
@@ -867,6 +868,35 @@ console.log(JSON.stringify(EXPRESSION));'''.replace('EXPRESSION',expression).rep
         for linker in [BINARY,LLD]:
             out=self.link([obj],'--shared','--export=__wasm_call_ctors','--export=result',linker=linker)
             self.assertEqual(self.shared_execute(out,'[a.result(),b.result()]','{value:1024}'),[20,20])
+
+    def test_shared_weak_direct_calls_use_the_loader_definition(self):
+        host_obj = self.obj('weak_host', 'int hook(int x){return x+100;}')
+        host = self.dir/'weak_host.wasm'
+        host.write_bytes(self.link([host_obj], '--export=hook', linker=LLD).read_bytes())
+        js = r"""const fs=require('fs');
+const host=new WebAssembly.Instance(new WebAssembly.Module(fs.readFileSync(process.argv[2]))).exports;
+const m=new WebAssembly.Module(fs.readFileSync(process.argv[1]));
+const memory=new WebAssembly.Memory({initial:4});
+const table=new WebAssembly.Table({element:'anyfunc',initial:128});table.set(1,host.hook);
+const imports={env:{memory,__indirect_function_table:table,__memory_base:4096,__table_base:16,
+    __stack_pointer:new WebAssembly.Global({value:'i32',mutable:true},250000),hook:host.hook},
+    'GOT.func':{hook:new WebAssembly.Global({value:'i32',mutable:true},1)}};
+const e=new WebAssembly.Instance(m,imports).exports;e.__wasm_apply_data_relocs?.();
+console.log(JSON.stringify([e.direct(2),e.indirect(2),e.hook?.(2)??null,
+    WebAssembly.Module.imports(m).some(i=>i.module==='env'&&i.name==='hook')]));"""
+        for visibility in ['default', 'hidden']:
+            obj = self.obj('weak_side', '__attribute__((weak,noinline,visibility("'+visibility+'"))) '
+                           'int hook(int x){return x+20;} '
+                           '__attribute__((visibility("hidden"))) int (*volatile fp)(int)=hook; '
+                           'int direct(int x){return hook(x);} int indirect(int x){return fp(x);}', '-fPIC')
+            for mode in [[], ['-Bsymbolic'], ['--pie']]:
+                expected = [102, 102, 22, True] if visibility == 'default' and mode != ['--pie'] else \
+                           [22, 22, None, False]
+                for linker in [LLD, BINARY]:
+                    flags = mode if mode == ['--pie'] else ['--shared', *mode]
+                    out = self.link([obj], *flags, '--export=direct', '--export=indirect', linker=linker)
+                    actual = json.loads(run(NODE, '-e', js, out, host).stdout)
+                    self.assertEqual(actual, expected, (linker, visibility, mode))
 
     def test_shared_symbolic_binding(self):
         source = '''
@@ -1868,6 +1898,50 @@ int main(int argc, char **argv) { return i(argc) + f(2) + Pc(3) + St(4) + alias(
             symbols = set(re.findall(r':\((\w+)\)$', map_file.read_text(), re.M))
             self.assertLessEqual(expected - {'alias'}, symbols, flags)
 
+    def test_llvm_cpp_display_names_and_undefined_diagnostics(self):
+        symbols = ['_ZN3BoxIS_IiEE1fEv', '_ZTH1x', '_ZTW1x', '_ZZ1fvENKUlvE_clEv',
+                   '_ZZ1fvENKUlvE0_clEv', '_ZZ1fvEUt_', '_ZTT1D', '_ZTC1D0_1B',
+                   '_ZTv0_n12_N1D1fEv', '_ZThn8_N1D1fEv', '_Z1fv.cold', '_Z1fDv4_i']
+        declarations = ''.join(f'void f{i}(void) __asm__("{symbol}");' for i, symbol in enumerate(symbols))
+        definitions = self.obj('llvm_names', declarations + ''.join(
+            f'void f{i}(void){{}}' for i in range(len(symbols))))
+        undefined = self.obj('llvm_missing', declarations + 'void result(void){' + ''.join(
+            f'f{i}();' for i in range(len(symbols))) + '}')
+        for flags in [[], ['--no-demangle']]:
+            names = []
+            errors = []
+            for linker in [LLD, BINARY]:
+                out = self.link([definitions], '--no-gc-sections', *flags, linker=linker)
+                names.append(sorted(n for n in self.function_names(out).values() if n != '__wasm_call_ctors'))
+                result = run(linker, '--no-entry', '--export=result', *flags, undefined,
+                             '-o', self.dir/'llvm_missing.wasm', ok=False)
+                self.assertNotEqual(result.returncode, 0)
+                errors.append(sorted(line.split('undefined symbol: ', 1)[1]
+                                     for line in result.stderr.splitlines() if 'undefined symbol: ' in line))
+            self.assertEqual(names[0], names[1], flags)
+            self.assertEqual(errors[0], errors[1], flags)
+            self.assertEqual(len(names[1]), len(symbols))
+            self.assertEqual(len(errors[1]), len(symbols))
+
+    def test_undefined_display_names_and_wrapped_imports(self):
+        obj = self.obj('undefined_names', 'int missing(void) __asm__("_Z7missingv"); '
+                       'int result(void){return missing();}')
+        wrapped = self.obj('undefined_wrapped', 'int __real_ext(void); '
+                           'int ext(void); int result(void){return __real_ext()+ext();} '
+                           'int __wrap_ext(void){return 1;}')
+        for obj, extra, name in [(obj, [], 'missing()'), (wrapped, ['--wrap=ext'], 'ext')]:
+            for flags in [[], ['--no-demangle'], ['--warn-unresolved-symbols']]:
+                expected_name = '_Z7missingv' if '--no-demangle' in flags and not extra else name
+                for linker in [BINARY, LLD]:
+                    result = run(linker, '--no-entry', '--export=result', *extra, *flags,
+                                 obj, '-o', self.dir/'undefined.wasm', ok=False)
+                    self.assertIn('undefined symbol: '+expected_name, result.stderr, (linker, flags))
+            names = []
+            for linker in [BINARY, LLD]:
+                out = self.link([obj], '--export=result', '--allow-undefined', *extra, linker=linker)
+                names.append(self.function_names(out))
+            self.assertEqual(names[0], names[1])
+
     def test_exception_reference_function_type(self):
         def section(kind,body):return bytes([kind,len(body)])+body
         def string(s):return bytes([len(s)])+s.encode()
@@ -2319,6 +2393,40 @@ helper:
             report=run(linker,'--no-entry','--export=get','--print-gc-sections',globals,'-o',self.dir/'globals.wasm').stdout
             self.assertIn(f'removing unused section {globals}:(unused_global)',report,linker)
             self.assertNotIn('(used_global)',report,linker)
+
+    def test_archive_root_reports_and_lazy_traces_match_wasm_ld(self):
+        root = self.obj('report_root', 'int e0(void); __attribute__((weak)) int e4(void); '
+                        'int result(void){return e0()+(e4?e4():0);}')
+        members = [self.obj(f'report_e{i}', f'int e{i}(void){{return {i};}}') for i in range(6)]
+        for thin in [False, True]:
+            archive = self.dir/('report_thin.a' if thin else 'report_normal.a')
+            run(AR, 'rcsT' if thin else 'rcs', archive, *members)
+            for flags in [['-u', 'e4', '-u', 'e2', '--export=e3', '--export=e1'],
+                          ['--export=e4', '--export=e2', '--export=e1', '--export=e3']]:
+                expected = None
+                for linker in [LLD, BINARY]:
+                    why = self.dir/'root-reports.tsv'
+                    result = run(linker, '--no-entry', '--export=result', '--trace',
+                                 '--trace-symbol=e5', '--trace-symbol=e2', *flags,
+                                 '--why-extract='+str(why), root, archive,
+                                 '-o', self.dir/'reports.wasm')
+                    actual = (result.stdout, why.read_text())
+                    if expected is None: expected = actual
+                    self.assertEqual(actual, expected, (linker, thin, flags))
+                    self.assertIn('lazy definition of e5', actual[0])
+                    self.assertIn('<internal>' if '-u' in flags else '--export', actual[1])
+
+    def test_trace_symbols_in_an_unextracted_archive(self):
+        member = self.obj('never_extracted', 'int unused(void){return 1;}')
+        archive = self.dir/'unused.a'
+        run(AR, 'rcs', archive, member)
+        expected = None
+        for linker in [LLD, BINARY]:
+            result = run(linker, '--no-entry', '--trace-symbol=unused', archive,
+                         '-o', self.dir/'unused.wasm')
+            if expected is None: expected = result.stdout
+            self.assertEqual(result.stdout, expected)
+            self.assertIn('lazy definition of unused', result.stdout)
 
     def test_why_extract_matches_wasm_ld_on_a_long_chain(self):
         # Each member of a long chain is extracted for its predecessor's
@@ -4957,6 +5065,94 @@ counter:
             for symbol in ['__stack_pointer', 'ext']:
                 self.assertEqual(len(re.findall(rf'^\s+Name: {symbol}$', dump, re.M)), 1, (linker, symbol))
             self.assertEqual(self.execute(out, 'e.a(20)', '{env:{ext:x=>1}}'), 22)
+
+    def test_retained_aliases_debug_globals_and_comdats(self):
+        aliases = self.obj('retained_aliases', 'int value=21; '
+                           'extern int alias_value __attribute__((alias("value"))); '
+                           'int result(int x){return value+x;} '
+                           'extern int alias_result(int) __attribute__((alias("result")));', '-g')
+        cpp = self.obj('retained_comdats', 'template<class T> __attribute__((noinline)) '
+                       'T twice(T x){return x*2;} template<class T> T storage=3; '
+                       'extern "C" int result(int x){return twice(x)+storage<int>;} '
+                       'extern "C" __attribute__((constructor(123))) void init(){storage<int> =4;}',
+                       '--driver-mode=g++', '-g')
+        for obj in [aliases, cpp]:
+            for flags in [[], ['--no-gc-sections'], ['--no-merge-data-segments']]:
+                listings = []
+                metadata = []
+                for linker in [LLD, BINARY]:
+                    out = self.link([obj], '--export=result', '--emit-relocs', *flags, linker=linker)
+                    listing = run('llvm-readobj', '--symbols', '--relocations', out).stdout.split('Format:', 1)[1]
+                    listings.append(listing)
+                    payload = self.custom_sections(out)['linking']
+                    version, pos = read_leb(payload, 0)
+                    sections = {}
+                    while pos < len(payload):
+                        kind = payload[pos]
+                        size, pos = read_leb(payload, pos+1)
+                        sections[kind] = payload[pos:pos+size]
+                        pos += size
+                    if 6 in sections:
+                        encoded = sections[6]
+                        count, pos = read_leb(encoded, 0)
+                        init = []
+                        symnames = re.findall(r'^    Name: (.*)$', listing, re.M)
+                        for _ in range(count):
+                            priority, pos = read_leb(encoded, pos)
+                            index, pos = read_leb(encoded, pos)
+                            init.append((priority, symnames[index]))
+                        sections[6] = init
+                    if 7 in sections:
+                        encoded = sections[7]
+                        count, pos = read_leb(encoded, 0)
+                        groups = {}
+                        names = self.function_names(out)
+                        for _ in range(count):
+                            size, pos = read_leb(encoded, pos)
+                            group = encoded[pos:pos+size].decode()
+                            pos += size
+                            _, pos = read_leb(encoded, pos)
+                            n, pos = read_leb(encoded, pos)
+                            entries = []
+                            for _ in range(n):
+                                kind = encoded[pos]
+                                index, pos = read_leb(encoded, pos+1)
+                                entries.append((kind, names[index] if kind == 1 else index))
+                            groups[group] = entries
+                        sections[7] = groups
+                    metadata.append(sections)
+                    run('obj2yaml', out)
+                symbols = lambda text: sorted(re.sub(r'ElementIndex: 0x[0-9A-F]+', 'ElementIndex: <mapped>', s) for s in re.findall(r'  Symbol \{(.*?)\n  \}', text, re.S) if 'Type: SECTION' not in s)
+                self.assertEqual(symbols(listings[0]), symbols(listings[1]), (obj.name, flags))
+                if obj == aliases:
+                    self.assertIn('Name: alias_value', listings[1])
+                    self.assertIn('Name: alias_result', listings[1])
+                else:
+                    for kind in [6, 7]:
+                        self.assertIn(kind, metadata[0])
+                        self.assertEqual(metadata[0][kind], metadata[1][kind], (kind, flags))
+
+    def test_retained_debug_relocations_name_synthetic_globals(self):
+        source = self.dir/'debug_globals.s'
+        source.write_text('.globaltype __stack_pointer, i32\n'
+                          '.globaltype __tls_base, i32, immutable\n'
+                          '.globl result\nresult:\n.functype result () -> (i32)\n'
+                          'i32.const 42\nend_function\n'
+                          '.section .debug_test,"",@\n.int32 __stack_pointer\n.int32 __tls_base\n')
+        obj = source.with_suffix('.o')
+        run(CLANG, '--target=wasm32', '-c', source, '-o', obj)
+        dumps = []
+        for linker in [LLD, BINARY]:
+            out = self.link([obj], '--export-all', '--emit-relocs', linker=linker)
+            dumps.append(run('llvm-readobj', '--symbols', '--relocations', out).stdout.split('Format:', 1)[1])
+            run('obj2yaml', out)
+        for dump in dumps:
+            self.assertIn('R_WASM_GLOBAL_INDEX_I32 __stack_pointer', dump)
+            self.assertIn('R_WASM_GLOBAL_INDEX_I32 __tls_base', dump)
+            self.assertEqual(dump.count('R_WASM_GLOBAL_INDEX_I32'), 2)
+        symbols = lambda text: sorted(re.sub(r'ElementIndex: 0x[0-9A-F]+', 'ElementIndex: <mapped>', s)
+                                     for s in re.findall(r'  Symbol \{(.*?)\n  \}', text, re.S))
+        self.assertEqual(symbols(dumps[0]), symbols(dumps[1]))
 
     def test_emit_relocations(self):
         for wide in [False, True]:

@@ -1,0 +1,15 @@
+[package]
+name = "bald-resolve-group-passes"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bald-elf-types = { path = "../bald-elf-types" }
+bald-input-types = { path = "../bald-input-types" }
+bald-resolve-extract-types = { path = "../bald-resolve-extract-types" }
+bald-resolve-lazy-table = { path = "../bald-resolve-lazy-table" }
+bald-resolve-scan-order = { path = "../bald-resolve-scan-order" }
+rustc-hash.workspace = true
+
+[lints]
+workspace = true

@@ -81,6 +81,7 @@ pub struct CommandSegments {
     pub linkedit_vmsize: u64,
     pub linkedit_size: u64,
     pub entry_addr: u64,
+    pub init_routine: Option<u64>,
     pub base: u64,
     pub page: u64,
 }
@@ -152,6 +153,22 @@ pub fn write_header_and_commands(
     write_segment_commands(out, &mut offset, header, segments, out_secs, text_out)?;
     write_dyld_commands(out, &mut offset, header, linkedit);
     write_symbol_commands(out, &mut offset, linkedit);
+    if let Some(address) = segments.init_routine {
+        // dyld adds the image slide and runs this before source constructors.
+        // Unlike a pointer section, this needs no writable page or rebase.
+        put(
+            out,
+            &mut offset,
+            &bald_macho_types::LC_ROUTINES_64.to_le_bytes(),
+        );
+        put(
+            out,
+            &mut offset,
+            &bald_macho_core::ROUTINES_64_CMD_SIZE.to_le_bytes(),
+        );
+        put(out, &mut offset, &address.to_le_bytes());
+        put(out, &mut offset, &[0u8; 56]);
+    }
     write_dylib_identity(out, &mut offset, header)?;
     if matches!(header.mode, OutputMode::Dylib)
         && let Some(umbrella) = &header.options.umbrella
@@ -314,6 +331,8 @@ fn build_mach_header(
         OutputMode::StaticExecutable => (MH_EXECUTE, MH_NOUNDEFS | tlv_flag, adjust(13)?),
     };
     let ncmds = ncmds
+        .checked_add(u32::from(segments.init_routine.is_some()))
+        .context("Mach-O load-command count exceeds u32")?
         .checked_add_signed(header.options.command_count_change(header.mode))
         .context("Mach-O load-command count exceeds u32")?;
 
@@ -774,6 +793,7 @@ mod tests {
                 linkedit_vmsize: 0x1000,
                 linkedit_size: 0,
                 entry_addr: 0x1_0000_0800,
+                init_routine: None,
                 base: 0x1_0000_0000,
                 page: 0x1000,
             },

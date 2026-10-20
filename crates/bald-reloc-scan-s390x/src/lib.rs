@@ -27,6 +27,7 @@ use bald_elf_types::R_390_64;
 use bald_input_types::{FileId, ObjectFile};
 use bald_layout_placement::Placement;
 use bald_layout_types::{GotEntry, ImportKind};
+use bald_reloc_records::Relocations;
 use bald_reloc_scan::{ScanInputs, ScanResult, pic_error};
 use bald_reloc_scan_loop::demands::Demands;
 use bald_reloc_scan_loop::{EhField, FileCx, RelocScan, Site, scan_eh_frame, scan_file};
@@ -61,7 +62,7 @@ impl RelocScan for S390x {
     type Section<'a> = ();
 
     #[inline(always)]
-    fn section(&self, _: &FileCx<'_>, _: usize, _: &[Rela]) -> Result<()> {
+    fn section(&self, _: &FileCx<'_>, _: usize, _: &Relocations<'_>) -> Result<()> {
         Ok(())
     }
 

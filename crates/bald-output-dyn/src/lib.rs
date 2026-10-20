@@ -1,6 +1,5 @@
-//! The dynamic-linking tables of the output image: .interp, .dynsym and
-//! its hash tables, PLT/.got.plt, .rela.dyn/.rela.plt, symbol versioning,
-//! and .dynamic itself.
+//! Dynamic-linking tables: .interp, .dynsym and hashes, PLT/.got.plt,
+//! .rela.dyn/.rela.plt, symbol versions, and .dynamic.
 use bald_output_dyn_tables::plt;
 mod relocs;
 use anyhow::Result;
@@ -43,9 +42,8 @@ pub struct DynamicLayout<'a, 'link> {
     /// `.relr.dyn`'s entries, as layout encoded them.
     pub relr: Option<&'a [u64]>,
 }
-/// Write .interp, .dynsym/.dynstr/.hash, the lazy-binding PLT and .got.plt,
-/// the dynamic relocation tables, and .dynamic. Returns the REL addends to
-/// store once the section contents are written.
+/// Write the dynamic-linking tables and return the REL addends to store
+/// after the section contents are written.
 pub fn write_dynamic<'link>(
     cache: bald_input_cache_state::CacheRecorder<'link>,
     out: &mut [u8],

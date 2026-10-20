@@ -33,9 +33,9 @@
 //! layout put out of reach.
 
 use anyhow::{Result, bail};
+use bald_reloc_records::Relocations;
 use rayon::prelude::*;
 
-use bald_elf_abi::Rela;
 use bald_elf_loongarch::{
     R_LARCH_ALIGN, R_LARCH_CALL36, R_LARCH_GOT_PC_HI20, R_LARCH_PCALA_HI20, R_LARCH_TLS_DESC_LD,
     R_LARCH_TLS_DESC_PC_HI20, R_LARCH_TLS_DESC_PC_LO12, R_LARCH_TLS_LE_ADD_R,
@@ -198,7 +198,7 @@ impl Section<'_, '_, '_> {
 fn plan_section(
     cx: &Section<'_, '_, '_>,
     shndx: usize,
-    relas: &[Rela],
+    relas: &Relocations<'_>,
     bytes: &[u8],
     (osec, base): (usize, u64),
 ) -> Result<Option<SectionDels>> {

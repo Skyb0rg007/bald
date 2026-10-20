@@ -34,6 +34,7 @@ pub fn plan(
     native: &[&[u8]],
     visible: &[&[u8]],
     interposable: &[&[u8]],
+    force_multiple: bool,
     mut emit: impl FnMut(u32, usize, &[u8]),
 ) -> Result<()> {
     ensure!(mode <= 2, "invalid native LTO policy mode");
@@ -92,11 +93,14 @@ pub fn plan(
                 continue;
             };
             let old = &files[old_file].symbols[old_symbol];
-            ensure!(
-                old.weak() || old.common() || symbol.weak() || symbol.common(),
-                "duplicate LLVM symbol: {}",
-                String::from_utf8_lossy(symbol.name.as_ref())
-            );
+            if !(old.weak() || old.common() || symbol.weak() || symbol.common()) {
+                ensure!(
+                    force_multiple,
+                    "duplicate LLVM symbol: {}",
+                    String::from_utf8_lossy(symbol.name.as_ref())
+                );
+                emit(3, i, symbol.name.as_ref());
+            }
             if (old.weak() && !symbol.weak() && !symbol.common())
                 || (old.common() && !symbol.common())
                 || (old.common() && symbol.common() && symbol.common_size > old.common_size)

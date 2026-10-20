@@ -107,10 +107,10 @@ fn streams_equal(
 
 /// The relocations of `relas` inside one record's bytes `start..end`.
 fn within(
-    relas: &[bald_elf_abi::Rela],
+    relas: bald_reloc_records::Relocations<'_>,
     start: usize,
     end: usize,
-) -> impl Iterator<Item = &bald_elf_abi::Rela> {
+) -> impl Iterator<Item = bald_elf_abi::Rela> {
     relas
         .iter()
         .filter(move |rela| (start..end).contains(&(rela.r_offset as usize)))
@@ -183,7 +183,7 @@ fn cfi_records_equal(
         };
         if is_fde
             && offset == 8
-            && anchor(left_object, left_rela) != anchor(right_object, right_rela)
+            && anchor(left_object, &left_rela) != anchor(right_object, &right_rela)
         {
             return false;
         }

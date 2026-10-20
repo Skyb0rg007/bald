@@ -28,7 +28,6 @@ pub struct Walker<'pass, 'script, 'out, 'link> {
     symbols: FxHashMap<Vec<u8>, u64>,
     symbol_sections: FxHashMap<Vec<u8>, SymbolSection>,
     dot_sections: DotSections,
-    /// (linker-made section, the section it lies in, offset in it).
     absorbed: Vec<(OutputSectionId, usize, u64)>,
     replay: Vec<ReplayOut>,
     local_dots: FxHashMap<AssignId, u64>,
@@ -79,8 +78,6 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
             data_segment: Cell::new(None),
             placed: vec![false; outsecs.len()],
             assertion_failures: RefCell::new(Vec::new()),
-            // A script's location counter starts at 0, as ld's does; an INSERT
-            // script, read against the built-in layout, starts where that layout does.
             dot: if inputs.assign_addresses {
                 0
             } else {
@@ -123,7 +120,6 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
         }
         self.finish()
     }
-    // Sizing advances on an outer assignment; symbol evaluation skips ignored outputs.
     fn handle_event(&mut self, event: Event) -> Result<()> {
         match event {
             Event::Command(index) => {
@@ -159,8 +155,6 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                 }
                 if self.section_resume.is_some() {
                     match &self.inputs.layout.sections.commands[index] {
-                        // Even an unused PROVIDE commits the counter after a nonallocated
-                        // body; a bare output description resumes it from before.
                         Command::Assign(_) | Command::Assert(_, _) => self.section_resume = None,
                         Command::Output(_) => {
                             if let Some(resume) = self.section_resume.take() {
@@ -281,7 +275,11 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                     let result = self.eval_in(&assignment.expr, body_dot, Some(&section))?;
                     self.define(&assignment.name, result, Some(&section));
                 }
-                self.dot = body_dot;
+                self.dot = if !has_assignments && inputs.lld {
+                    before
+                } else {
+                    body_dot
+                };
                 if !has_assignments {
                     self.ignored_dot.get_or_insert(before);
                 }
@@ -354,10 +352,17 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
     ) -> Result<(u64, Option<usize>, u64)> {
         let script = self.inputs.layout.sections;
         let mut align = self.outsecs[section].align.max(1);
+        if self.inputs.relocatable
+            && let Some(plan) = self
+                .inputs
+                .plans
+                .iter()
+                .find(|p| p.out_sec.index() == section && p.subalign.is_some())
+        {
+            align = plan.natural_alignment(self.inputs.linker_made);
+        }
         let mut declared_align = 1;
         let vma_region;
-        // `-Ttext=` and `--section-start` replace the description's address,
-        // as ld's address statements do, and place an orphan too.
         let start = self.outsecs[section]
             .script_name_primary
             .then(|| script.overrides().section(&self.outsecs[section].name))
@@ -407,12 +412,11 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                 declared_align = power_of_two(self.eval(expression, self.dot)?);
             }
             align = align.max(declared_align);
-            self.outsecs[section].align = align;
+            self.outsecs[section].align = self.outsecs[section].align.max(declared_align);
         } else if let Some(start) = start {
             self.dot = start;
             vma_region = None;
         } else if self.inputs.relocatable {
-            // ld puts a `-r` link's orphans at address 0.
             self.dot = 0;
             vma_region = None;
         } else {
@@ -508,7 +512,6 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
             String::from_utf8_lossy(&self.outsecs[section].name)
         )))
     }
-
     fn replay_body(&mut self, section: usize) -> Result<()> {
         let Some(plan) = self.inputs.plans.iter().find(|plan| {
             plan.out_sec.index() == section
@@ -616,7 +619,6 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
         self.replay.push(output);
         Ok(())
     }
-
     fn write_body_symbols(&mut self, section: usize, command: Option<usize>) -> Result<()> {
         if self.body_assignments.is_empty() {
             return Ok(());
@@ -652,7 +654,6 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
         }
         Ok(())
     }
-
     /// Choose the load address from AT, the load-region cursor, or inherited VMA/LMA bias.
     fn place_lma(
         &mut self,
@@ -766,7 +767,6 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
         self.advance_dot(overlay_group, address, lma, size, section);
         Ok(())
     }
-
     fn advance_dot(
         &mut self,
         overlay_group: Option<u32>,

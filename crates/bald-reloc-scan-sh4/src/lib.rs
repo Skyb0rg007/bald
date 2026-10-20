@@ -15,6 +15,7 @@ use bald_elf_sh4::{
 use bald_input_types::{FileId, ObjectFile};
 use bald_layout_placement::Placement;
 use bald_layout_types::GotEntry;
+use bald_reloc_records::Relocations;
 use bald_reloc_scan::{ScanInputs, ScanResult};
 use bald_reloc_scan_loop::demands::Demands;
 use bald_reloc_scan_loop::{EhField, FileCx, Ifunc, RelocScan, Site, scan_eh_frame, scan_file};
@@ -50,7 +51,7 @@ impl RelocScan for Sh4 {
     const IFUNC: Ifunc = Ifunc::Refuse("sh4");
 
     #[inline(always)]
-    fn section(&self, _: &FileCx<'_>, _: usize, _: &[Rela]) -> Result<()> {
+    fn section(&self, _: &FileCx<'_>, _: usize, _: &Relocations<'_>) -> Result<()> {
         Ok(())
     }
 

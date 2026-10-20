@@ -199,6 +199,49 @@ impl<'a> Tree<'a> {
         })
     }
 
+    pub fn name_from(&mut self, start: usize, len: usize) -> Id {
+        self.push(Node {
+            kind: Kind::Name,
+            left: None,
+            right: None,
+            num: 0,
+            text: Text::Input(start as u32, len as u32),
+        })
+    }
+
+    pub fn static_name(&mut self, kind: Kind, text: &'static str) -> Id {
+        self.push(Node {
+            kind,
+            left: None,
+            right: None,
+            num: 0,
+            text: Text::Static(text),
+        })
+    }
+
+    pub fn numbered(&mut self, kind: Kind, left: Option<Id>, num: i64) -> Id {
+        self.push(Node {
+            kind,
+            left,
+            right: None,
+            num,
+            text: Text::None,
+        })
+    }
+
+    pub fn list(&mut self, kind: Kind, items: Vec<Id>) -> Id {
+        let mut list = None;
+        for item in items.into_iter().rev() {
+            list = Some(self.add(kind, Some(item), list));
+        }
+        list.expect("a list has an item")
+    }
+
+    pub fn is_builtin(&self, id: Id, letter: u8) -> bool {
+        let node = self.node(id);
+        node.kind == Kind::Builtin && node.num == i64::from(letter - b'a')
+    }
+
     pub fn push(&mut self, node: Node) -> Id {
         self.nodes.push(node);
         (self.nodes.len() - 1) as Id

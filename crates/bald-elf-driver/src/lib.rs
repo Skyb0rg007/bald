@@ -389,6 +389,12 @@ fn link_full<'arg: 'link, 'link>(
     let scripted = scripted
         .as_ref()
         .map(|(common, elf)| LinkArgs { common, elf });
+    if let Some(scripted) = &scripted
+        && scripted.common.output != args.common.output
+    {
+        layout_prepopulate = None;
+        output_transaction.discard(&args.common.output)?;
+    }
     let args = scripted.as_ref().unwrap_or(args);
     let mut raw = expanded.units;
     append_implied_inputs(input_context, args, &mut raw)?;
@@ -590,6 +596,12 @@ fn link_full_two_stage<'arg: 'link, 'link>(
     let scripted = scripted
         .as_ref()
         .map(|(common, elf)| LinkArgs { common, elf });
+    if let Some(scripted) = &scripted
+        && scripted.common.output != args.common.output
+    {
+        layout_prepopulate = None;
+        output_transaction.discard(&args.common.output)?;
+    }
     let args = scripted.as_ref().unwrap_or(args);
     // Measure the fixed-width expansion itself before dropping its executor.
     // The following `expand` boundary preserves the routing objective: it is
@@ -679,6 +691,7 @@ fn append_implied_inputs<'link>(
     args: &LinkArgs<'_, '_>,
     raw: &mut Vec<bald_input_types::RawInput<'link>>,
 ) -> Result<()> {
+    bald_elf_driver_inputs::append_startup(input_context, args, raw)?;
     append_dependent_libraries(
         input_context,
         args.elf.linking.dependent_libraries,

@@ -1,0 +1,186 @@
+use std::mem::MaybeUninit;
+
+use anyhow::Result;
+use bald_elf_abi::Rela;
+use bald_input_storage::LinkStorage;
+use bald_reloc_records::{CompactRela, Relocations};
+
+/// Successful compact decode initialized every compact row. A non-fitting row
+/// falls back to a COMPLETE original decode, including all trailing validation.
+pub(crate) fn retained<'link>(
+    storage: &'link LinkStorage,
+    bytes: &[u8],
+    count: usize,
+) -> Result<(Relocations<'link>, u32)> {
+    let compact = storage.with_arena(|arena| arena.slice_uninit::<CompactRela>(count));
+    if let Some(maximum) = bald_elf_crel::try_decode_compact_into(bytes, compact)? {
+        // SAFETY: success initialized all `count` rows in correctly aligned
+        // link storage; CompactRela is Copy and has no element destructor.
+        let rows =
+            unsafe { &*(compact as *mut [MaybeUninit<CompactRela>] as *const [CompactRela]) };
+        return Ok((Relocations::Compact(rows), maximum));
+    }
+    let full = storage.with_arena(|arena| arena.slice_uninit::<Rela>(count));
+    let maximum = bald_elf_crel::decode_into(bytes, full)?;
+    // SAFETY: complete successful original decoding initialized every row.
+    let rows = unsafe { &*(full as *mut [MaybeUninit<Rela>] as *const [Rela]) };
+    Ok((Relocations::Full(rows), maximum))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::retained;
+    use crate::lazy::{LazyRelocations, ScratchRelocations};
+    use bald_elf_abi::Rela;
+    use bald_input_storage::LinkStorage;
+
+    fn leb(bytes: &mut Vec<u8>, mut value: u64, signed: bool) {
+        loop {
+            let byte = (value & 127) as u8;
+            value = if signed {
+                ((value as i64) >> 7) as u64
+            } else {
+                value >> 7
+            };
+            let done = if signed {
+                (value == 0 && byte & 64 == 0) || (value == u64::MAX && byte & 64 != 0)
+            } else {
+                value == 0
+            };
+            bytes.push(byte | if done { 0 } else { 128 });
+            if done {
+                break;
+            }
+        }
+    }
+
+    fn table(row: Rela) -> Vec<u8> {
+        let mut bytes = vec![12]; // One record, addends, no offset scale.
+        let delta = row.r_offset;
+        let first = delta.wrapping_shl(3) | 7;
+        if delta < 16 {
+            bytes.push(first as u8);
+        } else {
+            bytes.push(first as u8 | 128);
+            leb(&mut bytes, delta >> 4, false);
+        }
+        leb(&mut bytes, row.sym() as i32 as i64 as u64, true);
+        leb(&mut bytes, row.rtype() as i32 as i64 as u64, true);
+        leb(&mut bytes, row.r_addend as u64, true);
+        bytes
+    }
+
+    fn fields(row: Rela) -> (u64, u64, i64) {
+        (row.r_offset, row.r_info, row.r_addend)
+    }
+
+    #[test]
+    fn eager_retained_and_scratch_use_exact_compact_or_full_storage() {
+        for row in [
+            Rela {
+                r_offset: (1 << 22) - 1,
+                r_info: (u64::from(u32::MAX) << 32) | 1023,
+                r_addend: i32::MIN as i64,
+            },
+            Rela {
+                r_offset: 1 << 22,
+                r_info: 1,
+                r_addend: 0,
+            },
+            Rela {
+                r_offset: u64::MAX,
+                r_info: u64::MAX,
+                r_addend: i64::MIN,
+            },
+            Rela {
+                r_offset: 0,
+                r_info: 1024,
+                r_addend: 0,
+            },
+            Rela {
+                r_offset: 0,
+                r_info: 0,
+                r_addend: i64::MAX,
+            },
+            Rela {
+                r_offset: 0,
+                r_info: 0,
+                r_addend: i32::MIN as i64 - 1,
+            },
+        ] {
+            let storage = LinkStorage::new();
+            let bytes = table(row);
+            let expected_compact = bald_reloc_records::CompactRela::encode(row).is_some();
+            let (view, maximum) = retained(&storage, &bytes, 1).unwrap();
+            assert_eq!(maximum, row.sym());
+            assert_eq!(view.is_compact(), expected_compact);
+            assert_eq!(view.storage_bytes(), if expected_compact { 16 } else { 24 });
+            assert_eq!(fields(view.at(0)), fields(row));
+            let lazy = LazyRelocations::new(1, &bytes, 1);
+            for _ in 0..2 {
+                let scratch = lazy.scratch().unwrap();
+                assert_eq!(scratch.view().is_compact(), expected_compact);
+                assert_eq!(fields(scratch.view().at(0)), fields(row));
+                assert!(matches!(
+                    scratch,
+                    ScratchRelocations::Compact(_) | ScratchRelocations::Scratch(_)
+                ));
+            }
+            let kept = lazy.decoded(&storage).unwrap();
+            assert_eq!(kept.is_compact(), expected_compact);
+            assert_eq!(fields(kept.at(0)), fields(row));
+            assert!(
+                matches!(lazy.scratch().unwrap(), ScratchRelocations::Kept(rows) if std::ptr::eq(rows, kept))
+            );
+        }
+    }
+
+    #[test]
+    fn wide_record_does_not_bypass_trailing_or_later_malformed_data() {
+        let row = Rela {
+            r_offset: 1 << 32,
+            r_info: 0,
+            r_addend: 0,
+        };
+        let mut trailing = table(row);
+        trailing.push(0);
+        let mut later = table(row);
+        later[0] = 20; // Two records; the later symbol delta is truncated.
+        later.extend_from_slice(&[1, 128]);
+        for (bytes, count) in [(&trailing, 1), (&later, 2)] {
+            let storage = LinkStorage::new();
+            assert!(retained(&storage, bytes, count).is_err());
+            let lazy = LazyRelocations::new(1, bytes, count);
+            assert!(lazy.scratch().is_err());
+            assert!(lazy.decoded(&storage).is_err());
+            assert!(lazy.scratch().is_err());
+        }
+    }
+
+    #[test]
+    fn concurrent_first_retained_users_publish_one_stable_arena_view() {
+        let storage = LinkStorage::new();
+        let bytes = table(Rela {
+            r_offset: 123,
+            r_info: 42,
+            r_addend: -8,
+        });
+        let lazy = LazyRelocations::new(1, &bytes, 1);
+        std::thread::scope(|scope| {
+            let handles: Vec<_> = (0..8)
+                .map(|_| {
+                    scope.spawn(|| {
+                        let rows = lazy.decoded(&storage).unwrap();
+                        assert_eq!(fields(rows.at(0)), (123, 42, -8));
+                        std::ptr::from_ref(rows) as usize
+                    })
+                })
+                .collect();
+            let addresses: Vec<_> = handles
+                .into_iter()
+                .map(|handle| handle.join().unwrap())
+                .collect();
+            assert!(addresses.iter().all(|address| *address == addresses[0]));
+        });
+    }
+}

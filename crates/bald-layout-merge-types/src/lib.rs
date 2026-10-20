@@ -124,7 +124,12 @@ impl OutputSection {
                 self.sh_type == bald_elf_types::SHT_PROGBITS
                     && self.name.as_ref() == b".note.gnu.property",
             ) << 7);
-        self.align = self.align.max(alignment);
+        let forced = self.script_input_policy >> 6;
+        self.align = self.align.max(if forced == 0 {
+            alignment
+        } else {
+            1 << (forced - 1)
+        });
     }
 
     #[inline]

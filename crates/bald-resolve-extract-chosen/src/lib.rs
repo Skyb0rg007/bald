@@ -34,6 +34,7 @@ pub struct Chosen {
     /// it in order. Other drain callers still receive a complete selection.
     pub restart_on_conflict: bool,
     pub map_walk: map_walk::MapWalk,
+    pub group_passes: bald_resolve_group_passes::GroupPasses,
     weak_definers: FxHashMap<usize, usize>,
     weak_pairs: Vec<(usize, usize)>,
     weak_order: FxHashSet<usize>,

@@ -11,6 +11,7 @@ pub struct Context<'ctx, 'a> {
     pub objects: &'ctx [bald_wasm_object::object::Object<'a>],
     pub type_maps: &'ctx [Vec<u32>],
     pub custom_offsets: &'ctx hashbrown::HashMap<(usize, usize), u32>,
+    pub call_imports: &'ctx hashbrown::HashMap<(usize, usize), u32>,
     pub values: &'ctx bald_wasm_values::values::SymbolValues,
     pub dynamic_got: &'ctx std::collections::BTreeMap<(usize, usize), u32>,
     pub got: &'ctx std::collections::BTreeMap<(usize, usize), u32>,
@@ -35,6 +36,12 @@ impl Context<'_, '_> {
             bald_wasm_resolution::link::resolve(self.objects, self.defs, r)
         })
     }
+    pub fn function_value(&self, r: Ref) -> Option<u64> {
+        self.call_imports
+            .get(&r)
+            .map(|&i| u64::from(i))
+            .or_else(|| self.values.get(&r).copied())
+    }
     pub fn is_stub(&self, value: u64) -> bool {
         (u64::from(self.weak_start)..u64::from(self.weak_end)).contains(&value)
             || self.signature_stub_ids.contains(&value)
@@ -48,6 +55,7 @@ impl Context<'_, '_> {
             type_maps: self.type_maps,
             custom_offsets: self.custom_offsets,
             values: self.values,
+            call_imports: self.call_imports,
             dynamic_got: self.dynamic_got,
             got: self.got,
             table_ids: self.table_ids,

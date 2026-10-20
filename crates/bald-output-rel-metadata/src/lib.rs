@@ -259,3 +259,68 @@ pub fn record_build_id(
     }
     Ok(())
 }
+
+/// Definitions discarded by the script are absent from an unreferenced partial symtab.
+pub fn omitted_globals(
+    files: &[bald_input_types::FileRef<'_>],
+    resolution: &bald_resolve_types::Resolution<'_>,
+    bin: &Bin<'_>,
+) -> Result<Vec<bool>> {
+    use bald_layout_placement::DROPPED;
+    use bald_resolve_types::Definition;
+    let mut omitted = vec![false; resolution.globals.len()];
+    for (file, object) in files.iter().enumerate() {
+        for (local, &global) in resolution.file_globals[file].iter().enumerate() {
+            let symbol = local + object.first_global;
+            if let Some(section) = object.sym_real_section(symbol)
+                && bin.placements[file][section.index()].out_sec == DROPPED
+            {
+                omitted[global.index()] = true;
+            }
+        }
+    }
+    for (index, global) in resolution.globals.iter().enumerate() {
+        if let Definition::Section(definition) = global.def
+            && files[definition.file.index()]
+                .sym_real_section(definition.sym.index())
+                .is_none_or(|section| {
+                    bin.placements[definition.file.index()][section.index()].out_sec != DROPPED
+                })
+        {
+            omitted[index] = false;
+        }
+    }
+    if !omitted.iter().any(|&omit| omit) {
+        return Ok(omitted);
+    }
+    for (file, object) in files.iter().enumerate() {
+        for (section, placement) in bin.placements[file].iter().enumerate() {
+            if placement.out_sec == DROPPED {
+                continue;
+            }
+            for relocation in object.relas_for(section)? {
+                let symbol = relocation.sym() as usize;
+                if symbol >= object.first_global
+                    && let Some(global) =
+                        resolution.file_globals[file].get(symbol - object.first_global)
+                {
+                    omitted[global.index()] = false;
+                }
+            }
+        }
+    }
+    Ok(omitted)
+}
+
+/// A group signature survives only while its group has a member.
+pub fn dead_signature(
+    object: bald_input_types::FileRef<'_>,
+    groups: &[bald_input_types::SectionId],
+    symbol: usize,
+) -> bool {
+    object.sections.iter().enumerate().any(|(section, header)| {
+        header.sh_type == bald_elf_types::SHT_GROUP
+            && header.sh_info as usize == symbol
+            && !groups.iter().any(|live| live.index() == section)
+    })
+}

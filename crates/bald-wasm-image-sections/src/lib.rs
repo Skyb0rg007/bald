@@ -179,7 +179,15 @@ pub fn emit(input: Input<'_, '_>) -> Result<usize> {
                 );
             } else {
                 let si = objects[oi].initializer_symbol(reference)?;
-                uint(&mut init, values[&resolve((oi, si))].try_into()?);
+                let target = resolve((oi, si));
+                let value = if objects[target.0].symbols[target.1].kind == 0 {
+                    patcher
+                        .function_value(target)
+                        .context("missing initializer function")?
+                } else {
+                    values[&target]
+                };
+                uint(&mut init, value.try_into()?);
             }
             last = reference.end;
         }
@@ -430,8 +438,8 @@ pub fn emit(input: Input<'_, '_>) -> Result<usize> {
         for &(oi, _, element) in passive_elements {
             element.write(p, &type_maps[oi], |si| {
                 Ok(u32::try_from(
-                    *values
-                        .get(&resolve((oi, si as usize)))
+                    patcher
+                        .function_value(resolve((oi, si as usize)))
                         .context("passive element references a discarded symbol")?,
                 )?)
             })?;

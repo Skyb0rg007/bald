@@ -5,7 +5,6 @@
 //! callbacks, so a patch must not keep one that has them.
 use bald_coff::CoffObject;
 use bald_pe_incr_model::{FIXED_RUN, Resolved};
-use bald_pe_incr_refs::policy::fixed_position;
 use bald_pe_incr_refs::policy::refers;
 use bald_pe_incr_state::state::{PATCHED, State, name_key};
 use rustc_hash::FxHashSet;
@@ -185,8 +184,7 @@ pub fn dropped(state: &State, objects: &[(usize, CoffObject<'_>)]) -> Option<Str
                     .detail
                     .iter()
                     .flat_map(|d| &d.sections)
-                    // A plain section's key is its name, then `\0#ordinal`.
-                    .any(|s| fixed_position(s.key.split(|&b| b == 0).next().unwrap_or(&[]))))
+                    .any(|s| s.fixed_position))
     });
     effects.then(|| {
         format!(

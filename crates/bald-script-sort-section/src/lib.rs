@@ -15,30 +15,41 @@ pub fn apply(sections: &mut Sections, by_alignment: bool) {
         SortKind::ByName
     };
     let mut ranks = Vec::new();
-    for command in &sections.commands {
+    for command in &mut sections.commands {
         let Command::Output(output) = command else {
             continue;
         };
-        for item in &output.body {
+        for item in &mut output.body {
             let SecCommand::Input(spec) = item else {
                 continue;
             };
-            let crt = spec.sections.iter().any(|pattern| {
-                matches!(pattern, Pattern::Exact(name) if name == ".init" || name == ".fini")
-            });
-            // An explicit `SORT_NONE` keeps input order.
-            if !crt && !spec.sort_none {
-                ranks.push(spec.rank);
+            if spec.pattern_sorts.is_empty() {
+                spec.pattern_sorts
+                    .resize(spec.sections.len(), (spec.sort, spec.sort_none));
             }
+            for (pattern, (kind, none)) in spec.sections.iter().zip(&mut spec.pattern_sorts) {
+                if *none
+                    || matches!(pattern, Pattern::Exact(name) if name == ".init" || name == ".fini")
+                {
+                    continue;
+                }
+                *kind = match (*kind, by) {
+                    (SortKind::None, by) => by,
+                    (SortKind::ByName, SortKind::ByAlignment) => SortKind::ByNameThenAlignment,
+                    (SortKind::ByAlignment, SortKind::ByName) => SortKind::ByAlignmentThenName,
+                    (kind, _) => kind,
+                };
+            }
+            spec.sort = spec
+                .pattern_sorts
+                .iter()
+                .map(|&(kind, _)| kind)
+                .find(|kind| *kind != SortKind::None)
+                .unwrap_or(SortKind::None);
+            ranks.push((spec.rank, spec.sort));
         }
     }
-    for rank in ranks {
-        let kind = match (sections.sort_kind(rank), by) {
-            (SortKind::None, by) => by,
-            (SortKind::ByName, SortKind::ByAlignment) => SortKind::ByNameThenAlignment,
-            (SortKind::ByAlignment, SortKind::ByName) => SortKind::ByAlignmentThenName,
-            (kind, _) => kind,
-        };
+    for (rank, kind) in ranks {
         sections.set_sort_kind(rank, kind);
     }
 }

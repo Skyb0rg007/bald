@@ -168,6 +168,14 @@ pub fn patch(
     };
     let mut parsed =
         bald_macho_incr_changed::parse(&changed, request.hidden_archives, request.no_inits)?;
+    bald_macho_incr_changed::selection::check(
+        &state,
+        &changed,
+        &parsed,
+        &removed,
+        (request.context, &snapshot, changes, &renamed),
+        &|name| roots.requires(name) || entry_target == Some(name) || init_target == Some(name),
+    )?;
     let pulled = crate::pull::dropped_definers(&changed, &parsed, &state, &removed);
     if !pulled.is_empty() {
         let loaded = crate::pull::load_objects(request.context, &state, &pulled, &renamed)?;

@@ -33,11 +33,11 @@ use bald_resolve_types::{Definition, Resolution};
 use bald_script_expr::eval::SymbolSection;
 use bald_script_sections::Sections;
 use rustc_hash::{FxHashMap, FxHashSet};
-/// Address-assignment policy, snapshotted from the root linker options before
-/// entering this crate.
+/// Section address policy.
 #[derive(Clone, Copy)]
 pub struct SectionOptions<'a> {
     pub arch: Arch,
+    pub lld: bool,
     pub pie: bool,
     pub relro: bool,
     pub shared: bool,
@@ -689,6 +689,7 @@ pub fn prepare<'link>(
             let assigned = script::assign(
                 script::AssignInputs {
                     reuse,
+                    lld: opts.lld,
                     sections: sc,
                     order: &order,
                     script_dots: script_aux.dots(),
@@ -715,7 +716,6 @@ pub fn prepare<'link>(
         }
         None => (None, script_objsyms),
     };
-
     // `--section-order` places the allocated image, segments and all.
     let ordered = if opts.control.section_order.is_empty() {
         None
