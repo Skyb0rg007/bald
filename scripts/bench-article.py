@@ -1,5 +1,5 @@
 #!/usr/bin/env -S uv run --managed-python --python 3.13 --script
-"""Balanced full-link candidate comparison on article inputs, with byte validation."""
+"""Short paired development comparisons on article inputs, with byte validation."""
 
 import argparse
 import json
@@ -24,12 +24,14 @@ def main():
     p.add_argument("--candidate", required=True)
     p.add_argument("--control", required=True)
     p.add_argument("--name", required=True)
-    p.add_argument("--rounds", type=int, default=8)
+    p.add_argument("--rounds", type=int, default=3,
+                   help="paired development rounds per cell (default: 3)")
     p.add_argument(
-        "--workloads", default="clang-release,blender-release,godot-debug,blender-debug"
+        "--workloads", required=True,
+        help="affected workload names, comma-separated; keep iteration targeted",
     )
-    p.add_argument("--modes", default="fresh,reuse")
-    p.add_argument("--filesystems", default="ext4,tmpfs")
+    p.add_argument("--modes", default="reuse")
+    p.add_argument("--filesystems", default="ext4")
     p.add_argument("--threads", type=int, default=0)
     p.add_argument("--fork", action="store_true", help="enable fork mode for both arms")
     p.add_argument("--candidate-threads", type=int, default=None)
@@ -62,6 +64,7 @@ def main():
         "candidate": str(Path(a.candidate).resolve()),
     }
     report = {
+        "purpose": "development diagnostic; not scorecard or rival qualification",
         "configuration": {
             k: str(v) if isinstance(v, Path) else v for k, v in vars(a).items()
         },

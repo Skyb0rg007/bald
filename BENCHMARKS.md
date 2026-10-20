@@ -22,6 +22,27 @@ provenance. Reld was dropped from the matrix on 2026-10-09: on ELF it is built
 on Wild, so it mostly repeated Wild's result. Results recorded below that
 include a Reld column are history.
 
+## Development iteration
+
+Use a short, targeted comparison while changing code. `bench-article.py`
+defaults to three paired rounds, reused output, and ext4; specify the affected
+workload explicitly. For example, with frozen baseline and candidate binaries:
+
+```sh
+uv run --script scripts/bench-article.py \
+  --control /tmp/base/ld.lld --candidate /tmp/candidate/ld.lld \
+  --workloads chrome-release-x86_64 --name iteration \
+  --input-root /home/user/reference/mold-readme-21882261/bench \
+  --output-dir /tmp/bald-iteration
+```
+
+Choose the relevant fresh/reuse and fork modes, and run correctness checks
+alongside the affected cases. These short runs guide development; their
+intervals do not establish a qualified ranking. Reserve the complete scorecard
+and Mold README suite for milestones. Do not use hundreds of confirmation
+rounds, identical-copy parity studies, or the full regression matrix as the
+routine edit/build/measure loop.
+
 ## Measurement contract
 
 This contract covers ELF qualification. Other runners' methods are described
