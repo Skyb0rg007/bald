@@ -384,6 +384,41 @@ fn gdb_index_relinks_patch_only_when_its_sources_hold() {
     );
 }
 
+/// On a REL target the in-place `.gdb_index` step must still rehash the
+/// build ID: a patch hashes the finished file, so a full link that kept the
+/// pre-index ID would differ from it.
+#[test]
+fn rel_target_gdb_index_build_ids_match_between_patch_and_full_link() {
+    if !x86_64_host() {
+        return;
+    }
+    let flags = ["-m32", "-g", "-O1", "-fno-pic"];
+    let mut t = TestDir::new();
+    t.compile("a.c", GDB_VALUE_C, &flags);
+    t.compile(
+        "start.c",
+        "int value(void);\nvoid _start(void) { value(); for (;;) {} }\n",
+        &flags,
+    );
+    let scratch_args = [
+        "-m",
+        "elf_i386",
+        "--no-fork",
+        "--gdb-index",
+        "--build-id=sha1",
+    ];
+    let args = [&scratch_args[..], &["--stats"]].concat();
+    t.link_ok(&args);
+    t.obj("a.c", &GDB_VALUE_C.replace("0x2a", "0x3b"), &flags);
+    let (exe, out) = t.link(&args);
+    assert_verdict(&out, "patch");
+    assert_eq!(
+        std::fs::read(&exe).unwrap(),
+        link_image(&t, "scratch", &scratch_args, UNCACHED),
+        "patched build ID differs from a full link's"
+    );
+}
+
 #[test]
 fn debug_edits_never_patch_compressed_debug_output() {
     if !x86_64_host() {

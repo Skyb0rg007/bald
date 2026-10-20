@@ -83,7 +83,7 @@ pub struct WriteRequest<'a, 'link> {
     pub prepared_output: Option<LayoutPrepopulate>,
     /// A post-link step rewrites the ELF tail and sets the final length.
     pub tail_follows: bool,
-    /// Receives a hashed build ID's state when `tail_follows`.
+    /// Receives a hashed build ID's state when a post-link step follows.
     pub retained_build_id: Option<&'a std::sync::OnceLock<bald_output_patch::RetainedBuildId>>,
     /// Nothing rewrites the output after this (no raw `--oformat` image, no
     /// debug post-processing), so the cache may take its digest from the
@@ -883,7 +883,9 @@ fn write_inner(
         tail_partials: &tail_partials,
         boundary_chunk,
         tail_chunk,
-        retain: retained_build_id.filter(|_| tail_follows),
+        // Any post-link rewrite (`--gdb-index`, `--debug-names`) rehashes
+        // from this state, in place or not, so its ID covers the final bytes.
+        retain: retained_build_id.filter(|_| tail_follows || !final_bytes),
         digests: cache::output_digests(cache.read())
             .filter(|_| final_bytes && !tail_follows && needed(&file)),
     });

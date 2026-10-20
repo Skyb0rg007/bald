@@ -15,8 +15,8 @@ use bald_elf_types::{
     R_RISCV_TLSDESC_LOAD_LO12, R_RISCV_TPREL_ADD, R_RISCV_TPREL_HI20, R_RISCV_TPREL_LO12_I,
     R_RISCV_TPREL_LO12_S, R_X86_64_32, R_X86_64_32S, R_X86_64_64, R_X86_64_DTPOFF32,
     R_X86_64_DTPOFF64, R_X86_64_NONE, R_X86_64_PC32, R_X86_64_PC64, R_X86_64_SIZE32,
-    R_X86_64_SIZE64, SHF_ALLOC, SHF_COMPRESSED, SHF_EXECINSTR, SHF_MERGE, SHT_CREL, SHT_GROUP,
-    SHT_NOBITS, SHT_NOTE, SHT_PROGBITS, SHT_REL, SHT_RELA, SHT_STRTAB, SHT_SYMTAB,
+    R_X86_64_SIZE64, SHF_ALLOC, SHF_COMPRESSED, SHF_EXECINSTR, SHF_GROUP, SHF_MERGE, SHT_CREL,
+    SHT_GROUP, SHT_NOBITS, SHT_NOTE, SHT_PROGBITS, SHT_REL, SHT_RELA, SHT_STRTAB, SHT_SYMTAB,
     SHT_SYMTAB_SHNDX,
 };
 
@@ -796,7 +796,12 @@ fn fingerprint_keeping(
     for e in view.section_table_bytes().as_chunks::<64>().0 {
         sh = mix_bytes(sh, &e[0..24]);
         sh = mix_bytes(sh, &e[40..64]);
-        if e[4..8] == SHT_NOBITS.to_le_bytes() {
+        // A discarded group's non-allocated PROGBITS member resolves its
+        // references through the kept copy only while the two sizes match
+        // (`bald-comdat-twins`), so its size is structure even unplaced.
+        let flags = rd_u64(e, 8)? & (SHF_ALLOC | SHF_GROUP);
+        let twin_key = e[4..8] == SHT_PROGBITS.to_le_bytes() && flags == SHF_GROUP;
+        if twin_key || e[4..8] == SHT_NOBITS.to_le_bytes() {
             sh = mix_bytes(sh, &e[32..40]);
         }
     }
