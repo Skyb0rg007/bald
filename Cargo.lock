@@ -11429,6 +11429,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-input-archive",
+ "bald-wasm-archive",
  "bald-wasm-binary",
  "bald-wasm-metadata",
  "bald-wasm-object",

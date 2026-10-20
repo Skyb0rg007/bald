@@ -349,3 +349,63 @@ pub fn map(
     }
     Ok(())
 }
+
+/// Report the selected members in the same order as the symbol replay.
+pub fn archives(
+    opts: &Options,
+    order: &[(usize, Option<usize>)],
+    lazy: &[bald_wasm_archive::archive::Lazy<'_>],
+    objects: &[Object<'_>],
+    bitcode: &[Bitcode<'_, '_>],
+    rows: &mut [(usize, (String, String, String))],
+) {
+    let ranks: std::collections::HashMap<_, _> = order
+        .iter()
+        .enumerate()
+        .filter_map(|(rank, &(member, symbol))| symbol.map(|_| (member, rank)))
+        .collect();
+    rows.sort_by_key(|(member, _)| ranks.get(member).copied().unwrap_or(usize::MAX));
+    if !opts.trace && opts.trace_symbols.is_empty() {
+        return;
+    }
+    let native: std::collections::HashMap<_, _> =
+        objects.iter().map(|o| (o.name.as_str(), o)).collect();
+    let ir: std::collections::HashMap<_, _> = bitcode.iter().copied().collect();
+    for &(index, symbol) in order {
+        if symbol.is_none() {
+            self::lazy(opts, &lazy[index]);
+            continue;
+        }
+        let name = lazy[index].name;
+        if let Some(object) = native.get(name) {
+            parsed(opts, object);
+        } else if let Some(symbols) = ir.get(name) {
+            if opts.trace {
+                println!("{}", member(name));
+            }
+            for (symbol, flags) in *symbols {
+                let symbol = String::from_utf8_lossy(symbol);
+                if opts.trace_symbols.contains(symbol.as_ref()) {
+                    let kind = if matches!(flags & 0x700, 0x400 | 0x500) {
+                        "reference to"
+                    } else {
+                        "definition of"
+                    };
+                    println!("{}: {kind} {symbol}", member(name));
+                }
+            }
+        }
+    }
+}
+
+pub fn lazy(opts: &Options, input: &bald_wasm_archive::archive::Lazy<'_>) {
+    if opts.trace_symbols.is_empty() {
+        return;
+    }
+    for name in input
+        .definitions()
+        .filter(|name| opts.trace_symbols.contains(*name))
+    {
+        println!("{}: lazy definition of {name}", member(input.name));
+    }
+}

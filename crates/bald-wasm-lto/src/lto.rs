@@ -233,6 +233,25 @@ impl<'a> Lto<'a> {
         metadata: Metadata<'a>,
         opts: &crate::Options,
     ) -> Result<()> {
+        self.add_metadata_traced(name, bytes, metadata, opts, true)
+    }
+    pub fn add_lazy_metadata(
+        &mut self,
+        name: &str,
+        bytes: &'a [u8],
+        metadata: Metadata<'a>,
+        opts: &crate::Options,
+    ) -> Result<()> {
+        self.add_metadata_traced(name, bytes, metadata, opts, false)
+    }
+    fn add_metadata_traced(
+        &mut self,
+        name: &str,
+        bytes: &'a [u8],
+        metadata: Metadata<'a>,
+        opts: &crate::Options,
+        traced: bool,
+    ) -> Result<()> {
         let memory64 = metadata.triple.starts_with(b"wasm64");
         ensure!(
             self.memory64.is_none_or(|width| width == memory64)
@@ -240,7 +259,9 @@ impl<'a> Lto<'a> {
             "memory width mismatch in LTO input"
         );
         self.memory64 = Some(memory64);
-        trace(name, &metadata, opts);
+        if traced {
+            trace(name, &metadata, opts);
+        }
         self.inputs.push((bytes, metadata));
         self.names.push(name.into());
         self.dirty = true;

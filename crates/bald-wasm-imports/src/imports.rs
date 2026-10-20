@@ -268,12 +268,10 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
     let dynamic = opts.import_dynamic || opts.pic();
     let report_dynamic = opts.pic() && !opts.import_dynamic && !opts.ignore_undefined;
     let mut dynamic_unresolved = Vec::new();
-    // Like wasm-ld, report each object that refers to an undefined symbol,
-    // in input order.
     // A missing --wrap wrapper is undefined in the object that wrapping adds
     // for it, so name the objects whose live code or data call it instead.
     let undefined = |r: (usize, usize)| {
-        let name = bald_wasm_metadata::metadata::display_name(
+        let name = display_name(
             bald_wasm_wrap::wrap::output_name(opts, objects[r.0].symbols[r.1].name),
             opts.demangle,
         );

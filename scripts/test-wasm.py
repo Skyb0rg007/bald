@@ -2339,6 +2339,40 @@ helper:
             self.assertIn(f'removing unused section {globals}:(unused_global)',report,linker)
             self.assertNotIn('(used_global)',report,linker)
 
+    def test_archive_root_reports_and_lazy_traces_match_wasm_ld(self):
+        root = self.obj('report_root', 'int e0(void); __attribute__((weak)) int e4(void); '
+                        'int result(void){return e0()+(e4?e4():0);}')
+        members = [self.obj(f'report_e{i}', f'int e{i}(void){{return {i};}}') for i in range(6)]
+        for thin in [False, True]:
+            archive = self.dir/('report_thin.a' if thin else 'report_normal.a')
+            run(AR, 'rcsT' if thin else 'rcs', archive, *members)
+            for flags in [['-u', 'e4', '-u', 'e2', '--export=e3', '--export=e1'],
+                          ['--export=e4', '--export=e2', '--export=e1', '--export=e3']]:
+                expected = None
+                for linker in [LLD, BINARY]:
+                    why = self.dir/'root-reports.tsv'
+                    result = run(linker, '--no-entry', '--export=result', '--trace',
+                                 '--trace-symbol=e5', '--trace-symbol=e2', *flags,
+                                 '--why-extract='+str(why), root, archive,
+                                 '-o', self.dir/'reports.wasm')
+                    actual = (result.stdout, why.read_text())
+                    if expected is None: expected = actual
+                    self.assertEqual(actual, expected, (linker, thin, flags))
+                    self.assertIn('lazy definition of e5', actual[0])
+                    self.assertIn('<internal>' if '-u' in flags else '--export', actual[1])
+
+    def test_trace_symbols_in_an_unextracted_archive(self):
+        member = self.obj('never_extracted', 'int unused(void){return 1;}')
+        archive = self.dir/'unused.a'
+        run(AR, 'rcs', archive, member)
+        expected = None
+        for linker in [LLD, BINARY]:
+            result = run(linker, '--no-entry', '--trace-symbol=unused', archive,
+                         '-o', self.dir/'unused.wasm')
+            if expected is None: expected = result.stdout
+            self.assertEqual(result.stdout, expected)
+            self.assertIn('lazy definition of unused', result.stdout)
+
     def test_why_extract_matches_wasm_ld_on_a_long_chain(self):
         # Each member of a long chain is extracted for its predecessor's
         # reference, and one more for a reference the replay of wasm-ld's

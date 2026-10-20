@@ -65,8 +65,8 @@ pub fn run<'ctx, 'a>(input: ResolvedInputs<'ctx, 'a>) -> Result<Option<Resolved<
         mut stubs,
         timer,
     } = input;
-    // --why-extract rows, each with its member.
     let mut extraction_rows = Vec::new();
+    let mut report_order = Vec::new();
     let mut referrers = reports::Referrers::default();
     let mut active = vec![true; objects.len()];
     // What wasm-ld's load order replays: each object's global symbols, and
@@ -94,12 +94,8 @@ pub fn run<'ctx, 'a>(input: ResolvedInputs<'ctx, 'a>) -> Result<Option<Resolved<
         })
         .collect();
     debug_assert!(remaining.is_empty());
-    // Native interning proves global uniqueness when every provider received
-    // a distinct ID. Reuse that fact instead of recounting every definition.
     let mut extraction =
         bald_wasm_archive_index::order(&names, provider_names, &lazy, &member_definitions)?;
-    // Original input order is immutable across generated-object replacement.
-    // Native/COMDAT winners are not: those must still be rebuilt on retirement.
     let input_order: HashMap<String, usize> =
         if lto.dirty || lazy.iter().any(|m| bald_llvm_lto::is_bitcode(m.bytes)) {
             let mut order = HashMap::new();
@@ -136,7 +132,6 @@ pub fn run<'ctx, 'a>(input: ResolvedInputs<'ctx, 'a>) -> Result<Option<Resolved<
         && lto.input_count() == 0
         && lazy.iter().all(|member| member.bitcode_metadata.is_none()))
     .then(|| Vec::with_capacity(names.symbol_count()));
-    // Whether a name was defined twice, so that its winner can depend on order.
     let mut duplicate_definitions = false;
     let mut referenced = Vec::new();
     // Before code generation, definitions only accumulate until closure. Keep
@@ -171,10 +166,7 @@ pub fn run<'ctx, 'a>(input: ResolvedInputs<'ctx, 'a>) -> Result<Option<Resolved<
     });
     let mut parsed_members =
         Pending::new(parse_pool.map_or(0, |pool| pool.current_num_threads().saturating_mul(2)));
-    // Members wasm-ld extracts that selection missed, last first, each with
-    // the name that extracts it; they are selected before any other.
     let mut unselected: Vec<(usize, usize)> = Vec::new();
-    // The name each selected member was selected for.
     let mut selected_for = vec![None; lazy.len()];
     let mut wraps = wrap::Wraps::default();
     let resolved = scoped(parse_pool.map(|pool| &**pool), |scope| {
@@ -374,7 +366,7 @@ pub fn run<'ctx, 'a>(input: ResolvedInputs<'ctx, 'a>) -> Result<Option<Resolved<
                 }
                 if bald_llvm_lto::is_bitcode(member.bytes) {
                     member_bitcode[index] = Some(lto.input_count());
-                    lto.add_metadata(
+                    lto.add_lazy_metadata(
                         member.name,
                         member.bytes,
                         member
@@ -391,7 +383,7 @@ pub fn run<'ctx, 'a>(input: ResolvedInputs<'ctx, 'a>) -> Result<Option<Resolved<
                         parse::parse_for_link(opts, member.name.to_owned(), member.bytes)
                     })?;
                     object.lazy = true;
-                    reports::parsed(opts, &object);
+
                     if object.comdats.is_empty() && opts.wrap.is_empty() {
                         // The provider scan already interned these exact native
                         // definitions. Full parsing has now validated the member;
@@ -523,8 +515,11 @@ pub fn run<'ctx, 'a>(input: ResolvedInputs<'ctx, 'a>) -> Result<Option<Resolved<
                                 && extraction.first_unselected_provider(&id).is_some()
                         })
                 };
-                if (member_objects.iter().any(Option::is_some) || contested())
+                if (member_objects.iter().any(Option::is_some)
+                    || contested()
+                    || !opts.trace_symbols.is_empty())
                     && let Some(order) = wasm_ld_order(Reorder {
+                        report_order: &mut report_order,
                         opts,
                         objects: &mut objects,
                         active: &mut active,
@@ -592,6 +587,14 @@ pub fn run<'ctx, 'a>(input: ResolvedInputs<'ctx, 'a>) -> Result<Option<Resolved<
     let Some((defs, variants, duplicate_warnings)) = resolved else {
         return Ok(None);
     };
+    reports::archives(
+        opts,
+        &report_order,
+        &lazy,
+        &objects,
+        &lto.named_inputs(),
+        &mut extraction_rows,
+    );
     Ok(Some(Resolved {
         lto_rounds: lto.rounds,
         stubs,
@@ -609,6 +612,7 @@ pub fn run<'ctx, 'a>(input: ResolvedInputs<'ctx, 'a>) -> Result<Option<Resolved<
     }))
 }
 struct Reorder<'x, 'a> {
+    report_order: &'x mut Vec<(usize, Option<usize>)>,
     opts: &'x Options,
     objects: &'x mut Vec<Object<'a>>,
     active: &'x mut Vec<bool>,
@@ -811,6 +815,7 @@ fn extract_as_wasm_ld(active: &mut [bool], members: &[Option<usize>], unreached:
 /// changed.
 fn wasm_ld_order(input: Reorder<'_, '_>) -> Option<Vec<usize>> {
     let Reorder {
+        report_order,
         opts,
         objects,
         active,
@@ -856,6 +861,7 @@ fn wasm_ld_order(input: Reorder<'_, '_>) -> Option<Vec<usize>> {
         *unselected = order.unselected;
         return None;
     }
+    *report_order = order.extractions;
     // Bitcode is compiled by now, its generated objects defining its names.
     *unreached = (order.unreached.into_iter())
         .filter(|&member| members[member].is_some())
