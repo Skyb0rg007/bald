@@ -231,6 +231,10 @@ pub struct OutputSection {
     pub subalign: Option<Expr>,
     /// `(NOLOAD)`: occupies address space, no file contents.
     pub noload: bool,
+    /// `(READONLY)`: clear SHF_WRITE even for writable inputs.
+    pub readonly: bool,
+    /// `(TYPE = ...)`: requested ELF output section type.
+    pub sh_type: Option<u32>,
     /// INFO, COPY, DSECT and OVERLAY output sections are not allocated.
     pub nonalloc: bool,
     /// `> region`: the memory region the section's addresses come from.

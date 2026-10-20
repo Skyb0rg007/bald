@@ -18,6 +18,12 @@ pub fn apply(
             section.sh_type = SHT_PROGBITS;
         }
     }
+    if let Some(sh_type) = description.sh_type {
+        section.sh_type = sh_type;
+    }
+    if description.readonly {
+        section.flags &= !SHF_WRITE;
+    }
     if description.nonalloc {
         section.flags &= !SHF_ALLOC;
         section.sh_type = bald_layout_script_types::nonallocated_output_type(&section.name);
@@ -38,8 +44,7 @@ pub fn clear_contents(plan: &ScriptSecPlan, replayed: &mut ReplayOut) {
         out_sec: plan.out_sec,
         offset: 0,
         len: replayed.size,
-        pattern: [0; 8],
-        plen: 1,
+        pattern: vec![0],
     });
 }
 

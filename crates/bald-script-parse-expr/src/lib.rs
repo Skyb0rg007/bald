@@ -402,37 +402,48 @@ impl<'a> ExprParser for Parser<'a> {
     fn fill_value(&mut self) -> Result<Fill> {
         self.skip_ws();
         let start = self.pos;
-        let e = self.expr()?;
-        let end = self.pos;
-        // GNU's grammar hands back the operand of `( e )` and unary `+`, so
-        // a literal inside them keeps its width: `=(0x90)` is one byte.
-        self.pos = start;
+        // Read a hex literal as bytes before the integer expression scanner:
+        // GNU fills have no machine-word width limit.
         let mut open = 0;
         while self.eat("(") || self.eat("+") {
             open += usize::from(self.src[self.pos - 1] == b'(');
         }
-        let text = &self.src[self.pos..end];
-        let width = match text
-            .strip_prefix(b"0x")
-            .or_else(|| text.strip_prefix(b"0X"))
-        {
-            Some(hex) => {
-                // The expression ends past the whitespace and comments after
-                // it (`=0x90 /* nop */`): the literal is the whole of it when
-                // only those and the closing parentheses follow its digits.
-                let digits = hex.iter().take_while(|b| b.is_ascii_hexdigit()).count();
-                self.pos += 2 + digits;
-                let closed = (0..open).all(|_| self.eat(")"));
-                self.skip_ws();
-                if digits > 0 && closed && self.pos == end {
-                    digits.div_ceil(2)
-                } else {
-                    4
+        let literal = self.pos;
+        let text = &self.src[literal..];
+        if text.starts_with(b"0x") || text.starts_with(b"0X") {
+            let digits = text[2..]
+                .iter()
+                .take_while(|b| b.is_ascii_hexdigit())
+                .count();
+            self.pos += 2 + digits;
+            let closed = (0..open).all(|_| self.eat(")"));
+            self.skip_ws();
+            let suffix = self
+                .src
+                .get(self.pos)
+                .is_some_and(|b| b.is_ascii_alphanumeric() || *b == b'_');
+            if digits > 0
+                && closed
+                && self.peek_binop().is_none()
+                && self.peek() != Some(b'?')
+                && (!suffix || self.pos > literal + 2 + digits)
+            {
+                let hex = &self.src[literal + 2..literal + 2 + digits];
+                let mut bytes = Vec::with_capacity(digits.div_ceil(2));
+                let digit = |b: u8| (b as char).to_digit(16).unwrap() as u8;
+                if digits % 2 != 0 {
+                    bytes.push(digit(hex[0]));
                 }
+                bytes.extend(
+                    hex[digits % 2..]
+                        .chunks_exact(2)
+                        .map(|pair| digit(pair[0]) * 16 + digit(pair[1])),
+                );
+                return Ok(Fill { bytes });
             }
-            None => 4,
-        };
-        self.pos = end;
+        }
+        self.pos = start;
+        let e = self.expr()?;
         let value = eval(
             &e,
             &ConstEnv {
@@ -441,7 +452,7 @@ impl<'a> ExprParser for Parser<'a> {
             },
         )
         .map_err(|m| format!("fill value: {m}"))?;
-        let bytes = value.to_be_bytes()[8 - width.min(8)..].to_vec();
+        let bytes = value.to_be_bytes()[4..].to_vec();
         Ok(Fill { bytes })
     }
 
@@ -714,7 +725,7 @@ impl<'a> ExprParser for Parser<'a> {
                     let section_type = self.optional_ident()?.is_some_and(|word| {
                         matches!(
                             word.as_str(),
-                            "NOLOAD" | "DSECT" | "COPY" | "INFO" | "OVERLAY"
+                            "NOLOAD" | "DSECT" | "COPY" | "INFO" | "OVERLAY" | "READONLY" | "TYPE"
                         )
                     }) && self.eat(")");
                     self.pos = save;
@@ -918,5 +929,13 @@ mod tests {
         assert_eq!(fill("-0x90"), [0xff, 0xff, 0xff, 0x70]);
         assert_eq!(fill("0x90 + 0"), [0, 0, 0, 0x90]);
         assert_eq!(fill("0x10K"), [0, 0, 0x40, 0]);
+        assert_eq!(
+            fill("0x0102030405060708090a"),
+            [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+        );
+        assert_eq!(
+            fill("+(0X123456789abcdef0123)"),
+            [1, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd, 0xef, 1, 0x23]
+        );
     }
 }

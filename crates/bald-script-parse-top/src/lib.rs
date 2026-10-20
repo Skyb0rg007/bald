@@ -543,7 +543,37 @@ impl<'a> TopParser for Parser<'a> {
             if self.peek() == Some(b'(') {
                 let save = self.pos;
                 self.pos += 1;
-                let t = self.ident().unwrap_or_default();
+                let mut t = self.ident().unwrap_or_default();
+                if t == "READONLY" {
+                    sec.readonly = true;
+                    if self.eat(")") {
+                        continue;
+                    }
+                    self.expect("TYPE")?;
+                    t = "TYPE".into();
+                }
+                if t == "TYPE" {
+                    self.expect("=")?;
+                    let type_start = self.pos;
+                    let name = self.ident().unwrap_or_default();
+                    let value = if let Some(value) = bald_script_parse_state::section_type(&name) {
+                        value
+                    } else {
+                        self.pos = type_start;
+                        let expression = self.expr()?;
+                        let value = bald_script_expr::eval(
+                            &expression,
+                            &bald_script_expr::ConstEnv {
+                                max_page_size: 0x1000,
+                                common_page_size: 0x1000,
+                            },
+                        )?;
+                        u32::try_from(value).map_err(|_| "section TYPE exceeds u32")?
+                    };
+                    sec.sh_type = Some(value);
+                    self.expect(")")?;
+                    continue;
+                }
                 if matches!(t.as_str(), "NOLOAD" | "DSECT" | "COPY" | "INFO" | "OVERLAY")
                     && self.eat(")")
                 {

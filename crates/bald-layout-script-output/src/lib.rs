@@ -194,9 +194,9 @@ pub fn declared_phdrs(inputs: &DeclaredPhdrInputs<'_>) -> Result<Vec<Phdr>> {
                 } else {
                     ehdr_size(arch)
                 };
-                congruent(headers_end, vaddr, page.max(1))
+                congruent(headers_end, vaddr, page.max(align).max(1))
             }
-            None if d.p_type == PT_LOAD && !secs.is_empty() => vaddr % page.max(1),
+            None if d.p_type == PT_LOAD && !secs.is_empty() => vaddr % page.max(align).max(1),
             None => 0,
         };
         // FILEHDR/PHDRS extend the segment back over the headers, which sit
@@ -267,7 +267,7 @@ pub fn declared_phdrs(inputs: &DeclaredPhdrInputs<'_>) -> Result<Vec<Phdr>> {
                 mem_end.saturating_sub(vaddr)
             },
             p_align: match d.p_type {
-                PT_LOAD => page,
+                PT_LOAD => page.max(align),
                 _ if align == 0 => 8,
                 _ => align,
             },
@@ -410,8 +410,7 @@ pub fn data_writes(
             out_sec: site.section,
             offset: site.offset,
             len: site.size as u64,
-            pattern,
-            plen: site.size,
+            pattern: pattern[..usize::from(site.size)].to_vec(),
         });
     }
     Ok(out)
@@ -466,7 +465,7 @@ pub fn write_relocatable_bytes(
     let fills = fills.iter().map(|write| (write, false));
     for (write, value) in fills.chain(data.iter().map(|write| (write, true))) {
         let index = write.out_sec.index();
-        if outsecs.get(index).is_none_or(OutputSection::is_nobits) || write.plen == 0 {
+        if outsecs.get(index).is_none_or(OutputSection::is_nobits) || write.pattern.is_empty() {
             continue;
         }
         let start = *starts
@@ -480,8 +479,8 @@ pub fn write_relocatable_bytes(
         // A data command's value is stored little-endian, and a big-endian
         // target writes it reversed. A fill pattern is already its bytes,
         // most significant first on every target, as GNU ld and lld write it.
-        let mut bytes = write.pattern;
-        let pattern = &mut bytes[..usize::from(write.plen)];
+        let mut bytes = write.pattern.clone();
+        let pattern = bytes.as_mut_slice();
         if big_endian && value {
             pattern.reverse();
         }

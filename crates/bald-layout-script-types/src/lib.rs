@@ -22,10 +22,9 @@ pub struct ScriptWrite {
     pub out_sec: OutputSectionId,
     /// Offset within the output section.
     pub offset: u64,
-    /// Total bytes to write; `pattern[..plen]` repeats to cover it.
+    /// Total bytes to write; `pattern` repeats to cover it.
     pub len: u64,
-    pub pattern: [u8; 8],
-    pub plen: u8,
+    pub pattern: Vec<u8>,
 }
 
 /// Where one linker-script assignment landed in an output section.
@@ -121,7 +120,7 @@ pub enum ScriptItem {
     /// A symbol assignment, by its id in the script.
     Symbol { id: AssignId },
     /// `FILL(...)`: what padding is made of from here on.
-    Fill { pattern: [u8; 8], plen: u8 },
+    Fill { pattern: Vec<u8> },
     /// The common symbols allocated in this section (`*(COMMON)`).
     Commons { align: u64, size: u64 },
     /// A section the linker makes (`.got`, the build-id note) that a pattern

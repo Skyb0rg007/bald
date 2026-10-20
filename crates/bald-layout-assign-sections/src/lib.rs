@@ -332,7 +332,7 @@ fn assign_addresses(
             headers_size,
         )?);
         for write in script_fills[data..].iter_mut().filter(|_| big_endian) {
-            write.pattern[..write.plen as usize].reverse();
+            write.pattern.reverse();
         }
     }
     let (relro_addr, relro_size) = match (script_relro, relro_start) {

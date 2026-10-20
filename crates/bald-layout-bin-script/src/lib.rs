@@ -769,12 +769,8 @@ fn order_link_order_items(
 }
 
 fn fill_item(bytes: &[u8]) -> ScriptItem {
-    let mut pattern = [0u8; 8];
-    let plen = bytes.len().min(8);
-    pattern[..plen].copy_from_slice(&bytes[..plen]);
     ScriptItem::Fill {
-        pattern,
-        plen: plen as u8,
+        pattern: bytes.to_vec(),
     }
 }
 

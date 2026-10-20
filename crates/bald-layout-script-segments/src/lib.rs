@@ -176,11 +176,17 @@ pub fn layout(
     for group in &groups {
         let (lead_position, lead) = group[0];
         let o = &outsecs[lead];
+        let alignment = group
+            .iter()
+            .map(|&(_, s)| outsecs[s].align)
+            .max()
+            .unwrap_or(1)
+            .max(page);
         let (vaddr, segment_offset) = if headers_in_first && segments.is_empty() {
             // The section goes at the first offset past the headers that
             // its address allows, and the segment starts that far below
             // it: ld refuses a segment that would start below address 0.
-            let first = congruent(headers_size, o.addr, page);
+            let first = congruent(headers_size, o.addr, alignment);
             if o.addr < first || o.lma < first {
                 return Err(bald_error::invalid_invocation(
                     "not enough room for program headers, try linking with -N",
@@ -188,7 +194,7 @@ pub fn layout(
             }
             (o.addr - first, 0)
         } else {
-            (o.addr, congruent(offset, o.addr, page))
+            (o.addr, congruent(offset, o.addr, alignment))
         };
         let mut segment = Segment {
             flags: 0,
@@ -199,8 +205,9 @@ pub fn layout(
             offset: segment_offset,
             filesz: 0,
             memsz: 0,
-            align: 0,
+            align: alignment,
         };
+        let mut lma_end = segment.paddr;
         // A declared LOAD holds the zeros of a NOBITS section ahead of a
         // loaded one in the file, where ld puts the section too.
         let last_loaded = (group.iter()).rposition(|&(_, s)| !outsecs[s].is_nobits());
@@ -210,6 +217,12 @@ pub fn layout(
             segment.last = segment.last.max(position);
             segment.flags |= o.perm();
             let section_offset = if declared {
+                // NOBITS does not consume its AT> region, but does consume
+                // space within a declared LOAD before subsequent bytes.
+                if !is_tbss(o) {
+                    o.lma = o.lma.max(lma_end);
+                    lma_end = o.lma + o.size;
+                }
                 (segment.offset + o.lma).wrapping_sub(segment.paddr)
             } else {
                 segment.offset + (o.addr - segment.vaddr)

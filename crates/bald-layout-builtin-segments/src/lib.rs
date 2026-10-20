@@ -158,6 +158,11 @@ pub fn layout_reusing(
         for (visit, &seg_idx) in visits.iter().enumerate() {
             let before = (*vaddr, prev_flags);
             let flags = segments[seg_idx].flags;
+            if visit == 0 && headers_apart && placed[seg_idx].is_none() {
+                headers_taken = true;
+                *vaddr = align_up(*vaddr, page);
+                *off = align_up(*off, page);
+            }
             if seg_idx == 0 && rotation.is_some_and(|(_, restore)| restore) {
                 // Back from the low sections, the image goes on right after the
                 // headers in memory.
@@ -380,6 +385,11 @@ pub fn headers_apart(
 ) -> bool {
     if !user_placement::segment_addresses(control, segments, outsecs, order).is_empty() {
         return false;
+    }
+    if section_start.is_empty() {
+        return segments
+            .first()
+            .is_some_and(|segment| segment.flags & PF_X != 0);
     }
     let name = |seg: &Segment| &outsecs[order[seg.first].index()].name;
     let placed: Vec<Option<u64>> = (segments.iter())

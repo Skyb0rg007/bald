@@ -39,18 +39,17 @@ pub fn replay_script_section(
     };
     let mut out = ReplayOut::default();
     let mut rel = 0u64;
-    let mut fill: Option<([u8; 8], u8)> = None;
-    let pad = |from: u64, to: u64, fill: &Option<([u8; 8], u8)>, out: &mut ReplayOut| {
+    let mut fill: Option<&Vec<u8>> = None;
+    let pad = |from: u64, to: u64, fill: &Option<&Vec<u8>>, out: &mut ReplayOut| {
         if to <= from {
             return;
         }
-        if let &Some((pattern, plen)) = fill {
+        if let Some(pattern) = fill {
             out.fills.push(ScriptWrite {
                 out_sec: plan.out_sec,
                 offset: from,
                 len: to - from,
-                pattern,
-                plen,
+                pattern: (*pattern).clone(),
             });
         }
     };
@@ -143,7 +142,7 @@ pub fn replay_script_section(
                     cb(id, add(sec_addr, rel)?);
                 }
             }
-            ScriptItem::Fill { pattern, plen } => fill = Some((pattern, plen)),
+            ScriptItem::Fill { ref pattern } => fill = Some(pattern),
             ScriptItem::Synthetic { name } => {
                 let Some(made) = linker_made.iter().find(|m| m.name == name) else {
                     continue;

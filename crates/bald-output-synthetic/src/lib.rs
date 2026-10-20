@@ -656,7 +656,7 @@ pub fn write_auxiliary(
 
     for write in script_writes {
         let section = &outsecs[write.out_sec.index()];
-        if section.is_nobits() || write.plen == 0 {
+        if section.is_nobits() || write.pattern.is_empty() {
             continue;
         }
         let start = (section.offset + write.offset) as usize;
@@ -666,7 +666,7 @@ pub fn write_auxiliary(
         }
         // Stored in target order: data values turned for a big-endian
         // target, fill patterns most significant byte first everywhere.
-        let pattern = &write.pattern[..write.plen as usize];
+        let pattern = &write.pattern;
         for (i, byte) in out[start..end].iter_mut().enumerate() {
             *byte = pattern[i % pattern.len()];
         }
