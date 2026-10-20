@@ -280,6 +280,32 @@ class Backlog(unittest.TestCase):
                     self.assertEqual(image.symbols['_entry'], entry)
                     self.assertEqual(struct.unpack_from('<Q', image.commands[0x80000028], 8)[0] + 0x100000000, entry)
 
+    def test_retaining_old_members_must_not_select_an_extra_provider(self):
+        for arch in ('arm64', 'x86_64'):
+            with self.subTest(arch=arch):
+                import shutil
+                shutil.rmtree(self.root / 'cache', ignore_errors=True)
+                pad = self.assemble(arch, '.text\n.globl _pad\n_pad: .space 65536\n')
+                main = self.assemble(arch, '.data\n.globl _ref\n_ref: .quad _f\n', 'main.s')
+                earlier = self.assemble(arch, '.text\n.globl _shared\n_shared: ret\n', 'earlier.s')
+                selected = self.assemble(arch, '.text\n.globl _f, _shared\n_f: ret\n_shared: ret\n', 'selected.s')
+                bridge = self.assemble(arch, '.text\n.globl _c\n_c: ret\n.data\n.quad _f\n', 'bridge.s')
+                archive = self.root / 'extra-provider.a'
+                archive.unlink(missing_ok=True)
+                self.tool('llvm-ar', 'rcs', archive, earlier, selected, bridge)
+                objects = [pad, main, archive]
+                flags = ['-u', '_c', '-u', '_shared']
+                self.link(arch, objects, flags, cache=True)
+                self.assemble(arch, '.data\n.globl _ref\n_ref: .quad 0\n', 'main.s')
+                for cache in (True, False):
+                    result = subprocess.run(list(map(str, [BALD, '--no-fork', '--threads=1',
+                                            '-arch', arch, '-dylib', '-platform_version', 'macos', '13', '13',
+                                            '--incremental', '--stats', *flags, *objects, '-o', self.root / 'cached.dylib'])),
+                                            capture_output=True, text=True,
+                                            env=dict(os.environ, BALD_CACHE=str(self.root / 'cache') if cache else '0'))
+                    self.assertNotEqual(result.returncode, 0, 'must match the cold duplicate-definition failure')
+                    self.assertIn('duplicate symbol', result.stderr)
+
     def test_explicit_chains_do_not_enable_offsets_on_older_targets(self):
         for arch in ('arm64', 'x86_64'):
             obj = self.assemble(arch, '.text\n.globl _first\n_first: ret\n')
