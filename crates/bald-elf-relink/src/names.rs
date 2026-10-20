@@ -1,0 +1,137 @@
+//! Repair object-qualified synthesized FILE names on positional input renames.
+use bald_fast_relink_plan::{FastPatchPlan, FastRelinkMiss, FastVerdict};
+use bald_input_cache_patch::{BuildIdDescriptor, FieldWrite, PatchPlan};
+use bald_input_cache_state::CacheRead;
+use bald_input_types::SymbolId;
+
+pub fn prepare(cache: CacheRead<'_>, verdict: FastVerdict) -> FastVerdict {
+    let rename = match &verdict {
+        FastVerdict::Null(plan) => plan.rename.as_ref(),
+        FastVerdict::Patch(plan) => plan.cache.rename.as_ref(),
+        FastVerdict::Full(_) => return verdict,
+    };
+    let Some(rename) = rename else { return verdict };
+    let Some(repairs) = repairs(cache, &rename.renamed) else {
+        return FastVerdict::Full(FastRelinkMiss::InputProofFailed);
+    };
+    if repairs.is_empty() {
+        return verdict;
+    }
+    match verdict {
+        FastVerdict::Patch(mut plan) => {
+            plan.output.strings.extend(repairs);
+            FastVerdict::Patch(plan)
+        }
+        FastVerdict::Null(plan) => {
+            let Some(loaded) = cache.loaded() else {
+                return FastVerdict::Full(FastRelinkMiss::CacheUnavailable);
+            };
+            FastVerdict::Patch(FastPatchPlan {
+                output: PatchPlan {
+                    strings: repairs,
+                    repairs: Vec::new(),
+                    originals: Vec::new(),
+                    code_rewrites: Vec::new(),
+                    files: Vec::new(),
+                    build_id: (loaded.bid_kind == 1).then_some(BuildIdDescriptor {
+                        output_offset: loaded.bid_off,
+                        len: loaded.bid_len,
+                    }),
+                },
+                cache: plan,
+            })
+        }
+        FastVerdict::Full(_) => unreachable!(),
+    }
+}
+fn basename(path: &str) -> &[u8] {
+    path.rsplit(['/', '\\']).next().unwrap_or(path).as_bytes()
+}
+fn repairs(cache: CacheRead<'_>, renamed: &[(String, String)]) -> Option<Vec<FieldWrite>> {
+    use std::io::Read as _;
+    let loaded = cache.loaded()?;
+    let mut image = None;
+    let mut repairs = Vec::new();
+    for (old, new) in renamed {
+        let (before, after) = (basename(old), basename(new));
+        if before == after {
+            continue;
+        }
+        let mut magic = [0; 8];
+        std::fs::File::open(bald_chroot::resolve(
+            cache.chroot(),
+            std::path::Path::new(new),
+        ))
+        .ok()?
+        .read_exact(&mut magic)
+        .ok()?;
+        // A regular archive's FILE names come from its members, not its path.
+        if &magic == b"!<arch>\n" {
+            continue;
+        }
+        let blob = bald_input_cache_fingerprint::decode_patch_blob(
+            loaded.index.get(old.as_bytes())?.patch,
+        )?;
+        if !blob.incremental {
+            return None;
+        }
+        let Some(slot) = blob.sym_slots.get(&SymbolId::from_u32(0)) else {
+            continue;
+        };
+        if before.len() != after.len() {
+            return None;
+        }
+        if image.is_none() {
+            let file = std::fs::File::open(cache.output_path()?).ok()?;
+            // SAFETY: the fast-relink proof authenticated this read-only output.
+            image = Some(unsafe { memmap2::Mmap::map(&file) }.ok()?);
+        }
+        let image = image.as_ref()?;
+        let (header, sections) = bald_output_patch_validate::section_table(image).ok()?;
+        let wide = header.e_ident[4] == bald_elf_types::ELFCLASS64;
+        let little = header.e_ident[5] == bald_elf_types::ELFDATA2LSB;
+        let symtab = sections
+            .iter()
+            .find(|s| s.sh_type == bald_elf_types::SHT_SYMTAB)?;
+        if symtab.sh_offset != blob.out_symtab_off {
+            return None;
+        }
+        let width = if wide { 24 } else { 16 };
+        let start = usize::try_from(symtab.sh_offset)
+            .ok()?
+            .checked_add(slot.index().checked_mul(width)?)?;
+        let row = image.get(start..start.checked_add(width)?)?;
+        if row[if wide { 4 } else { 12 }] != bald_elf_types::STT_FILE {
+            return None;
+        }
+        let bytes: [u8; 4] = row[..4].try_into().ok()?;
+        let name = if little {
+            u32::from_le_bytes(bytes)
+        } else {
+            u32::from_be_bytes(bytes)
+        };
+        let strings = sections.get(symtab.sh_link as usize)?;
+        if strings.sh_type != bald_elf_types::SHT_STRTAB {
+            return None;
+        }
+        let relative = usize::try_from(name).ok()?;
+        let end = relative.checked_add(before.len())?;
+        if end.checked_add(1)? > usize::try_from(strings.sh_size).ok()? {
+            return None;
+        }
+        let start = usize::try_from(strings.sh_offset)
+            .ok()?
+            .checked_add(relative)?;
+        if image.get(start..start.checked_add(before.len())?)? != before
+            || image.get(start.checked_add(before.len())?) != Some(&0)
+        {
+            return None;
+        }
+        repairs.extend(after.iter().enumerate().map(|(i, &byte)| FieldWrite {
+            output_offset: (start + i) as u64,
+            value: u64::from(byte),
+            width: 1,
+        }));
+    }
+    Some(repairs)
+}

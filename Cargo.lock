@@ -1565,6 +1565,7 @@ dependencies = [
  "bald-args-common",
  "bald-args-diagnostics",
  "bald-args-elf",
+ "bald-chroot",
  "bald-elf-incr-endbr",
  "bald-elf-incr-errata",
  "bald-elf-types",
@@ -1572,15 +1573,19 @@ dependencies = [
  "bald-fast-relink",
  "bald-fast-relink-plan",
  "bald-fast-relink-probe",
+ "bald-input-cache-fingerprint",
  "bald-input-cache-patch",
  "bald-input-cache-state",
  "bald-input-load",
+ "bald-input-types",
  "bald-layout-bin-names",
  "bald-output-io",
+ "bald-output-patch-validate",
  "bald-relink-artifact",
  "bald-relink-reuse",
  "bald-script-sections",
  "bald-timing",
+ "memmap2",
 ]
 
 [[package]]

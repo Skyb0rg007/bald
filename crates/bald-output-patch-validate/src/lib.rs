@@ -88,7 +88,7 @@ fn check_slot(slotted: &[Range<usize>], slot: &Range<usize>) -> Result<()> {
 }
 
 /// An already-written output's ELF header and section-header table.
-fn section_table(map: &[u8]) -> Result<(Ehdr, Vec<Shdr>)> {
+pub fn section_table(map: &[u8]) -> Result<(Ehdr, Vec<Shdr>)> {
     let ident = map
         .get(..16)
         .context("patched output has a truncated ELF header")?;
@@ -338,7 +338,10 @@ pub fn validate_patch_plan<'a>(
     loader::check(map, plan)?;
     let mut destinations = Vec::<Range<usize>>::new();
     let originals = code_writes(map, &plan.originals)?;
-    let repairs = code_writes(map, &plan.repairs)?;
+    let strings = code_writes_inner(map, &plan.strings, false, true)?;
+    destinations.extend(strings.iter().map(|write| write.output.as_range()));
+    let mut repairs = code_writes(map, &plan.repairs)?;
+    repairs.extend(strings);
     let sites: Vec<_> = plan
         .code_rewrites
         .iter()
@@ -353,7 +356,7 @@ pub fn validate_patch_plan<'a>(
                 })
         })
         .collect();
-    let post_writes = code_writes_inner(map, &sites, true)?;
+    let post_writes = code_writes_inner(map, &sites, true, false)?;
     if !plan.code_rewrites.is_empty() {
         let (arch, _) = patched_exec_ranges(map)?;
         for rewrite in &plan.code_rewrites {
@@ -664,21 +667,50 @@ fn code_writes(
     map: &[u8],
     writes: &[bald_input_cache_patch::FieldWrite],
 ) -> Result<Vec<ValidatedWrite>> {
-    code_writes_inner(map, writes, false)
+    code_writes_inner(map, writes, false, false)
 }
 fn code_writes_inner(
     map: &[u8],
     writes: &[bald_input_cache_patch::FieldWrite],
     overlaps: bool,
+    strings: bool,
 ) -> Result<Vec<ValidatedWrite>> {
     if writes.is_empty() {
         return Ok(Vec::new());
     }
-    let (_, executable) = patched_exec_ranges(map)?;
+    let executable = if strings {
+        let (_, sections) = section_table(map)?;
+        sections
+            .iter()
+            .filter(|section| {
+                section.sh_type == bald_elf_types::SHT_STRTAB
+                    && section.sh_flags & bald_elf_types::SHF_ALLOC == 0
+                    && sections.iter().any(|symtab| {
+                        symtab.sh_type == bald_elf_types::SHT_SYMTAB
+                            && sections.get(symtab.sh_link as usize).is_some_and(|linked| {
+                                linked.sh_offset == section.sh_offset
+                                    && linked.sh_size == section.sh_size
+                            })
+                    })
+            })
+            .map(|section| {
+                let start = usize::try_from(section.sh_offset)?;
+                let end = usize::try_from(section.sh_size)?
+                    .checked_add(start)
+                    .context("string table overflow")?;
+                Ok((start, end))
+            })
+            .collect::<Result<Vec<_>>>()?
+    } else {
+        patched_exec_ranges(map)?.1
+    };
     let mut result = Vec::with_capacity(writes.len());
     for write in writes {
         let width = usize::from(write.width);
-        anyhow::ensure!((1..=8).contains(&width), "invalid code repair width");
+        anyhow::ensure!(
+            (1..=8).contains(&width) && (!strings || width == 1),
+            "invalid repair width"
+        );
         let start = usize::try_from(write.output_offset)
             .context("code repair offset exceeds address space")?;
         let end = checked_end(start, width, map.len(), "code repair")?;

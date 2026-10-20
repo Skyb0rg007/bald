@@ -4,6 +4,11 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-chroot = { path = "../bald-chroot" }
+bald-input-cache-fingerprint = { path = "../bald-input-cache-fingerprint" }
+bald-input-types = { path = "../bald-input-types" }
+bald-output-patch-validate = { path = "../bald-output-patch-validate" }
+memmap2.workspace = true
 bald-args-diagnostics = { path = "../bald-args-diagnostics" }
 bald-layout-bin-names = { path = "../bald-layout-bin-names" }
 bald-script-sections = { path = "../bald-script-sections" }

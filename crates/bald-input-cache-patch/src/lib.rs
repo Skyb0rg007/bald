@@ -316,6 +316,8 @@ impl PatchFile {
 }
 
 pub struct PatchPlan {
+    /// Exact byte repairs inside non-allocated symbol string tables.
+    pub strings: Vec<FieldWrite>,
     /// Pre-transformation code bytes needed by relocation-window restoration.
     pub originals: Vec<FieldWrite>,
     /// Proven instruction repairs applied after native copies and relocations.

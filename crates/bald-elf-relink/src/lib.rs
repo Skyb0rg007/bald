@@ -12,6 +12,7 @@ use bald_timing::Timer;
 mod gdb;
 mod icf;
 mod map;
+mod names;
 
 pub struct Plan {
     verdict: FastVerdict,
@@ -24,7 +25,7 @@ pub struct Plan {
 
 pub fn cached(context: &InputContext<'_>, args: &LinkArgs<'_, '_>) -> Plan {
     let cache = context.cache_read();
-    let mut verdict = prove(cache, args);
+    let mut verdict = names::prepare(cache, prove(cache, args));
     let transforms = &args.elf.optimization;
     let code_session = (matches!(&verdict, FastVerdict::Patch(_))
         && !args.elf.output_kind.is_relocatable()
