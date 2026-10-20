@@ -18,21 +18,14 @@
 //! a long branch: `addis r12, r2, x@toc@ha; addi r12, r12, x@toc@l; mtctr
 //! r12; bctr` from TOC code, the `pla` form from Power10 code.
 
-use bald_elf_ppc64::{local_entry_offset, preserves_r2, uses_toc};
+use bald_elf_ppc64::{local_entry_offset, preserves_r2, thunk_parts, uses_toc};
 
 /// A thunk's shape, in the low bits of its key (targets are 4-byte aligned).
 const THUNK_TOC: u64 = 0;
 const THUNK_PCREL: u64 = 1;
 const THUNK_SAVE_R2: u64 = 2;
-/// Set in the key of a thunk needed at any distance: the planner measures a
-/// branch against its key, and this puts the key out of every range.
-const THUNK_FORCED: u64 = 1 << 63;
-
-/// A thunk key's target and shape.
-#[inline]
-const fn thunk_parts(key: u64) -> (u64, u64) {
-    (key & !(THUNK_FORCED | 3), key & 3)
-}
+/// Forced PC-relative and r2-saving thunks use the upper of the two tag bits.
+const THUNK_FORCED: u64 = 2;
 
 /// What one call site is, from the caller's relocation and the callee.
 #[derive(Clone, Copy)]

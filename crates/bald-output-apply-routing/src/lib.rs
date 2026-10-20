@@ -141,7 +141,12 @@ pub fn i386_relaxed_tls(
             return None;
         }
     }
-    bald_i386_tls::relaxable(src, relas, index)
+    bald_i386_tls::relaxable(src, relas, index, |symbol| {
+        obj.symbols.get(symbol as usize).is_some_and(|symbol| {
+            let name = obj.sym_name_tail(symbol);
+            name.starts_with(b"___tls_get_addr\0") || name.starts_with(b"___tls_get_addr@")
+        })
+    })
 }
 
 /// A relocation in an allocated section names a local symbol of a section

@@ -151,7 +151,7 @@ pub fn apply<const BE: bool>(
         R_ARM_ABS32 | R_ARM_TARGET1 => put(dst, if input.symbolic { a } else { s + a }),
         R_ARM_REL32 => put(dst, s + a - p),
         R_ARM_PREL31 => {
-            let v = s + a - p;
+            let v = i64::from((s + a - p) as i32);
             if !fits(v, 31) {
                 return Err(err("is out of range"));
             }

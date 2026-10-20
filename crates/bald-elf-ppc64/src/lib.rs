@@ -7,6 +7,13 @@
 
 pub mod field;
 
+/// Decode a thunk's aligned address and shape. The low two bits encode
+/// TOC (0), PC-relative (1 or forced 3), and r2-saving (forced 2) thunks.
+/// Keeping tags below the address preserves high-half kernel targets.
+pub const fn thunk_parts(key: u64) -> (u64, u64) {
+    (key & !3, if key & 1 != 0 { 1 } else { key & 2 })
+}
+
 /// One ppc64 ABI and byte order. Writers are generic over both, so the
 /// common little-endian ELFv2 path needs no byte-order branches.
 pub trait Abi: Copy + 'static {

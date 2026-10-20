@@ -29,6 +29,20 @@ pub fn write64<A: Abi>(b: &mut [u8], o: usize, v: i64) {
 pub fn patch<A: Abi>(b: &mut [u8], o: usize, mask: u32, v: u32) {
     write32::<A>(b, o, (read32::<A>(b, o) & !mask) | (v & mask));
 }
+/// Conditional branch displacement and an optional ISA v2 prediction hint.
+pub fn branch14<A: Abi>(b: &mut [u8], o: usize, v: i64, hint: Option<bool>) {
+    let mut insn = (read32::<A>(b, o) & !0xfffc) | (v as u32 & 0xfffc);
+    if let Some(taken) = hint {
+        insn = (insn & !(1 << 21)) | (u32::from(taken) << 21);
+        // CR and CTR branches encode the explicit-prediction bit differently.
+        match insn & (0x14 << 21) {
+            x if x == 0x04 << 21 => insn |= 0x02 << 21,
+            x if x == 0x10 << 21 => insn |= 0x08 << 21,
+            _ => {}
+        }
+    }
+    write32::<A>(b, o, insn);
+}
 /// The instruction a 16-bit field at `off` belongs to.
 #[inline(always)]
 pub const fn insn(off: usize) -> usize {

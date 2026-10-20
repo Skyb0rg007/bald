@@ -215,6 +215,32 @@ impl<'a, 'link> Calls<'a, 'link> {
         })
     }
 
+    /// A conditional branch also enters a function at its local entry (or
+    /// at the code named by an ELFv1 descriptor). A call requiring TOC
+    /// interworking cannot be encoded as an unassisted conditional branch.
+    pub fn local_branch(
+        &self,
+        file: usize,
+        obj: &ObjectFile,
+        rela: &Rela,
+        sym: usize,
+        value: u64,
+    ) -> Result<u64> {
+        let value = self
+            .code_address(file, obj, sym, rela.r_addend)?
+            .unwrap_or(value);
+        let plan = self.plan(file, obj, rela, sym, value).ok_or_else(|| {
+            bald_error::unsupported("ppc64 conditional branch has a reserved local entry")
+        })?;
+        if plan.forced.is_some() || plan.restore_r2 {
+            bail!(
+                "{}: ppc64 conditional branch requires a TOC interworking stub",
+                obj.name
+            );
+        }
+        Ok(plan.target)
+    }
+
     /// Each call of one section that branches somewhere, as (offset, thunk
     /// key): what the thunk planner measures. Calls a TLS rewrite removes
     /// and calls to an undefined weak function (which branch to themselves)
@@ -224,7 +250,7 @@ impl<'a, 'link> Calls<'a, 'link> {
         file: usize,
         obj: &ObjectFile,
         relas: &[Rela],
-        mut push: impl FnMut(u64, u64),
+        mut push: impl FnMut(u64, u64, bool),
     ) -> Result<()> {
         let values = self.values[file];
         let mut markers = None;
@@ -235,7 +261,8 @@ impl<'a, 'link> Calls<'a, 'link> {
             if sym >= obj.symbols.len() {
                 continue;
             }
-            let mut markers = || *markers.get_or_insert_with(|| section_has_tls_markers(relas));
+            let mut markers =
+                || *markers.get_or_insert_with(|| section_has_tls_markers(obj, relas));
             match rtype {
                 R_PPC64_TLSGD => {
                     let interposable = self.flags(file, obj, sym) & GF_INTERPOSABLE != 0;
@@ -268,7 +295,11 @@ impl<'a, 'link> Calls<'a, 'link> {
                     if plan.target == 0 && obj.symbols[sym].is_undef() {
                         continue;
                     }
-                    push(rela.r_offset, plan.thunk_key(rtype == R_PPC64_REL24_NOTOC));
+                    push(
+                        rela.r_offset,
+                        plan.thunk_key(rtype == R_PPC64_REL24_NOTOC),
+                        plan.forced.is_some(),
+                    );
                 }
                 _ => {}
             }

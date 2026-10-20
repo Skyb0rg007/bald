@@ -30,7 +30,12 @@ pub enum Call {
 /// The call form of a relaxable sequence whose GD or LDM relocation is
 /// `relas[index]`, or None when the bytes are not the sequence the psABI
 /// describes (then the sequence is kept and gets its GOT entry).
-pub fn relaxable(sec: &[u8], relas: &[Rela], index: usize) -> Option<Call> {
+pub fn relaxable(
+    sec: &[u8],
+    relas: &[Rela],
+    index: usize,
+    resolver: impl FnOnce(u32) -> bool,
+) -> Option<Call> {
     let rela = &relas[index];
     let next = relas.get(index + 1)?;
     let off = usize::try_from(rela.r_offset).ok()?;
@@ -45,6 +50,16 @@ pub fn relaxable(sec: &[u8], relas: &[Rela], index: usize) -> Option<Call> {
         R_386_GOT32 | R_386_GOT32X => Call::Indirect,
         _ => return None,
     };
+    // Replacing the call is only valid for the ABI resolver at its entry,
+    // and only if its entire displacement is present. A matching opcode
+    // alone can also be a user call or the start of a truncated sequence.
+    let expected_addend = if call == Call::Indirect { 0 } else { -4 };
+    if next.r_addend != expected_addend
+        || !resolver(next.sym())
+        || (next.r_offset as usize).checked_add(4)? > sec.len()
+    {
+        return None;
+    }
     // Every form's `lea` ends 4 bytes after its field, where the call
     // starts: `e8 rel32` puts the call's field 1 byte in, `ff /2 disp32` 2.
     // Compilers keep the GOT base in any register (`%edx` as often as

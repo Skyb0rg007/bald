@@ -150,7 +150,7 @@ pub fn apply(dst: &mut [u8], input: ApplyInput, err: &dyn Fn(&str) -> anyhow::Er
         // negated, for code that subtracts it from the thread pointer
         // (`@tpoff`).
         R_386_TLS_LE => write32(dst, off, (s + a - tp) as u32),
-        R_386_TLS_LE_32 => write32(dst, off, (tp - s - a) as u32),
+        R_386_TLS_LE_32 => write32(dst, off, (tp - s + a) as u32),
         // Local-dynamic offset within this module's TLS block. i386 keeps
         // every local-dynamic sequence, so this is always the DTP offset.
         R_386_TLS_LDO_32 => write32(dst, off, (s + a - tls_base) as u32),

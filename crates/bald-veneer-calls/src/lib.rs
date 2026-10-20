@@ -241,14 +241,18 @@ pub fn file_calls(
                         file_idx,
                         obj,
                         obj.relas_for(shndx)?,
-                        |at, target| {
+                        |at, target, forced| {
                             let site = sec_addr + at;
                             calls(Call {
                                 index: 0,
                                 out_sec,
                                 site,
                                 target,
-                                origin: Origin::UNKNOWN,
+                                origin: if forced {
+                                    Origin::UNKNOWN_FORCED
+                                } else {
+                                    Origin::UNKNOWN
+                                },
                             })
                         },
                     )?;

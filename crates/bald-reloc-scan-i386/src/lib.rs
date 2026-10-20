@@ -230,7 +230,19 @@ impl RelocScan for I386 {
             R_386_TLS_GD | R_386_TLS_LDM
                 if !shared
                     && (rtype == R_386_TLS_LDM || s.interposable().is_none())
-                    && bald_i386_tls::relaxable(s.section_bytes()?, s.relas, s.index).is_some() =>
+                    && bald_i386_tls::relaxable(
+                        s.section_bytes()?,
+                        s.relas,
+                        s.index,
+                        |symbol| {
+                            s.cx.obj.symbols.get(symbol as usize).is_some_and(|symbol| {
+                                let name = s.cx.obj.sym_name_tail(symbol);
+                                name.starts_with(b"___tls_get_addr\0")
+                                    || name.starts_with(b"___tls_get_addr@")
+                            })
+                        },
+                    )
+                    .is_some() =>
             {
                 return Ok(1);
             }

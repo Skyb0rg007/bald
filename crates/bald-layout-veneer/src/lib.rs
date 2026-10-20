@@ -364,8 +364,9 @@ pub fn plan(
                 outputs: Vec::new(),
             };
             file_calls(files, layout, file_idx, |mut call| {
-                walk.out_of_range |= !call.in_reach(range);
-                if call.target.abs_diff(call.site) >= near_limit {
+                let in_reach = call.in_reach(range);
+                walk.out_of_range |= !in_reach;
+                if !in_reach || call.target.abs_diff(call.site) >= near_limit {
                     call.index = walk.count as u32;
                     walk.exact &= call.origin.known();
                     if walk
@@ -505,6 +506,7 @@ pub fn plan(
                     // fixed. Everything else is conservatively thunked.
                     let known_direct = allocated
                         .local_target_offset(output, osec, call.target)
+                        .filter(|_| layout.ppc64.is_none() || call.target & 2 == 0)
                         .filter(|&target_offset| target_offset < group_position)
                         .is_some_and(|target_offset| {
                             let final_site = call.site

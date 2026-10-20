@@ -40,6 +40,17 @@ fn patch(b: &mut [u8], o: usize, mask: u32, v: u32) {
     write32_be(b, o, (read32_be(b, o) & !mask) | (v & mask));
 }
 
+fn branch14(b: &mut [u8], o: usize, rtype: u32, v: i64, backwards: bool) {
+    patch(b, o, 0xfffc, v as u32);
+    if matches!(
+        rtype,
+        R_PPC_ADDR14_BRTAKEN | R_PPC_ADDR14_BRNTAKEN | R_PPC_REL14_BRTAKEN | R_PPC_REL14_BRNTAKEN
+    ) {
+        let taken = matches!(rtype, R_PPC_ADDR14_BRTAKEN | R_PPC_REL14_BRTAKEN);
+        patch(b, o, 1 << 21, u32::from(taken ^ backwards) << 21);
+    }
+}
+
 /// How many bytes a relocation touches at its offset, for the bounds check.
 fn width(rtype: u32) -> usize {
     match rtype {
@@ -216,7 +227,7 @@ pub fn apply_section<'link>(
                 if !fits16(v) || v & 3 != 0 {
                     return Err(err("is out of range"));
                 }
-                patch(dst, off, 0xfffc, v as u32);
+                branch14(dst, off, rtype, v, s + a - p < 0);
             }
             R_PPC_REL14 | R_PPC_REL14_BRTAKEN | R_PPC_REL14_BRNTAKEN => {
                 let target = if s == 0 && weak_undef() {
@@ -228,11 +239,12 @@ pub fn apply_section<'link>(
                 } else {
                     Some(s as u64)
                 };
-                let v = target.map_or(s, |target| target as i64) + a - p;
+                let distance = target.map_or(s, |target| target as i64) + a - p;
+                let v = i64::from(distance as i32);
                 if target.is_some() && (v as u64).wrapping_add(0x8000) & !0xfffc != 0 {
                     return Err(err(&format!("branch is out of range: {v:#x}")));
                 }
-                patch(dst, off, 0xfffc, v as u32);
+                branch14(dst, off, rtype, v, distance < 0);
             }
             R_PPC_REL24 | R_PPC_LOCAL24PC | R_PPC_PLTREL24 => {
                 let a = branch_addend(rela).unwrap_or(a);

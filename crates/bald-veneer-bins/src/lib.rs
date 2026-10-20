@@ -45,6 +45,12 @@ impl Origin {
         ..Self::UNKNOWN
     };
 
+    /// A PowerPC64 TOC interworking call needs a thunk at every distance.
+    pub const UNKNOWN_FORCED: Self = Self {
+        addend: 2,
+        ..Self::UNKNOWN
+    };
+
     #[inline]
     #[must_use]
     pub fn known(self) -> bool {
@@ -63,6 +69,9 @@ impl Call {
     #[must_use]
     pub fn in_reach(&self, range: i64) -> bool {
         let o = self.origin;
+        if !o.known() && o.addend == Origin::UNKNOWN_FORCED.addend {
+            return false;
+        }
         let wide = !o.known() && o.addend == Origin::UNKNOWN_WIDE.addend;
         let (back, ahead) = if wide {
             (2 * range + 56, 2 * range + 68)

@@ -90,8 +90,8 @@ pub fn ld_form(shared: bool, markers: bool) -> TlsForm {
 /// Initial-exec: the offset is a link-time constant for an executable's own
 /// variable. The access instruction always carries its `R_PPC64_TLS` marker.
 #[inline]
-pub fn ie_form(shared: bool, interposable: bool) -> TlsForm {
-    if shared || interposable {
+pub fn ie_form(shared: bool, interposable: bool, markers: bool) -> TlsForm {
+    if shared || interposable || !markers {
         TlsForm::Keep
     } else {
         TlsForm::LocalExec
@@ -102,16 +102,56 @@ pub fn ie_form(shared: bool, interposable: bool) -> TlsForm {
 /// Only when every call carries its marker (GCC and binutils have emitted
 /// them since 2009) and no sequence uses the `_HI` forms, which have no
 /// rewrite. Both passes ask this of the same relocations.
-pub fn section_has_tls_markers(relas: &[Rela]) -> bool {
+pub fn section_has_tls_markers(obj: &ObjectFile, relas: &[Rela]) -> bool {
     let mut markers = false;
-    for rela in relas {
+    for (index, rela) in relas.iter().enumerate() {
         match rela.rtype() {
             R_PPC64_TLSGD | R_PPC64_TLSLD => markers = true,
             R_PPC64_GOT_TLSGD16_HI | R_PPC64_GOT_TLSLD16_HI => return false,
+            R_PPC64_REL24 | R_PPC64_REL24_NOTOC | R_PPC64_PLTCALL | R_PPC64_PLTCALL_NOTOC => {
+                if !index
+                    .checked_sub(1)
+                    .and_then(|i| relas.get(i))
+                    .is_some_and(|marker| {
+                        matches!(marker.rtype(), R_PPC64_TLSGD | R_PPC64_TLSLD)
+                            && marker_insn(marker.r_offset) == marker_insn(rela.r_offset)
+                    })
+                    && obj.symbols.get(rela.sym() as usize).is_some_and(|symbol| {
+                        let name = obj.sym_name_tail(symbol);
+                        name.starts_with(b"__tls_get_addr\0")
+                            || name.starts_with(b"__tls_get_addr@")
+                    })
+                {
+                    return false;
+                }
+            }
             _ => {}
         }
     }
     markers
+}
+
+/// IE-to-LE changes both the GOT load and its marked use of r13. Keep
+/// irregular or legacy sequences intact unless every load/use pair is
+/// explicit. This one section walk is lazy and allocates nothing.
+pub fn section_has_ie_markers(relas: &[Rela]) -> bool {
+    let mut found = false;
+    let mut remaining = relas.iter();
+    while let Some(rela) = remaining.next() {
+        match rela.rtype() {
+            R_PPC64_GOT_TPREL16_LO_DS | R_PPC64_GOT_TPREL16_DS | R_PPC64_GOT_TPREL_PCREL34 => {
+                if !remaining.next().is_some_and(|marker| {
+                    marker.rtype() == R_PPC64_TLS && marker.sym() == rela.sym()
+                }) {
+                    return false;
+                }
+                found = true;
+            }
+            R_PPC64_TLS => return false,
+            _ => {}
+        }
+    }
+    found
 }
 
 /// Where a marker's call instruction is: the marker itself for the TOC form,
@@ -364,6 +404,7 @@ struct Ppc64<A>(PhantomData<A>);
 struct Markers<'a> {
     relas: &'a [Rela],
     has_markers: Option<bool>,
+    has_ie_markers: Option<bool>,
     /// The `bl __tls_get_addr` of a sequence being rewritten: its call
     /// relocation follows the marker at the same instruction.
     relaxed_call: Option<u64>,
@@ -371,11 +412,17 @@ struct Markers<'a> {
 
 impl Markers<'_> {
     #[inline]
-    fn markers(&mut self) -> bool {
+    fn markers(&mut self, obj: &ObjectFile) -> bool {
         let relas = self.relas;
         *self
             .has_markers
-            .get_or_insert_with(|| section_has_tls_markers(relas))
+            .get_or_insert_with(|| section_has_tls_markers(obj, relas))
+    }
+
+    fn ie_markers(&mut self) -> bool {
+        *self
+            .has_ie_markers
+            .get_or_insert_with(|| section_has_ie_markers(self.relas))
     }
 }
 
@@ -388,6 +435,7 @@ impl<A: Abi> RelocScan for Ppc64<A> {
         Ok(Markers {
             relas,
             has_markers: None,
+            has_ie_markers: None,
             relaxed_call: None,
         })
     }
@@ -496,7 +544,12 @@ impl<A: Abi> RelocScan for Ppc64<A> {
             | R_PPC64_GOT_TPREL16_LO_DS
             | R_PPC64_GOT_TPREL16_DS
             | R_PPC64_GOT_TPREL_PCREL34 => {
-                if ie_form(shared, interposable) == TlsForm::Keep {
+                if ie_form(
+                    shared,
+                    interposable,
+                    shared || interposable || section.ie_markers(),
+                ) == TlsForm::Keep
+                {
                     out.got.push(GotEntry::TpOff(s.got_target()));
                 }
                 out.import_if(s.interposable(), ImportKind::Tls);
@@ -509,7 +562,7 @@ impl<A: Abi> RelocScan for Ppc64<A> {
             | R_PPC64_GOT_TLSGD16_HI
             | R_PPC64_GOT_TLSGD16_HA
             | R_PPC64_GOT_TLSGD_PCREL34 => {
-                match gd_form(shared, interposable, section.markers()) {
+                match gd_form(shared, interposable, section.markers(s.cx.obj)) {
                     TlsForm::Keep => out.got.push(GotEntry::TlsIndex(s.got_target())),
                     TlsForm::InitialExec => out.got.push(GotEntry::TpOff(s.got_target())),
                     TlsForm::LocalExec => {}
@@ -521,17 +574,17 @@ impl<A: Abi> RelocScan for Ppc64<A> {
             | R_PPC64_GOT_TLSLD16_HI
             | R_PPC64_GOT_TLSLD16_HA
             | R_PPC64_GOT_TLSLD_PCREL34 => {
-                if ld_form(shared, section.markers()) == TlsForm::Keep {
+                if ld_form(shared, section.markers(s.cx.obj)) == TlsForm::Keep {
                     out.got.push(GotEntry::TlsLdIndex);
                 }
             }
             R_PPC64_TLSGD => {
-                if gd_form(shared, interposable, section.markers()) != TlsForm::Keep {
+                if gd_form(shared, interposable, section.markers(s.cx.obj)) != TlsForm::Keep {
                     section.relaxed_call = Some(marker_insn(s.rela.r_offset));
                 }
             }
             R_PPC64_TLSLD => {
-                if ld_form(shared, section.markers()) != TlsForm::Keep {
+                if ld_form(shared, section.markers(s.cx.obj)) != TlsForm::Keep {
                     section.relaxed_call = Some(marker_insn(s.rela.r_offset));
                 }
             }

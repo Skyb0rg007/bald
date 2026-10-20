@@ -1,25 +1,12 @@
-//! ppc64 relocation application for ELFv2 in either byte order and ELFv1,
-//! monomorphized on ABI and endianness.
-//!
-//! A section is applied as a unit, like riscv64's: the TLS rewrites decided
-//! by the scan depend on whether the section carries its sequence markers,
-//! and a relaxed `bl __tls_get_addr` carries two relocations — its marker
-//! and the call — of which only the marker may act.
-//!
-//! Calls are where ppc64 differs most from the other targets. A direct `bl`
-//! to a function in this module enters at its *local* entry point, past the
-//! two instructions that derive r2 from r12, because the caller's r2 is
-//! already right. A `bl` that reaches another module goes through a stub
-//! that saves r2 in the caller's frame, and the `nop` the compiler left after
-//! the call becomes the `ld r2, 24(r1)` that restores it. ELFv1 has no local
-//! entry points; its calls name the callee's descriptor, branch to the code
-//! the descriptor points at, and restore r2 from `40(r1)`.
+//! PowerPC64 relocation application for both byte orders and ELFv1/v2.
+//! TLS rewrites and call plans agree with the scanner and thunk planner;
+//! local calls enter after TOC setup, while interworking calls restore r2.
 
 mod tls;
 
 use anyhow::{Result, bail};
 use bald_elf_abi::Rela;
-use bald_elf_ppc64::field::{patch, read32, write_ds, write16, write32, write64};
+use bald_elf_ppc64::field::{branch14, patch, read32, write_ds, write16, write32, write64};
 use bald_elf_ppc64::{
     Abi, DTP_OFFSET, NOP, R_PPC64_ADDR14, R_PPC64_ADDR14_BRNTAKEN, R_PPC64_ADDR14_BRTAKEN,
     R_PPC64_ADDR16, R_PPC64_ADDR16_DS, R_PPC64_ADDR16_HA, R_PPC64_ADDR16_HI, R_PPC64_ADDR16_HIGH,
@@ -57,7 +44,8 @@ use bald_ppc64_calls::Calls;
 use bald_reloc::got_target;
 use bald_reloc_scan::GF_INTERPOSABLE;
 use bald_reloc_scan_ppc64::{
-    TlsForm, gd_form, ie_form, ld_form, marker_insn, section_has_tls_markers,
+    TlsForm, gd_form, ie_form, ld_form, marker_insn, section_has_ie_markers,
+    section_has_tls_markers,
 };
 use bald_resolve_types::{Definition, Resolution};
 
@@ -83,14 +71,10 @@ impl Section<'_, '_> {
         )
     }
 
-    /// A symbol as an error names it: a section symbol, which has no name
-    /// of its own, by its section.
     fn describe(&self, sym: usize) -> String {
         format!("`{}`", self.obj.sym_display_name(sym))
     }
 
-    /// The error for `v`, shifted by `bias`, outside `range`: the field's
-    /// reach.
     #[cold]
     #[inline(never)]
     fn range_err(
@@ -132,7 +116,6 @@ impl Section<'_, '_> {
         Err(self.range_err(rtype, sym, v, bias, range))
     }
 
-    /// Fail unless `v` is in `range`.
     #[inline]
     pub(crate) fn check(
         &self,
@@ -144,21 +127,16 @@ impl Section<'_, '_> {
         self.check_biased(rtype, sym, v, 0, range)
     }
 
-    /// A signed 16-bit field.
     #[inline]
     pub(crate) fn check16(&self, rtype: u32, sym: usize, v: i64) -> Result<()> {
         self.check(rtype, sym, v, -0x8000..=0x7fff)
     }
 
-    /// An `@h` half: the value must be a signed 32-bit one, as GNU ld and
-    /// lld require of it.
     #[inline]
     pub(crate) fn check_hi(&self, rtype: u32, sym: usize, v: i64) -> Result<()> {
         self.check(rtype, sym, v, i64::from(i32::MIN)..=i64::from(i32::MAX))
     }
 
-    /// An `@ha` half: the value plus the carry its `@l` partner takes back
-    /// must be a signed 32-bit one.
     #[inline]
     pub(crate) fn check_ha(&self, rtype: u32, sym: usize, v: i64) -> Result<()> {
         self.check_biased(
@@ -197,8 +175,6 @@ impl Section<'_, '_> {
         self.flags(sym) & GF_INTERPOSABLE != 0
     }
 
-    /// S + A, with a section symbol in a merged section mapped through the
-    /// fragment its addend selects.
     fn value_of(&self, rela: &Rela, sym: usize) -> Result<i64> {
         use bald_input_types::symbol_flags::{DISCARDED, MERGE};
         let file = self.job.section.file().index();
@@ -317,6 +293,7 @@ fn apply_in<'link, A: Abi>(
         .with_files(layout.files),
     };
     let mut has_markers: Option<bool> = None;
+    let mut has_ie_markers = None;
     let mut relaxed_call = None;
     for (index, rela) in relas.iter().enumerate() {
         let rtype = rela.rtype();
@@ -341,7 +318,8 @@ fn apply_in<'link, A: Abi>(
             return Err(s.err(rtype, sym, "has out-of-bounds offset"));
         }
         let p = (job.addr + rela.r_offset) as i64;
-        let mut markers = || *has_markers.get_or_insert_with(|| section_has_tls_markers(relas));
+        let mut markers =
+            || *has_markers.get_or_insert_with(|| section_has_tls_markers(obj, relas));
         match rtype {
             // `R_PPC64_TOC` is an ELFv1 descriptor's TOC word, which names
             // `.TOC.` since the object was read.
@@ -382,18 +360,35 @@ fn apply_in<'link, A: Abi>(
                 apply_call::<A>(&s, dst, rela, sym, p)?;
             }
             R_PPC64_REL14 | R_PPC64_REL14_BRTAKEN | R_PPC64_REL14_BRNTAKEN => {
-                let v = s.value_of(rela, sym)? - p;
+                let v = s.calls.local_branch(
+                    job.section.file().index(),
+                    obj,
+                    rela,
+                    sym,
+                    s.value_of(rela, sym)? as u64,
+                )? as i64
+                    - p;
                 if !(-0x8000..0x8000).contains(&v) || v & 3 != 0 {
                     return Err(s.err(rtype, sym, "branch is out of range"));
                 }
-                patch::<A>(dst, off, 0xfffc, v as u32);
+                branch14::<A>(
+                    dst,
+                    off,
+                    v,
+                    (rtype != R_PPC64_REL14).then_some(rtype == R_PPC64_REL14_BRTAKEN),
+                );
             }
             R_PPC64_ADDR14 | R_PPC64_ADDR14_BRTAKEN | R_PPC64_ADDR14_BRNTAKEN => {
                 let v = s.value_of(rela, sym)?;
                 if !(-0x8000..0x8000).contains(&v) || v & 3 != 0 {
                     return Err(s.err(rtype, sym, "is out of range"));
                 }
-                patch::<A>(dst, off, 0xfffc, v as u32);
+                branch14::<A>(
+                    dst,
+                    off,
+                    v,
+                    (rtype != R_PPC64_ADDR14).then_some(rtype == R_PPC64_ADDR14_BRTAKEN),
+                );
             }
             R_PPC64_ADDR24 => {
                 let v = s.value_of(rela, sym)?;
@@ -472,7 +467,13 @@ fn apply_in<'link, A: Abi>(
                 let form = if rtype == R_PPC64_GOT_TPREL16_HI {
                     TlsForm::Keep
                 } else {
-                    ie_form(layout.shared, s.interposable(sym))
+                    ie_form(
+                        layout.shared,
+                        s.interposable(sym),
+                        layout.shared
+                            || s.interposable(sym)
+                            || *has_ie_markers.get_or_insert_with(|| section_has_ie_markers(relas)),
+                    )
                 };
                 tls::initial_exec::<A>(&s, dst, rela, sym, p, form)?;
             }
@@ -603,7 +604,6 @@ fn apply_in<'link, A: Abi>(
     Ok(())
 }
 
-/// Patch a prefixed instruction's 34-bit field after its range check.
 pub(crate) fn put34<A: Abi>(
     s: &Section<'_, '_>,
     dst: &mut [u8],

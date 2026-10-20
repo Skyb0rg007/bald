@@ -59,11 +59,11 @@ impl VeneerLayout<'_> {
             arch if arch.is_arm() => bald_elf_arm::branch::thunk_len(target, self.arm_thunks),
             Arch::Ppc32 => bald_elf_ppc32::THUNK_SIZE,
             Arch::Ppc64 | Arch::Ppc64Be => {
-                let (to, kind) = (target & !(1 << 63 | 3), target & 3);
+                let (to, kind) = bald_elf_ppc64::thunk_parts(target);
                 bald_output_plt_ppc64::thunk_code(addr, to, kind, 0).1 as u64
             }
             Arch::Ppc64V1 => {
-                let to = target & !(1 << 63 | 3);
+                let to = bald_elf_ppc64::thunk_parts(target).0;
                 bald_output_plt_ppc64::v1::thunk_code(addr, to, 0).1 as u64
             }
             _ => 16,
@@ -419,7 +419,7 @@ fn write_veneers(out: &mut [u8], layout: VeneerLayout<'_>) -> anyhow::Result<()>
             continue;
         }
         if layout.arch.is_ppc64() {
-            let (to, kind) = (target & !(1 << 63 | 3), target & 3);
+            let (to, kind) = bald_elf_ppc64::thunk_parts(target);
             if !bald_output_plt_ppc64::thunk_reaches(addr, to, kind, toc) {
                 let how = if kind == 1 {
                     "with a 34-bit PC-relative offset"

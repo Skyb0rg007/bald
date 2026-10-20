@@ -9108,6 +9108,7 @@ dependencies = [
  "bald-elf-ppc64",
  "bald-elf-ppc64-abi",
  "bald-elf-types",
+ "bald-error",
  "bald-input-types",
  "bald-layout-merge-types",
  "bald-layout-types",
