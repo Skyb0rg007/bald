@@ -84,21 +84,43 @@ impl Inputs {
 /// unchanged archive index, rather than its filename, proves its source role.
 /// A full link only consumes such a body's definitions if that index selects it.
 pub fn external_paths(state: &State<'_>, paths: &[&str]) -> bool {
-    if paths.is_empty() { return true; }
+    if paths.is_empty() {
+        return true;
+    }
     let mut missing: BTreeSet<_> = paths.iter().copied().collect();
+    let thin: BTreeSet<_> = state
+        .indexes
+        .iter()
+        .filter(|(_, _, index)| bald_pe_incr_archive::selection::is_thin(index) == Some(true))
+        .map(|(name, _, _)| name.as_str())
+        .collect();
     for (path, expected) in &state.archives {
-        if !state.indexes.iter().any(|(name, _, index)| name == path && bald_pe_incr_archive::selection::is_thin(index) == Some(true)) { continue; }
-        let Some(source) = bald_input_cache_manifest::read(path) else { return false; };
-        let Ok(archive) = bald_coff_archive::Archive::parse(source.bytes()) else { return false; };
-        if bald_pe_incr_archive::digest(&archive) != Some(*expected) { return false; }
-        let parent = std::path::Path::new(path).parent().unwrap_or_else(|| std::path::Path::new("."));
+        if !thin.contains(path.as_str()) {
+            continue;
+        }
+        let Some(source) = bald_input_cache_manifest::read(path) else {
+            return false;
+        };
+        let Ok(archive) = bald_coff_archive::Archive::parse(source.bytes()) else {
+            return false;
+        };
+        if bald_pe_incr_archive::digest(&archive) != Some(*expected) {
+            return false;
+        }
+        let parent = std::path::Path::new(path)
+            .parent()
+            .unwrap_or_else(|| std::path::Path::new("."));
         for (_, member) in &archive.members {
             if let bald_coff_archive::Member::Thin(name) = member {
                 let path = parent.join(name);
-                if let Some(path) = path.to_str() { missing.remove(path); }
+                if let Some(path) = path.to_str() {
+                    missing.remove(path);
+                }
             }
         }
-        if missing.is_empty() { return true; }
+        if missing.is_empty() {
+            return true;
+        }
     }
     false
 }

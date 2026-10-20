@@ -118,24 +118,16 @@ fn once<D: AsRef<[u8]>>(
             && !state.objects.iter().any(|o| &o.name == name)
             && !state.archives.iter().any(|(path, _)| path == name)
         {
-            state.objects.push(bald_pe_incr_model::ObjectState {
-                name: name.clone(),
-                digest: [0; 16],
-                invariants: 0,
-                discarded_comdats: 0,
-                has_directives: false,
-                private_weak: false,
-                section_flags: Default::default(),
-                detail: Some(bald_pe_incr_model::ObjectDetail {
-                    sections: Vec::new(),
-                    pinned: Vec::new(),
-                    pdb_state: Vec::new(),
-                }),
-                ranges: Vec::new(),
-            });
+            state.objects.push(pull::fresh_owner(name.clone(), [0; 16]));
         }
     }
-    bald_pe_incr_selection_order::begin(&mut state, source.cache, source.selected.as_ref())?;
+    let needs_guid_order = pdb.is_none() && state.guid_imports.is_some();
+    bald_pe_incr_selection_order::begin(
+        &mut state,
+        source.cache,
+        source.selected.as_ref(),
+        needs_guid_order,
+    )?;
     let (mut found, archives, gone, selection_proven) =
         expand::changed_objects(&state, changed, source.selected.as_ref())?;
     inputs.complete(&state, &mut found, removed, &source.removed_paths)?;
@@ -333,7 +325,7 @@ fn once<D: AsRef<[u8]>>(
             state.moved.insert(key, pin);
         }
     }
-    if pdb.is_none() && state.guid_imports.is_some() && state.objects.len() > known {
+    if needs_guid_order && state.objects.len() > known {
         return Err(Miss {
             kind: bald_relink_reason::Kind::Proof,
             reason: "a new object changes the build ID a full link hashes".into(),
@@ -353,6 +345,7 @@ fn once<D: AsRef<[u8]>>(
         &objects,
         source.cache,
         selection_proven,
+        needs_guid_order,
         &mut binding_plan.bindings.pending,
     )?;
     let weak = weak::prepare(

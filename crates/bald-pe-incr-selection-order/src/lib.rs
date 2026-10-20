@@ -14,7 +14,7 @@ use bald_relink_reuse::Session;
 use bald_relink_state_map::{Tree, initial};
 use std::collections::{BTreeMap, BTreeSet};
 type Id = [u8; 16];
-const MAGIC: &[u8] = b"PEORDR04";
+const MAGIC: &[u8] = b"PEORDR05";
 fn semantic(name: &str) -> bool {
     !matches!(name, "<auto-import>" | "<incremental>" | "<removed>")
 }
@@ -71,12 +71,14 @@ fn record_present(inputs: &Inputs<'_, '_>, states: &[ObjectState]) -> Option<Box
     let mut common = BTreeSet::new();
     let mut order = Vec::new();
     let mut commutative = true;
+    let mut native_order_independent = !inputs.options.auto_import;
     for (oi, object) in inputs
         .objects
         .iter()
         .enumerate()
         .filter(|(_, o)| semantic(&o.name))
     {
+        native_order_independent &= namespace::native_order_independent(object);
         let scope = namespace::parse(object);
         let mut row = states.get(oi)?.digest.to_vec();
         if let Some(scope) = scope {
@@ -112,6 +114,7 @@ fn record_present(inputs: &Inputs<'_, '_>, states: &[ObjectState]) -> Option<Box
             (5, vec![1]),
             (6, vec![u8::from(commutative)]),
             (7, (states.len() as u64).to_le_bytes().to_vec()),
+            (8, vec![u8::from(native_order_independent)]),
         ],
     )?;
     Some(Box::new(Order { root, owners: None }))
@@ -147,11 +150,12 @@ pub fn begin(
     state: &mut State<'_>,
     cache: CacheRead<'_>,
     selected: Option<&Selected>,
+    needs_guid_order: bool,
 ) -> Result<(), String> {
     let Some(root) = active(state) else {
         return Ok(());
     };
-    if selected.is_none() && state.guid_imports.is_none() {
+    if selected.is_none() && !needs_guid_order {
         return Ok(());
     }
     let session =
@@ -216,6 +220,7 @@ pub fn prepare(
     objects: &[(usize, CoffObject<'_>)],
     cache: CacheRead<'_>,
     selection_proven: bool,
+    needs_guid_order: bool,
     pending: &mut Option<Pending>,
 ) -> Result<(), String> {
     let Some(root) = active(state) else {
@@ -238,12 +243,20 @@ pub fn prepare(
     let retired = objects
         .iter()
         .any(|(oi, _)| state.objects[*oi].name == "<removed>");
-    if retired && state.guid_imports.is_some() {
+    if retired && needs_guid_order {
         return Err(
             "archive selection dependencies changed: GUID owner retirement needs current selection"
                 .into(),
         );
     }
+    // Only dirty owners are inspected. The cold directory authenticates the
+    // unchanged graph's absence of order-sensitive data/eager effects.
+    let independent = objects
+        .iter()
+        .filter(|(oi, _)| semantic(&state.objects[*oi].name))
+        .all(|(_, object)| namespace::native_order_independent(object));
+    let native_selection =
+        !needs_guid_order && independent && tree.get(8).flatten().as_deref() == Some(&[1]);
     let mut valid = tree.get(6).flatten().as_deref() == Some(&[1]) && !retired;
     let mut born = false;
     for (oi, object) in objects
@@ -273,7 +286,7 @@ pub fn prepare(
                 archive(&object.name, state).is_some() && state.objects[*oi].digest == digest;
             if (*oi as u64) < ceiling
                 || !(new_cgu || new_member)
-                || state.guid_imports.is_some()
+                || needs_guid_order
                 || state
                     .roots
                     .as_ref()
@@ -290,7 +303,10 @@ pub fn prepare(
             valid = false;
         }
         let dependencies = namespace::dependencies(object);
-        if previous.as_ref().is_some_and(|p| p[32..] != dependencies) && !selection_proven {
+        if previous.as_ref().is_some_and(|p| p[32..] != dependencies)
+            && !selection_proven
+            && !native_selection
+        {
             return Err("archive selection dependencies changed".into());
         }
         let scope = namespace::parse(object);
@@ -340,14 +356,18 @@ pub fn prepare(
             .ok_or("selected dependency mode publication failed")?;
     }
     if born || retired {
-        // Without a GUID no consumer needs historical logical order. Freeze
-        // the new physical membership and retain selection-only mode: a later
+        // Without an image-input GUID consumer, preserve the current physical
+        // membership and selection-only mode. A later
         // permutation still needs a complete commutative namespace proof.
         let physical = indices(state).ok_or("physical owner index overflows")?;
         tree.set(4, Some(&encode(&physical)))
             .ok_or("selected membership publication failed")?;
         tree.set(7, Some(&(state.objects.len() as u64).to_le_bytes()))
             .ok_or("selected owner ceiling publication failed")?;
+    }
+    if !independent {
+        tree.set(8, Some(&[0]))
+            .ok_or("native selection scope publication failed")?;
     }
     tree.set(2, Some(&owners.root()))
         .ok_or("selected owner directory publication failed")?;

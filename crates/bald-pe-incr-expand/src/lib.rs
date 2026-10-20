@@ -221,9 +221,17 @@ pub fn changed_objects<'d, D: AsRef<[u8]>>(
             .into());
         }
     }
-    let unknown: Vec<_> = changed.keys().filter(|path| !known.contains(path.as_str()) && !rebuilt.contains(&path.as_str())).map(String::as_str).collect();
+    let unknown: Vec<_> = changed
+        .keys()
+        .filter(|path| !known.contains(path.as_str()) && !rebuilt.contains(&path.as_str()))
+        .map(String::as_str)
+        .collect();
     if !bald_pe_incr_pull::source::external_paths(state, &unknown) {
-        return Err(format!("{} is not an object or archive of the last link", unknown[0]).into());
+        return Err(format!(
+            "{} is not an object or archive of the last link",
+            unknown[0]
+        )
+        .into());
     }
     Ok((found, updates, gone, selected.is_some()))
 }

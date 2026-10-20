@@ -137,5 +137,36 @@ pub(super) fn dependencies(object: &CoffObject<'_>) -> [u8; 16] {
     key.finish()
 }
 
+/// Native placement already proves bindings, COMDAT transfer, unwind records
+/// and PDB modules. In a link without a hashed image GUID, changes to that
+/// graph need no frontend replay when input order has no other observable
+/// effects. Ordered data, TLS, directives and call-graph layout stay outside
+/// this proof; their selection must still be recomputed.
+pub(super) fn native_order_independent(object: &CoffObject<'_>) -> bool {
+    if object.name != "<command line>"
+        && object
+            .directives()
+            .any(|(name, value)| !name.eq_ignore_ascii_case(b"aligncomm") || value.is_none())
+    {
+        return false;
+    }
+    object.sections.iter().enumerate().all(|(index, _)| {
+        let name = object.section_name_at(index);
+        let base = name.split(|&byte| byte == b'$').next().unwrap_or(name);
+        ![
+            b".CRT".as_slice(),
+            b".tls",
+            b".ctors",
+            b".dtors",
+            b".eh_frame",
+            b".llvm.call-graph-profile",
+        ]
+        .iter()
+        .any(|section| base.eq_ignore_ascii_case(section))
+            && (!name.contains(&b'$')
+                || matches!(base, b".text" | b".pdata" | b".xdata" | b".debug"))
+    })
+}
+
 #[cfg(test)]
 mod tests;

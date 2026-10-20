@@ -1,4 +1,4 @@
-use super::parse;
+use super::{native_order_independent, parse};
 use bald_coff::CoffObject;
 use std::process::Command;
 fn object(source: &str) -> Option<Vec<u8>> {
@@ -114,4 +114,33 @@ fn selection_dependencies_preserve_reference_order_but_ignore_storage_sizes() {
         facts(BASE),
         facts(".data\n.globl anchor\nanchor:.long 99\n")
     );
+}
+
+#[test]
+fn native_order_scope_leaves_functions_unwind_and_pdb_to_their_existing_proofs() {
+    for (source, expected) in [
+        (
+            ".section .text$helper,\"xr\",discard,helper\n.globl helper\nhelper:ret\n",
+            true,
+        ),
+        (".section .pdata,\"dr\"\n.long 0,0,0\n", true),
+        (".section .debug$S,\"dr\"\n.long 0\n", true),
+        (".weak alternative\n", true),
+        (".section .CRT$XCU,\"dr\"\n.quad anchor\n", false),
+        (".section .tls,\"dw\"\n.long 0\n", false),
+        (".section .data$values,\"dw\"\n.long 0\n", false),
+        (
+            ".section .drectve,\"yn\"\n.ascii \" /alternatename:a=b\"\n",
+            false,
+        ),
+    ] {
+        let Some(bytes) = object(&format!("{BASE}{source}")) else {
+            return;
+        };
+        assert_eq!(
+            native_order_independent(&CoffObject::parse("input.obj", &bytes).unwrap()),
+            expected,
+            "{source}"
+        );
+    }
 }

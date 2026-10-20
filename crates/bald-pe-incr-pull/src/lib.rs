@@ -9,6 +9,25 @@ use bald_pe_incr_model::Pinned;
 use bald_pe_incr_state::state::{State, name_key};
 use rustc_hash::{FxHashMap, FxHashSet};
 pub mod source;
+/// Unplaced state for a new physical owner; admission is proved by the caller.
+pub fn fresh_owner(name: String, digest: [u8; 16]) -> bald_pe_incr_model::ObjectState {
+    bald_pe_incr_model::ObjectState {
+        name,
+        digest,
+        invariants: 0,
+        discarded_comdats: 0,
+        has_directives: false,
+        private_weak: false,
+        section_flags: Default::default(),
+        detail: Some(bald_pe_incr_model::ObjectDetail {
+            sections: Vec::new(),
+            pinned: Vec::new(),
+            pdb_state: Vec::new(),
+        }),
+        ranges: Vec::new(),
+    }
+}
+
 /// A proved append receives a fresh physical owner slot; no old slot is reused.
 pub fn append<'d>(
     owners: &mut Vec<bald_pe_incr_model::ObjectState>,
@@ -21,21 +40,8 @@ pub fn append<'d>(
     if has_directives(&object) {
         return Err(format!("{name} would be pulled in with directives"));
     }
-    owners.push(bald_pe_incr_model::ObjectState {
-        name,
-        digest: bald_pe_write_plan::coff_content_digest(&object),
-        invariants: 0,
-        discarded_comdats: 0,
-        has_directives: false,
-        private_weak: false,
-        section_flags: Default::default(),
-        detail: Some(bald_pe_incr_model::ObjectDetail {
-            sections: Vec::new(),
-            pinned: Vec::new(),
-            pdb_state: Vec::new(),
-        }),
-        ranges: Vec::new(),
-    });
+    let digest = bald_pe_write_plan::coff_content_digest(&object);
+    owners.push(fresh_owner(name, digest));
     objects.push((owners.len() - 1, object));
     Ok(())
 }
