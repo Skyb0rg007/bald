@@ -1,5 +1,5 @@
 use crate::object::Object;
-use bald_wasm_binary::binary::{blob, name, section, uint, uint_len};
+use bald_wasm_binary::binary::{name, section, uint, uint_len};
 use std::borrow::Cow;
 use std::collections::BTreeMap;
 
@@ -224,15 +224,22 @@ fn names_fresh<S: AsRef<str> + Sync>(
     if !opts.keep_metadata("name") {
         return;
     }
-    let mut body = Vec::new();
-    name(&mut body, "name");
-    let mut entries = Vec::new();
-    name(&mut entries, module_name(opts));
-    body.push(0);
-    blob(&mut body, &entries);
+    // Encode into the final output, then compact the reserved length fields.
+    // This moves the same bytes as the old scratch-buffer copies without
+    // keeping a subsection, section and output allocation alive together.
+    output.push(0);
+    let section_start = begin_sized(output);
+    name(output, "name");
+    output.push(0);
+    let module = module_name(opts);
+    uint(
+        output,
+        (uint_len(module.len() as u32) + module.len()) as u32,
+    );
+    name(output, module);
     for (kind, names) in maps {
         if (!opts.demangle || !matches!(kind, 1 | 7))
-            && literal_name_map(&mut body, *kind, names).is_some()
+            && literal_name_map(output, *kind, names).is_some()
         {
             continue;
         }
@@ -248,8 +255,9 @@ fn names_fresh<S: AsRef<str> + Sync>(
                 .enumerate()
                 .filter_map(|(index, symbol)| symbol.as_ref().map(|symbol| (index as u32, symbol)))
         };
-        entries.clear();
-        uint(&mut entries, count as u32);
+        output.push(*kind);
+        let subsection_start = begin_sized(output);
+        uint(output, count as u32);
         // Reuse an already-created input pool only for substantial C++ name
         // work. This is a scheduling hint, not a restriction on what the serial
         // demangler accepts. Small/non-C++ maps retain their allocation-free walk.
@@ -286,34 +294,44 @@ fn names_fresh<S: AsRef<str> + Sync>(
                     .collect()
             });
             // Write the subsection once: workers already encoded its entries.
-            body.push(*kind);
-            uint(
-                &mut body,
-                (entries.len() + rendered.iter().map(Vec::len).sum::<usize>()) as u32,
-            );
-            body.extend_from_slice(&entries);
+            output.reserve(rendered.iter().map(Vec::len).sum());
             for encoded in rendered {
-                body.extend(encoded);
+                output.extend(encoded);
             }
+            finish_sized(output, subsection_start);
             continue;
         }
         for (index, symbol) in named() {
-            uint(&mut entries, index);
+            uint(output, index);
             append_display_name(
-                &mut entries,
+                output,
                 symbol.as_ref(),
                 opts.demangle && matches!(kind, 1 | 7) && !literal.contains(&(*kind, index)),
             );
         }
-        body.push(*kind);
-        blob(&mut body, &entries);
+        finish_sized(output, subsection_start);
     }
-    section(output, 0, &body);
+    finish_sized(output, section_start);
+}
+
+fn begin_sized(output: &mut Vec<u8>) -> usize {
+    let start = output.len();
+    output.extend_from_slice(&[0; 5]);
+    start
+}
+
+fn finish_sized(output: &mut Vec<u8>, start: usize) {
+    let end = output.len();
+    let (bytes, width) = bald_wasm_binary::binary::uint_bytes((end - start - 5) as u32);
+    output[start..start + width].copy_from_slice(&bytes[..width]);
+    output.copy_within(start + 5..end, start + width);
+    output.truncate(end - (5 - width));
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bald_wasm_binary::binary::blob;
     #[test]
     fn literal_maps_match_buffered_maps_across_leb_widths_and_holes() {
         for count in [0, 1, 128, 16_385] {

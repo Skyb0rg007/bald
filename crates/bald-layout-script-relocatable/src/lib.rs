@@ -105,7 +105,7 @@ pub fn assign_reusing(
         FxHashSet::default()
     };
     let fed = fed_sections(outsecs, &bin.placements);
-    let keys = order_keys(sc, outsecs, &fed);
+    let keys = order_keys(sc, outsecs, &fed, false, &[]);
     let mut order: Vec<OutputSectionId> = (0..outsecs.len())
         .map(OutputSectionId::from_usize_unchecked)
         .collect();

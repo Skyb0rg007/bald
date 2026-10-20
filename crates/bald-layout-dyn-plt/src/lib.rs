@@ -86,7 +86,7 @@ pub fn configure_plt_relocations(
     } else {
         (b".plt".as_slice(), b".got.plt".as_slice())
     };
-    let plt = outsecs.get_sec(code_name, plt_flags, SHT_PROGBITS);
+    let plt = outsecs.get_payload_sec(code_name, plt_flags, SHT_PROGBITS);
     let section = &mut outsecs.secs[plt.index()];
     let payload_alignment = 16;
     // An ARM entry opens with a 4-byte Thumb stub; the entry's address, which

@@ -163,6 +163,22 @@ struct Probe<'a, 'link> {
 }
 
 impl Probe<'_, '_> {
+    fn definition_value(&self, definition: Definition) -> Option<u64> {
+        match definition {
+            Definition::Section(r) => {
+                let symbol = &self.files[r.file.index()].symbols[r.sym.index()];
+                Some(if symbol.is_abs() {
+                    symbol.st_value
+                } else {
+                    self.base
+                })
+            }
+            Definition::Absolute(value) => Some(value),
+            Definition::Common { .. } | Definition::DiscardedCommon { .. } => Some(0),
+            Definition::WeakUndef | Definition::DeferredUndef => None,
+            _ => Some(self.base),
+        }
+    }
     fn value(&self, index: usize) -> Option<u64> {
         if let Some(known) = self.values.borrow()[index] {
             return known;
@@ -191,6 +207,16 @@ impl Env for At<'_, '_, '_> {
             // A read sees the preceding assignment, or a forward definition
             // if none precedes it. In particular x=x reads the earlier x.
             let before = indices.partition_point(|&i| i < self.index);
+            if before == 0
+                && indices[0] == self.index
+                && let Some(original) = self
+                    .probe
+                    .resolution
+                    .lookup_idx(name.as_bytes())
+                    .and_then(|id| self.probe.resolution.original_script_defs.get(&id))
+            {
+                return self.probe.definition_value(*original);
+            }
             let index = indices[if before == 0 {
                 indices.len() - 1
             } else {
@@ -204,26 +230,22 @@ impl Env for At<'_, '_, '_> {
                 (last != index).then(|| self.probe.value(last)).flatten()
             });
         }
-        match self.probe.resolution.lookup(name.as_bytes())?.def {
-            Definition::Section(r) => {
-                let symbol = &self.probe.files[r.file.index()].symbols[r.sym.index()];
-                Some(match symbol.is_abs() {
-                    true => symbol.st_value,
-                    false => self.probe.base,
-                })
-            }
-            Definition::Absolute(value) => Some(value),
-            Definition::DiscardedCommon { .. } => Some(0),
-            Definition::WeakUndef | Definition::DeferredUndef => None,
-            _ => Some(self.probe.base),
-        }
+        self.probe
+            .definition_value(self.probe.resolution.lookup(name.as_bytes())?.def)
     }
     fn sane_expr(&self) -> bool {
         self.probe.script.sane_expr()
     }
     fn defined(&self, name: &str) -> bool {
         if let Some(indices) = self.probe.history.get(name) {
-            return indices[0] < self.index;
+            return indices[0] < self.index
+                || self
+                    .probe
+                    .resolution
+                    .lookup_idx(name.as_bytes())
+                    .is_some_and(|id| {
+                        self.probe.resolution.original_script_defs.contains_key(&id)
+                    });
         }
         self.probe
             .resolution

@@ -233,7 +233,8 @@ fn inject_explicit_definitions<'link>(
     name_hash_keys: &NameHashKeys,
     inputs: ExplicitDefinitionInputs<'_, 'link>,
     errors: &mut Vec<String>,
-) {
+) -> FxHashMap<GlobalId, Definition> {
+    let mut originals = FxHashMap::default();
     inputs.storage.with_arena(|arena| {
         for (name, value) in inputs.defsyms {
             let name = arena.aligned_copy(name.as_bytes());
@@ -272,12 +273,17 @@ fn inject_explicit_definitions<'link>(
                 let name = arena.aligned_copy(name.as_bytes());
                 let index = intern_extra(shards, globals, name_hash_keys, name);
                 let global = &mut globals[index.index()];
+                if !matches!(
+                    global.def,
+                    Definition::LinkerDefined | Definition::WeakUndef | Definition::DeferredUndef
+                ) {
+                    originals.entry(index).or_insert(global.def);
+                }
                 global.def = Definition::LinkerDefined;
                 global.rank = RANK_STRONG;
             }
         }
-        // Then the PROVIDEs only the script reads, directly or through
-        // another PROVIDE taken up: `PROVIDE(p = 7); q = p;` defines both.
+        // Take up PROVIDEs transitively read by the script.
         let reads = inputs.script_reads;
         let mut work: Vec<&str> = reads.always.clone();
         for (name, read) in &reads.provides {
@@ -310,8 +316,7 @@ fn inject_explicit_definitions<'link>(
                 }
             }
         }
-        // HIDDEN and PROVIDE_HIDDEN define a hidden symbol, which stays out
-        // of the dynamic symbol table as an object's hidden one does.
+        // Apply HIDDEN and PROVIDE_HIDDEN visibility.
         for &(name, provide, hidden) in inputs.script_symbols {
             if hidden
                 && (!provide || taken.contains(name))
@@ -330,8 +335,6 @@ fn inject_explicit_definitions<'link>(
             let name = arena.aligned_copy(name.as_bytes());
             let index = intern_extra(shards, globals, name_hash_keys, name);
             let global = &mut globals[index.index()];
-            // The forced reference adds no visibility of its own: a hidden
-            // reference still needs a definition in the output (GNU ld, lld).
             if global.strong_ref.is_none() {
                 global.strong_ref = Some(StrongReference::Forced);
             }
@@ -342,6 +345,7 @@ fn inject_explicit_definitions<'link>(
             }
         }
     });
+    originals
 }
 
 struct UndefinedClassification<'link> {
@@ -745,9 +749,7 @@ fn diagnose_undefined<'link>(
     }
 }
 
-/// The merge and classify tail of resolution: concatenate the shard tables,
-/// rebase the per-file indices, then bind DSO imports, linker-defined names,
-/// --defsym injections, and undefined-symbol diagnostics.
+/// Merge shards, rebase file indices, install explicit definitions and classify imports.
 pub fn resolve_finish<'link>(
     diagnostics: &bald_args_diagnostics::Diagnostics,
     mid: ResolveMid<'link>,
@@ -787,13 +789,12 @@ pub fn resolve_finish<'link>(
         mut tls_candidates,
     } = merge_mid(mid)?;
     let merged_len = globals.len();
-    // Names from objects carry a version only if parsing saw `@` in them;
-    // COMMONs are object names too. Explicit definitions are the rest.
+    // Explicit definitions and versioned input names need version folding.
     let may_version = !defsyms.is_empty()
         || !just_symbols.0.is_empty()
         || !script_symbols.is_empty()
         || files.iter().any(|file| file.versioned_globals);
-    inject_explicit_definitions(
+    let original_script_defs = inject_explicit_definitions(
         &mut shards,
         &mut globals,
         name_hash_keys,
@@ -808,17 +809,14 @@ pub fn resolve_finish<'link>(
         },
         &mut errors,
     );
-    // A name the linker makes (`__start_foo`, `_end`) exists once named; an
-    // alias names its target, which then binds like a reference.
+    // Aliases demand their targets, including linker-created bounds.
     storage.with_arena(|arena| {
         for (_, target) in defsym_aliases {
             let target = arena.aligned_copy(target.as_bytes());
             intern_extra(&mut shards, &mut globals, name_hash_keys, target);
         }
     });
-    // So does a standard bound a shared library defines (older binutils
-    // exported `_end` and its kin): the linker defines its own, which the
-    // library then binds to, as LLD and GNU ld do.
+    // Replace DSO-provided standard bounds with this image's own definitions.
     if standard_symbols && !relocatable {
         for name in bald_resolve_types::STANDARD_LINKER_SYMBOLS {
             if lookup_gidx(&shards, name_hash_keys, name).is_none()
@@ -919,6 +917,7 @@ pub fn resolve_finish<'link>(
     }
 
     Ok(Resolution {
+        original_script_defs,
         rejected_symbols: bald_resolve_types::RejectedSymbols::default(),
         undefined_assigned: Vec::new(),
         script_sections: None,

@@ -550,9 +550,9 @@ fn parse_records<'link>(
     // Records average ~32 bytes; one allocation covers most sections.
     let mut out: Vec<Rec> = Vec::with_capacity(data.len() / 32 + 1);
     let mut keys: Vec<CieKey<'link>> = Vec::new();
-    // Input offset of each CIE in this section to its bytes and (once some
-    // FDE has needed it) its parsed FDE pointer encoding.
-    let mut local_cies: FxHashMap<u32, (&'link [u8], Option<u8>)> = FxHashMap::default();
+    // Validate every CIE once, including those no live FDE references.
+    // Keeping just the encoding also makes this index smaller.
+    let mut local_cies: FxHashMap<u32, u8> = FxHashMap::default();
     // Both streams are ordered by section offset. Consume the relocation
     // stream once instead of binary-searching the whole table for every CIE
     // and FDE; a large Rust object can have thousands of each.
@@ -619,6 +619,8 @@ fn parse_records<'link>(
         }
 
         if cie_ptr == 0 {
+            let absptr = if obj.elf32 { 4 } else { 8 };
+            let pc_enc = parse_cie_fde_enc(bytes, absptr)?;
             // CIE: dedup by content + resolved relocation targets.
             let mut relocs = Vec::new();
             for r in record_relas {
@@ -641,7 +643,7 @@ fn parse_records<'link>(
                 pc_enc: 0,
                 is_cie: true,
             });
-            local_cies.insert(in_off, (bytes, None));
+            local_cies.insert(in_off, pc_enc);
         } else {
             // FDE: find its CIE (cie_ptr counts back from the field at pos+4).
             let cie_off = u64::try_from(pos)
@@ -651,8 +653,8 @@ fn parse_records<'link>(
                 .checked_sub(cie_ptr as u64)
                 .with_context(|| format!("FDE at {pos}: bad CIE pointer"))?;
             let cie_off_u32 = u32::try_from(cie_off).context(".eh_frame CIE offset exceeds u32")?;
-            let cie = local_cies
-                .get_mut(&cie_off_u32)
+            let &pc_enc = local_cies
+                .get(&cie_off_u32)
                 .with_context(|| format!("FDE at {pos}: CIE not found at offset {cie_off}"))?;
 
             // Drop FDEs whose function landed in a discarded section.
@@ -683,19 +685,6 @@ fn parse_records<'link>(
                 }
             }
 
-            // Parsed once per CIE rather than once per FDE; a malformed CIE
-            // still fails on the first FDE that refers to it.
-            let pc_enc = match cie.1 {
-                Some(enc) => enc,
-                None => {
-                    // A 32-bit object's absolute pointers are words (SH-4's
-                    // glibc names its personality routine that way).
-                    let absptr = if obj.elf32 { 4 } else { 8 };
-                    let enc = parse_cie_fde_enc(cie.0, absptr)?;
-                    cie.1 = Some(enc);
-                    enc
-                }
-            };
             out.push(Rec {
                 in_off,
                 len: record_len,

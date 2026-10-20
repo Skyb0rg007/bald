@@ -431,6 +431,8 @@ pub struct Resolution<'link> {
     /// otherwise. The dynamic export scan reuses it.
     pub dso_name_globals: Vec<Option<GlobalId>>,
     pub rejected_symbols: RejectedSymbols,
+    /// Definitions shadowed by script assignments, for their preceding reads and DEFINED tests.
+    pub original_script_defs: FxHashMap<GlobalId, Definition>,
     pub undefined_assigned: Vec<GlobalId>,
     /// Explicit output section identities for exported script assignments. Absent on ordinary links.
     pub script_sections: Option<Box<FxHashMap<GlobalId, u32>>>,

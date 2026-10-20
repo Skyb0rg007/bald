@@ -1,5 +1,7 @@
 //! Script output-section ordering and orphan placement.
 
+pub mod unwind;
+
 use bald_elf_abi::Phdr;
 use bald_elf_types::{PF_W, PF_X, SHF_ALLOC, SHF_EXECINSTR, SHF_TLS, SHF_WRITE, SHT_PROGBITS};
 use bald_layout_merge_types::{OutputSection, OutputSectionId, segment_perm};
@@ -40,6 +42,16 @@ pub struct Plan {
     /// The first ASSERT that failed. Only the settled image's counts: sizes
     /// from the image's own addresses can still grow (`settle`).
     pub assertion_failure: Option<String>,
+}
+
+impl Plan {
+    pub fn spare_phdrs(&self, extras: u64) -> u64 {
+        if self.phdrs.is_some() {
+            0
+        } else {
+            self.phnum - self.segments.len() as u64 - extras
+        }
+    }
 }
 
 /// Sort key per output section: script order, with orphans inserted after the
@@ -146,6 +158,14 @@ pub fn absorbed_into(
     if fed.get(section).copied().unwrap_or(false) {
         return None;
     }
+    if o.backend_metadata != 0
+        && o.script_index().is_none()
+        && let Some(host) = outsecs
+            .iter()
+            .position(|host| host.name == o.name && host.script_index().is_some())
+    {
+        return Some(host);
+    }
     match sc.claim_linker_made(&o.name)? {
         bald_script_sections::Place::Into { name, .. } => {
             outsecs.iter().position(|x| x.name.as_ref() == name)
@@ -168,7 +188,13 @@ pub fn drop_absorbed(
 
 /// Sort keys for the output sections under a replacing script. `fed` says
 /// which received input sections.
-pub fn order_keys(sc: &Sections, outsecs: &[OutputSection], fed: &[bool]) -> Vec<OrderKey> {
+pub fn order_keys(
+    sc: &Sections,
+    outsecs: &[OutputSection],
+    fed: &[bool],
+    lld: bool,
+    input_types: &[(OutputSectionId, u32)],
+) -> Vec<OrderKey> {
     let mut by_command = vec![None; sc.commands.len()];
     for (index, output) in outsecs.iter().enumerate() {
         if let Some(command) = output.script_index()
@@ -177,7 +203,7 @@ pub fn order_keys(sc: &Sections, outsecs: &[OutputSection], fed: &[bool]) -> Vec
             slot.get_or_insert(index);
         }
     }
-    let placed = orphan::positions(sc, outsecs, fed, &by_command);
+    let placed = orphan::positions(sc, outsecs, fed, &by_command, lld, input_types);
     // Position, rank and permissions of every section the script names, by
     // the index of the COMMAND that names it — the same index the address
     // walk counts commands by, so an orphan anchored here lands after the

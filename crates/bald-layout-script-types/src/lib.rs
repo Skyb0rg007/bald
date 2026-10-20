@@ -447,6 +447,26 @@ impl OutSecs {
         self.insert_sec(name, flags, sh_type)
     }
 
+    /// A separately aligned payload inside a scripted section of its name.
+    /// Ordinary links retain the existing single output record.
+    pub fn get_payload_sec(&mut self, name: &[u8], flags: u64, sh_type: u32) -> OutputSectionId {
+        if self
+            .by_name
+            .get(name)
+            .is_some_and(|id| self.secs[id.index()].script_command.is_some())
+        {
+            if let Some(index) = self
+                .secs
+                .iter()
+                .position(|section| section.name.as_ref() == name && section.backend_metadata != 0)
+            {
+                return OutputSectionId::from_usize_unchecked(index);
+            }
+            return self.add_unique(name, flags, sh_type);
+        }
+        self.get_sec(name, flags, sh_type)
+    }
+
     #[cold]
     #[inline(never)]
     fn insert_sec(&mut self, name: &[u8], flags: u64, sh_type: u32) -> OutputSectionId {
@@ -724,6 +744,33 @@ pub fn update_output_size(
     {
         return;
     }
+    // GNU's empty backend descriptions retain their name-derived contract
+    // when a dot marker explicitly keeps the header, even without a payload.
+    if size == 0
+        && !relocatable
+        && !description.nonalloc
+        && matches!(
+            output.name.as_ref(),
+            b".hash" | b".data.rel.ro" | b".tbss" | b".dynbss"
+        )
+    {
+        output.flags = SHF_ALLOC
+            | if description.readonly { 0 } else { SHF_WRITE }
+            | if output.name.as_ref() == b".tbss" {
+                SHF_TLS
+            } else {
+                0
+            };
+        output.sh_type = description.sh_type.unwrap_or(match output.name.as_ref() {
+            b".hash" => bald_elf_types::SHT_HASH,
+            b".tbss" | b".dynbss" => bald_elf_types::SHT_NOBITS,
+            _ => bald_elf_types::SHT_PROGBITS,
+        });
+        if description.noload {
+            output.sh_type = bald_elf_types::SHT_NOBITS;
+        }
+        return;
+    }
     output.flags = bald_elf_types::SHF_WRITE
         | if size == 0 || description.nonalloc {
             0
@@ -788,5 +835,76 @@ pub fn partial_noload_array(plan: &mut ScriptSecPlan, output: &mut OutputSection
     if plan.noload() && sh_type != 0 {
         output.sh_type = sh_type;
         plan.zero_contents = true;
+    }
+}
+
+/// LLD retains initialized empty descriptions with the preceding input's flags.
+#[cold]
+pub fn lld_empty_header(
+    plan: &ScriptSecPlan,
+    outsecs: &mut [OutputSection],
+    made: &[LinkerMade],
+    script: &bald_script_sections::Sections,
+) {
+    let output = &outsecs[plan.out_sec.index()];
+    if output.size != 0
+        || !plan
+            .items
+            .iter()
+            .all(|item| item.assignment_only_or_absent(made))
+    {
+        return;
+    }
+    let Some(command) = output.script_index() else {
+        return;
+    };
+    let flags = outsecs
+        .iter()
+        .filter(|section| {
+            section.script_index().is_some_and(|index| index < command)
+                && (section.inputs != 0 || section.size != 0)
+        })
+        .max_by_key(|section| section.script_index())
+        .map_or(SHF_ALLOC, |section| section.flags & (SHF_ALLOC | SHF_WRITE));
+    let output = &mut outsecs[plan.out_sec.index()];
+    let Some(description) = output_description(script, output) else {
+        return;
+    };
+    output.flags = flags
+        & if description.readonly {
+            !SHF_WRITE
+        } else {
+            u64::MAX
+        };
+    if description.nonalloc {
+        output.flags &= !SHF_ALLOC;
+    }
+    output.sh_type = description.sh_type.unwrap_or(bald_elf_types::SHT_PROGBITS);
+    if description.noload {
+        output.sh_type = bald_elf_types::SHT_NOBITS;
+    }
+}
+
+/// Update storage and apply the driver's empty-description contract.
+pub fn update_output(
+    plan: &ScriptSecPlan,
+    outsecs: &mut [OutputSection],
+    size: u64,
+    made: &[LinkerMade],
+    (relocatable, lld): (bool, bool),
+    script: &bald_script_sections::Sections,
+    synthetic_padding: u64,
+) {
+    update_output_size(
+        plan,
+        &mut outsecs[plan.out_sec.index()],
+        size,
+        made,
+        relocatable,
+        script,
+        synthetic_padding,
+    );
+    if lld {
+        lld_empty_header(plan, outsecs, made, script);
     }
 }

@@ -16,7 +16,7 @@ use bald_layout_placement::Deletions;
 pub struct BinOptions<'a> {
     pub debug: bald_layout_bin_names::DebugOutput,
     pub notes: bald_layout_bin_names::NotePolicy,
-    pub relocatable: bool,
+    pub mode: LinkMode,
     pub script: Option<&'a bald_script_sections::Sections>,
     pub unique: Option<&'a bald_symbol_pattern::Pattern>,
     pub unique_orphans: bool,
@@ -34,16 +34,39 @@ pub struct BinOptions<'a> {
 #[cfg(target_pointer_width = "64")]
 const _: [(); 32] = [(); std::mem::size_of::<BinOptions<'static>>()];
 
-/// Merge work already prepared before binary layout. Pipeline scans remain
-/// distinct from completed deduplication so the ordinary scan/fold overlap
-/// is preserved while reusing archive parsing's fragment tables.
+/// Output kind and driver personality occupy one byte in core options.
+#[repr(u8)]
+#[derive(Clone, Copy)]
+pub enum LinkMode {
+    Gnu,
+    GnuRelocatable,
+    Lld,
+    LldRelocatable,
+}
+impl LinkMode {
+    pub fn new(relocatable: bool, lld: bool) -> Self {
+        match (relocatable, lld) {
+            (false, false) => Self::Gnu,
+            (true, false) => Self::GnuRelocatable,
+            (false, true) => Self::Lld,
+            (true, true) => Self::LldRelocatable,
+        }
+    }
+    pub fn relocatable(self) -> bool {
+        matches!(self, Self::GnuRelocatable | Self::LldRelocatable)
+    }
+    pub fn lld(self) -> bool {
+        matches!(self, Self::Lld | Self::LldRelocatable)
+    }
+}
+
+/// Prepared merge work; pipeline scans retain scan/fold overlap and archive reuse.
 #[expect(
     clippy::large_enum_variant,
     reason = "single-use phase handoff preserves inline ownership; this enum is never collected"
 )]
 pub enum MergePreparation<'a, 'link> {
-    /// With `MergeGc` on a section-GC link, fragment liveness is computed
-    /// beside packing rather than serially after it.
+    /// With `MergeGc`, fragment liveness is computed beside packing.
     Deduplicated(Prescanned<'link>, Option<MergeGc<'a, 'link>>),
     /// Deduplicated work the caller attaches after binning.
     Deferred,
@@ -51,9 +74,7 @@ pub enum MergePreparation<'a, 'link> {
         loaded_indices: &'a [usize],
         scans: &'a bald_layout_bin_merge_scan::MergePipeline<'link>,
     },
-    /// No merge work at all: relaxation re-bins only to learn where its
-    /// shrunken code lands, and keeps every other placement (see
-    /// `bald_layout_bin_types::Bin::graft_code`).
+    /// Relaxation re-bins code only; see `Bin::graft_code` for other placements.
     Skip,
 }
 
@@ -85,13 +106,11 @@ pub fn bin_core<'link>(
     // `--unique`, with a pattern or bare, is a serial-walk policy: the
     // parallel packer names chunks by output name alone.
     let unique = opts.unique.is_some() || opts.unique_orphans;
-    let mut core = if !opts.relocatable && parallel && !unique {
+    let mut core = if !opts.mode.relocatable() && parallel && !unique {
         match (prescanned, pre) {
             (Some(MergePreparation::Deduplicated(mut ps, Some(gc))), Some(pre)) => {
-                // Packing marks a section DROPPED exactly when classification
-                // left it out, the discard mask covers it, or it is a
-                // property/attributes note; fragment GC reads nothing else of
-                // the placements, so it runs beside packing.
+                // GC only reads dropped identity (classification, discard mask,
+                // property/attributes), so it runs beside packing.
                 let placed = placed_sections(files, discarded, &pre);
                 let context = bald_layout_bin_merge_finish::MergeDedupContext {
                     storage,
@@ -131,9 +150,8 @@ pub fn bin_core<'link>(
                 core.prescanned = Some(ps.dedup);
                 Ok(core)
             }
-            // Merge inputs come from the classification pre-pass, so the
-            // fragment scan and dedup run beside packing rather than after
-            // it (Godot release: 2 ms off resolve's longer arm).
+            // Classification supplies merge inputs, so scan/dedup run beside
+            // packing (Godot release: 2 ms off resolve's longer arm).
             (prescanned @ (None | Some(MergePreparation::Pipeline { .. })), Some(pre)) => {
                 let pipeline = match prescanned {
                     Some(MergePreparation::Pipeline {

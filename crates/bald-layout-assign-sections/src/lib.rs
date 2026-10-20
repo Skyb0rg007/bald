@@ -61,11 +61,16 @@ fn order_sections(
     diagnostics: &Diagnostics,
     outsecs: &mut [OutputSection],
     placements: &[&mut [Placement]],
-    script: Option<&Sections>,
-    orphan_handling: OrphanHandling,
-    control: &LayoutControl,
-    section_start: &[(String, u64)],
+    opts: &SectionOptions<'_>,
+    input_types: &[(OutputSectionId, u32)],
 ) -> Result<(Vec<OutputSectionId>, Vec<i64>)> {
+    let SectionOptions {
+        script,
+        orphan_handling,
+        control,
+        section_start,
+        ..
+    } = *opts;
     for osec in &mut *outsecs {
         osec.rank = user_placement::large_data_rank(control, &osec.name)
             .unwrap_or_else(|| section_rank(&osec.name, osec.flags, osec.sh_type));
@@ -88,7 +93,7 @@ fn order_sections(
         Some(sc) if sc.insert().is_none() => {
             let fed = fed_sections(outsecs, placements);
             report_orphans(diagnostics, sc, outsecs, &fed, orphan_handling)?;
-            let keys = order_keys(sc, outsecs, &fed);
+            let keys = order_keys(sc, outsecs, &fed, opts.lld, input_types);
             script_anchors = anchors(&keys);
             order.sort_by_key(|section| keys[section.index()]);
             bald_layout_script_order::drop_absorbed(sc, outsecs, &fed, &mut order);
@@ -243,7 +248,9 @@ fn assign_addresses(
     let mut script_relro = None;
     let mut block_bases = Default::default();
     let mut replay_objects = None;
+    let mut empty = bald_layout_script_state::EmptySections::default();
     let (script_syms, script_sym_sections) = if let Some(plan) = script_plan {
+        empty = plan.replayed.empty;
         segments = plan.segments;
         off = plan.file_off;
         vaddr = plan.image_end;
@@ -302,6 +309,7 @@ fn assign_addresses(
                     reuse,
                 )?;
                 let replayed = settled.replayed;
+                empty = replayed.empty;
                 replay_objects = settled.objects;
                 script_data.retain(|site| !settled.replayed_sections.contains(&site.section));
                 script_fills.retain(|fill| !settled.replayed_sections.contains(&fill.out_sec));
@@ -325,8 +333,7 @@ fn assign_addresses(
             },
             replay_objects.as_ref().unwrap_or(script_objsyms),
             &script_data,
-            page,
-            headers_size,
+            (page, headers_size, &empty),
         )?);
         for write in script_fills[data..].iter_mut().filter(|_| big_endian) {
             write.pattern.reverse();
@@ -581,16 +588,24 @@ pub fn prepare<'link>(
             script::prepare_note_types(opts.script, &script_plans, &mut outsecs, &made);
         }
     }
-    let (mut order, script_anchors) = order_sections(
-        diagnostics,
-        &mut outsecs,
-        &placements,
-        opts.script,
-        opts.orphan_handling,
-        opts.control,
-        opts.section_start,
-    )?;
-    let has_tls = outsecs.iter().any(|s| s.flags & SHF_TLS != 0);
+    let input_types = if opts.script.is_some()
+        && !opts.lld
+        && let Some(frag) = eh.frags.first()
+    {
+        let input = frag.section;
+        bald_layout_script_order::unwind::input_types(
+            &script_plans,
+            &bald_layout_bin_script::linker_made(&outsecs),
+            files[input.file().index()].sections[input.section().index()].sh_type,
+        )
+    } else {
+        Vec::new()
+    };
+    let (mut order, script_anchors) =
+        order_sections(diagnostics, &mut outsecs, &placements, &opts, &input_types)?;
+    let has_tls = outsecs
+        .iter()
+        .any(|s| s.flags & SHF_TLS != 0 && (s.size != 0 || s.inputs != 0));
     // RELRO is a page-granular region the linker inserts padding to create.
     // A replacing script owns the addresses, so the linker cannot pad one
     // into existence: `DATA_SEGMENT_RELRO_END` is how a script says where
@@ -751,8 +766,8 @@ pub fn prepare<'link>(
     };
     // A PHDRS script owns the complete table. The ordinary synthesized table
     // reserves requested PT_NULL slots after its real entries.
-    let spare_program_headers = if script_plan.is_some() {
-        0
+    let spare_program_headers = if let Some(plan) = &script_plan {
+        plan.spare_phdrs(extra_phdrs)
     } else {
         opts.spare_program_headers + ordered.as_ref().map_or(0, |o| o.unused_phdrs)
     };
@@ -876,8 +891,7 @@ pub fn prepare<'link>(
         .unwrap_or((0, 0));
 
     let (tls, tp_addr) = tls_layout(&outsecs, arch);
-    // The note runs are positions in the order, which dropping the empty
-    // sections shifts.
+    // Dropping empty sections shifts the note runs' positions.
     let note_runs: Vec<_> = (note_groups.iter())
         .map(|&(first, last)| (order[first], order[last]))
         .collect();

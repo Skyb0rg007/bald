@@ -319,10 +319,111 @@ fn eh_frame_hdr_switches_to_sdata8_beyond_32_bit_reach() {
             let hdr = section_bytes(&image, ".eh_frame_hdr");
             let addresses =
                 [".eh_frame_hdr", ".eh_frame", ".text"].map(|name| section(&image, name).2);
-            (hdr, addresses)
+            let metadata = if case == 2 {
+                [".dynamic", ".dynsym", ".hash", ".gnu.hash", ".dynstr"]
+                    .map(|name| section(&image, name).2)
+                    .to_vec()
+            } else {
+                Vec::new()
+            };
+            (hdr, addresses, metadata)
         });
         assert_eq!(bald.0[..4], [1, 0x1c, 0x03, 0x3c], "case {case}");
         assert_eq!(bald, lld, "case {case}");
+    }
+}
+
+/// CIE headers must be checked even without a live FDE demanding their
+/// pointer encoding. Exercise both a lone CIE and one after valid unwind
+/// records, as well as serial/parallel section collection.
+#[test]
+fn unused_malformed_cies_are_rejected() {
+    let t = TestDir::new();
+    for (case, body) in [
+        ".long 4\n.long 0\n",
+        ".long 8\n.long 0\n.byte 1\n.asciz \"zR\"\n",
+        ".long 12\n.long 0\n.byte 1\n.asciz \"zR\"\n.byte 1, 0x78, 16, 0\n",
+    ]
+    .iter()
+    .enumerate()
+    {
+        for used in [false, true] {
+            let prefix = if used {
+                ".cfi_startproc\nnop\n.cfi_endproc\n"
+            } else {
+                "nop\n"
+            };
+            let object = clang_object(
+                &t.path(&format!("bad-{case}-{used}.s")),
+                &format!(
+                    ".text\n.globl _start\n_start:\n{prefix}\n.section .eh_frame,\"a\",@unwind\n{body}"
+                ),
+                &["--target=x86_64-linux-gnu"],
+            );
+            for linker in linkers(&t) {
+                for workers in ["1", "4"] {
+                    let output = Command::new(&linker)
+                        .env("BALD_CACHE", "0")
+                        .args(["--eh-frame-hdr", &format!("--threads={workers}")])
+                        .arg(&object)
+                        .arg("-o")
+                        .arg(t.path("bad.out"))
+                        .output()
+                        .unwrap();
+                    assert!(
+                        !output.status.success(),
+                        "{linker:?}: case {case}, used={used}"
+                    );
+                    let error = String::from_utf8_lossy(&output.stderr);
+                    assert!(error.contains("eh_frame"), "{error}");
+                }
+            }
+        }
+    }
+}
+
+/// GNU's orphan matching uses the input unwind type, and its entirely
+/// synthetic header is not an input anchor. Neither should pull .data
+/// away from the script's .text.
+#[test]
+fn gnu_data_orphans_skip_rebuilt_unwind_sections() {
+    let t = TestDir::new();
+    let object = clang_object(
+        &t.path("gnu-cfi.s"),
+        ".text\n.globl _start\n_start:\n.cfi_startproc\nnop\n.cfi_endproc\n.data\n.quad 1\n",
+        &["--target=x86_64-linux-gnu"],
+    );
+    for (case, body) in [
+        ".eh_frame_hdr : {} .eh_frame : {}",
+        ".eh_frame_hdr : { *(.eh_frame_hdr) } .eh_frame : { *(.eh_frame) }",
+        ".eh_frame : { *(.eh_frame) }",
+    ]
+    .iter()
+    .enumerate()
+    {
+        let script = t.path(&format!("gnu-{case}.lds"));
+        std::fs::write(
+            &script,
+            format!("SECTIONS {{ . = 0x1000; .text : {{ *(.text) }} {body} }}"),
+        )
+        .unwrap();
+        for header in [false, true] {
+            let mut flags = vec!["-T", script.to_str().unwrap()];
+            if header {
+                flags.push("--eh-frame-hdr");
+            }
+            let positions = [bald_executable(), PathBuf::from("ld")].map(|linker| {
+                let image = t.path("gnu.out");
+                link(&linker, &image, &[&object], &flags);
+                let data = section(&image, ".data");
+                assert!(
+                    data.2 < section(&image, ".eh_frame").2,
+                    "{linker:?}, {body}"
+                );
+                data.2
+            });
+            assert_eq!(positions[0], positions[1]);
+        }
     }
 }
 

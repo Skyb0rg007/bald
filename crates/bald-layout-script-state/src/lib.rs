@@ -36,9 +36,7 @@ const _: [(); 24] = [(); std::mem::size_of::<SectionSnapshot>()];
 #[derive(Default)]
 pub struct EmptySections {
     pub next_section: Option<usize>,
-    /// The sections GNU ld's backend makes in every link of the target, with
-    /// their alignment: they exist to measure whether or not the script
-    /// lists them, and a listed empty one is aligned as they are.
+    /// Always-made backend sections and their alignments, listed or absent.
     pub made: &'static [(&'static [u8], u64)],
     /// Listed sections with no output section of their own, by name:
     /// (address, alignment) where the walk passed them.
@@ -71,6 +69,7 @@ impl EmptySections {
     }
 }
 pub struct LayoutEnv<'a> {
+    pub assignment: Option<&'a [u8]>,
     pub sc: &'a Sections,
     pub dot: u64,
     pub syms: &'a FxHashMap<Vec<u8>, u64>,
@@ -79,25 +78,15 @@ pub struct LayoutEnv<'a> {
     /// What the previous pass assigned: the value of a name read above the
     /// assignment that defines it, which ld has from its earlier phases.
     pub previous: Option<ScriptSymbols<'a>>,
-    /// Where a false ASSERT goes while the walk is still iterating: the
-    /// verdict belongs to the pass that settles, not to a guess. `None`
-    /// where the addresses are already final, and a false ASSERT is the
-    /// error it reads as.
+    /// Deferred ASSERT failures during convergence; None once addresses are final.
     pub asserts: Option<&'a std::cell::RefCell<Vec<String>>>,
-    /// Symbols assigned earlier in the SAME section body, which are not in
-    /// `syms` yet: the body is walked in order, and `. = __start_init_stack
-    /// + THREAD_SIZE` in the kernel's `.data` reads one two statements
-    ///   above it. Consulted first, since it is the more recent value.
+    /// Earlier assignments in this section body, consulted before `syms`.
     pub body: &'a FxHashMap<Vec<u8>, (u64, SymbolSection)>,
     pub outsecs: &'a [OutputSection],
     pub placed: &'a [bool],
     pub regions: &'a [Region],
-    /// Where each output section landed in the PREVIOUS pass, by name. A
-    /// script may refer to a section the walk has not reached yet —
-    /// `_data_load = LOADADDR(.data);` above the
-    /// `.data` description is the standard firmware idiom — and the answer
-    /// is the one the last pass produced, which is why the walk iterates to
-    /// a fixed point.
+    /// Previous-pass addresses for forward section references, such as
+    /// `_data_load = LOADADDR(.data)` before the .data description.
     pub prev: &'a FxHashMap<Vec<u8>, SectionSnapshot>,
     /// Symbols the LINK defines, which a script may read as freely as the
     /// ones it assigns itself: `LONG(_start)` in a vector table, or
@@ -137,13 +126,7 @@ pub enum ObjSym {
         off: u64,
         val: u64,
     },
-    /// `outsecs[sec].addr + off`. The offset is where the defining input
-    /// section sat when the map was built, plus the symbol's own offset in
-    /// it — and the input section can still move, because a `. = <expr>` or
-    /// an `ALIGN` earlier in the same output section is measured against an
-    /// address the walk has not handed out yet. `refresh` re-reads it from
-    /// the placements at the start of each pass, which is what lets the
-    /// kernel's `. = srso_alias_untrain_ret | ...` converge.
+    /// `outsecs[sec].addr + off`, refreshed from input placement each pass.
     Sec {
         sec: OutputSectionId,
         off: u64,
@@ -163,9 +146,7 @@ impl ObjSym {
         }
     }
 }
-/// Collect only COMMON symbols mentioned by the script, using their allocated
-/// offsets. Replacing scripts keep these relative to the replayed COMMON block;
-/// INSERT scripts already have final offsets within the output section.
+/// Script-read COMMON values use allocated offsets, relative during replay.
 pub fn add_common_symbols(
     sc: Option<&Sections>,
     resolution: &Resolution,
@@ -218,9 +199,7 @@ pub fn refresh_common_symbols(
         }
     }
 }
-/// Re-read every section-relative symbol's offset from the current
-/// placements. Cheap: the map holds only the names a script's expressions
-/// mention.
+/// Refresh offsets only for script-read section-relative symbols.
 pub fn refresh_objsyms(objsyms: &mut FxHashMap<Vec<u8>, ObjSym>, placements: &[&mut [Placement]]) {
     for sym in objsyms.values_mut() {
         if let ObjSym::Sec {
@@ -335,12 +314,8 @@ impl Env for LayoutEnv<'_> {
         self.sc.overrides().segment(name)
     }
     fn defers(&self, name: &str) -> bool {
-        // Only a name this script assigns somewhere. The walk iterates to a
-        // fixed point and compares the symbol values pass to pass, so a zero
-        // answered here is replaced — and noticed — on the next one. Once
-        // the addresses are final (no ASSERT is deferred any more), every
-        // value is too: a name still without one was never defined, and
-        // reading it is the error it is in ld.
+        // Forward script reads defer during convergence. Once addresses settle,
+        // a name still without a value is undefined and must fail.
         self.asserts.is_some() && self.sc.symbols().iter().any(|(n, _, _)| *n == name)
     }
     fn note_assert(&self, msg: &str) -> bool {
@@ -360,6 +335,11 @@ impl Env for LayoutEnv<'_> {
         self.syms
             .get(name.as_bytes())
             .copied()
+            .or_else(|| {
+                (self.assignment != Some(name.as_bytes()))
+                    .then(|| self.previous?.values.get(name.as_bytes()).copied())
+                    .flatten()
+            })
             .or_else(|| {
                 self.objsyms
                     .get(name.as_bytes())
@@ -383,6 +363,11 @@ impl Env for LayoutEnv<'_> {
         }
         if self.syms.contains_key(name.as_bytes()) {
             return self.sym_sections.get(name.as_bytes()).and_then(relative);
+        }
+        if self.assignment != Some(name.as_bytes())
+            && let Some(section) = self.previous.and_then(|p| p.sections.get(name.as_bytes()))
+        {
+            return relative(section);
         }
         if let Some(object) = self.objsyms.get(name.as_bytes()) {
             return match object {
@@ -567,12 +552,11 @@ pub struct PassResult {
     /// deciding, and the kernel's SRSO alias check is false on every pass but
     /// the last.
     pub assertion_failures: Vec<String>,
-    /// [`EmptySections::listed`], for the next pass's forward references.
-    pub empty_sections: FxHashMap<Vec<u8>, (u64, u64)>,
 }
 /// The bytes and marks a pass's replay of the script's sections produced.
 #[derive(Default)]
 pub struct Replayed {
+    pub empty: EmptySections,
     pub dots: Vec<ScriptDot>,
     pub data: Vec<ScriptDataSite>,
     pub fills: Vec<ScriptWrite>,
@@ -767,12 +751,23 @@ pub fn object_symbols(
             let g = resolution.lookup(name.as_bytes())?;
             let definition = resolution
                 .lookup_idx(name.as_bytes())
-                .and_then(|id| resolution.rejected_symbols.get(&id))
-                .and_then(|original| original.original)
+                .and_then(|id| {
+                    resolution
+                        .original_script_defs
+                        .get(&id)
+                        .copied()
+                        .or_else(|| {
+                            resolution
+                                .rejected_symbols
+                                .get(&id)
+                                .and_then(|original| original.original)
+                        })
+                })
                 .unwrap_or(g.def);
             let value = match definition {
                 Definition::Absolute(value) => ObjSym::Abs(value),
                 Definition::DiscardedCommon { .. } => ObjSym::Abs(0),
+                Definition::Common { .. } => ObjSym::Abs(0),
                 Definition::Section(reference) => {
                     let object = &files[reference.file.index()];
                     let symbol = object.symbols.get(reference.sym.index())?;
@@ -904,22 +899,27 @@ impl PassInputs<'_> {
     pub fn update_output_size(
         &self,
         plan: &ScriptSecPlan,
-        output: &mut OutputSection,
+        outsecs: &mut [OutputSection],
         replay: &ReplayOut,
         tail: u64,
     ) {
-        bald_layout_script_types::update_output_size(
+        bald_layout_script_types::update_output(
             plan,
-            output,
+            outsecs,
             replay.size + tail,
             self.linker_made,
-            self.relocatable,
+            (self.relocatable, self.lld),
             self.layout.sections,
             replay.synthetic_padding,
         );
     }
 
-    pub fn restore_empty_cursor(&self, section: usize, output: &OutputSection) -> bool {
+    pub fn restore_empty_cursor(
+        &self,
+        section: usize,
+        output: &OutputSection,
+        unused: impl Fn(AssignId) -> bool,
+    ) -> bool {
         self.stripped_empty_section(section, output)
             && self
                 .plans
@@ -928,7 +928,7 @@ impl PassInputs<'_> {
                 .is_none_or(|plan| {
                     plan.items
                         .iter()
-                        .all(bald_layout_script_types::ScriptItem::input_like)
+                        .all(|item| item.input_like() || matches!(item, bald_layout_script_types::ScriptItem::Symbol { id } if unused(*id)))
                         || plan
                             .items
                             .iter()
@@ -983,7 +983,7 @@ impl PassInputs<'_> {
             return false;
         };
         if description.body.iter().any(
-            |item| matches!(item, bald_script_sections::SecCommand::Assign(a) if a.is_dot_marker()),
+            |item| matches!(item, bald_script_sections::SecCommand::Assign(a) if a.is_dot_marker() || self.lld && !a.provide),
         ) {
             return false;
         }

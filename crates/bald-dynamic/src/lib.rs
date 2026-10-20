@@ -105,6 +105,8 @@ pub struct SharedObject<'link> {
     /// This library's own DT_NEEDED entries and DT_RUNPATH (else DT_RPATH)
     /// directories, used to follow its dependency chain.
     pub needed: Vec<&'link [u8]>,
+    /// DT_AUDIT lists inherited as dependency audits by consumers.
+    pub audit: Vec<&'link [u8]>,
     pub runpath: Vec<&'link [u8]>,
     /// Dynamic references: strong/weak undefined symbols and DT_NEEDED
     /// library names, including symbol types for positional DSO resolution.
@@ -254,6 +256,7 @@ impl<'link> SharedObject<'link> {
         // The versions references ask for, read once one does.
         let mut verneed_names: Option<FxHashMap<u16, NeededVersion<'link>>> = None;
         let mut needed: Vec<&'link [u8]> = Vec::new();
+        let mut audit = Vec::new();
         let (mut runpath, mut rpath): (Vec<&'link [u8]>, Vec<&'link [u8]>) = Default::default();
         let mut refs: Vec<DsoRef<'link>> = Vec::new();
         let mut soname: Option<String> = None;
@@ -463,6 +466,14 @@ impl<'link> SharedObject<'link> {
                                         .to_owned(),
                                 );
                             }
+                            bald_elf_types::DT_AUDIT => {
+                                audit.push(c_str(strtab, d.d_val).with_context(|| {
+                                    format!(
+                                        "{name}: DT_AUDIT string offset {} is outside .dynstr",
+                                        d.d_val
+                                    )
+                                })?);
+                            }
                             DT_NEEDED => {
                                 let string_offset = d.d_val;
                                 let needed_name = c_str(strtab, string_offset).with_context(|| {
@@ -533,6 +544,7 @@ impl<'link> SharedObject<'link> {
             defs,
             strong_undefs,
             needed,
+            audit,
             runpath,
             refs,
             as_needed,
