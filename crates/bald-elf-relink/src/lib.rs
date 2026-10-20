@@ -35,6 +35,11 @@ pub fn cached(context: &InputContext<'_>, args: &LinkArgs<'_, '_>) -> Plan {
             || transforms.fix_cortex_a53_835769))
         .then(|| bald_relink_reuse::Session::open_proven(cache, "elf"))
         .flatten();
+    // All native code transforms must extend the same authenticated root.
+    // A component cannot replace another component's updates with its own tree.
+    let mut code_tree = code_session
+        .as_ref()
+        .and_then(|session| bald_relink_state_map::Tree::new(session, cache.loaded()?.code_root));
     let mut endbr = None;
     if args.elf.linking.z_flags.cet.rewrite_endbr
         && !args.elf.output_kind.is_relocatable()
@@ -42,10 +47,29 @@ pub fn cached(context: &InputContext<'_>, args: &LinkArgs<'_, '_>) -> Plan {
     {
         endbr = code_session
             .as_ref()
-            .and_then(|session| bald_elf_incr_endbr::prepare(cache, plan, session.clone()));
+            .zip(code_tree.as_mut())
+            .and_then(|(session, tree)| {
+                bald_elf_incr_endbr::prepare(
+                    cache,
+                    plan,
+                    session.clone(),
+                    tree,
+                    transforms.branch_to_branch,
+                    !args.elf.layout.gc_sections && args.common.icf == IcfArg::None,
+                )
+            });
         if endbr.is_none() {
             verdict = FastVerdict::Full(FastRelinkMiss::LandingPadState);
         }
+    }
+    if let FastVerdict::Patch(plan) = &verdict
+        && plan
+            .output
+            .files
+            .iter()
+            .any(|file| !file.route_changes.is_empty())
+    {
+        verdict = FastVerdict::Full(FastRelinkMiss::LandingPadState);
     }
     let mut errata = None;
     if !args.elf.output_kind.is_relocatable()
@@ -58,12 +82,10 @@ pub fn cached(context: &InputContext<'_>, args: &LinkArgs<'_, '_>) -> Plan {
             multiply: args.elf.optimization.fix_cortex_a53_835769,
             adr: args.elf.optimization.fix_cortex_a53_843419_adr,
         };
-        let attempt = code_session
-            .as_ref()
+        let attempt = code_tree
+            .as_mut()
             .ok_or(bald_elf_incr_errata::patch::Miss::State)
-            .and_then(|session| {
-                bald_elf_incr_errata::patch::prepare(cache, plan, options, session.clone())
-            });
+            .and_then(|tree| bald_elf_incr_errata::patch::prepare(cache, plan, options, tree));
         match attempt {
             Ok(pending) => errata = Some(pending),
             Err(miss) => {
@@ -75,6 +97,12 @@ pub fn cached(context: &InputContext<'_>, args: &LinkArgs<'_, '_>) -> Plan {
                 });
             }
         }
+    }
+    if let FastVerdict::Patch(plan) = &mut verdict
+        && let Some(tree) = code_tree
+        && let Some(loaded) = cache.loaded()
+    {
+        plan.cache.code_root = (tree.root() != loaded.code_root).then_some(tree.root());
     }
     let mut map = None;
     if args.common.map_file.is_some() && !matches!(verdict, FastVerdict::Full(_)) {

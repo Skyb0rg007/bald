@@ -1,0 +1,11 @@
+[package]
+license.workspace = true
+license-file.workspace = true
+name = "bald-elf-incr-endbr-codec"
+version.workspace = true
+edition.workspace = true
+[dependencies]
+bald-cache-codec = { path = "../bald-cache-codec" }
+bald-elf-incr-cet-state = { path = "../bald-elf-incr-cet-state" }
+[lints]
+workspace = true

@@ -1,0 +1,10 @@
+[package]
+license.workspace = true
+license-file.workspace = true
+name = "bald-elf-incr-route"
+version.workspace = true
+edition.workspace = true
+[dependencies]
+bald-elf-types = { path = "../bald-elf-types" }
+[lints]
+workspace = true

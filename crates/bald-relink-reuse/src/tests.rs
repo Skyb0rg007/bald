@@ -6,6 +6,7 @@ fn session(path: PathBuf, previous: Store) -> Session {
         warm: !previous.is_empty(),
         previous,
         next: Mutex::default(),
+        state_items: Mutex::default(),
         retained: AtomicUsize::new(0),
         lookups: AtomicUsize::new(0),
         hits: AtomicUsize::new(0),
@@ -13,6 +14,20 @@ fn session(path: PathBuf, previous: Store) -> Session {
         relocated: AtomicUsize::new(0),
         planning: Mutex::default(),
     }
+}
+#[test]
+fn full_state_components_move_into_one_root_and_drain_once() {
+    let s = session(PathBuf::new(), Store::default());
+    assert!(s.take_state_items().is_none());
+    s.stage_state_items(Vec::new());
+    assert_eq!(s.take_state_items(), Some(Vec::new()));
+    s.stage_state_items(vec![(3, vec![5])]);
+    s.stage_state_items(vec![(7, vec![11])]);
+    assert_eq!(
+        s.take_state_items(),
+        Some(vec![(3, vec![5]), (7, vec![11])])
+    );
+    assert!(s.take_state_items().is_none());
 }
 fn key(format: &[u8], source: &[u8], target: u64) -> [u8; 16] {
     let mut k = Key::default();

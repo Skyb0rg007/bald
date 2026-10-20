@@ -286,7 +286,7 @@ pub fn write_content(request: ContentRequest<'_, '_>, output: &mut [u8]) -> Resu
             if let Some(a53) = a53
                 && let Some(reuse) = copy.inputs.reuse
             {
-                let _ = a53.finish(output, copy.inputs.cache, &reuse.session);
+                let _ = a53.finish(output, &reuse.session);
             }
             if let Some(sframe) = layout.sframe {
                 let outsecs = layout.relocation.outsecs;

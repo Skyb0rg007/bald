@@ -1370,14 +1370,32 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-elf-incr-cet-state"
+version = "0.1.0"
+dependencies = [
+ "bald-env",
+ "bald-input-cache-state",
+ "bald-input-storage",
+ "bald-relink-reuse",
+ "bald-relink-state-map",
+ "tempfile",
+]
+
+[[package]]
 name = "bald-elf-incr-endbr"
 version = "0.1.0"
 dependencies = [
  "bald-ar",
  "bald-cache-codec",
  "bald-code-rewrite",
+ "bald-elf-abi",
+ "bald-elf-image-headers",
+ "bald-elf-incr-cet-state",
+ "bald-elf-incr-endbr-codec",
  "bald-elf-incr-geometry",
+ "bald-elf-incr-route",
  "bald-elf-types",
+ "bald-elf64-view",
  "bald-fast-relink-plan",
  "bald-input-cache-fingerprint",
  "bald-input-cache-io",
@@ -1385,9 +1403,19 @@ dependencies = [
  "bald-input-cache-state",
  "bald-input-fingerprint",
  "bald-input-types",
+ "bald-output-patch",
  "bald-relink-reuse",
+ "bald-relink-state-map",
  "memmap2",
  "rustc-hash",
+]
+
+[[package]]
+name = "bald-elf-incr-endbr-codec"
+version = "0.1.0"
+dependencies = [
+ "bald-cache-codec",
+ "bald-elf-incr-cet-state",
 ]
 
 [[package]]
@@ -1428,6 +1456,13 @@ dependencies = [
  "bald-input-types",
  "bald-relink-reuse",
  "rustc-hash",
+]
+
+[[package]]
+name = "bald-elf-incr-route"
+version = "0.1.0"
+dependencies = [
+ "bald-elf-types",
 ]
 
 [[package]]
@@ -1609,6 +1644,7 @@ dependencies = [
  "bald-output-io",
  "bald-relink-artifact",
  "bald-relink-reuse",
+ "bald-relink-state-map",
  "bald-script-sections",
  "bald-timing",
  "memmap2",
@@ -2305,11 +2341,13 @@ dependencies = [
  "bald-binary-read",
  "bald-code-rewrite",
  "bald-elf-drift",
+ "bald-elf-incr-route",
  "bald-elf-types",
  "bald-elf64-view",
  "bald-input-cache-fingerprint",
  "bald-input-fingerprint",
  "bald-input-name",
+ "bald-input-patch-compare",
  "bald-input-patch-spans",
  "bald-input-types",
 ]
@@ -2539,6 +2577,15 @@ dependencies = [
  "bald-section-class",
  "bytemuck",
  "rustc-hash",
+]
+
+[[package]]
+name = "bald-input-patch-compare"
+version = "0.1.0"
+dependencies = [
+ "bald-elf-types",
+ "bald-input-fingerprint",
+ "bald-input-patch-spans",
 ]
 
 [[package]]
@@ -6778,7 +6825,9 @@ name = "bald-output-endbr"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-elf-incr-cet-state",
  "bald-elf-incr-endbr",
+ "bald-elf-incr-endbr-codec",
  "bald-elf-types",
  "bald-input-cache-state",
  "bald-input-types",
@@ -6788,6 +6837,7 @@ dependencies = [
  "bald-layout-types",
  "bald-rayon",
  "bald-relink-reuse",
+ "bald-reloc-scan",
  "bald-resolve-types",
 ]
 
@@ -6909,6 +6959,7 @@ dependencies = [
  "bald-layout-types",
  "bald-output-endbr",
  "bald-relink-reuse",
+ "bald-relink-state-map",
  "bald-resolve-types",
 ]
 
@@ -6952,6 +7003,7 @@ dependencies = [
  "bald-output-digest",
  "bald-output-io",
  "bald-output-patch-validate",
+ "bald-range-index",
  "bald-rayon",
  "bald-sha256",
  "bald-test-support-base",
@@ -9336,6 +9388,10 @@ version = "0.1.0"
 
 [[package]]
 name = "bald-ragged-table"
+version = "0.1.0"
+
+[[package]]
+name = "bald-range-index"
 version = "0.1.0"
 
 [[package]]

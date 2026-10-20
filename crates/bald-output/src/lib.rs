@@ -374,6 +374,9 @@ fn write_parallel(request: ParallelWriteRequest<'_, '_>) -> Result<ParallelWrite
                     &layout.script.script_writes,
                 );
             }
+            if content_res.is_ok() && dyn_eh_res.is_ok() {
+                image_edits.record_state((cache, reuse.map(|reuse| reuse.session.as_ref())));
+            }
             if hash_id
                 && content_res.is_ok()
                 && let Err(error) =

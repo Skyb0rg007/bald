@@ -125,12 +125,7 @@ impl Capture {
         before.dedup();
         Some(Self { sections, before })
     }
-    pub fn finish(
-        mut self,
-        image: &[u8],
-        cache: CacheRecorder<'_>,
-        session: &Session,
-    ) -> Option<()> {
+    pub fn finish(mut self, image: &[u8], session: &Session) -> Option<()> {
         let mut items = Vec::new();
         for (owner, offset, original, stub) in self.before {
             let applied = word(image, offset)?;
@@ -152,7 +147,8 @@ impl Capture {
                 items.push((u128::from(offset), encode_section(&section)));
             }
         }
-        cache.record_code_root(bald_relink_state_map::initial(session, items)?);
+        items.push((crate::codec::COVERAGE_KEY, crate::codec::COVERAGE.to_vec()));
+        session.stage_state_items(items);
         Some(())
     }
 }

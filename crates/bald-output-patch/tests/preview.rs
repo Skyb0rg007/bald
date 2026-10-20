@@ -30,6 +30,7 @@ fn image(big: bool, arm: bool) -> Vec<u8> {
 }
 fn file(mode: PatchMode, size: u64) -> PatchFile {
     PatchFile {
+        route_changes: Vec::new(),
         member_drifts: None,
         branches_changed: false,
         path: "edit.o".into(),

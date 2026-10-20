@@ -80,3 +80,7 @@ pub fn decode_stub(bytes: &[u8]) -> Option<(u64, u64)> {
     };
     (bytes.len() == 16).then_some((u64::from_le_bytes(*a), u64::from_le_bytes(*b)))
 }
+
+/// Complete erratum component in a shared code-transformation root.
+pub const COVERAGE_KEY: u128 = 2u128 << 64;
+pub const COVERAGE: &[u8; 8] = b"BA53CMP1";

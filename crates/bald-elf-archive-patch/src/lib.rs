@@ -198,6 +198,11 @@ fn object(
         .iter()
         .map(|c| (c.cache_offset, c.size.to_le_bytes().to_vec()))
         .collect();
+    writes.extend(
+        file.additional_checks
+            .iter()
+            .map(|(at, word)| (*at, word.to_le_bytes().to_vec())),
+    );
     for sec in &file.secs {
         if let Some(at) = sec.sechash_field_off {
             writes.push((at, sec.new_sechash.to_le_bytes().to_vec()));
@@ -291,6 +296,8 @@ pub fn build(
     ));
     for file in files {
         combined.branches_changed |= file.branches_changed;
+        combined.route_changes.extend(file.route_changes);
+        combined.additional_checks.extend(file.additional_checks);
         combined.secs.extend(file.secs);
         combined.symsize_commits.extend(file.symsize_commits);
         combined.additional_checks.push((

@@ -7,6 +7,9 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-elf-incr-endbr-codec = { path = "../bald-elf-incr-endbr-codec" }
+bald-reloc-scan = { path = "../bald-reloc-scan" }
+bald-elf-incr-cet-state = { path = "../bald-elf-incr-cet-state" }
 bald-layout-bin-names = { path = "../bald-layout-bin-names" }
 bald-relink-reuse = { path = "../bald-relink-reuse" }
 bald-input-cache-state = { path = "../bald-input-cache-state" }

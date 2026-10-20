@@ -23,6 +23,26 @@ pub struct ImageEdits {
 }
 
 impl ImageEdits {
+    /// Compose complete transformation components after content and image
+    /// edits finish. The main cache commits exactly one shared state root.
+    pub fn record_state(
+        self,
+        recording: (
+            bald_input_cache_state::CacheRecorder<'_>,
+            Option<&bald_relink_reuse::Session>,
+        ),
+    ) {
+        if !(self.record_a53 || self.rewrite_endbr) {
+            return;
+        }
+        let (cache, session) = recording;
+        if let Some(session) = session
+            && let Some(items) = session.take_state_items()
+            && let Some(root) = bald_relink_state_map::initial(session, items)
+        {
+            cache.record_code_root(root);
+        }
+    }
     pub fn any(self) -> bool {
         self.rewrite_endbr || self.arm_exidx || self.arm_be8
     }
@@ -56,7 +76,7 @@ impl ImageEdits {
             endbr_kept: if self.rewrite_endbr {
                 bald_output_endbr::referenced_in(files, resolution, layout)
             } else {
-                Vec::new()
+                bald_output_endbr::References::default()
             },
         }
     }
@@ -108,5 +128,5 @@ impl ImageEdits {
 /// See `ImageEdits::prepare`.
 pub struct Prepared {
     /// The landing pads `-z rewrite-endbr` keeps.
-    endbr_kept: Vec<usize>,
+    endbr_kept: bald_output_endbr::References,
 }

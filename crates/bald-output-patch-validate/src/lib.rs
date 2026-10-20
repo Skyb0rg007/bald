@@ -259,6 +259,10 @@ pub fn validate_patch_plan<'a>(
 ) -> Result<ValidatedPatchPlan<'a>> {
     use bald_input_cache_patch::{PatchMode, PatchReloc};
 
+    anyhow::ensure!(
+        plan.files.iter().all(|file| file.route_changes.is_empty()),
+        "unverified relocation route change"
+    );
     loader::check(map, plan)?;
     let mut destinations = Vec::<Range<usize>>::new();
     let originals = code_writes(map, &plan.originals)?;

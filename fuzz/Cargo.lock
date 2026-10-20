@@ -650,6 +650,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-elf-incr-route"
+version = "0.1.0"
+dependencies = [
+ "bald-elf-types",
+]
+
+[[package]]
 name = "bald-elf-loongarch"
 version = "0.1.0"
 
@@ -911,11 +918,13 @@ dependencies = [
  "bald-binary-read",
  "bald-code-rewrite",
  "bald-elf-drift",
+ "bald-elf-incr-route",
  "bald-elf-types",
  "bald-elf64-view",
  "bald-input-cache-fingerprint",
  "bald-input-fingerprint",
  "bald-input-name",
+ "bald-input-patch-compare",
  "bald-input-patch-spans",
  "bald-input-types",
 ]
@@ -1082,6 +1091,15 @@ dependencies = [
  "bald-section-class",
  "bytemuck",
  "rustc-hash",
+]
+
+[[package]]
+name = "bald-input-patch-compare"
+version = "0.1.0"
+dependencies = [
+ "bald-elf-types",
+ "bald-input-fingerprint",
+ "bald-input-patch-spans",
 ]
 
 [[package]]

@@ -6,9 +6,7 @@ use bald_fast_relink_plan::FastPatchPlan;
 use bald_input_cache_patch::{FieldWrite, PatchMode};
 use bald_input_cache_state::CacheRead;
 use bald_output_patch::preview::Preview;
-use bald_relink_reuse::Session;
 use bald_relink_state_map::Tree;
-use std::sync::Arc;
 
 #[derive(Clone, Copy)]
 pub struct Options {
@@ -113,12 +111,16 @@ pub fn prepare(
     cache: CacheRead<'_>,
     plan: &mut FastPatchPlan,
     options: Options,
-    session: Arc<Session>,
+    tree: &mut Tree<'_>,
 ) -> Result<Pending, Miss> {
     let mut miss = Miss::State;
     let result = (|| {
-        let loaded = cache.loaded()?;
-        let mut tree = Tree::new(&session, loaded.code_root)?;
+        let before_root = tree.root();
+        if tree.get(crate::codec::COVERAGE_KEY)?.as_deref()
+            != Some(crate::codec::COVERAGE.as_slice())
+        {
+            return None;
+        }
         let file = bald_input_cache_io::open_regular(cache.output_path()?, false).ok()?;
         // SAFETY: the native proof established the output generation; this view is read-only.
         let image = unsafe { memmap2::Mmap::map(&file) }.ok()?;
@@ -467,8 +469,7 @@ pub fn prepare(
             .map(|word| (word.output_offset, word))
             .collect();
         plan.output.repairs.extend(final_words.into_values());
-        let changed = tree.root() != loaded.code_root;
-        plan.cache.code_root = changed.then_some(tree.root());
+        let changed = tree.root() != before_root;
         Some(Pending {
             bytes: checked,
             changed,

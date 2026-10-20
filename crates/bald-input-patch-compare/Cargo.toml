@@ -1,0 +1,12 @@
+[package]
+license.workspace = true
+license-file.workspace = true
+name = "bald-input-patch-compare"
+version.workspace = true
+edition.workspace = true
+[dependencies]
+bald-elf-types = { path = "../bald-elf-types" }
+bald-input-fingerprint = { path = "../bald-input-fingerprint" }
+bald-input-patch-spans = { path = "../bald-input-patch-spans" }
+[lints]
+workspace = true

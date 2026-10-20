@@ -1,0 +1,170 @@
+//! A scalar relocation consumes selected addresses, never input visibility.
+use bald_elf_incr_cet_state::key;
+use bald_elf_incr_endbr_codec::{Member, Reference, Targets};
+use bald_input_cache_fingerprint::PatchBlobView;
+use bald_input_cache_patch::{FieldTarget, FieldWrite, PatchFile, PatchMode};
+use bald_input_types::SectionId;
+use bald_relink_state_map::Tree;
+
+fn word(row: &[u8], at: usize) -> Option<u64> {
+    Some(u64::from_le_bytes(
+        row.get(at..at.checked_add(8)?)?.try_into().ok()?,
+    ))
+}
+fn binding(member: &Member, index: u32) -> Option<u64> {
+    let at = member
+        .bindings
+        .binary_search_by_key(&index, |row| row.index)
+        .ok()?;
+    Some(member.bindings[at].address)
+}
+fn target(sections: &[bald_elf_abi::Shdr], address: u64, tree: &Tree<'_>) -> Option<Targets> {
+    for section in sections {
+        if section.sh_flags & bald_elf_types::SHF_EXECINSTR == 0
+            || section.sh_type == bald_elf_types::SHT_NOBITS
+        {
+            continue;
+        }
+        if address < section.sh_addr || address >= section.sh_addr.checked_add(section.sh_size)? {
+            continue;
+        }
+        let offset = section.sh_offset.checked_add(address - section.sh_addr)?;
+        return Targets::from_slice(if tree.get(key(offset))?.is_some() {
+            std::slice::from_ref(&offset)
+        } else {
+            &[]
+        });
+    }
+    Targets::from_slice(&[])
+}
+pub struct Repair {
+    pub reference: Reference,
+    pub write: Option<FieldWrite>,
+}
+pub struct Context<'a, 'tree> {
+    pub file: &'a PatchFile,
+    pub image: &'a [u8],
+    pub tree: &'a Tree<'tree>,
+    pub headers: &'a (bald_elf_image_headers::Header, Vec<bald_elf_abi::Shdr>),
+}
+pub fn prepare(
+    member: &Member,
+    blob: &PatchBlobView<'_>,
+    context: Context<'_, '_>,
+    reference: Option<&Reference>,
+    coordinate: (u32, u32, bool),
+    rows: (&[u8], &[u8]),
+) -> Option<Repair> {
+    let Context {
+        file,
+        image,
+        tree,
+        headers,
+    } = context;
+    let (section, ordinal, executable) = coordinate;
+    let (old, new) = rows;
+    if old.len() != 24 || new.len() != 24 || old[..8] != new[..8] {
+        return None;
+    }
+    let kind = u32::from_le_bytes(new[8..12].try_into().ok()?);
+    let old_kind = u32::from_le_bytes(old[8..12].try_into().ok()?);
+    let width = match (old_kind, kind) {
+        (bald_elf_types::R_X86_64_64, bald_elf_types::R_X86_64_64) => 8usize,
+        (
+            bald_elf_types::R_X86_64_PC32 | bald_elf_types::R_X86_64_PLT32,
+            bald_elf_types::R_X86_64_PC32 | bald_elf_types::R_X86_64_PLT32,
+        ) => 4,
+        _ => return None,
+    };
+    // Position-independent absolute pointers can have a separate dynamic
+    // relocation addend. Do not change only the image field in that case.
+    if width == 8 && headers.0.file_type != bald_elf_types::ET_EXEC {
+        return None;
+    }
+    let index = |row: &[u8]| Some(u32::from_le_bytes(row.get(12..16)?.try_into().ok()?));
+    let old_address = binding(member, index(old)?)?;
+    let address = binding(member, index(new)?)?;
+    let old_targets = target(&headers.1, old_address, tree)?;
+    let targets = target(&headers.1, address, tree)?;
+    match reference {
+        Some(prior)
+            if !prior.plain || prior.executable != executable || prior.targets != old_targets =>
+        {
+            return None;
+        }
+        None if !old_targets.is_empty() => return None,
+        _ => {}
+    }
+    let addend = |row: &[u8]| Some(i64::from_le_bytes(row.get(16..24)?.try_into().ok()?));
+    let delta = i128::from(address)
+        .checked_sub(i128::from(old_address))?
+        .checked_add(i128::from(addend(new)?))?
+        .checked_sub(i128::from(addend(old)?))?;
+    let (output, size) = *blob.jobs.get(&SectionId::from_u32(section))?;
+    let relative = word(old, 0)?;
+    if relative.checked_add(width as u64)? > size {
+        return None;
+    }
+    let offset = output.checked_add(relative)?;
+    let end = offset.checked_add(width as u64)?;
+    // Numeric repairs initially qualify unchanged contribution bodies. A body
+    // rewrite needs a separate post-copy provenance proof, never overlapping
+    // generic writes or landing-pad preimages silently.
+    if file.secs.iter().any(|section| {
+        section.out_off.is_some_and(|start| {
+            let len = match section.mode {
+                PatchMode::Resize { slot, .. } => slot,
+                PatchMode::FieldWrites { .. } => 0,
+                _ => section.size,
+            };
+            start < end && start.checked_add(len).is_none_or(|end| offset < end)
+        })
+    }) {
+        return None;
+    }
+    for head in offset.saturating_sub(3)..end {
+        if tree.get(key(head))?.is_some() {
+            return None;
+        }
+    }
+    let at = usize::try_from(offset).ok()?;
+    let field = image.get(at..at.checked_add(width)?)?;
+    let (value, changed) = if width == 4 {
+        let stored = i32::from_le_bytes(field.try_into().ok()?);
+        let value = i32::try_from(i128::from(stored).checked_add(delta)?).ok()?;
+        (u64::from(value as u32), value != stored)
+    } else {
+        let stored = u64::from_le_bytes(field.try_into().ok()?);
+        // ELF absolute 64-bit arithmetic is modulo 2^64, including signed
+        // addends. The unchanged field authenticates the old selected S+A.
+        let value = stored.wrapping_add(delta as u64);
+        (value, value != stored)
+    };
+    Some(Repair {
+        reference: Reference {
+            section,
+            ordinal,
+            targets,
+            direct: executable && kind == bald_elf_types::R_X86_64_PLT32,
+            plain: true,
+            executable,
+        },
+        write: changed.then_some(FieldWrite {
+            output_offset: offset,
+            value,
+            width: width as u8,
+            target: FieldTarget::Section,
+        }),
+    })
+}
+
+pub fn threaded(reference: &Reference, row: &[u8], tree: &Tree<'_>) -> Option<()> {
+    if reference.targets.len() != 1 || i64::from_le_bytes(row.get(16..24)?.try_into().ok()?) != -4 {
+        return None;
+    }
+    let offset = *reference.targets.iter().next()?;
+    bald_elf_incr_cet_state::Record::decode(&tree.get(key(offset))??)?
+        .current
+        .raw
+        .then_some(())
+}

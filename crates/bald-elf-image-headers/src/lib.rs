@@ -4,6 +4,7 @@ use anyhow::{Context, Result};
 use bald_elf_abi::Shdr;
 use bald_elf_types::{ELF_MAGIC, ELFCLASS32, ELFCLASS64, ELFDATA2LSB, ELFDATA2MSB, EV_CURRENT};
 pub struct Header {
+    pub file_type: u16,
     pub ident: [u8; 16],
     pub machine: u16,
     pub names_index: u16,
@@ -77,6 +78,7 @@ pub fn section_table(map: &[u8]) -> Result<(Header, Vec<Shdr>)> {
         "invalid ELF section count"
     );
     let header = Header {
+        file_type: value(16, 2)? as u16,
         ident: ident.try_into()?,
         machine: value(18, 2)? as u16,
         names_index: shstr,
