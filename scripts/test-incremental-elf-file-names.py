@@ -69,7 +69,7 @@ class Names(unittest.TestCase):
       self.assertEqual(symbols('out'),symbols('scratch/full'))
       for section in ['.text','.data']:
        for image,dump in [('out','warm.bin'),('scratch/full','full.bin')]:
-        run(['llvm-objcopy','--dump-section',section+'='+dump,image])
+        run(['llvm-objcopy','--dump-section',section+'='+dump,image,'scratch/dumped-image'])
        self.assertEqual((d/'warm.bin').read_bytes(),(d/'full.bin').read_bytes())
       self.assertEqual(generation,(d/'cache').read_bytes()[44:60])
       self.assertIn('null-link:',run([BINARY,*flags,name,'-o','out']))
