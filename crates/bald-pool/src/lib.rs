@@ -180,7 +180,9 @@ pub fn prefer_output_placement(input_bytes: u64, inputs: usize, output: &std::pa
     if inputs >= 16_384 && input_bytes >= 1 << 30 {
         TopologySnapshot::welcome_efficiency_cores();
     }
-    if compact_smt_workers(input_bytes).is_some() {
+    if compact_smt_workers(input_bytes).is_some()
+        || reused_medium_single_workers(input_bytes, inputs, output).is_some()
+    {
         return;
     }
     let Some(route) = PRODUCTION.input_placement(input_bytes) else {
@@ -346,6 +348,23 @@ fn compact_smt_capacity() -> Option<usize> {
     None
 }
 
+// Rewrites in this band repay one physical-core-width pool while preserving
+// SMT placement flexibility. The existing writer can compare canonical bytes
+// on this full mask, avoiding stores to unchanged output pages.
+fn reused_medium_single_workers(
+    bytes: u64,
+    inputs: usize,
+    output: &std::path::Path,
+) -> Option<usize> {
+    if inputs < 64 || !(256 << 20..2 << 30).contains(&bytes) {
+        return None;
+    }
+    let workers = compact_smt_capacity()?;
+    reusable_ext4_output_bytes(output)
+        .filter(|bytes| (128 << 20..512 << 20).contains(bytes))
+        .map(|_| workers)
+}
+
 /// Avoid staged pools for a priced medium rewrite on a full SMT host.
 /// Explicit controls and unpriced or fresh outputs retain their existing route.
 pub fn full_input_single_workers_for_output(
@@ -356,11 +375,8 @@ pub fn full_input_single_workers_for_output(
     output: &std::path::Path,
 ) -> Option<usize> {
     if allows_automatic_route(environment, requested)
-        && inputs >= 64
-        && bytes.is_some_and(|bytes| (256 << 20..512 << 20).contains(&bytes))
-        && let Some(workers) = compact_smt_capacity()
-        && reusable_ext4_output_bytes(output)
-            .is_some_and(|bytes| (128 << 20..512 << 20).contains(&bytes))
+        && let Some(workers) =
+            bytes.and_then(|bytes| reused_medium_single_workers(bytes, inputs, output))
     {
         return Some(workers);
     }
