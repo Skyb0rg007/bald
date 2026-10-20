@@ -38,6 +38,7 @@ fn plan(section: PatchSec) -> PatchPlan {
         files: vec![PatchFile {
             member_drifts: None,
             branches_changed: false,
+            symbol_sizes_changed: false,
             path: "input.o".into(),
             data: vec![0x5a; 8],
             input_size: 8,

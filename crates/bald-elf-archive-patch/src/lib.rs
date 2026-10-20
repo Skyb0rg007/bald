@@ -291,6 +291,7 @@ pub fn build(
     ));
     for file in files {
         combined.branches_changed |= file.branches_changed;
+        combined.symbol_sizes_changed |= file.symbol_sizes_changed;
         combined.secs.extend(file.secs);
         combined.symsize_commits.extend(file.symsize_commits);
         combined.additional_checks.push((

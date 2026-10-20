@@ -44,6 +44,7 @@ fn archive_selectors_use_each_members_own_path_names_flags_and_ids() {
                 .into_boxed_slice(),
             ),
             branches_changed: false,
+            symbol_sizes_changed: false,
             path: "lib.a".into(),
             input_size: data.len() as u64,
             data,

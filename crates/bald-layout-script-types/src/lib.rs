@@ -713,6 +713,8 @@ pub fn update_output_size(
     synthetic_padding: u64,
 ) {
     output.size = size;
+    output.inputs =
+        (output.inputs & !4) | (u8::from(plan.zero_contents && output.inputs & 3 != 0) << 2);
     if output.flags & SHF_ALLOC == 0
         && output_description(script, output).is_some_and(|description| description.nonalloc)
         && plan

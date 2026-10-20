@@ -7,6 +7,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-elf-code-fill = { path = "../bald-elf-code-fill" }
 bald-elf64-view = { path = "../bald-elf64-view" }
 bald-input-patch-spans = { path = "../bald-input-patch-spans" }
 bald-code-rewrite = { path = "../bald-code-rewrite" }

@@ -219,6 +219,19 @@ impl Visit {
             | (u128::from(self.archive) << 32)
             | u128::from(sweep)
     }
+
+    /// Recover every visit field and sweep from their exact ordering key.
+    #[inline]
+    pub fn from_sweep_key(key: u128) -> (Self, u32) {
+        (
+            Self {
+                rank: (key >> 96) as u32,
+                pass: (key >> 64) as u32,
+                archive: (key >> 32) as u32,
+            },
+            key as u32,
+        )
+    }
 }
 
 /// Rank the inputs expansion could not (shared libraries, LTO objects)

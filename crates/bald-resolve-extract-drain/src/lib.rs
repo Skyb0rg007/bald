@@ -35,11 +35,10 @@
 //! serial drain.
 
 use anyhow::Result;
+use bald_resolve_extract_waiting::scan::Waiting;
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::cell::Cell;
-use std::cmp::Reverse;
-use std::collections::BinaryHeap;
 
 use bald_input_types::LazySym;
 use bald_resolve_extract_chosen::{Chosen, MemberSymbols, later_provider, provides};
@@ -419,32 +418,6 @@ where
         *head = queue.len();
     }
     Ok(())
-}
-
-/// References waiting for GNU ld's scan to take them up: by visit and
-/// sweep, then member order, then queue order.
-#[derive(Default)]
-struct Waiting {
-    heap: BinaryHeap<Reverse<(u128, u64)>>,
-    /// Each queue position's visit and sweep.
-    at: Vec<(Visit, u32)>,
-}
-
-impl Waiting {
-    fn push(&mut self, (visit, sweep): (Visit, u32), target: usize, position: usize) {
-        if self.at.len() <= position {
-            self.at.resize(position + 1, Default::default());
-        }
-        self.at[position] = (visit, sweep);
-        let tie = ((target as u64) << 32) | position as u64;
-        self.heap.push(Reverse((visit.sweep_key(sweep), tie)));
-    }
-
-    fn pop(&mut self) -> Option<(Visit, u32, usize)> {
-        let Reverse((_, tie)) = self.heap.pop()?;
-        let (visit, sweep) = self.at[tie as u32 as usize];
-        Some((visit, sweep, tie as u32 as usize))
-    }
 }
 
 /// Decide the reference at `position`, and return the member it extracts.

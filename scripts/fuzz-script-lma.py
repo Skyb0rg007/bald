@@ -17,6 +17,10 @@ its address and its load address from, alignments, data commands, fills and
 NOLOAD.
 
 Usage: uv run --script scripts/fuzz-script-lma.py [seconds] [seed] [--bald PATH]
+
+BALD_REFERENCE_GNU_LD selects the GNU ld executable (default: ld on PATH).
+The selected path and version are printed: MEMORY/LMA policies differ between
+binutils releases, and a finding must identify the reference it compared.
 """
 
 import os
@@ -230,9 +234,9 @@ def compare(case):
         )
 
 
-def fuzz_case(case, bald, rng):
+def fuzz_case(case, bald, rng, reference="ld"):
     generate(case, rng)
-    build(case, "ld", "gnu")
+    build(case, reference, "gnu")
     build(case, str(bald), "bald", candidate=True)
     compare(case)
 
@@ -242,10 +246,25 @@ parse_args = make_argument_parser(DEFAULT_BALD, __doc__, reject_extra=False)
 
 def main():
     budget, seed, bald = parse_args(sys.argv)
-    for tool in ("gcc", "ld", "objcopy", "readelf"):
+    for tool in ("gcc", "objcopy", "readelf"):
         if not shutil.which(tool):
             print(f"skipping LMA fuzzing: no {tool}")
             return 0
+    configured = os.environ.get("BALD_REFERENCE_GNU_LD")
+    reference = shutil.which(configured or "ld")
+    if reference is None:
+        if configured:
+            print(f"BALD_REFERENCE_GNU_LD={configured} is not executable", file=sys.stderr)
+            return 2
+        print("skipping LMA fuzzing: no ld")
+        return 0
+    reference = str(Path(reference).resolve())
+    version = subprocess.run([reference, "--version"], capture_output=True, text=True)
+    lines = version.stdout.splitlines()
+    if version.returncode or not lines or "GNU ld" not in lines[0]:
+        print(f"GNU reference {reference} did not report GNU ld: {version.stdout}{version.stderr}", file=sys.stderr)
+        return 2
+    print(f"GNU reference: {reference}: {lines[0]}", flush=True)
     if not bald.exists():
         raise SystemExit(f"build the release binary first ({bald} missing)")
     if os.uname().machine not in ("x86_64", "amd64"):
@@ -260,7 +279,7 @@ def main():
 
     status, cases = run_cases(
         "bald-script-lma-", budget, seed,
-        lambda case, case_rng: fuzz_case(case, bald, case_rng),
+        lambda case, case_rng: fuzz_case(case, bald, case_rng, reference),
         Finding, HarnessError,
     )
     if status:
