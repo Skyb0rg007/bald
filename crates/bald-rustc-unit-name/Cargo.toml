@@ -1,5 +1,6 @@
 [package]
 name = "bald-rustc-unit-name"
+description.workspace = true
 version.workspace = true
 edition.workspace = true
 

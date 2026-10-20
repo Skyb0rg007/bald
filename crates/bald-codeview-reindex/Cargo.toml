@@ -1,5 +1,6 @@
 [package]
 name = "bald-codeview-reindex"
+description.workspace = true
 version.workspace = true
 edition.workspace = true
 

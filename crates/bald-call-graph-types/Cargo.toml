@@ -1,5 +1,6 @@
 [package]
 name = "bald-call-graph-types"
+description.workspace = true
 version.workspace = true
 edition.workspace = true
 

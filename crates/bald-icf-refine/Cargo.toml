@@ -1,5 +1,6 @@
 [package]
 name = "bald-icf-refine"
+description.workspace = true
 version.workspace = true
 edition.workspace = true
 

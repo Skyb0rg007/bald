@@ -1,5 +1,6 @@
 [package]
 name = "bald-elf-relr"
+description = "ELF RELR bitmap encoding."
 version.workspace = true
 edition.workspace = true
 

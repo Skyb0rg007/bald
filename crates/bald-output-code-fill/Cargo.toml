@@ -1,5 +1,6 @@
 [package]
 name = "bald-output-code-fill"
+description.workspace = true
 version.workspace = true
 edition.workspace = true
 

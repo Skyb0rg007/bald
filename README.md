@@ -98,6 +98,12 @@ Bald uses ordinary pages.
 
 ## Using Bald as a library
 
+The supported utility libraries are `bald-call-graph-sort`, `bald-msvc-demangle`,
+`bald-itanium-demangle`, `bald-eh-frame-read`, `bald-elf-relr`,
+`bald-coff-directives` and `bald-wasm-sections`. The linker frontends below and
+their public option/error crates are also supported. Other Bald crates are
+implementation details: external use is unsupported and their APIs will break.
+
 `bald`, `bald-elf`, `bald-macho`, `bald-pe` and `bald-wasm` expose the same
 synchronous `link` API. Host controls come from `bald-link-api`; errors are
 `bald_error::Error`, with a stable `kind()` and a descriptive message.

@@ -1,5 +1,6 @@
 [package]
 name = "bald-macho-incr-objc"
+description.workspace = true
 version.workspace = true
 edition.workspace = true
 

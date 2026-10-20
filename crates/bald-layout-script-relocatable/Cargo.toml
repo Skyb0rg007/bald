@@ -1,5 +1,6 @@
 [package]
 name = "bald-layout-script-relocatable"
+description.workspace = true
 version.workspace = true
 edition.workspace = true
 

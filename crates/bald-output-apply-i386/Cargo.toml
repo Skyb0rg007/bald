@@ -1,5 +1,6 @@
 [package]
 name = "bald-output-apply-i386"
+description.workspace = true
 version.workspace = true
 edition.workspace = true
 

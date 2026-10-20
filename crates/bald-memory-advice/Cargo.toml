@@ -1,5 +1,6 @@
 [package]
 name = "bald-memory-advice"
+description.workspace = true
 version.workspace = true
 edition.workspace = true
 

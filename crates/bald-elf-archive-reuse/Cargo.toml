@@ -1,5 +1,6 @@
 [package]
 name = "bald-elf-archive-reuse"
+description.workspace = true
 version.workspace = true
 edition.workspace = true
 [dependencies]

@@ -960,9 +960,9 @@ impl PassInputs<'_> {
                             .all(|c| matches!(c, bald_script_sections::SecCommand::Input(spec) if !spec.keep))
                     })
     }
-    /// Empty inputs lose their headers unless a matching KEEP retains them.
+    /// Empty inputs lose their headers unless KEEP (or, as in LLD, any input) retains them.
     pub fn stripped_empty_section(&self, section: usize, output: &OutputSection) -> bool {
-        if self.relocatable || output.size != 0 {
+        if self.relocatable || output.size != 0 || self.lld && output.inputs != 0 {
             return false;
         }
         let Some(plan) = self

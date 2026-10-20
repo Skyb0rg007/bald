@@ -1,5 +1,6 @@
 [package]
 name = "bald-elf-code-fill"
+description.workspace = true
 version.workspace = true
 edition.workspace = true
 

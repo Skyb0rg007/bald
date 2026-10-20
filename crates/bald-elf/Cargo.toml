@@ -1,5 +1,6 @@
 [package]
 name = "bald-elf"
+description = "An embeddable ELF linker."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

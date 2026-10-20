@@ -1,5 +1,6 @@
 [package]
 name = "bald-pe-replan-field"
+description.workspace = true
 version.workspace = true
 edition.workspace = true
 [dependencies]

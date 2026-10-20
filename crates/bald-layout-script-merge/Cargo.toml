@@ -1,5 +1,6 @@
 [package]
 name = "bald-layout-script-merge"
+description.workspace = true
 version.workspace = true
 edition.workspace = true
 

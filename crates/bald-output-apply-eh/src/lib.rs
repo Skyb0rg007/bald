@@ -7,8 +7,8 @@ use bald_elf_types::{
     Arch, R_386_32, R_386_PC32, R_386_PLT32, R_AARCH64_ABS32, R_AARCH64_ABS64, R_AARCH64_PREL32,
     R_AARCH64_PREL64, R_RISCV_32, R_RISCV_32_PCREL, R_RISCV_64, R_RISCV_ADD8, R_RISCV_ADD16,
     R_RISCV_ADD32, R_RISCV_ADD64, R_RISCV_SET6, R_RISCV_SET8, R_RISCV_SET16, R_RISCV_SET32,
-    R_RISCV_SUB6, R_RISCV_SUB8, R_RISCV_SUB16, R_RISCV_SUB32, R_RISCV_SUB64, R_X86_64_32,
-    R_X86_64_32S, R_X86_64_64, R_X86_64_PC32, R_X86_64_PC64, R_X86_64_PLT32,
+    R_RISCV_SUB6, R_RISCV_SUB8, R_RISCV_SUB16, R_RISCV_SUB32, R_RISCV_SUB64, R_X86_64_16,
+    R_X86_64_32, R_X86_64_32S, R_X86_64_64, R_X86_64_PC32, R_X86_64_PC64, R_X86_64_PLT32,
 };
 use bald_input_cache_state as cache;
 use bald_input_cache_types::FdeOutputSlot;
@@ -46,6 +46,8 @@ enum EhReloc {
     /// An absolute 32-bit field read either way, signed or unsigned.
     Abs32,
     Wrap32,
+    /// x86-64's `R_X86_64_16`: a udata2/sdata2 pointer, checked as either.
+    Abs16,
     /// A 32-bit PC-relative field taken modulo 2^32, on the 32-bit targets
     /// whose GNU ld and lld relocation checks no range.
     PcWrap32,
@@ -63,6 +65,7 @@ impl EhReloc {
                 | EhReloc::Abs32S
                 | EhReloc::Abs32
                 | EhReloc::Wrap32
+                | EhReloc::Abs16
         )
     }
 
@@ -75,6 +78,7 @@ impl EhReloc {
             | EhReloc::Abs32S
             | EhReloc::Abs32
             | EhReloc::Wrap32 => 4,
+            EhReloc::Abs16 => 2,
             EhReloc::Rv(_, w) => w,
         }
     }
@@ -118,6 +122,7 @@ fn eh_reloc_kind(arch: Arch, rt: u32) -> Option<EhReloc> {
             R_X86_64_PC32 | R_X86_64_PLT32 => EhReloc::Pc32,
             R_X86_64_32 => EhReloc::Unsigned32,
             R_X86_64_32S => EhReloc::Abs32S,
+            R_X86_64_16 => EhReloc::Abs16,
             _ => return None,
         },
         // i386's .eh_frame is PC-relative 32-bit throughout, and an absolute
@@ -518,6 +523,13 @@ fn write_run<const BE: bool, const CLEAR_GAPS: bool>(
                 // i386 and RISC-V specify their absolute 32-bit relocation
                 // result modulo the field width.
                 EhReloc::Wrap32 => write32(out, field, absolute as u32),
+                EhReloc::Abs16 => {
+                    let v = absolute as i64;
+                    if !(-0x8000..0x1_0000).contains(&v) {
+                        return Err(relocation_error());
+                    }
+                    bald_elf_byteorder::write(out, field, 2, BE, v as u64 & 0xffff);
+                }
                 // riscv in-place label-difference arithmetic (ADD/SUB/SET at a
                 // byte width; SET6/SUB6 touch only the low 6 bits).
                 EhReloc::Rv(kind, w) => {

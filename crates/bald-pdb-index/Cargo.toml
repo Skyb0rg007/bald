@@ -1,5 +1,6 @@
 [package]
 name = "bald-pdb-index"
+description.workspace = true
 version.workspace = true
 edition.workspace = true
 

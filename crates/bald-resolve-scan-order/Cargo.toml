@@ -1,5 +1,6 @@
 [package]
 name = "bald-resolve-scan-order"
+description.workspace = true
 version.workspace = true
 edition.workspace = true
 

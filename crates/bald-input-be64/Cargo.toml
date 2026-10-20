@@ -1,5 +1,6 @@
 [package]
 name = "bald-input-be64"
+description.workspace = true
 version.workspace = true
 edition.workspace = true
 
