@@ -327,8 +327,12 @@ pub fn full_input_single_workers(
 // the scheduler's choices. Large links on a 16-core SMT host repay that
 // flexibility; forcing the first sibling of every core slows their front end.
 fn compact_smt_workers(bytes: u64) -> Option<usize> {
+    (bytes >= 2 << 30).then(compact_smt_capacity).flatten()
+}
+
+fn compact_smt_capacity() -> Option<usize> {
     #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
-    if bytes >= 2 << 30 {
+    {
         let topology = TopologySnapshot::current();
         if topology.logical_cpus() == 32
             && topology.logical_per_core() == 2
@@ -339,12 +343,11 @@ fn compact_smt_workers(bytes: u64) -> Option<usize> {
             return Some(16);
         }
     }
-    let _ = bytes;
     None
 }
 
-/// Keep the established rewrite width; narrow only a priced fresh ARM link.
-#[cfg(all(target_os = "linux", target_arch = "aarch64", target_endian = "little"))]
+/// Avoid staged pools for a priced medium rewrite on a full SMT host.
+/// Explicit controls and unpriced or fresh outputs retain their existing route.
 pub fn full_input_single_workers_for_output(
     environment: bald_env::WorkerConfig,
     requested: Option<usize>,
@@ -352,7 +355,17 @@ pub fn full_input_single_workers_for_output(
     inputs: usize,
     output: &std::path::Path,
 ) -> Option<usize> {
+    if allows_automatic_route(environment, requested)
+        && inputs >= 64
+        && bytes.is_some_and(|bytes| (256 << 20..512 << 20).contains(&bytes))
+        && let Some(workers) = compact_smt_capacity()
+        && reusable_ext4_output_bytes(output)
+            .is_some_and(|bytes| (128 << 20..512 << 20).contains(&bytes))
+    {
+        return Some(workers);
+    }
     let original = full_input_single_workers(environment, requested, bytes, inputs)?;
+    #[cfg(all(target_os = "linux", target_arch = "aarch64", target_endian = "little"))]
     if let Some(workers) =
         bald_performance_policy::pool::arm_fresh_single_workers(bytes?, inputs, original)
         && !output.try_exists().unwrap_or(true)
