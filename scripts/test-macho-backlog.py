@@ -78,6 +78,82 @@ class Backlog(unittest.TestCase):
                         *(['--incremental', '--stats'] if cache else []), *flags, *objects, '-o', path, cache=cache)
         return Image(path), log
 
+    def test_incremental_member_losing_its_selected_definition_is_unloaded(self):
+        for arch in ('arm64', 'x86_64'):
+            with self.subTest(arch=arch):
+                import shutil
+                shutil.rmtree(self.root / 'cache', ignore_errors=True)
+                pad = self.assemble(arch, '.text\n.globl _pad\n_pad: .space 65536\n')
+                main = self.assemble(arch, '.data\n.globl _ref\n_ref: .quad _libfn\n')
+                provider = self.root / 'provider.tbd'
+                provider.write_text(f'--- !tapi-tbd\ntbd-version: 4\ntargets: [ {arch}-macos ]\ninstall-name: /provider\nexports:\n  - targets: [ {arch}-macos ]\n    symbols: [ _libfn ]\n...\n')
+                def member(definition):
+                    return self.assemble(arch, f'.text\n.globl {definition}\n{definition}: ret\nLctor: ret\n'
+                                         '.section __DATA,__mod_init_func,mod_init_funcs\n.p2align 3\n.quad Lctor\n', 'selected.s')
+                obj = member('_libfn')
+                archive = self.root / 'selected.a'
+                archive.unlink(missing_ok=True)
+                self.tool('llvm-ar', 'rcs', archive, obj)
+                original, _ = self.link(arch, [pad, main, archive, provider], cache=True)
+                self.assertTrue(any(s[3] & 0xff == 9 for s in original.sections.values()))
+                member('_spare')
+                self.tool('llvm-ar', 'rcs', archive, obj)
+                patched, _ = self.link(arch, [pad, main, archive, provider], cache=True)
+                cold, _ = self.link(arch, [pad, main, archive, provider])
+                reference, _ = self.link(arch, [pad, main, archive, provider], reference=True)
+                for image in (cold, reference, patched):
+                    self.assertFalse(any(s[3] & 0xff in (9, 22) for s in image.sections.values()))
+                    self.assertNotIn('_spare', image.symbols)
+
+    def test_incremental_archive_selection_drops_obsolete_constructors(self):
+        for arch in ('arm64', 'x86_64'):
+            for edit in ('remove', 'define', 'weaken', 'member', 'cycle'):
+                with self.subTest(arch=arch, edit=edit):
+                    # Each transition gets independent state and output.
+                    import shutil
+                    shutil.rmtree(self.root / 'cache', ignore_errors=True)
+                    pad = self.assemble(arch, '.text\n.globl _pad\n_pad: .space 65536\n.subsections_via_symbols\n')
+                    main_source = '.data\n.globl _ref\n_ref: .quad _libfn\n'
+                    main = self.assemble(arch, main_source, 'main.s')
+                    member_source = '.text\n.globl _libfn\n_libfn: ret\n'
+                    if edit in ('member', 'cycle'):
+                        member_source += '.data\n.quad _helper\n'
+                    else:
+                        member_source += '.section __DATA,__mod_init_func,mod_init_funcs\n.p2align 3\n.quad _libfn\n'
+                    member = self.assemble(arch, member_source, 'member.s')
+                    helper = self.assemble(arch, '.text\n.globl _helper\n_helper: ret\n'
+                                           '.section __DATA,__mod_init_func,mod_init_funcs\n.p2align 3\n.quad _helper\n'
+                                           + ('.data\n.quad _libfn\n' if edit == 'cycle' else ''), 'helper.s')
+                    archive = self.root / 'lib.a'
+                    archive.unlink(missing_ok=True)
+                    self.tool('llvm-ar', 'rcs', archive, member, *([helper] if edit in ('member', 'cycle') else []))
+                    original, _ = self.link(arch, [pad, main, archive], cache=True)
+                    dropped = '_helper' if edit == 'member' else '_libfn'
+                    self.assertIn(dropped, original.symbols)
+                    # A body edit retaining its references remains patchable.
+                    self.assemble(arch, main_source + '.quad 1\n', 'main.s')
+                    _, log = self.link(arch, [pad, main, archive], cache=True)
+                    self.assertIn('patch-link:', log)
+                    if edit == 'member':
+                        self.assemble(arch, '.text\n.globl _libfn\n_libfn: ret\n', 'member.s')
+                        self.tool('llvm-ar', 'rcs', archive, member, helper)
+                    else:
+                        replacement = {'remove': '.quad 0\n', 'cycle': '.quad 0\n',
+                                       'define': '.quad _libfn\n.globl _libfn\n_libfn: .quad 0\n',
+                                       'weaken': '.quad _libfn\n.weak_reference _libfn\n'}[edit]
+                        self.assemble(arch, '.data\n.globl _ref\n_ref: ' + replacement, 'main.s')
+                    patched, log = self.link(arch, [pad, main, archive], cache=True)
+                    if edit == 'weaken':
+                        self.assertIn('patch-link:', log)
+                    cold, _ = self.link(arch, [pad, main, archive])
+                    reference, _ = self.link(arch, [pad, main, archive], reference=True)
+                    for mode, image in (('cold', cold), ('reference', reference), ('patched', patched)):
+                        self.assertEqual(any(value[3] & 0xff in (9, 22) for value in image.sections.values()), edit == 'weaken', mode)
+                        if edit not in ('define', 'weaken'):
+                            self.assertNotIn(dropped, image.symbols)
+                        if edit == 'define':
+                            self.assertEqual(image.read(image.symbols['_libfn']), 0)
+
     def test_explicit_chains_do_not_enable_offsets_on_older_targets(self):
         for arch in ('arm64', 'x86_64'):
             obj = self.assemble(arch, '.text\n.globl _first\n_first: ret\n')
