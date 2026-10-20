@@ -4,41 +4,40 @@ use bald_input_cache_patch::{BuildIdDescriptor, FieldWrite, PatchPlan};
 use bald_input_cache_state::CacheRead;
 use bald_input_types::SymbolId;
 
-pub fn prepare(cache: CacheRead<'_>, verdict: FastVerdict) -> FastVerdict {
-    let rename = match &verdict {
+#[inline]
+pub fn prepare(cache: CacheRead<'_>, verdict: &mut FastVerdict) {
+    let renamed = match &*verdict {
+        FastVerdict::Null(plan) => plan.rename.is_some(),
+        FastVerdict::Patch(plan) => plan.cache.rename.is_some(),
+        FastVerdict::Full(_) => false,
+    };
+    if renamed { prepare_renamed(cache, verdict); }
+}
+#[inline(never)]
+fn prepare_renamed(cache: CacheRead<'_>, verdict: &mut FastVerdict) {
+    let rename = match &*verdict {
         FastVerdict::Null(plan) => plan.rename.as_ref(),
         FastVerdict::Patch(plan) => plan.cache.rename.as_ref(),
-        FastVerdict::Full(_) => return verdict,
+        FastVerdict::Full(_) => return,
     };
-    let Some(rename) = rename else { return verdict };
+    let Some(rename) = rename else { return };
     let Some(repairs) = repairs(cache, &rename.renamed) else {
-        return FastVerdict::Full(FastRelinkMiss::InputProofFailed);
+        *verdict = FastVerdict::Full(FastRelinkMiss::InputProofFailed);
+        return;
     };
-    if repairs.is_empty() {
-        return verdict;
-    }
+    if repairs.is_empty() { return; }
     match verdict {
-        FastVerdict::Patch(mut plan) => {
-            plan.output.repairs.extend(repairs);
-            FastVerdict::Patch(plan)
-        }
-        FastVerdict::Null(plan) => {
-            let Some(loaded) = cache.loaded() else {
-                return FastVerdict::Full(FastRelinkMiss::CacheUnavailable);
-            };
-            FastVerdict::Patch(FastPatchPlan {
+        FastVerdict::Patch(plan) => plan.output.repairs.extend(repairs),
+        FastVerdict::Null(_) => {
+            let FastVerdict::Null(plan) = std::mem::replace(verdict, FastVerdict::Full(FastRelinkMiss::CacheUnavailable)) else { unreachable!() };
+            let Some(loaded) = cache.loaded() else { return };
+            *verdict = FastVerdict::Patch(FastPatchPlan {
                 output: PatchPlan {
-                    repairs,
-                    originals: Vec::new(),
-                    code_rewrites: Vec::new(),
-                    files: Vec::new(),
-                    build_id: (loaded.bid_kind == 1).then_some(BuildIdDescriptor {
-                        output_offset: loaded.bid_off,
-                        len: loaded.bid_len,
-                    }),
+                    repairs, originals: Vec::new(), code_rewrites: Vec::new(), files: Vec::new(),
+                    build_id: (loaded.bid_kind == 1).then_some(BuildIdDescriptor { output_offset: loaded.bid_off, len: loaded.bid_len }),
                 },
                 cache: plan,
-            })
+            });
         }
         FastVerdict::Full(_) => unreachable!(),
     }

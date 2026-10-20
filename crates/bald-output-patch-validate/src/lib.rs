@@ -262,9 +262,7 @@ pub fn validate_patch_plan<'a>(
     loader::check(map, plan)?;
     let mut destinations = Vec::<Range<usize>>::new();
     let originals = code_writes(map, &plan.originals)?;
-    let (mut repairs, strings) = repair_writes(map, &plan.repairs)?;
-    destinations.extend(strings.iter().map(|write| write.output.as_range()));
-    repairs.extend(strings);
+    let repairs = repair_writes(map, &plan.repairs, &mut destinations)?;
     let sites: Vec<_> = plan
         .code_rewrites
         .iter()
@@ -587,25 +585,30 @@ fn checked_end(start: usize, len: usize, limit: usize, label: &str) -> Result<us
         .with_context(|| format!("{label} out of bounds"))
 }
 
+#[inline]
 fn repair_writes(
     map: &[u8],
     writes: &[bald_input_cache_patch::FieldWrite],
-) -> Result<(Vec<ValidatedWrite>, Vec<ValidatedWrite>)> {
-    use bald_input_cache_patch::FieldTarget;
-    if writes
-        .iter()
-        .all(|write| write.target == FieldTarget::Section)
-    {
-        return Ok((code_writes(map, writes)?, Vec::new()));
+    destinations: &mut Vec<Range<usize>>,
+) -> Result<Vec<ValidatedWrite>> {
+    if writes.iter().all(|write| write.target == bald_input_cache_patch::FieldTarget::Section) {
+        return code_writes(map, writes);
     }
-    let (names, code): (Vec<_>, Vec<_>) = writes
-        .iter()
-        .copied()
-        .partition(|write| write.target == FieldTarget::SymbolName);
-    Ok((
-        code_writes(map, &code)?,
-        code_writes_inner(map, &names, false, true)?,
-    ))
+    name_repairs(map, writes, destinations)
+}
+#[inline(never)]
+fn name_repairs(
+    map: &[u8],
+    writes: &[bald_input_cache_patch::FieldWrite],
+    destinations: &mut Vec<Range<usize>>,
+) -> Result<Vec<ValidatedWrite>> {
+    let (names, code): (Vec<_>, Vec<_>) = writes.iter().copied()
+        .partition(|write| write.target == bald_input_cache_patch::FieldTarget::SymbolName);
+    let mut repairs = code_writes(map, &code)?;
+    let strings = code_writes_inner(map, &names, false, true)?;
+    destinations.extend(strings.iter().map(|write| write.output.as_range()));
+    repairs.extend(strings);
+    Ok(repairs)
 }
 fn code_writes(
     map: &[u8],
