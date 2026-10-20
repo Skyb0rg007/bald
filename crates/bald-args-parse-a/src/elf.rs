@@ -177,6 +177,10 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
             .elf_dynamic
             .depaudit
             .push(s["--depaudit=".len()..].to_string()),
+        // As a short option it also takes its argument joined: `-Paudit.so`.
+        s if s.len() > 2 && s.starts_with("-P") => {
+            state.elf_dynamic.depaudit.push(s[2..].to_string())
+        }
         // `--filter` only: `-F` is ld's short form for it, but it is also
         // ld64's framework search path, which the Mach-O side of this
         // linker takes and drivers pass far more often.
