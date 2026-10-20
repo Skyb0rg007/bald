@@ -6,6 +6,9 @@ use bald_relink_reuse::{Key, Session};
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::sync::Arc;
+mod pages;
+#[cfg(test)]
+mod tests;
 type Id = [u8; 16];
 fn id(bytes: &[u8]) -> Id {
     let mut key = Key::default();
@@ -32,7 +35,7 @@ fn prefix(key: u128, bit: u8) -> u128 {
     }
 }
 
-/// Full links publish a compact flat directory, without building a tree node
+/// Full links publish compact flat pages, without building a tree node
 /// or a separate allocation for every unmodified contribution.
 pub fn initial(session: &Session, mut items: Vec<(u128, Vec<u8>)>) -> Option<Id> {
     if items.is_empty() {
@@ -45,6 +48,16 @@ pub fn initial(session: &Session, mut items: Vec<(u128, Vec<u8>)>) -> Option<Id>
     let total = items
         .iter()
         .try_fold(0usize, |n, (_, v)| n.checked_add(v.len()))?;
+    if total
+        .checked_add(items.len().checked_mul(32)?)?
+        .checked_add(17)?
+        > pages::SIZE
+    {
+        return pages::initial(session, items);
+    }
+    flat(session, items, total)
+}
+fn flat(session: &Session, items: Vec<(u128, Vec<u8>)>, total: usize) -> Option<Id> {
     let mut rows = Vec::with_capacity(items.len().checked_mul(32)?);
     let mut data = Vec::with_capacity(total);
     for (key, value) in items {
@@ -123,6 +136,10 @@ impl<'a> Tree<'a> {
                 Base::new(&bytes)?;
                 Some((self.root, empty()))
             }
+            6 => {
+                pages::Index::new(&bytes)?;
+                Some((self.root, empty()))
+            }
             2 if bytes.len() == 33 => {
                 Some((bytes[1..17].try_into().ok()?, bytes[17..].try_into().ok()?))
             }
@@ -168,9 +185,7 @@ impl<'a> Tree<'a> {
         if base == empty() {
             return Some(None);
         }
-        let bytes = self.load(base)?;
-        let base = Base::new(&bytes)?;
-        Some(base.get(key)?.map(Arc::from))
+        self.base_get(base, key)
     }
     pub fn set(&mut self, key: u128, value: Option<&[u8]>) -> Option<()> {
         if self.get(key)?.as_deref() == value {
@@ -256,16 +271,7 @@ impl<'a> Tree<'a> {
         let (base, delta) = self.roots()?;
         let mut items = BTreeMap::new();
         if base != empty() {
-            let bytes = self.load(base)?;
-            let base = Base::new(&bytes)?;
-            let first = base.rows.partition_point(|row| Base::key(row) < low);
-            for row in &base.rows[first..] {
-                let key = Base::key(row);
-                if key >= high {
-                    break;
-                }
-                items.insert(key, Arc::from(base.value(row)?));
-            }
+            self.base_range(base, low, high, &mut items, 0)?;
         }
         self.range_delta(delta, low, high, &mut items, 0)?;
         Some(items.into_iter().collect())
