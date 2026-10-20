@@ -48,8 +48,13 @@ if [ "$(id -u)" -ne 0 ]; then SUDO="sudo"; fi
 
 log() { echo "==> $*"; }
 
+# The test suite needs only the packages and Rust targets below. Reference
+# linker builds and benchmark workloads take most of the setup time, so they
+# run only for benchmark sessions: BALD_SETUP_BENCH=1.
+BENCH=${BALD_SETUP_BENCH:-0}
+
 # --- reference checkouts --------------------------------------------------
-BALD_REFERENCE="$REF" "$ROOT/scripts/update-benchmark-linkers.sh"
+[ "$BENCH" = 0 ] || BALD_REFERENCE="$REF" "$ROOT/scripts/update-benchmark-linkers.sh"
 
 # --- apt packages ---------------------------------------------------------
 # Everything the test suite and benchmarks need beyond the base image:
@@ -78,31 +83,30 @@ APT_PKGS=(hyperfine lld llvm llvm-dev mingw-w64 musl-tools valgrind strace
 # Wine's package name differs across releases; prefer wine64, fall back to wine.
 command -v wine >/dev/null 2>&1 || command -v wine64 >/dev/null 2>&1 || APT_PKGS+=(wine64)
 
+# Adding wine32 to an existing 64-bit-only ~/.wine can break that prefix
+# (every program exits 53); the tests use their own prefixes, so only a
+# hand-made default prefix is at risk.
+WINE32=
+if ! dpkg -s wine32:i386 >/dev/null 2>&1; then
+    { dpkg --print-foreign-architectures | grep -qx i386 \
+          || $SUDO dpkg --add-architecture i386; } && WINE32=wine32:i386
+fi
 MISSING_APT=()
 for pkg in "${APT_PKGS[@]}"; do
     dpkg -s "$pkg" >/dev/null 2>&1 || MISSING_APT+=("$pkg")
 done
-if [ "${#MISSING_APT[@]}" -gt 0 ]; then
-    log "installing apt packages: ${MISSING_APT[*]}"
+if [ "${#MISSING_APT[@]}" -gt 0 ] || [ -n "$WINE32" ]; then
+    log "installing apt packages: ${MISSING_APT[*]} $WINE32"
     $SUDO apt-get update -qq
     # wine64 may be unavailable on some releases; fall back to plain wine.
     $SUDO apt-get install -y "${MISSING_APT[@]}" \
         || { MISSING_APT=("${MISSING_APT[@]/wine64/wine}"); \
              $SUDO apt-get install -y "${MISSING_APT[@]}"; }
+    # wine32 goes separately so a release without it leaves the rest.
+    [ -z "$WINE32" ] || $SUDO apt-get install -y "$WINE32" \
+        || log "could not install wine32:i386 (i386 PE tests will fail)"
 else
     log "apt packages already present: ${APT_PKGS[*]}"
-fi
-# --- wine32 (i386 PE tests) -----------------------------------------------
-# Adding wine32 to an existing 64-bit-only ~/.wine can break that prefix
-# (every program exits 53); the tests use their own prefixes, so only a
-# hand-made default prefix is at risk.
-if ! dpkg -s wine32:i386 >/dev/null 2>&1; then
-    log "installing wine32:i386"
-    { dpkg --print-foreign-architectures | grep -qx i386 \
-          || $SUDO dpkg --add-architecture i386; } \
-        && $SUDO apt-get update -qq \
-        && $SUDO apt-get install -y wine32:i386 \
-        || log "could not install wine32:i386 (i386 PE tests will fail)"
 fi
 command -v x86_64-w64-mingw32-gcc >/dev/null 2>&1 \
     && x86_64-w64-mingw32-gcc --version | head -1 || log "mingw-w64 not found"
@@ -144,45 +148,47 @@ else
     log "llvm-config not found; native LTO tests will skip"
 fi
 
-# --- build mold (cmake/ninja, release) ------------------------------------
-if [ -f "$REF/mold/Cargo.toml" ]; then
-    log "building Rust mold (locked; benchmarks use this plain build)"
-    (cd "$REF/mold" && cargo build --release --locked --bin mold)
-    "$REF/mold/target/release/mold" --version
-    # W6/W8 remain the historical C++ workload, independent of Mold's rewrite.
-    if [ ! -x "$REF/mold/build/mold" ]; then
-        CORPUS_REV=32626eba5d4d578d2a23f633e811d4d865d813a6
-        if [ ! -d "$REF/mold-corpus/.git" ]; then
-            git clone --no-checkout https://github.com/rui314/mold.git "$REF/mold-corpus"
-            git -C "$REF/mold-corpus" checkout --detach "$CORPUS_REV"
+if [ "$BENCH" != 0 ]; then
+    # --- build mold (cmake/ninja, release) ------------------------------------
+    if [ -f "$REF/mold/Cargo.toml" ]; then
+        log "building Rust mold (locked; benchmarks use this plain build)"
+        (cd "$REF/mold" && cargo build --release --locked --bin mold)
+        "$REF/mold/target/release/mold" --version
+        # W6/W8 remain the historical C++ workload, independent of Mold's rewrite.
+        if [ ! -x "$REF/mold/build/mold" ]; then
+            CORPUS_REV=32626eba5d4d578d2a23f633e811d4d865d813a6
+            if [ ! -d "$REF/mold-corpus/.git" ]; then
+                git clone --no-checkout https://github.com/rui314/mold.git "$REF/mold-corpus"
+                git -C "$REF/mold-corpus" checkout --detach "$CORPUS_REV"
+            fi
+            cmake -S "$REF/mold-corpus" -B "$REF/mold/build" -G Ninja \
+                -DCMAKE_BUILD_TYPE=Release -DMOLD_USE_MIMALLOC=OFF
+            cmake --build "$REF/mold/build" -j "$(nproc)"
         fi
-        cmake -S "$REF/mold-corpus" -B "$REF/mold/build" -G Ninja \
+    elif [ -x "$REF/mold/build/mold" ]; then
+        log "mold already built"
+    else
+        log "building mold"
+        cmake -S "$REF/mold" -B "$REF/mold/build" -G Ninja \
             -DCMAKE_BUILD_TYPE=Release -DMOLD_USE_MIMALLOC=OFF
         cmake --build "$REF/mold/build" -j "$(nproc)"
     fi
-elif [ -x "$REF/mold/build/mold" ]; then
-    log "mold already built"
-else
-    log "building mold"
-    cmake -S "$REF/mold" -B "$REF/mold/build" -G Ninja \
-        -DCMAKE_BUILD_TYPE=Release -DMOLD_USE_MIMALLOC=OFF
-    cmake --build "$REF/mold/build" -j "$(nproc)"
-fi
-[ ! -x "$REF/mold/build/mold" ] || "$REF/mold/build/mold" --version | head -1
+    [ ! -x "$REF/mold/build/mold" ] || "$REF/mold/build/mold" --version | head -1
 
-# --- build wild (cargo, release) ------------------------------------------
-# Build the ordinary reference binary with the exact minimum toolchain declared
-# by this Wild checkout. Competitive benchmarks use this same plain build
-# (scripts/build-reference-linker.sh); there is no PGO on either side.
-WILD_TOOLCHAIN=$(uv run --managed-python --no-project python -c \
-    'import sys,tomllib; print(tomllib.load(open(sys.argv[1], "rb"))["workspace"]["package"]["rust-version"])' \
-    "$REF/wild/Cargo.toml")
-log "building wild (Rust $WILD_TOOLCHAIN, locked; benchmarks use this plain build)"
-# `rustup run` does not install a missing toolchain.
-rustup toolchain install --profile minimal "$WILD_TOOLCHAIN"
-( cd "$REF/wild" && rustup run "$WILD_TOOLCHAIN" \
-    cargo build --release --locked --bin wild )
-"$REF/wild/target/release/wild" --version | head -1
+    # --- build wild (cargo, release) ------------------------------------------
+    # Build the ordinary reference binary with the exact minimum toolchain declared
+    # by this Wild checkout. Competitive benchmarks use this same plain build
+    # (scripts/build-reference-linker.sh); there is no PGO on either side.
+    WILD_TOOLCHAIN=$(uv run --managed-python --no-project python -c \
+        'import sys,tomllib; print(tomllib.load(open(sys.argv[1], "rb"))["workspace"]["package"]["rust-version"])' \
+        "$REF/wild/Cargo.toml")
+    log "building wild (Rust $WILD_TOOLCHAIN, locked; benchmarks use this plain build)"
+    # `rustup run` does not install a missing toolchain.
+    rustup toolchain install --profile minimal "$WILD_TOOLCHAIN"
+    ( cd "$REF/wild" && rustup run "$WILD_TOOLCHAIN" \
+        cargo build --release --locked --bin wild )
+    "$REF/wild/target/release/wild" --version | head -1
+fi
 
 # --- reference LLD ---------------------------------------------------------
 # Tests compare against the pinned Rust toolchain's rust-lld in every flavor
@@ -192,7 +198,11 @@ rustup toolchain install --profile minimal "$WILD_TOOLCHAIN"
 # --- benchmark workloads + byte-identity references ------------------------
 # Everything the perf harness needs (workload objects, the mold self-link
 # response files, reference outputs) regenerates from scripts/bench-setup.sh.
-bash "$ROOT/scripts/bench-setup.sh" \
-    || log "bench-setup failed (benchmarks unavailable; tests unaffected)"
+if [ "$BENCH" != 0 ]; then
+    bash "$ROOT/scripts/bench-setup.sh" \
+        || log "bench-setup failed (benchmarks unavailable; tests unaffected)"
+else
+    log "skipping reference linkers and benchmark workloads (BALD_SETUP_BENCH=1 builds them)"
+fi
 
 log "environment ready"
