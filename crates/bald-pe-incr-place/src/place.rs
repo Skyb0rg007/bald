@@ -491,7 +491,6 @@ pub fn place(
         };
         sections.push(SectionState {
             key: keys[si].clone(),
-            fixed_position: bald_pe_incr_refs::policy::fixed_position(name),
             out,
             off,
             len,
@@ -562,7 +561,7 @@ pub fn place(
         let name_key = key(name);
         let si = symbol.section_number as usize - 1;
         defined.insert(name_key);
-        shared[si] = keys[si].starts_with(b"\0c\0");
+        shared[si] = bald_pe_incr_model::keys::shared(&keys[si]);
         match pinned.get(&name_key) {
             Some(pin) => {
                 if pin.rva != actual[i] {
@@ -647,7 +646,7 @@ pub fn place(
             continue;
         }
         match slot_of(gone.rva) {
-            Some(s) if s.key.windows(3).any(|w| w == b"\0c\0") && !reused.contains(&s.key) => {
+            Some(s) if bald_pe_incr_model::keys::shared(&s.key) && !reused.contains(&s.key) => {
                 if !retained.contains(s) {
                     retained.push(s.clone());
                 }

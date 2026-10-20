@@ -158,3 +158,51 @@ fn deep_associations_keep_bounded_keys_without_recursive_expansion() {
         *keys.last().unwrap()
     );
 }
+
+#[test]
+fn compact_keys_keep_each_sections_own_effects_through_association_chains() {
+    use bald_pe_incr_model::keys::{fixed_position, shared};
+    for selection in [IMAGE_COMDAT_SELECT_ANY, IMAGE_COMDAT_SELECT_NODUPLICATES] {
+        for root in [b".text".as_slice(), b".ctors"] {
+            let names: Vec<&[u8]> = [root]
+                .into_iter()
+                .chain((0..70).map(|i| {
+                    if i % 2 == 0 {
+                        b".tls$M".as_slice()
+                    } else {
+                        b".text"
+                    }
+                }))
+                .collect();
+            let bytes = object_bytes(&names);
+            let object = CoffObject::parse("effects.obj", &bytes).unwrap();
+            let mut roles = vec![Some(Comdat::Leader {
+                key: b"root",
+                selection,
+            })];
+            roles.extend((1..names.len()).map(|index| {
+                Some(Comdat::Associative {
+                    parent: InputSectionId::from_usize_unchecked(index - 1),
+                })
+            }));
+            for (si, key) in section_keys(&object, &roles).iter().enumerate() {
+                assert_eq!(key.len(), 19);
+                assert_eq!(fixed_position(key), names[si] != b".text", "section {si}");
+                assert_eq!(shared(key), selection == IMAGE_COMDAT_SELECT_ANY);
+                assert_eq!(section_key(&object, &roles, si, 0), *key);
+            }
+        }
+    }
+    for name in [
+        b".CRT$XCU".as_slice(),
+        b".ctors",
+        b".dtors",
+        b".init_array",
+        b".fini_array.1",
+    ] {
+        let key = [name, b"\0#0"].concat();
+        assert!(fixed_position(&key));
+        assert!(!shared(&key));
+    }
+    assert!(!fixed_position(b".ctors_extra\0#0"));
+}

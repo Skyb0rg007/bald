@@ -184,7 +184,7 @@ pub fn dropped(state: &State, objects: &[(usize, CoffObject<'_>)]) -> Option<Str
                     .detail
                     .iter()
                     .flat_map(|d| &d.sections)
-                    .any(|s| s.fixed_position))
+                    .any(|s| bald_pe_incr_model::keys::fixed_position(&s.key)))
     });
     effects.then(|| {
         format!(

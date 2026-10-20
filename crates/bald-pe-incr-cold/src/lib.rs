@@ -160,7 +160,6 @@ pub fn detail(state: &State, oi: usize, object: &CoffObject<'_>) -> Result<Cold,
         let base = state.outputs[row.output as usize].rva + row.offset;
         sections.push(SectionState {
             key: row.key.clone(),
-            fixed_position: fixed_position(&row.name),
             out: row.output,
             off: row.offset,
             len: row.len,
@@ -174,7 +173,6 @@ pub fn detail(state: &State, oi: usize, object: &CoffObject<'_>) -> Result<Cold,
         let o = &state.outputs[run.0 as usize];
         sections.push(SectionState {
             key: keys[si].clone(),
-            fixed_position: fixed_position(object.section_name_at(si)),
             out: run.0,
             off: start - o.rva,
             len: end - start,
@@ -247,7 +245,6 @@ pub fn detail(state: &State, oi: usize, object: &CoffObject<'_>) -> Result<Cold,
             }
             sections.push(SectionState {
                 key: keys[si].clone(),
-                fixed_position: true,
                 out,
                 off: begin - o.rva,
                 len: stop - begin,
@@ -267,7 +264,6 @@ pub fn detail(state: &State, oi: usize, object: &CoffObject<'_>) -> Result<Cold,
             if from < to {
                 sections.push(SectionState {
                     key: format!("\0cold\0{from:x}").into_bytes(),
-                    fixed_position: false,
                     out,
                     off: from - o.rva,
                     len: to - from,
