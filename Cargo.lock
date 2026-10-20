@@ -5921,31 +5921,20 @@ dependencies = [
 name = "bald-msvc-demangle"
 version = "0.1.0"
 dependencies = [
- "bald-msvc-demangle-names",
- "bald-msvc-demangle-nodes",
- "bald-msvc-demangle-state",
- "bald-test-support-codecs",
+ "bald-msvc-reader",
  "ruzstd",
 ]
 
 [[package]]
-name = "bald-msvc-demangle-names"
+name = "bald-msvc-reader"
 version = "0.1.0"
 dependencies = [
- "bald-msvc-demangle-nodes",
- "bald-msvc-demangle-state",
+ "bald-msvc-syntax",
 ]
 
 [[package]]
-name = "bald-msvc-demangle-nodes"
+name = "bald-msvc-syntax"
 version = "0.1.0"
-
-[[package]]
-name = "bald-msvc-demangle-state"
-version = "0.1.0"
-dependencies = [
- "bald-msvc-demangle-nodes",
-]
 
 [[package]]
 name = "bald-name-table"

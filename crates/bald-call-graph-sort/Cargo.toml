@@ -1,5 +1,7 @@
 [package]
 name = "bald-call-graph-sort"
+license.workspace = true
+license-file.workspace = true
 description = "Call-graph-based function ordering for linker code layout."
 version.workspace = true
 edition.workspace = true
