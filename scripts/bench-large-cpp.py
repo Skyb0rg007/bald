@@ -14,6 +14,7 @@ import os
 from pathlib import Path
 import platform
 import shutil
+import shlex
 import statistics
 import subprocess
 import tempfile
@@ -37,6 +38,7 @@ from bench_stats import (
 )
 from elf_exports import dynamic_exports
 from elf_crel_probe import validate_crel_support
+from elf_icf_probe import validate_icf_support
 from large_cpp_corpus import SUITES, captured_flavor, verify_inventory
 from reference_lld import linker_version, reference_lld
 from large_cpp_validate import (
@@ -91,7 +93,7 @@ def resume_report(previous, current):
     for key in ("schema", "suite", "workloads", "expected_cells", "reference",
                 "input_manifest_sha256", "inputs", "host", "rounds", "interim_alpha",
                 "final_alpha", "practical_margin", "settle_s", "settle_rule", "filesystem",
-                "cache", "binaries", "bald_flavor", "aa_rounds"):
+                "cache", "binaries", "bald_flavor", "aa_rounds", "icf_capability"):
         default = AA_ROUNDS if key == "aa_rounds" else None
         if previous.get(key, default) != current.get(key, default):
             raise RuntimeError(f"cannot resume: {key} changed")
@@ -418,6 +420,8 @@ def main():
     if args.suite == "mold-readme":
         for name, binary in {"reference": reference_binary, **bins}.items():
             capabilities[name] = validate_crel_support(binary, env)
+    icf_capabilities = {name: validate_icf_support(binary, env)
+                        for name, binary in {"reference": reference_binary, **bins}.items()}
     inputs = args.inputs.resolve()
     # Re-hashing the whole 133 GB corpus took minutes at each end of a run;
     # digests persist beside it, keyed by unchanged file identity.
@@ -433,6 +437,7 @@ def main():
     report = {
         "schema": "bald.large-cpp.v3",
         "crel_capability": capabilities,
+        "icf_capability": icf_capabilities,
         "suite": args.suite,
         "workloads": workloads,
         "excluded_workloads": sorted(args.exclude_workload),
@@ -572,6 +577,7 @@ def main():
                 root.mkdir()
                 cwd = inputs / workload
                 flavor, evidence = captured_flavor(cwd / "rsp")
+                requires_icf = "--icf=all" in shlex.split((cwd / "rsp").read_text())
                 if args.bald_flavor != "auto":
                     flavor = args.bald_flavor
                 report.setdefault("linker_flavors", {})[workload] = {
@@ -867,15 +873,26 @@ def main():
                             ratio = paired_ratio(
                                 values["bald"], values[arm], level=1 - final_alpha
                             )
+                            unsupported = [name for name in ("bald", arm)
+                                           if requires_icf
+                                           and icf_capabilities[name]["status"] != "passed"]
                             qualified = not (
                                 cell["validation"]["bald"]["missing_exports"]
                                 or cell["validation"][arm]["missing_exports"]
+                                or unsupported
                             )
                             cell["rival_over_bald"][arm] = {
                                 "ratio_ci": ratio,
                                 "p": one_sided_p(values["bald"], values[arm]),
                                 "verdict": verdict(ratio) if qualified else "unqualified",
                             }
+                            if unsupported:
+                                cell["rival_over_bald"][arm]["unsupported_features"] = {
+                                    name: ["--icf=all"] for name in unsupported
+                                }
+                                cell["rival_over_bald"][arm]["reason"] = (
+                                    "requested identical-code folding failed functional probe"
+                                )
                         # Cases run fresh no-fork, fresh fork, reused no-fork,
                         # reused fork; each reused case starts from the outputs
                         # of the case before it.
