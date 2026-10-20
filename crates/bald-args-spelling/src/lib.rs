@@ -303,6 +303,7 @@ pub fn canonical_option(arg: &str, lld: bool) -> Option<String> {
         || parsed_long_option(name)
             && (lld || !short_with_one_dash(name))
             && !TO_SINGLE.contains(&name)
+            && !ATTACHED_SINGLE.contains(&name)
             && (lld || !matches!(name, "undefined" | "demangle")))
     .then(|| format!("--{rest}"))
 }

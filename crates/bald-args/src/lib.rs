@@ -852,6 +852,9 @@ fn finish_parse<'arg>(
     mut state: ParseState<'arg>,
     pe_gnu: bool,
 ) -> Result<Args<'arg>> {
+    if state.macho.ld64_syntax && state.diagnostics.save_temps {
+        bail!("option -save-temps is not supported by bald: Mach-O LTO keeps no intermediate files");
+    }
     let warn = |warning: &str| diagnostics.warn(format_args!("{warning}"));
     bald_args_pe_compat::mingw_guard(&mut state.pe, warn);
     let bp = &state.optimization.balanced_order;

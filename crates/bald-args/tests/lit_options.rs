@@ -37,14 +37,16 @@ fn single_dash_elf_options_reach_the_same_handlers() {
 
 #[test]
 fn save_temps_keeps_macho_lto_diagnostic() {
-    let error = parse(["-arch", "arm64", "-save-temps", "a.o"].into_iter())
-        .err()
-        .unwrap()
-        .to_string();
-    assert!(
-        error.contains("Mach-O LTO keeps no intermediate files"),
-        "{error}"
-    );
+    for argv in [
+        ["-arch", "arm64", "-save-temps", "a.o"],
+        ["-save-temps", "-arch", "arm64", "a.o"],
+    ] {
+        let error = parse(argv.into_iter()).err().unwrap().to_string();
+        assert!(
+            error.contains("Mach-O LTO keeps no intermediate files"),
+            "{error}"
+        );
+    }
 }
 
 #[test]
@@ -112,5 +114,14 @@ fn lld_single_dash_names_override_gnu_short_option_clusters() {
                 .iter()
                 .any(|option| option == "lto-partitions=2")
         );
+    }
+}
+
+#[test]
+fn gcc_plugin_options_keep_their_single_dash_parser_form() {
+    for prefix in ["-", "--"] {
+        let option = format!("{prefix}plugin-opt=/path/to/lto-wrapper");
+        let args = parsed(&[&option, "a.o"]);
+        assert_eq!(args.elf.linking.plugin_opts, ["/path/to/lto-wrapper"]);
     }
 }
