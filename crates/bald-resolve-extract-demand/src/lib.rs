@@ -18,6 +18,8 @@ use bald_resolve_extract_types::{ExtractionInput, ExtractionView};
 use bald_resolve_lazy_table::LazyTable;
 use bald_resolve_types::name_confirm;
 
+mod preparation;
+
 const NOWHERE: usize = usize::MAX;
 
 /// For each --as-needed shared library at the ascending input indices
@@ -73,21 +75,40 @@ impl Interest {
         libraries: &[&SharedObject<'link>],
     ) -> (Self, Vec<Vec<usize>>) {
         let total: usize = libraries.iter().map(|dso| dso.defs.len()).sum();
+        let largest = libraries
+            .iter()
+            .map(|dso| dso.defs.len())
+            .max()
+            .unwrap_or(0);
+        let parallel = preparation::selected(total, largest);
         let bits = (total * 16).next_power_of_two().max(64);
         let mut interest = Self {
             slots: FxHashMap::default(),
             bloom: vec![0; bits / 64],
             mask: bits as u64 - 1,
         };
-        let by_library = libraries
-            .iter()
-            .map(|dso| {
-                dso.defs
-                    .keys()
-                    .map(|name| interest.insert(name_confirm(name_hash_keys, name), name.len()))
-                    .collect()
-            })
-            .collect();
+        let by_library = if parallel {
+            interest.slots.reserve(largest);
+            preparation::hashes(name_hash_keys, libraries)
+                .into_iter()
+                .map(|names| {
+                    names
+                        .into_iter()
+                        .map(|(hash, len)| interest.insert(hash, len))
+                        .collect()
+                })
+                .collect()
+        } else {
+            libraries
+                .iter()
+                .map(|dso| {
+                    dso.defs
+                        .keys()
+                        .map(|name| interest.insert(name_confirm(name_hash_keys, name), name.len()))
+                        .collect()
+                })
+                .collect()
+        };
         (interest, by_library)
     }
 
