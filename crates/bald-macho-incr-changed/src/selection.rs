@@ -5,12 +5,29 @@ use bald_macho_incr_state::StateView;
 use bald_macho_input::MachoObject;
 use rustc_hash::FxHashSet;
 
-/// Body patching cannot remove an unneeded archive member and its loading
-/// effects. Replan whenever an old archive demand disappears, or
-/// a linked member drops a definition that might have selected it. Keeping a
-/// reference to some other definition is not proof: archive cycles can keep
-/// one another referenced after their last loose-object root disappears.
+/// Preserve the ordinary patch path when no demand disappears. Otherwise,
+/// try a rooted reachability proof before paying for a full replan.
 pub fn check(
+    state: &StateView<'_>,
+    changed: &[Changed],
+    parsed: &[MachoObject<'_>],
+    removed: &[usize],
+    inputs: crate::reachability::Inputs<'_, '_>,
+    required: &dyn Fn(&str) -> bool,
+) -> Result<(), String> {
+    let result = unchanged(state, changed, parsed, removed);
+    if result.is_err()
+        // A new weak definition could make the old winning-copy proof stale.
+        && !parsed.iter().any(|object| object.symbols.iter().any(|s| s.is_ext() && s.is_weak_def()))
+        && possibly_retained(state, changed, parsed, removed, required)
+        && crate::reachability::retained(state, inputs, required).is_some()
+    {
+        return Ok(());
+    }
+    result
+}
+
+fn unchanged(
     state: &StateView<'_>,
     changed: &[Changed],
     parsed: &[MachoObject<'_>],
@@ -77,4 +94,60 @@ pub fn check(
         );
     }
     Ok(())
+}
+
+/// Reject an unrooted old closure before reading any unchanged symbol tables.
+/// Old winners overestimate reachability when definitions change; only the
+/// subsequent unique-provider proof can accept a patch.
+fn possibly_retained(
+    state: &StateView<'_>,
+    changed: &[Changed],
+    parsed: &[MachoObject<'_>],
+    removed: &[usize],
+    required: &dyn Fn(&str) -> bool,
+) -> bool {
+    if !removed.is_empty() {
+        return false;
+    }
+    let edits: rustc_hash::FxHashMap<_, _> = changed
+        .iter()
+        .zip(parsed)
+        .map(|(changed, object)| (changed.index, object))
+        .collect();
+    let mut reached = vec![false; state.object_count()];
+    let mut queue: Vec<_> = (0..state.object_count())
+        .filter(|&index| {
+            let name = state.object_name(index);
+            !(name.ends_with(')') && name.contains('('))
+        })
+        .collect();
+    queue.extend((0..state.global_count()).filter_map(|index| {
+        let global = state.global_at(index);
+        required(global.name).then_some(global.definer as usize)
+    }));
+    while let Some(index) = queue.pop() {
+        if index >= reached.len() || std::mem::replace(&mut reached[index], true) {
+            continue;
+        }
+        let mut demand = |global| {
+            let definer = state.global_at(global).definer as usize;
+            if definer < reached.len() && !reached[definer] {
+                queue.push(definer);
+            }
+        };
+        if let Some(object) = edits.get(&index) {
+            for symbol in object
+                .symbols
+                .iter()
+                .filter(|s| !s.is_stab() && s.is_ext() && s.is_undef())
+            {
+                if let Some(global) = state.global_index_bytes(object.sym_name(symbol)) {
+                    demand(global);
+                }
+            }
+        } else {
+            state.refs(index).for_each(demand);
+        }
+    }
+    reached.into_iter().all(|reached| reached)
 }

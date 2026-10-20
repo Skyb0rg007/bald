@@ -10,6 +10,7 @@ use bald_macho_patch_snapshot::providers::Providers;
 use bald_macho_patch_snapshot::record::{member_name, selection_symbols};
 use bald_macho_patch_snapshot::{MemberKind, Snapshot};
 
+mod reachability;
 pub mod selection;
 
 /// A changed object: which recorded object it replaces, and its new name
