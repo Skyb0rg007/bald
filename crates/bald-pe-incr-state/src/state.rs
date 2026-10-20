@@ -643,8 +643,13 @@ impl<'proof> State<'proof> {
             put(out, detail.sections.len());
             for s in &detail.sections {
                 blob(out, &s.key);
-                put(out, usize::from(s.fixed_position));
-                for n in [u64::from(s.out), s.off, s.len, s.capacity] {
+                // Output indices use 32 bits; keep the ordering flag in
+                // the same wire word without growing every section record.
+                bald_cache_codec::write_u64(
+                    out,
+                    u64::from(s.out) | (u64::from(s.fixed_position) << 32),
+                );
+                for n in [s.off, s.len, s.capacity] {
                     put(out, n as usize);
                 }
             }
@@ -845,10 +850,14 @@ impl<'proof> State<'proof> {
                 let mut sections = Vec::with_capacity(n);
                 for _ in 0..n {
                     let key = c.blob()?.to_vec();
+                    let output = c.word()?;
+                    if output >> 33 != 0 {
+                        return None;
+                    }
                     sections.push(SectionState {
                         key,
-                        fixed_position: c.flag()?,
-                        out: u32::try_from(c.num()?).ok()?,
+                        fixed_position: output >> 32 != 0,
+                        out: output as u32,
                         off: num(&mut c)?,
                         len: num(&mut c)?,
                         capacity: num(&mut c)?,

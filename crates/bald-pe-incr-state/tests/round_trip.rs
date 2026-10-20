@@ -156,9 +156,20 @@ fn compact_section_keys_preserve_fixed_position_in_state_and_patch_tails() {
     section.key = [b"\0c\0".as_slice(), &[7; 16]].concat();
     section.fixed_position = true;
     let encoded = state.encode();
-    let mut previous = encoded.clone();
-    previous[..8].copy_from_slice(b"BPEINCRR");
-    assert!(State::decode(&previous).is_none());
+    for magic in [b"BPEINCRR", b"BPEINCRS"] {
+        let mut previous = encoded.clone();
+        previous[..8].copy_from_slice(magic);
+        assert!(State::decode(&previous).is_none());
+    }
+    let key = &state.objects[0].detail.as_ref().unwrap().sections[0].key;
+    let at = encoded
+        .windows(key.len())
+        .position(|bytes| bytes == key)
+        .unwrap()
+        + key.len();
+    let mut malformed = encoded.clone();
+    malformed[at..at + 8].copy_from_slice(&(1u64 << 33).to_le_bytes());
+    assert!(State::decode(&malformed).is_none());
     let mut decoded = State::decode(&encoded).unwrap();
     assert!(decoded.objects[0].detail.as_ref().unwrap().sections[0].fixed_position);
     decoded.objects[0].detail.as_mut().unwrap().sections[0].fixed_position = false;

@@ -3,6 +3,7 @@ use super::{ParsedCoff, Result};
 use bald_pe_export_request::parse_export;
 use bald_pe_write_plan::export_filter::AutoExportFilter;
 use bald_pe_write_types::{StdcallExports, find_mangle, lld_decorated};
+use rustc_hash::FxHashSet;
 use std::cell::OnceCell;
 use std::collections::BTreeSet;
 
@@ -27,6 +28,19 @@ impl Roots<'_> {
         // Preserve definition order for findMangle's first match. Only
         // links with exports that need decoration build this symbol view.
         let definitions = OnceCell::new();
+        let defined = || {
+            objects.iter().flat_map(|object| {
+                object
+                    .symbols
+                    .iter()
+                    .filter(|symbol| {
+                        symbol.storage_class == bald_coff_types::IMAGE_SYM_CLASS_WEAK_EXTERNAL
+                            || symbol.storage_class == bald_coff_types::IMAGE_SYM_CLASS_EXTERNAL
+                                && (symbol.section_number != 0 || symbol.value != 0)
+                    })
+                    .map(|symbol| object.symbol_name(symbol))
+            })
+        };
         let mut export = |export: bald_pe_export_request::ExportRequest, directive: bool| {
             if export.forwarder {
                 return;
@@ -54,31 +68,10 @@ impl Roots<'_> {
             {
                 return;
             }
-            let defined: &Vec<&[u8]> = definitions.get_or_init(|| {
-                objects
-                    .iter()
-                    .flat_map(|object| {
-                        object
-                            .symbols
-                            .iter()
-                            .filter(|symbol| {
-                                symbol.storage_class
-                                    == bald_coff_types::IMAGE_SYM_CLASS_WEAK_EXTERNAL
-                                    || symbol.storage_class
-                                        == bald_coff_types::IMAGE_SYM_CLASS_EXTERNAL
-                                        && (symbol.section_number != 0 || symbol.value != 0)
-                            })
-                            .map(|symbol| object.symbol_name(symbol))
-                    })
-                    .collect()
-            });
-            if !defined.contains(&symbol.as_bytes())
-                && let Some(mangled) = find_mangle(
-                    &symbol,
-                    self.i386,
-                    !self.stdcall.msvc,
-                    defined.iter().copied(),
-                )
+            let exact: &FxHashSet<&[u8]> = definitions.get_or_init(|| defined().collect());
+            if !exact.contains(symbol.as_bytes())
+                && let Some(mangled) =
+                    find_mangle(&symbol, self.i386, !self.stdcall.msvc, defined())
             {
                 roots.insert(String::from_utf8_lossy(mangled).into_owned());
             }
