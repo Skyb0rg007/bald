@@ -3,5 +3,11 @@ name = "bald-resolve-extract-waiting"
 version.workspace = true
 edition.workspace = true
 
+[dependencies]
+rayon.workspace = true
+
 [lints]
 workspace = true
+
+[target.'cfg(all(target_os = "linux", target_arch = "x86_64"))'.dependencies]
+bald-pool-topology = { path = "../bald-pool-topology" }

@@ -63,7 +63,7 @@ where
             (when(entry, referrer), position)
         })
         .collect();
-    read.sort_unstable();
+    bald_resolve_extract_waiting::initial::sort(&mut read, end.saturating_add(1));
     let mut next_read = 0;
     let mut waiting = Waiting::new(live.len());
     *head = queue.len();
