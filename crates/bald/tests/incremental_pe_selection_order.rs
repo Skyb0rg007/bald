@@ -8,7 +8,7 @@ fn ordered_archive_references_refresh_selection_and_hashed_guid() {
     if !tools() || !has("llvm-ar") {
         return;
     }
-    for thin in [false, true] {
+    for (thin, auto_import) in [(false, false), (false, true), (true, false), (true, true)] {
         let t = P::new();
         let compile = |name: &str, source: String| {
             std::fs::write(t.path(&format!("{name}.s")), source).unwrap();
@@ -36,7 +36,6 @@ fn ordered_archive_references_refresh_selection_and_hashed_guid() {
                     "--no-fork",
                     "--threads=1",
                     "--stats",
-                    "--enable-auto-import",
                     "--build-id",
                     "/incremental",
                     "/nodefaultlib",
@@ -46,6 +45,11 @@ fn ordered_archive_references_refresh_selection_and_hashed_guid() {
                     "/safeseh:no",
                     "/machine:x64",
                 ])
+                .args(if auto_import {
+                    &["--enable-auto-import"][..]
+                } else {
+                    &[][..]
+                })
                 .arg(format!("/out:{}", t.path(&format!("{tag}.exe")).display()))
                 .arg(t.path("consumer.obj"))
                 .arg(t.path("members.lib"))

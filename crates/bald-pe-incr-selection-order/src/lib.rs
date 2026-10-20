@@ -51,7 +51,7 @@ fn decode(bytes: &[u8], state: &State<'_>) -> Option<Vec<u32>> {
 }
 #[inline]
 pub fn record(inputs: &Inputs<'_, '_>, states: &[ObjectState]) -> Option<Box<Order>> {
-    if !inputs.options.auto_import || inputs.archives.is_empty() {
+    if inputs.archives.is_empty() {
         return None;
     }
     record_present(inputs, states)

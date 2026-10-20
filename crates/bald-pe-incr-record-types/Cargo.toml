@@ -1,4 +1,6 @@
 [package]
+license.workspace = true
+license-file.workspace = true
 name = "bald-pe-incr-record-types"
 version.workspace = true
 edition.workspace = true

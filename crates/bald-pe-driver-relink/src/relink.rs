@@ -425,7 +425,13 @@ fn patch(
         Ok(result) => return Ok(result),
         Err(miss) => miss,
     };
-    if churned || request.options.auto_import || pseudo {
+    if churned
+        || request.options.auto_import
+        || pseudo
+        || replace_miss
+            .reason
+            .contains("archive selection dependencies changed")
+    {
         return Err(replace_miss);
     }
     if stats {
