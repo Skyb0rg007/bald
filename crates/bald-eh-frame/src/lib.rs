@@ -130,27 +130,31 @@ pub fn parse_cie_fde_enc(cie_bytes: &[u8], absptr: usize) -> Result<u8> {
         r.uleb()?;
     }
     let mut fde_enc = DW_EH_PE_ABSPTR;
-    if aug.first() == Some(&b'z') {
+    // Without the 'z' length prefix the data follows inline, as LLD reads it.
+    let sized = aug.first() == Some(&b'z');
+    let mut augmentation = if sized {
         let augmentation_len = usize::try_from(r.uleb()?)
             .context("eh_frame: augmentation data length exceeds usize")?;
-        let mut augmentation = Reader::new(r.bytes(augmentation_len)?);
-        for &c in &aug[1..] {
-            match c {
-                b'L' => {
-                    augmentation.u8()?; // LSDA encoding
-                }
-                b'P' => {
-                    let enc = augmentation.u8()?;
-                    augmentation.skip_encoded_ptr(enc, absptr)?; // personality pointer
-                }
-                b'R' => fde_enc = augmentation.u8()?,
-                b'S' | b'B' | b'G' => {}
-                c => {
-                    return Err(bald_error::unsupported(format!(
-                        "eh_frame: unsupported augmentation character {:?}",
-                        c as char
-                    )));
-                }
+        Reader::new(r.bytes(augmentation_len)?)
+    } else {
+        r
+    };
+    for &c in &aug[usize::from(sized)..] {
+        match c {
+            b'L' => {
+                augmentation.u8()?; // LSDA encoding
+            }
+            b'P' => {
+                let enc = augmentation.u8()?;
+                augmentation.skip_encoded_ptr(enc, absptr)?; // personality pointer
+            }
+            b'R' => fde_enc = augmentation.u8()?,
+            b'S' | b'B' | b'G' => {}
+            c => {
+                return Err(bald_error::unsupported(format!(
+                    "eh_frame: unsupported augmentation character {:?}",
+                    c as char
+                )));
             }
         }
     }
@@ -781,6 +785,11 @@ pub fn decode_pc_begin_in(
     // A range too short to read covers something: the record is malformed,
     // and the search table keeps it as it always did.
     let empty4 = |bytes: &[u8]| bald_binary_read::read_u32_le(bytes, 4).is_some_and(|v| v == 0);
+    let empty2 = |bytes: &[u8]| bald_binary_read::read_u16_le(bytes, 2).is_some_and(|v| v == 0);
+    let u16_at = |bytes: &[u8]| {
+        let v = bald_binary_read::read_u16_le(bytes, 0).context(truncated)?;
+        anyhow::Ok(if big { v.swap_bytes() } else { v })
+    };
     let (raw, empty): (i64, bool) = match enc & 0x0f {
         DW_EH_PE_ABSPTR if absptr == 4 => (u32_at(bytes)? as i64, empty4(bytes)),
         DW_EH_PE_ABSPTR | DW_EH_PE_UDATA8 | DW_EH_PE_SDATA8 => {
@@ -790,6 +799,8 @@ pub fn decode_pc_begin_in(
         }
         DW_EH_PE_UDATA4 => (u32_at(bytes)? as i64, empty4(bytes)),
         DW_EH_PE_SDATA4 => (u32_at(bytes)? as i32 as i64, empty4(bytes)),
+        DW_EH_PE_UDATA2 => (u16_at(bytes)? as i64, empty2(bytes)),
+        DW_EH_PE_SDATA2 => (u16_at(bytes)? as i16 as i64, empty2(bytes)),
         f => {
             return Err(bald_error::unsupported(format!(
                 "eh_frame: unsupported pc_begin encoding 0x{f:02x}"

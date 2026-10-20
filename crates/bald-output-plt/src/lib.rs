@@ -439,25 +439,36 @@ pub fn write_plt_arm(
         // distance 8:8:12 bits, so the slot must lie within 256 MiB after
         // unless a fourth adds the top 4 bits (`--long-plt`).
         let off = slot.wrapping_sub(arm + 8) & 0xffff_ffff;
-        if !long && off >= 1 << 28 {
-            anyhow::bail!(
-                ".got.plt slot {slot:#x} is out of reach of the ARM PLT entry at {arm:#x} \
-                 (link with --long-plt)"
-            );
-        }
         let off = off as u32;
         write32(out, e, 0x46c0_4778); // bx pc; nop
         let mut at = e + 4;
         if long {
             write32(out, at, 0xe28f_c200 | (off >> 28)); // add ip, pc, #top
             write32(out, at + 4, 0xe28c_c600 | ((off >> 20) & 0xff)); // add ip, ip, #hi
-            at += 8;
+            write32(out, at + 8, 0xe28c_ca00 | ((off >> 12) & 0xff)); // add ip, ip, #mid
+            write32(out, at + 12, 0xe5bc_f000 | (off & 0xfff)); // ldr pc, [ip, #lo]!
         } else {
-            write32(out, at, 0xe28f_c600 | (off >> 20)); // add ip, pc, #hi
-            at += 4;
+            let words = if off < 1 << 28 {
+                [
+                    0xe28f_c600 | (off >> 20),          // add ip, pc, #hi
+                    0xe28c_ca00 | ((off >> 12) & 0xff), // add ip, ip, #mid
+                    0xe5bc_f000 | (off & 0xfff),        // ldr pc, [ip, #lo]!
+                ]
+            } else if let Some(words) = arm_plt_split(off) {
+                // Past the 8:8:12 split's reach another three-instruction
+                // split may still reach the slot, as LLD's entries do.
+                words
+            } else {
+                anyhow::bail!(
+                    ".got.plt slot {slot:#x} is out of reach of the ARM PLT entry at {arm:#x} \
+                     (link with --long-plt)"
+                );
+            };
+            for word in words {
+                write32(out, at, word);
+                at += 4;
+            }
         }
-        write32(out, at, 0xe28c_ca00 | ((off >> 12) & 0xff)); // add ip, ip, #mid
-        write32(out, at + 4, 0xe5bc_f000 | (off & 0xfff)); // ldr pc, [ip, #lo]!
         // Lazy slot: PLT0 until the loader binds it.
         write32(
             out,
@@ -469,6 +480,50 @@ pub fn write_plt_arm(
         put_reloc(out, arch, None, &mut at, r)?;
     }
     Ok(())
+}
+
+/// `add|sub ip, pc, #A; add|sub ip, ip, #B; ldr pc, [ip, #±L]!` reaching
+/// `off` (modulo 2^32) when the fixed 8:8:12 split cannot. `A` and `B` are
+/// ARM modified immediates (an 8-bit value shifted by an even amount) and
+/// `L` fits 12 bits, so `ip` still ends at the slot, as PLT0 expects.
+/// Only entries the short form cannot reach take this search.
+#[cold]
+fn arm_plt_split(off: u32) -> Option<[u32; 3]> {
+    // (encoding bits of `#imm8 << shift`, value) for one shift.
+    let imm = |value: u32, shift: u32| (((32 - shift) / 2 % 16) << 8 | value >> shift, value);
+    for shift_a in (0..=24).step_by(2) {
+        for byte in 0..256u32 {
+            let (enc_a, a) = imm(byte << shift_a, shift_a);
+            for (op_a, rest) in [
+                (0xe28f_c000, off.wrapping_sub(a)),
+                (0xe24f_c000, off.wrapping_add(a)),
+            ] {
+                for shift_b in (0..=24).step_by(2) {
+                    for (op_b, target) in [(0xe28c_c000, rest), (0xe24c_c000, rest.wrapping_neg())]
+                    {
+                        let mask = 0xff << shift_b;
+                        for b in [
+                            target & mask,
+                            (target & mask).wrapping_add(1 << shift_b) & mask,
+                        ] {
+                            let (enc_b, b) = imm(b, shift_b);
+                            let signed_b = if op_b == 0xe28c_c000 {
+                                b
+                            } else {
+                                b.wrapping_neg()
+                            };
+                            let l = rest.wrapping_sub(signed_b) as i32;
+                            if l.unsigned_abs() <= 0xfff {
+                                let ldr = if l >= 0 { 0xe5bc_f000 } else { 0xe53c_f000 };
+                                return Some([op_a | enc_a, op_b | enc_b, ldr | l.unsigned_abs()]);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    None
 }
 
 /// Write the s390x PLT: mold's 48-byte PLT0 and 16-byte entries. An entry
@@ -760,4 +815,55 @@ pub fn put_reloc(
 pub fn write_word(out: &mut [u8], arch: Arch, off: usize, v: u64) {
     let w = arch.word_size() as usize;
     out[off..off + w].copy_from_slice(&v.to_le_bytes()[..w]);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::arm_plt_split;
+
+    /// The offset `add|sub ip, pc; add|sub ip, ip; ldr pc, [ip, #±L]!` adds.
+    fn reach(words: [u32; 3]) -> u32 {
+        let imm = |w: u32| (w & 0xff).rotate_right(2 * ((w >> 8) & 0xf));
+        let signed = |w: u32, add: u32| {
+            if w & 0xfff0_0000 == add {
+                imm(w)
+            } else {
+                imm(w).wrapping_neg()
+            }
+        };
+        // add and sub differ only in the opcode bits 22 and 23.
+        assert_eq!(words[0] & 0xff3f_f000, 0xe20f_c000);
+        assert_eq!(words[1] & 0xff3f_f000, 0xe20c_c000);
+        assert_eq!(words[2] & 0xff7f_f000, 0xe53c_f000);
+        let l = words[2] & 0xfff;
+        let l = if words[2] & (1 << 23) != 0 {
+            l
+        } else {
+            l.wrapping_neg()
+        };
+        signed(words[0], 0xe280_0000)
+            .wrapping_add(signed(words[1], 0xe280_0000))
+            .wrapping_add(l)
+    }
+
+    #[test]
+    fn far_slots_get_an_exact_split() {
+        // arm-plt-reloc.s: the PLT entry at 0x2018, its slot at 0x1111110c.
+        for off in [
+            0x1110_f0ec,
+            0x1000_0000,
+            0x8000_0004,
+            0xffff_fff0,
+            0x4100_0f00,
+        ] {
+            let words = arm_plt_split(off).unwrap_or_else(|| panic!("no split for {off:#x}"));
+            assert_eq!(reach(words), off, "{off:#x}: {words:08x?}");
+        }
+    }
+
+    #[test]
+    fn offsets_three_immediates_cannot_hold_are_refused() {
+        // Set bits spread over the whole word leave no 8:8:12-wide cover.
+        assert_eq!(arm_plt_split(0x5555_5555), None);
+    }
 }

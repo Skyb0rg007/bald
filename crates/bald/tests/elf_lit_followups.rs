@@ -1,0 +1,258 @@
+#![cfg(target_os = "linux")]
+//! LLD lit cases the 2026-10-20 differential rerun still split on: a script
+//! alias of a symbol in an empty section, a script `.got` whose file pattern
+//! also made it the COMMON home, ARM PLT entries far from `.got.plt`, and
+//! `.eh_frame` CIEs whose augmentation has no `z` length.
+
+use bald_test_support_base::bald_executable;
+use bald_test_support_base::elf_core::TestDir;
+use bald_test_support_base::elf_tools::{clang_object, readelf_stdout, sym_addr};
+use bald_test_support_lld::{Flavor, reference_lld_path};
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+fn link(linker: &Path, image: &Path, objects: &[&Path], flags: &[&str]) {
+    let output = Command::new(linker)
+        .env("BALD_CACHE", "0")
+        .args(flags)
+        .args(objects)
+        .arg("-o")
+        .arg(image)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{linker:?}: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+/// bald run as ld.lld, then the reference LLD.
+fn linkers(t: &TestDir) -> [PathBuf; 2] {
+    let lld = t.path("ld.lld");
+    if !lld.exists() {
+        std::os::unix::fs::symlink(bald_executable(), &lld).unwrap();
+    }
+    [lld, reference_lld_path(Flavor::LdLld)]
+}
+
+/// (index, type, address, offset, size) of the section named `name`.
+fn section(image: &Path, name: &str) -> (u32, String, u64, usize, usize) {
+    let sections = readelf_stdout(&["-SW"], image);
+    let line = sections
+        .lines()
+        .find(|line| line.split_whitespace().any(|s| s == name))
+        .unwrap_or_else(|| panic!("no {name}: {sections}"));
+    let (index, rest) = line
+        .trim()
+        .strip_prefix('[')
+        .unwrap()
+        .split_once(']')
+        .unwrap();
+    let fields: Vec<_> = rest.split_whitespace().collect();
+    let hex = |s: &str| u64::from_str_radix(s, 16).unwrap();
+    (
+        index.trim().parse().unwrap(),
+        fields[1].to_string(),
+        hex(fields[2]),
+        hex(fields[3]) as usize,
+        hex(fields[4]) as usize,
+    )
+}
+
+/// The section index readelf gives `symbol` in every symbol table.
+fn symbol_sections(image: &Path, symbol: &str) -> Vec<String> {
+    readelf_stdout(&["-Ws"], image)
+        .lines()
+        .filter(|line| {
+            line.split_whitespace()
+                .last()
+                .is_some_and(|s| s.split('@').next() == Some(symbol))
+        })
+        .map(|line| line.split_whitespace().nth(6).unwrap().to_string())
+        .collect()
+}
+
+#[test]
+fn a_script_alias_takes_the_section_of_its_empty_target() {
+    let t = TestDir::new();
+    let object = clang_object(
+        &t.path("alias.s"),
+        ".text\n.globl foo\n.type foo,@function\nfoo:\n",
+        &[],
+    );
+    let script = t.path("alias.lds");
+    std::fs::write(
+        &script,
+        "SECTIONS { .text : { bar = foo; *(.text) } }\n\
+         VERSION { V { global: foo; bar; local: *; }; }\n",
+    )
+    .unwrap();
+    for linker in linkers(&t) {
+        let image = t.path("alias.so");
+        let flags = ["-T", script.to_str().unwrap(), "-shared"];
+        link(&linker, &image, &[&object], &flags);
+        let text = section(&image, ".text").0.to_string();
+        for symbol in ["foo", "bar"] {
+            let found = symbol_sections(&image, symbol);
+            assert!(!found.is_empty(), "{linker:?}: no {symbol}");
+            assert!(
+                found.iter().all(|s| *s == text),
+                "{linker:?} {symbol}: {found:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_script_got_that_is_also_the_common_home_keeps_its_slots() {
+    let t = TestDir::new();
+    let object = clang_object(
+        &t.path("gotpage.s"),
+        ".globl _start\n.type _start,@function\n_start:\n\
+         adrp x0, _GLOBAL_OFFSET_TABLE_\n\
+         ldr x0, [x0, #:gotpage_lo15:global1]\n\
+         ldr x1, [x0, #:gotpage_lo15:global2]\n\
+         .type global1,@object\n.comm global1,8,8\n\
+         .type global2,@object\n.comm global2,8,8\n",
+        &["--target=aarch64-linux-gnu"],
+    );
+    let script = t.path("got.lds");
+    std::fs::write(&script, "SECTIONS { .got (0x10000 - 8) : { *.got } }\n").unwrap();
+    for linker in linkers(&t) {
+        for mode in ["-shared", "-pie"] {
+            let image = t.path("got.so");
+            link(
+                &linker,
+                &image,
+                &[&object],
+                &[mode, "--script", script.to_str().unwrap()],
+            );
+            let (_, kind, address, ..) = section(&image, ".got");
+            assert_eq!(
+                (kind.as_str(), address),
+                ("PROGBITS", 0xfff8),
+                "{linker:?} {mode}"
+            );
+            // One dynamic relocation per GOT slot (GLOB_DAT, or RELATIVE in a PIE).
+            let relocations = readelf_stdout(&["-rW"], &image);
+            let slots = relocations.matches("R_AARCH64_").count();
+            assert_eq!(slots, 2, "{linker:?} {mode}: {relocations}");
+        }
+    }
+}
+
+/// What `add|sub ip, pc; add|sub ip, ip; ldr pc, [ip, #±L]!` adds to `pc`.
+fn arm_plt_reach(words: [u32; 3]) -> u32 {
+    let imm = |w: u32| (w & 0xff).rotate_right(2 * ((w >> 8) & 0xf));
+    let term = |w: u32| match w & 0x01e0_0000 {
+        0x0080_0000 => imm(w),
+        0x0040_0000 => imm(w).wrapping_neg(),
+        _ => panic!("not add/sub: {w:#010x}"),
+    };
+    assert_eq!(words[2] & 0xff7f_f000, 0xe53c_f000, "{:#010x}", words[2]);
+    let offset = words[2] & 0xfff;
+    let offset = if words[2] & (1 << 23) != 0 {
+        offset
+    } else {
+        offset.wrapping_neg()
+    };
+    term(words[0])
+        .wrapping_add(term(words[1]))
+        .wrapping_add(offset)
+}
+
+#[test]
+fn arm_plt_entries_far_from_their_slots_still_reach_them() {
+    let t = TestDir::new();
+    let object = clang_object(
+        &t.path("calls.s"),
+        ".text\n.globl _start\n_start:\nbl func1\nbl func2\nbl func3\n",
+        &["--target=armv7a-linux-gnueabi"],
+    );
+    let script = t.path("far.lds");
+    std::fs::write(
+        &script,
+        "SECTIONS { .text 0x1000 : { *(.text) } .plt 0x2000 : { *(.plt) *(.plt.*) } \
+         .got.plt 0x11111100 : { *(.got.plt) } }\n",
+    )
+    .unwrap();
+    let bald = &linkers(&t)[0];
+    let image = t.path("far.so");
+    let flags = [
+        "--hash-style=sysv",
+        "--script",
+        script.to_str().unwrap(),
+        "-shared",
+    ];
+    link(bald, &image, &[&object], &flags);
+    let (_, _, plt, offset, _) = section(&image, ".plt");
+    let bytes = std::fs::read(&image).unwrap();
+    let slots: Vec<u64> = readelf_stdout(&["-rW"], &image)
+        .lines()
+        .filter(|line| line.contains("R_ARM_JUMP_SLOT"))
+        .map(|line| u64::from_str_radix(line.split_whitespace().next().unwrap(), 16).unwrap())
+        .collect();
+    assert_eq!(slots.len(), 3);
+    for (i, slot) in slots.into_iter().enumerate() {
+        // PLT0 is 20 bytes; each entry is a Thumb `bx pc; nop` and three ARM words.
+        let arm = 20 + i * 16 + 4;
+        let word = |k: usize| {
+            let at = offset + arm + 4 * k;
+            u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap())
+        };
+        let pc = (plt as u32).wrapping_add(arm as u32 + 8);
+        let reached = pc.wrapping_add(arm_plt_reach([word(0), word(1), word(2)]));
+        assert_eq!(u64::from(reached), slot, "entry {i}");
+    }
+}
+
+/// A CIE with augmentation `R` (no `z`) giving FDE pointers as `encoding`.
+fn bare_augmentation_cie(encoding: u8, pc_begin: &str, pc_range: &str) -> String {
+    // The CIE pointer, then pc_begin and pc_range in the encoding's width.
+    let fde_size = 4 + 2 * if pc_begin == ".short" { 2 } else { 4 };
+    format!(
+        ".text\n.globl foo\nfoo:\nnop\n\
+         .section .eh_frame,\"a\",@unwind\n\
+         .long 12\n.long 0\n.byte 1\n.byte 0x52\n.byte 0\n.byte 1\n.byte 1\n.byte 1\n\
+         .byte {encoding:#x}\n.byte 0xff\n\
+         .long {fde_size}\n.long 0x14\n{pc_begin} foo\n{pc_range} 1\n"
+    )
+}
+
+#[test]
+fn eh_frame_hdr_reads_pointers_a_bare_augmentation_encodes() {
+    let t = TestDir::new();
+    for (name, encoding, pc_begin, pc_range) in [
+        ("udata4", 0x03, ".long", ".long"),
+        ("udata2", 0x02, ".short", ".short"),
+    ] {
+        let object = clang_object(
+            &t.path(&format!("{name}.s")),
+            &bare_augmentation_cie(encoding, pc_begin, pc_range),
+            &["--target=x86_64-linux-gnu"],
+        );
+        for linker in linkers(&t) {
+            let image = t.path(name);
+            let flags = [
+                "--eh-frame-hdr",
+                "--image-base=0",
+                "-Ttext=0x1000",
+                "-e",
+                "foo",
+            ];
+            link(&linker, &image, &[&object], &flags);
+            let (_, _, hdr, offset, _) = section(&image, ".eh_frame_hdr");
+            let bytes = std::fs::read(&image).unwrap();
+            let field = |at: usize| i32::from_le_bytes(bytes[at..at + 4].try_into().unwrap());
+            assert_eq!(
+                bytes[offset..offset + 4],
+                [1, 0x1b, 0x03, 0x3b],
+                "{name} {linker:?}"
+            );
+            assert_eq!(field(offset + 8), 1, "{name} {linker:?}: FDE count");
+            let initial = hdr.wrapping_add_signed(i64::from(field(offset + 12)));
+            assert_eq!(initial, sym_addr(&image, "foo"), "{name} {linker:?}");
+        }
+    }
+}
