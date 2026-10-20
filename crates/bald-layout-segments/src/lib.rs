@@ -187,7 +187,7 @@ pub fn drop_empty_sections(
                     spec.keep && fed().1.get(s.index()).copied().unwrap_or(false)
                 }
                 bald_script_sections::SecCommand::Assign(assignment)
-                    if assignment.is_dot_marker() =>
+                    if assignment.is_dot_marker() || keep_inputs && !assignment.provide =>
                 {
                     true
                 }
@@ -315,7 +315,9 @@ pub fn validate_tls_adjacent(outsecs: &[OutputSection], order: &[OutputSectionId
     let placed: Vec<&OutputSection> = order
         .iter()
         .map(|section| &outsecs[section.index()])
-        .filter(|s| s.flags & SHF_ALLOC != 0 && (s.size != 0 || s.flags & SHF_TLS != 0))
+        .filter(|s| {
+            s.flags & SHF_ALLOC != 0 && (s.size != 0 || s.flags & SHF_TLS != 0 && s.inputs != 0)
+        })
         .collect();
     let is_tls = |s: &&OutputSection| s.flags & SHF_TLS != 0;
     let (Some(first), Some(last)) = (
@@ -334,9 +336,9 @@ pub fn validate_tls_adjacent(outsecs: &[OutputSection], order: &[OutputSectionId
 }
 
 pub fn tls_layout(outsecs: &[OutputSection], arch: Arch) -> (Option<TlsInfo>, u64) {
-    let mut sections = outsecs
-        .iter()
-        .filter(|section| section.flags & SHF_TLS != 0);
+    let mut sections = outsecs.iter().filter(|section| {
+        section.flags & SHF_TLS != 0 && (section.size != 0 || section.inputs != 0)
+    });
     let Some(first) = sections.next() else {
         return (None, 0);
     };

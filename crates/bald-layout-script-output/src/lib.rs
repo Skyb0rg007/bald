@@ -225,6 +225,7 @@ pub fn declared_phdrs(inputs: &DeclaredPhdrInputs<'_>) -> Result<Vec<Phdr>> {
             lma_end = lma_end.max(paddr + head_len);
         }
         let env = LayoutEnv {
+            assignment: None,
             sc,
             body: &FxHashMap::default(),
             asserts: None,
@@ -389,8 +390,7 @@ pub fn data_writes(
     syms: ScriptSymbols<'_>,
     objsyms: &FxHashMap<Vec<u8>, ObjSym>,
     sites: &[ScriptDataSite],
-    page: u64,
-    headers_size: u64,
+    (page, headers_size, empty): (u64, u64, &EmptySections),
 ) -> Result<Vec<ScriptWrite>> {
     if sites.is_empty() {
         return Ok(Vec::new());
@@ -434,6 +434,7 @@ pub fn data_writes(
             )));
         }
         let env = LayoutEnv {
+            assignment: None,
             sc,
             body: &FxHashMap::default(),
             // Addresses are final here, so a false ASSERT is fatal on the
@@ -455,7 +456,7 @@ pub fn data_writes(
             prev_relro_len: None,
             headers_size,
             page,
-            empty: &EmptySections::default(),
+            empty,
         };
         let value = bald_script_expr::eval(&d.expr, &env)
             .map_err(|m| anyhow::anyhow!("linker script data command: {m}"))?;
@@ -516,7 +517,14 @@ pub fn write_relocatable_bytes(
         values: &values,
         sections: &sections,
     });
-    let data = data_writes(sc, outsecs, symbols, objects, sites, page, 0)?;
+    let data = data_writes(
+        sc,
+        outsecs,
+        symbols,
+        objects,
+        sites,
+        (page, 0, &EmptySections::default()),
+    )?;
     let fills = fills.iter().map(|write| (write, false));
     for (write, value) in fills.chain(data.iter().map(|write| (write, true))) {
         let index = write.out_sec.index();

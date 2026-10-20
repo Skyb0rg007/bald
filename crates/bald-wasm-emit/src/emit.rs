@@ -3,7 +3,7 @@
 
 use anyhow::{Context, Result, bail, ensure};
 use bald_wasm_binary::Ref;
-use bald_wasm_binary::binary::{Reader, blob, name, section, sint, uint, uint_bytes};
+use bald_wasm_binary::binary::{Reader, blob, name, section, sint, uint, uint_bytes, uint_len};
 use bald_wasm_object::object::{Object, Reloc};
 use bald_wasm_options::Options;
 use bald_wasm_segments::segments;
@@ -413,11 +413,16 @@ impl Final<'_, '_> {
             uint(&mut symtab, 2);
             uint(&mut symtab, section);
         }
-        let mut table = vec![];
-        uint(&mut table, (count + custom_sections.len()).try_into()?);
-        table.extend_from_slice(&symtab);
+        // Ranking and undefined coalescing are finished. Release their maps
+        // before allocating the encoded linking section and relocations.
+        drop(first_seen);
+        drop(undefined_ids);
+        let count: u32 = (count + custom_sections.len()).try_into()?;
         let mut linking = vec![2, 8];
-        blob(&mut linking, &table);
+        uint(&mut linking, (uint_len(count) + symtab.len()).try_into()?);
+        uint(&mut linking, count);
+        linking.extend_from_slice(&symtab);
+        drop(symtab);
         let mut info = vec![];
         uint(&mut info, data_offsets.len().try_into()?);
         for &(oi, di) in self.passive_data {
@@ -478,6 +483,8 @@ impl Final<'_, '_> {
         }
         self.append_comdats(&mut linking, &data_location)?;
         custom(output, "linking", &linking);
+        drop(linking);
+        drop(info);
         let mut groups: BTreeMap<(u32, String), Vec<Reloc>> = BTreeMap::new();
         let mut add =
             |oi: usize, rel: &Reloc, section: u32, label: &str, offset: usize| -> Result<()> {

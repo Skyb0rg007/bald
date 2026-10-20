@@ -34,7 +34,7 @@ pub(super) fn bin<'link, const COMMON: bool>(
 ) -> Result<BinCore<'link>> {
     let strip_debug = opts.debug;
     let execstack = opts.notes.execstack();
-    let relocatable = opts.relocatable;
+    let relocatable = opts.mode.relocatable();
     let script = opts.script;
     let naming = OrphanNaming::of(opts.keep_text_section_prefix, script);
     let mut outsecs = OutSecs::default();
@@ -347,7 +347,8 @@ pub(super) fn bin<'link, const COMMON: bool>(
             files,
             &link_order_inputs,
             (
-                opts.relocatable,
+                opts.mode.relocatable(),
+                opts.mode.lld(),
                 opts.notes
                     .generated()
                     .with_properties(!property_inputs.is_empty())

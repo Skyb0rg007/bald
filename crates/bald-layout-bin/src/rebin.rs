@@ -39,7 +39,7 @@ impl<'a, 'link> CodeRebin<'a, 'link> {
         options: BinOptions<'a>,
         finish: &BinFinishOptions<'_>,
     ) -> Option<Self> {
-        let exact = !options.relocatable
+        let exact = !options.mode.relocatable()
             && options.script.is_none()
             && !options.incremental
             && !options.zero_to_bss

@@ -364,8 +364,9 @@ pub fn finish_link_expanded<'link>(
             .script
             .script_sections
             .as_deref()
-            .is_some_and(|script| bald_layout_common_storage::requires_storage(script, &files))
-    {
+            .is_some_and(|script| {
+                bald_layout_common_storage::requires_storage(script, &files, &resolution)
+            }) {
         drop(opts);
         let added = bald_layout_common_storage::materialize(
             input_context.storage(),

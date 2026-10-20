@@ -9,7 +9,7 @@
 mod overwrite;
 
 use bald_elf_types::{SHF_ALLOC, SHF_EXECINSTR, SHF_TLS, SHF_WRITE, SHT_NOTE, SHT_REL, SHT_RELA};
-use bald_layout_merge_types::OutputSection;
+use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_script_sections::{Command, SecCommand, Sections};
 
 // The bfd section flags ld compares.
@@ -124,11 +124,14 @@ pub fn positions(
     outsecs: &[OutputSection],
     fed: &[bool],
     command_sections: &[Option<usize>],
+    lld: bool,
+    input_types: &[(OutputSectionId, u32)],
 ) -> Vec<Option<(i64, u32)>> {
-    if sc
-        .commands
-        .iter()
-        .any(|c| matches!(c, Command::Output(o) if o.overwrite_orphan))
+    if lld
+        || sc
+            .commands
+            .iter()
+            .any(|c| matches!(c, Command::Output(o) if o.overwrite_orphan))
     {
         return overwrite::positions(sc, outsecs, fed, command_sections);
     }
@@ -168,13 +171,19 @@ pub fn positions(
             })
         })
         .collect();
+    let input_type = |oi: usize| {
+        input_types
+            .iter()
+            .find(|(section, _)| section.index() == oi)
+            .map(|(_, kind)| *kind)
+    };
     let statement_of = |entry: Entry| -> Option<Statement> {
         let (command, name, body) = match entry {
             Entry::Orphan(oi) => {
                 let o = &outsecs[oi];
                 return Some(Statement {
                     flags: flags_of(o),
-                    sh_type: Some(o.sh_type),
+                    sh_type: Some(input_type(oi).unwrap_or(o.sh_type)),
                     inputs: true,
                 });
             }
@@ -201,6 +210,7 @@ pub fn positions(
             .iter()
             .find(|(index, _)| *index == command)
             .map(|(_, sh_type)| *sh_type)
+            .or_else(|| input_type(oi))
             .or_else(|| o.script_input_type())
         {
             return Some(Statement {

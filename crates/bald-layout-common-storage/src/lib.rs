@@ -41,7 +41,10 @@ pub fn selected(script: &Sections) -> bool {
 
 /// One owning input matched by the default selector already fits the single
 /// block allocator. Keep it there, including large file-qualified scripts.
-pub fn requires_storage(script: &Sections, files: &[FileRef]) -> bool {
+pub fn requires_storage(script: &Sections, files: &[FileRef], resolution: &Resolution) -> bool {
+    if !script_commons(script, resolution).is_empty() {
+        return true;
+    }
     if !selected(script) {
         return false;
     }
@@ -104,9 +107,28 @@ pub fn owners(files: &[FileRef], resolution: &Resolution) -> FxHashMap<GlobalId,
         .collect()
 }
 
-/// Materialize file-selected COMMON after GC as one NOBITS block per owning
-/// input. Internal offsets follow GNU allocation; normal placement positions
-/// and aligns each block without adding a section per symbol.
+/// Find self-read COMMON definitions with indexed name probes.
+fn script_commons(script: &Sections, resolution: &Resolution) -> Vec<(GlobalId, Definition)> {
+    if !resolution
+        .original_script_defs
+        .values()
+        .any(|def| matches!(def, Definition::Common { .. }))
+    {
+        return Vec::new();
+    }
+    script
+        .effective_assignments()
+        .filter_map(|assignment| {
+            let id = resolution.lookup_idx(assignment.name.as_bytes())?;
+            let definition = *resolution.original_script_defs.get(&id)?;
+            (matches!(definition, Definition::Common { .. })
+                && assignment.expr.reads_value(&assignment.name))
+            .then_some((id, definition))
+        })
+        .collect()
+}
+
+/// Materialize selected COMMON and original storage read by script self assignments.
 pub fn materialize<'link>(
     storage: &'link LinkStorage,
     script: Option<&Sections>,
@@ -115,9 +137,35 @@ pub fn materialize<'link>(
     discarded: &mut Vec<Option<Vec<bool>>>,
     sort: SortCommon,
 ) -> Result<Vec<usize>> {
-    let Some(script) = script.filter(|script| resolution.has_common && selected(script)) else {
+    let Some(script) = script.filter(|_| resolution.has_common) else {
         return Ok(Vec::new());
     };
+    let originals = script_commons(script, resolution);
+    if originals.is_empty() && !selected(script) {
+        return Ok(Vec::new());
+    }
+    for &(id, definition) in &originals {
+        resolution.globals[id.index()].def = definition;
+    }
+    let result = materialize_owned(storage, script, files, resolution, discarded, sort);
+    for (id, _) in originals {
+        let original = std::mem::replace(
+            &mut resolution.globals[id.index()].def,
+            Definition::LinkerDefined,
+        );
+        resolution.original_script_defs.insert(id, original);
+    }
+    result
+}
+
+fn materialize_owned<'link>(
+    storage: &'link LinkStorage,
+    script: &Sections,
+    files: &mut Vec<FileRef<'link>>,
+    resolution: &mut Resolution<'link>,
+    discarded: &mut Vec<Option<Vec<bool>>>,
+    sort: SortCommon,
+) -> Result<Vec<usize>> {
     let owners = owners(files, resolution);
     if owners.is_empty() {
         return Ok(Vec::new());

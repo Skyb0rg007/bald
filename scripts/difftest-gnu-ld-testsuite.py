@@ -18,6 +18,12 @@ reuses the build and the baseline and only reruns Bald. Results:
     WORK/regressions.tsv          directory, Bald's result, test name
     WORK/causes.txt               regressions grouped by Bald's first
                                   diagnostic, or "dump mismatch"
+    WORK/bald-passes.txt          the cases Bald passes, one per line
+
+With --expect FILE (a previous bald-passes.txt, such as the checked-in
+scripts/results/gnu-ld-testsuite/bald-passes.txt), the run fails only when
+a case in FILE no longer passes: the gate for nightly runs, which new
+passes do not trip. --update rewrites FILE with this run's passes.
 
 Needs DejaGnu (`runtest`), a C/C++ compiler, bison, flex and texinfo.
 Excluded by default: ld-ctf (Bald writes no CTF) and ld-plugin (the GCC LTO
@@ -130,6 +136,8 @@ def main():
     parser.add_argument("--bald", type=Path, default=ROOT / "target" / "release" / "bald")
     parser.add_argument("--version", default="2.44")
     parser.add_argument("--exclude", default="ld-ctf,ld-plugin")
+    parser.add_argument("--expect", type=Path, help="cases Bald must still pass")
+    parser.add_argument("--update", action="store_true", help="rewrite --expect")
     args = parser.parse_args()
     if not shutil.which("runtest"):
         raise SystemExit("DejaGnu's runtest is required")
@@ -162,11 +170,27 @@ def main():
             out.write(f"{len(names):5} {key}\n")
             for name in names:
                 out.write(f"        {name}\n")
+    passing = sorted(f"{d}\t{name}" for (d, name), verdict in candidate.items()
+                     if verdict == "PASS")
+    (work / "bald-passes.txt").write_text("\n".join(passing) + "\n")
     passes = lambda found: sum(verdict == "PASS" for verdict in found.values())  # noqa: E731
     print(f"GNU ld passes {passes(gnu)}, Bald passes {passes(candidate)}; "
           f"{len(regressions)} pass with GNU ld only (excluding {', '.join(sorted(excluded))})")
     print(f"details: {work / 'regressions.tsv'}, {work / 'causes.txt'}")
-    return 1 if regressions else 0
+    if args.expect is None:
+        return 1 if regressions else 0
+    if args.update:
+        args.expect.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(work / "bald-passes.txt", args.expect)
+        print(f"updated {args.expect}: {len(passing)} cases")
+        return 0
+    expected = [line for line in args.expect.read_text().splitlines() if line]
+    lost = sorted(set(expected) - set(passing))
+    gained = len(set(passing) - set(expected))
+    print(f"against {args.expect}: {len(lost)} expected passes lost, {gained} new")
+    for line in lost:
+        print(f"  lost: {line}")
+    return 1 if lost else 0
 
 
 if __name__ == "__main__":

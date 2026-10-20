@@ -350,7 +350,8 @@ pub(super) fn bin<'link>(
                 files,
                 &link_order_inputs,
                 (
-                    opts.relocatable,
+                    opts.mode.relocatable(),
+                    opts.mode.lld(),
                     opts.notes
                         .generated()
                         .with_properties(!property_inputs.is_empty())
