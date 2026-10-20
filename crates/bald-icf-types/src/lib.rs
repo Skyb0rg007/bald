@@ -1,5 +1,8 @@
+pub mod target_record;
+
 use bald_elf_abi::Rela;
 use bald_input_types::{InputSectionId, InputSymbolId, SectionFold, SectionId};
+use target_record::CompactTarget;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum IcfMode {
@@ -77,7 +80,7 @@ pub struct Cand {
     /// One entry per relocation: the function's, then each FDE's and its
     /// CIE's but pc_begin (the LSDA pointer, the personality), then the
     /// LSDA's.
-    pub targets: Vec<Target>,
+    pub targets: Vec<CompactTarget>,
 }
 
 /// One FDE attributed to a section, plus its CIE: byte ranges within the

@@ -1,7 +1,8 @@
 use bald_elf_types::{Arch, SHF_EXECINSTR, SHF_WRITE};
 use bald_icf_candidates::FdeIndex;
 use bald_icf_relocations::{field, preserved};
-use bald_icf_types::{Cand, FdeRef, Target, fde_identity_end, h};
+use bald_icf_types::target_record::{CompactTarget, TargetContext};
+use bald_icf_types::{Cand, FdeRef, fde_identity_end, h};
 use bald_input_types::{FileRef, ObjectFile, SectionId};
 
 pub fn refine_classes_reusing(
@@ -10,6 +11,7 @@ pub fn refine_classes_reusing(
     candidates: &[Option<Cand>],
     arch: Arch,
     reuse: Option<&bald_relink_reuse::Session>,
+    target_context: &TargetContext,
 ) -> Vec<u32> {
     // First compare actual bytes, relocation metadata and stable targets.
     // Candidate references start in one coarse class and are split below.
@@ -20,7 +22,9 @@ pub fn refine_classes_reusing(
         |a, b| {
             a == b
                 || match (&candidates[a], &candidates[b]) {
-                    (Some(a), Some(b)) => candidates_equal(files, fde_indexes, &coarse, arch, a, b),
+                    (Some(a), Some(b)) => {
+                        candidates_equal(files, fde_indexes, &coarse, arch, a, b, target_context)
+                    }
                     _ => false,
                 }
         },
@@ -31,26 +35,22 @@ pub fn refine_classes_reusing(
             candidates[i]
                 .iter()
                 .flat_map(|c| c.targets.iter())
-                .filter_map(|t| match t {
-                    Target::Cand(id, _) => Some(id.index()),
-                    _ => None,
-                })
+                .filter_map(|t| t.candidate().map(|(id, _)| id.index()))
         },
         |i, classes| {
             candidates[i].iter().flat_map(|c| c.targets.iter()).fold(
                 classes[i] as u64,
-                |hash, target| match target {
-                    Target::Cand(id, _) => h(hash, classes[id.index()] as u64),
-                    _ => hash,
+                |hash, target| {
+                    target
+                        .candidate()
+                        .map_or(hash, |(id, _)| h(hash, classes[id.index()] as u64))
                 },
             )
         },
         |a, b, classes| match (&candidates[a], &candidates[b]) {
             (Some(a), Some(b)) => a.targets.iter().zip(&b.targets).all(|(a, b)| {
-                match (a, b) {
-                    (Target::Cand(a, _), Target::Cand(b, _)) => {
-                        classes[a.index()] == classes[b.index()]
-                    }
+                match (a.candidate(), b.candidate()) {
+                    (Some((a, _)), Some((b, _))) => classes[a.index()] == classes[b.index()],
                     _ => true, // Exact static identity was established by the initial partition.
                 }
             }),
@@ -210,21 +210,17 @@ fn cfi_records_equal(
         == right_bytes.get((right_start + position).min(right_end)..right_end)
 }
 
-fn targets_equal(classes: &[u32], left: &Target, right: &Target) -> bool {
-    match (left, right) {
-        (Target::Absolute(a, x), Target::Absolute(b, y)) => a == b && x == y,
-        (Target::Global(a, x), Target::Global(b, y)) => a == b && x == y,
-        (Target::Section(a, x), Target::Section(b, y)) => a == b && x == y,
-        (Target::Lsda(a), Target::Lsda(b)) => a == b,
-        (Target::Cand(left, left_offset), Target::Cand(right, right_offset)) => {
+fn targets_equal(
+    classes: &[u32],
+    left: &CompactTarget,
+    right: &CompactTarget,
+    context: &TargetContext,
+) -> bool {
+    match (left.candidate(), right.candidate()) {
+        (Some((left, left_offset)), Some((right, right_offset))) => {
             classes[left.index()] == classes[right.index()] && left_offset == right_offset
         }
-        (Target::Merge(a, x, p), Target::Merge(b, y, q)) => a == b && x == y && p == q,
-        (Target::UnmappedMerge(a, x, p), Target::UnmappedMerge(b, y, q)) => {
-            a == b && x == y && p == q
-        }
-        (Target::Indirect(a, x), Target::Indirect(b, y)) => a == b && x == y,
-        _ => false,
+        _ => left.same_static(*right, context),
     }
 }
 
@@ -235,6 +231,7 @@ fn candidates_equal(
     arch: Arch,
     left: &Cand,
     right: &Cand,
+    target_context: &TargetContext,
 ) -> bool {
     let left_object = &files[left.section.file().index()];
     let right_object = &files[right.section.file().index()];
@@ -299,28 +296,29 @@ fn candidates_equal(
     left.targets
         .iter()
         .zip(&right.targets)
-        .all(|(left, right)| targets_equal(classes, left, right))
+        .all(|(left, right)| targets_equal(classes, left, right, target_context))
 }
 
 #[cfg(test)]
 mod tests {
     #[test]
     fn stable_target_hash_collisions_do_not_mean_equal_targets() {
-        use super::{Target, h, targets_equal};
+        use super::targets_equal;
+        use bald_icf_types::target_record::{CompactTarget, TargetContext};
+        use bald_icf_types::{Target, h};
+        let context = TargetContext::new([]).unwrap();
+        let record =
+            |value, extra| CompactTarget::from_view(Target::Absolute(value, extra), &context);
         let a = 17;
         let b = 29;
         let addend = h(2, a) ^ h(2, b);
-        // Distinct identities whose single-hash encodings collide.
         assert_eq!(h(h(2, a), 0), h(h(2, b), addend));
         assert!(!targets_equal(
             &[],
-            &Target::Absolute(a, 0),
-            &Target::Absolute(b, addend)
+            &record(a, 0),
+            &record(b, addend),
+            &context
         ));
-        assert!(targets_equal(
-            &[],
-            &Target::Absolute(a, 0),
-            &Target::Absolute(a, 0)
-        ));
+        assert!(targets_equal(&[], &record(a, 0), &record(a, 0), &context));
     }
 }

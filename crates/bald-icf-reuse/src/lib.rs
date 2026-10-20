@@ -1,8 +1,10 @@
 //! Persistent ICF candidate analyses. Equality/refinement still verifies bytes.
+use bald_icf_types::target_record::CompactTarget;
 use bald_icf_types::{Cand, CandidateId, Target};
 use bald_input_types::{FileRef, InputSectionId, InputSymbolId, SectionId};
 use bald_relink_reuse::Session;
 mod proof;
+mod targets;
 use serde::{Deserialize, Serialize};
 #[derive(Serialize, Deserialize)]
 struct Record {
@@ -47,54 +49,58 @@ impl<'ctx, 'a> Proof<'ctx, 'a> {
                     .targets
                     .into_iter()
                     .map(|t| {
-                        Some(match t[0] {
-                            0 if t[1] < self.count as u64 => {
-                                Target::Cand(CandidateId::from_usize_unchecked(t[1] as usize), t[2])
-                            }
-                            1 => Target::Absolute(t[1], t[2]),
-                            2 => Target::Global(u32::try_from(t[1]).ok()?, t[2]),
-                            3 => {
-                                let object = files.get(usize::try_from(t[1]).ok()?)?;
-                                if t[2] >= object.sections.len() as u64 {
-                                    return None;
-                                }
-                                let id = InputSectionId::from_usize_unchecked(
-                                    t[1] as usize,
-                                    t[2] as usize,
-                                );
-                                Target::Section(id, t[3])
-                            }
-                            4 => Target::Merge(t[1], t[2], t[3]),
-                            5 => Target::Lsda(t[1]),
-                            6 => {
-                                let object = files.get(usize::try_from(t[1]).ok()?)?;
-                                if t[2] >= object.symbols.len() as u64 {
-                                    return None;
-                                }
-                                Target::Indirect(
-                                    InputSymbolId::from_usize_unchecked(
+                        Some(CompactTarget::from_view(
+                            match t[0] {
+                                0 if t[1] < self.count as u64 => Target::Cand(
+                                    CandidateId::from_usize_unchecked(t[1] as usize),
+                                    t[2],
+                                ),
+                                1 => Target::Absolute(t[1], t[2]),
+                                2 => Target::Global(u32::try_from(t[1]).ok()?, t[2]),
+                                3 => {
+                                    let object = files.get(usize::try_from(t[1]).ok()?)?;
+                                    if t[2] >= object.sections.len() as u64 {
+                                        return None;
+                                    }
+                                    let id = InputSectionId::from_usize_unchecked(
                                         t[1] as usize,
                                         t[2] as usize,
-                                    ),
-                                    t[3],
-                                )
-                            }
-                            7 => {
-                                let object = files.get(usize::try_from(t[1]).ok()?)?;
-                                if t[2] >= object.sections.len() as u64 {
-                                    return None;
+                                    );
+                                    Target::Section(id, t[3])
                                 }
-                                Target::UnmappedMerge(
-                                    InputSectionId::from_usize_unchecked(
-                                        t[1] as usize,
-                                        t[2] as usize,
-                                    ),
-                                    t[3],
-                                    t[4],
-                                )
-                            }
-                            _ => return None,
-                        })
+                                4 => Target::Merge(t[1], t[2], t[3]),
+                                5 => Target::Lsda(t[1]),
+                                6 => {
+                                    let object = files.get(usize::try_from(t[1]).ok()?)?;
+                                    if t[2] >= object.symbols.len() as u64 {
+                                        return None;
+                                    }
+                                    Target::Indirect(
+                                        InputSymbolId::from_usize_unchecked(
+                                            t[1] as usize,
+                                            t[2] as usize,
+                                        ),
+                                        t[3],
+                                    )
+                                }
+                                7 => {
+                                    let object = files.get(usize::try_from(t[1]).ok()?)?;
+                                    if t[2] >= object.sections.len() as u64 {
+                                        return None;
+                                    }
+                                    Target::UnmappedMerge(
+                                        InputSectionId::from_usize_unchecked(
+                                            t[1] as usize,
+                                            t[2] as usize,
+                                        ),
+                                        t[3],
+                                        t[4],
+                                    )
+                                }
+                                _ => return None,
+                            },
+                            self.context.relocations.target_context,
+                        ))
                     })
                     .collect::<Option<Vec<_>>>()?;
                 Some(Cand {
@@ -116,37 +122,7 @@ impl<'ctx, 'a> Proof<'ctx, 'a> {
             targets: c
                 .targets
                 .iter()
-                .map(|t| match *t {
-                    Target::Cand(id, offset) => [0, id.index() as u64, offset, 0, 0, 0],
-                    Target::Absolute(a, b) => [1, a, b, 0, 0, 0],
-                    Target::Global(id, offset) => [2, id as u64, offset, 0, 0, 0],
-                    Target::Section(id, offset) => [
-                        3,
-                        id.file().get() as u64,
-                        id.section().get() as u64,
-                        offset,
-                        0,
-                        0,
-                    ],
-                    Target::Merge(namespace, offset, extra) => [4, namespace, offset, extra, 0, 0],
-                    Target::Indirect(symbol, addend) => [
-                        6,
-                        symbol.file.get() as u64,
-                        symbol.sym.get() as u64,
-                        addend,
-                        0,
-                        0,
-                    ],
-                    Target::UnmappedMerge(section, offset, extra) => [
-                        7,
-                        section.file().get() as u64,
-                        section.section().get() as u64,
-                        offset,
-                        extra,
-                        0,
-                    ],
-                    Target::Lsda(offset) => [5, offset, 0, 0, 0, 0],
-                })
+                .map(|&target| targets::encode(target, self.context.relocations.target_context))
                 .collect(),
         });
         if let Ok(bytes) = serde_json::to_vec(&record)

@@ -27,6 +27,7 @@ use bald_icf_candidates::{
     collect_candidates, fde_index,
 };
 use bald_icf_refine::refine_classes_reusing;
+use bald_icf_types::target_record::TargetContext;
 use bald_icf_types::{Cand, Folds, IcfMode};
 use bald_input_types::{FileRef, InputSectionId, SectionFold};
 use bald_resolve_types::Resolution;
@@ -97,6 +98,8 @@ pub fn compute(
         .collect();
     let globals = GlobalTargets::new(resolution.globals.len());
     let merges = bald_icf_merge_targets::MergeTargets::new(files.len(), policy.merge_prescan);
+    let target_context = TargetContext::new(files.iter().map(|file| file.sections.len()))
+        .context("ICF target section ordinals exceed u32")?;
     let context = CandidateContext {
         relocations: RelocationContext {
             files,
@@ -105,6 +108,7 @@ pub fn compute(
             globals: &globals,
             merges: &merges,
             arch,
+            target_context: &target_context,
             binding: policy.binding,
         },
         fde_indexes: &fde_indexes,
@@ -129,7 +133,14 @@ pub fn compute(
             candidate
         })
         .collect();
-    let classes = refine_classes_reusing(files, &fde_indexes, &candidates, arch, policy.reuse);
+    let classes = refine_classes_reusing(
+        files,
+        &fde_indexes,
+        &candidates,
+        arch,
+        policy.reuse,
+        &target_context,
+    );
     // Millions of candidate records own small vectors; free them in parallel.
     rayon::spawn(move || candidates.into_par_iter().for_each(drop));
     Ok(classes

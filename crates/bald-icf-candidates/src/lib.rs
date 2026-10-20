@@ -1,3 +1,4 @@
+use bald_icf_types::target_record::{TargetBuilder, TargetContext};
 mod indirect;
 
 use bald_eh_frame_read::{Entry, Format, records_in};
@@ -474,6 +475,7 @@ pub struct RelocationContext<'a> {
     pub globals: &'a GlobalTargets,
     pub merges: &'a bald_icf_merge_targets::MergeTargets<'a>,
     pub arch: Arch,
+    pub target_context: &'a TargetContext,
 }
 
 /// Each referenced global's target before its addend, filled the first time
@@ -736,7 +738,7 @@ fn hash_relocation_stream(
     obj: &ObjectFile,
     section: SectionId,
     seed: &mut u64,
-    targets: &mut Vec<Target>,
+    targets: &mut TargetBuilder<'_>,
 ) -> Option<()> {
     let bytes = obj.section_bytes(section.index()).ok()?;
     let relas = obj.relas_for(section.index()).ok()?;
@@ -827,7 +829,7 @@ fn hash_cfi(
     find_lsda: bool,
     fdes: &[FdeRef],
     seed: &mut u64,
-    targets: &mut Vec<Target>,
+    targets: &mut TargetBuilder<'_>,
 ) -> Option<Option<SectionId>> {
     let file = section.file();
     let obj = &context.files[file.index()];
@@ -897,7 +899,10 @@ pub fn build_candidate(context: &CandidateContext<'_>, section: InputSectionId) 
     // Executable, read-only and RELRO candidates land in different output
     // sections and must never share a class.
     seed = h(seed, section_header.sh_flags & (SHF_EXECINSTR | SHF_WRITE));
-    let mut targets = Vec::with_capacity(obj.relocation_count(input.index()));
+    let mut targets = TargetBuilder::with_capacity(
+        obj.relocation_count(input.index()),
+        relocations.target_context,
+    );
     hash_relocation_stream(relocations, file, obj, input, &mut seed, &mut targets)?;
     let find_lsda = !lsdas.is_empty() || *has_bare_lsda;
     let lsda = hash_cfi(
@@ -914,44 +919,14 @@ pub fn build_candidate(context: &CandidateContext<'_>, section: InputSectionId) 
     }
     // Bucket by static relocation identities too, so many equal instruction
     // streams calling distinct external symbols do not require pairwise scans.
-    for target in &targets {
-        seed = h(
-            seed,
-            match *target {
-                Target::Cand(_, offset) => h(1, offset),
-                Target::Lsda(offset) => h(7, offset),
-                Target::Absolute(value, addend) => h(h(2, value), addend),
-                Target::Global(id, addend) => h(h(3, id as u64), addend),
-                Target::Section(section, offset) => h(
-                    h(
-                        h(4, section.file().get() as u64),
-                        section.section().get() as u64,
-                    ),
-                    offset,
-                ),
-                Target::Merge(namespace, offset, extra) => h(h(h(5, namespace), offset), extra),
-                Target::UnmappedMerge(section, offset, extra) => h(
-                    h(
-                        h(
-                            h(8, section.file().get() as u64),
-                            section.section().get() as u64,
-                        ),
-                        offset,
-                    ),
-                    extra,
-                ),
-                Target::Indirect(symbol, addend) => h(
-                    h(h(6, symbol.file.get() as u64), symbol.sym.get() as u64),
-                    addend,
-                ),
-            },
-        );
+    for target in targets.iter() {
+        seed = h(seed, target.seed(relocations.target_context));
     }
     Some(Cand {
         section,
         lsda,
         fdes,
         seed,
-        targets,
+        targets: targets.into_vec(),
     })
 }
