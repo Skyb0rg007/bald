@@ -20,3 +20,9 @@ workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true
+bald-args-diagnostics = { path = "../bald-args-diagnostics" }
+bald-args-pe = { path = "../bald-args-pe" }
+bald-env = { path = "../bald-env" }
+bald-input-cache-format = { path = "../bald-input-cache-format" }
+bald-input-name = { path = "../bald-input-name" }
+bald-input-storage = { path = "../bald-input-storage" }

@@ -13,6 +13,9 @@ fn proof_path(cache: CacheRead<'_>) -> Option<PathBuf> {
 mod payload;
 use payload::{Artifact, capture, decode, encode};
 
+#[cfg(test)]
+mod tests;
+
 /// A verified generation and its optional, sealed map replay bytes.
 pub struct Proof {
     empty: bool,

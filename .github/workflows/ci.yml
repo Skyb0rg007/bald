@@ -65,7 +65,11 @@ jobs:
           cargo fmt --manifest-path fuzz/Cargo.toml -- --check
           cargo fmt --manifest-path third-party/rayon-core/Cargo.toml -- --check
       - name: Native LTO build prerequisites
-        run: sudo apt-get update && sudo apt-get install -y clang llvm-dev lld
+        run: sudo apt-get update && sudo apt-get install -y clang llvm llvm-dev lld
+      - name: Apple-target Rust compilation (no Apple linker or SDK required)
+        run: |
+          rustup target add aarch64-apple-darwin
+          cargo check --locked --target aarch64-apple-darwin -p bald-lto
       - name: Clippy
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: Excluded package gates

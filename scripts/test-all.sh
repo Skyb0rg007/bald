@@ -53,6 +53,7 @@ uv run --managed-python --script scripts/test-elf-exports.py || exit 1
 uv run --managed-python --script scripts/test-large-cpp-corpus.py || exit 1
 uv run --managed-python --script scripts/test-bench-exec.py || exit 1
 uv run --managed-python --script scripts/test-fuzz-support.py || exit 1
+uv run --managed-python --script scripts/test-linux-portability-gate.py || exit 1
 cargo test --locked -p bald-bench || exit 1
 uv run --managed-python --script scripts/test-bench-scorecard.py || exit 1
 uv run --managed-python --script scripts/test-bench-wasm-linkers.py || exit 1
@@ -103,6 +104,14 @@ echo "== required native LTO helper =="
 cargo run --quiet --locked -p bald-lto-build -- || exit 1
 export BALD_REQUIRE_NATIVE_LTO=1
 echo
+
+# These are Linux-capable checks for failures first found on macOS. The gate
+# deliberately uses a symlinked temporary directory and rejects skip-passes.
+if [ "$(uname -s)" = Linux ]; then
+    echo "== required cross-format portability regressions =="
+    uv run --managed-python --script scripts/test-linux-portability.py || exit 1
+    echo
+fi
 
 echo "== Mach-O relocation verifier =="
 # Every relocation of a C/C++ corpus, checked in the linked output.

@@ -8628,9 +8628,15 @@ name = "bald-pe-relink-artifact"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-args-diagnostics",
+ "bald-args-pe",
+ "bald-env",
+ "bald-input-cache-format",
  "bald-input-cache-io",
  "bald-input-cache-state",
  "bald-input-load",
+ "bald-input-name",
+ "bald-input-storage",
  "bald-output-io",
  "bald-output-retain",
  "bald-pe-driver-types",
