@@ -19,7 +19,7 @@ class ImportPrefix(unittest.TestCase):
       self.assertEqual(r.returncode,0,r.stderr.decode());return r.stderr.decode()
      names=b'__imp_api\0sample.dll\0';(d/'import.obj').write_bytes(struct.pack('<HHHHIIHH',0,65535,0,machine,0,len(names),0,4)+names)
      run(['llvm-ar','rcs','import.lib','import.obj'])
-     flags=['--no-fork','--threads=1','--stats','/incremental','/nodefaultlib','/entry:entry','/subsystem:console','/safeseh:no','/opt:noref','edit.obj','import.lib']
+     flags=['--no-fork','--threads=1','--stats','/incremental','/nodefaultlib','/entry:entry','/subsystem:console','/safeseh:no','/opt:noref','/debug:symtab','edit.obj','import.lib']
      if debug:flags.append('/debug:full')
      for step in range(7):
       # Keep an IAT user once introduced; full CODE import retirement
@@ -39,7 +39,16 @@ class ImportPrefix(unittest.TestCase):
          if start<=rva and rva+size<=start+length:return data[offset+rva-start:offset+rva-start+size]
         self.fail(f'unmapped {rva:x}')
        rva=next(r for name,r,_,_ in sections if name==b'.data');values=[int.from_bytes(read(rva+i*width,width),'little') for i in range(2)]
+       table,count=struct.unpack_from('<II',data,pe+12)
+       self.assertGreater(count,0)
+       strings=data[table+18*count:];rows={};index=0
+       while index<count:
+        row=data[table+18*index:table+18*(index+1)]
+        name=(row[:8].rstrip(b'\0') if row[:4]!=b'\0'*4 else strings[struct.unpack_from('<I',row,4)[0]:].split(b'\0')[0])
+        rows[name]=struct.unpack_from('<H',row,14)[0];index+=1+row[17]
        if active:
+        self.assertEqual(rows.get(b'__imp_api'),0x20)
+        self.assertEqual(rows.get(b'__imp___imp_api'),0)
         self.assertNotEqual(values[0],values[1],(arch,initial,step,'IAT and CODE must differ',values))
         thunk=read(values[1]-base,16)
         if arch=='aarch64':self.assertEqual(thunk[8:12],bytes.fromhex('00021fd6'))
