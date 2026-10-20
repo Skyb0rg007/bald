@@ -1,5 +1,4 @@
 //! Symbol, COMDAT-group, and relocation planning for ELF -r output.
-
 mod tombstones;
 
 use anyhow::{Context, Result, bail};
@@ -268,6 +267,9 @@ pub fn plan<'link>(
         let mut map = vec![0u32; obj.first_global];
         for (i, sym) in obj.symbols.iter().take(obj.first_global).enumerate() {
             let ty = sym.sym_type();
+            if bald_output_rel_metadata::dead_signature(obj, &surviving_group[fi], i) {
+                continue;
+            }
             // STT_FILE stays: it names the source each following local came
             // from, and the final link's symbol table should still say so.
             // Its st_shndx is already SHN_ABS, so it takes the branch below.
@@ -340,7 +342,12 @@ pub fn plan<'link>(
     // linker-magic names (__start_X, __tls_get_addr) stay undefined too.
     let mut global_map: Vec<u32> = Vec::with_capacity(resolution.globals.len());
     let common_offsets: FxHashMap<_, _> = bin.common_offsets.iter().copied().collect();
+    let omitted = bald_output_rel_metadata::omitted_globals(files, resolution, bin)?;
     for (index, g) in resolution.globals.iter().enumerate() {
+        if omitted[index] {
+            global_map.push(0);
+            continue;
+        }
         let (st_info, st_other, shndx, value, size) = match g.def {
             Definition::DiscardedCommon { .. } => {
                 global_map.push(0);

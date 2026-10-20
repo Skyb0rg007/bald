@@ -300,3 +300,133 @@ fn commands_after_the_last_insert_run_before_the_default_layout() {
     );
     assert!(bald_test_support_base::elf_tools::sym_addr(&image, "inside") > 0x400000);
 }
+
+#[test]
+fn declared_gnu_relro_uses_data_segment_bounds_instead_of_assigned_data() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    let object = t.obj("relro.s", ".text\n.globl _start\n_start: ret\n.section .data.rel.ro,\"aw\"\n.quad 1\n.data\n.quad 2\n", &[]);
+    for bounds in [false, true] {
+        let script = if bounds {
+            "PHDRS { all PT_LOAD; lock PT_GNU_RELRO; } SECTIONS { .text 0x400000 : { *(.text) } :all . = DATA_SEGMENT_ALIGN(0x1000,0x1000); .protected : { *(.data.rel.ro) } :all . = DATA_SEGMENT_RELRO_END(0,.); .data : { *(.data) } :all :lock . = DATA_SEGMENT_END(.); }"
+        } else {
+            "PHDRS { all PT_LOAD; lock PT_GNU_RELRO; } SECTIONS { .text 0x400000 : { *(.text) } :all .data : { *(.data .data.rel.ro) } :all :lock }"
+        };
+        let result = link(&t, &object, script, &[]);
+        assert!(
+            result.status.success(),
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        let expected = t.path("gnu-relro");
+        let result = Command::new("ld")
+            .arg("-T")
+            .arg(t.path("script.ld"))
+            .arg(&object)
+            .arg("-o")
+            .arg(&expected)
+            .output()
+            .unwrap();
+        assert!(
+            result.status.success(),
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        let header = |path: &Path| {
+            readelf_stdout(&["-lW"], path)
+                .lines()
+                .find(|line| {
+                    line.trim_start()
+                        .starts_with(if bounds { "GNU_RELRO" } else { "NULL" })
+                })
+                .unwrap()
+                .split_whitespace()
+                .map(str::to_owned)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            header(&t.path("image")),
+            header(&expected),
+            "bounds={bounds}"
+        );
+    }
+}
+
+#[test]
+fn partial_discard_omits_dead_globals_and_group_signatures() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    let object = t.obj("discard.s", ".text\n.globl _start\n_start: ret\n.section .data.dead,\"aw\"\n.globl dead_data\ndead_data: .quad 0\n.section .text.dead,\"axG\",@progbits,signature,comdat\n.globl dead_function\ndead_function: ret\n", &[]);
+    let result = link(
+        &t,
+        &object,
+        "SECTIONS { /DISCARD/ : { *(.data.dead .text.dead) } }",
+        &["-r"],
+    );
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let symbols = readelf_stdout(&["-sW"], &t.path("image"));
+    for name in ["dead_data", "dead_function", "signature"] {
+        assert!(
+            !symbols
+                .lines()
+                .any(|line| line.split_whitespace().last() == Some(name)),
+            "{symbols}"
+        );
+    }
+}
+
+#[test]
+fn sorting_is_scoped_to_each_pattern_and_mixed_patterns_use_gnu_tree_order() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    let first = t.obj("patterns1.s", ".section .r.b,\"a\"\n.byte 2\n.section .r.a,\"a\"\n.byte 1\n.section .r.c,\"a\"\n.byte 3\n.section .q.2,\"a\"\n.byte 12\n.section .q.1,\"a\"\n.byte 11\n.section .init,\"ax\"\n.byte 99\n.section .text.b,\"ax\"\n.byte 22\n.section .text.a,\"ax\"\n.byte 21\n", &[]);
+    let second = t.obj("patterns2.s", ".section .r.d,\"a\"\n.byte 4\n.section .q.0,\"a\"\n.byte 10\n.section .q.3,\"a\"\n.byte 13\n", &[]);
+    for (patterns, sort) in [
+        ("SORT_BY_NAME(.r.*) .q.*", false),
+        ("SORT_BY_ALIGNMENT(.r.*) SORT_BY_NAME(.q.*)", false),
+        ("SORT_NONE(.r.*) SORT_BY_NAME(.q.*)", true),
+        (".init .text.*", true),
+    ] {
+        let script = format!("SECTIONS {{ .out : {{ *({patterns}) }} }}");
+        let mut flags = vec!["-r", second.to_str().unwrap()];
+        if sort {
+            flags.push("--sort-section=name");
+        }
+        let result = link(&t, &first, &script, &flags);
+        assert!(
+            result.status.success(),
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        let expected = t.path("gnu-patterns");
+        let result = Command::new("ld")
+            .arg("-T")
+            .arg(t.path("script.ld"))
+            .args(&flags)
+            .arg(&first)
+            .arg("-o")
+            .arg(&expected)
+            .output()
+            .unwrap();
+        assert!(
+            result.status.success(),
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        assert_eq!(
+            section_bytes(&t.path("image"), ".out"),
+            section_bytes(&expected, ".out"),
+            "{patterns} sort={sort}"
+        );
+    }
+}

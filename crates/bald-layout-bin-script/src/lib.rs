@@ -340,15 +340,28 @@ pub fn apply_script_order(
     };
     // Materialized COMMON retains its position among its owner's inputs.
     // Other input-order buckets need no sorting.
+    let specs = bald_script_pattern_order::specs(sc);
     for rank in 0..nspecs {
         let spec = InputSpecId::from_usize_unchecked(rank);
+        let mixed = specs[rank].is_some_and(bald_script_pattern_order::mixed);
         let (kind, file_sort) = (sc.sort_kind(spec), sc.file_sort(spec));
-        if kind == SortKind::None && file_sort == FileSort::None && !commons {
+        if !mixed && kind == SortKind::None && file_sort == FileSort::None && !commons {
             continue;
         }
         let range = ends[rank] as usize..ends[rank + 1] as usize;
         // Sorted files come first; the section order applies within each.
         let order = |a: &Contrib<'_>, b: &Contrib<'_>| {
+            let kind = if mixed {
+                bald_script_pattern_order::kind(
+                    specs[rank].unwrap(),
+                    files[a.section.file().index()]
+                        .origin
+                        .source(files[a.section.file().index()].name),
+                    a.name,
+                )
+            } else {
+                kind
+            };
             compare_files(files, file_sort, a, b)
                 .then_with(|| compare_sections(kind, (a.name, a.align), (b.name, b.align)))
         };
@@ -361,7 +374,7 @@ pub fn apply_script_order(
             let count = numbered.count();
             count != 0 && count != bucket.len()
         };
-        if priorities_mix {
+        if priorities_mix || mixed {
             if commons {
                 bucket.sort_by_key(source_key);
             }
@@ -617,6 +630,8 @@ pub fn apply_script_order(
                         order_groups.push(ScriptOrderGroup::Sorted(Box::new(SortedInputs {
                             range: begin..items.len(),
                             kind: sc.sort_kind(spec.rank),
+                            patterns: bald_script_pattern_order::mixed(spec)
+                                .then(|| Box::new(spec.clone())),
                             files: sc.file_sort(spec.rank),
                             keys,
                         })));

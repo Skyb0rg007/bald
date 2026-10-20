@@ -26,6 +26,8 @@ pub struct DeclaredPhdrInputs<'a> {
     pub headers_size: u64,
     pub page_size: u64,
     pub arch: bald_elf_types::Arch,
+    pub lld: bool,
+    pub relro: Option<(u64, u64)>,
 }
 
 /// The output sections each `PHDRS` declaration holds, by index, in
@@ -122,6 +124,8 @@ pub fn declared_phdrs(inputs: &DeclaredPhdrInputs<'_>) -> Result<Vec<Phdr>> {
         headers_size,
         page_size: page,
         arch,
+        lld,
+        relro,
     } = inputs;
     let decls = sc.phdrs();
     let members = phdr_members(sc, outsecs, order)?;
@@ -322,6 +326,57 @@ pub fn declared_phdrs(inputs: &DeclaredPhdrInputs<'_>) -> Result<Vec<Phdr>> {
         phdr.p_offset = start;
         phdr.p_filesz = end - start;
         phdr.p_memsz = end - start;
+    }
+    if !lld {
+        for (index, declaration) in decls.iter().enumerate() {
+            if declaration.p_type != bald_elf_types::PT_GNU_RELRO {
+                continue;
+            }
+            let first = relro.and_then(|(start, end)| {
+                outsecs
+                    .iter()
+                    .filter(|section| {
+                        section.size != 0
+                            && section.flags & SHF_ALLOC != 0
+                            && section.addr >= start
+                            && section.addr < end
+                    })
+                    .min_by_key(|section| section.addr)
+                    .map(|section| (section, end))
+            });
+            if let Some((section, end)) = first {
+                let header = &mut out[index];
+                header.p_offset = section.offset;
+                header.p_vaddr = section.addr;
+                header.p_paddr = section.lma;
+                header.p_filesz = outsecs
+                    .iter()
+                    .filter(|other| {
+                        !other.is_nobits() && other.addr >= section.addr && other.addr < end
+                    })
+                    .map(|other| (other.addr + other.size).min(end))
+                    .max()
+                    .unwrap_or(section.addr)
+                    .saturating_sub(section.addr);
+                header.p_memsz = end - section.addr;
+                header.p_align = 1;
+                if declaration.flags.is_none() {
+                    header.p_flags = PF_R;
+                }
+            } else {
+                eprintln!("bald: warning: unable to allocate any sections to PT_GNU_RELRO segment");
+                out[index] = Phdr {
+                    p_type: 0,
+                    p_flags: 0,
+                    p_offset: 0,
+                    p_vaddr: 0,
+                    p_paddr: 0,
+                    p_filesz: 0,
+                    p_memsz: 0,
+                    p_align: 0,
+                };
+            }
+        }
     }
     Ok(out)
 }

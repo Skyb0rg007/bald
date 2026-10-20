@@ -1,0 +1,11 @@
+[package]
+name = "bald-script-pattern-order"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bald-input-origin = { path = "../bald-input-origin" }
+bald-script-sections = { path = "../bald-script-sections" }
+
+[lints]
+workspace = true

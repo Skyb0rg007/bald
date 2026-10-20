@@ -3218,6 +3218,7 @@ dependencies = [
  "bald-layout-script-types",
  "bald-script-dot",
  "bald-script-expr",
+ "bald-script-pattern-order",
  "bald-script-sections",
  "rustc-hash",
 ]
@@ -3821,6 +3822,7 @@ dependencies = [
  "bald-input-types",
  "bald-layout-merge-types",
  "bald-layout-script-types",
+ "bald-script-pattern-order",
  "bald-script-sections",
 ]
 
@@ -7052,10 +7054,13 @@ dependencies = [
  "bald-cache-metadata-types",
  "bald-elf-types",
  "bald-input-cache-state",
+ "bald-input-types",
  "bald-layout-bin-types",
  "bald-layout-merge-types",
+ "bald-layout-placement",
  "bald-layout-script-types",
  "bald-output-patch",
+ "bald-resolve-types",
 ]
 
 [[package]]
@@ -10009,6 +10014,14 @@ dependencies = [
  "bald-script-parse-state",
  "bald-script-sections",
  "bald-script-types",
+]
+
+[[package]]
+name = "bald-script-pattern-order"
+version = "0.1.0"
+dependencies = [
+ "bald-input-origin",
+ "bald-script-sections",
 ]
 
 [[package]]
