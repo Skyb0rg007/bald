@@ -261,6 +261,14 @@ pub fn prepare(
                 let Some((base, body_end, slot_end)) = range(patch) else {
                     continue;
                 };
+                // A full link would move stubs after a body that changed size.
+                if intersects((base, slot_end), (stub, stub_end))
+                    && works
+                        .iter()
+                        .any(|w| w.section.offset == base && w.len != w.section.len)
+                {
+                    return None;
+                }
                 if intersects((base, body_end), (stub, stub_end)) {
                     let row = tree.get(u128::from(owner))??;
                     let mut provider = decode_section(&row)?;
@@ -365,8 +373,26 @@ pub fn prepare(
             )?;
             checked += work.len;
             let candidates = sites(section, &work.mapping, &code, options);
-            section.rewrites.clear();
-            let mut next = section.offset.checked_add(work.len)?.checked_add(3)? & !3;
+            // A full link places stubs in groups after the output section's
+            // last input section (or this one's when out of reach), and
+            // reserves room for every site. Only a site set and body length
+            // a full link would lay out the same way keeps its old stubs.
+            let old = std::mem::take(&mut section.rewrites);
+            if work.len != section.len && old.iter().any(|rewrite| rewrite.stub.is_some()) {
+                return None;
+            }
+            // Unused stub room after the body reads as zeros, where the slot
+            // refill would write code fill: keep it, or relink if it moves.
+            let mut at = section.offset.checked_add(section.len)?.checked_add(3)? & !3;
+            while at.checked_add(4)? <= section.offset.checked_add(work.room)? {
+                if crate::record::word(&image, at)? == 0 {
+                    if work.len != section.len {
+                        return None;
+                    }
+                    repairs.push(write(at, 0));
+                }
+                at += 4;
+            }
             for relative in candidates {
                 let site = section.offset.checked_add(relative as u64)?;
                 let address = section.address.checked_add(relative as u64)?;
@@ -398,22 +424,11 @@ pub fn prepare(
                         continue;
                     }
                 }
-                loop {
-                    let end = next.checked_add(8)?;
-                    let occupied = tree.range(stub_key(next.saturating_sub(7)), stub_key(end))?;
-                    if let Some((key, _)) = occupied.last() {
-                        next = (*key as u64).checked_add(8)?;
-                    } else {
-                        break;
-                    }
-                }
-                if next.checked_add(8)? > section.offset.checked_add(work.room)? {
-                    miss = Miss::Capacity;
-                    return None;
-                }
-                let stub_address = section
-                    .address
-                    .checked_add(next.checked_sub(section.offset)?)?;
+                let next = old
+                    .iter()
+                    .find(|rewrite| rewrite.offset == site)
+                    .and_then(|rewrite| rewrite.stub)?;
+                let stub_address = crate::view::address(&image, next)?;
                 let original =
                     u32::from_le_bytes(read(&preview, &repairs, site, 4)?.try_into().ok()?);
                 let applied = branch(address, stub_address)?;
@@ -429,7 +444,14 @@ pub fn prepare(
                     stub: Some(next),
                 });
                 tree.set(stub_key(next), Some(&stub_value(section.offset, site)))?;
-                next += 8;
+            }
+            let key = |rewrites: &[Rewrite]| {
+                let mut key: Vec<_> = rewrites.iter().map(|r| (r.offset, r.stub)).collect();
+                key.sort_unstable();
+                key
+            };
+            if key(&old) != key(&section.rewrites) {
+                return None;
             }
             section.len = work.len;
             if !section.rewrites.is_empty() {

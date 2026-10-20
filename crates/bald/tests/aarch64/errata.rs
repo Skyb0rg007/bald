@@ -720,3 +720,43 @@ far:
     .globl value
 value: .quad 40
 "#;
+
+/// An `--incremental` patch keeps a full link's stub layout: an edit beside
+/// a still-present 835769 site leaves its stub at the end of `.text` (not in
+/// the site's own slot), and a new site, which a full link gives stub room,
+/// relinks in full. Either way the output equals a scratch link.
+#[test]
+fn incremental_erratum_patches_match_scratch_links() {
+    if !tools() {
+        eprintln!("skipping: tools unavailable");
+        return;
+    }
+    let src = |dependent: bool, value: u32| {
+        let load = if dependent { "x1" } else { "x5" };
+        format!(
+            ".section .text.a,\"ax\"\n.globl _start\n_start:\n bl f\n mov x8, #93\n svc #0\n\
+             .section .text.f,\"ax\"\n.globl f\nf:\n ldr {load}, [sp]\n madd x0, x1, x3, x4\n\
+             .rept 8\n nop\n .endr\n mov x0, #{value}\n ret\n\
+             .section .text.z,\"ax\"\n.globl z\nz:\n .rept 8\n nop\n .endr\n ret\n"
+        )
+    };
+    let t = A::new();
+    let args = ["--incremental", "--fix-cortex-a53-835769"];
+    for (dependent, value) in [(false, 1), (false, 2), (true, 2), (false, 2)] {
+        let o = assemble(&t, "e835769.s", &src(dependent, value));
+        let out = std::fs::read(link(&t, "out", &[&o], &args, None)).unwrap();
+        let scratch = Command::new(env!("CARGO_BIN_EXE_bald"))
+            .env("BALD_CACHE", "0")
+            .args(["--no-fork", "-static", "-e", "_start", "-o"])
+            .arg(t.path("scratch"))
+            .args(args)
+            .arg(&o)
+            .output()
+            .unwrap();
+        assert!(scratch.status.success());
+        assert!(
+            out == std::fs::read(t.path("scratch")).unwrap(),
+            "relink differs from a scratch link ({dependent}, {value})"
+        );
+    }
+}
