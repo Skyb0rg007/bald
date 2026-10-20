@@ -2,10 +2,10 @@
 mod retained;
 
 use anyhow::Result;
-use bald_elf_abi::Rela;
 use bald_elf_types::{Arch, SHF_WRITE, STT_SECTION};
 use bald_input_types::{FileRef, InputSectionId, InputSymbolId, SectionRelocationId};
 use bald_output_apply_types::RelocationLayout;
+use bald_reloc_records::Relocations;
 use bald_resolve_types::Resolution;
 use bald_veneer_routes::VeneerRoutes;
 use rayon::prelude::*;
@@ -59,7 +59,7 @@ fn collect(
         .map(|(fi, sites)| {
             let file = &files[fi];
             let mut edges = FileEdges::default();
-            let mut section: Option<(usize, &[Rela], Option<u64>)> = None;
+            let mut section: Option<(usize, &Relocations<'_>, Option<u64>)> = None;
             for site in sites {
                 let si = site.section().index();
                 if section.is_none_or(|(current, ..)| current != si) {
@@ -75,7 +75,7 @@ fn collect(
                 let Some((_, relas, Some(base))) = section else {
                     continue;
                 };
-                let rela = &relas[site.relocation().index()];
+                let rela = &relas.at(site.relocation().index());
                 // Consult relaxation deletions only for an actual jump.
                 if layout
                     .deletions

@@ -50,7 +50,7 @@ pub(super) fn rewrite<'link>(
                     };
                     &rewritten
                 } else {
-                    original
+                    &original
                 };
                 let x86 =
                     view.arch == Arch::X86_64 && (rela.rtype() == R_X86_64_PLT32 || flip.is_some());

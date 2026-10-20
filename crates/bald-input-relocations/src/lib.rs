@@ -1,5 +1,6 @@
 //! Normalize ELF relocation tables into the linker's checked RELA representation.
 
+mod decoded;
 pub mod lazy;
 
 use anyhow::{Context, Result, bail};
@@ -8,6 +9,7 @@ use bald_elf_types::{
     SHF_ALLOC, SHT_CREL, SHT_LLVM_CALL_GRAPH_PROFILE, SHT_REL, SHT_RELA, SHT_SYMTAB,
 };
 use bald_input_storage::LinkStorage;
+use bald_reloc_records::Relocations;
 use lazy::LazyRelocations;
 
 /// Parsed relocation tables: per-section decoded slices, the count of those
@@ -26,7 +28,7 @@ pub struct Parsed<'link> {
 pub struct RelaTables<'link> {
     /// Per section: 0 for none, else one past its index in `tables`.
     slots: &'link [u32],
-    tables: &'link [&'link [Rela]],
+    tables: &'link [Relocations<'link>],
 }
 
 impl<'link> RelaTables<'link> {
@@ -38,10 +40,10 @@ impl<'link> RelaTables<'link> {
     }
 
     #[inline]
-    pub fn get(self, section: usize) -> &'link [Rela] {
+    pub fn get(self, section: usize) -> &'link Relocations<'link> {
         match self.slots.get(section) {
-            Some(&slot) if slot != 0 => self.tables[slot as usize - 1],
-            _ => &[],
+            Some(&slot) if slot != 0 => &self.tables[slot as usize - 1],
+            _ => &Relocations::Full(&[]),
         }
     }
 }
@@ -49,25 +51,25 @@ impl<'link> RelaTables<'link> {
 /// Section tables written in place: a prefix of a per-section-capacity arena
 /// slice, whose unused tail is never touched.
 struct TableBuilder<'link> {
-    buf: &'link mut [std::mem::MaybeUninit<&'link [Rela]>],
+    buf: &'link mut [std::mem::MaybeUninit<Relocations<'link>>],
     len: usize,
 }
 
 impl<'link> TableBuilder<'link> {
     /// Set `target`'s table after proving no earlier section installed one.
-    fn install(&mut self, slots: &mut [u32], target: usize, table: &'link [Rela]) {
+    fn install(&mut self, slots: &mut [u32], target: usize, table: Relocations<'link>) {
         debug_assert_eq!(slots[target], 0);
         self.buf[self.len].write(table);
         self.len += 1;
         slots[target] = self.len as u32;
     }
 
-    fn finish(self) -> &'link [&'link [Rela]] {
+    fn finish(self) -> &'link [Relocations<'link>] {
         let written = &self.buf[..self.len];
         // SAFETY: `install` initialized every entry below `len`.
         unsafe {
-            &*(written as *const [std::mem::MaybeUninit<&'link [Rela]>]
-                as *const [&'link [Rela]])
+            &*(written as *const [std::mem::MaybeUninit<Relocations<'link>>]
+                as *const [Relocations<'link>])
         }
     }
 }
@@ -143,11 +145,11 @@ pub fn parse<'link>(
                 if shdr.sh_entsize != 16 {
                     bail!("{name}: invalid call-graph profile REL entry size (expected 16)");
                 }
-                tables.install(slots, target, &[]);
+                tables.install(slots, target, Relocations::Full(&[]));
                 continue;
             }
             // Whether the arm already proved every symbol index in range.
-            let (secrelas, symbols_checked): (&'link [Rela], bool) = match shdr.sh_type {
+            let (secrelas, symbols_checked): (Relocations<'link>, bool) = match shdr.sh_type {
                 SHT_RELA => {
                     if shdr.sh_entsize != size_of::<Rela>() as u64 {
                         let size = shdr.sh_entsize;
@@ -167,7 +169,7 @@ pub fn parse<'link>(
                             storage.with_arena(|arena| arena.aligned_copy(bytes)),
                         ),
                     };
-                    (relocations, false)
+                    (Relocations::Full(relocations), false)
                 }
                 SHT_CREL => {
                     let bytes = bald_binary_read::slice_u64(data, shdr.sh_offset, shdr.sh_size)
@@ -177,22 +179,19 @@ pub fn parse<'link>(
                     if count > 0 && target_header.sh_flags & SHF_ALLOC == 0 {
                         // Non-allocated targets skip symbol validation (see
                         // above), so nothing needs the records before use.
-                        tables.install(slots, target, &[]);
+                        tables.install(slots, target, Relocations::Full(&[]));
                         lazy.push(LazyRelocations::new(target as u32, bytes, count));
                         continue;
                     }
-                    let out = storage.with_arena(|arena| arena.slice_uninit::<Rela>(count));
-                    let max_symbol =
-                        bald_elf_crel::decode_into(bytes, out).with_context(invalid)?;
-                    // SAFETY: decode_into initialized every record.
-                    let decoded: &'link [Rela] = unsafe { &*(out as *mut [_] as *const [Rela]) };
+                    let (decoded, max_symbol) =
+                        decoded::retained(storage, bytes, count).with_context(invalid)?;
                     if count > 0 && max_symbol >= nsyms && target_header.sh_flags & SHF_ALLOC != 0 {
                         bail!(
                             "{name}: relocation references symbol {} but the table has {}",
                             decoded
                                 .iter()
                                 .find(|r| r.sym() >= nsyms)
-                                .map_or(max_symbol, Rela::sym),
+                                .map_or(max_symbol, |record| record.sym()),
                             nsyms
                         );
                     }

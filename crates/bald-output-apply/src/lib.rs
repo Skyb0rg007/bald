@@ -337,7 +337,7 @@ fn apply_relocations_arch<
     let shndx = job.section.section().index();
     // Debug sections' CREL tables decode into a reused buffer here.
     let relas = obj.relas_scratch(shndx)?;
-    let relas = &*relas;
+    let relas = &relas.view();
     let values = &layout.values[job.section.file().index()];
     // Resliced to `values.len()` (equal by construction) so the shared
     // `sym_idx < values.len()` guard also elides this table's bounds check.
@@ -400,12 +400,8 @@ fn apply_relocations_arch<
     // before symbol checks, since their symbol fields need not resolve.
     // Rejected performance experiments are recorded in docs/performance-notes.md.
     while i < relas.len() {
-        let mut rela = if MERGE_FIRST {
-            // SAFETY: the loop condition proves `i < relas.len()`.
-            unsafe { relas.get_unchecked(i) }
-        } else {
-            &relas[i]
-        };
+        let record = relas.at(i);
+        let mut rela = &record;
         i += 1;
         if section_deletions.is_some_and(|d| d.erased(rela.r_offset)) {
             continue;

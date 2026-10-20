@@ -214,8 +214,8 @@ fn table_entries(
         let bytes = obj.section_bytes(index).unwrap_or_default();
         let references: Vec<u64> = obj
             .relas_for(index)
-            .unwrap_or_default()
-            .iter()
+            .into_iter()
+            .flat_map(|rows| rows.iter())
             .map(|rela| rela.r_offset)
             .collect();
         for entry in 0..count {

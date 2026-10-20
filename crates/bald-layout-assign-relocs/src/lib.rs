@@ -323,7 +323,7 @@ pub fn build<'link>(inputs: EmitRelocInputs<'_, 'link>) -> Result<EmitRelocOutpu
                                             FileId::from_usize_unchecked(fi),
                                             obj.sym_real_section(si).unwrap(),
                                         );
-                                        let bias = x86_branch_bias(obj, shndx, rela)?;
+                                        let bias = x86_branch_bias(obj, shndx, &rela)?;
                                         let addend = deletions.remap_addend(
                                             input,
                                             local.st_value,

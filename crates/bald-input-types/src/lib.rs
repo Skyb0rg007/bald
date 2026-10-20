@@ -1,12 +1,13 @@
 use anyhow::{Context, Result, bail};
 
-use bald_elf_abi::{Rela, Shdr, Sym};
+use bald_elf_abi::{Shdr, Sym};
 use bald_elf_types::{
     Arch, SHN_COMMON, SHN_LORESERVE, SHN_UNDEF, SHN_XINDEX, SHT_NOBITS, SHT_NULL, STB_WEAK,
 };
 use bald_input_name::{NameHashKeys, c_str, c_str_hash2};
 use bald_input_relocations::lazy::{LazyRelocations, ScratchRelocations};
 use bald_input_storage::LinkStorage;
+use bald_reloc_records::Relocations;
 use bald_section_class::SectionClass;
 
 // Keep these foundational IDs defined at their call site. Nearly every ELF
@@ -858,7 +859,7 @@ impl<'link> ObjectFile<'link> {
     /// Relocations targeting section `idx`, if any. Precomputed at parse, so
     /// this is a plain slice index (and already aligned for 2-aligned members).
     /// A non-allocated section's CREL table is decoded and kept on first use.
-    pub fn relas_for(&self, idx: usize) -> Result<&'link [Rela]> {
+    pub fn relas_for(&self, idx: usize) -> Result<&'link Relocations<'link>> {
         let relas = self.relas.get(idx);
         match self.lazy_relas_for(idx) {
             Some(lazy) if relas.is_empty() => lazy

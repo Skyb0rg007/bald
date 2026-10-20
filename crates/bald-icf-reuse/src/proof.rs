@@ -68,7 +68,7 @@ pub fn key(context: &CandidateContext<'_>, section: InputSectionId) -> Option<[u
                     let symbol = object.symbols.get(rela.sym() as usize)?;
                     key.word(symbol.st_value.wrapping_add(rela.r_addend as u64));
                 } else {
-                    relocation(context, section, fde.eh_shndx, rela, &mut key, &mut tables)?;
+                    relocation(context, section, fde.eh_shndx, &rela, &mut key, &mut tables)?;
                 }
             }
         }
@@ -93,7 +93,7 @@ fn stream(
     key.word(relas.len() as u64);
     for rela in relas {
         key.word(rela.r_offset);
-        relocation(context, section, input, rela, key, tables)?;
+        relocation(context, section, input, &rela, key, tables)?;
     }
     Some(())
 }

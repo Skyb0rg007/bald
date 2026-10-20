@@ -11,15 +11,15 @@ use std::sync::OnceLock;
 use anyhow::{Context, Result};
 use bald_elf_abi::Rela;
 use bald_input_storage::LinkStorage;
+use bald_reloc_records::{CompactRela, Relocations};
 
 /// A non-allocated section's CREL table, validated for size at parse.
 pub struct LazyRelocations<'link> {
-    /// Section index the relocations apply to.
     pub target: u32,
     bytes: &'link [u8],
     count: usize,
-    /// Address of the retained decoded table. Stored without a lifetime so
-    /// the table, like the rest of `ObjectFile`, stays covariant in 'link.
+    // An arena-owned view's address, without a lifetime: ObjectFile remains
+    // covariant in 'link, as it was for the original retained row pointer.
     decoded: OnceLock<usize>,
 }
 
@@ -37,85 +37,135 @@ impl<'link> LazyRelocations<'link> {
         self.count
     }
 
-    /// Decode once into the link's arena and keep the result.
-    pub fn decoded(&self, storage: &'link LinkStorage) -> Result<&'link [Rela]> {
+    pub fn decoded(&self, storage: &'link LinkStorage) -> Result<&'link Relocations<'link>> {
         if let Some(decoded) = self.kept() {
             return Ok(decoded);
         }
-        let out = storage.with_arena(|arena| arena.slice_uninit::<Rela>(self.count));
-        bald_elf_crel::decode_into(self.bytes, out).context("invalid CREL relocation table")?;
-        // SAFETY: decode_into initialized every record.
-        let decoded: &'link [Rela] = unsafe { &*(out as *mut [_] as *const [Rela]) };
-        // A concurrent first use may also have decoded; either copy is equal.
-        self.decoded.get_or_init(|| decoded.as_ptr() as usize);
+        let (rows, _) = crate::decoded::retained(storage, self.bytes, self.count)
+            .context("invalid CREL relocation table")?;
+        let decoded: &'link Relocations<'link> =
+            storage.with_arena(|arena| &arena.copy_slice(&[rows])[0]);
+        // Concurrent first users may produce equivalent copies, as before.
+        self.decoded
+            .get_or_init(|| std::ptr::from_ref(decoded) as usize);
         Ok(self.kept().unwrap_or(decoded))
     }
 
-    fn kept(&self) -> Option<&'link [Rela]> {
-        // SAFETY: the address names `count` initialized records in link
-        // storage, which outlives 'link borrows of this table.
-        self.decoded.get().map(|&address| unsafe {
-            std::slice::from_raw_parts(address as *const Rela, self.count)
-        })
+    fn kept(&self) -> Option<&'link Relocations<'link>> {
+        // SAFETY: the address names an initialized arena-owned view whose
+        // correctly typed rows and metadata both outlive all 'link borrows.
+        self.decoded
+            .get()
+            .map(|&address| unsafe { &*(address as *const Relocations<'link>) })
     }
 
-    /// Decode into a reused per-thread buffer without retaining the records.
     pub fn scratch(&self) -> Result<ScratchRelocations<'link>> {
         if let Some(decoded) = self.kept() {
             return Ok(ScratchRelocations::Kept(decoded));
         }
-        let mut buffer = SCRATCH.with(|scratch| std::mem::take(&mut *scratch.borrow_mut()));
+        let mut buffer = SCRATCH.with(|scratch| std::mem::take(&mut scratch.borrow_mut().compact));
         buffer.clear();
         buffer.reserve(self.count);
-        let result =
-            bald_elf_crel::decode_into(self.bytes, &mut buffer.spare_capacity_mut()[..self.count]);
-        match result {
+        match bald_elf_crel::try_decode_compact_into(
+            self.bytes,
+            &mut buffer.spare_capacity_mut()[..self.count],
+        ) {
+            Ok(Some(_)) => {
+                // SAFETY: complete successful decoding initialized every row.
+                unsafe { buffer.set_len(self.count) };
+                Ok(ScratchRelocations::Compact(buffer))
+            }
+            Ok(None) => {
+                give_compact(buffer);
+                self.full_scratch()
+            }
+            Err(error) => {
+                give_compact(buffer);
+                Err(error).context("invalid CREL relocation table")
+            }
+        }
+    }
+
+    fn full_scratch(&self) -> Result<ScratchRelocations<'link>> {
+        let mut buffer = SCRATCH.with(|scratch| std::mem::take(&mut scratch.borrow_mut().full));
+        buffer.clear();
+        buffer.reserve(self.count);
+        match bald_elf_crel::decode_into(self.bytes, &mut buffer.spare_capacity_mut()[..self.count])
+        {
             Ok(_) => {
-                // SAFETY: decode_into initialized the first `count` records.
+                // SAFETY: complete successful original decoding initialized all rows.
                 unsafe { buffer.set_len(self.count) };
                 Ok(ScratchRelocations::Scratch(buffer))
             }
             Err(error) => {
-                SCRATCH.with(|scratch| *scratch.borrow_mut() = buffer);
+                give_full(buffer);
                 Err(error).context("invalid CREL relocation table")
             }
         }
     }
 }
 
+struct Buffers {
+    full: Vec<Rela>,
+    compact: Vec<CompactRela>,
+}
 thread_local! {
-    static SCRATCH: std::cell::RefCell<Vec<Rela>> = const { std::cell::RefCell::new(Vec::new()) };
+    static SCRATCH: std::cell::RefCell<Buffers> = const {
+        std::cell::RefCell::new(Buffers { full: Vec::new(), compact: Vec::new() })
+    };
 }
 
-/// Relocations borrowed from a retained table or decoded into this thread's
-/// scratch buffer, which is returned for reuse when dropped.
-pub enum ScratchRelocations<'link> {
-    Kept(&'link [Rela]),
-    Scratch(Vec<Rela>),
-}
-
-impl std::ops::Deref for ScratchRelocations<'_> {
-    type Target = [Rela];
-
-    fn deref(&self) -> &[Rela] {
-        match self {
-            Self::Kept(relocations) => relocations,
-            Self::Scratch(relocations) => relocations,
+fn give_full(buffer: Vec<Rela>) {
+    SCRATCH.with(|scratch| {
+        let mut scratch = scratch.borrow_mut();
+        if scratch.full.capacity() < buffer.capacity() {
+            scratch.full = buffer;
         }
+    });
+}
+
+fn give_compact(buffer: Vec<CompactRela>) {
+    SCRATCH.with(|scratch| {
+        let mut scratch = scratch.borrow_mut();
+        if scratch.compact.capacity() < buffer.capacity() {
+            scratch.compact = buffer;
+        }
+    });
+}
+
+/// The borrowed view returned by `view` cannot outlive these owned scratch rows.
+pub enum ScratchRelocations<'link> {
+    Kept(&'link Relocations<'link>),
+    Scratch(Vec<Rela>),
+    Compact(Vec<CompactRela>),
+}
+
+impl ScratchRelocations<'_> {
+    pub fn view(&self) -> Relocations<'_> {
+        match self {
+            Self::Kept(rows) => **rows,
+            Self::Scratch(rows) => Relocations::Full(rows),
+            Self::Compact(rows) => Relocations::Compact(rows),
+        }
+    }
+
+    pub fn len(&self) -> usize {
+        self.view().len()
+    }
+    pub fn is_empty(&self) -> bool {
+        self.view().is_empty()
+    }
+    pub fn iter(&self) -> bald_reloc_records::iter::Iter<'_> {
+        self.view().iter()
     }
 }
 
 impl Drop for ScratchRelocations<'_> {
     fn drop(&mut self) {
-        if let Self::Scratch(buffer) = self {
-            let buffer = std::mem::take(buffer);
-            // Keep the larger buffer if a nested use left one behind.
-            SCRATCH.with(|scratch| {
-                let mut scratch = scratch.borrow_mut();
-                if scratch.capacity() < buffer.capacity() {
-                    *scratch = buffer;
-                }
-            });
+        match self {
+            Self::Kept(_) => {}
+            Self::Scratch(buffer) => give_full(std::mem::take(buffer)),
+            Self::Compact(buffer) => give_compact(std::mem::take(buffer)),
         }
     }
 }
@@ -124,10 +174,11 @@ impl Drop for ScratchRelocations<'_> {
 mod tests {
     use super::LazyRelocations;
     use bald_input_storage::LinkStorage;
+    use bald_reloc_records::Relocations;
 
     const TABLE: &[u8] = &[30, 7, 2, 4, 0x7c, 9, 0x7f, 0x8e, 1, 0x7d, 8];
 
-    fn fields(relas: &[bald_elf_abi::Rela]) -> Vec<(u64, u32, u32, i64)> {
+    fn fields(relas: Relocations<'_>) -> Vec<(u64, u32, u32, i64)> {
         relas
             .iter()
             .map(|r| (r.r_offset, r.sym(), r.rtype(), r.r_addend))
@@ -140,10 +191,10 @@ mod tests {
         let lazy = LazyRelocations::new(3, TABLE, 3);
         let expected = [(0, 2, 4, -4), (4, 1, 4, -4), (72, 1, 1, 4)];
         // Scratch decoding leaves nothing retained, and repeats identically.
-        assert_eq!(fields(&lazy.scratch().unwrap()), expected);
-        assert_eq!(fields(&lazy.scratch().unwrap()), expected);
+        assert_eq!(fields(lazy.scratch().unwrap().view()), expected);
+        assert_eq!(fields(lazy.scratch().unwrap().view()), expected);
         let kept = lazy.decoded(&storage).unwrap();
-        assert_eq!(fields(kept), expected);
+        assert_eq!(fields(*kept), expected);
         assert!(std::ptr::eq(lazy.decoded(&storage).unwrap(), kept));
         assert!(matches!(
             lazy.scratch().unwrap(),

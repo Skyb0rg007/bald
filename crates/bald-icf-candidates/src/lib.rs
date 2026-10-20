@@ -1,4 +1,5 @@
 use bald_icf_types::target_record::{TargetBuilder, TargetContext};
+use bald_reloc_records::Relocations;
 mod indirect;
 
 use bald_eh_frame_read::{Entry, Format, records_in};
@@ -186,9 +187,7 @@ pub fn fde_index(obj: &ObjectFile, eh_frames: &[SectionId]) -> Option<FdeIndex> 
         let ei = section.index();
         let bytes = obj.section_bytes(ei).ok()?;
         let relas = obj.relas_for(ei).ok()?;
-        let relocations_sorted = relas
-            .windows(2)
-            .all(|pair| pair[0].r_offset <= pair[1].r_offset);
+        let relocations_sorted = relas.is_sorted_by_key(|row| row.r_offset);
         // off -> (len, relocation range)
         let mut cies: FxHashMap<u32, (u32, (u32, u32))> = FxHashMap::default();
         // Records come in offset order, so in a sorted table each one's
@@ -202,7 +201,8 @@ pub fn fde_index(obj: &ObjectFile, eh_frames: &[SectionId]) -> Option<FdeIndex> 
             while relas.get(cursor).is_some_and(|rela| rela.r_offset < start) {
                 cursor += 1;
             }
-            let count = relas[cursor..]
+            let count = relas
+                .slice(cursor..)
                 .iter()
                 .take_while(|rela| rela.r_offset < end)
                 .count();
@@ -231,14 +231,15 @@ pub fn fde_index(obj: &ObjectFile, eh_frames: &[SectionId]) -> Option<FdeIndex> 
                 let want = (record.id_offset() + 4) as u64;
                 let r = if relocations_sorted {
                     let (first, count) = fde_relas;
-                    relas[first as usize..(first + count) as usize]
+                    relas
+                        .slice(first as usize..(first + count) as usize)
                         .iter()
                         .find(|r| r.r_offset == want)?
                 } else {
                     relas
                         .binary_search_by_key(&want, |r| r.r_offset)
                         .ok()
-                        .map(|i| &relas[i])?
+                        .map(|i| relas.at(i))?
                 };
                 let si = r.sym() as usize;
                 if si >= obj.symbols.len() {
@@ -753,7 +754,7 @@ fn hash_relocation_stream(
         position = position.max(offset + field(context.arch, rela.rtype()).0);
         *seed = h(*seed, rela.r_offset);
         *seed = h(*seed, rela.rtype() as u64);
-        targets.push(relocation_target(context, file, obj, section, rela)?);
+        targets.push(relocation_target(context, file, obj, section, &rela)?);
     }
     hash_bytes(seed, &bytes[position.min(bytes.len())..]);
     Some(())
@@ -768,7 +769,7 @@ fn hash_relocation_stream(
 fn hash_cfi_record(
     seed: &mut u64,
     bytes: &[u8],
-    relas: &[Rela],
+    relas: &Relocations<'_>,
     arch: Arch,
     offset: u32,
     len: u32,
@@ -800,7 +801,7 @@ fn hash_cfi_record(
             *seed,
             preserved(arch, rela.rtype(), bytes, relocation_offset),
         );
-        *seed = h(*seed, visit(rela)?);
+        *seed = h(*seed, visit(&rela)?);
         position = position.max(relocation_offset + field(arch, rela.rtype()).0);
     }
     let end = if is_fde {
@@ -874,7 +875,7 @@ fn hash_cfi(
                 Some(0)
             };
             let relas = fde.record_relocations(relas, cie);
-            hash_cfi_record(seed, bytes, relas, context.arch, offset, len, !cie, visit)?;
+            hash_cfi_record(seed, bytes, &relas, context.arch, offset, len, !cie, visit)?;
         }
     }
     Some(lsda)

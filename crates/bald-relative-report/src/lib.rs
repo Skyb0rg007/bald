@@ -37,7 +37,7 @@ pub fn report(
             let section = site.section().index();
             let placement = &layout.sections.placements[file_index][section];
             let output_section = &layout.sections.outsecs[placement.out_sec.output_index()];
-            let relocation = &object.relas_for(section)?[site.relocation().index()];
+            let relocation = &object.relas_for(section)?.at(site.relocation().index());
             let target = InputSymbolId::new(
                 FileId::from_usize_unchecked(file_index),
                 SymbolId::from_u32(relocation.sym()),

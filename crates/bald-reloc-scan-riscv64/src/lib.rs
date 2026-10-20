@@ -17,6 +17,7 @@ use bald_elf_types::{
 use bald_input_types::{FileId, ObjectFile};
 use bald_layout_placement::Placement;
 use bald_layout_types::ImportKind;
+use bald_reloc_records::Relocations;
 use bald_reloc_scan::{
     GF_DYNAMIC, GF_INTERPOSABLE, GF_UNDEFINED_WEAK, ScanInputs, ScanResult, absolute_global,
     absolute_pc_error, pic_error,
@@ -119,7 +120,7 @@ impl<const RV32: bool, const PIC: bool, const IMPORTS: bool> RelocScan
     const DEBUG: bool = true;
 
     #[inline(always)]
-    fn section(&self, cx: &FileCx<'_>, shndx: usize, _: &[Rela]) -> Result<bool> {
+    fn section(&self, cx: &FileCx<'_>, shndx: usize, _: &Relocations<'_>) -> Result<bool> {
         Ok(cx.obj.sections[shndx].sh_flags & SHF_WRITE != 0)
     }
 

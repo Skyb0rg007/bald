@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-reloc-records = { path = "../bald-reloc-records" }
 bald-resolve-types = { path = "../bald-resolve-types" }
 bald-reloc = { path = "../bald-reloc" }
 bald-output-apply-types = { path = "../bald-output-apply-types" }

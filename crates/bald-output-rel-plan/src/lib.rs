@@ -906,7 +906,7 @@ pub fn plan<'link>(
                     tombstones.push((p.out_sec.output_index(), r_offset, rela.rtype(), value));
                 }
                 let relocation =
-                    bald_elf_partial_reuse::rewrite(*rela, r_offset, target, got2, reuse)?;
+                    bald_elf_partial_reuse::rewrite(rela, r_offset, target, got2, reuse)?;
                 out_relas[p.out_sec.output_index()].push(relocation);
             }
         }

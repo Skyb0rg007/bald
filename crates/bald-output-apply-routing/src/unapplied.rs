@@ -40,7 +40,7 @@ pub fn clear_dynamic_places(
         bald_reloc::relr_input_alignment(output, obj.sections[section.index()].sh_addralign);
     let deleted = layout.deletions.section(job.section);
     for site in sites {
-        let rela = &relas[site.relocation().index()];
+        let rela = &relas.at(site.relocation().index());
         let offset = deleted.map_or(rela.r_offset, |deleted| deleted.remap(rela.r_offset));
         let target = bald_input_types::InputSymbolId::new(
             file,

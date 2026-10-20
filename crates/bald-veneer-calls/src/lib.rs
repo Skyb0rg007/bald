@@ -219,6 +219,7 @@ pub fn file_calls(
                 let sec_addr = osec.addr + placement.offset;
                 if let Some(ppc32) = layout.ppc32 {
                     for rela in obj.relas_for(shndx)? {
+                        let rela = &rela;
                         let Some(addend) = bald_reloc_scan_ppc32::calls::branch_addend(rela) else {
                             continue;
                         };
@@ -261,6 +262,7 @@ pub fn file_calls(
                     continue;
                 }
                 for rela in obj.relas_for(shndx)? {
+                    let rela = &rela;
                     let sym = SymbolId::from_u32(rela.sym()).index();
                     let site = sec_addr + rela.r_offset;
                     let Some(arm) = layout.arm else {

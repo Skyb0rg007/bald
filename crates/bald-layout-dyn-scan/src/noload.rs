@@ -40,7 +40,7 @@ pub(super) fn filter_sites(
         // GNU ld's packing pass preserves base-relative NOLOAD sites. Such
         // targets cannot carry in-place RELR addends and remain RELA records.
         if !retain && options.pack_relative_relocs {
-            let relocation = &object.relas_for(section)?[site.relocation().index()];
+            let relocation = &object.relas_for(section)?.at(site.relocation().index());
             retain = bald_reloc::base_relative_site(
                 object,
                 resolution,

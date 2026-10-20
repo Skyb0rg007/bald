@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-reloc-records = { path = "../bald-reloc-records" }
 bald-output-apply-routing = { path = "../bald-output-apply-routing" }
 bald-elf-ppc64-abi = { path = "../bald-elf-ppc64-abi" }
 bald-ppc64-calls = { path = "../bald-ppc64-calls" }

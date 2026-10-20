@@ -17,6 +17,7 @@ use bald_elf_types::{STT_GNU_IFUNC, STT_SECTION};
 use bald_input_types::{FileRef, GlobalId, ObjectFile, SymbolId, SymbolValue};
 use bald_layout_merge_types::OutputSection;
 use bald_layout_types::{PLT_ENTRY_SIZE, PltSlotId};
+use bald_reloc_records::Relocations;
 use bald_reloc_scan::{GF_IFUNC, GF_INTERPOSABLE};
 use bald_reloc_scan_ppc64::calls::{CallPlan, CallSite, plan_call};
 use bald_reloc_scan_ppc64::{TlsForm, gd_form, ld_form, marker_insn, section_has_tls_markers};
@@ -127,7 +128,8 @@ impl<'a, 'link> Calls<'a, 'link> {
         let relas = def_obj.relas_for(shndx)?;
         // Split `.opd` sections are sorted; a whole one may not be.
         let first = relas.partition_point(|r| r.r_offset < at);
-        let Some(rela) = relas[first..]
+        let Some(rela) = relas
+            .slice(first..)
             .iter()
             .take_while(|r| r.r_offset == at)
             .chain(relas)
@@ -249,7 +251,7 @@ impl<'a, 'link> Calls<'a, 'link> {
         &self,
         file: usize,
         obj: &ObjectFile,
-        relas: &[Rela],
+        relas: &Relocations<'_>,
         mut push: impl FnMut(u64, u64, bool),
     ) -> Result<()> {
         let values = self.values[file];
@@ -282,7 +284,7 @@ impl<'a, 'link> Calls<'a, 'link> {
                     let value = self
                         .code_address(file, obj, sym, rela.r_addend)?
                         .unwrap_or((value as i64 + rela.r_addend) as u64);
-                    let Some(plan) = self.plan(file, obj, rela, sym, value) else {
+                    let Some(plan) = self.plan(file, obj, &rela, sym, value) else {
                         continue;
                     };
                     if plan.target & 3 != 0 {

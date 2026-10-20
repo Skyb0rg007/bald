@@ -714,7 +714,10 @@ pub fn relr_packability_changed(
             let Some(deleted) = deletions.section(id) else {
                 continue;
             };
-            let offset = object.relas_for(section.index())?[site.relocation().index()].r_offset;
+            let offset = object
+                .relas_for(section.index())?
+                .at(site.relocation().index())
+                .r_offset;
             let align = object.sections[section.index()].sh_addralign;
             if relr_packable(align, offset, word)
                 != relr_packable(align, deleted.remap(offset), word)
@@ -814,7 +817,7 @@ fn relr_input_addresses<const RELAXED: bool, const CAPPED: bool>(
                 };
                 let base = osec.addr + pl.offset;
                 for site in run {
-                    let rela = &relas[site.relocation().index()];
+                    let rela = &relas.at(site.relocation().index());
                     let offset =
                         deleted.map_or(rela.r_offset, |deleted| deleted.remap(rela.r_offset));
                     if relr_packable(align, offset, layout.word)
@@ -855,7 +858,7 @@ fn relr_sparse_addresses<const RELAXED: bool, const CAPPED: bool>(
         let shndx = section.index();
         let pl = &layout.placements[fi][shndx];
         let output = &layout.outsecs[pl.out_sec.output_index()];
-        let rela = &obj.relas_for(shndx)?[site.relocation().index()];
+        let rela = &obj.relas_for(shndx)?.at(site.relocation().index());
         let align = obj.sections[shndx].sh_addralign;
         let align = if CAPPED {
             relr_input_alignment(output, align)

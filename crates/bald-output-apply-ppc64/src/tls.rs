@@ -9,7 +9,6 @@
 //! bl    __tls_get_addr(x@tlsgd) nop                          nop
 //! nop                           add   r3, r3, r13            addi  r3, r3, x@tprel@l
 //! ```
-//!
 //! Local dynamic becomes `addis r3, r13, 0; addi r3, r3, 0x1000` — the
 //! address `__tls_get_addr` would have returned for offset 0, which is
 //! tp - 0x7000 + 0x8000 — and the DTP-relative accesses after it stay as they
@@ -19,6 +18,7 @@
 
 use anyhow::Result;
 use bald_elf_abi::Rela;
+use bald_elf_ppc64::field::{insn, read32, write_ds, write16, write32};
 use bald_elf_ppc64::{
     ADD_R3_R3_R13, Abi, NOP, R_PPC64_GOT_TLSGD_PCREL34, R_PPC64_GOT_TLSGD16,
     R_PPC64_GOT_TLSGD16_HA, R_PPC64_GOT_TLSGD16_HI, R_PPC64_GOT_TLSLD_PCREL34, R_PPC64_GOT_TLSLD16,
@@ -27,9 +27,8 @@ use bald_elf_ppc64::{
     R_PPC64_GOT_TPREL16_LO_DS, R_PPC64_TLS, ha, hi, lo, tls_d_form,
 };
 use bald_layout_types::GotEntry;
+use bald_reloc_records::Relocations;
 use bald_reloc_scan_ppc64::{MarkerSite, TlsForm, marker_site};
-
-use bald_elf_ppc64::field::{insn, read32, write_ds, write16, write32};
 
 use crate::{Section, put34};
 
@@ -138,12 +137,12 @@ fn gd_call<A: Abi>(
 pub(crate) fn marker<A: Abi>(
     s: &Section<'_, '_>,
     dst: &mut [u8],
-    relas: &[Rela],
+    relas: &Relocations<'_>,
     at: usize,
     sym: usize,
     gd: Option<TlsForm>,
 ) -> Result<()> {
-    let rela = &relas[at];
+    let rela = &relas.at(at);
     match (marker_site(relas, at), gd) {
         (MarkerSite::Call { pcrel }, Some(form)) => gd_call::<A>(s, dst, rela, sym, form, pcrel)?,
         (MarkerSite::Call { pcrel }, None) => ld_call::<A>(dst, rela, pcrel),

@@ -39,6 +39,7 @@ use bald_input_types::{GlobalId, InputSymbolId, ObjectFile, SymbolId};
 use bald_layout_types::{GotEntry, GotTarget};
 use bald_output_apply_types::{Job, RelocationLayout};
 use bald_output_apply_util::read32;
+use bald_reloc_records::Relocations;
 use bald_reloc_scan_loongarch64::{REBASE_GOT_TO_ADDI, TlsDescForm, tlsdesc_form};
 use bald_resolve_types::{Definition, Resolution};
 
@@ -124,16 +125,16 @@ fn pcala_reaches(target: u64, p: u64) -> bool {
 /// computes it from `PC - 8`), whatever other relocations lie between; an
 /// absolute one's may be scheduled anywhere before the next sequence.
 #[inline(never)]
-fn extended(relas: &[Rela], next: usize, kind: u32, sym: u32) -> bool {
-    let rest = relas.get(next..).unwrap_or_default();
-    let ours = |r: &Rela| r.rtype() == kind && r.sym() == sym;
+fn extended(relas: &Relocations<'_>, next: usize, kind: u32, sym: u32) -> bool {
+    let rest = relas.get_range(next..).unwrap_or_default();
+    let ours = |r: Rela| r.rtype() == kind && r.sym() == sym;
     if kind == R_LARCH_ABS64_LO20 {
         return rest
             .iter()
             .take_while(|r| !(r.rtype() == R_LARCH_ABS_HI20 && r.sym() == sym))
             .any(ours);
     }
-    let at = relas[next - 1].r_offset + 8;
+    let at = relas.at(next - 1).r_offset + 8;
     rest.iter()
         .take_while(|r| r.r_offset <= at)
         .any(|r| r.r_offset == at && ours(r))
@@ -142,10 +143,10 @@ fn extended(relas: &[Rela], next: usize, kind: u32, sym: u32) -> bool {
 /// Whether the instruction after `relas[next - 1]`'s carries a `kind`
 /// relocation against the same symbol.
 #[cold]
-fn followed_by(relas: &[Rela], next: usize, kind: u32) -> bool {
-    let low = &relas[next - 1];
+fn followed_by(relas: &Relocations<'_>, next: usize, kind: u32) -> bool {
+    let low = &relas.at(next - 1);
     let at = low.r_offset + 4;
-    let rest = relas.get(next..).unwrap_or_default();
+    let rest = relas.get_range(next..).unwrap_or_default();
     rest.iter()
         .take_while(|r| r.r_offset <= at)
         .any(|r| r.r_offset == at && r.rtype() == kind && r.sym() == low.sym())
@@ -157,8 +158,8 @@ fn followed_by(relas: &[Rela], next: usize, kind: u32) -> bool {
 /// function, not a closure: one capturing the loop's state costs every
 /// relocation its setup.
 #[inline(never)]
-fn far(la32: bool, target: u64, p: u64, relas: &[Rela], next: usize, kind: u32) -> bool {
-    !la32 && !pcala_reaches(target, p) && !extended(relas, next, kind, relas[next - 1].sym())
+fn far(la32: bool, target: u64, p: u64, relas: &Relocations<'_>, next: usize, kind: u32) -> bool {
+    !la32 && !pcala_reaches(target, p) && !extended(relas, next, kind, relas.at(next - 1).sym())
 }
 
 /// The new low fixups name an anchor at the high instruction, including
@@ -167,10 +168,10 @@ fn far(la32: bool, target: u64, p: u64, relas: &[Rela], next: usize, kind: u32) 
 fn pcadd_high<'a>(
     obj: &ObjectFile<'_>,
     section: usize,
-    relas: &'a [Rela],
+    relas: &'a Relocations<'a>,
     low: &Rela,
     pairs: &mut Option<std::collections::BTreeMap<u64, usize>>,
-) -> Result<&'a Rela> {
+) -> Result<Rela> {
     let symbol = low.sym() as usize;
     if symbol >= obj.first_global
         || obj
@@ -197,7 +198,7 @@ fn pcadd_high<'a>(
     let anchor = obj.symbols[symbol]
         .st_value
         .wrapping_add_signed(low.r_addend);
-    let high = pairs.get(&anchor).map(|&i| &relas[i]);
+    let high = pairs.get(&anchor).map(|&i| relas.at(i));
     match high {
         Some(high) if high.rtype() + 1 == low.rtype() => Ok(high),
         _ => bail!(
@@ -248,7 +249,7 @@ pub fn apply_section<'link>(
     let file = job.section.file();
     let shndx = job.section.section().index();
     let relas = obj.relas_scratch(shndx)?;
-    let relas = &*relas;
+    let relas = &relas.view();
     let values = &layout.values[file.index()];
     let symbol_flags = &layout.symbol_flags[file.index()];
     let tp = layout.tp_addr;
@@ -288,13 +289,15 @@ pub fn apply_section<'link>(
         cached: (1 << 32, None),
     };
     while i < relas.len() {
-        let site = &relas[i];
+        let site = &relas.at(i);
         i += 1;
         let rtype = site.rtype();
+        let high;
         let rela = if (R_LARCH_PCADD_LO12..=R_LARCH_TLS_GD_PCADD_LO12).contains(&rtype)
             && rtype & 1 != 0
         {
-            pcadd_high(obj, shndx, relas, site, &mut pcadd_pairs)?
+            high = pcadd_high(obj, shndx, relas, site, &mut pcadd_pairs)?;
+            &high
         } else {
             site
         };

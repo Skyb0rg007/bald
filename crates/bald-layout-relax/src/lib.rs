@@ -36,6 +36,7 @@
 //! instruction whose target the final layout put out of reach.
 
 use anyhow::{Result, anyhow};
+use bald_reloc_records::Relocations;
 use rayon::prelude::*;
 
 use bald_elf_abi::{Rela, Sym};
@@ -58,10 +59,10 @@ use std::collections::hash_map::Entry;
 
 /// Is `relas[i]` immediately followed by an `R_RISCV_RELAX` at the same
 /// offset — i.e. did the assembler bless this relocation as relaxable?
-fn relaxable(relas: &[Rela], i: usize) -> bool {
+fn relaxable(relas: &Relocations<'_>, i: usize) -> bool {
     relas
         .get(i + 1)
-        .is_some_and(|n| n.rtype() == R_RISCV_RELAX && n.r_offset == relas[i].r_offset)
+        .is_some_and(|n| n.rtype() == R_RISCV_RELAX && n.r_offset == relas.at(i).r_offset)
 }
 
 #[cold]
@@ -178,13 +179,13 @@ impl<T: Copy> LabelIndex<T> {
 }
 
 impl PcRelPairs {
-    fn new(relas: &[Rela], symbols: &[Sym], shndx: usize) -> Self {
+    fn new(relas: &Relocations<'_>, symbols: &[Sym], shndx: usize) -> Self {
         let mut lows = 0usize;
         let mut first = u64::MAX;
         let mut last = 0u64;
         let mut aligned = true;
         for rela in relas {
-            if let Some(label) = pcrel_low_label(rela, symbols, shndx) {
+            if let Some(label) = pcrel_low_label(&rela, symbols, shndx) {
                 lows += 1;
                 first = first.min(label);
                 last = last.max(label);
@@ -200,7 +201,7 @@ impl PcRelPairs {
             extras: FxHashMap::default(),
         };
         for rela in relas {
-            if let Some(label) = pcrel_low_label(rela, symbols, shndx)
+            if let Some(label) = pcrel_low_label(&rela, symbols, shndx)
                 && !index.lows.insert_first(label, rela.r_offset as u32)
             {
                 index
@@ -235,7 +236,7 @@ impl PcRelPairs {
 // Both paths share the same high-kind and low-label rules; larger sections
 // retain the indexed lookup to avoid quadratic scans.
 fn collect_pcrel_rebases(
-    relas: &[Rela],
+    relas: &Relocations<'_>,
     symbols: &[Sym],
     shndx: usize,
     offset: u64,
@@ -566,7 +567,7 @@ struct Agreement {
 }
 
 impl Agreement {
-    fn tally(&mut self, section: &Section<'_, '_, '_>, relas: &[Rela]) {
+    fn tally(&mut self, section: &Section<'_, '_, '_>, relas: &Relocations<'_>) {
         let layout = section.layout;
         let values = layout.values[section.file_idx];
         let gp = section.gp;
@@ -601,7 +602,7 @@ impl Agreement {
     /// Leave unrelaxed every symbol `relas` accesses through a high or low
     /// part: a folded section and its representative execute one copy, so
     /// their files must agree, and only "unrelaxed" is decided per file.
-    fn veto(&mut self, relas: &[Rela]) {
+    fn veto(&mut self, relas: &Relocations<'_>) {
         for r in relas.iter().filter(|r| absolute_or_tls(r.rtype())) {
             self.gp_syms.insert(r.sym(), (false, true));
             self.tls_syms.insert(r.sym(), (false, 0, 0));
@@ -639,7 +640,7 @@ impl Section<'_, '_, '_> {
     }
 
     #[inline(never)]
-    fn plan(&self, relas: &[Rela], agree: &Agreement) -> Result<Option<SectionDels>> {
+    fn plan(&self, relas: &Relocations<'_>, agree: &Agreement) -> Result<Option<SectionDels>> {
         let layout = self.layout;
         let (obj, base) = (self.obj, self.base);
         let values = layout.values[self.file_idx];
@@ -833,7 +834,7 @@ mod tests {
         // Relocation order need not match the order of the labels they name.
         for _ in 0..relas.len() {
             relas.rotate_left(1);
-            let pairs = PcRelPairs::new(&relas, &symbols, 3);
+            let pairs = PcRelPairs::new(&Relocations::Full(&relas), &symbols, 3);
             let mut lows: Vec<_> = pairs.lows_at(8).collect();
             lows.sort_unstable();
             assert_eq!(lows, [24, 28]);
@@ -884,7 +885,7 @@ mod tests {
             relas.push(rela(labels[1].wrapping_add(4), R_RISCV_GOT_HI20, 0));
             for _ in 0..relas.len() {
                 relas.rotate_left(1);
-                let pairs = PcRelPairs::new(&relas, &symbols, 3);
+                let pairs = PcRelPairs::new(&Relocations::Full(&relas), &symbols, 3);
                 if labels == [8, 24, 40, 56] {
                     assert!(matches!(&pairs.lows, LabelIndex::Dense(_)));
                 }
@@ -945,7 +946,14 @@ mod tests {
                 for _ in 0..2 {
                     let mut rebases = Vec::new();
                     assert_eq!(
-                        collect_pcrel_rebases(&relas, &symbols, 3, 8, &mut cache, &mut rebases),
+                        collect_pcrel_rebases(
+                            &Relocations::Full(&relas),
+                            &symbols,
+                            3,
+                            8,
+                            &mut cache,
+                            &mut rebases
+                        ),
                         collision.is_none()
                     );
                     rebases.sort_unstable();

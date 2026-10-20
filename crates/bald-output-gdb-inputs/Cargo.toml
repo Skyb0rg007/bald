@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-reloc-records = { path = "../bald-reloc-records" }
 bald-elf-loongarch = { path = "../bald-elf-loongarch" }
 anyhow.workspace = true
 bald-elf-types = { path = "../bald-elf-types" }
