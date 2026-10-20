@@ -71,11 +71,11 @@ pub struct SaveTemps {
 impl Tuning {
     /// The ThinLTO backend's thread count, given the link's.
     pub fn threads(&self, link_threads: usize) -> usize {
-        match self.jobs {
+        bald_execution::limit(match self.jobs {
             None => link_threads,
             Some(0) => std::thread::available_parallelism().map_or(1, usize::from),
             Some(jobs) => jobs,
-        }
+        })
     }
 }
 

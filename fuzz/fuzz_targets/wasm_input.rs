@@ -139,13 +139,13 @@ fn element_gc_seed() -> Vec<u8> {
 
 fuzz_target!(|data: &[u8]| {
     // Raw input covers magic detection, shared modules, and arbitrary framing.
-    bald_wasm::fuzz_input(data);
+    bald_wasm_frontend::fuzz_input(data);
 
     // Keeping the header fixed spends mutations on section decoding instead of
     // repeatedly rediscovering the eight-byte Wasm preamble.
     let mut framed = b"\0asm\x01\0\0\0".to_vec();
     framed.extend_from_slice(data);
-    bald_wasm::fuzz_input(&framed);
+    bald_wasm_frontend::fuzz_input(&framed);
 
     // XOR bounded fuzzer data through a valid object so coverage can progress
     // into symbol, relocation, and cross-section consistency checks.
@@ -154,7 +154,7 @@ fuzz_target!(|data: &[u8]| {
             let offset = index % structured.len();
             structured[offset] ^= byte;
         }
-        bald_wasm::fuzz_input(&structured);
+        bald_wasm_frontend::fuzz_input(&structured);
     }
 });
 

@@ -1,24 +1,17 @@
-//! Universal native linker dispatch; each format owns its callable frontend.
+//! Synchronous embedded linker with native and WebAssembly dispatch.
+use bald_link_api::LinkOptions;
 
-use bald_input_format::InputFormat;
-use bald_native_types::{CliFailure, Completion, Invocation, LinkRequest, NativeBackend};
-
-/// Run one link, detecting its format from arguments and inputs.
-pub fn link(argv: &[&str], invocation: Invocation) -> Result<Completion, CliFailure> {
-    bald_native_runtime::link(argv, invocation, None, &Universal)
-}
-
-struct Universal;
-
-impl NativeBackend for Universal {
-    fn link<'arg: 'link, 'link>(
-        &self,
-        request: LinkRequest<'arg, 'link, '_>,
-    ) -> bald_error::Result<()> {
-        match request.input_format {
-            InputFormat::Elf => bald_elf::Backend.link(request),
-            InputFormat::Macho => bald_macho::Backend.link(request),
-            InputFormat::Coff => bald_pe::Backend.link(request),
-        }
+pub fn link(argv: &[&str], options: &LinkOptions) -> bald_error::Result<()> {
+    if options.isolated_linker().is_some() {
+        return bald_link_isolate::link(argv, options);
     }
+    if bald_native_dispatch::is_wasm_invocation(argv, options.program()) {
+        return bald_wasm::link(argv, options);
+    }
+    let invocation = bald_native_types::Invocation::embedded()
+        .with_program(options.program())
+        .with_max_threads(options.max_threads());
+    bald_native_dispatch::link(argv, invocation)
+        .map(|_| ())
+        .map_err(|e| e.into_error())
 }

@@ -4,6 +4,7 @@ version = "0.1.0"
 edition = "2021"
 
 [dependencies]
+bald-execution = { path = "../bald-execution" }
 bald-lto-built = { path = "../bald-lto-built" }
 bald-llvm-irsymtab = { path = "../bald-llvm-irsymtab" }
 bald-llvm-locate = { path = "../bald-llvm-locate" }

@@ -1,0 +1,129 @@
+//! Whole-link isolation for process-owned native plugins.
+use bald_error::{ErrorKind, Result, ResultExt as _};
+use bald_link_api::LinkOptions;
+use std::io::Write;
+use std::process::{Command, Stdio};
+
+pub fn link(args: &[&str], options: &LinkOptions) -> Result<()> {
+    let path = options.isolated_linker().ok_or_else(|| {
+        bald_error::message(
+            ErrorKind::UnsupportedFeature,
+            "isolated linking needs a Bald executable",
+        )
+    })?;
+    let mut command = Command::new(path);
+    if let Some(program) = options.program() {
+        #[cfg(unix)]
+        {
+            use std::os::unix::process::CommandExt;
+            command.arg0(program);
+        }
+        #[cfg(not(unix))]
+        if std::path::Path::new(program).file_name() != path.file_name() {
+            return Err(bald_error::message(
+                ErrorKind::UnsupportedFeature,
+                "isolated linker program conventions must match its executable name on this platform",
+            ));
+        }
+    }
+    let mut arguments: Vec<String> = args.iter().map(|s| (*s).to_owned()).collect();
+    if let Some(maximum) = options.max_threads() {
+        let maximum = requested_threads(args)
+            .unwrap_or(maximum.get())
+            .min(maximum.get())
+            .max(1);
+        // Insert before a positional-only tail, retaining literal input names.
+        let end = arguments
+            .iter()
+            .position(|s| s == "--")
+            .unwrap_or(arguments.len());
+        arguments.insert(end, format!("--threads={maximum}"));
+        command.env("RAYON_NUM_THREADS", maximum.to_string());
+    }
+    let output = command
+        .args(arguments)
+        .stdin(Stdio::null())
+        .stdout(Stdio::inherit())
+        .output()
+        .with_kind(ErrorKind::Environment)?;
+    if !output.status.success() {
+        return Err(bald_error::message(
+            ErrorKind::Environment,
+            format!(
+                "isolated linker {} failed ({}): {}",
+                path.display(),
+                output.status,
+                String::from_utf8_lossy(&output.stderr)
+            ),
+        ));
+    }
+    std::io::stderr()
+        .lock()
+        .write_all(&output.stderr)
+        .with_kind(ErrorKind::Environment)
+}
+
+fn requested_threads(args: &[&str]) -> Option<usize> {
+    let mut args = args
+        .iter()
+        .copied()
+        .take_while(|arg| *arg != "--")
+        .peekable();
+    let mut requested = None;
+    while let Some(arg) = args.next() {
+        if arg == "--no-threads" {
+            requested = Some(1);
+            continue;
+        }
+        if arg == "--threads" {
+            // Native --threads selects automatic sizing; Wasm accepts a value.
+            requested = args.peek().and_then(|value| value.parse().ok());
+            if requested.is_some() {
+                args.next();
+            }
+            continue;
+        }
+        let value = if matches!(arg, "-threads" | "--thread-count" | "-thread_count") {
+            args.next()
+        } else {
+            arg.strip_prefix("--threads=")
+                .or_else(|| arg.strip_prefix("-threads="))
+                .or_else(|| arg.strip_prefix("--thread-count="))
+                .or_else(|| {
+                    arg.split_once(':')
+                        .filter(|(flag, _)| flag.eq_ignore_ascii_case("/threads"))
+                        .map(|(_, value)| value)
+                })
+        };
+        if let Some(value) = value {
+            requested = value
+                .strip_prefix("0x")
+                .or_else(|| value.strip_prefix("0X"))
+                .map_or_else(|| value.parse(), |hex| usize::from_str_radix(hex, 16))
+                .ok();
+        }
+    }
+    requested
+}
+
+#[cfg(test)]
+mod tests {
+    use super::requested_threads;
+
+    #[test]
+    fn isolation_preserves_smaller_requests_in_each_driver_syntax() {
+        for args in [
+            vec!["--threads=1"],
+            vec!["--threads", "1"],
+            vec!["--no-threads"],
+            vec!["/THREADS:1"],
+            vec!["-thread_count", "1"],
+            vec!["--thread-count=0x1"],
+        ] {
+            assert_eq!(requested_threads(&args), Some(1), "{args:?}");
+        }
+        assert_eq!(requested_threads(&["--threads=8", "--no-threads"]), Some(1));
+        assert_eq!(requested_threads(&["--threads=1", "--threads"]), None);
+        assert_eq!(requested_threads(&["--", "--threads=1"]), None);
+    }
+}

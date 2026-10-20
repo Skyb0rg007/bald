@@ -162,6 +162,9 @@ pub struct FileIdentity(pub u64, pub u64);
 /// a file meanwhile would see, so `main` reads it before any thread starts.
 #[cfg(unix)]
 pub fn umask() -> u32 {
+    if let Some(mask) = bald_execution::mask() {
+        return mask;
+    }
     static UMASK: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
     *UMASK.get_or_init(|| {
         #[cfg(target_os = "linux")]

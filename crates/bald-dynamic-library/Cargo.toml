@@ -4,6 +4,8 @@ version = "0.1.0"
 edition = "2021"
 
 [dependencies]
+bald-error = { path = "../bald-error" }
+bald-execution = { path = "../bald-execution" }
 anyhow = { workspace = true }
 
 [target.'cfg(windows)'.dependencies]

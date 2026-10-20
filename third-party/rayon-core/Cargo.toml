@@ -12,10 +12,10 @@
 [package]
 edition = "2021"
 rust-version = "1.80"
-name = "rayon-core"
+name = "bald-rayon-core"
 version = "1.13.0"
 build = "build.rs"
-links = "rayon-core"
+links = "bald-rayon-core"
 autolib = false
 autobins = false
 autoexamples = false

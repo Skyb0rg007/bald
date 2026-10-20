@@ -295,3 +295,46 @@ pub fn write_pages<'a>(
     }
     Ok(dirty)
 }
+
+/// Portable fallback for hosts without Unix positioned writes. The patch
+/// owns this output's cursor; restore it even when a write fails.
+pub fn write_pages_portable<'a>(
+    file: &File,
+    pages: impl Iterator<Item = (u64, &'a [u8])>,
+    signed: u64,
+    signature: &'a [u8],
+) -> io::Result<Vec<std::ops::Range<usize>>> {
+    use std::io::{Seek, SeekFrom, Write};
+    let mut cursor = file;
+    let original = cursor.stream_position()?;
+    let result = (|| {
+        let mut dirty = Vec::new();
+        for (at, bytes) in pages.chain(std::iter::once((signed, signature))) {
+            cursor.seek(SeekFrom::Start(at))?;
+            cursor.write_all(bytes)?;
+            dirty.push(at as usize..at as usize + bytes.len());
+        }
+        cursor.set_len(signed + signature.len() as u64)?;
+        Ok(dirty)
+    })();
+    let restored = cursor.seek(SeekFrom::Start(original));
+    match result {
+        Ok(dirty) => {
+            restored?;
+            Ok(dirty)
+        }
+        Err(error) => Err(error),
+    }
+}
+
+#[cfg(not(unix))]
+pub fn write_pages<'a>(
+    file: &File,
+    source: &File,
+    pages: impl Iterator<Item = (u64, &'a [u8])>,
+    signed: u64,
+    signature: &'a [u8],
+) -> io::Result<Vec<std::ops::Range<usize>>> {
+    let _ = source;
+    write_pages_portable(file, pages, signed, signature)
+}

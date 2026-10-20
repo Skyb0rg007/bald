@@ -169,7 +169,7 @@ pub fn finish(input: FinishInput<'_>) -> Result<EmitOutput> {
             }),
         });
     }
-    let (export, dyld) = std::thread::scope(|scope| {
+    let (export, dyld) = bald_execution::threads::scope(|scope| {
         let export =
             scope.spawn(|| bald_macho_dyld::encode_exports_reusing(exports, context.replan));
         let dyld = (|| -> Result<_> {

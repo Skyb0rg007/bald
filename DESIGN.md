@@ -67,7 +67,7 @@ process-lifetime retention rather than leaked references.
 
 - `bald-input-storage` owns input bytes; `bald-binary-read` and
   `bald-binary-write` provide checked decoding and common encodings.
-- `bald-elf-driver`, `bald-macho-driver`, `bald-pe-driver`, and `bald-wasm`
+- `bald-elf-driver`, `bald-macho-driver`, `bald-pe-driver`, and `bald-wasm-frontend`
   coordinate the format-specific pipelines.
 - `bald-elf`, `bald-macho`, and `bald-pe` provide callable frontends and
   standalone executables; `bald-wasm` provides its library and executable.
@@ -75,8 +75,20 @@ process-lifetime retention rather than leaked references.
   only on their format's linking pipeline, while sharing detection and readers.
 - `bald-native-runtime` owns native invocation setup and output/reporting
   lifecycle; `bald-native-process` wraps one-shot startup and cleanup.
-  `bald-native-types` defines `Invocation`, `CliFailure`, `Completion`, and
-  backend capabilities; embedders import those types from this crate.
+  `bald-native-types` defines internal `Invocation`, `CliFailure`, `Completion`,
+  and backend capabilities. The `bald-*-frontend` implementation crates and
+  `bald-native-dispatch` use them; public frontends expose only linker arguments,
+  `bald-link-api::LinkOptions` and `bald-error` results.
+- `bald-execution` owns each embedded invocation's worker limit and completion
+  barrier. Dedicated pool workers inherit that scope; automatic sizing remains
+  active, while placement only inspects topology. Embedded calls never register
+  their host thread as a Rayon worker. Seed handlers release storage ownership
+  after worker startup to avoid a storage/pool ownership cycle.
+  Vendored `bald-rayon` and `bald-rayon-core` have private package and registry
+  identities, so their scheduling extensions need no consumer Cargo patch and
+  coexist with a host's upstream Rayon.
+- `bald-link-isolate` runs an explicitly selected standalone Bald when native
+  plugins or LLVM backend option parsing require a process boundary.
 - `bald-elf-types` and `bald-macho-types` define format constants and types.
 - `bald-pool` and `bald-performance-policy` control scheduling and measured
   phase thresholds. `bald-parallel-write` manages disjoint output ranges.

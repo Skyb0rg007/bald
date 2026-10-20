@@ -26,6 +26,9 @@ name = "bald-cargo-runtime-check"
 version = "0.0.0"
 edition = "2024"
 default-run = "bald"
+[features]
+default = ["cli"]
+cli = []
 [[bin]]
 name = "bald"
 path = "src/main.rs"
@@ -43,8 +46,8 @@ mod bald_bumpalloc {
     #[allow(non_upper_case_globals)]
     pub const Bump: Bump = std::alloc::System;
 }
-mod bald { pub fn link() {} }
-mod bald_wasm { pub fn run_one_shot() {} }
+mod bald_native_dispatch { pub fn link() {} }
+mod bald_wasm_frontend { pub fn run_one_shot() {} }
 mod bald_native_process {
     static GUARDED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
     pub fn configure_static_loader_guard() {

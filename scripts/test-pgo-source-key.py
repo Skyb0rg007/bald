@@ -22,6 +22,8 @@ class SourceKeyTests(unittest.TestCase):
         self.write("crates/example/tests/integration.rs", "ignored by release builds\n")
         self.write("third-party/rayon-core/Cargo.toml", "[package]\nname = 'rayon-core'\n")
         self.write("third-party/rayon-core/src/lib.rs", "pub fn rayon() {}\n")
+        self.write("third-party/rayon/Cargo.toml", "[package]\nname = 'bald-rayon'\n")
+        self.write("third-party/rayon/src/lib.rs", "pub fn rayon() {}\n")
 
     def tearDown(self) -> None:
         self.temporary.cleanup()
@@ -51,6 +53,11 @@ class SourceKeyTests(unittest.TestCase):
     def test_profile_storage_helper_changes_the_key(self) -> None:
         original = self.key()
         self.write("scripts/pgo-storage.py", "# revised profile materialization\n")
+        self.assertNotEqual(original, self.key())
+
+    def test_vendored_rayon_wrapper_changes_the_key(self) -> None:
+        original = self.key()
+        self.write("third-party/rayon/src/lib.rs", "pub fn changed() {}\n")
         self.assertNotEqual(original, self.key())
 
     def test_non_release_files_do_not_change_the_key(self) -> None:

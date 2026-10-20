@@ -40,6 +40,10 @@ impl Drop for PendingUnmap {
 /// chunks first: each chunk holds the process's mmap lock only for reading,
 /// so another thread can map the finished file between chunks.
 pub fn discard_in_background(map: MmapMut) -> PendingUnmap {
+    if bald_execution::embedded() {
+        drop(map);
+        return PendingUnmap(None);
+    }
     let handle = std::thread::spawn(move || {
         #[cfg(target_os = "linux")]
         {

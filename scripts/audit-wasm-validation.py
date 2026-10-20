@@ -57,7 +57,7 @@ def main():
     dependencies = '\n'.join(f'{name} = {{ path = {json.dumps(str(ROOT / path))} }}' for name, path in [
         ('bald-wasm-parse', 'crates/bald-wasm-parse')])
     patches = '\n'.join(f'{name} = {{ path = {json.dumps(str(ROOT / "third-party" / name))} }}'
-                        for name in ['wasmparser', 'rayon-core'])
+                        for name in ['wasmparser'])
     (probe / 'Cargo.toml').write_text('[package]\nname="bald-validation-boundary-probe"\n'
                                     'version="0.0.0"\nedition="2024"\n[dependencies]\n' + dependencies +
                                     '\n[patch.crates-io]\n' + patches + '\n')

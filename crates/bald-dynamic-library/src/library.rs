@@ -29,6 +29,14 @@ pub fn set_optional_process_loader_host(host: fn() -> Result<()>) {
 /// Ensure a one-shot process has a dynamic runtime before loading a plugin.
 /// GNU linker plugins use a separate loader but require the same TLS support.
 pub fn require_dynamic_runtime() -> Result<()> {
+    if bald_execution::embedded() {
+        #[cfg(all(target_os = "linux", target_env = "gnu", target_feature = "crt-static"))]
+        return Err(bald_error::unsupported(
+            "static glibc hosts need LinkOptions::with_isolated_linker to load LLVM",
+        ));
+        #[cfg(not(all(target_os = "linux", target_env = "gnu", target_feature = "crt-static")))]
+        return Ok(());
+    }
     match LOADER_HOST.get() {
         Some(LoaderHost::Required(host)) => {
             host()?;
