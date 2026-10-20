@@ -30,7 +30,6 @@ fn archive_selectors_use_each_members_own_path_names_flags_and_ids() {
     let mut data = b"!<arch>\n".to_vec();
     data.extend_from_slice(&member);
     let mut plan = PatchPlan {
-        strings: Vec::new(),
         originals: Vec::new(),
         repairs: Vec::new(),
         code_rewrites: Vec::new(),

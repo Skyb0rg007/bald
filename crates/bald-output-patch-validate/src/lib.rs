@@ -3,10 +3,9 @@ use std::ops::Range;
 mod loader;
 
 use anyhow::{Context, Result};
-use bald_elf_abi::{Ehdr, Shdr};
+use bald_elf_image_headers::section_table;
 use bald_elf_types::{
-    Arch, ELF_MAGIC, ELFCLASS32, ELFCLASS64, ELFDATA2LSB, ELFDATA2MSB, EV_CURRENT, SHF_EXECINSTR,
-    SHN_XINDEX, SHT_NOBITS, SHT_PROGBITS,
+    Arch, ELFCLASS32, ELFDATA2MSB, SHF_EXECINSTR, SHN_XINDEX, SHT_NOBITS, SHT_PROGBITS,
 };
 
 /// The executable file ranges of an already-written output, and the machine
@@ -14,9 +13,9 @@ use bald_elf_types::{
 pub fn patched_exec_ranges(map: &[u8]) -> Result<(Arch, Vec<(usize, usize)>)> {
     let (ehdr, table) = section_table(map)?;
     let arch = Arch::from_ident(
-        ehdr.e_machine,
-        ehdr.e_ident[4] == ELFCLASS32,
-        ehdr.e_ident[5] == ELFDATA2MSB,
+        ehdr.machine,
+        ehdr.ident[4] == ELFCLASS32,
+        ehdr.ident[5] == ELFDATA2MSB,
     )
     .ok_or_else(|| bald_error::unsupported("patched output has an unsupported ELF machine"))?;
     let mut ranges = Vec::new();
@@ -45,7 +44,7 @@ pub fn patched_exec_ranges(map: &[u8]) -> Result<(Arch, Vec<(usize, usize)>)> {
 fn slotted_ranges(map: &[u8]) -> Result<Vec<Range<usize>>> {
     let (ehdr, table) = section_table(map)?;
     let header = |index: usize| table.get(index).copied();
-    let shstrndx = match ehdr.e_shstrndx {
+    let shstrndx = match ehdr.names_index {
         SHN_XINDEX => header(0).map_or(0, |first| first.sh_link as usize),
         index => usize::from(index),
     };
@@ -85,81 +84,6 @@ fn check_slot(slotted: &[Range<usize>], slot: &Range<usize>) -> Result<()> {
     } else {
         anyhow::bail!("a patched section's slot lies outside the code sections given slots")
     }
-}
-
-/// An already-written output's ELF header and section-header table.
-pub fn section_table(map: &[u8]) -> Result<(Ehdr, Vec<Shdr>)> {
-    let ident = map
-        .get(..16)
-        .context("patched output has a truncated ELF header")?;
-    anyhow::ensure!(
-        ident[..4] == ELF_MAGIC && ident[6] == EV_CURRENT,
-        "patched output has an invalid ELF header"
-    );
-    let wide = match ident[4] {
-        ELFCLASS64 => true,
-        ELFCLASS32 => false,
-        _ => anyhow::bail!("invalid ELF class"),
-    };
-    let be = match ident[5] {
-        ELFDATA2LSB => false,
-        ELFDATA2MSB => true,
-        _ => anyhow::bail!("invalid ELF encoding"),
-    };
-    let value = |at: usize, width: usize| -> Result<u64> {
-        let bytes = map
-            .get(at..at.checked_add(width).context("ELF field overflow")?)
-            .context("truncated ELF field")?;
-        Ok(if be {
-            bytes.iter().fold(0, |v, b| (v << 8) | u64::from(*b))
-        } else {
-            bytes.iter().rev().fold(0, |v, b| (v << 8) | u64::from(*b))
-        })
-    };
-    let word = if wide { 8 } else { 4 };
-    let shoff = usize::try_from(value(if wide { 40 } else { 32 }, word)?)?;
-    let entsize = value(if wide { 58 } else { 46 }, 2)? as usize;
-    let count = value(if wide { 60 } else { 48 }, 2)? as usize;
-    let shstr = value(if wide { 62 } else { 50 }, 2)? as u16;
-    anyhow::ensure!(
-        shoff != 0 && entsize == if wide { 64 } else { 40 },
-        "invalid section header table"
-    );
-    let section = |i: usize| -> Result<Shdr> {
-        let at = shoff
-            .checked_add(i.checked_mul(entsize).context("section table overflow")?)
-            .context("section table overflow")?;
-        let _header = map
-            .get(at..at.checked_add(entsize).context("section header overflow")?)
-            .context("truncated section header")?;
-        let field = |offset, size| value(at + offset, size);
-        Ok(Shdr {
-            sh_name: field(0, 4)? as u32,
-            sh_type: field(4, 4)? as u32,
-            sh_flags: field(8, word)?,
-            sh_addr: field(if wide { 16 } else { 12 }, word)?,
-            sh_offset: field(if wide { 24 } else { 16 }, word)?,
-            sh_size: field(if wide { 32 } else { 20 }, word)?,
-            sh_link: field(if wide { 40 } else { 24 }, 4)? as u32,
-            sh_info: field(if wide { 44 } else { 28 }, 4)? as u32,
-            sh_addralign: field(if wide { 48 } else { 32 }, word)?,
-            sh_entsize: field(if wide { 56 } else { 36 }, word)?,
-        })
-    };
-    let count = if count == 0 {
-        usize::try_from(section(0)?.sh_size)?
-    } else {
-        count
-    };
-    anyhow::ensure!(
-        count > 0 && count <= map.len().saturating_sub(shoff) / entsize,
-        "invalid ELF section count"
-    );
-    let mut header: Ehdr = bytemuck::Zeroable::zeroed();
-    header.e_ident.copy_from_slice(ident);
-    header.e_machine = value(18, 2)? as u16;
-    header.e_shstrndx = shstr;
-    Ok((header, (0..count).map(section).collect::<Result<_>>()?))
 }
 
 /// Native output bounds proven against the mapped file used for patching.
@@ -338,9 +262,8 @@ pub fn validate_patch_plan<'a>(
     loader::check(map, plan)?;
     let mut destinations = Vec::<Range<usize>>::new();
     let originals = code_writes(map, &plan.originals)?;
-    let strings = code_writes_inner(map, &plan.strings, false, true)?;
+    let (mut repairs, strings) = repair_writes(map, &plan.repairs)?;
     destinations.extend(strings.iter().map(|write| write.output.as_range()));
-    let mut repairs = code_writes(map, &plan.repairs)?;
     repairs.extend(strings);
     let sites: Vec<_> = plan
         .code_rewrites
@@ -350,6 +273,7 @@ pub fn validate_patch_plan<'a>(
                 .sites
                 .iter()
                 .map(|&(offset, _)| bald_input_cache_patch::FieldWrite {
+                    target: bald_input_cache_patch::FieldTarget::Section,
                     output_offset: offset,
                     width: 4,
                     value: 0,
@@ -663,6 +587,26 @@ fn checked_end(start: usize, len: usize, limit: usize, label: &str) -> Result<us
         .with_context(|| format!("{label} out of bounds"))
 }
 
+fn repair_writes(
+    map: &[u8],
+    writes: &[bald_input_cache_patch::FieldWrite],
+) -> Result<(Vec<ValidatedWrite>, Vec<ValidatedWrite>)> {
+    use bald_input_cache_patch::FieldTarget;
+    if writes
+        .iter()
+        .all(|write| write.target == FieldTarget::Section)
+    {
+        return Ok((code_writes(map, writes)?, Vec::new()));
+    }
+    let (names, code): (Vec<_>, Vec<_>) = writes
+        .iter()
+        .copied()
+        .partition(|write| write.target == FieldTarget::SymbolName);
+    Ok((
+        code_writes(map, &code)?,
+        code_writes_inner(map, &names, false, true)?,
+    ))
+}
 fn code_writes(
     map: &[u8],
     writes: &[bald_input_cache_patch::FieldWrite],
@@ -707,6 +651,10 @@ fn code_writes_inner(
     let mut result = Vec::with_capacity(writes.len());
     for write in writes {
         let width = usize::from(write.width);
+        anyhow::ensure!(
+            (write.target == bald_input_cache_patch::FieldTarget::SymbolName) == strings,
+            "repair target does not match its validation context"
+        );
         anyhow::ensure!(
             (1..=8).contains(&width) && (!strings || width == 1),
             "invalid repair width"

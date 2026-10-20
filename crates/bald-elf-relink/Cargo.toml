@@ -7,7 +7,7 @@ edition.workspace = true
 bald-chroot = { path = "../bald-chroot" }
 bald-input-cache-fingerprint = { path = "../bald-input-cache-fingerprint" }
 bald-input-types = { path = "../bald-input-types" }
-bald-output-patch-validate = { path = "../bald-output-patch-validate" }
+bald-elf-image-headers = { path = "../bald-elf-image-headers" }
 memmap2.workspace = true
 bald-args-diagnostics = { path = "../bald-args-diagnostics" }
 bald-layout-bin-names = { path = "../bald-layout-bin-names" }

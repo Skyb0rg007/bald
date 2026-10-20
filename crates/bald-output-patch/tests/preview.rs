@@ -108,8 +108,9 @@ fn bounded_reads_match_native_window_gap_and_resize_execution() {
             std::fs::write(&path, &original).unwrap();
             let plan = PatchPlan {
                 repairs: Vec::new(),
-                strings: Vec::new(),
+
                 originals: vec![FieldWrite {
+                    target: bald_input_cache_patch::FieldTarget::Section,
                     output_offset: 0x200,
                     value: 0xfa1e0ff3,
                     width: 4,

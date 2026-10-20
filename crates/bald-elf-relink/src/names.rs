@@ -19,7 +19,7 @@ pub fn prepare(cache: CacheRead<'_>, verdict: FastVerdict) -> FastVerdict {
     }
     match verdict {
         FastVerdict::Patch(mut plan) => {
-            plan.output.strings.extend(repairs);
+            plan.output.repairs.extend(repairs);
             FastVerdict::Patch(plan)
         }
         FastVerdict::Null(plan) => {
@@ -28,8 +28,7 @@ pub fn prepare(cache: CacheRead<'_>, verdict: FastVerdict) -> FastVerdict {
             };
             FastVerdict::Patch(FastPatchPlan {
                 output: PatchPlan {
-                    strings: repairs,
-                    repairs: Vec::new(),
+                    repairs,
                     originals: Vec::new(),
                     code_rewrites: Vec::new(),
                     files: Vec::new(),
@@ -87,9 +86,9 @@ fn repairs(cache: CacheRead<'_>, renamed: &[(String, String)]) -> Option<Vec<Fie
             image = Some(unsafe { memmap2::Mmap::map(&file) }.ok()?);
         }
         let image = image.as_ref()?;
-        let (header, sections) = bald_output_patch_validate::section_table(image).ok()?;
-        let wide = header.e_ident[4] == bald_elf_types::ELFCLASS64;
-        let little = header.e_ident[5] == bald_elf_types::ELFDATA2LSB;
+        let (header, sections) = bald_elf_image_headers::section_table(image).ok()?;
+        let wide = header.ident[4] == bald_elf_types::ELFCLASS64;
+        let little = header.ident[5] == bald_elf_types::ELFDATA2LSB;
         let symtab = sections
             .iter()
             .find(|s| s.sh_type == bald_elf_types::SHT_SYMTAB)?;
@@ -128,6 +127,7 @@ fn repairs(cache: CacheRead<'_>, renamed: &[(String, String)]) -> Option<Vec<Fie
             return None;
         }
         repairs.extend(after.iter().enumerate().map(|(i, &byte)| FieldWrite {
+            target: bald_input_cache_patch::FieldTarget::SymbolName,
             output_offset: (start + i) as u64,
             value: u64::from(byte),
             width: 1,

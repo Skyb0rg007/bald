@@ -32,7 +32,7 @@ fn section(mode: PatchMode, out_off: Option<u64>) -> PatchSec {
 fn plan(section: PatchSec) -> PatchPlan {
     PatchPlan {
         repairs: Vec::new(),
-        strings: Vec::new(),
+
         originals: Vec::new(),
         code_rewrites: Vec::new(),
         build_id: None,

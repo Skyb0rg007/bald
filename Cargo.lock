@@ -1345,6 +1345,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-elf-image-headers"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-elf-abi",
+ "bald-elf-types",
+]
+
+[[package]]
 name = "bald-elf-incr-endbr"
 version = "0.1.0"
 dependencies = [
@@ -1566,6 +1575,7 @@ dependencies = [
  "bald-args-diagnostics",
  "bald-args-elf",
  "bald-chroot",
+ "bald-elf-image-headers",
  "bald-elf-incr-endbr",
  "bald-elf-incr-errata",
  "bald-elf-types",
@@ -1580,7 +1590,6 @@ dependencies = [
  "bald-input-types",
  "bald-layout-bin-names",
  "bald-output-io",
- "bald-output-patch-validate",
  "bald-relink-artifact",
  "bald-relink-reuse",
  "bald-script-sections",
@@ -6868,6 +6877,7 @@ dependencies = [
  "anyhow",
  "bald-code-rewrite",
  "bald-elf-abi",
+ "bald-elf-image-headers",
  "bald-elf-types",
  "bald-error",
  "bald-input-cache-patch",
