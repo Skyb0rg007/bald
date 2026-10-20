@@ -372,6 +372,7 @@ fn build_table<'link, T: ExtractionInput<'link>, const PARTITION: bool>(
                             LazySym::StrongDef(_) => true,
                         }
                     };
+                    let real = real && meta.flags & GsymMeta::NON_DATA_DEFINITION == 0;
                     if meta.flags & GsymMeta::DEFAULT_VERSION != 0 {
                         versioned.push((file_index, index, real));
                     }

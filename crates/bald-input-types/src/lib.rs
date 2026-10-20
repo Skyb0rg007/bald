@@ -389,6 +389,8 @@ impl GsymMeta {
     pub const LOCAL_REFERENCE: u32 = 2;
     /// Group selection, rather than weak precedence, chooses this definition.
     pub const GROUPED_DEFINITION: u32 = 4;
+    /// A function or processor-specific definition cannot upgrade COMMON.
+    pub const NON_DATA_DEFINITION: u32 = 8;
 }
 
 /// Shared width of the name-route partitions used by resolution and COMDAT.

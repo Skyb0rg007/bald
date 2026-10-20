@@ -402,6 +402,13 @@ fn scan_member_impl<'link>(
                 h,
                 c,
             };
+            if matches!(
+                st_info & 15,
+                bald_elf_types::STT_FUNC | bald_elf_types::STT_GNU_IFUNC
+            ) || (0xff00..=0xff1f).contains(&st_shndx)
+            {
+                globals[gi].flags |= GsymMeta::NON_DATA_DEFINITION;
+            }
             let binding = st_info >> 4;
             if binding == STB_WEAK
                 && !undefined
