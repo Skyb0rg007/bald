@@ -57,7 +57,11 @@ use bald_input_storage::LinkStorage;
 /// every little-endian 64-bit input takes.
 #[inline]
 pub fn needs_transcoding(data: &[u8]) -> bool {
-    data.len() > 5 && data[..4] == ELF_MAGIC && (data[4] == ELFCLASS32 || data[5] == ELFDATA2MSB)
+    data.len() > 5
+        && data[..4] == ELF_MAGIC
+        && (data[4] == ELFCLASS32
+            || data[5] == ELFDATA2MSB
+            || bald_input_ppc64_opd::needs_toc_normalization(data))
 }
 
 /// Transcode a file `needs_transcoding` accepted into the little-endian
@@ -69,8 +73,10 @@ pub fn transcode<'link>(
 ) -> Result<&'link [u8]> {
     if data.get(4) == Some(&ELFCLASS32) {
         widen(storage, name, data, false)
-    } else {
+    } else if data.get(5) == Some(&ELFDATA2MSB) {
         bald_input_be64::transcode(storage, name, data)
+    } else {
+        bald_input_ppc64_opd::normalize_native(storage, name, data)
     }
 }
 
@@ -83,8 +89,10 @@ pub fn transcode_summary<'link>(
 ) -> Result<&'link [u8]> {
     if data.get(4) == Some(&ELFCLASS32) {
         widen(storage, name, data, true)
-    } else {
+    } else if data.get(5) == Some(&ELFDATA2MSB) {
         bald_input_be64::summary(storage, name, data)
+    } else {
+        bald_input_ppc64_opd::normalize_native(storage, name, data)
     }
 }
 

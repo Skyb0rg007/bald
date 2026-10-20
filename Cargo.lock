@@ -2333,6 +2333,7 @@ dependencies = [
  "bald-error",
  "bald-input-be64",
  "bald-input-decompress",
+ "bald-input-ppc64-opd",
  "bald-input-storage",
  "bytemuck",
 ]
@@ -2483,6 +2484,7 @@ dependencies = [
  "bald-elf-abi",
  "bald-elf-ppc64-abi",
  "bald-elf-types",
+ "bald-input-storage",
  "bytemuck",
 ]
 

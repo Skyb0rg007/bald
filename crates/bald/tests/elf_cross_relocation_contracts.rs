@@ -743,3 +743,48 @@ fn aarch64_executable_tls_ie_nonzero_addends_are_diagnosed() {
         "--threads=1",
     ));
 }
+
+#[test]
+fn ppc64_toc_words_ignore_the_encoded_symbol_in_both_byte_orders() {
+    if !clang_ready() {
+        return;
+    }
+    let t = TestDir::new();
+    for (triple, big) in [
+        ("powerpc64le-linux-gnu", false),
+        ("powerpc64-linux-gnu", true),
+    ] {
+        let object = clang_object(
+            &t.path("toc.s"),
+            ".abiversion 2\n.text\n.globl _start\n_start: blr\n.data\n.globl records\nrecords:\n.reloc .,R_PPC64_TOC,other+8\n.quad 0\n.reloc .,R_PPC64_TOC\n.quad 0\n.globl other\nother: .quad 0\n",
+            &[&format!("--target={triple}")],
+        );
+        for mode in ["-no-pie", "-shared"] {
+            let image = t.path("toc");
+            success(link(&image, &[&object], &[mode], "--threads=1"));
+            let toc = sym_addr(&image, ".TOC.");
+            if mode == "-no-pie" {
+                let words = read_at_va(&image, sym_addr(&image, "records"), 16);
+                for (index, expected) in [toc + 8, toc].into_iter().enumerate() {
+                    let bytes = words[index * 8..index * 8 + 8].try_into().unwrap();
+                    let value = if big {
+                        u64::from_be_bytes(bytes)
+                    } else {
+                        u64::from_le_bytes(bytes)
+                    };
+                    assert_eq!(value, expected, "{triple}");
+                }
+            } else {
+                let rows = readelf_stdout(&["-rW"], &image);
+                let values: Vec<_> = rows
+                    .lines()
+                    .filter(|line| line.contains("R_PPC64_RELATIVE"))
+                    .map(|line| {
+                        u64::from_str_radix(line.split_whitespace().last().unwrap(), 16).unwrap()
+                    })
+                    .collect();
+                assert_eq!(values, [toc + 8, toc], "{rows}");
+            }
+        }
+    }
+}

@@ -147,7 +147,7 @@ struct Object {
 /// the rewritten image's length.
 pub fn prepare(out: &mut [u8], mut len: usize, name: &str) -> Result<usize> {
     let mut ehdr: Ehdr = read(out, 0).context("truncated ELF header")?;
-    if ehdr.e_type != ET_REL || ehdr.e_flags & EF_PPC64_ABI == 2 {
+    if ehdr.e_type != ET_REL || ehdr.e_machine != bald_elf_types::EM_PPC64 {
         return Ok(len);
     }
     let shoff = ehdr.e_shoff as usize;
@@ -182,7 +182,8 @@ pub fn prepare(out: &mut [u8], mut len: usize, name: &str) -> Result<usize> {
     let opds: Vec<usize> = (1..headers.len())
         .filter(|&i| {
             let h = &headers[i];
-            h.sh_type == SHT_PROGBITS
+            ehdr.e_flags & EF_PPC64_ABI != 2
+                && h.sh_type == SHT_PROGBITS
                 && h.sh_flags & SHF_GROUP == 0
                 && c_str(out, names + h.sh_name as usize) == b".opd"
         })
@@ -203,7 +204,7 @@ pub fn prepare(out: &mut [u8], mut len: usize, name: &str) -> Result<usize> {
         let list = in_place(out, h, name)?;
         let changes = opds.contains(&(h.sh_info as usize))
             || list.iter().any(|r| {
-                (r.rtype() == R_PPC64_TOC && r.sym() == 0)
+                (r.rtype() == R_PPC64_TOC)
                     || opd_section_symbol
                         .get(r.sym() as usize)
                         .copied()
@@ -424,10 +425,7 @@ impl Object {
     /// global of that name (the symbol table's last) if the object has none.
     /// Returns whether anything was rewritten, and whether a symbol was added.
     fn point_toc_at_symbol(&mut self, data: &[u8], symtab: usize) -> (bool, bool) {
-        let uses = |list: &Vec<Rela>| {
-            list.iter()
-                .any(|r| r.rtype() == R_PPC64_TOC && r.sym() == 0)
-        };
+        let uses = |list: &Vec<Rela>| list.iter().any(|r| r.rtype() == R_PPC64_TOC);
         if !self.relas.iter().any(|(_, list)| uses(list)) {
             return (false, false);
         }
@@ -455,13 +453,120 @@ impl Object {
         };
         for (_, list) in &mut self.relas {
             for rela in list {
-                if rela.rtype() == R_PPC64_TOC && rela.sym() == 0 {
+                if rela.rtype() == R_PPC64_TOC {
                     rela.r_info = ((index as u64) << 32) | u64::from(R_PPC64_TOC);
                 }
             }
         }
         (true, added)
     }
+}
+
+/// Native-endian PPC64 inputs also need TOC references normalized before
+/// summaries and parsing agree on their symbol tables. Other targets take
+/// only this fixed-header check; PPC64 scans its relocation tables in place.
+pub fn needs_toc_normalization(data: &[u8]) -> bool {
+    use bald_elf_types::{ELF_MAGIC, ELFCLASS64, ELFDATA2LSB, EM_PPC64};
+    if data.len() < 64 || data[..4] != ELF_MAGIC || data[4] != ELFCLASS64 || data[5] != ELFDATA2LSB
+    {
+        return false;
+    }
+    let Some(ehdr) = read::<Ehdr>(data, 0) else {
+        return false;
+    };
+    if ehdr.e_machine != EM_PPC64 || ehdr.e_type != ET_REL {
+        return false;
+    }
+    let Some(first) = read::<Shdr>(data, ehdr.e_shoff as usize) else {
+        return false;
+    };
+    let count = if ehdr.e_shnum == 0 {
+        first.sh_size as usize
+    } else {
+        ehdr.e_shnum as usize
+    };
+    if count > data.len() / 64 {
+        return false;
+    }
+    for index in 0..count {
+        let Some(header) = read::<Shdr>(data, (ehdr.e_shoff as usize).saturating_add(index * 64))
+        else {
+            return false;
+        };
+        if header.sh_type == SHT_RELA {
+            let at = header.sh_offset as usize;
+            if let Some(bytes) = data.get(at..at.saturating_add(header.sh_size as usize))
+                && bytes
+                    .chunks_exact(size_of::<Rela>())
+                    .any(|bytes| bytemuck::pod_read_unaligned::<Rela>(bytes).rtype() == R_PPC64_TOC)
+            {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// Normalize the native-endian input selected by `needs_toc_normalization`.
+pub fn normalize_native<'link>(
+    storage: &'link bald_input_storage::LinkStorage,
+    name: &str,
+    data: &[u8],
+) -> Result<&'link [u8]> {
+    let ehdr: Ehdr = read(data, 0).context("truncated PPC64 ELF header")?;
+    let first: Shdr = read(data, ehdr.e_shoff as usize).context("missing PPC64 section header")?;
+    let count = if ehdr.e_shnum == 0 {
+        first.sh_size as usize
+    } else {
+        ehdr.e_shnum as usize
+    };
+    let headers: Vec<Shdr> = (0..count)
+        .map(|i| read(data, (ehdr.e_shoff as usize).saturating_add(i * 64)))
+        .collect::<Option<_>>()
+        .context("truncated PPC64 section headers")?;
+    let names = if ehdr.e_shstrndx == SHN_XINDEX {
+        first.sh_link as usize
+    } else {
+        ehdr.e_shstrndx as usize
+    };
+    anyhow::ensure!(
+        names < headers.len(),
+        "{name}: invalid PPC64 section string table"
+    );
+    for header in &headers {
+        if matches!(
+            header.sh_type,
+            SHT_RELA | SHT_SYMTAB | SHT_STRTAB | SHT_SYMTAB_SHNDX
+        ) {
+            let at = usize::try_from(header.sh_offset)?;
+            let size = usize::try_from(header.sh_size)?;
+            anyhow::ensure!(
+                at.checked_add(size).is_some_and(|end| end <= data.len()),
+                "{name}: PPC64 table outside the file"
+            );
+            if matches!(header.sh_type, SHT_RELA | SHT_SYMTAB) {
+                anyhow::ensure!(
+                    at.is_multiple_of(8) && size.is_multiple_of(24),
+                    "{name}: misaligned PPC64 table"
+                );
+            }
+            anyhow::ensure!(
+                (header.sh_link as usize) < headers.len(),
+                "{name}: invalid PPC64 table link"
+            );
+        }
+    }
+    let room = growth_bound(&headers, names, data);
+    let mut out = vec![
+        0;
+        data.len()
+            .checked_add(room)
+            .context("PPC64 normalization size overflow")?
+    ];
+    out[..data.len()].copy_from_slice(data);
+    let len = prepare(&mut out, data.len(), name)?;
+    out.truncate(len);
+    Ok(storage.retain(out).as_slice())
 }
 
 #[cfg(test)]
@@ -637,6 +742,6 @@ mod tests {
         out[48..52].copy_from_slice(&2u32.to_le_bytes());
         let before = out.clone();
         run(&mut out);
-        assert_eq!(out, before, "an ELFv2 object is not rewritten");
+        assert_eq!(out, before, "a non-PPC64 object is not rewritten");
     }
 }
