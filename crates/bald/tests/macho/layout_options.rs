@@ -93,6 +93,39 @@ _far:
     assert_eq!(arm64_branch_destination(&image, far + 4), main);
 }
 
+/// A 16-byte literal pool whose header claims byte alignment still lands
+/// 16-byte aligned, as ld64 aligns each literal naturally: the 128-bit load
+/// of it links and its target is aligned.
+#[test]
+fn under_aligned_literal16_sections_are_naturally_aligned() {
+    let Some(sdk) = link_sdk() else {
+        return;
+    };
+    let t = Md::new();
+    let object = t.cc(
+        "lit.s",
+        r#"
+.section __TEXT,__cstring,cstring_literals
+Ls1: .asciz "abc"
+.section __TEXT,__literal16,16byte_literals
+.p2align 0
+L16a: .quad 1, 2
+.text
+.globl _main
+.p2align 2
+_main:
+  adrp x0, L16a@PAGE
+  ldr q0, [x0, L16a@PAGEOFF]
+  mov w0, #0
+  ret
+"#,
+    );
+    let exe = t.link_to_ok("lit.out", &[&object], &sdk.libs());
+    let image = std::fs::read(&exe).unwrap();
+    let literals = section(&image, "__literal16").unwrap().address;
+    assert_eq!(literals % 16, 0, "__literal16 at {literals:#x}");
+}
+
 /// -dead_strip keeps a `live_support` atom that refers to something live,
 /// and through it what it refers to, as ld64 does; one that refers only to
 /// dead code goes.

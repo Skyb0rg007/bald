@@ -141,9 +141,12 @@ pub const SECTION_TYPE: u32 = 0x0000_00ff;
 pub const S_REGULAR: u32 = 0x0;
 pub const S_ZEROFILL: u32 = 0x1;
 pub const S_CSTRING_LITERALS: u32 = 0x2;
+pub const S_4BYTE_LITERALS: u32 = 0x3;
+pub const S_8BYTE_LITERALS: u32 = 0x4;
 pub const S_LITERAL_POINTERS: u32 = 0x5;
 pub const S_NON_LAZY_SYMBOL_POINTERS: u32 = 0x6;
 pub const S_SYMBOL_STUBS: u32 = 0x8;
+pub const S_16BYTE_LITERALS: u32 = 0xe;
 /// `__DATA,__mod_init_func`: pointers to static initializers.
 pub const S_MOD_INIT_FUNC_POINTERS: u32 = 0x9;
 pub const S_MOD_TERM_FUNC_POINTERS: u32 = 0xa;

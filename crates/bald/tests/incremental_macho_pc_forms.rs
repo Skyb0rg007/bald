@@ -137,3 +137,77 @@ fn exercise_sequence(arch: &str, capture: &str, introduce: bool) {
         assert!(link(false).contains("null-link:"));
     }
 }
+
+/// An x86-64 patch gives a newly referenced thread variable the image
+/// defines no `__thread_ptrs` cell, so its `movq _tv@TLVP(%rip)` must become
+/// a `leaq` of the descriptor, as ld64 relaxes it; a `movq` would load the
+/// descriptor's thunk pointer and call through its code bytes.
+#[test]
+fn x86_64_patched_tlv_loads_of_defined_variables_become_leaq() {
+    if !have_tools() {
+        eprintln!("skipping: LLVM Mach-O tools unavailable");
+        return;
+    }
+    let sdk = bald_test_support_macho::macho::Sdk::or_stand_in();
+    let t = Md::new();
+    let compile = |name, source: &str| t.cc_for("x86_64-apple-macos11", name, source);
+    compile(
+        "main.s",
+        ".text\n.globl _main\n_main: jmp _tpick\n.subsections_via_symbols\n",
+    );
+    let link = || {
+        let out = Command::new(bald_executable())
+            .args([
+                "--no-fork",
+                "--stats",
+                "--incremental",
+                "-arch",
+                "x86_64",
+                "-platform_version",
+                "macos",
+                "11",
+                "11",
+                "-o",
+            ])
+            .arg(t.path("out"))
+            .args([t.path("main.o"), t.path("pick.o")])
+            .args(sdk.libs())
+            .env("BALD_CACHE", t.path("cache"))
+            .output()
+            .unwrap();
+        assert_success(&out, "TLV link");
+        String::from_utf8(out.stderr).unwrap()
+    };
+    for variable in ["_ta", "_tb"] {
+        compile(
+            "pick.s",
+            &format!(
+                ".tbss _ta$tlv$init, 4, 2\n.tbss _tb$tlv$init, 4, 2\n\
+                 .section __DATA,__thread_vars,thread_local_variables\n\
+                 .globl _ta\n_ta: .quad __tlv_bootstrap\n.quad 0\n.quad _ta$tlv$init\n\
+                 .globl _tb\n_tb: .quad __tlv_bootstrap\n.quad 0\n.quad _tb$tlv$init\n\
+                 .text\n.globl _tpick\n_tpick: movq {variable}@TLVP(%rip), %rdi\n\
+                 callq *(%rdi)\n movl (%rax), %eax\n retq\n.subsections_via_symbols\n"
+            ),
+        );
+        let log = link();
+        let image = std::fs::read(t.path("out")).unwrap();
+        let symbols = symbol_table(&image);
+        let address = |name| symbols.iter().find(|s| s.name == name).unwrap().n_value;
+        let tpick = address("_tpick");
+        let code = read_at_vmaddr(&image, tpick, 7).unwrap();
+        let target = (tpick + 7).wrapping_add_signed(i64::from(i32::from_le_bytes(
+            code[3..7].try_into().unwrap(),
+        )));
+        // Through a `__thread_ptrs` cell, or the descriptor itself by `leaq`.
+        if code[1] == 0x8d {
+            assert_eq!(target, address(variable), "{log}");
+        } else {
+            assert_eq!(code[1], 0x8b, "{code:x?}");
+            assert_ne!(target, address(variable), "movq of the descriptor:\n{log}");
+        }
+        if variable == "_tb" {
+            assert!(log.contains("patch-link:"), "{log}");
+        }
+    }
+}

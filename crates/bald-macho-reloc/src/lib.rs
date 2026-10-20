@@ -565,6 +565,16 @@ pub fn apply_relocs_x86_64(
         {
             import_target = context.slot(oi, symbol_id, true);
         }
+        // A thread variable this image defines, with no __thread_ptrs slot
+        // (an incremental patch adds none), is addressed directly, as ld64
+        // relaxes it: `movq _tv@TLVP(%rip), %reg` becomes `leaq`.
+        if rtype == X86_64_RELOC_TLV && import_target.is_none() && import_name.is_none() {
+            match field.checked_sub(2).and_then(|opcode| out.get_mut(opcode)) {
+                Some(opcode) if *opcode == 0x8b => *opcode = 0x8d,
+                Some(opcode) if *opcode == 0x8d => {}
+                _ => bail!("{}: TLV reference is not a movq or leaq operand", obj.name),
+            }
+        }
 
         match rtype {
             X86_64_RELOC_UNSIGNED => {

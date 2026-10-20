@@ -420,7 +420,14 @@ fn parse_bytes_impl(name: String, data: &[u8]) -> Result<MachoObject<'_>> {
                         addr: sc.addr,
                         size: sc.size,
                         offset: sc.offset,
-                        align_pow2: sc.align,
+                        // ld64 aligns each 4/8/16-byte literal naturally
+                        // whatever the header says (`alignmentForAtom`).
+                        align_pow2: match sc.flags & SECTION_TYPE {
+                            bald_macho_types::S_4BYTE_LITERALS => sc.align.max(2),
+                            bald_macho_types::S_8BYTE_LITERALS => sc.align.max(3),
+                            bald_macho_types::S_16BYTE_LITERALS => sc.align.max(4),
+                            _ => sc.align,
+                        },
                         flags: sc.flags,
                         input_section: InputSectionId::from_u32(
                             u32::try_from(sections.len()).context("too many Mach-O sections")?,
