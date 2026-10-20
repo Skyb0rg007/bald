@@ -102,6 +102,7 @@ pub fn prepare_link_expanded<'link>(
                     needed: &needed.libraries,
                     extraction: bald_resolve_extract::Roots {
                         undefined: &lto_roots,
+                        forced: &args.elf.dynamic.undefined,
                         wrap: &args.elf.dynamic.wrap,
                         lto: bald_resolve_extract::LtoObjects::default(),
                         ld_lld: args.elf.linking.ld_lld,

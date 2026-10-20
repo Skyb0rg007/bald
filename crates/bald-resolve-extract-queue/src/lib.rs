@@ -30,6 +30,8 @@ pub struct QueueEntry<'table> {
     /// A hidden, internal or protected reference: only a regular input's
     /// definition settles it.
     pub local: bool,
+    /// An explicit -u reference, read before any inputs by LLD.
+    pub early: bool,
 }
 
 impl<'table> QueueEntry<'table> {
@@ -46,6 +48,7 @@ impl<'table> QueueEntry<'table> {
             after_provider: false,
             in_group: false,
             local: false,
+            early: false,
         }
     }
 
@@ -59,6 +62,7 @@ impl<'table> QueueEntry<'table> {
             after_provider: false,
             in_group: false,
             local: false,
+            early: false,
         }
     }
 

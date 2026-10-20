@@ -75,6 +75,18 @@ impl ScanOrder {
     /// Whether GNU ld has passed `provider`'s archive for good when it reads
     /// `referrer`, so that only lld would extract it for that reference.
     #[inline]
+    pub fn is_lld(&self) -> bool {
+        self.lld
+    }
+
+    pub fn common_backward(&self, provider: usize, referrer: usize) -> bool {
+        if self.lld {
+            provider < referrer
+        } else {
+            self.backward(provider, referrer)
+        }
+    }
+
     pub fn backward(&self, provider: usize, referrer: usize) -> bool {
         !self.lld && self.rank[provider] < self.rank[referrer]
     }

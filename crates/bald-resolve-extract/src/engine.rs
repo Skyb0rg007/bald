@@ -61,6 +61,7 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
     }
     let Roots {
         undefined,
+        forced,
         wrap,
         lto,
         ld_lld,
@@ -126,6 +127,7 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
         storage,
         files,
         undefined,
+        forced,
         rename: &rename,
         file_seeds: &file_seeds,
         shadows: &shadows,
@@ -146,7 +148,7 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
         topology.logical_per_core(),
         topology.performance_cores(),
     ) && !bald_pool_topology::linux_hybrid_host();
-    let mut chosen = initial_choice(ld_lld, compact);
+    let mut chosen = initial_choice(ld_lld, compact || !forced.is_empty());
     let selected = extract(&link, &lazy, live, &mut chosen, why.as_deref_mut())?;
     // lld extracts in its own order, whatever GNU ld's scan would: depth
     // first, as it reads the inputs. That differs from the breadth-first
@@ -221,6 +223,7 @@ struct Link<'a, 'link, 'table, T, R> {
     storage: &'link bald_input_storage::LinkStorage,
     files: &'a [T],
     undefined: &'a [String],
+    forced: &'a [String],
     rename: &'a R,
     file_seeds: &'a [FileSeed<'link, 'table>],
     shadows: &'a DsoShadows,
@@ -249,6 +252,7 @@ where
         storage,
         files,
         undefined,
+        forced,
         rename,
         file_seeds,
         shadows,
@@ -270,7 +274,13 @@ where
         live,
         order: Vec::new(),
     };
-    seed_command_line(storage, name_hash_keys, undefined, want_why, &mut worklist);
+    seed_command_line(
+        storage,
+        name_hash_keys,
+        (undefined, forced),
+        want_why,
+        &mut worklist,
+    );
     let command_line_seeds = worklist.queue.len();
     let mut scan = (*scan).clone();
     for (file, seed) in file_seeds.iter().enumerate() {
@@ -326,7 +336,9 @@ where
         &mut worklist.queue,
         &mut worklist.causes,
     );
-    drop_defined_command_line_seeds(&mut worklist, command_line_seeds, want_why);
+    if !chosen.lld_order {
+        drop_defined_command_line_seeds(&mut worklist, command_line_seeds, want_why);
+    }
     // The references read before these commons extract their own pick.
     if !chosen.in_order() {
         for common in &deferred_commons {
@@ -501,7 +513,7 @@ fn collect_lazy_metadata<'link, T: ExtractionInput<'link>>(
 fn seed_command_line<'link>(
     storage: &'link bald_input_storage::LinkStorage,
     name_hash_keys: &NameHashKeys,
-    undefined: &[String],
+    (undefined, forced): (&[String], &[String]),
     want_why: bool,
     worklist: &mut Worklist<'link, '_>,
 ) {
@@ -515,7 +527,9 @@ fn seed_command_line<'link>(
         ) else {
             continue;
         };
-        worklist.queue.push(QueueEntry::new(entry, false));
+        let mut queued = QueueEntry::new(entry, false);
+        queued.early = forced.iter().any(|forced| forced.as_bytes() == name);
+        worklist.queue.push(queued);
         if want_why {
             worklist.causes.push((name, WhyReferrer::CommandLine));
         }

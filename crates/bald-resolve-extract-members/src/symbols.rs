@@ -110,7 +110,7 @@ where
                     entries.push(QueueEntry {
                         member: upgrade.filter(|upgrade| {
                             let order = lazy.order();
-                            !order.backward(upgrade.index(), member)
+                            !order.common_backward(upgrade.index(), member)
                                 && !chosen.upgrade_blocked(order, entry, member, upgrade.index())
                         }),
                         ..QueueEntry::new(entry, true)

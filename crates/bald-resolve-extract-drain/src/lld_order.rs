@@ -46,15 +46,19 @@ where
     // When lld takes up a reference made when it read input `at`: then, if
     // it has read the member the reference extracts, or when it reads it.
     let when = |entry: &QueueEntry<'_>, at: usize| entry.target().max(at);
-    // -u and the entry symbol are looked up once every input is read.
+    // Entry and script roots follow inputs; explicit -u roots precede them.
     let end = live.len();
     // The references queued so far, by when lld takes them up (sorted once:
     // there are many), and deferred references in stable per-input queues.
     let mut read: Vec<(usize, usize)> = (queue.iter().enumerate().skip(*head))
         .map(|(position, entry)| {
-            let referrer = match causes.get(position) {
-                Some(&(_, WhyReferrer::File(file))) => file.index(),
-                _ => end,
+            let referrer = if entry.early {
+                0
+            } else {
+                match causes.get(position) {
+                    Some(&(_, WhyReferrer::File(file))) => file.index(),
+                    _ => end,
+                }
             };
             (when(entry, referrer), position)
         })

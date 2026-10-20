@@ -18,6 +18,8 @@ pub struct Selection {
 pub struct Roots<'a> {
     /// `-u` and the other command-line roots.
     pub undefined: &'a [String],
+    /// Explicit -u names, read before the inputs in LLD mode.
+    pub forced: &'a [String],
     pub wrap: &'a [String],
     pub lto: LtoObjects<'a>,
     /// The ld.lld driver: choose among several archives' providers of a

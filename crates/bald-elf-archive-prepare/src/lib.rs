@@ -270,6 +270,7 @@ fn prepare_population<'link, P: ArchivePopulation<'link>>(
             storage,
             resolve::Roots {
                 undefined: &roots,
+                forced: options.roots.undefined,
                 wrap: options.roots.wrap,
                 lto: options.roots.lto,
                 ld_lld: options.roots.ld_lld,

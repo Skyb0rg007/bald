@@ -232,7 +232,10 @@ fn settle_late_commons<'link, 'table, T: ExtractionInput<'link>>(
             };
             for &index in wanted.get(&meta.c).into_iter().flatten() {
                 let (file, common, _, common_name, upgrade) = &mut late[index];
-                if *common_name != name {
+                if *common_name != name
+                    || (lazy.order().is_lld() && member < *file)
+                    || meta.flags & GsymMeta::NON_DATA_DEFINITION != 0
+                {
                     continue;
                 }
                 let visit = rescan(member, (rank, until), (*file, *common));
@@ -622,7 +625,7 @@ fn collect_dso_definitions<'link, 'table>(
         // references; a reference read before either binds to it where GNU
         // ld's scan reaches it first. A library call LTO code generation
         // adds is read after every input and binds to either, as in lld.
-        if file_index < target.as_match().member.index() {
+        if !dso.as_needed && file_index < target.as_match().member.index() {
             seed.definitions.push(DefinitionSeed::shared(target));
         } else if !dso.as_needed {
             seed.shadows.push(target);
