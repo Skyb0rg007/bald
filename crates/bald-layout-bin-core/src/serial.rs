@@ -103,7 +103,10 @@ pub(super) fn bin<'link, const COMMON: bool>(
             let shdr = &obj.sections[shndx];
             let comdat_dropped = comdat_mask.is_some_and(|m| m[shndx]);
             // Every placement starts out DROPPED; only kept sections write one.
-            if name_irrelevant_type(shdr.sh_type) || comdat_dropped {
+            if name_irrelevant_type(shdr.sh_type)
+                || comdat_dropped
+                || !relocatable && bald_layout_bin_classify::empty_arm_exidx(obj, shndx)
+            {
                 continue;
             }
             // Legacy -gz=zlib-gnu sections decompress at parse; their output
