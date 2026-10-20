@@ -29,7 +29,13 @@ UV_VERSION=$(sed -n 's/^required-version = "==\([^"]*\)"$/\1/p' "$ROOT/uv.toml")
 }
 if [ "$(uv --no-config --version | awk '{print $2}')" != "$UV_VERSION" ]; then
     echo "==> updating uv to $UV_VERSION"
-    UV_NO_MODIFY_PATH=1 uv --no-config self update "$UV_VERSION"
+    # `self update` only works for uv from the standalone installer; a uv
+    # from pip or an image is replaced in place by the pinned installer.
+    if ! UV_NO_MODIFY_PATH=1 uv --no-config self update "$UV_VERSION"; then
+        curl -LsSf "https://astral.sh/uv/$UV_VERSION/install.sh" \
+            | env UV_NO_MODIFY_PATH=1 UV_INSTALL_DIR="$(dirname "$(command -v uv)")" sh
+    fi
+    hash -r
 fi
 uv --directory "$ROOT" python install
 
