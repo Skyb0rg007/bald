@@ -294,6 +294,23 @@ pub struct ScriptSecPlan {
 }
 
 impl ScriptSecPlan {
+    /// Partial output addresses retain native alignment even under SUBALIGN.
+    pub fn natural_alignment(&self, made: &[LinkerMade]) -> u64 {
+        self.items
+            .iter()
+            .map(|item| match item {
+                ScriptItem::Input { align, .. }
+                | ScriptItem::Commons { align, .. }
+                | ScriptItem::Merged { align, .. } => *align,
+                ScriptItem::Synthetic { name } => made
+                    .iter()
+                    .find(|input| input.name == *name)
+                    .map_or(1, |input| input.align),
+                _ => 1,
+            })
+            .max()
+            .unwrap_or(1)
+    }
     pub fn noload(&self) -> bool {
         self.input_policy & 1 != 0
     }
@@ -583,19 +600,10 @@ pub fn metadata_name(name: &[u8]) -> bool {
         )
 }
 
-/// Partial headers retain natural alignment, raising it for addressed inputs.
+/// SUBALIGN replaces input alignment in final and partial output headers.
 #[inline]
-pub fn header_align(natural: u64, subalign: Option<u64>, partial: bool, addressed: bool) -> u64 {
-    let forced = subalign.unwrap_or(natural).max(1);
-    if partial {
-        if addressed {
-            natural.max(forced).max(1)
-        } else {
-            natural.max(1)
-        }
-    } else {
-        forced
-    }
+pub fn header_align(natural: u64, subalign: Option<u64>) -> u64 {
+    subalign.unwrap_or(natural).max(1)
 }
 
 /// Attributes become allocated when script commands add actual storage.

@@ -521,7 +521,7 @@ pub fn apply_script_order(
         outsecs.secs[idx.index()].script_input_policy |= subalign
             .filter(|&align| align < 8)
             .map_or(0, |align| (align.trailing_zeros() as u8 + 1) << 6);
-        let mut sec_align = outsecs.secs[idx.index()].align;
+        let mut sec_align = subalign.map_or(outsecs.secs[idx.index()].align, |_| 1);
         // `: ALIGN(n)` raises the output section's own alignment. The
         // `.name ALIGN(n) :` spelling only rounds the address, as in ld,
         // unless an INSERT script's ordinary layout has nothing else to go by.
@@ -584,12 +584,7 @@ pub fn apply_script_order(
                     let run = &contribs[spec_range(spec.rank)];
                     kept_inputs |= spec.keep && !run.is_empty();
                     for c in run {
-                        sec_align = sec_align.max(header_align(
-                            c.align,
-                            subalign,
-                            relocatable,
-                            os.addr.is_some(),
-                        ));
+                        sec_align = sec_align.max(header_align(c.align, subalign));
                         items.push(ScriptItem::Input {
                             section: c.section,
                             align: c.align,
@@ -676,10 +671,6 @@ pub fn apply_script_order(
     // Unnamed contributions go at the end using their own bucket's range.
     for plan in &mut plans {
         let osec_i = plan.out_sec;
-        let addressed = relocatable
-            && plan.subalign.is_some()
-            && bald_layout_script_types::output_description(sc, &outsecs.secs[osec_i.index()])
-                .is_some_and(|output| output.addr.is_some());
         let begin = plan.items.len();
         for c in &contribs[orphan_range(osec_i)] {
             plan.items.push(ScriptItem::Input {
@@ -688,9 +679,7 @@ pub fn apply_script_order(
                 advance: c.advance,
             });
             let osec = &mut outsecs.secs[osec_i.index()];
-            osec.align =
-                osec.align
-                    .max(header_align(c.align, plan.subalign, relocatable, addressed));
+            osec.align = osec.align.max(header_align(c.align, plan.subalign));
         }
         plan.order_groups
             .push(ScriptOrderGroup::Unsorted(begin..plan.items.len()));
@@ -926,18 +915,11 @@ pub fn apply_backend_inputs(
             && let Some(input) = linker_made.iter().find(|m| m.name == *name)
         {
             let host = &mut outsecs[plan.out_sec.index()];
-            let addressed = relocatable
-                && plan.subalign.is_some()
-                && bald_layout_script_types::output_description(sc, host)
-                    .is_some_and(|output| output.addr.is_some());
             host.align = host.align.max(if input.size == 0 {
                 input.align
             } else {
-                header_align(input.align, plan.subalign, relocatable, addressed)
+                header_align(input.align, plan.subalign)
             });
-            if input.size != 0 && input.name.starts_with(b".note") {
-                host.align = host.align.max(input.align);
-            }
             host.flags |= input.flags;
             if input.size != 0
                 && input.flags & bald_elf_types::SHF_MERGE == 0

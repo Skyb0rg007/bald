@@ -5469,7 +5469,10 @@ fn empty_backend_headers_cursors_and_boundary_owners_match_gnu() {
                         {
                             let output = t.path("backend-empty.out");
                             let mut command = std::process::Command::new(linker);
-                            command.args(args);
+                            // Hash defaults differ: GNU on this host emits only GNU hash,
+                            // while Bald emits both. Match dynamic-table sizes before
+                            // comparing padding to the empty backend's aligned address.
+                            command.args(args).arg("--hash-style=both");
                             if elf32 {
                                 command.args(["-m", "elf_i386"]);
                             }

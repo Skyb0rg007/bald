@@ -150,18 +150,21 @@ pub fn positions(
     if orphans.peek().is_none() {
         return vec![None; outsecs.len()];
     }
-    // Rebuilt inputs supply a type during orphan placement, even when a
-    // leading data command later gives their host a PROGBITS header.
+    // Property-note hosts retain NOTE type even after leading script data.
+    // Build-id hosts acquire their input type only after orphan placement.
     let metadata_types: Vec<_> = outsecs
         .iter()
-        .filter(|input| input.backend_metadata != 0 && input.size != 0 && input.name.starts_with(b".note"))
+        .filter(|input| input.backend_metadata != 0 && input.size != 0 && input.name.as_ref() == b".note.gnu.property")
         .filter_map(|input| {
+            if let Some(command) = input.script_index() {
+                return Some((command, input.backend_type()));
+            }
             let bald_script_sections::Place::Into { rank, .. } =
                 sc.claim_linker_made(&input.name)?
             else { return None; };
             commands.iter().enumerate().find_map(|(index, command)| {
                 matches!(command, Command::Output(output) if output.body.iter().any(|item| matches!(item, SecCommand::Input(spec) if spec.rank == rank)))
-                    .then_some((index, input.sh_type))
+                    .then_some((index, input.backend_type()))
             })
         })
         .collect();
@@ -194,12 +197,12 @@ pub fn positions(
             return Some(unplaced);
         };
         let o = &outsecs[oi];
-        if let Some(sh_type) = o.script_input_type().or_else(|| {
-            metadata_types
-                .iter()
-                .find(|(index, _)| command == *index)
-                .map(|(_, kind)| *kind)
-        }) {
+        if let Some(sh_type) = metadata_types
+            .iter()
+            .find(|(index, _)| *index == command)
+            .map(|(_, sh_type)| *sh_type)
+            .or_else(|| o.script_input_type())
+        {
             return Some(Statement {
                 flags: flags_of(o),
                 sh_type: Some(sh_type),
@@ -242,7 +245,22 @@ pub fn positions(
     }
     for (oi, o) in orphans {
         let flags = flags_of(o);
-        let class = Class::of(o, flags);
+        let mut class = Class::of(o, flags);
+        if class == Class::Interp {
+            let exists = |name: &[u8]| {
+                list.iter().any(|entry| match *entry {
+                Entry::Command(index) => matches!(&commands[index], Command::Output(output) if output.name.as_bytes() == name),
+                Entry::Orphan(index) => outsecs[index].name.as_ref() == name,
+            })
+            };
+            class = if exists(b".interp") {
+                Class::Interp
+            } else if exists(b".rodata") {
+                Class::Rodata
+            } else {
+                Class::Text
+            };
+        }
         let ci = CLASSES.iter().position(|c| *c == class).unwrap_or(0);
         let entry = Entry::Orphan(oi);
         let mut after = class_last[ci].or(class_anchor[ci]).or_else(|| {

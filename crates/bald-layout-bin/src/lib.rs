@@ -378,8 +378,7 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
             }
             outsecs.secs[bss.index()].align = outsecs.secs[bss.index()]
                 .align
-                .max(align)
-                .max(plan.subalign.filter(|_| !relocatable).unwrap_or(1));
+                .max(plan.subalign.unwrap_or(align));
             // Script ordering reserved the first matching COMMON command's
             // position before allocation knew the block's size and alignment.
             if let Some(item) = plan
