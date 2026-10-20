@@ -1167,6 +1167,26 @@ fn elf_mllvm_aliases_preserve_plugin_option_order() {
 }
 
 #[test]
+fn gcc_plugin_options_accept_both_dash_spellings_in_order() {
+    let args = ok(&[
+        "-plugin-opt=/usr/libexec/gcc/lto-wrapper",
+        "--plugin-opt=-inline-threshold=10",
+        "-plugin-opt=-inline-threshold=20",
+        "--plugin-opt=O1",
+        "input.o",
+    ]);
+    assert_eq!(
+        args.elf.linking.plugin_opts,
+        [
+            "/usr/libexec/gcc/lto-wrapper",
+            "-inline-threshold=10",
+            "-inline-threshold=20",
+            "O1",
+        ]
+    );
+}
+
+#[test]
 fn layout_control_options_parse_in_every_spelling() {
     use bald_layout_control::{OrderToken, SectionGroup, SeparateCode};
     let control = |args: &[&str]| ok(args).elf.layout.control;
