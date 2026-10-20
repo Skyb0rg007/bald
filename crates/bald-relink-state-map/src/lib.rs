@@ -1,7 +1,7 @@
 //! An immutable initial directory plus a persistent sparse overlay.
 //! The main cache commits the current root. Missing publication cannot make an
 //! old row look current, even after an input reverts to earlier bytes.
-use bald_cache_codec::{Cursor, write_blob, write_usize};
+use bald_cache_codec::{Cursor, write_usize};
 use bald_relink_reuse::{Key, Session};
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -58,22 +58,27 @@ pub fn initial(session: &Session, mut items: Vec<(u128, Vec<u8>)>) -> Option<Id>
     flat(session, items, total)
 }
 fn flat(session: &Session, items: Vec<(u128, Vec<u8>)>, total: usize) -> Option<Id> {
-    let mut rows = Vec::with_capacity(items.len().checked_mul(32)?);
-    let mut data = Vec::with_capacity(total);
-    for (key, value) in items {
+    let rows = items.len().checked_mul(32)?;
+    let mut bytes = Vec::with_capacity(17usize.checked_add(rows)?.checked_add(total)?);
+    bytes.push(1);
+    write_usize(&mut bytes, rows);
+    let mut offset = 0usize;
+    for (key, value) in &items {
         if value.is_empty() {
             return None;
         }
-        rows.extend_from_slice(&key.to_le_bytes());
-        for n in [data.len(), value.len()] {
-            write_usize(&mut rows, n);
-        }
-        data.extend_from_slice(&value);
+        bytes.extend_from_slice(&key.to_le_bytes());
+        write_usize(&mut bytes, offset);
+        write_usize(&mut bytes, value.len());
+        offset = offset.checked_add(value.len())?;
     }
-    let mut bytes = Vec::with_capacity(17 + rows.len() + data.len());
-    bytes.push(1);
-    write_blob(&mut bytes, &rows);
-    write_blob(&mut bytes, &data);
+    if offset != total {
+        return None;
+    }
+    write_usize(&mut bytes, total);
+    for (_, value) in items {
+        bytes.extend_from_slice(&value);
+    }
     let key = id(&bytes);
     session.record_owned(key, bytes);
     Some(key)

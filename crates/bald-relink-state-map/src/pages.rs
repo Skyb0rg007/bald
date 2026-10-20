@@ -23,12 +23,12 @@ pub(crate) fn initial(session: &Session, items: Vec<(u128, Vec<u8>)>) -> Option<
     let mut entries = Vec::new();
     let mut pending = Vec::new();
     let mut size = 17usize;
-    let flush = |pending: &mut Vec<(u128, Vec<u8>)>, entries: &mut Vec<Entry>| {
+    let flush = |pending: &mut Vec<(u128, Vec<u8>)>, entries: &mut Vec<Entry>, size: usize| {
         let first = pending.first()?.0;
         let last = pending.last()?.0;
-        let total = pending
-            .iter()
-            .try_fold(0usize, |n, (_, v)| n.checked_add(v.len()))?;
+        let total = size
+            .checked_sub(17)?
+            .checked_sub(pending.len().checked_mul(32)?)?;
         let child = flat(session, std::mem::take(pending), total)?;
         entries.push((first, last, child));
         Some(())
@@ -36,14 +36,14 @@ pub(crate) fn initial(session: &Session, items: Vec<(u128, Vec<u8>)>) -> Option<
     for (key, value) in items {
         let added = value.len().checked_add(32)?;
         if !pending.is_empty() && size.checked_add(added)? > SIZE {
-            flush(&mut pending, &mut entries)?;
+            flush(&mut pending, &mut entries, size)?;
             size = 17;
         }
         size = size.checked_add(added)?;
         pending.push((key, value));
     }
     if !pending.is_empty() {
-        flush(&mut pending, &mut entries)?;
+        flush(&mut pending, &mut entries, size)?;
     }
     // An index also bounds absence queries around a single oversized value.
     while entries.len() > FANOUT {

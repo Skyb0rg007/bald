@@ -143,3 +143,16 @@ fn nested_indexes_preserve_extreme_keys_and_overlay_ranges() {
         .collect();
     assert_eq!(actual, [(19, vec![8]), (u128::MAX - 1, vec![3])]);
 }
+
+#[test]
+fn compact_directory_wire_identity_is_unchanged() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = session(dir.path());
+    let wire = [
+        1, 64, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 10, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0,
+        0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0, 7, 8, 4,
+    ];
+    let root = initial(&s, vec![(10, vec![4]), (3, vec![7, 8])]).unwrap();
+    assert_eq!(root, id(&wire));
+}
