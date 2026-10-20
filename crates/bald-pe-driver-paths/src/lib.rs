@@ -147,6 +147,8 @@ pub struct DefaultLibraryCache {
     loaded: FxHashSet<String>,
     loaded_names: FxHashSet<Vec<u8>>,
     resolved: FxHashMap<Vec<u8>, ResolvedLibrary>,
+    /// Whether a command-line `/DEFAULTLIB` has been loaded.
+    command_line_read: bool,
 }
 impl DefaultLibraryCache {
     pub fn with_overlay(overlay: Option<bald_vfs_overlay::Overlay>) -> Self {
@@ -193,7 +195,14 @@ pub fn next_pe_default_library(
 ) -> Result<Option<(PathBuf, String)>> {
     let mut visited_names: FxHashSet<Vec<u8>> = Default::default();
     let mut suppressed: FxHashSet<String> = Default::default();
-    for object in objects {
+    // lld-link reads the command line's `/DEFAULTLIB`s only after the inputs
+    // and the libraries their directives name, so a library an object asks
+    // for defines a name first. Once it has read them, all of them precede a
+    // library a later directive names.
+    let mut command_line: Vec<&[u8]> = Vec::new();
+    let mut from_objects = None;
+    'objects: for object in objects {
+        let deferred = object.name == COMMAND_LINE;
         for (option, value) in object.directives() {
             if option.eq_ignore_ascii_case(b"nodefaultlib")
                 || option.eq_ignore_ascii_case(b"disallowlib")
@@ -218,37 +227,90 @@ pub fn next_pe_default_library(
             let Some(name) = value.filter(|name| !name.is_empty()) else {
                 continue;
             };
-            let folded = name.iter().map(u8::to_ascii_lowercase).collect::<Vec<_>>();
-            if suppress_all || !visited_names.insert(folded) {
+            if deferred {
+                command_line.push(name);
                 continue;
             }
-            // A bare /DEFAULTLIB names an already supplied archive by its
-            // filename, even when that archive lives outside every /LIBPATH.
-            // Keep explicit path requests distinct.
-            if !name.contains(&b'/') && !name.contains(&b'\\') {
-                let mut filename = name.to_ascii_lowercase();
-                if !filename.contains(&b'.') {
-                    filename.extend_from_slice(b".lib");
-                }
-                if cache.loaded_names.contains(&filename) {
-                    continue;
-                }
+            let request = Request {
+                name,
+                source: &object.name,
+                suppress_all,
+                suppressed: &suppressed,
+            };
+            if let Some(found) = request.select(cache, &mut visited_names, dirs, recorder)? {
+                from_objects = Some(found);
+                break 'objects;
             }
-            let library = cache.resolve(name, dirs, recorder)?.clone();
-            if suppressed.contains(&library.key) || cache.loaded.contains(&library.key) {
-                continue;
-            }
-            // Resolution already tested the selected file. Retain that result
-            // instead of issuing a duplicate stat after every cache lookup.
-            if !library.found {
-                bail!(
-                    "{}: cannot find default library `{}`",
-                    object.name,
-                    String::from_utf8_lossy(name)
-                );
-            }
-            return Ok(Some((library.path, object.name.clone())));
         }
     }
-    Ok(None)
+    if from_objects.is_none() || cache.command_line_read {
+        for name in command_line {
+            let request = Request {
+                name,
+                source: COMMAND_LINE,
+                suppress_all,
+                suppressed: &suppressed,
+            };
+            if let Some(found) = request.select(cache, &mut visited_names, dirs, recorder)? {
+                cache.command_line_read = true;
+                return Ok(Some(found));
+            }
+        }
+    }
+    Ok(from_objects)
+}
+
+/// The name the driver gives the object holding command-line directives.
+const COMMAND_LINE: &str = "<command line>";
+
+/// One `/DEFAULTLIB` request, as [`next_pe_default_library`] meets it.
+struct Request<'r> {
+    name: &'r [u8],
+    source: &'r str,
+    suppress_all: bool,
+    suppressed: &'r FxHashSet<String>,
+}
+
+impl Request<'_> {
+    /// The library this request loads, unless it names one already
+    /// requested, loaded or suppressed.
+    fn select(
+        &self,
+        cache: &mut DefaultLibraryCache,
+        visited_names: &mut FxHashSet<Vec<u8>>,
+        dirs: &[PathBuf],
+        recorder: bald_input_cache_state::CacheRecorder<'_>,
+    ) -> Result<Option<(PathBuf, String)>> {
+        let name = self.name;
+        let folded = name.iter().map(u8::to_ascii_lowercase).collect::<Vec<_>>();
+        if self.suppress_all || !visited_names.insert(folded) {
+            return Ok(None);
+        }
+        // A bare /DEFAULTLIB names an already supplied archive by its
+        // filename, even when that archive lives outside every /LIBPATH.
+        // Keep explicit path requests distinct.
+        if !name.contains(&b'/') && !name.contains(&b'\\') {
+            let mut filename = name.to_ascii_lowercase();
+            if !filename.contains(&b'.') {
+                filename.extend_from_slice(b".lib");
+            }
+            if cache.loaded_names.contains(&filename) {
+                return Ok(None);
+            }
+        }
+        let library = cache.resolve(name, dirs, recorder)?.clone();
+        if self.suppressed.contains(&library.key) || cache.loaded.contains(&library.key) {
+            return Ok(None);
+        }
+        // Resolution already tested the selected file. Retain that result
+        // instead of issuing a duplicate stat after every cache lookup.
+        if !library.found {
+            bail!(
+                "{}: cannot find default library `{}`",
+                self.source,
+                String::from_utf8_lossy(name)
+            );
+        }
+        Ok(Some((library.path, self.source.to_owned())))
+    }
 }
