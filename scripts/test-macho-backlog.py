@@ -325,7 +325,7 @@ class Backlog(unittest.TestCase):
             command = self.tool('llvm-objdump', '--macho', '--private-headers', self.root / f'image-{self.serial}.dylib')
             self.assertIn('LC_ROUTINES_64', command)
 
-    def test_legacy_init_precedes_aligned_source_pointers(self):
+    def test_init_command_precedes_aligned_source_pointers(self):
         for arch in ('arm64', 'x86_64'):
             obj = self.assemble(arch, '.text\n.globl _first, _second, _third\n_first: ret\n_second: ret\n_third: ret\n'
                                 '.section __DATA_CONST,__aaa,mod_init_funcs\n.p2align 5\n.globl _aligned\n_aligned: .quad _second\n'
@@ -334,25 +334,22 @@ class Backlog(unittest.TestCase):
                 for extra in ([], ['-no_fixup_chains']):
                     with self.subTest(arch=arch, version=version, extra=extra):
                         image, _ = self.link(arch, [obj], ['-init', '_first', *extra], version=version)
-                        # Legacy -init uses dyld's first initializer command.
-                        # Newer chained images retain the offset form.
+                        self.assertNotIn(('__TEXT', '__init_offsets'), image.sections)
+                        self.assertEqual(struct.unpack_from('<Q', image.commands[0x1a], 8)[0], image.symbols['_first'])
+                        sections = [(key, value) for key, value in image.sections.items() if value[3] & 0xff == 9]
+                        sections.sort(key=lambda item: item[1][0])
+                        pointers = [image.read(start + offset) for _, (start, size, _, _) in sections for offset in range(0, size, 8)]
                         classic = 0x80000022 in image.commands
+                        if not classic:
+                            pointers = [value & ((1 << 36) - 1) for value in pointers]
+                        self.assertEqual(pointers, [image.symbols['_second'], image.symbols['_third']])
+                        self.assertEqual(image.symbols['_aligned'] % 32, 0)
+                        path = self.root / f'image-{self.serial}.dylib'
+                        decoded = self.tool('llvm-objdump', '--macho', '--private-headers', path)
+                        self.assertIn('LC_ROUTINES_64', decoded)
                         if classic:
-                            self.assertNotIn(('__TEXT', '__init_offsets'), image.sections)
-                            sections = [(key, value) for key, value in image.sections.items() if value[3] & 0xff == 9]
-                            sections.sort(key=lambda item: item[1][0])
-                            self.assertEqual(struct.unpack_from('<Q', image.commands[0x1a], 8)[0], image.symbols['_first'])
-                            address = sections[0][1][0]
-                            pointers = [image.read(start + offset) for _, (start, size, _, _) in sections for offset in range(0, size, 8)]
-                            self.assertEqual(pointers, [image.symbols['_second'], image.symbols['_third']])
-                            self.assertEqual(image.symbols['_aligned'] % 32, 0)
-                            # LLVM independently decodes the actual rebase stream.
-                            path = self.root / f'image-{self.serial}.dylib'
                             rebases = self.tool('llvm-objdump', '--macho', '--rebase', path)
-                            self.assertIn(f'0x{address:08X}', rebases)
-                        else:
-                            address, _, _, _ = image.sections['__TEXT', '__init_offsets']
-                            self.assertEqual(image.read(address, '<I'), image.symbols['_first'])
+                            self.assertIn(f'0x{sections[0][1][0]:08X}', rebases)
 
     def test_large_arm64_section_reaches_thunks_in_both_directions(self):
         obj = self.assemble('arm64', '.text\n.globl _near\n_near: bl _far\nret\n'

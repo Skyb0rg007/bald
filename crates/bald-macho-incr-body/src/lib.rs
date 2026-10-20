@@ -7,7 +7,6 @@ use bald_macho_incr_place::place::Mini;
 use bald_macho_incr_state::StateView;
 use bald_macho_incr_tables::relocate::{Fixup, Relocated};
 use rustc_hash::FxHashMap;
-use std::fs::File;
 
 /// Return old synthetic fixup locations that the new fixups replace. Source
 /// consumers have already joined the patch's dependency closure.
@@ -15,7 +14,6 @@ pub fn repair(
     mini: &Mini,
     state: &StateView<'_>,
     image: &OutputImage,
-    file: &File,
     relocated: &mut Relocated,
     entry: Option<&str>,
     init: Option<&str>,
@@ -119,29 +117,8 @@ pub fn repair(
         }
         at += size;
     }
-    // Source initializer references join the dependency closure like other
-    // relocations; this one has no source object to pull.
-    if let Some((old, target)) = moved_init.filter(|_| !has_init_routine) {
-        let section = image
-            .sections
-            .iter()
-            .rev()
-            .find(|section| {
-                section.sectname == "__init_offsets"
-                    && section.flags & bald_macho_types::SECTION_TYPE
-                        == bald_macho_types::S_INIT_FUNC_OFFSETS
-            })
-            .ok_or("the image has no synthetic initializer")?;
-        let at = u64::from(section.offset);
-        let bytes =
-            OutputImage::read_at(file, at, 4).ok_or("cannot read the initializer offset")?;
-        if u64::from(read_u32_le(&bytes, 0).ok_or("bad initializer offset")?) + image.base() != old
-        {
-            return Err("initializer metadata does not name the recorded initializer".into());
-        }
-        let offset =
-            u32::try_from(target - image.base()).map_err(|_| "initializer offset exceeds u32")?;
-        relocated.writes.push((at, offset.to_le_bytes().to_vec()));
+    if moved_init.is_some() && !has_init_routine {
+        return Err("the image has no initializer command".into());
     }
     Ok(replaced)
 }

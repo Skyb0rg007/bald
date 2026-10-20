@@ -1,6 +1,5 @@
 use anyhow::Result;
 use anyhow::{Context, bail};
-use bald_binary_write::write_u32_le as write32;
 use bald_macho_core::{Arch, Def, Imports, OutSec, write_objc_stub, write_stub};
 use bald_macho_input::MachoObject;
 use bald_macho_link_synthetics::common::Symbol as CommonSymbol;
@@ -25,7 +24,6 @@ pub struct ImageRequest<'a> {
 pub struct ImageOptions<'a> {
     pub arch: Arch,
     pub page: u64,
-    pub base: u64,
     pub init: Option<&'a str>,
     pub demangle: bool,
     pub sectcreate: &'a [(String, String, Vec<u8>)],
@@ -107,7 +105,6 @@ pub fn build(request: ImageRequest<'_>) -> Result<BuiltImage> {
             ImageOptions {
                 arch,
                 page,
-                base,
                 init,
                 demangle,
                 sectcreate,
@@ -164,7 +161,7 @@ pub fn build(request: ImageRequest<'_>) -> Result<BuiltImage> {
         objects,
         out_secs: &out_secs,
     };
-    let init_routine = write_init(&mut output, init, synthetic.init, base, demangle, &linked)?;
+    let init_routine = init_address(init, demangle, &linked)?;
     write_stubs(
         &mut output,
         arch,
@@ -251,11 +248,8 @@ fn copy_sections(output: &mut [u8], objects: &[MachoObject], out_secs: &[OutSec]
         });
 }
 
-fn write_init(
-    output: &mut [u8],
+fn init_address(
     init_name: Option<&str>,
-    section: Option<OutputSectionId>,
-    base: u64,
     demangle: bool,
     linked: &LinkView<'_>,
 ) -> Result<Option<u64>> {
@@ -288,13 +282,9 @@ fn write_init(
             diagnostic_symbol(name.as_bytes(), demangle)
         );
     };
-    let Some(section) = section else {
-        return Ok(Some(address));
-    };
-    let section = &linked.out_secs[section.index()];
-    let offset = u32::try_from(address - base).context("initializer offset exceeds u32")?;
-    write32(output, section.offset as usize, offset);
-    Ok(None)
+    // LC_ROUTINES_64 runs first with both classic and chained fixups. An
+    // offset section would run after source pointer-array initializers.
+    Ok(Some(address))
 }
 
 fn write_stubs(
