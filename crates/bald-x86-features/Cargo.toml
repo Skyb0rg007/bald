@@ -1,5 +1,6 @@
 [package]
 name = "bald-x86-features"
+description.workspace = true
 version.workspace = true
 edition.workspace = true
 

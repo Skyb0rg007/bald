@@ -1,5 +1,6 @@
 [package]
 name = "bald-eh-frame-read"
+description = "Checked, zero-copy framing of .eh_frame records."
 version.workspace = true
 edition.workspace = true
 

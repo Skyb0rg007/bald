@@ -1,5 +1,6 @@
 [package]
 name = "bald-output-clone"
+description.workspace = true
 version.workspace = true
 edition.workspace = true
 

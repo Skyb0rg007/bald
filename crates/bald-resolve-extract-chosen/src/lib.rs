@@ -29,12 +29,12 @@ enum Claim {
 /// The provider chosen for each name more than one archive provides, by
 /// table entry, and how; kept across the drain's rounds.
 #[derive(Default)]
-pub struct Chosen {
+pub struct Chosen<'link> {
     /// The owner will discard a conflicted speculative selection and replay
     /// it in order. Other drain callers still receive a complete selection.
     pub restart_on_conflict: bool,
     pub map_walk: map_walk::MapWalk,
-    pub group_passes: bald_resolve_group_passes::GroupPasses,
+    pub group_passes: bald_resolve_group_passes::GroupPasses<'link>,
     weak_definers: FxHashMap<usize, usize>,
     weak_pairs: Vec<(usize, usize)>,
     weak_order: FxHashSet<usize>,
@@ -171,7 +171,7 @@ impl FirstSweep {
     }
 }
 
-impl Chosen {
+impl Chosen<'_> {
     /// Drain in GNU ld's scan order, so that the first reference to choose
     /// a provider is the one its scan meets first.
     pub fn in_scan_order(lazy: &LazyTable, inputs: usize) -> Self {

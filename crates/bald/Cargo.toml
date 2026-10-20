@@ -1,5 +1,6 @@
 [package]
 name = "bald"
+description = "A linker for ELF, Mach-O, PE/COFF and WebAssembly, with an embeddable API."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

@@ -4,28 +4,34 @@ use bald_resolve_extract_types::{ExtractionInput, ExtractionView};
 use bald_resolve_lazy_table::EntryRef;
 use bald_resolve_scan_order::{ScanOrder, Visit};
 use rustc_hash::FxHashSet;
+use std::borrow::Cow;
 
 #[derive(Default)]
-pub struct GroupPasses {
-    seen: FxHashSet<Vec<u8>>,
-    eager: Vec<(Visit, Vec<u8>, u8)>,
-    defined: FxHashSet<Vec<u8>>,
+pub struct GroupPasses<'link> {
+    seen: FxHashSet<Cow<'link, [u8]>>,
+    eager: Vec<(Visit, Cow<'link, [u8]>, u8)>,
+    defined: FxHashSet<Cow<'link, [u8]>>,
     read: usize,
     changed: FxHashSet<(u32, u32)>,
 }
 
-impl GroupPasses {
-    pub fn seed<'link, T: ExtractionInput<'link>>(
+impl<'link> GroupPasses<'link> {
+    pub fn seed<T: ExtractionInput<'link>>(
         &mut self,
         files: &[T],
         order: &ScanOrder,
         roots: &[String],
     ) {
-        self.seen
-            .extend(roots.iter().map(|root| root.as_bytes().to_vec()));
+        self.seen.extend(
+            roots
+                .iter()
+                .map(|root| Cow::Owned(root.as_bytes().to_vec())),
+        );
         for (index, file) in files.iter().enumerate() {
-            let mut add =
-                |name: &[u8], kind| self.eager.push((order.read(index), name.to_vec(), kind));
+            let mut add = |name: &'link [u8], kind| {
+                self.eager
+                    .push((order.read(index), Cow::Borrowed(name), kind))
+            };
             match file.extraction_view() {
                 ExtractionView::Object(object) => {
                     for symbol in &object.symbols[object.first_global..] {
@@ -72,7 +78,9 @@ impl GroupPasses {
             }
             if *kind == 2 {
                 self.defined.insert(std::mem::take(name));
-            } else if !self.defined.contains(name) && self.seen.insert(std::mem::take(name)) {
+            } else if !self.defined.contains(name.as_ref())
+                && self.seen.insert(std::mem::take(name))
+            {
                 self.changed.insert(at.group_pass());
             }
             self.read += 1;
@@ -84,7 +92,7 @@ impl GroupPasses {
     pub fn extracted(
         &mut self,
         visit: Visit,
-        symbols: &[LazySym<'_>],
+        symbols: &[LazySym<'link>],
         entries: &[Option<EntryRef<'_>>],
     ) {
         for (symbol, entry) in symbols.iter().zip(entries) {
@@ -105,13 +113,9 @@ impl GroupPasses {
     }
 }
 
-// Most member references and COMDAT definitions repeat names already seen.
-// Check the borrowed spelling before allocating its retained copy.
-fn insert_new_name(set: &mut FxHashSet<Vec<u8>>, name: &[u8]) -> bool {
-    if set.contains(name) {
-        return false;
-    }
-    set.insert(name.to_vec())
+// Input spellings remain immutable and mapped for the extraction's lifetime.
+fn insert_new_name<'link>(set: &mut FxHashSet<Cow<'link, [u8]>>, name: &'link [u8]) -> bool {
+    set.insert(Cow::Borrowed(name))
 }
 
 #[cfg(test)]
@@ -119,9 +123,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn read_eager_names_transfer_their_allocation() {
-        let definition = b"definition".to_vec();
-        let reference = b"reference".to_vec();
+    fn eager_events_keep_borrowed_input_spellings() {
+        let definition = Cow::Borrowed(b"definition".as_slice());
+        let reference = Cow::Borrowed(b"reference".as_slice());
         let pointers = [definition.as_ptr(), reference.as_ptr()];
         let mut passes = GroupPasses {
             eager: vec![
@@ -163,6 +167,13 @@ mod tests {
         assert_eq!(passes.seen.len(), 1);
         assert_eq!(passes.defined.len(), 1);
         assert_eq!(passes.changed.len(), 1);
+        assert!(
+            passes
+                .defined
+                .iter()
+                .chain(&passes.seen)
+                .all(|name| matches!(name, Cow::Borrowed(_)))
+        );
         assert!(!insert_new_name(&mut passes.seen, b"need"));
         assert!(insert_new_name(&mut passes.seen, b"different"));
     }

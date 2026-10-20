@@ -1,5 +1,6 @@
 [package]
 name = "bald-macho-replan-key"
+description.workspace = true
 version.workspace = true
 edition.workspace = true
 [dependencies]

@@ -1,5 +1,6 @@
 [package]
 name = "bald-merge-radix"
+description.workspace = true
 version.workspace = true
 edition.workspace = true
 

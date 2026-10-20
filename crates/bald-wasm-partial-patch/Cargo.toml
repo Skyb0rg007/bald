@@ -1,5 +1,6 @@
 [package]
 name = "bald-wasm-partial-patch"
+description.workspace = true
 version.workspace = true
 edition.workspace = true
 

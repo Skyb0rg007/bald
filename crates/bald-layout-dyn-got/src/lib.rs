@@ -1,7 +1,9 @@
 //! The GOT and the IFUNC sections (`.iplt`, `.igot`, `.rela.iplt`), and
 //! where a target's loader wants its `IRELATIVE` records.
 
-use bald_elf_types::{Arch, SHF_ALLOC, SHF_EXECINSTR, SHF_WRITE, SHT_PROGBITS, SHT_REL, SHT_RELA};
+use bald_elf_types::{
+    Arch, SHF_ALLOC, SHF_EXECINSTR, SHF_WRITE, SHT_NOBITS, SHT_PROGBITS, SHT_REL, SHT_RELA,
+};
 use bald_layout_merge_types::OutputSectionId;
 use bald_layout_script_types::OutSecs;
 use bald_layout_types::{GotTable, IPLT_ENTRY_SIZE, IfuncSections, IpltTable};
@@ -128,6 +130,11 @@ pub fn configure_got_section(
     let index = outsecs.get_sec(b".got", flags, SHT_PROGBITS);
     let section = &mut outsecs.secs[index.index()];
     section.flags |= flags;
+    // A script's `.got` that `*.got` made the COMMON home is NOBITS; the
+    // GOT's slots are file contents.
+    if section.sh_type == SHT_NOBITS {
+        section.sh_type = SHT_PROGBITS;
+    }
     let payload_alignment = 8;
     section.size = got.size;
     section.set_generated_alignment(payload_alignment);

@@ -1,5 +1,6 @@
 [package]
 name = "bald-relink-artifact"
+description.workspace = true
 version.workspace = true
 edition.workspace = true
 

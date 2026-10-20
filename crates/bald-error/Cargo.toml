@@ -1,5 +1,6 @@
 [package]
 name = "bald-error"
+description = "Structured errors returned by Bald's public linker APIs."
 version.workspace = true
 edition.workspace = true
 

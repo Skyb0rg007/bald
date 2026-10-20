@@ -1,5 +1,6 @@
 [package]
 name = "bald-args-parse-c"
+description.workspace = true
 version.workspace = true
 edition.workspace = true
 

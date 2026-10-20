@@ -1,5 +1,6 @@
 [package]
 name = "bald-gcc-lto-policy"
+description.workspace = true
 version.workspace = true
 edition.workspace = true
 

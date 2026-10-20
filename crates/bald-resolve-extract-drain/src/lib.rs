@@ -63,7 +63,7 @@ pub struct DrainState<'s, 'link, 'table> {
     pub queue: &'s mut Vec<QueueEntry<'table>>,
     pub causes: &'s mut Vec<Cause<'link>>,
     pub live: &'s mut [bool],
-    pub chosen: &'s mut Chosen,
+    pub chosen: &'s mut Chosen<'link>,
     /// Run the parallel steps on the drain's own pool once set: the caller
     /// sets it when extractions start queueing work (member parsing) on the
     /// link pool. Until then a second pool only oversubscribes the cores.
@@ -229,7 +229,7 @@ fn take_late_references<'link, 'table>(
 #[expect(clippy::too_many_arguments)]
 fn settle<'a, 'link, 'table, M, R, E>(
     lazy: &'table LazyTable,
-    chosen: &mut Chosen,
+    chosen: &mut Chosen<'link>,
     members: &M,
     rename: &R,
     want_why: bool,
@@ -316,7 +316,7 @@ where
 #[inline(never)]
 fn settle_in_scan_order<'a, 'link, 'table, M, R, E>(
     lazy: &'table LazyTable,
-    chosen: &mut Chosen,
+    chosen: &mut Chosen<'link>,
     members: &M,
     rename: &R,
     queue: &mut Vec<QueueEntry<'table>>,
@@ -449,7 +449,7 @@ impl Waiting {
 #[expect(clippy::too_many_arguments)]
 pub(crate) fn serial_step<'a, 'link, 'table, const LLD: bool, M, R, E>(
     lazy: &'table LazyTable,
-    chosen: &mut Chosen,
+    chosen: &mut Chosen<'link>,
     members: &M,
     rename: &R,
     want_why: bool,
@@ -549,7 +549,7 @@ fn on_drain_pool<R: Send>(pool: Option<&rayon::ThreadPool>, work: impl FnOnce() 
 fn speculate<'a, 'link, 'table, M, R, E>(
     pool: Option<&rayon::ThreadPool>,
     lazy: &'table LazyTable,
-    chosen: &mut Chosen,
+    chosen: &mut Chosen<'link>,
     members: &M,
     rename: &R,
     want_why: bool,

@@ -1,5 +1,6 @@
 [package]
 name = "bald-layout-zero-to-bss"
+description.workspace = true
 version.workspace = true
 edition.workspace = true
 

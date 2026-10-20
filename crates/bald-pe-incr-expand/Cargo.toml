@@ -1,5 +1,6 @@
 [package]
 name = "bald-pe-incr-expand"
+description.workspace = true
 version.workspace = true
 edition.workspace = true
 

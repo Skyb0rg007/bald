@@ -1,5 +1,6 @@
 [package]
 name = "bald-pe-extraction-reuse"
+description.workspace = true
 version.workspace = true
 edition.workspace = true
 [dependencies]

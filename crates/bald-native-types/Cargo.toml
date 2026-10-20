@@ -1,5 +1,6 @@
 [package]
 name = "bald-native-types"
+description.workspace = true
 version.workspace = true
 edition.workspace = true
 

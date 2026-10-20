@@ -1,5 +1,6 @@
 [package]
 name = "bald-veneer-bins"
+description.workspace = true
 version.workspace = true
 edition.workspace = true
 

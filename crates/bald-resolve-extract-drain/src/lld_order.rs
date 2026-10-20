@@ -26,7 +26,7 @@ use crate::{ReadDefinition, serial_step};
 /// it. `causes` name every reference's referrer.
 #[inline(never)]
 pub(crate) fn settle<'a, 'link, 'table, M, R, E>(
-    (lazy, chosen, members, rename): (&'table LazyTable, &mut Chosen, &M, &R),
+    (lazy, chosen, members, rename): (&'table LazyTable, &mut Chosen<'link>, &M, &R),
     (queue, causes, live, head): (
         &mut Vec<QueueEntry<'table>>,
         &mut Vec<Cause<'link>>,

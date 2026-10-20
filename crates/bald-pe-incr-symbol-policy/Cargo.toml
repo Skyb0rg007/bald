@@ -1,5 +1,6 @@
 [package]
 name = "bald-pe-incr-symbol-policy"
+description.workspace = true
 version.workspace = true
 edition.workspace = true
 

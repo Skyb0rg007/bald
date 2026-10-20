@@ -1,5 +1,6 @@
 [package]
 name = "bald-pe-map"
+description.workspace = true
 version.workspace = true
 edition.workspace = true
 

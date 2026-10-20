@@ -337,7 +337,7 @@ impl RelocScan for X86<'_> {
     #[inline]
     fn eh_frame(&mut self, cx: &FileCx<'_>, shndx: usize, out: &mut Demands) -> Result<()> {
         scan_eh_frame(cx, shndx, out, rtype_name, |rtype| match rtype {
-            R_X86_64_64 | R_X86_64_32 | R_X86_64_32S => EhField::Absolute,
+            R_X86_64_64 | R_X86_64_32 | R_X86_64_32S | R_X86_64_16 => EhField::Absolute,
             R_X86_64_PC32 | R_X86_64_PLT32 | R_X86_64_PC64 => EhField::PcRelative,
             _ => EhField::Other,
         })

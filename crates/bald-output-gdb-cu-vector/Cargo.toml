@@ -1,5 +1,6 @@
 [package]
 name = "bald-output-gdb-cu-vector"
+description.workspace = true
 version.workspace = true
 edition.workspace = true
 

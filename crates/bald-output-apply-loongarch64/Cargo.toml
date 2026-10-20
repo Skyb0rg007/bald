@@ -1,5 +1,6 @@
 [package]
 name = "bald-output-apply-loongarch64"
+description.workspace = true
 version.workspace = true
 edition.workspace = true
 

@@ -1,5 +1,6 @@
 [package]
 name = "bald-macho-why-live"
+description.workspace = true
 version.workspace = true
 edition.workspace = true
 

@@ -1,5 +1,6 @@
 [package]
 name = "bald-wasm-code-relocs"
+description.workspace = true
 version.workspace = true
 edition.workspace = true
 

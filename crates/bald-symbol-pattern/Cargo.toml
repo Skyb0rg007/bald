@@ -1,5 +1,6 @@
 [package]
 name = "bald-symbol-pattern"
+description.workspace = true
 version.workspace = true
 edition.workspace = true
 

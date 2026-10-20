@@ -1,5 +1,6 @@
 [package]
 name = "bald-macho-driver-ld64"
+description.workspace = true
 version.workspace = true
 edition.workspace = true
 

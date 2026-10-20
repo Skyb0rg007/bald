@@ -1,5 +1,6 @@
 [package]
 name = "bald-script-sections"
+description.workspace = true
 version.workspace = true
 edition.workspace = true
 

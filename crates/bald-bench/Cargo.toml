@@ -1,5 +1,6 @@
 [package]
 name = "bald-bench"
+description.workspace = true
 version.workspace = true
 edition.workspace = true
 # Development only: never published.

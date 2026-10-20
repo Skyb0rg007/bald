@@ -1,5 +1,6 @@
 [package]
 name = "bald-itanium-demangle-print"
+description.workspace = true
 version.workspace = true
 edition.workspace = true
 
