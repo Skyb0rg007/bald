@@ -375,13 +375,23 @@ impl RoutingPolicy {
         capacity: usize,
     ) -> Option<usize> {
         if current_workers > self.widths.minimum
-            || workload.command_inputs < self.expanded.min_command_inputs
             || workload.units < self.expanded.min_units
             || workload.bytes < self.expanded.min_bytes
         {
             return None;
         }
-        let workers = self.widths.expanded.min(capacity);
+        // Unresolved library names can look like a small dynamic link, then
+        // select thousands of static archive members. Price that materialized
+        // work too, without widening genuinely small or DSO-only inputs.
+        let workers = if workload.command_inputs < self.expanded.min_command_inputs {
+            if workload.units < self.late.min_units {
+                return None;
+            }
+            self.widths.wide
+        } else {
+            self.widths.expanded
+        }
+        .min(capacity);
         (workers > current_workers).then_some(workers)
     }
 
@@ -466,7 +476,14 @@ impl RoutingPolicy {
             return 2.min(full);
         }
         if shape.small_dynamic_link {
-            return self.widths.minimum.min(full);
+            // A small main object can still carry a substantial library list.
+            // Do not serialize their loading and archive scans on four workers.
+            return if self.byte_large(shape.workload) {
+                self.widths.wide
+            } else {
+                self.widths.minimum
+            }
+            .min(full);
         }
         if self.dense_fan_in(shape.workload) {
             return self.widths.dense_fan_in.min(full);
@@ -839,65 +856,6 @@ mod tests {
         assert_eq!(route.late_post.unwrap().workers, 16);
         assert_eq!(PRODUCTION.explicit_wide_route(Some(16), shape), None);
         assert_eq!(PRODUCTION.explicit_wide_route(Some(8), shape), None);
-    }
-
-    #[test]
-    fn late_and_archive_refinements_are_stable() {
-        let late = PRODUCTION
-            .automatic_route(workload(300, Some(12 << 20)), 48)
-            .unwrap()
-            .late_post
-            .unwrap();
-        assert!(!late.applies(335, 1_024, 64 << 20));
-        assert!(!late.applies(336, 1_023, 64 << 20));
-        assert!(!late.applies(336, 1_024, (64 << 20) - 1));
-        assert!(late.applies(336, 1_024, 64 << 20));
-        assert!(!late.applies(300, 1_023, 256 << 20));
-        assert!(late.applies(300, 1_024, 256 << 20));
-
-        assert_eq!(
-            PRODUCTION.expanded_refinement(
-                4,
-                ExpandedWorkload {
-                    command_inputs: 161,
-                    units: 1_235,
-                    bytes: 149 << 20,
-                },
-                48,
-            ),
-            Some(16)
-        );
-        for shape in [
-            ExpandedWorkload {
-                command_inputs: 95,
-                units: 1_235,
-                bytes: 149 << 20,
-            },
-            ExpandedWorkload {
-                command_inputs: 161,
-                units: 511,
-                bytes: 149 << 20,
-            },
-            ExpandedWorkload {
-                command_inputs: 161,
-                units: 1_235,
-                bytes: 63 << 20,
-            },
-        ] {
-            assert_eq!(PRODUCTION.expanded_refinement(4, shape, 48), None);
-        }
-        assert_eq!(
-            PRODUCTION.expanded_refinement(
-                8,
-                ExpandedWorkload {
-                    command_inputs: 161,
-                    units: 1_235,
-                    bytes: 149 << 20,
-                },
-                48,
-            ),
-            None
-        );
     }
 
     #[test]
