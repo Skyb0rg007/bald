@@ -44,7 +44,7 @@ pub fn copy(
                     object.name
                 )
             })?;
-            if output_section.is_nobits() {
+            if output_section.is_nobits() || output_section.ignores_input_contents() {
                 continue;
             }
             let bytes = object.section_bytes(section_index)?;

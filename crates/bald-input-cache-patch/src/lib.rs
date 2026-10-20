@@ -27,10 +27,8 @@ use bald_input_types::{SectionId, SymbolId, incremental_slot_of};
 /// How one drifted section is patched.
 pub enum PatchMode {
     /// Same size: copy the new bytes, restore the previously-applied
-    /// output bytes over every window range (section-relative). When the
-    /// section is slot-padded, `zero_to` (the slot size) re-zeroes the tail
-    /// beyond the copy — an earlier resize patch may have left longer
-    /// content there. 0 = no tail to zero.
+    /// output bytes over every window range (section-relative). `zero_to`
+    /// optionally refills the tail; ordinary body patches preserve it.
     Window {
         windows: Vec<PatchWindow>,
         zero_to: u64,
@@ -221,13 +219,14 @@ pub struct PatchFile {
     pub member_drifts: Option<Box<[bald_elf_drift::Member]>>,
     /// The current jump graph or its discovery gate changed.
     pub branches_changed: bool,
+    pub symbol_sizes_changed: bool,
     pub path: String,
     pub data: Vec<u8>,
     pub input_size: u64,
     pub secs: Vec<PatchSec>,
     /// Every section whose bytes or size drifted, placed in the output or not.
     pub drifted: Vec<SectionId>,
-    /// Stored per-symbol-size refreshes.
+    /// Stored section and symbol size refreshes.
     pub symsize_commits: Vec<SymbolSizeCommit>,
     // Semantic cache-field offsets supplied by the wire-format decoder.
     pub note_size_off: usize,
@@ -432,21 +431,27 @@ pub fn build_patch_file(
     let nsec = fp.secs.len();
     let mut secs = Vec::new();
     let mut drifted = Vec::new();
-    // Stored per-symbol sizes to refresh, when the symtab drifted.
+    // Stored section and symbol sizes to refresh on commit.
     let mut symsize_commits = Vec::new();
+    let mut symbol_sizes_changed = false;
     let mut resized: Vec<bool> = vec![false; nsec];
     // Sections whose body drift was approved via ANY patch mode this round
     // (window restore or resize). st_size / FDE pc_range repairs are gated
-    // on this: a shrink back to the layout size takes the Window path, yet
-    // still moves the symbol size and the FDE's pc_range.
+    // on this: approved body drift may change symbol sizes and FDE ranges.
     let mut patched: Vec<bool> = vec![false; nsec];
     let mut deferred_rela: Vec<usize> = Vec::new();
     let mut defer_symtab = false;
     let mut defer_eh = false;
+    let mut next_size_field = pb.section_sizes_offset();
     for (i, sec) in fp.secs.iter().enumerate() {
         let section = SectionId::from_usize_unchecked(i);
+        let check = pb.check(section);
+        let size_field = next_size_field;
+        if matches!(check, SectionCheck::Hashed | SectionCheck::Output) {
+            next_size_field += 4;
+        }
         let size_drift = sec.body.len as u32 != pb.sizes[i];
-        let unchanged = match pb.check(section) {
+        let unchanged = match check {
             // Checked as a whole before this loop, or irrelevant.
             SectionCheck::Aggregate | SectionCheck::Ignored => true,
             SectionCheck::Output => {
@@ -514,13 +519,6 @@ pub fn build_patch_file(
             // Same size AND untouched relocation windows: the stage-2
             // window-restore patch (valid for every relocation type —
             // restored windows carry the relaxation rewrites verbatim).
-            let zero_to = |size| {
-                if pb.incremental && cached.incremental && pb.flags[i] & 2 != 0 {
-                    incremental_slot_of(size)
-                } else {
-                    0
-                }
-            };
             if let Some(deletions) = pb.deletions.get(&section) {
                 // Relaxation decides from relocations and addresses alone,
                 // both unchanged, so it deletes the same ranges again.
@@ -541,7 +539,7 @@ pub fn build_patch_file(
                     src_off: sec.body.offset,
                     mode: PatchMode::Gaps {
                         copies: gap_copies(&windows, deletions, sec.body.len)?,
-                        zero_to: zero_to(job_size),
+                        zero_to: 0,
                     },
                     sechash_field_off,
                     new_sechash: sec.sechash,
@@ -550,7 +548,12 @@ pub fn build_patch_file(
                 });
                 continue;
             }
-            if job_size != sec.body.len as u64 {
+            if job_size != sec.body.len as u64
+                && !(pb.incremental
+                    && cached.incremental
+                    && pb.flags[i] & (2 | 64) == 2
+                    && incremental_slot_of(job_size) == incremental_slot_of(sec.body.len as u64))
+            {
                 return None;
             }
             let windows = match &sec.rela {
@@ -562,17 +565,17 @@ pub fn build_patch_file(
                 )?),
                 None => Vec::new(),
             };
-            // A padded section may hold longer content from an earlier
-            // resize patch; the copy only covers the layout size, so the
-            // slot tail must be re-zeroed to match a scratch link.
+            // Same-size copies leave the tail intact: it may contain a
+            // veneer. A preceding resize already refilled its own tail;
+            // recorded sizes track it, so a shrink takes the resize path.
             patched[i] = true;
             secs.push(PatchSec {
                 out_off: Some(out_off),
-                size: job_size,
+                size: sec.body.len as u64,
                 src_off: sec.body.offset,
                 mode: PatchMode::Window {
                     windows,
-                    zero_to: zero_to(job_size),
+                    zero_to: 0,
                 },
                 sechash_field_off,
                 new_sechash: sec.sechash,
@@ -597,7 +600,8 @@ pub fn build_patch_file(
         // The slot slack only exists where the layout actually padded the
         // section (.text* execinstr); writing or zeroing past a section
         // that sits flush against its neighbor would corrupt the output.
-        if pb.flags[i] & 2 == 0 {
+        // Bit 6 marks layout deletions, whose bytes cannot be transplanted.
+        if pb.flags[i] & (2 | 64) != 2 {
             return None;
         }
         let old_size = pb.sizes[i] as u64;
@@ -605,7 +609,25 @@ pub fn build_patch_file(
         // (which may itself have drifted within the slot via an earlier
         // patch); the slot is the readable bound, not the layout-time size.
         let slot = incremental_slot_of(old_size);
-        if job_size != old_size || incremental_slot_of(sec.body.len as u64) != slot {
+        // A thunk can occupy nominal slot slack. A resize would overwrite it
+        // or leave it at an address a cold link moves: only reuse plain fill.
+        let tail_at = usize::try_from(out_off.checked_add(old_size)?).ok()?;
+        let tail_end = usize::try_from(out_off.checked_add(slot)?).ok()?;
+        let tail = output.get(tail_at..tail_end)?;
+        let mut small = [0; 256];
+        let mut large = Vec::new();
+        let fill = if tail.len() <= small.len() {
+            &mut small[..tail.len()]
+        } else {
+            large.resize(tail.len(), 0);
+            &mut large
+        };
+        bald_elf_code_fill::code_fill(fp.arch, fill, tail_at as u64);
+        if tail != fill {
+            return None;
+        }
+        if incremental_slot_of(job_size) != slot || incremental_slot_of(sec.body.len as u64) != slot
+        {
             return None;
         }
         let snapshot = pb.relocation_snapshot(section)?;
@@ -676,6 +698,10 @@ pub fn build_patch_file(
         ) {
             return None;
         }
+        symsize_commits.push(SymbolSizeCommit {
+            cache_offset: patch_blob_file_off + size_field,
+            size: sec.body.len as u32,
+        });
         resized[i] = true;
         patched[i] = true;
         secs.push(PatchSec {
@@ -809,7 +835,9 @@ pub fn build_patch_file(
                 });
             }
         }
-        symsize_commits = secs_symsize_commits(patch_blob_file_off, &pb, &fp)?;
+        let symbol_sizes = secs_symsize_commits(patch_blob_file_off, &pb, &fp)?;
+        symbol_sizes_changed = !symbol_sizes.is_empty();
+        symsize_commits.extend(symbol_sizes);
         let hash_fields = pb.hash_field_offsets(symtab_section)?;
         secs.push(PatchSec {
             out_off: None,
@@ -831,8 +859,8 @@ pub fn build_patch_file(
         // need the layout pass; restoring only pointer relocations is unsafe.
         if pb
             .jobs
-            .iter()
-            .any(|(section, &(_, size))| size < u64::from(pb.sizes[section.index()]))
+            .keys()
+            .any(|section| pb.flags[section.index()] & 64 != 0)
         {
             return None;
         }
@@ -944,6 +972,7 @@ pub fn build_patch_file(
     Some(PatchFile {
         member_drifts: None,
         branches_changed: fp.branch_hash != pb.branch_hash,
+        symbol_sizes_changed,
         // The caller, which holds the blob, computes it (see
         // `bald_fast_relink_cache`'s `build_patch_file`).
         new_patch_check: 0,

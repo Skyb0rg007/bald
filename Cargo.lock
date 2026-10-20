@@ -2290,6 +2290,7 @@ version = "0.1.0"
 dependencies = [
  "bald-binary-read",
  "bald-code-rewrite",
+ "bald-elf-code-fill",
  "bald-elf-drift",
  "bald-elf-types",
  "bald-elf64-view",

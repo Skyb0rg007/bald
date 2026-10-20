@@ -102,6 +102,7 @@ pub struct OutputSection {
     pub rank: u32,
     /// Bit 0: ordinary input sections; bit 1: script-merged fragments whose
     /// placements name fragment maps instead of this output section.
+    /// Bit 2: NOLOAD clears all input contents, including file-backed hosts.
     pub inputs: u8,
     /// The first live description of this name, used by named script expressions.
     pub script_name_primary: bool,
@@ -193,7 +194,9 @@ impl OutputSection {
         self.script_command
             .map(|command| (command.get() - 1) as usize)
     }
-
+    pub fn ignores_input_contents(&self) -> bool {
+        self.inputs & 4 != 0
+    }
     pub fn is_nobits(&self) -> bool {
         self.sh_type == SHT_NOBITS
     }

@@ -9,21 +9,9 @@ use rustc_hash::FxHashMap;
 
 use bald_input_fingerprint::{Fingerprint, SectionCheck};
 
-/// Patch blob: the header (`PatchBlobHeader`, ending with the aggregate hash
-/// of the `Aggregate` sections and the branch-planning proof), then flags
-/// u8[nsec] (bit0 eligible, bit1 pad, bit2 relocated, bits 3-5 the `SectionCheck`: output, ignored,
-/// aggregate) pad8, sizes u32 for each hashed or output-checked section pad8,
-/// sechash u64 for each hashed section, winhash u64 for each relocated
-/// section (absent values read as zero), then under --incremental only
-/// rela_off u32[nsec] pad8 (blob-relative, 0 = no snapshot) and rela_len
-/// u32[nsec] pad8, symbol sizes u32[nsyms] pad8, symtab and dynsym slots (u32
-/// input, u32 output), FDEs (u32 in_off, u32 len, u64 out_off), jobs (u32
-/// shndx, u32 size, u64 out_off), for riscv64 only the relaxation deletions
-/// (u32 count pad8, then u32 shndx, u32 start, u32 len each, pad8), then
-/// 8-aligned rela snapshots. Snapshots
-/// are recorded only for eligible sections under --incremental: the
-/// size-drift patcher needs the OLD relocation records (offsets, infos,
-/// addends) to transplant values, and the old object is gone by then.
+/// Patch blob: header, section flags, sizes and hashes, incremental relocation
+/// snapshots, symbol/FDE placements, copy jobs and RISC-V deletions. All tables
+/// are 8-aligned; sizes are mutable and track the last committed input bodies.
 const PATCH_BLOB_HEADER_LEN: usize = 96;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -461,6 +449,10 @@ impl<'a> PatchBlobPlan<'a> {
             }
         }
         for (i, job) in jobs.iter().enumerate() {
+            // Bit 6 retains layout deletions independently of mutable sizes.
+            if job.size < fp.secs.get(job.section.index())?.body.len as u64 {
+                *buf.get_mut(self.layout.flags.checked_add(job.section.index())?)? |= 64;
+            }
             let offset = self.layout.jobs.checked_add(i.checked_mul(16)?)?;
             write(buf, offset, &job.section.get().to_le_bytes())?;
             write(
@@ -553,6 +545,7 @@ pub struct PatchBlobView<'a> {
     pub sym_slots: FxHashMap<SymbolId, SymbolTableId>,
     pub flags: &'a [u8],
     pub sizes: Vec<u32>,
+    sizes_off: usize,
     /// Blob-relative offsets of the stored sechash and winhash tables.
     sechash_off: usize,
     winhash_off: usize,
@@ -595,6 +588,9 @@ impl PatchBlobView<'_> {
             .then(|| self.sym_size_off + symbol.index() * std::mem::size_of::<u32>())
     }
 
+    pub fn section_sizes_offset(&self) -> usize {
+        self.sizes_off
+    }
     #[inline]
     pub fn hash_field_offsets(&self, section: SectionId) -> Option<PatchHashFieldOffsets> {
         let index = section.index();
@@ -687,6 +683,7 @@ pub fn decode_patch_blob(blob: &[u8]) -> Option<PatchBlobView<'_>> {
     // Sizes are stored for hashed and output-compared sections, section
     // hashes for hashed ones, and window hashes for relocated ones.
     let (size_slot, sized) = stored_slots(flags, |flag| matches!(flag & CHECK_BITS, 0 | 8))?;
+    let sizes_off = off;
     let sized_len = sized.checked_mul(4)?;
     fits(off, sized_len)?;
     let sizes: Vec<u32> = size_slot
@@ -830,6 +827,7 @@ pub fn decode_patch_blob(blob: &[u8]) -> Option<PatchBlobView<'_>> {
         sym_slots,
         flags,
         sizes,
+        sizes_off,
         sechash_off,
         winhash_off,
         sechash,
