@@ -16,6 +16,7 @@ from bench_exec import run
 from bench_stats import balanced_pair_orders, paired_ratio
 from elf_exports import dynamic_exports
 from large_cpp_validate import runtime_environment, smoke
+from large_cpp_corpus import captured_flavor
 from script_support import sha256_file as digest
 
 
@@ -23,6 +24,9 @@ def main():
     p = argparse.ArgumentParser()
     p.add_argument("--candidate", required=True)
     p.add_argument("--control", required=True)
+    p.add_argument("--control-linker", choices=("bald", "mold", "wild"), default="bald")
+    p.add_argument("--bald-flavor", choices=("auto", "ld", "ld.lld"), default="auto",
+                   help="same driver selection as the canonical README suite")
     p.add_argument("--name", required=True)
     p.add_argument("--rounds", type=int, default=3,
                    help="paired development rounds per cell (default: 3)")
@@ -58,7 +62,7 @@ def main():
     ):
         p.error("rounds must be >= 2 and threads >= 0")
     env = controlled_environment()
-    env["BALD_CACHE"] = "off"
+    env["BALD_CACHE"] = "0"
     bins = {
         "base": str(Path(a.control).resolve()),
         "candidate": str(Path(a.candidate).resolve()),
@@ -77,6 +81,9 @@ def main():
     (a.output_dir / (a.name + ".json")).write_text(json.dumps(report, indent=2) + "\n")
     for workload in a.workloads.split(","):
         cwd = a.input_root.resolve() / workload
+        flavor, evidence = captured_flavor(cwd / "rsp")
+        if a.bald_flavor != "auto":
+            flavor = a.bald_flavor
         for fs in a.filesystems.split(","):
             for mode in a.modes.split(","):
                 with tempfile.TemporaryDirectory(
@@ -104,11 +111,22 @@ def main():
                         if a.candidate_threads is None
                         else a.candidate_threads,
                     }
+                    executables = bins.copy()
+                    if flavor != "ld":
+                        for arm, binary in bins.items():
+                            if arm == "base" and a.control_linker != "bald":
+                                continue
+                            directory = root / ("as-" + arm)
+                            directory.mkdir()
+                            executable = directory / flavor
+                            executable.symlink_to(binary)
+                            executables[arm] = str(executable)
                     commands = {
                         k: [v, "@rsp", "-o", str(root / (k + ".out"))]
                         + ([] if a.fork else ["--no-fork"])
-                        + ([f"--threads={widths[k]}"] if widths[k] else [])
-                        for k, v in bins.items()
+                        + ([f"--{'thread-count' if k == 'base' and a.control_linker == 'wild' else 'threads'}={widths[k]}"]
+                           if widths[k] else [])
+                        for k, v in executables.items()
                     }
                     for k in bins:
                         (root / (k + ".out")).unlink(missing_ok=True)
@@ -162,6 +180,7 @@ def main():
                     }
                     cell = {
                         "key": key,
+                        "bald_flavor": {"selected": flavor, "evidence": evidence},
                         "commands": commands,
                         "samples": samples,
                         "orders": orders,

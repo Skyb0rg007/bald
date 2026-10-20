@@ -58,6 +58,12 @@ and Mold README suite for milestones. Do not use hundreds of confirmation
 rounds, identical-copy parity studies, or the full regression matrix as the
 routine edit/build/measure loop.
 
+The article runner uses the canonical suite's captured driver selection
+(`--bald-flavor auto`), and records the selected flavor in each cell.
+For a rival control, set `--control-linker mold` or `--control-linker wild`;
+Wild then receives its `--thread-count` option. Use `--allow-layout-change`
+for rival output layouts, retaining runtime, export, and determinism checks.
+
 ## Measurement contract
 
 This contract covers ELF qualification. Other runners' methods are described
