@@ -25,10 +25,6 @@ pub(super) fn parse(object: &CoffObject<'_>) -> Option<Namespace> {
         if header.characteristics & IMAGE_SCN_LNK_COMDAT != 0 {
             return None;
         }
-        if object.is_droppable_section(si) || header.size_of_raw_data.max(header.virtual_size) == 0
-        {
-            continue;
-        }
         let name = object.section_name_at(si);
         if name != b".drectve"
             && (name.contains(&b'$')
@@ -38,6 +34,19 @@ pub(super) fn parse(object: &CoffObject<'_>) -> Option<Namespace> {
                 ))
         {
             return None;
+        }
+        if object.is_droppable_section(si) {
+            continue;
+        }
+        // A private section-relative reference can denote the end of an empty
+        // contribution, whose neighbour changes when archive members commute.
+        for relocation in object.relocs(si).filter(|r| r.rtype != 0) {
+            let target = object.symbols.get(relocation.symbol.index())?;
+            if target.storage_class != IMAGE_SYM_CLASS_EXTERNAL
+                && target.section_number != IMAGE_SYM_ABSOLUTE
+            {
+                return None;
+            }
         }
     }
     let mut strong = BTreeSet::new();
@@ -49,6 +58,12 @@ pub(super) fn parse(object: &CoffObject<'_>) -> Option<Namespace> {
         if symbol.storage_class != IMAGE_SYM_CLASS_EXTERNAL {
             continue;
         }
+        if symbol.section_number > 0 {
+            let section = object.sections.get(symbol.section_number as usize - 1)?;
+            if symbol.value >= section.size_of_raw_data.max(section.virtual_size) {
+                return None;
+            }
+        }
         let key = name_key(object.symbol_name(symbol));
         if symbol.common_size().is_some() {
             common.insert(key);
@@ -59,7 +74,7 @@ pub(super) fn parse(object: &CoffObject<'_>) -> Option<Namespace> {
         }
     }
     let mut guard = Key::default();
-    guard.bytes(b"pe-commutative-namespace-v2");
+    guard.bytes(b"pe-commutative-namespace-v3");
     // The command-line directive carrier keeps a fixed position. Freeze its
     // complete bytes; a loose input imitating its name cannot change policy.
     if command_line {
@@ -73,6 +88,53 @@ pub(super) fn parse(object: &CoffObject<'_>) -> Option<Namespace> {
         common,
         guard: guard.finish(),
     })
+}
+
+/// Selection consumes external declarations in symbol order, but not their
+/// numeric values or COMMON sizes. ALIGNCOMM changes coalesced storage only.
+pub(super) fn dependencies(object: &CoffObject<'_>) -> [u8; 16] {
+    let mut key = Key::default();
+    key.bytes(b"pe-selection-dependencies-v1");
+    key.word(object.header.machine as u64);
+    for (index, symbol) in object.symbols.iter().enumerate() {
+        if !matches!(
+            symbol.storage_class,
+            IMAGE_SYM_CLASS_EXTERNAL | IMAGE_SYM_CLASS_WEAK_EXTERNAL
+        ) {
+            continue;
+        }
+        key.bytes(object.symbol_name(symbol));
+        key.word(symbol.storage_class as u64);
+        key.word(symbol.sym_type as u64);
+        key.word(u64::from(symbol.section_number > 0));
+        key.word(u64::from(symbol.section_number == IMAGE_SYM_ABSOLUTE));
+        key.word(u64::from(symbol.common_size().is_some()));
+        key.word(u64::from(symbol.section_number == 0));
+        let fallback =
+            object.weak_fallback_index(bald_coff_types::SymbolId::from_usize_unchecked(index));
+        key.word(u64::from(fallback.is_some()));
+        if let Some(fallback) = fallback {
+            let target = object.symbols.get(fallback.index());
+            key.word(u64::from(target.is_some()));
+            if let Some(target) = target {
+                key.bytes(object.symbol_name(target));
+            }
+            if let Some(aux) = object.first_aux_record(index) {
+                key.bytes(aux);
+            }
+        }
+    }
+    for (directive, argument) in object.directives() {
+        if directive.eq_ignore_ascii_case(b"aligncomm") {
+            continue;
+        }
+        key.bytes(directive);
+        key.word(u64::from(argument.is_some()));
+        if let Some(argument) = argument {
+            key.bytes(argument);
+        }
+    }
+    key.finish()
 }
 
 #[cfg(test)]

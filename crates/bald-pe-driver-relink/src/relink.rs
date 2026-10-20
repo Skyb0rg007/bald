@@ -118,7 +118,10 @@ fn attempt(
                 }
                 *retry_selection = miss.kind == bald_relink_reason::Kind::Proof
                     && (miss.reason.contains("may now select different members")
-                        || miss.reason.contains("a new import changes the build ID"));
+                        || miss.reason.contains("a new import changes the build ID")
+                        || miss
+                            .reason
+                            .contains("archive selection dependencies changed"));
                 mark_hot(context, &miss.changed);
                 grow_reserve(context, &miss.reason);
                 if stats {

@@ -14,7 +14,7 @@ use bald_relink_reuse::Session;
 use bald_relink_state_map::{Tree, initial};
 use std::collections::{BTreeMap, BTreeSet};
 type Id = [u8; 16];
-const MAGIC: &[u8] = b"PEORDR02";
+const MAGIC: &[u8] = b"PEORDR03";
 fn semantic(name: &str) -> bool {
     !matches!(name, "<auto-import>" | "<incremental>" | "<removed>")
 }
@@ -70,29 +70,36 @@ fn record_present(inputs: &Inputs<'_, '_>, states: &[ObjectState]) -> Option<Box
     let mut strong = BTreeMap::new();
     let mut common = BTreeSet::new();
     let mut order = Vec::new();
+    let mut commutative = true;
     for (oi, object) in inputs
         .objects
         .iter()
         .enumerate()
         .filter(|(_, o)| semantic(&o.name))
     {
-        let scope = namespace::parse(object)?;
-        for key in scope.strong {
-            if strong
-                .insert(key, (oi as u32).to_le_bytes().to_vec())
-                .is_some()
-            {
-                return None;
-            }
-        }
-        common.extend(scope.common);
+        let scope = namespace::parse(object);
         let mut row = states.get(oi)?.digest.to_vec();
-        row.extend_from_slice(&scope.guard);
+        if let Some(scope) = scope {
+            for key in scope.strong {
+                if strong
+                    .insert(key, (oi as u32).to_le_bytes().to_vec())
+                    .is_some()
+                {
+                    commutative = false;
+                }
+            }
+            common.extend(scope.common);
+            row.extend_from_slice(&scope.guard);
+        } else {
+            commutative = false;
+            row.extend_from_slice(&[0; 16]);
+        }
+        row.extend_from_slice(&namespace::dependencies(object));
         owners.push((oi as u128, row));
         order.push(u32::try_from(oi).ok()?);
     }
     if common.iter().any(|key| strong.contains_key(key)) {
-        return None;
+        commutative = false;
     }
     let root = initial(
         session,
@@ -103,6 +110,7 @@ fn record_present(inputs: &Inputs<'_, '_>, states: &[ObjectState]) -> Option<Box
             (3, initial(session, strong.into_iter().collect())?.to_vec()),
             (4, encode(&order)),
             (5, vec![1]),
+            (6, vec![u8::from(commutative)]),
         ],
     )?;
     Some(Box::new(Order { root, owners: None }))
@@ -149,25 +157,11 @@ pub fn begin(
         Session::open_proven(cache, "pe").ok_or("selected order session is unavailable")?;
     let tree = directory(&session, root, state.generation)
         .ok_or("selected order directory is unavailable")?;
-    let prior = match decode(
+    let prior = decode(
         &tree.get(4).flatten().ok_or("selected order is absent")?,
         state,
-    ) {
-        Some(prior) => prior,
-        None if tree.get(5).flatten().as_deref() == Some(&[1]) => {
-            let order = state
-                .roots
-                .as_mut()
-                .unwrap()
-                .selection_order
-                .as_mut()
-                .unwrap();
-            order.root = [0; 16];
-            order.owners = None;
-            return Ok(());
-        }
-        None => return Err("selected order membership changed".into()),
-    };
+    )
+    .ok_or("selected order membership changed")?;
     let owners = if let Some(selected) = selected {
         let names: BTreeMap<_, _> = state
             .objects
@@ -187,6 +181,9 @@ pub fn begin(
             return Err("selected member membership changed".into());
         }
         if current != prior {
+            if tree.get(6).flatten().as_deref() != Some(&[1]) {
+                return Err("selected namespace does not permit reordered members".into());
+            }
             // Expansion still proves archive order and immutable opaque import/
             // bitcode records. With unique real definitions and coalesced
             // COMMONs, this real-member permutation cannot choose another DLL.
@@ -217,6 +214,7 @@ pub fn prepare(
     state: &mut State<'_>,
     objects: &[(usize, CoffObject<'_>)],
     cache: CacheRead<'_>,
+    selection_proven: bool,
     pending: &mut Option<Pending>,
 ) -> Result<(), String> {
     let Some(root) = active(state) else {
@@ -236,37 +234,45 @@ pub fn prepare(
         id(&tree, 3).ok_or("selected definitions root is absent")?,
     )
     .ok_or("selected definitions are absent")?;
-    let mut valid = true;
+    let mut valid = tree.get(6).flatten().as_deref() == Some(&[1]);
     for (oi, object) in objects.iter().filter(|(_, o)| semantic(&o.name)) {
-        let Some(previous) = owners.get(*oi as u128).flatten() else {
-            valid = false;
-            break;
-        };
-        if previous.len() != 32 || previous[..16] != state.objects[*oi].digest {
+        let previous = owners
+            .get(*oi as u128)
+            .flatten()
+            .ok_or("selected namespace owner is absent")?;
+        if previous.len() != 48 || previous[..16] != state.objects[*oi].digest {
             return Err("selected namespace owner is stale".into());
         }
-        let Some(scope) = namespace::parse(object) else {
+        let dependencies = namespace::dependencies(object);
+        if previous[32..] != dependencies && !selection_proven {
+            return Err("archive selection dependencies changed".into());
+        }
+        let scope = namespace::parse(object);
+        let mut guard = [0; 16];
+        if let Some(scope) = scope {
+            guard = scope.guard;
+            if previous[16..32] != scope.guard
+                || scope
+                    .common
+                    .iter()
+                    .any(|key| strong.get(*key).is_none_or(|row| row.is_some()))
+            {
+                valid = false;
+            }
+        } else {
             valid = false;
-            break;
-        };
-        if previous[16..] != scope.guard
-            || scope
-                .common
-                .iter()
-                .any(|key| strong.get(*key).is_none_or(|row| row.is_some()))
-        {
-            valid = false;
-            break;
         }
         let mut row = bald_pe_write_plan::coff_content_digest(object).to_vec();
-        row.extend_from_slice(&scope.guard);
+        row.extend_from_slice(&guard);
+        row.extend_from_slice(&dependencies);
         owners
             .set(*oi as u128, Some(&row))
             .ok_or("selected owner publication failed")?;
     }
     if !valid {
-        // An optional identity-order proof can retire without reducing ordinary
-        // native capabilities. A previously permuted graph needs a fresh plan.
+        // Keep dependency tracking when an identity-order graph leaves the
+        // commutative scope. Future edits still require current selection when
+        // their external declarations change.
         if tree.get(5).flatten().as_deref() != Some(&[1]) {
             return Err("changed namespace needs a current order proof".into());
         }
@@ -284,16 +290,8 @@ pub fn prepare(
         {
             return Err("changed namespace cannot consume reordered selection".into());
         }
-        let order = state
-            .roots
-            .as_mut()
-            .unwrap()
-            .selection_order
-            .as_mut()
-            .unwrap();
-        order.root = [0; 16];
-        order.owners = None;
-        return Ok(());
+        tree.set(6, Some(&[0]))
+            .ok_or("selected dependency mode publication failed")?;
     }
     tree.set(2, Some(&owners.root()))
         .ok_or("selected owner directory publication failed")?;

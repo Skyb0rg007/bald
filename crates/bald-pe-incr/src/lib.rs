@@ -364,6 +364,7 @@ fn once<D: AsRef<[u8]>>(
         &mut state,
         &objects,
         source.cache,
+        selection_proven,
         &mut binding_plan.bindings.pending,
     )?;
     let weak = weak::prepare(

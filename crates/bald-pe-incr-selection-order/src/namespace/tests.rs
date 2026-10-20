@@ -75,3 +75,43 @@ fn command_line_carriers_freeze_their_entire_policy_and_other_inputs_cannot_borr
     assert_ne!(parse(&first).unwrap().guard, parse(&second).unwrap().guard);
     assert!(parse(&CoffObject::parse("real.obj", &a).unwrap()).is_none());
 }
+
+#[test]
+fn empty_ordered_sections_public_boundaries_and_private_section_references_do_not_commute() {
+    for source in [
+        ".section .CRT$XCU,\"dr\"\n",
+        ".section .tls,\"dw\"\n",
+        ".data\n.globl end\nend:\n",
+        ".section .empty,\"dr\"\n.globl start\nstart:\n",
+        ".data\nlocal:.long 1\n.quad local\n",
+    ] {
+        let Some(bytes) = object(&format!("{BASE}{source}")) else {
+            return;
+        };
+        assert!(
+            parse(&CoffObject::parse("guarded", &bytes).unwrap()).is_none(),
+            "{source}"
+        );
+    }
+}
+
+#[test]
+fn selection_dependencies_preserve_reference_order_but_ignore_storage_sizes() {
+    use super::dependencies;
+    let facts = |source: &str| {
+        let bytes = object(source)?;
+        Some(dependencies(&CoffObject::parse("input", &bytes).unwrap()))
+    };
+    let Some(first) = facts(".data\n.quad first,second\n") else {
+        return;
+    };
+    assert_ne!(Some(first), facts(".data\n.quad second,first\n"));
+    assert_eq!(
+        facts(".comm value,16,2\n"),
+        facts(".comm value,32,2\n.section .drectve,\"yn\"\n.ascii \" /ALIGNCOMM:value,10\"\n")
+    );
+    assert_eq!(
+        facts(BASE),
+        facts(".data\n.globl anchor\nanchor:.long 99\n")
+    );
+}
