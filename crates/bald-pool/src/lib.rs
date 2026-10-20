@@ -477,8 +477,8 @@ where
     pool.value().install(operation)
 }
 
-/// Known-small, process-lifetime pools of up to eight workers use the caller as
-/// one worker, retaining their width while avoiding a spawn and context handoff.
+/// A single process-lifetime worker runs on the caller without a handoff.
+/// Known-small pools of up to eight workers also recruit the caller.
 /// Embedded links need a removable registry; wider pools retain their workers.
 /// A caller already in Rayon must not replace its existing thread-local state.
 /// Larger, wider or unpriced links retain dedicated workers and their local heaps.
@@ -487,9 +487,9 @@ pub fn build_for_link(
     one_shot: bool,
     input_bytes: Option<u64>,
 ) -> Result<rayon::ThreadPool, rayon::ThreadPoolBuildError> {
+    let workers = builder.get_num_threads();
     let use_caller = one_shot
-        && builder.get_num_threads() <= 8
-        && input_bytes.is_some_and(|bytes| bytes <= 256 << 10);
+        && (workers == 1 || (workers <= 8 && input_bytes.is_some_and(|bytes| bytes <= 256 << 10)));
     build_seeded(builder, None, use_caller, StartupWait::Backoff)
 }
 
@@ -628,7 +628,7 @@ mod tests {
                 .start_handler(move |_| {
                     worker_starts.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
                 });
-            let pool = build_for_link(builder, true, Some(256 << 10)).unwrap();
+            let pool = build_for_link(builder, true, Some(8 << 30)).unwrap();
             assert_eq!(pool.current_num_threads(), 1);
             let values = pool.install(|| {
                 assert_eq!(std::thread::current().id(), caller);
@@ -733,10 +733,10 @@ mod tests {
     }
 
     #[test]
-    fn larger_or_unpriced_process_links_keep_a_dedicated_worker() {
+    fn larger_or_unpriced_parallel_links_keep_dedicated_workers() {
         let caller = std::thread::current().id();
         for bytes in [Some((256 << 10) + 1), Some(2 << 30), None] {
-            let pool = build_for_link(rayon::ThreadPoolBuilder::new().num_threads(1), true, bytes)
+            let pool = build_for_link(rayon::ThreadPoolBuilder::new().num_threads(2), true, bytes)
                 .unwrap();
             assert_ne!(pool.install(|| std::thread::current().id()), caller);
             drop(pool);
