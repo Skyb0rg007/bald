@@ -72,6 +72,7 @@ pub fn weak_call_plt(
             matches!(
                 rtype,
                 bald_elf_types::R_AARCH64_CALL26
+                    | bald_elf_types::R_AARCH64_PLT32
                     | bald_elf_types::R_AARCH64_JUMP26
                     | bald_elf_types::R_AARCH64_CONDBR19
                     | bald_elf_types::R_AARCH64_TSTBR14

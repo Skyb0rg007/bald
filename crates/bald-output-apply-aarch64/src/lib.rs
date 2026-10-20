@@ -25,7 +25,7 @@ use bald_elf_types::{
     R_AARCH64_MOVW_PREL_G3, R_AARCH64_MOVW_SABS_G0, R_AARCH64_MOVW_SABS_G1, R_AARCH64_MOVW_SABS_G2,
     R_AARCH64_MOVW_UABS_G0, R_AARCH64_MOVW_UABS_G0_NC, R_AARCH64_MOVW_UABS_G1,
     R_AARCH64_MOVW_UABS_G1_NC, R_AARCH64_MOVW_UABS_G2, R_AARCH64_MOVW_UABS_G2_NC,
-    R_AARCH64_MOVW_UABS_G3, R_AARCH64_NONE, R_AARCH64_PREL16, R_AARCH64_PREL32, R_AARCH64_PREL64,
+    R_AARCH64_MOVW_UABS_G3, R_AARCH64_NONE, R_AARCH64_PLT32, R_AARCH64_PREL16, R_AARCH64_PREL32, R_AARCH64_PREL64,
     R_AARCH64_TLSDESC_ADD_LO12, R_AARCH64_TLSDESC_ADR_PAGE21, R_AARCH64_TLSDESC_CALL,
     R_AARCH64_TLSDESC_LD64_LO12, R_AARCH64_TLSIE_ADR_GOTTPREL_PAGE21,
     R_AARCH64_TLSIE_LD_GOTTPREL_PREL19, R_AARCH64_TLSIE_LD64_GOTTPREL_LO12_NC,
@@ -241,10 +241,10 @@ pub fn apply<const BE: bool>(
             }
             put64::<BE>(&mut dst[off..], (sa - p) as u64);
         }
-        R_AARCH64_PREL32 => {
+        R_AARCH64_PREL32 | R_AARCH64_PLT32 => {
             let v = sa - p;
             if v < i32::MIN as i64
-                || v > if prel_unsigned {
+                || v > if prel_unsigned && rtype != R_AARCH64_PLT32 {
                     u32::MAX as i64
                 } else {
                     i32::MAX as i64
