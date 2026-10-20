@@ -197,6 +197,7 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                 tls: global.tls,
                 lost_weak_copy: global.lost_weak_copy,
                 version_alias: global.version_alias,
+                variant_cc: global.variant_cc,
             };
             self.resolve_general(index.index(), &mut copy)?;
             if let Definition::Dynamic { weak, .. } = global.def
@@ -524,7 +525,7 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                             st_name: index,
                             st_info: global
                                 .defined_info(plain_binding(symbol.st_info, self.gnu_unique)),
-                            st_other: global.visibility()
+                            st_other: global.visibility() | (u8::from(global.variant_cc) << 7)
                                 | (symbol.st_other & self.prep.other_mask),
                             st_shndx: shndx,
                             // An IFUNC's record names its resolver, as GNU
@@ -551,7 +552,7 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                 symbol: Sym {
                     st_name: self.prep.common_shndx.1,
                     st_info: (STB_GLOBAL << 4) | STT_OBJECT,
-                    st_other: global.visibility(),
+                    st_other: global.visibility() | (u8::from(global.variant_cc) << 7),
                     st_shndx: self.prep.common_shndx.0,
                     st_value: global.value.resolved_value(),
                     st_size: size,
@@ -566,7 +567,7 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                     symbol: Sym {
                         st_name: 0,
                         st_info: (STB_GLOBAL << 4) | STT_NOTYPE,
-                        st_other: global.visibility(),
+                        st_other: global.visibility() | (u8::from(global.variant_cc) << 7),
                         st_shndx: SHN_ABS,
                         st_value: value,
                         st_size: 0,
@@ -587,7 +588,7 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                     symbol: Sym {
                         st_name: 0,
                         st_info: (STB_WEAK << 4) | STT_NOTYPE,
-                        st_other: global.visibility(),
+                        st_other: global.visibility() | (u8::from(global.variant_cc) << 7),
                         st_shndx: SHN_UNDEF,
                         st_value: 0,
                         st_size: 0,
@@ -604,7 +605,7 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                     symbol: Sym {
                         st_name: 0,
                         st_info: (STB_GLOBAL << 4) | STT_NOTYPE,
-                        st_other: global.visibility(),
+                        st_other: global.visibility() | (u8::from(global.variant_cc) << 7),
                         st_shndx: SHN_UNDEF,
                         st_value: 0,
                         st_size: 0,
@@ -802,7 +803,8 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                         st_name: index,
                         st_info: global
                             .defined_info(plain_binding(symbol.st_info, self.gnu_unique)),
-                        st_other: global.visibility() | (symbol.st_other & self.prep.other_mask),
+                        st_other: global.visibility() | (u8::from(global.variant_cc) << 7)
+                            | (symbol.st_other & self.prep.other_mask),
                         st_shndx: out_shndx,
                         st_value: if symbol.sym_type() == STT_TLS {
                             value.wrapping_sub(self.prep.tls_vaddr)

@@ -21,6 +21,7 @@ use bald_input_storage::LinkStorage;
 
 #[derive(Clone, Copy)]
 pub struct DsoSym<'link> {
+    pub variant_cc: bool,
     pub weak: bool,
     /// STV_PROTECTED: the library binds it locally, so a copy in an
     /// executable would split it in two.
@@ -77,6 +78,7 @@ pub enum DsoRefKind {
 
 #[derive(Clone, Copy)]
 pub struct DsoRef<'link> {
+    pub variant_cc: bool,
     pub name: &'link [u8],
     pub kind: DsoRefKind,
     /// ELF type from an undefined dynsym entry. DT_NEEDED records share this
@@ -90,6 +92,7 @@ pub struct DsoRef<'link> {
 const _: [(); 24] = [(); std::mem::size_of::<DsoRef<'static>>()];
 
 pub struct SharedObject<'link> {
+    pub has_variant_cc: bool,
     pub name: String,
     pub soname: String,
     /// Plain and versioned names share one link-owned symbol record.
@@ -338,6 +341,7 @@ impl<'link> SharedObject<'link> {
                                 strong_undefs.push((nm, version));
                             }
                             refs.push(DsoRef {
+                                variant_cc: sym.st_other & 0x80 != 0,
                                 name: nm,
                                 kind: if sym.binding() == STB_WEAK {
                                     DsoRefKind::Weak
@@ -371,6 +375,7 @@ impl<'link> SharedObject<'link> {
                             None
                         };
                         let entry: &'link DsoSym<'link> = entry_slot.write(DsoSym {
+                            variant_cc: sym.st_other & 0x80 != 0,
                             weak: sym.binding() == STB_WEAK,
                             protected: sym.st_other & 3 == 3,
                             sym_type: sym.sym_type(),
@@ -468,6 +473,7 @@ impl<'link> SharedObject<'link> {
                                 if !needed_name.is_empty() {
                                     needed.push(needed_name);
                                     refs.push(DsoRef {
+                                        variant_cc: false,
                                         name: needed_name,
                                         kind: DsoRefKind::Needed,
                                         sym_type: STT_NOTYPE,
@@ -507,7 +513,13 @@ impl<'link> SharedObject<'link> {
         if runpath.is_empty() {
             runpath = rpath;
         }
+        let has_variant_cc = matches!(
+            ehdr.e_machine,
+            bald_elf_types::EM_AARCH64 | bald_elf_types::EM_RISCV
+        ) && (defs.values().any(|symbol| symbol.variant_cc)
+            || refs.iter().any(|symbol| symbol.variant_cc));
         Ok(SharedObject {
+            has_variant_cc,
             name,
             soname,
             provides_relr_ver,

@@ -167,6 +167,15 @@ pub(super) fn configure_dynamic_sections(
         opts.rodynamic,
         // Plus the target's own PLT tags (ppc64's GLINK and OPT, ppc32's GOT).
         opts.spare_dynamic_tags
+            + u64::from(
+                matches!(
+                    opts.arch,
+                    Arch::Aarch64 | Arch::Aarch64Be | Arch::Riscv64 | Arch::Riscv32
+                ) && metadata
+                    .plt_syms
+                    .iter()
+                    .any(|id| resolution.globals[id.index()].variant_cc),
+            )
             + u64::from(opts.gnu_flags_1 != 0)
             + plt.sections.map_or(0, |plt| {
                 bald_layout_dyn_got::plt_tags(opts.arch, plt.ibt, plt.pac)

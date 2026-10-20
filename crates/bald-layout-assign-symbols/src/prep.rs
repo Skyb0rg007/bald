@@ -191,6 +191,11 @@ pub fn prepare_globals(request: GlobalPrepRequest<'_, '_>) -> GlobalPrep {
         tls_vaddr,
         other_mask: if matches!(arch, Arch::Ppc64 | Arch::Ppc64Be) {
             0xe0
+        } else if matches!(
+            arch.e_machine(),
+            bald_elf_types::EM_AARCH64 | bald_elf_types::EM_RISCV
+        ) {
+            0x80
         } else {
             0
         },

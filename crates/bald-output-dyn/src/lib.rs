@@ -1,13 +1,9 @@
 //! The dynamic-linking tables of the output image: .interp, .dynsym and
 //! its hash tables, PLT/.got.plt, .rela.dyn/.rela.plt, symbol versioning,
 //! and .dynamic itself.
-
 use bald_output_dyn_tables::plt;
 mod relocs;
-use bald_output_dyn_tables::table;
-
 use anyhow::Result;
-
 use bald_elf_types::Arch;
 use bald_input_types::{FileRef, SectionRelocationId, SymbolValue};
 use bald_layout_merge_types::{FragMap, OutputSection, OutputSectionId};
@@ -15,8 +11,8 @@ use bald_layout_placement::{Deletions, Placement};
 use bald_layout_types::{DynInfo, GotTable, IfuncSections, IpltTable};
 use bald_output_dyn_meta::{HashLayout, VersionLayout, write_hash_tables, write_version_tables};
 use bald_output_dyn_symbols::{DynamicSymbols, SymbolLayout, write_symbols};
+use bald_output_dyn_tables::table;
 use bald_resolve_types::Resolution;
-
 #[derive(Clone, Copy)]
 pub struct DynamicLayout<'a, 'link> {
     pub compare_reused: bool,
@@ -47,7 +43,6 @@ pub struct DynamicLayout<'a, 'link> {
     /// `.relr.dyn`'s entries, as layout encoded them.
     pub relr: Option<&'a [u64]>,
 }
-
 /// Write .interp, .dynsym/.dynstr/.hash, the lazy-binding PLT and .got.plt,
 /// the dynamic relocation tables, and .dynamic. Returns the REL addends to
 /// store once the section contents are written.
@@ -184,6 +179,13 @@ pub fn write_dynamic<'link>(
         layout.shared,
         layout.android_relr_tags,
         table::TableLayout {
+            variant_cc: matches!(
+                layout.arch.e_machine(),
+                bald_elf_types::EM_AARCH64 | bald_elf_types::EM_RISCV
+            ) && metadata
+                .plt_syms
+                .iter()
+                .any(|id| resolution.globals[id.index()].variant_cc),
             sections: table::TableSections {
                 dynsym: sections.dynsym_sec,
                 dynstr: sections.dynstr_sec,

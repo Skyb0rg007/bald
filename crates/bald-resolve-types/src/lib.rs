@@ -204,6 +204,8 @@ pub struct Global<'link> {
     /// Redundant spelling folded into a version's canonical definition.
     /// Kept distinct from redirects that preserve a losing version's body.
     pub version_alias: bool,
+    /// AArch64 variant PCS / RISC-V variant calling convention.
+    pub variant_cc: bool,
 }
 
 /// An STT_TLS reference or definition was seen.
@@ -264,6 +266,7 @@ impl<'link> Global<'link> {
             tls: 0,
             lost_weak_copy: false,
             version_alias: false,
+            variant_cc: false,
         }
     }
 

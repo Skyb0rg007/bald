@@ -411,6 +411,13 @@ pub fn write_symbols<'link>(
         // Resolution already merged declaration visibility at the winner.
         // ppc64 also publishes where the definition's local entry point is.
         let mut st_other = g.visibility();
+        if matches!(
+            layout.arch,
+            Arch::Aarch64 | Arch::Aarch64Be | Arch::Riscv64 | Arch::Riscv32
+        ) && g.variant_cc
+        {
+            st_other |= 0x80;
+        }
         if matches!(layout.arch, Arch::Ppc64 | Arch::Ppc64Be)
             && let Definition::Section(r) = g.def
         {

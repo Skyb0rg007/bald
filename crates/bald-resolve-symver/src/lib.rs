@@ -371,6 +371,7 @@ impl Aliases {
                 files[second.file.index()].name,
             ));
         }
+        let variant_cc = a.variant_cc || b.variant_cc;
         let other_wins = b.rank > a.rank
             || (b.rank == a.rank
                 && (second.file.index(), second.sym.index())
@@ -384,6 +385,7 @@ impl Aliases {
         };
         self.insert(explicit, canonical, globals, files);
         globals[canonical.index()].tls = original_tls;
+        globals[canonical.index()].variant_cc = variant_cc;
         if other_wins {
             let other = &globals[explicit.index()];
             let (def, value, rank) = (other.def, other.value, other.rank);
@@ -491,7 +493,9 @@ impl Aliases {
                 global.visibility,
                 global.tls,
             );
+            let variant_cc = global.variant_cc;
             let alias = &mut globals[source.index()];
+            alias.variant_cc |= variant_cc;
             (
                 alias.def,
                 alias.value,

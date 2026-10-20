@@ -1,9 +1,7 @@
 //! Parallel final ELF symbol resolution.
-
 use anyhow::{Context, Result, bail};
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
-
 use bald_args_elf::{UndefAction, Unresolved};
 use bald_elf_types::{Arch, SHF_ALLOC, STT_TLS};
 use bald_input_name::NameHashKeys;
@@ -827,6 +825,21 @@ pub fn resolve_finish<'link>(
                 && dsos.iter().any(|dso| dso.defs.contains_key(name))
             {
                 intern_extra(&mut shards, &mut globals, name_hash_keys, name);
+            }
+        }
+    }
+    for dso in dsos.iter().filter(|dso| dso.has_variant_cc) {
+        let definitions = dso
+            .defs
+            .iter()
+            .filter_map(|(&name, symbol)| symbol.variant_cc.then_some(name));
+        let references = dso
+            .refs
+            .iter()
+            .filter_map(|symbol| symbol.variant_cc.then_some(symbol.name));
+        for name in definitions.chain(references) {
+            if let Some(global) = lookup_gidx(&shards, name_hash_keys, name) {
+                globals[global.index()].variant_cc = true;
             }
         }
     }

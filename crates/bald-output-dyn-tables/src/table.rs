@@ -72,6 +72,7 @@ pub struct TableLayout<'a> {
     pub ppc64_multi_toc: bool,
     /// `-z mark-plt`: x86-64's DT_X86_64_PLT, PLTSZ and PLTENT.
     pub mark_plt: bool,
+    pub variant_cc: bool,
     /// The AArch64 PLT's landing pads and pointer authentication, announced
     /// by `DT_AARCH64_BTI_PLT` and `DT_AARCH64_PAC_PLT` as GNU ld and lld do.
     pub plt_protection: (bool, bool),
@@ -299,6 +300,14 @@ pub fn write(
     }
     if layout.dt_flags_1 != 0 {
         push(&mut entries, DT_FLAGS_1, layout.dt_flags_1);
+    }
+    if layout.variant_cc {
+        let tag = if arch.is_aarch64() {
+            0x7000_0005
+        } else {
+            0x7000_0001
+        };
+        push(&mut entries, tag, 0);
     }
     push(&mut entries, DT_NULL, 0);
     while (entries.len() as u64) < layout.dyn_count {

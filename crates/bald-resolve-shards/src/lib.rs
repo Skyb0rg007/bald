@@ -649,6 +649,14 @@ pub fn resolve_mid<'link>(
                     // (file, sym)'s name belongs to this shard alone.
                     unsafe { slots.write(idx, ShardedGlobalId::new(s, gidx)) };
                     let g = &mut globals[gidx.index()];
+                    if sym.st_other & 0x80 != 0
+                        && matches!(
+                            obj.e_machine,
+                            bald_elf_types::EM_AARCH64 | bald_elf_types::EM_RISCV
+                        )
+                    {
+                        g.variant_cc = true;
+                    }
 
                     // Visibility is independent of binding strength. Even a
                     // weak declaration can constrain a strong definition,

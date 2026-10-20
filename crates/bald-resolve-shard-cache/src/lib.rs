@@ -21,7 +21,7 @@ pub fn key(
     options: [bool; 3],
 ) -> [u8; 16] {
     let mut key = Key::default();
-    key.bytes(b"elf-resolution-shard-v1");
+    key.bytes(b"elf-resolution-shard-v2");
     key.word(shard as u64);
     for option in options {
         key.word(option as u64);
@@ -134,7 +134,7 @@ pub fn record(
             g.undef_type,
             g.visibility,
             g.tls,
-            g.lost_weak_copy as u8,
+            g.lost_weak_copy as u8 | (u8::from(g.variant_cc) << 1),
         ] {
             word(&mut bytes, value as u64);
         }
@@ -223,7 +223,8 @@ pub fn load<'link>(
         let undef_type = byte()?;
         let visibility = byte()?;
         let tls = byte()?;
-        let lost_weak_copy = byte()? != 0;
+        let attributes = byte()?;
+        let lost_weak_copy = attributes & 1 != 0;
         let strong_ref = match r.word()? {
             0 => None,
             1 => Some(StrongReference::File(FileId::from_usize_unchecked(
@@ -248,6 +249,7 @@ pub fn load<'link>(
             visibility,
             tls,
             lost_weak_copy,
+            variant_cc: attributes & 2 != 0,
             // Shards are retained before version folding.
             version_alias: false,
         });
