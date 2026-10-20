@@ -1,8 +1,9 @@
 // How much of `expand` is the kernel? Opens + mmaps + touches every page of
 // every file listed on stdin, with N threads.
 //
-// RUN IT FROM THE DIRECTORY THE PATHS ARE RELATIVE TO. The W6/W8 response
-// files hold paths relative to mold's build directory; run this from
+// RUN IT FROM THE DIRECTORY THE PATHS ARE RELATIVE TO. A workload's response
+// file may hold paths relative to its working directory (the historical
+// W6/W8 ones were relative to mold's build directory); run this from
 // anywhere else and every open fails, the loop measures an empty list, and
 // it reports a beautiful sub-millisecond "floor" that is nothing at all.
 // Round 100 published such a number before catching it. Sanity-check the

@@ -72,7 +72,7 @@ PASSES = {
                 "cpu_core/topdown-be-bound/,cpu_core/topdown-mem-bound/",
 }
 
-WORKLOADS = bench_corpus.workloads(bench_corpus.BENCH, bench_corpus.MOLD_BUILD)
+WORKLOADS = bench_corpus.workloads(bench_corpus.BENCH, bench_corpus.W6_DIR)
 
 
 def cgroups():

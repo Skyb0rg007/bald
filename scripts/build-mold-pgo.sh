@@ -1,18 +1,14 @@
 #!/bin/sh
 # Build Mold with source-matched PGO on the common six full-link workloads.
-# Support both the current Rust implementation and historical CMake checkouts.
 set -eu
 
 MOLD_REPO=${BALD_MOLD_REPO:-/home/user/reference/mold}
 BENCH=${BALD_BENCH_ROOT:-/home/user/reference/bench}
-MOLD_BUILD=${BALD_MOLD_BUILD:-$MOLD_REPO/build}
+W6_DIR=${BALD_W6_DIR:-$BENCH/llvm-driver}
 W10_RSP=${BALD_W10_RSP:-$BENCH/rgd/link.rsp}
 MUSL_ROOT=${BALD_MUSL_ROOT:-/usr/lib/x86_64-linux-musl}
 PGO_ROOT=${BALD_MOLD_PGO_ROOT:-$MOLD_REPO/target-bald-pgo}
 BUILD_JOBS=${BALD_MOLD_BUILD_JOBS:-$(nproc)}
-CC_BIN=${BALD_MOLD_CC:-clang}
-CXX_BIN=${BALD_MOLD_CXX:-clang++}
-PROFDATA=${BALD_MOLD_PROFDATA:-llvm-profdata}
 TOOLCHAIN=${BALD_MOLD_TOOLCHAIN:-$(sed -n 's/^channel = "\(.*\)"$/\1/p' "$(dirname "$0")/../rust-toolchain.toml")}
 GEN_BUILD=$PGO_ROOT/generate
 USE_BUILD=$PGO_ROOT/use
@@ -36,7 +32,7 @@ unset CARGO_ENCODED_RUSTFLAGS CARGO_MAKEFLAGS CARGO_TARGET_DIR RUSTFLAGS \
     RUSTC_WRAPPER RUSTC_WORKSPACE_WRAPPER
 export LANG=C LC_ALL=C TZ=UTC
 
-[ -f "$MOLD_REPO/CMakeLists.txt" ] || [ -f "$MOLD_REPO/Cargo.toml" ] || {
+[ -f "$MOLD_REPO/Cargo.toml" ] || {
     echo "build-mold-pgo: no Mold checkout at $MOLD_REPO" >&2
     exit 1
 }
@@ -44,29 +40,20 @@ export LANG=C LC_ALL=C TZ=UTC
     echo "build-mold-pgo: missing Rust training response file $W10_RSP" >&2
     exit 1
 }
-RUST_BUILD=0
-if [ -f "$MOLD_REPO/Cargo.toml" ]; then
-    RUST_BUILD=1
-    COMPILER_VERSION=$(rustup run "$TOOLCHAIN" rustc -Vv)
-    SYSROOT=$(rustup run "$TOOLCHAIN" rustc --print sysroot)
-    HOST=$(rustup run "$TOOLCHAIN" rustc -vV | sed -n 's/^host: //p')
-    PROFDATA=$SYSROOT/lib/rustlib/$HOST/bin/llvm-profdata
-    [ -x "$PROFDATA" ] || {
-        echo "build-mold-pgo: install llvm-tools for Rust $TOOLCHAIN" >&2
-        exit 1
-    }
-else
-    command -v "$CC_BIN" >/dev/null
-    command -v "$CXX_BIN" >/dev/null
-    command -v "$PROFDATA" >/dev/null
-    COMPILER_VERSION=$($CXX_BIN --version)
-fi
+COMPILER_VERSION=$(rustup run "$TOOLCHAIN" rustc -Vv)
+SYSROOT=$(rustup run "$TOOLCHAIN" rustc --print sysroot)
+HOST=$(rustup run "$TOOLCHAIN" rustc -vV | sed -n 's/^host: //p')
+PROFDATA=$SYSROOT/lib/rustlib/$HOST/bin/llvm-profdata
+[ -x "$PROFDATA" ] || {
+    echo "build-mold-pgo: install llvm-tools for Rust $TOOLCHAIN" >&2
+    exit 1
+}
 TRAINING_KEY=$(uv run --managed-python --script "$(dirname "$0")/pgo-training-key.py" \
     --linker-name mold \
     --linker-repo "$MOLD_REPO" \
     --linker-pgo-root "$PGO_ROOT" \
     --bench "$BENCH" \
-    --mold-build "$MOLD_BUILD" \
+    --w6-dir "$W6_DIR" \
     --w10-rsp "$W10_RSP" \
     --musl-root "$MUSL_ROOT" \
     --recipe "$0" \
@@ -86,25 +73,10 @@ if [ -x "$USE_BUILD/mold" ] \
 fi
 
 mkdir -p "$PGO_ROOT" "$OUT" "$RAW"
-if [ "$RUST_BUILD" = 1 ]; then
-    (cd "$MOLD_REPO" && RUSTFLAGS="-Cprofile-generate=$RAW" \
-        CARGO_TARGET_DIR="$GEN_BUILD" rustup run "$TOOLCHAIN" \
-        cargo build --release --locked --bin mold -j "$BUILD_JOBS")
-    GEN=$GEN_BUILD/release/mold
-else
-cmake -S "$MOLD_REPO" -B "$GEN_BUILD" -G Ninja \
-    -DCMAKE_BUILD_TYPE=Release \
-    -DCMAKE_C_COMPILER="$CC_BIN" \
-    -DCMAKE_CXX_COMPILER="$CXX_BIN" \
-    -DCMAKE_C_FLAGS=-fprofile-instr-generate \
-    -DCMAKE_CXX_FLAGS=-fprofile-instr-generate \
-    -DCMAKE_EXE_LINKER_FLAGS=-fprofile-instr-generate \
-    -DMOLD_LTO=OFF \
-    -DMOLD_USE_MIMALLOC=ON
-cmake --build "$GEN_BUILD" --target mold -j "$BUILD_JOBS"
-GEN=$GEN_BUILD/mold
-
-fi
+(cd "$MOLD_REPO" && RUSTFLAGS="-Cprofile-generate=$RAW" \
+    CARGO_TARGET_DIR="$GEN_BUILD" rustup run "$TOOLCHAIN" \
+    cargo build --release --locked --bin mold -j "$BUILD_JOBS")
+GEN=$GEN_BUILD/release/mold
 
 # Foreground training prevents Mold's forked link child from racing profile
 # collection and matches the other three PGO recipes.
@@ -125,11 +97,11 @@ cd "$BENCH"
 run_mold -e _start cpp-dbg/*.o -o "$OUT/w5a"
 run_mold -e _start cpp-dbg/*.o -o "$OUT/w5b"
 
-cd "$MOLD_BUILD"
-run_mold @"$BENCH/mold-link.rsp" -o "$OUT/w6a"
-run_mold @"$BENCH/mold-link.rsp" -o "$OUT/w6b"
-run_mold @"$BENCH/mold-fs-link.rsp" -o "$OUT/w8a"
-run_mold @"$BENCH/mold-fs-link.rsp" -o "$OUT/w8b"
+cd "$W6_DIR"
+run_mold @"$BENCH/llvm-link.rsp" -o "$OUT/w6a"
+run_mold @"$BENCH/llvm-link.rsp" -o "$OUT/w6b"
+run_mold @"$BENCH/llvm-gc-link.rsp" -o "$OUT/w8a"
+run_mold @"$BENCH/llvm-gc-link.rsp" -o "$OUT/w8b"
 
 cd "$BENCH"
 run_mold @"$W10_RSP" -o "$OUT/w10"
@@ -150,28 +122,16 @@ set -- "$RAW"/*.profraw
 "$PROFDATA" merge -o "$PROFILE" "$@"
 PROFILE_HASH=$(sha256sum "$PROFILE" | awk '{print $1}')
 
-if [ "$RUST_BUILD" = 1 ]; then
-    # Profile contents affect code generation even when its path is unchanged.
-    if [ ! -f "$STAMP" ] || [ "$(cat "$STAMP")" != "$PROFILE_HASH" ]; then
-        (cd "$MOLD_REPO" && rustup run "$TOOLCHAIN" cargo clean \
-            --release --target-dir "$USE_BUILD")
-    fi
-    (cd "$MOLD_REPO" && RUSTFLAGS="-Cprofile-use=$PROFILE" \
-        CARGO_TARGET_DIR="$USE_BUILD" rustup run "$TOOLCHAIN" \
-        cargo build --release --locked --bin mold -j "$BUILD_JOBS")
-    # Keep the benchmark executable path stable across implementation changes.
-    cp "$USE_BUILD/release/mold" "$USE_BUILD/mold"
-else
-cmake -S "$MOLD_REPO" -B "$USE_BUILD" -G Ninja \
-    -DCMAKE_BUILD_TYPE=Release \
-    -DCMAKE_C_COMPILER="$CC_BIN" \
-    -DCMAKE_CXX_COMPILER="$CXX_BIN" \
-    -DCMAKE_C_FLAGS="-fprofile-instr-use=$PROFILE" \
-    -DCMAKE_CXX_FLAGS="-fprofile-instr-use=$PROFILE" \
-    -DMOLD_LTO=OFF \
-    -DMOLD_USE_MIMALLOC=ON
-cmake --build "$USE_BUILD" --target mold -j "$BUILD_JOBS"
+# Profile contents affect code generation even when its path is unchanged.
+if [ ! -f "$STAMP" ] || [ "$(cat "$STAMP")" != "$PROFILE_HASH" ]; then
+    (cd "$MOLD_REPO" && rustup run "$TOOLCHAIN" cargo clean \
+        --release --target-dir "$USE_BUILD")
 fi
+(cd "$MOLD_REPO" && RUSTFLAGS="-Cprofile-use=$PROFILE" \
+    CARGO_TARGET_DIR="$USE_BUILD" rustup run "$TOOLCHAIN" \
+    cargo build --release --locked --bin mold -j "$BUILD_JOBS")
+# Keep the benchmark executable path stable across rebuilds.
+cp "$USE_BUILD/release/mold" "$USE_BUILD/mold"
 printf '%s\n' "$PROFILE_HASH" > "$STAMP"
 printf '%s\n' "$TRAINING_KEY" > "$TRAINING_STAMP"
 echo "$USE_BUILD/mold"

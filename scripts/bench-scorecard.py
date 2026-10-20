@@ -60,15 +60,11 @@ ROOT = Path(__file__).resolve().parent.parent
 REF = Path("/home/user/reference")
 BENCH = Path(os.environ.get("BALD_BENCH_ROOT", str(REF / "bench")))
 MOLD_REPO = REF / "mold"
-MOLD_BUILD = MOLD_REPO / "build"
+W6_DIR = BENCH / "llvm-driver"
 WILD_REPO = REF / "wild"
 BALD = ROOT / "target" / "release" / "bald"
 WILD = WILD_REPO / "target" / "release" / "wild"
-# Rust Mold builds into its own target directory; a C++ checkout builds
-# beside it (scripts/build-reference-linker.sh).
-MOLD = (MOLD_REPO / "target" / "release" / "mold"
-        if (MOLD_REPO / "Cargo.toml").is_file()
-        else MOLD_REPO / "build-release" / "mold")
+MOLD = MOLD_REPO / "target" / "release" / "mold"
 W10_RSP = Path(os.environ.get("BALD_W10_RSP", str(BENCH / "rgd" / "link.rsp")))
 BALD_STAMP = ROOT / "target" / "release" / "bald.release-stamp"
 # Outputs go to the checkout's own disk, as a build's would; tmpfs would hide
@@ -153,10 +149,10 @@ def workload_matrix() -> list[Workload]:
                  ("exit", 42)),
         Workload("w1", "trained", BENCH / "w1", w1, ("exit", 17), True),
         Workload("w5", "trained", BENCH / "cpp-dbg", w5, ("exit", 26), True),
-        Workload("w6-nogc", "trained", MOLD_BUILD,
-                 (f"@{BENCH / 'mold-link.rsp'}",), ("version", None)),
-        Workload("w8-gc", "trained", MOLD_BUILD,
-                 (f"@{BENCH / 'mold-fs-link.rsp'}",), ("version", None)),
+        Workload("w6-nogc", "trained", W6_DIR,
+                 (f"@{BENCH / 'llvm-link.rsp'}",), ("version", None)),
+        Workload("w8-gc", "trained", W6_DIR,
+                 (f"@{BENCH / 'llvm-gc-link.rsp'}",), ("version", None)),
         Workload("w10-rust-dbg", "trained", BENCH,
                  (f"@{W10_RSP}",), ("version", None)),
         Workload("w7-fsections", "held-out", BENCH / "fs", w7, ("exit", 26), True),
@@ -193,7 +189,7 @@ def sha256(path: Path) -> str:
 def prepare() -> dict[str, str]:
     print("== preparing canonical corpus and linker artifacts ==", flush=True)
     env = build_env()
-    if not any((MOLD_REPO / name).is_file() for name in ("CMakeLists.txt", "Cargo.toml")):
+    if not (MOLD_REPO / "Cargo.toml").is_file():
         raise SystemExit(
             f"scorecard: no Mold checkout at {MOLD_REPO}; run scripts/setup.sh"
         )
@@ -228,12 +224,11 @@ def prepare() -> dict[str, str]:
     for name, repo, binary, excluded in (
         ("wild", WILD_REPO, WILD, (WILD_REPO / "target",)),
         ("mold", MOLD_REPO, MOLD,
-         (MOLD_BUILD, MOLD_REPO / "build-release", MOLD_REPO / "target")),
+         (MOLD_REPO / "target",)),
     ):
         linker_env = dict(env)
         linker_env.update({
             f"BALD_{name.upper()}_REPO": str(repo),
-            "BALD_MOLD_BUILD": str(MOLD_BUILD),
         })
         before = bench_manifest.source_tree_fingerprint(repo, excluded_roots=excluded)
         run_checked([str(ROOT / "scripts" / "build-reference-linker.sh"), name],
@@ -955,8 +950,7 @@ def main() -> int:
         "wild_source_sha256": preparation["wild_source_sha256"],
         "wild_sha256": sha256(WILD),
         "mold_compiler": subprocess.run(
-            (["rustup", "run", reference_toolchain(), "rustc", "-Vv"]
-             if (MOLD_REPO / "Cargo.toml").is_file() else ["clang++", "--version"]), capture_output=True,
+            ["rustup", "run", reference_toolchain(), "rustc", "-Vv"], capture_output=True,
                                    text=True, check=True).stdout.strip(),
         "mold_git": git_identity(MOLD_REPO),
         "mold_source_sha256": preparation["mold_source_sha256"],

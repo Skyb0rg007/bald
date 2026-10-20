@@ -157,6 +157,13 @@ warm inputs. Five representative workloads also record
 native-default thread policy and 1/4/all-CPU scaling as diagnostics. There is
 no incremental comparison because no rival has a compatible incremental mode.
 
+On 2026-10-20 the `w6-nogc` and `w8-gc` rows (and the perf gate's W6, W8
+and w6null) changed program: they used to link the C++ Mold, and now link
+[`perf/workloads/llvm-driver.cpp`](perf/workloads/llvm-driver.cpp) against
+LLVM's static libraries. The same day, Wild and Mold began building with
+Bald's pinned Rust toolchain. Results recorded before then are not directly
+comparable on those rows.
+
 The [2026-10-17 corrected-launcher check](scripts/results/archive100-launcher-2026-10-17/README.md)
 completed the full plain-build matrix on EPYC 9V74 (five visible CPUs,
 four-CPU quota, 16 GiB RAM, disk-backed OverlayFS). Its measured source is

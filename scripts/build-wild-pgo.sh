@@ -7,7 +7,7 @@ set -eu
 
 WILD_REPO=${BALD_WILD_REPO:-/home/user/reference/wild}
 BENCH=${BALD_BENCH_ROOT:-/home/user/reference/bench}
-MOLD_BUILD=${BALD_MOLD_BUILD:-/home/user/reference/mold/build}
+W6_DIR=${BALD_W6_DIR:-$BENCH/llvm-driver}
 W10_RSP=${BALD_W10_RSP:-$BENCH/rgd/link.rsp}
 MUSL_ROOT=${BALD_MUSL_ROOT:-/usr/lib/x86_64-linux-musl}
 PGO_ROOT=${BALD_WILD_PGO_ROOT:-$WILD_REPO/target-bald-pgo}
@@ -52,7 +52,7 @@ TRAINING_KEY=$(uv run --managed-python --script "$(dirname "$0")/pgo-training-ke
     --linker-repo "$WILD_REPO" \
     --linker-pgo-root "$PGO_ROOT" \
     --bench "$BENCH" \
-    --mold-build "$MOLD_BUILD" \
+    --w6-dir "$W6_DIR" \
     --w10-rsp "$W10_RSP" \
     --musl-root "$MUSL_ROOT" \
     --recipe "$0" \
@@ -117,11 +117,11 @@ cd "$BENCH"
 run_wild -e _start cpp-dbg/*.o -o "$OUT/w5a"
 run_wild -e _start cpp-dbg/*.o -o "$OUT/w5b"
 
-cd "$MOLD_BUILD"
-run_wild @"$BENCH/mold-link.rsp" -o "$OUT/w6a"
-run_wild @"$BENCH/mold-link.rsp" -o "$OUT/w6b"
-run_wild @"$BENCH/mold-fs-link.rsp" -o "$OUT/w8a"
-run_wild @"$BENCH/mold-fs-link.rsp" -o "$OUT/w8b"
+cd "$W6_DIR"
+run_wild @"$BENCH/llvm-link.rsp" -o "$OUT/w6a"
+run_wild @"$BENCH/llvm-link.rsp" -o "$OUT/w6b"
+run_wild @"$BENCH/llvm-gc-link.rsp" -o "$OUT/w8a"
+run_wild @"$BENCH/llvm-gc-link.rsp" -o "$OUT/w8b"
 
 cd "$BENCH"
 run_wild @"$W10_RSP" -o "$OUT/w10"

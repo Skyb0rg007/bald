@@ -16,8 +16,9 @@
 #   CSEC $BENCH/custom-sections  one object with 12,288 custom output sections
 #   DSO  $BENCH/dso-rel   400 PIC C objects linked as a shared library
 #   RG   $BENCH/rg/run-with  ripgrep release link captured by Wild (held out)
-#   W6   $BENCH/mold-link.rsp     mold self-link (real 700-object link)
-#   W8   $BENCH/mold-fs-link.rsp  same + --gc-sections
+#   W6   $BENCH/llvm-link.rsp     perf/workloads/llvm-driver.cpp statically
+#                                 linked against LLVM (~1,300 C++ members)
+#   W8   $BENCH/llvm-gc-link.rsp  same + --gc-sections
 #   refs $BENCH/refs/     bald reference outputs for byte-identity checks
 #
 # References are generated with the CURRENT bald the first time only, and
@@ -434,43 +435,40 @@ if [ -d "$REF/ripgrep" ] && [ -x "$WILD_REF" ] && [ ! -f "$BENCH/rg/run-with" ];
     log "RG: $(grep -c '\.rcgu\.o\|\.rlib' "$BENCH/rg/run-with") objects and archives under $BENCH/rg"
 fi
 
-# --- W6 / W8: mold self-link response files -------------------------------
-# Capture the linker-level argv the compile driver would pass for mold's own
-# link, and store it as a response file usable from the mold build dir.
-if [ -x "$REF/mold/build/mold" ] && {
-    [ ! -f "$BENCH/mold-link.rsp" ] \
-        || grep -q -E -- '^--dependency-file(=|$)' "$BENCH/mold-link.rsp"
-}; then
-    log "W6/W8: capturing mold link command as response files"
-    ( cd "$REF/mold/build" &&
-      ninja -t commands mold | tail -1 \
-        | sed 's/^: && //' | awk -F' && ' '{print $1}' > /tmp/moldlink.cmd &&
-      # -### prints the collect2/ld argv (quoted); convert to one-arg-per-line.
-      bash -c "$(cat /tmp/moldlink.cmd) -###" 2>&1 | grep -E "collect2|/ld " | tail -1 \
+# --- W6 / W8: LLVM driver link response files -----------------------------
+# One translation unit linked statically against llvm-18-dev's libraries: a
+# real template-heavy C++ release link that needs seconds to prepare. Capture
+# the linker-level argv the compile driver passes, one argument per line.
+LLVM_CONFIG=${LLVM_CONFIG:-llvm-config-18}
+W6="$BENCH/llvm-driver"
+if [ ! -f "$BENCH/llvm-link.rsp" ] && command -v "$LLVM_CONFIG" >/dev/null 2>&1; then
+    log "W6/W8: compiling the LLVM driver and capturing its link"
+    mkdir -p "$W6"
+    g++ -c -O2 $("$LLVM_CONFIG" --cxxflags) "$ROOT/perf/workloads/llvm-driver.cpp" \
+        -o "$W6/llvm-driver.o"
+    # The components behind DRIVER_TARGETS in llvm-driver.cpp.
+    g++ "$W6/llvm-driver.o" $("$LLVM_CONFIG" --ldflags) \
+        $("$LLVM_CONFIG" --link-static --libs x86 aarch64 riscv passes irreader codegen asmparser) \
+        $("$LLVM_CONFIG" --link-static --system-libs) -o "$W6/llvm-driver" -### 2>&1 \
+        | grep -E "collect2|/ld " | tail -1 \
         | uv run --managed-python --no-project python -c '
 import shlex, sys
 args = shlex.split(sys.stdin.read())
-# Drop the linker path, LTO plugin arguments, and CMake dependency outputs.
-# Replayed links must not rewrite build metadata that provenance hashes.
-# Keep -o (callers append their own -o, which wins).
+# Drop the linker path and LTO plugin arguments. Keep -o (callers append
+# their own -o, which wins).
 out = []
 skip = False
 for a in args[1:]:
     if skip: skip = False; continue
-    if a.startswith("-plugin"): 
+    if a.startswith("-plugin"):
         if a == "-plugin": skip = True
-        continue
-    if a == "--dependency-file":
-        skip = True
-        continue
-    if a.startswith("--dependency-file="):
         continue
     out.append(a)
 print("\n".join(out))
-' > "$BENCH/mold-link.rsp" )
-    cp "$BENCH/mold-link.rsp" "$BENCH/mold-fs-link.rsp"
-    printf -- "--gc-sections\n" >> "$BENCH/mold-fs-link.rsp"
-    log "rsp: $(grep -c "" "$BENCH/mold-link.rsp") args"
+' > "$BENCH/llvm-link.rsp"
+    cp "$BENCH/llvm-link.rsp" "$BENCH/llvm-gc-link.rsp"
+    printf -- "--gc-sections\n" >> "$BENCH/llvm-gc-link.rsp"
+    log "rsp: $(grep -c "" "$BENCH/llvm-link.rsp") args"
 fi
 
 # --- byte-identity references with the current bald -----------------------
@@ -497,8 +495,8 @@ refgen() { # refgen <name> <workdir> <link args...>
       echo "==> ref $name: deterministic, $(stat -c %s "$BENCH/refs/$name.out") bytes" )
 }
 refgen w5 "$BENCH/cpp-dbg" start.cpp.o $(cd "$BENCH/cpp-dbg" && ls tu*.cpp.o)
-[ -f "$BENCH/mold-link.rsp" ] && refgen w6 "$REF/mold/build" "@$BENCH/mold-link.rsp"
-[ -f "$BENCH/mold-fs-link.rsp" ] && refgen w8 "$REF/mold/build" "@$BENCH/mold-fs-link.rsp"
+[ -f "$BENCH/llvm-link.rsp" ] && refgen w6 "$W6" "@$BENCH/llvm-link.rsp"
+[ -f "$BENCH/llvm-gc-link.rsp" ] && refgen w8 "$W6" "@$BENCH/llvm-gc-link.rsp"
 
 # --- smoke: outputs run; record their (workload-defined) exit codes --------
 smoke() { # smoke <label> <output> — run and report the exit code

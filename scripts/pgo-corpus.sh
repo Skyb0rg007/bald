@@ -43,7 +43,7 @@ run_bald() {
 # anywhere else.)
 S=${BALD_SCRATCH:-$(mktemp -d)}
 BENCH=${BALD_BENCH_ROOT:-/home/user/reference/bench}
-MOLD_BUILD=${BALD_MOLD_BUILD:-/home/user/reference/mold/build}
+W6_DIR=${BALD_W6_DIR:-$BENCH/llvm-driver}
 W10_RSP=${BALD_W10_RSP:-$BENCH/rgd/link.rsp}
 MUSL_ROOT=${BALD_MUSL_ROOT:-/usr/lib/x86_64-linux-musl}
 T=$S/pgotrain
@@ -64,20 +64,20 @@ run_bald @$S/w5.rsp -o $T/w5
 run_bald @$S/w5.rsp -o $T/w5
 BALD_CACHE=0 run_bald @$S/w5.rsp -o $T/w5c
 
-# W6: mold self-link (dynamic, DSOs)
-cd "$MOLD_BUILD"
-run_bald @$BENCH/mold-link.rsp -o $T/w6
-run_bald @$BENCH/mold-link.rsp -o $T/w6
-BALD_CACHE=0 run_bald @$BENCH/mold-link.rsp -o $T/w6c
+# W6: the LLVM driver, linked against LLVM's static libraries (dynamic)
+cd "$W6_DIR"
+run_bald @$BENCH/llvm-link.rsp -o $T/w6
+run_bald @$BENCH/llvm-link.rsp -o $T/w6
+BALD_CACHE=0 run_bald @$BENCH/llvm-link.rsp -o $T/w6c
 
-# W8: mold with -ffunction-sections + --gc-sections
-run_bald @$BENCH/mold-fs-link.rsp -o $T/w8
-run_bald @$BENCH/mold-fs-link.rsp -o $T/w8
-BALD_CACHE=0 run_bald @$BENCH/mold-fs-link.rsp -o $T/w8c
+# W8: the same link with --gc-sections
+run_bald @$BENCH/llvm-gc-link.rsp -o $T/w8
+run_bald @$BENCH/llvm-gc-link.rsp -o $T/w8
+BALD_CACHE=0 run_bald @$BENCH/llvm-gc-link.rsp -o $T/w8c
 
 # W10: a real Rust debug link. Most input arrives as rlib archive members,
 # so extraction, gc and SHF_MERGE have a materially different hot-path mix
-# from either mold self-link above. One cold pass is deliberate: two full
+# from either LLVM driver link above. One cold pass is deliberate: two full
 # W10 passes over-weighted Rust enough to regress W6/W8 by 1-4%, while this
 # weight retained the W10 code-placement win without that trade.
 cd $BENCH

@@ -18,7 +18,7 @@ import bench_exec
 import bench_env
 
 OUTD = "/dev/shm/bthr"
-WORKLOADS = bench_corpus.workloads(bench_corpus.BENCH, bench_corpus.MOLD_BUILD)
+WORKLOADS = bench_corpus.workloads(bench_corpus.BENCH, bench_corpus.W6_DIR)
 
 
 def run_one(wl, threads, tag):

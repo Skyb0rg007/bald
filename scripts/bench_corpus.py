@@ -5,7 +5,7 @@ import os
 from bench_env import matching_files
 
 BENCH = "/home/user/reference/bench"
-MOLD_BUILD = "/home/user/reference/mold/build"
+W6_DIR = "/home/user/reference/bench/llvm-driver"
 BALD = os.environ.get(
     "BALD",
     os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
@@ -37,7 +37,7 @@ def workload_command(linkers, linker, arguments, needs_entry, output):
         command += ["-e", "_start"]
     return command + arguments + ["-o", output]
 
-def workloads(bench, mold_build, *, w10_rsp=None):
+def workloads(bench, w6_dir, *, w10_rsp=None):
     """Return cwd, arguments, non-Bald entry flag, and exit code or 'version'."""
     musl = "/usr/lib/x86_64-linux-musl"
     w10_rsp = w10_rsp if w10_rsp is not None else f"{bench}/rgd/link.rsp"
@@ -56,7 +56,7 @@ def workloads(bench, mold_build, *, w10_rsp=None):
             [f"{bench}/cpp-dbg/start.cpp.o"] + matching_files(f"{bench}/cpp-dbg", "tu*.cpp.o"),
             True, 26,
         ),
-        "w6": (mold_build, [f"@{bench}/mold-link.rsp"], False, "version"),
-        "w8": (mold_build, [f"@{bench}/mold-fs-link.rsp"], False, "version"),
+        "w6": (w6_dir, [f"@{bench}/llvm-link.rsp"], False, "version"),
+        "w8": (w6_dir, [f"@{bench}/llvm-gc-link.rsp"], False, "version"),
         "w10": (bench, [f"@{w10_rsp}"], False, "version"),
     }

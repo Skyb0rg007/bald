@@ -146,7 +146,7 @@ def main() -> None:
     parser.add_argument("--linker-repo", type=Path, required=True)
     parser.add_argument("--linker-pgo-root", type=Path, required=True)
     parser.add_argument("--bench", type=Path, required=True)
-    parser.add_argument("--mold-build", type=Path, required=True)
+    parser.add_argument("--w6-dir", type=Path, required=True)
     parser.add_argument("--w10-rsp", type=Path, required=True)
     parser.add_argument("--musl-root", type=Path, required=True)
     parser.add_argument("--recipe", type=Path, required=True)
@@ -170,8 +170,8 @@ def main() -> None:
         update_file(digest, path, seen)
     for path in sorted((args.bench / "cpp-dbg").glob("*.o")):
         update_file(digest, path, seen)
-    update_response(digest, args.bench / "mold-link.rsp", args.mold_build, seen)
-    update_response(digest, args.bench / "mold-fs-link.rsp", args.mold_build, seen)
+    update_response(digest, args.bench / "llvm-link.rsp", args.w6_dir, seen)
+    update_response(digest, args.bench / "llvm-gc-link.rsp", args.w6_dir, seen)
     update_response(digest, args.w10_rsp, args.bench, seen)
     for path in (
         args.musl_root / "crt1.o",

@@ -73,7 +73,7 @@ OUTD = "/dev/shm/bpar"
 WORKLOADS = {
     name: (cwd, args, check)
     for name, (cwd, args, _, check) in bench_corpus.workloads(
-        BENCH, bench_corpus.MOLD_BUILD
+        BENCH, bench_corpus.W6_DIR
     ).items()
 }
 

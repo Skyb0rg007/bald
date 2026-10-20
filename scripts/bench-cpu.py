@@ -39,7 +39,7 @@ import bench_manifest
 
 OUTD = "/dev/shm/bcpu"
 LINKERS = bench_corpus.reference_linkers()
-WORKLOADS = bench_corpus.workloads(bench_corpus.BENCH, bench_corpus.MOLD_BUILD)
+WORKLOADS = bench_corpus.workloads(bench_corpus.BENCH, bench_corpus.W6_DIR)
 
 
 def fork_exec(cmd, cwd, env, cg):

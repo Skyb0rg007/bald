@@ -135,12 +135,11 @@ local edits. To refresh, update the pins and rerun it; `setup.sh` uses the
 same pins for new environments.
 
 `scripts/bench-scorecard.py` then rebuilds plain release builds of Bald and
-every rival (no PGO on either side) and measures the native ELF matrix. Current
-Mold is written in Rust; `build-reference-linker.sh` also supports older CMake
-revisions. The W6/W8 workloads
-keep the historical C++ Mold input objects, built from a separate pinned
-checkout, so the workload does not change when Mold does. Do not compare
-results collected during compiler builds.
+every rival (no PGO on either side) and measures the native ELF matrix, with
+Wild and Mold built by Bald's pinned Rust toolchain. The W6/W8 workloads link
+`perf/workloads/llvm-driver.cpp` against `llvm-18-dev`'s static libraries, so
+they do not change when a rival does. Do not compare results collected during
+compiler builds.
 
 ## Families
 

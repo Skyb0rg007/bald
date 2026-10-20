@@ -44,12 +44,12 @@ import bench_env
 import bench_exec
 
 BENCH = os.environ.get("BENCH", "/home/user/reference/bench")
-MOLDB = os.environ.get("MOLD_BUILD", "/home/user/reference/mold/build")
+W6_DIR = os.environ.get("BALD_W6_DIR", "/home/user/reference/bench/llvm-driver")
 TMP = tempfile.mkdtemp(prefix="bald-det-")
 
 WL = {
-    "w6": (MOLDB, [f"@{BENCH}/mold-link.rsp"]),
-    "w8": (MOLDB, [f"@{BENCH}/mold-fs-link.rsp"]),
+    "w6": (W6_DIR, [f"@{BENCH}/llvm-link.rsp"]),
+    "w8": (W6_DIR, [f"@{BENCH}/llvm-gc-link.rsp"]),
     "w1": (f"{BENCH}/w1", sorted(glob.glob(f"{BENCH}/w1/s*.o")) + [f"{BENCH}/w1/main.o"]),
     "w5": (BENCH, None),  # response file built below
     "musl": (BENCH, ["/usr/lib/x86_64-linux-musl/crt1.o", f"{BENCH}/musl/main.o",

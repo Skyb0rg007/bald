@@ -27,7 +27,7 @@ import bench_corpus
 import bench_stats
 
 BENCH = os.environ.get("BALD_BENCH_ROOT", "/home/user/reference/bench")
-MOLDB = os.environ.get("BALD_MOLD_BUILD", "/home/user/reference/mold/build")
+W6_DIR = os.environ.get("BALD_W6_DIR", "/home/user/reference/bench/llvm-driver")
 W10_RSP = os.environ.get("BALD_W10_RSP", f"{BENCH}/rgd/link.rsp")
 OUTD = "/dev/shm/bab"
 os.makedirs(OUTD, exist_ok=True)
@@ -35,7 +35,7 @@ os.makedirs(OUTD, exist_ok=True)
 WL = {
     name: (cwd, args, expected)
     for name, (cwd, args, _, expected) in bench_corpus.workloads(
-        BENCH, MOLDB, w10_rsp=W10_RSP
+        BENCH, W6_DIR, w10_rsp=W10_RSP
     ).items()
 }
 WL.update({

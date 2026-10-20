@@ -22,7 +22,7 @@ OUTD = os.environ.get("OUTD", "/dev/shm/bstand")
 
 os.makedirs(OUTD, exist_ok=True)
 
-WORKLOADS = bench_corpus.workloads(bench_corpus.BENCH, bench_corpus.MOLD_BUILD)
+WORKLOADS = bench_corpus.workloads(bench_corpus.BENCH, bench_corpus.W6_DIR)
 LINKERS = bench_corpus.reference_linkers()
 
 # Rust archive inputs replayed from a captured linker invocation.

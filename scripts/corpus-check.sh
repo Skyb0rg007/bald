@@ -20,7 +20,7 @@ cd "$(dirname "$0")/.."
 
 BALD=${BALD:-$PWD/target/release/bald}
 BENCH=${BENCH:-/home/user/reference/bench}
-MOLD_BUILD=${MOLD_BUILD:-/home/user/reference/mold/build}
+W6_DIR=${BALD_W6_DIR:-$BENCH/llvm-driver}
 SQLITE=${SQLITE:-/home/user/reference/corpus/sqlite-amalgamation-3460100}
 
 [ -x "$BALD" ] || { echo "corpus-check: $BALD not built"; exit 1; }
@@ -28,22 +28,37 @@ T=$(mktemp -d)
 trap 'rm -rf "$T"' EXIT
 fail=0
 
-echo "== 1. transitive: bald links mold, mold links a program =="
-if [ -f "$BENCH/mold-link.rsp" ] && [ -d "$MOLD_BUILD" ] && [ -x "$MOLD_BUILD/mold" ]; then
-    (cd "$MOLD_BUILD" && "$BALD" "@$BENCH/mold-link.rsp" -o "$T/bald-mold") || fail=1
-    chmod +x "$T/bald-mold"
-    "$T/bald-mold" --version >/dev/null || { echo "FAIL: bald-linked mold does not run"; fail=1; }
-    printf '#include <stdio.h>\nint main(){printf("ok\\n");return 42;}\n' > "$T/p.c"
-    mkdir -p "$T/s1" "$T/s2"
-    ln -sf "$T/bald-mold" "$T/s1/ld.mold"
-    ln -sf "$MOLD_BUILD/mold" "$T/s2/ld.mold"
-    gcc -fuse-ld=mold -B"$T/s1" -o "$T/p1" "$T/p.c" || fail=1
-    gcc -fuse-ld=mold -B"$T/s2" -o "$T/p2" "$T/p.c" || fail=1
-    "$T/p1" >/dev/null; [ $? -eq 42 ] || { echo "FAIL: program from bald-linked mold"; fail=1; }
-    cmp -s "$T/p1" "$T/p2" && echo "OK: bald-linked mold links byte-identically to reference mold" \
-        || { echo "FAIL: bald-linked mold's output differs from reference mold's"; fail=1; }
+echo "== 1. transitive: bald links the LLVM driver, the driver compiles IR =="
+if [ -f "$BENCH/llvm-link.rsp" ] && [ -d "$W6_DIR" ] && command -v ld.lld >/dev/null; then
+    (cd "$W6_DIR" && "$BALD" "@$BENCH/llvm-link.rsp" -o "$T/bald-driver") || fail=1
+    (cd "$W6_DIR" && ld.lld "@$BENCH/llvm-link.rsp" -o "$T/lld-driver") || fail=1
+    "$T/bald-driver" --version >/dev/null || { echo "FAIL: bald-linked LLVM driver does not run"; fail=1; }
+    cat > "$T/p.ll" <<'IR'
+define i64 @sum(ptr %p, i64 %n) {
+entry:
+  br label %loop
+loop:
+  %i = phi i64 [ 0, %entry ], [ %next, %loop ]
+  %acc = phi i64 [ 0, %entry ], [ %add, %loop ]
+  %slot = getelementptr i64, ptr %p, i64 %i
+  %v = load i64, ptr %slot
+  %add = add i64 %acc, %v
+  %next = add i64 %i, 1
+  %done = icmp eq i64 %next, %n
+  br i1 %done, label %exit, label %loop
+exit:
+  ret i64 %add
+}
+IR
+    for triple in x86_64-linux-gnu aarch64-linux-gnu riscv64-linux-gnu; do
+        "$T/bald-driver" "$T/p.ll" "$triple" > "$T/bald.$triple.s" || fail=1
+        "$T/lld-driver" "$T/p.ll" "$triple" > "$T/lld.$triple.s" || fail=1
+        cmp -s "$T/bald.$triple.s" "$T/lld.$triple.s" \
+            && echo "OK: bald-linked driver compiles $triple like the ld.lld-linked one" \
+            || { echo "FAIL: bald-linked driver's $triple output differs"; fail=1; }
+    done
 else
-    echo "SKIPPED (loudly): mold corpus not present — transitive test NOT run"
+    echo "SKIPPED (loudly): W6 LLVM driver corpus or ld.lld not present — transitive test NOT run"
 fi
 
 echo "== 2. sqlite executable linked by bald =="

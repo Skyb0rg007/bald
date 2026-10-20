@@ -8,14 +8,14 @@
 # Repositories come from BALD_WILD_REPO / BALD_MOLD_REPO
 # (default /home/user/reference/<name>). Wild builds with Bald's pinned
 # Rust toolchain; Mold builds with BALD_MOLD_TOOLCHAIN (default the same
-# pinned toolchain) or, for a C++ checkout, with CMake.
+# pinned toolchain).
 set -eu
 
 NAME=${1:?usage: build-reference-linker.sh wild|mold}
 
 for name in $(env | sed 's/=.*//' | LC_ALL=C sort); do
     case "$name" in
-        BALD_WILD_REPO|BALD_MOLD_REPO|BALD_MOLD_TOOLCHAIN|BALD_MOLD_BUILD_JOBS|BALD_MOLD_CC|BALD_MOLD_CXX) ;;
+        BALD_WILD_REPO|BALD_MOLD_REPO|BALD_MOLD_TOOLCHAIN|BALD_MOLD_BUILD_JOBS) ;;
         BALD_*|WILD_*|RELD_*|RAYON_*|OMP_*|GOMP_*|MALLOC_*|MIMALLOC_*|JEMALLOC_*|KMP_*|MOLD_*|DYLD_*|Malloc*|CARGO_BUILD_*|CARGO_PROFILE_*)
             unset "$name"
             ;;
@@ -45,16 +45,6 @@ case $NAME in
             (cd "$REPO" && rustup run "${BALD_MOLD_TOOLCHAIN:-$TOOLCHAIN}" \
                 cargo build --release --locked --bin mold -j "$JOBS") >&2
             echo "$REPO/target/release/mold"
-        elif [ -f "$REPO/CMakeLists.txt" ]; then
-            BUILD=$REPO/build-release
-            cmake -S "$REPO" -B "$BUILD" -G Ninja \
-                -DCMAKE_BUILD_TYPE=Release \
-                -DCMAKE_C_COMPILER="${BALD_MOLD_CC:-clang}" \
-                -DCMAKE_CXX_COMPILER="${BALD_MOLD_CXX:-clang++}" \
-                -DMOLD_LTO=OFF \
-                -DMOLD_USE_MIMALLOC=ON >&2
-            cmake --build "$BUILD" --target mold -j "$JOBS" >&2
-            echo "$BUILD/mold"
         else
             echo "build-reference-linker: no Mold checkout at $REPO" >&2
             exit 1

@@ -46,7 +46,7 @@ fi
 BALD=${BALD_GATE_CANDIDATE:-$PWD/target/release/bald}
 CONTROL=$1
 BENCH=${BALD_BENCH_ROOT:-/home/user/reference/bench}
-MOLD_BUILD=${BALD_MOLD_BUILD:-/home/user/reference/mold/build}
+W6_DIR=${BALD_W6_DIR:-$BENCH/llvm-driver}
 W10_RSP=${BALD_W10_RSP:-$BENCH/rgd/link.rsp}
 # Fair scheduling prevents the caller and its single Rayon worker from
 # charging unbounded idle-search instructions while the other thread is ready.
@@ -60,11 +60,11 @@ if [ ! -d "$BENCH/w1" ]; then
     echo "perf-gate: required benchmark corpus is missing: $BENCH/w1" >&2
     exit 1
 fi
-if [ ! -d "$MOLD_BUILD" ]; then
-    echo "perf-gate: required benchmark corpus is missing: $MOLD_BUILD" >&2
+if [ ! -d "$W6_DIR" ]; then
+    echo "perf-gate: required benchmark corpus is missing: $W6_DIR" >&2
     exit 1
 fi
-for f in "$BENCH/mold-link.rsp" "$BENCH/mold-fs-link.rsp" \
+for f in "$BENCH/llvm-link.rsp" "$BENCH/llvm-gc-link.rsp" \
          "$W10_RSP" "$BENCH/musl/main.o" \
          /usr/lib/x86_64-linux-musl/crt1.o \
          /usr/lib/x86_64-linux-musl/libc.a; do
@@ -205,9 +205,9 @@ measure_null() { # side binary
     # invocations can have different argument identities; priming natively
     # silently measured a full fallback rather than the intended null path.
     for log in "$prime_err" "$err"; do
-        if ! (cd "$MOLD_BUILD" && controlled env RAYON_NUM_THREADS=1 \
+        if ! (cd "$W6_DIR" && controlled env RAYON_NUM_THREADS=1 \
             valgrind --tool=callgrind --fair-sched=yes --callgrind-out-file="$cg" \
-            "$bin" --no-fork --stats "@$BENCH/mold-link.rsp" -o "$out" \
+            "$bin" --no-fork --stats "@$BENCH/llvm-link.rsp" -o "$out" \
             >/dev/null 2>"$log"); then
             echo "perf-gate: $side w6null invocation FAILED" >&2
             tail -20 "$log" >&2
@@ -262,8 +262,8 @@ run_pair() { # name workdir args...
 
 run_pair w1 "$BENCH/w1" "${W1_ARGS[@]}"
 run_pair w5 "$BENCH" "@$T/w5.rsp"
-run_pair w6 "$MOLD_BUILD" "@$BENCH/mold-link.rsp"
-run_pair w8 "$MOLD_BUILD" "@$BENCH/mold-fs-link.rsp"
+run_pair w6 "$W6_DIR" "@$BENCH/llvm-link.rsp"
+run_pair w8 "$W6_DIR" "@$BENCH/llvm-gc-link.rsp"
 run_pair w10 "$BENCH" "@$W10_RSP"
 run_pair musl "$BENCH" /usr/lib/x86_64-linux-musl/crt1.o \
     "$BENCH/musl/main.o" /usr/lib/x86_64-linux-musl/libc.a

@@ -17,10 +17,11 @@ if [ -n "${SOAK_CPUS:-}" ]; then
 fi
 
 loadpid=""
-if [ -n "${SOAK_LOAD:-}" ] && [ -f /tmp/claude-0/mold-fs-link.rsp ]; then
-    (cd /home/user/reference/mold/build 2>/dev/null && \
+W8_RSP=/home/user/reference/bench/llvm-gc-link.rsp
+if [ -n "${SOAK_LOAD:-}" ] && [ -f "$W8_RSP" ]; then
+    (cd /home/user/reference/bench/llvm-driver 2>/dev/null && \
      while true; do ./target-does-not-matter 2>/dev/null; \
-       "$OLDPWD/target/release/bald" @/tmp/claude-0/mold-fs-link.rsp \
+       "$OLDPWD/target/release/bald" "@$W8_RSP" \
          -o "$ART/load.out" 2>/dev/null || sleep 1; done) &
     loadpid=$!
 fi
