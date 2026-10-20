@@ -1,7 +1,5 @@
 //! Parallel final ELF symbol resolution.
 use anyhow::{Context, Result, bail};
-use rayon::prelude::*;
-use rustc_hash::{FxHashMap, FxHashSet};
 use bald_args_elf::{UndefAction, Unresolved};
 use bald_elf_types::{Arch, SHF_ALLOC, STT_TLS};
 use bald_input_name::NameHashKeys;
@@ -15,6 +13,8 @@ use bald_resolve_types::{
     lookup_gidx, phys_start_stop_target, start_stop_spells, start_stop_suffix, start_stop_target,
     tls_mismatch, visibility_name,
 };
+use rayon::prelude::*;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use bald_resolve_shard_state::ShardOut;
 use bald_resolve_shards::ResolveMid;

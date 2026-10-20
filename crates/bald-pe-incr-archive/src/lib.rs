@@ -253,7 +253,15 @@ pub fn importable_of(
         let delayed = delay_load
             .iter()
             .any(|dll| dll.eq_ignore_ascii_case(&import.dll));
-        let slot = name.starts_with(b"__imp_");
+        // Role comes from the exact short-import symbol, even when the
+        // CODE export's own spelling begins with __imp_.
+        let slot = if name == import.name.as_bytes() {
+            false
+        } else if name.strip_prefix(b"__imp_") == Some(import.name.as_bytes()) {
+            true
+        } else {
+            continue;
+        };
         if delayed
             // Code (0) and data (1); a constant (2) has no slot to bind.
             || import.import_type > 1

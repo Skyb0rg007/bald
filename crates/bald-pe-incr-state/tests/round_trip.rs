@@ -229,3 +229,10 @@ fn loader_facts_preserve_full_width_flags_and_validate_provider_ownership() {
         assert!(State::decode(&state.encode()).is_none());
     }
 }
+
+#[test]
+fn old_import_roles_are_not_reused() {
+    let mut bytes = fixture().encode();
+    bytes[..8].copy_from_slice(b"BPEINCRR");
+    assert!(State::decode(&bytes).is_none());
+}

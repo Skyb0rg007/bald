@@ -95,8 +95,13 @@ fn record_inner(inputs: &Inputs<'_, '_>) -> State<'static> {
     };
     let used = |name: &[u8]| used_by(name, false);
     // A local import's pointer (`State::local_imports`).
-    let local_import =
-        |name: &[u8], def: &Def| name.starts_with(b"__imp_") && def.source().is_none();
+    let local_import = |name: &[u8], def: &Def| {
+        name.starts_with(b"__imp_")
+            && def.source().is_none()
+            && !std::str::from_utf8(name)
+                .ok()
+                .is_some_and(|name| inputs.import_thunks.get(name) == Some(&def.rva))
+    };
     let member = |def: &Def| {
         (def.source_object())
             .is_some_and(|o| inputs.objects.get(o).is_some_and(|o| o.name.ends_with(')')))
@@ -149,16 +154,10 @@ fn record_inner(inputs: &Inputs<'_, '_>) -> State<'static> {
             return Some(Resolved::Address(0));
         }
         let text = std::str::from_utf8(name).ok()?;
-        match text.strip_prefix("__imp_") {
-            Some(import) => inputs
-                .import_slots
-                .get(import)
-                .map(|&rva| Resolved::Address(rva)),
-            None => inputs
-                .import_thunks
-                .get(text)
-                .map(|&rva| Resolved::Address(rva)),
-        }
+        text.strip_prefix("__imp_")
+            .and_then(|import| inputs.import_slots.get(import))
+            .or_else(|| inputs.import_thunks.get(text))
+            .map(|&rva| Resolved::Address(rva))
     };
     for map in [&p.coff_weak_by_source, &p.alternate_by_source] {
         for (&from, &to) in map {
@@ -472,6 +471,9 @@ fn referenced(inputs: &Inputs<'_, '_>) -> Vec<(u64, u32)> {
     keys.par_extend((inputs.definitions.par_iter()).filter_map(|(name, def)| {
         let target = name.strip_prefix(b"__imp_")?;
         (def.source().is_none()
+            && !std::str::from_utf8(name)
+                .ok()
+                .is_some_and(|name| inputs.import_thunks.get(name) == Some(&def.rva))
             && !(inputs.import_slots).contains_key(&*String::from_utf8_lossy(target)))
         .then(|| (fx(target), u32::MAX))
     }));
@@ -510,6 +512,9 @@ fn local_imports(inputs: &Inputs<'_, '_>) -> Vec<(u128, u32)> {
         .filter(|(name, def)| {
             name.starts_with(b"__imp_")
                 && def.source().is_none()
+                && !std::str::from_utf8(name)
+                    .ok()
+                    .is_some_and(|name| inputs.import_thunks.get(name) == Some(&def.rva))
                 && !(inputs.import_slots).contains_key(&*String::from_utf8_lossy(&name[6..]))
         })
         .map(|(name, _)| name)

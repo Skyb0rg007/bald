@@ -436,7 +436,9 @@ impl<'a> ExprParser for Parser<'a> {
                 }
                 bytes.extend(
                     hex[digits % 2..]
-                        .chunks_exact(2)
+                        .as_chunks::<2>()
+                        .0
+                        .iter()
                         .map(|pair| digit(pair[0]) * 16 + digit(pair[1])),
                 );
                 return Ok(Fill { bytes });

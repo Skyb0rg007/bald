@@ -919,6 +919,7 @@ dependencies = [
  "bald-input-cache-io",
  "bald-input-cache-notes",
  "bald-input-cache-types",
+ "bald-input-fingerprint",
  "bald-input-name",
  "bald-input-storage",
  "bald-input-types",
@@ -979,6 +980,7 @@ dependencies = [
  "bald-error",
  "bald-input-be64",
  "bald-input-decompress",
+ "bald-input-ppc64-opd",
  "bald-input-storage",
  "bytemuck",
 ]
@@ -1078,6 +1080,7 @@ dependencies = [
  "bald-elf-abi",
  "bald-elf-ppc64-abi",
  "bald-elf-types",
+ "bald-input-storage",
  "bytemuck",
 ]
 
@@ -1460,6 +1463,7 @@ dependencies = [
  "bald-error",
  "bald-macho-fat",
  "bald-macho-read",
+ "bald-macho-tbd-syntax",
  "bald-macho-types",
  "bytemuck",
  "memchr",
@@ -1518,6 +1522,13 @@ dependencies = [
  "bald-binary-read",
  "bald-macho-types",
  "bytemuck",
+]
+
+[[package]]
+name = "bald-macho-tbd-syntax"
+version = "0.1.0"
+dependencies = [
+ "memchr",
 ]
 
 [[package]]
@@ -2564,11 +2575,13 @@ dependencies = [
  "bald-ragged-table",
  "bald-wasm-binary",
  "bald-wasm-compress",
+ "bald-wasm-const-expr",
  "bald-wasm-object",
  "bald-wasm-options",
  "bald-wasm-resolution",
  "bald-wasm-segments",
  "bald-wasm-strings",
+ "bald-wasm-value-types",
  "bald-wasm-values",
  "bald-wasm-wrap",
  "hashbrown 0.15.5",

@@ -707,23 +707,22 @@ fn rewrite(
                     Resolved::Absolute(value) => (value as u32, -1),
                     Resolved::Gone => continue,
                 };
-                let kind =
-                    if matches!(resolved, Resolved::Address(_)) && !name.starts_with(b"__imp_") {
-                        state
-                            .importable
-                            .names
-                            .binary_search_by_key(&key, |entry| entry.0)
-                            .ok()
-                            .map_or(0x20, |i| {
-                                if state.importable.names[i].1 & 1 != 0 {
-                                    0x20
-                                } else {
-                                    0
-                                }
-                            })
-                    } else {
-                        0
-                    };
+                let kind = if matches!(resolved, Resolved::Address(_)) {
+                    state
+                        .importable
+                        .names
+                        .binary_search_by_key(&key, |entry| entry.0)
+                        .ok()
+                        .map_or(if name.starts_with(b"__imp_") { 0 } else { 0x20 }, |i| {
+                            if state.importable.names[i].1 & 1 != 0 {
+                                0x20
+                            } else {
+                                0
+                            }
+                        })
+                } else {
+                    0
+                };
                 overlay.rows.push(Row {
                     name: name.to_vec(),
                     value,
@@ -749,7 +748,17 @@ fn rewrite(
                 name: name.clone(),
                 value,
                 section,
-                kind: if name.starts_with(b"__imp_") { 0 } else { 0x20 },
+                kind: if state
+                    .importable
+                    .names
+                    .binary_search_by_key(&name_key(name), |entry| entry.0)
+                    .is_ok_and(|at| state.importable.names[at].1 & 1 != 0)
+                    && matches!(state.resolve(name), Some(Resolved::Address(_)))
+                {
+                    0x20
+                } else {
+                    0
+                },
                 class: IMAGE_SYM_CLASS_EXTERNAL,
                 owner: None,
                 source: false,

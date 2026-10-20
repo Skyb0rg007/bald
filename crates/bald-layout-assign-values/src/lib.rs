@@ -525,7 +525,8 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                             st_name: index,
                             st_info: global
                                 .defined_info(plain_binding(symbol.st_info, self.gnu_unique)),
-                            st_other: global.visibility() | (u8::from(global.variant_cc) << 7)
+                            st_other: global.visibility()
+                                | (u8::from(global.variant_cc) << 7)
                                 | (symbol.st_other & self.prep.other_mask),
                             st_shndx: shndx,
                             // An IFUNC's record names its resolver, as GNU
@@ -803,7 +804,8 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                         st_name: index,
                         st_info: global
                             .defined_info(plain_binding(symbol.st_info, self.gnu_unique)),
-                        st_other: global.visibility() | (u8::from(global.variant_cc) << 7)
+                        st_other: global.visibility()
+                            | (u8::from(global.variant_cc) << 7)
                             | (symbol.st_other & self.prep.other_mask),
                         st_shndx: out_shndx,
                         st_value: if symbol.sym_type() == STT_TLS {

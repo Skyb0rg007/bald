@@ -1,18 +1,18 @@
+use anyhow::{Context, Result};
+use bald_input_cache_state as cache;
+use bald_input_name::{NoteTime, changed_recently, note_time};
+use bald_input_storage::LinkStorage;
 #[cfg(target_os = "linux")]
 use bald_memory_advice::pages::input_discard_chunks;
+use memmap2::Mmap;
+#[cfg(target_os = "linux")]
+use rustc_hash::FxHashMap;
+use rustc_hash::FxHashSet;
 use std::borrow::Cow;
 use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, MutexGuard};
-use anyhow::{Context, Result};
-use memmap2::Mmap;
-use bald_input_cache_state as cache;
-use bald_input_name::{NoteTime, changed_recently, note_time};
-use bald_input_storage::LinkStorage;
-#[cfg(target_os = "linux")]
-use rustc_hash::FxHashMap;
-use rustc_hash::FxHashSet;
 /// A poisoned lock means another thread already panicked; take the guard and
 /// let that error surface.
 trait LockIgnoringPoison<T> {

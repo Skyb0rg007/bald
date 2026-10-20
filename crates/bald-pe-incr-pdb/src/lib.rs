@@ -188,9 +188,18 @@ pub fn update(
             (state.outputs.get(out as usize))
                 .is_some_and(|o| o.chars & bald_coff_types::IMAGE_SCN_CNT_CODE != 0)
         };
-        let imported = imported
-            .iter()
-            .map(|(name, rva, out)| (name, *rva, *out, code(*out)));
+        let imported = imported.iter().map(|(name, rva, out)| {
+            let key = bald_pe_incr_state::state::name_key(name);
+            let function = matches!(
+                state.resolve_key(key),
+                Some(bald_pe_incr_model::Resolved::Address(_))
+            ) && state
+                .importable
+                .names
+                .binary_search_by_key(&key, |entry| entry.0)
+                .is_ok_and(|at| state.importable.names[at].1 & 1 != 0);
+            (name, *rva, *out, function)
+        });
         let publics: Vec<bald_pdb_model::PublicSymbol<'_>> = (layout.new_names.iter())
             .map(|(name, rva, out, function)| {
                 let function = if pdb_input.code_publics {
