@@ -1,6 +1,7 @@
 use anyhow::Result;
 use std::cell::RefCell;
 pub(super) const LIMIT: usize = 256 << 10;
+pub(super) const METADATA_LIMIT: usize = 1 << 20;
 thread_local! {static SCRATCH: RefCell<Vec<u8>>=const {RefCell::new(Vec::new())};}
 
 /// The callback materializes the complete contribution. Returning false means
@@ -9,7 +10,17 @@ pub(super) fn update(
     destination: &mut [u8],
     write: impl FnOnce(&mut [u8]) -> Result<()>,
 ) -> Result<bool> {
-    if destination.len() > LIMIT {
+    update_bounded(destination, LIMIT, write)
+}
+
+/// A caller-selected cache budget, always capped at one MiB per worker.
+/// Oversized contributions and nested callbacks retain ordinary fallback.
+pub(super) fn update_bounded(
+    destination: &mut [u8],
+    limit: usize,
+    write: impl FnOnce(&mut [u8]) -> Result<()>,
+) -> Result<bool> {
+    if destination.len() > limit.min(METADATA_LIMIT) {
         return Ok(false);
     }
     SCRATCH.with(|slot| {

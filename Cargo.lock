@@ -6573,6 +6573,7 @@ dependencies = [
  "bald-output-apply",
  "bald-output-apply-types",
  "bald-output-bytes",
+ "bald-output-compare-policy",
  "bald-parallel-write",
  "bald-rayon",
  "bald-resolve-types",

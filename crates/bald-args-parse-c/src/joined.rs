@@ -55,7 +55,7 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         }
         s if s.starts_with("--version-script=") => load_version_script(
             &mut state.common.aux_files,
-            state.common.chroot.as_deref(),
+            (state.common.chroot.as_deref(), &state.input.lib_dirs),
             &s["--version-script=".len()..],
             &mut state.elf_dynamic.version_text,
             &mut state.common.aux_hash,
@@ -63,7 +63,7 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         s if s.starts_with("--dynamic-list=") => {
             load_dynamic_list(
                 &mut state.common.aux_files,
-                state.common.chroot.as_deref(),
+                (state.common.chroot.as_deref(), &state.input.lib_dirs),
                 &s["--dynamic-list=".len()..],
                 &mut state.elf_dynamic.dynamic_list,
                 &mut state.common.aux_hash,
@@ -74,7 +74,7 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         s if s.starts_with("--export-dynamic-symbol-list=") => {
             load_dynamic_list(
                 &mut state.common.aux_files,
-                state.common.chroot.as_deref(),
+                (state.common.chroot.as_deref(), &state.input.lib_dirs),
                 &s["--export-dynamic-symbol-list=".len()..],
                 &mut state.elf_dynamic.dynamic_list,
                 &mut state.common.aux_hash,
@@ -115,13 +115,14 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         s if s.starts_with("-init=") => state.common.init = Some(s["-init=".len()..].to_string()),
         s if s.starts_with("-fini=") => state.elf_link.fini = Some(s["-fini=".len()..].to_string()),
         s if s.starts_with("--defsym=") => push_defsym(state.elf_dynamic, &s["--defsym=".len()..])?,
-        // --compress-debug-sections[=zlib|zstd|none]. A bare flag means zlib.
+        // --compress-debug-sections[=zlib|zstd|none]. A bare flag means zlib,
+        // and zlib-gabi is GNU ld's name for the same SHF_COMPRESSED format.
         // Refuse unsupported algorithms instead of silently changing the
         // requested output format to uncompressed sections.
         "--compress-debug-sections" => state.elf_layout.compress_debug = DebugCompress::Zlib,
         s if s.starts_with("--compress-debug-sections=") => {
             state.elf_layout.compress_debug = match &s["--compress-debug-sections=".len()..] {
-                "zlib" => DebugCompress::Zlib,
+                "zlib" | "zlib-gabi" => DebugCompress::Zlib,
                 "zstd" => DebugCompress::Zstd,
                 "none" => DebugCompress::None,
                 other => bail!("unsupported --compress-debug-sections mode: {other}"),
