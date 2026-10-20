@@ -3,10 +3,10 @@ use rayon::prelude::*;
 
 use bald_elf_abi::{Elf32RangeError, Shdr, Shdr32, Sym, Sym32};
 use bald_elf_types::{
-    Arch, SHF_LINK_ORDER, SHN_LORESERVE, SHN_XINDEX, SHT_ANDROID_RELR, SHT_DYNAMIC, SHT_DYNSYM,
-    SHT_FINI_ARRAY, SHT_GNU_HASH, SHT_GNU_VERDEF, SHT_GNU_VERNEED, SHT_GNU_VERSYM, SHT_HASH,
-    SHT_INIT_ARRAY, SHT_PREINIT_ARRAY, SHT_REL, SHT_RELA, SHT_RELR, SHT_STRTAB, SHT_SYMTAB,
-    SHT_SYMTAB_SHNDX,
+    Arch, SHF_INFO_LINK, SHF_LINK_ORDER, SHN_LORESERVE, SHN_XINDEX, SHT_ANDROID_RELR, SHT_DYNAMIC,
+    SHT_DYNSYM, SHT_FINI_ARRAY, SHT_GNU_HASH, SHT_GNU_VERDEF, SHT_GNU_VERNEED, SHT_GNU_VERSYM,
+    SHT_HASH, SHT_INIT_ARRAY, SHT_PREINIT_ARRAY, SHT_REL, SHT_RELA, SHT_RELR, SHT_STRTAB,
+    SHT_SYMTAB, SHT_SYMTAB_SHNDX,
 };
 use bald_layout_merge_types::{LinkOrderTarget, OutputSection, OutputSectionId};
 use bald_layout_placement::sym_size;
@@ -609,8 +609,23 @@ pub fn write_tail(
                 SHT_DYNSYM => (dynstr_shndx, 1, sym_size(layout.arch)),
                 // A 32-bit image's dynamic relocations are REL: eight
                 // bytes, addend in the content.
-                SHT_RELA => (dynsym_shndx, 0, layout.arch.reloc_entry_size()),
-                SHT_REL => (dynsym_shndx, 0, 8),
+                // The PLT's relocations name the GOT they patch, as ld's
+                // and lld's do (`.plt` is that GOT on PPC).
+                SHT_RELA | SHT_REL => (
+                    dynsym_shndx,
+                    match osec.name.as_ref() {
+                        b".rela.plt" | b".rel.plt" => match shdr_index(b".got.plt") {
+                            0 => shdr_index(b".plt"),
+                            got => got,
+                        },
+                        _ => 0,
+                    },
+                    if osec.sh_type == SHT_RELA {
+                        layout.arch.reloc_entry_size()
+                    } else {
+                        8
+                    },
+                ),
                 // .relr.dyn: word-sized entries, no symbol table (relative
                 // only). sh_entsize MUST be set — bfd (gdb/objdump/strip)
                 // rejects the whole file as "not recognized" if a SHT_RELR
@@ -635,6 +650,10 @@ pub fn write_tail(
             let (sh_flags, sh_link) = match links.order_target {
                 Some(target) => (osec.flags | SHF_LINK_ORDER, target),
                 None => (osec.flags, sh_link),
+            };
+            let sh_flags = match osec.sh_type {
+                SHT_RELA | SHT_REL if sh_info != 0 => sh_flags | SHF_INFO_LINK,
+                _ => sh_flags,
             };
             shdrs.push(Shdr {
                 sh_name: name_offsets[k],

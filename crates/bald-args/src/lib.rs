@@ -78,7 +78,7 @@ fn parse_with_diagnostics_inner<'arg, I: Iterator<Item = &'arg str>>(
                 use std::io::Write as _;
                 let _ = writeln!(std::io::stdout(), "{VERSION}");
             }
-            finish_parse(diagnostics, state).map(ControlFlow::Continue)
+            finish_parse(diagnostics, state, pe_gnu).map(ControlFlow::Continue)
         }
         ControlFlow::Break(request) => Ok(ControlFlow::Break(print_text(request))),
     }
@@ -347,13 +347,16 @@ fn finalize_state(diagnostics: &Diagnostics, state: &mut ParseState<'_>) -> Resu
         );
     }
     // --default-symver versions what the script leaves unversioned, not
-    // what it hides: the soname is a version unmatched globals take.
+    // what it hides: the soname is a version unmatched globals take. Without
+    // one, GNU ld names the version after the output file, as its verdef.
     if state.elf_link.default_symver {
-        let Some(name) = &state.common.soname else {
-            bail!("--default-symver needs a -soname to take the version name from");
-        };
+        let output = &state.common.output;
+        let name = state.common.soname.clone().unwrap_or_else(|| {
+            let base = output.file_name().unwrap_or(output.as_os_str());
+            base.to_string_lossy().into_owned()
+        });
         let script = state.elf_dynamic.version_script.take().unwrap_or_default();
-        state.elf_dynamic.version_script = Some(script.with_default_version(name));
+        state.elf_dynamic.version_script = Some(script.with_default_version(&name));
     }
     if state.input.inputs.is_empty() {
         bail!("no input files");
@@ -840,6 +843,7 @@ fn build_elf_args(
 fn finish_parse<'arg>(
     diagnostics: &Diagnostics,
     mut state: ParseState<'arg>,
+    pe_gnu: bool,
 ) -> Result<Args<'arg>> {
     let warn = |warning: &str| diagnostics.warn(format_args!("{warning}"));
     bald_args_pe_compat::mingw_guard(&mut state.pe, warn);
@@ -877,7 +881,7 @@ fn finish_parse<'arg>(
         mut optimization,
         input_stack: _,
     } = state;
-    optimization.opt_level = optimization.opt_level.or(Some(macho.optimize));
+    optimization.opt_level = Some(macho.optimize);
     let InputState {
         inputs,
         lib_dirs,
@@ -910,7 +914,8 @@ fn finish_parse<'arg>(
         allow_multiple_def,
     );
     let (gcc_plugin, llvm_options) = (elf_link.plugin.is_some(), &common.llvm_options);
-    bald_args_pe_compat::mingw_lto(gcc_plugin, &elf_link.plugin_opts, llvm_options, &mut pe)?;
+    let plugin_opts = &elf_link.plugin_opts;
+    bald_args_pe_compat::mingw_lto(gcc_plugin, pe_gnu, plugin_opts, llvm_options, &mut pe)?;
     pe.excluded_libraries = elf_dynamic.exclude_libs.clone();
     pe.call_graph_profile_sort = optimization.call_graph_profile_sort.enabled();
     pe.call_graph_order = optimization.call_graph_order.clone();

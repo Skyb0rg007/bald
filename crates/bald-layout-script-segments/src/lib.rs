@@ -229,6 +229,17 @@ pub fn layout(
             }
             // `.tbss` takes no room in the segment, not even its address.
             if !is_tbss(o) {
+                // `PHDRS` can put a section below its segment's start (the
+                // members go by load address); no p_memsz covers it.
+                if o.addr < segment.vaddr {
+                    return Err(bald_error::invalid_invocation(format!(
+                        "section `{}' can't be allocated in its segment: {:#x} is below \
+                         the segment's start {:#x}",
+                        String::from_utf8_lossy(&o.name),
+                        o.addr,
+                        segment.vaddr
+                    )));
+                }
                 let end = o.addr + o.size;
                 segment.memsz = segment.memsz.max(end - segment.vaddr);
                 image_end = image_end.max(end);

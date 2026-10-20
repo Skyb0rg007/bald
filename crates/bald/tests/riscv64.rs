@@ -962,7 +962,7 @@ void _start(void){ int r = caller(5);
 fn ifunc_iplt_and_irelative() {
     // An STT_GNU_IFUNC reference resolves to a canonical .iplt stub whose
     // .igot slot the resolver fills via R_RISCV_IRELATIVE. Verify the addend
-    // is the resolver, the stub is myfn's address, and &myfn is that stub.
+    // is the resolver and &myfn is the stub.
     if !tools() {
         eprintln!("skipping: tools unavailable");
         return;
@@ -984,14 +984,28 @@ fn ifunc_iplt_and_irelative() {
         "IRELATIVE addend != resolver"
     );
 
-    // &myfn (the ifunc's address) is its canonical .iplt stub.
-    let myfn = sym_addr(&exe, "myfn");
+    // &myfn (the ifunc's address) is its canonical .iplt stub, the one
+    // stub at the start of .iplt. The IFUNC's own .symtab record names its
+    // resolver, as GNU ld's does.
+    let stub_addr = readelf_stdout(&["-SW"], &exe)
+        .lines()
+        .find_map(|l| {
+            let words: Vec<&str> = l.split_whitespace().collect();
+            let at = words.iter().position(|&w| w == ".iplt")?;
+            u64::from_str_radix(words.get(at + 2)?, 16).ok()
+        })
+        .expect("no .iplt section");
     let fp = u64::from_le_bytes(
         read_at_va(&exe, sym_addr(&exe, "fp"), 8)
             .try_into()
             .unwrap(),
     );
-    assert_eq!(fp, myfn, "fp does not hold the canonical ifunc stub");
+    assert_eq!(fp, stub_addr, "fp does not hold the canonical ifunc stub");
+    assert_eq!(
+        sym_addr(&exe, "myfn"),
+        sym_addr(&exe, "resolve"),
+        "the IFUNC's record does not name its resolver"
+    );
     // The stub decodes as auipc/ld/jalr loading the .igot slot the IRELATIVE
     // fills.
     let stub = objdump(&exe, ".iplt");

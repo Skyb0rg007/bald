@@ -35,10 +35,12 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
                 .set_unresolved(bald_args_elf::Unresolved::ReportAll);
         }
         // A linker optimization level. Only branch-to-branch follows it, as
-        // lld's does (from -O2); everything else is always at its best.
-        "-O" => state.optimization.opt_level = Some(opt_level(next("-O")?)?),
+        // lld's does (from -O2); everything else is always at its best. It
+        // lands where the Mach-O parser records joined `-O<digit>`, so the
+        // last level given wins whatever its spelling.
+        "-O" => state.macho.optimize = opt_level(next("-O")?)?,
         s if s.starts_with("-O") && s.len() > 2 && s[2..].bytes().all(|b| b.is_ascii_digit()) => {
-            state.optimization.opt_level = Some(opt_level(&s[2..])?);
+            state.macho.optimize = opt_level(&s[2..])?;
         }
         // Leave an input of a machine no backend knows to be linked: bald
         // still names such an input as unsupported, a known machine other

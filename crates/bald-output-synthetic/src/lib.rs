@@ -664,13 +664,9 @@ pub fn write_auxiliary(
         if end > out.len() {
             continue;
         }
-        // The value was stored little-endian; a big-endian target's data
-        // command writes it the other way round.
-        let mut value = write.pattern;
-        if arch.big_endian() {
-            value[..write.plen as usize].reverse();
-        }
-        let pattern = &value[..write.plen as usize];
+        // Stored in target order: data values turned for a big-endian
+        // target, fill patterns most significant byte first everywhere.
+        let pattern = &write.pattern[..write.plen as usize];
         for (i, byte) in out[start..end].iter_mut().enumerate() {
             *byte = pattern[i % pattern.len()];
         }

@@ -9,7 +9,9 @@ use bald_macho_icf_types::metadata::{
 };
 use bald_macho_ids::{InputSectionId, ObjectId};
 use bald_macho_input::{MachoObject, MachoSection};
-use bald_macho_types::RelocationInfo;
+use bald_macho_types::{
+    RelocationInfo, UNWIND_ARM64_MODE_DWARF, UNWIND_MODE_MASK, UNWIND_X86_64_MODE_DWARF,
+};
 
 fn pointer(
     object: &MachoObject,
@@ -80,7 +82,7 @@ pub(crate) fn scan(
                 };
                 if selected(function) {
                     plain_frame(
-                        object,
+                        (object, oi),
                         &mut unwind.plain,
                         function,
                         offset,
@@ -132,7 +134,7 @@ pub(crate) fn scan(
             if personality.is_none() && lsda.is_none() {
                 if selected(function) {
                     plain_frame(
-                        object,
+                        (object, oi),
                         &mut unwind.plain,
                         function,
                         offset,
@@ -214,11 +216,17 @@ pub(crate) fn scan(
                 }
             });
             let personality = personality.and_then(|r| object.pointer_symbol(bytes, &r));
+            let [offset, encoding_length] = frame_identity(
+                (object, oi),
+                function,
+                offset,
+                u64::from(read_u32_le(bytes, index * 32 + 8).unwrap())
+                    | (u64::from(read_u32_le(bytes, index * 32 + 12).unwrap()) << 32),
+            );
             records.push(UnwindRecord {
                 function: function.index(),
                 offset,
-                encoding_length: u64::from(read_u32_le(bytes, index * 32 + 8).unwrap())
-                    | (u64::from(read_u32_le(bytes, index * 32 + 12).unwrap()) << 32),
+                encoding_length,
                 lsda: match lsda {
                     Some(range) => ExceptionTable::Borrowed { range, personality },
                     None => ExceptionTable::Absent(personality),
@@ -285,8 +293,29 @@ pub(crate) fn scan(
     unwind
 }
 
+/// A frame in the DWARF mode keeps its CFI and LSDA in `__eh_frame`, which
+/// nothing here compares, so it gets an identity no other frame shares: two
+/// such functions with the same code can still unwind differently.
+fn frame_identity(
+    (object, oi): (&MachoObject, ObjectId),
+    function: InputSectionId,
+    offset: u64,
+    encoding_length: u64,
+) -> [u64; 2] {
+    let dwarf = if object.cputype & 0xff == 12 {
+        UNWIND_ARM64_MODE_DWARF
+    } else {
+        UNWIND_X86_64_MODE_DWARF
+    };
+    if (encoding_length >> 32) as u32 & UNWIND_MODE_MASK == dwarf {
+        [u64::MAX - oi.index() as u64, function.index() as u64]
+    } else {
+        [offset, encoding_length]
+    }
+}
+
 fn plain_frame(
-    object: &MachoObject,
+    (object, oi): (&MachoObject, ObjectId),
     frames: &mut Vec<PlainFrames>,
     function: InputSectionId,
     offset: u64,
@@ -299,7 +328,12 @@ fn plain_frame(
     if frames.is_empty() {
         frames.resize_with(object.sections.len(), PlainFrames::default);
     }
-    frames[function.index()].push([offset, encoding_length]);
+    frames[function.index()].push(frame_identity(
+        (object, oi),
+        function,
+        offset,
+        encoding_length,
+    ));
 }
 
 pub(crate) fn target_count(object: &MachoObject, record: &UnwindRecord) -> usize {

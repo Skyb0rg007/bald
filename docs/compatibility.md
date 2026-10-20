@@ -659,9 +659,10 @@ their own sections below.
   (`-gz` zlib/zstd) and legacy `.zdebug` inputs are decompressed, under `-r`
   too (the output is compressed again only for `--compress-debug-sections`). `-S`/`-s`
   strip. gold's `--strip-debug-gdb` keeps only the debug sections gdb 7.4
-  read (`.debug_abbrev`, `.debug_frame`, `.debug_info`, `.debug_line`,
-  `.debug_loc`, `.debug_macinfo`, `.debug_ranges`, `.debug_str`,
-  `.debug_types`), as gold does; `--strip-debug-non-line`, which rewrites
+  read (`.debug_abbrev`, `.debug_addr`, `.debug_frame`,
+  `.debug_gdb_scripts`, `.debug_info`, `.debug_line`, `.debug_loc`,
+  `.debug_macinfo`, `.debug_macro`, `.debug_ranges`, `.debug_str`,
+  `.debug_str_offsets`, `.debug_types`), as gold does; `--strip-debug-non-line`, which rewrites
   `.debug_info` down to line-table units, is refused.
 - `--compress-sections=<glob>=<zlib|zstd|none>` generalizes
   `--compress-debug-sections` to any non-allocated section; the last matching

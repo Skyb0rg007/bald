@@ -421,7 +421,7 @@ fn assert_reloc_names_ifunc(obj: &Path) {
 fn ifunc_static_iplt_and_irelative() {
     // An STT_GNU_IFUNC reference resolves to a canonical .iplt stub whose
     // .igot slot the resolver fills at startup via R_AARCH64_IRELATIVE (in
-    // .rela.iplt for a static link). Verify: myfn's address is the stub, the
+    // .rela.iplt for a static link). Verify: &myfn is the stub's address, the
     // stub's ADRP+LDR targets the .igot slot the IRELATIVE record fills, the
     // IRELATIVE addend is the resolver's address, and a call routes through
     // the stub.
@@ -497,16 +497,28 @@ fn ifunc_static_iplt_and_irelative() {
         "iplt stub loads from a slot other than its IRELATIVE"
     );
 
-    // fp = &myfn bakes the canonical stub address (pointer equality).
+    // fp = &myfn bakes the canonical stub address (pointer equality): the
+    // one stub starts .iplt. The IFUNC's own .symtab record names its
+    // resolver, as GNU ld's does.
+    let sections = readelf_stdout(&["-SW"], &exe);
+    let stub = sections
+        .lines()
+        .find_map(|l| {
+            let words: Vec<&str> = l.split_whitespace().collect();
+            let at = words.iter().position(|&w| w == ".iplt")?;
+            u64::from_str_radix(words.get(at + 2)?, 16).ok()
+        })
+        .expect("no .iplt section");
     let fp = u64::from_le_bytes(
         read_at_va(&exe, sym_addr(&exe, "fp"), 8)
             .try_into()
             .unwrap(),
     );
     assert_eq!(
-        fp, myfn,
+        fp, stub,
         "fp does not hold the canonical ifunc stub address"
     );
+    assert_eq!(myfn, resolve, "the IFUNC's record does not name its resolver");
 }
 
 #[test]

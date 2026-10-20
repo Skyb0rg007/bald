@@ -32,6 +32,7 @@ struct OwnedFd;
 // --- plugin-api.h constants -------------------------------------------------
 
 const LDPS_OK: c_int = 0;
+const LDPS_NO_SYMS: c_int = 1;
 const LDPS_ERR: c_int = 3;
 
 // Tag values from plugin-api.h — order is load-bearing (the plugin indexes
@@ -54,7 +55,8 @@ const LDPT_OUTPUT_NAME: c_int = 15;
 const LDPT_SET_EXTRA_LIBRARY_PATH: c_int = 16;
 const LDPT_GNU_LD_VERSION: c_int = 17;
 const LDPT_GET_VIEW: c_int = 18;
-const LDPT_GET_SYMBOLS_V2: c_int = 28;
+const LDPT_GET_SYMBOLS_V2: c_int = 25;
+const LDPT_GET_SYMBOLS_V3: c_int = 28;
 const LDPT_GET_WRAP_SYMBOLS: c_int = 32;
 
 // --- ABI structs -------------------------------------------------------------
@@ -296,7 +298,9 @@ unsafe extern "C" fn cb_add_symbols(
     .unwrap_or(LDPS_ERR)
 }
 
-unsafe extern "C" fn cb_get_symbols(
+/// `get_symbols`; version 3 reports a claimed file the link did not use (one
+/// with no resolutions) as `LDPS_NO_SYMS` where the older versions fail.
+unsafe extern "C" fn cb_get_symbols<const V3: bool>(
     handle: *mut c_void,
     nsyms: c_int,
     syms: *mut LdPluginSymbol,
@@ -310,6 +314,9 @@ unsafe extern "C" fn cb_get_symbols(
             return LDPS_ERR;
         };
         let count = nsyms as usize;
+        if V3 && count > 0 && resolutions.is_empty() {
+            return LDPS_NO_SYMS;
+        }
         if resolutions.len() < count {
             return LDPS_ERR;
         }
@@ -648,8 +655,9 @@ impl<'link> LtoPlugin<'link> {
             ),
             (LDPT_REGISTER_CLEANUP_HOOK, cb_register_cleanup as *const ()),
             (LDPT_ADD_SYMBOLS, cb_add_symbols as *const ()),
-            (LDPT_GET_SYMBOLS, cb_get_symbols as *const ()),
-            (LDPT_GET_SYMBOLS_V2, cb_get_symbols as *const ()),
+            (LDPT_GET_SYMBOLS, cb_get_symbols::<false> as *const ()),
+            (LDPT_GET_SYMBOLS_V2, cb_get_symbols::<false> as *const ()),
+            (LDPT_GET_SYMBOLS_V3, cb_get_symbols::<true> as *const ()),
             (LDPT_ADD_INPUT_FILE, cb_add_input_file as *const ()),
             (LDPT_GET_INPUT_FILE, cb_get_input_file as *const ()),
             (LDPT_RELEASE_INPUT_FILE, cb_release_input_file as *const ()),

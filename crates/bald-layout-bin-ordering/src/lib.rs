@@ -1,6 +1,6 @@
 use anyhow::Result;
 use rayon::prelude::*;
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use bald_call_graph_sort as cgsort;
 use bald_call_graph_types::{CallGraphProfileSort, NamedCallGraphEdge};
@@ -168,26 +168,45 @@ pub fn apply_symbol_order(
     // first in their output section, in the order the file lists them;
     // everything else keeps the order it had, behind them.
     if !symbol_order.is_empty() && !relocatable && !scripted {
-        // Symbol -> the section that defines it, in the file's order.
-        let mut wanted: Vec<InputSectionId> = Vec::with_capacity(symbol_order.len());
-        for name in symbol_order {
-            let placed = resolution.lookup(name).and_then(|g| match g.def {
-                Definition::Section(r) => {
-                    let shndx = files[r.file.index()].sym_real_section(r.sym.index())?;
-                    Some(InputSectionId::new(r.file, shndx))
+        // Each listed name's sections, globals and every object's locals
+        // alike, as lld matches them; a section ranks by its first name.
+        let rank: FxHashMap<&[u8], usize> = (symbol_order.iter().enumerate().rev())
+            .map(|(at, name)| (name.as_slice(), at))
+            .collect();
+        let mut ranked: Vec<(usize, InputSectionId)> = Vec::with_capacity(symbol_order.len());
+        let mut found = vec![false; symbol_order.len()];
+        for (at, name) in symbol_order.iter().enumerate() {
+            if let Some(g) = resolution.lookup(name)
+                && let Definition::Section(r) = g.def
+                && let Some(shndx) = files[r.file.index()].sym_real_section(r.sym.index())
+            {
+                ranked.push((at, InputSectionId::new(r.file, shndx)));
+                found[at] = true;
+            }
+        }
+        for (fi, obj) in files.iter().enumerate() {
+            for (si, sym) in obj.symbols[..obj.first_global].iter().enumerate().skip(1) {
+                // A section symbol is unnamed, a file symbol absolute.
+                if sym.st_name != 0
+                    && let Some(&at) = rank.get(obj.sym_name(sym))
+                    && let Some(shndx) = obj.sym_real_section(si)
+                {
+                    ranked.push((at, InputSectionId::from_usize_unchecked(fi, shndx.index())));
+                    found[at] = true;
                 }
-                _ => None,
-            });
-            match placed {
-                Some(p) if !wanted.contains(&p) => wanted.push(p),
-                Some(_) => {}
-                None if warn_missing => {
-                    diagnostics.warn(format_args!(
-                        "symbol ordering file: no section defines `{}`",
-                        String::from_utf8_lossy(name)
-                    ));
-                }
-                None => {}
+            }
+        }
+        ranked.sort_by_key(|&(at, _)| at);
+        let mut seen = FxHashSet::default();
+        let wanted: Vec<InputSectionId> = (ranked.into_iter())
+            .filter_map(|(_, section)| seen.insert(section).then_some(section))
+            .collect();
+        if warn_missing {
+            for (name, _) in symbol_order.iter().zip(&found).filter(|(_, found)| !**found) {
+                diagnostics.warn(format_args!(
+                    "symbol ordering file: no section defines `{}`",
+                    String::from_utf8_lossy(name)
+                ));
             }
         }
         place_first(

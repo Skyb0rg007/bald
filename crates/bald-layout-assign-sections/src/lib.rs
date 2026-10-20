@@ -180,6 +180,7 @@ struct AddressInputs<'a, 'opts, 'link> {
     page: u64,
     headers_size: u64,
     headerless: bool,
+    big_endian: bool,
     separate: SeparateCode,
     headers_apart: bool,
     ld_relro: bool,
@@ -226,6 +227,7 @@ fn assign_addresses(
         page,
         headers_size,
         headerless,
+        big_endian,
         separate,
         headers_apart,
         ld_relro,
@@ -316,6 +318,7 @@ fn assign_addresses(
         }
     };
     if let Some(sc) = script {
+        let data = script_fills.len();
         script_fills.extend(data_writes(
             sc,
             outsecs,
@@ -328,6 +331,9 @@ fn assign_addresses(
             page,
             headers_size,
         )?);
+        for write in script_fills[data..].iter_mut().filter(|_| big_endian) {
+            write.pattern[..write.plen as usize].reverse();
+        }
     }
     let (relro_addr, relro_size) = match (script_relro, relro_start) {
         (Some(region), _) if relro_enabled => region,
@@ -805,6 +811,7 @@ pub fn prepare<'link>(
                 page,
                 headers_size,
                 headerless: opts.headerless,
+                big_endian: arch.big_endian(),
                 // A raw image follows GNU ld's default script: code apart
                 // on x86, nothing apart elsewhere.
                 separate: match (opts.headerless, opts.control.separate_code) {

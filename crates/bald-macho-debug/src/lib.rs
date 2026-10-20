@@ -75,9 +75,17 @@ pub fn dwarf_source_path(obj: &MachoObject) -> Option<String> {
     }
     let version = p.u16()?;
     let abbrev_off = if version >= 5 {
-        let _unit_type = p.u8()?;
+        let unit_type = p.u8()?;
         let _addr_size = p.u8()?;
-        p.u32()?
+        let off = p.u32()?;
+        // A skeleton or split unit's dwo_id, or a type unit's signature and
+        // type offset, comes before the first DIE.
+        p.skip(match unit_type {
+            4 | 5 => 8,
+            2 | 6 => 12,
+            _ => 0,
+        })?;
+        off
     } else {
         let off = p.u32()?;
         let _addr_size = p.u8()?;
@@ -173,7 +181,14 @@ pub fn dwarf_source_path(obj: &MachoObject) -> Option<String> {
                     strx(u32::from_le_bytes(b) as u64)
                 }
                 0x28 => strx(p.u32()? as u64),
-                _ => None,
+                // DW_FORM_implicit_const occupies no bytes in the DIE.
+                _ if implicit.is_some() => None,
+                // Any other form: step over it, so a later attribute still
+                // reads from its own offset.
+                _ => {
+                    skip_form(&mut p, form)?;
+                    None
+                }
             };
             if at == DW_AT_NAME {
                 name = value;

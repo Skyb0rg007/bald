@@ -469,11 +469,12 @@ fn default_symver_versions_exports_with_the_soname() {
     assert!(versions.contains("Flags: BASE"), "{versions}");
     assert_eq!(versions.matches("libdsv.so.3").count(), 3, "{versions}");
 
-    // Like ld, refuse when there is no soname to name the version after.
-    let (_, out) = t.link(&["-shared", "--default-symver"]);
-    assert!(!out.status.success());
-    let stderr = String::from_utf8_lossy(&out.stderr);
-    assert!(stderr.contains("soname"), "{stderr}");
+    // Without a soname, ld names the version after the output file.
+    let bare = t.path("libbare.so");
+    let (_, out) = t.link(&["-shared", "--default-symver", "-o", bare.to_str().unwrap()]);
+    assert_success(&out);
+    let syms = readelf_stdout(&["--dyn-syms", "-W"], &bare);
+    assert!(syms.contains("exported@@libbare.so"), "{syms}");
 }
 
 /// Bare `--unique` gives every orphan input section an output section of its

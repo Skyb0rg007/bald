@@ -108,9 +108,10 @@ impl Search<'_> {
     }
 }
 
-/// Resolve `-l<name>`: in each directory, a dylib (or its stub, or a dylib
-/// named `.so`, which ld64 and ld64.lld also take), then an archive, or with
-/// `-search_dylibs_first` every directory's dylib first.
+/// Resolve `-l<name>`: in each directory, a dylib's stub before the dylib
+/// (or a dylib named `.so`, which ld64 and ld64.lld also take), as both take
+/// the `.tbd` first, then an archive, or with `-search_dylibs_first` every
+/// directory's dylib first.
 pub fn find_lib(
     input_context: &InputContext<'_>,
     name: &str,
@@ -119,9 +120,9 @@ pub fn find_lib(
 ) -> Option<PathBuf> {
     let dirs = search.dirs(lib_dirs, ["usr/lib", "usr/local/lib"]);
     let passes: &[&[&str]] = if search.dylibs_first {
-        &[&["dylib", "tbd", "so"], &["a"]]
+        &[&["tbd", "dylib", "so"], &["a"]]
     } else {
-        &[&["dylib", "tbd", "so", "a"]]
+        &[&["tbd", "dylib", "so", "a"]]
     };
     for extensions in passes {
         for dir in &dirs {

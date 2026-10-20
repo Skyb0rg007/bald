@@ -198,8 +198,11 @@ pub fn arm_reaches(from: u64, to: u64) -> bool {
 }
 
 /// Send the relocated branch at `site` (file offset; `site_address` in
-/// memory) through the stub at `stub`: the site becomes `b.w stub`, and the
-/// stub makes the branch and comes back. Whether it fit.
+/// memory) through the stub at `stub`. A `b.w` or `b<cond>.w` site becomes
+/// `b.w stub`, and the stub makes the branch and, if it was not taken, comes
+/// back. A call stays a call, `bl stub`, as GNU ld keeps it, so the return
+/// address stays in the caller; the stub only goes on: `b.w target`, or for
+/// a BLX to ARM code `movw/movt ip; add ip, pc; bx ip`. Whether it fit.
 pub fn write(
     out: &mut [u8],
     (site, site_address): (usize, u64),
@@ -228,8 +231,8 @@ pub fn write(
                 false
             }
         }
-        _ => match (
-            encode(kind, stub_address, target),
+        Branch::B => match (
+            encode(Branch::B, stub_address, target),
             encode(Branch::B, stub_address + 4, back),
         ) {
             (Some(branch), Some(back)) => {
@@ -240,13 +243,41 @@ pub fn write(
             }
             _ => false,
         },
+        Branch::Bl => match encode(Branch::B, stub_address, target) {
+            Some(branch) => {
+                put(&mut code, 0, branch, false);
+                code[4..12].copy_from_slice(&[0x00, 0xbf, 0x00, 0xbf, 0x00, 0xbf, 0x00, 0xbf]);
+                true
+            }
+            None => false,
+        },
+        // lld's position-independent Thumb thunk: `add ip, pc` reads the
+        // stub's address plus 12, and `bx ip` enters ARM state.
+        Branch::Blx => {
+            let offset = target.wrapping_sub(stub_address + 12) as u32;
+            put(&mut code, 0, mov16(0xf240, offset & 0xffff), false);
+            put(&mut code, 4, mov16(0xf2c0, offset >> 16), false);
+            code[8..12].copy_from_slice(&[0xfc, 0x44, 0x60, 0x47]);
+            true
+        }
     };
-    let Some(to_stub) = encode(Branch::B, site_address, stub_address).filter(|_| fits) else {
+    let site_kind = match kind {
+        Branch::Bl | Branch::Blx => Branch::Bl,
+        _ => Branch::B,
+    };
+    let Some(to_stub) = encode(site_kind, site_address, stub_address).filter(|_| fits) else {
         return false;
     };
     out[stub..stub + STUB_SIZE as usize].copy_from_slice(&code);
     put(out, site, to_stub, big);
     true
+}
+
+/// The Thumb-2 `movw ip, #imm` (`first` 0xf240) or `movt ip, #imm` (0xf2c0).
+fn mov16(first: u32, imm: u32) -> (u16, u16) {
+    let first = first | ((imm >> 11) & 1) << 10 | (imm >> 12) & 0xf;
+    let second = ((imm >> 8) & 7) << 12 | 12 << 8 | imm & 0xff;
+    (first as u16, second as u16)
 }
 
 /// `--fix-v4bx-interworking`: the ARM `bx rN` at `site` (an R_ARM_V4BX)
@@ -285,7 +316,30 @@ pub fn is_v4bx_site(insn: u32) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{Branch, decode, encode, write_v4bx};
+    use super::{Branch, decode, encode, put, thumb32, write, write_v4bx};
+
+    #[test]
+    fn a_call_stays_a_call_to_its_stub() {
+        // bl 0x1800 at 0x1ffe, stub at 0x3000: the site calls the stub,
+        // which goes on to the target, so LR stays in the caller.
+        let mut out = [0u8; 0x1010];
+        put(&mut out, 0xffe, encode(Branch::Bl, 0x1ffe, 0x1800).unwrap(), false);
+        assert!(write(&mut out, (0xffe, 0x1ffe), (0x1004, 0x3000), false));
+        let site = thumb32(&out, 0xffe, false);
+        assert_eq!(decode(site, 0x1ffe), Some((Branch::Bl, 0x3000)));
+        let stub = thumb32(&out, 0x1004, false);
+        assert_eq!(decode(stub, 0x3000), Some((Branch::B, 0x1800)));
+        // A BLX to ARM code at 0x1800: the stub interworks by `bx ip`.
+        put(&mut out, 0xffe, encode(Branch::Blx, 0x1ffe, 0x1800).unwrap(), false);
+        assert!(write(&mut out, (0xffe, 0x1ffe), (0x1004, 0x3000), false));
+        let site = thumb32(&out, 0xffe, false);
+        assert_eq!(decode(site, 0x1ffe), Some((Branch::Bl, 0x3000)));
+        // movw ip, #0xe7f4; movt ip, #0xffff; add ip, pc; bx ip
+        assert_eq!(
+            out[0x1004..0x1010],
+            [0x4e, 0xf2, 0xf4, 0x7c, 0xcf, 0xf6, 0xff, 0x7c, 0xfc, 0x44, 0x60, 0x47]
+        );
+    }
 
     #[test]
     fn branches_round_trip() {

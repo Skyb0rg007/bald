@@ -435,14 +435,18 @@ fn gdb_debug_section(name: &[u8]) -> bool {
             .or_else(|| name.strip_prefix(b".zdebug_".as_slice())),
         Some(
             b"abbrev"
+                | b"addr"
                 | b"frame"
+                | b"gdb_scripts"
                 | b"info"
                 | b"types"
                 | b"line"
                 | b"loc"
                 | b"macinfo"
+                | b"macro"
                 | b"ranges"
                 | b"str"
+                | b"str_offsets"
         )
     )
 }

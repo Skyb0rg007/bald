@@ -46,6 +46,9 @@ enum EhReloc {
     /// An absolute 32-bit field read either way, signed or unsigned.
     Abs32,
     Wrap32,
+    /// A 32-bit PC-relative field taken modulo 2^32, on the 32-bit targets
+    /// whose GNU ld and lld relocation checks no range.
+    PcWrap32,
     /// riscv read-modify-write of `w` bytes (Set6/Sub6 use the low 6 bits of 1).
     Rv(RvKind, usize),
 }
@@ -67,6 +70,7 @@ impl EhReloc {
         match self {
             EhReloc::Abs64 | EhReloc::Pc64 => 8,
             EhReloc::Pc32
+            | EhReloc::PcWrap32
             | EhReloc::Unsigned32
             | EhReloc::Abs32S
             | EhReloc::Abs32
@@ -120,24 +124,24 @@ fn eh_reloc_kind(arch: Arch, rt: u32) -> Option<EhReloc> {
         // pointer where the CIE says so.
         Arch::X86 => match rt {
             R_386_32 => EhReloc::Wrap32,
-            R_386_PC32 | R_386_PLT32 => EhReloc::Pc32,
+            R_386_PC32 | R_386_PLT32 => EhReloc::PcWrap32,
             _ => return None,
         },
         // SH-4, as mold: DIR32 and REL32 (addends were read out of place).
         Arch::Sh4 | Arch::Sh4Be => match rt {
             bald_elf_sh4::R_SH_DIR32 => EhReloc::Wrap32,
-            bald_elf_sh4::R_SH_REL32 => EhReloc::Pc32,
+            bald_elf_sh4::R_SH_REL32 => EhReloc::PcWrap32,
             _ => return None,
         },
         // m68k, as mold: PC32 throughout, R_68K_32 for an absolute pointer.
         Arch::M68k => match rt {
             bald_elf_m68k::R_68K_32 => EhReloc::Wrap32,
-            bald_elf_m68k::R_68K_PC32 => EhReloc::Pc32,
+            bald_elf_m68k::R_68K_PC32 => EhReloc::PcWrap32,
             _ => return None,
         },
         Arch::Arm | Arch::ArmBe => match rt {
             bald_elf_types::R_ARM_ABS32 => EhReloc::Wrap32,
-            bald_elf_arm::R_ARM_REL32 => EhReloc::Pc32,
+            bald_elf_arm::R_ARM_REL32 => EhReloc::PcWrap32,
             _ => return None,
         },
         Arch::Aarch64 | Arch::Aarch64Be => match rt {
@@ -218,7 +222,7 @@ fn eh_reloc_kind(arch: Arch, rt: u32) -> Option<EhReloc> {
         },
         Arch::Ppc32 => match rt {
             bald_elf_ppc32::R_PPC_ADDR32 => EhReloc::Wrap32,
-            bald_elf_ppc32::R_PPC_REL32 => EhReloc::Pc32,
+            bald_elf_ppc32::R_PPC_REL32 => EhReloc::PcWrap32,
             _ => return None,
         },
     })
@@ -466,6 +470,7 @@ fn write_run<const BE: bool>(
                     field,
                     checked_signed32(absolute.wrapping_sub(p) as i64)?,
                 ),
+                EhReloc::PcWrap32 => write32(out, field, absolute.wrapping_sub(p) as u32),
                 EhReloc::Unsigned32 => write32(
                     out,
                     field,

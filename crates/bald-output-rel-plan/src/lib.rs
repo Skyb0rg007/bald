@@ -316,7 +316,7 @@ pub fn plan<'link>(
             let numbered;
             let name = if options.unique_locals && ty != STT_FILE {
                 let count = name_counts.entry(name).or_insert(0);
-                numbered = [name, format!(".{count}").as_bytes()].concat();
+                numbered = [name, format!(".{count:x}").as_bytes()].concat();
                 *count += 1;
                 &numbered[..]
             } else {

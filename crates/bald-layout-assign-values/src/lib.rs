@@ -527,13 +527,12 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                             st_other: global.visibility()
                                 | (symbol.st_other & self.prep.other_mask),
                             st_shndx: shndx,
-                            st_value: if symbol.sym_type() == STT_TLS {
-                                global
-                                    .value
-                                    .resolved_value()
-                                    .wrapping_sub(self.prep.tls_vaddr)
-                            } else {
-                                global.value.resolved_value()
+                            // An IFUNC's record names its resolver, as GNU
+                            // ld's does: its type and section say so, even
+                            // when references use the canonical stub.
+                            st_value: match symbol.sym_type() {
+                                STT_TLS => value.wrapping_sub(self.prep.tls_vaddr),
+                                _ => value,
                             },
                             st_size: placed.map_or(symbol.st_size, |(section, _)| {
                                 self.deletions.remap_size(

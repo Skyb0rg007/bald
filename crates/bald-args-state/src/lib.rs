@@ -447,8 +447,9 @@ pub struct OptimizationState {
     pub relax_gp: bool,
     /// Explicit `--[no-]branch-to-branch`; unset follows lld: on at `-O2`.
     pub branch_to_branch: Option<bool>,
-    /// The linker `-O N` level. Joined `-ON` reaches the Mach-O parser
-    /// first, which records it in `macho.optimize`.
+    /// The linker `-O N` level, taken from `macho.optimize` at the end of
+    /// parsing: every spelling of `-O` records its level there, so the last
+    /// one wins.
     pub opt_level: Option<u8>,
     pub optimize_bb_jumps: bool,
     pub fix_cortex_a53_843419: bool,

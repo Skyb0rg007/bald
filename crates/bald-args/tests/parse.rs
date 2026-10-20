@@ -1251,6 +1251,10 @@ fn branch_to_branch_follows_lld_and_the_o_level() {
     assert!(!b2b(&["-O2", "--no-branch-to-branch", "a.o"]));
     assert!(b2b(&["--branch-to-branch", "-O0", "a.o"]));
     assert!(p(&["-O", "x", "a.o"]).is_err());
+    // The last level wins whichever spelling each one uses.
+    assert!(!b2b(&["-O", "2", "-O0", "a.o"]));
+    assert!(b2b(&["-O0", "-O", "2", "a.o"]));
+    assert!(!b2b(&["-O", "3", "-O10", "-O1", "a.o"]));
 }
 
 /// A command line of lld-link options is an lld-link invocation; one that
