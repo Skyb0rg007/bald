@@ -19,3 +19,11 @@ pub fn demangle(name: &[u8]) -> Option<String> {
     printer.comp(Some(root));
     printer.finish()
 }
+
+/// The LLVM spelling used by wasm-ld, preserving the GNU entry point above.
+pub fn demangle_llvm(name: &[u8]) -> Option<String> {
+    let (mut tree, root) = bald_itanium_demangle_expr::parse_llvm(name)?;
+    let mut printer = Printer::new(&mut tree, expr::expression).llvm();
+    printer.comp(Some(root));
+    printer.finish()
+}

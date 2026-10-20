@@ -94,7 +94,8 @@ fn unary(p: &mut Printer<'_, '_>, id: Id) {
     let code = op_code(p, op);
     if code.is_some() {
         // The address of a function prints without its parameters.
-        if code == Some("ad")
+        if !p.is_llvm()
+            && code == Some("ad")
             && p.kind(operand) == Kind::TypedName
             && p.left(operand).is_some_and(|l| p.kind(l) == Kind::QualName)
             && p.right(operand)
@@ -128,6 +129,7 @@ fn unary(p: &mut Printer<'_, '_>, id: Id) {
     }
     match code {
         Some("gs") => p.comp(Some(operand)),
+        Some("ad") if p.is_llvm() => p.comp(Some(operand)),
         Some("st" | "nx") => {
             p.c(b'(');
             p.comp(Some(operand));

@@ -13,24 +13,34 @@ use expr::{expr_primary, expression};
 /// Parse `name` (a whole symbol: `_Z...`, or GNU's `_GLOBAL_[._$][ID]_`
 /// constructor and destructor names). Returns the tree and its root.
 pub fn parse(name: &[u8]) -> Option<(Tree<'_>, Id)> {
-    match parse_with(name, 1) {
+    parse_mode(name, false)
+}
+
+pub fn parse_llvm(name: &[u8]) -> Option<(Tree<'_>, Id)> {
+    parse_mode(name, true)
+}
+
+fn parse_mode(name: &[u8], llvm: bool) -> Option<(Tree<'_>, Id)> {
+    match parse_with(name, 1, llvm) {
         Ok(parsed) => Some(parsed),
-        Err(-1) => parse_with(name, 0).ok(),
+        Err(-1) => parse_with(name, 0, llvm).ok(),
         Err(_) => None,
     }
 }
 
 /// One attempt; a failure reports whether `sr`'s new spelling was tried.
-fn parse_with(name: &[u8], unresolved_state: i8) -> Result<(Tree<'_>, Id), i8> {
+fn parse_with(name: &[u8], unresolved_state: i8, llvm: bool) -> Result<(Tree<'_>, Id), i8> {
     let hooks = Hooks {
         expression,
         expr_primary,
         special_name,
-        local_name,
+        local_name: if llvm { llvm_local_name } else { local_name },
         module_name: bald_itanium_demangle_modern::module_name,
         unnamed: bald_itanium_demangle_modern::unnamed,
+        argument_decl: bald_itanium_demangle_modern::argument_decl,
     };
     let mut p = Parser::new(name, unresolved_state, hooks);
+    p.llvm = llvm;
     let root = root(&mut p);
     match root {
         Some(root) if p.pos == name.len() => Ok((p.tree, root)),
@@ -118,6 +128,12 @@ fn clone_suffix(p: &mut Parser<'_>, encoding: Id) -> Id {
 /// `Z <encoding> E <entity> [<discriminator>]`: a name local to a
 /// function.
 fn local_name(p: &mut Parser<'_>) -> R<Id> {
+    local_name_with(p, false)
+}
+fn llvm_local_name(p: &mut Parser<'_>) -> R<Id> {
+    local_name_with(p, true)
+}
+fn local_name_with(p: &mut Parser<'_>, llvm: bool) -> R<Id> {
     if !p.check(b'Z') {
         return None;
     }
@@ -144,7 +160,8 @@ fn local_name(p: &mut Parser<'_>) -> R<Id> {
         }
     };
     // The function's return type would read as the local entity's.
-    if p.tree.kind(function) == Kind::TypedName
+    if !llvm
+        && p.tree.kind(function) == Kind::TypedName
         && let Some(ft) = p.tree.right(function)
         && p.tree.kind(ft) == Kind::FunctionType
     {

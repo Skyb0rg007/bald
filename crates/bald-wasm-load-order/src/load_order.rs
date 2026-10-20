@@ -117,7 +117,7 @@ pub type Library = ((usize, usize, usize), Vec<usize>);
 /// object list order, which lays out the output.
 #[derive(serde::Serialize, serde::Deserialize)]
 pub struct Order {
-    /// Every extraction in replay order, paired with its triggering name.
+    /// Lazy offers (None) and extractions (Some triggering name) in replay order.
     pub extractions: Vec<(usize, Option<usize>)>,
     pub parse: Vec<usize>,
     pub list: Vec<usize>,

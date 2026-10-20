@@ -1897,6 +1897,31 @@ int main(int argc, char **argv) { return i(argc) + f(2) + Pc(3) + St(4) + alias(
             symbols = set(re.findall(r':\((\w+)\)$', map_file.read_text(), re.M))
             self.assertLessEqual(expected - {'alias'}, symbols, flags)
 
+    def test_llvm_cpp_display_names_and_undefined_diagnostics(self):
+        symbols = ['_ZN3BoxIS_IiEE1fEv', '_ZTH1x', '_ZTW1x', '_ZZ1fvENKUlvE_clEv',
+                   '_ZZ1fvENKUlvE0_clEv', '_ZZ1fvEUt_', '_ZTT1D', '_ZTC1D0_1B',
+                   '_ZTv0_n12_N1D1fEv', '_ZThn8_N1D1fEv', '_Z1fv.cold', '_Z1fDv4_i']
+        declarations = ''.join(f'void f{i}(void) __asm__("{symbol}");' for i, symbol in enumerate(symbols))
+        definitions = self.obj('llvm_names', declarations + ''.join(
+            f'void f{i}(void){{}}' for i in range(len(symbols))))
+        undefined = self.obj('llvm_missing', declarations + 'void result(void){' + ''.join(
+            f'f{i}();' for i in range(len(symbols))) + '}')
+        for flags in [[], ['--no-demangle']]:
+            names = []
+            errors = []
+            for linker in [LLD, BINARY]:
+                out = self.link([definitions], '--no-gc-sections', *flags, linker=linker)
+                names.append(sorted(n for n in self.function_names(out).values() if n != '__wasm_call_ctors'))
+                result = run(linker, '--no-entry', '--export=result', *flags, undefined,
+                             '-o', self.dir/'llvm_missing.wasm', ok=False)
+                self.assertNotEqual(result.returncode, 0)
+                errors.append(sorted(line.split('undefined symbol: ', 1)[1]
+                                     for line in result.stderr.splitlines() if 'undefined symbol: ' in line))
+            self.assertEqual(names[0], names[1], flags)
+            self.assertEqual(errors[0], errors[1], flags)
+            self.assertEqual(len(names[1]), len(symbols))
+            self.assertEqual(len(errors[1]), len(symbols))
+
     def test_undefined_display_names_and_wrapped_imports(self):
         obj = self.obj('undefined_names', 'int missing(void) __asm__("_Z7missingv"); '
                        'int result(void){return missing();}')

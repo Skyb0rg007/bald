@@ -11249,11 +11249,11 @@ dependencies = [
 name = "bald-wasm-metadata"
 version = "0.1.0"
 dependencies = [
+ "bald-itanium-demangle",
  "bald-relink-reuse",
  "bald-wasm-binary",
  "bald-wasm-object",
  "bald-wasm-options",
- "cpp_demangle",
  "hashbrown 0.15.5",
  "rayon",
 ]

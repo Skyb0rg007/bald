@@ -152,3 +152,9 @@ pub fn print(p: &mut Printer<'_, '_>, id: Id) {
         _ => p.fail(),
     }
 }
+
+/// LLVM's template argument declaration precedes its instantiated value.
+pub fn argument_decl(p: &mut Parser<'_>) -> R<Id> {
+    template_parm(p)??;
+    p.template_arg()
+}

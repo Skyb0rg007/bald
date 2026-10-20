@@ -33,6 +33,7 @@ pub struct Printer<'t, 'a> {
     /// moves after its parameters when first printed.
     pub tree: &'t mut Tree<'a>,
     pub out: Vec<u8>,
+    llvm: bool,
     last_char: u8,
     pub failed: bool,
     expression: fn(&mut Printer<'t, 'a>, Id),
@@ -56,6 +57,7 @@ impl<'t, 'a> Printer<'t, 'a> {
         Printer {
             tree,
             out: Vec::new(),
+            llvm: false,
             last_char: 0,
             failed: false,
             expression,
@@ -70,6 +72,15 @@ impl<'t, 'a> Printer<'t, 'a> {
             printing: vec![0; nodes],
             saved: std::collections::HashMap::new(),
         }
+    }
+
+    /// Use LLVM's spellings for diagnostics and WebAssembly name sections.
+    pub fn is_llvm(&self) -> bool {
+        self.llvm
+    }
+    pub fn llvm(mut self) -> Self {
+        self.llvm = true;
+        self
     }
 
     /// The printed text, or `None` if printing failed.
@@ -166,7 +177,11 @@ impl<'t, 'a> Printer<'t, 'a> {
         match node.kind {
             Kind::Name | Kind::SubStd => {
                 let text = self.tree.text(id).to_vec();
-                self.bytes(&text);
+                if self.llvm && node.kind == Kind::SubStd {
+                    self.s(&String::from_utf8_lossy(&text).replace(" >", ">"));
+                } else {
+                    self.bytes(&text);
+                }
             }
             Kind::TaggedName => {
                 self.comp(node.left);
@@ -254,8 +269,22 @@ impl<'t, 'a> Printer<'t, 'a> {
             Kind::CovariantThunk => self.special("covariant return thunk to ", id),
             Kind::JavaClass => self.special("java Class for ", id),
             Kind::Guard => self.special("guard variable for ", id),
-            Kind::TlsInit => self.special("TLS init function for ", id),
-            Kind::TlsWrapper => self.special("TLS wrapper function for ", id),
+            Kind::TlsInit => self.special(
+                if self.llvm {
+                    "thread-local initialization routine for "
+                } else {
+                    "TLS init function for "
+                },
+                id,
+            ),
+            Kind::TlsWrapper => self.special(
+                if self.llvm {
+                    "thread-local wrapper routine for "
+                } else {
+                    "TLS wrapper function for "
+                },
+                id,
+            ),
             Kind::Reftemp => {
                 self.s("reference temporary #");
                 self.comp(node.right);
@@ -263,6 +292,8 @@ impl<'t, 'a> Printer<'t, 'a> {
                 self.comp(node.left);
             }
             Kind::HiddenAlias => self.special("hidden alias for ", id),
+            Kind::TransactionClone if self.llvm => self.fail(),
+            Kind::NonTransactionClone if self.llvm => self.fail(),
             Kind::TransactionClone => self.special("transaction clone for ", id),
             Kind::NonTransactionClone => self.special("non-transaction clone for ", id),
             Kind::GlobalConstructors => self.special("global constructors keyed to ", id),
@@ -301,8 +332,18 @@ impl<'t, 'a> Printer<'t, 'a> {
             | Kind::TransactionSafe
             | Kind::Noexcept
             | Kind::ThrowSpec => self.modifier(id, None),
-            Kind::Builtin => self.s(BUILTINS[node.num as usize].0),
+            Kind::Builtin => {
+                let text = BUILTINS[node.num as usize].0;
+                self.s(if self.llvm && text == "decltype(nullptr)" {
+                    "std::nullptr_t"
+                } else {
+                    text
+                });
+            }
             Kind::ExtendedBuiltin => {
+                if self.llvm && !self.tree.text(id).is_empty() {
+                    return self.fail();
+                }
                 self.s("_Float");
                 self.num(node.num);
                 let suffix = self.tree.text(id).to_vec();
@@ -377,9 +418,17 @@ impl<'t, 'a> Printer<'t, 'a> {
             }
             Kind::Lambda => self.lambda(id),
             Kind::UnnamedType => {
-                self.s("{unnamed type#");
-                self.num(node.num + 1);
-                self.c(b'}');
+                if self.llvm {
+                    self.s("'unnamed");
+                    if node.num > 0 {
+                        self.num(node.num - 1);
+                    }
+                    self.c(b'\'');
+                } else {
+                    self.s("{unnamed type#");
+                    self.num(node.num + 1);
+                    self.c(b'}');
+                }
             }
             Kind::Friend => {
                 self.comp(node.left);
@@ -387,9 +436,9 @@ impl<'t, 'a> Printer<'t, 'a> {
             }
             Kind::Clone => {
                 self.comp(node.left);
-                self.s(" [clone ");
+                self.s(if self.llvm { " (" } else { " [clone " });
                 self.comp(node.right);
-                self.c(b']');
+                self.c(if self.llvm { b')' } else { b']' });
             }
             _ => (self.expression)(self, id),
         }
@@ -398,7 +447,16 @@ impl<'t, 'a> Printer<'t, 'a> {
     /// A closure type: its template head, if any, names its parameters
     /// `$T0`, `$N1`..., and its own synthesized ones print as `auto:N`.
     fn lambda(&mut self, id: Id) {
-        self.s("{lambda");
+        if self.llvm {
+            self.s("'lambda");
+            let num = self.tree.node(id).num;
+            if num > 0 {
+                self.num(num - 1);
+            }
+            self.c(b'\'');
+        } else {
+            self.s("{lambda");
+        }
         let mut params = self.left(id);
         let saved = std::mem::replace(&mut self.lambda_arg, 0);
         let hold = self.templates;
@@ -431,9 +489,13 @@ impl<'t, 'a> Printer<'t, 'a> {
         self.comp(params);
         self.lambda_arg = saved;
         self.templates = hold;
-        self.s(")#");
-        self.num(self.tree.node(id).num + 1);
-        self.c(b'}');
+        if self.llvm {
+            self.c(b')');
+        } else {
+            self.s(")#");
+            self.num(self.tree.node(id).num + 1);
+            self.c(b'}');
+        }
     }
 
     /// Template parameter `index` of the lambda being printed.
@@ -471,13 +533,13 @@ impl<'t, 'a> Printer<'t, 'a> {
     }
 
     fn template_args(&mut self, args: Option<Id>) {
-        if self.last() == b'<' {
+        if !self.llvm && self.last() == b'<' {
             self.c(b' ');
         }
         self.c(b'<');
         self.comp(args);
         // Avoid `>>`, which C++ once read as a shift.
-        if self.last() == b'>' {
+        if !self.llvm && self.last() == b'>' {
             self.c(b' ');
         }
         self.c(b'>');
@@ -763,9 +825,9 @@ impl<'t, 'a> Printer<'t, 'a> {
             }
             Kind::TypedName => self.comp(self.left(id)),
             Kind::VectorType => {
-                self.s(" __vector(");
+                self.s(if self.llvm { " vector[" } else { " __vector(" });
                 self.comp(self.left(id));
-                self.c(b')');
+                self.c(if self.llvm { b']' } else { b')' });
             }
             _ => self.comp(Some(id)),
         }
@@ -800,7 +862,7 @@ impl<'t, 'a> Printer<'t, 'a> {
             p = entry.next;
         }
         if need_paren {
-            if !need_space && self.last() != b'(' && self.last() != b'*' {
+            if !need_space && self.last() != b'(' && (self.llvm || self.last() != b'*') {
                 need_space = true;
             }
             if need_space && self.last() != b' ' {
@@ -812,6 +874,9 @@ impl<'t, 'a> Printer<'t, 'a> {
         self.mod_list(mods, false);
         if need_paren {
             self.c(b')');
+        }
+        if self.llvm && self.last() == b'*' && self.left(id).is_some() {
+            self.c(b' ');
         }
         self.c(b'(');
         if xobj {
