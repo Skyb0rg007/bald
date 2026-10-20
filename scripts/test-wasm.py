@@ -476,8 +476,9 @@ class WasmTests(unittest.TestCase):
                             f'--threads={threads}', *inputs, '-o', out)
                 lines = trace.stdout.splitlines()
                 self.assertEqual(lines[0], f'{b}: reference to a')
-                self.assertEqual(len(lines), 2)
-                self.assertIn('definition of a', lines[1])
+                self.assertEqual(len(lines), 3)
+                self.assertIn('lazy definition of a', lines[1])
+                self.assertIn('definition of a', lines[2])
         malformed_metadata = self.dir/'batch_metadata_bad.a'
         archive_bytes = native_archive.read_bytes()
         self.assertIn(b'\x07linking\x02', archive_bytes)

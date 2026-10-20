@@ -409,3 +409,15 @@ pub fn lazy(opts: &Options, input: &bald_wasm_archive::archive::Lazy<'_>) {
         println!("{}: lazy definition of {name}", member(input.name));
     }
 }
+
+/// Until replay succeeds, keep successful parses visible if a later one fails.
+pub fn record(
+    opts: &Options,
+    events: &mut Vec<(usize, Option<usize>)>,
+    member: usize,
+    symbol: Option<usize>,
+) {
+    if opts.trace || !opts.trace_symbols.is_empty() {
+        events.push((member, symbol));
+    }
+}

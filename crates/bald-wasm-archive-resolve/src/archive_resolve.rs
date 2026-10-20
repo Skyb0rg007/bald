@@ -69,8 +69,6 @@ pub fn run<'ctx, 'a>(input: ResolvedInputs<'ctx, 'a>) -> Result<Option<Resolved<
     let mut report_order = Vec::new();
     let mut referrers = reports::Referrers::default();
     let mut active = vec![true; objects.len()];
-    // What wasm-ld's load order replays: each object's global symbols, and
-    // the object each selected member became.
     let eager = objects.len();
     let mut symbol_ids = load_order::Symbols::default();
     let mut member_objects = vec![None; lazy.len()];
@@ -81,9 +79,6 @@ pub fn run<'ctx, 'a>(input: ResolvedInputs<'ctx, 'a>) -> Result<Option<Resolved<
         lengths: member_lengths,
         count: provider_names,
     } = bald_wasm_archive_index::intern(&lazy, archive_pool.as_ref());
-    // The interner already returned IDs in member/input order. Keep that
-    // allocation and lend each member its slice instead of copying every ID
-    // into a separate allocation before constructing the extraction index.
     let mut remaining = member_ids.as_slice();
     let member_definitions: Vec<_> = member_lengths
         .into_iter()
@@ -146,9 +141,6 @@ pub fn run<'ctx, 'a>(input: ResolvedInputs<'ctx, 'a>) -> Result<Option<Resolved<
     let mut referenced_cursor = 0;
     let mut roots_cursor = 0;
     let mut runtime = bald_wasm_archive_lto::Runtime::default();
-    // Native, unwrapped extraction only accumulates references/definitions.
-    // Parse a bounded batch from its current frontier on the existing pool,
-    // but keep selection, diagnostics and reports in their serial order.
     let parse_pool = archive_pool.as_ref().filter(|pool| {
         pool.current_num_threads() > 1
             && opts.wrap.is_empty()
@@ -320,9 +312,6 @@ pub fn run<'ctx, 'a>(input: ResolvedInputs<'ctx, 'a>) -> Result<Option<Resolved<
                     break;
                 }
             }
-            // A speculative member can stop being needed after an earlier member
-            // supplies its symbols. Refill for the next selected member instead of
-            // letting that unused cached result disable all later parallel parses.
             let forced = std::iter::from_fn(|| unselected.pop())
                 .find(|&(member, _)| extraction.select_member(member));
             let selected_member = match forced {
@@ -413,6 +402,7 @@ pub fn run<'ctx, 'a>(input: ResolvedInputs<'ctx, 'a>) -> Result<Option<Resolved<
                         lto.dirty = true;
                     }
                 }
+                reports::record(opts, &mut report_order, index, selected_for[index]);
             } else if wraps.next(opts, |name| {
                 names.find(name).is_some_and(|id| {
                     needed.contains(&id) || extraction.first_unselected_provider(&id).is_some()
@@ -583,6 +573,16 @@ pub fn run<'ctx, 'a>(input: ResolvedInputs<'ctx, 'a>) -> Result<Option<Resolved<
             }
         };
         Ok::<_, anyhow::Error>(Some(resolved))
+    })
+    .inspect_err(|_| {
+        reports::archives(
+            opts,
+            &report_order,
+            &lazy,
+            &objects,
+            &lto.named_inputs(),
+            &mut extraction_rows,
+        )
     })?;
     let Some((defs, variants, duplicate_warnings)) = resolved else {
         return Ok(None);
