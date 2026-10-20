@@ -810,7 +810,7 @@ pub fn write_tail(
             let chunk_index = tail_chunk + k;
             let partial = digest_chunk_partial(chunk_index, chunk);
             #[cfg(target_os = "linux")]
-            if streaming_write && !giant_write {
+            if (streaming_write && !giant_write) || compare_reused {
                 let discard = chunk.len() & !4095;
                 if discard != 0 {
                     unsafe {

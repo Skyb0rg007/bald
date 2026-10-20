@@ -14,6 +14,7 @@ use bald_layout_types::{Layout, SymtabPlan};
 use bald_output_apply_eh::{EhLayout, write_eh_frame};
 use bald_output_apply_types::{Job, JobGap, JobSpan};
 use bald_output_build::DebugBlob;
+use bald_output_build::symbol_metadata::{SymbolMetadata, symbol_metadata};
 use bald_output_digest::{
     DIGEST_CHUNK, DIGEST_LEN, DigestPartial, build_id_digest, digest_chunk_partial, digest_finish,
     digest_partials, digest_rewritten,
@@ -28,6 +29,7 @@ use bald_output_prepare::{
     retained_merge_output_bytes, section_file_bytes,
 };
 use bald_output_prepopulate::LayoutPrepopulate;
+use bald_output_unmap::digest_mapped_prefix;
 use bald_resolve_types::Resolution;
 use rayon::prelude::*;
 use std::path::Path;
@@ -95,40 +97,6 @@ pub struct WriteRequest<'a, 'link> {
     pub defer_close: bool,
 }
 
-struct SymbolMetadata {
-    n_locals: usize,
-    local_bytes: Vec<usize>,
-    global_chunk: usize,
-    global_bytes: Vec<usize>,
-}
-
-fn symbol_metadata(symtab: &SymtabPlan<'_>, serial: bool) -> SymbolMetadata {
-    let n_locals = symtab.local_chunks.iter().map(|chunk| chunk.len()).sum();
-    let local_size = |chunk: &bald_layout_types::SymChunk<'_>| {
-        chunk.iter().map(|(_, name)| name.len() + 1).sum()
-    };
-    let local_bytes = if serial {
-        symtab.local_chunks.iter().map(local_size).collect()
-    } else {
-        symtab.local_chunks.par_iter().map(local_size).collect()
-    };
-    // Two chunks per worker hide name-length and page-fault skew on
-    // export-heavy DSOs; ordinary links retain the 16-way floor.
-    let chunks = (rayon::current_num_threads() * 2).clamp(16, 64);
-    let global_chunk = (symtab.global_syms.len() / chunks).max(1024);
-    let global_bytes = symtab
-        .global_syms
-        .par_chunks(global_chunk)
-        .map(|chunk| chunk.iter().map(|(_, name)| name.len() + 1).sum())
-        .collect();
-    SymbolMetadata {
-        n_locals,
-        local_bytes,
-        global_chunk,
-        global_bytes,
-    }
-}
-
 struct ParallelWriteInputs<'a, 'link> {
     reuse: Option<&'a bald_elf_reuse::Reuse>,
     cache: cache::CacheRecorder<'link>,
@@ -175,6 +143,7 @@ struct ParallelWriteRequest<'a, 'link> {
 }
 
 struct ParallelWriteResult {
+    discarded_content: bool,
     content_partials: Option<Vec<DigestPartial>>,
     tail_partials: Option<Vec<DigestPartial>>,
     boundary_chunk: usize,
@@ -438,7 +407,8 @@ fn write_parallel(request: ParallelWriteRequest<'_, '_>) -> Result<ParallelWrite
                         })
                         .collect()
                 } else {
-                    digest_partials(&content[..symtab_off as usize], 0, boundary_chunk)
+                    // SAFETY: joined content writers; prefix owns complete shared-file pages.
+                    unsafe { digest_mapped_prefix(content, boundary_chunk, compare_reused) }
                 }
             });
             (content_res, dyn_eh_res, partials)
@@ -450,6 +420,7 @@ fn write_parallel(request: ParallelWriteRequest<'_, '_>) -> Result<ParallelWrite
     dyn_eh_res?;
     let tail_partials = tail_partials?;
     Ok(ParallelWriteResult {
+        discarded_content: hash_id && compare_reused && !early_digest_discard,
         content_partials,
         tail_partials,
         boundary_chunk,
@@ -816,6 +787,7 @@ fn write_inner(
     let out: &mut [u8] = &mut map[..total_size as usize];
 
     let ParallelWriteResult {
+        discarded_content,
         content_partials,
         tail_partials,
         boundary_chunk,
@@ -935,7 +907,7 @@ fn write_inner(
     }
     if !reused {
         bald_output_unmap::discard_fresh_pages(out, streaming_write);
-    } else {
+    } else if !discarded_content {
         bald_output_unmap::discard_pages(out);
     }
     drop(map);

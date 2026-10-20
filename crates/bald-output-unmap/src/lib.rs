@@ -228,3 +228,86 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }
+
+/// Digest a finished mapped prefix, optionally dropping its translations in
+/// the same tasks. The file's page-cache bytes remain available to readers.
+///
+/// # Safety
+/// `data` must be a live writable shared file mapping, starting on a page
+/// boundary. All writers to the first `count` complete digest chunks must
+/// have joined. No advice may extend into any concurrent writer's range.
+pub unsafe fn digest_mapped_prefix(
+    data: &[u8],
+    count: usize,
+    discard: bool,
+) -> Vec<bald_output_digest::DigestPartial> {
+    if !discard {
+        return bald_output_digest::digest_partials(data, 0, count);
+    }
+    #[cfg(target_os = "linux")]
+    {
+        const GROUP: usize = 16;
+        let chunk = bald_output_digest::DIGEST_CHUNK;
+        assert!(count <= data.len() / chunk);
+        let batches: Vec<Vec<_>> = data[..count * chunk]
+            .par_chunks(GROUP * chunk)
+            .enumerate()
+            .map(|(batch, bytes)| {
+                let partials = bytes
+                    .chunks(chunk)
+                    .enumerate()
+                    .map(|(index, bytes)| {
+                        bald_output_digest::digest_chunk_partial(batch * GROUP + index, bytes)
+                    })
+                    .collect();
+                // SAFETY: the caller proved this completed shared-file prefix;
+                // groups are page-aligned and do not overlap other groups.
+                unsafe {
+                    libc::madvise(
+                        bytes.as_ptr() as *mut libc::c_void,
+                        bytes.len(),
+                        libc::MADV_DONTNEED,
+                    );
+                }
+                partials
+            })
+            .collect();
+        batches.into_iter().flatten().collect()
+    }
+    #[cfg(not(target_os = "linux"))]
+    bald_output_digest::digest_partials(data, 0, count)
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod digest_discard_tests {
+    #[test]
+    fn shared_bytes_tail_and_later_header_patch_survive_discard() {
+        let prefix = 17;
+        let len = prefix * bald_output_digest::DIGEST_CHUNK + 257;
+        let file = tempfile::NamedTempFile::new().unwrap();
+        file.as_file().set_len(len as u64).unwrap();
+        // SAFETY: the private test owns this sized file and its only mapping.
+        let mut map = unsafe { memmap2::MmapMut::map_mut(file.as_file()) }.unwrap();
+        let mut expected: Vec<u8> = (0..len).map(|i| (i ^ (i >> 13)) as u8).collect();
+        map.copy_from_slice(&expected);
+        let reference = bald_output_digest::digest_partials(&expected, 0, prefix);
+        for workers in [1, 8] {
+            let pool = rayon::ThreadPoolBuilder::new()
+                .num_threads(workers)
+                .build()
+                .unwrap();
+            let seen = pool.install(|| {
+                // SAFETY: completed shared-file prefix; no other writer exists.
+                unsafe { super::digest_mapped_prefix(&map, prefix, true) }
+            });
+            assert_eq!(seen, reference);
+            assert_eq!(&*map, expected);
+        }
+        // The content-hash build ID is patched after prefix advice in a link.
+        map[17..37].fill(0x73);
+        expected[17..37].fill(0x73);
+        super::discard_pages(&mut map[prefix * bald_output_digest::DIGEST_CHUNK..]);
+        drop(map);
+        assert_eq!(std::fs::read(file.path()).unwrap(), expected);
+    }
+}

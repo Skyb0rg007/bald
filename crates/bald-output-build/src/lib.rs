@@ -1,5 +1,7 @@
 //! Copy-job construction and debug-section compression.
 
+pub mod symbol_metadata;
+
 use anyhow::{Context, Result, bail};
 use bald_error::InternalErrorExt as _;
 use rayon::prelude::*;

@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-output-digest = { path = "../bald-output-digest" }
 bald-output-policy = { path = "../bald-output-policy" }
 libc.workspace = true
 rayon.workspace = true
@@ -11,3 +12,6 @@ memmap2.workspace = true
 
 [lints]
 workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
