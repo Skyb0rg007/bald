@@ -1,0 +1,11 @@
+[package]
+name = "bald-pe-incr-state-codec"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bald-cache-codec = { path = "../bald-cache-codec" }
+bald-pe-write-plan = { path = "../bald-pe-write-plan" }
+
+[lints]
+workspace = true

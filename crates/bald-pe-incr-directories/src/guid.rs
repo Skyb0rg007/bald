@@ -18,12 +18,18 @@ pub fn offset(image: &[u8], headers: &Headers) -> Option<usize> {
 /// (`codeview_guid_and_digests`), when the image's GUID is such a hash.
 pub fn hashed(state: &State) -> Option<[u8; 16]> {
     let imports = state.guid_imports.as_ref()?;
-    let mut hash = bald_pe_write_plan::GuidHash::new();
+    let mut hash = bald_pe_guid::GuidHash::new();
     for object in state.objects.iter().filter(|o| o.name != "<removed>") {
-        hash.mix(&object.digest);
+        hash.object(&object.name, &object.digest);
     }
-    for piece in imports {
-        hash.mix(piece);
+    let (records, remainder) = imports.as_chunks::<7>();
+    if !remainder.is_empty() {
+        return None;
     }
+    let mut import_hash = bald_pe_guid::GuidImports::default();
+    for record in records {
+        import_hash.record(record.iter().map(Vec::as_slice));
+    }
+    import_hash.mix_into(&mut hash);
     Some(hash.finish())
 }

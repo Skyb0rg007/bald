@@ -5,7 +5,10 @@
 //! relocations, CodeView/PDB debugging information, and MinGW-compatible
 //! import-library side outputs.
 
+use bald_pe_guid::{GuidHash, GuidImports};
+
 pub mod export_filter;
+pub mod image_base;
 use bald_pe_names::names;
 
 use bald_pe_import as import;
@@ -197,6 +200,8 @@ pub struct Importable {
 /// a full link would bind to imports.
 #[derive(Default)]
 pub struct ArchiveRecord {
+    /// Proven bare data names and their canonical IAT providers, auto-import links only.
+    pub auto_imports: Vec<(u128, u128, Vec<u8>)>,
     pub digests: Vec<(String, [u8; 16])>,
     pub indexes: Vec<ArchiveIndex>,
     pub importable: Importable,
@@ -479,18 +484,22 @@ pub fn codeview_guid_and_digests(
     let object_digests: Vec<[u8; 16]> = objects.par_iter().map(coff_content_digest).collect();
 
     let mut hash = GuidHash::new();
-    for digest in &object_digests {
-        hash.mix(digest);
+    for (object, digest) in objects.iter().zip(&object_digests) {
+        hash.object(&object.name, digest);
     }
+    let mut import_hash = GuidImports::default();
     for import in imports {
-        hash.mix(&import.machine.to_le_bytes());
-        hash.mix(import.dll.as_bytes());
-        hash.mix(import.name.as_bytes());
-        hash.mix(import.import_name.as_bytes());
-        hash.mix(&import.import_type.to_le_bytes());
-        hash.mix(&import.name_type.to_le_bytes());
-        hash.mix(&import.ordinal_or_hint.to_le_bytes());
+        import_hash.record([
+            import.machine.to_le_bytes().as_slice(),
+            import.dll.as_bytes(),
+            import.name.as_bytes(),
+            import.import_name.as_bytes(),
+            import.import_type.to_le_bytes().as_slice(),
+            import.name_type.to_le_bytes().as_slice(),
+            import.ordinal_or_hint.to_le_bytes().as_slice(),
+        ]);
     }
+    import_hash.mix_into(&mut hash);
     (hash.finish(), object_digests)
 }
 
@@ -521,68 +530,13 @@ pub fn coff_bytes_digest(data: &[u8]) -> Option<[u8; 16]> {
     Some(twox_hash::XxHash3_128::oneshot_with_seed(header_identity, &data[8..]).to_le_bytes())
 }
 
-pub struct GuidHash {
-    a: u64,
-    b: u64,
-}
-
-impl Default for GuidHash {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-impl GuidHash {
-    pub fn new() -> Self {
-        Self {
-            a: 0xcbf2_9ce4_8422_2325,
-            b: 0x8422_2325_cbf2_9ce4,
-        }
-    }
-
-    pub fn mix(&mut self, bytes: &[u8]) {
-        const A_PRIME: u64 = 0x9e37_79b1_85eb_ca87;
-        const B_PRIME: u64 = 0xc2b2_ae3d_27d4_eb4f;
-        let Self { a, b } = self;
-        let (chunks, rest) = bytes.as_chunks::<8>();
-        for chunk in chunks {
-            let word = u64::from_le_bytes(*chunk);
-            *a = (*a ^ word).rotate_left(27).wrapping_mul(A_PRIME);
-            *b = (*b ^ word.swap_bytes())
-                .rotate_left(31)
-                .wrapping_mul(B_PRIME);
-        }
-        let mut tail = 0u64;
-        for (shift, &byte) in rest.iter().enumerate() {
-            tail |= (byte as u64) << (shift * 8);
-        }
-        let len = bytes.len() as u64;
-        *a = (*a ^ tail ^ len.rotate_left(17)).wrapping_mul(A_PRIME);
-        *b = (*b ^ tail.swap_bytes() ^ len.rotate_left(41)).wrapping_mul(B_PRIME);
-    }
-
-    pub fn finish(self) -> [u8; 16] {
-        let mut guid = [0u8; 16];
-        guid[..8].copy_from_slice(&avalanche(self.a).to_le_bytes());
-        guid[8..].copy_from_slice(&avalanche(self.b).to_le_bytes());
-        guid
-    }
-}
-
-fn avalanche(mut value: u64) -> u64 {
-    value ^= value >> 30;
-    value = value.wrapping_mul(0xbf58_476d_1ce4_e5b9);
-    value ^= value >> 27;
-    value = value.wrapping_mul(0x94d0_49bb_1331_11eb);
-    value ^ (value >> 31)
-}
-
 #[cfg(test)]
 mod guid_hash_tests {
     use bald_coff::CoffObject;
     use bald_coff_types::{IMAGE_FILE_MACHINE_AMD64, IMAGE_FILE_MACHINE_ARM64};
 
-    use super::{GuidHash, coff_content_digest};
+    use super::coff_content_digest;
+    use bald_pe_guid::GuidHash;
 
     fn digest(parts: &[&[u8]]) -> [u8; 16] {
         let mut hash = GuidHash::new();

@@ -5,6 +5,8 @@ edition.workspace = true
 
 [dependencies]
 bald-pe-incr-model = { path = "../bald-pe-incr-model" }
+bald-pe-incr-common = { path = "../bald-pe-incr-common" }
+
 bald-pe-incr-emit = { path = "../bald-pe-incr-emit" }
 bald-coff = { path = "../bald-coff" }
 bald-coff-types = { path = "../bald-coff-types" }

@@ -1,0 +1,8 @@
+[package]
+name = "bald-output-patch-mapped"
+version.workspace = true
+edition.workspace = true
+[dependencies]
+memmap2.workspace = true
+[lints]
+workspace = true

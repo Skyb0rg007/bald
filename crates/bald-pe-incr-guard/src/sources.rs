@@ -84,6 +84,56 @@ pub fn update_kind(
             guard.owners[kind].insert(*oi as u32, new);
         }
     }
+    if kind == 0
+        && guard.active & 1 != 0
+        && let Some(roots) = &state.roots
+    {
+        let mut values = Vec::new();
+        for root in roots.all() {
+            if !matches!(
+                root.action,
+                bald_pe_incr_roots::Action::Entry | bald_pe_incr_roots::Action::Export(_)
+            ) {
+                continue;
+            }
+            let executable = |out: &bald_pe_incr_model::OutputState| {
+                out.chars & bald_coff_types::IMAGE_SCN_MEM_EXECUTE != 0
+            };
+            let rva = match state.resolve_key(root.key) {
+                Some(bald_pe_incr_model::Resolved::Defined { rva, out })
+                    if state.outputs.get(out as usize).is_some_and(executable) =>
+                {
+                    Some(rva)
+                }
+                Some(bald_pe_incr_model::Resolved::Address(rva))
+                    if state.outputs.iter().any(|out| {
+                        executable(out) && rva >= out.rva && rva < out.rva.saturating_add(out.size)
+                    }) =>
+                {
+                    Some(rva)
+                }
+                _ => None,
+            };
+            if let Some(rva) = rva {
+                values.push(u32::try_from(rva).map_err(|_| "guard root RVA exceeds PE limits")?);
+            }
+        }
+        values.sort_unstable();
+        let new = Rows::sorted(&values);
+        let original = initial
+            .owner(u32::MAX)
+            .ok_or("guard root extent is malformed")?;
+        let old = guard.owners[kind].get(&u32::MAX).unwrap_or(&original);
+        if !old.same(&new) {
+            let old = old.values().ok_or("guard root identity failed")?;
+            difference(&old, &values, &mut changes);
+            if new.same(&original) {
+                guard.owners[kind].remove(&u32::MAX);
+            } else {
+                guard.owners[kind].insert(u32::MAX, new);
+            }
+        }
+    }
     changes.retain(|_, count| *count != 0);
     let keys: Vec<u32> = changes.keys().copied().collect();
     let counts = initial

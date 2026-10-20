@@ -1,0 +1,10 @@
+[package]
+name = "bald-pe-incr-pseudo-scopes"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+twox-hash = { workspace = true, features = ["xxhash3_128", "std"] }
+
+[lints]
+workspace = true

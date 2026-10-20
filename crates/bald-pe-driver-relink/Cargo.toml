@@ -4,6 +4,11 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-pe-incr-source-state = { path = "../bald-pe-incr-source-state" }
+bald-output-patch-mapped = { path = "../bald-output-patch-mapped" }
+bald-pe-incr-selection = { path = "../bald-pe-incr-selection" }
+bald-pe-incr-absolute = { path = "../bald-pe-incr-absolute" }
+
 bald-cache-generation = { path = "../bald-cache-generation" }
 bald-pe-incr-state = { path = "../bald-pe-incr-state" }
 bald-pe-incr-files = { path = "../bald-pe-incr-files" }

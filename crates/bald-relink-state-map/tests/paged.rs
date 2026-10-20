@@ -1,0 +1,173 @@
+use bald_env::CacheMode;
+use bald_input_cache_state::{CacheHandles, open_for_output};
+use bald_input_storage::LinkStorage;
+use bald_relink_reuse::Session;
+use bald_relink_state_map::{Tree, initial};
+use std::collections::BTreeMap;
+use std::path::Path;
+use std::sync::Arc;
+
+fn session(dir: &Path) -> Arc<Session> {
+    let storage = LinkStorage::new();
+    let cache = open_for_output(
+        &storage,
+        &CacheMode::Path(dir.join("cache")),
+        &dir.join("out"),
+        1,
+        1,
+        0,
+        true,
+    )
+    .unwrap();
+    Session::open_proven(
+        CacheHandles::new(Some(&cache)).commit().read(),
+        "paged-map-test",
+    )
+    .unwrap()
+}
+fn value(key: u128) -> Vec<u8> {
+    format!("value-{key:08}-entry").into_bytes()
+}
+
+#[test]
+fn large_initial_maps_support_scoped_ranges_overlays_and_reopening() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = session(dir.path());
+    let mut expected: BTreeMap<_, _> = (0u128..8192).map(|key| (key << 65, value(key))).collect();
+    let root = initial(&s, expected.clone().into_iter().collect()).unwrap();
+    s.save();
+    let s = session(dir.path());
+    let mut tree = Tree::new(&s, root).unwrap();
+    for (key, next) in [
+        (0, Some(b"first".as_slice())),
+        (1299, None),
+        (4096, Some(b"changed")),
+        (8191, None),
+        (9000, Some(b"new")),
+    ] {
+        let key = key << 65;
+        tree.set(key, next).unwrap();
+        if let Some(next) = next {
+            expected.insert(key, next.to_vec());
+        } else {
+            expected.remove(&key);
+        }
+    }
+    for (low, high) in [(0, 2), (1200, 1500), (4000, 4100), (8000, 9500), (0, 10000)] {
+        let (low, high) = (low << 65, high << 65);
+        let actual: Vec<_> = tree
+            .range(low, high)
+            .unwrap()
+            .into_iter()
+            .map(|(key, v)| (key, v.to_vec()))
+            .collect();
+        assert_eq!(
+            actual,
+            expected
+                .range(low..high)
+                .map(|(&key, v)| (key, v.clone()))
+                .collect::<Vec<_>>()
+        );
+    }
+    let updated = tree.root();
+    s.save();
+    let s = session(dir.path());
+    let tree = Tree::new(&s, updated).unwrap();
+    for key in [0, 1299, 4096, 8191, 9000, 10000] {
+        let key = key << 65;
+        assert_eq!(
+            tree.get(key).unwrap().map(|v| v.to_vec()),
+            expected.get(&key).cloned()
+        );
+    }
+}
+
+#[test]
+fn a_damaged_unrequested_page_does_not_invalidate_independent_keys() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = session(dir.path());
+    let root = initial(&s, (0u128..4096).map(|key| (key, value(key))).collect()).unwrap();
+    s.save();
+    drop(s);
+    let path = dir.path().join("cache.paged-map-test-reuse");
+    let mut bytes = std::fs::read(&path).unwrap();
+    let needle = value(4095);
+    let matches: Vec<_> = bytes
+        .windows(needle.len())
+        .enumerate()
+        .filter_map(|(at, v)| (v == needle).then_some(at))
+        .collect();
+    assert_eq!(matches.len(), 1);
+    bytes[matches[0]] ^= 1;
+    std::fs::write(&path, bytes).unwrap();
+    let s = session(dir.path());
+    let mut tree = Tree::new(&s, root).expect("unrelated leaf must not be read with the directory");
+    assert_eq!(tree.get(0).unwrap().unwrap().as_ref(), value(0));
+    assert_eq!(tree.range(0, 10).unwrap().len(), 10);
+    assert_eq!(tree.first_at_or_after(0).unwrap().unwrap().0, 0);
+    assert!(tree.first_at_or_after(4095).is_none());
+    assert!(tree.get(4095).is_none());
+    assert!(tree.range(4090, 4096).is_none());
+    tree.set(7, Some(b"safe update")).unwrap();
+    let updated = tree.root();
+    s.save();
+    drop(s);
+    let s = session(dir.path());
+    let tree = Tree::new(&s, updated).unwrap();
+    assert_eq!(tree.get(7).unwrap().unwrap().as_ref(), b"safe update");
+    assert!(tree.get(4095).is_none());
+}
+
+#[test]
+fn an_individually_large_value_and_small_legacy_bases_remain_supported() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = session(dir.path());
+    let small = initial(&s, vec![(1, vec![2]), (3, vec![4])]).unwrap();
+    s.save();
+    let s = session(dir.path());
+    assert_eq!(s.retained(small).unwrap()[0], 1);
+    let big = vec![5; 200 << 10];
+    let root = initial(&s, vec![(0, vec![7]), (1, big.clone()), (2, vec![9])]).unwrap();
+    s.save();
+    let s = session(dir.path());
+    let tree = Tree::new(&s, root).unwrap();
+    assert_eq!(tree.get(0).unwrap().unwrap().as_ref(), &[7]);
+    assert_eq!(tree.get(1).unwrap().unwrap().as_ref(), big);
+    assert_eq!(tree.get(2).unwrap().unwrap().as_ref(), &[9]);
+    assert_eq!(tree.range(0, 3).unwrap().len(), 3);
+    assert!(initial(&s, vec![(1, vec![2]), (1, vec![3])]).is_none());
+    assert!(initial(&s, vec![(1, Vec::new())]).is_none());
+}
+
+#[test]
+fn first_rows_cross_page_boundaries_and_deleted_prefixes_without_wrapping() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = session(dir.path());
+    let root = initial(&s, (0u128..4096).map(|key| (key * 2, value(key))).collect()).unwrap();
+    s.save();
+    let s = session(dir.path());
+    let mut tree = Tree::new(&s, root).unwrap();
+    for key in 0..80 {
+        tree.set(key * 2, None).unwrap();
+    }
+    tree.set(157, Some(b"new lower first")).unwrap();
+    assert_eq!(tree.first_at_or_after(0).unwrap().unwrap().0, 157);
+    assert_eq!(tree.first_at_or_after(158).unwrap().unwrap().0, 160);
+    tree.set(u128::MAX, Some(b"last")).unwrap();
+    assert_eq!(
+        tree.first_at_or_after(u128::MAX)
+            .unwrap()
+            .unwrap()
+            .1
+            .as_ref(),
+        b"last"
+    );
+    tree.set(u128::MAX, None).unwrap();
+    assert!(tree.first_at_or_after(u128::MAX).unwrap().is_none());
+    let root = tree.root();
+    s.save();
+    let s = session(dir.path());
+    let tree = Tree::new(&s, root).unwrap();
+    assert_eq!(tree.first_at_or_after(0).unwrap().unwrap().0, 157);
+    assert_eq!(tree.first_at_or_after(3999).unwrap().unwrap().0, 4000);
+}

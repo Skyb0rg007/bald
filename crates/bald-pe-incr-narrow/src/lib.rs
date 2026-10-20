@@ -112,6 +112,7 @@ pub fn patch<D: AsRef<[u8]>>(
     phase("pe-narrow");
     Some((
         Patched {
+            absolute: None,
             revision: state.revision,
             writes: plan.writes,
             len: output.len(),

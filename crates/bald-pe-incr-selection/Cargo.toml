@@ -1,0 +1,13 @@
+[package]
+name = "bald-pe-incr-selection"
+version.workspace = true
+edition.workspace = true
+[dependencies]
+bald-pe-guid = { path = "../bald-pe-guid" }
+bald-coff = { path = "../bald-coff" }
+bald-coff-archive = { path = "../bald-coff-archive" }
+bald-pe-incr-state = { path = "../bald-pe-incr-state" }
+bald-pe-write-plan = { path = "../bald-pe-write-plan" }
+twox-hash.workspace = true
+[lints]
+workspace = true

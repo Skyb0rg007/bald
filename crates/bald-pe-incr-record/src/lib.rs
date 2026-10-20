@@ -3,47 +3,15 @@ pub mod fallback;
 use bald_coff::CoffObject;
 use bald_coff_types::{IMAGE_SCN_CNT_CODE, IMAGE_SYM_CLASS_EXTERNAL};
 use bald_pe_incr_model::{ObjectDetail, ObjectState, OutputState, Pinned, Resolved, SectionState};
+use bald_pe_incr_record_types::Inputs;
 use bald_pe_incr_state::state::{State, name_key};
 use bald_pe_write_plan::{Def, NO_RVA};
 use bald_pe_write_prepare::Prepared;
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 
-pub struct Inputs<'r, 'a> {
-    pub options: &'r bald_pe_write_plan::PeOptions,
-    pub symtab_policy: &'r [u8],
-    pub objects: &'r [CoffObject<'a>],
-    pub code: &'r bald_pe_incr_refs::CodeReferences,
-    pub guard: Option<bald_pe_incr_synthetic::Guard<'static>>,
-    pub guard_pending: &'r [(Vec<u8>, u32)],
-    pub tls_alignments: &'r [(u32, u16)],
-    pub prepared: &'r Prepared<'a>,
-    pub definitions: &'r bald_pe_names::names::NameMap<'a, Def>,
-    pub absolutes: &'r FxHashMap<&'a [u8], u64>,
-    pub local_rvas: &'r [Vec<u64>],
-    pub import_slots: &'r FxHashMap<String, u64>,
-    pub import_thunks: &'r FxHashMap<String, u64>,
-    pub hot: &'r FxHashSet<String>,
-    pub archives: &'r [(String, [u8; 16])],
-    pub indexes: &'r [bald_pe_write_plan::ArchiveIndex],
-    pub importable: &'r bald_pe_write_plan::Importable,
-    pub digests: &'r [[u8; 16]],
-    /// Per object, its PDB type-merge state, if recorded.
-    pub pdb_states: &'r [Vec<u8>],
-    pub image: &'r [u8],
-    /// The entry point's name.
-    pub entry: &'r str,
-    /// `/IGNORE:4217`: no local import warns.
-    pub ignore_local_imports: bool,
-    /// The short imports a hashed CodeView GUID mixes, if it is one.
-    pub guid_imports: Option<&'r [bald_coff_archive::ShortImport]>,
-}
-
 pub fn record(inputs: &Inputs<'_, '_>) -> State<'static> {
-    if inputs.objects.len() <= 16
-        && (inputs.options.machine == bald_coff_types::IMAGE_FILE_MACHINE_I386
-            || inputs.definitions.len() <= 256)
-    {
+    if inputs.objects.len() <= 16 {
         // Enter the pool once: the short parallel passes otherwise hand off
         // from the metadata thread to a worker separately for each table.
         rayon::join(|| record_inner(inputs), || ()).0
@@ -58,19 +26,20 @@ fn record_inner(inputs: &Inputs<'_, '_>) -> State<'static> {
         .iter()
         .enumerate()
         .map(|(index, o)| {
+            let hidden = p.merged.get(index).is_some_and(Option::is_some);
             // An output section no input filled is not in the image: it has
             // no address, so no room to place anything in.
             let reserve = p
                 .reserves
                 .get(index)
-                .filter(|_| o.rva != 0)
+                .filter(|_| o.rva != 0 && !hidden)
                 .map_or((0, 0), |r| (r.0, r.0 + r.1));
             OutputState {
                 name: o.name.clone(),
                 chars: o.chars,
-                rva: o.rva,
-                file_off: o.file_off,
-                size: if o.rva == 0 { 0 } else { o.size },
+                rva: if hidden { 0 } else { o.rva },
+                file_off: if hidden { 0 } else { o.file_off },
+                size: if o.rva == 0 || hidden { 0 } else { o.size },
                 reserve,
                 cursor: reserve.0,
             }
@@ -106,18 +75,39 @@ fn record_inner(inputs: &Inputs<'_, '_>) -> State<'static> {
         (def.source_object())
             .is_some_and(|o| inputs.objects.get(o).is_some_and(|o| o.name.ends_with(')')))
     };
-    let mut names: Vec<(u128, Resolved, Users)> = inputs
+    type Named = (u128, Resolved, Users);
+    // Input definitions already carry their exact EXTERNAL source. Only
+    // alias resolution can publish that source under another spelling.
+    let direct = p.weak_aliases.is_empty() && p.directive_aliases.is_empty();
+    let observed = std::sync::Mutex::new(Vec::new());
+    let (mut names, mut owners): (Vec<Named>, Vec<Option<u32>>) = inputs
         .definitions
         .par_iter()
-        .map(|(name, def)| {
-            let out = u32::try_from(def.out.index()).unwrap_or(u32::MAX);
-            (
-                name_key(name),
-                Resolved::Defined { rva: def.rva, out },
-                used_by(name, member(def) || local_import(name, def)),
-            )
-        })
-        .collect();
+        .map_with(
+            bald_pe_incr_root_record::observations::Batch::new(&observed),
+            |batch, (name, def)| {
+                batch.observe(inputs.objects, direct, name, *def);
+                let out = u32::try_from(def.out.index()).unwrap_or(u32::MAX);
+                (
+                    (
+                        name_key(name),
+                        Resolved::Defined { rva: def.rva, out },
+                        used_by(name, member(def) || local_import(name, def)),
+                    ),
+                    def.source().and_then(|(oi, si)| {
+                        if direct {
+                            return u32::try_from(oi).ok();
+                        }
+                        let object = inputs.objects.get(oi)?;
+                        (object.symbols.get(si)?.storage_class == IMAGE_SYM_CLASS_EXTERNAL
+                            && object.symbol_name(object.symbols.get(si)?) == name)
+                            .then(|| u32::try_from(oi).ok())
+                            .flatten()
+                    }),
+                )
+            },
+        )
+        .unzip();
     names.extend(
         inputs
             .absolutes
@@ -164,7 +154,7 @@ fn record_inner(inputs: &Inputs<'_, '_>) -> State<'static> {
             let mut name = to;
             for _ in 0..=p.coff_weak_by_source.len() + p.alternate_by_source.len() {
                 if let Some(resolved) = direct(name) {
-                    names.push((name_key(from), resolved, (0, MANY)));
+                    names.push((name_key(from), resolved, used_by(from, true)));
                     break;
                 }
                 match p
@@ -199,6 +189,7 @@ fn record_inner(inputs: &Inputs<'_, '_>) -> State<'static> {
             .collect()
     };
     weak_defaults.sort_unstable();
+    bald_pe_incr_weak_state::record::retain_defaults(inputs, &mut weak_defaults);
     // The first resolution of a name wins, in the full link's order.
     // Sort keys and ordinals to preserve precedence without moving payloads.
     let mut order: Vec<(u128, usize)> = names
@@ -217,7 +208,7 @@ fn record_inner(inputs: &Inputs<'_, '_>) -> State<'static> {
         if count != 0 {
             used[at / 64] |= 1 << (at % 64);
         }
-        if count == MANY && index < direct_names && refs[start as usize].1 != u32::MAX {
+        if count == MANY {
             let start = start as usize;
             let hash = refs[start].0;
             let group = refs[start..].iter().take_while(|r| r.0 == hash);
@@ -256,47 +247,59 @@ fn record_inner(inputs: &Inputs<'_, '_>) -> State<'static> {
                 .map(move |s| name_key(object.symbol_name(s)))
         }),
     );
-    let names: Vec<(u128, Resolved)> = order
-        .into_iter()
-        .map(|(key, index)| (key, names[index].1))
-        .collect();
+    owners.resize(names.len(), None);
+    let names = bald_pe_incr_names::Names::record(order.into_iter().map(|(key, index)| {
+        bald_pe_incr_names::Entry {
+            key,
+            resolved: names[index].1,
+            owner: owners[index],
+        }
+    }));
     let hot: Vec<bool> = inputs
         .objects
         .iter()
         .map(|object| inputs.hot.contains(&object.name))
         .collect();
     let (mut ranges, ordered) = bald_pe_incr_ordered_record::record(inputs.objects, p, &hot);
-    let objects = inputs
+    let private_weak = std::sync::atomic::AtomicBool::new(false);
+    let objects: Vec<_> = inputs
         .objects
         .par_iter()
         .zip(ranges.par_iter_mut())
         .enumerate()
-        .map(|(oi, (object, ranges))| ObjectState {
-            name: object.name.clone(),
-            digest: inputs.digests[oi],
-            invariants: bald_pe_incr_refs::policy::invariants_digest(object),
-            discarded_comdats: bald_pe_incr_refs::policy::discarded_comdats_digest(
-                object,
-                &p.comdats[oi],
-                |si| p.placements[oi][si].dropped && !p.placements[oi][si].collected,
-                |name| inputs.definitions.contains_key(name),
-            ),
-            has_directives: (0..object.sections.len())
-                .any(|si| object.section_name_at(si) == b".drectve"),
-            section_flags: bald_pe_incr_refs::policy::section_flags(
-                object
-                    .sections
-                    .iter()
-                    .zip(&p.placements[oi])
-                    .filter(|(_, place)| !place.dropped)
-                    .map(|(s, place)| (place.out.index() as u32, s.characteristics)),
-            ),
-            detail: hot[oi].then(|| detail(inputs, oi, object)),
-            ranges: if hot[oi] {
-                Vec::new()
-            } else {
-                std::mem::take(ranges)
-            },
+        .map(|(oi, (object, ranges))| {
+            let invariants = bald_pe_incr_refs::policy::invariants(object);
+            if invariants.private_weak {
+                private_weak.store(true, std::sync::atomic::Ordering::Relaxed);
+            }
+            ObjectState {
+                name: object.name.clone(),
+                digest: inputs.digests[oi],
+                invariants: invariants.digest,
+                private_weak: invariants.private_weak,
+                discarded_comdats: bald_pe_incr_refs::policy::discarded_comdats_digest(
+                    object,
+                    &p.comdats[oi],
+                    |si| p.placements[oi][si].dropped && !p.placements[oi][si].collected,
+                    |name| inputs.definitions.contains_key(name),
+                ),
+                has_directives: (0..object.sections.len())
+                    .any(|si| object.section_name_at(si) == b".drectve"),
+                section_flags: bald_pe_incr_refs::policy::section_flags(
+                    object
+                        .sections
+                        .iter()
+                        .zip(&p.placements[oi])
+                        .filter(|(_, place)| !place.dropped)
+                        .map(|(s, place)| (place.out.index() as u32, s.characteristics)),
+                ),
+                detail: hot[oi].then(|| detail(inputs, oi, object)),
+                ranges: if hot[oi] {
+                    Vec::new()
+                } else {
+                    std::mem::take(ranges)
+                },
+            }
         })
         .collect();
     let pdata = p.out_index.get(b".pdata".as_slice()).map(|out| {
@@ -320,7 +323,30 @@ fn record_inner(inputs: &Inputs<'_, '_>) -> State<'static> {
     } else {
         Vec::new()
     };
+    let merges = merges(inputs);
+    let weak = private_weak
+        .load(std::sync::atomic::Ordering::Relaxed)
+        .then(|| bald_pe_incr_weak_state::record::record(inputs, &objects))
+        .flatten();
+    let roots = bald_pe_incr_root_record::record(
+        &bald_pe_incr_root_record::Inputs {
+            prepared: inputs.prepared,
+            weak: weak.as_ref(),
+            definitions: inputs.definitions,
+            objects: inputs.objects,
+            names: &names,
+            merges: &merges,
+            absolutes: inputs.absolutes,
+            import_slots: inputs.import_slots,
+            import_thunks: inputs.import_thunks,
+            entry: inputs.entry,
+            image: inputs.image,
+        },
+        &observed.into_inner().unwrap(),
+    );
     State {
+        binding_root: weak.as_ref().map_or([0; 16], |proof| proof.root),
+        pseudo: None,
         ordered: (!ordered.bytes().is_empty())
             .then(|| Box::new(bald_pe_incr_ordered_state::Groups::new(ordered))),
         generation: inputs.options.incremental_generation,
@@ -356,7 +382,12 @@ fn record_inner(inputs: &Inputs<'_, '_>) -> State<'static> {
                 && inputs.options.exports.is_empty()
                 && (inputs.objects.iter()).all(|o| o.directive_values(b"export").next().is_none())),
         names,
-        added: Vec::new(),
+        roots: roots.roots,
+        added: roots
+            .added
+            .into_iter()
+            .map(bald_pe_incr_names::dynamic::Binding::direct)
+            .collect(),
         used,
         referencers,
         referencer_objects,
@@ -370,21 +401,8 @@ fn record_inner(inputs: &Inputs<'_, '_>) -> State<'static> {
         chain_names: chain_names(inputs),
         exporters: exporters(inputs, &refs),
         // As `codeview_guid_and_digests` mixes them.
-        guid_imports: inputs.guid_imports.map(|imports| {
-            (imports.iter())
-                .flat_map(|i| {
-                    [
-                        i.machine.to_le_bytes().to_vec(),
-                        i.dll.as_bytes().to_vec(),
-                        i.name.as_bytes().to_vec(),
-                        i.import_name.as_bytes().to_vec(),
-                        i.import_type.to_le_bytes().to_vec(),
-                        i.name_type.to_le_bytes().to_vec(),
-                        i.ordinal_or_hint.to_le_bytes().to_vec(),
-                    ]
-                })
-                .collect()
-        }),
+        guid_imports: inputs.guid_imports.map(bald_pe_guid::codec::fields),
+        guid_imports_updated: false,
         owners: Default::default(),
         placed_owners: Vec::new(),
         referenced: Vec::new(),
@@ -394,7 +412,7 @@ fn record_inner(inputs: &Inputs<'_, '_>) -> State<'static> {
         importable: inputs.importable.clone(),
         objects,
         pdata,
-        merges: merges(inputs),
+        merges,
         groups: groups(inputs),
         modules: inputs.objects.len(),
         spare_used: 0,
@@ -813,4 +831,38 @@ pub fn add_pdb_states(state: &mut State, pdb_states: &[Vec<u8>]) {
             detail.pdb_state = pdb_state(pdb);
         }
     }
+}
+
+/// A native ordered namespace renamed into otherwise empty storage has one
+/// physical header and no generated-directory barriers to reconstruct.
+/// Mixed late directory merges need their own reservation ownership proof.
+pub fn ordered_renames(prepared: &Prepared<'_>, objects: &[CoffObject<'_>]) -> bool {
+    let mut targets = std::collections::BTreeSet::new();
+    for (source, merged) in prepared.merged.iter().enumerate() {
+        let Some(merged) = merged else {
+            continue;
+        };
+        let name = prepared.outsecs[source].name.as_slice();
+        if !matches!(name, b".tls" | b".CRT")
+            || prepared.original_size(merged.target) != 0
+            || !targets.insert(merged.target.index())
+        {
+            return false;
+        }
+        if prepared
+            .placements
+            .iter()
+            .enumerate()
+            .any(|(owner, placements)| {
+                placements.iter().enumerate().any(|(si, placement)| {
+                    !placement.dropped
+                        && placement.out == merged.target
+                        && bald_pe_write_plan::canonical(objects[owner].section_name_at(si)) != name
+                })
+            })
+        {
+            return false;
+        }
+    }
+    true
 }

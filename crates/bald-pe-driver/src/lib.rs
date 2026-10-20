@@ -20,7 +20,8 @@ pub fn link<'link>(
     let output = request.output;
     let output_transaction = request.output_transaction;
     bald_input_cache_state::mark_cache_stale(input_context.cache_recorder());
-    let result = link_inner(input_context, request, timer).with_kind(ErrorKind::MalformedInput);
+    let result = link_inner(input_context, cache_commit, request, timer)
+        .with_kind(ErrorKind::MalformedInput);
     // `/lldemit` writes no image for a later link to relink.
     if result.as_ref().is_ok_and(|&linked| linked) {
         bald_pe_relink_artifact::record(
@@ -38,6 +39,7 @@ pub fn link<'link>(
 
 fn link_inner<'link>(
     input_context: &InputContext<'link>,
+    cache_commit: bald_input_cache_state::CacheCommit<'link>,
     request: LinkRequest<'_, '_>,
     timer: &mut bald_timing::Timer,
 ) -> Result<bool> {
@@ -48,6 +50,24 @@ fn link_inner<'link>(
             bald_output_io::write_artifact(&path, &bytes, request.output_transaction)?;
         }
         return Ok(false);
+    }
+    if request.retry_archive_selection {
+        let selected = bald_pe_incr_selection::Selected::capture(
+            &loaded.objects,
+            &loaded.paths,
+            &loaded.datas,
+            &loaded.imports,
+        );
+        if let Some(result) = bald_pe_driver_relink::relink::try_selected(
+            input_context,
+            cache_commit,
+            &request,
+            timer,
+            selected,
+        ) {
+            result?;
+            return Ok(false);
+        }
     }
     let post_workers = request.worker_route.map(|route| {
         let bytes = loaded.objects.iter().fold(0u64, |total, object| {

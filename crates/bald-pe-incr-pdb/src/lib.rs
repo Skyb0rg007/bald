@@ -5,8 +5,9 @@ mod linker;
 mod pdata;
 use bald_coff::CoffObject;
 use bald_coff_types::IMAGE_SCN_CNT_UNINITIALIZED_DATA;
+use bald_pe_incr_model::Resolved;
 use bald_pe_incr_place::place::Layout;
-use bald_pe_incr_state::state::State;
+use bald_pe_incr_state::state::{State, name_key};
 use bald_pe_incr_tables::headers::Headers;
 use bald_pe_write_plan::{Def, OutSec, Placement};
 use bald_pe_write_types::OutputSectionId;
@@ -51,6 +52,10 @@ pub struct PdbWrites {
     pub uses: Option<[bald_pdb_uses::uses::FileWrites; 2]>,
 }
 
+pub struct Bindings<'a> {
+    pub publics: &'a [(Vec<u8>, u64, u32)],
+    pub common: &'a [bald_pe_incr_common::Change],
+}
 #[expect(clippy::too_many_arguments)]
 pub fn update(
     state: &State,
@@ -61,9 +66,10 @@ pub fn update(
     pdb_input: &PdbInput<'_>,
     sections: Option<&[u8]>,
     retired: &rustc_hash::FxHashSet<u128>,
-    imported: &[(Vec<u8>, u64, u32)],
+    bindings: Bindings<'_>,
     phase: &mut dyn FnMut(&str),
 ) -> Result<PdbWrites, String> {
+    let imported = bindings.publics;
     let pdb = pdb_input.bytes;
     let guid_at = bald_pe_incr_directories::guid::offset(image.base(), headers)
         .ok_or("the image has no CodeView record")?;
@@ -189,15 +195,16 @@ pub fn update(
                 .is_some_and(|o| o.chars & bald_coff_types::IMAGE_SCN_CNT_CODE != 0)
         };
         let imported = imported.iter().map(|(name, rva, out)| {
-            let key = bald_pe_incr_state::state::name_key(name);
-            let function = matches!(
-                state.resolve_key(key),
-                Some(bald_pe_incr_model::Resolved::Address(_))
-            ) && state
-                .importable
-                .names
-                .binary_search_by_key(&key, |entry| entry.0)
-                .is_ok_and(|at| state.importable.names[at].1 & 1 != 0);
+            let key = name_key(name);
+            // COMMONs and IAT slots remain data when merged into code. Only
+            // an actual imported function thunk receives a function public.
+            let function = matches!(state.resolve_key(key), Some(Resolved::Address(_)))
+                && state
+                    .importable
+                    .names
+                    .binary_search_by_key(&key, |entry| entry.0)
+                    .ok()
+                    .is_some_and(|at| state.importable.names[at].1 & 1 != 0);
             (name, *rva, *out, function)
         });
         let publics: Vec<bald_pdb_model::PublicSymbol<'_>> = (layout.new_names.iter())
@@ -268,7 +275,7 @@ pub fn update(
         None => std::path::absolute(path)
             .map_or_else(|_| path.to_owned(), |path| path.display().to_string()),
     };
-    let linker = linker::edits(
+    let mut linker = linker::edits(
         state,
         &numbers,
         objects,
@@ -278,6 +285,13 @@ pub fn update(
         &library,
         !pdb_input.code_publics,
     );
+    linker::common(
+        state,
+        &numbers,
+        bindings.common,
+        &mut linker,
+        !pdb_input.code_publics,
+    )?;
     phase("pe-replace-pdb-linker");
     let replacing = bald_pdb_incremental::incremental::Replacing {
         uses: pdb_input.uses,

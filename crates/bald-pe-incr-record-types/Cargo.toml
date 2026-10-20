@@ -1,0 +1,17 @@
+[package]
+name = "bald-pe-incr-record-types"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bald-coff = { path = "../bald-coff" }
+bald-coff-archive = { path = "../bald-coff-archive" }
+bald-pe-write-plan = { path = "../bald-pe-write-plan" }
+bald-pe-write-prepare = { path = "../bald-pe-write-prepare" }
+bald-pe-incr-refs = { path = "../bald-pe-incr-refs" }
+bald-pe-incr-synthetic = { path = "../bald-pe-incr-synthetic" }
+bald-pe-names = { path = "../bald-pe-names" }
+rustc-hash.workspace = true
+
+[lints]
+workspace = true

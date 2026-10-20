@@ -20,13 +20,44 @@ pub fn retain_outputs(output: &Path, pdb: Option<&Path>, cache: &Path) {
     }
 }
 
-/// Prove all PE side outputs before allowing the shared cache to reuse an image.
+/// Attempt the early native route and report whether fresh extraction can help.
 pub fn try_relink(
     context: &InputContext<'_>,
     cache: CacheCommit<'_>,
     request: &LinkRequest<'_, '_>,
     stats: bool,
     timer: &mut bald_timing::Timer,
+    retry_selection: &mut bool,
+) -> Option<bald_error::Result<()>> {
+    attempt(context, cache, request, stats, timer, None, retry_selection)
+}
+/// Retry after extraction, without repeating layout or full image emission.
+pub fn try_selected(
+    context: &InputContext<'_>,
+    cache: CacheCommit<'_>,
+    request: &LinkRequest<'_, '_>,
+    timer: &mut bald_timing::Timer,
+    selected: bald_pe_incr_selection::Selected,
+) -> Option<bald_error::Result<()>> {
+    attempt(
+        context,
+        cache,
+        request,
+        request.stats,
+        timer,
+        Some(selected),
+        &mut false,
+    )
+}
+/// Prove all PE side outputs before allowing the shared cache to reuse an image.
+fn attempt(
+    context: &InputContext<'_>,
+    cache: CacheCommit<'_>,
+    request: &LinkRequest<'_, '_>,
+    stats: bool,
+    timer: &mut bald_timing::Timer,
+    selected: Option<bald_pe_incr_selection::Selected>,
+    retry_selection: &mut bool,
 ) -> Option<bald_error::Result<()>> {
     if !context.cache_read().is_enabled() {
         return None;
@@ -79,12 +110,15 @@ pub fn try_relink(
         bald_input_cache_state::veto_replan(context.cache_read());
     }
     if patchable {
-        match patch(context, cache, request, timer, stats, &warned) {
+        match patch(context, cache, request, timer, stats, &warned, selected) {
             Ok(result) => return Some(result),
             Err(miss) => {
                 if miss.kind == bald_relink_reason::Kind::Performance {
                     bald_input_cache_state::veto_replan(context.cache_read());
                 }
+                *retry_selection = miss.kind == bald_relink_reason::Kind::Proof
+                    && (miss.reason.contains("may now select different members")
+                        || miss.reason.contains("a new import changes the build ID"));
                 mark_hot(context, &miss.changed);
                 grow_reserve(context, &miss.reason);
                 if stats {
@@ -149,6 +183,7 @@ fn patch(
     timer: &mut bald_timing::Timer,
     stats: bool,
     warned: &[String],
+    selected: Option<bald_pe_incr_selection::Selected>,
 ) -> Result<bald_error::Result<()>, bald_pe_incremental::incremental::Miss> {
     use bald_input_cache_io::read_stable_patch_candidate;
     use bald_input_cache_notes::{DecodedCacheNotes, note_stamp_field_offset};
@@ -181,9 +216,6 @@ fn patch(
     }
     if request.icf.enabled() {
         return Err("/OPT:ICF links do not patch".into());
-    }
-    if request.options.auto_import {
-        return Err("auto-import links do not patch".into());
     }
     let mut notes = DecodedCacheNotes::decode(loaded.notes, loaded.notes_off).ok_or(CACHE)?;
     // Whether a note names an input by an old temporary path: the cache
@@ -351,11 +383,15 @@ fn patch(
     // Re-placing first: it covers nearly every edit the in-place patch
     // does, and more. The in-place patch, with its own snapshot, is the
     // fallback; whichever commits retires the other's state.
+    let pseudo = recorded
+        .as_deref()
+        .is_some_and(|state| bald_pe_incr_container::recorded_pseudo(state) == Some(true));
     let replacing = if preserve_geometry {
         Err("the map or base file requires fixed contribution geometry".into())
     } else {
         replace(
             Commit {
+                absolute: None,
                 context,
                 cache,
                 request,
@@ -379,13 +415,14 @@ fn patch(
             encoded.as_deref(),
             recorded,
             timer,
+            selected,
         )
     };
     let replace_miss = match replacing {
         Ok(result) => return Ok(result),
         Err(miss) => miss,
     };
-    if churned {
+    if churned || request.options.auto_import || pseudo {
         return Err(replace_miss);
     }
     if stats {
@@ -465,6 +502,7 @@ fn patch(
     let snapshot = incremental::finish_snapshot(snapshot, &image);
     commit(
         &Commit {
+            absolute: None,
             context,
             cache,
             request,
@@ -498,6 +536,7 @@ fn replace(
     snapshot: Option<&[u8]>,
     preloaded: Option<Vec<u8>>,
     timer: &mut bald_timing::Timer,
+    selected: Option<bald_pe_incr_selection::Selected>,
 ) -> Result<bald_error::Result<()>, bald_pe_incremental::incremental::Miss> {
     if !bald_env::pe_replace() {
         return Err("re-placing is off (BALD_INTERNAL_TEST_PE_REPLACE=0)".into());
@@ -514,6 +553,11 @@ fn replace(
     }) else {
         return Err("the re-placing state is missing".into());
     };
+    if c.request.options.auto_import
+        && bald_pe_incr_container::recorded_pseudo(&state) != Some(true)
+    {
+        return Err("auto-import link lacks its runtime source ledger".into());
+    }
     let generation = c
         .context
         .cache_read()
@@ -632,11 +676,13 @@ fn replace(
             });
             paths.get(name).cloned().unwrap_or_else(|| name.to_owned())
         };
+        let mut source = bald_pe_incr::replay::Output::new(&output, c.cache.read());
+        source.selected = selected;
         bald_pe_incr::replay::patch(
             &state,
             changed,
             removed,
-            &output,
+            source,
             input,
             &resolve,
             &mut |name| timer.phase(name),
@@ -670,6 +716,7 @@ fn replace(
     c.len = (patched.len != output.len()).then_some(patched.len as u64);
     drop(output);
     drop(uses);
+    c.absolute = patched.absolute;
     c.writes = patched.writes;
     c.revision = patched.revision;
     if let (Some((path, id, map)), Some(writes)) = (pdb, patched.pdb) {
@@ -715,6 +762,7 @@ impl AsRef<[u8]> for InputBytes {
 
 /// Everything a patch writes, prepared before any of it is.
 struct Commit<'r, 'c, 'k, 'v, 'a> {
+    absolute: Option<bald_pe_incr_source_state::Pending>,
     context: &'r InputContext<'c>,
     cache: CacheCommit<'k>,
     request: &'r LinkRequest<'v, 'a>,
@@ -807,9 +855,9 @@ fn commit(
                 bald_output_io::OutputMode::Regular,
             )?;
         }
-        write_mapped(&file, &c.writes, c.len)?;
+        bald_output_patch_mapped::write_mapped(&file, &c.writes, c.len)?;
         if let Some((_, pdb, writes)) = &pdb_file {
-            write_mapped(pdb, &writes.writes, Some(writes.len as u64))?;
+            bald_output_patch_mapped::write_mapped(pdb, &writes.writes, Some(writes.len as u64))?;
         }
         request.output_transaction.publish()?;
         if let Some(digests) = bald_input_cache_state::output_digests(c.cache.read()) {
@@ -884,6 +932,9 @@ fn commit(
             ] {
                 write_all_at(&cache_file, patch.bytes(), patch.offset() as u64)?;
             }
+            if let Some(pending) = &c.absolute {
+                pending.record();
+            }
         }
         c.context.record_cached_dependencies();
         bald_input_cache_state::mark_fast_relink_committed(c.cache);
@@ -910,42 +961,4 @@ fn commit(
         Ok(())
     })();
     Ok(result.map_err(|e| bald_error::categorize(bald_error::ErrorKind::Environment, e)))
-}
-
-/// Apply a patch's writes through a writable map, resizing the file to
-/// `len`. Right after a full link, the system cache holds a GiB or more of
-/// its dirty pages, and Windows throttles ordinary writes until they flush
-/// (over half a second for a Debug clang link); mapped writes are not.
-fn write_mapped(
-    file: &std::fs::File,
-    writes: &[(usize, Vec<u8>)],
-    len: Option<u64>,
-) -> std::io::Result<()> {
-    let old = file.metadata()?.len();
-    let new = len.unwrap_or(old);
-    if new > old {
-        file.set_len(new)?;
-    }
-    let end = writes
-        .iter()
-        .map(|(at, bytes)| at + bytes.len())
-        .max()
-        .unwrap_or(0);
-    if end as u64 > new {
-        return Err(std::io::Error::other(
-            "a patch write is past the file's end",
-        ));
-    }
-    if end > 0 {
-        // SAFETY: the commit holds the file open and has checked its
-        // identity; this process is its only writer for the commit.
-        let mut map = unsafe { memmap2::MmapOptions::new().len(end).map_mut(file) }?;
-        for (at, bytes) in writes {
-            map[*at..*at + bytes.len()].copy_from_slice(bytes);
-        }
-    }
-    if new < old {
-        file.set_len(new)?;
-    }
-    Ok(())
 }

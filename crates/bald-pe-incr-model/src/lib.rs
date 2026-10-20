@@ -61,6 +61,8 @@ pub struct ObjectState {
     /// Rejected COMDAT definitions whose selection must stay unchanged.
     pub discarded_comdats: u64,
     pub has_directives: bool,
+    /// Any private weak fallback, including a losing declaration.
+    pub private_weak: bool,
     pub section_flags: bald_pe_incr_refs::policy::SectionFlags,
     /// Only for hot objects: a patch may lay these out again.
     pub detail: Option<ObjectDetail>,

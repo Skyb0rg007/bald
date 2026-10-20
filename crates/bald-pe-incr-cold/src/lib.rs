@@ -23,6 +23,21 @@ pub fn detail(state: &State, oi: usize, object: &CoffObject<'_>) -> Result<Cold,
     let ordered_key = |key: &[u8]| ordered.iter().any(|r| r.key == key);
     let roles = bald_pe_comdat::comdat_info(object).map_err(|e| e.to_string())?;
     let keys = bald_pe_incr_model::keys::section_keys(object, &roles);
+    let private_starts: FxHashMap<_, _> = state
+        .roots
+        .as_ref()
+        .into_iter()
+        .flat_map(|roots| roots.private_for_owner(oi as u32))
+        .filter_map(|root| {
+            let bald_pe_incr_roots::Action::PrivateSection { section, .. } = root.action else {
+                return None;
+            };
+            let Resolved::Defined { rva, out } = state.resolve_key(root.key)? else {
+                return None;
+            };
+            Some((section, (rva, out)))
+        })
+        .collect();
     // Runs as (output, start RVA, end RVA), sorted, and which of them hold
     // only sections that may never move.
     let mut runs: Vec<(u32, u64, u64)> = Vec::new();
@@ -47,16 +62,59 @@ pub fn detail(state: &State, oi: usize, object: &CoffObject<'_>) -> Result<Cold,
     let mut pinned: Vec<(usize, u64, &[u8])> = Vec::new();
     let mut claimed = FxHashSet::default();
     let mut ordered_claimed = FxHashSet::default();
+    let mut exact_claimed = FxHashSet::default();
+    let mut boundaries = FxHashMap::default();
+    let exact_owner = |key| {
+        if let Some(roots) = &state.roots
+            && !roots.suppressed(key)
+                && roots.for_key(key).any(|r| {
+                    matches!(r.action,
+                bald_pe_incr_roots::Action::BoundarySource {owner,..} | bald_pe_incr_roots::Action::SectionBoundary {owner,..} if owner as usize==oi)
+                })
+            {
+                return Some(oi);
+            }
+        if state
+            .added
+            .binary_search_by_key(&key, |row| row.key)
+            .is_ok()
+        {
+            return None;
+        }
+        state
+            .names
+            .search(key)
+            .ok()
+            .and_then(|at| state.names.owner(at))
+            .map(|o| o as usize)
+    };
+    for (si, key) in keys.iter().enumerate() {
+        if let Some(&(base, out)) = private_starts.get(&bald_pe_incr_state::state::name_key(key))
+            && run_of(base).is_some()
+            && bald_pe_incr_model::output_named(
+                &state.outputs,
+                &state.merges,
+                object.section_name_at(si),
+            )
+            .is_none_or(|current| current == out)
+        {
+            starts.insert(si, Some(base));
+        }
+    }
     for symbol in &object.symbols {
         if symbol.storage_class != IMAGE_SYM_CLASS_EXTERNAL || symbol.section_number <= 0 {
             continue;
         }
         let name = object.symbol_name(symbol);
-        let Some(Resolved::Defined { rva, .. }) = state.resolve(name) else {
+        let Some(Resolved::Defined { rva, out }) = state.resolve(name) else {
             continue;
         };
         let si = symbol.section_number as usize - 1;
         let name_key = bald_pe_incr_state::state::name_key(name);
+        let owner = exact_owner(name_key);
+        if owner.is_some_and(|owner| owner != oi) {
+            continue;
+        }
         if let Some(row) = ordered.iter().find(|r| r.key == keys[si]) {
             if row
                 .definitions
@@ -68,9 +126,46 @@ pub fn detail(state: &State, oi: usize, object: &CoffObject<'_>) -> Result<Cold,
             }
             continue;
         }
-        if run_of(rva).is_none() {
+        if let Some(&(base, output)) =
+            private_starts.get(&bald_pe_incr_state::state::name_key(&keys[si]))
+            && output == out
+            && run_of(base).is_some()
+        {
+            let entry = starts.entry(si).or_insert(Some(base));
+            if *entry != Some(base) {
+                *entry = None;
+            }
+            claimed.insert(rva);
+            exact_claimed.insert(name_key);
+            pinned.push((si, rva, name));
             continue;
         }
+        if run_of(rva).is_none() {
+            let header = &object.sections[si];
+            if owner == Some(oi)
+                && header.size_of_raw_data == 0
+                && header.virtual_size == 0
+                && let Some(output) = state.outputs.get(out as usize)
+                && let Some(off) = rva
+                    .checked_sub(u64::from(symbol.value))
+                    .and_then(|r| r.checked_sub(output.rva))
+                && off <= output.size
+                && bald_pe_incr_model::output_named(
+                    &state.outputs,
+                    &state.merges,
+                    object.section_name_at(si),
+                ) == Some(out)
+            {
+                let slot = (out, off);
+                if boundaries.insert(si, slot).is_some_and(|old| old != slot) {
+                    return Err("private boundary has inconsistent section coordinates".into());
+                }
+                exact_claimed.insert(name_key);
+                pinned.push((si, rva, name));
+            }
+            continue;
+        }
+        exact_claimed.insert(name_key);
         let start = rva.checked_sub(u64::from(symbol.value));
         let entry = starts.entry(si).or_insert(start);
         if *entry != start {
@@ -93,12 +188,32 @@ pub fn detail(state: &State, oi: usize, object: &CoffObject<'_>) -> Result<Cold,
         }
     }
     let mut gone = Vec::new();
-    for &(key, resolved) in &state.names {
+    for (key, resolved) in state.names.iter() {
+        if state.roots.as_ref().is_some_and(|roots| {
+            !roots.suppressed(key)
+                && roots
+                    .for_key(key)
+                    .any(|r| matches!(r.action, bald_pe_incr_roots::Action::Alias(_)))
+                && !roots.for_key(key).any(|r| {
+                    matches!(
+                        r.action,
+                        bald_pe_incr_roots::Action::BoundarySource { .. }
+                            | bald_pe_incr_roots::Action::SectionBoundary { .. }
+                    )
+                })
+        }) {
+            continue;
+        }
         let named_owner = ordered_owners.get(&key).copied();
+        let owner = exact_owner(key);
         if let Resolved::Defined { rva, .. } = resolved
-            && (named_owner == Some(oi) || named_owner.is_none() && run_of(rva).is_some())
+            && owner.is_none_or(|owner| owner == oi)
+            && (named_owner == Some(oi)
+                || named_owner.is_none() && (owner == Some(oi) || run_of(rva).is_some()))
             && if named_owner == Some(oi) {
                 !ordered_claimed.contains(&key)
+            } else if owner == Some(oi) {
+                !exact_claimed.contains(&key)
             } else {
                 !claimed.contains(&rva)
             }
@@ -154,7 +269,16 @@ pub fn detail(state: &State, oi: usize, object: &CoffObject<'_>) -> Result<Cold,
             .find(|b| b.1 != own)
             .map_or(run_end, |b| b.0.min(run_end))
     };
-    let mut sections = Vec::new();
+    let mut sections: Vec<_> = boundaries
+        .into_iter()
+        .map(|(si, (out, off))| SectionState {
+            key: keys[si].clone(),
+            out,
+            off,
+            len: 0,
+            capacity: 0,
+        })
+        .collect();
     let mut covered: Vec<(u64, u64)> = Vec::new();
     for row in &ordered {
         let base = state.outputs[row.output as usize].rva + row.offset;
@@ -280,7 +404,13 @@ pub fn detail(state: &State, oi: usize, object: &CoffObject<'_>) -> Result<Cold,
     let pinned = pinned
         .iter()
         .map(|&(si, rva, name)| {
-            let code = object.sections[si].characteristics & IMAGE_SCN_CNT_CODE != 0;
+            let code = object.sections[si].characteristics & IMAGE_SCN_CNT_CODE != 0
+                && run_of(rva).is_some()
+                && !state
+                    .roots
+                    .as_ref()
+                    .filter(|r| r.has_boundary_sources())
+                    .is_some_and(|r| r.owned_boundary(bald_pe_incr_state::state::name_key(name)));
             Pinned {
                 key: bald_pe_incr_state::state::name_key(name),
                 rva,

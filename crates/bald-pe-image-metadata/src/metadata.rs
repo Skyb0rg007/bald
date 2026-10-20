@@ -343,14 +343,14 @@ pub fn pdb(
     // lld-link: module `m` is object `hidden + m`.
     let hidden = bald_pe_write_types::pdb_hidden_objects(objects.iter().map(|o| o.name.as_str()));
     modules.drain(..hidden);
-    // lld-link's publics include each import's `__imp_` slot and its
-    // thunk, as linker-defined symbols.
+    // Linker-defined publics include import slots/thunks and allocated
+    // COMMONs, which have no ordinary input-section symbol record.
     let import_publics = import_publics(prepared, symbols, imports, section_numbers);
     let linker_publics: Vec<_> = import_publics
         .iter()
         .map(
             |(name, section, offset, function)| bald_pdb_model::PublicSymbol {
-                name: name.as_bytes(),
+                name: name.as_slice(),
                 section: *section,
                 offset: *offset,
                 function: *function,
@@ -568,7 +568,7 @@ fn import_publics(
     symbols: &Symbols<'_>,
     imports: &ImportAddresses,
     section_numbers: &[u16],
-) -> Vec<(String, u16, u32, bool)> {
+) -> Vec<(Vec<u8>, u16, u32, bool)> {
     let place = |rva: u64| {
         prepared.order.iter().find_map(|out| {
             let section = &prepared.outsecs[out.index()];
@@ -578,28 +578,39 @@ fn import_publics(
     };
     let slots = imports.slots.iter().map(|(name, &rva)| {
         let name = format!("__imp_{name}");
-        (name, rva, false)
+        (name.into_bytes(), rva, false)
     });
     let thunks = imports
         .thunks
         .iter()
-        .map(|(name, &rva)| (name.clone(), rva, true));
+        .map(|(name, &rva)| (name.as_bytes().to_vec(), rva, true));
     // lld-link's synthetic symbols of the delay-load code, which its PDB
     // lists as publics that are no functions.
     let delay = prepared.delay_layout.map(|layout| {
         let text = prepared.outsecs[layout.text.index()].rva + layout.text_off;
         (prepared.delay_plan.code_symbols().into_iter())
-            .map(move |(name, offset)| (name, text + offset, false))
+            .map(move |(name, offset)| (name.into_bytes(), text + offset, false))
     });
     let mut publics: Vec<_> = slots
         .chain(thunks)
         .chain(delay.into_iter().flatten())
-        .filter(|(name, _, _)| symbols.definitions.get(name.as_bytes()).is_none())
+        .filter(|(name, _, _)| symbols.definitions.get(name.as_slice()).is_none())
         .filter_map(|(name, rva, function)| {
             let (section, offset) = place(rva)?;
             Some((name, section, offset, function))
         })
         .collect();
+    if let Some(out) = prepared.common_out {
+        let base = prepared.outsecs[out.index()].rva;
+        publics.extend(prepared.common_place.iter().filter_map(|(&name, &offset)| {
+            let definition = symbols.definitions.get(name)?;
+            if definition.source().is_some() || base.checked_add(offset)? != definition.rva {
+                return None;
+            }
+            let (section, offset) = place(definition.rva)?;
+            Some((name.to_vec(), section, offset, false))
+        }));
+    }
     publics.sort_unstable();
     publics
 }

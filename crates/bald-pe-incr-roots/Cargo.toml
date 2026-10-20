@@ -1,0 +1,10 @@
+[package]
+name = "bald-pe-incr-roots"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bald-cache-codec = { path = "../bald-cache-codec" }
+
+[lints]
+workspace = true

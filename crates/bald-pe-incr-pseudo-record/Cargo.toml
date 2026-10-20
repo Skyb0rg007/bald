@@ -1,0 +1,20 @@
+[package]
+name = "bald-pe-incr-pseudo-record"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bald-pe-incr-model = { path = "../bald-pe-incr-model" }
+bald-pe-incr-absolute = { path = "../bald-pe-incr-absolute" }
+bald-pe-incr-common = { path = "../bald-pe-incr-common" }
+bald-coff = { path = "../bald-coff" }
+bald-coff-types = { path = "../bald-coff-types" }
+bald-pe-incr-pseudo-scopes = { path = "../bald-pe-incr-pseudo-scopes" }
+
+bald-pe-write-plan = { path = "../bald-pe-write-plan" }
+bald-pe-incr-pseudo-state = { path = "../bald-pe-incr-pseudo-state" }
+bald-pe-incr-ordered-state = { path = "../bald-pe-incr-ordered-state" }
+bald-pe-write-prepare = { path = "../bald-pe-write-prepare" }
+
+[lints]
+workspace = true

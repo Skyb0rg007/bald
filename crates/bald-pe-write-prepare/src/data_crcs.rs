@@ -12,6 +12,16 @@ pub struct DataCrcs {
 }
 
 impl DataCrcs {
+    /// PDB contribution CRCs are collected during relocation, while bytes are hot.
+    #[inline]
+    pub fn for_debug(prepared: &crate::Prepared<'_>, objects: &[CoffObject<'_>]) -> Option<Self> {
+        prepared
+            .debug_plan
+            .as_ref()
+            .is_some_and(|debug| debug.has_pdb())
+            .then(|| Self::new(objects))
+    }
+
     pub fn new(objects: &[CoffObject<'_>]) -> DataCrcs {
         let mut starts = Vec::with_capacity(objects.len());
         let mut total = 0;

@@ -467,22 +467,19 @@ pub fn retire_bounds(
                 let key = name_key(name);
                 let source = if flags & 1 != 0 {
                     !identities.contains(&key)
-                        && state
-                            .names
-                            .binary_search_by_key(&key, |entry| entry.0)
-                            .is_ok_and(|i| {
-                                matches!(
-                                    state.names[i].1,
-                                    Resolved::Defined { .. } | Resolved::Absolute(_)
-                                )
-                            })
+                        && state.names.search(key).is_ok_and(|i| {
+                            matches!(
+                                state.names.at(i).1,
+                                Resolved::Defined { .. } | Resolved::Absolute(_)
+                            )
+                        })
                 } else {
                     identities.contains(&key)
                 };
                 let absolute = state
                     .names
-                    .binary_search_by_key(&key, |entry| entry.0)
-                    .is_ok_and(|i| matches!(state.names[i].1, Resolved::Absolute(_)));
+                    .search(key)
+                    .is_ok_and(|i| matches!(state.names.at(i).1, Resolved::Absolute(_)));
                 if state.resolve(name).is_none() || source || absolute || pinned.contains(&key) {
                     continue;
                 }
@@ -601,8 +598,8 @@ fn rewrite(
             }
             None => !state
                 .added
-                .binary_search_by_key(&name_key(&row.name), |entry| entry.0)
-                .is_ok_and(|i| state.added[i].1 == Resolved::Gone),
+                .binary_search_by_key(&name_key(&row.name), |entry| entry.key)
+                .is_ok_and(|i| state.added[i].resolved() == Resolved::Gone),
         }
     });
     let mut listed: FxHashSet<_> = overlay
@@ -688,8 +685,8 @@ fn rewrite(
                 let new_import = matches!(resolved, Resolved::Address(_))
                     && state
                         .added
-                        .binary_search_by_key(&key, |entry| entry.0)
-                        .is_ok_and(|i| matches!(state.added[i].1, Resolved::Address(_)));
+                        .binary_search_by_key(&key, |entry| entry.key)
+                        .is_ok_and(|i| matches!(state.added[i].resolved(), Resolved::Address(_)));
                 if !metadata.linker.contains(&key) && !new_import {
                     continue;
                 }

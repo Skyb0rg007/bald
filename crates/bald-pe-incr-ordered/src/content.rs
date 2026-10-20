@@ -35,16 +35,10 @@ pub fn repair(
             .outputs
             .get(out as usize)
             .ok_or("ordered content has no output")?;
-        if output.name != b".tls" && output.name != b".CRT" {
-            return Ok(false);
-        }
-        if state
-            .merges
-            .iter()
-            .any(|(source, target)| *target == out && source != &output.name)
-        {
-            return Ok(false);
-        }
+        // These are image-wide input summaries, including foreign contributions
+        // merged into this output. Their current content classes are therefore
+        // sufficient even when the ordered group's namespace is not the output
+        // name. Permission changes remain excluded above.
         // /MERGE into executable output preserves the full writer's code class.
         let chars = if output.chars & IMAGE_SCN_CNT_CODE != 0 {
             output.chars

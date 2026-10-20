@@ -22,6 +22,12 @@ bald-bumpalloc = { path = "../bald-bumpalloc" }
 bald-error = { path = "../bald-error" }
 
 [dev-dependencies]
+bald-pe-incr-provider-facts = { path = "../bald-pe-incr-provider-facts" }
+bald-pdb-msf = { path = "../bald-pdb-msf" }
+bald-pe-incr-state = { path = "../bald-pe-incr-state" }
+bald-pe-incr-pseudo-state = { path = "../bald-pe-incr-pseudo-state" }
+bald-pe-incr-model = { path = "../bald-pe-incr-model" }
+bald-debug-compress = { path = "../bald-debug-compress" }
 bald-test-support-incremental = { path = "../bald-test-support-incremental" }
 bald-elf64-view = { path = "../bald-elf64-view" }
 bald-wasm-binary = { path = "../bald-wasm-binary" }

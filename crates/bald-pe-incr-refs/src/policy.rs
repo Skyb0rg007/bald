@@ -6,15 +6,63 @@ use bald_coff_types::{
     IMAGE_SYM_ABSOLUTE, IMAGE_SYM_CLASS_EXTERNAL, IMAGE_SYM_CLASS_WEAK_EXTERNAL, SymbolId,
 };
 
+type Directive<'a> = (&'a [u8], Option<&'a [u8]>);
+
 /// Directives and non-section bindings remain fixed even when bodies move.
 /// Symbol coordinates are excluded: weak fallbacks prove their actual names.
 /// An empty object has digest zero, including objects added by a patch.
+pub struct Invariants {
+    pub digest: u64,
+    pub private_weak: bool,
+}
+/// Capture optional weak-source presence during the existing invariant walk.
+pub fn invariants(object: &CoffObject<'_>) -> Invariants {
+    invariant_fields::<true>(object, |_, _| true, None)
+}
 pub fn invariants_digest(object: &CoffObject<'_>) -> u64 {
+    invariants(object).digest
+}
+/// Exclude only bindings whose exact owner and replacement are independently proved.
+pub fn invariants_keeping(
+    object: &CoffObject<'_>,
+    keep: impl Fn(&bald_coff_types::Symbol, &[u8]) -> bool,
+) -> u64 {
+    invariant_fields::<true>(object, keep, None).digest
+}
+pub fn invariants_scoped(
+    object: &CoffObject<'_>,
+    keep: impl Fn(&bald_coff_types::Symbol, &[u8]) -> bool,
+    directives: &[Directive<'_>],
+) -> u64 {
+    invariant_fields::<true>(object, keep, Some(directives)).digest
+}
+/// Exclude only object-qualified private ABS weak values, whose complete
+/// election and current users are proved by the optional weak forest.
+pub fn weak_fixed_invariants(object: &CoffObject<'_>) -> u64 {
+    invariant_fields::<false>(object, |_, _| true, None).digest
+}
+fn invariant_fields<const PRIVATE_VALUES: bool>(
+    object: &CoffObject<'_>,
+    keep: impl Fn(&bald_coff_types::Symbol, &[u8]) -> bool,
+    directives: Option<&[Directive<'_>]>,
+) -> Invariants {
     let mut bytes = Vec::new();
-    for (si, header) in object.sections.iter().enumerate() {
-        if object.section_name_at(si) == b".drectve" {
+    let mut private_weak = false;
+    if let Some(directives) = directives {
+        for &(name, value) in directives {
             bytes.push(0);
-            write_blob(&mut bytes, object.section_data(header));
+            write_blob(&mut bytes, &name.to_ascii_lowercase());
+            bytes.push(u8::from(value.is_some()));
+            if let Some(value) = value {
+                write_blob(&mut bytes, value);
+            }
+        }
+    } else {
+        for (si, header) in object.sections.iter().enumerate() {
+            if object.section_name_at(si) == b".drectve" {
+                bytes.push(0);
+                write_blob(&mut bytes, object.section_data(header));
+            }
         }
     }
     for (index, symbol) in object.symbols.iter().enumerate() {
@@ -22,6 +70,9 @@ pub fn invariants_digest(object: &CoffObject<'_>) -> u64 {
             && (symbol.section_number == IMAGE_SYM_ABSOLUTE
                 || symbol.section_number == 0 && symbol.value != 0)
         {
+            if !keep(symbol, object.symbol_name(symbol)) {
+                continue;
+            }
             bytes.push(1);
             write_blob(&mut bytes, object.symbol_name(symbol));
             bytes.extend_from_slice(&symbol.section_number.to_le_bytes());
@@ -43,20 +94,35 @@ pub fn invariants_digest(object: &CoffObject<'_>) -> u64 {
                     bytes.extend_from_slice(&u64::from(target.get()).to_le_bytes());
                     continue;
                 };
+                private_weak |= fallback.storage_class != IMAGE_SYM_CLASS_EXTERNAL
+                    && (fallback.section_number > 0
+                        || fallback.section_number == IMAGE_SYM_ABSOLUTE);
                 write_blob(&mut bytes, object.symbol_name(fallback));
                 // Definition ordinals and section-relative offsets can move
                 // while placement preserves the named definition's entry.
                 bytes.extend_from_slice(&fallback.section_number.min(1).to_le_bytes());
                 if fallback.section_number <= 0 {
-                    bytes.extend_from_slice(&fallback.value.to_le_bytes());
+                    // A losing private zero may become the global weak
+                    // winner. Its value stays fixed until an election proof
+                    // authenticates every provider and replays actual users.
+                    bytes.push(fallback.storage_class);
+                    if PRIVATE_VALUES
+                        || fallback.section_number != IMAGE_SYM_ABSOLUTE
+                        || fallback.storage_class == IMAGE_SYM_CLASS_EXTERNAL
+                    {
+                        bytes.extend_from_slice(&fallback.value.to_le_bytes());
+                    }
                 }
             }
         }
     }
-    if bytes.is_empty() {
-        0
-    } else {
-        (twox_hash::XxHash3_128::oneshot(&bytes) as u64).max(1)
+    Invariants {
+        digest: if bytes.is_empty() {
+            0
+        } else {
+            (twox_hash::XxHash3_128::oneshot(&bytes) as u64).max(1)
+        },
+        private_weak,
     }
 }
 
