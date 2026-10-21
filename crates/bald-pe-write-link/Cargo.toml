@@ -7,6 +7,8 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-pe-incr-record-types = { path = "../bald-pe-incr-record-types" }
+bald-pe-incr-pseudo-record = { path = "../bald-pe-incr-pseudo-record" }
 bald-execution = { path = "../bald-execution" }
 bald-pe-unresolved = { path = "../bald-pe-unresolved" }
 bald-pe-security = { path = "../bald-pe-security" }

@@ -1,7 +1,10 @@
 //! Re-placing PE patches: what they must keep intact around a changed
 //! object, and the edits they must leave to a full link.
+use bald_pe_incr_model::Resolved;
+use bald_pe_incr_state::state::State;
 use bald_test_support_pe::pe::{
-    P, assert_ok, has, pe_data_directory, read_at_rva, read_u32, readobj, stderr, tools,
+    P, assert_exit_in_prefix, assert_ok, has, pe_data_directory, read_at_rva, read_u32, readobj,
+    stderr, tools,
 };
 use std::{
     fs,
@@ -909,11 +912,11 @@ fn ignored_local_import_warnings_stay_ignored_on_relinks() {
     quiet(&out, "new reference");
 }
 
-/// A local import's pointer holds its symbol's address, which a patch does
-/// not rewrite: a patch that would move the symbol links in full, rather
-/// than leave the pointer at its old place.
+/// Local import roots follow moved definitions through their existing slots.
+/// Check the pointer and actual program result against fresh links across
+/// repeated growth/shrink edits, then require unchanged reuse.
 #[test]
-fn symbols_behind_local_imports_keep_their_address() {
+fn local_import_pointers_follow_moving_definitions() {
     if !tools() {
         return;
     }
@@ -938,10 +941,39 @@ fn symbols_behind_local_imports_keep_their_address() {
     );
     let inputs: [&Path; 3] = [&m, &a, &c];
     link(&t, &inputs);
-    main(400, 7);
-    assert_full(&link(&t, &inputs), "moved val", "would move `val`");
-    let app = fs::read(t.path("app.exe")).unwrap();
-    assert!(app == fs::read(scratch(&t, &inputs, &[])).unwrap());
+    let check_root = |expected| {
+        let bytes = fs::read(t.path("app.exe.bald-cache.pe-incr")).unwrap();
+        let state = State::decode(&bytes).unwrap();
+        let rva = |name: &[u8]| match state.resolve(name) {
+            Some(Resolved::Address(rva) | Resolved::Defined { rva, .. }) => rva,
+            value => panic!("missing {}: {value:?}", String::from_utf8_lossy(name)),
+        };
+        let target = rva(b"val");
+        let slot = rva(b"__imp_val");
+        let pointer =
+            u64::from_le_bytes(read_at_rva(&t.path("app.exe"), slot, 8).try_into().unwrap());
+        assert_eq!(pointer, state.image_base + target);
+        assert_eq!(
+            read_u32(&read_at_rva(&t.path("app.exe"), target, 4), 0),
+            expected
+        );
+        slot
+    };
+    let slot = check_root(42);
+    for (pad, value, expected) in [(400, 7, 14), (8, 40, 47)] {
+        main(pad, value);
+        assert_patched(&link(&t, &inputs), "moved local-import definition");
+        assert_eq!(
+            check_root(value as u32),
+            slot,
+            "existing import users keep their slot"
+        );
+        let fresh = scratch(&t, &inputs, &[]);
+        for image in [t.path("app.exe"), fresh] {
+            assert_exit_in_prefix(&image, &t.path("wine-local-import"), expected);
+        }
+        assert!(stderr(&link(&t, &inputs)).contains("null-link"));
+    }
 }
 
 /// An exporting member's last reference may come from an object a patch

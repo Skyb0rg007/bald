@@ -143,3 +143,61 @@ pub fn edits(
     }
     edits
 }
+
+/// COMMONs are synthetic contributions, so ordinary input layouts cannot
+/// infer their replacement ranges. Sizes exclude their private growth reserve.
+pub fn common(
+    state: &State,
+    numbers: &[u16],
+    changes: &[bald_pe_incr_common::Change],
+    edits: &mut LinkerEdits,
+    groups: bool,
+) -> Result<(), String> {
+    let contribution =
+        |span: bald_pe_incr_common::Span| -> Result<bald_pdb_model::Contribution, String> {
+            let output = state
+                .outputs
+                .get(span.output as usize)
+                .ok_or("COMMON PDB output is absent")?;
+            let section = *numbers
+                .get(span.output as usize)
+                .filter(|&&n| n != 0)
+                .ok_or("COMMON PDB section is absent")?;
+            let offset = span
+                .rva
+                .checked_sub(output.rva)
+                .and_then(|v| u32::try_from(v).ok())
+                .ok_or("COMMON PDB coordinate overflows")?;
+            let size = u32::try_from(span.size).map_err(|_| "COMMON PDB size overflows")?;
+            Ok(bald_pdb_model::Contribution {
+                module: 0,
+                section,
+                offset,
+                size,
+                characteristics: output.chars,
+                data_crc: 0,
+            })
+        };
+    for change in changes {
+        if change.before == change.after {
+            continue;
+        }
+        if let Some(before) = change.before {
+            edits.removed.push(contribution(before)?);
+        }
+        if let Some(after) = change.after {
+            let value = contribution(after)?;
+            if groups {
+                edits.groups.push(bald_pdb_model::CoffGroup {
+                    name: b".bss".to_vec(),
+                    section: value.section,
+                    offset: value.offset,
+                    size: value.size,
+                    characteristics: value.characteristics,
+                });
+            }
+            edits.added.push(value);
+        }
+    }
+    Ok(())
+}

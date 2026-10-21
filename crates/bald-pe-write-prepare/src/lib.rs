@@ -81,6 +81,31 @@ pub struct Prepared<'a> {
 }
 
 impl Prepared<'_> {
+    /// Eligibility for native metadata reservations before final output merges.
+    #[inline]
+    pub fn native_candidate(
+        &self,
+        opts: &bald_pe_write_plan::PeOptions,
+        objects: &[CoffObject<'_>],
+    ) -> bool {
+        opts.incremental
+        && opts.incremental_record
+        // Private ABS and section defaults publish an exact owner/election
+        // forest. The recorder still requires that forest before saving state.
+        && self.local_weak.iter().all(|a| {
+            let section = objects[a.object].symbols[a.target.index()].section_number;
+            section == bald_coff_types::IMAGE_SYM_ABSOLUTE || section > 0
+        })
+        && !opts.icf.enabled()
+        && !opts.fixed
+        && !(opts.call_graph_profile_sort
+            && (!opts.call_graph_order.is_empty()
+                || objects.iter().any(|o| {
+                    (0..o.sections.len())
+                        .any(|si| o.section_name_at(si) == b".llvm.call-graph-profile")
+                })))
+    }
+
     pub fn original_size(&self, out: OutputSectionId) -> u64 {
         self.original_sizes
             .get(out.index())
@@ -467,9 +492,20 @@ pub fn zero_code_storage(
             }
         }
     }
-    if let Some(start) = prepared.common_out.and_then(code) {
-        let spans = prepared.common_spans.iter();
-        ranges.extend(spans.map(|&(offset, size)| (start + offset, size)));
+    // COMMON data has one zeroing owner, including ordinary and deferred
+    // merges. Its source can be virtual while the canonical target has bytes.
+    if let Some(out) = prepared.common_out
+        && prepared.outsecs[prepared.canonical(out).index()].has_raw
+    {
+        let start = prepared.outsecs[out.index()].file_off;
+        for &(offset, size) in &prepared.common_spans {
+            ranges.push((
+                start
+                    .checked_add(offset)
+                    .context("COMMON zero fill overflows")?,
+                size,
+            ));
+        }
     }
     for (offset, size) in ranges {
         let size = usize::try_from(size)?;

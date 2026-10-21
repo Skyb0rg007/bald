@@ -34,9 +34,16 @@ fn compile(dir: &Path, triple: &str, name: &str, source: &str, cf: bool) {
         let assembly: String = assembly
             .lines()
             .map(|line| {
-                if line.starts_with("@feat.00 = ") || line.starts_with("\"@feat.00\" = ") {
+                let declaration = line
+                    .trim_start()
+                    .strip_prefix(".set")
+                    .and_then(|rest| rest.trim_start().split_once(','))
+                    .or_else(|| line.split_once('='));
+                if let Some((name, _)) = declaration
+                    && name.trim().trim_matches('"') == "@feat.00"
+                {
                     found = true;
-                    format!("{} = 0x4800\n", line.split(" = ").next().unwrap())
+                    format!(".set {},0x4800\n", name.trim())
                 } else {
                     format!("{line}\n")
                 }

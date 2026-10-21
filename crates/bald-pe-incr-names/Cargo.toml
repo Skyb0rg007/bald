@@ -1,0 +1,14 @@
+[package]
+license.workspace = true
+license-file.workspace = true
+name = "bald-pe-incr-names"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+twox-hash.workspace = true
+bald-cache-codec = { path = "../bald-cache-codec" }
+bald-pe-incr-model = { path = "../bald-pe-incr-model" }
+
+[lints]
+workspace = true

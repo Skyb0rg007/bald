@@ -1,0 +1,13 @@
+[package]
+license.workspace = true
+license-file.workspace = true
+name = "bald-pe-incr-pseudo-state"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bald-pe-incr-pseudo-scopes = { path = "../bald-pe-incr-pseudo-scopes" }
+twox-hash = { workspace = true, features = ["xxhash3_128", "std"] }
+
+[lints]
+workspace = true

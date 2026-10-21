@@ -1,0 +1,13 @@
+[package]
+license.workspace = true
+license-file.workspace = true
+name = "bald-pe-guid"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bald-cache-codec = { path = "../bald-cache-codec" }
+bald-coff-archive = { path = "../bald-coff-archive" }
+
+[lints]
+workspace = true

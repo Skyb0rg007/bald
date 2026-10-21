@@ -7,6 +7,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-pe-incr-roots = { path = "../bald-pe-incr-roots" }
 bald-ar = { path = "../bald-ar" }
 bald-input-name = { path = "../bald-input-name" }
 bald-pe-write-plan = { path = "../bald-pe-write-plan" }

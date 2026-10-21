@@ -5,25 +5,28 @@ use bald_pe_incr_pdb::PdbInput;
 use std::borrow::Cow;
 use std::collections::BTreeMap;
 
-pub(crate) struct Output<'a> {
+pub struct Output<'a, 'c> {
+    /// Caller-proved loose CGU additions; thin dependencies cannot create them.
+    pub added_units: Option<Vec<String>>,
+    pub removed_paths: Vec<String>,
+    pub selected: Option<bald_pe_incr_selection::Selected>,
     pub bytes: &'a [u8],
     pub chunks: std::cell::OnceCell<Vec<u128>>,
+    pub(crate) cache: bald_input_cache_state::CacheRead<'c>,
 }
 
-pub fn request(state: &bald_pe_incr_state::state::State, binding: u128) -> Option<Vec<Input>> {
-    let users = bald_pe_incr_live_users::users(state, binding)?;
-    if users.rooted {
-        return None;
+impl<'a, 'c> Output<'a, 'c> {
+    pub fn new(bytes: &'a [u8], cache: bald_input_cache_state::CacheRead<'c>) -> Self {
+        Self {
+            bytes,
+            added_units: None,
+            removed_paths: Vec::new(),
+            selected: None,
+            cache,
+            chunks: std::cell::OnceCell::new(),
+        }
     }
-    let inputs = users
-        .objects
-        .into_iter()
-        .filter(|oi| !state.in_patch.contains(&(*oi as usize)))
-        .map(|oi| Input::recorded(state, oi))
-        .collect::<Option<Vec<_>>>()?;
-    (!inputs.is_empty()).then_some(inputs)
 }
-
 /// All changed synthetic bindings must either have their exact users in this
 /// transaction or request them before any patch is published.
 pub fn bindings(state: &bald_pe_incr_state::state::State, keys: &[u128]) -> Result<(), Miss> {
@@ -39,10 +42,24 @@ pub fn bindings(state: &bald_pe_incr_state::state::State, keys: &[u128]) -> Resu
                 inputs.insert(input.name.clone(), input);
             }
         }
+        if let Some(roots) = &state.roots
+            && !roots.suppressed(key)
+        {
+            for root in roots.for_key(key) {
+                if let bald_pe_incr_roots::Action::BoundarySource { owner, .. }
+                | bald_pe_incr_roots::Action::SectionBoundary { owner, .. } = root.action
+                    && !state.in_patch.contains(&(owner as usize))
+                {
+                    let input = Input::recorded(state, owner)
+                        .ok_or("private boundary has no recorded source")?;
+                    inputs.insert(input.name.clone(), input);
+                }
+            }
+        }
         if state.movable(key) {
             continue;
         }
-        let Some(users) = request(state, key) else {
+        let Some(users) = bald_pe_incr_live_users::source::request(state, key) else {
             return Err(Miss::from(bald_relink_reason::Decline::new(
                 bald_relink_reason::Kind::Capability,
                 "a changed generated binding has an external or unproved root",
@@ -64,15 +81,11 @@ pub fn patch<D: AsRef<[u8]>>(
     encoded: &[u8],
     changed: &BTreeMap<String, D>,
     removed: &[String],
-    output: &[u8],
+    source: Output<'_, '_>,
     pdb: Option<PdbInput<'_>>,
     resolve: &dyn Fn(&str) -> String,
     phase: &mut dyn FnMut(&str),
 ) -> Result<Patched, Miss> {
-    let source = Output {
-        bytes: output,
-        chunks: std::cell::OnceCell::new(),
-    };
     let mut forced = std::collections::BTreeSet::new();
     let mut miss = match crate::once(encoded, changed, &forced, removed, &source, pdb, phase) {
         Ok(patch) => return Ok(patch),

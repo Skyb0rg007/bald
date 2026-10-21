@@ -1,4 +1,6 @@
-use bald_pe_incr_container::{FileWrites, STATE_MAGIC, View, pack, payload};
+use bald_pe_incr_container::{
+    FileWrites, PSEUDO_STATE_MAGIC, STATE_MAGIC, View, pack, payload, recorded_pseudo,
+};
 fn state() -> Vec<u8> {
     let mut state = STATE_MAGIC.to_vec();
     state.extend_from_slice(&0u64.to_le_bytes());
@@ -72,4 +74,17 @@ fn malformed_prefixes_and_out_of_bounds_count_edits_are_rejected() {
     assert!(view.update(Some(b"different length"), None).is_none());
     let invalid = [(vec![(40, vec![1])], 40), (Vec::new(), 48)];
     assert!(view.update(None, Some(&invalid)).is_none());
+}
+
+#[test]
+fn auto_import_capabilities_survive_raw_and_packed_state_publication() {
+    for (magic, expected) in [(STATE_MAGIC, false), (PSEUDO_STATE_MAGIC, true)] {
+        let mut raw = state();
+        raw[..8].copy_from_slice(magic);
+        assert_eq!(recorded_pseudo(&raw), Some(expected));
+        let mut packed = pack(&raw, b"snapshot", None, 0).unwrap();
+        assert_eq!(recorded_pseudo(&packed), Some(expected));
+        packed[8..16].copy_from_slice(&u64::MAX.to_le_bytes());
+        assert_eq!(recorded_pseudo(&packed), None);
+    }
 }

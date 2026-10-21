@@ -7,6 +7,8 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-pe-incr-pull = { path = "../bald-pe-incr-pull" }
+bald-pe-incr-selection = { path = "../bald-pe-incr-selection" }
 bald-pe-incr-model = { path = "../bald-pe-incr-model" }
 bald-coff = { path = "../bald-coff" }
 bald-coff-archive = { path = "../bald-coff-archive" }

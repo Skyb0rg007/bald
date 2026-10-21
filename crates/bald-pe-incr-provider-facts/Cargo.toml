@@ -1,0 +1,13 @@
+[package]
+license.workspace = true
+license-file.workspace = true
+name = "bald-pe-incr-provider-facts"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bald-cache-codec = { path = "../bald-cache-codec" }
+bald-relink-reuse = { path = "../bald-relink-reuse" }
+
+[lints]
+workspace = true

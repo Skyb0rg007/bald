@@ -2,7 +2,26 @@
 //! Fixed prefix capacities let ordinary patches keep the immutable name table
 //! and update counts without moving it. Oversized counts spill to side files.
 /// Raw state version shared by the encoder and its optional PE32 container.
-pub const STATE_MAGIC: &[u8; 8] = b"BPEINCRV";
+pub const STATE_MAGIC: &[u8; 8] = b"BPEINC13";
+pub const PSEUDO_STATE_MAGIC: &[u8; 8] = b"BPEINC14";
+pub const ORDERED_STATE_MAGIC: &[u8; 8] = b"BPEINC15";
+pub const ORDERED_PSEUDO_STATE_MAGIC: &[u8; 8] = b"BPEINC16";
+pub fn has_order(bytes: &[u8]) -> bool {
+    matches!(bytes.get(..8), Some(magic) if magic == ORDERED_STATE_MAGIC || magic == ORDERED_PSEUDO_STATE_MAGIC)
+}
+pub fn has_pseudo(bytes: &[u8]) -> Option<bool> {
+    match bytes.get(..8)? {
+        magic if magic == STATE_MAGIC || magic == ORDERED_STATE_MAGIC => Some(false),
+        magic if magic == PSEUDO_STATE_MAGIC || magic == ORDERED_PSEUDO_STATE_MAGIC => Some(true),
+        _ => None,
+    }
+}
+/// Read the capability tag through either a raw state or its PE32 prefix,
+/// without copying or decoding the immutable name table.
+pub fn recorded_pseudo(bytes: &[u8]) -> Option<bool> {
+    let (state, _) = payload(bytes)?;
+    has_pseudo(state)
+}
 const MAGIC: &[u8; 8] = b"BPEBNDL1";
 const HEADER: usize = 72;
 fn number(bytes: &[u8], at: usize) -> Option<usize> {
@@ -160,7 +179,7 @@ pub fn pack(
     churn: u64,
 ) -> Option<Vec<u8>> {
     let machine_at = 16usize.checked_add(number(state, 8)?)?;
-    if state.get(..8)? != STATE_MAGIC
+    if has_pseudo(state).is_none()
         || number(state, machine_at)? != 0x14c
         || state.len() > 1 << 20
         || snapshot.len() > 1 << 16

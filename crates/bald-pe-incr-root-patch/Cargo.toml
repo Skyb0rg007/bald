@@ -1,0 +1,22 @@
+[package]
+license.workspace = true
+license-file.workspace = true
+name = "bald-pe-incr-root-patch"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bald-pe-incr-boundary-proof = { path = "../bald-pe-incr-boundary-proof" }
+bald-coff = { path = "../bald-coff" }
+bald-coff-types = { path = "../bald-coff-types" }
+bald-pe-comdat = { path = "../bald-pe-comdat" }
+bald-pe-incr-names = { path = "../bald-pe-incr-names" }
+bald-pe-incr-place = { path = "../bald-pe-incr-place" }
+bald-pe-incr-roots = { path = "../bald-pe-incr-roots" }
+bald-pe-incr-model = { path = "../bald-pe-incr-model" }
+bald-pe-incr-state = { path = "../bald-pe-incr-state" }
+bald-pe-incr-tables = { path = "../bald-pe-incr-tables" }
+bald-pe-incr-image = { path = "../bald-pe-incr-image" }
+
+[lints]
+workspace = true
