@@ -40,6 +40,8 @@ def main():
     p.add_argument("--fork", action="store_true", help="enable fork mode for both arms")
     p.add_argument("--candidate-threads", type=int, default=None)
     p.add_argument("--arm64-runtime", type=Path, help="ARM64 library root for cross-target startup validation")
+    p.add_argument("--runtime-library-dir", type=Path, action="append", default=[],
+                   help="additional library directory for runtime validation (repeatable)")
     p.add_argument("--allow-layout-change", action="store_true",
                    help="require runtime/export parity and per-arm determinism instead of cross-arm byte identity")
     p.add_argument(
@@ -67,10 +69,13 @@ def main():
         "base": str(Path(a.control).resolve()),
         "candidate": str(Path(a.candidate).resolve()),
     }
+    configuration = vars(a) | {
+        "runtime_library_dir": [str(path) for path in a.runtime_library_dir],
+    }
     report = {
         "purpose": "development diagnostic; not scorecard or rival qualification",
         "configuration": {
-            k: str(v) if isinstance(v, Path) else v for k, v in vars(a).items()
+            k: str(v) if isinstance(v, Path) else v for k, v in configuration.items()
         },
         "binaries": {
             k: {"path": v, "sha256": digest(Path(v))} for k, v in bins.items()
@@ -104,7 +109,7 @@ def main():
                     hashes = {}
                     identities = {}
                     validation = {}
-                    runtime_env = runtime_environment(workload, cwd, root) if a.allow_layout_change else None
+                    runtime_env = runtime_environment(workload, cwd, root, a.runtime_library_dir) if a.allow_layout_change else None
                     widths = {
                         "base": a.threads,
                         "candidate": a.threads

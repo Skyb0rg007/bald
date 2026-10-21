@@ -95,3 +95,37 @@ fn lookup_collisions_keep_complete_name_identity_across_growth() {
     assert_eq!(ids.len(), names.len());
     assert!(dense.find(7, b"absent").is_none());
 }
+
+#[test]
+fn parallel_eager_lookup_preserves_equal_visit_event_order() {
+    let context = NameHashContext::default();
+    let keys = context.keys();
+    let names: [&[u8]; 3] = [b"a", b"b", b"c"];
+    let order = ScanOrder::new(&[Input("one(a)"), Input("two(b)")]);
+    for workers in [1, 4] {
+        rayon::ThreadPoolBuilder::new()
+            .num_threads(workers)
+            .build()
+            .unwrap()
+            .install(|| {
+                let events: Vec<_> = (0..20_000)
+                    .map(|i| {
+                        let name: &[u8] = if i % 4 == 3 { b"absent" } else { names[i % 4] };
+                        (order.read(i / 10_000), Cow::Borrowed(name), (i % 3) as u8)
+                    })
+                    .collect();
+                let dense =
+                    DensePasses::new(keys, names.into_iter().collect(), events.clone(), &[]);
+                let expected: Vec<_> = events
+                    .into_iter()
+                    .filter_map(|(visit, name, kind)| {
+                        dense
+                            .find(name_confirm(keys, &name), &name)
+                            .map(|id| (visit, id, kind))
+                    })
+                    .collect();
+                assert_eq!(dense.eager, expected);
+                assert_eq!(dense.eager.len(), 15_000);
+            });
+    }
+}
