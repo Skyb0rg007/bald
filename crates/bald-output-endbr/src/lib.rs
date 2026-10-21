@@ -51,7 +51,7 @@ pub struct References {
 }
 fn referenced(layout: EndbrLayout<'_, '_>, record: bool) -> References {
     if !record {
-        return plain::referenced(layout, true);
+        return plain::referenced(layout);
     }
     let owners: Vec<_> = layout
         .files
