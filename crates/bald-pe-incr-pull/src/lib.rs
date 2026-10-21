@@ -196,7 +196,7 @@ pub fn next<'a>(
             if member.is_empty() {
                 return Err(format!("{path} would add a member that shares its name"));
             }
-            let (object, external) = source::location(path, archive.members[at].1, member);
+            let (object, external) = source::location(path, &archive.members[at].1, member);
             if linked.contains(object.as_str()) || pulls.iter().any(|(n, _)| *n == object) {
                 continue;
             }
@@ -278,7 +278,7 @@ pub fn shadowed(
             if matches!(archive.members[at].1, bald_coff_archive::Member::Import(_)) {
                 continue;
             }
-            let (object, _) = source::location(path, archive.members[at].1, &archive.names[at]);
+            let (object, _) = source::location(path, &archive.members[at].1, &archive.names[at]);
             if !linked.contains(object.as_str()) {
                 return Some(format!(
                     "a new reference may pull {object} in for a name an object defines"

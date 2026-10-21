@@ -140,7 +140,7 @@ pub fn external_paths(state: &State<'_>, paths: &[&str]) -> bool {
 /// Returning the external path too lets a new pull read that same source once.
 pub(crate) fn location(
     archive: &str,
-    member: bald_coff_archive::Member<'_>,
+    member: &bald_coff_archive::Member<'_>,
     stored: &str,
 ) -> (String, Option<std::path::PathBuf>) {
     let external = match member {
@@ -169,14 +169,14 @@ mod tests {
     fn selected_thin_identity_uses_the_external_path_not_the_stored_unit_alias() {
         let (name, external) = location(
             "/build/lib(.a",
-            Member::Thin("../src/provider).o"),
+            &Member::Thin("../src/provider).o"),
             "provider.cgu.123.rcgu.o",
         );
         assert_eq!(name, "/build/lib(.a(/build/../src/provider).o)");
         assert_eq!(external, Some(PathBuf::from("/build/../src/provider).o")));
         let (regular, external) = location(
             "/build/lib(.a",
-            Member::Coff(&[]),
+            &Member::Coff(&[]),
             "provider.cgu.123.rcgu.o",
         );
         assert_eq!(regular, "/build/lib(.a(provider.cgu.123.rcgu.o)");
@@ -185,15 +185,15 @@ mod tests {
 
     #[test]
     fn an_external_source_does_not_erase_its_selecting_archive() {
-        let (one, path) = location("one.a", Member::Thin("/objects/shared.o"), "shared.o");
-        let (two, same) = location("two.a", Member::Thin("/objects/shared.o"), "shared.o");
+        let (one, path) = location("one.a", &Member::Thin("/objects/shared.o"), "shared.o");
+        let (two, same) = location("two.a", &Member::Thin("/objects/shared.o"), "shared.o");
         assert_eq!(one, "one.a(/objects/shared.o)");
         assert_eq!(two, "two.a(/objects/shared.o)");
         assert_ne!(one, two);
         assert_eq!(path, same);
         assert_eq!(path, Some(PathBuf::from("/objects/shared.o")));
         assert_eq!(
-            location("lib.a", Member::Thin("unit.o"), "ignored.o").0,
+            location("lib.a", &Member::Thin("unit.o"), "ignored.o").0,
             "lib.a(unit.o)"
         );
     }
