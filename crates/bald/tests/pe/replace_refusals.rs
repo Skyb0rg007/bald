@@ -1213,39 +1213,57 @@ fn new_references_to_names_a_later_object_defines_link_in_full() {
     if !tools() || !has("llvm-lib") {
         return;
     }
-    let t = P::new();
-    let member = cc(
-        &t,
-        "ma.c",
-        "__declspec(selectany) int s_ma = 1; int ma_marker = 0x5a5a5a5a;",
-    );
-    let lib = t.llvm_lib("l.lib", &[&member]);
-    let later = cc(
-        &t,
-        "z.c",
-        "__declspec(selectany) int s_ma = 7; int other(void){return 3;}",
-    );
-    let main = |body: &str| {
-        cc(
+    for thin in [false, true] {
+        if thin && !has("llvm-ar") {
+            continue;
+        }
+        let t = P::new();
+        let member = cc(
             &t,
-            "me.c",
-            &format!("extern int s_ma; int other(void); int entry(void){{{body}}}"),
-        )
-    };
-    let me = main("return other()+1;");
-    let inputs: [&Path; 3] = [&me, &lib, &later];
-    link(&t, &inputs);
-    main("return other()+2;");
-    assert_patched(&link(&t, &inputs), "no new reference");
-    main("return other()+s_ma;");
-    assert_full(
-        &link(&t, &inputs),
-        "new reference",
-        "new reference may pull",
-    );
-    let marker = 0x5a5a_5a5au32.to_le_bytes();
-    let app = fs::read(t.path("app.exe")).unwrap();
-    assert!(app.windows(4).any(|window| window == marker));
-    let fresh = fs::read(scratch(&t, &inputs, &[])).unwrap();
-    assert_eq!(app.len(), fresh.len());
+            "ma.c",
+            "__declspec(selectany) int s_ma = 1; int ma_marker = 0x5a5a5a5a;",
+        );
+        let lib = if thin {
+            let lib = t.path("l.lib");
+            assert_ok(
+                &Command::new("llvm-ar")
+                    .current_dir(t.path(""))
+                    .args(["crsDT", "l.lib"])
+                    .arg(&member)
+                    .output()
+                    .unwrap(),
+            );
+            lib
+        } else {
+            t.llvm_lib("l.lib", &[&member])
+        };
+        let later = cc(
+            &t,
+            "z.c",
+            "__declspec(selectany) int s_ma = 7; int other(void){return 3;}",
+        );
+        let main = |body: &str| {
+            cc(
+                &t,
+                "me.c",
+                &format!("extern int s_ma; int other(void); int entry(void){{{body}}}"),
+            )
+        };
+        let me = main("return other()+1;");
+        let inputs: [&Path; 3] = [&me, &lib, &later];
+        link(&t, &inputs);
+        main("return other()+2;");
+        assert_patched(&link(&t, &inputs), "no new reference");
+        main("return other()+s_ma;");
+        assert_full(
+            &link(&t, &inputs),
+            "new reference",
+            "new reference may pull",
+        );
+        let marker = 0x5a5a_5a5au32.to_le_bytes();
+        let app = fs::read(t.path("app.exe")).unwrap();
+        assert!(app.windows(4).any(|window| window == marker));
+        let fresh = fs::read(scratch(&t, &inputs, &[])).unwrap();
+        assert_eq!(app.len(), fresh.len());
+    }
 }
