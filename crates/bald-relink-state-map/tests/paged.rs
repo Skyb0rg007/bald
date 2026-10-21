@@ -296,6 +296,7 @@ fn overlapping_legacy_values_keep_independent_sparse_edits() {
     let mut tree = Tree::new(&s, aliased).unwrap();
     assert_eq!(tree.get(2).unwrap().unwrap().as_ref(), &[3; 8]);
     tree.set(1, Some(&[9; 8])).unwrap();
+    assert_eq!(tree.get(2).unwrap().unwrap().as_ref(), &[3; 8]);
     assert_eq!(published_tag(&s, dir.path(), tree.root()), 2);
     let s = session(dir.path());
     let tree = Tree::new(&s, tree.root()).unwrap();
