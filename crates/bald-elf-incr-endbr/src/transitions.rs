@@ -93,6 +93,12 @@ pub fn prepare(
             if changes.is_empty() {
                 continue;
             }
+            let loader_data = std::cell::LazyCell::new(|| {
+                bald_elf_incr_loader::load(session, loaded.generation, old_path, &member.name)
+            });
+            let loader = std::cell::LazyCell::new(|| {
+                bald_elf_incr_loader::View::parse(loader_data.as_deref()?)
+            });
             let mut insertions = Vec::new();
             let data = if member.name.is_empty() {
                 &file.data[..]
@@ -165,6 +171,17 @@ pub fn prepare(
                         member,
                         &old_blob,
                         bald_elf_incr_endbr_scalar::Context {
+                            loader: if view.section(change.section as usize)?.flags()
+                                & bald_elf_types::SHF_ALLOC
+                                != 0
+                                && image_headers.as_ref()?.0.file_type == bald_elf_types::ET_DYN
+                                && u32::from_le_bytes(row[8..12].try_into().ok()?)
+                                    == bald_elf_types::R_X86_64_64
+                            {
+                                *loader
+                            } else {
+                                None
+                            },
                             surviving: *survivors
                                 .entry(change.section)
                                 .or_insert_with(|| {

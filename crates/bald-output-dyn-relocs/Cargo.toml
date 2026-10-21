@@ -1,0 +1,38 @@
+[package]
+name = "bald-output-dyn-relocs"
+license.workspace = true
+license-file.workspace = true
+description.workspace = true
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+rayon.workspace = true
+bald-elf-arch-dynamic = { path = "../bald-elf-arch-dynamic" }
+bald-error = { path = "../bald-error" }
+bald-elf-abi = { path = "../bald-elf-abi" }
+bald-elf-types = { path = "../bald-elf-types" }
+bald-input-types = { path = "../bald-input-types" }
+bald-layout-merge-types = { path = "../bald-layout-merge-types" }
+bald-layout-placement = { path = "../bald-layout-placement" }
+bald-layout-types = { path = "../bald-layout-types" }
+bald-output-plt = { path = "../bald-output-plt" }
+bald-resolve-types = { path = "../bald-resolve-types" }
+bald-reloc = { path = "../bald-reloc" }
+bald-output-record-copy = { path = "../bald-output-record-copy" }
+bald-parallel-write = { path = "../bald-parallel-write" }
+bald-elf-ppc64 = { path = "../bald-elf-ppc64" }
+bald-reloc-scan = { path = "../bald-reloc-scan" }
+bald-elf-incr-loader = { path = "../bald-elf-incr-loader" }
+bald-relink-reuse = { path = "../bald-relink-reuse" }
+
+bald-input-cache-state = { path = "../bald-input-cache-state" }
+bald-ar = { path = "../bald-ar" }
+rustc-hash.workspace = true
+
+[dev-dependencies]
+bald-input-name = { path = "../bald-input-name" }
+
+[lints]
+workspace = true

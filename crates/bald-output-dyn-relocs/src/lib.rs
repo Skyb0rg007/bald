@@ -1,3 +1,4 @@
+mod origins;
 use anyhow::{Result, bail};
 use bald_elf_arch_dynamic::{
     irelative_in_rela_dyn, r_abs64, r_copy, r_dtpmod, r_dtpoff, r_glob_dat, r_irelative,
@@ -22,8 +23,13 @@ use bald_output_plt::{RelAddends, put_reloc};
 use bald_resolve_types::Resolution;
 
 #[derive(Clone, Copy)]
-pub(super) struct RelocationLayout<'view, 'link> {
+pub struct RelocationLayout<'view, 'link> {
     pub compare_reused: bool,
+    pub cet: Option<(
+        &'view bald_relink_reuse::Session,
+        [u8; 16],
+        bald_input_cache_state::CacheRead<'link>,
+    )>,
     pub arch: Arch,
     pub outsecs: &'view [OutputSection],
     pub placements: &'view [&'link mut [Placement]],
@@ -51,7 +57,7 @@ impl RelocationLayout<'_, '_> {
 }
 
 #[derive(Clone, Copy)]
-pub(super) struct RelocationInfo<'a> {
+pub struct RelocationInfo<'a> {
     pub rela_dyn_sec: Option<OutputSectionId>,
     pub relr_dyn_sec: Option<OutputSectionId>,
     pub rela_plt_sec: Option<OutputSectionId>,
@@ -66,7 +72,7 @@ pub(super) struct RelocationInfo<'a> {
     pub loader: bool,
 }
 
-pub(super) fn write_iplt(
+pub fn write_iplt(
     out: &mut [u8],
     layout: RelocationLayout<'_, '_>,
     dynamic: RelocationInfo<'_>,
@@ -97,7 +103,7 @@ pub(super) fn write_iplt(
     Ok(())
 }
 
-pub(super) fn write_dynamic(
+pub fn write_dynamic(
     out: &mut [u8],
     files: &[FileRef],
     resolution: &Resolution,
@@ -105,6 +111,12 @@ pub(super) fn write_dynamic(
     dynamic: RelocationInfo<'_>,
 ) -> Result<()> {
     let Some(rela_dyn_sec) = dynamic.rela_dyn_sec else {
+        // A fully packed image can have RELR without a RELA section. Only
+        // the enabled CET producer needs this otherwise unnecessary walk.
+        if layout.cet.is_some() && layout.pie && dynamic.relr_dyn_sec.is_some() {
+            let mut unused = 0;
+            write_pie_relative::<Track>(out, files, resolution, layout, dynamic, &mut unused)?;
+        }
         return Ok(());
     };
     let rela_dyn = &layout.outsecs[rela_dyn_sec.index()];
@@ -115,14 +127,25 @@ pub(super) fn write_dynamic(
     write_imports_and_ifuncs(out, resolution, layout, dynamic, &mut symbolic_offset)?;
     write_tls(out, resolution, layout, dynamic, &mut symbolic_offset)?;
     let (symbolic, irelative) = if layout.pie {
-        write_pie_relative(
-            out,
-            files,
-            resolution,
-            layout,
-            dynamic,
-            &mut relative_offset,
-        )?
+        if layout.cet.is_some() {
+            write_pie_relative::<Track>(
+                out,
+                files,
+                resolution,
+                layout,
+                dynamic,
+                &mut relative_offset,
+            )?
+        } else {
+            write_pie_relative::<Ignore>(
+                out,
+                files,
+                resolution,
+                layout,
+                dynamic,
+                &mut relative_offset,
+            )?
+        }
     } else {
         let symbolic = collect_non_pie_symbolic(files, resolution, layout, dynamic)?;
         (symbolic, Vec::new())
@@ -389,28 +412,78 @@ fn symbolic_type(arch: Arch, rtype: u32) -> u32 {
 /// One input file's discoveries, in its own site order: base-relative
 /// records destined for the `.rela.dyn` prefix and symbolic references
 /// written after it.
-#[derive(Default)]
-struct FileRelocations {
+trait Capture {
+    const ENABLED: bool;
+    type Rows: Default + Send;
+    fn add(rows: &mut Self::Rows, site: bald_elf_incr_loader::Site);
+    fn publish(
+        rows: &mut Self::Rows,
+        session: &bald_relink_reuse::Session,
+        generation: [u8; 16],
+        path: &str,
+        member: &str,
+        offset: u64,
+    );
+}
+struct Ignore;
+impl Capture for Ignore {
+    const ENABLED: bool = false;
+    type Rows = ();
+    fn add(_: &mut (), _: bald_elf_incr_loader::Site) {}
+    fn publish(_: &mut (), _: &bald_relink_reuse::Session, _: [u8; 16], _: &str, _: &str, _: u64) {}
+}
+struct Track;
+impl Capture for Track {
+    const ENABLED: bool = true;
+    type Rows = Vec<bald_elf_incr_loader::Site>;
+    fn add(rows: &mut Self::Rows, site: bald_elf_incr_loader::Site) {
+        rows.push(site);
+    }
+    fn publish(
+        rows: &mut Self::Rows,
+        session: &bald_relink_reuse::Session,
+        generation: [u8; 16],
+        path: &str,
+        member: &str,
+        offset: u64,
+    ) {
+        let mut sites = std::mem::take(rows);
+        if sites.is_empty() {
+            return;
+        }
+        for site in &mut sites {
+            if let Some(index) = site.row {
+                site.row = Some(offset + index * 24);
+            }
+        }
+        let _ = bald_elf_incr_loader::record(session, generation, path, member, sites);
+    }
+}
+// The ordinary specialization retains exactly the old run representation:
+// its capture field is zero-sized, with no additional per-input allocation.
+struct FileRelocations<C: Capture = Ignore> {
     relative: Vec<Rela>,
+    cet: C::Rows,
     symbolic: Vec<Symbolic>,
     /// i386 R_386_IRELATIVE records for words naming an IFUNC.
     irelative: Vec<Irelative>,
 }
 
-fn pie_file_relocations(
+fn pie_file_relocations<C: Capture>(
     file_index: usize,
     object: &FileRef,
     resolution: &Resolution,
     layout: RelocationLayout<'_, '_>,
     dynamic: RelocationInfo<'_>,
     relr_active: bool,
-) -> Result<FileRelocations> {
+) -> Result<FileRelocations<C>> {
     let sites = &layout.abs64_sites[file_index];
     let words = (dynamic.preemptible, layout.global_flags);
     // At most one record per site; reserving that bound once spares the
     // regrowth copies, and capacity never written is never faulted in.
     let mut found = FileRelocations {
         relative: Vec::with_capacity(if relr_active { 0 } else { sites.len() }),
+        cet: C::Rows::default(),
         symbolic: Vec::new(),
         irelative: Vec::new(),
     };
@@ -468,14 +541,25 @@ fn pie_file_relocations(
                         .wrapping_add_signed(addend)
                 }
             };
-            if !relr_active
+            let rela = !relr_active
                 || !bald_reloc::relr_input_packable(
                     output_section,
                     object.sections[section_index].sh_addralign,
                     r_offset,
                     layout.arch.word_size(),
-                )
-            {
+                );
+            if C::ENABLED && relocation.rtype() == bald_elf_types::R_X86_64_64 {
+                C::add(
+                    &mut found.cet,
+                    bald_elf_incr_loader::Site {
+                        section: site.section().index() as u32,
+                        ordinal: site.relocation().index() as u32,
+                        address,
+                        row: rela.then_some(found.relative.len() as u64),
+                    },
+                );
+            }
+            if rela {
                 found.relative.push(Rela {
                     r_offset: address,
                     r_info: r_relative(layout.arch) as u64,
@@ -512,10 +596,10 @@ fn pie_file_relocations(
 /// 64-bit records are self-contained, so disjoint runs are written in
 /// parallel; 32-bit REL records also store addends into section bytes and
 /// keep the serial writer.
-fn put_relocation_runs(
+fn put_relocation_runs<C: Capture>(
     out: &mut [u8],
     layout: RelocationLayout<'_, '_>,
-    runs: &[FileRelocations],
+    runs: &[FileRelocations<C>],
     offset: &mut usize,
 ) -> Result<()> {
     if layout.arch.is_32bit() {
@@ -542,7 +626,7 @@ fn put_relocation_runs(
     Ok(())
 }
 
-fn write_pie_relative(
+fn write_pie_relative<C: Capture>(
     out: &mut [u8],
     files: &[FileRef],
     resolution: &Resolution,
@@ -551,16 +635,39 @@ fn write_pie_relative(
     relative_offset: &mut usize,
 ) -> Result<(Vec<Symbolic>, Vec<Irelative>)> {
     let relr_active = dynamic.relr_dyn_sec.is_some();
-    let runs = files
+    let mut runs = files
         .par_iter()
         .enumerate()
         .map(|(file_index, object)| {
-            pie_file_relocations(file_index, object, resolution, layout, dynamic, relr_active)
+            pie_file_relocations::<C>(file_index, object, resolution, layout, dynamic, relr_active)
         })
         .collect::<Vec<_>>()
         .into_iter()
         .collect::<Result<Vec<_>>>()?;
+    if dynamic.rela_dyn_sec.is_none()
+        && runs.iter().any(|run| {
+            !run.relative.is_empty() || !run.symbolic.is_empty() || !run.irelative.is_empty()
+        })
+    {
+        bail!("internal error: loader records without a RELA section");
+    }
+    let start = *relative_offset;
     put_relocation_runs(out, layout, &runs, relative_offset)?;
+    if C::ENABLED
+        && let Some((session, generation, cache)) = layout.cet
+    {
+        cache.with_recorded_inputs(|notes| {
+            let origins = origins::Origins::new(notes);
+            let mut offset = start as u64;
+            for (object, run) in files.iter().zip(&mut runs) {
+                let (path, member) = object.origin.file_names(object.name);
+                if let Some((path, member)) = origins.get(path, member.unwrap_or(""), object.data) {
+                    C::publish(&mut run.cet, session, generation, path, member, offset);
+                }
+                offset += run.relative.len() as u64 * 24;
+            }
+        });
+    }
     let irelative: Vec<Irelative> = runs
         .iter()
         .flat_map(|run| run.irelative.iter().copied())
@@ -678,7 +785,7 @@ fn collect_non_pie_symbolic(
 }
 
 /// Copy layout's `.relr.dyn` entries into place.
-pub(super) fn write_relr(
+pub fn write_relr(
     out: &mut [u8],
     layout: RelocationLayout<'_, '_>,
     dynamic: RelocationInfo<'_>,

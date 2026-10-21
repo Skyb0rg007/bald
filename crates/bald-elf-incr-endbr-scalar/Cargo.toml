@@ -6,6 +6,7 @@ description.workspace = true
 version.workspace = true
 edition.workspace = true
 [dependencies]
+bald-elf-incr-loader = { path = "../bald-elf-incr-loader" }
 bald-elf-abi = { path = "../bald-elf-abi" }
 bald-elf-types = { path = "../bald-elf-types" }
 bald-elf-image-headers = { path = "../bald-elf-image-headers" }

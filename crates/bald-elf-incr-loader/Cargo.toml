@@ -1,0 +1,14 @@
+[package]
+name = "bald-elf-incr-loader"
+license.workspace = true
+license-file.workspace = true
+description.workspace = true
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bald-relink-reuse = { path = "../bald-relink-reuse" }
+bald-elf-types = { path = "../bald-elf-types" }
+
+[lints]
+workspace = true

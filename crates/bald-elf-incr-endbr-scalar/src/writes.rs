@@ -7,6 +7,25 @@ pub enum Writes {
     Fragments(Vec<FieldWrite>),
 }
 impl Writes {
+    pub(crate) fn with_metadata(self, metadata: Option<(u64, u64)>) -> Self {
+        let Some((output_offset, value)) = metadata else {
+            return self;
+        };
+        let write = FieldWrite {
+            target: FieldTarget::Section,
+            output_offset,
+            value,
+            width: 8,
+        };
+        match self {
+            Self::Empty => Self::One(write),
+            Self::One(old) => Self::Fragments(vec![old, write]),
+            Self::Fragments(mut writes) => {
+                writes.push(write);
+                Self::Fragments(writes)
+            }
+        }
+    }
     pub fn changed(&self) -> bool {
         !matches!(self, Self::Empty)
     }

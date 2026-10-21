@@ -213,6 +213,9 @@ fn write_parallel(request: ParallelWriteRequest<'_, '_>) -> Result<ParallelWrite
             resolution,
             DynamicLayout {
                 compare_reused,
+                cet: reuse
+                    .filter(|_| image_edits.rewrite_endbr && layout.image.incremental)
+                    .map(|reuse| reuse.session.as_ref()),
                 common_sec: layout.sections.common_sec,
                 eh_sec: layout.synthetic.eh_sec,
                 arch: layout.target.arch,

@@ -1404,6 +1404,7 @@ dependencies = [
  "bald-elf-incr-endbr-codec",
  "bald-elf-incr-endbr-scalar",
  "bald-elf-incr-geometry",
+ "bald-elf-incr-loader",
  "bald-elf-incr-route",
  "bald-elf-types",
  "bald-elf64-view",
@@ -1437,6 +1438,7 @@ dependencies = [
  "bald-elf-image-headers",
  "bald-elf-incr-cet-state",
  "bald-elf-incr-endbr-codec",
+ "bald-elf-incr-loader",
  "bald-elf-types",
  "bald-input-cache-fingerprint",
  "bald-input-cache-patch",
@@ -1489,6 +1491,14 @@ dependencies = [
  "bald-input-types",
  "bald-relink-reuse",
  "rustc-hash",
+]
+
+[[package]]
+name = "bald-elf-incr-loader"
+version = "0.1.0"
+dependencies = [
+ "bald-elf-types",
+ "bald-relink-reuse",
 ]
 
 [[package]]
@@ -6802,12 +6812,14 @@ dependencies = [
  "bald-layout-placement",
  "bald-layout-types",
  "bald-output-dyn-meta",
+ "bald-output-dyn-relocs",
  "bald-output-dyn-symbols",
  "bald-output-dyn-tables",
  "bald-output-plt",
  "bald-output-record-copy",
  "bald-parallel-write",
  "bald-rayon",
+ "bald-relink-reuse",
  "bald-reloc",
  "bald-reloc-scan",
  "bald-resolve-types",
@@ -6829,6 +6841,35 @@ dependencies = [
  "bald-layout-types",
  "bald-output-field",
  "bytemuck",
+]
+
+[[package]]
+name = "bald-output-dyn-relocs"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-ar",
+ "bald-elf-abi",
+ "bald-elf-arch-dynamic",
+ "bald-elf-incr-loader",
+ "bald-elf-ppc64",
+ "bald-elf-types",
+ "bald-error",
+ "bald-input-cache-state",
+ "bald-input-name",
+ "bald-input-types",
+ "bald-layout-merge-types",
+ "bald-layout-placement",
+ "bald-layout-types",
+ "bald-output-plt",
+ "bald-output-record-copy",
+ "bald-parallel-write",
+ "bald-rayon",
+ "bald-relink-reuse",
+ "bald-reloc",
+ "bald-reloc-scan",
+ "bald-resolve-types",
+ "rustc-hash",
 ]
 
 [[package]]

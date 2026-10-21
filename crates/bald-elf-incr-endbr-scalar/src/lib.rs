@@ -70,6 +70,7 @@ pub struct Repair {
 }
 pub struct Context<'a, 'tree> {
     pub surviving: u8,
+    pub loader: Option<bald_elf_incr_loader::View<'a>>,
     pub allocated: bool,
     pub file: &'a PatchFile,
     pub image: &'a [u8],
@@ -86,6 +87,7 @@ pub fn prepare(
 ) -> Option<Repair> {
     let Context {
         surviving,
+        loader,
         allocated,
         file,
         image,
@@ -120,7 +122,10 @@ pub fn prepare(
         kind,
         bald_elf_types::R_X86_64_64 | bald_elf_types::R_X86_64_32 | bald_elf_types::R_X86_64_32S
     ) && headers.0.file_type != bald_elf_types::ET_EXEC;
-    if dynamic_absolute && (allocated || headers.0.file_type != bald_elf_types::ET_DYN) {
+    if dynamic_absolute
+        && (headers.0.file_type != bald_elf_types::ET_DYN
+            || allocated && kind != bald_elf_types::R_X86_64_64)
+    {
         return None;
     }
     let index = |row: &[u8]| Some(u32::from_le_bytes(row.get(12..16)?.try_into().ok()?));
@@ -160,7 +165,7 @@ pub fn prepare(
     // A nonallocated source can be placed into an allocated output section by
     // a script. Prove the complete physical field outside all allocated output
     // ranges before allowing an absolute repair without loader metadata.
-    if dynamic_absolute && !nonallocated(&headers.1, offset, width as u64) {
+    if dynamic_absolute && !allocated && !nonallocated(&headers.1, offset, width as u64) {
         return None;
     }
     // Numeric repairs initially qualify unchanged contribution bodies. A body
@@ -185,6 +190,16 @@ pub fn prepare(
     }
     let at = usize::try_from(offset).ok()?;
     let field = image.get(at..at.checked_add(width)?)?;
+    if dynamic_absolute && allocated {
+        let expected = old_address.wrapping_add_signed(addend(old)?).to_le_bytes();
+        if field
+            .iter()
+            .enumerate()
+            .any(|(index, byte)| surviving & (1 << index) != 0 && *byte != expected[index])
+        {
+            return None;
+        }
+    }
     let full_mask = ((1u16 << width) - 1) as u8;
     if surviving & !full_mask != 0 {
         return None;
@@ -251,6 +266,27 @@ pub fn prepare(
         }
     };
 
+    let writes = if dynamic_absolute && allocated {
+        let place = headers.1.iter().find_map(|section| {
+            (section.sh_flags & bald_elf_types::SHF_ALLOC != 0
+                && section.sh_type != bald_elf_types::SHT_NOBITS
+                && offset >= section.sh_offset
+                && end <= section.sh_offset.checked_add(section.sh_size)?)
+            .then(|| section.sh_addr.checked_add(offset - section.sh_offset))
+            .flatten()
+        })?;
+        let site = loader?.get(section, ordinal)?;
+        let metadata = bald_elf_incr_loader::repair(
+            site,
+            image,
+            place,
+            old_address.wrapping_add_signed(addend(old)?),
+            address.wrapping_add_signed(addend(new)?),
+        )?;
+        writes.with_metadata(metadata)
+    } else {
+        writes
+    };
     Some(Repair {
         reference: Reference {
             section,
