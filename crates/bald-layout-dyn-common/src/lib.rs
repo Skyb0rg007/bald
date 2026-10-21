@@ -104,7 +104,7 @@ pub fn mark_available_dsos(
         }
         if let Some(provider) = dsos
             .iter()
-            .position(|dso| dso.soname.as_bytes() == reference.name)
+            .position(|dso| dso.soname.as_slice() == reference.name)
             && available.insert(identities[provider])
         {
             added.push(identities[provider]);

@@ -325,9 +325,10 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
 }
 
 fn pack_dyn_relocs(link: &mut ElfLinkState, mode: &str) -> Result<()> {
+    link.z.android_packed_relocs = matches!(mode, "android" | "android+relr");
     link.z.pack_relative_relocs = match mode {
-        "relr" => true,
-        "none" => false,
+        "relr" | "android+relr" => true,
+        "none" | "android" => false,
         other => bail!("unsupported --pack-dyn-relocs mode: {other}"),
     };
     Ok(())

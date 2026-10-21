@@ -225,7 +225,7 @@ pub fn scan_prepare(
         script,
         gc_sections: _,
         allow_shlib_undefined: _,
-        lld_exports: _,
+        lld_exports,
         needed,
     } = opts;
     // A script's assignments define symbols as an object would, and ld
@@ -402,10 +402,11 @@ pub fn scan_prepare(
     // version-script node is named VER, script or no script.
     if shared {
         let declared = |version: &[u8]| {
-            version_script.is_some_and(|script| {
-                (script.nodes.iter())
-                    .any(|node| node.name.as_deref().map(str::as_bytes) == Some(version))
-            })
+            version.is_empty()
+                || version_script.is_some_and(|script| {
+                    (script.nodes.iter())
+                        .any(|node| node.name.as_deref().map(str::as_bytes) == Some(version))
+                })
         };
         if let Some(&global) = (explicit_ver.iter())
             .filter(|(_, (version, _))| !declared(version))
@@ -427,6 +428,8 @@ pub fn scan_prepare(
             .into_anyhow());
         }
     }
+
+    explicit_ver.retain(|_, (version, _)| !version.is_empty());
 
     // --no-undefined-version: every EXACT name a version script mentions
     // must correspond to a defined symbol (globs are exempt — they may
@@ -574,8 +577,13 @@ pub fn scan_prepare(
     // is a loader — unless `-z nodynamic-undefined-weak` settles it to zero.
     let loader_present = shared || !dsos.is_empty() || pie_loader;
     let dynamic_weak_undefs = loader_present && dynamic_undefined_weak != Some(false);
-    let gflags =
-        bald_reloc::build_global_flags(files, resolution, &preemptible, dynamic_weak_undefs);
+    let gflags = bald_reloc::build_global_flags(
+        files,
+        resolution,
+        &preemptible,
+        dynamic_weak_undefs,
+        shared || lld_exports,
+    );
     // A fully static link has no interposable symbol anywhere; the scan's
     // fast path skips import collection wholesale on that basis.
     let has_interposable = gflags

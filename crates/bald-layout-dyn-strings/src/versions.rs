@@ -205,7 +205,8 @@ pub fn build_requirements<'link>(
         unique_requirements
             .iter()
             .find(|&&(dso, version)| {
-                dsos[dso.index()].soname.starts_with("libc.so.") && version.starts_with(b"GLIBC_2.")
+                dsos[dso.index()].soname.starts_with(b"libc.so.")
+                    && version.starts_with(b"GLIBC_2.")
             })
             .map(|&(dso, _)| dso)
     } else {
@@ -299,7 +300,7 @@ pub fn build_requirements<'link>(
     if next_version > 2 || !inputs.verdefs.is_empty() {
         for (dso, object) in dsos.iter().enumerate() {
             if let Some(auxes) = per_dso.remove(&DsoId::from_usize_unchecked(dso)) {
-                let name = object.soname.as_bytes();
+                let name = object.soname.as_slice();
                 let soname_off = inputs
                     .needed_names
                     .iter()

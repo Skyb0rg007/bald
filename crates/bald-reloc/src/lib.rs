@@ -72,6 +72,7 @@ pub fn build_global_flags(
     // not a static link or a static PIE, which relocate themselves and have
     // nobody to ask — and `-z nodynamic-undefined-weak` did not say no.
     dynamic_weak_undefs: bool,
+    loader_strong_undefs: bool,
 ) -> Vec<u8> {
     let ahead_on = bald_parallel_write::prefetch_ahead();
     resolution
@@ -121,7 +122,11 @@ pub fn build_global_flags(
                 // undefineds are locally bound to zero; only a
                 // default-visible weak name can be supplied by the
                 // process-wide dynamic scope.
-                Definition::WeakUndef if dynamic_weak_undefs && glob.visibility() == 0 => {
+                Definition::WeakUndef
+                    if dynamic_weak_undefs
+                        && glob.visibility() == 0
+                        && (loader_strong_undefs || glob.strong_ref.is_none()) =>
+                {
                     f |= GF_INTERPOSABLE | GF_UNDEFINED_WEAK
                 }
                 Definition::WeakUndef => f |= GF_UNDEFINED_WEAK,

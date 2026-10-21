@@ -28,8 +28,7 @@ use bald_resolve_types::{Definition, Resolution};
 type MergeStreams<'link> = Vec<(OutputSectionId, Vec<MergeWrite<'link>>)>;
 
 /// Deduplicated-fragment liveness for one content shard, keyed by canonical
-/// output name and old shard-local offset. Shards are disjoint, so each is
-/// filled and queried by its own worker.
+/// output name and old shard-local offset, owned by its shard's worker.
 enum ShardLiveness {
     /// One bit per shard-local byte offset. Atomic words let every worker
     /// mark any shard, so marking runs per input section.
@@ -203,11 +202,8 @@ impl FragLive {
     }
 }
 
-/// Remove unreferenced fragments from allocated SHF_MERGE sections after
-/// ordinary section GC has settled. Mergeable sections carry no relocations
-/// (the classifier deliberately sends those through the ordinary copy path),
-/// so their liveness graph has no outgoing edges: surviving relocation sites
-/// and symbols are the complete root set.
+/// Collect fragments after section GC. Merge inputs have no outgoing
+/// relocations; surviving sites and symbols are their complete root set.
 fn gc_merge_fragments<'link, const SHARDS: usize, const OFFSETS: usize>(
     pd: &mut PreDedupN<'link, OFFSETS>,
     files: &[FileRef<'link>],
@@ -222,12 +218,8 @@ fn gc_merge_fragments<'link, const SHARDS: usize, const OFFSETS: usize>(
         files.len(),
         (merge_inputs.iter()).map(|s| (s.file().index(), s.section().index())),
     );
-    // A canonical output name is wholly live only when every input section
-    // contributing to it is retained as a unit. Such a group cannot lose a
-    // deduplicated fragment, so it can stay out of the hash/remap passes
-    // below. Keep this proof per output name rather than per input section:
-    // deduplication may make a fragment in one section share an owner with a
-    // different section carrying the same canonical name.
+    // A name is wholly live only when every contributing input is retained:
+    // deduplicated fragments can share owners across those inputs.
     let mut wholly_live_names = vec![true; pd.names.len()];
     let mut needs_symbol_roots = vec![false; files.len()];
 
@@ -725,9 +717,7 @@ pub fn finish_merge_dedup<'link, const SHARDS: usize, const OFFSETS: usize>(
         merge_roots,
     } = context;
     debug_assert_eq!(OFFSETS, SHARDS + 1);
-    // MergeFrag and MergeWrite deliberately keep offsets at u32 for the hot
-    // relocation and copy paths. GC reads those offsets before it compacts
-    // them, so prove the content-only shard sizes at this existing barrier;
+    // Prove the u32 fragment-offset bound before GC compacts the shards.
     // no branch is added to either per-fragment dedup loop.
     if gc_sections {
         for shard in &pd.shards {
@@ -787,7 +777,38 @@ pub fn finish_merge_dedup<'link, const SHARDS: usize, const OFFSETS: usize>(
         outsecs.secs[idx.index()].align = outsecs.secs[idx.index()].align.max(name_align[ni]);
         osec_of.push(idx);
     }
-    let sec_out: Vec<OutputSectionId> = sec_ni.iter().map(|&name| osec_of[name.index()]).collect();
+    let mut entry_sizes = vec![None; names.len()];
+    let sec_out: Vec<OutputSectionId> = sec_ni
+        .iter()
+        .zip(merge_inputs)
+        .map(|(&name, input)| {
+            let id = osec_of[name.index()];
+            if outsecs.secs[id.index()].flags & SHF_ALLOC == 0 {
+                let sh = &files[input.file().index()].sections[input.section().index()];
+                let metadata = (
+                    sh.sh_entsize,
+                    sh.sh_flags & (bald_elf_types::SHF_MERGE | bald_elf_types::SHF_STRINGS),
+                );
+                let size = &mut entry_sizes[name.index()];
+                *size = Some(match *size {
+                    None => metadata,
+                    Some(old) if old == metadata => old,
+                    _ => (0, 0),
+                });
+            }
+            id
+        })
+        .collect();
+    for (id, size) in osec_of.iter().zip(entry_sizes) {
+        if let Some((size, flags)) = size {
+            let section = &mut outsecs.secs[id.index()];
+            section.entsize = if section.size == 0 { size } else { 0 };
+            section.flags &= !(bald_elf_types::SHF_MERGE | bald_elf_types::SHF_STRINGS);
+            if section.entsize != 0 {
+                section.flags |= flags;
+            }
+        }
+    }
     let noutsec = outsecs.secs.len();
 
     // Lay the shard regions end to end within each output section. The
@@ -817,10 +838,7 @@ pub fn finish_merge_dedup<'link, const SHARDS: usize, const OFFSETS: usize>(
         }
     }
 
-    // The dedup workers appended owners exactly as they assigned offsets.
-    // Preserve those per-(shard, output-section) streams for the writer: it
-    // can then copy consecutive output ranges instead of walking every input
-    // fragment again and faulting output pages in hash-scattered order.
+    // Preserve the workers' output-ordered streams for consecutive writes.
     let mut merge_writes = MergeWritePlanBuilder::new(noutsec);
     for (sh, shard) in shards.into_iter().enumerate() {
         let Some(by_name) = shard.writes else {
@@ -895,16 +913,10 @@ pub fn finish_merge_dedup<'link, const SHARDS: usize, const OFFSETS: usize>(
         })
         .collect();
 
-    // GC compaction invalidates the deduplicator's possibly-coalesced stream
-    // only for the names it remapped. Rebuild those from their compact owner
-    // maps; wholly-live streams already entered `merge_writes` above, and the
-    // small-link writer walks fragment maps directly.
+    // Rebuild only GC-remapped names; wholly-live streams are already retained.
     if let Some(filtered_names) = filtered_names.filter(|_| many_merge_frags) {
-        // Shards own disjoint output ranges. Rebuild their streams in parallel,
-        // then append them in the original shard/name order for validation and
-        // deterministic output planning. Every shard visits every rebuilt
-        // section, so resolve each one's bytes once here instead of having
-        // all shards miss on the same cold section headers.
+        // Rebuild disjoint shards in parallel, appending in stable order.
+        // Resolve each section's bytes once, avoiding repeated cold header loads.
         let ahead_on = prefetch_ahead();
         let rebuilt_data: Vec<&'link [u8]> = merge_inputs
             .par_iter()

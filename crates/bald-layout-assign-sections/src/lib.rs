@@ -546,15 +546,14 @@ pub fn prepare<'link>(
         eh_hdr_sec,
         got_sec,
     } = shape;
-    // Create relocation output sections before ordering so they receive file
-    // offsets and section headers like every other non-allocated section.
+    // Plan relocation sections before ordering assigns their file offsets.
     let (emit_reloc_secs, named) = bald_layout_emit_relocs::plan_sections(
         opts.emit_relocs,
         arch,
         files,
         &placements,
         &mut outsecs,
-        (deletions, folded),
+        (deletions, folded, (eh_sec, &eh)),
         &script_plans,
     )?;
     user_placement::validate(
@@ -655,7 +654,7 @@ pub fn prepare<'link>(
     let mut script_objsyms =
         bald_layout_script_state::object_symbols(opts.script, resolution, files, &placements);
     if opts.script.is_some() && (got_sec.is_some() || dyn_info.is_some()) {
-        let got_base = if arch == Arch::X86 {
+        let got_base = if matches!(arch, Arch::X86 | Arch::X86_64) {
             dyn_info
                 .as_ref()
                 .and_then(|dynamic| {
@@ -861,7 +860,7 @@ pub fn prepare<'link>(
         .map(|section| outsecs[section.index()].addr)
         .unwrap_or(0);
     // `_GLOBAL_OFFSET_TABLE_` names i386's `.got.plt` when present, else `.got`.
-    let got_base = if arch == Arch::X86 {
+    let got_base = if matches!(arch, Arch::X86 | Arch::X86_64) {
         dyn_info
             .as_ref()
             .and_then(|d| {
@@ -890,7 +889,7 @@ pub fn prepare<'link>(
         })
         .unwrap_or((0, 0));
 
-    let (tls, tp_addr) = tls_layout(&outsecs, arch);
+    let (tls, tp_addr) = tls_layout(&outsecs, arch, page);
     // Dropping empty sections shifts the note runs' positions.
     let note_runs: Vec<_> = (note_groups.iter())
         .map(|&(first, last)| (order[first], order[last]))

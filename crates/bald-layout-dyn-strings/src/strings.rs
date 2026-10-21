@@ -88,7 +88,7 @@ pub fn append_loader_strings(
     )?;
     let mut needed = Vec::new();
     for dso in needed_dsos {
-        needed.push(append(dynstr, dso.soname.as_bytes()));
+        needed.push(append(dynstr, dso.soname.as_slice()));
     }
     let soname = strings.soname.map(|name| append(dynstr, name.as_bytes()));
     let runpath = strings

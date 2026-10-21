@@ -117,6 +117,7 @@ pub struct DynamicOptions<'a> {
     pub relro: bool,
     pub now: bool,
     pub pack_relative_relocs: bool,
+    pub android_packed_relocs: bool,
     pub mark_plt: bool,
     pub hash_style: bald_args_elf::HashStyle,
     pub file_input_indices: &'a [usize],

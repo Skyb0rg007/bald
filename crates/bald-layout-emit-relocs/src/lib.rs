@@ -19,7 +19,11 @@ pub fn plan_sections(
     files: &[FileRef],
     placements: &[&mut [Placement]],
     outsecs: &mut Vec<OutputSection>,
-    (deletions, folded): (&Deletions, &FoldedSections),
+    (deletions, folded, eh): (
+        &Deletions,
+        &FoldedSections,
+        (Option<OutputSectionId>, &bald_layout_script_types::EhFrames),
+    ),
     plans: &[bald_layout_script_types::ScriptSecPlan],
 ) -> Result<(Vec<OutputRelocationPlan>, Vec<bool>)> {
     if !enabled {
@@ -37,7 +41,13 @@ pub fn plan_sections(
         for (shndx, placement) in placements[fi].iter().enumerate() {
             // Merged and rebuilt sections have no linear input-to-output
             // offset map, so their relocation records cannot be rewritten.
-            let Some(output_section) = placement.out_sec.output_section() else {
+            let rebuilt = placement.out_sec == bald_layout_placement::EH_FRAME_SEC;
+            let Some(output_section) =
+                placement
+                    .out_sec
+                    .output_section()
+                    .or(if rebuilt { eh.0 } else { None })
+            else {
                 continue;
             };
             // An ICF-folded copy's records would describe the
@@ -48,6 +58,10 @@ pub fn plan_sections(
             }
             let relas = obj.relas_for(shndx)?;
             let count = match deletions.section(input) {
+                None if rebuilt => relas
+                    .iter()
+                    .filter(|r| eh.1.relocation_offset(input, r.r_offset).is_some())
+                    .count(),
                 None => relas.len(),
                 Some(section) => relas
                     .iter()

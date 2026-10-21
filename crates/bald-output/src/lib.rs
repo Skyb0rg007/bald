@@ -177,7 +177,12 @@ fn write_parallel(request: ParallelWriteRequest<'_, '_>) -> Result<ParallelWrite
     let shnum = tail_plan.shnum;
     let (content, tail) = out.split_at_mut(symtab_off as usize);
     let boundary_chunk = symtab_off as usize / DIGEST_CHUNK;
-    let hash_id = boundary_chunk > 1
+    let hash_id = layout
+        .dynamic
+        .info
+        .as_ref()
+        .is_none_or(|d| d.layout.android_reloc_count == 0)
+        && boundary_chunk > 1
         && layout.metadata.build_id.as_ref().is_some_and(|metadata| {
             matches!(&metadata.value, bald_args_elf::BuildId::Hash(n)
                 if *n <= bald_layout_types::BUILD_ID_LEN)
@@ -869,6 +874,25 @@ fn write_inner(
         write_elf_headers(out, bald_output_header_layout::of(layout), shoff, shnum)?;
     }
 
+    if !no_shdrs
+        && layout
+            .dynamic
+            .info
+            .as_ref()
+            .is_some_and(|d| d.layout.android_reloc_count > 0)
+    {
+        bald_android_relocs::finalize_headers(
+            out,
+            &layout.sections.outsecs,
+            &layout.sections.order,
+            shoff as usize,
+            (
+                !layout.target.arch.is_32bit(),
+                layout.target.arch.big_endian(),
+                layout.target.arch.uses_rela(),
+            ),
+        )?;
+    }
     // The descriptor is the final write because hash IDs cover everything
     // else in the finished output.
     write_build_id(BuildIdRequest {

@@ -21,6 +21,7 @@ pub struct Redirect {
     temporary: PathBuf,
     /// The target is `/dev/null`, which discards whatever is written to it.
     null: bool,
+    stdout: bool,
 }
 
 /// If `output` names an existing file that is neither regular nor a
@@ -33,12 +34,13 @@ pub struct Redirect {
 /// replaced by the output like any regular file, as ld.lld and lld-link
 /// replace it, links that never end included.
 pub fn redirect(output: &mut PathBuf, follow: bool) -> Result<Option<Redirect>> {
+    let stdout = output.as_os_str() == "-";
     let (target, special) = match follow_links(output) {
         Ok(found) => found,
         Err(error) if follow => return Err(error),
         Err(_) => (output.clone(), false),
     };
-    if !special && !is_special_file(output) {
+    if !stdout && !special && !is_special_file(output) {
         if follow {
             *output = target;
         }
@@ -61,6 +63,7 @@ pub fn redirect(output: &mut PathBuf, follow: bool) -> Result<Option<Redirect>> 
         target,
         temporary,
         null,
+        stdout,
     }))
 }
 
@@ -85,7 +88,9 @@ fn is_null(_: &Path) -> bool {
 /// `/proc/self/fd/1`): it names a file this process holds open, which may
 /// be regular (a shell's `> file`) but is the open file's, not a name's.
 pub fn is_special(path: &Path) -> bool {
-    follow_links(path).is_ok_and(|(_, special)| special) || is_special_file(path)
+    path.as_os_str() == "-"
+        || follow_links(path).is_ok_and(|(_, special)| special)
+        || is_special_file(path)
 }
 
 /// An existing file that is neither regular nor a directory.
@@ -238,6 +243,13 @@ impl Redirect {
     /// the umask allows are added to its mode.
     pub fn finish(&self, executable: bool) -> Result<()> {
         if self.null {
+            return Ok(());
+        }
+        if self.stdout {
+            let mut source =
+                std::fs::File::open(&self.temporary).context("cannot read linked stdout output")?;
+            std::io::copy(&mut source, &mut std::io::stdout().lock())
+                .context("cannot write linked output to stdout")?;
             return Ok(());
         }
         let sink = write_through(&self.temporary, &self.target)?;
