@@ -201,10 +201,12 @@ fn compact_fixed_width_edits_preserve_old_roots_and_reopen() {
     let dir = tempfile::tempdir().unwrap();
     let s = session(dir.path());
     let root = initial(&s, vec![(1, vec![3; 48]), (2, vec![4; 16])]).unwrap();
+    s.save();
+    let s = session(dir.path());
     let mut tree = Tree::new(&s, root).unwrap();
     for byte in 5..10 {
         tree.set(1, Some(&[byte; 48])).unwrap();
-        assert_eq!(s.retained(tree.root()).unwrap()[0], 1);
+        assert_eq!(published_tag(&s, dir.path(), tree.root()), 1);
         assert_eq!(tree.get(2).unwrap().unwrap().as_ref(), &[4; 16]);
     }
     let changed = tree.root();
@@ -222,7 +224,7 @@ fn compact_fixed_width_edits_preserve_old_roots_and_reopen() {
     let mut tree = Tree::new(&s, changed).unwrap();
     assert_eq!(tree.get(1).unwrap().unwrap().as_ref(), &[9; 48]);
     tree.set(1, Some(&[8; 47])).unwrap();
-    assert_eq!(s.retained(tree.root()).unwrap()[0], 2);
+    assert_eq!(published_tag(&s, dir.path(), tree.root()), 2);
     tree.set(2, None).unwrap();
     assert!(tree.get(2).unwrap().is_none());
     tree.set(3, Some(&[7; 16])).unwrap();
@@ -234,8 +236,15 @@ fn large_flat_edits_keep_sparse_publication() {
     let dir = tempfile::tempdir().unwrap();
     let s = session(dir.path());
     let root = initial(&s, vec![(1, vec![3; 2048]), (2, vec![4; 16])]).unwrap();
+    s.save();
+    let s = session(dir.path());
     let mut tree = Tree::new(&s, root).unwrap();
     tree.set(2, Some(&[5; 16])).unwrap();
-    assert_eq!(s.retained(tree.root()).unwrap()[0], 2);
+    assert_eq!(published_tag(&s, dir.path(), tree.root()), 2);
     assert_eq!(tree.get(1).unwrap().unwrap().as_ref(), &[3; 2048]);
+}
+
+fn published_tag(s: &Session, dir: &Path, root: [u8; 16]) -> u8 {
+    s.save();
+    session(dir).retained(root).unwrap()[0]
 }
