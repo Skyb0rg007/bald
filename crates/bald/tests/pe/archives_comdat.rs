@@ -196,12 +196,15 @@ fn repeated_archives_preserve_first_definitions_and_pdb_bytes() {
         assert_eq!(reference.get_or_insert_with(|| bytes.clone()), &bytes);
         assert_runs_42(&image);
     }
-    // Loading bytes once must not silently erase repeated eager objects.
+    // Distinct object paths still diagnose duplicate definitions, even when
+    // their bytes match. Repeating the same path follows lld-link's dedup.
+    let copy = t.path("repeat-copy.obj");
+    std::fs::copy(&main, &copy).unwrap();
     let error = run_err(
         Command::new(bald_executable())
             .args(["/ENTRY:entry", "/SUBSYSTEM:CONSOLE", "/NODEFAULTLIB"])
             .arg(format!("/OUT:{}", t.path("duplicate.exe").display()))
-            .args([&main, &main, &libraries[0]]),
+            .args([&main, &copy, &libraries[0]]),
     );
     assert!(error.contains("duplicate"));
 }

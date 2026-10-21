@@ -499,6 +499,30 @@ pub fn load_config(
         return Ok([0, 0]);
     };
     let section = &prepared.outsecs[def.out.index()];
+    ensure!(
+        section.has_raw,
+        "_load_config_used points to uninitialized data"
+    );
+    ensure!(
+        section.size.saturating_sub(def.rva - section.rva) >= 4,
+        "_load_config_used section chunk is too small"
+    );
+    let chunk_bytes = def.source().and_then(|(object, symbol)| {
+        let object = objects.get(object)?;
+        let symbol = object.symbols.get(symbol)?;
+        let section = object
+            .sections
+            .get(usize::try_from(symbol.section_number - 1).ok()?)?;
+        Some(if section.pointer_to_raw_data == 0 {
+            0
+        } else {
+            u64::from(section.size_of_raw_data).saturating_sub(symbol.value.into())
+        })
+    });
+    ensure!(
+        chunk_bytes.is_none_or(|bytes| bytes >= 4),
+        "_load_config_used section chunk is too small or uninitialized"
+    );
     let offset = usize::try_from(section.file_off + def.rva - section.rva)?;
     let size = u32::from_le_bytes(
         file.get(offset..offset + 4)
@@ -512,16 +536,9 @@ pub fn load_config(
     );
     // As lld-link: the structure must also fit the input section holding it,
     // or the loader would read whatever the layout put after it.
-    if let Some((object, symbol)) = def.source()
-        && let Some(object) = objects.get(object)
-        && let Some(symbol) = object.symbols.get(symbol)
-        && let Some(chunk) = usize::try_from(symbol.section_number - 1)
-            .ok()
-            .and_then(|index| object.sections.get(index))
-    {
+    if let Some(bytes) = chunk_bytes {
         ensure!(
-            u64::from(size)
-                <= u64::from(chunk.size_of_raw_data).saturating_sub(symbol.value.into()),
+            u64::from(size) <= bytes,
             "_load_config_used specifies a size larger than its containing section chunk"
         );
     }

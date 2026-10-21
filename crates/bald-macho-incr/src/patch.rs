@@ -166,8 +166,15 @@ pub fn patch(
         binds_to_weak: header_flags & 0x1_0000 != 0,
         ..request.split
     };
-    let mut parsed =
-        bald_macho_incr_changed::parse(&changed, request.hidden_archives, request.no_inits)?;
+    let parse = |changed: &[Changed]| {
+        bald_macho_incr_changed::parse(
+            changed,
+            request.hidden_archives,
+            request.no_inits,
+            request.dylibs.platform,
+        )
+    };
+    let mut parsed = parse(&changed)?;
     bald_macho_incr_changed::selection::check(
         &state,
         &changed,
@@ -179,11 +186,7 @@ pub fn patch(
     let pulled = crate::pull::dropped_definers(&changed, &parsed, &state, &removed);
     if !pulled.is_empty() {
         let loaded = crate::pull::load_objects(request.context, &state, &pulled, &renamed)?;
-        parsed.extend(bald_macho_incr_changed::parse(
-            &loaded,
-            request.hidden_archives,
-            request.no_inits,
-        )?);
+        parsed.extend(parse(&loaded)?);
         changed.extend(loaded);
     }
     let mut parsed = Some(parsed);
@@ -209,9 +212,7 @@ pub fn patch(
         let before = (changed.len(), new_imports.len());
         let objects = match parsed.take() {
             Some(objects) => objects,
-            None => {
-                bald_macho_incr_changed::parse(&changed, request.hidden_archives, request.no_inits)?
-            }
+            None => parse(&changed)?,
         };
         match bald_macho_incr_place::place::prepare(
             image.arch,

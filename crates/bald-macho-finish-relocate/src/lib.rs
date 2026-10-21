@@ -100,6 +100,19 @@ pub fn relocate(input: RelocateInput<'_>) -> Result<()> {
             demangle,
             thunks,
         };
+        // Validate shared descriptors once, before any reuse or parallel
+        // relocation work. Slotless operands validate their own definition.
+        for name in imports.tlv.keys() {
+            if let Some(&definition) = globals.get(name) {
+                anyhow::ensure!(
+                    context.is_tlv_definition(definition),
+                    "TLV relocation requires a thread-local definition"
+                );
+            }
+        }
+        for symbol in imports.tlv_symbol.keys() {
+            context.validate_tlv(symbol.object(), symbol.symbol())?;
+        }
         jobs.into_par_iter().try_for_each(
             |(object_index, section_index, placement)| -> Result<()> {
                 // SAFETY: every job owns its placement's non-overlapping range.

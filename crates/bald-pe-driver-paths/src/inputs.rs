@@ -15,6 +15,44 @@ pub struct InputMode {
     pub lazy: bool,
 }
 
+/// lld-link ignores repeated object paths. A later eager occurrence also
+/// promotes an earlier lazy one; repeated archives retain their own policy.
+pub fn deduplicate_objects(
+    paths: &mut Vec<PathBuf>,
+    data: &mut Vec<&[u8]>,
+    modes: &mut Vec<InputMode>,
+    duplicates: &[(usize, usize)],
+) {
+    if duplicates.is_empty() {
+        return;
+    }
+    let mut keep = vec![true; paths.len()];
+    for &(first, again) in duplicates {
+        if bald_coff::is_coff(data[again]) {
+            keep[again] = false;
+            modes[first].lazy &= modes[again].lazy;
+        }
+    }
+    let mut at = 0;
+    paths.retain(|_| {
+        let yes = keep[at];
+        at += 1;
+        yes
+    });
+    at = 0;
+    data.retain(|_| {
+        let yes = keep[at];
+        at += 1;
+        yes
+    });
+    at = 0;
+    modes.retain(|_| {
+        let yes = keep[at];
+        at += 1;
+        yes
+    });
+}
+
 /// Replace each whole archive's members by eager inputs, named
 /// `archive(member)`, ahead of the archive itself. The archive stays, so its
 /// import metadata can retain its original member identity. Short imports are

@@ -72,10 +72,16 @@ fn find_pe_default_library(
 /// Stage each path once while preserving every command-line occurrence. Input
 /// storage is immutable for a link, so repeated objects can safely share bytes
 /// without sharing mutable parser state or changing duplicate-symbol handling.
+pub struct StagedInputs<'a> {
+    pub data: Vec<&'a [u8]>,
+    /// First and repeated command-line positions; empty for ordinary inputs.
+    pub duplicates: Vec<(usize, usize)>,
+}
+
 pub fn load_unique_inputs<'a>(
     paths: &[PathBuf],
     load: impl Fn(&Path) -> Result<&'a [u8]> + Sync,
-) -> Result<Vec<&'a [u8]>> {
+) -> Result<StagedInputs<'a>> {
     let mut unique = Vec::new();
     let mut seen = FxHashMap::default();
     let slots: Vec<_> = paths
@@ -89,7 +95,23 @@ pub fn load_unique_inputs<'a>(
         })
         .collect();
     let loaded = par_collect_ok(unique.par_iter().map(|path| load(path)))?;
-    Ok(slots.into_iter().map(|index| loaded[index]).collect())
+    // Reuse the existing path index rather than hash every input a second
+    // time. Only repeated paths need duplicate tracking storage.
+    let mut duplicates = Vec::new();
+    if slots.len() != unique.len() {
+        let mut first = vec![usize::MAX; unique.len()];
+        for (position, &slot) in slots.iter().enumerate() {
+            if first[slot] == usize::MAX {
+                first[slot] = position;
+            } else {
+                duplicates.push((first[slot], position));
+            }
+        }
+    }
+    Ok(StagedInputs {
+        data: slots.into_iter().map(|index| loaded[index]).collect(),
+        duplicates,
+    })
 }
 
 #[cfg(test)]
@@ -111,7 +133,7 @@ mod input_tests {
         })
         .unwrap();
         assert_eq!(
-            loaded,
+            loaded.data,
             [
                 b"archive".as_slice(),
                 b"object",
@@ -120,6 +142,7 @@ mod input_tests {
                 b"archive"
             ]
         );
+        assert_eq!(loaded.duplicates, [(0, 2), (1, 3), (0, 4)]);
         assert!(calls.iter().all(|calls| calls.load(Ordering::Relaxed) == 1));
         assert!(load_unique_inputs(&paths, |_| bail!("read failed")).is_err());
     }

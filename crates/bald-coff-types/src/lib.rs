@@ -77,6 +77,7 @@ pub fn is_function_type(sym_type: u16) -> bool {
 // --- Symbol storage classes -----------------------------------------------
 pub const IMAGE_SYM_CLASS_EXTERNAL: u8 = 2;
 pub const IMAGE_SYM_CLASS_STATIC: u8 = 3;
+pub const IMAGE_SYM_CLASS_LABEL: u8 = 6;
 pub const IMAGE_SYM_CLASS_WEAK_EXTERNAL: u8 = 105;
 
 // --- Special section numbers (normalized to i32 for bigobj) ---------------
