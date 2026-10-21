@@ -155,7 +155,10 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
         && file_seeds
             .iter()
             .any(|seed| seed.as_needed && !seed.codegen_shadows.is_empty());
-    let mut chosen = initial_choice(ld_lld, compact || !forced.is_empty() || conditional);
+    let mut chosen = initial_choice(
+        ld_lld,
+        compact || lazy.is_partitioned() || !forced.is_empty() || conditional,
+    );
     let selected = extract(&link, &lazy, live, &mut chosen, why.as_deref_mut())?;
     // lld extracts in its own order, whatever GNU ld's scan would: depth
     // first, as it reads the inputs. That differs from the breadth-first
@@ -698,6 +701,49 @@ where
     match pre {
         Some(parsed) => rayon::scope(|scope| {
             let spawned = Cell::new(false);
+            let schedule = |member: usize, name: &'link str, data: &'link [u8]| {
+                // Large archive sets have idle parse workers from the
+                // first extraction. Schedule each member only once across
+                // drains/replay, even if its slot was prefilled by a caller.
+                if EXTRACTION.spawn_parsed_member(archive_bytes, data.len())
+                    && parsed_scheduled[member]
+                        .compare_exchange(false, true, Ordering::Relaxed, Ordering::Relaxed)
+                        .is_ok()
+                {
+                    spawned.set(true);
+                    scope.spawn(move |_| {
+                        if let Some(object) = parsed.fill(
+                            storage,
+                            member,
+                            name,
+                            data,
+                            files[member].archive_name_len(),
+                        ) && let Some(analyze) = on_parsed
+                        {
+                            analyze(member, object);
+                        }
+                    });
+                }
+            };
+            // Depth-first extraction can reach other roots late. Start their
+            // independent parses now, without changing liveness or definition
+            // states; errors are consumed only for the final selected members.
+            if chosen.lld_order && worklist.lazy.is_partitioned() {
+                for entry in &worklist.queue {
+                    let Some(member) = entry.member.map(|member| member.index()) else {
+                        continue;
+                    };
+                    if let ExtractionView::Summary {
+                        name,
+                        data,
+                        lazy: true,
+                        ..
+                    } = files[member].extraction_view()
+                    {
+                        schedule(member, name, data);
+                    }
+                }
+            }
             drain(
                 files,
                 resolved,
@@ -706,30 +752,7 @@ where
                 (why, chosen),
                 worklist,
                 &spawned,
-                |member, name, data| {
-                    // Large archive sets have idle parse workers from the
-                    // first extraction. Schedule each member only once across
-                    // drains/replay, even if its slot was prefilled by a caller.
-                    if EXTRACTION.spawn_parsed_member(archive_bytes, data.len())
-                        && parsed_scheduled[member]
-                            .compare_exchange(false, true, Ordering::Relaxed, Ordering::Relaxed)
-                            .is_ok()
-                    {
-                        spawned.set(true);
-                        scope.spawn(move |_| {
-                            if let Some(object) = parsed.fill(
-                                storage,
-                                member,
-                                name,
-                                data,
-                                files[member].archive_name_len(),
-                            ) && let Some(analyze) = on_parsed
-                            {
-                                analyze(member, object);
-                            }
-                        });
-                    }
-                },
+                schedule,
             )
         }),
         None => drain(
