@@ -237,9 +237,11 @@ __asm__(".pushsection .text\n.globl _start\n.type _start,@function\n_start:\n"
         "  xor %ebp, %ebp\n  and $-16, %rsp\n  call start_c\n  hlt\n.popsection\n");
 #elif defined(__riscv)
 /* The linker relaxes accesses near __global_pointer$ to gp-relative ones;
-   startup code sets gp, outside relaxation itself. */
+   startup code sets gp, outside relaxation itself. Weak: a script that
+   defines no global pointer gets no such relaxation, and gp may stay 0. */
 __attribute__((noreturn, used)) static void start_c(void) { report(compute()); finish(42); }
 __asm__(".pushsection .text\n.globl _start\n.type _start,@function\n_start:\n"
+        ".weak __global_pointer$\n"
         ".option push\n.option norelax\n  lla gp, __global_pointer$\n.option pop\n"
         "  call start_c\n.popsection\n");
 #else
