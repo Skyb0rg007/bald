@@ -89,7 +89,7 @@ fn bin_sections(objects: &[MachoObject], live: &Reachability, folds: &Folds) -> 
                 }
             };
             let output = &mut out[output_index.index()];
-            if output.flags & SECTION_TYPE != section.flags & SECTION_TYPE {
+            if !section.compatible_type(output.flags) {
                 bail!(
                     "{}: section ({},{}) has type {:#x}, but an earlier input gave it {:#x}",
                     object.name,

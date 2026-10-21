@@ -106,7 +106,10 @@ pub fn merge(
             output.len() - 1
         });
         let out = &mut output[index];
-        if out.flags & bald_macho_types::SECTION_TYPE != flags & bald_macho_types::SECTION_TYPE {
+        if out.flags & bald_macho_types::SECTION_TYPE != flags & bald_macho_types::SECTION_TYPE
+            && !objects[atom.object().index()].sections[atom.section().index()]
+                .compatible_type(out.flags)
+        {
             anyhow::bail!(
                 "{}: section ({},{}) has conflicting section types {:#x} and {:#x}",
                 objects[atom.object().index()].name,

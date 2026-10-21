@@ -127,8 +127,10 @@ pub fn comdat_info<'a>(o: &'a CoffObject) -> Result<Vec<Option<Comdat<'a>>>> {
                         {
                             *external =
                                 u32::try_from(symbol_index).expect("COFF symbol index fits u32");
-                        } else if symbol.storage_class == IMAGE_SYM_CLASS_STATIC
-                            && symbol.aux_count == 0
+                        } else if matches!(
+                            symbol.storage_class,
+                            IMAGE_SYM_CLASS_STATIC | bald_coff_types::IMAGE_SYM_CLASS_LABEL
+                        ) && symbol.aux_count == 0
                         {
                             *local = true;
                         }
@@ -141,7 +143,10 @@ pub fn comdat_info<'a>(o: &'a CoffObject) -> Result<Vec<Option<Comdat<'a>>>> {
                 o.symbol_name(leader)
             } else if o.symbols.get(leader_idx).is_some_and(|leader| {
                 leader.section_number as usize == sidx + 1
-                    && leader.storage_class == IMAGE_SYM_CLASS_STATIC
+                    && matches!(
+                        leader.storage_class,
+                        IMAGE_SYM_CLASS_STATIC | bald_coff_types::IMAGE_SYM_CLASS_LABEL
+                    )
                     && leader.aux_count == 0
             }) || fallback_leaders.as_ref().is_some_and(|index| index[sidx].1)
             {
@@ -515,15 +520,9 @@ fn resolve_comdat_associations(
             continue;
         };
         let parent = parent.index();
-        let Some(parent_role) = roles.get(parent).copied().flatten() else {
-            bail!(
-                "{}: associative COMDAT section {} targets non-COMDAT section {}",
-                object.name,
-                section + 1,
-                parent + 1
-            );
-        };
-        if !matches!(parent_role, Comdat::Associative { .. }) {
+        // MSVC also associates initializer fragments with ordinary sections.
+        // Those parents keep their normal liveness, which the child follows.
+        if !matches!(roles[parent], Some(Comdat::Associative { .. })) {
             kept[section] = kept[parent];
             continue;
         }
@@ -543,14 +542,6 @@ fn resolve_comdat_associations(
                 break;
             };
             let parent = parent.index();
-            if roles.get(parent).copied().flatten().is_none() {
-                bail!(
-                    "{}: associative COMDAT section {} targets non-COMDAT section {}",
-                    object.name,
-                    current + 1,
-                    parent + 1
-                );
-            }
             current = parent;
         }
         let keep = kept[current];

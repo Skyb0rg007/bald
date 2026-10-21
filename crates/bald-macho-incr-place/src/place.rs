@@ -549,8 +549,7 @@ pub fn prepare(
                 ));
             };
             // Section types determine file backing and loader interpretation.
-            let old_kind = out_secs[out].flags & bald_macho_types::SECTION_TYPE;
-            if atom.flags & bald_macho_types::SECTION_TYPE != old_kind {
+            if !atom.compatible_type(out_secs[out].flags) {
                 return fail(format!("{} changes section type", object.name));
             }
             alignments_changed |= raise_alignment(atom, &mut out_secs[out])?;

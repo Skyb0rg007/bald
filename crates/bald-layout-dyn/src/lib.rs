@@ -6,6 +6,7 @@ use bald_elf_types::{SHF_ALLOC, SHF_WRITE, SHT_PROGBITS};
 use bald_input_types::{DsoId, FileRef, SectionRelocationId};
 #[cfg(test)]
 use bald_layout_dyn_common::dynamic_symbol_hashes;
+use bald_layout_dyn_got::{IfuncRouting, configure_got_section, configure_ifunc_sections};
 use bald_layout_dyn_inputs::{inputs, relocations};
 use bald_layout_dyn_scan::{ScanOptions, ScanPre};
 use bald_layout_dyn_select::SelectionOptions;
@@ -14,14 +15,11 @@ use bald_layout_placement::{Deletions, Placement};
 use bald_layout_script_types::{EhFrames, OutSecs};
 use bald_layout_types::{DynInfo, DynamicMetadata, GlobalSet, GotTable, IfuncSections, IpltTable};
 use bald_resolve_types::Resolution;
-
-use bald_layout_dyn_got::{IfuncRouting, configure_got_section, configure_ifunc_sections};
 use inputs::DynamicInputs;
 use relocations::{
     count_abs64_dynamic_relocations, count_got_relative_relocations, finalize_global_flags,
 };
 use sections::{DynamicSectionPlan, configure_dynamic_sections};
-
 #[derive(Clone, Copy)]
 pub struct DynamicOptions<'a> {
     pub scan: ScanOptions<'a>,
@@ -31,7 +29,6 @@ pub struct DynamicOptions<'a> {
     pub script: Option<&'a bald_script_sections::Sections>,
     pub pack_relative_relocs: bool,
 }
-
 #[derive(Clone, Copy)]
 pub struct DynamicOutputOptions<'a> {
     pub arch: bald_elf_types::Arch,
@@ -61,7 +58,6 @@ pub struct DynamicOutputOptions<'a> {
     pub spare_dynamic_tags: u64,
     pub placed_sections: bool,
 }
-
 /// Everything phase 2 decides.
 #[derive(Clone)]
 pub struct DynShape {
@@ -79,7 +75,6 @@ pub struct DynShape {
     pub eh_hdr_sec: Option<OutputSectionId>,
     pub got_sec: Option<OutputSectionId>,
 }
-
 impl DynShape {
     /// A reused shape has already sized its ordinary and packed relative
     /// tables. Rebuild only if code deletion changes that partition.
@@ -128,7 +123,6 @@ impl DynShape {
         }
     }
 }
-
 struct RelrPolicy {
     provider: Option<DsoId>,
     enabled: bool,
@@ -243,7 +237,6 @@ pub fn build_dynamic_shape(
         abs64_sites,
         notoc_plt,
     } = inputs::collect(files, dsos, resolution, outsecs, placements, opts.scan, pre)?;
-
     let dynamic = if dynamic_sections_disabled(
         !dsos.is_empty() || opts.output.pie_loader,
         opts.output.shared,
@@ -311,9 +304,18 @@ pub fn build_dynamic_shape(
                 mark_plt: opts.output.mark_plt && opts.output.arch == bald_elf_types::Arch::X86_64,
             })?;
         metadata.ppc64_multi_toc = notoc_plt;
-        DynamicMetadataState::Enabled(metadata)
+        // GNU's last as-needed library may leave a fully static executable.
+        if metadata.needed_off.is_empty()
+            && !opts.output.lld
+            && !opts.output.shared
+            && !opts.output.pie
+            && !opts.output.pie_loader
+        {
+            DynamicMetadataState::Disabled(metadata.preemptible)
+        } else {
+            DynamicMetadataState::Enabled(metadata)
+        }
     };
-
     // ppc64's PLT entries are never function addresses, so never base-relative,
     // and ppc32's, x86-64's, AArch64's and RISC-V's are only when canonical
     // (see the import classification).
@@ -424,7 +426,6 @@ pub fn build_dynamic_shape(
         || opts.output.arch == bald_elf_types::Arch::Sparc64
         || opts.output.placed_sections;
     let got_sec = configure_got_section(outsecs, &got, resolution, writable);
-
     Ok(DynShape {
         got,
         iplt,
@@ -438,7 +439,6 @@ pub fn build_dynamic_shape(
         got_sec,
     })
 }
-
 fn dynamic_sections_disabled(
     has_dsos: bool,
     shared: bool,

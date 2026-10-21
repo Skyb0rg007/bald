@@ -4,6 +4,9 @@
 pub mod commons;
 pub mod slots;
 
+#[cfg(test)]
+mod weak_tests;
+
 use bald_macho_core::{Def, MachoPlacements, OutSec};
 use bald_macho_ids::{AtomId, InputSymbolId, ObjectId, SymbolId};
 use bald_macho_incr_state::GlobalState;
@@ -168,6 +171,41 @@ pub fn consumers(
         .collect()
 }
 
+// Share the existing external-reference walk. Record a weak name only after
+// checking the selected definition's exact object, atom and value; this keeps
+// aliases and losing weak definitions from marking a strong winner weak.
+fn global_constraints(
+    objects: &[MachoObject<'_>],
+    names: &ObjectNames,
+    globals: &FxHashMap<NameId, Def>,
+    definer: impl Fn(NameId, &Def) -> u32,
+) -> (FxHashSet<NameId>, FxHashSet<NameId>) {
+    let (mut outside, mut weak) = (FxHashSet::default(), FxHashSet::default());
+    for (oi, object) in objects.iter().enumerate() {
+        for (si, symbol) in object.symbols.iter().enumerate() {
+            let external = !symbol.is_stab() && symbol.is_ext();
+            let weak_def = symbol.is_weak_def();
+            if !external && !weak_def {
+                continue;
+            }
+            let name = names.get(InputSymbolId::from_indices_unchecked(oi, si));
+            let Some(def) = globals.get(&name) else {
+                continue;
+            };
+            if external && definer(name, def) != oi as u32 {
+                outside.insert(name);
+            }
+            if weak_def
+                && matches!(*def, Def::Section { obj, sect, value }
+                    if obj.index() == oi && sect == object.sym_sect[si] && value == symbol.n_value)
+            {
+                weak.insert(name);
+            }
+        }
+    }
+    (outside, weak)
+}
+
 /// Record each global and the constraints its retained references require.
 pub fn globals(source: &PatchSource<'_>, link: &IncrementalSource<'_>) -> Vec<GlobalState> {
     // The object defining each absolute name, which its definition does
@@ -191,25 +229,8 @@ pub fn globals(source: &PatchSource<'_>, link: &IncrementalSource<'_>) -> Vec<Gl
         Def::Absolute { .. } => absolute.get(&name).copied().unwrap_or(u32::MAX),
         Def::Common { .. } => u32::MAX,
     };
-    let mut seen_outside: FxHashSet<NameId> = FxHashSet::default();
-    for (object_index, object) in source.objects.iter().enumerate() {
-        for (symbol_index, symbol) in object.symbols.iter().enumerate() {
-            if symbol.is_stab() || !symbol.is_ext() {
-                continue;
-            }
-            let name = link.object_names.get(InputSymbolId::new(
-                ObjectId::from_usize_unchecked(object_index),
-                SymbolId::from_usize_unchecked(symbol_index),
-            ));
-            if link
-                .globals
-                .get(&name)
-                .is_some_and(|def| definer(name, def) != object_index as u32)
-            {
-                seen_outside.insert(name);
-            }
-        }
-    }
+    let (seen_outside, weak_definitions) =
+        global_constraints(&source.objects, &link.object_names, &link.globals, definer);
     let commons: FxHashSet<NameId> = source
         .objects
         .iter()
@@ -233,21 +254,7 @@ pub fn globals(source: &PatchSource<'_>, link: &IncrementalSource<'_>) -> Vec<Gl
     });
     let mut globals: Vec<GlobalState> = (link.globals.iter())
         .map(|(&name, &def)| {
-            let weak = match def {
-                Def::Section { obj, sect, value } => {
-                    let object = &source.objects[obj.index()];
-                    object.symbols.iter().enumerate().any(|(index, symbol)| {
-                        symbol.is_weak_def()
-                            && symbol.n_value == value
-                            && object.sym_sect[index] == sect
-                            && link
-                                .object_names
-                                .get(InputSymbolId::from_indices_unchecked(obj.index(), index))
-                                == name
-                    })
-                }
-                Def::Common { .. } | Def::Absolute { .. } => false,
-            };
+            let weak = weak_definitions.contains(&name);
             GlobalState {
                 name: String::from_utf8_lossy(link.names.get(name)).into_owned(),
                 addr: bald_macho_reloc_target::final_addr(

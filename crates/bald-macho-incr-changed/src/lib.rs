@@ -451,6 +451,7 @@ pub fn parse(
     changed: &[Changed],
     hidden_archives: &[std::path::PathBuf],
     no_inits: bool,
+    platform: u32,
 ) -> Result<Vec<bald_macho_input::MachoObject<'static>>, String> {
     use rayon::prelude::*;
     let mut objects: Vec<_> = changed
@@ -458,6 +459,11 @@ pub fn parse(
         .map(|object| bald_macho_input::parse_bytes(object.name.clone(), object.data))
         .collect::<Result<_, _>>()
         .map_err(|error| error.to_string())?;
+    for object in &objects {
+        object
+            .validate_platform(platform)
+            .map_err(|error| error.to_string())?;
+    }
     if no_inits
         && let Some(object) = objects
             .iter()

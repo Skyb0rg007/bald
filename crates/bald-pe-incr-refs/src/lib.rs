@@ -20,6 +20,7 @@ use bald_coff_types::{
 pub struct RelocationOptions<'a> {
     pub reuse: Option<&'a bald_relink_reuse::Session>,
     pub machine: u16,
+    pub mingw: bool,
     pub image_base: u64,
     pub data_crcs: Option<&'a bald_pe_write_prepare::data_crcs::DataCrcs>,
     pub interiors: Option<&'a InteriorTargets>,

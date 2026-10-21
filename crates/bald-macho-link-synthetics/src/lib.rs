@@ -31,6 +31,7 @@ pub struct SyntheticRequest<'a> {
     pub commons: &'a FxHashMap<NameId, CommonDefinition>,
     pub stub_size: usize,
     pub arch: Arch,
+    pub got_const: bool,
     pub cu_entry_count: usize,
     pub cu_lsda_count: usize,
     pub personality_count: usize,
@@ -124,6 +125,7 @@ pub fn add(request: SyntheticRequest<'_>) -> Result<SyntheticSections> {
         commons,
         stub_size,
         arch,
+        got_const,
         cu_entry_count,
         cu_lsda_count,
         personality_count,
@@ -135,6 +137,36 @@ pub fn add(request: SyntheticRequest<'_>) -> Result<SyntheticSections> {
     // ID bound once before any mutation; the internal constructors can then
     // remain branch-free.
     validate_output_section_capacity(out_secs.len(), requested_sections.len())?;
+    // Synthetic sections own their layout and entry-size metadata. A second
+    // section with the same loader-visible name would make that ambiguous.
+    for (segment, name) in out_secs
+        .iter()
+        .map(|section| (section.segname.as_str(), section.sectname.as_str()))
+        .chain(
+            requested_sections
+                .iter()
+                .map(|(segment, name, _)| (segment.as_str(), name.as_str())),
+        )
+    {
+        let collision = match (segment, name) {
+            ("__DATA", "__got") => {
+                !got_names.is_empty() || !local_got_names.is_empty() || incremental
+            }
+            ("__DATA_CONST", "__got") => {
+                got_const && (!got_names.is_empty() || !local_got_names.is_empty() || incremental)
+            }
+            ("__DATA", "__thread_ptrs") => !tlvp_names.is_empty(),
+            ("__TEXT", "__stubs") => !stub_names.is_empty() || incremental,
+            ("__TEXT", "__unwind_info") => cu_entry_count != 0 && !no_unwind_info,
+            _ => false,
+        };
+        anyhow::ensure!(
+            !collision,
+            "input section {},{} conflicts with a synthetic section",
+            segment,
+            name
+        );
+    }
     let tlvp = add_section_if(
         out_secs,
         !tlvp_names.is_empty(),

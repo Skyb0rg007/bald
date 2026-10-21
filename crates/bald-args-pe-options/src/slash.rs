@@ -106,7 +106,9 @@ fn other<'arg>(arg: &'arg str, state: &mut ParseState<'arg>, flags: &mut Flags) 
     }
     // Keep slash-form recognition narrow so ordinary absolute Unix paths
     // such as `/tmp/input.obj` remain input filenames.
-    if let Some(value) = strip_prefix_ignore_case(arg, "/export:") {
+    if let Some(value) = strip_prefix_ignore_case(arg, "/export:")
+        .or_else(|| strip_prefix_ignore_case(arg, "-export:"))
+    {
         if value.is_empty() {
             bail!("/EXPORT: requires an export specification");
         }

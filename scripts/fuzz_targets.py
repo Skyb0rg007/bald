@@ -84,7 +84,13 @@ TARGETS = {
     "x86_64": Target("x86_64", None),
     "aarch64": Target("aarch64", "aarch64-linux-gnu", "qemu-aarch64"),
     "riscv64": Target("riscv64", "riscv64-linux-gnu", "qemu-riscv64"),
-    "loongarch64": Target("loongarch64", "loongarch64-linux-gnu", "qemu-loongarch64"),
+    # binutils 2.42's LoongArch assembler points the R_LARCH_ALIGN of a wider
+    # alignment at a symbol in the object's first such section; when that is a
+    # discarded COMDAT copy, GNU ld refuses the link. Instructions are 4 bytes,
+    # so 4-byte alignment needs no such relocation.
+    "loongarch64": Target("loongarch64", "loongarch64-linux-gnu", "qemu-loongarch64",
+                          ("-falign-functions=4", "-falign-loops=4", "-falign-jumps=4",
+                           "-falign-labels=4")),
     "ppc64le": Target("ppc64le", "powerpc64le-linux-gnu", "qemu-ppc64le"),
 }
 
@@ -231,9 +237,11 @@ __asm__(".pushsection .text\n.globl _start\n.type _start,@function\n_start:\n"
         "  xor %ebp, %ebp\n  and $-16, %rsp\n  call start_c\n  hlt\n.popsection\n");
 #elif defined(__riscv)
 /* The linker relaxes accesses near __global_pointer$ to gp-relative ones;
-   startup code sets gp, outside relaxation itself. */
+   startup code sets gp, outside relaxation itself. Weak: a script that
+   defines no global pointer gets no such relaxation, and gp may stay 0. */
 __attribute__((noreturn, used)) static void start_c(void) { report(compute()); finish(42); }
 __asm__(".pushsection .text\n.globl _start\n.type _start,@function\n_start:\n"
+        ".weak __global_pointer$\n"
         ".option push\n.option norelax\n  lla gp, __global_pointer$\n.option pop\n"
         "  call start_c\n.popsection\n");
 #else
@@ -290,8 +298,13 @@ def run_target_cases(label, prefix, budget, seed, bald, argv, action, finding, h
         for key in (target.name, mode):
             tally[key] = tally.get(key, 0) + 1
         manifest = case / "manifest.json"
-        if manifest.exists() and json.loads(manifest.read_text()).get("gc_sections"):
-            tally["gc-sections"] = tally.get("gc-sections", 0) + 1
+        if manifest.exists():
+            record = json.loads(manifest.read_text())
+            if record.get("gc_sections"):
+                tally["gc-sections"] = tally.get("gc-sections", 0) + 1
+            for state, reached in record.get("coverage", {}).items():
+                if reached and not state.startswith(("arch_", "mode_")):
+                    tally[state] = tally.get(state, 0) + 1
 
     status, cases = run_cases(prefix, budget, seed, fuzz_one, finding, harness)
     if status:

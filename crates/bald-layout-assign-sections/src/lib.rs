@@ -629,6 +629,12 @@ pub fn prepare<'link>(
                 let section = &outsecs[id.index()];
                 section.flags & SHF_ALLOC != 0 && section.size > 0 && in_relro(section, opts.now)
             }));
+    let interp_phdr = bald_layout_script_types::interpreter_section(
+        &outsecs,
+        &by_name,
+        &script_plans,
+        dyn_info.as_ref().and_then(|d| d.layout.interp_phdr),
+    );
     let attribute_phdrs = script::attribute_phdrs(&outsecs, arch);
     let fixed_extra_phdrs = opts.gnu_stack as u64
         + attribute_phdrs
@@ -640,18 +646,15 @@ pub fn prepare<'link>(
         + metadata.sframe.is_some() as u64
         + relro_phdr as u64
         + (arch.is_arm() && bald_arm_exidx::segment(&outsecs).is_some()) as u64
-        + match &dyn_info {
-            Some(d) => 2 + d.layout.interp_phdr.is_some() as u64,
-            None => 0,
-        };
+        + if dyn_info.is_some() { 2 } else { interp_phdr.is_some() as u64 }
+        + interp_phdr.is_some() as u64;
     let mut extra_phdrs = opts
         .spare_program_headers
         .checked_add(fixed_extra_phdrs)
         .context("program-header count overflows")?;
-    // Script iteration needs this before the final LOAD count is known.
+    // Replacing scripts need this count before the final LOAD count is known.
     validate_elf_program_header_count(extra_phdrs)?;
-    // Capture external script references as (output section, offset), so
-    // each pass reads its own assigned addresses and values converge with layout.
+    // Capture references as (section, offset), so their values follow each layout.
     let mut script_objsyms =
         bald_layout_script_state::object_symbols(opts.script, resolution, files, &placements);
     if opts.script.is_some() && (got_sec.is_some() || dyn_info.is_some()) {
@@ -703,10 +706,7 @@ pub fn prepare<'link>(
                     separate_code: opts
                         .control
                         .script_separate_code(matches!(arch, Arch::X86_64 | Arch::X86)),
-                    load_headers: sc.reads_headers_size()
-                        || dyn_info
-                            .as_ref()
-                            .is_some_and(|d| d.layout.interp_phdr.is_some()),
+                    load_headers: sc.reads_headers_size() || interp_phdr.is_some(),
                 },
                 &mut outsecs,
                 &script_plans,
@@ -945,6 +945,7 @@ pub fn prepare<'link>(
                 },
                 eh_sec,
                 eh_hdr_sec,
+                interp_phdr,
                 got_sec,
                 got_addr,
                 got_base,
@@ -985,7 +986,6 @@ pub fn prepare<'link>(
         emit_reloc_secs,
     })
 }
-
 fn provided_syms(sc: &Sections, resolution: &Resolution) -> FxHashSet<bald_script_expr::AssignId> {
     sc.effective_assignments()
         .filter(|a| a.provide)
