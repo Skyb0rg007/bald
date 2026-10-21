@@ -192,10 +192,11 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
             || s.starts_with("--default-script=")
             || (s.starts_with("-T") && s.len() > 2) =>
         {
-            let path = match s.split_once('=') {
-                Some((_, p)) => p,
-                None => &s["-T".len()..],
-            };
+            // `-T` joins its value without `=`: `-Tdir/a=b.ld` names the
+            // script `dir/a=b.ld`, as getopt reads it.
+            let path = (s.strip_prefix("--script="))
+                .or_else(|| s.strip_prefix("--default-script="))
+                .unwrap_or(&s["-T".len()..]);
             apply_script(&mut state, path, s.starts_with("--default-script="))?;
         }
         s if s.starts_with("--soname=") => {

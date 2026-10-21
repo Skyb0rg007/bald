@@ -8,6 +8,7 @@ edition.workspace = true
 
 [dependencies]
 anyhow.workspace = true
+bald-args-spelling = { path = "../bald-args-spelling" }
 bald-coff = { path = "../bald-coff" }
 bald-error = { path = "../bald-error" }
 bald-pe-write-types = { path = "../bald-pe-write-types" }

@@ -75,14 +75,15 @@ pub fn tls_ie_pair(relas: &Relocations<'_>, index: usize, section: &[u8]) -> boo
         return false;
     };
     let offset = page.r_offset;
+    let at = usize::try_from(offset).ok();
     page.rtype() == R_AARCH64_TLSIE_ADR_GOTTPREL_PAGE21
         && load.rtype() == R_AARCH64_TLSIE_LD64_GOTTPREL_LO12_NC
-        && load.r_offset == offset + 4
+        && load.r_offset == offset.wrapping_add(4)
         && page.sym() == load.sym()
         && page.r_addend == 0
         && load.r_addend == 0
-        && section
-            .get(offset as usize..offset as usize + 8)
+        && at
+            .and_then(|at| section.get(at..at.checked_add(8)?))
             .is_some_and(|bytes| {
                 got_load(
                     u32::from_le_bytes(bytes[..4].try_into().unwrap()),
@@ -155,6 +156,23 @@ mod tests {
         // A lone load, or a pair running off the section.
         assert!(!in_relaxable_pair(&Relocations::Full(&pair[1..]), 0, &CODE));
         assert!(!in_relaxable_pair(&Relocations::Full(&pair), 0, &CODE[..6]));
+    }
+
+    #[test]
+    fn initial_exec_pair_at_the_end_of_the_offset_range_is_no_pair() {
+        use bald_elf_types::{
+            R_AARCH64_TLSIE_ADR_GOTTPREL_PAGE21, R_AARCH64_TLSIE_LD64_GOTTPREL_LO12_NC,
+        };
+        let pair = [
+            rela(u64::MAX, R_AARCH64_TLSIE_ADR_GOTTPREL_PAGE21, 7, 0),
+            rela(3, R_AARCH64_TLSIE_LD64_GOTTPREL_LO12_NC, 7, 0),
+        ];
+        assert!(!tls_ie_pair(&Relocations::Full(&pair), 0, &CODE));
+        let pair = [
+            rela(0, R_AARCH64_TLSIE_ADR_GOTTPREL_PAGE21, 7, 0),
+            rela(4, R_AARCH64_TLSIE_LD64_GOTTPREL_LO12_NC, 7, 0),
+        ];
+        assert!(tls_ie_pair(&Relocations::Full(&pair), 1, &CODE));
     }
 
     #[test]

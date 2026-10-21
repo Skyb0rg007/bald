@@ -139,6 +139,9 @@ pub fn write(
         response.push_str("--chroot\n.\n");
     }
     let mut name_only = false;
+    // GNU `-R FILE`, unlike `-R DIR`, is --just-symbols: a file the link
+    // read, which the replay must find at its copy.
+    let mut just_symbols_value = false;
     // The replay, `bald @response.txt`, reads the file with Windows quoting on
     // Windows or when it names an lld-link output, whatever --rsp-quoting the
     // original link chose.
@@ -155,7 +158,12 @@ pub fn write(
         }
         if skip_value {
             skip_value = false;
-            response.push_str(if name_only { file_name(arg) } else { arg });
+            let value = match rewritten.get(*arg) {
+                Some(replacement) if just_symbols_value => replacement.as_str(),
+                _ if name_only => file_name(arg),
+                _ => arg,
+            };
+            response.push_str(value);
             response.push('\n');
             continue;
         }
@@ -198,6 +206,7 @@ pub fn write(
         if KEEPS_ITS_VALUE.contains(arg) {
             skip_value = true;
             name_only = elf && names_a_report(arg);
+            just_symbols_value = *arg == "-R";
             response.push_str(arg);
             response.push('\n');
             continue;
@@ -252,6 +261,10 @@ pub fn write(
             && let Some(replacement) = rewritten.get(value)
         {
             format!("{flag}={replacement}")
+        } else if let Some(file) = arg.strip_prefix("-R")
+            && let Some(replacement) = rewritten.get(file)
+        {
+            format!("-R{replacement}")
         } else if let Some(script) = arg.strip_prefix("-T")
             && let Some(replacement) = rewritten.get(script)
         {

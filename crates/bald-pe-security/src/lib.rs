@@ -146,6 +146,11 @@ pub fn reserve(
                         if prepared.i386 && reloc.rtype == IMAGE_REL_I386_REL32 {
                             continue;
                         }
+                        ensure!(
+                            reloc.symbol.index() < object.symbols.len(),
+                            "{}: COFF relocation symbol is outside the symbol table",
+                            object.name
+                        );
                         entries[0].push(Target::Input(oi, reloc.symbol, false));
                     }
                 }

@@ -162,7 +162,8 @@ impl Arch {
             "sh4" => Arch::Sh4,
             "sh4eb" => Arch::Sh4Be,
             arm if arm.starts_with("arm") || arm.starts_with("thumb") => {
-                if arm.ends_with("eb") {
+                // LLVM's parseArchEndian: clang names big-endian v7 `armebv7`.
+                if arm.starts_with("armeb") || arm.starts_with("thumbeb") || arm.ends_with("eb") {
                     Arch::ArmBe
                 } else {
                     Arch::Arm

@@ -7897,6 +7897,7 @@ name = "bald-pe-export-request"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-args-spelling",
  "bald-coff",
  "bald-error",
  "bald-pe-write-types",

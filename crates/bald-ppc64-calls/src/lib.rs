@@ -182,8 +182,11 @@ impl<'a, 'link> Calls<'a, 'link> {
                 let plt = self.plt?;
                 let slot = plt.map.get(&self.global(file, obj, sym)?)?;
                 let stub = plt.first + slot.byte_offset(PLT_ENTRY_SIZE);
-                let stub = (stub as i64 + rela.r_addend) as u64;
-                Some((stub, stub + plt_notoc_shift(plt.map.len() as u64)))
+                let stub = stub.wrapping_add_signed(rela.r_addend);
+                Some((
+                    stub,
+                    stub.wrapping_add(plt_notoc_shift(plt.map.len() as u64)),
+                ))
             })
             .flatten();
         let ifunc = if sym >= obj.first_global {
@@ -196,12 +199,13 @@ impl<'a, 'link> Calls<'a, 'link> {
         let stubs = plt.or_else(|| {
             let (iplt, count) = self.iplt.filter(|_| ifunc)?;
             if let Some((_, igot)) = self.v1 {
-                let stub = iplt + 16 * (value.wrapping_sub(igot) / V1_DESCRIPTOR);
+                let index = value.wrapping_sub(igot) / V1_DESCRIPTOR;
+                let stub = iplt.wrapping_add(index.wrapping_mul(16));
                 return Some((stub, stub));
             }
             Some((
-                value + iplt_toc_shift(count),
-                value + iplt_notoc_shift(count),
+                value.wrapping_add(iplt_toc_shift(count)),
+                value.wrapping_add(iplt_notoc_shift(count)),
             ))
         });
         let st_other = match (symbol.sym_type(), sym >= obj.first_global) {
@@ -283,7 +287,7 @@ impl<'a, 'link> Calls<'a, 'link> {
                     };
                     let value = self
                         .code_address(file, obj, sym, rela.r_addend)?
-                        .unwrap_or((value as i64 + rela.r_addend) as u64);
+                        .unwrap_or(value.wrapping_add_signed(rela.r_addend));
                     let Some(plan) = self.plan(file, obj, &rela, sym, value) else {
                         continue;
                     };
