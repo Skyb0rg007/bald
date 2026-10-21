@@ -11,7 +11,10 @@ fn big_endian_arm_triples_carry_their_version_after_eb() {
         Arch::from_triple("thumbebv7-unknown-linux-gnueabi"),
         Some(Arch::ArmBe)
     );
-    assert_eq!(Arch::from_triple("armv7eb-linux-gnueabi"), Some(Arch::ArmBe));
+    assert_eq!(
+        Arch::from_triple("armv7eb-linux-gnueabi"),
+        Some(Arch::ArmBe)
+    );
     assert_eq!(
         Arch::from_triple("armv7-unknown-linux-gnueabihf"),
         Some(Arch::Arm)
