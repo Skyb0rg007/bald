@@ -1,5 +1,7 @@
 //! A scalar relocation consumes selected addresses, never input visibility.
 pub mod coverage;
+#[cfg(test)]
+mod tests;
 pub mod writes;
 use bald_elf_incr_cet_state::key;
 use bald_elf_incr_endbr_codec::{Member, Reference, Targets};
@@ -13,6 +15,28 @@ fn word(row: &[u8], at: usize) -> Option<u64> {
     Some(u64::from_le_bytes(
         row.get(at..at.checked_add(8)?)?.try_into().ok()?,
     ))
+}
+fn nonallocated(sections: &[bald_elf_abi::Shdr], offset: u64, width: u64) -> bool {
+    let Some(end) = offset.checked_add(width) else {
+        return false;
+    };
+    let mut covered = false;
+    for section in sections {
+        if section.sh_type == bald_elf_types::SHT_NOBITS {
+            continue;
+        }
+        let Some(section_end) = section.sh_offset.checked_add(section.sh_size) else {
+            return false;
+        };
+        if section.sh_flags & bald_elf_types::SHF_ALLOC != 0 {
+            if offset < section_end && section.sh_offset < end {
+                return false;
+            }
+        } else {
+            covered |= offset >= section.sh_offset && end <= section_end;
+        }
+    }
+    covered
 }
 fn binding(member: &Member, index: u32) -> Option<u64> {
     let at = member
@@ -92,11 +116,11 @@ pub fn prepare(
     };
     // Position-independent absolute pointers can have a separate dynamic
     // relocation addend. Do not change only the image field in that case.
-    if matches!(
+    let dynamic_absolute = matches!(
         kind,
         bald_elf_types::R_X86_64_64 | bald_elf_types::R_X86_64_32 | bald_elf_types::R_X86_64_32S
-    ) && headers.0.file_type != bald_elf_types::ET_EXEC
-    {
+    ) && headers.0.file_type != bald_elf_types::ET_EXEC;
+    if dynamic_absolute && (allocated || headers.0.file_type != bald_elf_types::ET_DYN) {
         return None;
     }
     let index = |row: &[u8]| Some(u32::from_le_bytes(row.get(12..16)?.try_into().ok()?));
@@ -133,6 +157,12 @@ pub fn prepare(
     }
     let offset = output.checked_add(relative)?;
     let end = offset.checked_add(width as u64)?;
+    // A nonallocated source can be placed into an allocated output section by
+    // a script. Prove the complete physical field outside all allocated output
+    // ranges before allowing an absolute repair without loader metadata.
+    if dynamic_absolute && !nonallocated(&headers.1, offset, width as u64) {
+        return None;
+    }
     // Numeric repairs initially qualify unchanged contribution bodies. A body
     // rewrite needs a separate post-copy provenance proof, never overlapping
     // generic writes or landing-pad preimages silently.

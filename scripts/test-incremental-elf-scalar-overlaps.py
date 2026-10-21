@@ -1,7 +1,7 @@
 """Scalar retargets preserve the full link's last-writer bytes and CET counts."""
 import argparse,json,os,subprocess,tempfile
 from pathlib import Path
-parser=argparse.ArgumentParser();parser.add_argument('binary',type=Path);parser.add_argument('--output',type=Path);parser.add_argument('--pie',action='store_true');config=parser.parse_args();binary=str(config.binary.resolve());rows=[]
+parser=argparse.ArgumentParser();parser.add_argument('binary',type=Path);parser.add_argument('--output',type=Path);parser.add_argument('--pie',action='store_true');parser.add_argument('--nonallocated-only',action='store_true');config=parser.parse_args();binary=str(config.binary.resolve());rows=[]
 cases={
  'shadowed64':[(0,'R_X86_64_64','first',0),(0,'R_X86_64_64','g',0)],
  'both64':[(0,'R_X86_64_64','first',0),(0,'R_X86_64_64','last',0)],
@@ -12,6 +12,8 @@ cases={
  'disjoint':[(0,'R_X86_64_64','first',0),(8,'R_X86_64_64','last',0)],
  'nonallocated':[(0,'R_X86_64_64','first',0)],
  'nonallocated-pc32-split':[(0,'R_X86_64_PC32','first',0),(2,'R_X86_64_64','g',0)],
+ 'nonallocated-unsigned32':[(0,'R_X86_64_32','first',0)],
+ 'nonallocated-signed32':[(0,'R_X86_64_32S','first',-0x500000)],
  'unsigned32':[(0,'R_X86_64_32','first',0)],
  'signed32':[(0,'R_X86_64_32S','first',-0x500000)],
  'relative64':[(0,'R_X86_64_PC64','first','addend')],
@@ -21,8 +23,9 @@ cases={
 
 }
 if config.pie:
- cases={name:fields for name,fields in cases.items() if name.startswith('relative64')}
+ cases={name:fields for name,fields in cases.items() if name.startswith(('relative64','nonallocated'))}
  cases['relative64split']=[(0,'R_X86_64_PC64','first','addend'),(2,'R_X86_64_PC64','g',0)]
+if config.nonallocated_only:cases={name:fields for name,fields in cases.items() if name.startswith('nonallocated')}
 fixed='.text\n.globl _start\n_start:mov $60,%eax\nxor %edi,%edi\nsyscall\n'+''.join(f'.section .text.{name},"ax"\n.globl {name}\n.type {name},@function\n{name}:endbr64\nret\n.size {name},.-{name}\n' for name in ['f','g','h'])+'.data\n.globl d\n.type d,@object\nd:.quad 7\n.size d,8\n.bss\n.lcomm unallocated,64\n'
 for name,fields in cases.items():
  with tempfile.TemporaryDirectory(prefix='bald-scalar-ordered-') as tmp:
@@ -47,7 +50,7 @@ for name,fields in cases.items():
    rows.append(dict(case=name,step=step,bytes_equal=True,native=not step or 'patch-link:' in log))
 # Overflow must reach the full writer's diagnostic rather than commit a
 # truncated numeric patch. Restoring a valid object must still match fresh.
-for kind, invalid in ([] if config.pie else [('R_X86_64_32',1<<32),('R_X86_64_32S',(1<<31)-1)]):
+for kind, invalid in ([] if config.pie or config.nonallocated_only else [('R_X86_64_32',1<<32),('R_X86_64_32S',(1<<31)-1)]):
  with tempfile.TemporaryDirectory(prefix='bald-scalar-overflow-') as tmp:
   d=Path(tmp);(d/'scratch').mkdir();env=dict(os.environ,BALD_CACHE=str(d/'cache'),RAYON_NUM_THREADS='1',BALD_THREADS='1')
   flags=[*(['-pie','--no-dynamic-linker'] if config.pie else []),'--no-fork','--threads=1','--stats','--incremental','--build-id=sha1','-z','rewrite-endbr','-e','_start','input.o']
