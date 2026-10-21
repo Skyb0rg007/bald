@@ -1,10 +1,8 @@
 //! Large cold directories use bounded, authenticated pages; small ones retain
 //! their original flat encoding and require no index node.
-use crate::base::{Base, flat};
-use crate::{Id, Tree};
+use crate::Id;
+use crate::base::flat;
 use bald_relink_reuse::Session;
-use std::collections::BTreeMap;
-use std::sync::Arc;
 pub(crate) const SIZE: usize = 64 * 1024;
 const FANOUT: usize = (SIZE - 1) / 48;
 type Entry = (u128, u128, Id);
@@ -80,61 +78,5 @@ impl<'a> Index<'a> {
             u128::from_le_bytes(row[16..32].try_into().expect("fixed row")),
             row[32..].try_into().expect("fixed row"),
         )
-    }
-}
-impl Tree<'_> {
-    pub(crate) fn indexed_get(&self, mut root: Id, key: u128) -> Option<Option<Arc<[u8]>>> {
-        for _ in 0..129 {
-            let bytes = self.load(root)?;
-            if bytes.first() == Some(&1) {
-                return Some(Base::new(&bytes)?.get(key)?.map(Arc::from));
-            }
-            let index = Index::new(&bytes)?;
-            let at = index.0.partition_point(|row| Index::entry(row).1 < key);
-            let Some(row) = index.0.get(at) else {
-                return Some(None);
-            };
-            let (first, _, child) = Index::entry(row);
-            if key < first {
-                return Some(None);
-            }
-            root = child;
-        }
-        None
-    }
-    pub(crate) fn indexed_range(
-        &self,
-        root: Id,
-        low: u128,
-        high: u128,
-        out: &mut BTreeMap<u128, Arc<[u8]>>,
-        depth: u16,
-    ) -> Option<()> {
-        if depth > 128 {
-            return None;
-        }
-        let bytes = self.load(root)?;
-        if bytes.first() == Some(&1) {
-            let base = Base::new(&bytes)?;
-            let first = base.rows.partition_point(|row| Base::key(row) < low);
-            for row in &base.rows[first..] {
-                let key = Base::key(row);
-                if key >= high {
-                    break;
-                }
-                out.insert(key, Arc::from(base.value(row)?));
-            }
-        } else {
-            let index = Index::new(&bytes)?;
-            let first = index.0.partition_point(|row| Index::entry(row).1 < low);
-            for row in &index.0[first..] {
-                let (start, _, child) = Index::entry(row);
-                if start >= high {
-                    break;
-                }
-                self.range_base(child, low, high, out, depth + 1)?;
-            }
-        }
-        Some(())
     }
 }

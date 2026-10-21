@@ -247,12 +247,27 @@ impl<'a> Tree<'a> {
     fn base_get(&self, mut root: Id, key: u128) -> Option<Option<Arc<[u8]>>> {
         let (mut lower, mut upper) = (None, None);
         for _ in 0..129 {
+            if root == empty() {
+                return Some(None);
+            }
             let bytes = self.load(root)?;
             if bytes.first() == Some(&1) {
                 return Some(Base::new(&bytes)?.get(key)?.map(Arc::from));
             }
             if bytes.first() == Some(&6) {
-                return self.indexed_get(root, key);
+                let index = pages::Index::new(&bytes)?;
+                let at = index
+                    .0
+                    .partition_point(|row| pages::Index::entry(row).1 < key);
+                let Some(row) = index.0.get(at) else {
+                    return Some(None);
+                };
+                let (first, _, child) = pages::Index::entry(row);
+                if key < first {
+                    return Some(None);
+                }
+                root = child;
+                continue;
             }
             let branch = Branch::new(&bytes)?;
             if lower.is_some_and(|bound| branch.pivot <= bound)
@@ -286,7 +301,18 @@ impl<'a> Tree<'a> {
         }
         let bytes = self.load(root)?;
         if bytes.first() == Some(&6) {
-            return self.indexed_range(root, low, high, out, depth);
+            let index = pages::Index::new(&bytes)?;
+            let first = index
+                .0
+                .partition_point(|row| pages::Index::entry(row).1 < low);
+            for row in &index.0[first..] {
+                let (start, _, child) = pages::Index::entry(row);
+                if start >= high {
+                    break;
+                }
+                self.range_base(child, low, high, out, depth + 1)?;
+            }
+            return Some(());
         }
         if bytes.first() == Some(&1) {
             let base = Base::new(&bytes)?;
