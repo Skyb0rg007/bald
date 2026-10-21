@@ -473,6 +473,7 @@ fn link_inner(
             macho_args.platform_version,
             macho_args.demangle,
             discard_locals,
+            macho_args.keep_private_externs,
             reuse.as_deref(),
         )?;
         write_file(output, &image, output_transaction, OutputMode::Regular)?;

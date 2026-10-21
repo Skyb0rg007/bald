@@ -286,7 +286,10 @@ fn r_merges_weak_visibility_in_both_orders() {
                 let symbols = nm_with(&["-m"], object);
                 let value = symbols
                     .lines()
-                    .find(|l| l.ends_with(" _value") && !l.contains("non-external"))
+                    .find(|l| {
+                        l.ends_with(" _value")
+                            && (!l.contains("non-external") || l.contains("private external"))
+                    })
                     .unwrap();
                 assert_eq!(
                     value.contains("private external") || value.contains("automatically hidden"),
@@ -346,7 +349,11 @@ fn r_merges_weak_no_dead_strip_annotations() {
                         let symbols = nm_with(&["-m"], object);
                         let keep = symbols
                             .lines()
-                            .find(|l| l.ends_with(" _keep") && !l.contains("non-external"))
+                            .find(|l| {
+                                l.ends_with(" _keep")
+                                    && (!l.contains("non-external")
+                                        || l.contains("private external"))
+                            })
                             .unwrap();
                         assert_eq!(keep.contains("[no dead strip]"), retained, "{symbols}");
                         let staged = t.link_to_ok(
@@ -409,6 +416,57 @@ fn r_rejects_duplicate_definitions() {
     assert!(
         err.contains("duplicate symbol") && err.contains("_dup"),
         "unhelpful error for a duplicate under -r: {err}"
+    );
+}
+
+/// ld64 -r makes a private extern definition static unless
+/// `-keep_private_externs`, so two partial objects may each hide their own
+/// definition of one name; the relocation that names it follows.
+#[test]
+fn r_makes_private_externs_static() {
+    if !have_tools() {
+        eprintln!("skipping: no cross toolchain");
+        return;
+    }
+    let t = Md::new();
+    let hidden = |name: &str, value: u32| {
+        t.cc(
+            name,
+            &format!(
+                ".text\n.globl _h\n.private_extern _h\n_h:\n  mov w0, #{value}\n  ret\n\
+                 .globl _f{value}\n_f{value}:\n  b _h\n.subsections_via_symbols\n"
+            ),
+        )
+    };
+    let a = t.link_to_ok("a.o", &[&hidden("ha.s", 1)], &["-r", "-arch", "arm64"]);
+    let b = t.link_to_ok("b.o", &[&hidden("hb.s", 2)], &["-r", "-arch", "arm64"]);
+    let symbols = nm_with(&["-m"], &a);
+    assert!(
+        symbols.contains("non-external (was a private external) _h"),
+        "{symbols}"
+    );
+    let calls = objdump(&["-d", "-r"], &a);
+    assert!(
+        (calls.lines()).any(
+            |l| l.contains("ARM64_RELOC_BRANCH26") && l.split_whitespace().last() == Some("_h")
+        ),
+        "{calls}"
+    );
+    t.link_to_ok(
+        "ab.dylib",
+        &[&a, &b],
+        &["-arch", "arm64", "-dylib", "-undefined", "dynamic_lookup"],
+    );
+    let kept = t.link_to_ok(
+        "k.o",
+        &[&hidden("hk.s", 3)],
+        &["-r", "-arch", "arm64", "-keep_private_externs"],
+    );
+    let symbols = nm_with(&["-m"], &kept);
+    assert!(symbols.contains("private external _h"), "{symbols}");
+    assert!(
+        !symbols.contains("(was a private external) _h"),
+        "{symbols}"
     );
 }
 

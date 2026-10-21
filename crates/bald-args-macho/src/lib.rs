@@ -60,6 +60,8 @@ pub struct MachoArgs {
     pub why_load: bool,
     /// `-demangle`: render C++ symbol names readably in diagnostics.
     pub demangle: bool,
+    /// `-keep_private_externs`: `-r` leaves private externs global.
+    pub keep_private_externs: bool,
     /// `-search_dylibs_first`: look for a `-l` library's dylib in every
     /// directory before any archive, instead of both per directory.
     pub search_dylibs_first: bool,
@@ -182,6 +184,7 @@ impl Default for MachoArgs {
             framework_dirs: Vec::new(),
             arch: None,
             dead_strip: false,
+            keep_private_externs: false,
             warn_unused_dylibs: false,
             warn_duplicate_libraries: false,
             bundle: false,

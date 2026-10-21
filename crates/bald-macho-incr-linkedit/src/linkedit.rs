@@ -61,7 +61,7 @@ fn string_at(file: &File, overlay: &mut Overlay<'_>, limit: u64, at: u64) -> Opt
         if len == 0 {
             return Some(out);
         }
-        let chunk = if offset + len <= overlay_limit(overlay) {
+        let chunk = if offset + len <= overlay.limit() {
             overlay.read(offset, len as usize)?
         } else {
             OutputImage::read_at(file, offset, len as usize)?
@@ -89,10 +89,6 @@ fn read_string(file: &File, at: u64, limit: u64) -> Option<Vec<u8>> {
         offset += len as u64;
     }
     Some(out)
-}
-
-fn overlay_limit(overlay: &Overlay<'_>) -> u64 {
-    overlay.limit()
 }
 
 fn decode_uleb(bytes: &[u8], at: &mut usize) -> Option<u64> {
@@ -250,15 +246,7 @@ pub fn rebuild(
                 )?;
                 let name =
                     string(overlay, symbol.n_strx).ok_or("a debug-map name cannot be read")?;
-                rename(
-                    file,
-                    overlay,
-                    &mut Vec::new(),
-                    &symbol,
-                    &name,
-                    &raw_names,
-                    symtab.stroff,
-                )?;
+                rename(overlay, &symbol, &name, &raw_names, symtab.stroff)?;
             }
         }
         if !dropping && !(symbol.n_type & N_STAB == 0 && stale(&symbol, overlay)?) {
@@ -692,9 +680,7 @@ fn rename_path(path: &str, renamed: &FxHashMap<String, String>) -> Option<String
 /// An `N_SO` naming an object by its raw name, when its DWARF names no
 /// source, follows the object's rename.
 fn rename(
-    _file: &File,
     overlay: &mut Overlay<'_>,
-    _scratch: &mut Vec<u8>,
     symbol: &Nlist64,
     name: &[u8],
     raw: &FxHashMap<&str, &str>,
@@ -718,8 +704,13 @@ fn rename(
     }
 }
 
-/// Rewrite a string of the old table in place, which must keep its length.
-fn write_string(overlay: &mut Overlay<'_>, at: u64, bytes: &[u8]) -> Result<(), String> {
+/// Rewrite a string of the old table in place, which must keep its length:
+/// a debug-map rename that changes it is refused.
+pub fn write_string(overlay: &mut Overlay<'_>, at: u64, bytes: &[u8]) -> Result<(), String> {
+    let old = (overlay.read(at, bytes.len() + 1)).ok_or("a debug-map path cannot be read")?;
+    if old.iter().position(|&byte| byte == 0) != Some(bytes.len()) {
+        return Err("a rename changes a debug map path's length".into());
+    }
     overlay
         .write(at, bytes)
         .ok_or_else(|| "a debug-map path cannot be written".into())

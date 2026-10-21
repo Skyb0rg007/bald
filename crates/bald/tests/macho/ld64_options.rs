@@ -1891,7 +1891,8 @@ fn flat_namespace_binds_by_flat_lookup() {
 }
 
 /// `-r` applies `-exported_symbol(s_list)` and `-unexported_symbol(s_list)`:
-/// a global the lists leave out becomes a private extern, as in ld64 -r.
+/// a global the lists leave out becomes a private extern, which ld64 -r
+/// makes static ("was a private external") unless `-keep_private_externs`.
 #[test]
 fn relocatable_output_applies_export_lists() {
     if !have_tools() {
@@ -1905,9 +1906,10 @@ fn relocatable_output_applies_export_lists() {
     let pext = |flags: &[&str]| {
         let mut all = vec!["-r", "-arch", "arm64"];
         all.extend(flags);
+        let keep = flags.contains(&"-keep_private_externs");
         let path = t.link_to_ok("r.o", &[&object], &all);
         let mut hidden: Vec<String> = (symbol_table(&std::fs::read(path).unwrap()).into_iter())
-            .filter(|s| s.n_type & 0x11 == 0x11)
+            .filter(|s| s.n_type & 0x11 == if keep { 0x11 } else { 0x10 })
             .map(|s| s.name)
             .collect();
         hidden.sort();
@@ -1916,6 +1918,10 @@ fn relocatable_output_applies_export_lists() {
     assert!(pext(&[]).is_empty());
     assert_eq!(pext(&["-exported_symbol", "_keep"]), ["_also", "_hide"]);
     assert_eq!(pext(&["-unexported_symbol", "_hid?"]), ["_hide"]);
+    assert_eq!(
+        pext(&["-unexported_symbol", "_hid?", "-keep_private_externs"]),
+        ["_hide"]
+    );
 }
 
 /// Every input's `__objc_imageinfo` becomes one 8-byte record, final link

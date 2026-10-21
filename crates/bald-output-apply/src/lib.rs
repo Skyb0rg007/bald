@@ -376,20 +376,10 @@ fn apply_relocations_arch<
     let section_deletions = layout.deletions.section(job.section);
     let jump_flip = layout.x86_jump_flips.get(&job.section);
     let arm_debug = ARM && obj.sections[shndx].sh_flags & bald_elf_types::SHF_ALLOC == 0;
-    // ld clears a non-allocated section's references to discarded
-    // sections, to 1 in `.debug_ranges` and DWARF 4 `.debug_loc` (as lld
-    // does) so a range or location list does not end early at a 0,0 pair.
-    // lld's `-z dead-reloc-in-nonalloc=GLOB=VALUE` chooses the value
-    // instead, the last rule matching the section's name.
+    // ld clears a non-allocated section's references to discarded sections.
     let unallocated = obj.sections[shndx].sh_flags & bald_elf_types::SHF_ALLOC == 0;
     let tombstone = if unallocated {
-        let name = obj.section_name(&obj.sections[shndx]);
-        let rule = (layout.dead_reloc.iter().rev())
-            .find(|(glob, _)| bald_symbol_pattern::matches_glob(glob, name));
-        match rule {
-            Some(&(_, value)) => value as i64,
-            None => i64::from(matches!(name, b".debug_ranges" | b".debug_loc")),
-        }
+        bald_output_apply_routing::discarded::tombstone(obj, shndx, layout.dead_reloc) as i64
     } else {
         0
     };
@@ -492,6 +482,16 @@ fn apply_relocations_arch<
             if unallocated {
                 match bald_output_apply_routing::kept_twin(obj, layout, job, sym_idx) {
                     Some(twin) => value = twin,
+                    None if bald_output_apply_routing::discarded::dtp_tombstone(
+                        layout.arch,
+                        rtype,
+                        dst,
+                        off,
+                        tombstone,
+                    ) =>
+                    {
+                        continue;
+                    }
                     None => a = narrow_tombstone(layout.arch, rtype, tombstone),
                 }
             } else {

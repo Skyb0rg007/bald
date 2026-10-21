@@ -146,6 +146,10 @@ pub struct SymbolInputs<'a, 'names> {
     /// `-x`: name local symbols with auto-stripped `l` labels, as ld64 -r
     /// does, so a final link drops them but still splits atoms at them.
     pub discard_locals: bool,
+    /// `-keep_private_externs`: a private extern definition stays a global
+    /// (N_EXT | N_PEXT). Without it ld64 -r makes the symbol static, so two
+    /// partial objects may each hide a definition of the same name.
+    pub keep_private_externs: bool,
 }
 
 pub struct SymbolPlan {
@@ -163,6 +167,7 @@ pub fn build(inputs: SymbolInputs<'_, '_>) -> Result<SymbolPlan> {
         out_number,
         carve,
         discard_locals,
+        keep_private_externs,
     } = inputs;
     let globals = &merged.globals;
     let global_of = &merged.global_of;
@@ -270,7 +275,6 @@ pub fn build(inputs: SymbolInputs<'_, '_>) -> Result<SymbolPlan> {
         });
     }
 
-    let first_global = syms.len();
     let mut merged = Vec::with_capacity(globals.len());
     for g in globals.iter() {
         let strx = strtab.intern(&g.name)?;
@@ -343,16 +347,36 @@ pub fn build(inputs: SymbolInputs<'_, '_>) -> Result<SymbolPlan> {
         };
         merged.push(n);
     }
+    // Each global's output symbol index. A private extern definition turns
+    // static, a local "(was a private external)" that keeps N_PEXT, as ld64
+    // writes it; references keep naming it.
+    let mut index = vec![0usize; globals.len()];
+    if !keep_private_externs {
+        for (g, n) in merged.iter_mut().enumerate() {
+            if n.n_type & (N_EXT | N_PEXT) == N_EXT | N_PEXT
+                && matches!(n.n_type_field(), N_SECT | N_ABS)
+            {
+                n.n_type &= !N_EXT;
+                if discard_locals {
+                    n.n_strx = local_name(&globals[g].name, &mut strtab)?;
+                }
+                index[g] = syms.len();
+                syms.push(*n);
+            }
+        }
+    }
+    let first_global = syms.len();
     // Defined externals, then undefined ones, each by name, as ld64 orders
     // them for LC_DYSYMTAB.
-    let mut order: Vec<usize> = (0..globals.len()).collect();
+    let mut order: Vec<usize> = (0..globals.len()).filter(|&g| merged[g].is_ext()).collect();
     order.sort_unstable_by(|&a, &b| {
         let undefined = |g: usize| merged[g].n_type_field() == N_UNDF;
         (undefined(a), &globals[a].name).cmp(&(undefined(b), &globals[b].name))
     });
-    let mut slot = vec![0usize; globals.len()];
     for (position, &g) in order.iter().enumerate() {
-        slot[g] = position;
+        index[g] = first_global
+            .checked_add(position)
+            .context("Mach-O -r output symbol index exceeds usize")?;
         syms.push(merged[g]);
     }
     // Point each object's external symbols at the merged global entry.
@@ -366,11 +390,8 @@ pub fn build(inputs: SymbolInputs<'_, '_>) -> Result<SymbolPlan> {
                 continue;
             }
             if let Some(&gi) = global_of.get(name) {
-                let output_index = first_global
-                    .checked_add(slot[gi.index()])
-                    .context("Mach-O -r output symbol index exceeds usize")?;
                 sym_map[oi][si] = Some(
-                    OutputSymbolId::try_from_index(output_index)
+                    OutputSymbolId::try_from_index(index[gi.index()])
                         .context("Mach-O -r output symbol count exceeds u32")?,
                 );
             }
