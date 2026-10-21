@@ -843,9 +843,8 @@ pub fn add_pdb_states(state: &mut State, pdb_states: &[Vec<u8>]) {
     }
 }
 
-/// A native ordered namespace renamed into otherwise empty storage has one
-/// physical header and no generated-directory barriers to reconstruct.
-/// Mixed late directory merges need their own reservation ownership proof.
+/// Native ordered namespaces can be renamed into empty storage; mixed late
+/// directory merges still need a reservation ownership proof.
 pub fn ordered_renames(prepared: &Prepared<'_>, objects: &[CoffObject<'_>]) -> bool {
     let mut targets = std::collections::BTreeSet::new();
     for (source, merged) in prepared.merged.iter().enumerate() {
