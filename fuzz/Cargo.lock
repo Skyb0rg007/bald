@@ -626,6 +626,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-elf-code-fill"
+version = "0.1.0"
+dependencies = [
+ "bald-elf-loongarch",
+ "bald-elf-ppc32",
+ "bald-elf-ppc64",
+ "bald-elf-sparc64",
+ "bald-elf-types",
+]
+
+[[package]]
 name = "bald-elf-crel"
 version = "0.1.0"
 dependencies = [
@@ -655,6 +666,10 @@ name = "bald-elf-loongarch"
 version = "0.1.0"
 
 [[package]]
+name = "bald-elf-ppc32"
+version = "0.1.0"
+
+[[package]]
 name = "bald-elf-ppc64"
 version = "0.1.0"
 dependencies = [
@@ -668,6 +683,13 @@ version = "0.1.0"
 [[package]]
 name = "bald-elf-sh4"
 version = "0.1.0"
+
+[[package]]
+name = "bald-elf-sparc64"
+version = "0.1.0"
+dependencies = [
+ "bald-elf-sparc64-plt",
+]
 
 [[package]]
 name = "bald-elf-sparc64-plt"
@@ -911,6 +933,7 @@ version = "0.1.0"
 dependencies = [
  "bald-binary-read",
  "bald-code-rewrite",
+ "bald-elf-code-fill",
  "bald-elf-drift",
  "bald-elf-types",
  "bald-elf64-view",
