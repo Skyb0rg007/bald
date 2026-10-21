@@ -13,6 +13,7 @@ use bald_output_apply_types::RelocationLayout;
 /// The width of a DTP-relative field, a TLS variable's offset in its
 /// module's block as debug info's `DW_OP_GNU_push_tls_address` takes it, or
 /// `None` for any other relocation type.
+#[inline]
 fn dtp_relative_width(arch: Arch, rtype: u32) -> Option<usize> {
     let (word, dword) = match arch {
         Arch::X86_64 => (R_X86_64_DTPOFF32, R_X86_64_DTPOFF64),
@@ -53,11 +54,24 @@ fn dtp_relative_width(arch: Arch, rtype: u32) -> Option<usize> {
 /// which biases DTP): write the tombstone itself, as ld and lld do, rather
 /// than the tombstone less the module's TLS base. Returns whether it was
 /// written.
-#[cold]
+#[inline(always)]
 pub fn dtp_tombstone(arch: Arch, rtype: u32, dst: &mut [u8], offset: usize, value: i64) -> bool {
-    let Some(width) = dtp_relative_width(arch, rtype) else {
-        return false;
-    };
+    // Ordinary discarded relocations leave here, outside the cold writer.
+    match dtp_relative_width(arch, rtype) {
+        Some(width) => write_dtp_tombstone(arch, dst, offset, width, value),
+        None => false,
+    }
+}
+
+#[cold]
+#[inline(never)]
+fn write_dtp_tombstone(
+    arch: Arch,
+    dst: &mut [u8],
+    offset: usize,
+    width: usize,
+    value: i64,
+) -> bool {
     let Some(field) = dst.get_mut(offset..offset.saturating_add(width)) else {
         return false;
     };
