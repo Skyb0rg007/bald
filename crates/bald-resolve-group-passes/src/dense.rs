@@ -4,6 +4,7 @@ use bald_input_types::{GsymMeta, LazySym};
 use bald_resolve_lazy_table::{EntryRef, LazyTable};
 use bald_resolve_scan_order::Visit;
 use hashbrown::HashTable;
+use rayon::prelude::*;
 use rustc_hash::FxHashSet;
 use std::borrow::Cow;
 
@@ -58,14 +59,20 @@ impl<'link> DensePasses<'link> {
         }
         // The caller has already sorted the complete original event stream.
         // Removing irrelevant events here preserves every equal-visit tie.
-        result.eager = eager
-            .into_iter()
-            .filter_map(|(visit, name, kind)| {
-                result
-                    .find(name_confirm(keys, &name), &name)
-                    .map(|id| (visit, id, kind))
-            })
-            .collect();
+        let resolve = |(visit, name, kind): (Visit, Cow<'link, [u8]>, u8)| {
+            result
+                .find(name_confirm(keys, &name), &name)
+                .map(|id| (visit, id, kind))
+        };
+        // This lookup only reads the completed name table. Rayon preserves
+        // input order when collecting, including events with equal visits.
+        // Small lists keep the serial path to avoid scheduling overhead.
+        let resolved = if eager.len() >= 16_384 && rayon::current_num_threads() > 1 {
+            eager.into_par_iter().filter_map(resolve).collect()
+        } else {
+            eager.into_iter().filter_map(resolve).collect()
+        };
+        result.eager = resolved;
         result
     }
     pub(super) fn find(&self, hash: u64, name: &[u8]) -> Option<usize> {
