@@ -1,10 +1,10 @@
 //! Authenticated logical archive order with stable physical owner indices.
 #![forbid(unsafe_code)]
-mod namespace;
 use bald_cache_codec::{Cursor, write_usize};
 use bald_coff::CoffObject;
 use bald_input_cache_state::CacheRead;
 use bald_pe_incr_model::ObjectState;
+use bald_pe_incr_namespace::{self as namespace, semantic};
 use bald_pe_incr_record_types::Inputs;
 use bald_pe_incr_roots::order::Order;
 use bald_pe_incr_selection::Selected;
@@ -14,10 +14,7 @@ use bald_relink_reuse::Session;
 use bald_relink_state_map::{Tree, initial};
 use std::collections::{BTreeMap, BTreeSet};
 type Id = [u8; 16];
-const MAGIC: &[u8] = b"PEORDR07";
-fn semantic(name: &str) -> bool {
-    !matches!(name, "<auto-import>" | "<incremental>" | "<removed>")
-}
+const MAGIC: &[u8] = b"PEORDR08";
 fn indices(state: &State<'_>) -> Option<Vec<u32>> {
     state
         .objects
@@ -161,6 +158,7 @@ fn record_present(
             (7, (states.len() as u64).to_le_bytes().to_vec()),
             (8, vec![u8::from(native_order_independent)]),
             (9, vec![u8::from(shared)]),
+            (10, vec![u8::from(shared_marked)]),
         ],
     )?;
     Some(Box::new(Order { root, owners: None }))
@@ -289,6 +287,11 @@ pub fn prepare(
         }
         _ => return Err("selected definitions mode is invalid".into()),
     };
+    let counts = match tree.get(10).flatten().as_deref() {
+        Some([1]) if strong.is_none() => true,
+        Some([0]) => false,
+        _ => return Err("selected namespace witness mode is invalid".into()),
+    };
     let retired = objects
         .iter()
         .any(|(oi, _)| state.objects[*oi].name == "<removed>");
@@ -361,8 +364,14 @@ pub fn prepare(
         let scope = namespace::parse(object);
         let mut guard = [0; 16];
         if let Some(scope) = scope {
-            guard = scope.guard;
-            if previous.as_ref().is_some_and(|p| p[16..32] != scope.guard)
+            let current = if counts {
+                namespace::shared::guard(object, &scope, &state.names, *oi as u32)
+            } else {
+                Some(scope.guard)
+            };
+            guard = current.unwrap_or([0; 16]);
+            if current.is_none()
+                || previous.as_ref().is_some_and(|p| p[16..32] != guard)
                 || scope.common.iter().any(|key| {
                     strong.as_ref().map_or_else(
                         || state.names.strong(*key),

@@ -7,10 +7,10 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-pe-incr-namespace = { path = "../bald-pe-incr-namespace" }
 bald-pe-incr-names = { path = "../bald-pe-incr-names" }
 bald-cache-codec = { path = "../bald-cache-codec" }
 bald-coff = { path = "../bald-coff" }
-bald-coff-types = { path = "../bald-coff-types" }
 bald-input-cache-state = { path = "../bald-input-cache-state" }
 bald-pe-incr-model = { path = "../bald-pe-incr-model" }
 bald-pe-incr-record-types = { path = "../bald-pe-incr-record-types" }
@@ -24,6 +24,3 @@ bald-relink-state-map = { path = "../bald-relink-state-map" }
 
 [lints]
 workspace = true
-
-[dev-dependencies]
-tempfile.workspace = true

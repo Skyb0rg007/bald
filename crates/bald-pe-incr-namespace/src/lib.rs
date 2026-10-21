@@ -1,5 +1,5 @@
 //! Only order-independent, uniquely defined public namespaces may commute.
-pub(super) mod shared;
+pub mod shared;
 use bald_coff::CoffObject;
 use bald_coff_types::{
     IMAGE_SCN_LNK_COMDAT, IMAGE_SYM_ABSOLUTE, IMAGE_SYM_CLASS_EXTERNAL,
@@ -7,7 +7,12 @@ use bald_coff_types::{
 };
 use bald_pe_incr_state::state::name_key;
 use bald_relink_reuse::Key;
-pub(super) struct Namespace {
+#[inline]
+pub fn semantic(name: &str) -> bool {
+    !matches!(name, "<auto-import>" | "<incremental>" | "<removed>")
+}
+
+pub struct Namespace {
     pub strong: Vec<u128>,
     pub common: Vec<u128>,
     pub guard: [u8; 16],
@@ -51,7 +56,7 @@ fn eligible(object: &CoffObject<'_>) -> Option<()> {
     }
     Some(())
 }
-pub(super) fn parse(object: &CoffObject<'_>) -> Option<Namespace> {
+pub fn parse(object: &CoffObject<'_>) -> Option<Namespace> {
     eligible(object)?;
     let mut strong = Vec::new();
     let mut common = Vec::new();
@@ -105,7 +110,7 @@ fn finish(object: &CoffObject<'_>, strong: Vec<u128>, common: Vec<u128>) -> Name
 
 /// Selection consumes external declarations in symbol order, but not their
 /// numeric values or COMMON sizes. ALIGNCOMM changes coalesced storage only.
-pub(super) fn dependencies(object: &CoffObject<'_>) -> [u8; 16] {
+pub fn dependencies(object: &CoffObject<'_>) -> [u8; 16] {
     let mut key = Key::with_capacity(64 + object.symbols.len().min(1024) * 32);
     key.bytes(b"pe-selection-dependencies-v2");
     key.word(object.header.machine as u64);
@@ -176,7 +181,7 @@ pub(super) fn dependencies(object: &CoffObject<'_>) -> [u8; 16] {
 /// graph need no frontend replay when input order has no other observable
 /// effects. Ordered data, TLS, directives and call-graph layout stay outside
 /// this proof; their selection must still be recomputed.
-pub(super) fn native_order_independent(object: &CoffObject<'_>) -> bool {
+pub fn native_order_independent(object: &CoffObject<'_>) -> bool {
     if object.name != "<command line>"
         && object
             .directives()

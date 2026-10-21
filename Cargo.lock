@@ -8532,6 +8532,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-pe-incr-namespace"
+version = "0.1.0"
+dependencies = [
+ "bald-coff",
+ "bald-coff-types",
+ "bald-pe-incr-model",
+ "bald-pe-incr-names",
+ "bald-pe-incr-state",
+ "bald-pe-write-plan",
+ "bald-relink-reuse",
+ "tempfile",
+]
+
+[[package]]
 name = "bald-pe-incr-narrow"
 version = "0.1.0"
 dependencies = [
@@ -8895,10 +8909,10 @@ version = "0.1.0"
 dependencies = [
  "bald-cache-codec",
  "bald-coff",
- "bald-coff-types",
  "bald-input-cache-state",
  "bald-pe-incr-model",
  "bald-pe-incr-names",
+ "bald-pe-incr-namespace",
  "bald-pe-incr-record-types",
  "bald-pe-incr-roots",
  "bald-pe-incr-selection",
@@ -8907,7 +8921,6 @@ dependencies = [
  "bald-pe-write-plan",
  "bald-relink-reuse",
  "bald-relink-state-map",
- "tempfile",
 ]
 
 [[package]]

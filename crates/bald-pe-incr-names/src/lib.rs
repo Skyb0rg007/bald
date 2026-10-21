@@ -145,6 +145,11 @@ impl<'a> Names<'a> {
         self.search(wanted)
             .is_ok_and(|at| self.bytes()[at * 32 + 16] & 4 != 0)
     }
+    /// Test one dirty namespace key against its exact immutable cold owner.
+    pub fn owns_strong(&self, wanted: u128, owner: u32) -> bool {
+        self.search(wanted)
+            .is_ok_and(|at| self.owner(at) == Some(owner) && self.bytes()[at * 32 + 16] & 4 != 0)
+    }
     /// Mark real definitions from owners whose complete raw strong namespace
     /// has independently been proved to equal their owner-tagged Names rows.
     /// Borrowed rows are never changed; callers must use their generic proof.

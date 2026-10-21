@@ -232,7 +232,7 @@ fn packed_dependencies_distinguish_definition_kinds_and_every_type_bit() {
 }
 
 #[test]
-fn shared_names_exhaust_raw_definitions_before_reusing_their_sorted_keys() {
+fn shared_names_exhaust_raw_definitions_before_borrowing_their_owner_witness() {
     use bald_pe_incr_model::Resolved;
     use bald_pe_incr_names::{Entry, Names};
     let Some(bytes) = object(&format!("{BASE}.globl second\nsecond:.long 2\n")) else {
@@ -249,14 +249,77 @@ fn shared_names_exhaust_raw_definitions_before_reusing_their_sorted_keys() {
     };
     let actual = super::shared::scopes(&objects, &make(0, 0)).unwrap();
     let actual = actual[0].as_ref().unwrap();
-    assert_eq!(actual.strong, expected.strong);
+    assert!(actual.strong.is_empty());
     assert_eq!(actual.common, expected.common);
-    assert_eq!(actual.guard, expected.guard);
+    let mut names = make(0, 0);
+    assert!(names.mark_owners_strong(|owner| owner == 0));
+    assert_eq!(
+        super::shared::guard(&objects[0], &expected, &names, 0),
+        Some(actual.guard)
+    );
+    assert_eq!(
+        super::shared::guard(&objects[0], &expected, &names, 1),
+        None
+    );
+    let other = object(&format!("{BASE}.globl third\nthird:.long 3\n")).unwrap();
+    let other = CoffObject::parse("one", &other).unwrap();
+    let other_scope = parse(&other).unwrap();
+    assert_eq!(other_scope.strong.len(), expected.strong.len());
+    assert_eq!(super::shared::guard(&other, &other_scope, &names, 0), None);
+    let fewer = object(BASE).unwrap();
+    let fewer = CoffObject::parse("one", &fewer).unwrap();
+    assert_ne!(
+        super::shared::guard(&fewer, &parse(&fewer).unwrap(), &names, 0),
+        Some(actual.guard)
+    );
+    let common = object(&format!(
+        "{BASE}.globl second\nsecond:.long 2\n.comm common,16,2\n"
+    ))
+    .unwrap();
+    let common = CoffObject::parse("one", &common).unwrap();
+    let common_scope = parse(&common).unwrap();
+    assert_eq!(
+        super::shared::guard(&common, &common_scope, &names, 0),
+        Some(actual.guard)
+    );
+    assert!(!names.strong(common_scope.common[0]));
     assert!(super::shared::scopes(&objects, &make(1, 0)).is_none());
     assert!(super::shared::scopes(&objects, &make(0, 1)).is_none());
     for suffix in [".comm c,16,2\n", ".weak w\n", ".globl abs\nabs=7\n"] {
         let bytes = object(&format!("{BASE}{suffix}")).unwrap();
         let objects = [CoffObject::parse("one", &bytes).unwrap()];
         assert!(super::shared::scopes(&objects, &make(0, 0)).is_none());
+    }
+}
+
+#[test]
+fn shared_command_line_witness_keeps_complete_policy_and_body_bytes() {
+    use bald_pe_incr_model::Resolved;
+    use bald_pe_incr_names::{Entry, Names};
+    let mut guards = Vec::new();
+    for source in [
+        format!("{BASE}.section .drectve,\"yn\"\n.ascii \" /ALIGNCOMM:x,2\"\n"),
+        format!("{BASE}.section .drectve,\"yn\"\n.ascii \" /ALIGNCOMM:x,3\"\n"),
+        ".data\n.globl anchor\nanchor:.long 2\n".to_owned(),
+    ] {
+        let Some(bytes) = object(&source) else {
+            return;
+        };
+        let objects = [CoffObject::parse("<command line>", &bytes).unwrap()];
+        let scope = parse(&objects[0]).unwrap();
+        let mut names = Names::record(scope.strong.iter().map(|key| Entry {
+            key: *key,
+            resolved: Resolved::Defined { rva: 1, out: 0 },
+            owner: Some(0),
+        }));
+        let shared = super::shared::scopes(&objects, &names).unwrap();
+        assert!(names.mark_owners_strong(|_| true));
+        let guard = shared[0].as_ref().unwrap().guard;
+        assert_eq!(
+            super::shared::guard(&objects[0], &scope, &names, 0),
+            Some(guard)
+        );
+        assert!(!guards.contains(&guard));
+        guards.push(guard);
     }
 }
