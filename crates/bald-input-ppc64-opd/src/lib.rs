@@ -497,7 +497,9 @@ pub fn needs_toc_normalization(data: &[u8]) -> bool {
             let at = header.sh_offset as usize;
             if let Some(bytes) = data.get(at..at.saturating_add(header.sh_size as usize))
                 && bytes
-                    .chunks_exact(size_of::<Rela>())
+                    .as_chunks::<{ size_of::<Rela>() }>()
+                    .0
+                    .iter()
                     .any(|bytes| bytemuck::pod_read_unaligned::<Rela>(bytes).rtype() == R_PPC64_TOC)
             {
                 return true;
