@@ -90,7 +90,7 @@ impl MapWalk {
             let archive = order.archive_start(next - 1);
             for member in (next..order.inputs()).take_while(|&i| order.archive_start(i) == archive)
             {
-                self.inspect(members, member);
+                self.inspect(lazy, members, member);
             }
         }
         if self.at.is_some_and(|(old, _, _)| old != visit) {
@@ -111,13 +111,17 @@ impl MapWalk {
             order.archive_start(target)
         };
         for member in start..=target {
-            self.inspect(members, member);
+            self.inspect(lazy, members, member);
         }
         self.at = Some((visit, sweep, target + 1));
     }
 
-    fn inspect<'a, 'link: 'a, 'table: 'a, M>(&mut self, members: &M, member: usize)
-    where
+    fn inspect<'a, 'link: 'a, 'table: 'a, M>(
+        &mut self,
+        lazy: &LazyTable,
+        members: &M,
+        member: usize,
+    ) where
         M: Fn(usize) -> Option<MemberSymbols<'a, 'link, 'table>>,
     {
         if let Some((symbols, _, entries)) = members(member) {
@@ -130,7 +134,7 @@ impl MapWalk {
                         .commons
                         .as_ref()
                         .is_none_or(|names| names.contains(&entry.key()))
-                    && matches!(entry.state_and_members().0, WEAK_DEF | REAL_DEF)
+                    && matches!(entry.definition_state(lazy), WEAK_DEF | REAL_DEF)
                 {
                     self.skipped.insert((entry.key(), member));
                 }

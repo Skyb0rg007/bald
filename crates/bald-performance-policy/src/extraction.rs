@@ -8,6 +8,7 @@ pub struct ExtractionPolicy {
     parsed_spawn_min_member_bytes: usize,
     eager_resolution_min_symbols: usize,
     parallel_seed_min_entries: usize,
+    parallel_dso_seed_min_names: usize,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -30,6 +31,7 @@ pub const PRODUCTION: ExtractionPolicy = ExtractionPolicy {
     // The per-file parallel seed merge builds and concatenates per-file
     // vectors; below this many seeds the single serial pass is less work.
     parallel_seed_min_entries: 1 << 16,
+    parallel_dso_seed_min_names: 1 << 14,
 };
 
 impl ExtractionPolicy {
@@ -112,6 +114,11 @@ impl ExtractionPolicy {
     }
 
     #[inline]
+    pub fn parallel_dso_seeds(self, names: usize, workers: usize) -> bool {
+        workers > 1 && names >= self.parallel_dso_seed_min_names
+    }
+
+    #[inline]
     pub fn parallel_seed_merge(self, seeds: usize) -> bool {
         seeds >= self.parallel_seed_min_entries
     }
@@ -141,6 +148,9 @@ mod tests {
 
     #[test]
     fn extraction_routes_preserve_boundaries() {
+        assert!(!PRODUCTION.parallel_dso_seeds(16_383, 16));
+        assert!(!PRODUCTION.parallel_dso_seeds(16_384, 1));
+        assert!(PRODUCTION.parallel_dso_seeds(16_384, 16));
         assert_eq!(PRODUCTION.lazy_shards((1 << 14) - 1, 8), 1);
         assert_eq!(PRODUCTION.lazy_shards(1 << 14, 8), 8);
         assert!(!PRODUCTION.direct_raw_members(8_191, false));

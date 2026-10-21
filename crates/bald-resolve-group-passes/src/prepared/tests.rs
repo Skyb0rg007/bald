@@ -38,6 +38,8 @@ fn prepared_references_and_definitions_preserve_group_pass_decisions() {
     let other = [LazySym::StrongDef(b"d"), LazySym::StrongUndef(b"c")];
     let files = [Member("one(a)", &symbols), Member("two(b)", &other)];
     let order = ScanOrder::new(&files);
+    let lazy =
+        bald_resolve_lazy_table::build_lazy_table(context.keys(), &files, &[(&[], 0), (&[], 0)]);
     for root in [None, Some("a"), Some("b")] {
         for length in 0..=symbols.len() {
             let roots: Vec<_> = root.into_iter().map(str::to_owned).collect();
@@ -65,8 +67,8 @@ fn prepared_references_and_definitions_preserve_group_pass_decisions() {
                 assert_eq!(original.allows(visit), dense.allows(visit));
                 let syms = files[member].1;
                 let entries = vec![None; length.min(syms.len())];
-                original.extracted(visit, syms, &entries);
-                dense.extracted_member(member, visit, syms, &[], &entries);
+                original.extracted(&lazy, visit, syms, &entries);
+                dense.extracted_member(&lazy, member, visit, syms, &[], &entries);
             }
         }
     }
