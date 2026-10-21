@@ -103,7 +103,7 @@ pub fn check<'link>(
         needed,
         resolution,
     } = checks;
-    report_requested_symbol_uses(files, post_layout.symbol_uses);
+    report_requested_symbol_uses(files, dsos, post_layout.symbol_uses);
     print_memory_usage(layout.script_regions, post_layout.print_memory_usage);
     check_exec_stack(
         files,
@@ -161,10 +161,21 @@ pub fn check<'link>(
     )
 }
 
-fn report_requested_symbol_uses(files: &[FileRef<'_>], options: SymbolUseOptions<'_>) {
+fn report_requested_symbol_uses(
+    files: &[FileRef<'_>],
+    dsos: &[SharedObject<'_>],
+    options: SymbolUseOptions<'_>,
+) {
     // -y/--trace-symbol and --cref share one input-symbol walk.
     if !options.trace.is_empty() || options.cross_reference {
         report_symbol_uses(files, options.trace, options.cross_reference);
+        for dso in dsos {
+            for name in options.trace {
+                if dso.defs.contains_key(name.as_bytes()) {
+                    eprintln!("bald: {}: definition of {name}", dso.name);
+                }
+            }
+        }
     }
 }
 

@@ -220,7 +220,7 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         // nothing, so GNU ld writes the same object.
         "-r" | "--relocatable" | "-i" | "-Ur" => state.common.relocatable = true,
         "--allow-multiple-definition" | "-z,muldefs" => state.elf_link.z.allow_multiple_def = true,
-        "--defsym" => push_defsym(state.elf_dynamic, next(arg)?)?,
+        "--defsym" => push_defsym(state.elf_dynamic, next(arg)?, state.common.lld)?,
         "-plugin" => state.elf_link.plugin = Some(next("-plugin")?.to_string()),
         "--sysroot" => state.elf_link.sysroot = Some(PathBuf::from(next(arg)?)),
         "-dynamic-linker" | "--dynamic-linker" => {

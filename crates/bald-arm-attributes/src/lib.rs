@@ -311,6 +311,12 @@ pub fn cpu_arch(merged: &[u8], big: bool) -> u64 {
     parse(merged, big, &mut BTreeMap::new()).map_or(0, |parsed| int(&parsed, TAG_CPU_ARCH))
 }
 
+/// Header float-ABI bits cannot constrain an LLD input that declares no
+/// VFP argument convention (assembly commonly leaves this tag absent).
+pub fn has_vfp_args(data: &[u8], big: bool) -> Result<bool> {
+    Ok(parse(data, big, &mut BTreeMap::new())?.contains_key(&TAG_ABI_VFP_ARGS))
+}
+
 /// Whether the merged attributes describe ARMv7-A (Tag_CPU_arch v7 with the
 /// A profile or none), for which GNU ld fixes the Cortex-A8 erratum unasked.
 pub fn is_v7a(merged: &[u8], big: bool) -> bool {

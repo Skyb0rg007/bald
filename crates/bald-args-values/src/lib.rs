@@ -692,7 +692,7 @@ pub enum DefsymRhs {
     Expr(String),
 }
 
-pub fn parse_defsym(s: &str) -> Result<(String, DefsymRhs)> {
+pub fn parse_defsym(s: &str, lld: bool) -> Result<(String, DefsymRhs)> {
     let (name, val) = s
         .split_once('=')
         .ok_or_else(|| anyhow::anyhow!("--defsym expects name=value, got `{s}`"))?;
@@ -707,12 +707,15 @@ pub fn parse_defsym(s: &str) -> Result<(String, DefsymRhs)> {
         .bytes()
         .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'$'));
     let digits = val.strip_prefix('+').unwrap_or(val);
-    let number =
-        if digits.len() > 1 && digits.starts_with('0') && !digits[1..].starts_with(['x', 'X']) {
-            u64::from_str_radix(&digits[1..], 8)
-        } else {
-            parse_u64(val)
-        };
+    let number = if !lld
+        && digits.len() > 1
+        && digits.starts_with('0')
+        && !digits[1..].starts_with(['x', 'X'])
+    {
+        u64::from_str_radix(&digits[1..], 8)
+    } else {
+        parse_u64(val)
+    };
     let rhs = match number {
         Ok(n) => DefsymRhs::Abs(n),
         // `SIZEOF_HEADERS` is a keyword even standing alone, as in GNU ld.
@@ -729,9 +732,13 @@ pub fn parse_defsym(s: &str) -> Result<(String, DefsymRhs)> {
 }
 
 /// Record one `--defsym` on the state its kind of value belongs to.
-pub fn push_defsym(state: &mut bald_args_state::ElfDynamicState, text: &str) -> Result<()> {
+pub fn push_defsym(
+    state: &mut bald_args_state::ElfDynamicState,
+    text: &str,
+    lld: bool,
+) -> Result<()> {
     use bald_args_state::DefsymKind;
-    match parse_defsym(text)? {
+    match parse_defsym(text, lld)? {
         (n, DefsymRhs::Abs(v)) => {
             record_defsym(state, DefsymKind::Absolute, state.defsyms.len());
             state.defsyms.push((n, v));

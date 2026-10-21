@@ -299,14 +299,13 @@ pub fn image(input: Image<'_, '_>) -> Result<Linked> {
         let (global, value) = if let Some(&global) = dynamic_got.get(&r) {
             (Some(global), 0)
         } else if symbol.kind == 0 {
-            (
-                Some(1),
-                if patcher.is_stub(values[&r]) {
-                    0
-                } else {
-                    table_ids[&values[&r]]
-                },
-            )
+            // A missing weak function's null address is absolute, even with
+            // a nonzero loader table base.
+            if patcher.is_stub(values[&r]) {
+                (None, 0)
+            } else {
+                (Some(1), table_ids[&values[&r]])
+            }
         } else {
             // Undefined data not imported (hidden weak) is at address zero,
             // not relative to __memory_base.

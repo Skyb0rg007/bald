@@ -2448,14 +2448,21 @@ dependencies = [
  "bald-llvm-lto",
  "bald-pool",
  "bald-relink-reuse",
+ "bald-wasm-archive-plan-codec",
  "bald-wasm-archive-resolve",
  "bald-wasm-binary",
  "bald-wasm-definition-cache",
  "bald-wasm-definitions",
- "bald-wasm-lto",
  "bald-wasm-object",
  "bald-wasm-parse",
  "bald-wasm-reports",
+]
+
+[[package]]
+name = "bald-wasm-archive-plan-codec"
+version = "1.0.0"
+dependencies = [
+ "bald-wasm-lto",
  "bald-wasm-variants",
  "serde",
  "serde_json",

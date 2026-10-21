@@ -60,6 +60,30 @@ fn named_tombstone(raw: &[u8], dead_reloc: &[(String, u64)]) -> u64 {
         )
 }
 
+/// ICF aliases keep their runtime address but LLD clears their debug ranges.
+/// Global relocations can name a definition in another input file.
+pub fn folded_target(
+    obj: &ObjectFile<'_>,
+    layout: &RelocationLayout<'_, '_>,
+    resolution: &bald_resolve_types::Resolution<'_>,
+    job: &Job,
+    symbol: usize,
+) -> bool {
+    let section = if symbol < obj.first_global {
+        obj.sym_real_section(symbol)
+            .map(|s| bald_input_types::InputSectionId::new(job.section.file(), s))
+    } else {
+        let id = resolution.file_globals[job.section.file().index()][symbol - obj.first_global];
+        match resolution.globals[id.index()].def {
+            bald_resolve_types::Definition::Section(r) => layout.files[r.file.index()]
+                .sym_real_section(r.sym.index())
+                .map(|s| bald_input_types::InputSectionId::new(r.file, s)),
+            _ => None,
+        }
+    };
+    section.is_some_and(|section| layout.icf_folded.contains(&section))
+}
+
 #[cfg(test)]
 mod tests {
     use super::named_tombstone;

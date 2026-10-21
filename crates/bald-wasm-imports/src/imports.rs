@@ -171,9 +171,7 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
             )
         })
     };
-    // As in wasm-ld, one strong reference in any input makes a missing
-    // symbol strong, even when garbage collection drops the code that makes
-    // it. Built on first use: most links have no weak reference to ask about.
+    // Cache lazily: a strong reference wins even in collected code, as in wasm-ld.
     let strong_names = std::cell::OnceCell::new();
     let weak = |s: &Symbol| {
         s.weak()
@@ -482,8 +480,7 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
                 }
             }
             (1, name) if linker_names.contains(name) => {}
-            // Like wasm-ld, a dynamic link leaves weak undefined data for the
-            // loader to supply rather than fixing its address at zero, unless hidden.
+            // Dynamic weak data stays loader-supplied unless hidden.
             (1, _)
                 if (weak(s) && (!dynamic || (s.flags & 4 != 0 && shared.is_none())))
                     || (!dynamic
@@ -523,7 +520,7 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
             // from. PIC links import ignored functions instead of stubbing
             // them, so the dynamic loader can still supply them.
             (0, _)
-                if (weak(s) && !opts.pic())
+                if (weak(s) && (!opts.pic() || (s.flags & 4 != 0 && shared.is_none())))
                     || (((opts.ignore_undefined && !dynamic) || warn_unresolved)
                         && !opts.allow_undefined
                         && !opts.allowed_undefined.contains(s.name)
@@ -531,6 +528,9 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
                         && s.flags & 0x40 == 0) =>
             {
                 warn(s, *r);
+                if dynamic && s.flags & 4 != 0 {
+                    hidden_undefined.insert(*r);
+                }
                 let ty = type_maps[r.0][o.imports[s.index as usize].ty as usize];
                 weak_functions.push((*r, ty, weak(s)));
             }

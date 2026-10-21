@@ -1472,6 +1472,7 @@ dependencies = [
  "anyhow",
  "bald-aarch64-errata-types",
  "bald-args-elf",
+ "bald-arm-attributes",
  "bald-call-graph-types",
  "bald-dynamic",
  "bald-elf-arm",
@@ -1947,6 +1948,7 @@ dependencies = [
 name = "bald-gc-start-stop"
 version = "1.0.0"
 dependencies = [
+ "bald-args-elf",
  "bald-elf-types",
  "bald-gc-edges",
  "bald-gc-pre",
@@ -1955,6 +1957,7 @@ dependencies = [
  "bald-rayon",
  "bald-resolve-types",
  "bald-version-script",
+ "rustc-hash",
 ]
 
 [[package]]
@@ -6545,6 +6548,7 @@ dependencies = [
  "bald-elf-abi",
  "bald-elf-sparc64-plt",
  "bald-elf-types",
+ "bald-folded-sections",
  "bald-input-types",
  "bald-layout-merge-types",
  "bald-layout-placement",
@@ -10306,7 +10310,6 @@ dependencies = [
  "bald-input-name",
  "bald-input-storage",
  "bald-input-types",
- "bald-parallel-write",
  "bald-performance-policy",
  "bald-pool-topology",
  "bald-rayon",
@@ -10317,6 +10320,7 @@ dependencies = [
  "bald-resolve-extract-queue",
  "bald-resolve-extract-seeds",
  "bald-resolve-extract-types",
+ "bald-resolve-extract-worklist",
  "bald-resolve-lazy-table",
  "bald-resolve-queries",
  "bald-resolve-scan-order",
@@ -10437,6 +10441,25 @@ dependencies = [
  "bald-pool-topology",
  "bald-rayon",
  "bald-resolve-scan-order",
+]
+
+[[package]]
+name = "bald-resolve-extract-worklist"
+version = "1.0.0"
+dependencies = [
+ "bald-input-name",
+ "bald-input-storage",
+ "bald-input-types",
+ "bald-parallel-write",
+ "bald-performance-policy",
+ "bald-rayon",
+ "bald-resolve-extract-chosen",
+ "bald-resolve-extract-drain",
+ "bald-resolve-extract-queue",
+ "bald-resolve-extract-seeds",
+ "bald-resolve-extract-types",
+ "bald-resolve-lazy-table",
+ "bald-resolve-types",
 ]
 
 [[package]]
@@ -11233,14 +11256,21 @@ dependencies = [
  "bald-llvm-lto",
  "bald-pool",
  "bald-relink-reuse",
+ "bald-wasm-archive-plan-codec",
  "bald-wasm-archive-resolve",
  "bald-wasm-binary",
  "bald-wasm-definition-cache",
  "bald-wasm-definitions",
- "bald-wasm-lto",
  "bald-wasm-object",
  "bald-wasm-parse",
  "bald-wasm-reports",
+]
+
+[[package]]
+name = "bald-wasm-archive-plan-codec"
+version = "1.0.0"
+dependencies = [
+ "bald-wasm-lto",
  "bald-wasm-variants",
  "serde",
  "serde_json",

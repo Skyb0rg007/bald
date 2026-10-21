@@ -248,6 +248,7 @@ impl<'a> UnappliedPlaces<'a> {
 /// on the much larger final `Layout` phase bag.
 #[derive(Clone, Copy)]
 pub struct RelocationLayout<'a, 'link> {
+    pub icf_folded: &'a bald_folded_sections::FoldedSections,
     pub arch: Arch,
     pub outsecs: &'a [OutputSection],
     pub placements: &'a [&'link mut [Placement]],
@@ -307,6 +308,7 @@ impl<'a, 'link> RelocationLayout<'a, 'link> {
             arch: layout.target.arch,
             outsecs: &layout.sections.outsecs,
             placements: &layout.sections.placements,
+            icf_folded: &layout.sections.icf_folded,
             debug_twins: &layout.sections.debug_twins,
             merge: &layout.sections.merge,
             values: &layout.symbols.values,
