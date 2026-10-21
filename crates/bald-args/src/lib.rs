@@ -1,7 +1,5 @@
 //! Command-line argument parsing.
-//! We accept the subset of GNU ld's interface that Bald implements or whose
-//! requested behavior is already an invariant. Output- or diagnostic-changing
-//! options are rejected explicitly instead of being silently consumed.
+//! Accept implemented GNU ld options and invariants; reject unsupported behavior.
 
 use bald_args_pe_options::slash;
 
@@ -58,8 +56,7 @@ fn parse_with_diagnostics_inner<'arg, I: Iterator<Item = &'arg str>>(
     argv: I,
     program: Option<&std::ffi::OsStr>,
 ) -> Result<ParseOutcome<'arg>> {
-    // `--chroot` applies to every file the parser reads, however late it
-    // appears on the command line.
+    // `--chroot` applies to every parser read, wherever the option appears.
     let argv: Vec<&'arg str> = argv.collect();
     let chroot = bald_chroot::prescan(argv.iter().copied());
     let pe_gnu = bald_args_pe_gnu::emulation(program, &argv);

@@ -1,5 +1,4 @@
-//! The fused-relocation half of output writing: apply_relocations runs
-//! inside each parallel copy job.
+//! Fused relocation application, run inside each parallel copy job.
 
 mod arch;
 
@@ -18,8 +17,7 @@ use bald_veneer_routes::calls::{Backend, Visitor};
 
 use bald_output_apply_merge::{self as merge, MergeState};
 
-/// Build the "relocation R against `sym` <what>" error. Out of line and cold
-/// so the hot loop assembles the arguments only when a relocation fails.
+/// Build relocation errors out of line, only when the hot loop fails.
 #[cold]
 #[inline(never)]
 pub(crate) fn reloc_err(obj: &ObjectFile, rtype: u32, sym_idx: usize, what: &str) -> anyhow::Error {
@@ -36,10 +34,8 @@ pub(crate) fn reloc_err(obj: &ObjectFile, rtype: u32, sym_idx: usize, what: &str
     )
 }
 
-/// `src` is the section's pristine input bytes (the caller already has them
-/// for the copy, so fetching again here would double the `section_bytes`
-/// calls). Relaxation decisions must look at these, not output bytes that
-/// other relocations may have touched.
+/// `src` is the caller's pristine input slice: relaxation reads it rather than
+/// output other relocations touched, without repeating `section_bytes` calls.
 pub fn apply_relocations<'link>(
     job: &Job,
     dst: &mut [u8],
@@ -377,7 +373,6 @@ fn apply_relocations_arch<
     let section_deletions = layout.deletions.section(job.section);
     let jump_flip = layout.x86_jump_flips.get(&job.section);
     let arm_debug = ARM && obj.sections[shndx].sh_flags & bald_elf_types::SHF_ALLOC == 0;
-    // ld clears a non-allocated section's references to discarded sections.
     let unallocated = obj.sections[shndx].sh_flags & bald_elf_types::SHF_ALLOC == 0;
     let tombstone = if unallocated {
         bald_output_apply_routing::discarded::tombstone(obj, shndx, layout.dead_reloc) as i64
@@ -385,6 +380,13 @@ fn apply_relocations_arch<
         0
     };
     let tls_offsets = unallocated && layout.lld;
+    let folded_debug = unallocated
+        && layout.lld
+        && !layout.icf_folded.is_empty()
+        && !matches!(
+            obj.section_name(&obj.sections[shndx]),
+            b".debug_line" | b".zdebug_line"
+        );
     let mut i = 0;
     let mut aarch64_plt = (usize::MAX, None);
     // Keep the symbol bounds check: parsing does not validate indices for
@@ -433,20 +435,16 @@ fn apply_relocations_arch<
             continue;
         }
         let sym_idx = bald_input_types::SymbolId::from_u32(rela.sym()).index();
-        // Guard against `values.len()` (== `obj.symbols.len()` by construction).
-        // `symbol_flags` was resliced to the same length above, so this one check
-        // also dominates both indexed loads below.
+        // The shared symbol-count bound guards both values and symbol_flags.
         if sym_idx >= values.len() {
             bail!(
                 "{}: relocation references bad symbol index {sym_idx}",
                 obj.name
             );
         }
-        // On debug-heavy links most relocations name a merge-section symbol,
-        // whose ordinary precomputed value is unused: S+A must be replaced by
-        // a fragment-map lookup. Select that load order once per job. Ordinary
-        // links retain the value-first loop; the large-fragment loop avoids a
-        // value load and its deferred-value check on the merge-majority path.
+        // Choose the load order per job. Debug-heavy merge references use a
+        // fragment lookup instead of an ordinary value and deferred-value check;
+        // other links keep the value-first loop.
         let (mut value, is_merge) =
             // SAFETY: the shared symbol-index guard above bounds all three tables.
             unsafe { merge::symbol_value::<MERGE_FIRST>(obj, values, symbol_flags, sym_idx)? };
@@ -476,6 +474,15 @@ fn apply_relocations_arch<
                 a,
                 if branch { 4 } else { 0 },
             );
+        }
+        if folded_debug
+            && !is_merge
+            && bald_output_apply_routing::discarded::folded_target(
+                obj, layout, resolution, job, sym_idx,
+            )
+        {
+            value = 0;
+            a = narrow_tombstone(layout.arch, rtype, tombstone);
         }
         if value == 0
             && !is_merge

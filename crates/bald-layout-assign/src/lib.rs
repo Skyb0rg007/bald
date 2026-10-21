@@ -230,8 +230,20 @@ pub fn assign_addresses<'link>(
     let folded =
         (prep.emit_symtab && !options.emit_relocs && !icf_folded.is_empty()).then_some(&icf_folded);
     // Records are dropped as each global resolves (see `defined_in_folded`).
-    let keep_record = |global: &bald_resolve_types::Global<'link>| {
-        folded.is_none_or(|folded| !defined_in_folded(files, global, folded))
+    let aliases: FxHashSet<usize> = if folded.is_some() {
+        resolution
+            .defsym_aliases
+            .iter()
+            .map(|id| id.index())
+            .collect()
+    } else {
+        FxHashSet::default()
+    };
+    let keep_record = |index, global: &bald_resolve_types::Global<'link>| {
+        folded.is_none_or(|folded| {
+            !defined_in_folded(files, global, folded)
+                || (!aliases.is_empty() && aliases.contains(&index))
+        })
     };
     let mut global_records = if prep.emit_symtab {
         if fast_regular_globals {
@@ -244,7 +256,7 @@ pub fn assign_addresses<'link>(
                     } else {
                         resolve_context.resolve_fast::<false>(index, global)
                     }?;
-                    Ok(record.filter(|_| keep_record(global)))
+                    Ok(record.filter(|_| keep_record(index, global)))
                 },
                 |global, stage| resolve_context.prefetch(global, stage),
             )?)
@@ -254,7 +266,7 @@ pub fn assign_addresses<'link>(
                 symbols_per_task,
                 |index, global| {
                     let record = resolve_context.resolve_general(index, global)?;
-                    Ok(record.filter(|_| keep_record(global)))
+                    Ok(record.filter(|_| keep_record(index, global)))
                 },
                 |global, stage| resolve_context.prefetch(global, stage),
             )?)

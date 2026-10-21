@@ -114,7 +114,9 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         }
         s if s.starts_with("-init=") => state.common.init = Some(s["-init=".len()..].to_string()),
         s if s.starts_with("-fini=") => state.elf_link.fini = Some(s["-fini=".len()..].to_string()),
-        s if s.starts_with("--defsym=") => push_defsym(state.elf_dynamic, &s["--defsym=".len()..])?,
+        s if s.starts_with("--defsym=") => {
+            push_defsym(state.elf_dynamic, &s["--defsym=".len()..], state.common.lld)?
+        }
         // --compress-debug-sections[=zlib|zstd|none]. A bare flag means zlib,
         // and zlib-gabi is GNU ld's name for the same SHF_COMPRESSED format.
         // Refuse unsupported algorithms instead of silently changing the

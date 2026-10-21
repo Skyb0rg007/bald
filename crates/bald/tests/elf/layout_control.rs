@@ -473,7 +473,8 @@ fn keep_text_section_prefix_keeps_hot_and_cold_code_apart() {
     runs_hello(&exe);
     assert_eq!(
         names(&exe),
-        [".text", ".text.hot", ".text.split", ".text.unlikely"]
+        // Equal-rank orphans retain their first input occurrence.
+        [".text", ".text.hot", ".text.unlikely", ".text.split"]
     );
     let exe = link_via_gcc(
         &t,

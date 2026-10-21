@@ -367,6 +367,16 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
         .filter(|file| file.e_machine == arch.e_machine())
         .map(|file| file.e_flags);
     let dso_flags = dsos.iter().map(|dso| dso.e_flags);
+    if relocatable
+        && args.elf.layout.gc_sections
+        && !args.elf.linking.ld_lld
+        && !args.common.entry_explicit
+        && !args.common.entry_from_script
+        && args.elf.dynamic.undefined.is_empty()
+        && !args.elf.linking.gc_keep_exported
+    {
+        anyhow::bail!("--gc-sections with -r requires a root specified by -e or -u");
+    }
     let e_flags = if arch.is_riscv() {
         // GNU ld's --no-warn-mismatch leaves out of the merge each input
         // whose float ABI or RVE bit disagrees with the first's (ld.lld
@@ -385,11 +395,34 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
     } else if arch.is_arm() {
         // EABI version and float ABI must agree; a DSO's float ABI binds
         // the calls made into it as much as an object's does.
+        let arm_flags = files
+            .iter()
+            .filter(|file| file.e_machine == arch.e_machine())
+            .map(|file| -> Result<_> {
+                if !args.elf.linking.ld_lld {
+                    return Ok((file.name, file.e_flags));
+                }
+                let attrs = file
+                    .attributes_section
+                    .map(|index| file.section_bytes(index.get() as usize))
+                    .transpose()?;
+                let has_vfp = attrs
+                    .map(|data| bald_arm_attributes::has_vfp_args(data, arch.big_endian()))
+                    .transpose()?
+                    .unwrap_or(false);
+                let flags = if !has_vfp {
+                    file.e_flags
+                        & !(bald_elf_arm::EF_ARM_ABI_FLOAT_HARD
+                            | bald_elf_arm::EF_ARM_ABI_FLOAT_SOFT)
+                } else {
+                    file.e_flags
+                };
+                Ok((file.name, flags))
+            })
+            .collect::<Result<Vec<_>>>()?;
         let flags = bald_elf_arm::merge_eflags(
-            files
-                .iter()
-                .filter(|file| file.e_machine == arch.e_machine())
-                .map(|file| (file.name, file.e_flags))
+            arm_flags
+                .into_iter()
                 .chain(dsos.iter().map(|dso| (&*dso.name, dso.e_flags))),
             arch.big_endian(),
         )?;
@@ -533,7 +566,7 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
         discard_locals: args.common.discard_locals,
         temporaries: args.common.temporaries,
         unique_locals: args.elf.linking.z_flags.unique_locals,
-        gc_sections: args.elf.layout.gc_sections && !args.elf.output_kind.is_relocatable(),
+        gc_sections: args.elf.layout.gc_sections,
         unique_orphans: args.elf.optimization.unique_orphans,
         emit_relocs: args.elf.optimization.emit_relocs,
         eh_frame_hdr: args.elf.layout.eh_frame_hdr,

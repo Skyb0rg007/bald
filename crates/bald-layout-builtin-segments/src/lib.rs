@@ -409,7 +409,9 @@ pub fn headers_apart(
     let Some((addr, index)) = named_low_segment(&placed, &detached, base)
         .or_else(|| Some((placed.first().copied().flatten()?, 0)))
     else {
-        return false;
+        return segments
+            .first()
+            .is_some_and(|segment| segment.flags & PF_X != 0);
     };
     // Only sections the image maps count: a --section-start naming none of
     // them places nothing, as in GNU ld.
