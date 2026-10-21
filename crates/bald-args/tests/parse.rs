@@ -1205,7 +1205,10 @@ fn layout_control_options_parse_in_every_spelling() {
     );
     // A joined `-T` script name keeps its `=`, as getopt reads it.
     let error = p(&["-Tno-such=script.ld", "a.o"]).err().unwrap();
-    assert!(format!("{error:#}").contains("no-such=script.ld"), "{error:#}");
+    assert!(
+        format!("{error:#}").contains("no-such=script.ld"),
+        "{error:#}"
+    );
     for (flag, separate) in [
         ("separate-loadable-segments", SeparateCode::Loadable),
         ("separate-code", SeparateCode::Code),
