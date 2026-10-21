@@ -88,6 +88,7 @@ impl Arena {
         self.dims.clear();
         self.text.clear();
     }
+    #[inline]
     pub fn name<'a>(&'a self, input: &'a str, name: Name) -> &'a str {
         match name {
             Name::Input(s) => &input[s.range()],
@@ -95,6 +96,7 @@ impl Arena {
             Name::Static(s) => s,
         }
     }
+    #[inline]
     pub fn push(&mut self, input: &str, name: Name) -> Option<()> {
         if self.text.len() + name.len() > 2_000_000 {
             return None;
