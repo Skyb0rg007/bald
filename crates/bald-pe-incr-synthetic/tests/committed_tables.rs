@@ -10,6 +10,7 @@ fn fixture() -> Guard<'static> {
         cf_owners: vec![0, 3, 7],
         slots: vec![(0x2000, 0x2020), (0x3000, 0x3010)],
         delay: vec![(0x2000, 0x5000)],
+        untyped: vec![5, 0x9999],
         proof: Proof::record(
             [&[(0, 0x1000), (3, 0x1000)][..], &[], &[], &[], &[]],
             [&[(0x1000, 2)][..], &[], &[], &[], &[]],
@@ -68,6 +69,9 @@ fn malformed_masks_capacity_and_contributor_order_are_rejected() {
     assert!(Guard::decode_option(&mut Cursor::new(&encode(&guard)), guard.proof.bytes()).is_none());
     guard.pending.insert(0x1234, vec![1, 7]);
     guard.cf_owners = vec![0, 0];
+    assert!(Guard::decode_option(&mut Cursor::new(&encode(&guard)), guard.proof.bytes()).is_none());
+    guard.cf_owners = vec![0];
+    guard.untyped = vec![9, 5];
     assert!(Guard::decode_option(&mut Cursor::new(&encode(&guard)), guard.proof.bytes()).is_none());
 }
 

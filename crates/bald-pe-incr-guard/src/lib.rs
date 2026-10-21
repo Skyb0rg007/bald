@@ -153,7 +153,7 @@ pub fn prepare(
     guard
         .cf_owners
         .retain(|&oi| !state.in_patch.contains(&(oi as usize)));
-    for ((oi, _), layout) in objects.iter().zip(layouts) {
+    for ((oi, object), layout) in objects.iter().zip(layouts) {
         if layout.features & 0x800 != 0 {
             guard.cf_owners.push(*oi as u32);
         }
@@ -162,6 +162,9 @@ pub fn prepare(
             && state.objects[*oi].name != "<removed>"
         {
             return Err("changed input is not compatible with /SAFESEH".into());
+        }
+        if guard.active & 1 != 0 {
+            metadata::keep_types(state, object, layout, &guard)?;
         }
     }
     guard.cf_owners.sort_unstable();

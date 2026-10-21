@@ -249,10 +249,9 @@ fn scan_sections<'link>(
         {
             return Err(bad_section_header(name, i, shdr, headers.shstrtab.len()));
         }
-        // `.gnu.lto_*` marks LTO intermediate representation. When the
-        // caller asked for the probe (the expansion path, where a plugin
-        // may claim the file), stop immediately — the bits are the
-        // plugin's problem, not ours.
+        // `.gnu.lto_*` marks LTO intermediate representation. When the caller
+        // asked for the probe (the expansion path, where a plugin may claim
+        // the file), stop immediately — the bits are the plugin's problem.
         let nm = name_at(headers.shstrtab, shdr.sh_name);
         // Prehashed globals can also come from a declined LTO archive
         // member. Reusing hashes must not bypass slim-LTO rejection.
@@ -639,8 +638,12 @@ fn parse_comdat_tables<'link>(
             "section group",
         )
         .with_context(|| format!("{name}: bad section group"))?;
-        if content.is_empty() {
+        let Some((&flags, members)) = content.split_first() else {
             continue;
+        };
+        let sections = headers.sections.len();
+        if members.iter().any(|&member| member as usize >= sections) {
+            bail!("{name}: section group references a missing section");
         }
         let sig_idx = shdr.sh_info as usize;
         if sig_idx >= symbols.symbols.len() {
@@ -650,9 +653,8 @@ fn parse_comdat_tables<'link>(
         if st_name >= symbols.strtab.len() {
             bail!("{name}: group signature name offset out of range");
         }
-        // Row n of the cached table IS the n-th emitted group —
-        // the emission order is a pure function of the file
-        // bytes the validators pinned down.
+        // Row n of the cached table IS the n-th emitted group — the emission
+        // order is a pure function of the file bytes the validators pinned down.
         let known = cached_sigs.and_then(|s| s.get(n)).copied().or_else(|| {
             (sig_idx >= symbols.first_global).then(|| globals[sig_idx - symbols.first_global])
         });
@@ -690,10 +692,10 @@ fn parse_comdat_tables<'link>(
         let shard = (hash as usize & (NAME_SHARDS - 1)) as u8;
         out[n] = ComdatGroup {
             confirm,
-            members: bytemuck::cast_slice(&content[1..]),
+            members: bytemuck::cast_slice(members),
             sig_len: sig.len() as u32,
             shard,
-            comdat: content[0] & GRP_COMDAT != 0,
+            comdat: flags & GRP_COMDAT != 0,
         };
         shard_counts[usize::from(shard)] += 1;
         n += 1;
