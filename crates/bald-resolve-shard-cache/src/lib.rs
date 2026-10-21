@@ -21,7 +21,7 @@ pub fn key(
     options: [bool; 3],
 ) -> [u8; 16] {
     let mut key = Key::default();
-    key.bytes(b"elf-resolution-shard-v2");
+    key.bytes(b"elf-resolution-shard-v3");
     key.word(shard as u64);
     for option in options {
         key.word(option as u64);
@@ -134,7 +134,7 @@ pub fn record(
             g.undef_type,
             g.visibility,
             g.tls,
-            g.lost_weak_copy as u8 | (u8::from(g.variant_cc) << 1),
+            g.lost_weak_copy as u8 | (u8::from(g.variant_cc) << 1) | (u8::from(g.lost_copy) << 2),
         ] {
             word(&mut bytes, value as u64);
         }
@@ -249,6 +249,7 @@ pub fn load<'link>(
             visibility,
             tls,
             lost_weak_copy,
+            lost_copy: attributes & 4 != 0,
             variant_cc: attributes & 2 != 0,
             // Shards are retained before version folding.
             version_alias: false,

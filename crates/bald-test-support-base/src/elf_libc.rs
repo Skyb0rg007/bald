@@ -88,7 +88,7 @@ pub fn link_glibc_static(t: &TestDir, obj: &Path, cxx: bool) -> PathBuf {
     let exe = t.path("out");
     let gcc = gcc_dir().expect("GCC startup objects are installed");
     let mut cmd = Command::new(crate::bald_executable());
-    cmd.arg("-o").arg(&exe);
+    cmd.arg("-o").arg(&exe).arg("--eh-frame-hdr");
     cmd.arg(format!("{GLIBC_DIR}/crt1.o"));
     cmd.arg(format!("{GLIBC_DIR}/crti.o"));
     cmd.arg(gcc.join("crtbeginT.o"));

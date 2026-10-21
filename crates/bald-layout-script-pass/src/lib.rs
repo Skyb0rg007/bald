@@ -338,7 +338,16 @@ pub fn assign(
             .map(|bounds| (bounds.content_end - bounds.start, bounds.align));
         prev = snapshots(outsecs);
         for (name, &(address, _)) in &pass.replayed.empty.listed {
-            let empty = SectionSnapshot::new(address, address, 0);
+            let empty = SectionSnapshot::new(
+                address,
+                pass.replayed
+                    .empty
+                    .load_addresses
+                    .get(name)
+                    .copied()
+                    .unwrap_or(address),
+                0,
+            );
             prev.entry(name.clone()).or_insert(empty);
         }
         last = Some(SettledState {

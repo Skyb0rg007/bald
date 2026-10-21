@@ -15,6 +15,11 @@
 #   PREFIX/llvm22/bin            clang and LLVM tools 22 under their plain
 #                                names, for the tests whose relocations or
 #                                CFGuard metadata clang 18 cannot write
+#   PREFIX/cross/bin             qemu-ARCH for the user-mode emulators and
+#                                the LoongArch GCC 14 under its unversioned
+#                                names, for the cross runs of the Wild and
+#                                mold suites (the AArch64, RISC-V and POWER
+#                                cross GCCs are packaged under those names)
 #
 # and writes PREFIX/env.sh, which nightly.sh sources. Rerunning skips what is
 # already there.
@@ -29,7 +34,9 @@ export DEBIAN_FRONTEND=noninteractive
 apt-get update
 apt-get install -y --no-install-recommends \
   build-essential gcc-multilib g++-multilib libclang-rt-18-dev \
-  dejagnu bison flex texinfo curl gnupg ca-certificates xz-utils
+  dejagnu bison flex texinfo curl gnupg ca-certificates xz-utils \
+  qemu-user-static g++-aarch64-linux-gnu g++-riscv64-linux-gnu \
+  g++-powerpc64le-linux-gnu g++-14-loongarch64-linux-gnu
 
 if ! command -v "clang-$llvm" >/dev/null; then
   curl -fsSL https://apt.llvm.org/llvm-snapshot.gpg.key \
@@ -42,6 +49,14 @@ fi
 mkdir -p "$prefix/llvm$llvm/bin"
 for tool in clang clang++ llvm-mc llvm-objdump llvm-readobj llvm-readelf llvm-nm llvm-ar; do
   ln -sf "/usr/lib/llvm-$llvm/bin/$tool" "$prefix/llvm$llvm/bin/$tool"
+done
+
+mkdir -p "$prefix/cross/bin"
+for arch in aarch64 riscv64 loongarch64 ppc64le; do
+  ln -sf "/usr/bin/qemu-$arch-static" "$prefix/cross/bin/qemu-$arch"
+done
+for tool in gcc g++ gcc-ar gcc-nm gcc-ranlib; do
+  ln -sf "/usr/bin/loongarch64-linux-gnu-$tool-14" "$prefix/cross/bin/loongarch64-linux-gnu-$tool"
 done
 
 if [ ! -x "$prefix/binutils-$binutils/bin/ld" ]; then
@@ -61,5 +76,6 @@ cat > "$prefix/env.sh" <<EOF
 # Written by scripts/provision-test-env.sh.
 export BALD_REFERENCE_GNU_LD=$prefix/binutils-$binutils/bin/ld
 export BALD_TEST_LLVM${llvm}_BIN=$prefix/llvm$llvm/bin
+export BALD_TEST_CROSS_BIN=$prefix/cross/bin
 EOF
 echo "provisioned $prefix; source $prefix/env.sh"

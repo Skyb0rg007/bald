@@ -230,6 +230,15 @@ pub fn collect<'link>(
     } else {
         collect_parallel(&sections, parsed)?
     };
+    if eh.size == 0
+        && sections.iter().any(|s| {
+            files[s.file().index()]
+                .section_bytes(s.section().index())
+                .is_ok_and(|b| b.starts_with(&[0; 4]))
+        })
+    {
+        eh.size = 4;
+    }
     eh.unsorted = unsorted;
     Ok(eh)
 }
@@ -536,7 +545,7 @@ type Parsed<'link> = (Vec<Rec>, Vec<CieKey<'link>>, bool);
 /// `parse_section` over relocations in offset order, which the record walk
 /// relies on: `None` if they turn out not to be.
 fn parse_records<'link>(
-    diagnostics: &Diagnostics,
+    _diagnostics: &Diagnostics,
     resolution: &Resolution<'link>,
     placements: &[&'link mut [Placement]],
     section: InputSectionId,
@@ -561,20 +570,8 @@ fn parse_records<'link>(
     for entry in bald_eh_frame_read::records_in(data, obj.big_endian) {
         let record = match entry? {
             // crtend-style terminator; we emit our own at the end. ld
-            // ignores what follows one too, and says so.
-            bald_eh_frame_read::Entry::Terminator { offset } => {
-                if data
-                    .get(offset + 4..)
-                    .is_some_and(|rest| rest.iter().any(|&b| b != 0))
-                {
-                    diagnostics.warn(format_args!(
-                        "{}: .eh_frame: ignoring the records after the zero terminator at \
-                         offset {offset:#x}",
-                        obj.name
-                    ));
-                }
-                break;
-            }
+            // ignores what follows one too.
+            bald_eh_frame_read::Entry::Terminator { .. } => break,
             bald_eh_frame_read::Entry::Record(record) => record,
         };
         if record.format() != bald_eh_frame_read::Format::Dwarf32 {

@@ -109,6 +109,10 @@ pub fn bound(name: &str, outsecs: &[OutputSection], base: u64) -> Option<Bound> 
     };
     match name {
         "__ehdr_start" | "__executable_start" => Some(Bound::Base(base)),
+        "_TLS_MODULE_BASE_" => allocated(outsecs)
+            .filter(|(_, s)| s.flags & SHF_TLS != 0)
+            .min_by_key(|(_, s)| s.addr)
+            .map(|(i, _)| Bound::Start(OutputSectionId::from_usize_unchecked(i))),
         "_edata" | "edata" => Some(Bound::FileBackedEnd),
         "__bss_start" => Some(Bound::BssStart),
         "_etext" | "etext" | "__etext" => Some(Bound::ExecEnd),

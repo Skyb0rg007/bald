@@ -551,12 +551,14 @@ pub struct DiagnosticsArgs {
     /// Executable stack and RWX-segment diagnostics. Warning is the default,
     /// as in ld; the error forms fail the link.
     pub warn_execstack: bool,
+    pub warn_execstack_explicit: bool,
     pub error_execstack: bool,
     /// `--warn-textrel`: report an output that needs DT_TEXTREL.
     pub warn_textrel: bool,
     /// `--warn-common`: report merged or overridden common symbols.
     pub warn_common: bool,
     pub warn_rwx_segments: bool,
+    pub warn_rwx_explicit: bool,
     pub error_rwx_segments: bool,
     /// `--print-archive-stats=FILE`: how many members each archive holds and
     /// how many the link extracted.

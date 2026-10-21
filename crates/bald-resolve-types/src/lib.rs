@@ -201,6 +201,8 @@ pub struct Global<'link> {
     /// live references are then refused (see `diagnose_live_undefined`);
     /// other weak references bind to zero as in GNU ld and lld.
     pub lost_weak_copy: bool,
+    /// A definition of either binding was discarded with its COMDAT group.
+    pub lost_copy: bool,
     /// Redundant spelling folded into a version's canonical definition.
     /// Kept distinct from redirects that preserve a losing version's body.
     pub version_alias: bool,
@@ -212,6 +214,8 @@ pub struct Global<'link> {
 pub const TLS_REFERENCE: u8 = 1;
 /// A non-TLS reference or a definition competing with TLS was seen.
 pub const TLS_PLAIN_REFERENCE: u8 = 2;
+/// A tentative TLS definition (STT_TLS with SHN_COMMON).
+pub const TLS_COMMON: u8 = 4;
 
 /// Whether a definition of the given TLS-ness conflicts with the
 /// references recorded in `tls`.
@@ -265,6 +269,7 @@ impl<'link> Global<'link> {
             visibility: 0,
             tls: 0,
             lost_weak_copy: false,
+            lost_copy: false,
             version_alias: false,
             variant_cc: false,
         }

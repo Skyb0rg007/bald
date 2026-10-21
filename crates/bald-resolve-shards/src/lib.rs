@@ -709,12 +709,16 @@ pub fn resolve_mid<'link>(
                         // references are still refused, as GNU ld refuses
                         // them when the group lost to an LTO object that
                         // internalized the name.
+                        g.lost_copy = true;
                         if sym.binding() == STB_WEAK {
                             g.lost_weak_copy = true;
                         } else if g.strong_ref.is_none() {
                             g.strong_ref = Some(StrongReference::File(
                                 FileId::from_usize_unchecked(file_idx),
                             ));
+                            g.undef_type = sym.sym_type();
+                        }
+                        if g.undef_type == STT_NOTYPE {
                             g.undef_type = sym.sym_type();
                         }
                         continue;
@@ -869,6 +873,13 @@ fn record_tls_definition(
     index: u32,
     touched: &mut Vec<u32>,
 ) {
+    if files[file].symbols[symbol].is_common() {
+        if files[file].symbols[symbol].sym_type() == STT_TLS {
+            global.tls |= TLS_REFERENCE | bald_resolve_types::TLS_COMMON;
+            touched.push(index);
+        }
+        return;
+    }
     let is_tls = |file: FileRef<'_>, index: usize| {
         let symbol = &file.symbols[index];
         symbol.sym_type() == STT_TLS
@@ -884,7 +895,7 @@ fn record_tls_definition(
             Definition::Section(previous) => {
                 !is_tls(files[previous.file.index()], previous.sym.index())
             }
-            Definition::Common { .. } => true,
+            Definition::Common { .. } => false,
             _ => false,
         };
         if plain {

@@ -36,7 +36,24 @@ fn collectable_sections<'link>(
             out[si / 64] |= 1u64 << (si % 64);
         }
     }
+    group_companions(obj, out);
     out
+}
+
+fn group_companions(obj: &ObjectFile<'_>, collectable: &mut [u64]) {
+    for group in obj.comdat_groups {
+        if group
+            .members
+            .iter()
+            .any(|m| obj.sec_class[m.index()].alloc())
+        {
+            for member in group.members {
+                if !obj.sec_class[member.index()].alloc() {
+                    collectable[member.index() / 64] |= 1u64 << (member.index() % 64);
+                }
+            }
+        }
+    }
 }
 
 /// Sections a script's `KEEP(...)` names: roots, whatever references them.
@@ -759,6 +776,7 @@ pub fn precompute<'link>(
                 offset_writer.finish(n);
                 n
             };
+            group_companions(obj, collectable);
             // Renumber global edges to DENSE per-file indices (the rank of
             // the symbol's bit in `referenced`): the target table then packs
             // one slot per referenced global — a couple of MB, cache-resident

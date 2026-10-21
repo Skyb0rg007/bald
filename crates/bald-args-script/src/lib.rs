@@ -249,7 +249,10 @@ fn load_linker_script(path: &str, state: &mut LinkerScriptState<'_, '_>) -> Resu
     let full = script.sections.as_ref().is_some_and(|new| !inserting(new));
     state.search_dirs.1 |= !script.sections.as_ref().is_some_and(inserting);
     if !state.insert_text.text.is_empty()
-        && state.sections.as_ref().is_some_and(inserting)
+        && state
+            .sections
+            .as_ref()
+            .is_some_and(|old| inserting(old) || full)
         && script.sections.is_some()
     {
         // GNU ld applies each script's INSERTs in turn: the scripts read
@@ -272,9 +275,7 @@ fn load_linker_script(path: &str, state: &mut LinkerScriptState<'_, '_>) -> Resu
         if state.sections.is_some() {
             bail!("{path}: a second linker script with a SECTIONS command");
         }
-        if inserting(&new) {
-            *state.insert_text = bald_args_state::InsertScripts { text, includes };
-        }
+        *state.insert_text = bald_args_state::InsertScripts { text, includes };
         *state.sections = Some(new);
     }
     if let Some(e) = script.entry {
@@ -973,4 +974,26 @@ pub fn set_address_overrides(
         sections: starts.to_vec(),
         segments,
     });
+}
+
+pub fn expand_sysroot_inputs(inputs: &mut [Input<'_>], sysroot: Option<&Path>) {
+    for input in inputs {
+        if let InputKind::File(path) = &mut input.kind
+            && (path.starts_with('=')
+                || path.starts_with("$SYSROOT")
+                || path.starts_with("${SYSROOT}"))
+        {
+            let value = if sysroot.is_some() {
+                bald_args_values::expand_sysroot_path(Path::new(path.as_ref()), sysroot)
+            } else {
+                std::path::PathBuf::from(
+                    path.strip_prefix('=')
+                        .or_else(|| path.strip_prefix("$SYSROOT"))
+                        .or_else(|| path.strip_prefix("${SYSROOT}"))
+                        .unwrap(),
+                )
+            };
+            *path = value.to_string_lossy().into_owned().into();
+        }
+    }
 }

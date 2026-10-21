@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Run Wild's integration tests against Bald, differentially.
 
-Wild's tests (wild/tests/sources/elf, about 630 native x86-64 cases) compile
+Wild's tests (wild/tests/sources/elf, about 630 x86-64 cases and 400-500 for
+each of AArch64, RISC-V, LoongArch and POWER little-endian) compile
 small programs, link each with Wild and with GNU ld and/or LLD, and then
 check every output: symbol and section assertions from directives in the
 source, the program's exit status, the linkers' messages, and with
@@ -17,13 +18,16 @@ Wild-only options or Wild's own wording for a diagnostic are findings too,
 but not bugs; causes.txt groups them so they read as such.
 
     scripts/difftest-wild-testsuite.py WORK [--bald PATH] [--revision REV]
-        [--expect FILE [--update]]
+        [--arch x86_64,aarch64,...|all] [--expect FILE [--update]]
 
 WORK keeps the Wild checkout and its build, the baseline and the results.
-Native x86-64 only: the other architectures need Wild's cross toolchains
-and QEMU (its `qemu_arch` setting).
+--arch picks the architectures (default x86_64). The others run under QEMU
+user mode, as Wild's own `qemu_arch` setting does. They need `qemu-ARCH`
+(qemu-aarch64, qemu-riscv64, qemu-loongarch64, qemu-ppc64le) and the GNU
+cross toolchain, `TRIPLE-gcc` and /usr/TRIPLE, on PATH;
+scripts/provision-test-env.sh installs them.
 
-    WORK/results-wild.txt, WORK/results-bald.txt   the two test logs
+    WORK/results-SIDE-ARCH.txt   the test logs, SIDE wild or bald
     WORK/findings.tsv     test, cause: the test passes with Wild only
     WORK/causes.txt       findings grouped by cause: Bald's first
                           diagnostic, the failed assertion, or the
@@ -130,7 +134,22 @@ def build(source):
     return tests, wild, real
 
 
-def run(tests, source, work, side, env):
+ARCHES = {"x86_64": None, "aarch64": "aarch64-linux-gnu", "riscv64": "riscv64-linux-gnu",
+          "loongarch64": "loongarch64-linux-gnu", "ppc64le": "powerpc64le-linux-gnu"}
+
+
+def check_cross(arches):
+    missing = [tool for arch in arches if ARCHES[arch]
+               for tool in (f"qemu-{arch}", f"{ARCHES[arch]}-gcc", f"{ARCHES[arch]}-g++")
+               if not shutil.which(tool)]
+    missing += [f"/usr/{ARCHES[arch]}" for arch in arches
+                if ARCHES[arch] and not Path(f"/usr/{ARCHES[arch]}").is_dir()]
+    if missing:
+        raise SystemExit(f"missing for the cross runs: {', '.join(missing)} "
+                         "(see scripts/provision-test-env.sh)")
+
+
+def run(tests, source, work, side, arch, env):
     config = work / f"test-config-{side}.toml"
     ignore = []
     if side == "bald":
@@ -139,11 +158,13 @@ def run(tests, source, work, side, env):
                   .read_text().splitlines() if line.strip() and not line.startswith("#")]
     config.write_text(f"run_all_diffs = true\nllvm_tools_dir = \"/usr/bin\"\n"
                       f"diff_ignore = {json.dumps(ignore)}\n")
-    build_dir = work / f"build-{side}"
+    build_dir = work / f"build-{side}" / arch
     shutil.rmtree(build_dir, ignore_errors=True)
-    log = work / f"results-{side}.txt"
+    log = work / f"results-{side}-{arch}.txt"
+    if ARCHES[arch]:
+        env = dict(env, WILD_TEST_CROSS=arch)
     with open(log, "w") as out:
-        subprocess.run([str(tests), "elf/"], cwd=source / "wild", stdout=out,
+        subprocess.run([str(tests), f"elf/{arch}/"], cwd=source / "wild", stdout=out,
                        stderr=subprocess.STDOUT, check=False,
                        env=dict(os.environ, WILD_TEST_CONFIG=str(config),
                                 WILD_TEST_BUILD_DIR=str(build_dir), **env))
@@ -202,6 +223,8 @@ def main():
     parser.add_argument("work", type=Path)
     parser.add_argument("--bald", type=Path, default=ROOT / "target" / "release" / "bald")
     parser.add_argument("--revision", default=REVISION, help="the Wild commit to test with")
+    parser.add_argument("--arch", default="x86_64",
+                        help=f"comma-separated, of {', '.join(ARCHES)}, or all")
     parser.add_argument("--expect", type=Path, help="tests Bald must still pass")
     parser.add_argument("--update", action="store_true", help="rewrite --expect")
     args = parser.parse_args()
@@ -210,27 +233,37 @@ def main():
     bald = args.bald.resolve()
     if not bald.exists():
         raise SystemExit(f"{bald} missing: build bald first")
+    arches = list(ARCHES) if args.arch == "all" else args.arch.split(",")
+    unknown = set(arches) - set(ARCHES)
+    if unknown:
+        raise SystemExit(f"unknown --arch {', '.join(sorted(unknown))}")
+    check_cross(arches)
     source = checkout(work, args.revision)
     tests, wild, real = build(source)
 
-    stamp = work / "results-wild.version"
-    if not stamp.exists() or stamp.read_text().strip() != args.revision:
-        print("baseline: Wild")
-        run(tests, source, work, "wild", {})
-        stamp.write_text(args.revision + "\n")
-    print("candidate: Bald")
+    for arch in arches:
+        stamp = work / f"results-wild-{arch}.version"
+        if not stamp.exists() or stamp.read_text().strip() != args.revision:
+            print(f"baseline: Wild, {arch}")
+            run(tests, source, work, "wild", arch, {})
+            stamp.write_text(args.revision + "\n")
     shim = wild.with_name("wild.bald")
     shim.write_text(f"#!/usr/bin/env bash\nexport BALD_WILD_BALD={bald} BALD_WILD_REAL={real}\n"
                     f"exec python3 -I {ROOT / 'scripts' / 'wild-testsuite-linker.py'} \"$@\"\n")
     shim.chmod(0o755)
     try:
         install(shim, wild)
-        run(tests, source, work, "bald", {"BALD_WILD_UNDER_TEST": "1"})
+        for arch in arches:
+            print(f"candidate: Bald, {arch}")
+            run(tests, source, work, "bald", arch, {"BALD_WILD_UNDER_TEST": "1"})
     finally:
         install(real, wild)
 
-    baseline, candidate = verdicts(work / "results-wild.txt"), verdicts(work / "results-bald.txt")
-    blocks = failures(work / "results-bald.txt")
+    baseline, candidate, blocks = {}, {}, {}
+    for arch in arches:
+        baseline.update(verdicts(work / f"results-wild-{arch}.txt"))
+        candidate.update(verdicts(work / f"results-bald-{arch}.txt"))
+        blocks.update(failures(work / f"results-bald-{arch}.txt"))
     findings = sorted(name for name, verdict in baseline.items()
                       if verdict == "ok" and candidate.get(name) != "ok")
     causes = {name: cause(blocks.get(name, "")) for name in findings}
@@ -244,19 +277,30 @@ def main():
             for name in names:
                 out.write(f"        {name}\n")
     passes = lambda found: sum(v == "ok" for v in found.values())
-    print(f"Wild passes {passes(baseline)}, Bald passes {passes(candidate)}; "
-          f"{len(findings)} pass with Wild only")
+    for arch in arches:
+        def mine(found, arch=arch):
+            return {n: v for n, v in found.items() if n.startswith(f"elf/{arch}/")}
+        print(f"{arch:12} Wild passes {passes(mine(baseline)):4}, Bald passes "
+              f"{passes(mine(candidate)):4}; {len(mine(dict.fromkeys(findings))):4} "
+              "pass with Wild only")
     print(f"details: {work / 'findings.tsv'}, {work / 'causes.txt'}")
 
     passing = sorted(name for name, verdict in candidate.items() if verdict == "ok")
     if args.expect is None:
         return 1 if findings else 0
+    # The file covers every architecture; a run judges the ones it ran.
+    def ran(name):
+        return name.split("/")[1] in arches
+
+    kept = []
+    if args.expect.exists():
+        kept = [line for line in args.expect.read_text().splitlines() if line and not ran(line)]
     if args.update:
         args.expect.parent.mkdir(parents=True, exist_ok=True)
-        args.expect.write_text("\n".join(passing) + "\n")
-        print(f"updated {args.expect}: {len(passing)} tests")
+        args.expect.write_text("\n".join(sorted(kept + passing)) + "\n")
+        print(f"updated {args.expect}: {len(passing)} tests for {', '.join(arches)}")
         return 0
-    expected = [line for line in args.expect.read_text().splitlines() if line]
+    expected = [line for line in args.expect.read_text().splitlines() if line and ran(line)]
     lost = sorted(set(expected) - set(passing))
     print(f"against {args.expect}: {len(lost)} expected passes lost, "
           f"{len(set(passing) - set(expected))} new")

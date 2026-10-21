@@ -312,8 +312,13 @@ pub fn write(
     if layout.dt_flags & DF_TEXTREL != 0 {
         push(&mut entries, DT_TEXTREL, 0);
     }
-    if layout.dt_flags != 0 {
-        push(&mut entries, DT_FLAGS, layout.dt_flags);
+    let mut flags = layout.dt_flags;
+    if layout.names.legacy_rpath && flags & bald_elf_types::DF_BIND_NOW != 0 {
+        push(&mut entries, bald_elf_types::DT_BIND_NOW, 0);
+        flags &= !bald_elf_types::DF_BIND_NOW;
+    }
+    if flags != 0 {
+        push(&mut entries, DT_FLAGS, flags);
     }
     if layout.gnu_flags_1 != 0 {
         // DT_GNU_FLAGS_1, written by GNU ld just before DT_FLAGS_1.
