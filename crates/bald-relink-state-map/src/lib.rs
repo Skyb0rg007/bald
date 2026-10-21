@@ -81,7 +81,10 @@ impl<'a> Tree<'a> {
         {
             return Some(bytes);
         }
-        let bytes = self.session.retained(key)?;
+        let bytes = self
+            .session
+            .retained(key)
+            .or_else(|| self.session.recorded(key))?;
         if id(&bytes) != key {
             return None;
         }
