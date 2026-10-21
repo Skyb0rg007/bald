@@ -773,7 +773,8 @@ fn prepare<'link>(
     } = *inputs;
     let bin_core = options.bin_core;
     let bin_finish = options.bin_finish;
-    let scan_options = options.scan;
+    let mut scan_options = options.scan;
+    scan_options.prepare.diagnostics = Some(diagnostics);
     let mut dynamic_options = options.dynamic;
     let eh_frame_hdr = options.eh_frame_hdr;
     let bin_inputs = bald_layout_bin::BinInputs {

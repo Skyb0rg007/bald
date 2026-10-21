@@ -798,7 +798,7 @@ fn expand_input_script<'link>(
             .with_kind(ErrorKind::Environment)?;
         Ok(text)
     };
-    let Some(mut script) = bald_input_script::parse(data, Some(&load))
+    let Some(mut script) = bald_input_script::parse_for(data, Some(&load), context.input.lld())
         .with_context(|| format!("{path}: invalid linker script"))?
     else {
         bail!("{path}: unrecognized file type");

@@ -18,7 +18,16 @@ pub fn parse_linking(
     load: Option<&IncludeLoader<'_>>,
     linker_version: bool,
 ) -> bald_error::Result<Script> {
-    parse_with_inner(text, load, linker_version).map_err(|diagnostic| {
+    parse_linking_for(text, load, linker_version, false)
+}
+
+pub fn parse_linking_for(
+    text: &str,
+    load: Option<&IncludeLoader<'_>>,
+    linker_version: bool,
+    lld: bool,
+) -> bald_error::Result<Script> {
+    parse_with_inner(text, load, linker_version, lld).map_err(|diagnostic| {
         bald_error::categorize(bald_error::ErrorKind::MalformedInput, diagnostic)
     })
 }
@@ -26,7 +35,14 @@ pub fn parse_linking(
 /// One expression with nothing after it: the value of a `--defsym
 /// name=expr`, which ld reads as the assignment `name = expr;`.
 pub fn parse_expression(text: &str) -> bald_error::Result<bald_script_expr::Expr> {
-    let mut state = State::default();
+    parse_expression_for(text, false)
+}
+
+pub fn parse_expression_for(text: &str, lld: bool) -> bald_error::Result<bald_script_expr::Expr> {
+    let mut state = State {
+        lld,
+        ..State::default()
+    };
     let mut parser = Parser {
         src: text.as_bytes(),
         pos: 0,
@@ -51,9 +67,11 @@ fn parse_with_inner(
     text: &str,
     load: Option<&IncludeLoader<'_>>,
     linker_version: bool,
+    lld: bool,
 ) -> std::result::Result<Script, bald_error::Diagnostic> {
     let mut state = State {
         linker_version,
+        lld,
         ..State::default()
     };
     let mut acc = Acc::default();

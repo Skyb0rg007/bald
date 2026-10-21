@@ -358,6 +358,7 @@ fn command_bloom(cmd: &Command) -> u64 {
 /// The `SECTIONS` command.
 #[derive(Clone, Debug, Default)]
 pub struct Sections {
+    pub lld: bool,
     pub commands: Vec<Command>,
     /// Per-spec flags: KEEP, section order and file order.
     spec_flags: Vec<(bool, SortKind, FileSort)>,
@@ -470,6 +471,7 @@ impl Sections {
             phdrs,
             discard_orphans: false,
             sane_expr: false,
+            lld: false,
             common_page_size: 0x1000,
             norelro: false,
             bloom,

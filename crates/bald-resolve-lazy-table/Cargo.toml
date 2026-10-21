@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-resolve-lazy-providers = { path = "../bald-resolve-lazy-providers" }
 bald-resolve-queries = { path = "../bald-resolve-queries" }
 bald-resolve-lazy-buffers = { path = "../bald-resolve-lazy-buffers" }
 bald-resolve-scan-order = { path = "../bald-resolve-scan-order" }

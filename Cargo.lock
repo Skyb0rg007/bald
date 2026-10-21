@@ -3660,6 +3660,7 @@ name = "bald-layout-dyn-scan"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-args-diagnostics",
  "bald-args-elf",
  "bald-dynamic",
  "bald-elf-ppc64",
@@ -3673,6 +3674,7 @@ dependencies = [
  "bald-layout-placement",
  "bald-layout-script-flags",
  "bald-layout-types",
+ "bald-layout-version-checks",
  "bald-performance-policy",
  "bald-rayon",
  "bald-reloc",
@@ -4246,6 +4248,20 @@ dependencies = [
  "bald-reloc-scan-ppc32",
  "bald-resolve-types",
  "bald-veneer-calls",
+]
+
+[[package]]
+name = "bald-layout-version-checks"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "bald-args-diagnostics",
+ "bald-error",
+ "bald-itanium-demangle",
+ "bald-resolve-types",
+ "bald-symbol-pattern",
+ "bald-version-script",
+ "rustc-hash",
 ]
 
 [[package]]
@@ -9923,6 +9939,7 @@ dependencies = [
  "bald-resolve-extract-queue",
  "bald-resolve-extract-types",
  "bald-resolve-extract-waiting",
+ "bald-resolve-lazy-providers",
  "bald-resolve-lazy-table",
  "bald-resolve-scan-order",
  "bald-resolve-types",
@@ -9952,6 +9969,7 @@ name = "bald-resolve-extract-queue"
 version = "1.0.0"
 dependencies = [
  "bald-resolve-extract-types",
+ "bald-resolve-lazy-providers",
  "bald-resolve-lazy-table",
 ]
 
@@ -9969,6 +9987,7 @@ dependencies = [
  "bald-resolve-extract-demand",
  "bald-resolve-extract-queue",
  "bald-resolve-extract-types",
+ "bald-resolve-lazy-providers",
  "bald-resolve-lazy-table",
  "bald-resolve-scan-order",
  "bald-resolve-types",
@@ -10050,6 +10069,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-resolve-lazy-providers"
+version = "1.0.0"
+dependencies = [
+ "bald-resolve-scan-order",
+]
+
+[[package]]
 name = "bald-resolve-lazy-table"
 version = "1.0.0"
 dependencies = [
@@ -10061,6 +10087,7 @@ dependencies = [
  "bald-rayon",
  "bald-resolve-extract-types",
  "bald-resolve-lazy-buffers",
+ "bald-resolve-lazy-providers",
  "bald-resolve-queries",
  "bald-resolve-scan-order",
  "bald-resolve-types",

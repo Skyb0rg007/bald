@@ -250,6 +250,7 @@ pub fn apply_script_order(
 ) -> Result<Vec<ScriptSecPlan>> {
     use bald_script_sections::{Command, SecCommand};
     let cenv = bald_script_expr::ConstEnv {
+        lld,
         max_page_size: page_size,
         common_page_size: sc.common_page_size(),
     };

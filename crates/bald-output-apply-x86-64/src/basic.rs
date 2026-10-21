@@ -119,7 +119,7 @@ pub(crate) fn apply(dst: &mut [u8], input: ApplyInput<'_, '_>, kind: Kind) -> Re
         }
         Kind::PcRelative16 => {
             let v = s.wrapping_add(a).wrapping_sub(p);
-            if v < i16::MIN as i64 || v > i16::MAX as i64 {
+            if layout.lld && (v < i16::MIN as i64 || v > i16::MAX as i64) {
                 return Err(reloc_err(
                     obj,
                     rtype,

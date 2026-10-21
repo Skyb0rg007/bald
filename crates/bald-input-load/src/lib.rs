@@ -13,8 +13,7 @@ use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Mutex, MutexGuard};
-/// A poisoned lock means another thread already panicked; take the guard and
-/// let that error surface.
+/// Recover poisoned guards so the original thread's panic can surface.
 trait LockIgnoringPoison<T> {
     fn lock_ignoring_poison(&self) -> MutexGuard<'_, T>;
 }
@@ -37,6 +36,7 @@ fn load_shard(key: &impl std::hash::Hash) -> usize {
 }
 /// Per-invocation state needed specifically while opening inputs.
 pub struct InputContext<'a> {
+    lld: bool,
     storage: &'a LinkStorage,
     cache: cache::CacheRecorder<'a>,
     dependencies: Mutex<Vec<PathBuf>>,
@@ -77,6 +77,7 @@ impl<'a> InputContext<'a> {
         remap: Option<Remap>,
     ) -> Self {
         Self {
+            lld: false,
             storage,
             cache,
             dependencies: Mutex::new(Vec::new()),
@@ -180,6 +181,13 @@ impl<'a> InputContext<'a> {
         self.cache
     }
 
+    pub fn with_lld(mut self, lld: bool) -> Self {
+        self.lld = lld;
+        self
+    }
+    pub fn lld(&self) -> bool {
+        self.lld
+    }
     pub fn storage(&self) -> &'a LinkStorage {
         self.storage
     }

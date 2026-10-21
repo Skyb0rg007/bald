@@ -17,7 +17,7 @@ use bald_elf_types::{
     R_AARCH64_ABS16, R_AARCH64_ABS32, R_AARCH64_ABS64, R_AARCH64_ADD_ABS_LO12_NC,
     R_AARCH64_ADR_GOT_PAGE, R_AARCH64_ADR_PREL_LO21, R_AARCH64_ADR_PREL_PG_HI21,
     R_AARCH64_ADR_PREL_PG_HI21_NC, R_AARCH64_CALL26, R_AARCH64_CONDBR19, R_AARCH64_GOT_LD_PREL19,
-    R_AARCH64_JUMP26, R_AARCH64_LD_PREL_LO19, R_AARCH64_LD64_GOT_LO12_NC,
+    R_AARCH64_GOTPCREL32, R_AARCH64_JUMP26, R_AARCH64_LD_PREL_LO19, R_AARCH64_LD64_GOT_LO12_NC,
     R_AARCH64_LD64_GOTPAGE_LO15, R_AARCH64_LDST8_ABS_LO12_NC, R_AARCH64_LDST16_ABS_LO12_NC,
     R_AARCH64_LDST32_ABS_LO12_NC, R_AARCH64_LDST64_ABS_LO12_NC, R_AARCH64_LDST128_ABS_LO12_NC,
     R_AARCH64_MOVW_PREL_G0, R_AARCH64_MOVW_PREL_G0_NC, R_AARCH64_MOVW_PREL_G1,
@@ -336,6 +336,11 @@ pub fn apply<const BE: bool>(
         // neither, and neither does this.
         R_AARCH64_TLSIE_LD_GOTTPREL_PREL19 | R_AARCH64_GOT_LD_PREL19 => {
             load_literal(dst, off, slot_or("has no GOT slot")? as i64 - p, err)?;
+        }
+        R_AARCH64_GOTPCREL32 => {
+            let value = (slot_or("has no GOT slot")? as i64).wrapping_sub(p);
+            let value = i32::try_from(value).map_err(|_| err("GOTPCREL32 out of range"))?;
+            put32::<BE>(&mut dst[off..], value as u32);
         }
         R_AARCH64_TLSIE_MOVW_GOTTPREL_G1 | R_AARCH64_TLSIE_MOVW_GOTTPREL_G0_NC => {
             let v = slot_or("has no GOT slot")?.wrapping_sub(got_addr) as i64;

@@ -18,6 +18,7 @@ pub fn order_against_script(
     sections: &mut Option<Sections>,
     state: &mut ElfDynamicState,
     relocatable: bool,
+    lld: bool,
 ) -> Result<()> {
     let (Some(before), Some(script)) = (state.defsyms_before_script.take(), sections.as_ref())
     else {
@@ -55,7 +56,7 @@ pub fn order_against_script(
                 if !assigned.contains(name.as_str()) {
                     continue;
                 }
-                let expr = bald_script::parse_expression(text)
+                let expr = bald_script::parse_expression_for(text, lld)
                     .with_context(|| format!("--defsym {name}={text}"))?;
                 if expr.reads_dot() {
                     bail!(
@@ -195,7 +196,7 @@ mod tests {
             defsyms_before_script: Some([2, 0, 0]),
             ..ElfDynamicState::default()
         };
-        order_against_script(&mut sections, &mut state, false).unwrap();
+        order_against_script(&mut sections, &mut state, false, false).unwrap();
         assert_eq!(state.defsyms, [("kept".to_string(), 2)]);
         assert!(state.defsym_aliases.is_empty());
         assert!(state.defsym_order == [(DefsymKind::Absolute, 0)]);
