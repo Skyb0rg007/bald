@@ -22,7 +22,25 @@ pub struct Plan {
     pub invariants: Vec<u64>,
     pub bindings: Prepared,
 }
+#[inline(always)]
 pub fn build(
+    state: &mut State<'_>,
+    objects: &[(usize, CoffObject<'_>)],
+    cache: CacheRead<'_>,
+    image: &mut Image<'_>,
+    headers: &Headers,
+) -> Result<Plan, Decline> {
+    if state.pseudo.is_none() {
+        return Ok(Plan {
+            headers: None,
+            invariants: Vec::new(),
+            bindings: Prepared::default(),
+        });
+    }
+    build_present(state, objects, cache, image, headers)
+}
+#[inline(never)]
+fn build_present(
     state: &mut State<'_>,
     objects: &[(usize, CoffObject<'_>)],
     cache: CacheRead<'_>,

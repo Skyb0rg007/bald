@@ -25,6 +25,7 @@ pub struct Prepared {
 }
 /// Cold range reconstruction must not mistake an elected private alias for
 /// a public definition that its declaration owner has stopped defining.
+#[inline(always)]
 pub fn seed_cold(
     state: &mut State<'_>,
     objects: &[(usize, CoffObject<'_>)],
@@ -37,6 +38,14 @@ pub fn seed_cold(
     {
         return Ok(());
     }
+    seed_cold_present(state, objects, cache)
+}
+#[inline(never)]
+fn seed_cold_present(
+    state: &mut State<'_>,
+    objects: &[(usize, CoffObject<'_>)],
+    cache: CacheRead<'_>,
+) -> Result<(), String> {
     let session = Session::open_proven(cache, "pe").ok_or("cold weak session is unavailable")?;
     let roots =
         Roots::open(&session, state.binding_root).ok_or("cold weak directory is unavailable")?;
@@ -74,7 +83,7 @@ pub fn seed_cold(
     }
     Ok(())
 }
-#[inline]
+#[inline(always)]
 pub fn selection(
     root: Id,
     proven: bool,
