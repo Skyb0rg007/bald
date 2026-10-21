@@ -43,6 +43,14 @@ pub(super) fn take<'a>(object: &mut CoffObject<'a>) -> Result<Vec<Resource<'a>>>
 fn read<'a>(object: &CoffObject<'a>, section: usize) -> Result<Vec<Resource<'a>>> {
     let tree = object.section_data(&object.sections[section]);
     let mut resources = Vec::new();
+    // A tree reaches each directory once; a shared one multiplies the walk.
+    let mut seen = std::collections::HashSet::from([0]);
+    let mut child = |offset| {
+        child(offset).and_then(|at| {
+            ensure!(seen.insert(at), "a resource directory is shared");
+            Ok(at)
+        })
+    };
     for (typ, types) in directory(tree, 0)? {
         let types = child(types)?;
         for (name, names) in directory(tree, types)? {

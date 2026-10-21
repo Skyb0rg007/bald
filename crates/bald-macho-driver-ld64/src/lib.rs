@@ -92,6 +92,11 @@ pub fn apply(
             "-install_name {name}: ignored, only has effect with -dylib"
         ));
     }
+    // As lld: the layout plans LC_SUB_FRAMEWORK, and the writer writes it,
+    // only for a dylib.
+    if args.umbrella.is_some() && !matches!(kind, OutputKind::Dylib) {
+        diagnostics.warn(format_args!("-umbrella used, but not creating dylib"));
+    }
     if args.strict_auto_link {
         for missing in missing_autolinks {
             diagnostics.warn(format_args!("{missing}"));

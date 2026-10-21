@@ -356,11 +356,22 @@ fn plan_section(
     if dels.is_empty() && rebase.is_empty() {
         return Ok(None);
     }
-    debug_assert!(
-        dels.windows(2).all(|w| w[0].0 + w[0].1 <= w[1].0),
-        "relaxation deletions overlap"
-    );
-    Ok(Some(SectionDels::with_rebase(dels, rebase)))
+    match sorted_plan(dels, rebase) {
+        Some(dels) => Ok(Some(dels)),
+        None => bail!(
+            "{}: section {shndx}: overlapping or overflowing relaxation deletions",
+            cx.obj.name
+        ),
+    }
+}
+
+/// A section's plan from its deletions and rebases in relocation order,
+/// which need not be offset order: the plan's lookups binary-search both.
+fn sorted_plan(mut dels: Vec<(u32, u32)>, mut rebase: Vec<(u32, u8)>) -> Option<SectionDels> {
+    dels.sort_unstable();
+    rebase.sort_unstable();
+    rebase.dedup();
+    SectionDels::try_with_rebase(dels, rebase)
 }
 
 /// `plan` against the unrelaxed layout. `pinned`: a script or an address
@@ -423,4 +434,18 @@ fn plan(inputs: RelaxInputs<'_, '_>) -> Result<Deletions> {
         .collect();
     let per_file = per_file.into_iter().collect::<Result<_>>()?;
     Ok(Deletions::from_files(per_file))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::sorted_plan;
+
+    #[test]
+    fn relocations_out_of_offset_order_still_plan() {
+        let plan = sorted_plan(vec![(8, 4), (0, 4)], vec![(24, 1), (16, 1)]).unwrap();
+        assert_eq!(plan.remap(12), 4);
+        assert_eq!(plan.rebased(16), Some(1));
+        assert_eq!(plan.rebased(24), Some(1));
+        assert!(sorted_plan(vec![(0, 8), (4, 4)], Vec::new()).is_none());
+    }
 }

@@ -99,7 +99,8 @@ fn dynamic_linker<'a>(args: &'a LinkArgs<'_, '_>, arch: Arch, e_flags: u32) -> &
         }
         Arch::Arm | Arch::ArmBe => "/lib/ld-linux.so.3",
         Arch::Ppc64 | Arch::Ppc64Be => "/lib64/ld64.so.2",
-        Arch::Ppc64V1 | Arch::S390x => "/lib64/ld64.so.1",
+        Arch::Ppc64V1 => "/lib64/ld64.so.1",
+        Arch::S390x => "/lib/ld64.so.1",
         Arch::Ppc32 | Arch::M68k => "/lib/ld.so.1",
         Arch::LoongArch64 => match loongarch {
             1 => "/lib64/ld-linux-loongarch-lp64s.so.1",

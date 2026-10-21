@@ -130,7 +130,12 @@ pub(super) fn apply_arm<const BE: bool>(dst: &mut [u8], input: ApplyInput<'_, '_
             layout.word_symbol(global, symbol),
         );
     let thumb_target = !plt_entry
-        && branch::target_is_thumb(branch::is_thumb_reloc(rtype), s as u64, place_symbol);
+        && place_symbol
+            .then(|| bald_output_apply_arm::place_call_thumb::<BE>(dst, off, rtype))
+            .flatten()
+            .unwrap_or_else(|| {
+                branch::target_is_thumb(branch::is_thumb_reloc(rtype), s as u64, place_symbol)
+            });
     bald_output_apply_arm::apply::<BE>(
         dst,
         bald_output_apply_arm::ApplyInput {

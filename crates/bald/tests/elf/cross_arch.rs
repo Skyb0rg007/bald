@@ -509,7 +509,7 @@ fn default_interpreter_follows_the_target() {
         ("armv7a-linux-gnueabi", &[], "/lib/ld-linux.so.3"),
         ("powerpc64le-linux-gnu", &[], "/lib64/ld64.so.2"),
         ("powerpc64-linux-gnu", &[], "/lib64/ld64.so.1"),
-        ("s390x-linux-gnu", &[], "/lib64/ld64.so.1"),
+        ("s390x-linux-gnu", &[], "/lib/ld64.so.1"),
         (
             "loongarch64-linux-gnu",
             &[],

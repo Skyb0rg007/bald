@@ -83,6 +83,25 @@ const fn insn_field(thumb: bool) -> Field {
     }
 }
 
+/// Whether a call to a place (a section or local label, which carries no
+/// Thumb bit) at `offset` lands in Thumb code: BLX changes the caller's
+/// state and BL keeps it, as written, which GNU ld and lld preserve.
+/// `None` for anything but R_ARM_CALL and R_ARM_THM_CALL.
+pub fn place_call_thumb<const BE: bool>(dst: &[u8], offset: usize, rtype: u32) -> Option<bool> {
+    let thumb = match rtype {
+        R_ARM_THM_CALL => true,
+        R_ARM_CALL => false,
+        _ => return None,
+    };
+    let word = load::<BE>(dst.get(offset..offset.checked_add(4)?)?, insn_field(thumb));
+    let blx = if thumb {
+        word & 0x1000_0000 == 0
+    } else {
+        word & 0xfe00_0000 == 0xfa00_0000
+    };
+    Some(thumb != blx)
+}
+
 #[inline]
 fn fits(v: i64, bits: u32) -> bool {
     let lim = 1i64 << (bits - 1);
@@ -360,4 +379,48 @@ fn apply_branch<const BE: bool>(
     };
     store::<BE>(&mut dst[off..], insn_field(thumb), insn);
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `blx` to a place switches state and `bl` keeps it, in either order of
+    /// bytes; other relocations have no call to read.
+    #[test]
+    fn place_calls_keep_the_state_their_instruction_names() {
+        // Thumb `bl` (f000 f800) and `blx` (f000 e800); ARM `bl` and `blx`.
+        let thumb_bl = [0x00, 0xf0, 0x00, 0xf8];
+        let thumb_blx = [0x00, 0xf0, 0x00, 0xe8];
+        assert_eq!(
+            place_call_thumb::<false>(&thumb_bl, 0, R_ARM_THM_CALL),
+            Some(true)
+        );
+        assert_eq!(
+            place_call_thumb::<false>(&thumb_blx, 0, R_ARM_THM_CALL),
+            Some(false)
+        );
+        let swap = |b: [u8; 4]| [b[1], b[0], b[3], b[2]];
+        assert_eq!(
+            place_call_thumb::<true>(&swap(thumb_blx), 0, R_ARM_THM_CALL),
+            Some(false)
+        );
+        assert_eq!(
+            place_call_thumb::<false>(&0xeb00_0000u32.to_le_bytes(), 0, R_ARM_CALL),
+            Some(false)
+        );
+        assert_eq!(
+            place_call_thumb::<false>(&0xfa00_0000u32.to_le_bytes(), 0, R_ARM_CALL),
+            Some(true)
+        );
+        assert_eq!(
+            place_call_thumb::<true>(&0xfb00_0000u32.to_be_bytes(), 0, R_ARM_CALL),
+            Some(true)
+        );
+        assert_eq!(
+            place_call_thumb::<false>(&thumb_bl, 1, R_ARM_THM_CALL),
+            None
+        );
+        assert_eq!(place_call_thumb::<false>(&thumb_bl, 0, R_ARM_JUMP24), None);
+    }
 }
