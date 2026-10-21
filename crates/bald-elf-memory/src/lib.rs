@@ -7,7 +7,7 @@ use bald_input_types::FileRef;
 use bald_output_policy::memory::{
     CompactPrepopulateRoute, ModerateGcProbe, PRODUCTION as MEMORY_POLICY,
 };
-use bald_output_prepopulate::preparation::LayoutPrepopulate;
+use bald_output_prepopulate::LayoutPrepopulate;
 use bald_pool_policy::PRODUCTION as POOL_POLICY;
 use rayon::prelude::*;
 
@@ -230,17 +230,6 @@ fn start_scheduled_preparation(
     #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
     let workers = smt_preparation_workers(workers, foreground, span.0);
     let deferred = defer_output_until_inputs(foreground);
-    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
-    if background_staging(foreground, output) {
-        return LayoutPrepopulate::start_background(
-            transaction.staging(),
-            output,
-            span,
-            workers,
-            allow_tmpfs,
-            deferred,
-        );
-    }
     let start = if deferred {
         LayoutPrepopulate::start_deferred
     } else {
@@ -499,97 +488,8 @@ pub fn build_primed_route_pool(
     Ok(pool)
 }
 
-// Startup changes only the measured compact resource class; other policies stay synchronous.
-#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
-fn background_staging(foreground: usize, output: &std::path::Path) -> bool {
-    if foreground != 8 || rayon::current_thread_index().is_none() || bald_execution::embedded() {
-        return false;
-    }
-    let topology = bald_pool_topology::TopologySnapshot::current();
-    if (
-        topology.logical_cpus(),
-        topology.logical_per_core(),
-        topology.performance_cores(),
-    ) != (8, 1, None)
-    {
-        return false;
-    }
-    let Some(bytes) = std::fs::symlink_metadata(output)
-        .ok()
-        .filter(|metadata| metadata.is_file())
-        .and_then(|metadata| usize::try_from(metadata.len()).ok())
-    else {
-        return false;
-    };
-    background_class(
-        foreground,
-        bytes,
-        (
-            topology.logical_cpus(),
-            topology.logical_per_core(),
-            topology.performance_cores(),
-        ),
-        bald_pool_topology::inherited_cpus().map_or_else(
-            || bald_pool_topology::affinity_topology().map(|(n, _)| n),
-            |cpus| Some(cpus.len()),
-        ),
-        bald_pool_topology::cache::shared_last_level_bytes(),
-    )
-}
-
-#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
-fn background_class(
-    foreground: usize,
-    bytes: usize,
-    host: (usize, usize, Option<usize>),
-    inherited: Option<usize>,
-    cache: Option<usize>,
-) -> bool {
-    foreground == 8
-        && (128 << 20..512 << 20).contains(&bytes)
-        && host == (8, 1, None)
-        && inherited == Some(8)
-        && cache.is_some_and(|n| (16 << 20..=32 << 20).contains(&n))
-}
-
 #[cfg(test)]
 mod tests {
-    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
-    #[test]
-    fn background_staging_preserves_other_resource_classes() {
-        let class = super::background_class;
-        for bytes in [128 << 20, (512 << 20) - 1] {
-            assert!(class(8, bytes, (8, 1, None), Some(8), Some(16 << 20)));
-        }
-        for bytes in [0, (128 << 20) - 1, 512 << 20, 2 << 30] {
-            assert!(!class(8, bytes, (8, 1, None), Some(8), Some(16 << 20)));
-        }
-        for workers in [1, 2, 4, 6, 16, 32] {
-            assert!(!class(
-                workers,
-                128 << 20,
-                (8, 1, None),
-                Some(8),
-                Some(16 << 20)
-            ));
-        }
-        for host in [(4, 1, None), (16, 1, None), (8, 2, None), (8, 1, Some(8))] {
-            assert!(!class(8, 128 << 20, host, Some(8), Some(16 << 20)));
-        }
-        for inherited in [None, Some(4), Some(16), Some(32)] {
-            assert!(!class(
-                8,
-                128 << 20,
-                (8, 1, None),
-                inherited,
-                Some(16 << 20)
-            ));
-        }
-        for cache in [None, Some(8 << 20), Some(64 << 20), Some(96 << 20)] {
-            assert!(!class(8, 128 << 20, (8, 1, None), Some(8), cache));
-        }
-    }
-
     use super::*;
 
     #[test]

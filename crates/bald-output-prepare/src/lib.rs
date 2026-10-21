@@ -13,7 +13,7 @@ use bald_input_types::FileRef;
 use bald_output_apply_types::{Job, JobGap, JobSpan};
 use bald_output_build::{JobLayout, build_jobs};
 use bald_output_io::{OutputTransaction, open_output};
-use bald_output_prepopulate::preparation::LayoutPrepopulate;
+use bald_output_prepopulate::LayoutPrepopulate;
 
 const POPULATE_AVAILABLE: bool = cfg!(target_os = "linux");
 

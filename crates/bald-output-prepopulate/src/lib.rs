@@ -2,8 +2,6 @@
 //! working file (see `bald_output_stage`), while the link computes its exact
 //! layout.
 
-pub mod preparation;
-
 use anyhow::{Context, Result, bail};
 use bald_output_io::OutputTransaction;
 use bald_output_stage::staging::Staging;
@@ -18,7 +16,7 @@ use std::path::{Path, PathBuf};
 /// Reserve and fault an estimated fresh output while the link computes its
 /// exact layout. The same mapping is handed to `write`, so every page reached
 /// here removes a serialized shared-mapping write fault from the output path.
-struct Prepared {
+pub struct LayoutPrepopulate {
     control: std::sync::Arc<bald_output_populate::Control>,
     handle: Option<bald_output_populate::preparation::Preparation>,
     /// The final path, until `finish` hands the output to a transaction.
@@ -32,7 +30,7 @@ struct Prepared {
     reused: bool,
 }
 
-impl Prepared {
+impl LayoutPrepopulate {
     pub fn streaming_supported(&self) -> bool {
         self.streaming_supported
     }
@@ -484,7 +482,7 @@ fn compact_worker_budget(
     }
 }
 
-impl Drop for Prepared {
+impl Drop for LayoutPrepopulate {
     fn drop(&mut self) {
         self.control.stop();
         if let Some(handle) = self.handle.take() {
