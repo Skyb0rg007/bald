@@ -75,6 +75,18 @@ fn record_present(
     }
     let session = inputs.options.replan.as_deref()?;
     let mut shared = namespace::shared::scopes(inputs.objects, names);
+    // A complete positive witness already proves global uniqueness. Mark
+    // those exact owner-tagged rows without rebuilding and sorting their union.
+    let shared_marked = shared.is_some()
+        && names.mark_owners_strong(|owner| {
+            inputs
+                .objects
+                .get(owner as usize)
+                .is_some_and(|o| semantic(&o.name))
+        });
+    if !shared_marked {
+        shared = None;
+    }
     let mut owners = Vec::new();
     let mut strong = Vec::new();
     let mut common = Vec::new();
@@ -94,8 +106,8 @@ fn record_present(
         };
         let mut row = states.get(oi)?.digest.to_vec();
         if let Some(scope) = scope {
-            for key in scope.strong {
-                strong.push((key, oi as u32));
+            if !shared_marked {
+                strong.extend(scope.strong.into_iter().map(|key| (key, oi as u32)));
             }
             common.extend(scope.common);
             row.extend_from_slice(&scope.guard);
@@ -124,7 +136,7 @@ fn record_present(
     {
         commutative = false;
     }
-    let shared = names.mark_strong(strong.iter().map(|row| row.0));
+    let shared = shared_marked || names.mark_strong(strong.iter().map(|row| row.0));
     let strong_root = if shared {
         bald_relink_state_map::empty()
     } else {

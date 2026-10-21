@@ -145,6 +145,24 @@ impl<'a> Names<'a> {
         self.search(wanted)
             .is_ok_and(|at| self.bytes()[at * 32 + 16] & 4 != 0)
     }
+    /// Mark real definitions from owners whose complete raw strong namespace
+    /// has independently been proved to equal their owner-tagged Names rows.
+    /// Borrowed rows are never changed; callers must use their generic proof.
+    pub fn mark_owners_strong(&mut self, selected: impl Fn(u32) -> bool) -> bool {
+        let Bytes::Owned(bytes) = &mut self.0 else {
+            return self.is_empty();
+        };
+        for row in bytes.as_chunks_mut::<32>().0 {
+            let tag = number(&row[16..24]);
+            if tag & 3 == 0
+                && let Some(owner) = ((tag >> 40) as u32).checked_sub(1)
+                && selected(owner)
+            {
+                row[16] |= 4;
+            }
+        }
+        true
+    }
 }
 
 impl Names<'static> {
