@@ -7,6 +7,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-elf-driver-inputs = { path = "../bald-elf-driver-inputs" }
 bald-output-rel-metadata = { path = "../bald-output-rel-metadata" }
 bald-layout-bin-types = { path = "../bald-layout-bin-types" }
 bald-layout-dyn-common = { path = "../bald-layout-dyn-common" }

@@ -1,19 +1,15 @@
-use rayon::prelude::*;
-use std::cmp::Reverse;
-use std::collections::BinaryHeap;
-
+use crate::{InputOrder, SelectionOptions, UnresolvedPolicy};
 use anyhow::{Result, bail};
-use rustc_hash::{FxHashMap, FxHashSet};
-
 use bald_args_elf::Unresolved;
 use bald_dynamic::{DsoRefKind, SharedObject};
 use bald_input_types::{DsoId, FileId, FileRef, GlobalId};
 use bald_layout_dyn_common::{NameFilter, mark_available_dsos};
 use bald_layout_dyn_loader::defined_by;
 use bald_resolve_types::{Definition, PositionalHistory, Resolution, StrongReference};
-
-use crate::{InputOrder, SelectionOptions, UnresolvedPolicy};
-
+use rayon::prelude::*;
+use rustc_hash::{FxHashMap, FxHashSet};
+use std::cmp::Reverse;
+use std::collections::BinaryHeap;
 #[derive(Default)]
 struct Demand {
     regular: bool,
@@ -25,14 +21,12 @@ struct Demand {
     // but remains a valid fallback if none appears.
     common: bool,
 }
-
 #[derive(Clone, Copy)]
 enum RegularEvent<'link> {
     Demand(&'link [u8], bool),
     Definition(&'link [u8]),
     CommonDefinition(&'link [u8]),
 }
-
 /// A real command-line position or the boundary after every input. Keeping
 /// `End` distinct matters because `usize::MAX` itself is a valid position.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -40,7 +34,6 @@ enum InputBoundary {
     At(usize),
     End,
 }
-
 #[derive(Default)]
 struct DemandState<'link> {
     used_dsos: FxHashSet<DsoId>,
@@ -48,7 +41,6 @@ struct DemandState<'link> {
     unresolved: FxHashMap<&'link [u8], Demand>,
     available_regular_defs: FxHashSet<&'link [u8]>,
 }
-
 #[derive(Default)]
 struct RegularSchedule<'link> {
     events: Vec<(usize, RegularEvent<'link>)>,
@@ -56,7 +48,6 @@ struct RegularSchedule<'link> {
     scheduled_definitions: FxHashSet<GlobalId>,
     definitions: BinaryHeap<Reverse<(usize, GlobalId)>>,
 }
-
 pub(super) fn select_needed<'link>(
     files: &[FileRef<'link>],
     dsos: &[SharedObject<'link>],
@@ -82,7 +73,7 @@ pub(super) fn select_needed<'link>(
         && (resolution.has_common || !resolution.positional_history.is_empty())
     {
         collect_history_events(files, dsos, resolution, options.order, &mut schedule);
-    } else if !options.order.positional && resolution.has_common {
+    } else if !options.lld && !options.order.positional && resolution.has_common {
         collect_nonpositional_common(dsos, resolution, &mut state);
     }
     schedule.events.sort_unstable_by_key(|event| event.0);
@@ -99,7 +90,6 @@ pub(super) fn select_needed<'link>(
     check_unresolved(dsos, options.unresolved, &state)?;
     Ok((state.used_dsos, identities))
 }
-
 fn dso_identities(dsos: &[SharedObject]) -> Vec<DsoId> {
     // Repeated occurrences with one SONAME are one dependency identity. A
     // later occurrence can activate an earlier one, but DT_NEEDED appears at
@@ -114,7 +104,6 @@ fn dso_identities(dsos: &[SharedObject]) -> Vec<DsoId> {
         })
         .collect()
 }
-
 fn collect_initial_demands<'link>(
     resolution: &Resolution<'link>,
     order: InputOrder<'_>,
@@ -181,7 +170,6 @@ fn collect_initial_demands<'link>(
         }
     }
 }
-
 fn collect_history_events<'link>(
     files: &[FileRef<'link>],
     dsos: &[SharedObject<'link>],
@@ -305,7 +293,6 @@ fn collect_history_events<'link>(
         }
     }
 }
-
 fn mark_referenced_dso_definitions(
     dsos: &[SharedObject],
     resolution: &Resolution,
@@ -362,7 +349,6 @@ fn mark_referenced_dso_definitions(
         relevant.extend(defined);
     }
 }
-
 fn collect_common_positions<'link>(
     files: &[FileRef<'link>],
     resolution: &Resolution<'link>,
@@ -391,7 +377,6 @@ fn collect_common_positions<'link>(
         }
     }
 }
-
 fn collect_nonpositional_common<'link>(
     dsos: &[SharedObject<'link>],
     resolution: &Resolution,
@@ -410,7 +395,6 @@ fn collect_nonpositional_common<'link>(
         }
     }
 }
-
 fn walk_occurrences<'link>(
     dsos: &[SharedObject<'link>],
     resolution: &Resolution<'link>,
@@ -452,13 +436,19 @@ fn walk_occurrences<'link>(
             }
             continue;
         }
-        retain_direct_dso(index, dsos, identities, state);
+        // LLD deduplicates at the first occurrence, even if a later
+        // --no-as-needed occurrence is what makes the identity needed.
+        let retained = if lld {
+            identities[index].index()
+        } else {
+            index
+        };
+        retain_direct_dso(retained, dsos, identities, state);
         if !lld {
             record_strong_references((index, position), dsos, resolution, order, state, schedule);
         }
     }
 }
-
 fn apply_regular_before<'link>(
     before: InputBoundary,
     dsos: &[SharedObject],
@@ -472,7 +462,6 @@ fn apply_regular_before<'link>(
         schedule.next += 1;
     }
 }
-
 fn apply_regular_event<'link>(
     event: RegularEvent<'link>,
     dsos: &[SharedObject],
@@ -504,7 +493,6 @@ fn apply_regular_event<'link>(
         }
     }
 }
-
 fn apply_definitions_before<'link>(
     before: InputBoundary,
     dsos: &[SharedObject],
@@ -530,7 +518,6 @@ fn apply_definitions_before<'link>(
         apply_regular_event(event, dsos, state);
     }
 }
-
 fn activate_indirect_dependencies(
     index: usize,
     dsos: &[SharedObject],
@@ -545,7 +532,6 @@ fn activate_indirect_dependencies(
         demand.regular || demand.dso || demand.common
     });
 }
-
 fn retain_direct_dso(
     index: usize,
     dsos: &[SharedObject],
@@ -564,7 +550,6 @@ fn retain_direct_dso(
         demand.regular || demand.dso || demand.common
     });
 }
-
 fn record_strong_references<'link>(
     (dso_index, dso_position): (usize, InputBoundary),
     dsos: &[SharedObject<'link>],
@@ -595,7 +580,6 @@ fn record_strong_references<'link>(
         }
     }
 }
-
 fn regular_definition_available<'link>(
     name: &[u8],
     dso_position: InputBoundary,
@@ -644,7 +628,6 @@ fn regular_definition_available<'link>(
         _ => false,
     }
 }
-
 fn finish_regular_events<'link>(
     dsos: &[SharedObject],
     resolution: &Resolution<'link>,
@@ -654,7 +637,6 @@ fn finish_regular_events<'link>(
     apply_regular_before(InputBoundary::End, dsos, state, schedule);
     apply_definitions_before(InputBoundary::End, dsos, resolution, state, schedule);
 }
-
 fn forgive_naked_dso_demands(
     resolution: &Resolution,
     naked_dynamic_imports: &[GlobalId],

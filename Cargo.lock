@@ -812,7 +812,9 @@ dependencies = [
 name = "bald-comdat-twins"
 version = "0.1.0"
 dependencies = [
+ "bald-elf-types",
  "bald-input-types",
+ "bald-layout-placement",
  "rustc-hash",
 ]
 
@@ -1219,6 +1221,7 @@ dependencies = [
  "bald-arm-cmse",
  "bald-elf-common-policy",
  "bald-elf-diagnostics",
+ "bald-elf-driver-inputs",
  "bald-elf-driver-state",
  "bald-elf-finish-resolution",
  "bald-elf-link-options",
@@ -9920,12 +9923,12 @@ dependencies = [
 name = "bald-resolve-group-passes"
 version = "0.1.0"
 dependencies = [
- "bald-resolve-group-queries",
  "bald-elf-types",
  "bald-input-name",
  "bald-input-types",
  "bald-rayon",
  "bald-resolve-extract-types",
+ "bald-resolve-group-queries",
  "bald-resolve-lazy-table",
  "bald-resolve-scan-order",
  "hashbrown 0.15.5",
@@ -9976,10 +9979,10 @@ dependencies = [
 name = "bald-resolve-queries"
 version = "0.1.0"
 dependencies = [
- "bald-performance-policy",
  "bald-elf-types",
  "bald-input-name",
  "bald-input-types",
+ "bald-performance-policy",
  "bald-rayon",
  "bald-resolve-extract-types",
 ]

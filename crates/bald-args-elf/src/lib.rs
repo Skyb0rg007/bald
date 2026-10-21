@@ -973,3 +973,17 @@ pub struct ZFlags {
     /// format asked for, accepted where it is the target's own.
     pub dynamic_rela: Option<bool>,
 }
+
+impl DynamicArgs {
+    /// Export-only lists do not replace LLD's function-only data exemption.
+    pub fn lld_binding_defaults(&mut self) {
+        if !self.dynamic_list_symbolic
+            && matches!(
+                self.bsymbolic,
+                Bsymbolic::Functions | Bsymbolic::NonWeakFunctions
+            )
+        {
+            self.dynamic_data = true;
+        }
+    }
+}

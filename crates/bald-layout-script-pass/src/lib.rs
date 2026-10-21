@@ -12,7 +12,7 @@
 //! file offsets and LOAD segments, keeping each segment's offset congruent to
 //! its address modulo the page size, which is what the loader requires.
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use bald_elf_types::SHF_ALLOC;
@@ -108,6 +108,18 @@ pub struct Assigned {
     pub object_symbols: FxHashMap<Vec<u8>, ObjSym>,
 }
 
+/// RISC-V attribute headers follow the final section type, including script hosts.
+pub fn attribute_phdrs(outsecs: &[OutputSection], arch: bald_elf_types::Arch) -> u64 {
+    if arch.is_riscv() {
+        outsecs
+            .iter()
+            .filter(|s| s.sh_type == bald_elf_types::SHT_RISCV_ATTRIBUTES)
+            .count() as u64
+    } else {
+        0
+    }
+}
+
 /// Lay the image out under the script. `extras` is the number of program
 /// headers that are not LOAD segments; the LOAD count depends on the
 /// addresses, which depend on how big the header table is, so the two are
@@ -167,6 +179,12 @@ pub fn assign(
     }
     // A script that declares PHDRS decides the count outright, so the header
     // size is known before the first pass instead of converging on it.
+    // Script replay can change an attribute host to PROGBITS or NOBITS.
+    // Its header count must converge together with the LOAD count and addresses.
+    let fixed_extras = extras
+        .checked_sub(attribute_phdrs(outsecs, arch))
+        .context("attribute program-header count exceeds planned extras")?;
+    let mut extras = extras;
     let declared = (!sc.phdrs().is_empty()).then(|| sc.phdrs().len() as u64);
     let mut nseg = order
         .iter()
@@ -227,6 +245,7 @@ pub fn assign(
         )?;
         common_block = pass.replayed.bases.commons;
         let segment_count = pass.segments.len();
+        let actual_extras = fixed_extras + attribute_phdrs(outsecs, arch);
         let sections: Vec<SectionAddress> = outsecs
             .iter()
             .map(|section| SectionAddress {
@@ -234,15 +253,17 @@ pub fn assign(
                 load_address: section.lma,
             })
             .collect();
-        let settled = last.as_ref().is_some_and(|previous| {
-            previous.segment_count == segment_count
-                && previous.sections == sections
-                && previous.symbols == pass.symbols
-                && previous.symbol_sections == pass.symbol_sections
-                && previous.common_block == common_block
-        }) && (declared.is_some()
-            || segment_count as u64 == nseg
-            || segment_floor != 0 && segment_count as u64 <= nseg);
+        let settled = actual_extras == extras
+            && last.as_ref().is_some_and(|previous| {
+                previous.segment_count == segment_count
+                    && previous.sections == sections
+                    && previous.symbols == pass.symbols
+                    && previous.symbol_sections == pass.symbol_sections
+                    && previous.common_block == common_block
+            })
+            && (declared.is_some()
+                || segment_count as u64 == nseg
+                || segment_floor != 0 && segment_count as u64 <= nseg);
         if settled {
             // The addresses are final for these sizes, so an ASSERT that is
             // false now is false about the image unless a later layout grows
@@ -323,6 +344,7 @@ pub fn assign(
                 object_symbols: objsyms,
             });
         }
+        extras = actual_extras;
         let actual = segment_count as u64;
         // SIZEOF_HEADERS can move a section across a page and alternate the
         // LOAD count. Reserve the larger header table on a detected cycle;
