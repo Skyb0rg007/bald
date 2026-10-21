@@ -38,6 +38,16 @@ pub struct VeneerLayout<'view, 'link> {
 }
 
 impl VeneerLayout<'_, '_> {
+    /// Keep short veneers in ordinary images. Spans beyond 2 GiB reserve
+    /// room for a literal delta, including the possible call-to-stub drift.
+    pub fn wide_aarch64(&self, calls: &[Vec<Call>]) -> bool {
+        self.ppc64.is_none()
+            && calls
+                .iter()
+                .flatten()
+                .any(|c| c.target.abs_diff(c.site) >= 1 << 31)
+    }
+
     /// Where the last input section of `output` ends (or the section, with
     /// none): a group after it goes there, ahead of what a script's trailing
     /// commands add (`. = ALIGN(8); _etext = .`), as GNU ld places its stubs.

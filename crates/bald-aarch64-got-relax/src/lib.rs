@@ -60,6 +60,37 @@ fn in_relaxable_pair(relas: &Relocations<'_>, index: usize, section: &[u8]) -> b
             .is_some_and(|(adrp, ldr)| got_load(adrp, ldr))
 }
 
+/// A standard initial-exec pair at relocation `index`. The caller already
+/// has its position, so validation takes constant time without a search.
+pub fn tls_ie_pair(relas: &Relocations<'_>, index: usize, section: &[u8]) -> bool {
+    use bald_elf_types::{
+        R_AARCH64_TLSIE_ADR_GOTTPREL_PAGE21, R_AARCH64_TLSIE_LD64_GOTTPREL_LO12_NC,
+    };
+    let start = match relas.get(index).map(|r| r.rtype()) {
+        Some(R_AARCH64_TLSIE_ADR_GOTTPREL_PAGE21) => index,
+        Some(R_AARCH64_TLSIE_LD64_GOTTPREL_LO12_NC) if index > 0 => index - 1,
+        _ => return false,
+    };
+    let (Some(page), Some(load)) = (relas.get(start), relas.get(start + 1)) else {
+        return false;
+    };
+    let offset = page.r_offset;
+    page.rtype() == R_AARCH64_TLSIE_ADR_GOTTPREL_PAGE21
+        && load.rtype() == R_AARCH64_TLSIE_LD64_GOTTPREL_LO12_NC
+        && load.r_offset == offset + 4
+        && page.sym() == load.sym()
+        && page.r_addend == 0
+        && load.r_addend == 0
+        && section
+            .get(offset as usize..offset as usize + 8)
+            .is_some_and(|bytes| {
+                got_load(
+                    u32::from_le_bytes(bytes[..4].try_into().unwrap()),
+                    u32::from_le_bytes(bytes[4..].try_into().unwrap()),
+                )
+            })
+}
+
 /// `adrp xN, ...` then `ldr xN, [xN, #imm]` (64-bit, unsigned offset).
 const fn got_load(adrp: u32, ldr: u32) -> bool {
     let register = ldr & 0x1f;

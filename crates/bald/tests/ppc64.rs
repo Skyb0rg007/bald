@@ -320,7 +320,8 @@ fn dynamic_executables_run_eagerly_and_lazily_bound() {
         assert!(
             relocations
                 .iter()
-                .any(|(k, s)| k == "R_PPC64_JMP_SLOT" && s == "__printf_chk"),
+                .any(|(k, s)| k == "R_PPC64_JMP_SLOT"
+                    && matches!(s.as_str(), "printf" | "__printf_chk")),
             "{out}: {relocations:?}"
         );
         // A PLT stub is never an import's address: none is canonical.

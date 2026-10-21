@@ -107,9 +107,7 @@ fn fits(value: i64, bits: u32) -> bool {
     (-half..half).contains(&value)
 }
 
-/// Whether a `pcalau12i` at `p` and a sign-extended 12-bit low part reach
-/// `target`: the page of `target + 0x800` within 2 GiB of `p`'s page, so
-/// the reach is [-2^31 - 0x800, 2^31 - 0x800) give or take the page offset.
+/// Whether the rounded high part of `target` lies within the PCALA range.
 #[inline]
 fn pcala_reaches(target: u64, p: u64) -> bool {
     fits(
@@ -470,7 +468,15 @@ pub fn apply_section<'link>(
         }
         let desc = || tlsdesc_form(layout.shared, interposable(sym));
         match rtype {
-            R_LARCH_32 => write32(dst, off, sa as u32),
+            R_LARCH_32 => {
+                if !obj.elf32
+                    && obj.sections[shndx].sh_flags & bald_elf_types::SHF_ALLOC != 0
+                    && sa > u32::MAX as u64
+                {
+                    return Err(err("overflows its 32-bit address field"));
+                }
+                write32(dst, off, sa as u32);
+            }
             R_LARCH_64 => dst[off..off + 8].copy_from_slice(&sa.to_le_bytes()),
             R_LARCH_ABS_LO12 => patch32(dst, off, |w| k12(w, sa)),
             // `lu12i.w` sign-extends: without `lu32i.d`/`lu52i.d` after
@@ -531,12 +537,7 @@ pub fn apply_section<'link>(
             }),
             // A GOT load of a link-time-constant address, too far for
             // `pcaddi`: the load becomes an `addi.d` of the address itself.
-            R_LARCH_GOT_PC_HI20 if rebase_got => {
-                if !pcala_reaches(sa, p) {
-                    return Err(err(
-                        "was relaxed to an address computation out of its range",
-                    ));
-                }
+            R_LARCH_GOT_PC_HI20 if rebase_got && pcala_reaches(sa, p) => {
                 let r = rd(read32(dst, off));
                 patch32(dst, off, |w| j20(w, hi20(sa, p) as u64));
                 write32(dst, off + 4, k12(ADDI_D | (r << 5) | r, sa));

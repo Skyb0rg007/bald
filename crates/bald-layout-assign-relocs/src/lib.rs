@@ -6,8 +6,8 @@ use rustc_hash::FxHashMap;
 
 use bald_elf_abi::{Rela, Sym};
 use bald_elf_types::{
-    Arch, EM_X86_64, R_RISCV_CALL, R_RISCV_CALL_PLT, R_RISCV_JAL, R_X86_64_PC32, R_X86_64_PLT32,
-    SHF_ALLOC, SHF_EXECINSTR, SHT_RELA, STB_LOCAL, STT_SECTION,
+    Arch, EM_X86_64, R_RISCV_CALL, R_RISCV_CALL_PLT, R_RISCV_JAL, R_RISCV_RVC_JUMP, R_X86_64_PC32,
+    R_X86_64_PLT32, SHF_ALLOC, SHF_EXECINSTR, SHT_RELA, STB_LOCAL, STT_SECTION,
 };
 use bald_input_storage::LinkStorage;
 use bald_input_types::{FileId, FileRef, InputSectionId, InputSymbolId, ObjectFile, SymbolId};
@@ -43,6 +43,8 @@ pub struct EmitRelocInputs<'a, 'link> {
     pub global_flags: &'a [u8],
     pub x86_relax: bool,
     pub pic: bool,
+    pub shared: bool,
+    pub tp_addr: u64,
     pub call_nop_suffix: bool,
 }
 
@@ -74,6 +76,8 @@ pub fn build<'link>(inputs: EmitRelocInputs<'_, 'link>) -> Result<EmitRelocOutpu
         global_flags,
         x86_relax,
         pic,
+        shared,
+        tp_addr,
         call_nop_suffix,
     } = inputs;
     if emit_reloc_secs.is_empty() || !emit_symtab {
@@ -184,7 +188,8 @@ pub fn build<'link>(inputs: EmitRelocInputs<'_, 'link>) -> Result<EmitRelocOutpu
                     shndx,
                     &outsecs[output_section.index()].name,
                 )?;
-                for rela in obj.relas_for(shndx)? {
+                let relas = obj.relas_for(shndx)?;
+                for (relocation_index, rela) in relas.iter().enumerate() {
                     if sec_dels.is_some_and(|sd| !sd.emits_record(rela.r_offset)) {
                         continue;
                     }
@@ -208,6 +213,12 @@ pub fn build<'link>(inputs: EmitRelocInputs<'_, 'link>) -> Result<EmitRelocOutpu
                         .map_or(r_offset, |array| array.offset(r_offset));
                     // A call whose `jalr` relaxation removed is a `jal` now.
                     let mut rtype = match rela.rtype() {
+                        R_RISCV_CALL | R_RISCV_CALL_PLT
+                            if sec_dels.is_some_and(|sd| sd.deleted_at(rela.r_offset + 2)) =>
+                        {
+                            R_RISCV_RVC_JUMP
+                        }
+
                         R_RISCV_CALL | R_RISCV_CALL_PLT
                             if sec_dels.is_some_and(|sd| sd.deleted_at(rela.r_offset + 4)) =>
                         {
@@ -249,6 +260,47 @@ pub fn build<'link>(inputs: EmitRelocInputs<'_, 'link>) -> Result<EmitRelocOutpu
                             r_addend: 0,
                         });
                         continue;
+                    }
+                    // Retained records describe the instructions we actually wrote.
+                    if obj.e_machine == bald_elf_types::EM_AARCH64
+                        && x86_relax
+                        && !shared
+                        && matches!(
+                            rtype,
+                            bald_elf_types::R_AARCH64_TLSIE_ADR_GOTTPREL_PAGE21
+                                | bald_elf_types::R_AARCH64_TLSIE_LD64_GOTTPREL_LO12_NC
+                        )
+                    {
+                        let global = si
+                            .checked_sub(obj.first_global)
+                            .map(|slot| resolution.file_globals[fi][slot]);
+                        let bound = global.is_some_and(|g| {
+                            global_flags[g.index()] & bald_reloc_scan::GF_INTERPOSABLE != 0
+                        });
+                        let value = values[fi][si].resolved_value();
+                        let offset = if value == 0
+                            && global
+                                .is_some_and(|g| resolution.globals[g.index()].is_undefined_weak())
+                        {
+                            0
+                        } else {
+                            value.wrapping_sub(tp_addr)
+                        };
+                        if !bound
+                            && u32::try_from(offset).is_ok()
+                            && bald_aarch64_got_relax::tls_ie_pair(
+                                relas,
+                                relocation_index,
+                                obj.section_bytes(shndx)?,
+                            )
+                        {
+                            rtype = if rtype == bald_elf_types::R_AARCH64_TLSIE_ADR_GOTTPREL_PAGE21
+                            {
+                                bald_elf_types::R_AARCH64_TLSLE_MOVW_TPREL_G1
+                            } else {
+                                bald_elf_types::R_AARCH64_TLSLE_MOVW_TPREL_G0_NC
+                            };
+                        }
                     }
                     let mut addend = rela.r_addend;
                     if obj.e_machine == EM_X86_64 && x86_relax {
