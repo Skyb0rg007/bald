@@ -405,6 +405,9 @@ fn hold_unneeded_libraries<'a, 'link, 'table, T: ExtractionInput<'link>>(
     file_seeds: &'a [FileSeed<'link, 'table>],
     scan: &mut Option<DemandScan>,
 ) -> Vec<HeldReferences<'a, 'link, 'table>> {
+    if order.is_lld() {
+        return Vec::new();
+    }
     // Only a library a reference of which would still extract something is
     // asked: every definition is applied, so the rest extract nothing.
     let mut held: Vec<_> = file_seeds

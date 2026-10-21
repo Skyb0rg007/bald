@@ -62,6 +62,7 @@ pub struct TableLayout<'a> {
     pub lifecycle: Lifecycle,
     pub dynstr_len: usize,
     pub relacount: u64,
+    pub packed_size: Option<u64>,
     pub verneed_count: usize,
     pub verdef_count: usize,
     pub dt_flags: u64,
@@ -156,7 +157,7 @@ pub fn write(
     if !shared && section(layout.sections.dynamic).flags & bald_elf_types::SHF_WRITE != 0 {
         push(&mut entries, DT_DEBUG, 0);
     }
-    if layout.relacount > 0 {
+    if layout.relacount > 0 && layout.packed_size.is_none() {
         push(
             &mut entries,
             if rel { DT_RELCOUNT } else { DT_RELACOUNT },
@@ -194,7 +195,21 @@ pub fn write(
         push(&mut entries, DT_FINI_ARRAYSZ, section(section_index).size);
     }
     if let Some(rela_dyn_sec) = layout.sections.rela_dyn {
-        let (tag, size_tag, entry_tag) = if rel {
+        let (tag, size_tag, entry_tag) = if layout.packed_size.is_some() {
+            if rel {
+                (
+                    bald_android_relocs::DT_REL,
+                    bald_android_relocs::DT_RELSZ,
+                    DT_RELENT,
+                )
+            } else {
+                (
+                    bald_android_relocs::DT_RELA,
+                    bald_android_relocs::DT_RELASZ,
+                    DT_RELAENT,
+                )
+            }
+        } else if rel {
             (DT_REL, DT_RELSZ, DT_RELENT)
         } else {
             (DT_RELA, DT_RELASZ, DT_RELAENT)
@@ -211,8 +226,14 @@ pub fn write(
             .filter(|plt| plt.addr >= rela_dyn.addr && plt.addr < rela_dyn.addr + rela_dyn.size)
             .map_or(0, |plt| plt.size);
         push(&mut entries, tag, rela_dyn.addr);
-        push(&mut entries, size_tag, rela_dyn.size - plt_inside);
-        push(&mut entries, entry_tag, entry_size);
+        push(
+            &mut entries,
+            size_tag,
+            layout.packed_size.unwrap_or(rela_dyn.size - plt_inside),
+        );
+        if layout.packed_size.is_none() {
+            push(&mut entries, entry_tag, entry_size);
+        }
     }
     if let Some(relr_dyn_sec) = layout.sections.relr_dyn {
         let (tag, size_tag, entry_tag) = if android_relr_tags {

@@ -109,7 +109,7 @@ fn dso_identities(dsos: &[SharedObject]) -> Vec<DsoId> {
         .enumerate()
         .map(|(index, dso)| {
             *identity_by_soname
-                .entry(dso.soname.as_str())
+                .entry(dso.soname.as_slice())
                 .or_insert(DsoId::from_usize_unchecked(index))
         })
         .collect()

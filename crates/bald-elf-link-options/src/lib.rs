@@ -539,24 +539,24 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
         dt_flags_1: args.elf.linking.z_flags.dt_flags_1,
         gnu_flags_1: args.elf.linking.z_flags.gnu_flags_1,
         dt_flags: args.elf.linking.z_flags.dt_flags,
-        // SH-4 PIEs need text relocations for the toolchain's own Scrt1.o and
-        // GCC's literal pools, so they default to `-z notext`, as GNU ld links
-        // them; everything else defaults to `-z text`, as in ld.lld.
+        // GNU defaults to allowing text relocations; LLD rejects them.
+        // SH-4 startup/literal pools require them in either personality.
         text: !args
             .elf
             .linking
             .z_flags
             .notext
-            .unwrap_or(matches!(arch, Arch::Sh4 | Arch::Sh4Be)),
+            .unwrap_or(!args.elf.linking.ld_lld || matches!(arch, Arch::Sh4 | Arch::Sh4Be)),
         rodynamic: args.elf.linking.z_flags.rodynamic,
         relro: args.elf.layout.relro,
         now: args.elf.layout.now,
         pack_relative_relocs: args.elf.layout.pack_relative_relocs,
+        android_packed_relocs: args.elf.layout.android_packed_relocs,
         mark_plt: args.elf.layout.mark_plt,
         hash_style: args.elf.layout.hash_style,
         file_input_indices: file_indices,
         dso_input_indices: dso_indices,
-        positional_input_order: !has_lto,
+        positional_input_order: !has_lto && !args.elf.linking.ld_lld,
         unresolved: args.elf.linking.unresolved,
         no_undefined: args.elf.linking.no_undefined,
         allow_shlib_undefined: args.elf.linking.allow_shlib_undefined,
@@ -630,4 +630,39 @@ fn machine_mismatch(
         if elf32 { "ELFCLASS32" } else { "ELFCLASS64" },
         if big_endian { ", big-endian" } else { "" },
     )
+}
+
+/// GNU ld deduplicates a colon-bounded sequence already in the joined
+/// path; LLD deduplicates identical option values before joining them.
+pub fn join_rpath(paths: &[String], lld: bool) -> Option<String> {
+    if paths.is_empty() {
+        return None;
+    }
+    if let [path] = paths {
+        return Some(path.clone());
+    }
+    let mut joined = String::new();
+    let mut seen = std::collections::HashSet::new();
+    let mut first = true;
+    for path in paths {
+        let duplicate = if lld {
+            !seen.insert(path)
+        } else {
+            !first
+                && joined.match_indices(path.as_str()).any(|(at, _)| {
+                    (at == 0 || joined.as_bytes()[at - 1] == b':')
+                        && (at + path.len() == joined.len()
+                            || joined.as_bytes()[at + path.len()] == b':')
+                })
+        };
+        if duplicate {
+            continue;
+        }
+        if !first {
+            joined.push(':');
+        }
+        joined.push_str(path);
+        first = false;
+    }
+    Some(joined)
 }

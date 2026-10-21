@@ -61,8 +61,11 @@ fn text_relocations_are_refused_unless_z_notext_is_last() {
         return;
     }
     let mut t = TestDir::new();
-    // `-z text` is the default, as in ld.lld; the last of the pair wins.
-    for extra in [&[][..], &["-z", "text"], &["-z", "notext", "-z", "text"]] {
+    // GNU permits text relocations by default; explicit -z text rejects them.
+    let (library, result) = link_textrel_library(&mut t, &[]);
+    assert_success(&result);
+    assert!(readelf_stdout(&["-dW"], &library).contains("(TEXTREL)"));
+    for extra in [&["-z", "text"][..], &["-z", "notext", "-z", "text"]] {
         let (_, result) = link_textrel_library(&mut t, extra);
         assert!(!result.status.success(), "{extra:?}");
         let error = String::from_utf8_lossy(&result.stderr);
@@ -84,7 +87,7 @@ fn text_relocations_are_refused_unless_z_notext_is_last() {
 }
 
 #[test]
-fn non_pic_pie_needs_z_notext_and_then_runs() {
+fn gnu_non_pic_pie_allows_textrel_unless_z_text() {
     if !elf_x86_64_host() {
         eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
         return;
@@ -113,7 +116,11 @@ fn non_pic_pie_needs_z_notext_and_then_runs() {
             .unwrap();
         (program, output)
     };
-    let (_, result) = link(&[]);
+    let (program, result) = link(&[]);
+    assert_success(&result);
+    assert!(readelf_stdout(&["-dW"], &program).contains("(TEXTREL)"));
+    assert_eq!(run(&program).status.code(), Some(7));
+    let (_, result) = link(&["-Wl,-z,text"]);
     assert!(!result.status.success());
     let error = String::from_utf8_lossy(&result.stderr);
     assert!(

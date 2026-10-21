@@ -135,6 +135,12 @@ impl Diagnostics {
 /// parse keeps its raw spelling.
 pub fn symbol_name(name: &[u8], demangle: bool) -> std::borrow::Cow<'_, str> {
     if demangle
+        && let Ok(name) = std::str::from_utf8(name)
+        && let Ok(symbol) = rustc_demangle::try_demangle(name)
+    {
+        return std::borrow::Cow::Owned(format!("{symbol:#}"));
+    }
+    if demangle
         && name.starts_with(b"_Z")
         && let Some(text) = cpp_demangle::Symbol::new(name)
             .ok()

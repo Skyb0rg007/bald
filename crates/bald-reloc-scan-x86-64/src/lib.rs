@@ -304,6 +304,10 @@ impl RelocScan for X86<'_> {
                 RK_PLTCALL => out.import(global, ImportKind::PltCall),
                 RK_SIZE => loader_sized(out, s.shndx, s.index, global),
                 RK_DTPOFF_SH if s.flags() & GF_DYNAMIC == 0 => {}
+                RK_TLSERR
+                    if !s.shared()
+                        && s.flags() & GF_UNDEFINED_WEAK != 0
+                        && matches!(s.rtype(), R_X86_64_TPOFF32 | R_X86_64_TPOFF64) => {}
                 RK_DTPOFF_SH | RK_TLSERR => return Err(unsupported_imported_tls(s.cx.obj, s.rela)),
                 _ => {}
             }
@@ -444,6 +448,7 @@ fn record_interposable_import(
         | R_X86_64_CODE_6_GOTPC32_TLSDESC => out.import(global, ImportKind::Tls),
         R_X86_64_TLSLD | R_X86_64_DTPOFF32 | R_X86_64_DTPOFF64
             if s.shared() && s.flags & GF_DYNAMIC == 0 => {}
+        R_X86_64_TPOFF32 | R_X86_64_TPOFF64 if !s.shared() && s.flags & GF_UNDEFINED_WEAK != 0 => {}
         R_X86_64_TLSLD | R_X86_64_TPOFF32 | R_X86_64_TPOFF64 | R_X86_64_DTPOFF32
         | R_X86_64_DTPOFF64 => return Err(unsupported_imported_tls(s.cx.obj, s.rela)),
         R_X86_64_NONE | R_X86_64_TLSDESC_CALL => {}

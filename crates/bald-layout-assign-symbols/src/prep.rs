@@ -138,7 +138,13 @@ pub fn prepare_globals(request: GlobalPrepRequest<'_, '_>) -> GlobalPrep {
     // Convert COPY offsets to absolute .bss addresses.
     if let Some(d) = dyn_info.as_mut() {
         for copy in &mut d.metadata.copies {
-            copy.address += bss_start;
+            copy.address += if copy.readonly {
+                by_name
+                    .get(b".data.rel.ro".as_slice())
+                    .map_or(0, |s| outsecs[s.index()].addr)
+            } else {
+                bss_start
+            };
         }
     }
 

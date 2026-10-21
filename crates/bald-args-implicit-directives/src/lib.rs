@@ -44,6 +44,9 @@ pub fn apply(
                 .map(|version| elf.dynamic.version_script = Some(version)),
         }
         .with_context(|| format!("{}: VERSION", script.path))?;
+        if let Some(version) = &mut elf.dynamic.version_script {
+            version.lld = elf.linking.ld_lld;
+        }
     }
     Ok(())
 }

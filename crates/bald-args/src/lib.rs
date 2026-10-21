@@ -79,7 +79,11 @@ fn parse_with_diagnostics_inner<'arg, I: Iterator<Item = &'arg str>>(
                 use std::io::Write as _;
                 let _ = writeln!(std::io::stdout(), "{VERSION}");
             }
-            finish_parse(diagnostics, state, pe_gnu).map(ControlFlow::Continue)
+            let mut args = finish_parse(diagnostics, state, pe_gnu)?;
+            if let Some(script) = &mut args.elf.dynamic.version_script {
+                script.lld = lld;
+            }
+            Ok(ControlFlow::Continue(args))
         }
         ControlFlow::Break(request) => Ok(ControlFlow::Break(print_text(request))),
     }
@@ -136,6 +140,7 @@ fn parse_options<'arg, I: Iterator<Item = &'arg str>>(
         }
         if let Some(on) = bald_args_spelling::demangle_option(arg) {
             diagnostics.set_demangle(on);
+            state.macho.demangle = on;
             continue;
         }
         if bald_args_lto::handle(arg, argv, &mut state, pe_gnu)? {
@@ -716,6 +721,7 @@ fn build_elf_args(
             eh_frame_hdr,
             now: z.now,
             pack_relative_relocs: z.pack_relative_relocs,
+            android_packed_relocs: z.android_packed_relocs,
             mark_plt: z.mark_plt,
             hash_style,
             compress_debug,

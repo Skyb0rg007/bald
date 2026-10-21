@@ -106,13 +106,10 @@ pub struct VersionNode {
 }
 #[derive(Debug, Clone, Default)]
 pub struct VersionScript {
+    pub lld: bool,
     pub nodes: Vec<VersionNode>,
-    /// Exact `global:` name → first node index that lists it. Lets `classify`
-    /// answer the common exact-match case with one hash lookup instead of
-    /// scanning every node's pattern list (real scripts export hundreds to
-    /// thousands of names explicitly).
+    /// Exact global name to its first version node.
     exact_global: FxHashMap<Vec<u8>, usize>,
-    /// Exact `local:` names (hidden). Same purpose for the local phase.
     exact_local: FxHashSet<Vec<u8>>,
     exact_global_max: usize,
     exact_local_max: usize,
@@ -258,8 +255,7 @@ impl VersionScript {
         Ok(Self::indexed(nodes))
     }
     fn indexed(nodes: Vec<VersionNode>) -> Self {
-        // Index the exact (literal) patterns for O(1) lookup in `classify`.
-        // The first node listing a global wins.
+        // Index exact patterns, with the first node winning.
         let mut exact_global: FxHashMap<Vec<u8>, usize> = FxHashMap::default();
         let mut exact_local: FxHashSet<Vec<u8>> = FxHashSet::default();
         let mut has_cpp = false;
@@ -277,6 +273,7 @@ impl VersionScript {
             }
         }
         VersionScript {
+            lld: false,
             nodes,
             exact_global_max: exact_global.keys().map(Vec::len).max().unwrap_or(0),
             exact_local_max: exact_local.iter().map(Vec::len).max().unwrap_or(0),
@@ -292,14 +289,15 @@ impl VersionScript {
         let extra = Self::parse_inner(text, false)
             .map_err(|error| bald_error::message(error.kind(), error.message()))?;
         let default_node = self.default_node;
+        let lld = self.lld;
         self.nodes.extend(extra.nodes);
         *self = Self::indexed(std::mem::take(&mut self.nodes));
         self.default_node = default_node;
+        self.lld = lld;
         self.validate()
             .map_err(|error| bald_error::message(error.kind(), error.message()))
     }
 
-    /// Does this script name at least one version (i.e. need verdef records)?
     pub fn has_named_version(&self) -> bool {
         self.nodes.iter().any(|n| n.name.is_some())
     }
@@ -488,6 +486,9 @@ impl VersionScript {
             .nodes
             .iter()
             .position(|node| node.name.as_deref().map(str::as_bytes) == Some(version))?;
+        if self.lld {
+            return Some(Some(ExportVersion::Node(index)));
+        }
         let node = &self.nodes[index];
         let demangled = self.demangle(base);
         let hits = |plain: &[Pattern], cpp: &[Pattern]| {
@@ -755,7 +756,6 @@ impl Parser<'_> {
 
     fn node(&mut self) -> Result<VersionNode, ParseError> {
         let mut node = VersionNode::default();
-        // Optional node name before the brace.
         if !self.dynamic_list
             && let Some(Tok::Word(w)) = self.peek()
         {

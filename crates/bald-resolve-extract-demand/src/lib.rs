@@ -197,6 +197,9 @@ impl DemandScan {
         files: &[T],
         lazy: &LazyTable,
     ) -> Option<Self> {
+        if lazy.order().is_lld() {
+            return None;
+        }
         let mut libraries = Vec::new();
         let mut dsos = Vec::new();
         for (index, file) in files.iter().enumerate() {
@@ -413,7 +416,7 @@ impl<'a, 'link: 'a, T: ExtractionInput<'link>> Demand<'a, T> {
         library: usize,
         dso: &SharedObject<'link>,
     ) -> bool {
-        let soname = dso.soname.as_bytes();
+        let soname = dso.soname.as_slice();
         // A library that needs this one by DT_NEEDED does not make it
         // needed; one whose own dependencies are missing still does (GNU
         // ld's rule).

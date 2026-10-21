@@ -509,7 +509,23 @@ fn scan_merge_section_obj<'link, const SHARDS: usize, const OFFSETS: usize>(
         let mut v = Vec::with_capacity((data.len() / 32).max(4));
         let mut counts = [0u32; SHARDS];
         let mut start = 0usize;
-        if data.len() < 128 {
+        let unit = shdr.sh_entsize as usize;
+        if unit > 1 {
+            for (index, bytes) in data.chunks_exact(unit).enumerate() {
+                let pos = (index + 1) * unit - 1;
+                if bytes.iter().all(|&b| b == 0) {
+                    let h = hash(&data[start..=pos]);
+                    v.push(FragStage {
+                        h,
+                        h2: second(&data[start..=pos]),
+                        len: (pos + 1 - start) as u32,
+                    });
+                    counts[shard_of::<SHARDS>(h)] += 1;
+                    estimate(h);
+                    start = pos + 1;
+                }
+            }
+        } else if data.len() < 128 {
             for (pos, &b) in data.iter().enumerate() {
                 if b == 0 {
                     let h = hash(&data[start..=pos]);

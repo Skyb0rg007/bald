@@ -35,6 +35,7 @@ struct DynamicRelocationPlan {
     relr_size: Option<u64>,
     arch: Arch,
     android_relr_tags: bool,
+    android_packed_relocs: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -79,8 +80,7 @@ pub(super) fn configure_dynamic_sections(
     let symbols = configure_symbol_tables(&metadata, outsecs, nsym, opts);
     let versions = configure_version_sections(&metadata, outsecs, nsym, word);
 
-    // No interpreter and not a library: a static PIE, which relocates itself
-    // and is module 1 — its tls_index module ids are written at link time.
+    // Without a loader a static PIE is TLS module 1.
     let loader = interp.is_some() || opts.shared;
     let tls_reloc_count = count_tls_relocations(plan.global_flags, got, opts.shared, loader);
     let packable = plan.counts.relative - plan.counts.relative_unpackable;
@@ -113,6 +113,7 @@ pub(super) fn configure_dynamic_sections(
             relr_size: use_relr.then_some(plan.relr_hint),
             arch: opts.arch,
             android_relr_tags: opts.android_relr_tags,
+            android_packed_relocs: opts.android_packed_relocs,
         },
     );
     let plt = configure_plt_relocations(
@@ -190,6 +191,11 @@ pub(super) fn configure_dynamic_sections(
             dt_flags_1,
             gnu_flags_1: opts.gnu_flags_1,
             relacount,
+            android_reloc_count: if opts.android_packed_relocs {
+                dynamic_reloc_count
+            } else {
+                0
+            },
             interp_sec: interp,
             // GNU ld describes any `.interp` with PT_INTERP.
             interp_phdr: interp.or_else(|| {
@@ -372,10 +378,19 @@ fn configure_dynamic_relocations(
             (b".rel.dyn".as_slice(), SHT_REL)
         };
         let entry_size = plan.arch.reloc_entry_size();
+        let section_type = if plan.android_packed_relocs {
+            bald_android_relocs::section_type(plan.arch.uses_rela())
+        } else {
+            section_type
+        };
         let index = outsecs.get_sec(name, SHF_ALLOC, section_type);
         let section = &mut outsecs.secs[index.index()];
         let payload_alignment = plan.arch.word_size();
-        section.size = plan.count * entry_size;
+        section.size = if plan.android_packed_relocs {
+            bald_android_relocs::bound(plan.count)
+        } else {
+            plan.count * entry_size
+        };
         section.set_generated_alignment(payload_alignment);
         Some(index)
     } else {

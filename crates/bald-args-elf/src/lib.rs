@@ -339,6 +339,7 @@ pub struct LayoutArgs {
     /// Pack R_*_RELATIVE dynamic relocations into the compact RELR bitmap
     /// (.relr.dyn / DT_RELR). -z pack-relative-relocs / --pack-dyn-relocs=relr.
     pub pack_relative_relocs: bool,
+    pub android_packed_relocs: bool,
     /// `-z mark-plt` (x86-64).
     pub mark_plt: bool,
     /// Dynamic symbol hash tables to emit (`--hash-style=sysv|gnu|both`).

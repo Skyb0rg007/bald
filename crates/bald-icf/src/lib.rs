@@ -143,12 +143,32 @@ pub fn compute(
     );
     // Millions of candidate records own small vectors; free them in parallel.
     rayon::spawn(move || candidates.into_par_iter().for_each(drop));
+    // The representative must satisfy every member's alignment. Selecting
+    // the most aligned input preserves that without changing input headers.
+    let alignment = |i: usize| {
+        let section = locations.order[i];
+        files[section.file().index()].sections[section.section().index()].sh_addralign
+    };
+    let mut leaders = rustc_hash::FxHashMap::default();
+    for (i, &class) in classes
+        .iter()
+        .enumerate()
+        .filter(|&(i, &class)| i != class as usize)
+    {
+        if alignment(i) > alignment(class as usize) {
+            let leader = leaders.entry(class).or_insert(class as usize);
+            if alignment(i) > alignment(*leader) {
+                *leader = i;
+            }
+        }
+    }
+    let leader = |class: u32| leaders.get(&class).copied().unwrap_or(class as usize);
     Ok(classes
         .par_iter()
         .enumerate()
-        .filter(|&(i, &representative)| i != representative as usize)
+        .filter(|&(i, &representative)| i != leader(representative))
         .map(|(i, &representative)| {
-            SectionFold::new(locations.order[i], locations.order[representative as usize])
+            SectionFold::new(locations.order[i], locations.order[leader(representative)])
         })
         .collect())
 }

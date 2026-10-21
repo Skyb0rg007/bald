@@ -118,7 +118,7 @@ fn dynamic_null_terminates_metadata() {
     let storage = LinkStorage::new();
     let dso =
         SharedObject::parse(&storage, "actual.so".into(), "actual.so", &bytes, false).unwrap();
-    assert_eq!(dso.soname, "actual.so");
+    assert_eq!(dso.soname, b"actual.so");
     assert!(dso.needed.is_empty());
 }
 #[test]
@@ -165,7 +165,7 @@ fn empty_dynamic_string_tables_allow_only_the_null_name() {
                 let dso = result.unwrap();
                 assert!(dso.defs.is_empty());
                 assert!(dso.refs.is_empty());
-                assert_eq!(dso.soname, "empty.so");
+                assert_eq!(dso.soname, b"empty.so");
             } else {
                 assert!(result.is_err(), "accepted offset {offset}");
             }

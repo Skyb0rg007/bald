@@ -136,7 +136,9 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         }
         "--execute-only" => state.optimization.execute_only = true,
         "--no-execute-only" => state.optimization.execute_only = false,
-        "--save-temps" => state.diagnostics.save_temps = true,
+        "--save-temps" | "-plugin-save-temps" | "--plugin-save-temps" => {
+            state.diagnostics.save_temps = true
+        }
         _ => return Ok(false),
     }
     Ok(true)

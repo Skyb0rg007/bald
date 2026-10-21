@@ -69,8 +69,7 @@ fn put_i32(dst: &mut [u8], input: ApplyInput<'_, '_>, value: i64, what: &str) ->
     Ok(())
 }
 
-/// Whether the loader binds the symbol, so an executable's rewrite goes to
-/// initial-exec rather than local-exec, as the scan decided.
+/// Whether the scan left this TLS access for the loader.
 #[inline(always)]
 fn imported(input: ApplyInput<'_, '_>) -> bool {
     let ApplyInput {
@@ -81,8 +80,6 @@ fn imported(input: ApplyInput<'_, '_>) -> bool {
         layout,
         ..
     } = input;
-    // Keep this dense lookup small: it is inlined into the fused relocation
-    // loop, including for workloads without TLS relocations.
     sym_idx >= obj.first_global
         && layout.global_flags[resolution.file_globals[job.section.file().index()]
             [sym_idx - obj.first_global]

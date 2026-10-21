@@ -7,6 +7,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-android-relocs = { path = "../bald-android-relocs" }
 bald-binary-write = { path = "../bald-binary-write" }
 bald-elf-ppc64 = { path = "../bald-elf-ppc64" }
 bald-elf-ppc32 = { path = "../bald-elf-ppc32" }

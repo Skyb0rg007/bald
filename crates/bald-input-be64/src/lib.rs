@@ -205,7 +205,14 @@ fn partial<'link>(
     keep: &[bool],
 ) -> &'link [u8] {
     let mut headers = plan.headers.clone();
-    let mut len = EHDR;
+    let relro: Vec<_> = plan
+        .phdrs
+        .as_ref()
+        .into_iter()
+        .flat_map(|range| data[range.clone()].as_chunks::<PHDR>().0)
+        .filter(|p| u32::from_be_bytes(p[..4].try_into().unwrap()) == bald_elf_types::PT_GNU_RELRO)
+        .collect();
+    let mut len = EHDR + relro.len() * PHDR;
     for (i, (h, range)) in headers.iter_mut().zip(&plan.contents).enumerate() {
         let Some(range) = range else {
             continue;
@@ -223,9 +230,14 @@ fn partial<'link>(
     let out = storage.with_arena(|arena| arena.alloc(shoff + headers.len() * SHDR));
     out[..EHDR].copy_from_slice(&data[..EHDR]);
     swap_records(&mut out[..EHDR], ELF64.ehdr);
-    out[32..40].copy_from_slice(&0u64.to_le_bytes()); // e_phoff
+    out[32..40].copy_from_slice(&(if relro.is_empty() { 0u64 } else { EHDR as u64 }).to_le_bytes());
+    for (i, header) in relro.iter().enumerate() {
+        let bytes = &mut out[EHDR + i * PHDR..EHDR + (i + 1) * PHDR];
+        bytes.copy_from_slice(*header);
+        swap_records(bytes, ELF64.phdr);
+    }
     out[40..48].copy_from_slice(&(shoff as u64).to_le_bytes()); // e_shoff
-    out[56..58].copy_from_slice(&0u16.to_le_bytes()); // e_phnum
+    out[56..58].copy_from_slice(&(relro.len() as u16).to_le_bytes());
     for (i, h) in headers.iter().enumerate() {
         if let Some(range) = plan.contents[i].clone()
             && keep[i]

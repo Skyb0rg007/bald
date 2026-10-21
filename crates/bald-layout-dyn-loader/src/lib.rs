@@ -103,7 +103,7 @@ pub fn loaded_closure(
             }
             if let Some(provider) = dsos
                 .iter()
-                .position(|dso| dso.soname.as_bytes() == reference.name)
+                .position(|dso| dso.soname.as_slice() == reference.name)
             {
                 pending.push_back(DsoId::from_usize_unchecked(provider));
             }

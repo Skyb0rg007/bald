@@ -240,6 +240,7 @@ pub struct CopyRelocation {
     /// An earlier copy already holds the same library data (`environ` and
     /// `__environ`): this name shares its slot and writes no COPY record.
     pub duplicate: bool,
+    pub readonly: bool,
     pub address: u64,
 }
 
@@ -472,6 +473,7 @@ pub struct DynamicLayout {
     pub gnu_flags_1: u64,
     /// How many R_*_RELATIVE entries lead `.rela.dyn` (DT_RELACOUNT).
     pub relacount: u64,
+    pub android_reloc_count: u64,
     pub interp_sec: Option<OutputSectionId>,
     /// What PT_INTERP describes: `interp_sec`, or a shared library's own
     /// `.interp` from its inputs (glibc's libc.so.6 runs as a program).
@@ -812,10 +814,8 @@ pub struct SyntheticLayout {
     pub got_addr: u64,
     /// The address code means by `_GLOBAL_OFFSET_TABLE_`.
     ///
-    /// On i386 that is `.got.plt`, not `.got`: the psABI reserves the first three words of the
-    /// table the PLT reads for the loader, and every PIC stub addresses its slot as an offset from
-    /// there — so `.got` sits immediately below it and its entries are reached at NEGATIVE offsets.
-    /// Everywhere else it is `.got` itself.
+    /// On x86 this is `.got.plt` when present. i386 PIC stubs address
+    /// `.got` entries below it using negative offsets. Other targets use `.got`.
     pub got_base: u64,
     /// Per-global byte offset of each global's `Addr` GOT slot, indexed by global index. Lets the
     /// apply pass resolve the common GOTPCREL-slot case with a single indexed load instead of

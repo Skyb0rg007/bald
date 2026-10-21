@@ -277,11 +277,38 @@ fn widen_in<'link, const BE: bool>(
         }
         None => vec![true; shnum],
     };
+    let mut relro = Vec::new();
+    if e_type == ET_DYN {
+        let count = u16_at::<BE>(data, 44)? as usize;
+        let start = u32_at::<BE>(data, 28)? as usize;
+        if count > 0 {
+            anyhow::ensure!(
+                u16_at::<BE>(data, 42)? == 32,
+                "{name}: invalid program header entry size"
+            );
+            let end = bald_binary_read::array_end(data, start, count, 32)
+                .context("program headers outside the file")?;
+            for p in data[start..end].as_chunks::<32>().0 {
+                if u32_at::<BE>(p, 0)? == bald_elf_types::PT_GNU_RELRO {
+                    relro.push(Phdr {
+                        p_type: bald_elf_types::PT_GNU_RELRO,
+                        p_flags: u32_at::<BE>(p, 24)?,
+                        p_offset: 0,
+                        p_vaddr: u64::from(u32_at::<BE>(p, 8)?),
+                        p_paddr: 0,
+                        p_filesz: 0,
+                        p_memsz: u64::from(u32_at::<BE>(p, 20)?),
+                        p_align: 1,
+                    });
+                }
+            }
+        }
+    }
     let mut new_off = vec![0u64; shnum];
     let mut new_size = vec![0u64; shnum];
     let mut new_type = vec![0u32; shnum];
     let mut new_entsize = vec![0u64; shnum];
-    let mut len = size_of::<Ehdr>();
+    let mut len = size_of::<Ehdr>() + relro.len() * size_of::<Phdr>();
     for (i, h) in headers.iter().enumerate() {
         let sh_type = h[1];
         new_type[i] = sh_type;
@@ -485,12 +512,16 @@ fn widen_in<'link, const BE: bool>(
         e_machine,
         e_version: 1,
         e_entry: 0,
-        e_phoff: 0,
+        e_phoff: if relro.is_empty() {
+            0
+        } else {
+            size_of::<Ehdr>() as u64
+        },
         e_shoff: shoff,
         e_flags,
         e_ehsize: size_of::<Ehdr>() as u16,
         e_phentsize: size_of::<Phdr>() as u16,
-        e_phnum: 0,
+        e_phnum: relro.len() as u16,
         e_shentsize: size_of::<Shdr>() as u16,
         e_shnum: if shnum < SHN_LORESERVE as usize {
             shnum as u16
@@ -504,6 +535,8 @@ fn widen_in<'link, const BE: bool>(
         },
     };
     out[..size_of::<Ehdr>()].copy_from_slice(bytemuck::bytes_of(&ehdr));
+    out[size_of::<Ehdr>()..size_of::<Ehdr>() + relro.len() * size_of::<Phdr>()]
+        .copy_from_slice(bytemuck::cast_slice(&relro));
     // Section 0 carries the overflow counts when the 16-bit fields cannot.
     if shnum >= SHN_LORESERVE as usize {
         let zero = shoff as usize;

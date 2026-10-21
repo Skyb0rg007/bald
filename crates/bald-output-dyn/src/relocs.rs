@@ -62,8 +62,7 @@ pub(super) struct RelocationInfo<'a> {
     pub copy_aliases: &'a [CopyAlias],
     pub preemptible: &'a GlobalSet,
     pub dynsym_map: &'a DynsymMap,
-    /// A loader will process these relocations; without one (a static
-    /// PIE) the image is module 1 and its module ids are written in place.
+    /// With no loader, static PIE TLS uses module 1.
     pub loader: bool,
 }
 
@@ -72,8 +71,7 @@ pub(super) fn write_iplt(
     layout: RelocationLayout<'_, '_>,
     dynamic: RelocationInfo<'_>,
 ) -> Result<()> {
-    // IFUNC IRELATIVE records follow the JUMP_SLOTs so the loader reads them
-    // last and a resolver can call through an already-resolved PLT.
+    // IRELATIVE follows JUMP_SLOT so resolvers can call the PLT.
     let Some(rela_plt_sec) = dynamic.rela_plt_sec else {
         return Ok(());
     };
@@ -110,8 +108,7 @@ pub(super) fn write_dynamic(
         return Ok(());
     };
     let rela_dyn = &layout.outsecs[rela_dyn_sec.index()];
-    // DT_RELACOUNT promises the first N entries are relative. Everything
-    // else begins after that prefix even though discovery is interleaved.
+    // DT_RELACOUNT reserves the relative prefix despite interleaved discovery.
     let stride = layout.arch.reloc_entry_size() as usize;
     let mut relative_offset = rela_dyn.offset as usize;
     let mut symbolic_offset = rela_dyn.offset as usize + dynamic.relacount as usize * stride;
@@ -195,7 +192,6 @@ fn write_imports_and_ifuncs(
         layout.put(out, offset, copy(record.address, symbol))?;
     }
     // A slot whose largest object only aliases the copied names is copied
-    // under that object's name.
     for alias in dynamic
         .copy_aliases
         .iter()
@@ -204,9 +200,7 @@ fn write_imports_and_ifuncs(
         let address = dynamic.copies[alias.copy.index()].address;
         layout.put(out, offset, copy(address, alias.index.get().into()))?;
     }
-    // ELFv1's `R_PPC64_JMP_IREL` is not held back for the other records the
-    // way glibc holds back `R_PPC64_IRELATIVE`, so a resolver that reads a
-    // relocated pointer needs its records last; see `write_dynamic`.
+    // ELFv1 JMP_IRELs follow ordinary relocations for resolver reads.
     if layout.arch != Arch::Ppc64V1 {
         write_ifunc_records(out, layout, dynamic, offset)?;
     }

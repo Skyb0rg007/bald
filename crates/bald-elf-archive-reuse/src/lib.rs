@@ -103,7 +103,7 @@ impl Plan {
                 ExtractionView::Dso(dso) => {
                     key.word(2);
                     key.bytes(dso.name.as_bytes());
-                    key.bytes(dso.soname.as_bytes());
+                    key.bytes(dso.soname.as_slice());
                     key.word(u64::from(dso.as_needed));
                     key.word(u64::from(dso.copy_needed));
                     let mut defs: Vec<_> = dso.defs.iter().collect();

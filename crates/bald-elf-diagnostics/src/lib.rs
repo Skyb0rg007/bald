@@ -346,7 +346,7 @@ fn check_shared_objects<'link>(
         let kept: Vec<_> = (dsos.iter())
             .filter(|dso| {
                 (dso.needed.iter())
-                    .all(|needed| dsos.iter().any(|other| other.soname.as_bytes() == *needed))
+                    .all(|needed| dsos.iter().any(|other| other.soname.as_slice() == *needed))
             })
             .collect();
         if let Some(dynamic) = dynamic {
@@ -376,7 +376,7 @@ fn check_shared_objects<'link>(
             .collect();
         let kept = closure(
             dsos,
-            |index| retained.contains(dsos[index].soname.as_bytes()),
+            |index| retained.contains(dsos[index].soname.as_slice()),
             needed,
         );
         kept.libraries(dsos, needed)

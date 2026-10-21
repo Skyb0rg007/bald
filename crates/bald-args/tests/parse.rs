@@ -1584,3 +1584,14 @@ fn short_aliases_and_last_wins_modes_follow_the_reference_linkers() {
     assert_eq!(a.common.image_base, Some(0x1_8000_0000));
     assert!(!ok(&["-bundle", "-dylib", "a.o"]).macho.bundle);
 }
+
+#[test]
+fn bare_undefined_keeps_macho_treatments_and_gnu_symbol_roots() {
+    let gnu = ok(&["-undefined", "foo", "input.o"]);
+    assert_eq!(gnu.elf.dynamic.undefined, ["foo"]);
+    let macho = ok(&["-undefined", "dynamic_lookup", "input.o"]);
+    assert!(macho.macho.undefined_dynamic);
+    let macho = ok(&["-undefined", "error", "-demangle", "input.o"]);
+    assert!(!macho.macho.undefined_dynamic);
+    assert!(macho.macho.demangle);
+}

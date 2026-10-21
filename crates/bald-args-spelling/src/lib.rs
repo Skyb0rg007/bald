@@ -304,7 +304,7 @@ pub fn canonical_option(arg: &str, lld: bool) -> Option<String> {
             && (lld || !short_with_one_dash(name))
             && !TO_SINGLE.contains(&name)
             && !ATTACHED_SINGLE.contains(&name)
-            && (lld || !matches!(name, "undefined" | "demangle")))
+            && (lld || !matches!(name, "demangle")))
     .then(|| format!("--{rest}"))
 }
 
@@ -365,7 +365,7 @@ pub fn short_with_one_dash(name: &str) -> bool {
 pub fn demangle_option(arg: &str) -> Option<bool> {
     let name = (arg.strip_prefix("--").or_else(|| arg.strip_prefix('-')))?;
     let on = match name {
-        "demangle" if arg.starts_with("--") => true,
+        "demangle" => true,
         "no-demangle" => false,
         _ => name.strip_prefix("demangle=")? != "none",
     };
@@ -396,6 +396,17 @@ impl<'a, 'arg, I: Iterator<Item = &'arg str>> JoinedValues<'a, 'arg, I> {
     /// The option part of a joined `--name=value`, queueing the value as
     /// the next argument; anything else unchanged.
     pub fn split(&mut self, arg: &'arg str) -> &'arg str {
+        if arg == "-undefined" && !self.lld {
+            if let Some(value) = self.rest.next() {
+                self.value = Some(value);
+                return if matches!(value, "error" | "dynamic_lookup" | "warning" | "suppress") {
+                    "--undefined-treatment"
+                } else {
+                    "--undefined"
+                };
+            }
+            return arg;
+        }
         let dashes = if arg.starts_with("--") { 2 } else { 1 };
         let Some((name, value)) = arg[dashes.min(arg.len())..].split_once('=') else {
             return arg;

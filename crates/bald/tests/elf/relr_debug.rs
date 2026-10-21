@@ -313,7 +313,7 @@ fn compress_debug_sections_zlib_roundtrips() {
     // The merged string section .debug_str is compressed too.
     let comp_str = section_line(&cs, ".debug_str");
     assert!(
-        comp_str.contains(" C "),
+        comp_str.contains(" MSC "),
         "compressed .debug_str (merge) missing C flag:\n{comp_str}"
     );
 
@@ -404,7 +404,7 @@ fn compress_debug_sections_zstd_roundtrips() {
         "zstd .debug_info not compressed"
     );
     assert!(
-        section_line(&cs, ".debug_str").contains(" C "),
+        section_line(&cs, ".debug_str").contains(" MSC "),
         "zstd .debug_str not compressed"
     );
 

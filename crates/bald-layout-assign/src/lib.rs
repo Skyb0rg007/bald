@@ -445,6 +445,7 @@ pub fn assign_addresses<'link>(
         resolution,
         deletions: &deletions,
         emit_reloc_secs: &emit_reloc_secs,
+        eh: (layout.synthetic.eh_sec, &layout.synthetic.eh),
         emit_symtab: prep.emit_symtab,
         outsecs: &layout.sections.outsecs,
         order: &layout.sections.order,

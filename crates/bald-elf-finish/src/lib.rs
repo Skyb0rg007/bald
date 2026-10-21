@@ -191,7 +191,8 @@ pub fn finish_link_expanded<'link>(
         } else {
             None
         };
-    let rpath_joined = (!args.common.rpath.is_empty()).then(|| args.common.rpath.join(":"));
+    let rpath_joined =
+        bald_elf_link_options::join_rpath(&args.common.rpath, args.elf.linking.ld_lld);
     let opts = build_link_options(LinkOptionsInputs {
         tuning: layout_tuning,
         args,
@@ -542,12 +543,6 @@ pub fn finish_link_expanded<'link>(
         }
         return Ok(());
     }
-    // Moderate debug-heavy links are too small for the speculative reserved
-    // mapping started before input expansion, but still pay thousands of
-    // serialized write faults. At this point GC has finalized the live input
-    // set and the remaining layout is long enough to hide a sparse mapping's
-    // fault work. Count only section types that can contribute bytes to the
-    // output; relocation/symbol/string metadata is consumed, not copied.
     // GC has fixed the live input: prepare as far as the copied bytes
     // predict, and no further. A held reservation continues; one priced from
     // all input stops early (libmergedlo reserves 768 MiB for a 190 MiB

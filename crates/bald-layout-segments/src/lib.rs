@@ -335,7 +335,7 @@ pub fn validate_tls_adjacent(outsecs: &[OutputSection], order: &[OutputSectionId
     Ok(())
 }
 
-pub fn tls_layout(outsecs: &[OutputSection], arch: Arch) -> (Option<TlsInfo>, u64) {
+pub fn tls_layout(outsecs: &[OutputSection], arch: Arch, page: u64) -> (Option<TlsInfo>, u64) {
     let mut sections = outsecs.iter().filter(|section| {
         section.flags & SHF_TLS != 0 && (section.size != 0 || section.inputs != 0)
     });
@@ -366,6 +366,9 @@ pub fn tls_layout(outsecs: &[OutputSection], arch: Arch) -> (Option<TlsInfo>, u6
     }
     tls.filesz = filesz_end.saturating_sub(tls.vaddr);
     tls.memsz = memsz_end - tls.vaddr;
+    if tls.filesz == 0 {
+        tls.offset = tls.vaddr & (page.max(tls.align) - 1);
+    }
     let tp_addr = match arch {
         Arch::Aarch64 | Arch::Aarch64Be => tls.vaddr - align_up(TCB_SIZE_AARCH64, tls.align),
         // Variant 1 as on aarch64, with the ARM EABI's two-word TCB.

@@ -641,7 +641,7 @@ fn diagnose_undefined<'link>(
         let Some(reference) = reference else {
             if let Some(&file) = referenced.get(&index) {
                 errors.push(format!(
-                    "undefined symbol: {} (referenced by {})",
+                    "undefined symbol: {}\n>>> referenced by {}",
                     diagnostics.symbol(global.name),
                     inputs.files[file].name
                 ));
@@ -705,7 +705,7 @@ fn diagnose_undefined<'link>(
             continue;
         }
         let text = format!(
-            "undefined symbol: {} (referenced by {})",
+            "undefined symbol: {}\n>>> referenced by {}",
             diagnostics.symbol(global.name),
             referenced_by
         );
