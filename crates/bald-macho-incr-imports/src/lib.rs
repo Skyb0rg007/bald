@@ -4,6 +4,7 @@
 //! re-exported but not loaded needs a full link, which loads it.
 
 pub mod policy;
+pub mod strength;
 
 use bald_input_load::InputContext;
 use bald_macho_incr_image::image::OutputImage;

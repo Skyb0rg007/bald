@@ -326,7 +326,7 @@ pub fn patch(
             }
         }
     }
-    let added_optional = if !new_imports.is_empty() {
+    let mut added_optional = if !new_imports.is_empty() {
         bald_macho_incr_imports::policy::prepare(
             (request.context, &request.dylibs, &flat_providers),
             request.no_weak_imports,
@@ -355,9 +355,6 @@ pub fn patch(
                 delta.0 += 1;
                 let weak = weak_refs.binary_search(&name).is_ok();
                 delta.1 += i64::from(!weak);
-                if weak && !state.has_weak_import_refs {
-                    return Err(format!("{name} adds a weak import declaration").into());
-                }
             }
         }
     }
@@ -376,23 +373,15 @@ pub fn patch(
             &newly_used,
         )?;
     }
-    for (&import, &(delta, strong_delta)) in &uses {
-        if state.has_weak_import_refs {
-            let before = i64::from(state.strong_import_users(import));
-            if (before == 0) != (before + strong_delta == 0) {
-                return Err(
-                    format!("{} changes import strength", state.import_at(import).name).into(),
-                );
-            }
-        }
-        if delta < 0 && i64::from(state.import_users(import)) + delta <= 0 {
-            return Err(format!(
-                "nothing uses {} any more, which the image imports",
-                state.import_at(import).name
-            )
-            .into());
-        }
-    }
+    let strengths = bald_macho_incr_imports::strength::update(
+        (request.context, &request.dylibs, &flat_providers),
+        request.no_weak_imports,
+        &image,
+        &state,
+        &mut mini,
+        &uses,
+        &mut added_optional,
+    )?;
     let slots = bald_macho_incr_slots::allocate(&mut mini, &state, &|name| {
         std::str::from_utf8(name).is_ok_and(|name| state.import(name).is_some())
     })?;
@@ -521,6 +510,7 @@ pub fn patch(
                 &read(info.bind)?,
                 &fixup_ranges,
                 &relocated.fixups,
+                &strengths,
             )?;
             bald_macho_incr_linkedit::linkedit::Dyld::Classic { rebase, bind }
         }
@@ -537,6 +527,7 @@ pub fn patch(
                 &mut overlay,
                 &fixup_ranges,
                 &relocated.fixups,
+                &strengths,
             )?;
             bald_macho_incr_linkedit::linkedit::Dyld::Chained(chained)
         }
@@ -587,6 +578,7 @@ pub fn patch(
         request.symbols,
         &slots,
         exports.as_deref(),
+        &strengths,
     )?;
     phase("patch-linkedit");
     let signature = bald_macho_incr_linkedit::sign::sign(&file, &image, &mut overlay, &tail)?;
@@ -640,6 +632,13 @@ pub fn patch(
                     new_uuid,
                     tail.strings_used,
                 );
+                if !strengths.is_empty() {
+                    for import in &mut next.imports {
+                        if let Some(&weak) = strengths.get(&import.name) {
+                            import.weak = weak;
+                        }
+                    }
+                }
                 next.optional_dylibs.extend(added_optional);
                 next.optional_dylibs.sort_unstable();
                 next.optional_dylibs.dedup();

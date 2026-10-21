@@ -23,7 +23,9 @@ pub fn rechain(
     overlay: &mut Overlay<'_>,
     freed: &[(u64, u64)],
     fixups: &[(u64, Fixup)],
+    strengths: &FxHashMap<String, bool>,
 ) -> Result<(), String> {
+    bald_macho_incr_chain_imports::set_strengths(blob, strengths)?;
     let base = image.base();
     let segments =
         bald_macho_incr_chain_pages::prepare(blob, image, fixups.iter().map(|(at, _)| *at))?;

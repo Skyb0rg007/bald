@@ -71,7 +71,13 @@ class ImportStrength(unittest.TestCase):
                         with self.subTest(arch=arch, chained=chained, flat=flat, forced=forced):
                             self.exercise(arch, chained, flat, forced)
 
-    def exercise(self, arch, chained, flat, forced):
+    def test_retained_out_of_line_addends(self):
+        for arch in ['x86_64', 'arm64', 'arm64e']:
+            for chained in [False, True]:
+                with self.subTest(arch=arch, chained=chained):
+                    self.exercise(arch, chained, False, False, wide=True)
+
+    def exercise(self, arch, chained, flat, forced, wide=False):
         with tempfile.TemporaryDirectory(prefix='bald-import-strength-') as directory:
             d = Path(directory)
             def run(args, fresh=False):
@@ -83,7 +89,8 @@ class ImportStrength(unittest.TestCase):
                 (d/f'{name}.s').write_text(source + '\n.subsections_via_symbols\n')
                 run(['clang', '-target', arch + '-apple-macos14', '-c', name + '.s', '-o', name + '.o'])
             (d/'provider.tbd').write_text("--- !tapi-tbd\ntbd-version: 4\ntargets: [ arm64-macos, arm64e-macos, x86_64-macos ]\ninstall-name: '/bald-strength-provider.dylib'\nexports:\n  - targets: [ arm64-macos, arm64e-macos, x86_64-macos ]\n    symbols: [ _foreign ]\n...\n")
-            assemble('entry', '.text\n.globl _entry\n_entry: ret\n.weak_reference _foreign\n.data\n.p2align 3\n.globl _retained_ptr\n_retained_ptr:.quad _foreign+3\n')
+            extra = '.space 8192\n.globl _retained_far\n_retained_far:.quad _foreign+0x10000000000\n.globl _retained_negative\n_retained_negative:.quad _foreign-0x10000000000\n' if wide else ''
+            assemble('entry', '.text\n.globl _entry\n_entry: ret\n.weak_reference _foreign\n.data\n.p2align 3\n.globl _retained_ptr\n_retained_ptr:.quad _foreign+3\n' + extra)
             flags = ['--no-fork', '--threads=1', '--stats', '--incremental', '-dylib', '-arch', arch,
                 '-platform_version', 'macos', '14', '14', '-install_name', '/strength.dylib',
                 '-fixup_chains' if chained else '-no_fixup_chains',
@@ -103,8 +110,17 @@ class ImportStrength(unittest.TestCase):
                     self.assertEqual(actual_chains, chained or arch == 'arm64e')
                     pointers = checks.decoded_chains(image)[0] if actual_chains else classic(image)
                     symbols = checks.symbols(image)
-                    for name, addend in [('_retained_ptr', 3), ('_edited_ptr', 7)]:
+                    expected = [('_retained_ptr', 3), ('_edited_ptr', 7)]
+                    if wide: expected += [('_retained_far', 1 << 40), ('_retained_negative', -(1 << 40))]
+                    for name, addend in expected:
                         self.assertEqual(pointers[symbols[name]], ('bind', '_foreign', -2 if flat else 1, weak or forced, addend, None), (arch, chained, flat, forced, step, path, log))
+                    symtab = next(at for kind, at in commands if kind == 2)
+                    strings = checks.u32(image, symtab + 16)
+                    for index in range(checks.u32(image, symtab + 12)):
+                        at = checks.u32(image, symtab + 8) + index * 16
+                        name = strings + checks.u32(image, at)
+                        if image[name:image.index(0, name)] == b'_foreign':
+                            self.assertEqual(bool(struct.unpack_from('<H', image, at + 6)[0] & 0x40), weak or forced)
                     library = next((kind, at) for kind, at in commands if kind in [0xc, 0x80000018])
                     self.assertEqual(library[0] == 0x80000018, weak or forced, (path, log))
                 self.assertIn('null-link:', run([BINARY, *flags, '-o', 'out.dylib']))
