@@ -5,7 +5,7 @@ mod queries;
 pub mod tracking;
 use bald_input_types::LazySym;
 use bald_resolve_extract_types::{ExtractionInput, ExtractionView};
-use bald_resolve_lazy_table::EntryRef;
+use bald_resolve_lazy_table::{EntryRef, LazyTable};
 use bald_resolve_scan_order::{ScanOrder, Visit};
 use rustc_hash::FxHashSet;
 use std::borrow::Cow;
@@ -95,6 +95,7 @@ impl<'link> GroupPasses<'link> {
 
     pub fn extracted(
         &mut self,
+        lazy: &LazyTable,
         visit: Visit,
         symbols: &[LazySym<'link>],
         entries: &[Option<EntryRef<'_>>],
@@ -103,7 +104,7 @@ impl<'link> GroupPasses<'link> {
             if let LazySym::StrongUndef(name) | LazySym::Common(name) = symbol
                 && !self.defined.contains(*name)
                 && (matches!(symbol, LazySym::Common(_))
-                    || entry.is_none_or(|entry| entry.state_and_members().0 == 0))
+                    || entry.is_none_or(|entry| entry.definition_state(lazy) == 0))
                 && insert_new_name(&mut self.seen, name)
             {
                 self.changed.insert(visit.group_pass());
@@ -165,8 +166,14 @@ mod tests {
             LazySym::StrongUndef(b"need"),
             LazySym::StrongDef(b"provide"),
         ];
+        let keys = bald_input_name::NameHashContext::default();
+        let lazy = bald_resolve_lazy_table::build_lazy_table::<bald_input_types::LoadedFile<'_>>(
+            keys.keys(),
+            &[],
+            &[],
+        );
         for _ in 0..4 {
-            passes.extracted(Visit::default(), &symbols, &[None, None]);
+            passes.extracted(&lazy, Visit::default(), &symbols, &[None, None]);
         }
         assert_eq!(passes.seen.len(), 1);
         assert_eq!(passes.defined.len(), 1);

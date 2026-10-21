@@ -45,6 +45,7 @@ impl<'link> GroupTracking<'link> {
     }
     pub fn extracted(
         &mut self,
+        lazy: &LazyTable,
         member: usize,
         visit: Visit,
         symbols: &[LazySym<'link>],
@@ -52,8 +53,10 @@ impl<'link> GroupTracking<'link> {
         entries: &[Option<EntryRef<'_>>],
     ) {
         match &mut self.0 {
-            Mode::All(base) => base.extracted(visit, symbols, entries),
-            Mode::Dense(dense) => dense.extracted_member(member, visit, symbols, metadata, entries),
+            Mode::All(base) => base.extracted(lazy, visit, symbols, entries),
+            Mode::Dense(dense) => {
+                dense.extracted_member(lazy, member, visit, symbols, metadata, entries)
+            }
         }
     }
 }

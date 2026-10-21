@@ -37,9 +37,9 @@ impl<'table> DefinitionSeed<'table> {
 
     /// A shared library's definition, which only default-visibility
     /// references bind to.
-    fn shared(target: EntryRef<'table>) -> Self {
+    fn shared(lazy: &'table LazyTable, target: EntryRef<'table>) -> Self {
         Self {
-            target: target.shared_state(),
+            target: target.shared_state(lazy),
             state: REAL_DEF,
         }
     }
@@ -214,7 +214,7 @@ where
 fn settle_late_commons<'link, 'table, T: ExtractionInput<'link>>(
     name_hash_keys: &NameHashKeys,
     files: &[T],
-    lazy: &LazyTable,
+    lazy: &'table LazyTable,
     seeds: &mut [FileSeed<'link, 'table>],
     want_why: bool,
 ) {
@@ -269,7 +269,7 @@ fn settle_late_commons<'link, 'table, T: ExtractionInput<'link>>(
         if let Some((_, member)) = upgrade {
             // The archive's first member to define the name strongly.
             let member = lazy.pick_strong(target, member);
-            upgrade_common(target, member, name, want_why, &mut seeds[file]);
+            upgrade_common(lazy, target, member, name, want_why, &mut seeds[file]);
         } else {
             // A member GNU ld's next pass over the common's group extracts
             // finds the name defined: the drain takes the common as a
@@ -463,13 +463,13 @@ fn define_default_versions<'table>(
         } else {
             REAL_DEF
         };
-        define(file_index, target, state, seed);
+        define(lazy, file_index, target, state, seed);
     }
 }
 
 #[inline(always)]
 fn record_object_hit<'link, 'table>(
-    lazy: &LazyTable,
+    lazy: &'table LazyTable,
     file_index: usize,
     symbol: &Sym,
     name: &'link [u8],
@@ -490,14 +490,14 @@ fn record_object_hit<'link, 'table>(
             }
         }
     } else if symbol.is_common() {
-        common(file_index, target, name, want_why, seed);
+        common(lazy, file_index, target, name, want_why, seed);
     } else {
         let state = if symbol.binding() == STB_WEAK {
             WEAK_DEF
         } else {
             REAL_DEF
         };
-        define(file_index, target, state, seed);
+        define(lazy, file_index, target, state, seed);
     }
 }
 
@@ -508,12 +508,13 @@ fn record_object_hit<'link, 'table>(
 /// collides with it, so only references read after it bind to it.
 #[inline(always)]
 fn define<'table>(
+    lazy: &'table LazyTable,
     file_index: usize,
     target: EntryRef<'table>,
     state: u8,
     seed: &mut FileSeed<'_, 'table>,
 ) {
-    let target_match = target.as_match();
+    let target_match = target.as_match(lazy);
     if file_index < target_match.member.index() {
         seed.definitions
             .push(DefinitionSeed::new(target_match, state));
@@ -532,29 +533,31 @@ fn define<'table>(
 /// name is scanned again after it (see `settle_late_commons`).
 #[inline(always)]
 fn common<'link, 'table>(
+    lazy: &'table LazyTable,
     file_index: usize,
     target: EntryRef<'table>,
     name: &'link [u8],
     want_why: bool,
     seed: &mut FileSeed<'link, 'table>,
 ) {
-    if file_index > target.as_match().member.index() {
+    if file_index > target.as_match(lazy).member.index() {
         seed.late_commons.push((target, name));
         return;
     }
-    upgrade_common(target, None, name, want_why, seed);
+    upgrade_common(lazy, target, None, name, want_why, seed);
 }
 
 #[inline(always)]
 fn upgrade_common<'link, 'table>(
+    lazy: &'table LazyTable,
     target: EntryRef<'table>,
     member: Option<MemberIndex>,
     name: &'link [u8],
     want_why: bool,
     seed: &mut FileSeed<'link, 'table>,
 ) {
-    let definition = DefinitionSeed::new(target.as_match(), COMMON_DEF);
-    let mut upgrade = QueueEntry::new(target, true);
+    let definition = DefinitionSeed::new(target.as_match(lazy), COMMON_DEF);
+    let mut upgrade = QueueEntry::new(lazy, target, true);
     if member.is_some() {
         upgrade.member = member;
         seed.deferred_commons.push(definition);
@@ -613,9 +616,9 @@ fn collect_summary_seed<'link, 'table, R>(
         // A definition raises its state; a strong reference, and a common
         // that a real definition may still upgrade, queues a lookup.
         if upgrade {
-            common(file_index, target, name, want_why, seed);
+            common(lazy, file_index, target, name, want_why, seed);
         } else if state != NO_DEF {
-            define(file_index, target, state, seed);
+            define(lazy, file_index, target, state, seed);
         } else {
             seed.queue
                 .push(QueueEntry::reference_from(lazy, target, file_index));
@@ -634,10 +637,7 @@ fn collect_dso_definitions<'link, 'table>(
     lld: bool,
     seed: &mut FileSeed<'link, 'table>,
 ) {
-    for name in dso.defs.keys() {
-        let Some(target) = lazy.entry_by_name(name_hash_keys, name) else {
-            continue;
-        };
+    let mut record = |target: EntryRef<'table>| {
         // A later DSO does not suppress an earlier archive's provider, only
         // the references that follow it. GNU ld drops an --as-needed
         // library's definitions until something before it needs one, so
@@ -645,12 +645,33 @@ fn collect_dso_definitions<'link, 'table>(
         // references; a reference read before either binds to it where GNU
         // ld's scan reaches it first. A library call LTO code generation
         // adds is read after every input and binds to either, as in lld.
-        if (!dso.as_needed || lld) && file_index < target.as_match().member.index() {
-            seed.definitions.push(DefinitionSeed::shared(target));
+        if (!dso.as_needed || lld) && file_index < target.as_match(lazy).member.index() {
+            seed.definitions.push(DefinitionSeed::shared(lazy, target));
         } else if !dso.as_needed || lld {
             seed.shadows.push(target);
         } else {
             seed.codegen_shadows.push(target);
+        }
+    };
+    if bald_performance_policy::extraction::PRODUCTION
+        .parallel_dso_seeds(dso.defs.len(), rayon::current_num_threads())
+    {
+        // Preserve this key iteration and hit order. Only immutable probes
+        // are parallel; applying states and recording shadows stay ordered.
+        let names: Vec<_> = dso.defs.keys().copied().collect();
+        let targets: Vec<_> = names
+            .par_iter()
+            .with_min_len(1024)
+            .filter_map(|name| lazy.entry_by_name(name_hash_keys, name))
+            .collect();
+        for target in targets {
+            record(target);
+        }
+    } else {
+        for name in dso.defs.keys() {
+            if let Some(target) = lazy.entry_by_name(name_hash_keys, name) {
+                record(target);
+            }
         }
     }
 }

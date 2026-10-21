@@ -46,7 +46,7 @@ use bald_resolve_extract_members::symbols::{append_references, raise_definitions
 use bald_resolve_extract_queue::{COMMON_DEF, Cause, NO_DEF, QueueEntry};
 use bald_resolve_extract_types::WhyReferrer;
 use bald_resolve_lazy_table::{LazyTable, MemberIndex};
-use bald_resolve_scan_order::{ScanOrder, Visit};
+use bald_resolve_scan_order::Visit;
 
 mod lld_order;
 
@@ -159,12 +159,12 @@ where
         if chosen.needs_restart() {
             break;
         }
-        if entry.settled() && entry.in_group {
+        if entry.settled(lazy) && entry.in_group {
             // What defines the name may come after the group, where GNU
             // ld's next pass over it extracts the member first.
             chosen.contest();
         }
-        if entry.settled() || live[entry.target()] {
+        if entry.settled(lazy) || live[entry.target()] {
             continue;
         }
         queue.push(entry);
@@ -384,7 +384,7 @@ where
         if let Some((symbols, metadata, entries)) = members(extracted) {
             chosen
                 .group_passes
-                .extracted(extracted, visit, symbols, metadata, entries);
+                .extracted(lazy, extracted, visit, symbols, metadata, entries);
         }
         for (symbol, entry) in members(extracted)
             .into_iter()
@@ -443,7 +443,7 @@ where
 {
     let none = Ok(None);
     if let Some(ahead) = queue.get(position + 16) {
-        ahead.entry.prefetch();
+        ahead.entry.prefetch(lazy);
     }
     let entry = queue[position];
     // A plain reference was queued while its symbol had no definition; one
@@ -453,7 +453,7 @@ where
         if !lazy.order().upgrades_commons() {
             return none;
         }
-        if entry.entry.state_and_members().0 != COMMON_DEF {
+        if entry.entry.definition_state(lazy) != COMMON_DEF {
             // A member another upgrade took defines the name: GNU ld's scan
             // may reach this one's archive first.
             if entry.entry.multi() && entry.member.is_some_and(|m| !live[m.index()]) {
@@ -462,7 +462,7 @@ where
             return none;
         }
         entry.member
-    } else if entry.settled() {
+    } else if entry.settled(lazy) {
         return none;
     } else {
         entry.member
@@ -474,21 +474,21 @@ where
     // Draining in lld's order, a name defined since settles the reference:
     // no provider needs a claim.
     let claims = !LLD;
-    if live[member] || (claims && !chosen.admits(lazy.order(), &entry, member)) {
+    if live[member] || (claims && !chosen.admits(lazy, &entry, member)) {
         return none;
     }
     live[member] = true;
     if !LLD {
-        chosen.note_lld_pick(&entry, member);
+        chosen.note_lld_pick(lazy, &entry, member);
     }
     on_extract(member, causes.get(position).copied());
     if let Some(symbols) = members(member) {
         if claims {
             chosen.note_lld_definitions(member, symbols);
-            chosen.claim_names(lazy.order(), &entry, member, Chosen::multi_names(symbols));
+            chosen.claim_names(lazy, &entry, member, Chosen::multi_names(lazy, symbols));
         }
         if !LLD {
-            raise_definitions(symbols)?;
+            raise_definitions(lazy, symbols)?;
         }
         append_references::<LLD, _>(
             lazy, chosen, symbols, rename, want_why, member, live, queue, causes,
@@ -547,7 +547,7 @@ where
     let claimed = {
         let live: &[bool] = live;
         on_drain_pool(pool, || {
-            claim_segment(segment, live, (chosen, lazy.order()), members)
+            claim_segment(segment, live, (chosen, lazy), members)
         })
     };
     for &(offset, member) in &claimed {
@@ -584,7 +584,7 @@ where
             .map(|&(_, member)| {
                 members(member).map_or(Ok(()), |symbols| {
                     chosen.note_lld_definitions(member, symbols);
-                    raise_definitions(symbols)
+                    raise_definitions(lazy, symbols)
                 })
             })
             .collect();
@@ -616,7 +616,7 @@ where
 fn claim_segment<'a, 'link, 'table, M>(
     segment: &[QueueEntry<'table>],
     live: &[bool],
-    (chosen, order): (&mut Chosen, &ScanOrder),
+    (chosen, lazy): (&mut Chosen, &LazyTable),
     members: &M,
 ) -> Vec<(usize, usize)>
 where
@@ -624,13 +624,14 @@ where
     'table: 'a,
     M: Fn(usize) -> Option<MemberSymbols<'a, 'link, 'table>> + Sync,
 {
+    let order = lazy.order();
     let tentative: Vec<(usize, usize)> = segment
         .par_iter()
         .enumerate()
         .with_min_len(1024)
         .filter_map(|(offset, entry)| {
             let member = entry.target();
-            (!entry.settled() && !live[member]).then_some((offset, member))
+            (!entry.settled(lazy) && !live[member]).then_some((offset, member))
         })
         .collect();
     // Each candidate member's names more than one archive provides, found
@@ -646,14 +647,16 @@ where
     let names: Vec<Vec<(usize, u8)>> = candidates
         .par_iter()
         .with_min_len(64)
-        .map(|&member| members(member).map_or_else(Vec::new, |s| Chosen::multi_names(s).collect()))
+        .map(|&member| {
+            members(member).map_or_else(Vec::new, |s| Chosen::multi_names(lazy, s).collect())
+        })
         .collect();
     let mut taken = vec![false; candidates.len()];
     tentative
         .into_iter()
         .filter(|&(offset, member)| {
             let slot = slots[&member];
-            if taken[slot] || !chosen.admits(order, &segment[offset], member) {
+            if taken[slot] || !chosen.admits(lazy, &segment[offset], member) {
                 return false;
             }
             // `admits` sees no definition a member claimed before raised.
@@ -664,8 +667,8 @@ where
                 chosen.note_redefined(order, member);
             }
             taken[slot] = true;
-            chosen.note_lld_pick(&segment[offset], member);
-            chosen.claim_names(order, &segment[offset], member, names[slot].iter().copied());
+            chosen.note_lld_pick(lazy, &segment[offset], member);
+            chosen.claim_names(lazy, &segment[offset], member, names[slot].iter().copied());
             true
         })
         .collect()
@@ -693,7 +696,7 @@ fn drop_defined_earlier<'a, 'link, 'table, M>(
         .flat_map_iter(|(entries, _)| {
             entries
                 .iter()
-                .filter(|entry| entry.entry.state_and_members().0 != NO_DEF)
+                .filter(|entry| entry.entry.definition_state(lazy) != NO_DEF)
                 .map(|entry| entry.entry.key())
         })
         .collect();

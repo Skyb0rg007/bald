@@ -20,6 +20,7 @@ pub struct QueueEntry<'table> {
     /// The member the reference extracts; for a common, the member whose
     /// real definition upgrades it, if there is one.
     pub member: Option<MemberIndex>,
+    pub fallback: MemberIndex,
     pub upgrade_common: bool,
     /// An input read after the archive of `member` made this
     /// plain reference: a definition raised since it was queued settles it.
@@ -36,10 +37,11 @@ pub struct QueueEntry<'table> {
 }
 
 impl<'table> QueueEntry<'table> {
-    pub fn new(entry: EntryRef<'table>, upgrade_common: bool) -> Self {
-        let (_, any_member, real_member) = entry.state_and_members();
+    pub fn new(lazy: &LazyTable, entry: EntryRef<'table>, upgrade_common: bool) -> Self {
+        let (_, any_member, real_member) = entry.state_and_members(lazy);
         Self {
             entry,
+            fallback: any_member,
             member: if upgrade_common {
                 real_member
             } else {
@@ -60,6 +62,7 @@ impl<'table> QueueEntry<'table> {
         Self {
             entry,
             member: Some(member),
+            fallback: member,
             upgrade_common: false,
             after_provider: false,
             in_group: false,
@@ -85,20 +88,20 @@ impl<'table> QueueEntry<'table> {
     /// The member a plain reference extracts.
     #[inline]
     pub fn target(&self) -> usize {
-        self.member
-            .unwrap_or_else(|| self.entry.as_match().member)
-            .index()
+        self.member.unwrap_or(self.fallback).index()
     }
 
     /// Whether a reference read after its provider's archive needs nothing
     /// more: a definition raised since settles it.
     #[inline]
-    pub fn settled(&self) -> bool {
+    pub fn settled(&self, lazy: &LazyTable) -> bool {
         let state = if self.local {
-            self.entry.regular_state()
+            self.entry.regular_state(lazy)
         } else {
-            self.entry.state_and_members().0
+            self.entry.definition_state(lazy)
         };
         self.blocked || (self.after_provider && state != NO_DEF)
     }
 }
+
+const _: [(); 24] = [(); std::mem::size_of::<QueueEntry<'_>>()];
