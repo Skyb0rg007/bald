@@ -16,19 +16,21 @@ pub fn refine_classes_reusing(
     // First compare actual bytes, relocation metadata and stable targets.
     // Candidate references start in one coarse class and are split below.
     let coarse = vec![0; candidates.len()];
-    let (initial, _) = bald_icf_partition::partition(
-        candidates.len(),
-        |i| candidates[i].as_ref().map_or(0, |c| c.seed),
-        |a, b| {
-            a == b
-                || match (&candidates[a], &candidates[b]) {
-                    (Some(a), Some(b)) => {
-                        candidates_equal(files, fde_indexes, &coarse, arch, a, b, target_context)
-                    }
-                    _ => false,
+    let hash = |i: usize| candidates[i].as_ref().map_or(0, |c| c.seed);
+    let equal = |a: usize, b: usize| {
+        a == b
+            || match (&candidates[a], &candidates[b]) {
+                (Some(a), Some(b)) => {
+                    candidates_equal(files, fde_indexes, &coarse, arch, a, b, target_context)
                 }
-        },
-    );
+                _ => false,
+            }
+    };
+    let (initial, _) = if reuse.is_none() && candidates.len() >= 65_536 {
+        bald_icf_initial::partition(candidates.len(), hash, equal)
+    } else {
+        bald_icf_partition::partition(candidates.len(), hash, equal)
+    };
     bald_icf_partition::retained::refine(
         initial,
         |i| {
