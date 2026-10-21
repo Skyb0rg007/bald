@@ -1,4 +1,3 @@
-#![doc = include_str!("../README.txt")]
 use bald_elf_types::SHF_ALLOC;
 use bald_input_types::FileRef;
 use bald_layout_bin_types::Bin;

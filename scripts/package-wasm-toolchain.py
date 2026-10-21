@@ -114,8 +114,6 @@ def main():
         (backend/'backend.json').write_text(json.dumps(manifest, indent=2)+'\n')
         if (ROOT/'LICENSE').is_file():
             shutil.copy2(ROOT/'LICENSE', notices/'LICENSE')
-        if sys.platform == 'linux':
-            shutil.copy2(ROOT/'crates/bald-wasm/MIMALLOC-NOTICES', notices/'MIMALLOC-NOTICES')
         shutil.copy2(license_path, notices/'LLVM-NOTICES')
         # Debian's copyright files refer to full license texts installed
         # separately. Carry those texts as well when using that notice format.

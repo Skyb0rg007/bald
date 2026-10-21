@@ -1,5 +1,6 @@
 [package]
 name = "bald-macho-lib"
+include.workspace = true
 license.workspace = true
 license-file.workspace = true
 description = "An embeddable Mach-O linker."

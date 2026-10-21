@@ -4,6 +4,8 @@ members = ["crates/*"]
 exclude = ["fuzz", "third-party/rayon", "third-party/rayon-core", "third-party/wasmparser"]
 
 [workspace.package]
+# Package contents; crates with extra build inputs override this list.
+include = ["/src/**", "/LICENSE", "/build.rs"]
 repository = "https://github.com/kevinheavey/bald"
 license = "MIT"
 license-file = "LICENSE"
