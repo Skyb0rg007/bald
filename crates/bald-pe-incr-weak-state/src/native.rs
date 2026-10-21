@@ -25,6 +25,7 @@ pub struct Prepared {
 }
 /// Cold range reconstruction must not mistake an elected private alias for
 /// a public definition that its declaration owner has stopped defining.
+#[inline(always)]
 pub fn seed_cold(
     state: &mut State<'_>,
     objects: &[(usize, CoffObject<'_>)],
@@ -37,6 +38,14 @@ pub fn seed_cold(
     {
         return Ok(());
     }
+    seed_cold_present(state, objects, cache)
+}
+#[inline(never)]
+fn seed_cold_present(
+    state: &mut State<'_>,
+    objects: &[(usize, CoffObject<'_>)],
+    cache: CacheRead<'_>,
+) -> Result<(), String> {
     let session = Session::open_proven(cache, "pe").ok_or("cold weak session is unavailable")?;
     let roots =
         Roots::open(&session, state.binding_root).ok_or("cold weak directory is unavailable")?;
@@ -74,7 +83,7 @@ pub fn seed_cold(
     }
     Ok(())
 }
-#[inline]
+#[inline(always)]
 pub fn selection(
     root: Id,
     proven: bool,
@@ -88,7 +97,7 @@ pub fn selection(
     }
     Ok(())
 }
-#[inline]
+#[inline(always)]
 pub fn finish(
     plan: Option<Box<Prepared>>,
     state: &mut State<'_>,
@@ -100,6 +109,22 @@ pub fn finish(
     let Some(plan) = plan else {
         return Ok(());
     };
+    finish_present(plan, state, layouts, objects, aliases, roots)
+}
+// Keep the large state out of the caller's stack frame when its plan is absent.
+#[expect(
+    clippy::boxed_local,
+    reason = "unbox only in the outlined present-plan frame"
+)]
+#[inline(never)]
+fn finish_present(
+    plan: Box<Prepared>,
+    state: &mut State<'_>,
+    layouts: &[bald_pe_incr_place::place::Layout],
+    objects: &[(usize, CoffObject<'_>)],
+    aliases: &mut Vec<u128>,
+    roots: &mut Vec<u128>,
+) -> Result<(), String> {
     let changed = plan.apply(
         state,
         objects,

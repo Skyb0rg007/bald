@@ -4,7 +4,15 @@ use bald_pe_incr_state::state::State;
 use bald_relink_reason::Decline;
 use std::collections::BTreeMap;
 
+#[inline(always)]
 pub fn activate(state: &mut State<'_>, requests: &[u128]) -> Result<Vec<u128>, Decline> {
+    if requests.is_empty() || state.pseudo.is_none() {
+        return Ok(Vec::new());
+    }
+    activate_present(state, requests)
+}
+#[inline(never)]
+fn activate_present(state: &mut State<'_>, requests: &[u128]) -> Result<Vec<u128>, Decline> {
     if requests.is_empty() {
         return Ok(Vec::new());
     }

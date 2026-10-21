@@ -49,6 +49,7 @@ pub fn thin_path<'a>(state: &State<'_>, name: &'a str) -> Option<&'a str> {
 impl Inputs {
     /// A loose unit may also be selected through a thin archive. Removing its
     /// direct occurrence must still read/prove that retained external source.
+    #[inline(always)]
     pub fn complete<'a>(
         &'a self,
         state: &State<'_>,
@@ -59,6 +60,16 @@ impl Inputs {
         if removed.is_empty() {
             return Ok(());
         }
+        self.complete_present(state, found, removed, paths)
+    }
+    #[inline(never)]
+    fn complete_present<'a>(
+        &'a self,
+        state: &State<'_>,
+        found: &mut Vec<(usize, &'a [u8])>,
+        removed: &[String],
+        paths: &[String],
+    ) -> Result<(), String> {
         let removed: BTreeSet<_> = removed.iter().map(String::as_str).collect();
         found.retain(|(oi, _)| !removed.contains(state.objects[*oi].name.as_str()));
         let paths: BTreeSet<_> = paths.iter().map(String::as_str).collect();

@@ -9,7 +9,7 @@ use bald_pe_incr_tables::headers::Headers;
 use std::collections::BTreeSet;
 
 /// Keep ownership updates even when a public thunk preserves the numeric value.
-#[inline]
+#[inline(always)]
 pub fn define(state: &mut State, key: u128, value: Resolved, changed: &mut Vec<u128>) {
     if state
         .roots

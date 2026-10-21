@@ -173,6 +173,7 @@ fn directory<'a>(session: &'a Session, root: Id, generation: Id) -> Option<Tree<
 fn id(tree: &Tree<'_>, key: u128) -> Option<Id> {
     tree.get(key)??.as_ref().try_into().ok()
 }
+#[inline(always)]
 fn active(state: &State<'_>) -> Option<Id> {
     state
         .roots
@@ -190,7 +191,20 @@ fn archive<'a>(name: &'a str, state: &'a State<'_>) -> Option<&'a str> {
     })
 }
 /// Load only when fresh selection or a deterministic GUID consumes order.
+#[inline(always)]
 pub fn begin(
+    state: &mut State<'_>,
+    cache: CacheRead<'_>,
+    selected: Option<&Selected>,
+    needs_guid_order: bool,
+) -> Result<(), String> {
+    if active(state).is_none() || (selected.is_none() && !needs_guid_order) {
+        return Ok(());
+    }
+    begin_present(state, cache, selected, needs_guid_order)
+}
+#[inline(never)]
+fn begin_present(
     state: &mut State<'_>,
     cache: CacheRead<'_>,
     selected: Option<&Selected>,
@@ -259,7 +273,29 @@ pub fn begin(
     Ok(())
 }
 /// Validate only dirty namespaces. Shared Pending preserves COMMON source facts.
+#[inline(always)]
 pub fn prepare(
+    state: &mut State<'_>,
+    objects: &[(usize, CoffObject<'_>)],
+    cache: CacheRead<'_>,
+    selection_proven: bool,
+    needs_guid_order: bool,
+    pending: &mut Option<Pending>,
+) -> Result<(), String> {
+    if active(state).is_none() {
+        return Ok(());
+    }
+    prepare_present(
+        state,
+        objects,
+        cache,
+        selection_proven,
+        needs_guid_order,
+        pending,
+    )
+}
+#[inline(never)]
+fn prepare_present(
     state: &mut State<'_>,
     objects: &[(usize, CoffObject<'_>)],
     cache: CacheRead<'_>,

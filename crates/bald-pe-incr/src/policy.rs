@@ -5,6 +5,7 @@ use bald_pe_incr_refs::policy::{combined_flags, flags_preserved, section_flags};
 use bald_pe_incr_state::state::State;
 use std::collections::BTreeMap;
 
+#[inline(always)]
 pub fn check(
     state: &mut State,
     objects: &[(usize, CoffObject<'_>)],

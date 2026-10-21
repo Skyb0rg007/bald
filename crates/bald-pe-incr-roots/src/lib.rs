@@ -384,6 +384,7 @@ impl<'a> Roots<'a> {
     }
     /// Image fields and required names need replay only if their value changes.
     #[inline]
+    #[inline(always)]
     pub fn value_cell(&self, wanted: u128) -> bool {
         let rows = self.bytes().as_chunks::<40>().0;
         let start = rows.partition_point(|row| key(row) < wanted);
