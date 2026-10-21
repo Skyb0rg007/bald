@@ -17,7 +17,6 @@ use bald_resolve_extract_seeds::shadows::{DsoShadows, dso_shadows};
 use bald_resolve_extract_seeds::{FileSeed, collect_eager_seeds};
 use bald_resolve_extract_types::{ExtractionInput, ExtractionView, WhyExtract, WhyReferrer};
 use bald_resolve_lazy_table::{LazyTable, build_lazy_table};
-use bald_resolve_scan_order::ScanOrder;
 use bald_resolve_types::{name_confirm, name_hash};
 
 struct Worklist<'link, 'table> {
@@ -202,18 +201,21 @@ fn initial_choice<'link>(ld_lld: bool, compact: bool) -> Chosen<'link> {
 /// The definitions each input makes after its name's first provider, in
 /// input order: shared libraries' (not --as-needed ones') raise the state
 /// shared libraries give, objects' the regular one.
-fn read_definitions<'table>(file_seeds: &[FileSeed<'_, 'table>]) -> Vec<ReadDefinition<'table>> {
+fn read_definitions<'table>(
+    lazy: &'table LazyTable,
+    file_seeds: &[FileSeed<'_, 'table>],
+) -> Vec<ReadDefinition<'table>> {
     let mut definitions = Vec::new();
     for (input, seed) in file_seeds.iter().enumerate() {
         for &entry in &seed.shadows {
             definitions.push(if seed.dso {
-                (input, entry.shared_state(), REAL_DEF)
+                (input, entry.shared_state(lazy), REAL_DEF)
             } else {
-                (input, entry.state(), WEAK_DEF)
+                (input, entry.state(lazy), WEAK_DEF)
             });
         }
         for &entry in &seed.strong_shadows {
-            definitions.push((input, entry.state(), REAL_DEF));
+            definitions.push((input, entry.state(lazy), REAL_DEF));
         }
     }
     definitions
@@ -275,6 +277,7 @@ where
     } = link;
     let name_hash_keys = storage.name_hash().keys();
     // Draining in scan order follows every reference's referrer.
+    chosen.lld_omit_member_causes = why.is_none();
     let want_why = why.is_some() || chosen.in_order() || chosen.lld_order;
     let mut worklist = Worklist {
         lazy,
@@ -309,12 +312,12 @@ where
         name_hash_keys,
         files,
         &worklist.live,
-        (shadows, lazy.order()),
+        (shadows, lazy),
         file_seeds,
         &mut scan,
     );
     if chosen.lld_order {
-        worklist.read_definitions = read_definitions(file_seeds);
+        worklist.read_definitions = read_definitions(lazy, file_seeds);
     }
     if file_seeds
         .iter()
@@ -340,7 +343,7 @@ where
     queue_file_seeds(
         file_seeds,
         shadows,
-        lazy.order(),
+        lazy,
         want_why,
         &held,
         &mut worklist.queue,
@@ -404,10 +407,11 @@ fn hold_unneeded_libraries<'a, 'link, 'table, T: ExtractionInput<'link>>(
     name_hash_keys: &NameHashKeys,
     files: &[T],
     live: &[bool],
-    (shadows, order): (&DsoShadows, &ScanOrder),
+    (shadows, lazy): (&DsoShadows, &LazyTable),
     file_seeds: &'a [FileSeed<'link, 'table>],
     scan: &mut Option<DemandScan>,
 ) -> Vec<HeldReferences<'a, 'link, 'table>> {
+    let order = lazy.order();
     if order.is_lld() {
         return Vec::new();
     }
@@ -421,7 +425,7 @@ fn hold_unneeded_libraries<'a, 'link, 'table, T: ExtractionInput<'link>>(
                 && seed
                     .queue
                     .iter()
-                    .any(|entry| keeps_seed(entry) && !shadows.hides(entry, *library, order))
+                    .any(|entry| keeps_seed(lazy, entry) && !shadows.hides(entry, *library, order))
         })
         .map(|(library, seed)| HeldReferences { library, seed })
         .collect();
@@ -448,13 +452,14 @@ fn release_needed_libraries<'link, 'table, T: ExtractionInput<'link>>(
 ) -> bool {
     // A library whose references the drain has since settled extracts
     // nothing either way.
-    let order = worklist.lazy.order();
+    let lazy = worklist.lazy;
+    let order = lazy.order();
     held.retain(|library| {
         library
             .seed
             .queue
             .iter()
-            .any(|entry| keeps_seed(entry) && !shadows.hides(entry, library.library, order))
+            .any(|entry| keeps_seed(lazy, entry) && !shadows.hides(entry, library.library, order))
     });
     if held.is_empty() {
         return false;
@@ -471,7 +476,9 @@ fn release_needed_libraries<'link, 'table, T: ExtractionInput<'link>>(
         }
         let referrer = WhyReferrer::File(FileId::from_usize_unchecked(library.library));
         for (index, entry) in library.seed.queue.iter().enumerate() {
-            if keeps_seed(entry) && !shadows.hides(entry, library.library, worklist.lazy.order()) {
+            if keeps_seed(lazy, entry)
+                && !shadows.hides(entry, library.library, worklist.lazy.order())
+            {
                 worklist.queue.push(*entry);
                 if want_why {
                     worklist.causes.push((
@@ -540,7 +547,7 @@ fn seed_command_line<'link>(
         ) else {
             continue;
         };
-        let mut queued = QueueEntry::new(entry, false);
+        let mut queued = QueueEntry::new(worklist.lazy, entry, false);
         queued.early = forced.iter().any(|forced| forced.as_bytes() == name);
         worklist.queue.push(queued);
         if want_why {
@@ -555,7 +562,7 @@ fn seed_command_line<'link>(
 fn drop_defined_command_line_seeds(worklist: &mut Worklist<'_, '_>, count: usize, want_why: bool) {
     let keep: Vec<bool> = worklist.queue[..count]
         .iter()
-        .map(|entry| entry.entry.state_and_members().0 == NO_DEF)
+        .map(|entry| entry.entry.definition_state(worklist.lazy) == NO_DEF)
         .collect();
     if keep.iter().all(|&kept| kept) {
         return;
@@ -600,12 +607,13 @@ fn apply_definitions(file_seeds: &[FileSeed<'_, '_>]) {
 fn queue_file_seeds<'link, 'table>(
     file_seeds: &[FileSeed<'link, 'table>],
     shadows: &DsoShadows,
-    order: &ScanOrder,
+    lazy: &LazyTable,
     want_why: bool,
     held: &[HeldReferences<'_, 'link, 'table>],
     queue: &mut Vec<QueueEntry<'table>>,
     causes: &mut Vec<Cause<'link>>,
 ) {
+    let order = lazy.order();
     let queued = file_seeds
         .iter()
         .map(|file| file.definitions.len() + file.queue.len())
@@ -628,7 +636,7 @@ fn queue_file_seeds<'link, 'table>(
         let mut entries = Vec::new();
         let mut file_causes = Vec::new();
         for (symbol_index, entry) in file.queue.iter().enumerate() {
-            let keep = keeps_seed(entry) && !shadows.hides(entry, file_index, order);
+            let keep = keeps_seed(lazy, entry) && !shadows.hides(entry, file_index, order);
             if keep {
                 entries.push(*entry);
                 if want_why {
@@ -665,11 +673,11 @@ fn queue_file_seeds<'link, 'table>(
 /// applied. A hidden or protected one needs a definition in the output, as
 /// in GNU ld and lld, so a shared library's does not count.
 #[inline]
-fn keeps_seed(entry: &QueueEntry<'_>) -> bool {
+fn keeps_seed(lazy: &LazyTable, entry: &QueueEntry<'_>) -> bool {
     if entry.local {
-        return entry.entry.regular_state() == NO_DEF;
+        return entry.entry.regular_state(lazy) == NO_DEF;
     }
-    let (state, _, _) = entry.entry.state_and_members();
+    let state = entry.entry.definition_state(lazy);
     if entry.upgrade_common {
         state != REAL_DEF
     } else {

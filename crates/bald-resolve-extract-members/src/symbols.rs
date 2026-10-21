@@ -8,10 +8,13 @@ use bald_resolve_extract_types::WhyReferrer;
 use bald_resolve_lazy_table::{LazyTable, raise_definition_state};
 
 /// Raise every definition state a member contributes.
-pub fn raise_definitions((symbols, _, resolved): MemberSymbols<'_, '_, '_>) -> Result<()> {
+pub fn raise_definitions(
+    lazy: &LazyTable,
+    (symbols, _, resolved): MemberSymbols<'_, '_, '_>,
+) -> Result<()> {
     for (index, (symbol, &entry)) in symbols.iter().zip(resolved).enumerate() {
         if let Some(Some(ahead)) = resolved.get(index + 8) {
-            ahead.prefetch();
+            ahead.prefetch(lazy);
         }
         let state = match *symbol {
             LazySym::Common(_) => COMMON_DEF,
@@ -20,7 +23,7 @@ pub fn raise_definitions((symbols, _, resolved): MemberSymbols<'_, '_, '_>) -> R
             LazySym::StrongUndef(_) | LazySym::WeakUndef(_) => continue,
         };
         let entry = entry.ok_or_else(missing_lazy_definition)?;
-        raise_definition_state(entry.state(), state);
+        raise_definition_state(entry.state(lazy), state);
     }
     Ok(())
 }
@@ -58,7 +61,10 @@ where
                 LazySym::StrongUndef(_) | LazySym::WeakUndef(_) => None,
             };
             if let Some(state) = state {
-                raise_definition_state(entry.ok_or_else(missing_lazy_definition)?.state(), state);
+                raise_definition_state(
+                    entry.ok_or_else(missing_lazy_definition)?.state(lazy),
+                    state,
+                );
             }
         }
         match *symbol {
@@ -66,7 +72,7 @@ where
                 let Some(entry) = entry else {
                     continue;
                 };
-                let state = entry.state_and_members().0;
+                let state = entry.definition_state(lazy);
                 let local = || {
                     metadata
                         .get(index)
@@ -74,7 +80,7 @@ where
                 };
                 // A shared library's definition does not satisfy a hidden
                 // reference, which needs one in the output.
-                let unmet = state == NO_DEF || (entry.regular_state() == NO_DEF && local());
+                let unmet = state == NO_DEF || (entry.regular_state(lazy) == NO_DEF && local());
                 // Only GNU ld's scan needs these noted.
                 let gnu = !LLD;
                 if entry.dup() && gnu && !chosen.in_order() {
@@ -116,7 +122,7 @@ where
                             !order.common_backward(upgrade.index(), member)
                                 && !chosen.upgrade_blocked(order, entry, member, upgrade.index())
                         }),
-                        ..QueueEntry::new(entry, true)
+                        ..QueueEntry::new(lazy, entry, true)
                     });
                     if want_why {
                         member_causes.push((name, referrer));
