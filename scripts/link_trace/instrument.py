@@ -72,17 +72,17 @@ def changes(bald, wild):
     b("crates/bald-native-runtime/src/lib.rs", '            .with_kind(ErrorKind::Environment)?;\n    }\n    if let Some(redirect) = redirect {\n        redirect.discard();',
       '            .with_kind(ErrorKind::Environment)?;\n        bald_timing::probe::event("notify_end");\n    }\n    if let Some(redirect) = redirect {\n        redirect.discard();')
     b("crates/bald-output/src/lib.rs", "    write_inner(request, reuse).with_kind(ErrorKind::InternalInvariant)",
-      '    bald_timing::probe::event("writer_begin");\n    let result = write_inner(request, reuse).with_kind(ErrorKind::InternalInvariant);\n    bald_timing::probe::event("writer_end");\n    result')
-    b("crates/bald-output/src/lib.rs", "    let ParallelWriteResult {\n        discarded_content,",
-      '    bald_timing::probe::event("render_begin");\n    let ParallelWriteResult {\n        discarded_content,')
-    b("crates/bald-output/src/lib.rs", "    if let Some(shrink) = shrink {",
-      '    bald_timing::probe::event("render_end");\n    if let Some(shrink) = shrink {')
+      '    bald_timing::probe::span("writer_begin", "writer_end", || write_inner(request, reuse)).with_kind(ErrorKind::InternalInvariant)')
+    b("crates/bald-output/src/lib.rs", "    } = write_parallel(ParallelWriteRequest {",
+      '    } = bald_timing::probe::span("render_begin", "render_end", || write_parallel(ParallelWriteRequest {')
+    b("crates/bald-output/src/lib.rs", "        population,\n    })?;",
+      "        population,\n    }))?;")
     b("crates/bald-output/src/lib.rs", "    write_build_id(BuildIdRequest {",
-      '    bald_timing::probe::event("build_id_begin");\n    write_build_id(BuildIdRequest {')
-    b("crates/bald-output/src/lib.rs", "    if tail_follows {\n        return Ok(Some(",
-      '    bald_timing::probe::event("bytes_complete");\n    if tail_follows {\n        return Ok(Some(')
+      '    bald_timing::probe::span("build_id_begin", "bytes_complete", || write_build_id(BuildIdRequest {')
+    b("crates/bald-output/src/lib.rs", "            .filter(|_| final_bytes && !tail_follows && needed(&file)),\n    });",
+      "            .filter(|_| final_bytes && !tail_follows && needed(&file)),\n    }));")
     b("crates/bald-output/src/lib.rs", "    drop(map);\n    if defer_close {",
-      '    drop(map);\n    bald_timing::probe::event("output_unmapped");\n    if defer_close {')
+      '    bald_timing::probe::span("output_unmap_begin", "output_unmapped", || drop(map));\n    if defer_close {')
     w("libwild/src/lib.rs", "pub(crate) mod alignment;", "pub mod probe;\npub(crate) mod alignment;")
     w("wild/src/main.rs", "fn main() {", 'fn main() {\n    libwild::probe::event("process_start");')
     w("libwild/src/subprocess.rs", "    match unsafe { crate::host::process::fork_linker() }? {",
@@ -125,6 +125,17 @@ def changes(bald, wild):
       '    write_file_contents::<C, A>(sized_output, layout)?;\n    crate::probe::event("render_end");')
     w("libwild/src/elf_writer.rs", "    write_gnu_build_id_note(sized_output, &layout.args().build_id, layout)?;",
       '    crate::probe::event("build_id_begin");\n    write_gnu_build_id_note(sized_output, &layout.args().build_id, layout)?;')
+    # Fail before writing anything if a future source change consumes the
+    # space needed by probes. The limit also applies to diagnostic builds.
+    touched = {bald / "crates" / file.relative_to(bald).parts[1]
+               for file in edits if file.is_relative_to(bald / "crates") and file.suffix == ".rs"}
+    for crate in touched:
+        sources = {file: file.read_bytes() for file in (crate / "src").rglob("*.rs")}
+        sources.update({file: new for file, (_, new) in edits.items()
+                        if file.is_relative_to(crate / "src")})
+        count = sum(len(data.splitlines()) for data in sources.values())
+        if count > 1000:
+            raise RuntimeError(f"instrumented {crate.name} exceeds the crate-size limit: {count}")
     return edits
 
 

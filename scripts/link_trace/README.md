@@ -6,7 +6,9 @@ the pinned Wild checkout, not private Rust layouts or stack-local inspection.
 Probes are temporary; do not commit them to either linker's production source.
 
 `instrument.py apply` checks every patch anchor before editing, saves originals
-and source patches, and adds the same `probe.rs` module to both builds. Each probe
+and source patches, and adds the same `probe.rs` module to both builds. It also
+checks aggregate crate sizes before applying any edits. Expression wrappers keep
+the probes within the writer crate's source limit. Each probe
 records `CLOCK_MONOTONIC`, PID/TID, process CPU time, and minor/major faults in a
 single stack-formatted write to an inherited memfd. Only coarse phase boundaries
 are instrumented. `restore` checks instrumented-file hashes before restoring.
