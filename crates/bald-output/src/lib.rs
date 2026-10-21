@@ -335,7 +335,7 @@ fn write_parallel(request: ParallelWriteRequest<'_, '_>) -> Result<ParallelWrite
                 bald_join::join(
                     serial,
                     || bald_join::join(serial, content_side, dyn_eh_side),
-                    || Some(image_edits.prepare(files, resolution, layout)),
+                    || Some(image_edits.prepare(files, resolution, layout, reuse.is_some())),
                 )
             } else {
                 (bald_join::join(serial, content_side, dyn_eh_side), None)

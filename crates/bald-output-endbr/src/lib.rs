@@ -8,6 +8,7 @@
 //! is an extra valid target for an attacker. The pass runs over the written
 //! image and only when asked for, so an ordinary link pays nothing.
 
+mod plain;
 mod record;
 use anyhow::{Result, bail};
 use rayon::prelude::*;
@@ -48,7 +49,10 @@ pub struct References {
     pub hard: Vec<usize>,
     pub owners: Vec<Vec<bald_elf_incr_endbr_codec::Reference>>,
 }
-fn referenced(layout: EndbrLayout<'_, '_>) -> References {
+fn referenced(layout: EndbrLayout<'_, '_>, record: bool) -> References {
+    if !record {
+        return plain::referenced(layout, true);
+    }
     let owners: Vec<_> = layout
         .files
         .par_iter()
@@ -369,6 +373,7 @@ pub fn referenced_in<'link>(
     files: &[FileRef<'link>],
     resolution: &Resolution<'link>,
     layout: &bald_layout_types::Layout<'link>,
+    record: bool,
 ) -> References {
     let mut keep_globals = Vec::new();
     let mut keep_addresses = Vec::with_capacity(3 + layout.relocations.veneers.len());
@@ -391,11 +396,14 @@ pub fn referenced_in<'link>(
             // A BTI pad's target carries its tag in the low bits.
             .map(|veneer| veneer.target & !3),
     );
-    referenced(EndbrLayout {
-        keep_globals: &keep_globals,
-        keep_addresses: &keep_addresses,
-        ..view(files, resolution, layout)
-    })
+    referenced(
+        EndbrLayout {
+            keep_globals: &keep_globals,
+            keep_addresses: &keep_addresses,
+            ..view(files, resolution, layout)
+        },
+        record,
+    )
 }
 
 /// Run the pass over a finished link's image, keeping `kept`.

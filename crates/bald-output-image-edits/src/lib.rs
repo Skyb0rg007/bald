@@ -71,10 +71,11 @@ impl ImageEdits {
         files: &[FileRef<'link>],
         resolution: &Resolution<'link>,
         layout: &Layout<'link>,
+        record: bool,
     ) -> Prepared {
         Prepared {
             endbr_kept: if self.rewrite_endbr {
-                bald_output_endbr::referenced_in(files, resolution, layout)
+                bald_output_endbr::referenced_in(files, resolution, layout, record)
             } else {
                 bald_output_endbr::References::default()
             },
