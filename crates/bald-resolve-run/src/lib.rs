@@ -16,12 +16,8 @@ use bald_resolve_types::{
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use bald_resolve_shard_state::ShardOut;
+use bald_resolve_shard_state::{JustSymbols, MergedResolution, ShardOut, UndefinedClassification};
 use bald_resolve_shards::ResolveMid;
-
-/// `--just-symbols` names, values and whether each is absolute, and
-/// whether they collide with the link's definitions (GNU ld).
-pub type JustSymbols<'a> = (&'a [(Vec<u8>, u64, bool)], bool);
 
 /// Inputs consumed by the merge-and-classify tail of symbol resolution.
 #[derive(Clone, Copy)]
@@ -112,20 +108,8 @@ pub struct UndefinedDiagnosticInputs<'a, 'link> {
     pub ld_lld: bool,
 }
 
-struct MergedResolution<'link> {
-    name_hash_keys: &'link NameHashKeys,
-    globals: Vec<Global<'link>>,
-    file_globals: Vec<&'link mut [GlobalId]>,
-    shards: Vec<Shard>,
-    errors: Vec<String>,
-    positional_history: Vec<PositionalHistory>,
-    has_common: bool,
-    undefined: Vec<GlobalId>,
-    tls_candidates: Vec<GlobalId>,
-}
-
 /// Concatenate the shard-local tables and rebase every encoded global index.
-fn merge_mid<'link>(mid: ResolveMid<'link>) -> Result<MergedResolution<'link>> {
+fn merge_mid<'link>(mid: ResolveMid<'link>, spare: usize) -> Result<MergedResolution<'link>> {
     let ResolveMid {
         name_hash_keys,
         shard_out,
@@ -144,7 +128,7 @@ fn merge_mid<'link>(mid: ResolveMid<'link>) -> Result<MergedResolution<'link>> {
             .and_then(|len| acc.checked_add(len))
             .context("global-symbol count exceeds u32")?;
     }
-    let mut globals = UninitVec::<Global<'link>>::new(acc as usize);
+    let mut globals = UninitVec::<Global<'link>>::with_spare(acc as usize, spare);
     let globals_out = globals.writer();
     let merged_shards = shard_out
         .into_par_iter()
@@ -346,13 +330,6 @@ fn inject_explicit_definitions<'link>(
         }
     });
     originals
-}
-
-struct UndefinedClassification<'link> {
-    start_stop_defined: Vec<GlobalId>,
-    strong_dynamic_references: Vec<GlobalId>,
-    start_stop_renamed: Vec<(&'link [u8], &'link [u8])>,
-    tls_candidates: Vec<GlobalId>,
 }
 
 /// The distinct output names of every allocated input section, which is
@@ -777,6 +754,28 @@ pub fn resolve_finish<'link>(
         lld_duplicates,
         standard_symbols,
     } = inputs;
+    // Bound pending insertions before filling the final global table.
+    let spare = [
+        defsyms.len(),
+        just_symbols.0.len(),
+        script_symbols.len(),
+        script_reads.provides.len(),
+        undefined_names.len(),
+        defsym_aliases.len(),
+    ]
+    .into_iter()
+    .fold(
+        bald_resolve_types::STANDARD_LINKER_SYMBOLS
+            .iter()
+            .filter(|&&name| {
+                standard_symbols
+                    && !relocatable
+                    && mid.lookup_def(name).is_none()
+                    && dsos.iter().any(|dso| dso.defs.contains_key(name))
+            })
+            .count(),
+        usize::saturating_add,
+    );
     let MergedResolution {
         name_hash_keys,
         mut globals,
@@ -787,7 +786,7 @@ pub fn resolve_finish<'link>(
         has_common,
         mut undefined,
         mut tls_candidates,
-    } = merge_mid(mid)?;
+    } = merge_mid(mid, spare)?;
     let merged_len = globals.len();
     // Explicit definitions and versioned input names need version folding.
     let may_version = !defsyms.is_empty()

@@ -10389,6 +10389,7 @@ dependencies = [
 name = "bald-resolve-shard-state"
 version = "0.1.0"
 dependencies = [
+ "bald-input-name",
  "bald-input-types",
  "bald-resolve-types",
  "bytemuck",
