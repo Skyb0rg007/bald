@@ -311,14 +311,24 @@ pub fn build(
 /// Selected members are parsed without a loose-file cache key. Give them
 /// recording IDs before output placement is collected, while retaining the
 /// parser's original identity and avoiding any synthetic filesystem stat.
+#[inline]
 pub fn record_members<'a>(
     storage: &'a bald_input_storage::LinkStorage,
     cache: bald_input_cache_state::CacheRecorder<'a>,
     files: &mut [bald_input_types::FileRef<'a>],
 ) {
-    if !cache.is_enabled() {
-        return;
+    if cache.is_enabled() {
+        record_enabled_members(storage, cache, files);
     }
+}
+
+// Keep disabled-cache calls outside the enlarged member-recording frame.
+#[inline(never)]
+fn record_enabled_members<'a>(
+    storage: &'a bald_input_storage::LinkStorage,
+    cache: bald_input_cache_state::CacheRecorder<'a>,
+    files: &mut [bald_input_types::FileRef<'a>],
+) {
     let mut thin_sources = None;
     for file in files {
         if file.cache_record.is_some() || file.origin.archive_name_len() == 0 {
