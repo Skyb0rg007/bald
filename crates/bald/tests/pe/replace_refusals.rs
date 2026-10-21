@@ -2,6 +2,7 @@
 //! object, and the edits they must leave to a full link.
 use bald_pe_incr_model::Resolved;
 use bald_pe_incr_state::state::State;
+use bald_test_support_base::bald_executable;
 use bald_test_support_pe::pe::{
     P, assert_exit_in_prefix, assert_ok, has, pe_data_directory, read_at_rva, read_u32, readobj,
     stderr, tools,
@@ -16,7 +17,7 @@ const X64: &str = "x86_64-pc-windows-msvc";
 
 /// An incremental link of `objects` to `<name>.exe`, re-placing allowed.
 fn link_to(t: &P, name: &str, objects: &[&Path], extra: &[&str]) -> Output {
-    let out = Command::new(env!("CARGO_BIN_EXE_bald"))
+    let out = Command::new(bald_executable())
         .args([
             "--no-fork",
             "--stats",
@@ -41,7 +42,7 @@ fn link(t: &P, objects: &[&Path]) -> Output {
 
 /// A cacheless full link of the same inputs, to `scratch.exe`.
 fn scratch(t: &P, objects: &[&Path], extra: &[&str]) -> PathBuf {
-    let out = Command::new(env!("CARGO_BIN_EXE_bald"))
+    let out = Command::new(bald_executable())
         .args([
             "--no-fork",
             "/incremental",
@@ -433,7 +434,7 @@ fn gnu_style_patches_flag_code_publics_as_functions() {
     let t = P::new();
     let pdb = t.path("app.pdb");
     let link = || {
-        let out = Command::new(env!("CARGO_BIN_EXE_bald"))
+        let out = Command::new(bald_executable())
             .args(["--no-fork", "--stats", "-m", "i386pep", "--incremental"])
             .args(["-e", "entry", "-o"])
             .arg(t.path("app.exe"))
@@ -529,7 +530,7 @@ fn gnu_style_members_with_constructors_link_in_full_when_unneeded() {
     }
     let t = P::new();
     let link = |inputs: &[&str]| {
-        let out = Command::new(env!("CARGO_BIN_EXE_bald"))
+        let out = Command::new(bald_executable())
             .args(["--no-fork", "--stats", "-m", "i386pep", "--incremental"])
             .args(["-e", "entry", "-o"])
             .arg(t.path("app.exe"))
@@ -587,7 +588,7 @@ fn gnu_style_strong_references_to_weak_defaults_link_in_full() {
     }
     let t = P::new();
     let link = |out: &str, cache: Option<&str>| {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_bald"));
+        let mut command = Command::new(bald_executable());
         command
             .args(["--no-fork", "--stats", "-m", "i386pep", "--incremental"])
             .args(["-e", "entry", "-o"])
@@ -631,7 +632,7 @@ fn dlls_without_an_entry_point_are_patched() {
     }
     let t = P::new();
     let run = |args: &[&str], objects: &[PathBuf]| {
-        let out = Command::new(env!("CARGO_BIN_EXE_bald"))
+        let out = Command::new(bald_executable())
             .args(["--no-fork", "--stats"])
             .args(args)
             .args(objects)

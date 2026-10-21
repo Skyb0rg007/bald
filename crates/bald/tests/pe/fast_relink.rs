@@ -1,4 +1,5 @@
 //! PE incremental relinks: null links, in-place patches, and their fallbacks.
+use bald_test_support_base::bald_executable;
 use bald_test_support_pe::pe::{
     P, assert_exit_in_prefix, assert_ok, file_has_u64, has, header_field,
     pdb_streams_without_invocation, pe_data_directory, pe_section_bytes, read_at_rva, read_u32,
@@ -19,7 +20,7 @@ const CODEVIEW_O0: &[&str] = &["-g", "-gcodeview", "-O0"];
 
 /// An incremental `/debug:full` link writing `<name>.exe` and `<name>.pdb`.
 fn incremental(t: &P, name: &str) -> Command {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_bald"));
+    let mut command = Command::new(bald_executable());
     command
         .arg("--no-fork")
         .args([
@@ -1356,7 +1357,7 @@ fn link_nopdb(t: &P, objects: &[&Path]) -> Output {
 }
 
 fn nopdb_command(t: &P, objects: &[&Path]) -> Command {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_bald"));
+    let mut command = Command::new(bald_executable());
     command
         .args([
             "--no-fork",
@@ -2446,7 +2447,7 @@ fn new_static_initializers_take_spare_entries() {
         "int peer(void);int use_peer(void){return peer();}",
     );
     let link = || {
-        let out = Command::new(env!("CARGO_BIN_EXE_bald"))
+        let out = Command::new(bald_executable())
             .args([
                 "--no-fork",
                 "--stats",
@@ -2516,7 +2517,7 @@ _load_config_used:
     );
     let code = |body: &str| t.cc_flags(X64, "code.c", body, &["-Xclang", "-cfguard", "-O0"]);
     let link = |object: &Path| {
-        let out = Command::new(env!("CARGO_BIN_EXE_bald"))
+        let out = Command::new(bald_executable())
             .args([
                 "--no-fork",
                 "--stats",
@@ -2715,7 +2716,7 @@ fn reserves_that_run_out_grow() {
     };
     let grown = text_size(&t.path("app.exe"));
     // The same inputs linked afresh have the default reserve.
-    let scratch = Command::new(env!("CARGO_BIN_EXE_bald"))
+    let scratch = Command::new(bald_executable())
         .args([
             "--no-fork",
             "/incremental",
@@ -2845,7 +2846,7 @@ fn comdats_no_other_object_provides_link_in_full() {
     // The member still provides `w`: the old copy stands for its own.
     assert_patched(&link_nopdb(&t, &inputs), "a COMDAT a member provides");
     unit("int f(void){return 2;}");
-    let out = Command::new(env!("CARGO_BIN_EXE_bald"))
+    let out = Command::new(bald_executable())
         .args(["--no-fork", "--stats", "/incremental", "/entry:entry"])
         .args(["/subsystem:console", "/nodefaultlib"])
         .arg(format!("/out:{}", t.path("app.exe").display()))
@@ -3014,7 +3015,7 @@ fn stats_and_no_fork_leave_the_link_patchable() {
     let t = P::new();
     let entry = |body: &str| t.cc("entry.c", body);
     let object = entry("int entry(void){return 1;}");
-    let plain = Command::new(env!("CARGO_BIN_EXE_bald"))
+    let plain = Command::new(bald_executable())
         .args([
             "/incremental",
             "/entry:entry",
@@ -3227,7 +3228,7 @@ fn codegen_units_coming_and_going_patch() {
     let first = unit("app.aaaa.1234567", "int f(void){return 40;}");
     let second = unit("app.bbbb.1234567", "int g(void){return 2;}");
     let link = |units: &[&Path]| {
-        let out = Command::new(env!("CARGO_BIN_EXE_bald"))
+        let out = Command::new(bald_executable())
             .args([
                 "--no-fork",
                 "--stats",
@@ -3738,7 +3739,7 @@ fn shared_file_inspection_limit_still_tries_the_pe_backend() {
         assert!(!stderr(&out).contains("fast relink declined"));
         assert!(null(&link_nopdb(&t, &inputs)));
         assert_exit(&t, value);
-        let scratch = Command::new(env!("CARGO_BIN_EXE_bald"))
+        let scratch = Command::new(bald_executable())
             .args([
                 "--no-fork",
                 "/incremental",
