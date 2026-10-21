@@ -49,8 +49,14 @@ fn llvm_special_names_and_template_spacing() {
         ("_ZN1a1bE.cold", "a::b (.cold)"),
         // Parameters keep their mangled spelling; `decltype` takes no space.
         ("_Z1fIiEvT_PDTclfp_EE", "void f<int>(int, decltype(fp())*)"),
-        ("_Z1fIiEvT_PDTclfL0p0_EE", "void f<int>(int, decltype(fp0())*)"),
-        ("_Z1fIiEvT_PDTclfL0pK_EE", "void f<int>(int, decltype(fp())*)"),
+        (
+            "_Z1fIiEvT_PDTclfL0p0_EE",
+            "void f<int>(int, decltype(fp0())*)",
+        ),
+        (
+            "_Z1fIiEvT_PDTclfL0pK_EE",
+            "void f<int>(int, decltype(fp())*)",
+        ),
     ] {
         assert_eq!(
             bald_itanium_demangle::demangle_llvm(symbol.as_bytes()).as_deref(),

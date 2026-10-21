@@ -2,7 +2,9 @@
 use bald_input_cache_state::CacheRecorder;
 use bald_input_name::NoteTime;
 use bald_input_storage::LinkStorage;
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
+#[cfg(test)]
+mod tests;
 
 #[derive(Clone, Copy)]
 pub struct Identity<'a> {
@@ -11,11 +13,80 @@ pub struct Identity<'a> {
     pub time: NoteTime,
 }
 
-pub fn sources<'a>(
-    cache: CacheRecorder<'a>,
-    storage: &'a LinkStorage,
-) -> FxHashMap<(usize, usize), Identity<'a>> {
-    cache.read().with_recorded_inputs(|notes| {
+pub(super) struct Sources<'a> {
+    data: FxHashMap<(usize, usize), Identity<'a>>,
+    paths: Option<Box<Paths<'a>>>,
+}
+struct Paths<'a> {
+    sources: FxHashMap<&'a str, Option<Identity<'a>>>,
+    archives: FxHashSet<&'a str>,
+}
+fn path_identities<'a>(
+    identities: impl Iterator<Item = Identity<'a>>,
+) -> FxHashMap<&'a str, Option<Identity<'a>>> {
+    let mut paths = FxHashMap::default();
+    for identity in identities {
+        // Independent mappings cannot identify which normalized image was
+        // parsed. Preserve ambiguity even when their timestamps agree.
+        paths
+            .entry(identity.path)
+            .and_modify(|old| *old = None)
+            .or_insert(Some(identity));
+    }
+    paths
+}
+impl<'a> Sources<'a> {
+    #[inline]
+    pub(super) fn get(
+        &mut self,
+        file: &bald_input_types::ObjectFile<'a>,
+        cache: CacheRecorder<'a>,
+        storage: &'a LinkStorage,
+    ) -> Option<Identity<'a>> {
+        if let Some(identity) = self
+            .data
+            .get(&(file.data.as_ptr() as usize, file.data.len()))
+        {
+            return Some(*identity);
+        }
+        if !file.elf32 && !file.big_endian {
+            return None;
+        }
+        self.transcoded(file, cache, storage)
+    }
+    #[inline(never)]
+    fn transcoded(
+        &mut self,
+        file: &bald_input_types::ObjectFile<'a>,
+        cache: CacheRecorder<'a>,
+        storage: &'a LinkStorage,
+    ) -> Option<Identity<'a>> {
+        // ELF's archive parser joins a thin member's name to the directory
+        // it was opened from. Origin preserves that exact archive/member
+        // split even when names contain parentheses. Transcoding replaces the
+        // raw mapping, so its address cannot identify the backing note.
+        let paths = self.paths.get_or_insert_with(|| {
+            Box::new(Paths {
+                sources: path_identities(self.data.values().copied()),
+                archives: cache.read().with_recorded_inputs(|notes| {
+                    notes
+                        .iter()
+                        .filter(|note| note.data.starts_with(bald_ar::THIN_MAGIC))
+                        .map(|note| storage.retain(note.path.clone()).as_str())
+                        .collect()
+                }),
+            })
+        });
+        let (archive, member) = file.origin.file_names(file.name);
+        if !paths.archives.contains(archive) {
+            return None;
+        }
+        paths.sources.get(member?).copied().flatten()
+    }
+}
+
+pub(super) fn sources<'a>(cache: CacheRecorder<'a>, storage: &'a LinkStorage) -> Sources<'a> {
+    let data = cache.read().with_recorded_inputs(|notes| {
         if !notes
             .iter()
             .any(|note| note.data.starts_with(bald_ar::THIN_MAGIC))
@@ -44,7 +115,8 @@ pub fn sources<'a>(
                 )
             })
             .collect()
-    })
+    });
+    Sources { data, paths: None }
 }
 
 /// Thin members have external bodies. Only ordered names affect expansion;
