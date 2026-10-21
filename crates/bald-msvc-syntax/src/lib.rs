@@ -88,6 +88,7 @@ impl Arena {
         self.dims.clear();
         self.text.clear();
     }
+    #[inline]
     pub fn name<'a>(&'a self, input: &'a str, name: Name) -> &'a str {
         match name {
             Name::Input(s) => &input[s.range()],
@@ -95,6 +96,7 @@ impl Arena {
             Name::Static(s) => s,
         }
     }
+    #[inline]
     pub fn push(&mut self, input: &str, name: Name) -> Option<()> {
         if self.text.len() + name.len() > 2_000_000 {
             return None;
@@ -257,11 +259,8 @@ impl Decl<'_> {
             }
             Self::Wrapped(_, _) => [b'(', 0],
             Self::Array(_, n) => {
-                if n.lead(a, input)[0] == 0 {
-                    [b'[', 0]
-                } else {
-                    n.lead(a, input)
-                }
+                let lead = n.lead(a, input);
+                if lead[0] == 0 { [b'[', 0] } else { lead }
             }
             Self::Function(id, no_call, n) => {
                 let Kind::Function { call, .. } = a.nodes[*id].kind else {
@@ -269,10 +268,9 @@ impl Decl<'_> {
                 };
                 if !no_call && !call.is_empty() {
                     first(call)
-                } else if n.lead(a, input)[0] != 0 {
-                    n.lead(a, input)
                 } else {
-                    [b'(', 0]
+                    let lead = n.lead(a, input);
+                    if lead[0] != 0 { lead } else { [b'(', 0] }
                 }
             }
         }
