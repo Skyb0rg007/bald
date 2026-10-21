@@ -197,6 +197,20 @@ fn native_records_preserve_exact_pseudo_sources_and_bound_ownership() {
 
 #[test]
 fn native_auto_import_rows_grow_shrink_and_replay_table_bound_consumers() {
+    auto_import_lifecycle(None);
+}
+
+#[test]
+fn archived_auto_import_sites_preserve_sources_through_table_changes() {
+    if !has("llvm-ar") {
+        return;
+    }
+    for thin in [false, true] {
+        auto_import_lifecycle(Some(thin));
+    }
+}
+
+fn auto_import_lifecycle(archive: Option<bool>) {
     if !tools() || !has("llvm-dlltool") {
         return;
     }
@@ -270,6 +284,14 @@ fn native_auto_import_rows_grow_shrink_and_replay_table_bound_consumers() {
             }
             let link = |fresh: bool| {
                 let prefix = if fresh { "fresh" } else { "warm" };
+                if let Some(thin) = archive {
+                    let _ = std::fs::remove_file(t.path("input.lib"));
+                    run(Command::new("llvm-ar").current_dir(t.path("")).args([
+                        if thin { "rcsDT" } else { "rcsD" },
+                        "input.lib",
+                        "input.obj",
+                    ]));
+                }
                 let mut command = Command::new(bald_executable());
                 command
                     .args([
@@ -289,7 +311,11 @@ fn native_auto_import_rows_grow_shrink_and_replay_table_bound_consumers() {
                         "/out:{}",
                         t.path(&format!("{prefix}.exe")).display()
                     ))
-                    .arg(t.path("input.obj"))
+                    .arg(t.path(if archive.is_some() {
+                        "input.lib"
+                    } else {
+                        "input.obj"
+                    }))
                     .arg(t.path("bounds.obj"))
                     .arg(t.path("unchanged.obj"))
                     .arg(t.path("provider.lib"))
