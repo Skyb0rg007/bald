@@ -16,7 +16,7 @@ use bald_layout_bin_types::PreLayout;
 use bald_layout_dyn_common::binding::BindingPolicy;
 use bald_output as output;
 use bald_output_io::OutputTransaction;
-use bald_output_prepopulate::LayoutPrepopulate;
+use bald_output_prepopulate::preparation::LayoutPrepopulate;
 use bald_process_lifetime::{LinkLifetime, ProcessLifetime};
 use bald_resolve_comdat::dedup_comdats;
 use bald_resolve_shards::resolve_phase1;

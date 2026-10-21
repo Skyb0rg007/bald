@@ -12,7 +12,7 @@ use bald_input_materialize as input_materialize;
 use bald_input_types as input_types;
 use bald_link_lto as lto;
 use bald_output_io::OutputTransaction;
-use bald_output_prepopulate::LayoutPrepopulate;
+use bald_output_prepopulate::preparation::LayoutPrepopulate;
 use bald_timing::Timer;
 
 pub fn prepare_link_expanded<'link>(
@@ -198,7 +198,7 @@ pub fn prepare_link_expanded<'link>(
             layout_prepopulate,
         )?;
         return secure_gateway_veneers(input_context, args, PreparedLink { needed, ..prepared })
-            .map(resume_output_preparation);
+            .and_then(resume_output_preparation);
     }
     let loaded = input_materialize::materialize_raw(input_context.storage(), raw)?;
     timer.phase("parse");
@@ -215,16 +215,22 @@ pub fn prepare_link_expanded<'link>(
         layout_prepopulate,
     )?;
     secure_gateway_veneers(input_context, args, PreparedLink { needed, ..prepared })
-        .map(resume_output_preparation)
+        .and_then(resume_output_preparation)
 }
 
 // Input mappings and archive parsing are complete; deferred output faults
 // can now overlap resolution and layout without delaying those input writes.
-fn resume_output_preparation(prepared: PreparedLink<'_>) -> PreparedLink<'_> {
+fn resume_output_preparation(mut prepared: PreparedLink<'_>) -> Result<PreparedLink<'_>> {
+    prepared.layout_prepopulate = prepared
+        .layout_prepopulate
+        .take()
+        .map(LayoutPrepopulate::resolve)
+        .transpose()?
+        .flatten();
     if let Some(output) = &prepared.layout_prepopulate {
         output.resume();
     }
-    prepared
+    Ok(prepared)
 }
 
 /// Add the CMSE veneer object once archive members are selected, so the

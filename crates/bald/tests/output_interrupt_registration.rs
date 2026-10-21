@@ -95,6 +95,16 @@ fn interrupts_between_working_file_mutation_and_registration_leave_no_files() {
                     let output = directory.join("out");
                     if operation == "rename" {
                         std::fs::write(&output, b"old output").unwrap();
+                        // The reused size admits background staging on compact
+                        // eight-worker hosts; interrupt its registration too.
+                        if big {
+                            std::fs::OpenOptions::new()
+                                .write(true)
+                                .open(&output)
+                                .unwrap()
+                                .set_len(128 << 20)
+                                .unwrap();
+                        }
                         std::fs::set_permissions(&output, std::fs::Permissions::from_mode(0o755))
                             .unwrap();
                     }

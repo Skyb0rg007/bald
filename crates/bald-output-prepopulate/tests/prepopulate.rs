@@ -1,6 +1,7 @@
 #![cfg(target_os = "linux")]
 use bald_output_io::OutputTransaction;
-use bald_output_prepopulate::{LayoutPrepopulate, prepopulate_supported_on_file_system};
+use bald_output_prepopulate::preparation::LayoutPrepopulate;
+use bald_output_prepopulate::prepopulate_supported_on_file_system;
 use std::fs;
 use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
 use std::path::{Path, PathBuf};
