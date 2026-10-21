@@ -64,16 +64,25 @@ pub fn detail(state: &State, oi: usize, object: &CoffObject<'_>) -> Result<Cold,
     let mut ordered_claimed = FxHashSet::default();
     let mut exact_claimed = FxHashSet::default();
     let mut boundaries = FxHashMap::default();
+    let boundary_keys: FxHashSet<_> = state
+        .roots
+        .as_ref()
+        .into_iter()
+        .flat_map(|roots| {
+            roots.sources_for_owner(oi as u32).filter(move |root| {
+                !roots.suppressed(root.key)
+                    && matches!(root.action,
+                        bald_pe_incr_roots::Action::BoundarySource { owner, .. }
+                        | bald_pe_incr_roots::Action::SectionBoundary { owner, .. }
+                        if owner as usize == oi)
+            })
+        })
+        .map(|root| root.key)
+        .collect();
     let exact_owner = |key, known_index: Option<usize>| {
-        if let Some(roots) = &state.roots
-            && !roots.suppressed(key)
-                && roots.for_key(key).any(|r| {
-                    matches!(r.action,
-                bald_pe_incr_roots::Action::BoundarySource {owner,..} | bald_pe_incr_roots::Action::SectionBoundary {owner,..} if owner as usize==oi)
-                })
-            {
-                return Some(oi);
-            }
+        if boundary_keys.contains(&key) {
+            return Some(oi);
+        }
         if state
             .added
             .binary_search_by_key(&key, |row| row.key)
@@ -187,11 +196,20 @@ pub fn detail(state: &State, oi: usize, object: &CoffObject<'_>) -> Result<Cold,
     }
     let mut gone = Vec::new();
     for (index, (key, resolved)) in state.names.iter().enumerate() {
+        let Resolved::Defined { rva, .. } = resolved else {
+            continue;
+        };
+        // Boundary and added-name overrides precede this foreign-owner test.
+        let owner = exact_owner(key, Some(index));
+        if owner.is_some_and(|owner| owner != oi) {
+            continue;
+        }
         if state.weak_binding(key) {
             continue;
         }
         if state.roots.as_ref().is_some_and(|roots| {
-            !roots.suppressed(key)
+            roots.has_aliases()
+                && !roots.suppressed(key)
                 && roots
                     .for_key(key)
                     .any(|r| matches!(r.action, bald_pe_incr_roots::Action::Alias(_)))
@@ -206,13 +224,8 @@ pub fn detail(state: &State, oi: usize, object: &CoffObject<'_>) -> Result<Cold,
             continue;
         }
         let named_owner = ordered_owners.get(&key).copied();
-        // This row already supplies its exact immutable Names index.
-        // Preserve root/added-name overrides before reading the owner.
-        let owner = exact_owner(key, Some(index));
-        if let Resolved::Defined { rva, .. } = resolved
-            && owner.is_none_or(|owner| owner == oi)
-            && (named_owner == Some(oi)
-                || named_owner.is_none() && (owner == Some(oi) || run_of(rva).is_some()))
+        if (named_owner == Some(oi)
+            || named_owner.is_none() && (owner == Some(oi) || run_of(rva).is_some()))
             && if named_owner == Some(oi) {
                 !ordered_claimed.contains(&key)
             } else if owner == Some(oi) {
