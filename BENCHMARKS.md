@@ -846,3 +846,28 @@ session; the compact inputs can be retained in a prepared environment snapshot.
 [scripts/README.md](scripts/README.md) catalogs the rest. Published summaries
 live under `scripts/results/`; keep large raw reports in external durable
 storage.
+
+## Incremental coverage and cold setup costs
+
+Measure incremental-disabled (`no-cache`), initial cache-producing
+(`cold-cache`), null, edited warm, and declined/full-link paths separately.
+Existing paths retain their strict performance checks, including the native
+instruction gate. Do not average a warm regression away with other wins.
+
+New incremental coverage may require a small, unavoidable cold setup cost to
+record proofs or reusable state. A cold-cache result above the usual 1.5%
+regression threshold calls for feature-specific review when that cost enables
+new coverage; it does not automatically block the feature. Record both absolute
+and relative costs, the newly patchable cases, the warm-link benefit, profiling
+of the extra work, and the reason the remaining cost is justified. Investigate
+avoidable overhead and larger regressions before accepting a tradeoff. There
+is no blanket higher cold-link allowance.
+
+`scripts/incremental_perf_policy.py REPORT.json` classifies measured candidate /
+baseline ratios without changing their raw values or prior verdicts. Each row
+needs a `mode` and `ratio`; a cold review also needs a `coverage` description.
+Preserve source and binary identities, measurement protocol, uncertainty,
+absolute costs, and raw evidence alongside the rows. The command exits 0 for
+strict passes, 1 for held regressions, and 2 for cold setup review. Exit 2 is
+not automatic merge clearance: document the feature-specific acceptance or
+remaining optimization work. Missing measurements are still missing checks.
