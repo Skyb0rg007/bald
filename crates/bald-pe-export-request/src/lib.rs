@@ -217,7 +217,10 @@ mod tests {
         let request = parse_export(b"foo,@1,@2", "test").unwrap();
         assert_eq!(request.ordinal, Some(2));
         for invalid in ["foo,@+3", "foo,@0x", "foo,@0x10000", "foo,@09"] {
-            assert!(parse_export(invalid.as_bytes(), "test").is_err(), "{invalid}");
+            assert!(
+                parse_export(invalid.as_bytes(), "test").is_err(),
+                "{invalid}"
+            );
         }
     }
 
