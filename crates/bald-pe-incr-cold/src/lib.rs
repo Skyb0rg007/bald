@@ -64,7 +64,7 @@ pub fn detail(state: &State, oi: usize, object: &CoffObject<'_>) -> Result<Cold,
     let mut ordered_claimed = FxHashSet::default();
     let mut exact_claimed = FxHashSet::default();
     let mut boundaries = FxHashMap::default();
-    let exact_owner = |key| {
+    let exact_owner = |key, known_index: Option<usize>| {
         if let Some(roots) = &state.roots
             && !roots.suppressed(key)
                 && roots.for_key(key).any(|r| {
@@ -81,10 +81,8 @@ pub fn detail(state: &State, oi: usize, object: &CoffObject<'_>) -> Result<Cold,
         {
             return None;
         }
-        state
-            .names
-            .search(key)
-            .ok()
+        known_index
+            .or_else(|| state.names.search(key).ok())
             .and_then(|at| state.names.owner(at))
             .map(|o| o as usize)
     };
@@ -111,7 +109,7 @@ pub fn detail(state: &State, oi: usize, object: &CoffObject<'_>) -> Result<Cold,
         };
         let si = symbol.section_number as usize - 1;
         let name_key = bald_pe_incr_state::state::name_key(name);
-        let owner = exact_owner(name_key);
+        let owner = exact_owner(name_key, None);
         if owner.is_some_and(|owner| owner != oi) {
             continue;
         }
@@ -188,7 +186,7 @@ pub fn detail(state: &State, oi: usize, object: &CoffObject<'_>) -> Result<Cold,
         }
     }
     let mut gone = Vec::new();
-    for (key, resolved) in state.names.iter() {
+    for (index, (key, resolved)) in state.names.iter().enumerate() {
         if state.weak_binding(key) {
             continue;
         }
@@ -208,7 +206,9 @@ pub fn detail(state: &State, oi: usize, object: &CoffObject<'_>) -> Result<Cold,
             continue;
         }
         let named_owner = ordered_owners.get(&key).copied();
-        let owner = exact_owner(key);
+        // This row already supplies its exact immutable Names index.
+        // Preserve root/added-name overrides before reading the owner.
+        let owner = exact_owner(key, Some(index));
         if let Resolved::Defined { rva, .. } = resolved
             && owner.is_none_or(|owner| owner == oi)
             && (named_owner == Some(oi)
