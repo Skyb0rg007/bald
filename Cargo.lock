@@ -8885,6 +8885,7 @@ dependencies = [
  "bald-coff-types",
  "bald-input-cache-state",
  "bald-pe-incr-model",
+ "bald-pe-incr-names",
  "bald-pe-incr-record-types",
  "bald-pe-incr-roots",
  "bald-pe-incr-selection",

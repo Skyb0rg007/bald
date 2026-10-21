@@ -63,7 +63,7 @@ fn key(row: &[u8]) -> u128 {
 fn entry(row: &[u8]) -> (u128, Resolved) {
     let tag = number(&row[16..24]);
     let value = number(&row[24..32]);
-    let resolved = match tag & 255 {
+    let resolved = match tag & 3 {
         0 => Resolved::Defined {
             rva: value,
             out: (tag >> 8) as u32,
@@ -90,8 +90,8 @@ impl<'a> Names<'a> {
         for row in bytes.as_chunks::<32>().0 {
             let tag = number(&row[16..24]);
             let current = key(row);
-            if tag & 255 > 3
-                || tag & 255 != 0 && tag > 3
+            if tag & 0xf8 != 0
+                || tag & 3 != 0 && tag & !4 > 3
                 || previous.is_some_and(|old| old >= current)
             {
                 return None;
@@ -134,11 +134,53 @@ impl<'a> Names<'a> {
     pub fn owner(&self, index: usize) -> Option<u32> {
         let row = self.bytes().as_chunks::<32>().0.get(index)?;
         let tag = number(&row[16..24]);
-        if tag & 255 != 0 {
+        if tag & 3 != 0 {
             return None;
         }
         let owner = (tag >> 40) as u32;
         owner.checked_sub(1)
+    }
+    /// Exact cold namespace membership, independent of address/provider class.
+    pub fn strong(&self, wanted: u128) -> bool {
+        self.search(wanted)
+            .is_ok_and(|at| self.bytes()[at * 32 + 16] & 4 != 0)
+    }
+}
+
+impl Names<'static> {
+    /// Mark an already sorted, unique subset without another key directory.
+    /// Validate the whole subset before changing any immutable wire row.
+    pub fn mark_strong(&mut self, keys: impl Iterator<Item = u128> + Clone) -> bool {
+        if keys.clone().next().is_none() {
+            return true;
+        }
+        let Bytes::Owned(bytes) = &mut self.0 else {
+            return false;
+        };
+        let rows = bytes.as_chunks_mut::<32>().0;
+        let (mut at, mut previous) = (0usize, None);
+        for wanted in keys.clone() {
+            if previous.is_some_and(|old| old >= wanted) {
+                return false;
+            }
+            while at < rows.len() && key(&rows[at]) < wanted {
+                at += 1;
+            }
+            if at == rows.len() || key(&rows[at]) != wanted {
+                return false;
+            }
+            previous = Some(wanted);
+            at += 1;
+        }
+        at = 0;
+        for wanted in keys {
+            while key(&rows[at]) < wanted {
+                at += 1;
+            }
+            rows[at][16] |= 4;
+            at += 1;
+        }
+        true
     }
 }
 

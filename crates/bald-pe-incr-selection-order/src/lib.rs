@@ -14,7 +14,7 @@ use bald_relink_reuse::Session;
 use bald_relink_state_map::{Tree, initial};
 use std::collections::{BTreeMap, BTreeSet};
 type Id = [u8; 16];
-const MAGIC: &[u8] = b"PEORDR06";
+const MAGIC: &[u8] = b"PEORDR07";
 fn semantic(name: &str) -> bool {
     !matches!(name, "<auto-import>" | "<incremental>" | "<removed>")
 }
@@ -50,14 +50,22 @@ fn decode(bytes: &[u8], state: &State<'_>) -> Option<Vec<u32>> {
     Some(owners)
 }
 #[inline]
-pub fn record(inputs: &Inputs<'_, '_>, states: &[ObjectState]) -> Option<Box<Order>> {
+pub fn record(
+    inputs: &Inputs<'_, '_>,
+    states: &[ObjectState],
+    names: &mut bald_pe_incr_names::Names<'static>,
+) -> Option<Box<Order>> {
     if inputs.archives.is_empty() {
         return None;
     }
-    record_present(inputs, states)
+    record_present(inputs, states, names)
 }
 #[inline(never)]
-fn record_present(inputs: &Inputs<'_, '_>, states: &[ObjectState]) -> Option<Box<Order>> {
+fn record_present(
+    inputs: &Inputs<'_, '_>,
+    states: &[ObjectState],
+    names: &mut bald_pe_incr_names::Names<'static>,
+) -> Option<Box<Order>> {
     if inputs.options.gc_sections
         || inputs.options.icf.enabled()
         || !inputs.options.order.is_empty()
@@ -112,28 +120,31 @@ fn record_present(inputs: &Inputs<'_, '_>, states: &[ObjectState]) -> Option<Box
     {
         commutative = false;
     }
+    let shared = names.mark_strong(strong.iter().map(|row| row.0));
+    let strong_root = if shared {
+        bald_relink_state_map::empty()
+    } else {
+        initial(
+            session,
+            strong
+                .into_iter()
+                .map(|(key, owner)| (key, owner.to_le_bytes().to_vec()))
+                .collect(),
+        )?
+    };
     let root = initial(
         session,
         vec![
             (0, MAGIC.to_vec()),
             (1, inputs.options.incremental_generation.to_vec()),
             (2, initial(session, owners)?.to_vec()),
-            (
-                3,
-                initial(
-                    session,
-                    strong
-                        .into_iter()
-                        .map(|(key, owner)| (key, owner.to_le_bytes().to_vec()))
-                        .collect(),
-                )?
-                .to_vec(),
-            ),
+            (3, strong_root.to_vec()),
             (4, encode(&order)),
             (5, vec![1]),
             (6, vec![u8::from(commutative)]),
             (7, (states.len() as u64).to_le_bytes().to_vec()),
             (8, vec![u8::from(native_order_independent)]),
+            (9, vec![u8::from(shared)]),
         ],
     )?;
     Some(Box::new(Order { root, owners: None }))
@@ -254,11 +265,14 @@ pub fn prepare(
         id(&tree, 2).ok_or("selected owners root is absent")?,
     )
     .ok_or("selected owners are absent")?;
-    let strong = Tree::new(
-        &session,
-        id(&tree, 3).ok_or("selected definitions root is absent")?,
-    )
-    .ok_or("selected definitions are absent")?;
+    let strong_root = id(&tree, 3).ok_or("selected definitions root is absent")?;
+    let strong = match tree.get(9).flatten().as_deref() {
+        Some([1]) if strong_root == bald_relink_state_map::empty() => None,
+        Some([0]) => {
+            Some(Tree::new(&session, strong_root).ok_or("selected definitions are absent")?)
+        }
+        _ => return Err("selected definitions mode is invalid".into()),
+    };
     let retired = objects
         .iter()
         .any(|(oi, _)| state.objects[*oi].name == "<removed>");
@@ -333,10 +347,12 @@ pub fn prepare(
         if let Some(scope) = scope {
             guard = scope.guard;
             if previous.as_ref().is_some_and(|p| p[16..32] != scope.guard)
-                || scope
-                    .common
-                    .iter()
-                    .any(|key| strong.get(*key).is_none_or(|row| row.is_some()))
+                || scope.common.iter().any(|key| {
+                    strong.as_ref().map_or_else(
+                        || state.names.strong(*key),
+                        |strong| strong.get(*key).is_none_or(|row| row.is_some()),
+                    )
+                })
             {
                 valid = false;
             }

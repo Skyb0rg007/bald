@@ -255,7 +255,7 @@ fn record_inner(inputs: &Inputs<'_, '_>) -> State<'static> {
                 .map(move |s| name_key(object.symbol_name(s)))
         }),
     );
-    let names = bald_pe_incr_names::Names::record(order.into_iter().map(|(key, index)| {
+    let mut names = bald_pe_incr_names::Names::record(order.into_iter().map(|(key, index)| {
         bald_pe_incr_names::Entry {
             key,
             resolved: names[index].1,
@@ -347,7 +347,7 @@ fn record_inner(inputs: &Inputs<'_, '_>) -> State<'static> {
         &observed.into_inner().unwrap(),
     );
     if weak.is_none()
-        && let Some(order) = bald_pe_incr_selection_order::record(inputs, &objects)
+        && let Some(order) = bald_pe_incr_selection_order::record(inputs, &objects, &mut names)
     {
         roots.roots.get_or_insert_with(Box::default).selection_order = Some(order);
     }
