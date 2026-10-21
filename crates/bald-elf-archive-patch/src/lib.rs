@@ -325,7 +325,7 @@ pub fn record_members<'a>(
             continue;
         }
         let sources = thin_sources.get_or_insert_with(|| thin::sources(cache, storage));
-        let identity = sources.get(&(file.data.as_ptr() as usize, file.data.len()));
+        let identity = sources.get(file, cache, storage);
         let record = Record {
             path: identity.map_or(file.name, |identity| identity.path),
             size: identity.map_or(file.data.len() as u64, |identity| identity.size),
