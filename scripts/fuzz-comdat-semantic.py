@@ -8,25 +8,36 @@ it directly and through every GNU/Bald producer-consumer combination around a
 relocatable (`-r`) link. Partial outputs must also preserve exactly the modeled
 set of SHT_GROUP signatures.
 
+Each case picks an architecture (x86-64, or AArch64, RISC-V, LoongArch and
+POWER under QEMU) and a mode: Bald as `ld` against GNU ld, or as `ld.lld`
+against LLD, which select COMDAT groups by the same first-in-order rule.
+
 Usage: uv run --script scripts/fuzz-comdat-semantic.py [seconds] [seed] [--bald PATH]
+           [--arch x86_64,aarch64,...] [--mode gnu,lld]
 """
 
 import json
-from pathlib import Path
 import re
 import sys
+from pathlib import Path
 
 from fuzz_support import (
-    run_gc_cases,
     make_argument_parser,
-    make_assembler,
-    make_executor,
-    make_partial_linker,
     make_runner,
     make_success_checker,
+)
+from fuzz_support import (
     write_text as write,
 )
-
+from fuzz_targets import (
+    FREESTANDING,
+    RUNTIME_C,
+    asm_sum_words,
+    direct,
+    reference_linker,
+    run_target_cases,
+    split_arguments,
+)
 
 ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_BALD = ROOT / "target" / "release" / "bald"
@@ -44,23 +55,21 @@ run = make_runner(Finding, HarnessError, default_timeout=10)
 require_success = make_success_checker(Finding, HarnessError)
 
 
-def group_source(copy):
+def group_source(copy, target):
     index = copy["group"]
     signature = f"group_{index}"
     data_name = f"group_{index}_data"
     local_name = f".Lgroup_{index}_local"
     binding = ".weak" if copy["binding"] == "weak" else ".globl"
+    # On LoongArch a wider alignment is an R_LARCH_ALIGN against a symbol in
+    # the object's first such section, which a discarded group takes with it.
     return f"""
 .section .text.{signature},"axG",@progbits,{signature},comdat
-.p2align 4
+.p2align {2 if target.name == "loongarch64" else 4}
 {binding} {signature}
 .type {signature}, @function
 {signature}:
-  mov {data_name}(%rip), %eax
-  add {local_name}(%rip), %eax
-  add ${copy['bias']}, %eax
-  ret
-.size {signature}, .-{signature}
+{asm_sum_words(target, signature, (data_name, local_name), copy['bias'])}.size {signature}, .-{signature}
 
 .section .rodata.{signature},"aG",@progbits,{signature},comdat
 .p2align 2
@@ -78,44 +87,28 @@ def group_source(copy):
 
 
 def entry_source(group_count):
-    lines = [
-        ".text",
-        ".globl _start",
-        ".type _start, @function",
-        "_start:",
-        "  xor %ebx, %ebx",
-    ]
-    for index in range(group_count):
-        weight = index % 7 + 1
-        lines.extend(
-            (
-                f"  call group_{index}",
-                f"  imul ${weight}, %eax",
-                "  add %eax, %ebx",
-            )
-        )
-    lines.extend(
-        (
-            "  mov %ebx, %edi",
-            "  mov $60, %eax",
-            "  syscall",
-            ".size _start, .-_start",
-        )
-    )
+    """`compute()`: each group's value, weighted by its index."""
+    lines = [RUNTIME_C, *(f"unsigned int group_{i}(void);" for i in range(group_count))]
+    lines += ["u64 compute(void) {", "  u64 sum = 0;"]
+    lines += [f"  sum += (u64)group_{i}() * {i % 7 + 1}u;" for i in range(group_count)]
+    lines += ["  return sum;", "}"]
     return "\n".join(lines) + "\n"
 
 
-assemble = make_assembler(run, require_success)
+def assemble(case, target, stem, source):
+    write(case / f"{stem}.s", source + '.section .note.GNU-stack,"",@progbits\n')
+    result = run([target.cc, "-c", "-o", f"{stem}.o", f"{stem}.s"], cwd=case)
+    require_success(result, f"assembling {stem}")
 
 
-def make_archive(case, members):
-    result = run(["ar", "rcs", "libbundles.a", *members], cwd=case)
+def make_archive(case, target, members):
+    result = run([target.ar, "rcs", "libbundles.a", *members], cwd=case)
     require_success(result, "building COMDAT archive")
 
 
-def group_signatures(path, case, *, candidate=False):
+def group_signatures(target, path, case, *, candidate=False):
     result = run(
-        ["readelf", "--section-groups", "--wide", path],
+        [target.tool("readelf"), "--section-groups", "--wide", path],
         cwd=case,
         candidate=candidate,
     )
@@ -132,11 +125,23 @@ def group_signatures(path, case, *, candidate=False):
     )
 
 
-execute = make_executor(run, Finding, HarnessError)
-partial_link = make_partial_linker(run, require_success)
+def execute(target, path, case, expected, *, candidate=False):
+    result = run([*target.run, path], cwd=case, candidate=candidate)
+    if result.returncode == 42 and result.stdout == expected.to_bytes(8, "little"):
+        return
+    error = Finding if candidate else HarnessError
+    raise error(f"{Path(path).name}: exit {result.returncode}, reported "
+                f"{result.stdout.hex()}, expected {expected}")
+
+
+def partial_link(linker, output, inputs, case, *, candidate=False):
+    arguments = ["-r", "--build-id=none"] + (["--no-fork"] if candidate else [])
+    result = run([linker, *arguments, "-o", output, *inputs], cwd=case, candidate=candidate)
+    require_success(result, f"building {output}", candidate=candidate)
 
 
 def final_link(
+    target,
     linker,
     output,
     inputs,
@@ -158,10 +163,10 @@ def final_link(
         candidate=candidate,
     )
     require_success(result, f"building {output}", candidate=candidate)
-    execute(case / output, case, expected, candidate=candidate)
+    execute(target, case / output, case, expected, candidate=candidate)
 
 
-def generate(case, rng):
+def generate(case, rng, target, mode):
     group_count = rng.randint(3, 8)
     bundle_count = rng.randint(2, 5)
     bundles = [{"id": index, "copies": []} for index in range(bundle_count)]
@@ -171,12 +176,15 @@ def generate(case, rng):
             range(bundle_count),
             rng.randint(2, bundle_count),
         )
+        # LLD refuses copies of a group that disagree on binding (no compiler
+        # writes them); GNU ld takes them, so only GNU mode mixes them.
+        group_binding = rng.choice(("weak", "global"))
         for ordinal, bundle_index in enumerate(selected_bundles):
             copy = {
                 "group": group,
                 "copy": ordinal,
                 "bundle": bundle_index,
-                "binding": rng.choice(("weak", "global")),
+                "binding": rng.choice(("weak", "global")) if mode == "gnu" else group_binding,
                 "data": rng.randint(1, 61),
                 "local": rng.randint(1, 61),
                 "bias": rng.randint(1, 61),
@@ -192,8 +200,9 @@ def generate(case, rng):
         stem = f"bundle-{bundle['id']}"
         assemble(
             case,
+            target,
             stem,
-            "\n".join(group_source(copy) for copy in bundle["copies"]),
+            "\n".join(group_source(copy, target) for copy in bundle["copies"]),
         )
         bundle["object"] = f"{stem}.o"
 
@@ -206,9 +215,14 @@ def generate(case, rng):
     expected = sum(
         (group % 7 + 1) * winners[group]["value"]
         for group in range(group_count)
-    ) & 0xFF
+    )
 
-    assemble(case, "entry", entry_source(group_count))
+    write(case / "entry.c", entry_source(group_count))
+    require_success(
+        run([target.cc, "-O1", *FREESTANDING, "-fno-pic", "-c", "-o", "entry.o", "entry.c"],
+            cwd=case),
+        "compiling entry.c",
+    )
     objects = [bundle["object"] for bundle in bundles]
     split = rng.randint(1, len(objects) - 1)
     prefix = objects[:split]
@@ -222,7 +236,7 @@ def generate(case, rng):
     archive_start = rng.randrange(len(objects))
     archive_end = rng.randint(archive_start + 1, len(objects))
     archive_members = objects[archive_start:archive_end]
-    make_archive(case, archive_members)
+    make_archive(case, target, archive_members)
     archive_inputs = [
         *objects[:archive_start],
         "--whole-archive",
@@ -231,6 +245,8 @@ def generate(case, rng):
         *objects[archive_end:],
     ]
     manifest = {
+        "arch": target.name,
+        "mode": mode,
         "group_count": group_count,
         "bundles": bundles,
         "objects": objects,
@@ -239,7 +255,7 @@ def generate(case, rng):
         "suffix": suffix,
         "prefix_groups": sorted(prefix_groups),
         "winners": {str(group): copy for group, copy in winners.items()},
-        "expected_exit": expected,
+        "expected_sum": expected,
         "gc_sections": gc,
         "archive_start": archive_start,
         "archive_end": archive_end,
@@ -260,7 +276,7 @@ def generate(case, rng):
     )
 
 
-def fuzz_case(case, bald, rng):
+def fuzz_case(case, bald, rng, target, mode):
     (
         objects,
         prefix,
@@ -270,10 +286,13 @@ def fuzz_case(case, bald, rng):
         group_count,
         expected,
         gc,
-    ) = generate(case, rng)
+    ) = generate(case, rng, target, mode)
+    ld = direct(case, mode, reference_linker(target, mode), "reference")
+    bald = direct(case, mode, str(bald), "bald")
     direct_inputs = ["entry.o", *objects]
-    final_link("ld", "gnu-direct", direct_inputs, case, expected, gc)
+    final_link(target, ld, "gnu-direct", direct_inputs, case, expected, gc)
     final_link(
+        target,
         bald,
         "bald-direct",
         direct_inputs,
@@ -284,29 +303,30 @@ def fuzz_case(case, bald, rng):
         bald_linker=True,
     )
 
-    partial_link("ld", "gnu-partial.o", prefix, case)
+    partial_link(ld, "gnu-partial.o", prefix, case)
     expected_signatures = {f"group_{group}" for group in prefix_groups}
-    gnu_signatures = group_signatures("gnu-partial.o", case)
+    gnu_signatures = group_signatures(target, "gnu-partial.o", case)
     if gnu_signatures != expected_signatures:
         raise HarnessError(
             f"GNU partial groups {sorted(gnu_signatures)}, model {sorted(expected_signatures)}"
         )
 
     partial_link(bald, "bald-partial.o", prefix, case, candidate=True)
-    bald_signatures = group_signatures("bald-partial.o", case, candidate=True)
+    bald_signatures = group_signatures(target, "bald-partial.o", case, candidate=True)
     if bald_signatures != expected_signatures:
         raise Finding(
             f"partial groups {sorted(bald_signatures)}, model {sorted(expected_signatures)}"
         )
 
     combinations = (
-        ("gnu-partial.o", "ld", "gnu-gnu", False, False),
-        ("bald-partial.o", "ld", "bald-gnu", True, False),
+        ("gnu-partial.o", ld, "gnu-gnu", False, False),
+        ("bald-partial.o", ld, "bald-gnu", True, False),
         ("gnu-partial.o", bald, "gnu-bald", True, True),
         ("bald-partial.o", bald, "bald-bald", True, True),
     )
     for partial, linker, output, candidate, bald_linker in combinations:
         final_link(
+            target,
             linker,
             output,
             ["entry.o", partial, *suffix],
@@ -318,8 +338,9 @@ def fuzz_case(case, bald, rng):
         )
 
     archive_direct = ["entry.o", *archive_inputs]
-    final_link("ld", "gnu-archive-direct", archive_direct, case, expected, gc)
+    final_link(target, ld, "gnu-archive-direct", archive_direct, case, expected, gc)
     final_link(
+        target,
         bald,
         "bald-archive-direct",
         archive_direct,
@@ -330,10 +351,10 @@ def fuzz_case(case, bald, rng):
         bald_linker=True,
     )
 
-    partial_link("ld", "gnu-archive-partial.o", archive_inputs, case)
+    partial_link(ld, "gnu-archive-partial.o", archive_inputs, case)
     # Every generated signature occurs in the flattened whole-archive link.
     all_signatures = {f"group_{group}" for group in range(group_count)}
-    gnu_archive_signatures = group_signatures("gnu-archive-partial.o", case)
+    gnu_archive_signatures = group_signatures(target, "gnu-archive-partial.o", case)
     if gnu_archive_signatures != all_signatures:
         raise HarnessError(
             "GNU archive partial groups "
@@ -347,7 +368,7 @@ def fuzz_case(case, bald, rng):
         case,
         candidate=True,
     )
-    bald_archive_signatures = group_signatures(
+    bald_archive_signatures = group_signatures(target, 
         "bald-archive-partial.o", case, candidate=True
     )
     if bald_archive_signatures != all_signatures:
@@ -357,13 +378,14 @@ def fuzz_case(case, bald, rng):
         )
 
     archive_combinations = (
-        ("gnu-archive-partial.o", "ld", "archive-gnu-gnu", False, False),
-        ("bald-archive-partial.o", "ld", "archive-bald-gnu", True, False),
+        ("gnu-archive-partial.o", ld, "archive-gnu-gnu", False, False),
+        ("bald-archive-partial.o", ld, "archive-bald-gnu", True, False),
         ("gnu-archive-partial.o", bald, "archive-gnu-bald", True, True),
         ("bald-archive-partial.o", bald, "archive-bald-bald", True, True),
     )
     for partial, linker, output, candidate, bald_linker in archive_combinations:
         final_link(
+            target,
             linker,
             output,
             ["entry.o", partial],
@@ -379,9 +401,10 @@ parse_args = make_argument_parser(DEFAULT_BALD, __doc__)
 
 
 def main():
-    budget, seed, bald = parse_args(sys.argv)
-    return run_gc_cases(
-        "semantic COMDAT", "bald-comdat-semantic-", budget, seed, bald,
+    own, targets = split_arguments(sys.argv)
+    budget, seed, bald = parse_args(own)
+    return run_target_cases(
+        "semantic COMDAT", "bald-comdat-semantic-", budget, seed, bald, targets,
         fuzz_case, Finding, HarnessError,
     )
 

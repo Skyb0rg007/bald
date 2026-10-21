@@ -99,6 +99,9 @@ pub fn load<'link>(
             .objects
             .push(macho_input::MachoObject::empty(target_cputype));
     }
+    for object in &state.objects {
+        object.validate_platform(request.options.platform_version.0)?;
+    }
     // -arch_errors_fatal: what ld64 would skip is an error instead.
     if request.options.arch_errors_fatal
         && let Some(error) = foreign_objects.first()

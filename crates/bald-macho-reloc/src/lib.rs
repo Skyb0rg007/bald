@@ -40,6 +40,51 @@ pub struct RelocContext<'a> {
 }
 
 impl<'a> RelocContext<'a> {
+    /// Shared by the once-per-slot preflight and slotless TLV operands.
+    pub fn is_tlv_definition(&self, definition: Def) -> bool {
+        let kind = match definition {
+            Def::Section { obj, sect, .. } => {
+                Some(self.objects[obj.index()].sections[sect.index()].sect_type())
+            }
+            Def::Absolute { .. } => Some(0),
+            Def::Common { addr } => self
+                .out_secs
+                .iter()
+                .find(|section| addr >= section.addr && addr - section.addr < section.size)
+                .map(|section| section.flags & bald_macho_types::SECTION_TYPE),
+        };
+        kind.is_none_or(|kind| kind == bald_macho_types::S_THREAD_LOCAL_VARIABLES)
+    }
+
+    /// A TLV operand addresses a descriptor, not ordinary data. Undefined
+    /// imports have no local section to inspect; resolved local definitions
+    /// must already have the descriptor section type.
+    pub fn validate_tlv(&self, oi: ObjectId, symbol: SymbolId) -> Result<()> {
+        let object = &self.objects[oi.index()];
+        let entry = &object.symbols[symbol.index()];
+        let own = entry.is_defined_sect().then_some(Def::Section {
+            obj: oi,
+            sect: object.sym_sect[symbol.index()],
+            value: entry.n_value,
+        });
+        let def = if entry.is_weak_def() {
+            self.globals
+                .get(&self.symbol_name(oi, symbol))
+                .copied()
+                .or(own)
+        } else {
+            own.or_else(|| self.globals.get(&self.symbol_name(oi, symbol)).copied())
+        };
+        if def.map_or_else(|| entry.is_absolute(), |def| !self.is_tlv_definition(def)) {
+            bail!(
+                "{}: TLV relocation requires that symbol {} be thread-local",
+                object.name,
+                String::from_utf8_lossy(object.sym_name(entry))
+            );
+        }
+        Ok(())
+    }
+
     #[inline]
     fn target_context(&self) -> RelocTargetContext<'a> {
         RelocTargetContext {
@@ -310,7 +355,11 @@ pub fn apply_relocs_arm64(
         let tlv_target = if is_tlvp_reloc(Arch::Arm64, rtype)
             && let Some(symbol_id) = external_symbol_id
         {
-            context.slot(oi, symbol_id, true)
+            let slot = context.slot(oi, symbol_id, true);
+            if slot.is_none() {
+                context.validate_tlv(oi, symbol_id)?;
+            }
+            slot
         } else {
             None
         };
@@ -564,6 +613,9 @@ pub fn apply_relocs_x86_64(
             && let Some(symbol_id) = external_symbol_id
         {
             import_target = context.slot(oi, symbol_id, true);
+            if import_target.is_none() {
+                context.validate_tlv(oi, symbol_id)?;
+            }
         }
         // A thread variable this image defines, with no __thread_ptrs slot
         // (an incremental patch adds none), is addressed directly, as ld64

@@ -3,8 +3,10 @@
 use bald_input_name::NameHashKeys;
 use bald_input_types::{GsymMeta, LazySym};
 use bald_parallel_write::prefetch_read;
+use bald_resolve_extract_types::lookahead::DefinitionLookahead;
 use bald_resolve_extract_types::{DefinitionRoutes, ExtractionInput, ExtractionView};
 use bald_resolve_lazy_buffers::{NameOrdinal, Slots};
+use bald_resolve_queries::NameQueries;
 use bald_resolve_scan_order::ScanOrder;
 use bald_resolve_types::{NSHARDS, name_confirm, name_hash, same_name};
 use rayon::prelude::*;
@@ -160,6 +162,7 @@ pub struct LazyMatch<'table> {
 }
 
 pub struct LazyTable {
+    queries: Option<NameQueries>,
     slots: Slots<ProviderMetadata>,
     shards: Vec<hashbrown::HashTable<LazyEntry>>,
     shard_mask: usize,
@@ -170,6 +173,15 @@ pub struct LazyTable {
 }
 
 impl LazyTable {
+    pub fn filters_definitions(&self) -> bool {
+        self.queries.is_some()
+    }
+
+    #[inline]
+    pub fn definition_is_unused(&self, meta: &GsymMeta) -> bool {
+        self.queries.as_ref().is_some_and(|q| !q.relevant(meta))
+    }
+
     #[inline]
     fn bloom_slot(hash: u64) -> (usize, u64) {
         let bit = (hash >> 45) as usize;
@@ -323,6 +335,24 @@ pub fn build_lazy_table<'link, T: ExtractionInput<'link>>(
     files: &[T],
     lazy_metadata: &[(&'link [GsymMeta], usize)],
 ) -> LazyTable {
+    build_lazy_table_query(
+        keys,
+        files,
+        lazy_metadata,
+        None::<fn() -> Option<NameQueries>>,
+    )
+}
+
+pub fn build_lazy_table_query<
+    'link,
+    T: ExtractionInput<'link>,
+    F: FnOnce() -> Option<NameQueries>,
+>(
+    keys: &NameHashKeys,
+    files: &[T],
+    lazy_metadata: &[(&'link [GsymMeta], usize)],
+    queries: Option<F>,
+) -> LazyTable {
     let order = ScanOrder::new(files);
     let definitions = lazy_metadata.iter().map(|(_, count)| *count).sum();
     // Twice the workers in shards: with NSHARDS / 2 (8), the table took 3 ms
@@ -332,26 +362,56 @@ pub fn build_lazy_table<'link, T: ExtractionInput<'link>>(
         .clamp(NSHARDS / 2, 128);
     let shards = bald_performance_policy::extraction::PRODUCTION.lazy_shards(definitions, wide);
     if shards == 1 {
-        build_table::<T, false>(keys, files, lazy_metadata, definitions, 1, order)
+        build_table::<T, false, false>(keys, files, lazy_metadata, definitions, 1, order, None)
     } else {
-        build_table::<T, true>(keys, files, lazy_metadata, definitions, shards, order)
+        let queries = queries.and_then(|make| make());
+        if queries.is_some() {
+            build_table::<T, true, true>(
+                keys,
+                files,
+                lazy_metadata,
+                definitions,
+                shards,
+                order,
+                queries,
+            )
+        } else {
+            build_table::<T, true, false>(
+                keys,
+                files,
+                lazy_metadata,
+                definitions,
+                shards,
+                order,
+                None,
+            )
+        }
     }
 }
 
-fn build_table<'link, T: ExtractionInput<'link>, const PARTITION: bool>(
+fn build_table<'link, T: ExtractionInput<'link>, const PARTITION: bool, const FILTER: bool>(
     keys: &NameHashKeys,
     files: &[T],
     lazy_metadata: &[(&'link [GsymMeta], usize)],
     definition_count: usize,
     shard_count: usize,
     order: ScanOrder,
+    queries: Option<NameQueries>,
 ) -> LazyTable {
     let bloom: Vec<AtomicU64> = (0..BLOOM_WORDS).map(|_| AtomicU64::new(0)).collect();
     let routes: Vec<_> = if PARTITION {
         files
             .par_iter()
             .zip(lazy_metadata)
-            .map(|(file, (meta, _))| DefinitionRoutes::for_input(file, meta, shard_count))
+            .map(|(file, (meta, _))| {
+                if FILTER {
+                    DefinitionRoutes::for_input_matching(file, meta, shard_count, &|meta| {
+                        queries.as_ref().is_none_or(|q| q.relevant(meta))
+                    })
+                } else {
+                    DefinitionRoutes::for_input(file, meta, shard_count)
+                }
+            })
             .collect()
     } else {
         Vec::new()
@@ -373,13 +433,18 @@ fn build_table<'link, T: ExtractionInput<'link>, const PARTITION: bool>(
         .enumerate()
         .map(|(shard, (start, metadata_slots))| {
             let mut used = 0;
-            let mut table = hashbrown::HashTable::with_capacity(definition_count / shard_count + 1);
+            let reserve = if FILTER {
+                capacities[shard] + 1
+            } else {
+                definition_count / shard_count + 1
+            };
+            let mut table = hashbrown::HashTable::with_capacity(reserve);
             // `foo@@V` definitions, (file, symbol, strong): rare.
             let mut versioned = Vec::new();
             // Names more than one archive provides: rare too.
             let mut providers = FxHashMap::default();
             let mut ahead =
-                PARTITION.then(|| RouteCursor::new(files, lazy_metadata, &routes, shard));
+                PARTITION.then(|| DefinitionLookahead::new(files, lazy_metadata, &routes, shard));
             for (file_index, &(metadata, _)) in lazy_metadata.iter().enumerate() {
                 let ExtractionView::Summary {
                     syms, lazy: true, ..
@@ -498,6 +563,7 @@ fn build_table<'link, T: ExtractionInput<'link>, const PARTITION: bool>(
         })
         .collect();
     LazyTable {
+        queries,
         slots,
         shard_mask: shards.len() - 1,
         shards,
@@ -602,106 +668,6 @@ fn add_default_version_aliases<'link, T: ExtractionInput<'link>>(
     }
 }
 
-/// Definitions ahead of the partitioned build whose metadata and symbol
-/// rows are fetched: a shard reads every member's rows scattered by route.
-const DEFINITION_AHEAD: usize = 12;
-/// Members ahead whose shard offsets are fetched; the first routed index
-/// follows at half the distance. Wide links route under one definition per
-/// member to each shard, so the walk is mostly member changes.
-const MEMBER_AHEAD: usize = 8;
-
-/// A cursor over one shard's routed definitions, kept a fixed distance ahead
-/// of the table build.
-struct RouteCursor<'a, 'link, T> {
-    files: &'a [T],
-    lazy_metadata: &'a [(&'link [GsymMeta], usize)],
-    routes: &'a [DefinitionRoutes],
-    shard: usize,
-    /// The file `rest` belongs to (`usize::MAX` before the first).
-    file: usize,
-    rest: &'a [usize],
-    metadata: &'link [GsymMeta],
-    syms: &'link [LazySym<'link>],
-}
-
-impl<'a, 'link, T: ExtractionInput<'link>> RouteCursor<'a, 'link, T> {
-    fn new(
-        files: &'a [T],
-        lazy_metadata: &'a [(&'link [GsymMeta], usize)],
-        routes: &'a [DefinitionRoutes],
-        shard: usize,
-    ) -> Self {
-        let mut ahead = Self {
-            files,
-            lazy_metadata,
-            routes,
-            shard,
-            file: usize::MAX,
-            rest: &[],
-            metadata: &[],
-            syms: &[],
-        };
-        for _ in 0..DEFINITION_AHEAD {
-            ahead.step();
-        }
-        ahead
-    }
-
-    #[inline(always)]
-    fn step(&mut self) {
-        loop {
-            if let Some((&index, rest)) = self.rest.split_first() {
-                self.rest = rest;
-                if let Some(meta) = self.metadata.get(index) {
-                    prefetch_read(meta);
-                }
-                if let Some(sym) = self.syms.get(index) {
-                    prefetch_read(sym);
-                }
-                return;
-            }
-            if !self.next_file() {
-                return;
-            }
-        }
-    }
-
-    #[inline(never)]
-    fn next_file(&mut self) -> bool {
-        loop {
-            let file = self.file.wrapping_add(1);
-            let (Some(&(metadata, _)), Some(input), Some(routes)) = (
-                self.lazy_metadata.get(file),
-                self.files.get(file),
-                self.routes.get(file),
-            ) else {
-                self.file = self.lazy_metadata.len();
-                return false;
-            };
-            self.file = file;
-            if let Some(far) = self.routes.get(file + MEMBER_AHEAD)
-                && let Some(start) = far.shard_start(self.shard)
-            {
-                prefetch_read(start);
-            }
-            if let Some(near) = self.routes.get(file + MEMBER_AHEAD / 2)
-                && let Some(first) = near.shard(self.shard).first()
-            {
-                prefetch_read(first);
-            }
-            if let ExtractionView::Summary {
-                syms, lazy: true, ..
-            } = input.extraction_view()
-            {
-                self.rest = routes.shard(self.shard);
-                self.metadata = metadata;
-                self.syms = syms;
-                return true;
-            }
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -790,9 +756,9 @@ mod tests {
         for shards in [1, 8] {
             let order = ScanOrder::new(&files);
             let table = if shards == 1 {
-                build_table::<_, false>(keys.keys(), &files, &meta, 4, 1, order)
+                build_table::<_, false, false>(keys.keys(), &files, &meta, 4, 1, order, None)
             } else {
-                build_table::<_, true>(keys.keys(), &files, &meta, 4, 8, order)
+                build_table::<_, true, false>(keys.keys(), &files, &meta, 4, 8, order, None)
             };
             let entry = table.entry_by_name(keys.keys(), b"x").unwrap();
             // Two members of each archive define it.
@@ -859,10 +825,24 @@ mod tests {
             .zip([2, 2, 1])
             .map(|(meta, count)| (meta.as_slice(), count))
             .collect();
-        let direct =
-            build_table::<_, false>(keys.keys(), &files, &meta, 5, 1, ScanOrder::new(&files));
-        let partitioned =
-            build_table::<_, true>(keys.keys(), &files, &meta, 5, 8, ScanOrder::new(&files));
+        let direct = build_table::<_, false, false>(
+            keys.keys(),
+            &files,
+            &meta,
+            5,
+            1,
+            ScanOrder::new(&files),
+            None,
+        );
+        let partitioned = build_table::<_, true, false>(
+            keys.keys(),
+            &files,
+            &meta,
+            5,
+            8,
+            ScanOrder::new(&files),
+            None,
+        );
         for table in [&direct, &partitioned] {
             for name in [b"x".as_slice(), b"y"] {
                 let (state, any, real) = table
@@ -907,9 +887,25 @@ mod tests {
         let lazy_meta = [(&meta[..], symbols.len()), (&meta[..], symbols.len())];
         for shards in [1, 8] {
             let table = if shards == 1 {
-                build_table::<_, false>(keys, &files, &lazy_meta, 1024, 1, ScanOrder::new(&files))
+                build_table::<_, false, false>(
+                    keys,
+                    &files,
+                    &lazy_meta,
+                    1024,
+                    1,
+                    ScanOrder::new(&files),
+                    None,
+                )
             } else {
-                build_table::<_, true>(keys, &files, &lazy_meta, 1024, 8, ScanOrder::new(&files))
+                build_table::<_, true, false>(
+                    keys,
+                    &files,
+                    &lazy_meta,
+                    1024,
+                    8,
+                    ScanOrder::new(&files),
+                    None,
+                )
             };
             let aliases: Vec<_> = names
                 .iter()

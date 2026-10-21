@@ -21,24 +21,26 @@ initialization.
 
 GNU ld must reproduce the model before Bald is judged against it.
 
+Each case picks an architecture (x86-64, or AArch64, RISC-V, LoongArch and
+POWER under QEMU) and a mode: Bald as `ld` against GNU ld, or as `ld.lld`
+against LLD. The reference must reproduce the model before Bald is judged.
+
 Usage: uv run --script scripts/fuzz-init-order.py [seconds] [seed] [--bald PATH]
+           [--arch x86_64,aarch64,...] [--mode gnu,lld]
 """
 
 import json
-import os
-from pathlib import Path
-import shutil
 import sys
+from pathlib import Path
 
 from fuzz_support import (
-    linker_driver_directory,
-    run_covered_cases,
     coverage_summary,
     make_argument_parser,
     make_runner,
     make_success_checker,
+    run_covered_cases,
 )
-
+from fuzz_targets import add_target_arguments, driver, pick
 
 ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_BALD = ROOT / "target" / "release" / "bald"
@@ -56,7 +58,7 @@ run = make_runner(Finding, HarnessError, default_timeout=60)
 require_success = make_success_checker(Finding, HarnessError)
 
 
-def generate(case, rng):
+def generate(case, rng, target, mode):
     """Build the sources and decide the link shape; return the model."""
     unit_count = rng.randint(2, 4)
     units = []
@@ -178,7 +180,11 @@ def generate(case, rng):
         "gc": gc,
         "live": sorted(live),
         "expected": expected,
+        "arch": target.name,
+        "mode": mode,
         "coverage": {
+            f"arch_{target.name}": True,
+            f"mode_{mode}": True,
             "archive": bool(archived),
             "whole_archive": whole_archive,
             "unreferenced_archive_member": bool(archived - touched) and not whole_archive,
@@ -197,9 +203,9 @@ def generate(case, rng):
     return shape
 
 
-def link(case, linker, name, shape, *, candidate=False):
-    directory = linker_driver_directory(case, linker, name)
-    base = ["gcc", f"-B{directory}", "-O1", "-Werror=attributes"]
+def link(case, target, linker, name, shape, *, candidate=False):
+    base = [target.cc, *driver(case, target, shape["mode"], linker, name), "-O1",
+            "-Werror=attributes"]
 
     inputs = []
     for unit in shape["order"]:
@@ -214,7 +220,7 @@ def link(case, linker, name, shape, *, candidate=False):
             archive = f"lib{name}u{unit}.a"
             (case / archive).unlink(missing_ok=True)
             require_success(
-                run(["ar", "rcs", archive, member], cwd=case),
+                run([target.ar, "rcs", archive, member], cwd=case),
                 "ar",
             )
             if shape["whole_archive"]:
@@ -246,8 +252,8 @@ def link(case, linker, name, shape, *, candidate=False):
     )
 
 
-def execute(case, name, shape, *, candidate=False):
-    result = run([case / f"{name}.out"], cwd=case, candidate=candidate)
+def execute(case, target, name, shape, *, candidate=False):
+    result = run([*target.run, case / f"{name}.out"], cwd=case, candidate=candidate)
     error = Finding if candidate else HarnessError
     if result.returncode != 0:
         raise error(f"{name}.out exited {result.returncode}")
@@ -260,30 +266,30 @@ def execute(case, name, shape, *, candidate=False):
         )
 
 
-def fuzz_case(case, bald, rng):
-    shape = generate(case, rng)
-    link(case, "ld", "gnu", shape)
-    execute(case, "gnu", shape)
-    link(case, str(bald), "bald", shape, candidate=True)
-    execute(case, "bald", shape, candidate=True)
+def fuzz_case(case, bald, rng, targets, modes):
+    target, mode = pick(rng, targets, modes)
+    shape = generate(case, rng, target, mode)
+    link(case, target, None, "reference", shape)
+    execute(case, target, "reference", shape)
+    link(case, target, str(bald), "bald", shape, candidate=True)
+    execute(case, target, "bald", shape, candidate=True)
 
 
 parse_args = make_argument_parser(DEFAULT_BALD, __doc__)
 
 
 def main():
-    budget, seed, bald = parse_args(sys.argv)
-    if not shutil.which("gcc") or not shutil.which("ar"):
+    targets, modes, argv = add_target_arguments(sys.argv[1:])
+    budget, seed, bald = parse_args([sys.argv[0], *argv])
+    if not targets:
         print("skipping init-order fuzzing: no gcc/ar")
-        return 0
-    if os.uname().machine not in ("x86_64", "amd64"):
-        print("skipping init-order fuzzing: x86-64 execution oracle required")
         return 0
     if not bald.exists():
         raise SystemExit(f"build the release binary first ({bald} missing)")
 
     status, cases, covered = run_covered_cases(
-        "bald-init-order-", budget, seed, lambda case, rng: fuzz_case(case, bald, rng),
+        "bald-init-order-", budget, seed,
+        lambda case, rng: fuzz_case(case, bald, rng, targets, modes),
         Finding, HarnessError, "shape.json",
     )
     if status:

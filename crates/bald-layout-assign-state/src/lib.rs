@@ -54,6 +54,7 @@ pub struct PreparedSynthetic {
     pub eh: EhFrames,
     pub eh_sec: Option<OutputSectionId>,
     pub eh_hdr_sec: Option<OutputSectionId>,
+    pub interp_phdr: Option<OutputSectionId>,
     pub got_sec: Option<OutputSectionId>,
     pub got_addr: u64,
     pub got_base: u64,

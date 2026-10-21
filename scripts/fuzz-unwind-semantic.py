@@ -20,27 +20,30 @@ through a relocatable partial link — by GNU ld and by Bald. All eight images
 must agree with the model: folding, collecting and merging must not change
 which handler runs.
 
+Each case picks an architecture (x86-64, or AArch64, RISC-V, LoongArch and
+POWER under QEMU) and a mode: Bald as `ld` against GNU ld, or as `ld.lld`
+against LLD.
+
 Usage: uv run --script scripts/fuzz-unwind-semantic.py [seconds] [seed] [--bald PATH]
+           [--arch x86_64,aarch64,...] [--mode gnu,lld]
 """
 
 import json
-import os
-from pathlib import Path
 import shutil
 import sys
+from pathlib import Path
 
 from fuzz_support import (
-    run_covered_cases,
     coverage_summary,
-    linker_driver_directory as linker_dir,
     make_argument_parser,
     make_runner,
     make_success_checker,
+    run_covered_cases,
+)
+from fuzz_support import (
     write_text as write,
 )
-
-
-
+from fuzz_targets import add_target_arguments, driver, pick
 
 ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_BALD = ROOT / "target" / "release" / "bald"
@@ -105,7 +108,7 @@ def entry_source(count, expected):
     )
 
 
-def generate(case, rng):
+def generate(case, rng, target, mode):
     depth = rng.randint(2, 5)
     thrown = rng.choice(TYPES)
     frames = []
@@ -149,7 +152,11 @@ def generate(case, rng):
         "thrown": thrown,
         "winner": winner,
         "expected_caught": expected_caught,
+        "arch": target.name,
+        "mode": mode,
         "coverage": {
+            f"arch_{target.name}": True,
+            f"mode_{mode}": True,
             "escapes_to_main": winner is None,
             "caught_midchain": winner is not None and winner > 0,
             "caught_at_top": winner == 0,
@@ -160,21 +167,20 @@ def generate(case, rng):
     return [f"f{frame['index']}" for frame in frames] + ["main"]
 
 
-def compile_units(case, stems):
+def compile_units(case, target, stems):
     for stem in stems:
         result = run(
-            ["g++", "-O1", "-fPIC", "-ffunction-sections", "-fdata-sections",
+            [target.cxx, "-O1", "-fPIC", "-ffunction-sections", "-fdata-sections",
              "-c", "-o", f"{stem}.o", f"{stem}.cc"],
             cwd=case,
         )
         require_success(result, f"compiling {stem}")
 
 
-def link(case, linker, name, output, stems, options, *, candidate=False):
-    directory = linker_dir(case, linker, name)
+def link(case, target, mode, linker, name, output, stems, options, *, candidate=False):
     objects = [f"{stem}.o" for stem in stems]
     result = run(
-        ["g++", f"-B{directory}", "-O1", "-o", output, *objects,
+        [target.cxx, *driver(case, target, mode, linker, name), "-O1", "-o", output, *objects,
          *(f"-Wl,{option}" for option in options)],
         cwd=case,
         candidate=candidate,
@@ -182,10 +188,9 @@ def link(case, linker, name, output, stems, options, *, candidate=False):
     require_success(result, f"linking {output}", candidate=candidate)
 
 
-def link_partial(case, linker, name, output, stems, *, candidate=False):
-    directory = linker_dir(case, linker, name)
+def link_partial(case, target, mode, linker, name, output, stems, *, candidate=False):
     result = run(
-        ["g++", f"-B{directory}", "-O1", "-r", "-nostdlib", "-o", output,
+        [target.cxx, *driver(case, target, mode, linker, name), "-O1", "-r", "-nostdlib", "-o", output,
          *(f"{stem}.o" for stem in stems)],
         cwd=case,
         candidate=candidate,
@@ -193,8 +198,8 @@ def link_partial(case, linker, name, output, stems, *, candidate=False):
     require_success(result, f"partial-linking {output}", candidate=candidate)
 
 
-def execute(case, program, *, candidate=False):
-    result = run([case / program], cwd=case, candidate=candidate, timeout=30)
+def execute(case, target, program, *, candidate=False):
+    result = run([*target.run, case / program], cwd=case, candidate=candidate, timeout=30)
     if result.returncode == 0:
         return
     error = Finding if candidate else HarnessError
@@ -203,45 +208,46 @@ def execute(case, program, *, candidate=False):
     raise error(f"{program} reported the wrong handler (exit {result.returncode})")
 
 
-def fuzz_case(case, bald, rng):
-    stems = generate(case, rng)
-    compile_units(case, stems)
-    for name, linker, candidate in (("gnu", "ld", False), ("bald", str(bald), True)):
-        # GNU ld has no identical-code folding, so that variant is Bald's
-        # alone. It needs no reference linker: the oracle is the program's own
-        # report of which handler ran, not a comparison between images.
+def fuzz_case(case, bald, rng, targets, modes):
+    target, mode = pick(rng, targets, modes)
+    stems = generate(case, rng, target, mode)
+    compile_units(case, target, stems)
+    for name, linker, candidate in (("reference", None, False), ("bald", str(bald), True)):
+        # GNU ld has no identical-code folding, so in that mode the variant is
+        # Bald's alone. It needs no reference linker: the oracle is the
+        # program's own report of which handler ran, not a comparison
+        # between images.
         variants = [("plain", []), ("gc", ["--gc-sections"])]
-        if candidate:
+        if candidate or mode == "lld":
             variants.append(("icf", ["--icf=all"]))
         for label, options in variants:
             output = f"{name}-{label}"
-            link(case, linker, name, output, stems, options, candidate=candidate)
-            execute(case, output, candidate=candidate)
+            link(case, target, mode, linker, name, output, stems, options, candidate=candidate)
+            execute(case, target, output, candidate=candidate)
         # A partial link first, then the program from that one object: the
         # frame tables have to survive being merged before they are consumed.
-        link_partial(case, linker, name, f"{name}-partial.o", stems[:-1],
+        link_partial(case, target, mode, linker, name, f"{name}-partial.o", stems[:-1],
                      candidate=candidate)
-        link(case, linker, name, f"{name}-rel", [f"{name}-partial", "main"], [],
+        link(case, target, mode, linker, name, f"{name}-rel", [f"{name}-partial", "main"], [],
              candidate=candidate)
-        execute(case, f"{name}-rel", candidate=candidate)
+        execute(case, target, f"{name}-rel", candidate=candidate)
 
 
 parse_args = make_argument_parser(DEFAULT_BALD, __doc__, reject_extra=False)
 
 
 def main():
-    budget, seed, bald = parse_args(sys.argv)
-    if not shutil.which("g++"):
+    targets, modes, argv = add_target_arguments(sys.argv[1:])
+    targets = [target for target in targets if shutil.which(target.cxx)]
+    budget, seed, bald = parse_args([sys.argv[0], *argv])
+    if not targets:
         print("skipping semantic unwind fuzzing: no g++")
         return 0
     if not bald.exists():
         raise SystemExit(f"build the release binary first ({bald} missing)")
-    if os.uname().machine not in ("x86_64", "amd64"):
-        print("skipping semantic unwind fuzzing: x86-64 execution oracle required")
-        return 0
 
     status, cases, covered = run_covered_cases(
-        "bald-unwind-semantic-", budget, seed, lambda case, rng: fuzz_case(case, bald, rng),
+        "bald-unwind-semantic-", budget, seed, lambda case, rng: fuzz_case(case, bald, rng, targets, modes),
         Finding, HarnessError, "manifest.json",
     )
     if status:
