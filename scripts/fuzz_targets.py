@@ -84,7 +84,13 @@ TARGETS = {
     "x86_64": Target("x86_64", None),
     "aarch64": Target("aarch64", "aarch64-linux-gnu", "qemu-aarch64"),
     "riscv64": Target("riscv64", "riscv64-linux-gnu", "qemu-riscv64"),
-    "loongarch64": Target("loongarch64", "loongarch64-linux-gnu", "qemu-loongarch64"),
+    # binutils 2.42's LoongArch assembler points the R_LARCH_ALIGN of a wider
+    # alignment at a symbol in the object's first such section; when that is a
+    # discarded COMDAT copy, GNU ld refuses the link. Instructions are 4 bytes,
+    # so 4-byte alignment needs no such relocation.
+    "loongarch64": Target("loongarch64", "loongarch64-linux-gnu", "qemu-loongarch64",
+                          ("-falign-functions=4", "-falign-loops=4", "-falign-jumps=4",
+                           "-falign-labels=4")),
     "ppc64le": Target("ppc64le", "powerpc64le-linux-gnu", "qemu-ppc64le"),
 }
 
