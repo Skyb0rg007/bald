@@ -297,7 +297,7 @@ fn racy_mapped_inputs_keep_the_digest_of_the_foreground_read() {
         );
         assert_ne!(
             stored.content_hash,
-            bald_input_fingerprint::probe_hash(&mapped)
+            bald_input_fingerprint::probe_hash(mapped)
         );
     });
 }
