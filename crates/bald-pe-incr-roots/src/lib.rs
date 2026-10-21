@@ -383,7 +383,6 @@ impl<'a> Roots<'a> {
             .any(|row| matches!(row[16], 2..=4))
     }
     /// Image fields and required names need replay only if their value changes.
-    #[inline]
     #[inline(always)]
     pub fn value_cell(&self, wanted: u128) -> bool {
         let rows = self.bytes().as_chunks::<40>().0;
