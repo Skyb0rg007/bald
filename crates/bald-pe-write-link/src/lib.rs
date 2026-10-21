@@ -359,6 +359,10 @@ fn link_output<'a>(
         &relocated.absolute_sections,
         reloc_layout.directory[1] != 0,
     );
+    // The SECTION sentinel counts the image's sections, which a patch that
+    // adds `.reloc` or an output section would change even in objects it
+    // leaves alone: an image with any relinks in full.
+    let sentinels = !relocated.absolute_sections.is_empty();
     let exception_directory =
         metadata::exception_directory(&mut file, &prepared, opts.replan.as_deref())?;
     section_attributes::apply(objects, &mut prepared.outsecs)?;
@@ -490,7 +494,7 @@ fn link_output<'a>(
                     |plan| plan.object_digests.clone(),
                 );
                 let empty = rustc_hash::FxHashSet::default();
-                let state = Some({
+                let state = (!sentinels).then(|| {
                     bald_pe_incr_record::record(&bald_pe_incr_record::Inputs {
                         objects,
                         options: opts,
