@@ -629,8 +629,9 @@ pub fn prepare<'link>(
                 let section = &outsecs[id.index()];
                 section.flags & SHF_ALLOC != 0 && section.size > 0 && in_relro(section, opts.now)
             }));
+    let attribute_phdrs = script::attribute_phdrs(&outsecs, arch);
     let fixed_extra_phdrs = opts.gnu_stack as u64
-        + if arch.is_riscv() { outsecs.iter().filter(|s| s.sh_type == bald_elf_types::SHT_RISCV_ATTRIBUTES).count() as u64 } else { 0 }
+        + attribute_phdrs
         + has_tls as u64
         + eh_hdr_sec.is_some() as u64
         + note_groups.len() as u64
@@ -643,12 +644,11 @@ pub fn prepare<'link>(
             Some(d) => 2 + d.layout.interp_phdr.is_some() as u64,
             None => 0,
         };
-    let extra_phdrs = opts
+    let mut extra_phdrs = opts
         .spare_program_headers
         .checked_add(fixed_extra_phdrs)
         .context("program-header count overflows")?;
-    // A replacing script needs this count while it iterates layout, before
-    // the final LOAD-segment count is known.
+    // Script iteration needs this before the final LOAD count is known.
     validate_elf_program_header_count(extra_phdrs)?;
     // Capture external script references as (output section, offset), so
     // each pass reads its own assigned addresses and values converge with layout.
@@ -715,6 +715,7 @@ pub fn prepare<'link>(
                 extra_phdrs,
                 arch,
             )?;
+            extra_phdrs = extra_phdrs - attribute_phdrs + script::attribute_phdrs(&outsecs, arch);
             (Some(assigned.plan), assigned.object_symbols)
         }
         None => (None, script_objsyms),
@@ -767,7 +768,7 @@ pub fn prepare<'link>(
     // A PHDRS script owns the complete table. The ordinary synthesized table
     // reserves requested PT_NULL slots after its real entries.
     let spare_program_headers = if let Some(plan) = &script_plan {
-        plan.spare_phdrs(extra_phdrs)
+        plan.spare_phdrs(extra_phdrs - opts.spare_program_headers)
     } else {
         opts.spare_program_headers + ordered.as_ref().map_or(0, |o| o.unused_phdrs)
     };
@@ -888,7 +889,6 @@ pub fn prepare<'link>(
             (s.addr, s.addr + s.size)
         })
         .unwrap_or((0, 0));
-
     let (tls, tp_addr) = tls_layout(&outsecs, arch, page);
     // Dropping empty sections shifts the note runs' positions.
     let note_runs: Vec<_> = (note_groups.iter())
@@ -911,7 +911,6 @@ pub fn prepare<'link>(
     let note_groups: Vec<_> = (note_runs.into_iter())
         .filter_map(|(first, last)| Some((position(first)?, position(last)?)))
         .collect();
-
     Ok(Prepared {
         layout: PreparedLayout {
             sections: PreparedSections {
