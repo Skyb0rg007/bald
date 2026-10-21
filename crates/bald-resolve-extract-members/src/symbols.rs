@@ -61,6 +61,13 @@ where
                 LazySym::StrongUndef(_) | LazySym::WeakUndef(_) => None,
             };
             if let Some(state) = state {
+                if entry.is_none()
+                    && metadata
+                        .get(index)
+                        .is_some_and(|m| lazy.definition_is_unused(m))
+                {
+                    continue;
+                }
                 raise_definition_state(
                     entry.ok_or_else(missing_lazy_definition)?.state(lazy),
                     state,

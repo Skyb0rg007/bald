@@ -46,7 +46,7 @@ fn dense_flags_and_pass_growth_match_the_original_tracker() {
                 .iter()
                 .map(|root| Cow::Owned(root.as_bytes().to_vec())),
         );
-        let mut dense = DensePasses::new(keys, names.into_iter().collect(), eager, &roots);
+        let mut dense = DensePasses::new(keys, query_names(keys, names), eager, &roots);
         let mut visit = order.read(0);
         for index in 0..80 {
             visit = order.next_visit(index % 2, visit);
@@ -79,7 +79,7 @@ fn dense_flags_and_pass_growth_match_the_original_tracker() {
 fn lookup_collisions_keep_complete_name_identity_across_growth() {
     let context = NameHashContext::default();
     let names: Vec<_> = (0..512).map(|i| format!("name_{i}")).collect();
-    let queries = names.iter().map(|name| name.as_bytes()).collect();
+    let queries = query_names(context.keys(), names.iter().map(|name| name.as_bytes()));
     let mut dense = DensePasses::new(context.keys(), queries, vec![], &[]);
     dense.lookup = HashTable::new();
     for (id, state) in dense.states.iter_mut().enumerate() {
@@ -114,8 +114,7 @@ fn parallel_eager_lookup_preserves_equal_visit_event_order() {
                         (order.read(i / 10_000), Cow::Borrowed(name), (i % 3) as u8)
                     })
                     .collect();
-                let dense =
-                    DensePasses::new(keys, names.into_iter().collect(), events.clone(), &[]);
+                let dense = DensePasses::new(keys, query_names(keys, names), events.clone(), &[]);
                 let expected: Vec<_> = events
                     .into_iter()
                     .filter_map(|(visit, name, kind)| {
@@ -128,4 +127,16 @@ fn parallel_eager_lookup_preserves_equal_visit_event_order() {
                 assert_eq!(dense.eager.len(), 15_000);
             });
     }
+}
+
+fn query_names<'a>(
+    keys: &bald_input_name::NameHashKeys,
+    names: impl IntoIterator<Item = &'a [u8]>,
+) -> bald_resolve_group_queries::QueryNames<'a> {
+    let mut result = bald_resolve_group_queries::QueryNames::new();
+    for name in names {
+        let hash = name_confirm(keys, name);
+        result.insert_unique(hash, (name, hash), |&(_, hash)| hash);
+    }
+    result
 }

@@ -162,6 +162,7 @@ pub fn restream(
     bind: &[u8],
     freed: &[(u64, u64)],
     fixups: &[(u64, Fixup)],
+    strengths: &rustc_hash::FxHashMap<String, bool>,
 ) -> Result<(Vec<u8>, Vec<u8>), String> {
     let address =
         |segment: usize, offset: u64| image.segments.get(segment).map(|s| s.vmaddr + offset);
@@ -193,6 +194,16 @@ pub fn restream(
         .into_iter())
     .filter(|bind| kept(bind.seg.index(), bind.seg_off))
     .collect();
+    if !strengths.is_empty() {
+        for bind in &mut binds {
+            if let Some(&weak) = std::str::from_utf8(&bind.name)
+                .ok()
+                .and_then(|name| strengths.get(name))
+            {
+                bind.weak = weak;
+            }
+        }
+    }
     for (at, fixup) in fixups {
         let (seg, seg_off) = locate(*at)?;
         let auth = match fixup {

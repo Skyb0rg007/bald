@@ -23,6 +23,52 @@ pub struct Request<'a> {
     pub record_addend: i64,
 }
 
+/// Update every record for a changed name, preserving indices and addends.
+pub fn set_strengths(blob: &mut [u8], strengths: &FxHashMap<String, bool>) -> Result<(), String> {
+    if strengths.is_empty() {
+        return Ok(());
+    }
+    let read = |at| read_u32_le(blob, at).ok_or("bad chained imports");
+    let imports = read(8)? as usize;
+    let symbols = read(12)? as usize;
+    let count = read(16)? as usize;
+    let format = read(20)?;
+    let (width, byte) = match format {
+        DYLD_CHAINED_IMPORT => (4, 1),
+        DYLD_CHAINED_IMPORT_ADDEND => (8, 1),
+        DYLD_CHAINED_IMPORT_ADDEND64 => (16, 2),
+        _ => return Err("unsupported chained-import format".into()),
+    };
+    let end = count
+        .checked_mul(width)
+        .and_then(|n| imports.checked_add(n))
+        .ok_or("chained import size overflows")?;
+    if imports < 28 || end > symbols || symbols > blob.len() {
+        return Err("chained-import ranges overlap".into());
+    }
+    for index in 0..count {
+        let at = imports + index * width;
+        let name_offset = if format == DYLD_CHAINED_IMPORT_ADDEND64 {
+            (read_u64_le(blob, at).ok_or("bad chained imports")? >> 32) as usize
+        } else {
+            (read_u32_le(blob, at).ok_or("bad chained imports")? >> 9) as usize
+        };
+        let start = symbols
+            .checked_add(name_offset)
+            .ok_or("chained import name overflows")?;
+        let rest = blob.get(start..).ok_or("bad chained import name")?;
+        let end = rest
+            .iter()
+            .position(|&b| b == 0)
+            .ok_or("unterminated chained import name")?;
+        let name = std::str::from_utf8(&rest[..end]).map_err(|_| "invalid chained import name")?;
+        if let Some(&weak) = strengths.get(name) {
+            blob[at + byte] = (blob[at + byte] & !1) | u8::from(weak);
+        }
+    }
+    Ok(())
+}
+
 /// Existing pointer ordinals remain valid when the import table grows or
 /// changes encoding. Different out-of-line addends and binding strengths
 /// have distinct records even when their symbol spelling is identical.

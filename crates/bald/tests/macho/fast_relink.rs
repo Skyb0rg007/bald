@@ -2,7 +2,8 @@
 //!
 //! Every relink here is checked against a scratch link of the same inputs
 //! to the same file name (the ad-hoc signature names the file): a patch
-//! must leave exactly the bytes a full link writes.
+//! must leave exactly the bytes a full link writes when geometry is unchanged.
+//! Import declaration edits compare fresh binding policy across code-size changes.
 
 use bald_test_support_macho::image::{c_str, le32, load_commands};
 use bald_test_support_macho::macho::{
@@ -2315,7 +2316,7 @@ fn native_absolute_alias_edits_replace_symbols() {
 /// Declaration edits must update dyld's optional-import policy, even when
 /// only the nlist flags changed and a code patch otherwise fits.
 #[test]
-fn incremental_import_strength_changes_link_in_full() {
+fn incremental_import_strength_changes_patch_binding_policy() {
     for chained in [false, true] {
         let Some(p) = Project::new() else { return };
         let provider = p.object("optional.c", "int optional(void){return 42;}");
@@ -2367,33 +2368,31 @@ fn incremental_import_strength_changes_link_in_full() {
             ));
             let inputs = [object.as_path(), lib.as_path()];
             let (output, stats) = link(true, &inputs);
-            assert!(!patched(&stats), "{chained}/{index}: {stats}");
             if index > 0 {
-                assert!(stats.contains("import"), "{stats}");
+                assert!(patched(&stats), "{chained}/{index}: {stats}");
             }
             let (scratch, _) = link(false, &inputs);
-            assert!(
-                std::fs::read(&output).unwrap() == std::fs::read(scratch).unwrap(),
-                "{stats}"
-            );
-            let symbols = nm_with(&["-m"], &output);
-            let optional = symbols
-                .lines()
-                .find(|line| line.contains("_optional (from"))
-                .unwrap();
-            assert_eq!(optional.contains("weak external"), weak, "{symbols}");
-            let headers = objdump(&["--macho", "--private-headers"], &output);
-            let weak_load = headers
-                .split("cmd LC_LOAD_WEAK_DYLIB")
-                .skip(1)
-                .any(|command| {
-                    command
-                        .split("Load command")
-                        .next()
-                        .unwrap()
-                        .contains("liboptional.dylib")
-                });
-            assert_eq!(weak_load, weak, "{headers}");
+            // Declaration edits can change code geometry; compare both policies.
+            for image in [&output, &scratch] {
+                let symbols = nm_with(&["-m"], image);
+                let optional = symbols
+                    .lines()
+                    .find(|line| line.contains("_optional (from"))
+                    .unwrap();
+                assert_eq!(optional.contains("weak external"), weak, "{symbols}");
+                let headers = objdump(&["--macho", "--private-headers"], image);
+                let weak_load = headers
+                    .split("cmd LC_LOAD_WEAK_DYLIB")
+                    .skip(1)
+                    .any(|command| {
+                        command
+                            .split("Load command")
+                            .next()
+                            .unwrap()
+                            .contains("liboptional.dylib")
+                    });
+                assert_eq!(weak_load, weak, "{headers}");
+            }
             let (_, stats) = link(true, &inputs);
             assert!(stats.contains("null-link"), "{stats}");
             if can_execute_macho() {
@@ -2411,7 +2410,7 @@ fn incremental_import_strength_changes_link_in_full() {
 }
 
 /// A remaining strong reference keeps the combined import strong. Removing
-/// its declaration exposes the unchanged weak reference and requires a full link.
+/// its declaration patches the unchanged weak reference to optional binding.
 #[test]
 fn incremental_mixed_imports_keep_patching_until_the_last_strong_reference_goes() {
     let Some(p) = Project::new() else { return };
@@ -2443,8 +2442,7 @@ fn incremental_mixed_imports_keep_patching_until_the_last_strong_reference_goes(
     p.settle();
     p.object("strong.c", "int helper(void){return 3;}");
     let (output, stats) = link_incremental(&p, &[&main, &object, &lib], true);
-    assert!(!patched(&stats), "{stats}");
-    assert!(stats.contains("import strength"), "{stats}");
+    assert!(patched(&stats), "{stats}");
     let symbols = nm_with(&["-m"], &output);
     assert!(
         symbols
@@ -2457,8 +2455,7 @@ fn incremental_mixed_imports_keep_patching_until_the_last_strong_reference_goes(
     p.settle();
     strong(3);
     let (_, stats) = link_incremental(&p, &[&main, &object, &lib], true);
-    assert!(!patched(&stats), "{stats}");
-    assert!(stats.contains("import strength"), "{stats}");
+    assert!(patched(&stats), "{stats}");
 }
 
 /// A forked teardown must record the input generation that produced the
