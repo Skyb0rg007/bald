@@ -148,6 +148,7 @@ impl PatchSec {
 }
 
 pub struct PatchFile {
+    pub protected_tails: Vec<bald_input_patch_spans::ProtectedTail>,
     /// Numeric-equivalent routes awaiting authoritative target proof.
     pub route_changes: Vec<bald_elf_incr_route::Change>,
     pub member_drifts: Option<Box<[bald_elf_drift::Member]>>,
@@ -357,6 +358,7 @@ pub fn build_patch_file(
         return None;
     }
     let mut additional_checks = Vec::new();
+    let mut protected_tails = Vec::new();
     // Any change to an aggregated (ineligible) section is fatal.
     let aggregated = |i| pb.check(SectionId::from_usize_unchecked(i)) == SectionCheck::Aggregate;
     if aggregate_hash(&fp.secs, aggregated) != pb.aggregate_hash {
@@ -560,7 +562,12 @@ pub fn build_patch_file(
         };
         bald_elf_code_fill::code_fill(fp.arch, fill, tail_at as u64);
         if tail != fill {
-            return None;
+            protected_tails.push(bald_input_patch_spans::ProtectedTail {
+                section,
+                offset: out_off,
+                size: old_size,
+                capacity: slot,
+            });
         }
         if incremental_slot_of(job_size) != slot || incremental_slot_of(sec.body.len as u64) != slot
         {
@@ -956,6 +963,7 @@ pub fn build_patch_file(
         ));
     }
     Some(PatchFile {
+        protected_tails,
         route_changes,
         member_drifts: None,
         branches_changed: fp.branch_hash != pb.branch_hash,

@@ -40,6 +40,19 @@ pub fn cached(context: &InputContext<'_>, args: &LinkArgs<'_, '_>) -> Plan {
     let mut code_tree = code_session
         .as_ref()
         .and_then(|session| bald_relink_state_map::Tree::new(session, cache.loaded()?.code_root));
+    if let FastVerdict::Patch(plan) = &mut verdict
+        && plan
+            .output
+            .files
+            .iter()
+            .any(|file| !file.protected_tails.is_empty())
+        && !((transforms.fix_cortex_a53_843419 || transforms.fix_cortex_a53_835769)
+            && code_tree
+                .as_ref()
+                .is_some_and(|tree| bald_elf_incr_errata::tails::prove(cache, plan, tree)))
+    {
+        verdict = FastVerdict::Full(FastRelinkMiss::PatchProofFailed);
+    }
     let mut endbr = None;
     if args.elf.linking.z_flags.cet.rewrite_endbr
         && !args.elf.output_kind.is_relocatable()

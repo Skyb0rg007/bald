@@ -1,6 +1,6 @@
 //! Full links record only actual transformed words and active stub ownership.
-use crate::codec::{Rewrite, Section, encode_section, stub_key, stub_value};
 use bald_aarch64_errata_types::Patch;
+use bald_elf_incr_errata_state::{Rewrite, Section, encode_section, stub_key, stub_value};
 use bald_elf_types::SHF_EXECINSTR;
 use bald_input_cache_state::CacheRecorder;
 use bald_input_types::FileRef;
@@ -82,6 +82,17 @@ impl Capture {
                                 start,
                                 Section {
                                     input: input as u32,
+                                    pool: capacity > job.size
+                                        && hits.iter().all(|&(_, patch)| {
+                                            offset(outputs, patch.section, patch.stub).is_some_and(
+                                                |stub| {
+                                                    stub >= end
+                                                        && stub.checked_add(8).is_some_and(|last| {
+                                                            last <= start + capacity
+                                                        })
+                                                },
+                                            )
+                                        }),
                                     offset: start,
                                     address: output
                                         .addr
@@ -89,6 +100,12 @@ impl Capture {
                                     len: job.size,
                                     capacity,
                                     rewrites: Vec::new(),
+                                    reserved: hits
+                                        .iter()
+                                        .map(|&(_, patch)| {
+                                            offset(outputs, patch.section, patch.stub)
+                                        })
+                                        .collect::<Option<Vec<_>>>()?,
                                 },
                             )
                             .is_some()
@@ -142,12 +159,20 @@ impl Capture {
                 });
             }
         }
-        for (offset, section) in self.sections {
-            if !section.rewrites.is_empty() {
+        for (offset, mut section) in self.sections {
+            if !section.pool {
+                section.reserved.clear();
+            }
+            section.reserved.sort_unstable();
+            section.reserved.dedup();
+            if section.pool || !section.rewrites.is_empty() {
                 items.push((u128::from(offset), encode_section(&section)));
             }
         }
-        items.push((crate::codec::COVERAGE_KEY, crate::codec::COVERAGE.to_vec()));
+        items.push((
+            bald_elf_incr_errata_state::COVERAGE_KEY,
+            bald_elf_incr_errata_state::COVERAGE.to_vec(),
+        ));
         session.stage_state_items(items);
         Some(())
     }

@@ -296,6 +296,7 @@ pub fn build(
     ));
     for file in files {
         combined.branches_changed |= file.branches_changed;
+        combined.protected_tails.extend(file.protected_tails);
         combined.route_changes.extend(file.route_changes);
         combined.additional_checks.extend(file.additional_checks);
         combined.symbol_sizes_changed |= file.symbol_sizes_changed;

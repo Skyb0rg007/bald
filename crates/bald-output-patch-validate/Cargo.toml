@@ -22,5 +22,6 @@ bald-layout-types = { path = "../bald-layout-types" }
 workspace = true
 
 [dev-dependencies]
+bald-input-types = { path = "../bald-input-types" }
 bald-test-support-base = { path = "../bald-test-support-base" }
 bald-input-patch-spans = { path = "../bald-input-patch-spans" }

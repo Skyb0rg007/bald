@@ -1424,7 +1424,7 @@ version = "0.1.0"
 dependencies = [
  "bald-aarch64-errata",
  "bald-aarch64-errata-types",
- "bald-cache-codec",
+ "bald-elf-incr-errata-state",
  "bald-elf-incr-geometry",
  "bald-elf-types",
  "bald-fast-relink-plan",
@@ -1442,6 +1442,13 @@ dependencies = [
  "bald-relink-state-map",
  "memmap2",
  "rustc-hash",
+]
+
+[[package]]
+name = "bald-elf-incr-errata-state"
+version = "0.1.0"
+dependencies = [
+ "bald-cache-codec",
 ]
 
 [[package]]
@@ -2592,6 +2599,9 @@ dependencies = [
 [[package]]
 name = "bald-input-patch-spans"
 version = "0.1.0"
+dependencies = [
+ "bald-input-types",
+]
 
 [[package]]
 name = "bald-input-ppc64-opd"
@@ -3764,6 +3774,7 @@ dependencies = [
  "bald-error",
  "bald-folded-sections",
  "bald-input-types",
+ "bald-layout-bin-names",
  "bald-layout-bin-types",
  "bald-layout-merge-types",
  "bald-layout-placement",
@@ -7026,6 +7037,7 @@ dependencies = [
  "bald-error",
  "bald-input-cache-patch",
  "bald-input-patch-spans",
+ "bald-input-types",
  "bald-layout-placement",
  "bald-layout-types",
  "bald-test-support-base",

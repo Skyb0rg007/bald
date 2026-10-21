@@ -93,6 +93,7 @@ pub(super) fn build(
         return None;
     }
     Some(bald_input_cache_patch::PatchFile {
+        protected_tails: Vec::new(),
         route_changes: Vec::new(),
         member_drifts: None,
         branches_changed: false,

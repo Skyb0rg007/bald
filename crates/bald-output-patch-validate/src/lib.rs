@@ -263,6 +263,12 @@ pub fn validate_patch_plan<'a>(
         plan.files.iter().all(|file| file.route_changes.is_empty()),
         "unverified relocation route change"
     );
+    anyhow::ensure!(
+        plan.files
+            .iter()
+            .all(|file| file.protected_tails.is_empty()),
+        "unproven synthetic code tail"
+    );
     loader::check(map, plan)?;
     let mut destinations = Vec::<Range<usize>>::new();
     let originals = code_writes(map, &plan.originals)?;

@@ -35,6 +35,7 @@ fn archive_selectors_use_each_members_own_path_names_flags_and_ids() {
         code_rewrites: Vec::new(),
         build_id: None,
         files: vec![PatchFile {
+            protected_tails: Vec::new(),
             route_changes: Vec::new(),
             member_drifts: Some(
                 vec![Member {

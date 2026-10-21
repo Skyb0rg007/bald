@@ -27,6 +27,7 @@ use rayon::prelude::*;
 /// The final layout state the scan reads.
 #[derive(Clone, Copy)]
 pub struct ErrataLayout<'view, 'link> {
+    incremental: bool,
     outsecs: &'view [OutputSection],
     placements: &'view [&'link mut [Placement]],
     /// Symbol values and thunk routes, for the Cortex-A8 scan's targets.
@@ -49,6 +50,7 @@ impl<'view, 'link> ErrataLayout<'view, 'link> {
             .map(|plt| &layout.sections.outsecs[plt.code.index()])
             .map(|plt| (plt.addr, plt.size));
         Self {
+            incremental: layout.image.incremental && layout.target.arch.is_aarch64(),
             outsecs: &layout.sections.outsecs,
             placements: &layout.sections.placements,
             values: &layout.symbols.values,
@@ -104,6 +106,8 @@ struct Group {
     output: OutputSectionId,
     sites: Vec<Site>,
     bytes: u64,
+    start: u64,
+    reserved: bool,
 }
 
 /// Every site found so far and where its stub goes.
@@ -200,6 +204,38 @@ impl Patches {
         // after later layouts move it by other stubs and thunk islands.
         let reach = (range - range / 8).unsigned_abs();
         self.groups.clear();
+        // Incremental text already owns padded slots. Place its repairs in
+        // that owner's tail so changes do not move another contribution.
+        if layout.incremental {
+            let mut ordinary = Vec::new();
+            for run in sites.chunk_by(|a, b| (a.2.file, a.2.section) == (b.2.file, b.2.section)) {
+                let site = run[0].2;
+                let (file, section) = (site.file as usize, site.section as usize);
+                let size = files[file].section_geometry(section).0;
+                let capacity = pool_capacity(files, layout, file, section);
+                let used = bald_arithmetic::align_up_pow2(size, 4) - size
+                    + run.len() as u64 * self.stub_size;
+                let reachable = run.iter().enumerate().all(|(i, &(_, _, site))| {
+                    let stub = bald_arithmetic::align_up_pow2(size, 4) + i as u64 * self.stub_size;
+                    stub.abs_diff(u64::from(site.offset)) < reach
+                });
+                if let Some(capacity) =
+                    capacity.filter(|&capacity| reachable && used <= capacity - size)
+                {
+                    self.groups.push(Group {
+                        anchor: InputSectionId::from_usize_unchecked(file, section),
+                        output: run[0].0,
+                        sites: run.iter().map(|&(.., site)| site).collect(),
+                        bytes: capacity - size,
+                        start: size,
+                        reserved: true,
+                    });
+                } else {
+                    ordinary.extend_from_slice(run);
+                }
+            }
+            sites = ordinary;
+        }
         for (output, last) in outputs.into_iter().zip(last) {
             let osec = &layout.outsecs[output.index()];
             let padding = |position: u64| stub_padding(osec.align, position);
@@ -210,16 +246,20 @@ impl Patches {
             let start = sites.partition_point(|&(o, ..)| o < output);
             let end = sites.partition_point(|&(o, ..)| o <= output);
             let here = &sites[start..end];
+            if here.is_empty() {
+                continue;
+            }
             let (anchor_end, anchor) = last.ok_or_else(|| {
                 bald_error::internal("a Cortex-A53 erratum site has no input section after it")
             })?;
             // Nothing but script data and empty sections follows the last
             // input section, so the group at the end needs no padding.
             let (file, section) = (anchor.file().index(), anchor.section().index());
-            let binned_end =
-                binned.placements[file][section].offset + files[file].section_geometry(section).0;
+            let anchor_size = files[file].section_geometry(section).0;
+            let group_start = pool_capacity(files, layout, file, section).unwrap_or(anchor_size);
+            let binned_end = binned.placements[file][section].offset + group_start;
             let size = padding(binned_end) + here.len() as u64 * self.stub_size;
-            let tail = osec.addr + anchor_end + size;
+            let tail = osec.addr + anchor_end + (group_start - anchor_size) + size;
             if here
                 .iter()
                 .all(|&(_, address, _)| tail.abs_diff(address) < reach)
@@ -229,6 +269,8 @@ impl Patches {
                     output,
                     sites: here.iter().map(|&(.., site)| site).collect(),
                     bytes: size,
+                    start: group_start,
+                    reserved: false,
                 });
                 continue;
             }
@@ -238,13 +280,16 @@ impl Patches {
             for run in here.chunk_by(|a, b| (a.2.file, a.2.section) == (b.2.file, b.2.section)) {
                 let site = run[0].2;
                 let (file, section) = (site.file as usize, site.section as usize);
-                let end = binned.placements[file][section].offset
-                    + files[file].section_geometry(section).0;
+                let group_start = pool_capacity(files, layout, file, section)
+                    .unwrap_or(files[file].section_geometry(section).0);
+                let end = binned.placements[file][section].offset + group_start;
                 self.groups.push(Group {
                     anchor: InputSectionId::from_u32(site.file, site.section),
                     output,
                     sites: run.iter().map(|&(.., site)| site).collect(),
                     bytes: bytes(run.len(), end),
+                    start: group_start,
+                    reserved: false,
                 });
             }
         }
@@ -253,7 +298,7 @@ impl Patches {
 
     /// Open each group in the raw binning: later input sections of the
     /// output section move up by the group's size.
-    pub fn apply(&self, files: &[FileRef], bin: &mut Bin) {
+    pub fn apply(&self, _files: &[FileRef], bin: &mut Bin) {
         if self.groups.is_empty() {
             return;
         }
@@ -262,12 +307,12 @@ impl Patches {
         let mut opened: Vec<(OutputSectionId, u64, u64, bool)> = self
             .groups
             .iter()
+            .filter(|group| !group.reserved)
             .map(|group| {
                 let (file, section) = (group.anchor.file().index(), group.anchor.section().index());
                 let placement = bin.placements[file][section];
                 debug_assert_eq!(placement.out_sec.output_section(), Some(group.output));
-                let size = files[file].section_geometry(section).0;
-                let position = placement.offset + size;
+                let position = placement.offset + group.start;
                 // A script body makes room for the group, or replaying it
                 // puts the next input section or the trailing data on the
                 // stubs, and then sizes the section.
@@ -308,15 +353,14 @@ impl Patches {
     /// Starts of patch groups after applying them, before thunk islands move them.
     pub fn stub_starts(
         &self,
-        files: &[FileRef],
+        _files: &[FileRef],
         placements: &[&mut [Placement]],
     ) -> Vec<(OutputSectionId, u64)> {
         self.groups
             .iter()
             .map(|group| {
                 let (file, section) = (group.anchor.file().index(), group.anchor.section().index());
-                let end =
-                    placements[file][section].offset + files[file].section_geometry(section).0;
+                let end = placements[file][section].offset + group.start;
                 (group.output, bald_arithmetic::align_up_pow2(end, 4))
             })
             .collect()
@@ -328,14 +372,13 @@ impl Patches {
     /// at any other boundary follows the stubs before the next input section.
     pub fn stub_ends(
         &self,
-        files: &[FileRef],
+        _files: &[FileRef],
         placements: &[&mut [Placement]],
     ) -> Vec<(OutputSectionId, u64)> {
         (self.groups.iter())
             .map(|group| {
                 let (file, section) = (group.anchor.file().index(), group.anchor.section().index());
-                let end =
-                    placements[file][section].offset + files[file].section_geometry(section).0;
+                let end = placements[file][section].offset + group.start;
                 (group.output, end + group.bytes)
             })
             .collect()
@@ -345,7 +388,7 @@ impl Patches {
     /// `adr` asks for erratum 843419's ADR form where one reaches.
     pub fn resolve(
         &self,
-        files: &[FileRef],
+        _files: &[FileRef],
         layout: ErrataLayout<'_, '_>,
         adr: bool,
     ) -> Result<Vec<Patch>> {
@@ -353,9 +396,7 @@ impl Patches {
         for group in &self.groups {
             let (file, section) = (group.anchor.file().index(), group.anchor.section().index());
             let osec = &layout.outsecs[group.output.index()];
-            let start = osec.addr
-                + layout.placements[file][section].offset
-                + files[file].section_geometry(section).0;
+            let start = osec.addr + layout.placements[file][section].offset + group.start;
             let mut stub = bald_arithmetic::align_up_pow2(start, 4);
             if stub + group.sites.len() as u64 * self.stub_size > start + group.bytes {
                 return Err(bald_error::internal(format!(
@@ -857,4 +898,25 @@ fn scan_file_loads(
         }
     }
     Ok(sites)
+}
+
+fn pool_capacity(
+    files: &[FileRef],
+    layout: ErrataLayout<'_, '_>,
+    file: usize,
+    section: usize,
+) -> Option<u64> {
+    if !layout.incremental {
+        return None;
+    }
+    let object = files[file];
+    let header = &object.sections[section];
+    let output = layout.placements[file][section].out_sec.output_section()?;
+    (object.section_name(header).starts_with(b".text")
+        && bald_layout_bin_names::incremental_pad_eligible(
+            header.sh_type,
+            header.sh_flags,
+            &layout.outsecs[output.index()].name,
+        ))
+    .then(|| bald_input_types::incremental_slot_of(object.section_geometry(section).0))
 }
