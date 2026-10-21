@@ -205,9 +205,13 @@ pub fn finish_link_expanded<'link>(
         has_lto: lto.is_some(),
         rpath: rpath_joined.as_deref(),
     })?;
+    let undefined = bald_elf_driver_inputs::wrap_roots(
+        undefined,
+        &args.elf.dynamic.wrap,
+        args.elf.linking.ld_lld,
+    );
     let arch = opts.target.arch;
     let e_flags = opts.target.e_flags;
-    // ELF32 truncates 64-bit --defsym values, just like script values.
     let defsyms: Vec<(String, u64)> = (args.elf.dynamic.defsyms.iter())
         .map(|(name, value)| {
             let value = if arch.is_32bit() {
@@ -218,8 +222,7 @@ pub fn finish_link_expanded<'link>(
             (name.clone(), value)
         })
         .collect();
-    // The loader calls these even without an input relocation. Borrow the
-    // names so ordinary links need no extra allocation for their GC roots.
+    // Borrow loader hook names as GC roots without allocating.
     let hook_roots = [
         args.common.init.as_deref().unwrap_or("_init"),
         args.elf.linking.fini.as_deref().unwrap_or("_fini"),
@@ -482,6 +485,7 @@ pub fn finish_link_expanded<'link>(
                 transaction: output_transaction,
                 script: args.elf.script.script_sections.as_deref(),
                 symbols: bald_output_rel_metadata::SymbolOptions {
+                    lld: args.elf.linking.ld_lld,
                     common_type: args.elf.linking.z_flags.common_type,
                     unique_locals: args.elf.linking.z_flags.unique_locals,
                     discard_locals: args.common.discard_locals,

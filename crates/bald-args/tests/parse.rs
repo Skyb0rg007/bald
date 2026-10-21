@@ -1203,6 +1203,12 @@ fn layout_control_options_parse_in_every_spelling() {
         control(&["-Tldata-segment=0x10000000", "a.o"]).ldata_segment,
         Some(0x1000_0000)
     );
+    // A joined `-T` script name keeps its `=`, as getopt reads it.
+    let error = p(&["-Tno-such=script.ld", "a.o"]).err().unwrap();
+    assert!(
+        format!("{error:#}").contains("no-such=script.ld"),
+        "{error:#}"
+    );
     for (flag, separate) in [
         ("separate-loadable-segments", SeparateCode::Loadable),
         ("separate-code", SeparateCode::Code),
@@ -1395,6 +1401,9 @@ fn arm_load_erratum_options_take_gnu_ld_values() {
         arm("--fix-stm32l4xx-629360=all").stm32l4xx,
         Stm32l4xxFix::All
     );
+    assert!(ok(&["--long-plt", "a.o"]).elf.optimization.arm.long_plt);
+    let undone = ok(&["--long-plt", "--no-long-plt", "a.o"]);
+    assert!(!undone.elf.optimization.arm.long_plt);
     assert!(p(&["--vfp11-denorm-fix=both", "a.o"]).is_err());
     assert!(p(&["--fix-stm32l4xx-629360=some", "a.o"]).is_err());
     let cmse = ok(&[

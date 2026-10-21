@@ -314,6 +314,8 @@ fn table(
     let mut fdes = Vec::new();
     for i in 0..r.u32(start + 8)? {
         let at = fdes_at + i * FDE;
+        // The whole entry is copied on output, its padding bytes included.
+        r.bytes.get(at..at + FDE).ok_or("truncated table")?;
         let fres = fres_at + r.u32(at + 8)?;
         let num_fres = r.u32(at + 12)? as u32;
         let address_size = match r.u8(at + 16)? & 0xf {
@@ -456,4 +458,27 @@ pub fn write(
         fre_at += fde.fre_len;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{FDE, HEADER, MAGIC, Reader, VERSION_2, table};
+
+    #[test]
+    fn a_function_entry_cut_short_is_an_error() {
+        let mut bytes = vec![0u8; HEADER + FDE];
+        bytes[..2].copy_from_slice(&MAGIC.to_le_bytes());
+        bytes[2] = VERSION_2;
+        bytes[8] = 1; // one FDE, no FREs, both at the start of the body
+        let parse = |bytes: &[u8]| {
+            let r = Reader {
+                bytes,
+                big_endian: false,
+            };
+            table(&r, 0, |_, fde| Ok(Some(fde))).map(|(table, _)| table.fdes.len())
+        };
+        assert_eq!(parse(&bytes), Ok(1));
+        // Everything the parse reads is there, but not the entry's padding.
+        assert!(parse(&bytes[..HEADER + 17]).is_err());
+    }
 }

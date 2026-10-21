@@ -130,15 +130,18 @@ pub fn parse_export(value: &[u8], source: &str) -> Result<ExportRequest> {
         } else if let Some(number) = option.strip_prefix(b"@") {
             let text = std::str::from_utf8(number)
                 .with_context(|| format!("{source}: /EXPORT ordinal is not ASCII"))?;
-            let parsed = text
-                .parse::<u16>()
+            // lld-link reads the ordinal with LLVM's auto-sensed radix:
+            // `@0x10` is 16 and `@010` is 8.
+            let (radix, digits) = bald_args_spelling::auto_radix_digits(text);
+            let parsed = (!digits.starts_with(['+', '-']))
+                .then(|| u16::from_str_radix(digits, radix).ok())
+                .flatten()
                 .with_context(|| format!("{source}: invalid /EXPORT ordinal `{text}`"))?;
             if parsed == 0 {
                 bail!("{source}: /EXPORT ordinal must be from 1 through 65535");
             }
-            if ordinal.replace(parsed).is_some() {
-                bail!("{source}: /EXPORT directive specifies multiple ordinals");
-            }
+            // lld-link keeps the last of several.
+            ordinal = Some(parsed);
         } else if !option.is_empty() {
             return Err(bald_error::unsupported(format!(
                 "{source}: unsupported /EXPORT option `{}`",
@@ -202,6 +205,22 @@ mod tests {
         for invalid in [&b"foo,EXPORTAS"[..], b"foo,EXPORTAS,", b"foo,EXPORTAS,a,b"] {
             let error = parse_export(invalid, "test").err().unwrap();
             assert!(error.to_string().contains("invalid EXPORTAS"), "{error}");
+        }
+    }
+
+    #[test]
+    fn ordinals_take_llvms_auto_sensed_radix() {
+        for (value, ordinal) in [("foo,@010", 8), ("foo,@0x20", 32), ("foo,@17", 17)] {
+            let request = parse_export(value.as_bytes(), "test").unwrap();
+            assert_eq!(request.ordinal, Some(ordinal), "{value}");
+        }
+        let request = parse_export(b"foo,@1,@2", "test").unwrap();
+        assert_eq!(request.ordinal, Some(2));
+        for invalid in ["foo,@+3", "foo,@0x", "foo,@0x10000", "foo,@09"] {
+            assert!(
+                parse_export(invalid.as_bytes(), "test").is_err(),
+                "{invalid}"
+            );
         }
     }
 

@@ -479,9 +479,23 @@ impl<'a> ExprParser for Parser<'a> {
     fn expr(&mut self) -> Result<Expr> {
         let mut c = self.binary(0)?;
         if self.eat("?") {
-            let a = self.expr()?;
-            self.expect(":")?;
-            let b = self.expr()?;
+            // The arms recurse through `expr`, not `unary`: count them as a
+            // level too, or a chain of `?:` nests without bound.
+            if self.st.expr_depth >= MAX_EXPR_DEPTH {
+                return Err(format!(
+                    "expression nested more than {MAX_EXPR_DEPTH} levels deep {}",
+                    self.here()
+                )
+                .into());
+            }
+            self.st.expr_depth += 1;
+            let arms = (|| -> Result<(Expr, Expr)> {
+                let a = self.expr()?;
+                self.expect(":")?;
+                Ok((a, self.expr()?))
+            })();
+            self.st.expr_depth -= 1;
+            let (a, b) = arms?;
             c = Expr::Cond(Box::new(c), Box::new(a), Box::new(b));
         }
         fold_constants(c).map_err(|error| error.to_string().into())
@@ -924,6 +938,33 @@ mod tests {
             output_address: false,
         };
         p.fill_value().unwrap().bytes
+    }
+
+    #[test]
+    fn conditional_chains_count_toward_the_nesting_limit() {
+        let deep = format!("{}0", "0 ? 0 : ".repeat(100_000));
+        let mut st = State::default();
+        let mut p = Parser {
+            src: deep.as_bytes(),
+            pos: 0,
+            st: &mut st,
+            load: None,
+            include_eof: false,
+            output_address: false,
+        };
+        let error = p.expr().unwrap_err().to_string();
+        assert!(error.contains("nested more than"), "{error}");
+        assert_eq!(st.expr_depth, 0);
+        let mut st = State::default();
+        let mut p = Parser {
+            src: b"1 ? 2 ? 3 : 4 : 0 ? 5 : 6",
+            pos: 0,
+            st: &mut st,
+            load: None,
+            include_eof: false,
+            output_address: false,
+        };
+        assert!(p.expr().is_ok());
     }
 
     #[test]

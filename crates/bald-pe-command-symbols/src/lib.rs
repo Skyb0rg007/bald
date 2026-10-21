@@ -43,6 +43,10 @@ pub fn rewrite(data: &[u8], renames: &FxHashMap<Vec<u8>, Vec<u8>>) -> Option<Vec
     let table = table as usize;
     let strings = table.checked_add((count as usize).checked_mul(size)?)?;
     let strings_size = u32_at(data, strings).map_or(0, |size| size as usize);
+    // A size below its own 4-byte field is malformed: the parser reports it.
+    if (1..4).contains(&strings_size) {
+        return None;
+    }
     let strings_end = strings.checked_add(strings_size)?;
     let mut renamed = Vec::new();
     let mut index = 0;
@@ -190,6 +194,20 @@ mod tests {
         let i386 = wrap_renames(&["f".into()], true);
         assert_eq!(i386[b"_f".as_slice()], b"___wrap_f");
         assert_eq!(i386[b"___real_f".as_slice()], b"_f");
+    }
+
+    #[test]
+    fn short_string_table_sizes_are_left_to_the_parser() {
+        let renames = wrap_renames(&["f".into()], false);
+        let mut bytes = vec![0u8; 20];
+        bytes[8..12].copy_from_slice(&20u32.to_le_bytes());
+        bytes[12..16].copy_from_slice(&1u32.to_le_bytes());
+        let mut record = [0u8; 18];
+        record[0] = b'f';
+        record[16] = IMAGE_SYM_CLASS_EXTERNAL;
+        bytes.extend_from_slice(&record);
+        bytes.extend_from_slice(&2u32.to_le_bytes());
+        assert!(rewrite(&bytes, &renames).is_none());
     }
 
     #[test]

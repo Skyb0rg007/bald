@@ -86,6 +86,9 @@ fn parse_with_diagnostics_inner<'arg, I: Iterator<Item = &'arg str>>(
                 state.diagnostics.gdb_index = false;
             }
             let mut args = finish_parse(diagnostics, state, pe_gnu)?;
+            if lld {
+                args.elf.dynamic.lld_binding_defaults();
+            }
             if let Some(script) = &mut args.elf.dynamic.version_script {
                 script.lld = lld;
             }
@@ -96,7 +99,6 @@ fn parse_with_diagnostics_inner<'arg, I: Iterator<Item = &'arg str>>(
 }
 
 type OptionsOutcome<'arg> = ControlFlow<PrintRequest, ParseState<'arg>>;
-
 fn parse_options<'arg, I: Iterator<Item = &'arg str>>(
     diagnostics: &Diagnostics,
     (chroot, pe_gnu, mut pe_flags, lld): (Option<PathBuf>, bool, slash::Flags, bool),

@@ -818,7 +818,9 @@ dependencies = [
 name = "bald-comdat-twins"
 version = "0.1.0"
 dependencies = [
+ "bald-elf-types",
  "bald-input-types",
+ "bald-layout-placement",
  "rustc-hash",
 ]
 
@@ -1225,6 +1227,7 @@ dependencies = [
  "bald-arm-cmse",
  "bald-elf-common-policy",
  "bald-elf-diagnostics",
+ "bald-elf-driver-inputs",
  "bald-elf-driver-state",
  "bald-elf-finish-resolution",
  "bald-elf-link-options",
@@ -7957,6 +7960,7 @@ name = "bald-pe-export-request"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-args-spelling",
  "bald-coff",
  "bald-error",
  "bald-pe-write-types",

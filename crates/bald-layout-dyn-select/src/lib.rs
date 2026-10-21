@@ -175,11 +175,13 @@ pub fn select_dynamic_inputs<'link>(
         &dso_identities,
     );
     let effective_dynamic = metadata::effective_dynamic(
+        files,
         dsos,
         resolution,
         import_order,
         naked_dynamic_imports,
-        (&loader_scope.retained_dsos, options.lld),
+        &loader_scope.retained_dsos,
+        options,
     );
     Ok(DynamicSelection {
         used_dsos,

@@ -379,5 +379,5 @@ pub fn aarch64_target(
     {
         return Some(entry.wrapping_add_signed(addend));
     }
-    Some((value as i64 + addend) as u64)
+    Some(value.wrapping_add_signed(addend))
 }

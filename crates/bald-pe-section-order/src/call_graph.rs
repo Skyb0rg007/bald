@@ -30,7 +30,8 @@ pub(super) fn order(
     }
     let mut nodes = FxHashMap::default();
     let mut sizes = Vec::new();
-    for &(input, _, _) in contributions.iter() {
+    let mut outputs = Vec::new();
+    for &(input, output, _) in contributions.iter() {
         let section = &objects[input.object().index()].sections[input.section().index()];
         if section.characteristics & IMAGE_SCN_MEM_EXECUTE == 0 {
             continue;
@@ -41,6 +42,7 @@ pub(super) fn order(
         );
         nodes.insert(input, NodeId::from_usize_unchecked(sizes.len()));
         sizes.push(u64::from(section.size_of_raw_data));
+        outputs.push(output);
     }
     let section_node = |oi: usize, symbol: &Symbol| {
         let si = usize::try_from(symbol.section_number)
@@ -80,7 +82,10 @@ pub(super) fn order(
     };
     let mut weights: FxHashMap<(NodeId, NodeId), u64> = FxHashMap::default();
     let mut add = |from: Option<NodeId>, to: Option<NodeId>, weight: u64| {
-        if let (Some(from), Some(to)) = (from, to) {
+        // As lld-link: an edge between output sections orders nothing.
+        if let (Some(from), Some(to)) = (from, to)
+            && outputs[from.index()] == outputs[to.index()]
+        {
             let value = weights.entry((from, to)).or_default();
             *value = value.saturating_add(weight);
         }
@@ -173,4 +178,64 @@ fn print_symbol_order(
         }
     }
     std::fs::write(path, out).with_context(|| format!("cannot open {}", path.display()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `a` and `b` in `.text`, `c` in another executable output section.
+    fn object() -> Vec<u8> {
+        let mut bytes = vec![0u8; 140 + 12 + 3 * 18 + 4];
+        bytes[..2].copy_from_slice(&0x8664u16.to_le_bytes());
+        bytes[2] = 3;
+        bytes[8..12].copy_from_slice(&152u32.to_le_bytes());
+        bytes[12] = 3;
+        for (i, name) in [&b".text"[..], b".text", b".mytext"]
+            .into_iter()
+            .enumerate()
+        {
+            let header = 20 + i * 40;
+            bytes[header..header + name.len()].copy_from_slice(name);
+            bytes[header + 16] = 4;
+            bytes[header + 20..header + 24].copy_from_slice(&(140 + 4 * i as u32).to_le_bytes());
+            bytes[header + 36..header + 40].copy_from_slice(&0x6000_0020u32.to_le_bytes());
+            let symbol = 152 + i * 18;
+            bytes[symbol] = b'a' + i as u8;
+            bytes[symbol + 12] = i as u8 + 1;
+            bytes[symbol + 16] = IMAGE_SYM_CLASS_EXTERNAL;
+        }
+        bytes[206] = 4;
+        bytes
+    }
+
+    #[test]
+    fn edges_between_output_sections_order_nothing() {
+        let bytes = object();
+        let objects = [CoffObject::parse("t.obj", &bytes).unwrap()];
+        let placements = vec![vec![Placement::default(); 3]];
+        let input = |si| InputSectionRef::from_indices_unchecked(0, si);
+        let output = bald_pe_write_types::OutputSectionId::from_usize_unchecked;
+        let mut contributions = vec![(input(0), output(0), 0), (input(1), output(0), 0)];
+        contributions.push((input(2), output(1), 0));
+        let named = [NamedCallGraphEdge {
+            caller: "c".into(),
+            callee: "b".into(),
+            weight: 100,
+        }];
+        let folds = FxHashMap::default();
+        order(
+            &objects,
+            &placements,
+            &folds,
+            &mut contributions,
+            (&named, None),
+        )
+        .unwrap();
+        let order: Vec<_> = contributions
+            .iter()
+            .map(|c| c.0.section().index())
+            .collect();
+        assert_eq!(order, [0, 1, 2]);
+    }
 }

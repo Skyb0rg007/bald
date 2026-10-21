@@ -153,6 +153,44 @@ pub fn check_archive_imports(
     Ok(())
 }
 
+/// A gained member may supply the `needed` names it defines only if no
+/// member the link left out may define one too: a full link selects the
+/// first provider, which may be the old member rather than the new one.
+pub fn selected_first(
+    snapshot: &Snapshot,
+    archives: &[(String, Vec<ArchiveMember>)],
+    defines: &[String],
+    needed: &[String],
+) -> Result<(), String> {
+    let unlinked = |kind: &MemberKind| matches!(kind, MemberKind::Unlinked { .. });
+    for name in defines.iter().filter(|name| needed.contains(name)) {
+        let key = bald_input_fingerprint::probe_hash(name.as_bytes());
+        let provides = |providers: &Providers| providers.as_slice().contains(&key);
+        let shadowed = snapshot
+            .files
+            .iter()
+            .filter(|file| file.archive)
+            .any(
+                |file| match archives.iter().find(|(path, _)| *path == file.path) {
+                    Some((_, members)) => members.iter().any(|member| {
+                        member
+                            .recorded
+                            .is_some_and(|index| unlinked(&file.members[index].kind))
+                            && provides(&member.providers)
+                    }),
+                    None => (file.members.iter())
+                        .any(|member| unlinked(&member.kind) && provides(&member.providers)),
+                },
+            );
+        if shadowed {
+            return Err(format!(
+                "{name} is newly needed, and a member the link left out may define it"
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// The objects `changes` changed. Every recorded object is found by name
 /// in `state`, and every archive member's change is proven with the
 /// same-size snapshot's per-member hashes.
@@ -473,4 +511,54 @@ pub fn parse(
     }
     bald_macho_driver_ld64::hide_archives(&mut objects, hidden_archives);
     Ok(objects)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::selected_first;
+    use bald_macho_patch_snapshot::loading::Loading;
+    use bald_macho_patch_snapshot::providers::Providers;
+    use bald_macho_patch_snapshot::{FileRecord, MemberKind, MemberRecord, ObjectRecord, Snapshot};
+
+    fn member(defines: &str, linked: bool) -> MemberRecord {
+        let mut providers = Providers::default();
+        if !linked {
+            providers.push(bald_input_fingerprint::probe_hash(defines.as_bytes()));
+        }
+        MemberRecord {
+            name: format!("{defines}.o"),
+            content: 0,
+            loading: Loading::UNKNOWN,
+            providers,
+            kind: if linked {
+                MemberKind::Linked(ObjectRecord {
+                    structure: 0,
+                    sections: Vec::new(),
+                })
+            } else {
+                MemberKind::Unlinked { symbols: 0 }
+            },
+        }
+    }
+
+    /// A full link selects the old member left out for `_foo`, not a member
+    /// the archive gained that also defines it.
+    #[test]
+    fn a_gained_member_does_not_displace_an_unlinked_provider() {
+        let snapshot = Snapshot {
+            uuid: [0; 16],
+            generation: [0; 16],
+            direct_files: Vec::new(),
+            files: vec![FileRecord {
+                path: "libx.a".into(),
+                archive: true,
+                members: vec![member("_used", true), member("_foo", false)],
+            }],
+        };
+        let needed = ["_foo".to_owned()];
+        let defines = ["_foo".to_owned(), "_bar".to_owned()];
+        assert!(selected_first(&snapshot, &[], &defines, &needed).is_err());
+        assert!(selected_first(&snapshot, &[], &defines[1..], &needed).is_ok());
+        assert!(selected_first(&snapshot, &[], &defines, &["_bar".to_owned()]).is_ok());
+    }
 }

@@ -133,7 +133,7 @@ pub fn plan_call(site: CallSite) -> Option<CallPlan> {
         }
     } else {
         CallPlan {
-            target: site.value + local,
+            target: site.value.wrapping_add(local),
             restore_r2: false,
             forced: None,
         }
@@ -209,5 +209,11 @@ mod tests {
         assert_eq!((plan.target, plan.forced), (0x1000, None));
         assert_eq!(plan.thunk_key(true), 0x1001);
         assert!(plan_call(site(false, 7 << 5, None)).is_none());
+        // A hostile addend can leave the value anywhere: no overflow panic.
+        let far = CallSite {
+            value: u64::MAX - 3,
+            ..site(false, 3 << 5, None)
+        };
+        assert_eq!(plan_call(far).unwrap().target, 4);
     }
 }

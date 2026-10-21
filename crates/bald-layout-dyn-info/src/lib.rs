@@ -92,6 +92,7 @@ pub fn build_dyn_info(request: DynInfoRequest<'_>) -> Result<DynamicMetadata> {
             arch: options.arch,
             shared: options.shared,
             pie: options.pie,
+            lld: options.lld,
             diagnostics: options.diagnostics,
         },
         import_flags,

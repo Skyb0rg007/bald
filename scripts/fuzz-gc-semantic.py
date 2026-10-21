@@ -286,12 +286,14 @@ def fuzz_case(case, bald, rng, target, mode):
     reference = direct(case, mode, reference_linker(target, mode), "reference")
     candidate = direct(case, mode, str(bald), "bald")
     result = run([reference, "-o", "ref-program", *args], cwd=case)
-    if mode == "lld" and result.returncode != 0 and b"__start_" in result.stderr:
+    if mode == "lld" and result.returncode != 0 and any(
+            marker in result.stderr for marker in (b"__start_", b"__stop_")):
         # Default start-stop GC can collect every bracketed section. Compare
         # rejection too, rather than forcing GNU's retention policy.
         actual = run([candidate, "--no-fork", "-o", "bald-program", *args],
                      cwd=case, candidate=True)
-        if actual.returncode == 0 or b"__start_" not in actual.stderr:
+        if actual.returncode == 0 or not any(
+                marker in actual.stderr for marker in (b"__start_", b"__stop_")):
             raise Finding("LLD rejects collected start/stop markers but Bald does not")
         return
     require_success(result, "reference link")

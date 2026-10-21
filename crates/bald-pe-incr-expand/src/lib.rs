@@ -432,18 +432,22 @@ fn unlinked_changes_select_alike<D: AsRef<[u8]>>(
             return false;
         };
         for symbol in &object.symbols {
-            if symbol.storage_class != bald_coff_types::IMAGE_SYM_CLASS_EXTERNAL
-                || symbol.section_number <= 0
-            {
+            // Absolute and common definitions provide index names too: a
+            // full link pulls the member for them as for section ones.
+            let defines = symbol.section_number > 0
+                || symbol.section_number == bald_coff_types::IMAGE_SYM_ABSOLUTE
+                || symbol.common_size().is_some();
+            if symbol.storage_class != bald_coff_types::IMAGE_SYM_CLASS_EXTERNAL || !defines {
                 continue;
             }
             let symbol_name = object.symbol_name(symbol);
             let key = bald_pe_incr_state::state::name_key(symbol_name);
-            let comdat = roles
-                .get(symbol.section_number as usize - 1)
-                .copied()
-                .flatten()
-                .is_some();
+            let comdat = symbol.section_number > 0
+                && roles
+                    .get(symbol.section_number as usize - 1)
+                    .copied()
+                    .flatten()
+                    .is_some();
             // A single-provider index can transfer a name without exposing
             // any duplicate chain. Its new first provider wins even for
             // COMDATs, and editing the old object does not release a name
