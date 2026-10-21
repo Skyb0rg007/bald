@@ -3,7 +3,7 @@ name = "bald-macho-graph-key"
 license.workspace = true
 license-file.workspace = true
 description.workspace = true
-version.workspace = true
+version = "1.0.0"
 edition.workspace = true
 [dependencies]
 bald-macho-reloc-target = { path = "../bald-macho-reloc-target" }
