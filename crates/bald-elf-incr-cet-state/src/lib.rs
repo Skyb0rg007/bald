@@ -23,9 +23,13 @@ impl Target {
         self.raw && !self.hard && self.count == 0
     }
     pub fn encode(self) -> Vec<u8> {
-        let mut bytes = self.count.to_le_bytes().to_vec();
-        bytes.push(u8::from(self.hard) | (u8::from(self.raw) << 1));
+        let mut bytes = Vec::with_capacity(9);
+        self.append(&mut bytes);
         bytes
+    }
+    fn append(self, bytes: &mut Vec<u8>) {
+        bytes.extend_from_slice(&self.count.to_le_bytes());
+        bytes.push(u8::from(self.hard) | (u8::from(self.raw) << 1));
     }
     pub fn decode(bytes: &[u8]) -> Option<Self> {
         if bytes.len() != 9 || bytes[8] & !3 != 0 {
@@ -46,17 +50,26 @@ pub struct Record {
 }
 impl Record {
     pub fn encode(&self) -> Option<Vec<u8>> {
-        if self.owners.windows(2).any(|p| p[0] >= p[1]) {
+        Self::encode_parts(self.current, self.baseline, &self.owners)
+    }
+    /// Encode borrowed owners without allocating an intermediate owner vector.
+    pub fn encode_parts(current: Target, baseline: Target, owners: &[u32]) -> Option<Vec<u8>> {
+        if owners.windows(2).any(|p| p[0] >= p[1]) {
             return None;
         }
-        let mut bytes = self.current.encode();
-        let different = self.baseline != self.current;
+        let count = u32::try_from(owners.len()).ok()?;
+        let different = baseline != current;
+        let capacity = 14usize
+            .checked_add(usize::from(different) * 9)?
+            .checked_add(owners.len().checked_mul(4)?)?;
+        let mut bytes = Vec::with_capacity(capacity);
+        current.append(&mut bytes);
         bytes.push(u8::from(different));
         if different {
-            bytes.extend(self.baseline.encode());
+            baseline.append(&mut bytes);
         }
-        bytes.extend_from_slice(&u32::try_from(self.owners.len()).ok()?.to_le_bytes());
-        for owner in &self.owners {
+        bytes.extend_from_slice(&count.to_le_bytes());
+        for owner in owners {
             bytes.extend_from_slice(&owner.to_le_bytes());
         }
         Some(bytes)

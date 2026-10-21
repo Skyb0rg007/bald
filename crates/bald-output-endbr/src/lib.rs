@@ -8,6 +8,7 @@
 //! is an extra valid target for an attacker. The pass runs over the written
 //! image and only when asked for, so an ordinary link pays nothing.
 
+mod record;
 use anyhow::{Result, bail};
 use rayon::prelude::*;
 
@@ -217,79 +218,7 @@ fn rewrite(
         }
     }
     if record && let Some(session) = reuse {
-        let mut targets = std::collections::BTreeMap::new();
-        for source in &sources {
-            for head in &source.heads {
-                let at = head.offset as usize;
-                let raw = head.complete
-                    && (out.get(at..at + 4) == Some(pad.as_slice()) || head.rewritten);
-                let target = bald_elf_incr_cet_state::Target {
-                    count: 0,
-                    hard: references.hard.binary_search(&at).is_ok(),
-                    raw,
-                };
-                targets
-                    .entry(head.offset)
-                    .and_modify(|row: &mut bald_elf_incr_cet_state::Target| {
-                        row.raw |= target.raw;
-                        row.hard |= target.hard;
-                    })
-                    .or_insert(target);
-            }
-        }
-        for source in &mut sources {
-            for reference in &mut source.references {
-                reference.targets.retain(|at| targets.contains_key(at));
-            }
-            source.references.retain(|r| !r.targets.is_empty());
-            for reference in source.references.iter().filter(|r| !r.direct) {
-                for at in reference.targets.iter() {
-                    let row = targets.get_mut(at).unwrap();
-                    row.count = row
-                        .count
-                        .checked_add(1)
-                        .ok_or_else(|| anyhow::anyhow!("landing-pad reference count overflow"))?;
-                }
-            }
-        }
-        let mut owners = std::collections::BTreeMap::<u64, Vec<u32>>::new();
-        for source in &mut sources {
-            let owner = (source.heads.len() > 8)
-                .then(|| source.record.and_then(|r| u32::try_from(r.index()).ok()))
-                .flatten();
-            for head in &mut source.heads {
-                head.baseline = targets[&head.offset];
-                if let Some(owner) = owner {
-                    owners.entry(head.offset).or_default().push(owner);
-                }
-            }
-        }
-        let mut items = Vec::new();
-        for (at, row) in targets {
-            let mut owners = owners.remove(&at).unwrap_or_default();
-            owners.sort_unstable();
-            owners.dedup();
-            let record = bald_elf_incr_cet_state::Record {
-                current: row,
-                baseline: row,
-                owners,
-            };
-            items.push((
-                bald_elf_incr_cet_state::key(at),
-                record
-                    .encode()
-                    .ok_or_else(|| anyhow::anyhow!("invalid landing-pad owner facts"))?,
-            ));
-        }
-        items.push((
-            bald_elf_incr_cet_state::OVERRIDES_KEY,
-            bald_elf_incr_cet_state::empty_overrides(),
-        ));
-        items.push((
-            bald_elf_incr_cet_state::COVERAGE_KEY,
-            bald_elf_incr_cet_state::COVERAGE.to_vec(),
-        ));
-        session.stage_state_items(items);
+        record::stage(out, &pad, &references.hard, &mut sources, session)?;
     }
     if record {
         bald_elf_incr_endbr::record(cache, sources, reuse);
