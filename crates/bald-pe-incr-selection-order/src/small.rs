@@ -7,10 +7,17 @@ use bald_pe_incr_namespace::{self as namespace, semantic};
 use bald_pe_incr_roots::order::INLINE_LIMIT;
 use bald_pe_incr_source_state::Pending;
 use bald_pe_incr_state::state::State;
-use bald_relink_reuse::Session;
+use bald_relink_reuse::{Key, Session};
 use bald_relink_state_map::initial;
 const MAGIC_SMALL: &[u8; 8] = b"PEORDI01";
 const OWNERS: usize = 16;
+fn check(bytes: &[u8]) -> [u8; 16] {
+    let mut key = Key::default();
+    key.bytes(b"PE-inline-order-v1");
+    key.bytes(bytes);
+    key.finish()
+}
+
 const IDENTITY: u8 = 1;
 const COMMUTATIVE: u8 = 2;
 const NATIVE: u8 = 4;
@@ -25,7 +32,11 @@ impl Small {
         if bytes.len() > INLINE_LIMIT {
             return None;
         }
-        let mut c = Cursor::new(bytes);
+        let (payload, seal) = bytes.split_at_checked(bytes.len().checked_sub(16)?)?;
+        if check(payload) != seal {
+            return None;
+        }
+        let mut c = Cursor::new(payload);
         if c.array::<8>()? != *MAGIC_SMALL || c.array::<16>()? != generation {
             return None;
         }
@@ -62,6 +73,7 @@ impl Small {
             out.extend_from_slice(&owner.to_le_bytes());
             out.extend_from_slice(row);
         }
+        out.extend_from_slice(&check(&out));
         (out.len() <= INLINE_LIMIT).then_some(out)
     }
     fn map(&self, session: &Session, generation: [u8; 16]) -> Option<[u8; 16]> {
@@ -350,6 +362,11 @@ mod tests {
         assert!(Small::read(&bytes, [6; 16]).is_none());
         for n in 0..bytes.len() {
             assert!(Small::read(&bytes[..n], generation).is_none());
+        }
+        for at in 0..bytes.len() {
+            let mut bad = bytes.clone();
+            bad[at] ^= 1;
+            assert!(Small::read(&bad, generation).is_none());
         }
         let mut bad = bytes.clone();
         bad[24] = 8;

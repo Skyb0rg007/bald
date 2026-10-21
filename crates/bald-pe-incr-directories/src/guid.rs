@@ -23,7 +23,7 @@ pub fn hashed(state: &State) -> Option<[u8; 16]> {
         .roots
         .as_ref()
         .and_then(|r| r.selection_order.as_ref())
-        .filter(|o| o.root != [0; 16])
+        .filter(|o| o.active())
     {
         let owners = order.owners.as_deref()?;
         let mut selected = 0;

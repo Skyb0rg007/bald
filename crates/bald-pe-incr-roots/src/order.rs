@@ -11,6 +11,12 @@ pub struct Order {
     pub owners: Option<Box<[u32]>>,
 }
 impl Order {
+    /// The representation is present; consumers still validate its facts.
+    #[inline(always)]
+    pub fn active(&self) -> bool {
+        self.root != [0; 16] || !self.inline.is_empty()
+    }
+
     pub(crate) fn read(c: &mut Cursor<'_>) -> Option<Self> {
         let root = c.array()?;
         let inline = if root == [0; 16] {

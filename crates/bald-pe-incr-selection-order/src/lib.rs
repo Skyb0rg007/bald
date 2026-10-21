@@ -201,7 +201,7 @@ fn active(state: &State<'_>) -> Option<Id> {
         .as_ref()?
         .selection_order
         .as_ref()
-        .filter(|o| o.root != [0; 16] || !o.inline.is_empty())
+        .filter(|o| o.active())
         .map(|o| o.root)
 }
 fn archive<'a>(name: &'a str, state: &'a State<'_>) -> Option<&'a str> {
