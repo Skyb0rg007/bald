@@ -40,6 +40,17 @@ fn llvm_special_names_and_template_spacing() {
         ("_Z1fv.cold", "f() (.cold)"),
         ("_Z1fDv4_i", "f(int vector[4])"),
         ("_Z1fDn", "f(std::nullptr_t)"),
+        // LLVM numbers no reference temporary, and its seq-id is optional.
+        ("_ZGRL1x_", "reference temporary for x"),
+        ("_ZGRN1a1bE0_", "reference temporary for a::b"),
+        ("_ZGRN1a1bE_", "reference temporary for a::b"),
+        // A data name's encoding ends at a clone suffix too.
+        ("_ZL1x.rel", "x (.rel)"),
+        ("_ZN1a1bE.cold", "a::b (.cold)"),
+        // Parameters keep their mangled spelling; `decltype` takes no space.
+        ("_Z1fIiEvT_PDTclfp_EE", "void f<int>(int, decltype(fp())*)"),
+        ("_Z1fIiEvT_PDTclfL0p0_EE", "void f<int>(int, decltype(fp0())*)"),
+        ("_Z1fIiEvT_PDTclfL0pK_EE", "void f<int>(int, decltype(fp())*)"),
     ] {
         assert_eq!(
             bald_itanium_demangle::demangle_llvm(symbol.as_bytes()).as_deref(),
