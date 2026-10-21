@@ -248,3 +248,58 @@ fn published_tag(s: &Session, dir: &Path, root: [u8; 16]) -> u8 {
     s.save();
     session(dir).retained(root).unwrap()[0]
 }
+
+#[test]
+fn existing_binary_page_directories_keep_point_range_and_seek_proofs() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = session(dir.path());
+    let left = initial(&s, vec![(3, vec![7])]).unwrap();
+    let right = initial(&s, vec![(9, vec![8]), (u128::MAX, vec![4])]).unwrap();
+    let mut bytes = vec![5];
+    bytes.extend_from_slice(&9u128.to_le_bytes());
+    bytes.extend_from_slice(&left);
+    bytes.extend_from_slice(&right);
+    let root = id(&bytes);
+    s.record_owned(root, bytes);
+    s.save();
+    let s = session(dir.path());
+    let mut tree = Tree::new(&s, root).unwrap();
+    assert_eq!(tree.get(3).unwrap().unwrap().as_ref(), &[7]);
+    assert!(tree.get(4).unwrap().is_none());
+    assert_eq!(tree.first_at_or_after(4).unwrap().unwrap().0, 9);
+    tree.set(9, None).unwrap();
+    assert_eq!(tree.first_at_or_after(4).unwrap().unwrap().0, u128::MAX);
+    assert_eq!(tree.range(3, 10).unwrap().len(), 1);
+}
+
+fn id(bytes: &[u8]) -> [u8; 16] {
+    let mut key = bald_relink_reuse::Key::default();
+    key.bytes(b"bald-sparse-state-v1");
+    key.bytes(bytes);
+    key.finish()
+}
+
+#[test]
+fn overlapping_legacy_values_keep_independent_sparse_edits() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = session(dir.path());
+    let root = initial(&s, vec![(1, vec![3; 8]), (2, vec![4; 8])]).unwrap();
+    s.save();
+    let s = session(dir.path());
+    let mut wire = s.retained(root).unwrap().to_vec();
+    // The second row aliases the first row's eight-byte value.
+    wire[57..65].copy_from_slice(&0u64.to_le_bytes());
+    let aliased = id(&wire);
+    s.record_owned(aliased, wire);
+    s.save();
+    let s = session(dir.path());
+    let mut tree = Tree::new(&s, aliased).unwrap();
+    assert_eq!(tree.get(2).unwrap().unwrap().as_ref(), &[3; 8]);
+    tree.set(1, Some(&[9; 8])).unwrap();
+    assert_eq!(tree.get(2).unwrap().unwrap().as_ref(), &[3; 8]);
+    assert_eq!(published_tag(&s, dir.path(), tree.root()), 2);
+    let s = session(dir.path());
+    let tree = Tree::new(&s, tree.root()).unwrap();
+    assert_eq!(tree.get(1).unwrap().unwrap().as_ref(), &[9; 8]);
+    assert_eq!(tree.get(2).unwrap().unwrap().as_ref(), &[3; 8]);
+}
