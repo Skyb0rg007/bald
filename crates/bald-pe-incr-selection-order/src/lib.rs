@@ -74,6 +74,7 @@ fn record_present(
         return None;
     }
     let session = inputs.options.replan.as_deref()?;
+    let mut shared = namespace::shared::scopes(inputs.objects, names);
     let mut owners = Vec::new();
     let mut strong = Vec::new();
     let mut common = Vec::new();
@@ -87,7 +88,10 @@ fn record_present(
         .filter(|(_, o)| semantic(&o.name))
     {
         native_order_independent &= namespace::native_order_independent(object);
-        let scope = namespace::parse(object);
+        let scope = match &mut shared {
+            Some(scopes) => scopes.get_mut(oi)?.take(),
+            None => namespace::parse(object),
+        };
         let mut row = states.get(oi)?.digest.to_vec();
         if let Some(scope) = scope {
             for key in scope.strong {

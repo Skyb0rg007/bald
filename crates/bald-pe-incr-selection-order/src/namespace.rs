@@ -1,4 +1,5 @@
 //! Only order-independent, uniquely defined public namespaces may commute.
+pub(super) mod shared;
 use bald_coff::CoffObject;
 use bald_coff_types::{
     IMAGE_SCN_LNK_COMDAT, IMAGE_SYM_ABSOLUTE, IMAGE_SYM_CLASS_EXTERNAL,
@@ -11,7 +12,7 @@ pub(super) struct Namespace {
     pub common: Vec<u128>,
     pub guard: [u8; 16],
 }
-pub(super) fn parse(object: &CoffObject<'_>) -> Option<Namespace> {
+fn eligible(object: &CoffObject<'_>) -> Option<()> {
     let command_line = object.name == "<command line>";
     if !command_line
         && object
@@ -48,6 +49,10 @@ pub(super) fn parse(object: &CoffObject<'_>) -> Option<Namespace> {
             }
         }
     }
+    Some(())
+}
+pub(super) fn parse(object: &CoffObject<'_>) -> Option<Namespace> {
+    eligible(object)?;
     let mut strong = Vec::new();
     let mut common = Vec::new();
     for symbol in &object.symbols {
@@ -76,23 +81,26 @@ pub(super) fn parse(object: &CoffObject<'_>) -> Option<Namespace> {
     }
     common.sort_unstable();
     common.dedup();
+    Some(finish(object, strong, common))
+}
+fn finish(object: &CoffObject<'_>, strong: Vec<u128>, common: Vec<u128>) -> Namespace {
     let mut guard = Key::with_capacity(64 + strong.len().min(1024) * 24);
     guard.bytes(b"pe-commutative-namespace-v4");
-    guard.word(u64::from(command_line));
+    guard.word(u64::from(object.name == "<command line>"));
     guard.word(strong.len() as u64);
     // The command-line directive carrier keeps a fixed position. Freeze its
     // complete bytes; a loose input imitating its name cannot change policy.
-    if command_line {
+    if object.name == "<command line>" {
         guard.compact_bytes(&bald_pe_write_plan::coff_content_digest(object));
     }
     for key in &strong {
         guard.compact_bytes(&key.to_le_bytes());
     }
-    Some(Namespace {
+    Namespace {
         strong,
         common,
         guard: guard.finish(),
-    })
+    }
 }
 
 /// Selection consumes external declarations in symbol order, but not their

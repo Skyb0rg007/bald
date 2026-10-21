@@ -230,3 +230,33 @@ fn packed_dependencies_distinguish_definition_kinds_and_every_type_bit() {
         );
     }
 }
+
+#[test]
+fn shared_names_exhaust_raw_definitions_before_reusing_their_sorted_keys() {
+    use bald_pe_incr_model::Resolved;
+    use bald_pe_incr_names::{Entry, Names};
+    let Some(bytes) = object(&format!("{BASE}.globl second\nsecond:.long 2\n")) else {
+        return;
+    };
+    let objects = [CoffObject::parse("one", &bytes).unwrap()];
+    let expected = parse(&objects[0]).unwrap();
+    let make = |skip, owner| {
+        Names::record(expected.strong.iter().skip(skip).map(|key| Entry {
+            key: *key,
+            resolved: Resolved::Defined { rva: 1, out: 0 },
+            owner: Some(owner),
+        }))
+    };
+    let actual = super::shared::scopes(&objects, &make(0, 0)).unwrap();
+    let actual = actual[0].as_ref().unwrap();
+    assert_eq!(actual.strong, expected.strong);
+    assert_eq!(actual.common, expected.common);
+    assert_eq!(actual.guard, expected.guard);
+    assert!(super::shared::scopes(&objects, &make(1, 0)).is_none());
+    assert!(super::shared::scopes(&objects, &make(0, 1)).is_none());
+    for suffix in [".comm c,16,2\n", ".weak w\n", ".globl abs\nabs=7\n"] {
+        let bytes = object(&format!("{BASE}{suffix}")).unwrap();
+        let objects = [CoffObject::parse("one", &bytes).unwrap()];
+        assert!(super::shared::scopes(&objects, &make(0, 0)).is_none());
+    }
+}
