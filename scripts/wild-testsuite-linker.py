@@ -17,6 +17,7 @@ the save-dir mechanics of the Rust tests) set. This:
     match the functions in the two outputs.
 """
 
+import bisect
 import os
 import re
 import struct
@@ -112,10 +113,19 @@ def map_entries(text):
 
 
 def write_layout(map_text, output, cwd):
+    entries = [entry for entry in map_entries(map_text)
+               if entry[3] and not entry[0].startswith("<") and entry[0] != "linker stubs"]
+    # Bald's map gives a section's input size even where relaxation (RISC-V,
+    # LoongArch) shrank it, so a range can run into the next one: end each
+    # where the next begins. .tbss takes no address space and is left out.
+    starts = sorted({address for _, section, address, _ in entries
+                     if not section.startswith(".tbss")})
     files = {}
-    for file_name, section, address, size in map_entries(map_text):
-        if size and not file_name.startswith("<") and file_name != "linker stubs":
-            files.setdefault(file_name, []).append((section, address, size))
+    for file_name, section, address, size in entries:
+        following = bisect.bisect_right(starts, address)
+        if following < len(starts) and not section.startswith(".tbss"):
+            size = min(size, starts[following] - address)
+        files.setdefault(file_name, []).append((section, address, size))
     encoded = bytearray()
     count = 0
     for file_name, placed in files.items():
