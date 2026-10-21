@@ -49,10 +49,20 @@ pub(crate) fn create(
     if let Some(at) = headers.overlay_start(image.base()) {
         image.resize(at);
     }
-    let start = image
-        .len()
-        .checked_next_multiple_of(headers.file_alignment.max(1) as usize)
-        .ok_or("relocation file offset overflows")?;
+    let start = if headers.section_alignment < 0x1000 {
+        // Below a page the loader maps the file directly: the raw offset
+        // must equal the RVA, as a full link lays `.reloc` out.
+        let start = rva as usize;
+        if start < image.len() {
+            return Err("the first relocation section's file offset cannot equal its RVA".into());
+        }
+        start
+    } else {
+        image
+            .len()
+            .checked_next_multiple_of(headers.file_alignment.max(1) as usize)
+            .ok_or("relocation file offset overflows")?
+    };
     let file_offset =
         u32::try_from(start).map_err(|_| "relocation file offset exceeds PE limits")?;
     let end = rva
