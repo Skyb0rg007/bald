@@ -38,7 +38,7 @@ cargo install --locked --git https://github.com/kevinheavey/bald bald
 | `bald-macho` | `bald-macho` | Mach-O |
 | `bald-pe` | `bald-pe` | PE/COFF |
 | `bald-wasm` | `bald-wasm` and `bald-wasm-lto` | WebAssembly |
-| `bald-lto-build` | `bald-lto-build` | Builds the LTO helper (below) |
+| `bald-lto-build` (internal tooling) | `bald-lto-build` | Builds the LTO helper (below) |
 
 **No LLVM is needed** to build or to link objects: the build needs only Rust
 and the C toolchain Rust links with. Without an LLVM development SDK the
@@ -124,12 +124,15 @@ registry baseline with `cargo-semver-checks` and dry-runs Cargo publishing.
 The first `1.0.0` release establishes the baseline. See the
 [release commands](scripts/README.md#publishing-a-crate).
 
-`bald`, `bald-elf`, `bald-macho`, `bald-pe` and `bald-wasm` expose the same
-synchronous `link` API. Host controls come from `bald-link-api`; errors are
+`bald-lib`, `bald-elf-lib`, `bald-macho-lib`, `bald-pe-lib` and `bald-wasm-lib`
+expose the same synchronous `link` API. Host controls come from
+`bald-link-api`; errors are
 `bald_error::Error`, with a stable `kind()` and a descriptive message.
-For library dependencies, use `default-features = false` to omit the default
-`cli` feature and its allocator/process-wrapper dependencies. Cargo installs
-continue to build the command-line tools by default.
+Depend on the `-lib` package for embedding; the corresponding package without
+that suffix contains the command-line tool. The libraries do not select the
+CLI allocator or process wrapper, and need no feature flags for embedding.
+`bald-lto-build` and `bald-lto-build-lib` are internal build and packaging tools;
+neither has a supported external API or CLI contract.
 
 ```rust,no_run
 use bald_link_api::LinkOptions;
@@ -137,7 +140,7 @@ use std::num::NonZeroUsize;
 
 let options = LinkOptions::default()
     .with_max_threads(NonZeroUsize::new(4).unwrap());
-bald_elf::link(&["input.o", "-o", "program"], &options)?;
+bald_elf_lib::link(&["input.o", "-o", "program"], &options)?;
 # Ok::<(), bald_error::Error>(())
 ```
 

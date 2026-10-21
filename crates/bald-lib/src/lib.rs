@@ -6,7 +6,7 @@ pub fn link(argv: &[&str], options: &LinkOptions) -> bald_error::Result<()> {
         return bald_link_isolate::link(argv, options);
     }
     if bald_native_dispatch::is_wasm_invocation(argv, options.program()) {
-        return bald_wasm::link(argv, options);
+        return bald_wasm_lib::link(argv, options);
     }
     let invocation = bald_native_types::Invocation::embedded()
         .with_program(options.program())

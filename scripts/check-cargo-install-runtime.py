@@ -26,19 +26,16 @@ name = "bald-cargo-runtime-check"
 version = "0.0.0"
 edition = "2024"
 default-run = "bald"
-[features]
-default = ["cli"]
-cli = []
 [[bin]]
 name = "bald"
 path = "src/main.rs"
 ''')
     repository = Path(__file__).resolve().parents[1]
     # Use the real allocator-export policy without downloading build dependencies.
-    allocator = (repository / "crates/bald-lto-build/src/allocator.rs").read_text()
+    allocator = (repository / "crates/bald-lto-build-lib/src/allocator.rs").read_text()
     build = (repository / "crates/bald/build.rs").read_text().replace("//!", "//")
     (root / "build.rs").write_text(
-        "mod bald_lto_build { pub mod allocator {\n" + allocator + "\n} }\n" + build)
+        "mod bald_lto_build_lib { pub mod allocator {\n" + allocator + "\n} }\n" + build)
     entry = (repository / "crates/bald/src/main.rs").read_text().replace("//!", "//")
     (source / "main.rs").write_text('''mod mold_mimalloc_sys { pub unsafe fn mi_option_set_default(_: i32, _: i64) {} }
 mod bald_bumpalloc {

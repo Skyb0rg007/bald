@@ -16,7 +16,7 @@ PIPELINES = {
     "bald-elf": "bald-elf-driver",
     "bald-macho": "bald-macho-driver",
     "bald-pe": "bald-pe-driver",
-    "bald-wasm": "bald-wasm",
+    "bald-wasm": "bald-wasm-frontend",
 }
 ENVIRONMENT = {
     **os.environ,
@@ -46,17 +46,27 @@ def run(command, *, success=True):
     return result
 
 
+def dependency_names(package):
+    tree = run([
+        "cargo", "tree", "--locked", "-p", package, "-e", "normal",
+        "--prefix", "none", "--format", "{p}",
+    ]).stdout
+    return {line.split()[0] for line in tree.splitlines()}
+
+
 def check_dependencies():
     for name, pipeline in PIPELINES.items():
-        tree = run([
-            "cargo", "tree", "--locked", "-p", name, "-e", "normal",
-            "--prefix", "none", "--format", "{p}",
-        ]).stdout
-        names = {line.split()[0] for line in tree.splitlines()}
+        names = dependency_names(name)
         linked = names.intersection(PIPELINES.values())
         assert linked == {pipeline}, f"{name} links unexpected pipelines: {linked}"
         assert "bald" not in names, f"{name} depends on universal bald"
         print(f"PASS: {name} dependency isolation", flush=True)
+    executables = {"bald", "bald-lto-build", *PIPELINES}
+    for package in sorted(executables):
+        library = package + "-lib"
+        cli = dependency_names(library).intersection(executables)
+        assert not cli, f"{library} depends on command-line packages: {cli}"
+        print(f"PASS: {library} has no command-line package dependencies", flush=True)
 
 
 def check_equivalence(directory, package, objects, flags, output, *, universal_flags=()):

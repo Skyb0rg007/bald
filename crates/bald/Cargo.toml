@@ -2,7 +2,7 @@
 name = "bald"
 license.workspace = true
 license-file.workspace = true
-description = "A linker for ELF, Mach-O, PE/COFF and WebAssembly, with an embeddable API."
+description = "A linker for ELF, Mach-O, PE/COFF and WebAssembly."
 version = "1.0.0"
 edition.workspace = true
 rust-version.workspace = true
@@ -11,27 +11,21 @@ default-run = "bald"
 [[bin]]
 name = "bald"
 path = "src/main.rs"
-required-features = ["cli"]
-
-[features]
-default = ["cli"]
-cli = ["dep:bald-native-process", "dep:bald-bumpalloc", "dep:bald-wasm-frontend", "dep:mold-mimalloc-sys"]
 
 [dependencies]
-bald-wasm-frontend = { path = "../bald-wasm-frontend", optional = true }
-bald-link-isolate = { path = "../bald-link-isolate" }
-bald-link-api = { path = "../bald-link-api" }
+bald-lib = { path = "../bald-lib" }
+bald-wasm-frontend = { path = "../bald-wasm-frontend" }
 bald-native-dispatch = { path = "../bald-native-dispatch" }
-bald-wasm = { path = "../bald-wasm", default-features = false }
-bald-native-types = { path = "../bald-native-types" }
-bald-native-process = { path = "../bald-native-process", optional = true }
-bald-bumpalloc = { path = "../bald-bumpalloc", optional = true }
-bald-error = { path = "../bald-error" }
+bald-native-process = { path = "../bald-native-process" }
+bald-bumpalloc = { path = "../bald-bumpalloc" }
 
 [dev-dependencies]
-bald-pe = { path = "../bald-pe", default-features = false }
-bald-macho = { path = "../bald-macho", default-features = false }
-bald-elf = { path = "../bald-elf", default-features = false }
+bald-error = { path = "../bald-error" }
+bald-wasm-lib = { path = "../bald-wasm-lib" }
+bald-link-api = { path = "../bald-link-api" }
+bald-pe-lib = { path = "../bald-pe-lib" }
+bald-macho-lib = { path = "../bald-macho-lib" }
+bald-elf-lib = { path = "../bald-elf-lib" }
 bald-test-support-incremental = { path = "../bald-test-support-incremental" }
 bald-elf64-view = { path = "../bald-elf64-view" }
 bald-wasm-binary = { path = "../bald-wasm-binary" }
@@ -454,10 +448,10 @@ name = "macho_import_policy"
 path = "tests/macho/import_policy.rs"
 
 [target.'cfg(all(target_os = "linux", target_env = "gnu"))'.dependencies]
-mold-mimalloc-sys = { optional = true, version = "=0.1.49", features = ["override", "v2", "extended"] }
+mold-mimalloc-sys = { version = "=0.1.49", features = ["override", "v2", "extended"] }
 
 [build-dependencies]
-bald-lto-build = { path = "../bald-lto-build" }
+bald-lto-build-lib = { path = "../bald-lto-build-lib" }
 
 [[test]]
 name = "elf_plain_cie_reuse"
