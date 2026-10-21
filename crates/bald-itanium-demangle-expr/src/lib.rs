@@ -239,6 +239,18 @@ fn special_name(p: &mut Parser<'_>) -> R<Id> {
             let n = p.name();
             unary(p, Kind::Guard, n)
         }
+        // LLVM reads `GR <name> [<seq-id>] _` and names no temporary's number.
+        (b'G', b'R') if p.llvm => {
+            let name = p.name();
+            let numbered = p.peek().is_ascii_digit() || p.peek().is_ascii_uppercase();
+            while p.peek().is_ascii_digit() || p.peek().is_ascii_uppercase() {
+                p.bump();
+            }
+            if !p.check(b'_') && numbered {
+                return None;
+            }
+            unary(p, Kind::Reftemp, name)
+        }
         (b'G', b'R') => {
             let name = p.name()?;
             let n = p.number()?;

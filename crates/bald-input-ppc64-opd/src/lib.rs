@@ -168,6 +168,14 @@ pub fn prepare(out: &mut [u8], mut len: usize, name: &str) -> Result<usize> {
         return Ok(len);
     };
     let syms: Vec<Sym> = table(out, &headers[symtab], name)?;
+    // `.TOC.` is named in, and appended to, the symbol table's strings.
+    headers
+        .get(headers[symtab].sh_link as usize)
+        .and_then(|h| {
+            let offset = usize::try_from(h.sh_offset).ok()?;
+            out[..len].get(offset..offset.checked_add(usize::try_from(h.sh_size).ok()?)?)
+        })
+        .with_context(|| format!("{name}: bad symbol-table string-table link"))?;
     let names = headers[shstrndx.min(headers.len() - 1)].sh_offset as usize;
     // Older assemblers leave ABI bits zero even when descriptors make the
     // object unambiguously ELFv1. Do not treat it as ABI-neutral in a v2 link.
@@ -735,6 +743,22 @@ mod tests {
         // `.opd + 24` in `.data` now names `g`.
         let data: Vec<Rela> = table(&out, &headers[5], "t").unwrap();
         assert_eq!((data[0].sym(), { data[0].r_addend }), (4, 0));
+    }
+
+    #[test]
+    fn a_missing_string_table_is_an_error_not_a_panic() {
+        let section = |out: &[u8], i: usize| {
+            let ehdr: Ehdr = read(out, 0).unwrap();
+            ehdr.e_shoff as usize + i * 64
+        };
+        // The symbol table names a string table that does not exist, in
+        // an object whose `R_PPC64_TOC`s need `.TOC.` named in it.
+        let mut out = object();
+        let at = section(&out, 6) + 40;
+        out[at..at + 4].copy_from_slice(&99u32.to_le_bytes());
+        let len = out.len();
+        out.resize(len + 4096, 0);
+        assert!(prepare(&mut out, len, "t").is_err());
     }
 
     #[test]

@@ -77,6 +77,12 @@ pub(crate) fn expression(p: &mut Printer<'_, '_>, id: Id) {
         Kind::FunctionParam => {
             if node.num == 0 {
                 p.s("this");
+            } else if p.is_llvm() {
+                // LLVM spells the parameter as mangled: `fp_` is `fp`, `fp0_` `fp0`.
+                p.s("fp");
+                if node.num > 1 {
+                    p.num(node.num - 2);
+                }
             } else {
                 p.s("{parm#");
                 p.num(node.num);

@@ -48,6 +48,10 @@ pub struct Guard<'a> {
     pub owners: [BTreeMap<u32, Rows<'a>>; 5],
     pub counts: [BTreeMap<u32, u32>; 5],
     pub pending: BTreeMap<u128, Vec<u32>>,
+    /// Sorted name keys of the definitions in executable sections that are
+    /// not an input's COFF function: an address an uninstrumented object
+    /// takes of one is no FID, as lld-link decides.
+    pub untyped: Vec<u128>,
 }
 impl<'a> Guard<'a> {
     /// Remove one proven loader cell, preserving the alignment origins of
@@ -170,6 +174,10 @@ impl<'a> Guard<'a> {
         for owner in &value.cf_owners {
             out.extend_from_slice(&owner.to_le_bytes());
         }
+        write_usize(out, value.untyped.len());
+        for key in &value.untyped {
+            out.extend_from_slice(&key.to_le_bytes());
+        }
     }
     pub fn decode_option(c: &mut Cursor<'a>, seed: &'a [u8]) -> Option<Option<Self>> {
         if !c.flag()? {
@@ -277,6 +285,13 @@ impl<'a> Guard<'a> {
         if cf_owners.windows(2).any(|w| w[0] >= w[1]) {
             return None;
         }
+        let mut untyped = Vec::new();
+        for _ in 0..c.count(16)? {
+            untyped.push(u128::from_le_bytes(c.array()?));
+        }
+        if untyped.windows(2).any(|w| w[0] >= w[1]) {
+            return None;
+        }
         Some(Some(Self {
             active,
             owned,
@@ -290,6 +305,7 @@ impl<'a> Guard<'a> {
             owners,
             counts,
             pending,
+            untyped,
         }))
     }
 }

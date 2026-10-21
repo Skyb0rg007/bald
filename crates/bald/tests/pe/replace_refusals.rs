@@ -1040,3 +1040,165 @@ fn local_import_objects(t: &P) -> [PathBuf; 3] {
         cc(t, "c.c", "int h(int x){return x+1;}"),
     ]
 }
+
+/// The SECTION sentinel `.sent` holds and the image's section count.
+fn sentinel(exe: &Path) -> (u16, usize) {
+    let sections = readobj(&["--sections"], exe);
+    let rva = sections
+        .split("Section {")
+        .find(|section| section.contains("Name: .sent "))
+        .and_then(|section| {
+            let line = section
+                .lines()
+                .find(|line| line.trim().starts_with("VirtualAddress:"))?;
+            u64::from_str_radix(line.trim().strip_prefix("VirtualAddress: 0x")?, 16).ok()
+        })
+        .expect("a .sent section");
+    let bytes = read_at_rva(exe, rva, 2);
+    (
+        u16::from_le_bytes([bytes[0], bytes[1]]),
+        sections.matches("Name: ").count(),
+    )
+}
+
+/// MSVC's SECTION sentinel for an absolute or header symbol counts the
+/// image's sections, `.reloc` included. A patch that adds `.reloc` would
+/// change it in objects the patch leaves alone, so an image with one links
+/// in full, as does a patch that brings one in, and either way the sentinel
+/// is the full link's.
+#[test]
+fn section_sentinels_link_in_full() {
+    if !tools() {
+        return;
+    }
+    let t = P::new();
+    let entry_source = |sentinel: bool| {
+        format!(
+            ".text\n.globl entry\nentry:\n call helper\n ret\n\
+             .section .sent,\"dr\"\n{}.short 0\n",
+            if sentinel {
+                ".secidx __ImageBase\n"
+            } else {
+                ".short 0\n"
+            }
+        )
+    };
+    let helper = |pointer: bool| {
+        cc(
+            &t,
+            "helper.s",
+            if pointer {
+                ".text\n.globl helper\nhelper:\n movabsq ptr, %rax\n mov $42, %eax\n ret\n\
+                 .data\nptr: .quad ptr\n"
+            } else {
+                ".text\n.globl helper\nhelper:\n mov $42, %eax\n ret\n.data\nptr: .quad 0\n"
+            },
+        )
+    };
+    // An image with a sentinel gains `.reloc`: the unchanged entry object's
+    // sentinel counts it.
+    let entry = cc(&t, "entry.s", &entry_source(true));
+    let object = helper(false);
+    link(&t, &[&entry, &object]);
+    let (value, count) = sentinel(&t.path("app.exe"));
+    assert_eq!(usize::from(value), count + 1);
+    helper(true);
+    let out = link(&t, &[&entry, &object]);
+    assert!(!patched(&out), "{}", stderr(&out));
+    let (value, count) = sentinel(&t.path("app.exe"));
+    assert!(readobj(&["--sections"], &t.path("app.exe")).contains("Name: .reloc "));
+    assert_eq!(usize::from(value), count + 1);
+    assert_eq!(
+        sentinel(&scratch(&t, &[&entry, &object], &[])),
+        (value, count)
+    );
+    // A patch that brings a sentinel in links in full too.
+    helper(false);
+    cc(&t, "entry.s", &entry_source(false));
+    link(&t, &[&entry, &object]);
+    cc(&t, "entry.s", &entry_source(true));
+    helper(true);
+    let out = link(&t, &[&entry, &object]);
+    assert_full(&out, "a new sentinel", "SECTION relocation");
+    assert_eq!(
+        sentinel(&t.path("app.exe")),
+        sentinel(&scratch(&t, &[&entry, &object], &[]))
+    );
+}
+
+/// The FIDs of a /GUARD:CF image whose `_load_config_used` is in
+/// `config.obj`, as image RVAs.
+fn fids(exe: &Path) -> Vec<u32> {
+    let directory = pe_data_directory(exe, 10);
+    let config = read_at_rva(exe, u64::from(directory.0), 0x94);
+    let u64_at =
+        |at: usize| u64::from(read_u32(&config, at)) | u64::from(read_u32(&config, at + 4)) << 32;
+    let count = u64_at(0x88) as usize;
+    let table = u64_at(0x80) - 0x1_4000_0000;
+    let bytes = read_at_rva(exe, table, count * 4);
+    (0..count).map(|i| read_u32(&bytes, i * 4)).collect()
+}
+
+/// An address an uninstrumented object takes is a FID only for a COFF
+/// function, as lld-link's `maybeAddAddressTakenFunction` decides, even
+/// when it names another object's definition. A patch that changes whether
+/// a definition is a function links in full, so the FIDs stay the full
+/// link's; one that keeps it is re-placed.
+#[test]
+fn guard_fids_of_uninstrumented_objects_need_function_definitions() {
+    if !tools() {
+        return;
+    }
+    let t = P::new();
+    let config = cc(
+        &t,
+        "config.s",
+        ".section .rdata,\"dr\"\n.globl _load_config_used\n.p2align 3\n_load_config_used:\n\
+         .long 0x100\n.zero 0x7c\n.quad __guard_fids_table\n.quad __guard_fids_count\n\
+         .long __guard_flags\n.zero 0x6c\n",
+    );
+    let user = cc(
+        &t,
+        "user.s",
+        ".text\n.globl entry\n.def entry; .scl 2; .type 32; .endef\nentry:\n\
+         lea func(%rip), %rax\n lea label(%rip), %rcx\n xor %eax, %eax\n ret\n",
+    );
+    let target = |typed: bool, pad: usize| {
+        cc(
+            &t,
+            "target.s",
+            &format!(
+                ".text\n.globl func\n.def func; .scl 2; .type 32; .endef\nfunc:\n{} ret\n\
+                 .globl label\n{}label:\n ret\n",
+                " nop\n".repeat(pad),
+                if typed {
+                    ".def label; .scl 2; .type 32; .endef\n"
+                } else {
+                    ""
+                }
+            ),
+        )
+    };
+    let guard = ["/guard:cf"];
+    let object = target(false, 0);
+    let objects = [user.as_path(), object.as_path(), config.as_path()];
+    link_to(&t, "app", &objects, &guard);
+    // `entry` and `func`, not `label`.
+    let before = fids(&t.path("app.exe"));
+    assert_eq!(before.len(), 2, "{before:x?}");
+    target(false, 1);
+    assert_patched(&link_to(&t, "app", &objects, &guard), "types kept");
+    assert_eq!(
+        fids(&t.path("app.exe")),
+        fids(&scratch(&t, &objects, &guard))
+    );
+    target(true, 1);
+    assert_full(
+        &link_to(&t, "app", &objects, &guard),
+        "label typed",
+        "CFG function",
+    );
+    let after = fids(&t.path("app.exe"));
+    assert_eq!(after.len(), 3, "{after:x?}");
+    assert_eq!(after, fids(&scratch(&t, &objects, &guard)));
+}
