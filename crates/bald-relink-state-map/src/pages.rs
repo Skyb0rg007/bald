@@ -56,14 +56,17 @@ pub(crate) fn initial(session: &Session, items: Vec<(u128, Vec<u8>)>) -> Option<
 }
 pub(crate) struct Index<'a>(pub(crate) &'a [[u8; 48]]);
 impl<'a> Index<'a> {
-    pub(crate) fn new(bytes: &'a [u8]) -> Option<Self> {
+    pub(crate) fn view(bytes: &'a [u8]) -> Option<Self> {
         let (rows, tail) = bytes.strip_prefix(&[6])?.as_chunks::<48>();
         if rows.is_empty() || rows.len() > FANOUT || !tail.is_empty() {
             return None;
         }
-        let index = Self(rows);
+        Some(Self(rows))
+    }
+    pub(crate) fn new(bytes: &'a [u8]) -> Option<Self> {
+        let index = Self::view(bytes)?;
         let mut previous = None;
-        for row in rows {
+        for row in index.0 {
             let (first, last, child) = Self::entry(row);
             if first > last || previous.is_some_and(|old| old >= first) || child == [0; 16] {
                 return None;

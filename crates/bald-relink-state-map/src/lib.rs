@@ -49,7 +49,11 @@ pub struct Tree<'a> {
     session: &'a Session,
     root: Id,
     staged: BTreeMap<Id, Arc<[u8]>>,
-    verified: RefCell<BTreeMap<Id, Arc<[u8]>>>,
+    verified: RefCell<BTreeMap<Id, Verified>>,
+}
+struct Verified {
+    bytes: Arc<[u8]>,
+    index: bool,
 }
 impl<'a> Tree<'a> {
     pub fn new(session: &'a Session, root: Id) -> Option<Self> {
@@ -73,7 +77,7 @@ impl<'a> Tree<'a> {
             .staged
             .get(&key)
             .cloned()
-            .or_else(|| self.verified.borrow().get(&key).cloned())
+            .or_else(|| self.verified.borrow().get(&key).map(|v| v.bytes.clone()))
         {
             return Some(bytes);
         }
@@ -81,8 +85,27 @@ impl<'a> Tree<'a> {
         if id(&bytes) != key {
             return None;
         }
-        self.verified.borrow_mut().insert(key, bytes.clone());
+        self.verified.borrow_mut().insert(
+            key,
+            Verified {
+                bytes: bytes.clone(),
+                index: false,
+            },
+        );
         Some(bytes)
+    }
+
+    // Called only for bytes returned by load: content authentication and this
+    // shape proof stay bound to the same retained immutable payload ID.
+    fn index<'b>(&self, key: Id, bytes: &'b [u8]) -> Option<pages::Index<'b>> {
+        if self.verified.borrow().get(&key).is_some_and(|v| v.index) {
+            return pages::Index::view(bytes);
+        }
+        let index = pages::Index::new(bytes)?;
+        if let Some(verified) = self.verified.borrow_mut().get_mut(&key) {
+            verified.index = true;
+        }
+        Some(index)
     }
 
     fn store(&mut self, bytes: Vec<u8>) -> Id {
@@ -103,7 +126,7 @@ impl<'a> Tree<'a> {
                 Some((self.root, empty()))
             }
             6 => {
-                pages::Index::new(&bytes)?;
+                self.index(self.root, &bytes)?;
                 Some((self.root, empty()))
             }
             5 => {
@@ -255,7 +278,7 @@ impl<'a> Tree<'a> {
                 return Some(Base::new(&bytes)?.get(key)?.map(Arc::from));
             }
             if bytes.first() == Some(&6) {
-                let index = pages::Index::new(&bytes)?;
+                let index = self.index(root, &bytes)?;
                 let at = index
                     .0
                     .partition_point(|row| pages::Index::entry(row).1 < key);
@@ -301,7 +324,7 @@ impl<'a> Tree<'a> {
         }
         let bytes = self.load(root)?;
         if bytes.first() == Some(&6) {
-            let index = pages::Index::new(&bytes)?;
+            let index = self.index(root, &bytes)?;
             let first = index
                 .0
                 .partition_point(|row| pages::Index::entry(row).1 < low);

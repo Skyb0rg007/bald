@@ -59,7 +59,7 @@ impl Tree<'_> {
         }
         let bytes = self.load(root)?;
         if bytes.first() == Some(&6) {
-            let index = crate::pages::Index::new(&bytes)?;
+            let index = self.index(root, &bytes)?;
             let entry = crate::pages::Index::entry;
             if lower.is_some_and(|v| entry(index.0.first().expect("nonempty index")).0 < v)
                 || upper.is_some_and(|v| entry(index.0.last().expect("nonempty index")).1 >= v)

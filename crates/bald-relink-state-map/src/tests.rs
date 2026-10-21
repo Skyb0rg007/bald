@@ -22,7 +22,7 @@ fn session(dir: &Path) -> Arc<Session> {
     .unwrap()
 }
 fn loaded(tree: &Tree<'_>) -> usize {
-    tree.verified.borrow().values().map(|v| v.len()).sum()
+    tree.verified.borrow().values().map(|v| v.bytes.len()).sum()
 }
 #[test]
 fn large_directory_point_and_narrow_range_proofs_are_bounded_after_reopen() {
