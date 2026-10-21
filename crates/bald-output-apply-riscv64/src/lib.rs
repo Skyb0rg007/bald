@@ -152,16 +152,15 @@ fn write16(b: &mut [u8], o: usize, v: u32) {
 /// A high part whose instruction relaxation deleted writes nothing; a call
 /// whose `jalr` it deleted writes only the `jal` in the `auipc`'s place.
 #[cold]
-fn width(rtype: u32, deleted: bool, jalr_deleted: impl Fn() -> bool) -> usize {
+fn width(rtype: u32, deleted: bool, call_width: impl Fn() -> usize) -> usize {
     match rtype {
         R_RISCV_HI20 | R_RISCV_PCREL_HI20 | R_RISCV_TPREL_HI20 if deleted => 0,
         R_RISCV_ADD8 | R_RISCV_SUB8 | R_RISCV_SET6 | R_RISCV_SUB6 | R_RISCV_SET8 => 1,
         // At least one byte; the decoder checks the rest.
         R_RISCV_SET_ULEB128 | R_RISCV_SUB_ULEB128 => 1,
         R_RISCV_RVC_BRANCH | R_RISCV_RVC_JUMP | R_RISCV_ADD16 | R_RISCV_SUB16 | R_RISCV_SET16 => 2,
-        R_RISCV_CALL | R_RISCV_CALL_PLT if jalr_deleted() => 4,
-        R_RISCV_64 | R_RISCV_ADD64 | R_RISCV_SUB64 | R_RISCV_TLS_DTPREL64 | R_RISCV_CALL
-        | R_RISCV_CALL_PLT => 8,
+        R_RISCV_CALL | R_RISCV_CALL_PLT => call_width(),
+        R_RISCV_64 | R_RISCV_ADD64 | R_RISCV_SUB64 | R_RISCV_TLS_DTPREL64 => 8,
         _ => 4,
     }
 }
@@ -512,7 +511,13 @@ pub fn apply_section<'link, const BE: bool>(
         if dst.len() < off.saturating_add(8)
             && off
                 .checked_add(width(rtype, deleted, || {
-                    layout.deletions.deleted_at(job.section, rela.r_offset + 4)
+                    if sec_dels.is_some_and(|sd| sd.deleted_at(rela.r_offset + 2)) {
+                        2
+                    } else if sec_dels.is_some_and(|sd| sd.deleted_at(rela.r_offset + 4)) {
+                        4
+                    } else {
+                        8
+                    }
                 }))
                 .is_none_or(|end| end > dst.len())
         {
@@ -667,7 +672,12 @@ pub fn apply_section<'link, const BE: bool>(
             // original jalr, target within ±1 MB by construction.
             R_RISCV_CALL | R_RISCV_CALL_PLT => {
                 let v = call_target(rela.sym(), rela.r_addend)? + rela.r_addend - p;
-                if layout.deletions.deleted_at(job.section, rela.r_offset + 4) {
+                if sec_dels.is_some_and(|sd| sd.deleted_at(rela.r_offset + 2)) {
+                    if !fits_branch(v, 11) {
+                        return Err(err("relaxed c.j target is out of range"));
+                    }
+                    write16(dst, off, set_rvc_jump(0xa001, v));
+                } else if sec_dels.is_some_and(|sd| sd.deleted_at(rela.r_offset + 4)) {
                     // The planner measured this target on the unrelaxed
                     // layout, with the margin it can drift by held back;
                     // should it still be out of reach, refuse rather than
