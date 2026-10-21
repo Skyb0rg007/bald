@@ -22,10 +22,16 @@ fn z_values_read_a_leading_zero_as_octal() {
     assert_eq!(z(&["stack-size=0x10"]).flags.stack_size, Some(16));
     assert_eq!(z(&["stack-size=10"]).flags.stack_size, Some(10));
     assert_eq!(z(&["max-page-size=0200000"]).max_page_size, Some(0x1_0000));
-    assert_eq!(z(&["common-page-size=010000"]).common_page_size, Some(0x1000));
+    assert_eq!(
+        z(&["common-page-size=010000"]).common_page_size,
+        Some(0x1000)
+    );
     let diagnostics = Diagnostics::default();
     for bad in ["stack-size=0x10junk", "stack-size=", "max-page-size=-4096"] {
-        assert!(handle_z(&diagnostics, bad, &mut ZOptions::default()).is_err(), "{bad}");
+        assert!(
+            handle_z(&diagnostics, bad, &mut ZOptions::default()).is_err(),
+            "{bad}"
+        );
     }
 }
 
@@ -46,7 +52,10 @@ fn addresses_are_read_in_base_zero() {
     assert!(parse_address("0x").is_err());
     assert!(parse_address("09").is_err());
     assert!(parse_address("-1").is_err());
-    assert_eq!(parse_pe_alignment("01000", "--file-alignment").unwrap(), 512);
+    assert_eq!(
+        parse_pe_alignment("01000", "--file-alignment").unwrap(),
+        512
+    );
     assert_eq!(parse_c_u64("0X1f"), Some(0x1f));
 }
 
@@ -64,7 +73,10 @@ fn pe_commit_may_exceed_reserve() {
 
 #[test]
 fn sysroot_marker_without_a_sysroot_is_dropped() {
-    assert_eq!(expand_sysroot_path(Path::new("=dir"), None), PathBuf::from("dir"));
+    assert_eq!(
+        expand_sysroot_path(Path::new("=dir"), None),
+        PathBuf::from("dir")
+    );
     assert_eq!(
         expand_sysroot_path(Path::new("=/usr/lib"), None),
         PathBuf::from("/usr/lib")
