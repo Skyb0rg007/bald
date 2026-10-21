@@ -19,6 +19,14 @@ impl std::fmt::Write for Buffer {
     }
 }
 
+/// Wrap an existing expression without changing its result or error handling.
+pub fn span<T>(begin: &str, end: &str, action: impl FnOnce() -> T) -> T {
+    event(begin);
+    let result = action();
+    event(end);
+    result
+}
+
 /// One stack-formatted write to an inherited memfd; no file I/O or heap allocation.
 pub fn event(name: &str) {
     static FD: OnceLock<i32> = OnceLock::new();
