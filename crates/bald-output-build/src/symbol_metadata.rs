@@ -53,7 +53,8 @@ pub fn record_slots<'link>(
     let mut per_file: Vec<Vec<SymbolSlot<SymbolTableId>>> = vec![Vec::new(); files.len()];
     let mut entry = 1u32;
     for (fi, idxs) in local_idxs.iter().enumerate() {
-        if files[fi].cache_record.is_some() {
+        // --emit-relocs appends synthetic section symbols after the input files.
+        if files.get(fi).is_some_and(|file| file.cache_record.is_some()) {
             for (k, &in_idx) in idxs.iter().enumerate() {
                 // Index zero owns the synthesized FILE name for input renames.
                 per_file[fi].push(SymbolSlot::new(

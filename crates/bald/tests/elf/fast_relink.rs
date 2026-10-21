@@ -792,8 +792,10 @@ fn fast_relink_follows_positional_input_renames() {
     std::fs::rename(&t.objects[0], &renamed).unwrap();
     t.objects[0] = renamed;
     let (exe, out) = t.link(&args);
-    assert_verdict(&out, "null");
+    // The renamed input's synthesized FILE symbol must match a fresh link.
+    assert_verdict(&out, "patch");
     assert_eq!(run(&exe).status.code(), Some(0x2a));
+    assert_fresh_image(&t, &exe, &["--no-fork", "--incremental"]);
 
     // The cache paths and strict command hash were committed in place, so a
     // repeat invocation is an ordinary stat-only null link.
