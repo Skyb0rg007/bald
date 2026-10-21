@@ -14,15 +14,21 @@ archive extraction live in every case. Strong and weak undefined declarations
 also carry hidden/protected/internal visibility across the partial link, so the
 final consumer can enforce local-zero binding and propagated export metadata.
 
+Each case picks an architecture (x86-64, or AArch64, RISC-V, LoongArch and
+POWER under QEMU) and a mode. The reference is GNU ld when Bald runs as
+`ld`, and LLD when it runs as `ld.lld`; either way the reference's own
+partial sets the structural bar Bald's must meet.
+
 Usage: uv run --script scripts/fuzz-relocatable.py [seconds] [seed] [--bald PATH]
+           [--arch x86_64,aarch64,...] [--mode gnu,lld]
 """
 
 from __future__ import annotations
 
 import argparse
 import os
-import re
 import random
+import re
 import shutil
 import subprocess
 import sys
@@ -31,10 +37,14 @@ import time
 from pathlib import Path
 
 from fuzz_support import write_text as write
-
+from fuzz_targets import TARGETS, Target, add_target_arguments, driver
 
 ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_BALD = ROOT / "target" / "release" / "bald"
+
+
+# The case's target: every tool and run below is this one's.
+TARGET: Target = TARGETS["x86_64"]
 
 
 class FuzzFailure(RuntimeError):
@@ -64,6 +74,7 @@ def run_checked(
             text=True,
             timeout=timeout,
             env=environment,
+            check=False,
         )
     except subprocess.TimeoutExpired as error:
         raise FuzzFailure(f"{what} hung: {' '.join(command)}") from error
@@ -100,7 +111,7 @@ def make_archive(directory: Path, members: list[Path]) -> Path:
     archive = directory / "libpartial.a"
     try:
         run_checked(
-            ["ar", "rcs", str(archive), *(str(member) for member in members)],
+            [TARGET.ar, "rcs", str(archive), *(str(member) for member in members)],
             directory,
             "build archive",
         )
@@ -117,17 +128,17 @@ def make_partial(
 ) -> Path:
     partial = directory / f"partial.{name}.o"
     run_checked(
-        ["g++", "-r", "-o", str(partial), *(str(path) for path in inputs), *picker],
+        [TARGET.cxx, "-r", "-o", str(partial), *(str(path) for path in inputs), *picker],
         directory,
         f"{name} relocatable link",
     )
     header = run_checked(
-        ["readelf", "-hW", str(partial)], directory, f"inspect {name} ELF header"
+        [TARGET.tool("readelf"), "-hW", str(partial)], directory, f"inspect {name} ELF header"
     ).stdout
     if "REL (Relocatable file)" not in header:
         raise FuzzFailure(f"{name} -r output is not ET_REL")
     run_checked(
-        ["readelf", "-SWrgs", str(partial)],
+        [TARGET.tool("readelf"), "-SWrgs", str(partial)],
         directory,
         f"inspect {name} relocatable metadata",
     )
@@ -146,7 +157,7 @@ def final_link(
     executable = directory / f"final.{partial_name}.{final_name}"
     run_checked(
         [
-            "g++",
+            TARGET.cxx,
             "-no-pie",
             "-o",
             str(executable),
@@ -158,7 +169,7 @@ def final_link(
         f"{partial_name} partial -> {final_name} final link",
     )
     result = run_checked(
-        [str(executable)],
+        [*TARGET.run, str(executable)],
         directory,
         f"run {partial_name} partial -> {final_name} final",
     )
@@ -178,7 +189,7 @@ def partial_symbols(directory: Path, name: str, partial: Path) -> dict[str, tupl
     link cannot reconstruct, so the two producers must agree.
     """
     listing = run_checked(
-        ["readelf", "-sW", str(partial)], directory, f"symbols of {name} partial"
+        [TARGET.tool("readelf"), "-sW", str(partial)], directory, f"symbols of {name} partial"
     ).stdout
     symbols: dict[str, tuple[str, ...]] = {}
     for line in listing.splitlines():
@@ -191,6 +202,9 @@ def partial_symbols(directory: Path, name: str, partial: Path) -> dict[str, tupl
         # perfectly present symbol as missing.
         kind, symbol = fields[3], fields[-1]
         visibility, bind = fields[-3], " ".join(fields[4:-3])
+        # readelf names binding 10 UNIQUE only when EI_OSABI says GNU; LLD's
+        # -r output keeps SYSV there, Bald's says GNU. It is the same binding.
+        bind = "UNIQUE" if bind == "<OS specific>: 10" else bind
         if kind == "SECTION" or not symbol:
             continue
         symbols[symbol] = (kind, bind, visibility)
@@ -212,7 +226,8 @@ def partial_sections(directory: Path, name: str, partial: Path) -> dict[str, tup
     reads.
     """
     listing = run_checked(
-        ["readelf", "-SW", str(partial)], directory, f"sections of {name} partial"
+        [TARGET.tool("readelf"), "-SW", str(partial)], directory,
+        f"sections of {name} partial"
     ).stdout
     shape: dict[str, tuple[str, ...]] = {}
     for line in listing.splitlines():
@@ -226,7 +241,8 @@ def partial_sections(directory: Path, name: str, partial: Path) -> dict[str, tup
 def partial_relocations(directory: Path, name: str, partial: Path) -> dict[str, dict[str, int]]:
     """Per-section relocation type histograms."""
     listing = run_checked(
-        ["readelf", "-rW", str(partial)], directory, f"relocations of {name} partial"
+        [TARGET.tool("readelf"), "-rW", str(partial)], directory,
+        f"relocations of {name} partial"
     ).stdout
     histogram: dict[str, dict[str, int]] = {}
     section = None
@@ -260,7 +276,7 @@ def surviving_dead(
     executable = directory / f"gc.{partial_name}"
     run_checked(
         [
-            "g++",
+            TARGET.cxx,
             "-no-pie",
             "-Wl,--gc-sections",
             "-o",
@@ -272,29 +288,95 @@ def surviving_dead(
         directory,
         f"{partial_name} partial -> gc final link",
     )
-    result = run_checked([str(executable)], directory, f"run {partial_name} gc final")
+    result = run_checked([*TARGET.run, str(executable)], directory,
+                         f"run {partial_name} gc final")
     if result.returncode != 0:
         raise FuzzFailure(f"{partial_name} partial -> gc final exited {result.returncode}")
     symbols = run_checked(
-        ["nm", str(executable)], directory, f"symbols of {partial_name} gc final"
+        [TARGET.tool("nm"), str(executable)], directory, f"symbols of {partial_name} gc final"
     ).stdout
     present = {line.split()[-1] for line in symbols.splitlines() if line.split()}
     return {name for name in dead_names if name in present}
 
 
+VISIBILITY_X86_64 = """\
+.text
+.globl visibility_probe
+.type visibility_probe,@function
+visibility_probe:
+  mov visibility_hidden(%rip),%eax
+  add visibility_protected(%rip),%eax
+  add visibility_internal(%rip),%eax
+  add visibility_weak_decl_defined(%rip),%eax
+  mov visibility_weak_hidden@GOTPCREL(%rip),%rdx
+  test %rdx,%rdx
+  setne %dl
+  movzbl %dl,%edx
+  add %edx,%eax
+  mov visibility_weak_protected@GOTPCREL(%rip),%rdx
+  test %rdx,%rdx
+  setne %dl
+  movzbl %dl,%edx
+  add %edx,%eax
+  ret
+.size visibility_probe,.-visibility_probe
+.globl visibility_hidden
+.hidden visibility_hidden
+.type visibility_hidden,@object
+.globl visibility_protected
+.protected visibility_protected
+.type visibility_protected,@object
+.globl visibility_internal
+.internal visibility_internal
+.type visibility_internal,@object
+.weak visibility_weak_hidden
+.hidden visibility_weak_hidden
+.type visibility_weak_hidden,@object
+.weak visibility_weak_protected
+.protected visibility_weak_protected
+.type visibility_weak_protected,@object
+.weak visibility_weak_decl_defined
+.hidden visibility_weak_decl_defined
+.type visibility_weak_decl_defined,@object
+.section .note.GNU-stack,"",@progbits
+"""
+
+# The same probe in C for the other targets: GCC writes the visibility of an
+# undefined declaration it references, just as the assembly spells it out.
+VISIBILITY_C = """\
+extern int visibility_hidden __attribute__((visibility("hidden")));
+extern int visibility_protected __attribute__((visibility("protected")));
+extern int visibility_internal __attribute__((visibility("internal")));
+extern int visibility_weak_decl_defined __attribute__((weak, visibility("hidden")));
+extern int visibility_weak_hidden __attribute__((weak, visibility("hidden")));
+extern int visibility_weak_protected __attribute__((weak, visibility("protected")));
+int visibility_probe(void) {
+  return visibility_hidden + visibility_protected + visibility_internal
+       + visibility_weak_decl_defined + (&visibility_weak_hidden != 0)
+       + (&visibility_weak_protected != 0);
+}
+"""
+
+
 def generate_case(
     directory: Path,
     case_seed: int,
-    bald_picker: list[str],
+    bald: Path,
     have_clang: bool,
+    targets: list[Target],
+    modes: list[str],
 ) -> int:
+    global TARGET  # one case at a time, all on one target
     rng = random.Random(case_seed)
-    use_clang = have_clang and rng.random() < 0.5
-    cc, cxx = ("clang", "clang++") if use_clang else ("gcc", "g++")
+    TARGET, mode = rng.choice(targets), rng.choice(modes)
+    # The cross toolchains are GCC's; clang cases stay native.
+    use_clang = have_clang and TARGET.name == "x86_64" and rng.random() < 0.5
+    cc, cxx = ("clang", "clang++") if use_clang else (TARGET.cc, TARGET.cxx)
     optimization = rng.choice(("-O0", "-O1", "-O2"))
     pic = rng.choice(("-fPIC", "-fno-pic"))
     debug = rng.random() < 0.75
-    common_flags = [optimization, pic, "-ffunction-sections", "-fdata-sections"]
+    common_flags = [optimization, pic, "-ffunction-sections", "-fdata-sections",
+                    *([] if use_clang else TARGET.cflags)]
     if debug:
         common_flags.append("-g")
     cxx_flags = ["-std=c++17", *common_flags]
@@ -427,52 +509,18 @@ def generate_case(
     # winning definition. Strong non-default declarations propagate to the
     # later definitions; weak non-default undefined references stay local and
     # resolve to zero. Both facts must survive either producer's -r output.
+    visibility_source = VISIBILITY_C
+    visibility_name = "visibility-declarations.c"
+    if TARGET.name == "x86_64":
+        visibility_name = "visibility-declarations.s"
+        visibility_source = VISIBILITY_X86_64
     objects.append(
         compile_source(
             directory,
             cc,
-            "visibility-declarations.s",
-            """\
-.text
-.globl visibility_probe
-.type visibility_probe,@function
-visibility_probe:
-  mov visibility_hidden(%rip),%eax
-  add visibility_protected(%rip),%eax
-  add visibility_internal(%rip),%eax
-  add visibility_weak_decl_defined(%rip),%eax
-  mov visibility_weak_hidden@GOTPCREL(%rip),%rdx
-  test %rdx,%rdx
-  setne %dl
-  movzbl %dl,%edx
-  add %edx,%eax
-  mov visibility_weak_protected@GOTPCREL(%rip),%rdx
-  test %rdx,%rdx
-  setne %dl
-  movzbl %dl,%edx
-  add %edx,%eax
-  ret
-.size visibility_probe,.-visibility_probe
-.globl visibility_hidden
-.hidden visibility_hidden
-.type visibility_hidden,@object
-.globl visibility_protected
-.protected visibility_protected
-.type visibility_protected,@object
-.globl visibility_internal
-.internal visibility_internal
-.type visibility_internal,@object
-.weak visibility_weak_hidden
-.hidden visibility_weak_hidden
-.type visibility_weak_hidden,@object
-.weak visibility_weak_protected
-.protected visibility_weak_protected
-.type visibility_weak_protected,@object
-.weak visibility_weak_decl_defined
-.hidden visibility_weak_decl_defined
-.type visibility_weak_decl_defined,@object
-.section .note.GNU-stack,"",@progbits
-""",
+            visibility_name,
+            visibility_source,
+            
             common_flags,
         )
     )
@@ -591,7 +639,7 @@ visibility_weak_decl_defined:
         f'  std::printf("reloc-seed={case_seed:016x} value=%d\\n", value);\n'
         f"  return value == {expected} ? 0 : 1;\n"
         "}\n",
-        ["-std=c++17", optimization, "-g" if debug else "-g0"],
+        ["-std=c++17", optimization, "-g" if debug else "-g0", *TARGET.cflags],
     )
 
     rng.shuffle(objects)
@@ -599,8 +647,11 @@ visibility_weak_decl_defined:
     # Establish the generated case's validity with the all-reference path
     # first. A failure there is a harness/compiler problem, not a Bald find.
     picker_by_name = {
-        "gnu": ["-fuse-ld=bfd"],
-        "bald": bald_picker,
+        # "gnu" is the reference: GNU ld, or LLD in LLD mode.
+        "gnu": driver(directory, TARGET, mode, None, "reference"),
+        # Keeping Bald in the foreground stops its detached cache writer
+        # racing cleanup or failure preservation.
+        "bald": [*driver(directory, TARGET, mode, str(bald), "bald"), "-Wl,--no-fork"],
     }
     try:
         partials = {
@@ -646,8 +697,11 @@ visibility_weak_decl_defined:
     # .llvm_addrsig is exempt: GNU ld copies the (empty) address-significance
     # table forward, Bald consumes it, and an empty table carries nothing the
     # next link can act on either way.
+    # LLD's -r on POWER leaves its (empty) synthetic .branch_lt behind, which
+    # carries nothing for the next link either.
     for shape in (gnu_shape, bald_shape):
         shape.pop(".llvm_addrsig", None)
+        shape.pop(".branch_lt", None)
     section_issues = [
         f"{section}: gnu={gnu_shape.get(section)} bald={bald_shape.get(section)}"
         for section in sorted(set(gnu_shape) | set(bald_shape))
@@ -722,49 +776,33 @@ visibility_weak_decl_defined:
     return 6
 
 
-def host_supported(bald: Path) -> bool:
-    required = ("gcc", "g++", "ar", "readelf", "ld")
-    missing = [tool for tool in required if shutil.which(tool) is None]
-    if missing:
-        print(f"skipping: relocatable fuzzer needs {', '.join(missing)}")
-        print("skipping: this is a loud skip, not a pass: no -r cases were fuzzed")
-        return False
+def host_supported(bald: Path, targets: list[Target]) -> list[Target]:
+    """The targets this host can build and run cases for."""
     if not os.access(bald, os.X_OK):
         raise SystemExit(f"build the release binary first ({bald} missing)")
-    with tempfile.TemporaryDirectory(prefix="bald-relfuzz-probe-") as temporary:
-        directory = Path(temporary)
-        source = directory / "probe.c"
-        obj = directory / "probe.o"
-        source.write_text("int probe(void) { return 0; }\n", encoding="ascii")
-        result = subprocess.run(
-            ["gcc", "-c", str(source), "-o", str(obj)], capture_output=True
-        )
-        if result.returncode != 0 or obj.read_bytes()[:4] != b"\x7fELF":
-            print("skipping: the host compiler does not emit ELF")
-            print("skipping: this is a loud skip, not a pass: no -r cases were fuzzed")
-            return False
-    return True
+    usable = [target for target in targets
+              if all(shutil.which(tool) for tool in
+                     (target.cxx, target.tool("readelf"), target.tool("nm")))]
+    if not usable:
+        print("skipping: relocatable fuzzer needs g++, ar, readelf and nm for a target")
+        print("skipping: this is a loud skip, not a pass: no -r cases were fuzzed")
+    return usable
 
 
 def main() -> int:
+    targets, modes, argv = add_target_arguments(sys.argv[1:])
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("seconds", nargs="?", type=float, default=60.0)
     parser.add_argument("seed", nargs="?", type=int, default=0)
     parser.add_argument("--bald", type=Path, default=DEFAULT_BALD)
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     if args.seconds < 0:
         parser.error("seconds must be non-negative")
-    if not host_supported(args.bald):
+    targets = host_supported(args.bald, targets)
+    if not targets:
         return 0
 
     root = Path(tempfile.mkdtemp(prefix="bald-relfuzz-"))
-    stage = root / "bald-driver"
-    stage.mkdir()
-    (stage / "ld").symlink_to(args.bald.resolve())
-    # The compiler driver must pass this through to Bald itself. Keeping the
-    # linker in the foreground prevents its detached cache writer from racing
-    # successful-case cleanup or failure preservation.
-    bald_picker = [f"-B{stage}", "-Wl,--no-fork"]
     have_clang = shutil.which("clang") is not None and shutil.which("clang++") is not None
     started = time.monotonic()
     cases = 0
@@ -775,7 +813,8 @@ def main() -> int:
             directory = root / f"case-{case_seed}"
             directory.mkdir()
             try:
-                finals += generate_case(directory, case_seed, bald_picker, have_clang)
+                finals += generate_case(directory, case_seed, args.bald.resolve(),
+                                        have_clang, targets, modes)
             except HarnessFailure as error:
                 print(f"[{cases + 1}] HARNESS ERROR seed={case_seed}: {error}")
                 print(

@@ -8,24 +8,38 @@ alignment, and an exact 64-bit runtime checksum.  GNU ld validates each
 generated case; Bald must agree directly and through every GNU/Bald producer-
 consumer combination around a relocatable (`-r`) link.
 
+Each case picks an architecture (x86-64, or AArch64, RISC-V, LoongArch and
+POWER under QEMU) and a mode. In GNU mode, GNU ld validates the model and
+Bald, as `ld`, must match it. LLD resolves archives by other rules (it does
+not care where an archive sits), so in LLD mode the oracle is what LLD
+does: Bald, as `ld.lld`, must extract, bind and compute what LLD does.
+
 Usage: uv run --script scripts/fuzz-resolution-semantic.py [seconds] [seed] [--bald PATH]
+           [--arch x86_64,aarch64,...] [--mode gnu,lld]
 """
 
 import json
-from pathlib import Path
 import re
 import sys
+from pathlib import Path
 
 from fuzz_support import (
-    run_gc_cases,
     make_argument_parser,
-    make_assembler,
-    make_partial_linker,
     make_runner,
     make_success_checker,
+)
+from fuzz_support import (
     write_text as write,
 )
-
+from fuzz_targets import (
+    FREESTANDING,
+    RUNTIME_C,
+    asm_return,
+    direct,
+    reference_linker,
+    run_target_cases,
+    split_arguments,
+)
 
 ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_BALD = ROOT / "target" / "release" / "bald"
@@ -44,15 +58,18 @@ run = make_runner(Finding, HarnessError, default_timeout=10)
 require_success = make_success_checker(Finding, HarnessError)
 
 
-assemble = make_assembler(run, require_success)
+def assemble(case, target, stem, source):
+    write(case / f"{stem}.s", source)
+    result = run([target.cc, "-c", "-o", f"{stem}.o", f"{stem}.s"], cwd=case)
+    require_success(result, f"assembling {stem}")
 
 
-def make_archive(case, members):
-    result = run(["ar", "rcs", "libcase.a", *members], cwd=case)
+def make_archive(case, target, members):
+    result = run([target.ar, "rcs", "libcase.a", *members], cwd=case)
     require_success(result, "building resolution archive")
 
 
-def definition_source(definition):
+def definition_source(definition, target):
     name = definition["name"]
     kind = definition["kind"]
     if kind == "common":
@@ -69,9 +86,7 @@ def definition_source(definition):
 {binding} {name}
 .type {name}, @function
 {name}:
-  mov ${definition['value']}, %eax
-  ret
-.size {name}, .-{name}
+{asm_return(target, definition['value'])}.size {name}, {definition['size']}
 """
 
     padding = definition["size"] - 8
@@ -87,7 +102,7 @@ def definition_source(definition):
 """
 
 
-def member_source(member):
+def member_source(member, target):
     index = member["index"]
     parts = [
         f".globl member_{index}_marker\n.set member_{index}_marker, {index + 1}\n",
@@ -99,7 +114,8 @@ def member_source(member):
                 "value": member["trigger_value"],
                 "size": 6,
                 "align": 16,
-            }
+            },
+            target,
         ),
     ]
     if member["deps"]:
@@ -111,74 +127,46 @@ def member_source(member):
 {refs}
 """
         )
-    parts.extend(definition_source(definition) for definition in member["defs"])
+    parts.extend(definition_source(definition, target) for definition in member["defs"])
     parts.append('.section .note.GNU-stack,"",@progbits\n')
     return "\n".join(parts)
 
 
-def eager_source(definitions):
+def eager_source(definitions, target):
     return "\n".join(
-        [*(definition_source(definition) for definition in definitions),
+        [*(definition_source(definition, target) for definition in definitions),
          '.section .note.GNU-stack,"",@progbits\n']
     )
 
 
 def entry_source(choice_count, data_count, roots, weak_triggers, weights):
+    """`compute()` in C: the weighted sum the model predicts, on any target."""
     lines = [
-        ".text",
-        ".globl _start",
-        ".type _start, @function",
-        "_start:",
-        "  xor %ebx, %ebx",
+        RUNTIME_C,
+        # Commons can be byte-aligned: read them a byte at a time.
+        "typedef u64 __attribute__((aligned(1))) unaligned_u64;",
+        *(f"unsigned int choice_{index}(void);" for index in range(choice_count)),
+        *(f"extern unaligned_u64 data_{index};" for index in range(data_count)),
+        *(f"unsigned int trigger_{member}(void);" for member in roots),
+        "u64 compute(void) {",
+        "  u64 sum = 0;",
+        *(f"  sum += (u64)choice_{index}() * {weights['choice'][index]}u;"
+          for index in range(choice_count)),
+        *(f"  sum += data_{index} * {weights['data'][index]}u;" for index in range(data_count)),
+        *(f"  sum += (u64)trigger_{member}() * {weights['root'][index]}u;"
+          for index, member in enumerate(roots)),
+        "  return sum;",
+        "}",
     ]
-    for index in range(choice_count):
-        lines.extend(
-            (
-                f"  call choice_{index}",
-                "  mov %rax, %rcx",
-                f"  imul ${weights['choice'][index]}, %rcx",
-                "  add %rcx, %rbx",
-            )
-        )
-    for index in range(data_count):
-        lines.extend(
-            (
-                f"  mov data_{index}(%rip), %rcx",
-                f"  imul ${weights['data'][index]}, %rcx",
-                "  add %rcx, %rbx",
-            )
-        )
-    for index, member in enumerate(roots):
-        lines.extend(
-            (
-                f"  call trigger_{member}",
-                "  mov %rax, %rcx",
-                f"  imul ${weights['root'][index]}, %rcx",
-                "  add %rcx, %rbx",
-            )
-        )
-    lines.extend(
-        (
-            "  sub $8, %rsp",
-            "  mov %rbx, (%rsp)",
-            "  mov $1, %eax",
-            "  mov $1, %edi",
-            "  mov %rsp, %rsi",
-            "  mov $8, %edx",
-            "  syscall",
-            "  mov $60, %eax",
-            "  xor %edi, %edi",
-            "  syscall",
-            ".size _start, .-_start",
-        )
-    )
     if weak_triggers:
-        lines.append('.section .data.weak_refs,"aw",@progbits')
-        lines.append(".p2align 3")
+        # Pushed and popped: the compiler does not know a top-level asm
+        # changed the section, and would emit what follows into it.
+        directives = ['.pushsection .data.weak_refs,"aw",@progbits', ".p2align 3"]
         for member in weak_triggers:
-            lines.append(f".weak trigger_{member}")
-            lines.append(f".quad trigger_{member}")
-    lines.append('.section .note.GNU-stack,"",@progbits')
+            directives += [f".weak trigger_{member}", f".quad trigger_{member}"]
+        directives.append(".popsection")
+        quoted = (d.replace('"', '\\"') for d in directives)
+        lines.append("__asm__(" + " ".join(f'"{d}\\n"' for d in quoted) + ");")
     return "\n".join(lines) + "\n"
 
 
@@ -298,7 +286,7 @@ def model_extraction(eager, members, strong_refs):
         live.update(selected)
 
 
-def generate(case, rng):
+def generate(case, rng, target, mode):
     member_count = rng.randint(6, 11)
     poison_count = rng.randint(1, 2)
     poison = set(rng.sample(range(member_count), poison_count))
@@ -519,17 +507,21 @@ def generate(case, rng):
     checksum &= MASK64
 
     for index, definitions in enumerate(eager):
-        assemble(case, f"eager-{index}", eager_source(definitions))
+        assemble(case, target, f"eager-{index}", eager_source(definitions, target))
     for member in members:
-        assemble(case, f"member-{member['index']}", member_source(member))
-    assemble(
-        case,
-        "entry",
-        entry_source(choice_count, data_count, roots, sorted(poison), weights),
+        assemble(case, target, f"member-{member['index']}", member_source(member, target))
+    write(case / "entry.c",
+          entry_source(choice_count, data_count, roots, sorted(poison), weights))
+    require_success(
+        run([target.cc, "-O1", *FREESTANDING, "-fno-pic", "-c", "-o", "entry.o", "entry.c"],
+            cwd=case),
+        "compiling entry.c",
     )
-    make_archive(case, [member["object"] for member in members])
+    make_archive(case, target, [member["object"] for member in members])
 
     manifest = {
+        "arch": target.name,
+        "mode": mode,
         "choice_count": choice_count,
         "data_count": data_count,
         "eager": eager,
@@ -548,15 +540,17 @@ def generate(case, rng):
     return manifest
 
 
-def symbol_rows(path, case, *, candidate=False):
+def symbol_rows(target, path, case, *, candidate=False):
     result = run(
-        ["readelf", "--symbols", "--wide", path],
+        [target.tool("readelf"), "--symbols", "--wide", path],
         cwd=case,
         candidate=candidate,
     )
     require_success(result, f"reading symbols from {path}", candidate=candidate)
     rows = {}
     for line in result.stdout.decode("utf-8", "replace").splitlines():
+        # POWER prints a function's local entry offset as an extra column.
+        line = re.sub(r"\[<localentry>: \d+\]", "", line)
         columns = line.split()
         if len(columns) < 8 or not re.fullmatch(r"\d+:", columns[0]):
             continue
@@ -578,22 +572,25 @@ def one_defined_row(rows, name, error):
     return found[0]
 
 
-def validate_symbols(path, case, manifest, *, partial, candidate=False):
-    error = Finding if candidate else HarnessError
-    rows = symbol_rows(path, case, candidate=candidate)
-    expected_markers = {
-        f"member_{index}_marker" for index in manifest["model"]["live_members"]
-    }
-    actual_markers = {
+def markers(rows):
+    return sorted(
         name
         for name in rows
         if re.fullmatch(r"member_\d+_marker", name)
         and any(row["ndx"] != "UND" for row in rows[name])
-    }
+    )
+
+
+def validate_symbols(target, path, case, manifest, *, partial, candidate=False):
+    error = Finding if candidate else HarnessError
+    rows = symbol_rows(target, path, case, candidate=candidate)
+    expected_markers = sorted(
+        f"member_{index}_marker" for index in manifest["model"]["live_members"]
+    )
+    actual_markers = markers(rows)
     if actual_markers != expected_markers:
         raise error(
-            f"{path}: extracted markers {sorted(actual_markers)}, "
-            f"model {sorted(expected_markers)}"
+            f"{path}: extracted markers {actual_markers}, model {expected_markers}"
         )
 
     for name, winner in manifest["model"]["winners"].items():
@@ -620,10 +617,24 @@ def validate_symbols(path, case, manifest, *, partial, candidate=False):
             raise error(f"{path}: real definition {name} has index {row['ndx']}")
 
 
-def execute(path, case, expected, *, candidate=False):
-    result = run([path], cwd=case, candidate=candidate)
+def facts(target, path, case, manifest, *, candidate=False):
+    """What a link decided, without its addresses: the LLD-mode oracle."""
+    rows = symbol_rows(target, path, case, candidate=candidate)
+    names = [f"choice_{i}" for i in range(manifest["choice_count"])] + [
+        f"data_{i}" for i in range(manifest["data_count"])]
+    decided = {}
+    for name in names:
+        decided[name] = sorted(
+            (row["bind"], row["size"],
+             row["ndx"] if row["ndx"] in ("COM", "UND", "ABS") else "defined")
+            for row in rows.get(name, []))
+    return {"markers": markers(rows), "symbols": decided}
+
+
+def execute(target, path, case, expected, *, candidate=False):
+    result = run([*target.run, case / path], cwd=case, candidate=candidate)
     expected_bytes = expected.to_bytes(8, "little")
-    if result.returncode == 0 and result.stdout == expected_bytes:
+    if result.returncode == 42 and result.stdout == expected_bytes:
         return
     error = Finding if candidate else HarnessError
     raise error(
@@ -632,95 +643,100 @@ def execute(path, case, expected, *, candidate=False):
     )
 
 
-partial_link = make_partial_linker(run, require_success)
-
-
-def final_link(
-    linker,
-    output,
-    inputs,
-    case,
-    manifest,
-    *,
-    candidate=False,
-    bald_linker=False,
-):
-    args = ["--build-id=none", "-e", "_start"]
-    if manifest["gc_sections"]:
+def link(linker, output, inputs, case, manifest, *, partial, candidate=False,
+         bald_linker=False):
+    args = ["--build-id=none"]
+    args += ["-r"] if partial else ["-e", "_start"]
+    if manifest["gc_sections"] and not partial:
         args.append("--gc-sections")
     if bald_linker:
         args.append("--no-fork")
-    result = run(
-        [linker, *args, "-o", output, *inputs],
-        cwd=case,
-        candidate=candidate,
-    )
+    result = run([linker, *args, "-o", output, *inputs], cwd=case, candidate=candidate)
     require_success(result, f"building {output}", candidate=candidate)
-    execute(
-        case / output,
-        case,
-        manifest["model"]["checksum"],
-        candidate=candidate,
-    )
-    validate_symbols(
-        output,
-        case,
-        manifest,
-        partial=False,
-        candidate=candidate,
-    )
 
 
-def fuzz_case(case, bald, rng):
-    manifest = generate(case, rng)
+class Oracle:
+    """GNU mode: the model, which GNU ld must reproduce. LLD mode: LLD."""
+
+    def __init__(self, target, mode, case, manifest):
+        self.target, self.mode, self.case, self.manifest = target, mode, case, manifest
+        self.expected = {}
+
+    def check(self, path, *, partial, reference, candidate):
+        target, case, manifest = self.target, self.case, self.manifest
+        if not partial:
+            if self.mode == "gnu" or reference:
+                checksum = manifest["model"]["checksum"]
+            else:
+                checksum = self.expected["checksum"]
+            if self.mode == "lld" and reference:
+                # LLD's own result, whatever the GNU-rules model says.
+                result = run([*target.run, case / path], cwd=case)
+                if result.returncode != 42 or len(result.stdout) != 8:
+                    raise HarnessError(f"{path}: LLD's program failed ({result.returncode})")
+                self.expected["checksum"] = int.from_bytes(result.stdout, "little")
+                manifest["coverage_lld_differs"] = (
+                    self.expected["checksum"] != manifest["model"]["checksum"])
+            else:
+                execute(target, path, case, checksum, candidate=candidate)
+        if self.mode == "gnu":
+            validate_symbols(target, path, case, manifest, partial=partial,
+                             candidate=candidate)
+            return
+        observed = facts(target, path, case, manifest, candidate=candidate)
+        key = "partial" if partial else "final"
+        if reference:
+            self.expected[key] = observed
+        elif observed != self.expected[key]:
+            raise Finding(f"{path}: {json.dumps(observed)}\n  LLD: "
+                          f"{json.dumps(self.expected[key])}")
+
+
+def fuzz_case(case, bald, rng, target, mode):
+    manifest = generate(case, rng, target, mode)
+    oracle = Oracle(target, mode, case, manifest)
+    reference = direct(case, mode, reference_linker(target, mode), "reference")
+    candidate = direct(case, mode, str(bald), "bald")
     inputs = [
         "entry.o",
         *(f"eager-{index}.o" for index in range(len(manifest["eager"]))),
         "libcase.a",
     ]
-    final_link("ld", "gnu-direct", inputs, case, manifest)
-    final_link(
-        bald,
-        "bald-direct",
-        inputs,
-        case,
-        manifest,
-        candidate=True,
-        bald_linker=True,
-    )
+    link(reference, "ref-direct", inputs, case, manifest, partial=False)
+    oracle.check("ref-direct", partial=False, reference=True, candidate=False)
+    link(candidate, "bald-direct", inputs, case, manifest, partial=False, candidate=True,
+         bald_linker=True)
+    oracle.check("bald-direct", partial=False, reference=False, candidate=True)
 
-    partial_link("ld", "gnu-partial.o", inputs, case)
-    validate_symbols("gnu-partial.o", case, manifest, partial=True)
-    partial_link(bald, "bald-partial.o", inputs, case, candidate=True)
-    validate_symbols(
-        "bald-partial.o", case, manifest, partial=True, candidate=True
-    )
+    link(reference, "ref-partial.o", inputs, case, manifest, partial=True)
+    oracle.check("ref-partial.o", partial=True, reference=True, candidate=False)
+    link(candidate, "bald-partial.o", inputs, case, manifest, partial=True, candidate=True,
+         bald_linker=True)
+    oracle.check("bald-partial.o", partial=True, reference=False, candidate=True)
 
+    # Each partial object consumed by each linker: a defect in one cannot
+    # hide behind the same defect in the other.
     combinations = (
-        ("gnu-partial.o", "ld", "gnu-gnu", False, False),
-        ("bald-partial.o", "ld", "bald-gnu", True, False),
-        ("gnu-partial.o", bald, "gnu-bald", True, True),
-        ("bald-partial.o", bald, "bald-bald", True, True),
+        ("ref-partial.o", reference, "ref-ref", False, False),
+        ("bald-partial.o", reference, "bald-ref", True, False),
+        ("ref-partial.o", candidate, "ref-bald", True, True),
+        ("bald-partial.o", candidate, "bald-bald", True, True),
     )
-    for partial, linker, output, candidate, bald_linker in combinations:
-        final_link(
-            linker,
-            output,
-            [partial],
-            case,
-            manifest,
-            candidate=candidate,
-            bald_linker=bald_linker,
-        )
+    for partial, linker, output, is_candidate, bald_linker in combinations:
+        link(linker, output, [partial], case, manifest, partial=False,
+             candidate=is_candidate, bald_linker=bald_linker)
+        oracle.check(output, partial=False, reference=False, candidate=is_candidate)
+    write(case / "manifest.json", json.dumps(manifest, indent=2) + "\n")
 
 
 parse_args = make_argument_parser(DEFAULT_BALD, __doc__)
 
 
 def main():
-    budget, seed, bald = parse_args(sys.argv)
-    return run_gc_cases(
-        "semantic resolution", "bald-resolution-semantic-", budget, seed, bald,
+    own, targets = split_arguments(sys.argv)
+    budget, seed, bald = parse_args(own)
+    return run_target_cases(
+        "semantic resolution", "bald-resolution-semantic-", budget, seed, bald, targets,
         fuzz_case, Finding, HarnessError,
     )
 

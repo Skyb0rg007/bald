@@ -4,7 +4,7 @@ use bald_macho_incr_place::place::Mini;
 use bald_macho_incr_state::StateView;
 use rustc_hash::FxHashMap;
 
-type Source<'a, 'link> = (
+pub(crate) type Source<'a, 'link> = (
     &'a bald_input_load::InputContext<'link>,
     &'a crate::DylibSearch<'a>,
     &'a FxHashMap<String, i64>,
