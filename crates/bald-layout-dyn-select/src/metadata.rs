@@ -1,17 +1,16 @@
-use rustc_hash::FxHashMap;
-
-use bald_elf_types::STT_NOTYPE;
-use bald_input_types::{DsoId, GlobalId};
-use bald_resolve_types::{Definition, DynamicSource, Global, Resolution};
-
 use crate::EffectiveDynamic;
-
+use bald_elf_types::STT_NOTYPE;
+use bald_input_types::{DsoId, FileRef, GlobalId};
+use bald_resolve_types::{Definition, DynamicSource, Global, Resolution};
+use rustc_hash::FxHashMap;
 pub(super) fn effective_dynamic(
+    files: &[FileRef],
     dsos: &[bald_dynamic::SharedObject],
     resolution: &Resolution,
     import_order: &[GlobalId],
     naked_dynamic_imports: &[GlobalId],
-    (retained_dsos, lld): (&[DsoId], bool),
+    retained_dsos: &[DsoId],
+    options: crate::SelectionOptions<'_>,
 ) -> FxHashMap<GlobalId, EffectiveDynamic> {
     let mut effective = FxHashMap::default();
     for &global_index in import_order.iter().chain(naked_dynamic_imports) {
@@ -26,14 +25,23 @@ pub(super) fn effective_dynamic(
             continue;
         }
         let original = original_metadata(global);
-        let selected = selected_metadata(dsos, global, retained_dsos, lld);
+        let mut selected = selected_metadata(dsos, global, retained_dsos, options.lld);
+        if options.lld && selected.source.dso().is_none() {
+            selected.sym_type = bald_layout_dyn_common::undefined::lld_type(
+                files,
+                dsos,
+                resolution,
+                global_index,
+                options.order.file_positions,
+                options.order.dso_positions,
+            );
+        }
         if selected != original {
             effective.insert(global_index, selected);
         }
     }
     effective
 }
-
 fn original_metadata(global: &Global) -> EffectiveDynamic {
     match global.def {
         Definition::Dynamic {
@@ -54,7 +62,6 @@ fn original_metadata(global: &Global) -> EffectiveDynamic {
         _ => unreachable!(),
     }
 }
-
 fn selected_metadata(
     dsos: &[bald_dynamic::SharedObject],
     global: &Global,
@@ -74,8 +81,8 @@ fn selected_metadata(
             size: symbol.size,
         };
     }
-    // Nothing defines it: GNU ld types the import as a kept library's own
-    // reference does, LLD as the link's objects do.
+    // GNU uses a kept library's reference type; the caller reconstructs
+    // LLD's input-order declaration type when no retained provider wins.
     let sym_type = (retained_dsos.iter())
         .filter(|_| !lld)
         .find_map(|&index| {

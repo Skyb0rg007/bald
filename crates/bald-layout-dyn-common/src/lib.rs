@@ -189,3 +189,5 @@ mod filter_tests {
         assert!(filter.may_contain(b""));
     }
 }
+
+pub mod undefined;

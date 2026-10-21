@@ -4,11 +4,11 @@ use anyhow::{Context, Result, bail};
 use bald_elf_abi::{Rela, Sym};
 use bald_elf_ppc32::R_PPC_PLTREL24;
 use bald_elf_types::{
-    EM_PPC, R_X86_64_NONE, SHF_ALLOC, SHF_GROUP, SHN_ABS, SHN_LORESERVE, SHN_UNDEF, SHN_XINDEX,
-    SHT_GROUP, STB_GLOBAL, STB_WEAK, STT_FILE, STT_NOTYPE, STT_OBJECT, STT_SECTION,
+    EM_LOONGARCH, EM_PPC, EM_RISCV, R_X86_64_NONE, SHF_ALLOC, SHN_ABS, SHN_LORESERVE, SHN_UNDEF,
+    SHN_XINDEX, SHT_GROUP, STB_GLOBAL, STB_WEAK, STT_FILE, STT_NOTYPE, STT_OBJECT, STT_SECTION,
 };
 use bald_input_storage::LinkStorage;
-use bald_input_types::{FileId, FileRef, GlobalId, InputSectionId, SectionId};
+use bald_input_types::{FileRef, GlobalId, SectionId};
 use bald_layout_bin_types::Bin;
 use bald_layout_placement::DROPPED;
 use bald_layout_script_state::ScriptSymbols;
@@ -226,6 +226,7 @@ pub fn plan<'link>(
         });
     }
 
+    let mut survivors = bald_comdat_twins::placed::Survivors::default();
     // Named locals, with a per-file map from input symbol index to output
     // symtab index (section symbols map separately via placements).
     let mut local_map: Vec<Vec<u32>> = Vec::with_capacity(files.len());
@@ -282,15 +283,24 @@ pub fn plan<'link>(
                         input_section.index()
                     )
                 })?;
-                if p.out_sec == DROPPED {
-                    continue; // COMDAT loser
-                }
-                let output_index = p.out_sec.output_index();
+                let (output_index, offset) = if p.out_sec == DROPPED {
+                    if options.lld || !matches!(obj.e_machine, EM_RISCV | EM_LOONGARCH) {
+                        continue;
+                    }
+                    let Some((section, offset)) =
+                        survivors.find(files, placements, fi, input_section)
+                    else {
+                        continue;
+                    };
+                    (section as usize, offset)
+                } else {
+                    (p.out_sec.output_index(), p.offset)
+                };
                 (
                     SecIdx::Real(*shndx_of.get(output_index).with_context(|| {
                         format!("{}: missing output section {output_index}", obj.name)
                     })?),
-                    add_u64(p.offset, sym.st_value, "local symbol value")?,
+                    add_u64(offset, sym.st_value, "local symbol value")?,
                 )
             };
             map[i] = symbol_index(syms.len())?;
@@ -716,50 +726,6 @@ pub fn plan<'link>(
     // `.debug_macro` import would land in the first file's main unit. Other
     // sections (legacy linkonce) carry their key in their name.
     // Built on the first miss only, since most links discard nothing.
-    let mut twins = None;
-    let mut kept_by_name: Option<FxHashMap<&'link [u8], (u32, u64)>> = None;
-    let mut survivor = |kept: &mut Option<FxHashMap<&'link [u8], (u32, u64)>>,
-                        fi: usize,
-                        target: SectionId|
-     -> Option<(u32, u64)> {
-        let obj = files[fi];
-        let target_section = &obj.sections[target.index()];
-        if target_section.sh_flags & SHF_GROUP != 0 {
-            let twins = twins.get_or_insert_with(|| {
-                bald_comdat_twins::twins(
-                    files,
-                    |_, _| true,
-                    |fi, shndx| {
-                        placements[fi]
-                            .get(shndx)
-                            .is_none_or(|p| p.out_sec == DROPPED)
-                    },
-                )
-            });
-            let twin = twins.get(&InputSectionId::new(
-                FileId::from_usize_unchecked(fi),
-                target,
-            ))?;
-            let p = placements[twin.file().index()][twin.section().index()];
-            return Some((p.out_sec.output_section()?.get(), p.offset));
-        }
-        let name = obj.section_name(target_section);
-        let map = kept.get_or_insert_with(|| {
-            let mut map: FxHashMap<&'link [u8], (u32, u64)> = FxHashMap::default();
-            for (fi, obj) in files.iter().enumerate() {
-                for (shndx, p) in placements[fi].iter().enumerate() {
-                    let Some(output_section) = p.out_sec.output_section() else {
-                        continue;
-                    };
-                    // First file wins, which is the COMDAT election order.
-                    map.entry(obj.section_name(&obj.sections[shndx]))
-                        .or_insert((output_section.get(), p.offset));
-                }
-            }
-            map
-        });
-        map.get(name).copied()
-    };
     let mut out_relas: Vec<Vec<Rela>> = vec![Vec::new(); n_content];
     let noload: FxHashSet<_> = bin
         .script_plans
@@ -839,8 +805,8 @@ pub fn plan<'link>(
                             // sections are the opposite: their reference is
                             // still in the output and still needs a target.
                             let holder_alloc = input_section.sh_flags & SHF_ALLOC != 0;
-                            match (!holder_alloc)
-                                .then(|| survivor(&mut kept_by_name, fi, teff))
+                            match (!holder_alloc && !options.lld)
+                                .then(|| survivors.find(files, placements, fi, teff))
                                 .flatten()
                             {
                                 Some((out_sec, offset)) => Some((
@@ -903,8 +869,31 @@ pub fn plan<'link>(
                     ));
                     tombstones.push((p.out_sec.output_index(), r_offset, rela.rtype(), value));
                 }
-                let relocation =
-                    bald_elf_partial_reuse::rewrite(rela, r_offset, target, got2, reuse)?;
+                // LLD preserves explicit addends on neutralized section-symbol
+                // relocations and retains non-section local relocation kinds.
+                let (source, rewritten_target) = if options.lld && target.is_none() {
+                    let section_symbol = sym.sym_type() == STT_SECTION;
+                    (
+                        Rela {
+                            r_info: if section_symbol {
+                                0
+                            } else {
+                                u64::from(rela.rtype())
+                            },
+                            ..rela
+                        },
+                        Some((0, 0)),
+                    )
+                } else {
+                    (rela, target)
+                };
+                let relocation = bald_elf_partial_reuse::rewrite(
+                    source,
+                    r_offset,
+                    rewritten_target,
+                    got2,
+                    reuse,
+                )?;
                 out_relas[p.out_sec.output_index()].push(relocation);
             }
         }

@@ -5,7 +5,7 @@ use bald_cache_codec::{Cursor, write_usize};
 use bald_relink_reuse::{Key, Session};
 use std::cell::RefCell;
 use std::collections::BTreeMap;
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 mod pages;
 #[cfg(test)]
 mod tests;
@@ -17,7 +17,9 @@ fn id(bytes: &[u8]) -> Id {
     key.finish()
 }
 pub fn empty() -> Id {
-    id(&[0])
+    // This sentinel is independent of the session and generation.
+    static EMPTY: LazyLock<Id> = LazyLock::new(|| id(&[0]));
+    *EMPTY
 }
 fn word(bytes: &[u8], at: usize) -> Option<u128> {
     Some(u128::from_le_bytes(

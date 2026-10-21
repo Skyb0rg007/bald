@@ -202,7 +202,7 @@ where
             bind_now: opts.dynamic.now,
             symbolic: opts.image.shared
                 && opts.symbols.bsymbolic == bald_args_elf::Bsymbolic::All
-                && opts.symbols.dynamic_list.is_none(),
+                && (opts.symbols.dynamic_list.is_none() || opts.dynamic.lld_exports),
             dt_flags_1: opts.dynamic.dt_flags_1,
             gnu_flags_1: opts.dynamic.gnu_flags_1,
             dt_flags: opts.dynamic.dt_flags,

@@ -1,9 +1,5 @@
-use anyhow::{Context, Result};
-use rayon::prelude::*;
-use std::cell::Cell;
-use std::sync::atomic::{AtomicBool, Ordering};
-
 use crate::{Roots, Selection};
+use anyhow::{Context, Result};
 use bald_input_materialize::PreParsed;
 use bald_input_name::NameHashKeys;
 use bald_input_types::{FileId, GsymMeta, LazySym, ObjectFile};
@@ -18,7 +14,9 @@ use bald_resolve_extract_seeds::{FileSeed, collect_eager_seeds};
 use bald_resolve_extract_types::{ExtractionInput, ExtractionView, WhyExtract, WhyReferrer};
 use bald_resolve_lazy_table::{LazyTable, build_lazy_table_query};
 use bald_resolve_types::{name_confirm, name_hash};
-
+use rayon::prelude::*;
+use std::cell::Cell;
+use std::sync::atomic::{AtomicBool, Ordering};
 struct Worklist<'link, 'table> {
     lazy: &'table LazyTable,
     /// Draining in lld's order, the definitions inputs make after their
@@ -29,7 +27,6 @@ struct Worklist<'link, 'table> {
     live: Vec<bool>,
     order: Vec<usize>,
 }
-
 struct Pipeline<'a, 'link> {
     pre: Option<&'a PreParsed<'link>>,
     parsed_scheduled: &'a [AtomicBool],
@@ -38,7 +35,6 @@ struct Pipeline<'a, 'link> {
     why: Option<&'a mut Vec<WhyExtract<'link>>>,
     chosen: &'a mut Chosen<'link>,
 }
-
 pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
     storage: &'link bald_input_storage::LinkStorage,
     files: &[T],
@@ -67,6 +63,19 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
     } = roots;
     let wrap_rename = bald_resolve_types::build_wrap_rename(storage, wrap);
     let rename = |name: &[u8]| wrap_rename.get(name).copied();
+    let mut wrap_queries = Vec::new();
+    if ld_lld && !wrap.is_empty() {
+        wrap_queries.extend_from_slice(undefined);
+        for name in wrap {
+            wrap_queries.push(name.clone());
+            wrap_queries.push(format!("__wrap_{name}"));
+        }
+    }
+    let query_undefined = if wrap_queries.is_empty() {
+        undefined
+    } else {
+        &wrap_queries
+    };
     let lazy_metadata = collect_lazy_metadata(files, pre);
     let mut lazy = build_lazy_table_query(
         name_hash_keys,
@@ -77,13 +86,37 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
                 bald_resolve_queries::NameQueries::collect_if_worthwhile(
                     name_hash_keys,
                     files,
-                    undefined,
+                    query_undefined,
                     &rename,
                     lazy_metadata.iter().map(|(_, count)| count).sum(),
                 )
             }
         }),
     );
+    // LLD wraps an existing lazy original even without a reference to it.
+    // The original must exist: a wrapper-only archive is left unextracted.
+    let mut wrapped_roots = Vec::new();
+    if ld_lld && !wrap.is_empty() {
+        wrapped_roots.extend_from_slice(undefined);
+        for name in wrap {
+            if lazy
+                .entry(
+                    name_hash(name.as_bytes()),
+                    name_confirm(name_hash_keys, name.as_bytes()),
+                    name.len(),
+                )
+                .is_some()
+                || bald_resolve_extract_types::wrap::eager_original(files, name.as_bytes())
+            {
+                wrapped_roots.push(format!("__wrap_{name}"));
+            }
+        }
+    }
+    let undefined = if wrapped_roots.is_empty() {
+        undefined
+    } else {
+        &wrapped_roots
+    };
     if ld_lld {
         lazy.choose_as_lld();
     }
@@ -212,7 +245,6 @@ fn initial_choice<'link>(ld_lld: bool, compact: bool) -> Chosen<'link> {
     chosen.restart_on_conflict = compact && !chosen.lld_order;
     chosen
 }
-
 /// The definitions each input makes after its name's first provider, in
 /// input order: shared libraries' (not --as-needed ones') raise the state
 /// shared libraries give, objects' the regular one.
@@ -235,7 +267,6 @@ fn read_definitions<'table>(
     }
     definitions
 }
-
 /// Every input but the archive members, which start out not live.
 fn eager_inputs<'link, T: ExtractionInput<'link>>(files: &[T]) -> Vec<bool> {
     let member = |view| matches!(view, ExtractionView::Summary { lazy: true, .. });
@@ -244,7 +275,6 @@ fn eager_inputs<'link, T: ExtractionInput<'link>>(files: &[T]) -> Vec<bool> {
         .map(|file| !member(file.extraction_view()))
         .collect()
 }
-
 /// What extraction reads besides the table.
 struct Link<'a, 'link, 'table, T, R> {
     storage: &'link bald_input_storage::LinkStorage,
@@ -261,7 +291,6 @@ struct Link<'a, 'link, 'table, T, R> {
     archive_bytes: usize,
     on_parsed: Option<&'a (dyn Fn(usize, &'link ObjectFile<'link>) + Sync)>,
 }
-
 /// Select the live members from the eager inputs' references, choosing
 /// providers as `chosen` says.
 fn extract<'link, 'table, T, R>(
@@ -409,7 +438,6 @@ where
         }
     }
 }
-
 /// The references of --as-needed libraries nothing before them needs yet,
 /// by library: GNU ld drops such a library with its references, so they
 /// extract nothing unless an extracted member turns out to need it.
@@ -417,7 +445,6 @@ struct HeldReferences<'a, 'link, 'table> {
     library: usize,
     seed: &'a FileSeed<'link, 'table>,
 }
-
 fn hold_unneeded_libraries<'a, 'link, 'table, T: ExtractionInput<'link>>(
     name_hash_keys: &NameHashKeys,
     files: &[T],
@@ -453,7 +480,6 @@ fn hold_unneeded_libraries<'a, 'link, 'table, T: ExtractionInput<'link>>(
     held.retain(|_| demanded.next() != Some(true));
     held
 }
-
 /// Queue the held references of each library a member extracted since now
 /// needs. Returns whether there is more to drain.
 fn release_needed_libraries<'link, 'table, T: ExtractionInput<'link>>(
@@ -507,7 +533,6 @@ fn release_needed_libraries<'link, 'table, T: ExtractionInput<'link>>(
     });
     !worklist.queue.is_empty()
 }
-
 fn collect_lazy_metadata<'link, T: ExtractionInput<'link>>(
     files: &[T],
     pre: Option<&PreParsed<'link>>,
