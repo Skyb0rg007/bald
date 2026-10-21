@@ -1590,3 +1590,36 @@ fn eh_frame_pointers_a_pic_output_cannot_hold_are_refused() {
     );
     t.link_ok(&["-e", "foo"]);
 }
+
+/// Discarded TLS debug offsets hold the literal tombstone even with live TLS.
+#[test]
+fn dead_tls_offsets_do_not_subtract_the_tls_base_from_tombstones() {
+    if !x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    t.compile("dead-tls.s", ".globl _start, live\n.section .text._start,\"ax\"\n_start: ret\n.section .tdata.live,\"awT\",@progbits\n.type live,@tls_object\nlive: .quad 1\n.section .tdata.dead,\"awT\",@progbits\n.type dead,@tls_object\ndead: .quad 2\n.section .debug_info,\"\",@progbits\n.quad dead@dtpoff + 7\n.long dead@dtpoff + 9\n", &[]);
+    for (rules, expected) in [
+        (Vec::new(), "00000000 00000000 00000000"),
+        (
+            vec![
+                "-z",
+                "dead-reloc-in-nonalloc=.debug_info=0xffffffffffffffff",
+            ],
+            "ffffffff ffffffff ffffffff",
+        ),
+        (
+            vec![
+                "-z",
+                "dead-reloc-in-nonalloc=.debug_info=0x123456789abcdef0",
+            ],
+            "f0debc9a 78563412 f0debc9a",
+        ),
+    ] {
+        let mut flags = vec!["--gc-sections", "-u", "live"];
+        flags.extend(rules);
+        let exe = t.link_ok(&flags);
+        let dump = readelf_stdout(&["-x", ".debug_info"], &exe);
+        assert!(dump.contains(expected), "{flags:?}: {dump}");
+    }
+}
