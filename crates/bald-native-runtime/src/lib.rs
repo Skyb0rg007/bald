@@ -109,7 +109,10 @@ fn run(
         }
         Err(error) => return Err(error.into()),
     };
-    if invocation.program().is_some_and(args::names_ld_lld) {
+    if invocation
+        .program()
+        .is_some_and(bald_args_spelling::names_ld_lld)
+    {
         if let Some(error) = parsed.elf.linking.lld_bracket_error {
             return Err(CliFailure::categorized(
                 ErrorKind::InvalidInvocation,
@@ -293,7 +296,7 @@ fn run(
                 // An ELF emulation, or ld.lld's name: ld.lld takes bitcode's
                 // target from the bitcode itself.
                 || parsed.elf.optimization.emulation_big_endian.is_some()
-                || invocation.program().is_some_and(args::names_ld_lld)
+                || invocation.program().is_some_and(bald_args_spelling::names_ld_lld)
             {
                 InputFormat::Elf
             } else {
