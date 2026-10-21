@@ -397,6 +397,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-args-pe",
+ "bald-args-spelling",
 ]
 
 [[package]]
@@ -6172,7 +6173,6 @@ dependencies = [
  "bald-output-apply-x86-64",
  "bald-reloc",
  "bald-resolve-types",
- "bald-symbol-pattern",
  "bald-veneer-routes",
 ]
 
@@ -6393,7 +6393,13 @@ dependencies = [
  "bald-comdat-twins",
  "bald-elf-abi",
  "bald-elf-arm",
+ "bald-elf-loongarch",
+ "bald-elf-m68k",
+ "bald-elf-ppc32",
+ "bald-elf-ppc64",
  "bald-elf-s390x",
+ "bald-elf-sh4",
+ "bald-elf-sparc64",
  "bald-elf-types",
  "bald-i386-tls",
  "bald-input-types",
