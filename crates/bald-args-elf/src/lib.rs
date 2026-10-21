@@ -975,6 +975,8 @@ pub struct ZFlags {
     /// lld's `-z rela` (true) or `-z rel` (false): the dynamic relocation
     /// format asked for, accepted where it is the target's own.
     pub dynamic_rela: Option<bool>,
+    /// GNU ld's `--no-warn-mismatch`: link inputs whose ABI flags disagree.
+    pub no_warn_mismatch: bool,
 }
 
 impl DynamicArgs {

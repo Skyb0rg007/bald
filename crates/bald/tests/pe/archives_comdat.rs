@@ -1065,3 +1065,116 @@ fn a_weak_alias_keeps_archive_definitions_out_unless_queued_first() {
         }
     }
 }
+
+/// lld-link walks a library's symbol table when it reads it (name-sorted in
+/// an llvm-lib library) and queues every still-undefined name's member in that
+/// order, so the first member's `selectany` copy wins whatever order the
+/// object references the names in. A GNU-format archive is walked in index
+/// order.
+#[test]
+fn archive_members_load_in_symbol_table_order() {
+    if !tools() || !has("llvm-lib") || !has("llvm-ar") {
+        eprintln!("skipping: COFF tools unavailable");
+        return;
+    }
+    let t = P::new();
+    let member = |name: &str, value: u32, function: &str| {
+        t.cc(
+            name,
+            &format!(
+                "__declspec(selectany) int shared_val = {value:#x};\n\
+                 int {function}(void) {{ return shared_val; }}\n"
+            ),
+        )
+    };
+    let a = member("sel_a.c", 0x1111_1111, "fa");
+    let b = member("sel_b.c", 0x2222_2222, "fb");
+    let main = t.cc(
+        "sel_main.c",
+        "int fb(void); int fa(void); extern int shared_val;\n\
+         int entry(void) { return fb() + fa() + shared_val; }\n",
+    );
+    let sorted = t.llvm_lib("sel.lib", &[&b, &a]);
+    let indexed = t.llvm_ar("libsel.a", &[&b, &a]);
+    for (library, winner) in [(&sorted, 0x1111_1111u32), (&indexed, 0x2222_2222)] {
+        for mingw in [false, true] {
+            let inputs = [main.as_path(), library.as_path()];
+            let image = t.path("sel.exe");
+            run(Command::new(bald_executable())
+                .args(["/entry:entry", "/subsystem:console", "/nodefaultlib"])
+                .args(mingw.then_some("-lldmingw"))
+                .arg(format!("/out:{}", image.display()))
+                .args(inputs));
+            let reference = t.path("sel_lld.exe");
+            run(lld_link("entry", &reference)
+                .args(mingw.then_some("-lldmingw"))
+                .args(inputs));
+            for image in [image, reference] {
+                let data = pe_section_bytes(&image, b".data");
+                assert!(
+                    contains_bytes(&data, &winner.to_le_bytes()),
+                    "{} with {} (mingw {mingw})",
+                    image.display(),
+                    library.display()
+                );
+            }
+        }
+    }
+}
+
+/// A name still undefined when its library is read pulls the member even
+/// though an object after the library defines it: a `selectany` copy there
+/// leaves the member's other contents in, and a plain one is a duplicate.
+#[test]
+fn a_later_definition_does_not_cancel_a_queued_member() {
+    if !tools() || !has("llvm-lib") {
+        eprintln!("skipping: COFF tools unavailable");
+        return;
+    }
+    let t = P::new();
+    let main = t.cc(
+        "late_main.c",
+        "extern int s_ma; int entry(void) { return s_ma; }\n",
+    );
+    let member = t.cc(
+        "late_ma.c",
+        "__declspec(selectany) int s_ma = 1; int ma_marker = 0x5a5a5a5a;\n",
+    );
+    let library = t.llvm_lib("late.lib", &[&member]);
+    let comdat = t.cc("late_z.c", "__declspec(selectany) int s_ma = 7;\n");
+    let plain = t.cc("late_zp.c", "int s_ma = 7;\n");
+    let link = |command: &mut Command, later: &Path, image: &Path| {
+        command
+            .arg(format!("/out:{}", image.display()))
+            .args([main.as_path(), library.as_path(), later])
+            .output()
+            .unwrap()
+    };
+    let bald = || {
+        let mut command = Command::new(bald_executable());
+        command.args(["/entry:entry", "/subsystem:console", "/nodefaultlib"]);
+        command
+    };
+    let image = t.path("late.exe");
+    let reference = t.path("late_lld.exe");
+    assert!(link(&mut bald(), &comdat, &image).status.success());
+    let lld = link(&mut lld_link("entry", &reference), &comdat, &reference);
+    assert!(lld.status.success(), "{}", stderr(&lld));
+    for image in [&image, &reference] {
+        let data = pe_section_bytes(image, b".data");
+        assert!(
+            contains_bytes(&data, &0x5a5a_5a5au32.to_le_bytes()),
+            "{}",
+            image.display()
+        );
+    }
+    let ours = link(&mut bald(), &plain, &image);
+    let lld = link(&mut lld_link("entry", &reference), &plain, &reference);
+    assert!(!lld.status.success() && stderr(&lld).contains("duplicate symbol"));
+    assert!(!ours.status.success(), "a plain later definition links");
+    assert!(
+        stderr(&ours).contains("duplicate symbol"),
+        "{}",
+        stderr(&ours)
+    );
+}

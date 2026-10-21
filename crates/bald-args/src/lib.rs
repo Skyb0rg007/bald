@@ -81,7 +81,7 @@ fn parse_with_diagnostics_inner<'arg, I: Iterator<Item = &'arg str>>(
             if let Some(error) = &state.optimization.emulation_error {
                 bail!("{error}");
             }
-            state.finish_options();
+            state.finish_options().map_err(anyhow::Error::msg)?;
             let mut args = finish_parse(diagnostics, state, pe_gnu)?;
             if lld {
                 args.elf.dynamic.lld_binding_defaults();
@@ -301,6 +301,8 @@ fn finalize_state(diagnostics: &Diagnostics, state: &mut ParseState<'_>) -> Resu
         &mut dynamic.defsym_aliases,
         state.common.relocatable,
     )? || ordered_defsyms_only;
+    let sections = state.script.script_sections.as_mut();
+    bald_script_wrap::rename_references(sections, &mut dynamic.defsym_aliases, &dynamic.wrap);
     if let (Some(size), Some(sections)) = (
         state.elf_link.z.common_page_size,
         state.script.script_sections.as_mut(),
@@ -618,6 +620,7 @@ fn build_elf_args(
         defsym_aliases,
         defsym_exprs: _,
         defsym_order: _,
+        defsyms_before_script: _,
         bsymbolic,
         undefined,
         require_defined,

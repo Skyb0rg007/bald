@@ -175,12 +175,13 @@ fn imported_relative_words_publish_a_canonical_address() {
             let out = t.link("exe", &object, &library, &[mode, "--no-dynamic-linker"]);
             if target == "i386" && mode == "-pie" {
                 // A PIE's PLT entry jumps through %ebx: the loader fills
-                // the word instead, a text relocation (GNU ld, lld).
-                assert!(!out.status.success());
-                assert!(String::from_utf8_lossy(&out.stderr).contains("-z notext"));
-                let notext = ["-pie", "--no-dynamic-linker", "-z", "notext"];
-                let out = t.link("exe", &object, &library, &notext);
+                // the word instead, a text relocation. GNU ld writes it
+                // (DT_TEXTREL) unless `-z text` asks for the refusal.
                 assert!(out.status.success(), "{out:?}");
+                let text = ["-pie", "--no-dynamic-linker", "-z", "text"];
+                let refused = t.link("exe", &object, &library, &text);
+                assert!(!refused.status.success());
+                assert!(String::from_utf8_lossy(&refused.stderr).contains("-z notext"));
                 continue;
             }
             assert!(out.status.success(), "{target} {mode}: {out:?}");
@@ -204,7 +205,13 @@ fn protected_relative_addresses_keep_target_policy() {
             &format!(".text\n.globl _start\n_start:\n{}", field(target)),
         );
         for mode in ["--no-pie", "-pie"] {
-            let out = t.link("exe", &object, &library, &[mode, "--no-dynamic-linker"]);
+            // GNU mode lets an i386 PIE's text relocation through by default.
+            let flags: &[&str] = if target == "i386" && mode == "-pie" {
+                &[mode, "--no-dynamic-linker", "-z", "text"]
+            } else {
+                &[mode, "--no-dynamic-linker"]
+            };
+            let out = t.link("exe", &object, &library, flags);
             if matches!(target, "m68k" | "sh4" | "sh4eb") {
                 // These targets follow GNU ld's existing warning policy.
                 assert!(out.status.success(), "{target} {mode}: {out:?}");

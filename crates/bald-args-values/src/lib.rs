@@ -798,7 +798,7 @@ pub fn fnv1a(bytes: &[u8]) -> u64 {
 /// `: supported targets:.* elf`.
 pub const HELP: &str = "bald — a fast ELF linker
 
-Usage: bald [OPTIONS] <objects/archives>...
+USAGE: bald [OPTIONS] <objects/archives>...
 
 OPTIONS:
     -o <file>       Output path (default: a.out)

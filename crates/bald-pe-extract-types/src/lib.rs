@@ -53,6 +53,10 @@ pub struct CachedArchive<'a> {
     pub names: Vec<std::borrow::Cow<'a, str>>,
     /// A `/START-LIB` object: one member, at offset 0, named by its path.
     pub lazy_object: bool,
+    /// The symbol index in first-linker-member order, and whether a sorted
+    /// second linker member orders lld-link's walk by name instead.
+    pub index: Vec<(&'a [u8], u64)>,
+    pub sorted_index: bool,
 }
 
 impl CachedArchive<'_> {
@@ -107,6 +111,8 @@ pub struct ExtractionCache<'a> {
     pub object_slots: Vec<usize>,
     pub bitcode_slots: Vec<usize>,
     pub definers: Vec<Option<(usize, u64)>>,
+    /// Parallel to `definers`: the name's position in its definer's `index`.
+    pub definer_ranks: Vec<u32>,
     pub archives: rustc_hash::FxHashMap<usize, CachedArchive<'a>>,
     pub symbols: SymbolCache<'a>,
     pub objects: rustc_hash::FxHashMap<(usize, u64), ParsedCoff<'a>>,

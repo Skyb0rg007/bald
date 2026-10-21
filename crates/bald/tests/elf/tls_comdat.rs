@@ -265,14 +265,17 @@ void _start(void) {{ exit(px(1) & 0x3f); }}"
 }
 
 fn text_bytes(exe: &Path) -> Vec<u8> {
+    // Not /dev/stdout: objcopy renames a temporary file over its output,
+    // which as root replaces the /dev/stdout symlink.
+    let out = exe.with_extension("text");
     output_ok(
         Command::new("objcopy")
             .args(["-O", "binary", "--only-section=.text"])
             .arg(exe)
-            .arg("/dev/stdout"),
+            .arg(&out),
         "objcopy",
-    )
-    .stdout
+    );
+    std::fs::read(&out).unwrap()
 }
 
 /// An executable's initial-exec access to its own thread-local needs no GOT

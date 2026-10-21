@@ -9006,3 +9006,103 @@ fn relro_end_leaves_its_offset_and_norelro_ignores_it() {
     );
     assert_eq!(sym(&norelro, "after"), start + 8);
 }
+
+/// `--wrap=foo` renames what a `--defsym` alias and a script expression
+/// read, as it renames an undefined reference, in GNU ld and lld alike:
+/// `foo` reads `__wrap_foo` and `__real_foo` reads `foo`. Assigned names
+/// keep their spelling.
+#[test]
+fn wrap_renames_defsym_and_script_reads() {
+    if !x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    t.compile(
+        "w.s",
+        ".text\n.globl _start\n_start: ret\n.globl foo\nfoo: ret\n\
+         .globl __wrap_foo\n__wrap_foo: nop\nret\n",
+        &[],
+    );
+    let assigns = "s1 = foo; s2 = __real_foo; s3 = DEFINED(__real_foo) ? __real_foo : 1;";
+    let input = write_file(&t, "input.ld", assigns);
+    let defsyms = ["--wrap=foo", "--defsym=a1=foo", "--defsym=a2=__real_foo"];
+    for (name, implicit) in [("as-t", false), ("as-input", true)] {
+        let mut args = defsyms.to_vec();
+        if implicit {
+            args.push(input.to_str().unwrap());
+        }
+        let exe = if implicit {
+            t.link_ok(&args)
+        } else {
+            link_ok(&t, name, assigns, &args)
+        };
+        let (foo, wrapper) = (sym(&exe, "foo"), sym(&exe, "__wrap_foo"));
+        assert_ne!(foo, wrapper);
+        for (symbol, want) in [("a1", wrapper), ("a2", foo), ("s1", wrapper), ("s2", foo)] {
+            assert_eq!(sym(&exe, symbol), want, "{name}: {symbol}");
+        }
+        assert_eq!(sym(&exe, "s3"), foo, "{name}: s3");
+    }
+}
+
+/// The later of `-T s.ld` and `--defsym` decides a name both assign, as
+/// GNU ld and lld assign them in command-line order. A script's PROVIDE
+/// never competes with a `--defsym`.
+#[test]
+fn later_of_script_and_defsym_assignment_wins() {
+    if !x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    t.compile("m.s", OBJECT, &[]);
+    let assigns = "marker = 0x1000; PROVIDE(kept = 0x10);";
+    let sections = format!("SECTIONS {{ .text : {{ *(.text) }} }}\n{assigns}");
+    for (kind, script) in [("plain", assigns.to_string()), ("sections", sections)] {
+        let script = write_file(&t, &format!("{kind}.ld"), &script);
+        let script = script.to_str().unwrap();
+        // Each value, and whether it counts from `_start`.
+        for (defsym, relative, value) in [
+            ("marker=0x2000", false, 0x2000),
+            ("marker=_start", true, 0),
+            ("marker=_start+1", true, 1),
+        ] {
+            let after = t.link_ok(&["-T", script, "--defsym", defsym, "--defsym", "kept=7"]);
+            let want = value + if relative { sym(&after, "_start") } else { 0 };
+            assert_eq!(sym(&after, "marker"), want, "{kind}: -T then {defsym}");
+            assert_eq!(sym(&after, "kept"), 7, "{kind}: -T then {defsym}");
+            let before = t.link_ok(&["--defsym", defsym, "--defsym", "kept=7", "-T", script]);
+            assert_eq!(sym(&before, "marker"), 0x1000, "{kind}: {defsym} then -T");
+            assert_eq!(sym(&before, "kept"), 7, "{kind}: {defsym} then -T");
+        }
+        let both = ["--defsym=marker=2", "-T", script, "--defsym=marker=3"];
+        assert_eq!(sym(&t.link_ok(&both), "marker"), 3, "{kind}: both sides");
+    }
+}
+
+/// Without a `.dynamic` in the output, nothing defines `_DYNAMIC`: a
+/// strong reference to it is undefined in a static executable, as in GNU
+/// ld and lld, while a weak one stays zero for glibc's static startup.
+#[test]
+fn dynamic_is_undefined_without_a_dynamic_section() {
+    if !x86_64_host() {
+        return;
+    }
+    let source =
+        |weak: &str| format!("{weak}.text\n.globl _start\n_start: lea _DYNAMIC(%rip), %rax\nret\n");
+    let mut strong = TestDir::new();
+    strong.compile("s.s", &source(""), &[]);
+    let (_, output) = strong.link(&["-static"]);
+    assert!(
+        !output.status.success(),
+        "a strong _DYNAMIC links statically"
+    );
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("_DYNAMIC"), "{stderr}");
+    let pie = strong.link_ok(&["-pie"]);
+    let dynamic = section_table(&pie).into_iter().find(|s| s.0 == ".dynamic");
+    assert_eq!(sym(&pie, "_DYNAMIC"), dynamic.expect(".dynamic").1);
+    let mut weak = TestDir::new();
+    weak.compile("w.s", &source(".weak _DYNAMIC\n"), &[]);
+    let exe = weak.link_ok(&["-static"]);
+    assert_eq!(symbol_value(&exe, "_DYNAMIC").unwrap_or(0), 0);
+}
