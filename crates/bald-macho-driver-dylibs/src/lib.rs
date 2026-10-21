@@ -211,12 +211,10 @@ pub fn parse(request: DylibRequest<'_, '_>) -> Result<ParsedDylibs> {
                 .map(|name| (name, None))
                 .collect();
             let mut seen: FxHashSet<String> = Default::default();
-            let mut budget = 64usize;
             while let Some((install_name, owner)) = queue.pop() {
-                if budget == 0 || !seen.insert(install_name.clone()) {
+                if !seen.insert(install_name.clone()) {
                     continue;
                 }
-                budget -= 1;
                 let replacement = overrides
                     .iter()
                     .rev()
@@ -429,6 +427,32 @@ fn keep_imported_exports(
     }
 }
 
+/// Own strong exports outrank weak copies reexported by this library.
+pub fn strong_own_exports(dylib: &MachoDylib, candidates: &[Vec<u8>]) -> FxHashSet<Vec<u8>> {
+    if candidates.is_empty() {
+        return FxHashSet::default();
+    }
+    let own = dylib
+        .inlined
+        .first()
+        .map_or(dylib.own_exports, |lib| lib.exports.start)
+        .min(dylib.exports.len());
+    let weak_end = dylib
+        .inlined
+        .first()
+        .map_or(dylib.weak_exports.len(), |lib| lib.weak_exports.start);
+    let weak: FxHashSet<&[u8]> = dylib.weak_exports[..weak_end]
+        .iter()
+        .map(Vec::as_slice)
+        .collect();
+    let candidates: FxHashSet<&[u8]> = candidates.iter().map(Vec::as_slice).collect();
+    dylib.exports[..own]
+        .iter()
+        .filter(|name| candidates.contains(name.as_slice()) && !weak.contains(name.as_slice()))
+        .cloned()
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -484,30 +508,4 @@ mod tests {
         assert!(dylibs[1].exports.is_empty());
         assert_eq!(dylibs[2].exports, [b"_d".to_vec()]);
     }
-}
-
-/// Own strong exports outrank weak copies reexported by this library.
-pub fn strong_own_exports(dylib: &MachoDylib, candidates: &[Vec<u8>]) -> FxHashSet<Vec<u8>> {
-    if candidates.is_empty() {
-        return FxHashSet::default();
-    }
-    let own = dylib
-        .inlined
-        .first()
-        .map_or(dylib.own_exports, |lib| lib.exports.start)
-        .min(dylib.exports.len());
-    let weak_end = dylib
-        .inlined
-        .first()
-        .map_or(dylib.weak_exports.len(), |lib| lib.weak_exports.start);
-    let weak: FxHashSet<&[u8]> = dylib.weak_exports[..weak_end]
-        .iter()
-        .map(Vec::as_slice)
-        .collect();
-    let candidates: FxHashSet<&[u8]> = candidates.iter().map(Vec::as_slice).collect();
-    dylib.exports[..own]
-        .iter()
-        .filter(|name| candidates.contains(name.as_slice()) && !weak.contains(name.as_slice()))
-        .cloned()
-        .collect()
 }
