@@ -240,7 +240,7 @@ mod tests {
         assert_eq!(read_sleb(&encoded, &mut cursor).unwrap(), 3);
         assert_eq!(read_sleb(&encoded, &mut cursor).unwrap(), 8);
         let (mut address, mut addend) = (0u64, 0i64);
-        for record in raw.chunks_exact(24) {
+        for record in raw.as_chunks::<24>().0 {
             address = address.wrapping_add(read_sleb(&encoded, &mut cursor).unwrap() as u64);
             assert_eq!(address, word(record, 0, 8));
             assert_eq!(
