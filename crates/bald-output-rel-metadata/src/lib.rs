@@ -1,4 +1,19 @@
 //! Notes and attributes in partial links, including script-selected payloads.
+/// How a relocatable link writes symbols, as GNU ld's `-z` options ask.
+#[derive(Clone, Copy, Default)]
+pub struct SymbolOptions {
+    /// `-z common`: common symbols are STT_COMMON rather than STT_OBJECT.
+    pub common_type: bool,
+    /// `-z unique-symbol`: each local's name gets a `.N` suffix counting
+    /// the locals of that name, so no two share one (kernel livepatch).
+    pub unique_locals: bool,
+    pub discard_locals: bool,
+    pub discard_temps: bool,
+    /// `--force-group-allocation` (`FORCE_GROUP_ALLOCATION`): the surviving
+    /// group members are ordinary sections, and no group is written.
+    pub force_group_allocation: bool,
+}
+
 use anyhow::{Context, Result};
 use bald_elf_types::{
     Arch, NT_ANDROID_TYPE_MEMTAG, NT_FDO_PACKAGING_METADATA, NT_GNU_BUILD_ID,
@@ -323,4 +338,76 @@ pub fn dead_signature(
             && header.sh_info as usize == symbol
             && !groups.iter().any(|live| live.index() == section)
     })
+}
+
+/// Locals named by surviving relocations must remain in a partial symbol table.
+pub fn referenced_locals(
+    object: &bald_input_types::ObjectFile<'_>,
+    placements: &[bald_layout_placement::Placement],
+) -> Result<Vec<u64>> {
+    let mut bits = vec![0u64; object.first_global.div_ceil(64)];
+    for (section, placement) in placements.iter().enumerate() {
+        if placement.out_sec == bald_layout_placement::DROPPED {
+            continue;
+        }
+        for relocation in object.relas_for(section)? {
+            let symbol = relocation.sym() as usize;
+            if symbol < object.first_global {
+                bits[symbol / 64] |= 1u64 << (symbol % 64);
+            }
+        }
+    }
+    Ok(bits)
+}
+
+/// A real ELF section index or a literal SHN_* reserved value.
+#[derive(Clone, Copy)]
+pub enum SymbolSection {
+    Real(u32),
+    Reserved(u16),
+}
+
+pub fn common_symbol(
+    g: &bald_resolve_types::Global<'_>,
+    bin: &Bin<'_>,
+    shndx: &[u32],
+    offset: Option<u64>,
+    tls_bytes: u64,
+    common_type: bool,
+) -> Result<(u8, u8, SymbolSection, u64, u64)> {
+    let bald_resolve_types::Definition::Common { size, align } = g.def else {
+        anyhow::bail!("expected common symbol");
+    };
+    let tls = g.tls & bald_resolve_types::TLS_COMMON != 0;
+    let section = if tls {
+        bin.tls_common_sec
+    } else {
+        bin.common_sec
+    };
+    let ty = if tls {
+        bald_elf_types::STT_TLS
+    } else if section.is_none() && common_type {
+        bald_elf_types::STT_COMMON
+    } else {
+        bald_elf_types::STT_OBJECT
+    };
+    let (index, value) = match section {
+        Some(section) => (
+            SymbolSection::Real(shndx[section.index()]),
+            offset.context("allocated common symbol has no output offset")?
+                + if tls {
+                    bin.outsecs.secs[section.index()].size - tls_bytes
+                } else {
+                    0
+                },
+        ),
+        None => (SymbolSection::Reserved(bald_elf_types::SHN_COMMON), align),
+    };
+    Ok((
+        (bald_elf_types::STB_GLOBAL << 4) | ty,
+        g.visibility(),
+        index,
+        value,
+        size,
+    ))
 }

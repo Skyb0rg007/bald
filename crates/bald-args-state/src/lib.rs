@@ -386,10 +386,12 @@ pub struct ElfDynamicState {
 
 pub struct DiagnosticsState {
     pub warn_execstack: bool,
+    pub warn_execstack_explicit: bool,
     pub error_execstack: bool,
     pub warn_textrel: bool,
     pub warn_common: bool,
     pub warn_rwx_segments: bool,
+    pub warn_rwx_explicit: bool,
     pub error_rwx_segments: bool,
     pub print_archive_stats: Option<PathBuf>,
     pub why_extract: Option<PathBuf>,
@@ -464,6 +466,7 @@ pub struct OptimizationState {
     pub arm_be8: Option<bool>,
     /// The byte order the `-m` emulation names.
     pub emulation_big_endian: Option<bool>,
+    pub emulation_error: Option<String>,
     pub remap_inputs: Vec<(String, String)>,
     pub android_relr_tags: bool,
     pub memtag_mode: Option<MemtagMode>,
@@ -546,7 +549,7 @@ impl Default for ElfLayoutState {
             ignore_data_address_equality: false,
             spare_program_headers: 0,
             rosegment: true,
-            eh_frame_hdr: true,
+            eh_frame_hdr: false,
             eh_frame_hdr_explicit: false,
             hash_style: HashStyle::Both,
             compress_debug: DebugCompress::None,
@@ -627,10 +630,12 @@ impl Default for DiagnosticsState {
     fn default() -> Self {
         Self {
             warn_execstack: true,
+            warn_execstack_explicit: false,
             error_execstack: false,
             warn_textrel: false,
             warn_common: false,
             warn_rwx_segments: true,
+            warn_rwx_explicit: false,
             error_rwx_segments: false,
             print_archive_stats: None,
             why_extract: None,
@@ -671,6 +676,7 @@ impl Default for OptimizationState {
             big_endian: None,
             arm_be8: None,
             emulation_big_endian: None,
+            emulation_error: None,
             remap_inputs: Vec::new(),
             android_relr_tags: false,
             memtag_mode: None,

@@ -1,7 +1,4 @@
 use anyhow::{Context, Result};
-use bald_script_expr::eval::SymbolSection;
-use rustc_hash::{FxHashMap, FxHashSet};
-
 use bald_elf_abi::Sym;
 use bald_elf_types::{
     Arch, SHF_ALLOC, SHF_TLS, SHN_ABS, SHN_LORESERVE, SHN_UNDEF, STB_GLOBAL, STB_LOCAL, STB_WEAK,
@@ -14,8 +11,9 @@ use bald_layout_assign_symbols::{PrefetchStage, section_sym_value};
 use bald_layout_placement::{DROPPED, Deletions, EH_FRAME_SEC, MERGE_SEC, symbol_section};
 use bald_layout_types::{CopyRelocation, GotTarget};
 use bald_parallel_write::prefetch_read;
-use bald_resolve_types::{Definition, Global, Resolution};
-
+use bald_resolve_types::{Definition, Global, Resolution, StrongReference};
+use bald_script_expr::eval::SymbolSection;
+use rustc_hash::{FxHashMap, FxHashSet};
 /// Where a label inside an input .eh_frame landed in the rebuilt .eh_frame:
 /// the byte within its surviving record, else the first record at or after
 /// `offset`, including in subsequent input sections (records are laid out
@@ -57,23 +55,19 @@ pub fn eh_frame_label(
         .map_or(eh.size.saturating_sub(4), |f| f.out_off);
     Some(layout.sections.outsecs[eh_sec.index()].addr + eh.base + out_off)
 }
-
 #[derive(Clone, Copy)]
 pub struct GlobalOut<'link> {
     pub symbol: Sym,
     pub name: &'link [u8],
     pub origin: Option<InputSymbolId>,
 }
-
 const _: [(); std::mem::size_of::<(Sym, &'static [u8], Option<InputSymbolId>)>()] =
     [(); std::mem::size_of::<GlobalOut<'static>>()];
-
 #[derive(Clone, Copy)]
 pub struct FastGlobalOut<'link> {
     pub symbol: Sym,
     pub name: &'link [u8],
 }
-
 const _: [(); std::mem::size_of::<(Sym, &'static [u8])>()] =
     [(); std::mem::size_of::<FastGlobalOut<'static>>()];
 
@@ -93,6 +87,8 @@ pub struct GlobalResolveContext<'a, 'link> {
     absolute_syms: FxHashSet<Vec<u8>>,
     rejected: &'a rustc_hash::FxHashMap<GlobalId, bald_resolve_types::RejectedSymbol>,
     shared: bool,
+    lld: bool,
+    gnu_arrays: bool,
     relocation_needed: &'a [bool],
     linker_aliases: &'a [(&'a [u8], &'a [u8])],
     /// Each linker alias's ordinary target with its value and
@@ -104,6 +100,7 @@ pub struct GlobalResolveContext<'a, 'link> {
 pub struct GlobalResolvePolicy<'a> {
     pub rejected: &'a rustc_hash::FxHashMap<GlobalId, bald_resolve_types::RejectedSymbol>,
     pub shared: bool,
+    pub lld: bool,
     pub relocation_needed: &'a [bool],
     pub script: Option<&'a bald_script_sections::Sections>,
     pub gnu_unique: bool,
@@ -155,6 +152,8 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
         Self {
             rejected: policy.rejected,
             shared: policy.shared,
+            lld: policy.lld,
+            gnu_arrays: !policy.lld && policy.script.is_none(),
             relocation_needed: policy.relocation_needed,
             linker_aliases: policy.linker_aliases,
             alias_targets: FxHashMap::default(),
@@ -196,6 +195,7 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                 visibility: global.visibility,
                 tls: global.tls,
                 lost_weak_copy: global.lost_weak_copy,
+                lost_copy: global.lost_copy,
                 version_alias: global.version_alias,
                 variant_cc: global.variant_cc,
             };
@@ -312,6 +312,23 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
     fn init_array_bounds(&self, name: &[u8]) -> (u64, u64) {
         match self.symbols.by_name.get(name) {
             Some(_) => self.array_bounds(name),
+            None if self.gnu_arrays => {
+                let rank = bald_layout_script_order::rank::section_rank(
+                    name,
+                    SHF_ALLOC | bald_elf_types::SHF_WRITE,
+                    bald_elf_types::SHT_PROGBITS,
+                );
+                let value = self
+                    .layout
+                    .sections
+                    .outsecs
+                    .iter()
+                    .filter(|s| s.flags & SHF_ALLOC != 0 && s.rank >= rank)
+                    .map(|s| s.addr)
+                    .min()
+                    .unwrap_or(self.prep.image_end);
+                (value, value)
+            }
             None => (self.layout.image.base, self.layout.image.base),
         }
     }
@@ -336,6 +353,12 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
     /// The layout the values are assigned in.
     pub fn layout(&self) -> &'a PreparedLayout<'link> {
         self.layout
+    }
+
+    fn unused_discarded_copy(&self, index: usize, global: &Global<'_>) -> bool {
+        global.lost_copy
+            && global.strong_ref != Some(StrongReference::Forced)
+            && self.relocation_needed.get(index).copied() != Some(true)
     }
 
     pub fn section_of_value(&self, value: u64) -> Option<u32> {
@@ -551,11 +574,30 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
             }
             Definition::Common { size, .. } => self.prep.emit_symtab.then_some(GlobalOut {
                 symbol: Sym {
-                    st_name: self.prep.common_shndx.1,
-                    st_info: (STB_GLOBAL << 4) | STT_OBJECT,
+                    st_name: if global.tls & bald_resolve_types::TLS_COMMON != 0 {
+                        self.prep.tls_common_shndx.1
+                    } else {
+                        self.prep.common_shndx.1
+                    },
+                    st_info: (STB_GLOBAL << 4)
+                        | if global.tls & bald_resolve_types::TLS_COMMON != 0 {
+                            STT_TLS
+                        } else {
+                            STT_OBJECT
+                        },
                     st_other: global.visibility() | (u8::from(global.variant_cc) << 7),
-                    st_shndx: self.prep.common_shndx.0,
-                    st_value: global.value.resolved_value(),
+                    st_shndx: if global.tls & bald_resolve_types::TLS_COMMON != 0 {
+                        self.prep.tls_common_shndx.0
+                    } else {
+                        self.prep.common_shndx.0
+                    },
+                    st_value: global.value.resolved_value().wrapping_sub(
+                        if global.tls & bald_resolve_types::TLS_COMMON != 0 {
+                            self.prep.tls_vaddr
+                        } else {
+                            0
+                        },
+                    ),
                     st_size: size,
                 },
                 name: global.name,
@@ -583,6 +625,9 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
             }
             Definition::WeakUndef => {
                 global.value = SymbolValue::ZERO;
+                if self.unused_discarded_copy(global_index, global) {
+                    return Ok(None);
+                }
                 // Listed undefined, as lld and Mold list it: local when
                 // hidden (`is_local_record`).
                 self.prep.emit_symtab.then_some(GlobalOut {
@@ -619,8 +664,12 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                 sym_type,
                 size,
                 weak,
-                ..
+                source,
             } => {
+                if source.dso().is_none() && self.unused_discarded_copy(global_index, global) {
+                    global.value = SymbolValue::ZERO;
+                    return Ok(None);
+                }
                 // Canonical PLT entry for functions, .bss copy for data with
                 // direct references, 0 (GLOB_DAT slot) otherwise.
                 global.value = SymbolValue::ZERO;
@@ -718,7 +767,17 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                 let original = self
                     .rejected
                     .get(&GlobalId::from_usize_unchecked(global_index));
-                let (shndx, index) = if stub.is_some() {
+                let (shndx, index) = if global.name == b"__ehdr_start" && !self.lld {
+                    self.layout
+                        .sections
+                        .order
+                        .iter()
+                        .find(|s| self.layout.sections.outsecs[s.index()].flags & SHF_ALLOC != 0)
+                        .map(|s| {
+                            symbol_section(self.prep.sec_shndx.get(s.index()).copied().unwrap_or(0))
+                        })
+                        .unwrap_or((SHN_ABS, 0))
+                } else if stub.is_some() {
                     self.section_of_value(value)
                         .map_or((SHN_ABS, 0), symbol_section)
                 } else {
@@ -736,14 +795,29 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                 (self.prep.emit_symtab && emit).then(|| GlobalOut {
                     symbol: Sym {
                         st_name: index,
-                        st_info: (original.map_or(STB_GLOBAL, |o| {
-                            bald_script_rejected::binding(
-                                o,
-                                self.files,
-                                global.strong_reference().is_some() || shndx != SHN_UNDEF,
-                            )
-                        }) << 4)
-                            | if self.alias_targets.is_empty() {
+                        st_info: (original.map_or(
+                            if !self.lld
+                                && (global.name == b"__ehdr_start"
+                                    || global.name.starts_with(b"__preinit_array_")
+                                    || global.name.starts_with(b"__init_array_")
+                                    || global.name.starts_with(b"__fini_array_"))
+                                && !self.symbols.script_syms.contains_key(global.name)
+                            {
+                                STB_LOCAL
+                            } else {
+                                STB_GLOBAL
+                            },
+                            |o| {
+                                bald_script_rejected::binding(
+                                    o,
+                                    self.files,
+                                    global.strong_reference().is_some() || shndx != SHN_UNDEF,
+                                )
+                            },
+                        ) << 4)
+                            | if global.name == b"_TLS_MODULE_BASE_" {
+                                STT_TLS
+                            } else if self.alias_targets.is_empty() {
                                 STT_NOTYPE
                             } else {
                                 self.alias_type(global.name)
@@ -757,7 +831,11 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                         // its value falls in. It is absolute only when
                         // nothing contains it or the script says so.
                         st_shndx: shndx,
-                        st_value: value,
+                        st_value: value.wrapping_sub(if global.name == b"_TLS_MODULE_BASE_" {
+                            self.prep.tls_vaddr
+                        } else {
+                            0
+                        }),
                         st_size: 0,
                     },
                     name: global.name,

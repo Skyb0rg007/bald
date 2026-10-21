@@ -503,6 +503,7 @@ pub fn prepare<'link>(
         many_merge_frags,
         common_offsets,
         common_sec,
+        tls_common_sec,
         link_order_targets,
         mut script_plans,
         script_aux,
@@ -771,7 +772,6 @@ pub fn prepare<'link>(
         opts.spare_program_headers + ordered.as_ref().map_or(0, |o| o.unused_phdrs)
     };
     validate_elf_program_header_count(phnum)?;
-
     // --- Assign addresses. The ELF and program headers live at the start of
     // the first segment so the kernel maps them along with the first page.
     let headers_size = match &script_plan {
@@ -976,6 +976,7 @@ pub fn prepare<'link>(
             by_name,
             common_offsets,
             common_sec,
+            tls_common_sec,
             block_bases,
             vaddr,
             script_syms,

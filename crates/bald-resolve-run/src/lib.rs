@@ -6,6 +6,8 @@ use bald_input_name::NameHashKeys;
 use bald_input_storage::LinkStorage;
 use bald_input_types::{DsoId, FileId, FileRef, GlobalId, SymbolValue};
 use bald_parallel_write::UninitVec;
+use bald_resolve_shard_state::{JustSymbols, MergedResolution, ShardOut, UndefinedClassification};
+use bald_resolve_shards::ResolveMid;
 use bald_resolve_types::section_names;
 use bald_resolve_types::{
     Definition, DynamicSource, Global, NSHARDS, PositionalHistory, RANK_STRONG, RANK_UNDEF,
@@ -15,10 +17,6 @@ use bald_resolve_types::{
 };
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
-
-use bald_resolve_shard_state::{JustSymbols, MergedResolution, ShardOut, UndefinedClassification};
-use bald_resolve_shards::ResolveMid;
-
 /// Inputs consumed by the merge-and-classify tail of symbol resolution.
 #[derive(Clone, Copy)]
 pub struct ResolveInputs<'a, 'link> {
@@ -53,9 +51,9 @@ pub struct ResolveInputs<'a, 'link> {
     /// standard bounds (`STANDARD_LINKER_SYMBOLS`).
     pub standard_symbols: bool,
 }
-
 #[derive(Clone, Copy)]
 struct ExplicitDefinitionInputs<'a, 'link> {
+    dsos: &'a [bald_dynamic::SharedObject<'link>],
     storage: &'link LinkStorage,
     defsyms: &'a [(String, u64)],
     just_symbols: JustSymbols<'a>,
@@ -64,7 +62,6 @@ struct ExplicitDefinitionInputs<'a, 'link> {
     script_reads: &'a ScriptReads<'a>,
     undefined: &'a [String],
 }
-
 /// The names a linker script's expressions read. A read is a reference as
 /// much as an object's relocation is: it takes up a `PROVIDE` of the name,
 /// as ld's symbol table sees it.
@@ -77,7 +74,6 @@ pub struct ScriptReads<'a> {
     /// `PROVIDE` is itself taken up.
     pub provides: Vec<(&'a str, Vec<&'a str>)>,
 }
-
 #[derive(Clone, Copy)]
 struct UndefinedBindingInputs<'a, 'link> {
     files: &'a [FileRef<'link>],
@@ -89,7 +85,6 @@ struct UndefinedBindingInputs<'a, 'link> {
     symbols: bald_args_elf::SymbolPolicy,
     phys_start_stop: bool,
 }
-
 #[derive(Clone, Copy)]
 pub struct UndefinedDiagnosticInputs<'a, 'link> {
     pub script: Option<&'a bald_script_sections::Sections>,
@@ -107,7 +102,6 @@ pub struct UndefinedDiagnosticInputs<'a, 'link> {
     /// ld.lld's personality: a symbol named only by R_*_NONE is no reference.
     pub ld_lld: bool,
 }
-
 /// Concatenate the shard-local tables and rebase every encoded global index.
 fn merge_mid<'link>(mid: ResolveMid<'link>, spare: usize) -> Result<MergedResolution<'link>> {
     let ResolveMid {
@@ -208,7 +202,6 @@ fn merge_mid<'link>(mid: ResolveMid<'link>, spare: usize) -> Result<MergedResolu
         tls_candidates,
     })
 }
-
 /// Install definitions supplied outside object symbol tables before ordinary
 /// undefined-name classification.
 fn inject_explicit_definitions<'link>(
@@ -244,6 +237,19 @@ fn inject_explicit_definitions<'link>(
         let mut taken = FxHashSet::default();
         for &(name, provide, _hidden) in inputs.script_symbols {
             if provide {
+                if lookup_gidx(shards, name_hash_keys, name.as_bytes()).is_none()
+                    && inputs
+                        .dsos
+                        .iter()
+                        .any(|d| d.strong_undefs.iter().any(|(n, _)| *n == name.as_bytes()))
+                {
+                    intern_extra(
+                        shards,
+                        globals,
+                        name_hash_keys,
+                        arena.aligned_copy(name.as_bytes()),
+                    );
+                }
                 let Some(index) = lookup_gidx(shards, name_hash_keys, name.as_bytes()) else {
                     continue;
                 };
@@ -331,7 +337,6 @@ fn inject_explicit_definitions<'link>(
     });
     originals
 }
-
 /// The distinct output names of every allocated input section, which is
 /// what mold's `--start-stop` spells markers for. Only that option pays.
 fn alloc_output_names<'link>(files: &[FileRef<'link>]) -> Vec<&'link [u8]> {
@@ -360,7 +365,6 @@ fn alloc_output_names<'link>(files: &[FileRef<'link>]) -> Vec<&'link [u8]> {
     names.sort_unstable();
     names
 }
-
 /// Bind names left undefined after object resolution to DSOs, synthetic
 /// linker definitions, deferred TLS, or the diagnostics pass.
 fn classify_undefined<'link>(
@@ -525,7 +529,6 @@ fn classify_undefined<'link>(
         tls_candidates,
     }
 }
-
 /// Confirm unresolved candidates are actually relocation-referenced, then
 /// apply the requested ignore/warn/report/fail policy.
 fn diagnose_undefined<'link>(
@@ -725,7 +728,6 @@ fn diagnose_undefined<'link>(
         eprintln!("bald: error: {text} (--noinhibit-exec: writing the output anyway)");
     }
 }
-
 /// Merge shards, rebase file indices, install explicit definitions and classify imports.
 pub fn resolve_finish<'link>(
     diagnostics: &bald_args_diagnostics::Diagnostics,
@@ -798,6 +800,7 @@ pub fn resolve_finish<'link>(
         &mut globals,
         name_hash_keys,
         ExplicitDefinitionInputs {
+            dsos,
             storage,
             defsyms,
             just_symbols,
@@ -841,7 +844,6 @@ pub fn resolve_finish<'link>(
         }
     }
     undefined.extend((merged_len..globals.len()).map(GlobalId::from_usize_unchecked));
-
     // `-r` preserves spellings for the final link, as GNU ld does.
     if may_version && !relocatable {
         bald_resolve_symver::fold_versions(

@@ -359,6 +359,8 @@ impl<'a> ExprParser for Parser<'a> {
             Some(BinOp::Shr)
         } else if self.eat("&=") {
             Some(BinOp::And)
+        } else if self.eat("^=") {
+            Some(BinOp::Xor)
         } else if self.eat("|=") {
             Some(BinOp::Or)
         } else if self.eat("=") {

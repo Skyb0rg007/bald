@@ -48,7 +48,7 @@ pub fn diagnose_tls_mismatches(
                         }))
             }
             Definition::Dynamic { sym_type, .. } => sym_type == STT_TLS,
-            Definition::Common { .. } => false,
+            Definition::Common { .. } => global.tls & bald_resolve_types::TLS_COMMON != 0,
             _ => continue,
         };
         if tls_mismatch(global.tls, definition_is_tls) {

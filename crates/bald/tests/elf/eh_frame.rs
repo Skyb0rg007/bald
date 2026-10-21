@@ -147,7 +147,7 @@ fn fdes_whose_function_a_relocatable_link_discarded_are_dropped() {
     );
     // As `-r` leaves it: the second FDE's pc_begin relocation is NONE.
     edit_relocations(&object, ".rela.eh_frame", |records| records[1][8..].fill(0));
-    let exe = t.link_ok(&[]);
+    let exe = t.link_ok(&["--eh-frame-hdr"]);
     assert_eq!(search_table(&exe).len(), 1);
     assert_eq!(readelf_stdout(&["-wf"], &exe).matches(" FDE ").count(), 1);
 }
@@ -169,16 +169,16 @@ fn empty_fdes_stay_out_of_the_search_table() {
          \t.cfi_endproc\n",
         &[],
     );
-    let exe = t.link_ok(&[]);
+    let exe = t.link_ok(&["--eh-frame-hdr"]);
     let table = search_table(&exe);
     assert_eq!(table.len(), 1, "{table:?}");
     assert_eq!(run(&exe).status.code(), Some(0));
 }
 
-/// Records after a zero terminator inside an input `.eh_frame` are not
-/// read; ld says so, and so does bald.
+/// GNU ld ignores records after an input `.eh_frame` zero terminator
+/// without warning; only the terminator survives here.
 #[test]
-fn records_after_a_terminator_are_reported() {
+fn records_after_a_terminator_are_ignored_silently() {
     if !x86_64_host() {
         return;
     }
@@ -190,13 +190,16 @@ fn records_after_a_terminator_are_reported() {
          \t.cfi_endproc\n",
         &[],
     );
-    let (_, out) = t.link(&[]);
+    let (exe, out) = t.link(&[]);
     assert_success(&out);
-    let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(
-        stderr.contains("term.o: .eh_frame: ignoring the records after the zero terminator"),
-        "{stderr}"
+        out.stderr.is_empty(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
     );
+    assert_eq!(section(&exe, ".eh_frame").1, 4);
+    assert_eq!(readelf_stdout(&["-wf"], &exe).matches(" FDE ").count(), 0);
+    assert_eq!(run(&exe).status.code(), Some(0));
 }
 
 /// GNU ld's own default script with its `.eh_frame` description replaced.

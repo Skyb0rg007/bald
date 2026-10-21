@@ -288,12 +288,31 @@ pub fn write_symbols<'link>(
                 }
                 (info, shndx, size, value)
             }
-            Definition::Common { size, .. } => (
-                (STB_GLOBAL << 4) | STT_OBJECT,
-                common_shndx,
-                size,
-                g.value.resolved_value(),
-            ),
+            Definition::Common { size, .. } => {
+                let tls = g.tls & bald_resolve_types::TLS_COMMON != 0;
+                let section = if tls {
+                    layout
+                        .outsecs
+                        .iter()
+                        .position(|s| {
+                            s.flags & bald_elf_types::SHF_TLS != 0
+                                && g.value.resolved_value() >= s.addr
+                                && g.value.resolved_value() < s.addr + s.size
+                        })
+                        .map(|i| sec_shndx[i])
+                        .unwrap_or(0)
+                } else {
+                    common_shndx
+                };
+                (
+                    (STB_GLOBAL << 4) | if tls { STT_TLS } else { STT_OBJECT },
+                    section,
+                    size,
+                    g.value
+                        .resolved_value()
+                        .wrapping_sub(if tls { layout.tls_vaddr } else { 0 }),
+                )
+            }
             Definition::LinkerDefined => (
                 (resolution
                     .rejected_symbols

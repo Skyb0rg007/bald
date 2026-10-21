@@ -172,9 +172,8 @@ fn next_boundary(data: &[u8], at: usize, entsize: u64, strings: bool) -> usize {
         return data.len();
     }
     if strings {
-        // A string starts after a NUL; `is_mergeable` admits only
-        // single-byte characters, the last string terminated.
-        memchr::memchr(0, &data[at - 1..]).map_or(data.len(), |n| at + n)
+        let unit = entsize as usize;
+        string_end(data, (at - 1) / unit * unit, unit)
     } else {
         let entsize = entsize as usize;
         at.div_ceil(entsize) * entsize
@@ -194,7 +193,7 @@ fn hash_segment(segment: &mut Segment<'_>, entsize: u64, strings: bool) -> Vec<V
     let mut at = segment.start;
     while at < segment.end {
         let len = if strings {
-            memchr::memchr(0, &data[at..]).map_or(data.len() - at, |n| n + 1)
+            string_end(data, at, entsize as usize) - at
         } else {
             entsize as usize
         };
@@ -210,4 +209,16 @@ fn hash_segment(segment: &mut Segment<'_>, entsize: u64, strings: bool) -> Vec<V
     segment.copies = copies;
     segment.hashes = hashes;
     by_shard
+}
+
+/// A NUL is one whole character; ordinary byte strings keep memchr's path.
+#[inline]
+fn string_end(data: &[u8], at: usize, unit: usize) -> usize {
+    if unit == 1 {
+        return memchr::memchr(0, &data[at..]).map_or(data.len(), |n| at + n + 1);
+    }
+    data[at..]
+        .chunks_exact(unit)
+        .position(|c| c.iter().all(|&b| b == 0))
+        .map_or(data.len(), |n| at + (n + 1) * unit)
 }

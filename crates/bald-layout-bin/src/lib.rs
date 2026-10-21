@@ -5,7 +5,6 @@
 use bald_layout_bin_ordering as ordering;
 pub mod hosted;
 pub mod rebin;
-
 use anyhow::Result;
 use bald_arithmetic::align_up_pow2 as align_up;
 use bald_elf_types::{SHF_ALLOC, SHF_WRITE, SHT_NOBITS, SHT_NOTE, SHT_RISCV_ATTRIBUTES};
@@ -306,6 +305,8 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
             .iter()
             .any(|g| matches!(g.def, Definition::Common { .. }));
     let mut common_sec = None;
+    let mut tls_commons = Vec::new();
+    let mut tls_common_sec = None;
     if !resolution.has_common {
         // An absent COMMON input cannot introduce SUBALIGN padding.
         // Keep item indices stable for the profile/shuffle ordering ranges.
@@ -355,6 +356,12 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
             .iter()
             .enumerate()
             .filter_map(|(gidx, g)| match g.def {
+                Definition::Common { size, align }
+                    if g.tls & bald_resolve_types::TLS_COMMON != 0 =>
+                {
+                    tls_commons.push((GlobalId::from_usize_unchecked(gidx), size, align));
+                    None
+                }
                 Definition::Common { size, align } => {
                     Some((GlobalId::from_usize_unchecked(gidx), size, align))
                 }
@@ -400,6 +407,40 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
                 common_offsets.push((gidx, osec.size));
                 osec.size += size;
             }
+        }
+    }
+    if !tls_commons.is_empty() {
+        let flags = SHF_ALLOC | SHF_WRITE | bald_elf_types::SHF_TLS;
+        let place = opts
+            .script
+            .and_then(|sc| sc.place(sc.linker_file(), b".tcommon", flags));
+        let (name, command) = match place {
+            Some(bald_script_sections::Place::Into { name, rank, .. }) => (
+                name,
+                bald_layout_script_types::ScriptBindings::new(opts.script).command(rank),
+            ),
+            _ => (b".tbss".as_slice(), None),
+        };
+        let sec = match command {
+            Some(c) => outsecs.get_script_sec(name, flags, SHT_NOBITS, c),
+            None => outsecs.get_sec(name, flags, SHT_NOBITS),
+        };
+        tls_common_sec = Some(sec);
+        let (mut bytes, mut alignment) = (0, 1);
+        for (id, size, align) in tls_commons {
+            alignment = alignment.max(align);
+            bytes = align_up(bytes, align);
+            common_offsets.push((id, bytes));
+            bytes += size;
+        }
+        let osec = &mut outsecs.secs[sec.index()];
+        osec.flags |= flags;
+        osec.align = osec.align.max(alignment);
+        osec.size = align_up(osec.size, alignment) + bytes;
+        if let Some(plan) = script_plans.iter_mut().find(|p| p.out_sec == sec) {
+            plan.items
+                .push(ScriptItem::Align(plan.subalign.unwrap_or(alignment)));
+            plan.items.push(ScriptItem::Advance(bytes));
         }
     }
     // Before the linker's own notes take their sizes.
@@ -566,7 +607,6 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
         riscv_attributes,
         sframe,
     };
-
     bald_layout_bin_names::mark_metadata_storage(&metadata, &mut script_plans, &mut outsecs.secs);
     if script_plans
         .iter()
@@ -579,7 +619,6 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
             &mut outsecs.secs,
         )?;
     }
-
     // Merge script inputs in place, then provisionally replay at offset zero.
     let pending = script_merge::plan(
         storage,
@@ -619,11 +658,9 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
         &mut merge_inputs,
         &mut merge_writes,
     )?;
-
     if metadata.gnu_property.is_none() && !property_inputs.is_empty() {
         bald_layout_bin_names::clear_absent_property_storage(&script_plans, &mut outsecs.secs);
     }
-
     Ok(Bin {
         outsecs,
         placements,
@@ -634,6 +671,7 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
         many_merge_frags,
         common_offsets,
         common_sec,
+        tls_common_sec,
         link_order_targets,
         script_merge,
         script_aux: replayed.dots.into(),
@@ -646,11 +684,9 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
         hosted,
     })
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
     #[test]
     fn output_name_dispatch_preserves_prefix_rules() {
         let cases: &[(&[u8], &[u8])] = &[
@@ -678,7 +714,6 @@ mod tests {
         for &(input, expected) in cases {
             assert_eq!(output_name(input), expected, "{input:?}");
         }
-
         assert_eq!(
             output_name_from("ordinary.o", b".ctors.101"),
             b".init_array"

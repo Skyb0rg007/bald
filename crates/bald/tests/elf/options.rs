@@ -235,6 +235,9 @@ fn executable_stack_and_rwx_segments_are_reported() {
     let sc = script.to_str().unwrap().to_string();
     let (_, out) = t2.link(&["-T", &sc]);
     let stderr = assert_success(&out);
+    assert!(!stderr.contains("RWX permissions"), "{stderr}");
+    let (_, out) = t2.link(&["-T", &sc, "--warn-rwx-segments"]);
+    let stderr = assert_success(&out);
     assert!(stderr.contains("RWX permissions"), "{stderr}");
     let (_, out) = t2.link(&["-T", &sc, "-w"]);
     assert!(
@@ -1181,10 +1184,10 @@ fn orphan_handling_discard_drops_what_the_script_did_not_name() {
         );
     }
 
-    // Without a SECTIONS script there are no orphans, and bald says so.
+    // Without a SECTIONS script there are no orphans to report.
     let (_, out) = t.link(&["-e", "_start", "--orphan-handling=discard"]);
     let stderr = assert_success(&out);
-    assert!(stderr.contains("nothing to act on"), "{stderr}");
+    assert!(!stderr.contains("nothing to act on"), "{stderr}");
 }
 
 /// `--reverse-sections` and `--shuffle-sections[=SEED]` reorder input

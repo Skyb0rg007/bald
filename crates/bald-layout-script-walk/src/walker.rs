@@ -89,6 +89,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                 next_section: None,
                 made: inputs.layout.always_made,
                 listed: FxHashMap::default(),
+                load_addresses: FxHashMap::default(),
             },
             outsecs,
             placements,
@@ -269,6 +270,12 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                     let place = (align_up(address, align), align);
                     (self.empty.listed).insert(output.name.clone().into_bytes(), place);
                     body_dot = place.0;
+                }
+                if let Some(at) = &output.at {
+                    let load = self.eval(at, body_dot)?;
+                    self.empty
+                        .load_addresses
+                        .insert(output.name.as_bytes().to_vec(), load);
                 }
                 let has_assignments = assigns.clone().next().is_some();
                 let section = SectionRef::Name(output.name.clone());
@@ -800,12 +807,10 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
             }
         }
     }
-
     fn eval(&self, expression: &Expr, dot: u64) -> Result<u64> {
         self.eval_in((expression, None), dot, None)
             .map(|(value, _)| value)
     }
-
     fn eval_in(
         &self,
         (expression, assignment): (&Expr, Option<&str>),
@@ -836,7 +841,6 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
         eval_in_section(expression, &environment, section, self.inputs.reuse)
             .map_err(|message| anyhow::anyhow!("linker script: {message}"))
     }
-
     fn define(
         &mut self,
         name: &str,
@@ -855,7 +859,6 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
         self.symbol_sections
             .insert(name.as_bytes().to_vec(), section);
     }
-
     fn dot_section(&mut self, name: &str, context: Option<&SectionRef>) -> SymbolSection {
         if let Some(section) = context.and_then(|context| {
             if let SectionRef::Output(index) = context {
@@ -892,11 +895,9 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
             }
         }
     }
-
     fn dot_in(&self, section: usize) -> SymbolSection {
         SymbolSection::DotIn(SectionRef::Output(section as u32))
     }
-
     fn note_section(&mut self, section: usize) {
         let output = &self.outsecs[section];
         let stripped = self.inputs.stripped_output(section, output);
@@ -911,7 +912,6 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
         self.dot_sections.previous = Some(section);
         self.dot_sections.prefer_next = false;
     }
-
     fn finish(mut self) -> Result<PassResult> {
         if let Some(previous) = self.dot_sections.previous {
             let owner = self.dot_in(previous);

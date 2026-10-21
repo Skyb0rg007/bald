@@ -56,6 +56,7 @@ pub struct Bin<'link> {
     /// Output section the common symbols were allocated in (`.bss`, or
     /// wherever a script's `*(COMMON)` put them).
     pub common_sec: Option<OutputSectionId>,
+    pub tls_common_sec: Option<OutputSectionId>,
     /// The body of each script output section, to be replayed against the
     /// address layout gives it. A replacing script re-runs these; an INSERT
     /// script keeps the offsets binning already wrote from them.
@@ -127,6 +128,7 @@ impl<'link> Bin<'link> {
             many_merge_frags: self.many_merge_frags,
             common_offsets: self.common_offsets.clone(),
             common_sec: self.common_sec,
+            tls_common_sec: self.tls_common_sec,
             script_plans: self.script_plans.clone(),
             script_merge: self.script_merge.clone(),
             script_aux: self.script_aux.clone(),

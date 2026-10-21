@@ -71,13 +71,19 @@ fn parse_with_diagnostics_inner<'arg, I: Iterator<Item = &'arg str>>(
         (chroot, pe_gnu, slash::Flags::for_program(program), lld),
         &mut bald_args_spelling::JoinedValues::new(&mut argv, lld),
     )? {
-        ControlFlow::Continue(state) => {
+        ControlFlow::Continue(mut state) => {
             if state.common.print_version {
                 if state.input.inputs.is_empty() {
                     return Ok(ControlFlow::Break(print_text(PrintRequest::Version)));
                 }
                 use std::io::Write as _;
                 let _ = writeln!(std::io::stdout(), "{VERSION}");
+            }
+            if let Some(error) = &state.optimization.emulation_error {
+                bail!("{error}");
+            }
+            if state.common.relocatable {
+                state.diagnostics.gdb_index = false;
             }
             let mut args = finish_parse(diagnostics, state, pe_gnu)?;
             if let Some(script) = &mut args.elf.dynamic.version_script {
@@ -305,14 +311,10 @@ fn finalize_state(diagnostics: &Diagnostics, state: &mut ParseState<'_>) -> Resu
         state.script.script_sections.as_mut(),
     ) {
         (OrphanHandling::Place, _) => {}
-        (mode, Some(sections)) if sections.insert().is_none() => {
-            if mode == OrphanHandling::Discard {
-                sections.set_discard_orphans();
-            }
+        (OrphanHandling::Discard, Some(sections)) if sections.insert().is_none() => {
+            sections.set_discard_orphans();
         }
-        _ => diagnostics.warn(format_args!(
-            "--orphan-handling has nothing to act on without a SECTIONS script"
-        )),
+        _ => {}
     }
     bald_args_script::load_script_named_files(state);
     // RELR records only word-aligned places; R_X86_64_32 fields need not be.
@@ -373,6 +375,10 @@ fn finalize_state(diagnostics: &Diagnostics, state: &mut ParseState<'_>) -> Resu
     if state.elf_link.inhibit_common && !state.common.shared {
         bail!("--no-define-common may not be used without -shared");
     }
+    bald_args_script::expand_sysroot_inputs(
+        &mut state.input.inputs,
+        state.elf_link.sysroot.as_deref(),
+    );
     for directory in &mut state.input.lib_dirs {
         *directory = expand_sysroot_path(directory, state.elf_link.sysroot.as_deref());
     }
@@ -619,10 +625,12 @@ fn build_elf_args(
     } = dynamic;
     let DiagnosticsState {
         warn_execstack,
+        warn_execstack_explicit,
         error_execstack,
         warn_textrel,
         warn_common,
         warn_rwx_segments,
+        warn_rwx_explicit,
         error_rwx_segments,
         print_archive_stats,
         why_extract,
@@ -668,6 +676,7 @@ fn build_elf_args(
         big_endian,
         arm_be8,
         emulation_big_endian,
+        emulation_error: _,
         remap_inputs,
         android_relr_tags,
         memtag_mode,
@@ -794,10 +803,12 @@ fn build_elf_args(
         },
         diagnostics: DiagnosticsArgs {
             warn_execstack,
+            warn_execstack_explicit,
             error_execstack,
             warn_textrel,
             warn_common,
             warn_rwx_segments,
+            warn_rwx_explicit,
             error_rwx_segments,
             print_archive_stats,
             why_extract,
