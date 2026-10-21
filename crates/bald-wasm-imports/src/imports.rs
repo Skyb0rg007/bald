@@ -195,6 +195,7 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
                 .contains(s.name)
     };
     let mut address_only = hashbrown::HashSet::new();
+    let mut hidden_undefined = HashSet::new(); // Zero, never imported.
     let mut values = crate::values::SymbolValues::for_sorted_keys(objects.len(), &symbols);
     let mut synthetic_globals = Vec::new();
     let mut synthetic_global_ids = HashMap::new();
@@ -482,9 +483,9 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
             }
             (1, name) if linker_names.contains(name) => {}
             // Like wasm-ld, a dynamic link leaves weak undefined data for the
-            // loader to supply rather than fixing its address at zero.
+            // loader to supply rather than fixing its address at zero, unless hidden.
             (1, _)
-                if (weak(s) && !dynamic)
+                if (weak(s) && (!dynamic || (s.flags & 4 != 0 && shared.is_none())))
                     || (!dynamic
                         && (opts.ignore_undefined
                             || warn_unresolved
@@ -492,6 +493,9 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
             {
                 if !opts.allowed_undefined.contains(s.name) {
                     warn(s, *r);
+                }
+                if dynamic {
+                    hidden_undefined.insert(*r);
                 }
                 values.insert(*r, 0);
             }
@@ -759,7 +763,7 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
                 };
                 if matches!(s.kind, 0 | 1)
                     && !s.absolute()
-                    && ((s.undefined() && !synthetic())
+                    && ((s.undefined() && !synthetic() && !hidden_undefined.contains(&r))
                         || (opts.shared && !opts.symbolic && !s.local() && s.flags & 4 == 0))
                     && !dynamic_got.contains_key(&r)
                 {
