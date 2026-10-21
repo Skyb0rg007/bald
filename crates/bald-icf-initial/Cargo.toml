@@ -1,0 +1,16 @@
+[package]
+name = "bald-icf-initial"
+license.workspace = true
+license-file.workspace = true
+description.workspace = true
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bald-icf-partition = { path = "../bald-icf-partition" }
+bald-parallel-write = { path = "../bald-parallel-write" }
+rayon.workspace = true
+rustc-hash.workspace = true
+
+[lints]
+workspace = true

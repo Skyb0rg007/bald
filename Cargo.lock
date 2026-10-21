@@ -2057,6 +2057,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-icf-initial"
+version = "0.1.0"
+dependencies = [
+ "bald-icf-partition",
+ "bald-parallel-write",
+ "bald-rayon",
+ "rustc-hash",
+]
+
+[[package]]
 name = "bald-icf-merge-targets"
 version = "0.1.0"
 dependencies = [
@@ -2102,6 +2112,7 @@ dependencies = [
  "bald-elf-abi",
  "bald-elf-types",
  "bald-icf-candidates",
+ "bald-icf-initial",
  "bald-icf-partition",
  "bald-icf-relocations",
  "bald-icf-types",
