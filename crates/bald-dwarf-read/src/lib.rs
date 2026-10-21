@@ -216,13 +216,15 @@ pub enum Value {
 }
 
 /// Read one attribute value, returning what it is and leaving the cursor
-/// after it. Forms whose value cannot matter here are skipped.
+/// after it. Forms whose value cannot matter here are skipped. `version` is
+/// the unit's: DWARF 2's DW_FORM_ref_addr is address-sized, not offset-sized.
 pub fn read_form(
     r: &mut Reader<'_>,
     form: u64,
     implicit_const: i64,
     addr_size: u8,
     offset_size: u8,
+    version: u16,
 ) -> Result<Value> {
     Ok(match form {
         DW_FORM_ADDR => Value::Addr(match addr_size {
@@ -289,6 +291,10 @@ pub fn read_form(
             r.cstr()?;
             Value::Other
         }
+        DW_FORM_REF_ADDR if version <= 2 => match read_form(r, DW_FORM_ADDR, 0, addr_size, 4, 2)? {
+            Value::Addr(offset) => Value::Num(offset),
+            other => other,
+        },
         DW_FORM_STRP | DW_FORM_LINE_STRP | DW_FORM_SEC_OFFSET | DW_FORM_REF_ADDR
         | DW_FORM_STRP_SUP => Value::Num(r.offset(offset_size)?),
         DW_FORM_FLAG_PRESENT => Value::Num(1),
@@ -300,7 +306,7 @@ pub fn read_form(
             while inner == DW_FORM_INDIRECT {
                 inner = r.uleb()?;
             }
-            read_form(r, inner, 0, addr_size, offset_size)?
+            read_form(r, inner, 0, addr_size, offset_size, version)?
         }
         other => {
             return Err(bald_error::unsupported(format!(
@@ -313,7 +319,8 @@ pub fn read_form(
 #[cfg(test)]
 mod tests {
     use super::{
-        DW_FORM_ADDRX3, DW_FORM_DATA1, DW_FORM_INDIRECT, DW_FORM_STRX3, Reader, Value, read_form,
+        DW_FORM_ADDRX3, DW_FORM_DATA1, DW_FORM_INDIRECT, DW_FORM_REF_ADDR, DW_FORM_STRX3, Reader,
+        Value, read_form,
     };
     use bald_binary_read::endian::Endian;
 
@@ -323,7 +330,7 @@ mod tests {
         bytes.extend_from_slice(&[DW_FORM_DATA1 as u8, 0x2a]);
         let mut reader = Reader::new(&bytes);
         assert!(matches!(
-            read_form(&mut reader, DW_FORM_INDIRECT, 0, 8, 4).unwrap(),
+            read_form(&mut reader, DW_FORM_INDIRECT, 0, 8, 4, 4).unwrap(),
             Value::Num(0x2a)
         ));
         assert_eq!(reader.left(), 0);
@@ -338,11 +345,25 @@ mod tests {
             for form in [DW_FORM_ADDRX3, DW_FORM_STRX3] {
                 let mut reader = Reader::new(&bytes).with_endian(endian);
                 assert!(matches!(
-                    read_form(&mut reader, form, 0, 8, 4).unwrap(),
+                    read_form(&mut reader, form, 0, 8, 4, 4).unwrap(),
                     Value::Num(0x123456)
                 ));
                 assert_eq!(reader.left(), 0);
             }
         }
+    }
+
+    #[test]
+    fn dwarf2_ref_addr_is_address_sized() {
+        let bytes = [1, 0, 0, 0, 0, 0, 0, 0];
+        let mut reader = Reader::new(&bytes);
+        assert!(matches!(
+            read_form(&mut reader, DW_FORM_REF_ADDR, 0, 8, 4, 2).unwrap(),
+            Value::Num(1)
+        ));
+        assert_eq!(reader.left(), 0);
+        let mut reader = Reader::new(&bytes);
+        read_form(&mut reader, DW_FORM_REF_ADDR, 0, 8, 4, 3).unwrap();
+        assert_eq!(reader.left(), 4);
     }
 }

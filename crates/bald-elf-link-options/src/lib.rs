@@ -279,6 +279,7 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
     // for. bald takes the real one from the objects, so every declaration
     // must agree; a later included script cannot erase an earlier mismatch.
     for want in &args.elf.script.script_targets {
+        let want = script_target(want, arch.big_endian());
         let ok = match arch {
             Arch::X86_64 => want.contains("x86-64") || want.contains("x86_64"),
             // Not GNU ld's big-endian names for the same machines.
@@ -666,4 +667,34 @@ pub fn join_rpath(paths: &[String], lld: bool) -> Option<String> {
         first = false;
     }
     Some(joined)
+}
+
+/// The name a script's `OUTPUT_FORMAT` selects for a link of this
+/// endianness: "default,big,little" (three names) picks as GNU ld's -EB/-EL
+/// do; -EB/-EL already had to agree with the inputs' endianness.
+fn script_target(want: &str, big_endian: bool) -> &str {
+    let mut names = want.split(',');
+    match (names.next(), names.next(), names.next()) {
+        (Some(_), Some(big), Some(little)) => {
+            if big_endian {
+                big
+            } else {
+                little
+            }
+        }
+        _ => want,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::script_target;
+
+    #[test]
+    fn three_name_output_format_picks_by_endianness() {
+        let arm64 = "elf64-littleaarch64,elf64-bigaarch64,elf64-littleaarch64";
+        assert_eq!(script_target(arm64, true), "elf64-bigaarch64");
+        assert_eq!(script_target(arm64, false), "elf64-littleaarch64");
+        assert_eq!(script_target("elf64-x86-64", false), "elf64-x86-64");
+    }
 }

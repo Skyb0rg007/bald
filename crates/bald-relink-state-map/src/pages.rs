@@ -1,9 +1,8 @@
 //! Large cold directories use bounded, authenticated pages; small ones retain
 //! their original flat encoding and require no index node.
-use crate::{Base, Id, Tree, flat};
+use crate::Id;
+use crate::base::flat;
 use bald_relink_reuse::Session;
-use std::collections::BTreeMap;
-use std::sync::Arc;
 pub(crate) const SIZE: usize = 64 * 1024;
 const FANOUT: usize = (SIZE - 1) / 48;
 type Entry = (u128, u128, Id);
@@ -29,7 +28,8 @@ pub(crate) fn initial(session: &Session, items: Vec<(u128, Vec<u8>)>) -> Option<
         let total = size
             .checked_sub(17)?
             .checked_sub(pending.len().checked_mul(32)?)?;
-        let child = flat(session, std::mem::take(pending), total)?;
+        let chunk = std::mem::take(pending);
+        let child = flat(session, &chunk, total)?;
         entries.push((first, last, child));
         Some(())
     };
@@ -54,16 +54,19 @@ pub(crate) fn initial(session: &Session, items: Vec<(u128, Vec<u8>)>) -> Option<
     }
     Some(index(session, &entries))
 }
-pub(crate) struct Index<'a>(&'a [[u8; 48]]);
+pub(crate) struct Index<'a>(pub(crate) &'a [[u8; 48]]);
 impl<'a> Index<'a> {
-    pub(crate) fn new(bytes: &'a [u8]) -> Option<Self> {
+    pub(crate) fn view(bytes: &'a [u8]) -> Option<Self> {
         let (rows, tail) = bytes.strip_prefix(&[6])?.as_chunks::<48>();
         if rows.is_empty() || rows.len() > FANOUT || !tail.is_empty() {
             return None;
         }
-        let index = Self(rows);
+        Some(Self(rows))
+    }
+    pub(crate) fn new(bytes: &'a [u8]) -> Option<Self> {
+        let index = Self::view(bytes)?;
         let mut previous = None;
-        for row in rows {
+        for row in index.0 {
             let (first, last, child) = Self::entry(row);
             if first > last || previous.is_some_and(|old| old >= first) || child == [0; 16] {
                 return None;
@@ -72,67 +75,11 @@ impl<'a> Index<'a> {
         }
         Some(index)
     }
-    fn entry(row: &[u8; 48]) -> Entry {
+    pub(crate) fn entry(row: &[u8; 48]) -> Entry {
         (
             u128::from_le_bytes(row[..16].try_into().expect("fixed row")),
             u128::from_le_bytes(row[16..32].try_into().expect("fixed row")),
             row[32..].try_into().expect("fixed row"),
         )
-    }
-}
-impl Tree<'_> {
-    pub(crate) fn base_get(&self, mut root: Id, key: u128) -> Option<Option<Arc<[u8]>>> {
-        for _ in 0..129 {
-            let bytes = self.load(root)?;
-            if bytes.first() == Some(&1) {
-                return Some(Base::new(&bytes)?.get(key)?.map(Arc::from));
-            }
-            let index = Index::new(&bytes)?;
-            let at = index.0.partition_point(|row| Index::entry(row).1 < key);
-            let Some(row) = index.0.get(at) else {
-                return Some(None);
-            };
-            let (first, _, child) = Index::entry(row);
-            if key < first {
-                return Some(None);
-            }
-            root = child;
-        }
-        None
-    }
-    pub(crate) fn base_range(
-        &self,
-        root: Id,
-        low: u128,
-        high: u128,
-        out: &mut BTreeMap<u128, Arc<[u8]>>,
-        depth: u16,
-    ) -> Option<()> {
-        if depth > 128 {
-            return None;
-        }
-        let bytes = self.load(root)?;
-        if bytes.first() == Some(&1) {
-            let base = Base::new(&bytes)?;
-            let first = base.rows.partition_point(|row| Base::key(row) < low);
-            for row in &base.rows[first..] {
-                let key = Base::key(row);
-                if key >= high {
-                    break;
-                }
-                out.insert(key, Arc::from(base.value(row)?));
-            }
-        } else {
-            let index = Index::new(&bytes)?;
-            let first = index.0.partition_point(|row| Index::entry(row).1 < low);
-            for row in &index.0[first..] {
-                let (start, _, child) = Index::entry(row);
-                if start >= high {
-                    break;
-                }
-                self.base_range(child, low, high, out, depth + 1)?;
-            }
-        }
-        Some(())
     }
 }

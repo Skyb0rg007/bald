@@ -53,6 +53,14 @@ fn updates_ranges_and_reopened_roots_match_an_ordered_map() {
             tree.get(key).unwrap().map(|v| v.to_vec()),
             expected.get(&key).cloned()
         );
+        for low in [0, key, seed.rotate_left(51), u128::MAX] {
+            assert_eq!(
+                tree.first_at_or_after(low)
+                    .unwrap()
+                    .map(|(k, v)| (k, v.to_vec())),
+                expected.range(low..).next().map(|(&k, v)| (k, v.clone()))
+            );
+        }
         let (lo, hi) = (
             seed.min(seed.rotate_left(51)),
             seed.max(seed.rotate_left(51)),

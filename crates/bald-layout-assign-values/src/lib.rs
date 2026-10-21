@@ -169,8 +169,13 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
     }
 
     /// Value ordinary targets (COMMONs and imports get their slots only at
-    /// layout) before the `--defsym` aliases themselves are valued.
-    pub fn settle_alias_targets(&mut self, resolution: &Resolution<'link>) -> Result<()> {
+    /// layout) before the `--defsym` aliases themselves are valued. `bulk`
+    /// is the COPY table detached for `assign_bulk_copies`, when it was.
+    pub fn settle_alias_targets(
+        &mut self,
+        resolution: &Resolution<'link>,
+        bulk: Option<&[CopyRelocation]>,
+    ) -> Result<()> {
         for &(_, target) in self.linker_aliases {
             let Some(index) = resolution.lookup_idx(target) else {
                 continue;
@@ -200,9 +205,18 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                 variant_cc: global.variant_cc,
             };
             self.resolve_general(index.index(), &mut copy)?;
+            // A detached COPY table is not in the layout yet: value the
+            // target from it as `assign_bulk_copies` will.
+            if let (Definition::Dynamic { .. }, Some(bulk), Some(d)) =
+                (global.def, bulk, self.layout.synthetic.dyn_info.as_ref())
+                && d.plt_addr(&self.layout.sections.outsecs, index).is_none()
+                && let Some(slot) = bulk.iter().find(|c| c.global == index)
+            {
+                copy.value = SymbolValue::resolved(slot.address);
+            }
             if let Definition::Dynamic { weak, .. } = global.def
                 && !self.layout.synthetic.dyn_info.as_ref().is_some_and(|d| {
-                    d.metadata.copies.iter().any(|c| c.global == index)
+                    (bulk.unwrap_or(&d.metadata.copies).iter()).any(|c| c.global == index)
                         || (!(weak
                             && !d.metadata.shared
                             && matches!(d.metadata.arch, Arch::X86_64 | Arch::X86)
@@ -935,31 +949,6 @@ pub fn defined_in_folded(
     folded: &bald_folded_sections::FoldedSections,
 ) -> bool {
     defining_section(files, global).is_some_and(|section| folded.contains(&section))
-}
-
-// The ordinary resolver retains its linear lookup for small COPY tables. Large
-// tables are detached during that pass, then assigned here in O(copies) time.
-// Imported static-symbol records carry zero, so only the resolved values need
-// updating, before per-file values and relocations consume them.
-#[inline(never)]
-pub fn assign_bulk_copies(
-    layout: &mut PreparedLayout<'_>,
-    resolution: &mut Resolution<'_>,
-    copies: Vec<CopyRelocation>,
-) {
-    let dynamic = layout.synthetic.dyn_info.as_mut().unwrap();
-    // Reverse traversal preserves find()'s first-match behavior for duplicates.
-    for copy in copies.iter().rev() {
-        if let Some(global) = resolution.globals.get_mut(copy.global.index())
-            && matches!(global.def, Definition::Dynamic { .. })
-            && dynamic
-                .plt_addr(&layout.sections.outsecs, copy.global)
-                .is_none()
-        {
-            global.value = SymbolValue::resolved(copy.address);
-        }
-    }
-    dynamic.metadata.copies = copies;
 }
 
 /// A symbol defined to the value bald marks deferred-undefined symbols with

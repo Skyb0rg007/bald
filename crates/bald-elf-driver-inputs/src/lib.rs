@@ -354,13 +354,7 @@ fn dependent_library_inputs<'link>(
         .into_iter()
         .filter(|name| !already(name))
         .map(|name| Input {
-            // An absolute or relative path is used as given; anything else
-            // is a `-l` name.
-            kind: if name.contains('/') {
-                InputKind::File(name.into())
-            } else {
-                InputKind::Lib(name)
-            },
+            kind: InputKind::Lib(name),
             direct: false,
             script_applied: false,
             as_needed: false,
@@ -373,6 +367,26 @@ fn dependent_library_inputs<'link>(
             group: 0,
         })
         .collect())
+}
+
+/// Where a `.deplibs` specifier leads, in lld's order: a path that exists,
+/// then that exact file name in a `-L` directory (`-l:name`), then `-lname`.
+fn dependent_library_kind(
+    name: String,
+    exists: impl Fn(&str) -> bool,
+    searches: impl Fn(&str) -> bool,
+) -> InputKind<'static> {
+    let exact = format!(":{name}");
+    if exists(&name) {
+        InputKind::File(name.into())
+    } else if searches(&exact) {
+        InputKind::Lib(exact)
+    } else if name.contains('/') {
+        // Not a library name; fail as the missing file it names.
+        InputKind::File(name.into())
+    } else {
+        InputKind::Lib(name)
+    }
 }
 
 /// Expand the `.deplibs` requests of the objects just read and append them,
@@ -396,9 +410,20 @@ pub fn append_dependent_libraries<'link>(
     // A request is skipped when a direct input already names that library,
     // so renaming one changes what this link reads.
     bald_input_cache_state::veto_rename(input_context.cache_recorder());
-    let extra = dependent_library_inputs(command_inputs, link_static, raw)?;
+    let mut extra = dependent_library_inputs(command_inputs, link_static, raw)?;
     if extra.is_empty() {
         return Ok(());
+    }
+    let search = bald_input_libsearch::LibrarySearch::new(library_directories);
+    for input in &mut extra {
+        let InputKind::Lib(name) = &mut input.kind else {
+            continue;
+        };
+        input.kind = dependent_library_kind(
+            std::mem::take(name),
+            |path| bald_input_libsearch::probe(input_context, path.into()).is_ok(),
+            |spec| search.find(input_context, spec, link_static).is_ok(),
+        );
     }
     if verbose {
         for input in &extra {
@@ -593,5 +618,32 @@ mod just_symbols_tests {
         header.e_shoff = u64::MAX;
         data[..std::mem::size_of::<Ehdr>()].copy_from_slice(bytemuck::bytes_of(&header));
         assert!(parse_just_symbols("symbols", &data).is_err());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::dependent_library_kind;
+    use bald_args_common::InputKind;
+
+    fn kind(name: &str, files: &[&str], in_dirs: &[&str]) -> String {
+        let kind = dependent_library_kind(
+            name.into(),
+            |path| files.contains(&path),
+            |spec| in_dirs.contains(&spec),
+        );
+        match kind {
+            InputKind::File(path) => format!("file {path}"),
+            InputKind::Lib(name) => format!("-l{name}"),
+            _ => unreachable!(),
+        }
+    }
+
+    #[test]
+    fn deplibs_try_a_path_then_an_exact_name_then_a_library() {
+        assert_eq!(kind("foo.lib", &["foo.lib"], &[":foo.lib"]), "file foo.lib");
+        assert_eq!(kind("foo.lib", &[], &[":foo.lib"]), "-l:foo.lib");
+        assert_eq!(kind("m", &[], &[]), "-lm");
+        assert_eq!(kind("sub/x.a", &[], &[]), "file sub/x.a");
     }
 }
