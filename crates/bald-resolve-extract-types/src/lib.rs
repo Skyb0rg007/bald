@@ -1,3 +1,5 @@
+pub mod lookahead;
+
 use bald_input_types::{FileId, GsymMeta, LazySym, LoadedFile, ObjectFile, RawInput};
 use std::sync::atomic::Ordering;
 
@@ -16,6 +18,9 @@ pub enum ExtractionView<'a, 'link> {
 
 pub trait ExtractionInput<'link>: Sync {
     fn extraction_view(&self) -> ExtractionView<'_, 'link>;
+    fn extraction_queries_complete(&self) -> bool {
+        true
+    }
     fn archive_name_len(&self) -> u32 {
         0
     }
@@ -70,6 +75,9 @@ impl<'link> ExtractionInput<'link> for LoadedFile<'link> {
 }
 
 impl<'link> ExtractionInput<'link> for RawInput<'link> {
+    fn extraction_queries_complete(&self) -> bool {
+        !matches!(self, RawInput::Lto(unit) if unit.syms.is_none())
+    }
     fn archive_name_len(&self) -> u32 {
         match self {
             RawInput::Object(object) => object.origin.archive_name_len(),
@@ -155,7 +163,31 @@ impl DefinitionRoutes {
         Self::new(syms, meta, shards)
     }
 
+    pub fn for_input_matching<'link>(
+        file: &impl ExtractionInput<'link>,
+        meta: &[GsymMeta],
+        shards: usize,
+        keep: &impl Fn(&GsymMeta) -> bool,
+    ) -> Self {
+        let syms = match file.extraction_view() {
+            ExtractionView::Summary {
+                syms, lazy: true, ..
+            } => syms,
+            _ => &[],
+        };
+        Self::matching(syms, meta, shards, keep)
+    }
+
     fn new(syms: &[LazySym<'_>], meta: &[GsymMeta], shards: usize) -> Self {
+        Self::matching(syms, meta, shards, &|_| true)
+    }
+
+    fn matching(
+        syms: &[LazySym<'_>],
+        meta: &[GsymMeta],
+        shards: usize,
+        keep: &impl Fn(&GsymMeta) -> bool,
+    ) -> Self {
         assert!(shards.is_power_of_two());
         let mut counts = vec![0usize; shards];
         let is_definition = |sym: &LazySym<'_>| {
@@ -165,7 +197,7 @@ impl DefinitionRoutes {
             )
         };
         for (sym, m) in syms.iter().zip(meta) {
-            if is_definition(sym) {
+            if is_definition(sym) && keep(m) {
                 counts[m.h as usize & (shards - 1)] += 1;
             }
         }
@@ -176,7 +208,7 @@ impl DefinitionRoutes {
         let mut indices = vec![0; offsets[shards]];
         counts.copy_from_slice(&offsets[..shards]);
         for (index, (sym, m)) in syms.iter().zip(meta).enumerate() {
-            if is_definition(sym) {
+            if is_definition(sym) && keep(m) {
                 let shard = m.h as usize & (shards - 1);
                 indices[counts[shard]] = index;
                 counts[shard] += 1;

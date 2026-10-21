@@ -57,6 +57,18 @@ impl<'link, 'table> MemberResolver<'_, 'link, 'table> {
         syms: &[LazySym<'link>],
         slots: &mut [Option<EntryRef<'table>>],
     ) {
+        if self.lazy.filters_definitions() {
+            self.resolve_filtered::<SHADOWS, true>(index, syms, slots);
+        } else {
+            self.resolve_filtered::<SHADOWS, false>(index, syms, slots);
+        }
+    }
+    fn resolve_filtered<const SHADOWS: bool, const FILTER: bool>(
+        &self,
+        index: usize,
+        syms: &[LazySym<'link>],
+        slots: &mut [Option<EntryRef<'table>>],
+    ) {
         let metadata = self.lazy_metadata[index].0;
         for ((slot, symbol), meta) in slots.iter_mut().zip(syms).zip(metadata) {
             *slot = match *symbol {
@@ -69,6 +81,11 @@ impl<'link, 'table> MemberResolver<'_, 'link, 'table> {
                     ),
                     None => self.lazy.entry(meta.h, meta.c, name.len()),
                 },
+                LazySym::Def(_) | LazySym::StrongDef(_)
+                    if FILTER && self.lazy.definition_is_unused(meta) =>
+                {
+                    None
+                }
                 LazySym::StrongUndef(name)
                 | LazySym::Common(name)
                 | LazySym::Def(name)
