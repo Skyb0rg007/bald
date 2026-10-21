@@ -88,7 +88,7 @@ pub fn selection(
     }
     Ok(())
 }
-#[inline]
+#[inline(always)]
 pub fn finish(
     plan: Option<Box<Prepared>>,
     state: &mut State<'_>,
@@ -100,6 +100,17 @@ pub fn finish(
     let Some(plan) = plan else {
         return Ok(());
     };
+    finish_present(plan, state, layouts, objects, aliases, roots)
+}
+#[inline(never)]
+fn finish_present(
+    plan: Box<Prepared>,
+    state: &mut State<'_>,
+    layouts: &[bald_pe_incr_place::place::Layout],
+    objects: &[(usize, CoffObject<'_>)],
+    aliases: &mut Vec<u128>,
+    roots: &mut Vec<u128>,
+) -> Result<(), String> {
     let changed = plan.apply(
         state,
         objects,

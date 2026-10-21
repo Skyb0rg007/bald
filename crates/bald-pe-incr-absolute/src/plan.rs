@@ -147,6 +147,7 @@ impl Prepared {
         Ok(changed)
     }
     /// Borrow the ordinary list; allocation is limited to changed COMMONs.
+    #[inline(always)]
     pub fn debug_bindings<'a>(
         &self,
         imports: &'a [(Vec<u8>, u64, u32)],
@@ -154,8 +155,12 @@ impl Prepared {
         if self.publics.is_empty() {
             return Cow::Borrowed(imports);
         }
+        Cow::Owned(self.debug_bindings_present(imports))
+    }
+    #[inline(never)]
+    fn debug_bindings_present(&self, imports: &[(Vec<u8>, u64, u32)]) -> Vec<(Vec<u8>, u64, u32)> {
         let mut values = imports.to_vec();
         values.extend(self.publics.iter().cloned());
-        Cow::Owned(values)
+        values
     }
 }

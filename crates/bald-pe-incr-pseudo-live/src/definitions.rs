@@ -13,10 +13,26 @@ pub struct Definitions {
     targets: BTreeMap<u128, u128>,
 }
 impl Definitions {
+    #[inline(always)]
     pub fn keys(&self) -> Vec<u128> {
+        if self.targets.is_empty() {
+            return Vec::new();
+        }
+        self.keys_present()
+    }
+    #[inline(never)]
+    fn keys_present(&self) -> Vec<u128> {
         self.targets.keys().copied().collect()
     }
+    #[inline(always)]
     pub fn apply(&self, state: &mut State<'_>, required: bool) -> Result<Vec<u128>, Decline> {
+        if self.targets.is_empty() {
+            return Ok(Vec::new());
+        }
+        self.apply_present(state, required)
+    }
+    #[inline(never)]
+    fn apply_present(&self, state: &mut State<'_>, required: bool) -> Result<Vec<u128>, Decline> {
         let mut changed = Vec::with_capacity(self.targets.len());
         for (&source, &target) in &self.targets {
             let Some(value) = state.resolve_key(target) else {
