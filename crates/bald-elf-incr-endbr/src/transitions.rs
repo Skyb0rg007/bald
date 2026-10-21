@@ -151,8 +151,10 @@ pub fn prepare(
                     // still needs a canonical branch destination.
                     if threading
                         && executable
-                        && u32::from_le_bytes(row[8..12].try_into().ok()?)
-                            != bald_elf_types::R_X86_64_64
+                        && matches!(
+                            u32::from_le_bytes(row[8..12].try_into().ok()?),
+                            bald_elf_types::R_X86_64_PC32 | bald_elf_types::R_X86_64_PLT32
+                        )
                         && (i64::from_le_bytes(old_row[16..24].try_into().ok()?) != -4
                             || i64::from_le_bytes(row[16..24].try_into().ok()?) != -4)
                     {
@@ -184,8 +186,10 @@ pub fn prepare(
                     )?;
                     if threading
                         && executable
-                        && u32::from_le_bytes(row[8..12].try_into().ok()?)
-                            != bald_elf_types::R_X86_64_64
+                        && matches!(
+                            u32::from_le_bytes(row[8..12].try_into().ok()?),
+                            bald_elf_types::R_X86_64_PC32 | bald_elf_types::R_X86_64_PLT32
+                        )
                     {
                         // A different jump destination can affect unchanged
                         // threaded callers. Its reverse graph is a separate proof.

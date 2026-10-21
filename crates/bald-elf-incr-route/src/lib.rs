@@ -99,7 +99,11 @@ pub fn scalar_changes(arch: Arch, old: &[u8], new: &[u8]) -> Option<Vec<ScalarCh
         if old[..8] != new[..8]
             || !((matches!(kind(old), R_X86_64_PC32 | R_X86_64_PLT32)
                 && matches!(kind(new), R_X86_64_PC32 | R_X86_64_PLT32))
-                || (kind(old) == R_X86_64_64 && kind(new) == R_X86_64_64))
+                || (kind(old) == kind(new)
+                    && matches!(
+                        kind(old),
+                        R_X86_64_64 | R_X86_64_32 | R_X86_64_32S | R_X86_64_PC64
+                    )))
         {
             return None;
         }

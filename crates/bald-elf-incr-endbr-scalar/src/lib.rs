@@ -76,7 +76,14 @@ pub fn prepare(
     let kind = u32::from_le_bytes(new[8..12].try_into().ok()?);
     let old_kind = u32::from_le_bytes(old[8..12].try_into().ok()?);
     let width = match (old_kind, kind) {
-        (bald_elf_types::R_X86_64_64, bald_elf_types::R_X86_64_64) => 8usize,
+        (old, new) if old == new => match new {
+            bald_elf_types::R_X86_64_64 | bald_elf_types::R_X86_64_PC64 => 8usize,
+            bald_elf_types::R_X86_64_32
+            | bald_elf_types::R_X86_64_32S
+            | bald_elf_types::R_X86_64_PC32
+            | bald_elf_types::R_X86_64_PLT32 => 4,
+            _ => return None,
+        },
         (
             bald_elf_types::R_X86_64_PC32 | bald_elf_types::R_X86_64_PLT32,
             bald_elf_types::R_X86_64_PC32 | bald_elf_types::R_X86_64_PLT32,
@@ -85,7 +92,11 @@ pub fn prepare(
     };
     // Position-independent absolute pointers can have a separate dynamic
     // relocation addend. Do not change only the image field in that case.
-    if width == 8 && headers.0.file_type != bald_elf_types::ET_EXEC {
+    if matches!(
+        kind,
+        bald_elf_types::R_X86_64_64 | bald_elf_types::R_X86_64_32 | bald_elf_types::R_X86_64_32S
+    ) && headers.0.file_type != bald_elf_types::ET_EXEC
+    {
         return None;
     }
     let index = |row: &[u8]| Some(u32::from_le_bytes(row.get(12..16)?.try_into().ok()?));
@@ -152,18 +163,24 @@ pub fn prepare(
         Writes::Empty
     } else if surviving != full_mask {
         let place = headers.1.iter().find_map(|s| {
-            (offset >= s.sh_offset && offset - s.sh_offset < s.sh_size)
+            (s.sh_type != bald_elf_types::SHT_NOBITS
+                && offset >= s.sh_offset
+                && offset - s.sh_offset < s.sh_size)
                 .then(|| s.sh_addr.checked_add(offset - s.sh_offset))
                 .flatten()
         })?;
         let value = |base: u64, addend: i64| -> Option<u64> {
-            if width == 8 {
-                Some(base.wrapping_add(addend as u64))
-            } else {
-                Some(u64::from(
-                    i32::try_from(i128::from(base) + i128::from(addend) - i128::from(place)).ok()?
-                        as u32,
-                ))
+            let value = base.wrapping_add(addend as u64);
+            match kind {
+                bald_elf_types::R_X86_64_64 => Some(value),
+                bald_elf_types::R_X86_64_PC64 => Some(value.wrapping_sub(place)),
+                bald_elf_types::R_X86_64_32 => Some(u64::from(u32::try_from(value).ok()?)),
+                bald_elf_types::R_X86_64_32S => {
+                    Some(u64::from(i32::try_from(value as i64).ok()? as u32))
+                }
+                _ => Some(u64::from(
+                    i32::try_from(value.wrapping_sub(place) as i64).ok()? as u32,
+                )),
             }
         };
         Writes::fragments(
@@ -175,9 +192,16 @@ pub fn prepare(
         )?
     } else {
         let (value, changed) = if width == 4 {
-            let stored = i32::from_le_bytes(field.try_into().ok()?);
-            let value = i32::try_from(i128::from(stored).checked_add(delta)?).ok()?;
-            (u64::from(value as u32), value != stored)
+            let stored = u32::from_le_bytes(field.try_into().ok()?);
+            let value = if kind == bald_elf_types::R_X86_64_32 {
+                u32::try_from(u64::from(stored).wrapping_add(delta as u64)).ok()?
+            } else if kind == bald_elf_types::R_X86_64_32S {
+                i32::try_from((stored as i32 as i64 as u64).wrapping_add(delta as u64) as i64)
+                    .ok()? as u32
+            } else {
+                i32::try_from(i128::from(stored as i32).checked_add(delta)?).ok()? as u32
+            };
+            (u64::from(value), value != stored)
         } else {
             let stored = u64::from_le_bytes(field.try_into().ok()?);
             // ELF absolute 64-bit arithmetic is modulo 2^64, including signed

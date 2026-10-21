@@ -47,3 +47,39 @@ fn absolute_pointer_edits_keep_the_eight_byte_arithmetic_family() {
     assert!(scalar_changes(Arch::X86_64, &row(R_X86_64_PLT32, 7, -4), &new).is_none());
     assert!(scalar_changes(Arch::Aarch64, &old, &new).is_none());
 }
+
+#[test]
+fn additional_scalar_widths_keep_exact_arithmetic_kinds_and_fixed_coordinates() {
+    for kind in [
+        bald_elf_types::R_X86_64_32,
+        bald_elf_types::R_X86_64_32S,
+        bald_elf_types::R_X86_64_PC64,
+    ] {
+        let old = row(kind, 7, 0);
+        let new = row(kind, 11, -5);
+        let changes = scalar_changes(Arch::X86_64, &old, &new).unwrap();
+        assert_eq!(changes.len(), 1);
+        let mut repaired = old;
+        for (i, word) in changes[0].words.iter().enumerate() {
+            if changes[0].mask & (1 << i) != 0 {
+                repaired[8 + i * 4..12 + i * 4].copy_from_slice(&word.to_le_bytes());
+            }
+        }
+        assert_eq!(repaired, new);
+        let mut moved = new;
+        moved[0] += 1;
+        assert!(scalar_changes(Arch::X86_64, &old, &moved).is_none());
+        assert!(scalar_changes(Arch::Aarch64, &old, &new).is_none());
+        for other in [
+            R_X86_64_64,
+            R_X86_64_PC32,
+            bald_elf_types::R_X86_64_32,
+            bald_elf_types::R_X86_64_32S,
+            bald_elf_types::R_X86_64_PC64,
+        ] {
+            if other != kind {
+                assert!(scalar_changes(Arch::X86_64, &old, &row(other, 11, -5)).is_none());
+            }
+        }
+    }
+}
