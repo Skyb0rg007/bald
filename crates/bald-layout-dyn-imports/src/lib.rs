@@ -27,6 +27,7 @@ pub struct ImportPolicy<'a> {
     pub arch: Arch,
     pub shared: bool,
     pub pie: bool,
+    pub lld: bool,
     pub diagnostics: Option<&'a bald_args_diagnostics::Diagnostics>,
 }
 
@@ -372,7 +373,8 @@ fn classify_executable(candidate: ImportCandidate<'_>, policy: ImportPolicy<'_>)
         // executable, a call too (but not from a PIE: a library binding the
         // function locally, -Bsymbolic, keeps its own address).
         Ok(Slot::Plt {
-            canonical: takes_address(candidate.flags, arch) || arch.is_riscv() && !policy.pie,
+            canonical: takes_address(candidate.flags, arch)
+                || (!policy.lld && (arch.is_riscv() || arch.is_loongarch()) && !policy.pie),
         })
     }
 }
