@@ -27,14 +27,13 @@ pub(super) struct DensePasses<'link> {
 impl<'link> DensePasses<'link> {
     pub(super) fn new(
         keys: &'link NameHashKeys,
-        names: FxHashSet<&'link [u8]>,
+        names: bald_resolve_group_queries::QueryNames<'link>,
         eager: Vec<(Visit, Cow<'link, [u8]>, u8)>,
         roots: &[String],
     ) -> Self {
         let mut lookup = HashTable::with_capacity(names.len());
         let mut states = Vec::with_capacity(names.len());
-        for name in names {
-            let hash = name_confirm(keys, name);
+        for (name, hash) in names {
             let id = states.len();
             states.push(State {
                 name,
