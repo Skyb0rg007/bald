@@ -13,6 +13,7 @@ from reference_lld import reference_lld
 
 BINARY = Path(sys.argv.pop(1)).resolve()
 REFERENCE = reference_lld('ld.lld')
+READELF = shutil.which('readelf') or shutil.which('llvm-readelf') or 'readelf'
 
 
 class Contracts(unittest.TestCase):
@@ -39,7 +40,7 @@ class Contracts(unittest.TestCase):
         return self.run_tool([linker, '-o', name, *args], success)
 
     def read(self, name, *args):
-        return self.run_tool(['readelf', *args, name]).stdout
+        return self.run_tool([READELF, *args, name]).stdout
 
     def test_F3_start_stop_defaults_and_overrides(self):
         obj = self.obj('markers', '.text\n.globl _start\n_start: lea __start_items(%rip),%rax\n'
