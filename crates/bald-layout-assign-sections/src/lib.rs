@@ -635,8 +635,9 @@ pub fn prepare<'link>(
         &script_plans,
         dyn_info.as_ref().and_then(|d| d.layout.interp_phdr),
     );
+    let attribute_phdrs = script::attribute_phdrs(&outsecs, arch);
     let fixed_extra_phdrs = opts.gnu_stack as u64
-        + if arch.is_riscv() { outsecs.iter().filter(|s| s.sh_type == bald_elf_types::SHT_RISCV_ATTRIBUTES).count() as u64 } else { 0 }
+        + attribute_phdrs
         + has_tls as u64
         + eh_hdr_sec.is_some() as u64
         + note_groups.len() as u64
@@ -647,7 +648,7 @@ pub fn prepare<'link>(
         + (arch.is_arm() && bald_arm_exidx::segment(&outsecs).is_some()) as u64
         + if dyn_info.is_some() { 2 } else { interp_phdr.is_some() as u64 }
         + interp_phdr.is_some() as u64;
-    let extra_phdrs = opts
+    let mut extra_phdrs = opts
         .spare_program_headers
         .checked_add(fixed_extra_phdrs)
         .context("program-header count overflows")?;
@@ -714,6 +715,7 @@ pub fn prepare<'link>(
                 extra_phdrs,
                 arch,
             )?;
+            extra_phdrs = extra_phdrs - attribute_phdrs + script::attribute_phdrs(&outsecs, arch);
             (Some(assigned.plan), assigned.object_symbols)
         }
         None => (None, script_objsyms),
@@ -766,7 +768,7 @@ pub fn prepare<'link>(
     // A PHDRS script owns the complete table. The ordinary synthesized table
     // reserves requested PT_NULL slots after its real entries.
     let spare_program_headers = if let Some(plan) = &script_plan {
-        plan.spare_phdrs(extra_phdrs)
+        plan.spare_phdrs(extra_phdrs - opts.spare_program_headers)
     } else {
         opts.spare_program_headers + ordered.as_ref().map_or(0, |o| o.unused_phdrs)
     };

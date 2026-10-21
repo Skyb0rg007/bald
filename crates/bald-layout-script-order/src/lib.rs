@@ -45,11 +45,12 @@ pub struct Plan {
 }
 
 impl Plan {
-    pub fn spare_phdrs(&self, extras: u64) -> u64 {
+    /// Count requested and convergence padding slots beyond the real headers.
+    pub fn spare_phdrs(&self, real_extras: u64) -> u64 {
         if self.phdrs.is_some() {
             0
         } else {
-            self.phnum - self.segments.len() as u64 - extras
+            self.phnum - self.segments.len() as u64 - real_extras
         }
     }
 }
