@@ -3,42 +3,11 @@ mod linking;
 mod proof;
 mod variants;
 use bald_relink_reuse::Key;
+use bald_wasm_archive_plan_codec::{ObjectState, Record, Source, decode, encode};
 use bald_wasm_archive_resolve::archive_resolve::{Resolved, ResolvedInputs};
 use bald_wasm_definitions::definitions::Definitions;
 use bald_wasm_object::object::Object;
-use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
-use std::collections::BTreeMap;
-#[derive(Serialize, Deserialize)]
-enum Source {
-    Eager(usize),
-    Member(usize),
-    Generated(usize, usize),
-}
-#[derive(Serialize, Deserialize)]
-struct ObjectState {
-    source: Source,
-    code: Vec<bool>,
-    data: Vec<bool>,
-    globals: Vec<bool>,
-    tags: Vec<bool>,
-}
-#[derive(Serialize, Deserialize)]
-struct Record {
-    rounds: Vec<bald_wasm_lto::replay::Round>,
-    generated: Vec<Vec<[u8; 16]>>,
-    objects: Vec<ObjectState>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    custom: Vec<(usize, Vec<bool>)>,
-    active: Vec<bool>,
-    definitions: Vec<(String, (usize, usize))>,
-    variants: BTreeMap<String, bald_wasm_variants::variants::Resolution>,
-    warnings: Vec<String>,
-    rows: Vec<(String, String, String)>,
-    roots: Vec<String>,
-    wrapped: Vec<String>,
-    stubs: BTreeMap<String, Vec<String>>,
-}
 fn prefix(input: &ResolvedInputs<'_, '_>) -> Option<[u8; 16]> {
     if input.opts.lto_adapter.index_only {
         return None;
@@ -221,7 +190,7 @@ fn run_cached<'ctx, 'a>(
     'candidate: {
         if let Some(session) = session.as_deref()
             && let Some((key, bytes)) = retained
-            && let Ok(record) = serde_json::from_slice::<Record>(&bytes)
+            && let Some(record) = decode(&bytes)
         {
             let valid_sources = record.objects.iter().all(|state| match state.source {
                 Source::Eager(index) => input
@@ -511,7 +480,7 @@ fn run_cached<'ctx, 'a>(
                         .map(|(name, refs)| (name.clone(), refs.clone()))
                         .collect(),
                 };
-                if let Ok(bytes) = serde_json::to_vec(&record) {
+                if let Some(bytes) = encode(&record) {
                     if native {
                         let reads = record
                             .objects

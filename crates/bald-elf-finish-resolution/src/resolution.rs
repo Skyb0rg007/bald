@@ -15,7 +15,6 @@ pub struct ResolveOptions<'a> {
     pub allocate_common: bool,
     pub archive_visibility: Option<&'a bald_elf_common_policy::ArchiveVisibility<'a>>,
     pub allow_multiple_definitions: bool,
-    /// ld.lld's duplicate-symbol rules rather than GNU ld's.
     pub lld_duplicates: bool,
     pub defsyms: &'a [(String, u64)],
     pub defsym_aliases: &'a [(String, String)],
@@ -26,7 +25,6 @@ pub struct ResolveOptions<'a> {
     pub ignore_unresolved: &'a [String],
     pub require_defined: &'a [String],
     pub wrap: &'a [String],
-    /// `--warn-common`.
     pub warn_common: bool,
     pub just_symbols: &'a [String],
     pub script: Option<&'a bald_script_sections::Sections>,
@@ -47,8 +45,7 @@ pub struct GcOptions<'a> {
     pub script: Option<&'a bald_script_sections::Sections>,
     /// Symbols named by DT_INIT/DT_FINI, which must survive collection.
     pub roots: &'a [&'a str],
-    /// The libraries GNU ld loads for the DT_NEEDED of those on the line,
-    /// whose names an executable exports too.
+    /// GNU DT_NEEDED closure libraries whose names executables export too.
     pub needed: &'a [bald_dynamic::SharedObject<'a>],
 }
 
@@ -80,9 +77,7 @@ pub struct ResolutionRequest<'a, 'link> {
     pub gc_work: GcWork<'link>,
 }
 
-/// Resolution-independent GC work prepared by the preceding phase. Keeping
-/// the disabled and ready states distinct prevents the resolution tail from
-/// reconstructing phase ordering from an `Option<GcPre>`.
+/// Prepared GC work, with disabled/ready states making phase order explicit.
 pub enum GcWork<'link> {
     Disabled,
     Ready(bald_gc_pre::GcPre<'link>),
@@ -134,9 +129,7 @@ pub fn run<'link>(
         mut discarded,
         gc_work,
     } = request;
-    // Every input is known now and nothing has been placed yet: decide the
-    // ONLY_IF_RO/ONLY_IF_RW descriptions, which ld does for a description
-    // as a whole.
+    // Decide each whole ONLY_IF_RO/ONLY_IF_RW description before placement.
     if let Some(sections) = resolve.script {
         if let Some(first) = files.first() {
             bald_layout_bin_names::bind_linker_file(sections, first.origin.source(first.name));
@@ -445,7 +438,14 @@ pub fn run<'link>(
         );
     }
     if gc.enabled {
-        bald_gc_start_stop::unbracket_collected(files, &discarded, &mut resolution);
+        bald_gc_start_stop::unbracket_collected(
+            files,
+            &discarded,
+            &mut resolution,
+            resolve.symbols.ld_lld && resolve.shared && !resolve.relocatable,
+            resolve.no_undefined,
+            resolve.unresolved,
+        );
     }
     if gc.enabled && resolution.has_common {
         bald_elf_common_policy::collect(

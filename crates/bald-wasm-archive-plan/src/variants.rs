@@ -1,9 +1,9 @@
 //! Exact-byte fast hits and independent variants for selected native reads.
 use bald_relink_reuse::{Key, Session};
+use bald_wasm_archive_plan_codec::{decode_reads, encode_reads};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-type Reads = Vec<Vec<usize>>;
 pub type Retained = ([u8; 16], Arc<[u8]>);
 fn variant(
     base: [u8; 16],
@@ -32,7 +32,7 @@ pub fn load(
     base: [u8; 16],
     fact: impl Fn(usize) -> Option<[u8; 16]>,
 ) -> Option<Retained> {
-    let variants: Reads = serde_json::from_slice(&session.retained(base)?).ok()?;
+    let variants = decode_reads(&session.retained(base)?)?;
     let mut current = BTreeMap::new();
     for reads in variants {
         let key = variant(base, &reads, |index| {
@@ -66,13 +66,13 @@ pub fn record(
     session.record(data, bytes);
     if let Some(key) = variant(base, &reads, fact) {
         remember(session, key, data);
-        let mut variants: Reads = session
+        let mut variants = session
             .probe(base)
-            .and_then(|b| serde_json::from_slice(&b).ok())
+            .and_then(|b| decode_reads(&b))
             .unwrap_or_default();
         variants.retain(|old| old != &reads);
         variants.insert(0, reads);
-        if let Ok(index) = serde_json::to_vec(&variants) {
+        if let Some(index) = encode_reads(&variants) {
             session.record(base, &index);
         }
     }

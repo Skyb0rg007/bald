@@ -54,8 +54,7 @@ pub fn finish_link_expanded<'link>(
         args.elf.script.script_sections.as_deref(),
         args.elf.optimization.emit_relocs,
     )?;
-    // Before anything reads a section's type: from here on the converted
-    // sections are BSS like any other.
+    // Convert to BSS before any pass reads the section types.
     if args.elf.layout.content.zero_to_bss && !args.elf.output_kind.is_relocatable() {
         bald_elf_section_edits::zero_to_bss(input_context.storage(), &mut files)?;
     }
@@ -68,8 +67,7 @@ pub fn finish_link_expanded<'link>(
         && files.len() >= 1024
         && total_file_bytes >= 2 << 30
     {
-        // Expansion exposes large archive-heavy links whose command line
-        // did not provide enough separate inputs for the early estimate.
+        // Archive expansion exposes inputs the early estimate could not count.
         let estimate = (total_file_bytes / 4 + (48 << 20)).min(2 << 30) as usize;
         layout_prepopulate = LayoutPrepopulate::start(
             output_transaction.staging(),
@@ -102,7 +100,7 @@ pub fn finish_link_expanded<'link>(
             )
         },
         || -> anyhow::Result<resolution::GcWork<'link>> {
-            if !args.elf.layout.gc_sections || args.elf.output_kind.is_relocatable() {
+            if !args.elf.layout.gc_sections {
                 return Ok(resolution::GcWork::Disabled);
             }
             let pre = match gc_pipeline {
@@ -123,8 +121,7 @@ pub fn finish_link_expanded<'link>(
         },
     );
     let mut discarded = discarded?;
-    // Before resolution's second phase reads the masks: a definition in a
-    // discarded section must never enter the symbol table.
+    // Mask discarded definitions before resolution's second phase reads them.
     if !args.elf.layout.content.discard_sections.is_empty() {
         bald_elf_section_edits::discard_sections(
             &files,
@@ -133,8 +130,7 @@ pub fn finish_link_expanded<'link>(
             &mut discarded,
         )?;
     }
-    // `--print-dependencies` leaves out what COMDAT selection dropped but
-    // not what garbage collection will, so keep this stage's answer.
+    // Dependency reports need the discard mask before section GC.
     let comdat_discarded = args
         .elf
         .diagnostics
@@ -157,9 +153,7 @@ pub fn finish_link_expanded<'link>(
         && !args.elf.linking.incremental
         && !args.elf.layout.gc_sections
         && args.common.icf == IcfArg::None;
-    // An in-place --gdb-index omits the inputs' GNU pubnames, which are most
-    // of libmergedlo debug's copied bytes.
-    // (Link options infer the same target from the first object, later.)
+    // In-place --gdb-index omits GNU pubnames, most of libmergedlo debug.
     let target = files
         .iter()
         .find_map(|f| bald_elf_types::Arch::from_ident(f.e_machine, f.elf32, f.big_endian));
@@ -270,8 +264,15 @@ pub fn finish_link_expanded<'link>(
                 layout_control: &args.elf.layout.control,
             },
             gc: resolution::GcOptions {
-                enabled: args.elf.layout.gc_sections && !args.elf.output_kind.is_relocatable(),
-                entry: &args.common.entry,
+                enabled: args.elf.layout.gc_sections,
+                entry: if args.elf.output_kind.is_relocatable()
+                    && !args.common.entry_explicit
+                    && !args.common.entry_from_script
+                {
+                    ""
+                } else {
+                    &args.common.entry
+                },
                 keep_exported: args.elf.output_kind.is_shared()
                     || args.elf.exports_dynamic(!dsos.is_empty())
                     || args.elf.linking.gc_keep_exported,
@@ -279,8 +280,7 @@ pub fn finish_link_expanded<'link>(
                 dynamic_list: args.elf.dynamic.dynamic_list.as_ref(),
                 start_stop_gc: args.elf.linking.z_flags.symbols.start_stop_gc,
                 print_collected_sections: args.elf.linking.print_gc_sections
-                    && args.elf.layout.gc_sections
-                    && !args.elf.output_kind.is_relocatable(),
+                    && args.elf.layout.gc_sections,
                 script: args.elf.script.script_sections.as_deref(),
                 roots: &hook_roots,
                 needed: &needed.libraries,

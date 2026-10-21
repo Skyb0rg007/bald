@@ -6,27 +6,21 @@ use bald_input_types::{FileId, GsymMeta, LazySym, ObjectFile};
 use bald_performance_policy::extraction::PRODUCTION as EXTRACTION;
 use bald_resolve_extract_chosen::Chosen;
 use bald_resolve_extract_demand::{DemandScan, as_needed_libraries_demanded};
-use bald_resolve_extract_drain::{DrainState, ReadDefinition};
+use bald_resolve_extract_drain::DrainState;
 use bald_resolve_extract_members::{MemberResolver, ResolvedMembers, resolve_lazy_members};
-use bald_resolve_extract_queue::{Cause, NO_DEF, QueueEntry, REAL_DEF, WEAK_DEF};
 use bald_resolve_extract_seeds::shadows::{DsoShadows, dso_shadows};
 use bald_resolve_extract_seeds::{FileSeed, collect_eager_seeds};
 use bald_resolve_extract_types::{ExtractionInput, ExtractionView, WhyExtract, WhyReferrer};
+use bald_resolve_extract_worklist::{
+    HeldReferences, Worklist, apply_definitions, drop_defined_command_line_seeds,
+    hold_as_needed_libraries, initial_choice, keeps_seed, queue_file_seeds, read_definitions,
+    seed_command_line,
+};
 use bald_resolve_lazy_table::{LazyTable, build_lazy_table_query};
 use bald_resolve_types::{name_confirm, name_hash};
 use rayon::prelude::*;
 use std::cell::Cell;
 use std::sync::atomic::{AtomicBool, Ordering};
-struct Worklist<'link, 'table> {
-    lazy: &'table LazyTable,
-    /// Draining in lld's order, the definitions inputs make after their
-    /// name's first provider, by input.
-    read_definitions: Vec<ReadDefinition<'table>>,
-    queue: Vec<QueueEntry<'table>>,
-    causes: Vec<Cause<'link>>,
-    live: Vec<bool>,
-    order: Vec<usize>,
-}
 struct Pipeline<'a, 'link> {
     pre: Option<&'a PreParsed<'link>>,
     parsed_scheduled: &'a [AtomicBool],
@@ -241,36 +235,6 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
         .seed(files, &lazy, undefined, name_hash_keys, &rename);
     extract(&link, &lazy, eager_inputs(files), &mut chosen, why)
 }
-// Ordered LLD drains finish as-needed activation even if COMMON tracking contests them.
-fn initial_choice<'link>(ld_lld: bool, compact: bool) -> Chosen<'link> {
-    let mut chosen = Chosen::default();
-    chosen.lld_order = ld_lld && compact;
-    chosen.lld_watch = ld_lld && !chosen.lld_order;
-    chosen.restart_on_conflict = compact && !chosen.lld_order;
-    chosen
-}
-/// The definitions each input makes after its name's first provider, in
-/// input order: shared libraries' (not --as-needed ones') raise the state
-/// shared libraries give, objects' the regular one.
-fn read_definitions<'table>(
-    lazy: &'table LazyTable,
-    file_seeds: &[FileSeed<'_, 'table>],
-) -> Vec<ReadDefinition<'table>> {
-    let mut definitions = Vec::new();
-    for (input, seed) in file_seeds.iter().enumerate() {
-        for &entry in &seed.shadows {
-            definitions.push(if seed.dso {
-                (input, entry.shared_state(lazy), REAL_DEF)
-            } else {
-                (input, entry.state(lazy), WEAK_DEF)
-            });
-        }
-        for &entry in &seed.strong_shadows {
-            definitions.push((input, entry.state(lazy), REAL_DEF));
-        }
-    }
-    definitions
-}
 /// Every input but the archive members, which start out not live.
 fn eager_inputs<'link, T: ExtractionInput<'link>>(files: &[T]) -> Vec<bool> {
     let member = |view| matches!(view, ExtractionView::Summary { lazy: true, .. });
@@ -435,37 +399,6 @@ where
         }
     }
 }
-/// The references of --as-needed libraries, by library: GNU ld drops one
-/// nothing before it needs with its references, so they extract nothing
-/// until a drain shows that something does. A member extracted before the
-/// library may define what it would provide, so none is asked yet.
-struct HeldReferences<'a, 'link, 'table> {
-    library: usize,
-    seed: &'a FileSeed<'link, 'table>,
-}
-fn hold_as_needed_libraries<'a, 'link, 'table>(
-    (shadows, lazy): (&DsoShadows, &LazyTable),
-    file_seeds: &'a [FileSeed<'link, 'table>],
-) -> Vec<HeldReferences<'a, 'link, 'table>> {
-    let order = lazy.order();
-    if order.is_lld() {
-        return Vec::new();
-    }
-    // Only a library a reference of which would still extract something is
-    // held: every definition is applied, so the rest extract nothing.
-    file_seeds
-        .iter()
-        .enumerate()
-        .filter(|(library, seed)| {
-            seed.as_needed
-                && seed
-                    .queue
-                    .iter()
-                    .any(|entry| keeps_seed(lazy, entry) && !shadows.hides(entry, *library, order))
-        })
-        .map(|(library, seed)| HeldReferences { library, seed })
-        .collect()
-}
 /// Queue the held references of each library a member extracted since now
 /// needs. Returns whether there is more to drain.
 fn release_needed_libraries<'link, 'table, T: ExtractionInput<'link>>(
@@ -554,161 +487,6 @@ fn collect_lazy_metadata<'link, T: ExtractionInput<'link>>(
             (meta, definition_count)
         })
         .collect()
-}
-
-fn seed_command_line<'link>(
-    storage: &'link bald_input_storage::LinkStorage,
-    name_hash_keys: &NameHashKeys,
-    (undefined, forced): (&[String], &[String]),
-    want_why: bool,
-    worklist: &mut Worklist<'link, '_>,
-) {
-    // GNU does not apply --wrap to option-level -u names.
-    for name in undefined {
-        let name: &'link [u8] = storage.retain(name.clone().into_bytes());
-        let Some(entry) = worklist.lazy.entry(
-            name_hash(name),
-            name_confirm(name_hash_keys, name),
-            name.len(),
-        ) else {
-            continue;
-        };
-        let mut queued = QueueEntry::new(worklist.lazy, entry, false);
-        queued.early = forced.iter().any(|forced| forced.as_bytes() == name);
-        worklist.queue.push(queued);
-        if want_why {
-            worklist.causes.push((name, WhyReferrer::CommandLine));
-        }
-    }
-}
-
-/// Drop command-line roots that an input defines. The drain extracts for
-/// every queued plain reference, so a root needs a provider only if no
-/// input defines its name, as for an object's references.
-fn drop_defined_command_line_seeds(worklist: &mut Worklist<'_, '_>, count: usize, want_why: bool) {
-    let keep: Vec<bool> = worklist.queue[..count]
-        .iter()
-        .map(|entry| entry.entry.definition_state(worklist.lazy) == NO_DEF)
-        .collect();
-    if keep.iter().all(|&kept| kept) {
-        return;
-    }
-    let mut index = 0;
-    worklist.queue.retain(|_| {
-        index += 1;
-        keep.get(index - 1).copied().unwrap_or(true)
-    });
-    if want_why {
-        let mut index = 0;
-        worklist.causes.retain(|_| {
-            index += 1;
-            keep.get(index - 1).copied().unwrap_or(true)
-        });
-    }
-}
-
-fn seed_merge_is_parallel(file_seeds: &[FileSeed<'_, '_>]) -> bool {
-    let seeds: usize = file_seeds
-        .iter()
-        .map(|file| file.definitions.len() + file.queue.len())
-        .sum();
-    EXTRACTION.parallel_seed_merge(seeds)
-}
-
-fn apply_definitions(file_seeds: &[FileSeed<'_, '_>]) {
-    // Definition states form a monotone max lattice, so this fold is order
-    // independent and runs per file in parallel.
-    let apply_file = |file: &FileSeed<'_, '_>| {
-        for definition in &file.definitions {
-            definition.apply();
-        }
-    };
-    if seed_merge_is_parallel(file_seeds) {
-        file_seeds.par_iter().for_each(apply_file);
-    } else {
-        file_seeds.iter().for_each(apply_file);
-    }
-}
-
-fn queue_file_seeds<'link, 'table>(
-    file_seeds: &[FileSeed<'link, 'table>],
-    shadows: &DsoShadows,
-    lazy: &LazyTable,
-    want_why: bool,
-    held: &[HeldReferences<'_, 'link, 'table>],
-    queue: &mut Vec<QueueEntry<'table>>,
-    causes: &mut Vec<Cause<'link>>,
-) {
-    let order = lazy.order();
-    let queued = file_seeds
-        .iter()
-        .map(|file| file.definitions.len() + file.queue.len())
-        .sum::<usize>();
-    let held_seeds = held
-        .iter()
-        .map(|library| library.seed.queue.len())
-        .sum::<usize>();
-    let parallel = EXTRACTION.parallel_seed_merge(queued - held_seeds);
-    // Queue seeds remain in file/symbol order: each file filters its own
-    // after every definition.
-    let filter = |file_index: usize, file: &FileSeed<'link, 'table>| {
-        if held
-            .binary_search_by_key(&file_index, |library| library.library)
-            .is_ok()
-        {
-            return (Vec::new(), Vec::new());
-        }
-        let referrer = WhyReferrer::File(FileId::from_usize_unchecked(file_index));
-        let mut entries = Vec::new();
-        let mut file_causes = Vec::new();
-        for (symbol_index, entry) in file.queue.iter().enumerate() {
-            let keep = keeps_seed(lazy, entry) && !shadows.hides(entry, file_index, order);
-            if keep {
-                entries.push(*entry);
-                if want_why {
-                    // Internal replay needs the file ID; names are retained
-                    // only when --why-extract will actually report them.
-                    file_causes.push((
-                        file.names.get(symbol_index).copied().unwrap_or_default(),
-                        referrer,
-                    ));
-                }
-            }
-        }
-        (entries, file_causes)
-    };
-    if !parallel {
-        for (file_index, file) in file_seeds.iter().enumerate() {
-            let (entries, file_causes) = filter(file_index, file);
-            queue.extend(entries);
-            causes.extend(file_causes);
-        }
-        return;
-    }
-    let kept: Vec<(Vec<QueueEntry<'table>>, Vec<Cause<'link>>)> = file_seeds
-        .par_iter()
-        .enumerate()
-        .map(|(file_index, file)| filter(file_index, file))
-        .collect();
-    let (entries, file_causes): (Vec<_>, Vec<_>) = kept.into_iter().unzip();
-    queue.extend(bald_parallel_write::par_flatten(entries));
-    causes.extend(bald_parallel_write::par_flatten(file_causes));
-}
-
-/// Whether a seed reference still needs a provider once every definition is
-/// applied. A hidden or protected one needs a definition in the output, as
-/// in GNU ld and lld, so a shared library's does not count.
-#[inline]
-fn keeps_seed(lazy: &LazyTable, entry: &QueueEntry<'_>) -> bool {
-    if entry.local {
-        return entry.entry.regular_state(lazy) == NO_DEF;
-    }
-    let state = entry.entry.definition_state(lazy);
-    if entry.upgrade_common {
-        state != REAL_DEF
-    } else {
-        state == NO_DEF
-    }
 }
 
 fn drain_with_pipeline<'link, 'table, T, R>(

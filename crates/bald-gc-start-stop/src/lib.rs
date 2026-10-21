@@ -6,13 +6,15 @@
 //! an edge from the referring section, not a root, so a dead section's
 //! reference keeps nothing.
 
+use bald_args_elf::Unresolved;
 use bald_elf_types::{SHF_ALLOC, SHF_LINK_ORDER};
 use bald_gc_edges::GcEdgeTarget;
 use bald_gc_pre::GcPre;
 use bald_input_types::{FileRef, GlobalId, InputSectionId};
 use bald_parallel_write::prefetch_read;
-use bald_resolve_types::{Definition, Resolution};
+use bald_resolve_types::{Definition, DynamicSource, Resolution};
 use rayon::prelude::*;
+use rustc_hash::FxHashMap;
 
 /// The linker-defined markers and what they select.
 pub struct StartStop<'a> {
@@ -62,11 +64,14 @@ fn defined_markers<'a>(
 }
 
 /// Leave the markers whose sections were all collected undefined (weak),
-/// as GNU ld does: nothing live refers to them.
+/// in GNU mode. LLD shared links preserve eligible dynamic references.
 pub fn unbracket_collected(
     files: &[FileRef],
     discarded: &[Option<Vec<bool>>],
     resolution: &mut Resolution,
+    lld_shared: bool,
+    no_undefined: bool,
+    unresolved: Unresolved,
 ) {
     let (markers, names) = defined_markers(resolution, true);
     if markers.is_empty() {
@@ -77,9 +82,64 @@ pub fn unbracket_collected(
         let (file, index) = (section.file().index(), section.section().index());
         live[name] |= !discarded[file].as_ref().is_some_and(|mask| mask[index]);
     }
+    let allow_dynamic = (!no_undefined
+        || matches!(
+            unresolved,
+            Unresolved::IgnoreAll | Unresolved::IgnoreInObjectFiles
+        ))
+        && !matches!(
+            unresolved,
+            Unresolved::ReportAll | Unresolved::IgnoreInSharedLibs
+        );
+    // Restore input visibility once, only for collected markers in LLD DSOs.
+    let mut visibility: FxHashMap<GlobalId, u8> = if lld_shared {
+        markers
+            .iter()
+            .filter(|(_, name)| !live[*name as usize])
+            .map(|&(gi, _)| (gi, 0))
+            .collect()
+    } else {
+        FxHashMap::default()
+    };
+    if !visibility.is_empty() {
+        let filter = visibility
+            .keys()
+            .fold(0u64, |bits, gi| bits | 1u64 << (gi.index() % 64));
+        for (fi, object) in files.iter().enumerate() {
+            for (slot, id) in resolution.file_globals[fi].iter().enumerate() {
+                if filter & (1u64 << (id.index() % 64)) == 0 {
+                    continue;
+                }
+                if let Some(old) = visibility.get_mut(id) {
+                    let input = object.symbols[object.first_global + slot].st_other & 3;
+                    if input != 0 {
+                        *old = if *old == 0 { input } else { (*old).min(input) };
+                    }
+                }
+            }
+        }
+    }
     for (gi, name) in markers {
         if !live[name as usize] {
-            resolution.globals[gi.index()].def = Definition::WeakUndef;
+            let global = &mut resolution.globals[gi.index()];
+            global.def = Definition::WeakUndef;
+            if lld_shared {
+                // Undo the synthesized marker visibility; explicit input
+                // declarations still constrain an undefined dynamic reference.
+                global.visibility = visibility[&gi];
+                let weak = global.strong_ref.is_none();
+                if global.visibility == 0 && (allow_dynamic || weak) {
+                    global.def = Definition::Dynamic {
+                        source: DynamicSource::UNRESOLVED,
+                        sym_type: global.undef_type,
+                        size: 0,
+                        weak,
+                    };
+                    if !weak {
+                        resolution.strong_dynamic_references.push(gi);
+                    }
+                }
+            }
         }
     }
 }

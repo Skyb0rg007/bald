@@ -249,6 +249,16 @@ pub fn plan<'link>(
             if ty == STT_SECTION || sym.is_undef() {
                 continue; // section refs remap via section_sym at reloc rewrite
             }
+            if options.lld
+                && obj.sym_name(sym).starts_with(b".L")
+                && obj.sym_real_section(i).is_some_and(|section| {
+                    let h = &obj.sections[section.index()];
+                    h.sh_flags & (bald_elf_types::SHF_MERGE | bald_elf_types::SHF_STRINGS)
+                        == bald_elf_types::SHF_MERGE | bald_elf_types::SHF_STRINGS
+                })
+            {
+                continue;
+            }
             // GCC names a group whose members define a C5/D5 constructor or
             // destructor pair with a local symbol defined in the group
             // section itself. That section is rewritten rather than placed,
