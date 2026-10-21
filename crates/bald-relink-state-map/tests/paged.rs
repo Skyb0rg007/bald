@@ -171,3 +171,71 @@ fn first_rows_cross_page_boundaries_and_deleted_prefixes_without_wrapping() {
     assert_eq!(tree.first_at_or_after(0).unwrap().unwrap().0, 157);
     assert_eq!(tree.first_at_or_after(3999).unwrap().unwrap().0, 4000);
 }
+
+#[test]
+fn paged_initial_rejects_duplicate_and_empty_values() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = session(dir.path());
+    assert!(initial(&s, vec![(1, vec![8; 100_000]), (1, vec![9])]).is_none());
+    assert!(initial(&s, vec![(1, vec![8; 100_000]), (2, vec![])]).is_none());
+}
+
+#[test]
+fn compact_directory_wire_identity_is_unchanged() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = session(dir.path());
+    let wire = [
+        1, 64, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 10, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0,
+        0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0, 7, 8, 4,
+    ];
+    let root = initial(&s, vec![(10, vec![4]), (3, vec![7, 8])]).unwrap();
+    let mut key = bald_relink_reuse::Key::default();
+    key.bytes(b"bald-sparse-state-v1");
+    key.bytes(&wire);
+    assert_eq!(root, key.finish());
+}
+
+#[test]
+fn compact_fixed_width_edits_preserve_old_roots_and_reopen() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = session(dir.path());
+    let root = initial(&s, vec![(1, vec![3; 48]), (2, vec![4; 16])]).unwrap();
+    let mut tree = Tree::new(&s, root).unwrap();
+    for byte in 5..10 {
+        tree.set(1, Some(&[byte; 48])).unwrap();
+        assert_eq!(s.retained(tree.root()).unwrap()[0], 1);
+        assert_eq!(tree.get(2).unwrap().unwrap().as_ref(), &[4; 16]);
+    }
+    let changed = tree.root();
+    assert_eq!(
+        Tree::new(&s, root)
+            .unwrap()
+            .get(1)
+            .unwrap()
+            .unwrap()
+            .as_ref(),
+        &[3; 48]
+    );
+    s.save();
+    let s = session(dir.path());
+    let mut tree = Tree::new(&s, changed).unwrap();
+    assert_eq!(tree.get(1).unwrap().unwrap().as_ref(), &[9; 48]);
+    tree.set(1, Some(&[8; 47])).unwrap();
+    assert_eq!(s.retained(tree.root()).unwrap()[0], 2);
+    tree.set(2, None).unwrap();
+    assert!(tree.get(2).unwrap().is_none());
+    tree.set(3, Some(&[7; 16])).unwrap();
+    assert_eq!(tree.get(3).unwrap().unwrap().as_ref(), &[7; 16]);
+}
+
+#[test]
+fn large_flat_edits_keep_sparse_publication() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = session(dir.path());
+    let root = initial(&s, vec![(1, vec![3; 2048]), (2, vec![4; 16])]).unwrap();
+    let mut tree = Tree::new(&s, root).unwrap();
+    tree.set(2, Some(&[5; 16])).unwrap();
+    assert_eq!(s.retained(tree.root()).unwrap()[0], 2);
+    assert_eq!(tree.get(1).unwrap().unwrap().as_ref(), &[3; 2048]);
+}

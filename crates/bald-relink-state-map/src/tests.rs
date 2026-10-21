@@ -78,14 +78,6 @@ fn oversized_single_value_does_not_broaden_absence_proofs() {
     assert_eq!(tree.get(17).unwrap().unwrap().len(), 1_000_000);
 }
 #[test]
-fn paged_initial_rejects_duplicate_and_empty_values() {
-    let dir = tempfile::tempdir().unwrap();
-    let s = session(dir.path());
-    assert!(initial(&s, vec![(1, vec![8; 100_000]), (1, vec![9])]).is_none());
-    assert!(initial(&s, vec![(1, vec![8; 100_000]), (2, vec![])]).is_none());
-}
-
-#[test]
 fn indexed_missing_children_and_overlapping_intervals_fail_closed() {
     let dir = tempfile::tempdir().unwrap();
     let s = session(dir.path());
@@ -177,17 +169,4 @@ fn existing_binary_page_directories_keep_point_range_and_seek_proofs() {
     tree.set(9, None).unwrap();
     assert_eq!(tree.first_at_or_after(4).unwrap().unwrap().0, u128::MAX);
     assert_eq!(tree.range(3, 10).unwrap().len(), 1);
-}
-
-#[test]
-fn compact_directory_wire_identity_is_unchanged() {
-    let dir = tempfile::tempdir().unwrap();
-    let s = session(dir.path());
-    let wire = [
-        1, 64, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-        0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 10, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0,
-        0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0, 7, 8, 4,
-    ];
-    let root = initial(&s, vec![(10, vec![4]), (3, vec![7, 8])]).unwrap();
-    assert_eq!(root, id(&wire));
 }
