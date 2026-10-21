@@ -6,10 +6,9 @@ use bald_coff_types::{
 };
 use bald_pe_incr_state::state::name_key;
 use bald_relink_reuse::Key;
-use std::collections::BTreeSet;
 pub(super) struct Namespace {
-    pub strong: BTreeSet<u128>,
-    pub common: BTreeSet<u128>,
+    pub strong: Vec<u128>,
+    pub common: Vec<u128>,
     pub guard: [u8; 16],
 }
 pub(super) fn parse(object: &CoffObject<'_>) -> Option<Namespace> {
@@ -49,8 +48,8 @@ pub(super) fn parse(object: &CoffObject<'_>) -> Option<Namespace> {
             }
         }
     }
-    let mut strong = BTreeSet::new();
-    let mut common = BTreeSet::new();
+    let mut strong = Vec::new();
+    let mut common = Vec::new();
     for symbol in &object.symbols {
         if symbol.storage_class == IMAGE_SYM_CLASS_WEAK_EXTERNAL {
             return None;
@@ -66,22 +65,28 @@ pub(super) fn parse(object: &CoffObject<'_>) -> Option<Namespace> {
         }
         let key = name_key(object.symbol_name(symbol));
         if symbol.common_size().is_some() {
-            common.insert(key);
-        } else if (symbol.section_number > 0 || symbol.section_number == IMAGE_SYM_ABSOLUTE)
-            && !strong.insert(key)
-        {
-            return None;
+            common.push(key);
+        } else if symbol.section_number > 0 || symbol.section_number == IMAGE_SYM_ABSOLUTE {
+            strong.push(key);
         }
     }
-    let mut guard = Key::default();
-    guard.bytes(b"pe-commutative-namespace-v3");
+    strong.sort_unstable();
+    if strong.windows(2).any(|pair| pair[0] == pair[1]) {
+        return None;
+    }
+    common.sort_unstable();
+    common.dedup();
+    let mut guard = Key::with_capacity(64 + strong.len().min(1024) * 24);
+    guard.bytes(b"pe-commutative-namespace-v4");
+    guard.word(u64::from(command_line));
+    guard.word(strong.len() as u64);
     // The command-line directive carrier keeps a fixed position. Freeze its
     // complete bytes; a loose input imitating its name cannot change policy.
     if command_line {
-        guard.bytes(&bald_pe_write_plan::coff_content_digest(object));
+        guard.compact_bytes(&bald_pe_write_plan::coff_content_digest(object));
     }
     for key in &strong {
-        guard.bytes(&key.to_le_bytes());
+        guard.compact_bytes(&key.to_le_bytes());
     }
     Some(Namespace {
         strong,
@@ -93,9 +98,21 @@ pub(super) fn parse(object: &CoffObject<'_>) -> Option<Namespace> {
 /// Selection consumes external declarations in symbol order, but not their
 /// numeric values or COMMON sizes. ALIGNCOMM changes coalesced storage only.
 pub(super) fn dependencies(object: &CoffObject<'_>) -> [u8; 16] {
-    let mut key = Key::default();
-    key.bytes(b"pe-selection-dependencies-v1");
+    let mut key = Key::with_capacity(64 + object.symbols.len().min(1024) * 32);
+    key.bytes(b"pe-selection-dependencies-v2");
     key.word(object.header.machine as u64);
+    key.word(
+        object
+            .symbols
+            .iter()
+            .filter(|symbol| {
+                matches!(
+                    symbol.storage_class,
+                    IMAGE_SYM_CLASS_EXTERNAL | IMAGE_SYM_CLASS_WEAK_EXTERNAL
+                )
+            })
+            .count() as u64,
+    );
     for (index, symbol) in object.symbols.iter().enumerate() {
         if !matches!(
             symbol.storage_class,
@@ -103,35 +120,44 @@ pub(super) fn dependencies(object: &CoffObject<'_>) -> [u8; 16] {
         ) {
             continue;
         }
-        key.bytes(object.symbol_name(symbol));
-        key.word(symbol.storage_class as u64);
-        key.word(symbol.sym_type as u64);
-        key.word(u64::from(symbol.section_number > 0));
-        key.word(u64::from(symbol.section_number == IMAGE_SYM_ABSOLUTE));
-        key.word(u64::from(symbol.common_size().is_some()));
-        key.word(u64::from(symbol.section_number == 0));
         let fallback =
             object.weak_fallback_index(bald_coff_types::SymbolId::from_usize_unchecked(index));
-        key.word(u64::from(fallback.is_some()));
+        key.compact_bytes(object.symbol_name(symbol));
+        let flags = u64::from(symbol.storage_class)
+            | u64::from(symbol.sym_type) << 8
+            | u64::from(symbol.section_number > 0) << 24
+            | u64::from(symbol.section_number == IMAGE_SYM_ABSOLUTE) << 25
+            | u64::from(symbol.common_size().is_some()) << 26
+            | u64::from(symbol.section_number == 0) << 27
+            | u64::from(fallback.is_some()) << 28;
+        key.word(flags);
         if let Some(fallback) = fallback {
             let target = object.symbols.get(fallback.index());
             key.word(u64::from(target.is_some()));
             if let Some(target) = target {
-                key.bytes(object.symbol_name(target));
+                key.compact_bytes(object.symbol_name(target));
             }
-            if let Some(aux) = object.first_aux_record(index) {
-                key.bytes(aux);
+            let aux = object.first_aux_record(index);
+            key.word(u64::from(aux.is_some()));
+            if let Some(aux) = aux {
+                key.compact_bytes(aux);
             }
         }
     }
+    key.word(
+        object
+            .directives()
+            .filter(|(directive, _)| !directive.eq_ignore_ascii_case(b"aligncomm"))
+            .count() as u64,
+    );
     for (directive, argument) in object.directives() {
         if directive.eq_ignore_ascii_case(b"aligncomm") {
             continue;
         }
-        key.bytes(directive);
+        key.compact_bytes(directive);
         key.word(u64::from(argument.is_some()));
         if let Some(argument) = argument {
-            key.bytes(argument);
+            key.compact_bytes(argument);
         }
     }
     key.finish()

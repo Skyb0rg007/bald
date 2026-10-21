@@ -21,6 +21,14 @@ pub fn record(inputs: &Inputs<'_, '_>) -> State<'static> {
 }
 fn record_inner(inputs: &Inputs<'_, '_>) -> State<'static> {
     let p = inputs.prepared;
+    let observe = bald_pe_incr_refs::policy::invariants_and_roots;
+    let invariants: Vec<_> = if inputs.objects.len() <= 16 {
+        inputs.objects.iter().map(observe).collect()
+    } else {
+        inputs.objects.par_iter().map(observe).collect()
+    };
+    let public_boundary = invariants.iter().any(|row| row.public_boundary);
+    let private_weak = invariants.iter().any(|row| row.private_weak);
     let outputs = p
         .outsecs
         .iter()
@@ -75,42 +83,42 @@ fn record_inner(inputs: &Inputs<'_, '_>) -> State<'static> {
         (def.source_object())
             .is_some_and(|o| inputs.objects.get(o).is_some_and(|o| o.name.ends_with(')')))
     };
-    type Named = (u128, Resolved, Users);
+    type Named = (u128, Resolved, Users, Option<u32>);
     // Input definitions already carry their exact EXTERNAL source. Only
     // alias resolution can publish that source under another spelling.
     let direct = p.weak_aliases.is_empty() && p.directive_aliases.is_empty();
     let observed = std::sync::Mutex::new(Vec::new());
-    let (mut names, mut owners): (Vec<Named>, Vec<Option<u32>>) =
-        bald_pe_incr_root_record::observations::collect(
-            inputs.definitions,
-            &observed,
-            |batch, (name, def)| {
+    let mut names: Vec<Named> = bald_pe_incr_root_record::observations::collect(
+        inputs.definitions,
+        &observed,
+        |batch, (name, def)| {
+            let source = def.source();
+            if !direct || public_boundary || source.is_none() {
                 batch.observe(inputs.objects, direct, name, *def);
-                let out = u32::try_from(def.out.index()).unwrap_or(u32::MAX);
-                (
-                    (
-                        name_key(name),
-                        Resolved::Defined { rva: def.rva, out },
-                        used_by(name, member(def) || local_import(name, def)),
-                    ),
-                    def.source().and_then(|(oi, si)| {
-                        if direct {
-                            return u32::try_from(oi).ok();
-                        }
-                        let object = inputs.objects.get(oi)?;
-                        (object.symbols.get(si)?.storage_class == IMAGE_SYM_CLASS_EXTERNAL
-                            && object.symbol_name(object.symbols.get(si)?) == name)
-                            .then(|| u32::try_from(oi).ok())
-                            .flatten()
-                    }),
-                )
-            },
-        );
+            }
+            let out = u32::try_from(def.out.index()).unwrap_or(u32::MAX);
+            (
+                name_key(name),
+                Resolved::Defined { rva: def.rva, out },
+                used_by(name, member(def) || local_import(name, def)),
+                source.and_then(|(oi, si)| {
+                    if direct {
+                        return u32::try_from(oi).ok();
+                    }
+                    let object = inputs.objects.get(oi)?;
+                    (object.symbols.get(si)?.storage_class == IMAGE_SYM_CLASS_EXTERNAL
+                        && object.symbol_name(object.symbols.get(si)?) == name)
+                        .then(|| u32::try_from(oi).ok())
+                        .flatten()
+                }),
+            )
+        },
+    );
     names.extend(
         inputs
             .absolutes
             .iter()
-            .map(|(name, &value)| (name_key(name), Resolved::Absolute(value), used(name))),
+            .map(|(name, &value)| (name_key(name), Resolved::Absolute(value), used(name), None)),
     );
     names.extend(inputs.import_slots.iter().map(|(name, &rva)| {
         let name = format!("__imp_{name}");
@@ -118,6 +126,7 @@ fn record_inner(inputs: &Inputs<'_, '_>) -> State<'static> {
             name_key(name.as_bytes()),
             Resolved::Address(rva),
             used_by(name.as_bytes(), true),
+            None,
         )
     }));
     names.extend(inputs.import_thunks.iter().map(|(name, &rva)| {
@@ -125,6 +134,7 @@ fn record_inner(inputs: &Inputs<'_, '_>) -> State<'static> {
             name_key(name.as_bytes()),
             Resolved::Address(rva),
             used_by(name.as_bytes(), true),
+            None,
         )
     }));
     let direct_names = names.len();
@@ -152,7 +162,7 @@ fn record_inner(inputs: &Inputs<'_, '_>) -> State<'static> {
             let mut name = to;
             for _ in 0..=p.coff_weak_by_source.len() + p.alternate_by_source.len() {
                 if let Some(resolved) = direct(name) {
-                    names.push((name_key(from), resolved, used_by(from, true)));
+                    names.push((name_key(from), resolved, used_by(from, true), None));
                     break;
                 }
                 match p
@@ -245,12 +255,11 @@ fn record_inner(inputs: &Inputs<'_, '_>) -> State<'static> {
                 .map(move |s| name_key(object.symbol_name(s)))
         }),
     );
-    owners.resize(names.len(), None);
     let names = bald_pe_incr_names::Names::record(order.into_iter().map(|(key, index)| {
         bald_pe_incr_names::Entry {
             key,
             resolved: names[index].1,
-            owner: owners[index],
+            owner: names[index].3,
         }
     }));
     let hot: Vec<bool> = inputs
@@ -259,17 +268,13 @@ fn record_inner(inputs: &Inputs<'_, '_>) -> State<'static> {
         .map(|object| inputs.hot.contains(&object.name))
         .collect();
     let (mut ranges, ordered) = bald_pe_incr_ordered_record::record(inputs.objects, p, &hot);
-    let private_weak = std::sync::atomic::AtomicBool::new(false);
     let objects: Vec<_> = inputs
         .objects
         .par_iter()
         .zip(ranges.par_iter_mut())
         .enumerate()
         .map(|(oi, (object, ranges))| {
-            let invariants = bald_pe_incr_refs::policy::invariants(object);
-            if invariants.private_weak {
-                private_weak.store(true, std::sync::atomic::Ordering::Relaxed);
-            }
+            let invariants = &invariants[oi];
             ObjectState {
                 name: object.name.clone(),
                 digest: inputs.digests[oi],
@@ -323,7 +328,6 @@ fn record_inner(inputs: &Inputs<'_, '_>) -> State<'static> {
     };
     let merges = merges(inputs);
     let weak = private_weak
-        .load(std::sync::atomic::Ordering::Relaxed)
         .then(|| bald_pe_incr_weak_state::record::record(inputs, &objects))
         .flatten();
     let mut roots = bald_pe_incr_root_record::record(

@@ -14,10 +14,16 @@ type Directive<'a> = (&'a [u8], Option<&'a [u8]>);
 pub struct Invariants {
     pub digest: u64,
     pub private_weak: bool,
+    pub public_boundary: bool,
 }
 /// Capture optional weak-source presence during the existing invariant walk.
 pub fn invariants(object: &CoffObject<'_>) -> Invariants {
-    invariant_fields::<true>(object, |_, _| true, None)
+    invariant_fields::<true, false>(object, |_, _| true, None)
+}
+/// Cold root capture shares this existing symbol walk; warm invariant checks
+/// do not pay for boundary discovery.
+pub fn invariants_and_roots(object: &CoffObject<'_>) -> Invariants {
+    invariant_fields::<true, true>(object, |_, _| true, None)
 }
 pub fn invariants_digest(object: &CoffObject<'_>) -> u64 {
     invariants(object).digest
@@ -27,27 +33,28 @@ pub fn invariants_keeping(
     object: &CoffObject<'_>,
     keep: impl Fn(&bald_coff_types::Symbol, &[u8]) -> bool,
 ) -> u64 {
-    invariant_fields::<true>(object, keep, None).digest
+    invariant_fields::<true, false>(object, keep, None).digest
 }
 pub fn invariants_scoped(
     object: &CoffObject<'_>,
     keep: impl Fn(&bald_coff_types::Symbol, &[u8]) -> bool,
     directives: &[Directive<'_>],
 ) -> u64 {
-    invariant_fields::<true>(object, keep, Some(directives)).digest
+    invariant_fields::<true, false>(object, keep, Some(directives)).digest
 }
 /// Exclude only object-qualified private ABS weak values, whose complete
 /// election and current users are proved by the optional weak forest.
 pub fn weak_fixed_invariants(object: &CoffObject<'_>) -> u64 {
-    invariant_fields::<false>(object, |_, _| true, None).digest
+    invariant_fields::<false, false>(object, |_, _| true, None).digest
 }
-fn invariant_fields<const PRIVATE_VALUES: bool>(
+fn invariant_fields<const PRIVATE_VALUES: bool, const ROOTS: bool>(
     object: &CoffObject<'_>,
     keep: impl Fn(&bald_coff_types::Symbol, &[u8]) -> bool,
     directives: Option<&[Directive<'_>]>,
 ) -> Invariants {
     let mut bytes = Vec::new();
     let mut private_weak = false;
+    let mut public_boundary = false;
     if let Some(directives) = directives {
         for &(name, value) in directives {
             bytes.push(0);
@@ -66,6 +73,19 @@ fn invariant_fields<const PRIVATE_VALUES: bool>(
         }
     }
     for (index, symbol) in object.symbols.iter().enumerate() {
+        if ROOTS
+            && !public_boundary
+            && symbol.storage_class == IMAGE_SYM_CLASS_EXTERNAL
+            && symbol.section_number > 0
+        {
+            public_boundary = object
+                .sections
+                .get(symbol.section_number as usize - 1)
+                .is_some_and(|section| {
+                    let size = section.size_of_raw_data.max(section.virtual_size);
+                    size == 0 || symbol.value == size
+                });
+        }
         if symbol.storage_class == IMAGE_SYM_CLASS_EXTERNAL
             && (symbol.section_number == IMAGE_SYM_ABSOLUTE
                 || symbol.section_number == 0 && symbol.value != 0)
@@ -123,6 +143,7 @@ fn invariant_fields<const PRIVATE_VALUES: bool>(
             (twox_hash::XxHash3_128::oneshot(&bytes) as u64).max(1)
         },
         private_weak,
+        public_boundary,
     }
 }
 

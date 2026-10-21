@@ -144,3 +144,89 @@ fn native_order_scope_leaves_functions_unwind_and_pdb_to_their_existing_proofs()
         );
     }
 }
+
+#[test]
+fn dense_namespace_order_is_canonical_and_duplicate_public_names_still_fail() {
+    let make = |reverse: bool| {
+        let indices: Vec<_> = if reverse {
+            (0..2048).rev().collect()
+        } else {
+            (0..2048).collect()
+        };
+        let mut source = String::from(".data\n");
+        for index in indices {
+            source.push_str(&format!(
+                ".globl item_{index}\nitem_{index}:.long {index}\n"
+            ));
+        }
+        object(&source)
+    };
+    let (Some(a), Some(b)) = (make(false), make(true)) else {
+        return;
+    };
+    let a = parse(&CoffObject::parse("one", &a).unwrap()).unwrap();
+    let b = parse(&CoffObject::parse("two", &b).unwrap()).unwrap();
+    assert_eq!(a.strong.len(), 2048);
+    assert_eq!(a.strong, b.strong);
+    assert_eq!(a.guard, b.guard);
+
+    let Some(mut bytes) = object(".data\n.globl one,two\none:.long 1\ntwo:.long 2\n") else {
+        return;
+    };
+    let two = CoffObject::parse("duplicate", &bytes)
+        .unwrap()
+        .symbols
+        .iter()
+        .position(|symbol| {
+            symbol.storage_class == bald_coff_types::IMAGE_SYM_CLASS_EXTERNAL && symbol.value == 4
+        })
+        .unwrap();
+    let table = u32::from_le_bytes(bytes[8..12].try_into().unwrap()) as usize;
+    let at = table + two * 18;
+    assert_eq!(&bytes[at..at + 8], b"two\0\0\0\0\0");
+    bytes[at..at + 8].copy_from_slice(b"one\0\0\0\0\0");
+    assert!(parse(&CoffObject::parse("duplicate", &bytes).unwrap()).is_none());
+}
+
+#[test]
+fn packed_dependencies_distinguish_definition_kinds_and_every_type_bit() {
+    use super::dependencies;
+    let mut seen = Vec::new();
+    for source in [
+        BASE,
+        ".data\n.quad anchor\n",
+        ".comm anchor,16,2\n",
+        ".globl anchor\n.set anchor,7\n",
+        ".weak anchor\n",
+    ] {
+        let Some(bytes) = object(source) else {
+            return;
+        };
+        let digest = dependencies(&CoffObject::parse("input", &bytes).unwrap());
+        assert!(
+            !seen.contains(&digest),
+            "lost definition-kind information: {source}"
+        );
+        seen.push(digest);
+    }
+    let Some(mut bytes) = object(BASE) else {
+        return;
+    };
+    let object = CoffObject::parse("input", &bytes).unwrap();
+    let baseline = dependencies(&object);
+    let symbol = object
+        .symbols
+        .iter()
+        .position(|symbol| symbol.storage_class == bald_coff_types::IMAGE_SYM_CLASS_EXTERNAL)
+        .unwrap();
+    let table = u32::from_le_bytes(bytes[8..12].try_into().unwrap()) as usize;
+    for bit in 0..16 {
+        bytes[table + symbol * 18 + 14..table + symbol * 18 + 16]
+            .copy_from_slice(&(1u16 << bit).to_le_bytes());
+        assert_ne!(
+            dependencies(&CoffObject::parse("input", &bytes).unwrap()),
+            baseline,
+            "lost symbol type bit {bit}"
+        );
+    }
+}

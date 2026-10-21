@@ -47,28 +47,25 @@ impl Drop for Batch<'_, '_> {
     }
 }
 
-/// Collect names and their owners together. A single worker writes directly
-/// into the final vectors instead of copying Rayon unzip's temporary lists.
-pub fn collect<'a, N: Send, O: Send>(
+/// Collect complete rows together. A single worker writes directly into the
+/// final allocation; parallel jobs use the same visitor.
+pub fn collect<'a, R: Send>(
     definitions: &NameMap<'a, Def>,
     observed: &Mutex<Vec<(&'a [u8], Def)>>,
-    visit: impl Fn(&mut Batch<'_, 'a>, (&'a [u8], &Def)) -> (N, O) + Send + Sync,
-) -> (Vec<N>, Vec<O>) {
+    visit: impl Fn(&mut Batch<'_, 'a>, (&'a [u8], &Def)) -> R + Send + Sync,
+) -> Vec<R> {
     if rayon::current_num_threads() == 1 {
-        let mut names = Vec::with_capacity(definitions.len());
-        let mut owners = Vec::with_capacity(definitions.len());
+        let mut rows = Vec::with_capacity(definitions.len());
         let mut batch = Batch::new(observed);
         for entry in definitions.entries() {
-            let (name, owner) = visit(&mut batch, entry);
-            names.push(name);
-            owners.push(owner);
+            rows.push(visit(&mut batch, entry));
         }
-        (names, owners)
+        rows
     } else {
         definitions
             .par_iter()
             .map_with(Batch::new(observed), visit)
-            .unzip()
+            .collect()
     }
 }
 
@@ -111,13 +108,12 @@ mod tests {
                     .build()
                     .unwrap();
                 let observed = Mutex::new(Vec::new());
-                let (names, owners) = pool.install(|| {
+                let mut pairs = pool.install(|| {
                     super::collect(&definitions, &observed, |batch, (name, def)| {
                         batch.observe(&[], true, name, *def);
                         ((name.to_vec(), def.rva), def.rva % 7)
                     })
                 });
-                let mut pairs: Vec<_> = names.into_iter().zip(owners).collect();
                 pairs.sort_unstable();
                 assert_eq!(pairs.len(), count);
                 let mut roots: Vec<_> = observed

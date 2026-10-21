@@ -14,7 +14,7 @@ use bald_relink_reuse::Session;
 use bald_relink_state_map::{Tree, initial};
 use std::collections::{BTreeMap, BTreeSet};
 type Id = [u8; 16];
-const MAGIC: &[u8] = b"PEORDR05";
+const MAGIC: &[u8] = b"PEORDR06";
 fn semantic(name: &str) -> bool {
     !matches!(name, "<auto-import>" | "<incremental>" | "<removed>")
 }
@@ -67,8 +67,8 @@ fn record_present(inputs: &Inputs<'_, '_>, states: &[ObjectState]) -> Option<Box
     }
     let session = inputs.options.replan.as_deref()?;
     let mut owners = Vec::new();
-    let mut strong = BTreeMap::new();
-    let mut common = BTreeSet::new();
+    let mut strong = Vec::new();
+    let mut common = Vec::new();
     let mut order = Vec::new();
     let mut commutative = true;
     let mut native_order_independent = !inputs.options.auto_import;
@@ -83,12 +83,7 @@ fn record_present(inputs: &Inputs<'_, '_>, states: &[ObjectState]) -> Option<Box
         let mut row = states.get(oi)?.digest.to_vec();
         if let Some(scope) = scope {
             for key in scope.strong {
-                if strong
-                    .insert(key, (oi as u32).to_le_bytes().to_vec())
-                    .is_some()
-                {
-                    commutative = false;
-                }
+                strong.push((key, oi as u32));
             }
             common.extend(scope.common);
             row.extend_from_slice(&scope.guard);
@@ -100,7 +95,21 @@ fn record_present(inputs: &Inputs<'_, '_>, states: &[ObjectState]) -> Option<Box
         owners.push((oi as u128, row));
         order.push(u32::try_from(oi).ok()?);
     }
-    if common.iter().any(|key| strong.contains_key(key)) {
+    strong.sort_unstable();
+    strong.dedup_by(|later, earlier| {
+        if later.0 != earlier.0 {
+            return false;
+        }
+        commutative = false;
+        earlier.1 = later.1;
+        true
+    });
+    common.sort_unstable();
+    common.dedup();
+    if common
+        .iter()
+        .any(|key| strong.binary_search_by_key(key, |(key, _)| *key).is_ok())
+    {
         commutative = false;
     }
     let root = initial(
@@ -109,7 +118,17 @@ fn record_present(inputs: &Inputs<'_, '_>, states: &[ObjectState]) -> Option<Box
             (0, MAGIC.to_vec()),
             (1, inputs.options.incremental_generation.to_vec()),
             (2, initial(session, owners)?.to_vec()),
-            (3, initial(session, strong.into_iter().collect())?.to_vec()),
+            (
+                3,
+                initial(
+                    session,
+                    strong
+                        .into_iter()
+                        .map(|(key, owner)| (key, owner.to_le_bytes().to_vec()))
+                        .collect(),
+                )?
+                .to_vec(),
+            ),
             (4, encode(&order)),
             (5, vec![1]),
             (6, vec![u8::from(commutative)]),
