@@ -165,62 +165,75 @@ fn noload_attribute_headers_converge_with_sizeof_headers_and_spares() {
         "x86_64-linux-gnu",
         "i686-linux-gnu",
     ] {
-        let temp = fixture();
-        let dir = temp.path();
-        std::fs::write(
-            dir.join("layout.ld"),
-            "SECTIONS { .text (0x8000 + SIZEOF_HEADERS) : { *(.text) } \
-             .attrs 0x9001 (NOLOAD) : { *(.riscv.attributes) *(.ro_payload) } \
-             .tail : { BYTE(0x5a); } }",
-        )
-        .unwrap();
-        let args = [
-            "--incremental",
-            "--spare-program-headers=3",
-            "-T",
-            "layout.ld",
-            "-e",
-            "_start",
-            "input.o",
-        ];
-        for value in 1..=3 {
-            let body = if triple.starts_with("riscv") {
-                format!(
-                    ".attribute stack_align,16\n.option norvc\n.text\n.globl _start\n_start: li a0,{value}\nnop\nret\n"
-                )
-            } else {
-                format!(".text\n.globl _start\n_start: mov ${value},%eax\nret\n")
-            };
-            compile_asm(
-                dir,
-                triple,
-                "input",
-                &format!("{body}.section .ro_payload,\"a\"\n.byte 1,2,3\n"),
-            );
-            let log = link(dir, &args, false, None);
-            if value > 1 {
-                assert!(log.contains("bald: patch-link"), "{triple}: {log}");
+        for interpreter in [false, true] {
+            let temp = fixture();
+            let dir = temp.path();
+            std::fs::write(
+                dir.join("layout.ld"),
+                "SECTIONS { .text (0x8000 + SIZEOF_HEADERS) : { *(.text) } \
+                 .interp : { *(.interp) } \
+                 .attrs 0x9001 (NOLOAD) : { *(.riscv.attributes) *(.ro_payload) } \
+                 .tail : { BYTE(0x5a); } }",
+            )
+            .unwrap();
+            let args = [
+                "--incremental",
+                "--spare-program-headers=3",
+                "-T",
+                "layout.ld",
+                "-e",
+                "_start",
+                "input.o",
+            ];
+            for value in 1..=3 {
+                let body = if triple.starts_with("riscv") {
+                    format!(
+                        ".attribute stack_align,16\n.option norvc\n.text\n.globl _start\n_start: li a0,{value}\nnop\nret\n"
+                    )
+                } else {
+                    format!(".text\n.globl _start\n_start: mov ${value},%eax\nret\n")
+                };
+                let loader = if interpreter {
+                    ".section .interp,\"a\",@progbits\n.asciz \"/test/loader\"\n"
+                } else {
+                    ""
+                };
+                compile_asm(
+                    dir,
+                    triple,
+                    "input",
+                    &format!("{body}.section .ro_payload,\"a\"\n.byte 1,2,3\n{loader}"),
+                );
+                let log = link(dir, &args, false, None);
+                if value > 1 {
+                    assert!(log.contains("bald: patch-link"), "{triple}: {log}");
+                }
+                let headers = Command::new("llvm-readelf")
+                    .arg("-lW")
+                    .arg(dir.join("out"))
+                    .output()
+                    .unwrap();
+                assert!(
+                    headers.status.success(),
+                    "{triple}: {}",
+                    String::from_utf8_lossy(&headers.stderr)
+                );
+                let headers = String::from_utf8(headers.stdout).unwrap();
+                for (kind, count) in [("NULL", 3), ("INTERP", usize::from(interpreter))] {
+                    assert_eq!(
+                        headers
+                            .lines()
+                            .filter(|line| line.split_whitespace().next() == Some(kind))
+                            .count(),
+                        count,
+                        "{triple}: {headers}"
+                    );
+                }
+                if interpreter {
+                    assert!(headers.contains("/test/loader"), "{triple}: {headers}");
+                }
+                equal(dir, &args, None);
             }
-            let headers = Command::new("llvm-readelf")
-                .arg("-lW")
-                .arg(dir.join("out"))
-                .output()
-                .unwrap();
-            assert!(
-                headers.status.success(),
-                "{triple}: {}",
-                String::from_utf8_lossy(&headers.stderr)
-            );
-            let headers = String::from_utf8(headers.stdout).unwrap();
-            assert_eq!(
-                headers
-                    .lines()
-                    .filter(|line| line.split_whitespace().next() == Some("NULL"))
-                    .count(),
-                3,
-                "{triple}: {headers}"
-            );
-            equal(dir, &args, None);
         }
     }
 }
