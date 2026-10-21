@@ -73,7 +73,7 @@ pub(super) fn select_needed<'link>(
         && (resolution.has_common || !resolution.positional_history.is_empty())
     {
         collect_history_events(files, dsos, resolution, options.order, &mut schedule);
-    } else if !options.order.positional && resolution.has_common {
+    } else if !options.lld && !options.order.positional && resolution.has_common {
         collect_nonpositional_common(dsos, resolution, &mut state);
     }
     schedule.events.sort_unstable_by_key(|event| event.0);

@@ -156,6 +156,19 @@ class Contracts(unittest.TestCase):
             needed = re.findall(r'Shared library: \[(.*?)\]', self.read('image', '-dW'))
             self.assertEqual(needed, ['b.so', 'a.so'])
 
+    def test_F2_common_does_not_retain_lld_as_needed_provider(self):
+        obj = self.obj('common-provider', '.text\n.globl foo\n.type foo,@function\nfoo:ret\n'
+                       '.data\n.globl common\n.type common,@object\n.size common,4\ncommon:.long 9\n')
+        self.link(REFERENCE, 'provider.so', '-shared', obj)
+        main = self.obj('common-consumer', '.text\n.globl _start\n.weak foo\n'
+                        '_start: mov foo@GOTPCREL(%rip),%rax\nret\n.comm common,4,4\n')
+        for linker in [REFERENCE, self.root / 'ld.lld']:
+            self.link(linker, 'image', '--as-needed', 'provider.so', main)
+            self.assertNotIn('NEEDED', self.read('image', '-dW'))
+            # A real strong request still retains the same library.
+            self.link(linker, 'image', '--as-needed', '-u', 'foo', 'provider.so', main)
+            self.assertIn('provider.so', self.read('image', '-dW'))
+
     def test_F10_undefined_import_types(self):
         observer = self.obj('observer', '.globl orphan,weak_orphan\n.type orphan,@function\n'
                             '.type weak_orphan,@function\n.text\n.globl anchor\nanchor: ret\n')
