@@ -66,7 +66,8 @@ pub fn numeric_end(b: &[u8], at: usize) -> Result<usize> {
     let size = match kind {
         0..0x8000 => 0,
         0x8000 => 1,
-        0x8001 | 0x8002 => 2,
+        // LF_REAL16 is a 2-byte half float.
+        0x8001 | 0x8002 | 0x8011 => 2,
         0x8003..=0x8005 => 4,
         0x8006 | 0x8009 | 0x800a | 0x801a => 8,
         0x8007 => 10,
@@ -75,7 +76,9 @@ pub fn numeric_end(b: &[u8], at: usize) -> Result<usize> {
         0x800c => 8,
         0x800e => 20,
         0x800f => 32,
-        0x8010 | 0x801b => 2 + usize::from(u16_at(b, at + 2)?),
+        0x8010 => 2 + usize::from(u16_at(b, at + 2)?),
+        // LF_UTF8STRING is NUL-terminated, not length-prefixed.
+        0x801b => return cstring_end(b, at + 2),
         _ => bail!("unsupported CodeView numeric leaf {kind:#06x}"),
     };
     let end = at + 2 + size;

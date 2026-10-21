@@ -730,18 +730,21 @@ fn parse_ld_feature(parser: &mut Parser<'_>) -> Result<()> {
 }
 
 // The output format the script expects. bald takes the real one from the
-// input objects, but the caller uses the first spelling to reject a script
-// written for another target. The remaining alternatives select the same
-// architecture for other endiannesses, which bald does not target.
+// input objects, but the caller uses it to reject a script written for
+// another target. `OUTPUT_FORMAT(default, big, little)` is recorded as
+// "default,big,little" so the caller can pick by endianness, as -EB/-EL do.
 fn parse_output_format(parser: &mut Parser<'_>, acc: &mut Acc) -> Result<()> {
     parser.expect("(")?;
-    let first = parser.word()?;
-    acc.script.target_constraints.push(first);
+    let mut names = vec![parser.word()?];
     while !parser.eat(")") {
         if !parser.eat(",") {
-            parser.word()?;
+            names.push(parser.word()?);
         }
     }
+    if names.len() != 3 || names.iter().all(|name| *name == names[0]) {
+        names.truncate(1);
+    }
+    acc.script.target_constraints.push(names.join(","));
     Ok(())
 }
 

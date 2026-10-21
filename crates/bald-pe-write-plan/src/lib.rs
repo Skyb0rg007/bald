@@ -92,12 +92,8 @@ pub fn validate_options<'a>(
             "PE section alignment must be a power of two at least as large as file alignment; below 4096 they must be equal"
         );
     }
-    if opts.stack_commit > opts.stack_reserve {
-        bail!("PE stack commit size exceeds its reserve size");
-    }
-    if opts.heap_commit > opts.heap_reserve {
-        bail!("PE heap commit size exceeds its reserve size");
-    }
+    // A commit above its reserve is written as given, as lld-link and GNU ld
+    // write it: the loader rounds the reserve up to cover the commit.
     let arm64 = opts.machine == IMAGE_FILE_MACHINE_ARM64;
     let thunk_size = if arm64 { 12 } else { 6 };
     Ok((file_align, sect_align, arm64, thunk_size))

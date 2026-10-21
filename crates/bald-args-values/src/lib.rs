@@ -153,8 +153,8 @@ pub fn handle_z(diagnostics: &Diagnostics, kw: &str, z: &mut ZOptions) -> Result
         "nosectionheader" => z.no_section_headers = true,
         "sectionheader" => z.no_section_headers = false,
         s if s.starts_with("max-page-size=") => {
-            let v = parse_u64(&s["max-page-size=".len()..])
-                .map_err(|_| anyhow::anyhow!("-z {s}: bad value"))?;
+            let v = parse_c_u64(&s["max-page-size=".len()..])
+                .ok_or_else(|| anyhow::anyhow!("-z {s}: bad value"))?;
             // Any power of two, as in GNU ld: glibc's tests ask for 0x100 to
             // check that the loader refuses segments aligned below a page.
             if !v.is_power_of_two() {
@@ -212,8 +212,8 @@ pub fn handle_z(diagnostics: &Diagnostics, kw: &str, z: &mut ZOptions) -> Result
         }
         s if s.starts_with("stack-size=") => {
             z.flags.stack_size = Some(
-                parse_u64(&s["stack-size=".len()..])
-                    .map_err(|_| anyhow::anyhow!("-z {s}: bad value"))?,
+                parse_c_u64(&s["stack-size=".len()..])
+                    .ok_or_else(|| anyhow::anyhow!("-z {s}: bad value"))?,
             );
         }
         "ibt" | "force-ibt" => {
@@ -244,12 +244,13 @@ pub fn handle_z(diagnostics: &Diagnostics, kw: &str, z: &mut ZOptions) -> Result
         "cet-report=none" => z.flags.cet.report = bald_args_elf::CetReport::None,
         "cet-report=warning" => z.flags.cet.report = bald_args_elf::CetReport::Warning,
         "cet-report=error" => z.flags.cet.report = bald_args_elf::CetReport::Error,
+        // The last level given is the one GNU ld marks.
         "x86-64-baseline" => {
-            z.flags.cet.isa_level |= bald_elf_types::GNU_PROPERTY_X86_ISA_1_BASELINE
+            z.flags.cet.isa_level = bald_elf_types::GNU_PROPERTY_X86_ISA_1_BASELINE
         }
-        "x86-64-v2" => z.flags.cet.isa_level |= bald_elf_types::GNU_PROPERTY_X86_ISA_1_V2,
-        "x86-64-v3" => z.flags.cet.isa_level |= bald_elf_types::GNU_PROPERTY_X86_ISA_1_V3,
-        "x86-64-v4" => z.flags.cet.isa_level |= bald_elf_types::GNU_PROPERTY_X86_ISA_1_V4,
+        "x86-64-v2" => z.flags.cet.isa_level = bald_elf_types::GNU_PROPERTY_X86_ISA_1_V2,
+        "x86-64-v3" => z.flags.cet.isa_level = bald_elf_types::GNU_PROPERTY_X86_ISA_1_V3,
+        "x86-64-v4" => z.flags.cet.isa_level = bald_elf_types::GNU_PROPERTY_X86_ISA_1_V4,
         "force-bti" => z.flags.cet.force_bti = true,
         "pac-plt" => z.flags.cet.pac_plt = true,
         "gcs=always" => z.flags.cet.gcs = Some(true),
@@ -328,7 +329,7 @@ pub fn handle_z(diagnostics: &Diagnostics, kw: &str, z: &mut ZOptions) -> Result
             let (glob, value) = rule.rsplit_once('=').ok_or_else(|| {
                 anyhow::anyhow!("-z dead-reloc-in-nonalloc: expected <section_glob>=<value>")
             })?;
-            let value = parse_u64(value).map_err(|_| {
+            let value = parse_c_u64(value).ok_or_else(|| {
                 anyhow::anyhow!(
                     "-z dead-reloc-in-nonalloc: expected a non-negative integer, but got '{value}'"
                 )
@@ -336,8 +337,8 @@ pub fn handle_z(diagnostics: &Diagnostics, kw: &str, z: &mut ZOptions) -> Result
             z.flags.dead_reloc.push((glob.to_string(), value));
         }
         s if s.starts_with("common-page-size=") => {
-            let v = parse_u64(&s["common-page-size=".len()..])
-                .map_err(|_| anyhow::anyhow!("-z {s}: bad value"))?;
+            let v = parse_c_u64(&s["common-page-size=".len()..])
+                .ok_or_else(|| anyhow::anyhow!("-z {s}: bad value"))?;
             if !v.is_power_of_two() {
                 bail!("-z common-page-size={v:#x}: must be a power of two");
             }
@@ -408,8 +409,9 @@ pub fn expand_sysroot_path(path: &Path, sysroot: Option<&Path>) -> PathBuf {
     };
     match sysroot {
         Some(root) => root.join(tail.trim_start_matches('/')),
-        // With no configured sysroot, GNU ld's marker denotes the host root.
-        None => PathBuf::from(format!("/{}", tail.trim_start_matches('/'))),
+        // With no sysroot the marker is dropped: `=dir` is `dir`, and
+        // `=/usr/lib` is `/usr/lib`.
+        None => PathBuf::from(tail),
     }
 }
 
@@ -573,9 +575,6 @@ pub fn parse_pe_size_pair(text: &str, option: &str) -> Result<(u64, Option<u64>)
     if fields.next().is_some() {
         bail!("{option}: expected reserve[,commit]");
     }
-    if commit.is_some_and(|commit| commit > reserve) {
-        bail!("{option}: commit size exceeds reserve size");
-    }
     Ok((reserve, commit))
 }
 
@@ -634,6 +633,19 @@ pub fn parse_pe_subsystem(text: &str) -> Result<(String, Option<u16>, Option<u16
         None => (None, rest),
     };
     Ok((canonical, Some(major), minor, !rest.is_empty()))
+}
+
+/// A number as GNU ld and lld read `-z` values, the PE sizes and lld's
+/// `--image-base`: C's `strtoul` in base 0 (`0x` hex, a leading `0` octal,
+/// else decimal), with nothing before the digits and nothing after them.
+pub fn parse_c_u64(text: &str) -> Option<u64> {
+    if !text.starts_with(|c: char| c.is_ascii_digit()) {
+        return None;
+    }
+    match strtoul(text) {
+        (Some(value), "") => Some(value),
+        _ => None,
+    }
 }
 
 /// C's `strtoul(text, &end, 0)`: leading space, a sign, then `0x` hex, `0`
@@ -763,17 +775,10 @@ pub fn check_oformat(name: &str) -> Result<Option<bald_args_elf_formats::RawForm
     )
 }
 
-/// A linker-script style address: hexadecimal with an 0x prefix, or decimal.
+/// lld's `--image-base` and GNU ld's PE numbers: `0x` hexadecimal, a
+/// leading `0` octal, or decimal (see [`parse_c_u64`]).
 pub fn parse_address(text: &str) -> Result<u64> {
-    let trimmed = text.trim();
-    let parsed = match trimmed
-        .strip_prefix("0x")
-        .or_else(|| trimmed.strip_prefix("0X"))
-    {
-        Some(hex) => u64::from_str_radix(hex, 16),
-        None => trimmed.parse::<u64>(),
-    };
-    parsed.map_err(|_| anyhow::anyhow!("cannot parse address `{text}`"))
+    parse_c_u64(text.trim()).ok_or_else(|| anyhow::anyhow!("cannot parse address `{text}`"))
 }
 
 /// Plain FNV-1a, for aux-input content folded into the args hash.

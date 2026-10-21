@@ -88,18 +88,7 @@ const fn insn_field(thumb: bool) -> Field {
 /// state and BL keeps it, as written, which GNU ld and lld preserve.
 /// `None` for anything but R_ARM_CALL and R_ARM_THM_CALL.
 pub fn place_call_thumb<const BE: bool>(dst: &[u8], offset: usize, rtype: u32) -> Option<bool> {
-    let thumb = match rtype {
-        R_ARM_THM_CALL => true,
-        R_ARM_CALL => false,
-        _ => return None,
-    };
-    let word = load::<BE>(dst.get(offset..offset.checked_add(4)?)?, insn_field(thumb));
-    let blx = if thumb {
-        word & 0x1000_0000 == 0
-    } else {
-        word & 0xfe00_0000 == 0xfa00_0000
-    };
-    Some(thumb != blx)
+    bald_elf_arm::branch::encoded_call_thumb::<BE>(dst, offset, rtype)
 }
 
 #[inline]

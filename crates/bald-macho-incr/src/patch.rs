@@ -4,7 +4,7 @@
 use bald_fast_relink_plan::ForeignChanges;
 use bald_input_cache_state::CacheCommit;
 use bald_input_load::InputContext;
-use bald_macho_incr_changed::{Changed, Changes, changed_objects};
+use bald_macho_incr_changed::{Changed, Changes, changed_objects, selected_first};
 use bald_macho_incr_image::image::OutputImage;
 use bald_macho_incr_image::overlay::Overlay;
 use bald_macho_incr_linkedit::linkedit::SymbolOptions;
@@ -237,6 +237,7 @@ pub fn patch(
                     {
                         continue;
                     }
+                    selected_first(&snapshot, &archives, &candidate.defines, &imports)?;
                     imports.retain(|name| !candidate.defines.contains(name));
                     candidate.object.index = state.object_count()
                         + (changed.iter())

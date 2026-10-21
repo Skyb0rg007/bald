@@ -157,6 +157,13 @@ impl<'link> Bin<'link> {
             .iter()
             .map(|section| section.flags & SHF_EXECINSTR != 0)
             .collect();
+        // Inputs hosted after linker-made code (`.plt`, `.iplt`) sit past
+        // its contents, which `core`'s sizes and offsets do not count.
+        let shifted =
+            |h: &HostedInputs| h.contents != 0 && code.get(h.section.index()) == Some(&true);
+        if self.hosted.iter().any(shifted) {
+            return false;
+        }
         for (index, section) in core.outsecs.secs.iter().enumerate() {
             let Some(mine) = self.outsecs.secs.get_mut(index) else {
                 return false;

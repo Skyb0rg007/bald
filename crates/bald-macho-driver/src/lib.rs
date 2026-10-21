@@ -473,6 +473,7 @@ fn link_inner(
             macho_args.platform_version,
             macho_args.demangle,
             discard_locals,
+            macho_args.keep_private_externs,
             reuse.as_deref(),
         )?;
         write_file(output, &image, output_transaction, OutputMode::Regular)?;
@@ -525,15 +526,17 @@ fn link_inner(
     let (dylibs, implicit_parents) = (parsed_dylibs.dylibs, parsed_dylibs.implicit_parents);
     // -pagezero_size rounds up to a page, as Apple ld rounds it, warning.
     let page = Arch::from_cputype(target_cputype).map_or(0x4000, Arch::page);
-    let pagezero_size = macho_args.pagezero_size.map(|size| {
-        let aligned = size.next_multiple_of(page);
+    let pagezero_size = (macho_args.pagezero_size.map(|size| {
+        let aligned =
+            (size.checked_next_multiple_of(page)).context("-pagezero_size is too large")?;
         if aligned != size {
             diagnostics.warn(format_args!(
                 "-pagezero_size not aligned, rounded up to: {aligned:#x}"
             ));
         }
-        aligned
-    });
+        anyhow::Ok(aligned)
+    }))
+    .transpose()?;
     // -bundle_loader: the bundle may bind to what its loader exports.
     let loader_exports = match &macho_args.bundle_loader {
         Some(path) => {
@@ -664,7 +667,8 @@ fn link_inner(
             app_extension_safe: macho_args.app_extension_safe,
             dead_strippable_dylib: macho_args.dead_strippable_dylib,
             stack_size: macho_args.stack_size.unwrap_or(0),
-            umbrella: macho_args.umbrella.clone(),
+            // Only a dylib carries LC_SUB_FRAMEWORK; see `bald_macho_driver_ld64::apply`.
+            umbrella: (macho_args.umbrella.clone()).filter(|_| shared && !macho_args.bundle),
             no_uuid: macho_args.no_uuid,
             no_function_starts: macho_args.no_function_starts,
             no_code_signature: macho_args.no_adhoc_codesign,

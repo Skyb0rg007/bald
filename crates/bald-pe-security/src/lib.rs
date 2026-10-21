@@ -263,10 +263,13 @@ impl Security {
                                 || (executable && symbol.sym_type & 0x30 == 0x20))
                                 .then_some(symbols.local_rvas[*oi][id.index()])
                         } else {
-                            named(name, kind, prepared, symbols, imports)
+                            let typed = kind == 0 && !*explicit;
+                            named(name, kind, typed, objects, prepared, symbols, imports)
                         }
                     }
-                    Target::Named(name) => named(name, kind, prepared, symbols, imports),
+                    Target::Named(name) => {
+                        named(name, kind, kind == 0, objects, prepared, symbols, imports)
+                    }
                     Target::Delay(_, offset) => prepared.delay_layout.map(|layout| {
                         prepared.outsecs[layout.text.index()].rva + layout.text_off + offset
                     }),
@@ -459,16 +462,33 @@ impl Security {
         Ok(())
     }
 }
+/// The address a by-name CFG target resolves to. A `typed` one, an address
+/// an uninstrumented object takes or the entry or an export, is a function
+/// only as lld-link's `maybeAddAddressTakenFunction` sees one: an input's
+/// definition of COFF function type in an executable section, or an import
+/// thunk; never a linker-made definition.
 fn named(
     name: &[u8],
     kind: usize,
+    typed: bool,
+    objects: &[CoffObject<'_>],
     prepared: &Prepared<'_>,
     symbols: &Symbols<'_>,
     imports: &ImportAddresses,
 ) -> Option<u64> {
     if let Some(def) = symbols.definitions.get(name) {
-        return (kind != 0 || prepared.outsecs[def.out.index()].chars & IMAGE_SCN_MEM_EXECUTE != 0)
-            .then_some(def.rva);
+        let function = || {
+            def.source().is_some_and(|(object, symbol)| {
+                (objects.get(object)).is_some_and(|object| {
+                    (object.symbols.get(symbol))
+                        .is_some_and(|symbol| symbol.sym_type & 0x30 == 0x20)
+                })
+            })
+        };
+        return (kind != 0
+            || prepared.outsecs[def.out.index()].chars & IMAGE_SCN_MEM_EXECUTE != 0
+                && (!typed || function()))
+        .then_some(def.rva);
     }
     let name = std::str::from_utf8(name).ok()?;
     if kind == 1 {

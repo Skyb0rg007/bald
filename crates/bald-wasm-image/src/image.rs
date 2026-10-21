@@ -308,8 +308,11 @@ pub fn image(input: Image<'_, '_>) -> Result<Linked> {
                 },
             )
         } else {
+            // Undefined data not imported (hidden weak) is at address zero,
+            // not relative to __memory_base.
             (
-                (!symbol.absolute() || r.0 == synthetic_object).then_some(0),
+                ((!symbol.absolute() && !symbol.undefined()) || r.0 == synthetic_object)
+                    .then_some(0),
                 values[&r],
             )
         };

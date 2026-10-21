@@ -6,7 +6,7 @@ use rustc_hash::FxHashSet;
 use bald_elf_abi::Sym;
 use bald_elf_types::STB_LOCAL;
 use bald_input_storage::LinkStorage;
-use bald_input_types::{FileRef, SectionFold};
+use bald_input_types::{FileRef, SectionFold, SymbolValue};
 use bald_layout_assign_finish::{FinishInputs, FinishOptions, finish};
 use bald_layout_assign_locals::{FileSymbolContext, build_file_symbols};
 use bald_layout_assign_records::{
@@ -15,20 +15,19 @@ use bald_layout_assign_records::{
 };
 use bald_layout_assign_relocs::{EmitRelocInputs, EmitRelocOutput, build as build_emit_relocs};
 use bald_layout_assign_sections::{SectionOptions, prepare};
-use bald_layout_assign_state::Prepared;
+use bald_layout_assign_state::{Prepared, PreparedLayout};
 use bald_layout_assign_symbols::prep::{GlobalPrepRequest, prepare_globals};
 use bald_layout_assign_symbols::{
     collect_global_records, compact_global_records, relocation_globals,
 };
 use bald_layout_assign_values::{
-    GlobalRecords, GlobalResolveContext, GlobalResolvePolicy, assign_bulk_copies,
-    defined_in_folded, is_local_record,
+    GlobalRecords, GlobalResolveContext, GlobalResolvePolicy, defined_in_folded, is_local_record,
 };
 use bald_layout_bin_types::Bin;
 use bald_layout_dyn::DynShape;
 use bald_layout_placement::Deletions;
-use bald_layout_types::{Layout, SymChunk};
-use bald_resolve_types::Resolution;
+use bald_layout_types::{CopyRelocation, Layout, SymChunk};
+use bald_resolve_types::{Definition, Resolution};
 
 #[derive(Clone, Copy)]
 pub struct AssignOptions<'a> {
@@ -203,7 +202,7 @@ pub fn assign_addresses<'link>(
         &deletions,
     );
     if !resolution.linker_aliases.is_empty() {
-        resolve_context.settle_alias_targets(resolution)?;
+        resolve_context.settle_alias_targets(resolution, bulk_copies.as_deref())?;
     }
     // Reuse the compact record path during repeated RISC-V and LoongArch
     // assignment too. Its ordinary-section fast path applies the shared
@@ -585,4 +584,29 @@ fn claim_veneers<'link>(
             .collect();
         *indices = storage.retain(kept).as_slice();
     }
+}
+
+// The ordinary resolver retains its linear lookup for small COPY tables. Large
+// tables are detached during that pass, then assigned here in O(copies) time.
+// Imported static-symbol records carry zero, so only the resolved values need
+// updating, before per-file values and relocations consume them.
+#[inline(never)]
+fn assign_bulk_copies(
+    layout: &mut PreparedLayout<'_>,
+    resolution: &mut Resolution<'_>,
+    copies: Vec<CopyRelocation>,
+) {
+    let dynamic = layout.synthetic.dyn_info.as_mut().unwrap();
+    // Reverse traversal preserves find()'s first-match behavior for duplicates.
+    for copy in copies.iter().rev() {
+        if let Some(global) = resolution.globals.get_mut(copy.global.index())
+            && matches!(global.def, Definition::Dynamic { .. })
+            && dynamic
+                .plt_addr(&layout.sections.outsecs, copy.global)
+                .is_none()
+        {
+            global.value = SymbolValue::resolved(copy.address);
+        }
+    }
+    dynamic.metadata.copies = copies;
 }

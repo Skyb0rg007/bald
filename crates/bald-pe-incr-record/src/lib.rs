@@ -1,7 +1,7 @@
 //! Record the re-placing patch's state at the end of a full incremental link.
 pub mod fallback;
 use bald_coff::CoffObject;
-use bald_coff_types::{IMAGE_SCN_CNT_CODE, IMAGE_SYM_CLASS_EXTERNAL};
+use bald_coff_types::{IMAGE_SCN_CNT_CODE, IMAGE_SCN_MEM_EXECUTE, IMAGE_SYM_CLASS_EXTERNAL};
 use bald_pe_incr_model::{ObjectDetail, ObjectState, OutputState, Pinned, Resolved, SectionState};
 use bald_pe_incr_state::state::{State, name_key};
 use bald_pe_write_plan::{Def, NO_RVA};
@@ -345,6 +345,9 @@ fn record_inner(inputs: &Inputs<'_, '_>) -> State<'static> {
             for users in guard.pending.values_mut() {
                 users.sort_unstable();
                 users.dedup();
+            }
+            if guard.active & 1 != 0 {
+                guard.untyped = untyped(inputs);
             }
             Box::new(guard)
         }),
@@ -813,4 +816,23 @@ pub fn add_pdb_states(state: &mut State, pdb_states: &[Vec<u8>]) {
             detail.pdb_state = pdb_state(pdb);
         }
     }
+}
+
+/// The name keys of the definitions in executable sections that are not an
+/// input's COFF function (`Guard::untyped`).
+fn untyped(inputs: &Inputs<'_, '_>) -> Vec<u128> {
+    let mut keys: Vec<u128> = (inputs.definitions.par_iter())
+        .filter(|(_, def)| {
+            inputs.prepared.outsecs[def.out.index()].chars & IMAGE_SCN_MEM_EXECUTE != 0
+                && !def.source().is_some_and(|(object, symbol)| {
+                    (inputs.objects.get(object))
+                        .and_then(|object| object.symbols.get(symbol))
+                        .is_some_and(|symbol| symbol.sym_type & 0x30 == 0x20)
+                })
+        })
+        .map(|(name, _)| name_key(name))
+        .collect();
+    keys.sort_unstable();
+    keys.dedup();
+    keys
 }

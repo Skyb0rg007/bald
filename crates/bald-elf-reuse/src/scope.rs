@@ -31,6 +31,11 @@ impl Scope {
         };
         scope.sections.insert(job.section);
         for rela in object.relas_for(job.section.section().index()).ok()? {
+            // Relocations of unallocated sections keep unchecked symbol
+            // indices; a bad one leaves the section to the full path.
+            if rela.sym() as usize >= object.symbols.len() {
+                return None;
+            }
             scope.symbols.insert(rela.sym() as usize);
             scope.needs.include(l.arch, rela.rtype());
         }
