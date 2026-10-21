@@ -283,7 +283,7 @@ pub fn scan_843419(
         let (first, second, third) = (word(bytes, off), word(bytes, off + 4), word(bytes, off + 8));
         if is_843419_sequence(first, second, third) {
             f(off, off + 8);
-        } else if end - off > 12
+        } else if end - off >= 16
             && !is_branch(third)
             && is_843419_sequence(first, second, word(bytes, off + 12))
         {
@@ -442,6 +442,11 @@ mod tests {
         // The second instruction may not write the ADRP's register.
         let clobber = code(&[ADRP_X0, 0xf940_0020, LDR_X2_X0], 0xff8);
         assert_eq!(found_843419(&clobber, 0), [None, None]);
+        // A code section ending one to three bytes into a fourth word.
+        let ragged = code(&[ADRP_X0, LDR_X1_X1, NOP], 0xff8);
+        for len in 0x1005..0x1008 {
+            assert_eq!(found_843419(&ragged[..len], 0), [None, None]);
+        }
     }
 
     #[test]
