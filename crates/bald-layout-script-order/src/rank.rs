@@ -1,5 +1,20 @@
 use bald_elf_types::{SHF_ALLOC, SHF_EXECINSTR, SHF_TLS, SHF_WRITE, SHT_NOBITS};
 
+/// Preserve ABI grouping when ranks tie; ordinary orphans retain input order.
+pub fn builtin_tie_rank(name: &[u8], flags: u64) -> u8 {
+    if flags & SHF_TLS != 0 {
+        // Initialized TLS follows rank-29 .eh_frame and precedes .tbss.
+        return 4;
+    }
+    match name {
+        // Keep the TOC directly after the GOT, within reach of GOT+0x8000.
+        b".got" => 1,
+        b".got2" => 2,
+        b".toc" => 3,
+        _ => 0,
+    }
+}
+
 /// Ordering rank. Grouped by segment permission (R < RX < RW), NOBITS last.
 /// Non-alloc sections (debug info) sort after everything loadable — the
 /// segment builder and address assigner rely on their being a strict suffix.

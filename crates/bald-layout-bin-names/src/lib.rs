@@ -10,10 +10,8 @@ use bald_input_storage::LinkStorage;
 use bald_input_types::{ObjectFile, SectionId, incremental_slot_of};
 use bald_layout_types::LinkWarning;
 
-/// Suffix of a legacy `.zdebug_*` name whose contents were decompressed while
-/// parsing. Callers retain the reconstructed `.debug_*` name in their link
-/// arena; keeping allocation out of this predicate preserves the hot loop's
-/// existing ownership and control flow.
+/// Suffix of decompressed `.zdebug_*` data. Callers retain the reconstructed
+/// `.debug_*` name in the link arena; this hot-loop predicate allocates nothing.
 #[inline(always)]
 pub fn decompressed_debug_suffix<'link>(
     obj: &ObjectFile<'link>,
@@ -614,6 +612,10 @@ pub fn bind_linker_file(
 #[derive(Clone, Copy)]
 pub struct SyntheticPolicy(u8);
 impl SyntheticPolicy {
+    pub fn is_dynamic(self) -> bool {
+        self.0 & 4 != 0
+    }
+
     pub fn new(arch: bald_elf_types::Arch, dynamic: bool, build_id: bool) -> Self {
         let machine = match arch {
             bald_elf_types::Arch::X86 => 1,

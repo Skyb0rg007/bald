@@ -15,7 +15,7 @@ use bald_layout_control::{LayoutControl, SeparateCode};
 use bald_layout_dyn::DynShape;
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_placement::{BASE_ADDR, Deletions, Placement, Segment, ehdr_size, phdr_size};
-use bald_layout_script_order::rank::section_rank;
+use bald_layout_script_order::rank::{builtin_tie_rank, section_rank};
 use bald_layout_script_order::{Plan, anchors, fed_sections, insert_order, order_keys, orphans};
 use bald_layout_script_output::data_writes;
 use bald_layout_script_pass as script;
@@ -101,13 +101,12 @@ fn order_sections(
         // An INSERT script only adds sections: rank the image as usual, then
         // move the script's own sections to where its INSERT points.
         script => {
-            order.sort_by(|&a, &b| {
-                let a = &outsecs[a.index()];
-                let b = &outsecs[b.index()];
-                (a.rank, a.name.as_ref()).cmp(&(b.rank, b.name.as_ref()))
+            order.sort_by_key(|id| {
+                let sec = &outsecs[id.index()];
+                (sec.rank, builtin_tie_rank(&sec.name, sec.flags))
             });
             if let Some(sc) = script {
-                insert_order(sc, outsecs, &mut order);
+                insert_order(sc, outsecs, &mut order)?;
             }
             if !control.section_order.is_empty() {
                 user_placement::order::sort(&control.section_order, outsecs, &mut order)?;

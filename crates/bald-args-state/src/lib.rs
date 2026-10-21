@@ -393,6 +393,25 @@ pub enum DefsymKind {
 }
 
 impl ParseState<'_> {
+    /// GNU's map-directory spelling names <output-basename>.map inside it.
+    pub fn finish_map_file(&mut self, pe_gnu: bool) {
+        if !pe_gnu
+            && !self.common.lld
+            && !self.macho.ld64_syntax
+            && let Some(path) = &mut self.common.map_file
+            && path.is_dir()
+        {
+            let mut name = self
+                .common
+                .output
+                .file_name()
+                .unwrap_or_default()
+                .to_os_string();
+            name.push(".map");
+            path.push(name);
+        }
+    }
+
     /// The defaults that differ when the program is ld.lld.
     pub fn set_lld(&mut self, lld: bool) {
         self.common.lld = lld;

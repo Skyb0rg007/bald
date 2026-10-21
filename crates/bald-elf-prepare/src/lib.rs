@@ -58,7 +58,7 @@ pub fn prepare_link_expanded<'link>(
     drop(line);
     // Archive IR is selected before the plugin runs, so it needs every root
     // the ordinary extraction below starts from.
-    let extract_only = extraction_roots(args);
+    let (extract_only, entry_root) = extraction_roots(args);
     let lto::RunOutput {
         raw_inputs: raw,
         plugin: lto,
@@ -175,6 +175,7 @@ pub fn prepare_link_expanded<'link>(
             map: args.common.map_file.is_some() || args.elf.diagnostics.print_map,
             trace: args.common.trace,
             lld: args.elf.linking.ld_lld,
+            entry: entry_root.then_some(args.common.entry.as_str()),
             backrefs: diagnostics.backrefs_exclude().map(|_| diagnostics),
         },
     };
@@ -326,10 +327,10 @@ fn check_bitcode_targets(raw: &[input_types::RawInput<'_>], live: Option<&[bool]
 /// script assigns itself, and those only `DEFINED()` tests, are not roots;
 /// nor is the default entry of a shared library or under a replacing `-T`
 /// script, which GNU ld leaves alone.
-fn extraction_roots(args: &LinkArgs<'_, '_>) -> Vec<String> {
+fn extraction_roots(args: &LinkArgs<'_, '_>) -> (Vec<String>, bool) {
     let mut roots = Vec::new();
     if args.elf.output_kind.is_relocatable() {
-        return roots;
+        return (roots, false);
     }
     let common = &args.common;
     let script = args.elf.script.script_sections.as_deref();
@@ -346,7 +347,7 @@ fn extraction_roots(args: &LinkArgs<'_, '_>) -> Vec<String> {
     if let Some(script) = script {
         let reads = script.value_refs();
         if reads.is_empty() {
-            return roots;
+            return (roots, entry_root);
         }
         let assigned: std::collections::HashSet<&str> = script
             .symbols()
@@ -360,7 +361,7 @@ fn extraction_roots(args: &LinkArgs<'_, '_>) -> Vec<String> {
                 .map(str::to_string),
         );
     }
-    roots
+    (roots, entry_root)
 }
 
 /// `--copy-dt-needed-entries`: the libraries the shared libraries read
@@ -389,7 +390,7 @@ fn copy_needed<'link>(
     let mut kept = vec![true; line.len()];
     if !libraries.is_empty() {
         let mut roots = args.elf.dynamic.undefined.clone();
-        roots.extend(extraction_roots(args));
+        roots.extend(extraction_roots(args).0);
         let live = bald_resolve_extract::select_live_raw(
             input_context.storage(),
             &raw,

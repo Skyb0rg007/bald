@@ -39,6 +39,7 @@ pub struct TableSections {
 
 #[derive(Clone, Copy)]
 pub struct LoaderNames<'a> {
+    pub lld: bool,
     pub needed: &'a [DynStringOffset],
     pub soname: Option<DynStringOffset>,
     pub runpath: Option<DynStringOffset>,
@@ -105,12 +106,6 @@ pub fn write(
     }
     if let Some(offset) = layout.names.soname {
         push(&mut entries, DT_SONAME, u64::from(offset.get()));
-    }
-    let (symbolic, bind_now, flags) =
-        bald_layout_dyn_init::split_dt_flags(layout.dt_flags, layout.names.legacy_rpath);
-    // After DT_SONAME, where GNU ld writes it.
-    if symbolic {
-        push(&mut entries, bald_layout_dyn_init::DT_SYMBOLIC, 0);
     }
     if let Some(offset) = layout.names.runpath {
         push(
@@ -318,8 +313,16 @@ pub fn write(
     if layout.dt_flags & DF_TEXTREL != 0 {
         push(&mut entries, DT_TEXTREL, 0);
     }
-    if bind_now {
+    let mut flags = layout.dt_flags;
+    if !layout.names.lld && flags & bald_elf_types::DF_SYMBOLIC != 0 {
+        push(&mut entries, bald_elf_types::DT_SYMBOLIC, 0);
+        if layout.names.legacy_rpath {
+            flags &= !bald_elf_types::DF_SYMBOLIC;
+        }
+    }
+    if !layout.names.lld && layout.names.legacy_rpath && flags & bald_elf_types::DF_BIND_NOW != 0 {
         push(&mut entries, bald_elf_types::DT_BIND_NOW, 0);
+        flags &= !bald_elf_types::DF_BIND_NOW;
     }
     if flags != 0 {
         push(&mut entries, DT_FLAGS, flags);

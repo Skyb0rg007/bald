@@ -93,9 +93,8 @@ impl DynShape {
             word,
         )?)
     }
-    /// A copy for another address assignment. Chrome's abs64 sites and
-    /// `.eh_frame` fragments, about two million, took 3.6 ms to clone on one
-    /// thread.
+    /// A copy for another address assignment. Chrome's two million abs64 sites
+    /// and `.eh_frame` fragments took 3.6 ms to clone on one thread.
     pub fn duplicate(&self) -> Self {
         use rayon::prelude::*;
         let (abs64_sites, frags) = rayon::join(
@@ -450,11 +449,8 @@ fn dynamic_sections_disabled(
     (!shared && !pie && !has_dsos) || discarded_by_script
 }
 
-/// Give a non-empty rebuilt `.eh_frame` its output section, and with
-/// `hdr` the `.eh_frame_hdr` search table's. `--no-eh-frame-hdr` drops the
-/// table and the PT_GNU_EH_FRAME segment that points at it, leaving
-/// .eh_frame itself in place: an image that supplies its own unwinder does
-/// not need the index, and the phdr count is keyed on the same Option.
+/// Place rebuilt `.eh_frame` and, with `hdr`, its search table and PT_GNU_EH_FRAME.
+/// `--no-eh-frame-hdr` keeps the frames without the table or its program header.
 pub fn attach_eh_frame(
     outsecs: &mut OutSecs,
     eh: &EhFrames,

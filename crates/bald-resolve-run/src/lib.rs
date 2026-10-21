@@ -11,21 +11,21 @@ use bald_resolve_shards::ResolveMid;
 use bald_resolve_types::{
     Definition, DynamicSource, Global, NSHARDS, PositionalHistory, RANK_STRONG, RANK_UNDEF,
     Resolution, Shard, StrongReference, defines_reserved, intern_extra, lookup_gidx,
-    merge_visibility, phys_start_stop_target, section_names, start_stop_spells, start_stop_suffix,
-    start_stop_target, tls_mismatch, visibility_name,
+    phys_start_stop_target, section_names, start_stop_spells, start_stop_suffix, start_stop_target,
+    tls_mismatch, visibility_name,
 };
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 /// Inputs consumed by the merge-and-classify tail of symbol resolution.
 #[derive(Clone, Copy)]
 pub struct ResolveInputs<'a, 'link> {
-    /// What binds a plain name to a version, for folding `foo` into the
-    /// `foo@V` `.symver` made of it.
+    /// Plain-name version bindings, for folding `foo` into `foo@V`.
     pub version_script: Option<&'a bald_version_script::VersionScript>,
     pub storage: &'link LinkStorage,
     pub files: &'a [FileRef<'link>],
     pub dsos: &'a [bald_dynamic::SharedObject<'link>],
     pub shared: bool,
+    pub dynamic: bool,
     pub relocatable: bool,
     /// Commons get their slots in this link (`-d` under `-r`).
     pub allocate_common: bool,
@@ -35,22 +35,17 @@ pub struct ResolveInputs<'a, 'link> {
     pub no_undefined: bool,
     pub unresolved: Unresolved,
     pub symbols: bald_args_elf::SymbolPolicy,
-    /// `--just-symbols` names and addresses borrowed from another program,
-    /// and whether they collide with the link's own as in GNU ld.
+    /// Borrowed `--just-symbols` addresses and GNU collision policy.
     pub just_symbols: JustSymbols<'a>,
     /// Names assigned by a linker script: `(name, PROVIDE, HIDDEN)`.
     pub script_symbols: &'a [(&'a str, bool, bool)],
-    /// The names the script's own expressions read.
     pub script_reads: &'a ScriptReads<'a>,
     /// `--physical-image-base` defines `__phys_start_X`/`__phys_stop_X`.
     pub phys_start_stop: bool,
     pub allow_multiple_definitions: bool,
     pub lld_duplicates: bool,
-    /// No SECTIONS script lays the image out, so the linker defines its
-    /// standard bounds (`STANDARD_LINKER_SYMBOLS`).
+    /// No replacing SECTIONS script: define the standard image bounds.
     pub standard_symbols: bool,
-    /// The output has a `.dynamic` (or is `-r`): else only a weak `_DYNAMIC` binds.
-    pub dynamic_section: bool,
 }
 #[derive(Clone, Copy)]
 struct ExplicitDefinitionInputs<'a, 'link> {
@@ -63,9 +58,7 @@ struct ExplicitDefinitionInputs<'a, 'link> {
     script_reads: &'a ScriptReads<'a>,
     undefined: &'a [String],
 }
-/// The names a linker script's expressions read. A read is a reference as
-/// much as an object's relocation is: it takes up a `PROVIDE` of the name,
-/// as ld's symbol table sees it.
+/// Script expression reads are references that take up `PROVIDE` definitions.
 #[derive(Default)]
 pub struct ScriptReads<'a> {
     /// Read wherever the script stands: an assignment, a data command, an
@@ -80,13 +73,13 @@ struct UndefinedBindingInputs<'a, 'link> {
     files: &'a [FileRef<'link>],
     dsos: &'a [bald_dynamic::SharedObject<'link>],
     shared: bool,
+    dynamic: bool,
     relocatable: bool,
     no_undefined: bool,
     unresolved: Unresolved,
     symbols: bald_args_elf::SymbolPolicy,
     phys_start_stop: bool,
     standard_symbols: bool,
-    dynamic_section: bool,
 }
 #[derive(Clone, Copy)]
 pub struct UndefinedDiagnosticInputs<'a, 'link> {
@@ -316,7 +309,11 @@ fn inject_explicit_definitions<'link>(
                 && let Some(index) = lookup_gidx(shards, name_hash_keys, name.as_bytes())
             {
                 let visibility = &mut globals[index.index()].visibility;
-                *visibility = merge_visibility(*visibility, 2);
+                *visibility = if *visibility == 0 {
+                    2
+                } else {
+                    (*visibility).min(2)
+                };
             }
         }
         // -u/--require-defined is a strong reference in its own right.
@@ -324,9 +321,12 @@ fn inject_explicit_definitions<'link>(
             let name = arena.aligned_copy(name.as_bytes());
             let index = intern_extra(shards, globals, name_hash_keys, name);
             let global = &mut globals[index.index()];
-            // A command-line requirement of an undefined name survives
-            // collection of every object section that referenced it too.
-            if global.strong_ref.is_none() || global.rank == RANK_UNDEF {
+            if global.strong_ref.is_none() {
+                global.strong_ref = Some(StrongReference::Forced);
+            }
+            if global.rank == RANK_UNDEF {
+                // A command-line requirement survives collection of every
+                // object section that happened to reference the same name.
                 global.strong_ref = Some(StrongReference::Forced);
             }
         }
@@ -424,9 +424,9 @@ fn classify_undefined<'link>(
         let index = GlobalId::from_usize_unchecked(index);
         let weak_unresolved = inputs.symbols.weak_unresolved;
         let weak_ref = global.strong_ref.is_none();
-        let (standard, lld) = (inputs.standard_symbols, inputs.symbols.ld_lld);
-        if defines_reserved(global.name, rela, standard, lld)
-            && (inputs.dynamic_section || weak_ref || global.name != b"_DYNAMIC")
+        if defines_reserved(global.name, rela, inputs.standard_symbols)
+            && !(inputs.symbols.ld_lld && global.name == b"__etext")
+            && (global.name != b"_DYNAMIC" || inputs.dynamic)
         {
             global.def = Definition::LinkerDefined;
         } else if start_stop_target(global.name).is_some_and(&mut have_section) {
@@ -734,6 +734,7 @@ pub fn resolve_finish<'link>(
         files,
         dsos,
         shared,
+        dynamic,
         relocatable,
         allocate_common,
         defsyms,
@@ -750,7 +751,6 @@ pub fn resolve_finish<'link>(
         allow_multiple_definitions,
         lld_duplicates,
         standard_symbols,
-        dynamic_section,
     } = inputs;
     // Bound pending insertions before filling the final global table.
     let spare = [
@@ -874,13 +874,13 @@ pub fn resolve_finish<'link>(
             files,
             dsos,
             shared,
+            dynamic,
             relocatable,
             no_undefined,
             unresolved,
             symbols,
             phys_start_stop,
             standard_symbols,
-            dynamic_section,
         },
     );
     let (linker_aliases, alias_globals) = bald_resolve_defsym::resolve_defsym_aliases(

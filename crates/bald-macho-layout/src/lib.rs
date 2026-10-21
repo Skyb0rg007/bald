@@ -186,9 +186,16 @@ fn layout_regions(
     let dylib = mode.is_dylib_like();
     let bundle = mode.is_bundle();
     let dynamic_exe = mode.is_dynamic_executable();
+    rename(opts.header, out_secs)?;
+    for sec in out_secs.iter_mut() {
+        if sec.segname != "__TEXT"
+            && const_data(opts.header.data_const, opts.header.data_const_default, sec)
+        {
+            sec.segname = "__DATA_CONST".to_string();
+        }
+    }
     // -sectalign raises a section's alignment. It is applied after every
-    // section exists (including the synthetic ones) and before addresses are
-    // assigned, which is the only window where it can still take effect.
+    // section has its output name, before reserves and addresses are assigned.
     for (seg, sect, align) in opts.sectalign {
         for os in out_secs.iter_mut() {
             if &os.segname == seg && &os.sectname == sect {
@@ -225,15 +232,6 @@ fn layout_regions(
             }
         }
     }
-
-    for sec in out_secs.iter_mut() {
-        if sec.segname != "__TEXT"
-            && const_data(opts.header.data_const, opts.header.data_const_default, sec)
-        {
-            sec.segname = "__DATA_CONST".to_string();
-        }
-    }
-    rename(opts.header, out_secs)?;
 
     // Order output sections: by segment, then code/data/zerofill within.
     //

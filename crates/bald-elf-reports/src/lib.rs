@@ -129,6 +129,8 @@ pub struct ExtractionReports<'a> {
     /// How many times `-t` was given.
     pub trace: u8,
     pub lld: bool,
+    /// An entry root not also explicitly forced undefined.
+    pub entry: Option<&'a str>,
     /// `--warn-backrefs` is in force.
     pub backrefs: Option<&'a bald_args_diagnostics::Diagnostics>,
 }
@@ -228,6 +230,13 @@ pub fn write_extraction_reports<'a>(
         writeln!(out, "reference\textracted\tsymbol")?;
         for record in why {
             let reference = match record.referrer {
+                WhyReferrer::CommandLine
+                    if reports
+                        .entry
+                        .is_some_and(|entry| entry.as_bytes() == record.symbol) =>
+                {
+                    "--entry"
+                }
                 WhyReferrer::CommandLine => "<internal>",
                 WhyReferrer::File(file) => name_of(file),
             };
@@ -279,7 +288,7 @@ fn render_trace<'a>(
         });
         match member {
             Some((archive, member)) => {
-                if archive_open != Some(archive) {
+                if !lld && archive_open != Some(archive) {
                     out.push_str(archive);
                     out.push('\n');
                     archive_open = Some(archive);

@@ -210,9 +210,6 @@ pub fn finish_link_expanded<'link>(
         args.elf.linking.ld_lld,
     );
     let arch = opts.target.arch;
-    let kind = &args.elf.output_kind;
-    let dynamic = kind.is_shared() || kind.is_pie() || !dsos.is_empty();
-    let build_id = args.elf.layout.build_id.is_some();
     let e_flags = opts.target.e_flags;
     let defsyms: Vec<(String, u64)> = (args.elf.dynamic.defsyms.iter())
         .map(|(name, value)| {
@@ -243,8 +240,13 @@ pub fn finish_link_expanded<'link>(
         diagnostics,
         resolution::ResolutionRequest {
             resolve: resolution::ResolveOptions {
-                synthetic: bald_layout_bin_names::SyntheticPolicy::new(arch, dynamic, build_id),
-                dynamic_section: dynamic || kind.is_relocatable(),
+                synthetic: bald_layout_bin_names::SyntheticPolicy::new(
+                    arch,
+                    args.elf.output_kind.is_shared()
+                        || args.elf.output_kind.is_pie()
+                        || !dsos.is_empty(),
+                    args.elf.layout.build_id.is_some(),
+                ),
                 shared: args.elf.output_kind.is_shared() || args.elf.output_kind.is_relocatable(),
                 relocatable: args.elf.output_kind.is_relocatable(),
                 allocate_common: (!args.elf.output_kind.is_relocatable()

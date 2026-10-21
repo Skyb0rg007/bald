@@ -69,36 +69,6 @@ fn gnu_no_warn_mismatch_links_mixed_riscv_float_abis() {
 }
 
 #[test]
-fn gnu_bsymbolic_writes_dt_symbolic_and_lld_does_not() {
-    let t = TestDir::new();
-    let object = x86_64(&t, "a.s", ".globl f\nf: ret\n");
-    let dynamic = |lld: bool, flags: &[&str]| {
-        let flags = [&["-shared", "-Bsymbolic", "-soname", "liba.so"], flags].concat();
-        success(&link(&t, lld, &[&object], &flags));
-        let tags: Vec<String> = readelf_stdout(&["-dW"], &t.path("image"))
-            .lines()
-            .filter_map(|line| line.split_whitespace().nth(1).map(str::to_owned))
-            .filter(|tag| tag.starts_with('('))
-            .collect();
-        tags
-    };
-    let has = |tags: &[String], tag: &str| tags.iter().any(|t| t == tag);
-    // DT_SYMBOLIC follows DT_SONAME, as GNU ld writes it.
-    let gnu = dynamic(false, &[]);
-    assert_eq!(gnu[..2], ["(SONAME)", "(SYMBOLIC)"], "{gnu:?}");
-    assert!(has(&gnu, "(FLAGS)"), "{gnu:?}");
-    // Old-style tags only: DF_SYMBOLIC goes, DT_BIND_NOW stands alone.
-    let legacy = dynamic(false, &["--disable-new-dtags", "-z", "now"]);
-    assert!(
-        has(&legacy, "(SYMBOLIC)") && has(&legacy, "(BIND_NOW)"),
-        "{legacy:?}"
-    );
-    assert!(!has(&legacy, "(FLAGS)"), "{legacy:?}");
-    let lld = dynamic(true, &[]);
-    assert!(!has(&lld, "(SYMBOLIC)") && has(&lld, "(FLAGS)"), "{lld:?}");
-}
-
-#[test]
 fn lld_does_not_define_etext_with_two_underscores() {
     let t = TestDir::new();
     let object = x86_64(

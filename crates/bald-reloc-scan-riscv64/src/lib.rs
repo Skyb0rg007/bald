@@ -29,7 +29,7 @@ use std::cell::Cell;
 /// RISC-V relocation scan: collect GOT slots and imports, and validate that
 /// every relocation type is one bald implements. Mirrors scan_file_aarch64.
 /// `RV32` swaps the machine word: R_RISCV_32 is then the pointer that takes
-/// a dynamic relocation, and R_RISCV_64 names a field RV32 does not have.
+/// a dynamic relocation; RV32's R_RISCV_64 is a fixed eight-byte field.
 /// `pie` matters only to refuse references no dynamic relocation can fix up.
 pub fn scan_file_riscv64<const RV32: bool>(
     context: &ScanInputs<'_>,
@@ -238,7 +238,7 @@ impl<const RV32: bool, const PIC: bool, const IMPORTS: bool> RelocScan
             // PIC image refuses anything that moves, and an executable
             // owes an import a canonical PLT for a function or a copy
             // relocation for data, exactly as for aarch64.
-            R_RISCV_HI20 | R_RISCV_LO12_I | R_RISCV_LO12_S | R_RISCV_32
+            R_RISCV_HI20 | R_RISCV_LO12_I | R_RISCV_LO12_S | R_RISCV_32 | R_RISCV_64
                 if alloc && rtype != Self::WORD =>
             {
                 out.absolute_field(s, PIC, rtype_name)?;
@@ -246,13 +246,15 @@ impl<const RV32: bool, const PIC: bool, const IMPORTS: bool> RelocScan
             // Register-computed addresses and relative words take an
             // import's address: publish a canonical PLT for a function,
             // or a copy for data. Branches only need a callable PLT entry.
-            R_RISCV_PCREL_HI20 | R_RISCV_32_PCREL if alloc && IMPORTS =>
-            {
+            R_RISCV_PCREL_HI20 | R_RISCV_32_PCREL if alloc && IMPORTS => {
                 out.import_if(dso, ImportKind::Direct);
                 out.import_if(dso, ImportKind::AbsRef);
             }
             R_RISCV_BRANCH | R_RISCV_JAL | R_RISCV_RVC_BRANCH | R_RISCV_RVC_JUMP
-                if alloc && IMPORTS => out.call(s),
+                if alloc && IMPORTS =>
+            {
+                out.call(s)
+            }
             // Local-exec TLS: the thread pointer offset is fixed only in
             // the executable. Scanned only in a library.
             R_RISCV_TPREL_HI20 | R_RISCV_TPREL_LO12_I | R_RISCV_TPREL_LO12_S if shared => {
@@ -276,16 +278,13 @@ impl<const RV32: bool, const PIC: bool, const IMPORTS: bool> RelocScan
             | R_RISCV_TLSDESC_ADD_LO12
             | R_RISCV_TLSDESC_CALL => {}
             R_RISCV_NONE | R_RISCV_RELAX | R_RISCV_ALIGN | R_RISCV_TPREL_ADD | R_RISCV_32
-            | R_RISCV_64 | R_RISCV_32_PCREL | R_RISCV_HI20 | R_RISCV_LO12_I
-            | R_RISCV_LO12_S | R_RISCV_PCREL_HI20 | R_RISCV_PCREL_LO12_I
-            | R_RISCV_PCREL_LO12_S | R_RISCV_CALL | R_RISCV_CALL_PLT | R_RISCV_BRANCH
-            | R_RISCV_JAL | R_RISCV_RVC_BRANCH | R_RISCV_RVC_JUMP | R_RISCV_ADD8
-            | R_RISCV_ADD16 | R_RISCV_ADD32 | R_RISCV_ADD64 | R_RISCV_SUB8 | R_RISCV_SUB16
-            | R_RISCV_SUB32 | R_RISCV_SUB64 | R_RISCV_SET6 | R_RISCV_SUB6 | R_RISCV_SET8
-            | R_RISCV_SET16 | R_RISCV_SET32 | R_RISCV_SET_ULEB128 | R_RISCV_SUB_ULEB128
-                // An RV32 image has no 64-bit pointer to relocate; a
-                // 64-bit field in debug data is only arithmetic.
-                if !(RV32 && alloc && rtype == R_RISCV_64) => {}
+            | R_RISCV_64 | R_RISCV_32_PCREL | R_RISCV_HI20 | R_RISCV_LO12_I | R_RISCV_LO12_S
+            | R_RISCV_PCREL_HI20 | R_RISCV_PCREL_LO12_I | R_RISCV_PCREL_LO12_S | R_RISCV_CALL
+            | R_RISCV_CALL_PLT | R_RISCV_BRANCH | R_RISCV_JAL | R_RISCV_RVC_BRANCH
+            | R_RISCV_RVC_JUMP | R_RISCV_ADD8 | R_RISCV_ADD16 | R_RISCV_ADD32 | R_RISCV_ADD64
+            | R_RISCV_SUB8 | R_RISCV_SUB16 | R_RISCV_SUB32 | R_RISCV_SUB64 | R_RISCV_SET6
+            | R_RISCV_SUB6 | R_RISCV_SET8 | R_RISCV_SET16 | R_RISCV_SET32 | R_RISCV_SET_ULEB128
+            | R_RISCV_SUB_ULEB128 => {}
             other => bail!(
                 "{}: {} relocation type {} is not supported",
                 s.cx.obj.name,

@@ -32,8 +32,6 @@ pub struct ResolveOptions<'a> {
     pub script: Option<&'a bald_script_sections::Sections>,
     pub layout_control: &'a bald_layout_control::LayoutControl,
     pub synthetic: bald_layout_bin_names::SyntheticPolicy,
-    /// See `bald_resolve_run::ResolveInputs::dynamic_section`.
-    pub dynamic_section: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -192,6 +190,7 @@ pub fn run<'link>(
                     files,
                     dsos,
                     shared: resolve.shared,
+                    dynamic: resolve.synthetic.is_dynamic(),
                     relocatable: resolve.relocatable,
                     allocate_common: resolve.allocate_common,
                     defsyms: resolve.defsyms,
@@ -208,7 +207,6 @@ pub fn run<'link>(
                     allow_multiple_definitions: resolve.allow_multiple_definitions,
                     lld_duplicates: resolve.lld_duplicates,
                     standard_symbols: resolve.script.is_none_or(|sc| sc.insert().is_some()),
-                    dynamic_section: resolve.dynamic_section,
                 },
             )?;
             if result.has_common
@@ -355,7 +353,12 @@ pub fn run<'link>(
             .iter()
             .map(String::as_str)
             .chain(script_refs)
-            .chain(resolve.defsym_aliases.iter().map(|(_, to)| to.as_str()))
+            .chain(
+                resolve
+                    .defsym_aliases
+                    .iter()
+                    .map(|(_, target)| target.as_str()),
+            )
             .map(str::to_string)
             .collect();
         &with_roots

@@ -4,7 +4,7 @@ use bald_elf_types::{
     SHT_RELA, SHT_RELR, SHT_STRTAB,
 };
 use bald_layout_dyn_got::IfuncRouting;
-use bald_layout_dyn_init::{configure_dynamic_flags, configure_init_fini, dt_flags_entries};
+use bald_layout_dyn_init::{configure_dynamic_flags, configure_init_fini};
 use bald_layout_dyn_plt::{PltLayout, PltProtection, configure_plt_relocations};
 use bald_layout_merge_types::OutputSectionId;
 use bald_layout_placement::sym_size;
@@ -146,7 +146,7 @@ pub(super) fn configure_dynamic_sections(
         opts.shared,
         opts.pie,
         opts.bind_now,
-        (opts.symbolic, opts.lld),
+        opts.symbolic,
         opts.dt_flags | (u64::from(plan.counts.first_textrel.is_some()) * DF_TEXTREL),
         opts.dt_flags_1,
     );
@@ -438,7 +438,12 @@ fn configure_dynamic_table(
     rodynamic: bool,
     spare_dynamic_tags: u64,
 ) -> (OutputSectionId, u64) {
-    let (dt_flags, legacy) = flags;
+    let (dt_flags, legacy) = (flags.0, flags.1 && !metadata.lld);
+    let legacy_mask = if legacy {
+        bald_elf_types::DF_BIND_NOW | bald_elf_types::DF_SYMBOLIC
+    } else {
+        0
+    };
     let dyn_count = metadata.needed_off.len() as u64
         + 4
         + u64::from(!shared && !rodynamic)
@@ -463,7 +468,9 @@ fn configure_dynamic_table(
         }
         + if versions.definitions.is_some() { 2 } else { 0 }
         + u64::from(dt_flags_1 != 0)
-        + dt_flags_entries(dt_flags, legacy)
+        + u64::from(dt_flags & !legacy_mask != 0)
+        + u64::from(legacy && dt_flags & bald_elf_types::DF_BIND_NOW != 0)
+        + u64::from(!metadata.lld && dt_flags & bald_elf_types::DF_SYMBOLIC != 0)
         + u64::from(dt_flags & DF_TEXTREL != 0)
         + 1
         + spare_dynamic_tags;
