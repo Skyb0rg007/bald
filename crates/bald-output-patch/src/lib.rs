@@ -46,6 +46,9 @@ pub struct ElfHeaderLayout<'a> {
     pub arch: Arch,
     pub gnu_osabi: bool,
     pub pie: bool,
+    /// A GNU-mode PIE executable: ld writes ET_EXEC for one whose lowest
+    /// PT_LOAD is not at 0 (`-pie -Ttext-segment=0x400000`).
+    pub gnu_pie_executable: bool,
     pub entry_addr: u64,
     pub e_flags: u32,
     pub phnum: u64,
@@ -125,7 +128,13 @@ pub fn write_elf_headers(
     // A script's PHDRS command replaces the whole table: it named the
     // segments, their types, their order and what goes in them.
     if let Some(script) = layout.script_phdrs {
-        return write_headers(out, arch, &ehdr, layout.phnum, script);
+        return write_headers(
+            out,
+            (arch, layout.gnu_pie_executable),
+            &ehdr,
+            layout.phnum,
+            script,
+        );
     }
     // PT_PHDR and PT_INTERP must precede the LOADs.
     let mut phdrs: Vec<Phdr> = Vec::with_capacity(
@@ -369,7 +378,13 @@ pub fn write_elf_headers(
             ..bytemuck::Zeroable::zeroed()
         });
     }
-    write_headers(out, arch, &ehdr, layout.phnum, &phdrs)
+    write_headers(
+        out,
+        (arch, layout.gnu_pie_executable),
+        &ehdr,
+        layout.phnum,
+        &phdrs,
+    )
 }
 
 /// A read-only segment whose file and memory images are the same size.
@@ -424,11 +439,23 @@ fn encoded_section_counts(shnum: u64) -> Result<(u16, u16)> {
 /// before mutating the output image.
 fn write_headers(
     out: &mut [u8],
-    arch: Arch,
+    (arch, gnu_pie_executable): (Arch, bool),
     ehdr: &Ehdr,
     expected_phnum: u64,
     phdrs: &[Phdr],
 ) -> Result<()> {
+    // BFD's assign_file_positions_except_relocs: a PIE whose lowest PT_LOAD
+    // p_vaddr is non-zero cannot be relocated as a whole, so it is ET_EXEC.
+    let mut ehdr = *ehdr;
+    if gnu_pie_executable
+        && (phdrs.iter().filter(|p| p.p_type == PT_LOAD))
+            .map(|p| p.p_vaddr)
+            .min()
+            .is_some_and(|vaddr| vaddr != 0)
+    {
+        ehdr.e_type = ET_EXEC;
+    }
+    let ehdr = &ehdr;
     if u64::try_from(phdrs.len()).context("program-header count exceeds u64")? != expected_phnum {
         return Err(bald_error::internal(
             "internal error: planned and emitted program-header counts differ",

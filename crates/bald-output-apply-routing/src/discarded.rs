@@ -1,7 +1,7 @@
 //! Cold recovery for relocations whose original target was discarded.
 
 use anyhow::Result;
-use bald_elf_types::{Arch, R_X86_64_DTPOFF32, R_X86_64_DTPOFF64, SHF_ALLOC};
+use bald_elf_types::SHF_ALLOC;
 use bald_input_types::ObjectFile;
 use bald_output_apply_types::{Job, RelocationLayout};
 
@@ -30,11 +30,27 @@ pub fn value(
     Ok(tombstone(obj, section, layout.dead_reloc))
 }
 
-/// Select the last explicit rule, or the section's default discarded value.
-#[inline(always)]
-pub fn tombstone(obj: &ObjectFile<'_>, section: usize, rules: &[(String, u64)]) -> u64 {
-    let name = obj.section_name(&obj.sections[section]);
-    rules
+/// The value ld writes for a non-allocated section's reference to a
+/// discarded section: 1 in `.debug_ranges` and DWARF 4 `.debug_loc` (as lld
+/// does) so a range or location list does not end early at a 0,0 pair, else
+/// 0. lld's `-z dead-reloc-in-nonalloc=GLOB=VALUE` chooses the value
+/// instead, the last rule matching the section's name. A legacy
+/// `.zdebug_X` section is matched as the `.debug_X` it decompresses to.
+#[cold]
+pub fn tombstone(obj: &ObjectFile<'_>, section: usize, dead_reloc: &[(String, u64)]) -> u64 {
+    named_tombstone(obj.section_name(&obj.sections[section]), dead_reloc)
+}
+
+fn named_tombstone(raw: &[u8], dead_reloc: &[(String, u64)]) -> u64 {
+    let renamed;
+    let name = match raw.strip_prefix(b".zdebug_") {
+        Some(suffix) => {
+            renamed = [b".debug_".as_slice(), suffix].concat();
+            renamed.as_slice()
+        }
+        None => raw,
+    };
+    dead_reloc
         .iter()
         .rev()
         .find(|(pattern, _)| bald_symbol_pattern::matches_glob(pattern, name))
@@ -44,27 +60,19 @@ pub fn tombstone(obj: &ObjectFile<'_>, section: usize, rules: &[(String, u64)]) 
         )
 }
 
-/// Keep the ordinary discarded relocations outside the DTPOFF writer.
-#[inline(always)]
-pub fn dtp_tombstone(arch: Arch, rtype: u32, dst: &mut [u8], off: usize, value: i64) -> bool {
-    if arch != Arch::X86_64 {
-        return false;
-    }
-    let width = match rtype {
-        R_X86_64_DTPOFF32 => 4,
-        R_X86_64_DTPOFF64 => 8,
-        _ => return false,
-    };
-    write_dtp_tombstone(dst, off, width, value)
-}
+#[cfg(test)]
+mod tests {
+    use super::named_tombstone;
 
-// A discarded debug DTPOFF holds the literal tombstone, not a TLS-relative address.
-#[cold]
-#[inline(never)]
-fn write_dtp_tombstone(dst: &mut [u8], off: usize, width: usize, value: i64) -> bool {
-    let Some(field) = off.checked_add(width).and_then(|end| dst.get_mut(off..end)) else {
-        return false;
-    };
-    field.copy_from_slice(&value.to_le_bytes()[..width]);
-    true
+    #[test]
+    fn zdebug_sections_take_their_debug_tombstones() {
+        assert_eq!(named_tombstone(b".zdebug_ranges", &[]), 1);
+        assert_eq!(named_tombstone(b".zdebug_loc", &[]), 1);
+        assert_eq!(named_tombstone(b".zdebug_info", &[]), 0);
+        assert_eq!(named_tombstone(b".debug_ranges", &[]), 1);
+        let rules = [(".debug_*".to_owned(), 42)];
+        assert_eq!(named_tombstone(b".zdebug_info", &rules), 42);
+        assert_eq!(named_tombstone(b".zdebug_ranges", &rules), 42);
+        assert_eq!(named_tombstone(b".foo", &rules), 0);
+    }
 }

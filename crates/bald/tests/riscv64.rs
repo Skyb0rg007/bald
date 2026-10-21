@@ -2513,6 +2513,80 @@ fn undefined_weak_references_from_high_code_resolve_to_zero() {
     }
 }
 
+/// `R_RISCV_ALIGN` padding is not optional: `--no-relax` only turns off the
+/// optional relaxations, and GNU ld and lld still delete the NOPs a
+/// relaxed call before the padding no longer needs. Both widths, with code
+/// placed so the shrunken call would misalign `al64` if the padding stayed.
+#[test]
+fn no_relax_still_shrinks_alignment_padding() {
+    if !tools() {
+        eprintln!("skipping: tools unavailable");
+        return;
+    }
+    let src = ".option relax\n.text\n.globl _start\n_start:\nlla a0, al64\n\
+               andi a0, a0, 63\nli a7, 93\necall\nnop\n.p2align 6\n.globl al64\n\
+               al64: ret\n";
+    for (march, abi) in [("rv64gc", "lp64"), ("rv32gc", "ilp32")] {
+        let t = R::new();
+        let object = t.cc_abi("align.s", src, march, abi);
+        for relax in ["--relax", "--no-relax"] {
+            let image = t.link_ok("align.elf", "_start", &[&object], &["-static", relax]);
+            let at = sym_addr(&image, "al64");
+            assert_eq!(at % 64, 0, "{march} {relax}: al64 at {at:#x}");
+            if march == "rv64gc"
+                && let Some((_, qemu)) = cross()
+            {
+                let status = Command::new(qemu).arg(&image).status().unwrap();
+                assert_eq!(status.code(), Some(0), "{march} {relax}: {status:?}");
+            }
+        }
+        // A relocatable link still relaxes nothing: the padding and its
+        // relocation stay for the final link.
+        let partial = t.bald_ok("align.r.o", &["-r", "--no-relax"], &[&object]);
+        assert!(readelf_stdout(&["-r"], &partial).contains("R_RISCV_ALIGN"));
+    }
+}
+
+/// `f@plt - .` (R_RISCV_PLT32) and `s@gotpcrel` (R_RISCV_GOT32_PCREL) data
+/// words, as ld.lld links them: the program decodes both and exits 0 when
+/// the first reaches `f_far` and the second a GOT slot holding `s1`.
+#[test]
+fn plt32_and_got32_pcrel_words_resolve() {
+    if !tools() {
+        eprintln!("skipping: tools unavailable");
+        return;
+    }
+    let t = R::new();
+    let object = t.cc_abi(
+        "words.s",
+        ".text\n.globl _start\n_start:\nlla a0, pt\nlw a1, 0(a0)\nadd a1, a1, a0\n\
+         lla a2, f_far\nsub a3, a1, a2\nlw a4, 4(a0)\naddi a5, a0, 4\nadd a4, a4, a5\n\
+         ld a4, 0(a4)\nlla a5, s1\nsub a4, a4, a5\nor a0, a3, a4\nli a7, 93\necall\n\
+         .globl f_far\nf_far: ret\n.data\n.globl pt\npt: .word f_far@plt - .\n\
+         .word s1@gotpcrel\n.globl s1\ns1: .quad 5\n",
+        "rv64gc",
+        "lp64",
+    );
+    for flags in [&["-static"][..], &["-pie"][..]] {
+        let image = t.link_ok("words.elf", "_start", &[&object], flags);
+        let pt = sym_addr(&image, "pt");
+        let word = |at: u64| i32::from_le_bytes(read_at_va(&image, at, 4).try_into().unwrap());
+        let plt = pt.wrapping_add_signed(word(pt).into());
+        assert_eq!(plt, sym_addr(&image, "f_far"), "{flags:?}");
+        let slot = (pt + 4).wrapping_add_signed(word(pt + 4).into());
+        if flags == ["-static"] {
+            let held = u64::from_le_bytes(read_at_va(&image, slot, 8).try_into().unwrap());
+            assert_eq!(held, sym_addr(&image, "s1"), "slot {slot:#x}");
+        }
+        if flags == ["-static"]
+            && let Some((_, qemu)) = cross()
+        {
+            let status = Command::new(qemu).arg(&image).status().unwrap();
+            assert_eq!(status.code(), Some(0), "{status:?}");
+        }
+    }
+}
+
 /// A `lui` (or `lui`/`add tp`) can feed a low part in another section: a
 /// hot/cold split jumps to the cold part with the register still live. The
 /// high part may only go if every low part for the symbol, in any of the

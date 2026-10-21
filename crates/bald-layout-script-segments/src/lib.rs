@@ -133,7 +133,12 @@ pub fn layout(
 
     let mut segments: Vec<Segment> = Vec::new();
     let mut offset = headers_size;
-    let mut image_end = base;
+    // From the lowest section, not the default base: a script's image may
+    // lie wholly below it (`. = 0x10000;`).
+    let mut image_end = (sections.iter())
+        .map(|&(_, s)| outsecs[s].addr)
+        .min()
+        .unwrap_or(base);
     // The headers go in the first segment when the script left room for
     // them below its first section on that page — or, when they must be
     // loaded, on the pages below it, so long as that does not wrap below

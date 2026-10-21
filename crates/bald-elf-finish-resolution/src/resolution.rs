@@ -25,6 +25,7 @@ pub struct ResolveOptions<'a> {
     pub undef_action: UndefAction,
     pub ignore_unresolved: &'a [String],
     pub require_defined: &'a [String],
+    pub wrap: &'a [String],
     /// `--warn-common`.
     pub warn_common: bool,
     pub just_symbols: &'a [String],
@@ -147,6 +148,8 @@ pub fn run<'link>(
         && resolve.defsyms.is_empty()
         && resolve.defsym_aliases.is_empty()
         && resolve.just_symbols.is_empty()
+        // ld.lld's --wrap redirects definitions' own references after resolution.
+        && (resolve.wrap.is_empty() || !resolve.symbols.ld_lld)
         // Version folding can redirect even an already-defined weak symbol.
         // The early graph would retain the original target (or no target),
         // so these links must build it from the finished resolution.
@@ -202,7 +205,7 @@ pub fn run<'link>(
                     version_script: gc.version_script,
                     allow_multiple_definitions: resolve.allow_multiple_definitions,
                     lld_duplicates: resolve.lld_duplicates,
-                    standard_symbols: resolve.script.is_none(),
+                    standard_symbols: resolve.script.is_none_or(|sc| sc.insert().is_some()),
                 },
             )?;
             if result.has_common
@@ -217,6 +220,9 @@ pub fn run<'link>(
                     (file_indices, dso_indices),
                 )?;
             }
+            if resolve.symbols.ld_lld && !resolve.wrap.is_empty() {
+                resolve_types::redirect_wrapped_definitions(files, &mut result, resolve.wrap);
+            }
             bald_script_rejected::install(rejected, &mut result);
             if let Some(policy) = resolve.archive_visibility {
                 bald_elf_common_policy::hide_excluded(
@@ -224,6 +230,7 @@ pub fn run<'link>(
                     &mut result,
                     policy.libraries,
                     policy.lto_symbols,
+                    resolve.symbols.ld_lld,
                 );
             }
             Ok(result)
@@ -467,7 +474,7 @@ pub fn run<'link>(
     bald_elf_section_edits::check_script_discarded_references(
         diagnostics,
         resolve.undef_action == UndefAction::ReportOnly,
-        resolve.script.filter(|_| !resolve.relocatable),
+        (!resolve.relocatable).then_some(resolve.script),
         files,
         &discarded,
         &resolution,

@@ -28,11 +28,11 @@ pub struct Redirect {
 /// directory, point the link at a temporary file instead and return where
 /// the bytes belong. A redirected link keeps the relink cache off: the
 /// cache proves reuse by the output's identity.
-/// A symbolic link to a regular file is followed when `follow` asks for
-/// it, as GNU ld writes through one: the link writes its target, whose
-/// replacement leaves the link itself in place. Otherwise the link is
-/// replaced by the output like any regular file, as ld.lld and lld-link
-/// replace it, links that never end included.
+/// A symbolic link to a regular file is replaced by the output like any
+/// regular file, as GNU ld, gold, ld.lld and lld-link replace it. When
+/// `follow` asks for GNU ld's open, a link to no file is followed: the link
+/// writes the file it names and stays, and links that never end are an
+/// error. Otherwise those links are replaced too, as ld.lld replaces them.
 pub fn redirect(output: &mut PathBuf, follow: bool) -> Result<Option<Redirect>> {
     let stdout = output.as_os_str() == "-";
     let (target, special) = match follow_links(output) {
@@ -41,7 +41,7 @@ pub fn redirect(output: &mut PathBuf, follow: bool) -> Result<Option<Redirect>> 
         Err(_) => (output.clone(), false),
     };
     if !stdout && !special && !is_special_file(output) {
-        if follow {
+        if follow && !std::fs::metadata(&target).is_ok_and(|metadata| metadata.is_file()) {
             *output = target;
         }
         return Ok(None);

@@ -92,6 +92,19 @@ impl Call {
         let distance = i128::from(self.target) - i128::from(self.site);
         (-i128::from(back)..=i128::from(ahead)).contains(&distance)
     }
+
+    /// Whether this is a conditional Thumb branch (`b<cond>.w`) for whose
+    /// own ±1 MiB range the link must plan its thunk groups: one beyond an
+    /// eighth short of that range, which islands might push out of it, or
+    /// any when `every`. One well inside it never takes a thunk, and lets a
+    /// far `bl` use groups `bl`'s 16 MiB apart, as lld does.
+    #[inline]
+    #[must_use]
+    pub fn short_at_risk(&self, every: bool) -> bool {
+        let o = self.origin;
+        let safe = ARM_CONDITIONAL_RANGE - (ARM_CONDITIONAL_RANGE >> 3);
+        !o.known() && o.addend == Origin::UNKNOWN_SHORT.addend && (every || !self.in_reach(safe))
+    }
 }
 
 /// Consecutive file ranges of about `size` calls each, given each file's
@@ -232,5 +245,34 @@ impl Bins {
         let (first, count) = self.runs[self.ranks[output.index()] as usize];
         (self.bin(output, lower)..first + count)
             .map(|b| &self.order[self.bounds[b]..self.bounds[b + 1]])
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ARM_CONDITIONAL_RANGE, Call, Origin};
+    use bald_layout_merge_types::OutputSectionId;
+
+    fn call(origin: Origin, distance: u64) -> Call {
+        Call {
+            out_sec: OutputSectionId::from_u32(0),
+            index: 0,
+            site: 0x1_0000,
+            target: 0x1_0000 + distance,
+            origin,
+        }
+    }
+
+    #[test]
+    fn short_branch_at_risk_only_near_or_past_its_range() {
+        let range = ARM_CONDITIONAL_RANGE as u64;
+        let near = call(Origin::UNKNOWN_SHORT, 0x100);
+        assert!(!near.short_at_risk(false));
+        assert!(near.short_at_risk(true));
+        assert!(call(Origin::UNKNOWN_SHORT, range - 0x100).short_at_risk(false));
+        assert!(call(Origin::UNKNOWN_SHORT, 3 << 20).short_at_risk(false));
+        assert!(!call(Origin::UNKNOWN_SHORT, 3 << 20).in_reach(1 << 24));
+        assert!(!call(Origin::UNKNOWN, 3 << 20).short_at_risk(true));
+        assert!(call(Origin::UNKNOWN, 3 << 20).in_reach(1 << 24));
     }
 }

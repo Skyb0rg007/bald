@@ -760,6 +760,15 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                 })
             }
             Definition::LinkerDefined => {
+                if let (Some(StrongReference::File(file)), false) = (global.strong_ref, self.shared)
+                    && self.symbols.unplaced_start_stop(global.name)
+                {
+                    anyhow::bail!(
+                        "undefined symbol: {}\n>>> referenced by {}",
+                        String::from_utf8_lossy(global.name),
+                        self.files[file.index()].name
+                    );
+                }
                 let value = self.linker_value(global.name);
                 reserved_check(global.name, value)?;
                 // Script-defined IFUNCs name resolvers too. References use

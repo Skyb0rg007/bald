@@ -5,11 +5,11 @@ use bald_elf_abi::Rela;
 use bald_elf_types::{
     R_RISCV_32, R_RISCV_32_PCREL, R_RISCV_64, R_RISCV_ADD8, R_RISCV_ADD16, R_RISCV_ADD32,
     R_RISCV_ADD64, R_RISCV_ALIGN, R_RISCV_BRANCH, R_RISCV_CALL, R_RISCV_CALL_PLT, R_RISCV_GOT_HI20,
-    R_RISCV_HI20, R_RISCV_JAL, R_RISCV_LO12_I, R_RISCV_LO12_S, R_RISCV_NONE, R_RISCV_PCREL_HI20,
-    R_RISCV_PCREL_LO12_I, R_RISCV_PCREL_LO12_S, R_RISCV_RELAX, R_RISCV_RVC_BRANCH,
-    R_RISCV_RVC_JUMP, R_RISCV_SET_ULEB128, R_RISCV_SET6, R_RISCV_SET8, R_RISCV_SET16,
-    R_RISCV_SET32, R_RISCV_SUB_ULEB128, R_RISCV_SUB6, R_RISCV_SUB8, R_RISCV_SUB16, R_RISCV_SUB32,
-    R_RISCV_SUB64, R_RISCV_TLS_DTPREL32, R_RISCV_TLS_DTPREL64, R_RISCV_TLS_GD_HI20,
+    R_RISCV_GOT32_PCREL, R_RISCV_HI20, R_RISCV_JAL, R_RISCV_LO12_I, R_RISCV_LO12_S, R_RISCV_NONE,
+    R_RISCV_PCREL_HI20, R_RISCV_PCREL_LO12_I, R_RISCV_PCREL_LO12_S, R_RISCV_PLT32, R_RISCV_RELAX,
+    R_RISCV_RVC_BRANCH, R_RISCV_RVC_JUMP, R_RISCV_SET_ULEB128, R_RISCV_SET6, R_RISCV_SET8,
+    R_RISCV_SET16, R_RISCV_SET32, R_RISCV_SUB_ULEB128, R_RISCV_SUB6, R_RISCV_SUB8, R_RISCV_SUB16,
+    R_RISCV_SUB32, R_RISCV_SUB64, R_RISCV_TLS_DTPREL32, R_RISCV_TLS_DTPREL64, R_RISCV_TLS_GD_HI20,
     R_RISCV_TLS_GOT_HI20, R_RISCV_TLSDESC_ADD_LO12, R_RISCV_TLSDESC_CALL, R_RISCV_TLSDESC_HI20,
     R_RISCV_TLSDESC_LOAD_LO12, R_RISCV_TPREL_ADD, R_RISCV_TPREL_HI20, R_RISCV_TPREL_LO12_I,
     R_RISCV_TPREL_LO12_S, SHF_WRITE,
@@ -211,14 +211,16 @@ impl<const RV32: bool, const PIC: bool, const IMPORTS: bool> RelocScan
             // vague-linkage vtable) → a GLOB_DAT slot the loader fills, so
             // interposition works and the address stays process-wide
             // consistent. Keyed on interposable_gidx, not just DSO imports.
-            R_RISCV_GOT_HI20 if alloc => out.got_address(s),
+            R_RISCV_GOT_HI20 | R_RISCV_GOT32_PCREL if alloc => out.got_address(s),
             // A call to an imported function — or, in a shared library, to
             // a preemptible export of this library — routes through a PLT
             // entry (JUMP_SLOT) so the loader can bind and interpose it; a
             // call to a non-preemptible local target stays direct. Keyed on
             // interposable_gidx so intra-DSO calls to exported functions
             // stay interposable (LD_PRELOAD, operator-new replacement).
-            R_RISCV_CALL_PLT | R_RISCV_CALL if alloc => out.call(s),
+            // PLT32 (a 32-bit `f@plt - .` word) and GOT32_PCREL (`s@gotpcrel`)
+            // are the data forms of a call and of a GOT load.
+            R_RISCV_CALL_PLT | R_RISCV_CALL | R_RISCV_PLT32 if alloc => out.call(s),
             // TLS initial-exec: a GOT slot holds the symbol's TP-relative
             // offset — a link-time constant for a module-local
             // thread-local, or a loader-filled TLS_TPREL64 for an import.

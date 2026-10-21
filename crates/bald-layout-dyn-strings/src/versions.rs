@@ -196,7 +196,15 @@ pub fn build_requirements<'link>(
         .filter_map(|provided| provided.ok())
         .collect();
     unique_requirements.extend(inputs.alias_versions.iter().flatten().copied());
-    if let Some(dso) = inputs.relr_provider {
+    // GNU ld and lld mark only a libc the output already requires a
+    // GLIBC_2.* version of: one dropped by --as-needed, or needed without
+    // versioned references, gets no bare requirement.
+    let relr_provider = inputs.relr_provider.filter(|&provider| {
+        unique_requirements
+            .iter()
+            .any(|&(dso, version)| dso == provider && version.starts_with(b"GLIBC_2."))
+    });
+    if let Some(dso) = relr_provider {
         unique_requirements.insert((dso, RELR_VERSION));
     }
     // GNU ld's rule: the libc.so.* this output already needs a GLIBC_2.*
@@ -275,7 +283,7 @@ pub fn build_requirements<'link>(
     }
     // A bare RELR dependency advertises loader support without a versym
     // entry referring to it.
-    if let Some(dso) = inputs.relr_provider {
+    if let Some(dso) = relr_provider {
         intern_requirement(
             dynstr,
             &mut per_dso,

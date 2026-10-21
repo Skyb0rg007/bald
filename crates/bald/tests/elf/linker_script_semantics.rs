@@ -1125,13 +1125,20 @@ fn expressions_read_linker_made_symbols() {
             );
         }
     }
+    // A replacing script leaves the standard bounds to its own assignments,
+    // as GNU ld and lld do: reading `_end` there is an error.
+    let script = "SECTIONS { . = 0x400000; .text : { *(.text) } foo : { *(foo) }\n\
+         n = (__stop_foo - __start_foo) / 8;\n\
+         .data : { *(.data) } .bss : { *(.bss) }\n\
+         top = _end + 0x100; }\n";
+    let err = link_err(&t, "unbounded", script, &[]);
+    assert!(err.contains("_end"), "{err}");
+    let bounds = "_etext = ADDR(.text) + SIZEOF(.text); __bss_start = ADDR(.bss);\n\
+         _edata = __bss_start; _end = .;\n";
     let exe = link_ok(
         &t,
         "bounds",
-        "SECTIONS { . = 0x400000; .text : { *(.text) } foo : { *(foo) }\n\
-         n = (__stop_foo - __start_foo) / 8;\n\
-         .data : { *(.data) } .bss : { *(.bss) }\n\
-         top = _end + 0x100; }\n",
+        &script.replace("top =", &format!("{bounds} top =")),
         &[],
     );
     assert_eq!(sym(&exe, "n"), 2);
@@ -8852,4 +8859,150 @@ fn section_hex_words(path: &Path, selector: &str) -> Vec<String> {
                 .collect()
         })
         .collect()
+}
+
+/// The flags column `readelf -SW` prints for `section`.
+fn section_flags(exe: &Path, section: &str) -> String {
+    let table = readelf_ok(&["-SW"], exe);
+    let line = (table.lines())
+        .find(|l| l.contains(&format!(" {section} ")))
+        .unwrap_or_else(|| panic!("no section {section}:\n{table}"));
+    let fields: Vec<&str> = line.split(']').nth(1).unwrap().split_whitespace().collect();
+    fields[6].to_string()
+}
+
+/// A body of nothing but data commands takes the flags BFD's special-section
+/// table gives its name, as GNU ld's does: `.data : { QUAD(0) }` is writable
+/// (a program incrementing it must not fault), `.text.x` executable, `.tdata`
+/// TLS and x86-64's `.ldata` writable. Other names stay read-only, and an
+/// assignment ahead of the data still makes them writable.
+#[test]
+fn data_only_bodies_take_their_flags_from_their_names() {
+    if !x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    t.compile(
+        "a.s",
+        ".text\n.globl _start\n_start: incq counter(%rip)\n mov counter(%rip), %rdi\n\
+         add $41, %rdi\n mov $60, %eax\n syscall\n",
+        &[],
+    );
+    let exe = link_ok(
+        &t,
+        "flags",
+        "SECTIONS { . = 0x400000 + SIZEOF_HEADERS; .text : { *(.text) }\n\
+         . = ALIGN(0x1000); counter = .; .data : { QUAD(0) }\n\
+         .text.x : { QUAD(0) } .tdata : { QUAD(0) } .ldata : { QUAD(0) }\n\
+         .lrodata : { QUAD(0) } .foo : { QUAD(0) } .bar : { x = .; QUAD(0) } }\n",
+        &[],
+    );
+    let flags =
+        [".data", ".text.x", ".tdata", ".foo", ".bar"].map(|name| section_flags(&exe, name));
+    assert_eq!(flags, ["WA", "AX", "WAT", "A", "WA"]);
+    // x86-64's `.ldata` is writable too (ld also marks it large, `l`).
+    assert!(section_flags(&exe, ".ldata").starts_with("WA"));
+    assert_eq!(
+        std::process::Command::new(&exe).status().unwrap().code(),
+        Some(42)
+    );
+}
+
+/// Inside a section `.` is relative to it, and so is `ALIGN(., n)`: from
+/// .s at 0x1003, three bytes in, it moves to offset 16 (0x1013), where
+/// `ALIGN(n)` would round the address. GNU ld's values.
+#[test]
+fn align_of_dot_in_a_section_aligns_the_offset() {
+    if !x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    t.compile("a.s", ".text\n.globl _start\n_start: ret\n", &[]);
+    let exe = link_ok(
+        &t,
+        "align",
+        "SECTIONS { . = 0x1000; .text : { *(.text) }\n\
+         .s 0x1003 : { BYTE(1) BYTE(2) BYTE(3) . = ALIGN(., 16); x = .; BYTE(4) }\n\
+         .t 0x2005 : { . = ALIGN(., 8); z = .; BYTE(1) } y = ALIGN(., 16); }\n",
+        &[],
+    );
+    assert_eq!(
+        [sym(&exe, "x"), sym(&exe, "z"), sym(&exe, "y")],
+        [0x1013, 0x2005, 0x2010]
+    );
+    let secs = section_table(&exe);
+    assert!(secs.iter().any(|s| s.0 == ".s" && s.2 == 0x11), "{secs:?}");
+}
+
+/// A description named for a section the linker makes keeps it even when
+/// none of its patterns match it: the dynamic relocations stay in
+/// `.rela.dyn`, where the script put it, between `__rela_start` and
+/// `__rela_end` (ld names them for their section, `.rela.data`, which the
+/// body's patterns name), instead of becoming an orphan.
+#[test]
+fn linker_made_sections_stay_in_their_own_description() {
+    if !x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    t.compile(
+        "a.s",
+        ".globl _start\n.text\n_start: ret\n.data\n.quad _start\n",
+        &[],
+    );
+    let exe = link_ok(
+        &t,
+        "rela",
+        "SECTIONS { . = SIZEOF_HEADERS;\n\
+         .dynsym : { *(.dynsym) } .dynstr : { *(.dynstr) } .gnu.hash : { *(.gnu.hash) }\n\
+         .rela.dyn : { __rela_start = .; *(.rela.text .rela.text.*)\n\
+         *(.rela.data .rela.data.*) __rela_end = .; }\n\
+         .text : { *(.text) } .dynamic : { *(.dynamic) } .data : { *(.data) } }\n",
+        &["-pie"],
+    );
+    let secs = section_table(&exe);
+    let index = |name: &str| secs.iter().position(|s| s.0 == name).unwrap();
+    assert_eq!(index(".rela.dyn"), index(".gnu.hash") + 1, "{secs:?}");
+    let rela = &secs[index(".rela.dyn")];
+    assert_eq!(rela.2, 24, "{secs:?}");
+    assert_eq!(
+        [sym(&exe, "__rela_start"), sym(&exe, "__rela_end")],
+        [rela.1, rela.1 + 24]
+    );
+}
+
+/// `DATA_SEGMENT_RELRO_END(24, .)` ends the RELRO region 24 bytes into what
+/// follows (`.got.plt`'s reserved words): `.` stops 24 bytes short of the
+/// page. Under `-z norelro` it is `.` itself and DATA_SEGMENT_ALIGN keeps
+/// the page offset. GNU ld's addresses.
+#[test]
+fn relro_end_leaves_its_offset_and_norelro_ignores_it() {
+    if !x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    t.compile(
+        "a.s",
+        ".text\n.globl _start\n_start: ret\n.section .data.rel.ro,\"aw\"\n.quad 1\n\
+         .data\n.quad 2\n",
+        &[],
+    );
+    let script = "SECTIONS { . = 0x400000 + SIZEOF_HEADERS; .text : { *(.text) }\n\
+         . = DATA_SEGMENT_ALIGN(0x1000, 0x1000); .data.rel.ro : { *(.data.rel.ro) }\n\
+         . = DATA_SEGMENT_RELRO_END(24, .); after = .;\n\
+         .data : { *(.data) } . = DATA_SEGMENT_END(.); }\n";
+    let addr = |exe: &Path, name: &str| {
+        let secs = section_table(exe);
+        secs.iter().find(|s| s.0 == name).unwrap().1
+    };
+    let relro = link_ok(&t, "relro", script, &["-z", "relro"]);
+    assert_eq!(sym(&relro, "after"), 0x401fe8);
+    assert_eq!(addr(&relro, ".data.rel.ro"), 0x401fe0);
+    let norelro = link_ok(&t, "norelro", script, &["-z", "norelro"]);
+    let (text, start) = (addr(&norelro, ".text"), addr(&norelro, ".data.rel.ro"));
+    assert_eq!(
+        start,
+        (text + 1).next_multiple_of(0x1000) + ((text + 1) & 0xfff)
+    );
+    assert_eq!(sym(&norelro, "after"), start + 8);
 }

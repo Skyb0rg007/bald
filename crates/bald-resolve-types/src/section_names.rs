@@ -56,3 +56,21 @@ pub fn allocated<'link>(files: &[FileRef<'link>], lengths: u64) -> FxHashSet<&'l
         .collect();
     per_file.into_iter().flatten().collect()
 }
+
+/// The `__start_`/`__stop_` names among what input shared libraries leave
+/// undefined whose section some input has: GNU ld and lld define (and
+/// export) those even when no object refers to them.
+pub fn dso_markers<'a, 'link: 'a, T: 'a>(
+    files: &[FileRef<'link>],
+    references: impl Iterator<Item = &'a (&'link [u8], T)>,
+) -> Vec<&'link [u8]> {
+    let mut markers: Vec<(&[u8], &[u8])> = references
+        .filter_map(|&(name, _)| Some((name, crate::start_stop_target(name)?)))
+        .collect();
+    if !markers.is_empty() {
+        let lengths = (markers.iter()).fold(0, |bits, (_, sec)| bits | 1u64 << sec.len().min(63));
+        let names = allocated(files, lengths);
+        markers.retain(|(_, section)| names.contains(section));
+    }
+    markers.into_iter().map(|(name, _)| name).collect()
+}

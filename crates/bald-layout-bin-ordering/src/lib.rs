@@ -12,7 +12,7 @@ use bald_layout_bin_order::{
 use bald_layout_bin_script::splitmix64;
 use bald_layout_merge_types::{LinkOrderTarget, OutputSectionId};
 use bald_layout_placement::{Deletions, Placement};
-use bald_layout_script_types::OutSecs;
+use bald_layout_script_types::{OutSecs, ScriptItem, ScriptSecPlan};
 use bald_resolve_types::{Definition, Resolution};
 
 pub fn sort_init_priority(
@@ -446,16 +446,11 @@ pub fn apply_section_order(
     }
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "link ordering keeps phase state and independent policies explicit"
-)]
 pub fn apply_link_order(
     diagnostics: &bald_args_diagnostics::Diagnostics,
     files: &[FileRef],
-    relocatable: bool,
     deletions: &Deletions,
-    link_order_inputs: &[InputSectionId],
+    (link_order_inputs, plans): (&[InputSectionId], &[ScriptSecPlan]),
     outsecs: &mut OutSecs,
     placements: &mut [&mut [Placement]],
     incremental: bool,
@@ -468,9 +463,10 @@ pub fn apply_link_order(
     // then by section index — already agrees with the text in a plain link,
     // but ICF, a script's SORT_BY_*, or anything else that moves text apart
     // would break the correspondence silently, so the order is made explicit
-    // here. Every link without such a section skips the whole pass.
+    // here. Every link without such a section skips the whole pass. A `-r`
+    // that gathers several files' tables into one output keeps them in step too.
     let mut link_order_targets: Vec<LinkOrderTarget> = Vec::new();
-    if !link_order_inputs.is_empty() && !relocatable {
+    if !link_order_inputs.is_empty() {
         // ClickHouse's XRay tables are 550k sections: look their placements
         // up in parallel, then group the compact result in order.
         let outputs: Vec<Option<OutputSectionId>> = link_order_inputs
@@ -523,6 +519,15 @@ pub fn apply_link_order(
                 },
             );
         let total: FxHashMap<OutputSectionId, usize> = outs.iter().copied().zip(counts).collect();
+        // A script's inputs take their offsets only when its plans replay,
+        // after this pass: until then a target's place is its plan position.
+        let planned: FxHashMap<InputSectionId, u64> = (plans.iter())
+            .flat_map(|plan| plan.items.iter().enumerate())
+            .filter_map(|(at, item)| match item {
+                ScriptItem::Input { section, .. } => Some((*section, at as u64)),
+                _ => None,
+            })
+            .collect();
         for out_idx in outs {
             let contribs = by_out.remove(&out_idx).unwrap();
             let name = String::from_utf8_lossy(&outsecs.secs[out_idx.index()].name).into_owned();
@@ -540,9 +545,9 @@ pub fn apply_link_order(
                 let obj = &files[section.file().index()];
                 let link = obj.sections[section.section().index()].sh_link as usize;
                 let p = placements[section.file().index()].get(link)?;
-                p.out_sec
-                    .output_section()
-                    .map(|section| (section, p.offset))
+                let target = InputSectionId::from_usize_unchecked(section.file().index(), link);
+                let offset = planned.get(&target).copied().unwrap_or(p.offset);
+                p.out_sec.output_section().map(|section| (section, offset))
             };
             // Keys are unique (the section is last), so an unstable parallel
             // sort of precomputed keys gives the same order.

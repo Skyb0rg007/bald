@@ -30,9 +30,8 @@ impl SectionSnapshot {
     }
 }
 const _: [(); 24] = [(); std::mem::size_of::<SectionSnapshot>()];
-/// What a script measures of sections that hold nothing. GNU ld drops an
-/// empty output section without moving `.`, but `ADDR` and `ALIGNOF` still
-/// read the address and alignment it would have had.
+/// What a script measures of sections that hold nothing. GNU ld drops an empty
+/// output section without moving `.`; `ADDR` and `ALIGNOF` read where it was.
 #[derive(Default)]
 pub struct EmptySections {
     pub next_section: Option<usize>,
@@ -94,18 +93,16 @@ pub struct LayoutEnv<'a> {
     /// `ASSERT(_end < 0x8000, ...)`. Section-relative ones are held as
     /// (output section, offset) so each pass reads the current address.
     pub objsyms: &'a FxHashMap<Vec<u8>, ObjSym>,
-    /// Where `DATA_SEGMENT_RELRO_END` said the RELRO region ends, where
-    /// `DATA_SEGMENT_ALIGN` started the data segment, and how long the
-    /// region was on the previous pass.
-    pub relro_end: &'a std::cell::Cell<Option<(u64, u64)>>,
+    /// Where `DATA_SEGMENT_RELRO_END` ended the RELRO region and where
+    /// `DATA_SEGMENT_ALIGN` started the data segment; the last pass's length.
+    pub relro_end: &'a std::cell::Cell<Option<(u64, u64, u64)>>,
     pub dataseg: &'a std::cell::Cell<Option<(u64, u64)>>,
     pub prev_relro_len: Option<(u64, u64)>,
     pub headers_size: u64,
     pub page: u64,
     pub empty: &'a EmptySections,
 }
-/// The symbols a script assigned: their values, and the section ld gives
-/// each.
+/// The symbols a script assigned: their values, and each one's section.
 #[derive(Clone, Copy)]
 pub struct ScriptSymbols<'a> {
     pub values: &'a FxHashMap<Vec<u8>, u64>,
@@ -389,6 +386,9 @@ impl Env for LayoutEnv<'_> {
     fn sane_expr(&self) -> bool {
         self.sc.sane_expr()
     }
+    fn relro_enabled(&self) -> bool {
+        !self.sc.norelro
+    }
     fn section_identity(&self, name: &str) -> bald_script_expr::SectionRef {
         self.outsecs
             .iter()
@@ -459,7 +459,7 @@ impl Env for LayoutEnv<'_> {
             .or(Some(0))
     }
     fn note_relro_end(&self, raw: u64, rounded: u64) {
-        self.relro_end.set(Some((raw, rounded)));
+        self.relro_end.set(Some((raw, rounded, self.dot)));
     }
     fn note_data_segment(&self, addr: u64, max_page: u64) {
         self.dataseg.set(Some((addr, max_page)));

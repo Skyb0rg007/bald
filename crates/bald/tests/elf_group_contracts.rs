@@ -3,6 +3,7 @@
 use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host, output_ok};
 use bald_test_support_base::elf_tools::readelf_stdout;
+use bald_test_support_base::fs::make_file_link;
 use std::process::Command;
 
 #[test]
@@ -94,4 +95,67 @@ fn partial_links_preserve_section_symbol_signatures() {
             .arg(t.path("second.o")),
         "GNU consumes section-signature group",
     );
+}
+
+/// A `-r` script that gathers `.text.*` into `.text`: GNU ld leaves a COMDAT
+/// member unclaimed, its own grouped section, so a later link that already
+/// has the group drops only it; ld.lld merges it, and `.text` joins the group.
+#[test]
+fn scripted_partial_links_keep_comdat_members_apart_as_gnu_ld_does() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: x86-64 ELF assembler unavailable");
+        return;
+    }
+    let mut t = TestDir::new();
+    t.compile(
+        "main.s",
+        ".text\n.globl main\nmain: call inl\n\
+         .section .text.inl,\"axG\",@progbits,inl,comdat\n.weak inl\ninl: ret\n",
+        &[],
+    );
+    let script = t.path("r.ld");
+    std::fs::write(&script, "SECTIONS { .text : { *(.text .text.*) } }\n").unwrap();
+    let lld = t.path("ld.lld");
+    make_file_link(bald_executable(), &lld).unwrap();
+    for (linker, kept) in [(bald_executable(), true), (lld, false), ("ld".into(), true)] {
+        let partial = t.path("partial.o");
+        output_ok(
+            Command::new(&linker)
+                .env("BALD_CACHE", "off")
+                .args(["-r", "-T"])
+                .arg(&script)
+                .args(&t.objects)
+                .arg("-o")
+                .arg(&partial),
+            "scripted partial link",
+        );
+        let sections = readelf_stdout(&["-SW"], &partial);
+        let flags = |name: &str| {
+            sections.lines().find_map(|line| {
+                let fields: Vec<_> = line.split_once(']')?.1.split_whitespace().collect();
+                (fields[0] == name).then(|| fields[6].to_string())
+            })
+        };
+        let groups = readelf_stdout(&["-gW"], &partial);
+        if kept {
+            assert_eq!(
+                flags(".text").as_deref(),
+                Some("AX"),
+                "{linker:?}: {sections}"
+            );
+            assert_eq!(
+                flags(".text.inl").as_deref(),
+                Some("AXG"),
+                "{linker:?}: {sections}"
+            );
+            assert!(groups.contains(".text.inl"), "{linker:?}: {groups}");
+        } else {
+            assert_eq!(
+                flags(".text").as_deref(),
+                Some("AXG"),
+                "{linker:?}: {sections}"
+            );
+            assert_eq!(flags(".text.inl"), None, "{linker:?}: {sections}");
+        }
+    }
 }

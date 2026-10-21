@@ -326,16 +326,14 @@ fn loongarch_pinned_got_load_rebases_without_deleting_bytes() {
     let Some(t) = T::new("loongarch64-linux-gnu") else {
         return;
     };
-    let obj = clang_object(
-        &t.path("got.c"),
-        "extern int foo; int _start(void) { return foo; }",
-        &[
-            "-target",
-            "loongarch64-linux-gnu",
-            "-O1",
-            "-fPIC",
-            "-mrelax",
-        ],
+    // The relaxable GOT load clang -O1 -fPIC -mrelax emits, written out:
+    // LLVM 18 ignores -mrelax on LoongArch and emits no R_LARCH_RELAX.
+    let obj = t.asm(
+        "got.s",
+        ".globl _start\n_start:\n.reloc ., R_LARCH_GOT_PC_HI20, foo\n\
+         .reloc ., R_LARCH_RELAX\npcalau12i $a0, 0\n\
+         .reloc ., R_LARCH_GOT_PC_LO12, foo\n.reloc ., R_LARCH_RELAX\n\
+         ld.d $a0, $a0, 0\nld.w $a0, $a0, 0\nret\n",
     );
     let data = t.asm("data.s", ".data\n.globl foo\nfoo: .word 42\n");
     let exe = t.ok(

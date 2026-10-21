@@ -90,6 +90,8 @@ pub fn handle(
         }
         "subsystem" => {
             let (name, version) = bald_args_pe_values::subsystem(required()?)?;
+            // lld-link parses only the last `/subsystem`: an earlier
+            // version does not survive a later bare name.
             state.pe.subsystem = name;
             state.pe.subsystem_version = version.unwrap_or((6, 0));
         }
@@ -107,6 +109,8 @@ pub fn handle(
             } else {
                 (&mut state.pe.heap_reserve, &mut state.pe.heap_commit)
             };
+            // lld-link parses only the last `/stack` (`/heap`): an earlier
+            // commit size does not survive a later bare reserve size.
             *reserve_field = reserve;
             *commit_field = commit.unwrap_or(0x1000);
         }

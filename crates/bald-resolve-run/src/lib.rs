@@ -8,11 +8,10 @@ use bald_input_types::{DsoId, FileId, FileRef, GlobalId, SymbolValue};
 use bald_parallel_write::UninitVec;
 use bald_resolve_shard_state::{JustSymbols, MergedResolution, ShardOut, UndefinedClassification};
 use bald_resolve_shards::ResolveMid;
-use bald_resolve_types::section_names;
 use bald_resolve_types::{
     Definition, DynamicSource, Global, NSHARDS, PositionalHistory, RANK_STRONG, RANK_UNDEF,
-    Resolution, Shard, StrongReference, intern_extra, is_linker_defined, is_other_iplt_bound,
-    lookup_gidx, phys_start_stop_target, start_stop_spells, start_stop_suffix, start_stop_target,
+    Resolution, Shard, StrongReference, defines_reserved, intern_extra, lookup_gidx,
+    phys_start_stop_target, section_names, start_stop_spells, start_stop_suffix, start_stop_target,
     tls_mismatch, visibility_name,
 };
 use rayon::prelude::*;
@@ -84,6 +83,7 @@ struct UndefinedBindingInputs<'a, 'link> {
     unresolved: Unresolved,
     symbols: bald_args_elf::SymbolPolicy,
     phys_start_stop: bool,
+    standard_symbols: bool,
 }
 #[derive(Clone, Copy)]
 pub struct UndefinedDiagnosticInputs<'a, 'link> {
@@ -356,12 +356,8 @@ fn alloc_output_names<'link>(files: &[FileRef<'link>]) -> Vec<&'link [u8]> {
                 .collect()
         })
         .collect();
-    let mut names: Vec<&'link [u8]> = per_file
-        .into_iter()
-        .flatten()
-        .collect::<FxHashSet<_>>()
-        .into_iter()
-        .collect();
+    let names: FxHashSet<&'link [u8]> = per_file.into_iter().flatten().collect();
+    let mut names: Vec<&'link [u8]> = names.into_iter().collect();
     names.sort_unstable();
     names
 }
@@ -432,7 +428,7 @@ fn classify_undefined<'link>(
         let index = GlobalId::from_usize_unchecked(index);
         let weak_unresolved = inputs.symbols.weak_unresolved;
         let weak_ref = global.strong_ref.is_none();
-        if is_linker_defined(global.name) && !is_other_iplt_bound(global.name, rela) {
+        if defines_reserved(global.name, rela, inputs.standard_symbols) {
             global.def = Definition::LinkerDefined;
         } else if start_stop_target(global.name).is_some_and(&mut have_section) {
             global.def = Definition::LinkerDefined;
@@ -818,14 +814,16 @@ pub fn resolve_finish<'link>(
             intern_extra(&mut shards, &mut globals, name_hash_keys, target);
         }
     });
-    // Replace DSO-provided standard bounds with this image's own definitions.
-    if standard_symbols && !relocatable {
-        for name in bald_resolve_types::STANDARD_LINKER_SYMBOLS {
-            if lookup_gidx(&shards, name_hash_keys, name).is_none()
+    // Define DSO-provided standard bounds and DSO-referenced section markers.
+    if !relocatable {
+        let standard = (bald_resolve_types::STANDARD_LINKER_SYMBOLS.iter()).filter(|&&name| {
+            standard_symbols
+                && lookup_gidx(&shards, name_hash_keys, name).is_none()
                 && dsos.iter().any(|dso| dso.defs.contains_key(name))
-            {
-                intern_extra(&mut shards, &mut globals, name_hash_keys, name);
-            }
+        });
+        let markers = section_names::dso_markers(files, dsos.iter().flat_map(|d| &d.strong_undefs));
+        for name in standard.copied().chain(markers).collect::<Vec<_>>() {
+            intern_extra(&mut shards, &mut globals, name_hash_keys, name);
         }
     }
     for dso in dsos.iter().filter(|dso| dso.has_variant_cc) {
@@ -881,6 +879,7 @@ pub fn resolve_finish<'link>(
             unresolved,
             symbols,
             phys_start_stop,
+            standard_symbols,
         },
     );
     let (linker_aliases, alias_globals) = bald_resolve_defsym::resolve_defsym_aliases(

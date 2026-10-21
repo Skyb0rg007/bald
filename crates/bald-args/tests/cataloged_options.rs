@@ -169,7 +169,7 @@ fn x8_14_y_adds_colon_separated_search_directories() {
     let args = parse("bald", &["-Lbefore", "-Y", "first:second", "-Lafter"]);
     assert_eq!(
         args.common.lib_dirs,
-        ["before", "first", "second", "after"].map(PathBuf::from)
+        ["before", "after", "first", "second"].map(PathBuf::from)
     );
 }
 

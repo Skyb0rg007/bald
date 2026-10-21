@@ -111,6 +111,24 @@ class CatalogedOptions(unittest.TestCase):
                     paths = re.findall(r'\((?:RUNPATH|RPATH)\).*\[(.*?)\]', self.read('-dW'))
                     self.assertEqual(paths, expected)
 
+    def test_X8_10_pinned_reference_build_id_is_sha1(self):
+        for linkers in self.elf_linkers():
+            for linker in linkers:
+                self.run_tool([linker, '-o', 'out', 'entry.o', '--build-id'])
+                build_id = re.search(r'Build ID: ([0-9a-f]+)', self.read('-nW'))[1]
+                self.assertEqual(len(build_id), 40)
+
+    def test_X8_13_lld_export_flags_follow_the_last_option(self):
+        obj = self.obj('export', '.text\n.globl exported\nexported: ret\n',
+                       'x86_64-windows-gnu')
+        for linker in [LLD, self.root / 'ld.lld']:
+            for options, expected in [(['--exclude-all-symbols', '--export-all-symbols'], True),
+                                      (['--export-all-symbols', '--exclude-all-symbols'], False)]:
+                self.run_tool([linker, '-m', 'i386pep', '-shared', '-e', 'exported',
+                               '-o', 'out', obj, *options])
+                exports = self.run_tool(['llvm-readobj', '--coff-exports', 'out']).stdout
+                self.assertEqual('Name: exported' in exports, expected)
+
     def test_X8_12_missing_versioned_symbol(self):
         (self.root / 'versions').write_text('V1 { global: absent_symbol; };\n')
         for linkers, default_ok in zip(self.elf_linkers(), [True, False]):
@@ -132,6 +150,13 @@ class CatalogedOptions(unittest.TestCase):
             self.run_tool([linker, '-o', 'out', 'entry.o', 'request.o',
                            '-Y', 'nonexistent:libraries', '-lfound'])
             self.assertIn('from_library', self.read('-sW'))
+        self.obj('explicit', '.data\n.globl from_library\nfrom_library: .quad 9\n')
+        (self.root / 'explicit').mkdir()
+        self.run_tool(['ar', 'rcs', 'explicit/libfound.a', 'explicit.o'])
+        for linker in [GNU, self.root / 'bald']:
+            self.run_tool([linker, '-o', 'out', 'entry.o', 'request.o',
+                           '-Y', 'nonexistent', '-Y', 'P,libraries', '-Lexplicit', '-lfound'])
+            self.assertIn('09000000', self.read('-x', '.data'))
 
     def test_X8_16_joined_auxiliary(self):
         for linker in [GNU, self.root / 'bald']:

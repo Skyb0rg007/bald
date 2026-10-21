@@ -310,10 +310,9 @@ fn compute_inner<'link>(
     if retry.arch == Arch::X86_64 && retry.optimize_bb_jumps {
         return relax_basic_blocks(diagnostics, cache, plan, resolution, layout, hints);
     }
+    // R_RISCV_ALIGN padding shrinks even under --no-relax, as in GNU ld and
+    // lld; only the optional relaxations are off then.
     if retry.arch.is_riscv() {
-        if !retry.relax {
-            return Ok(layout);
-        }
         return relax_layout(
             diagnostics,
             cache,
@@ -334,7 +333,7 @@ fn compute_inner<'link>(
                 relax::plan_layout(
                     (files, resolution),
                     layout,
-                    retry.pinned,
+                    (retry.pinned, retry.relax),
                     entry,
                     plan.build_inputs.folds,
                 )

@@ -10,7 +10,6 @@ pub(super) struct State<'state, 'arg> {
     pub elf_layout: &'state mut ElfLayoutState,
     pub macho: &'state mut MachoArgs,
     pub elf_dynamic: &'state mut bald_args_state::ElfDynamicState,
-    pub lld: bool,
 }
 
 pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
@@ -42,7 +41,7 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         "-F" => {
             let value = next("-F")?;
             state.macho.framework_dirs.push(PathBuf::from(value));
-            state.elf_dynamic.filter.push(value.to_string());
+            state.elf_dynamic.push_filter(value, state.common.lld);
         }
         // -weak_framework differs only in how dyld treats a missing
         // symbol at runtime; the search is the same, and bald does not
@@ -130,19 +129,19 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         "-pie" | "--pic-executable" => {
             state.elf_layout.pie = true;
             state.macho.no_pie = false;
-            if !state.lld {
+            if !state.common.lld {
                 state.common.shared = false;
             }
         }
         "-no-pie" | "--no-pie" | "-nopie" | "--nopie" => {
             state.elf_layout.pie = false;
-            if !state.lld {
+            if !state.common.lld {
                 state.common.shared = false;
             }
         }
         "-shared" | "--shared" | "-Bshareable" | "--dll" => {
             state.common.shared = true;
-            if !state.lld {
+            if !state.common.lld {
                 state.elf_layout.pie = false;
             }
             state.common.shared_seen = true;

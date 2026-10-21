@@ -545,11 +545,11 @@ fn claim_inputs<'link: 'names, 'names>(
                         unit.name,
                         unit.archive_name_len,
                         symbol_options.exclude_libs,
+                        symbol_options.extraction.ld_lld,
                     ) {
-                        for symbol in &symbols {
-                            if matches!(symbol.kind, LDPK_DEF | LDPK_WEAKDEF | LDPK_COMMON) {
-                                excluded_symbols.insert(symbol.name.clone());
-                            }
+                        let defined = [LDPK_DEF, LDPK_WEAKDEF, LDPK_COMMON];
+                        for symbol in symbols.iter().filter(|s| defined.contains(&s.kind)) {
+                            excluded_symbols.insert(symbol.name.clone());
                         }
                     }
                     claimed_bytes = claimed_bytes.saturating_add(unit.data.len());

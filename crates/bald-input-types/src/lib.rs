@@ -989,4 +989,7 @@ pub struct MemberUnit<'link> {
 pub mod symbol_flags {
     pub const MERGE: u8 = 1;
     pub const DISCARDED: u8 = 2;
+    /// The object's symbol is STT_TLS (a defined local, or a global): lld
+    /// takes such a symbol's value in the TLS segment, not its address.
+    pub const TLS: u8 = 4;
 }

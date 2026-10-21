@@ -9,6 +9,7 @@ use bald_elf_types::{Arch, R_X86_64_32, R_X86_64_64, R_X86_64_NONE};
 use bald_input_types::ObjectFile;
 use bald_output_apply_aarch64 as aarch64;
 use bald_output_apply_riscv64 as riscv64;
+use bald_output_apply_routing::tls;
 use bald_output_apply_types::{Job, RelocationLayout};
 use bald_output_apply_util::{write32_at_off, write64_at_off};
 use bald_output_apply_x86_64 as x86_64;
@@ -383,6 +384,7 @@ fn apply_relocations_arch<
     } else {
         0
     };
+    let tls_offsets = unallocated && layout.lld;
     let mut i = 0;
     let mut aarch64_plt = (usize::MAX, None);
     // Keep the symbol bounds check: parsing does not validate indices for
@@ -482,21 +484,15 @@ fn apply_relocations_arch<
             if unallocated {
                 match bald_output_apply_routing::kept_twin(obj, layout, job, sym_idx) {
                     Some(twin) => value = twin,
-                    None if bald_output_apply_routing::discarded::dtp_tombstone(
-                        layout.arch,
-                        rtype,
-                        dst,
-                        off,
-                        tombstone,
-                    ) =>
-                    {
-                        continue;
-                    }
+                    None if tls::dtp_tombstone(layout.arch, rtype, dst, off, tombstone) => continue,
                     None => a = narrow_tombstone(layout.arch, rtype, tombstone),
                 }
             } else {
                 bald_output_apply_routing::discarded_target(obj, shndx, sym_idx, rela.r_offset)?;
             }
+        }
+        if tls_offsets && tls::absolute(layout.arch, rtype) {
+            value = value.wrapping_sub(tls::tls_base(layout, true, symbol_flags[sym_idx]));
         }
         let mut s = value as i64;
         // A call to an undefined weak symbol the loader may still bind goes

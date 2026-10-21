@@ -393,6 +393,29 @@ fn physical_image_base_numbers_the_load_image() {
     assert!(loads(&exe).iter().all(|l| l.paddr == l.vaddr));
 }
 
+/// GNU ld writes a PIE whose lowest PT_LOAD is not at 0 (`-pie
+/// -Ttext-segment=0x400000`) as ET_EXEC: it cannot be loaded anywhere else.
+#[test]
+fn pie_at_a_fixed_text_segment_is_an_executable() {
+    if !x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    t.compile(
+        "exit.s",
+        ".globl _start\n_start: mov $60, %eax\n mov $34, %edi\n syscall\n",
+        &[],
+    );
+    let e_type = |exe: &Path| {
+        let bytes = std::fs::read(exe).unwrap();
+        u16::from_le_bytes([bytes[16], bytes[17]])
+    };
+    assert_eq!(e_type(&t.link_ok(&["-pie"])), 3);
+    let exe = t.link_ok(&["-pie", "-Ttext-segment=0x400000"]);
+    assert_eq!(e_type(&exe), 2);
+    assert_eq!(run(&exe).status.code(), Some(34));
+}
+
 #[test]
 fn filler_fills_the_gaps_between_sections() {
     if !x86_64_host() {

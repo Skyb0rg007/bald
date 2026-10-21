@@ -2671,6 +2671,55 @@ fn warn_backrefs_reports_members_gnu_ld_would_not_extract() {
     );
 }
 
+/// As ld.lld, --warn-backrefs is quiet about a backward extraction when an
+/// archive after the referrer defines the name too: lld drops the pending
+/// warning on that lazy definition, as a traditional linker would extract it.
+#[test]
+fn lld_warn_backrefs_skips_names_a_later_archive_defines() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    let mut t = TestDir::new();
+    let first = t.obj("f1.s", &define_foo(".globl", 1), &[]);
+    t.archive("lib1.a", &[&first], "rcs");
+    let last = t.obj("f3.s", &define_foo(".globl", 3), &[]);
+    t.archive("lib3.a", &[&last], "rcs");
+    t.obj(
+        "main.s",
+        ".text\n.globl _start\n_start:\n call foo\n mov %eax, %edi\n mov $60, %eax\n syscall\n",
+        &[],
+    );
+    let bald_lld = t.path("ld.lld");
+    std::os::unix::fs::symlink(bald_executable(), &bald_lld).unwrap();
+    let link = |linker: &Path, inputs: &[&str]| {
+        let exe = t.path("out");
+        let out = Command::new(linker)
+            .current_dir(t.path(""))
+            .args(["-static", "--warn-backrefs", "-o"])
+            .arg(&exe)
+            .args(inputs)
+            .output()
+            .expect("run linker");
+        let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
+        assert!(out.status.success(), "{}: {stderr}", linker.display());
+        (
+            run(&exe).status.code(),
+            stderr.contains("backward reference"),
+        )
+    };
+    for linker in [reference_lld_path(Flavor::LdLld), bald_lld] {
+        let name = linker.display();
+        assert_eq!(
+            link(&linker, &["lib1.a", "main.o"]),
+            (Some(1), true),
+            "{name}"
+        );
+        let later = ["lib1.a", "main.o", "lib3.a"];
+        assert_eq!(link(&linker, &later), (Some(1), false), "{name}");
+    }
+}
+
 /// The provider choice holds for LTO archive members too.
 #[test]
 fn lto_archive_reference_extracts_the_provider_gnu_ld_reaches_first() {

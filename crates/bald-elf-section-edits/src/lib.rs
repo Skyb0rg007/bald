@@ -8,8 +8,8 @@ use rayon::prelude::*;
 
 use bald_elf_abi::Shdr;
 use bald_elf_types::{
-    SHF_ALLOC, SHF_COMPRESSED, SHF_EXECINSTR, SHF_LINK_ORDER, SHF_MERGE, SHF_TLS, SHF_WRITE,
-    SHT_NOBITS, SHT_PROGBITS,
+    SHF_ALLOC, SHF_COMPRESSED, SHF_EXCLUDE, SHF_EXECINSTR, SHF_LINK_ORDER, SHF_MERGE, SHF_TLS,
+    SHF_WRITE, SHT_NOBITS, SHT_PROGBITS,
 };
 use bald_input_storage::LinkStorage;
 use bald_input_types::{FileRef, ObjectFile};
@@ -110,29 +110,42 @@ pub fn discard_common(
 }
 
 /// A live allocated section's relocation against a global whose defining
-/// section a script's `/DISCARD/` removed would otherwise resolve to zero.
-/// GNU ld and lld refuse it; this does too, in GNU ld's words. `.eh_frame`
-/// and `.gcc_except_table` are exempt as in GNU ld. A script without a
-/// `/DISCARD/` returns at once, and the relocations are read only when a
-/// winning definition really sits in a discarded section. Under
+/// section a script's `/DISCARD/` removed, or that is an allocated
+/// `SHF_EXCLUDE` section (dropped from a final link), would otherwise resolve
+/// to zero. GNU ld and lld refuse it; this does too, in GNU ld's words.
+/// `.eh_frame` and `.gcc_except_table` are exempt as in GNU ld. `script` is
+/// `None` under `-r`, which keeps both. Without a `/DISCARD/` or any
+/// allocated `SHF_EXCLUDE` input this returns at once, and the relocations
+/// are read only when a winning definition really sits in a discarded
+/// section. Under
 /// `--noinhibit-exec` (`report_only`) each is reported and the link goes on
 /// to write its output, as GNU ld's does.
 pub fn check_script_discarded_references(
     diagnostics: &bald_args_diagnostics::Diagnostics,
     report_only: bool,
-    script: Option<&Sections>,
+    script: Option<Option<&Sections>>,
     files: &[FileRef<'_>],
     discarded: &[Option<Vec<bool>>],
     resolution: &Resolution<'_>,
 ) -> Result<()> {
-    let Some(script) = script.filter(|script| {
+    let Some(script) = script else {
+        return Ok(());
+    };
+    let script = script.filter(|script| {
         script
             .commands
             .iter()
             .any(|command| matches!(command, bald_script_sections::Command::Discard(_)))
-    }) else {
+    });
+    let excluded =
+        |shdr: &Shdr| shdr.sh_flags & (SHF_ALLOC | SHF_EXCLUDE) == SHF_ALLOC | SHF_EXCLUDE;
+    if script.is_none()
+        && !files
+            .par_iter()
+            .any(|file| file.sections.iter().any(excluded))
+    {
         return Ok(());
-    };
+    }
     let dropped = |fi: usize, si: usize| discarded[fi].as_ref().is_some_and(|mask| mask[si]);
     let gone: Vec<Vec<bool>> = files
         .par_iter()
@@ -146,11 +159,14 @@ pub fn check_script_discarded_references(
                 .map(|(si, shdr)| {
                     !name_irrelevant_type(shdr.sh_type)
                         && !dropped(fi, si)
-                        && script.place(
-                            file.origin.source(file.name),
-                            file.section_name(shdr),
-                            shdr.sh_flags,
-                        ) == Some(Place::Discard)
+                        && (excluded(shdr)
+                            || script.is_some_and(|script| {
+                                script.place(
+                                    file.origin.source(file.name),
+                                    file.section_name(shdr),
+                                    shdr.sh_flags,
+                                ) == Some(Place::Discard)
+                            }))
                 })
                 .collect()
         })
@@ -175,12 +191,14 @@ pub fn check_script_discarded_references(
                 || name == b".gcc_except_table"
                 || (section.sh_flags & SHF_LINK_ORDER != 0
                     && gone[fi].get(section.sh_link as usize) == Some(&true))
-                || bald_layout_script_flags::input_relocations_discarded(
-                    script,
-                    file.origin.source(file.name),
-                    name,
-                    section.sh_flags,
-                )
+                || script.is_some_and(|script| {
+                    bald_layout_script_flags::input_relocations_discarded(
+                        script,
+                        file.origin.source(file.name),
+                        name,
+                        section.sh_flags,
+                    )
+                })
             {
                 continue;
             }

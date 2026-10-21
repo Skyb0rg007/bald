@@ -85,14 +85,20 @@ impl<'a> From<&'a str> for Source<'a> {
 
 /// GNU accepts actual archive basenames, rather than library-search aliases:
 /// `libfoo.a` or, as GNU ld's `check_excluded_libs` also matches it, `libfoo`.
+/// ld.lld (`lld`) compares the basename exactly.
 #[inline]
-pub fn archive_member_is_excluded(name: &str, archive_name_len: u32, libs: &[String]) -> bool {
+pub fn archive_member_is_excluded(
+    name: &str,
+    archive_name_len: u32,
+    libs: &[String],
+    lld: bool,
+) -> bool {
     if libs.is_empty() || archive_name_len == 0 {
         return false;
     }
     let archive = &name[..archive_name_len as usize];
     let base = archive.rsplit('/').next().unwrap_or(archive);
-    let stem = base.strip_suffix(".a");
+    let stem = base.strip_suffix(".a").filter(|_| !lld);
     libs.iter()
         .any(|entry| entry == "ALL" || entry == base || stem == Some(entry.as_str()))
 }
@@ -105,12 +111,25 @@ mod tests {
     fn excluded_library_matches_basename_or_its_stem() {
         let name = "dir/libfoo.a(foo.o)";
         let len = "dir/libfoo.a".len() as u32;
-        let excluded = |entry: &str| archive_member_is_excluded(name, len, &[entry.to_string()]);
+        let excluded =
+            |entry: &str| archive_member_is_excluded(name, len, &[entry.to_string()], false);
         assert!(excluded("libfoo.a"));
         assert!(excluded("libfoo"));
         assert!(excluded("ALL"));
         assert!(!excluded("foo"));
         assert!(!excluded("libfo"));
         assert!(!excluded("libfoo."));
+    }
+
+    #[test]
+    fn lld_excluded_library_matches_the_exact_basename() {
+        let excluded = |name: &str, entry: &str| {
+            let len = name.find('(').unwrap() as u32;
+            archive_member_is_excluded(name, len, &[entry.to_string()], true)
+        };
+        assert!(excluded("dir/libfoo.a(foo.o)", "libfoo.a"));
+        assert!(excluded("dir/libfoo.a(foo.o)", "ALL"));
+        assert!(!excluded("dir/libfoo.a(foo.o)", "libfoo"));
+        assert!(excluded("dir/libfoo(foo.o)", "libfoo"));
     }
 }

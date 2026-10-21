@@ -244,6 +244,10 @@ impl LazyTable {
         self.order.skip_backward();
     }
 
+    pub fn skip_backward_from_dsos(&mut self) {
+        self.order.skip_backward_from_dsos();
+    }
+
     pub fn order(&self) -> &ScanOrder {
         &self.order
     }

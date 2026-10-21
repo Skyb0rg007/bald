@@ -363,8 +363,7 @@ pub fn plan(
                 outputs: Vec::new(),
             };
             file_calls(files, layout, file_idx, |mut call| {
-                walk.short |=
-                    !call.origin.known() && call.origin.addend == Origin::UNKNOWN_SHORT.addend;
+                walk.short |= call.short_at_risk(!skip_near);
                 let in_reach = call.in_reach(range);
                 walk.out_of_range |= !in_reach;
                 if !in_reach || call.target.abs_diff(call.site) >= near_limit {

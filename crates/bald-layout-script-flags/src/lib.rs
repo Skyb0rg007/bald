@@ -1,6 +1,6 @@
 //! ELF allocation and contents implied by output-section descriptions.
 
-use bald_elf_types::{SHF_ALLOC, SHF_WRITE, SHT_NOBITS, SHT_PROGBITS};
+use bald_elf_types::{SHF_ALLOC, SHF_EXECINSTR, SHF_TLS, SHF_WRITE, SHT_NOBITS, SHT_PROGBITS};
 use bald_layout_merge_types::OutputSection;
 use bald_layout_script_types::{ReplayOut, ScriptSecPlan, ScriptWrite};
 use bald_script_sections::{Command, Place, SecCommand, Sections};
@@ -73,17 +73,79 @@ pub fn input_relocations_discarded(
 
 /// A data command creates read-only storage. An earlier assignment or FILL
 /// initializes the section as writable instead; unmatched input specs do not.
-pub fn script_only_flags(description: &bald_script_sections::OutputSection) -> u64 {
+/// `name_flags` adds what the output's name implies (see [`name_flags`]).
+pub fn script_only_flags(
+    description: &bald_script_sections::OutputSection,
+    name_flags: u64,
+) -> u64 {
     let first = description
         .body
         .iter()
         .find(|command| !matches!(command, SecCommand::Input(_)));
     SHF_ALLOC
+        | name_flags
         | if matches!(first, Some(SecCommand::Data(_))) {
             0
         } else {
             SHF_WRITE
         }
+}
+
+/// The flags BFD's special-section table (`_bfd_elf_special_sections`, and
+/// x86-64's own entries) gives an output section of this name that no input
+/// section initialized: `.data : { QUAD(0) }` is writable, `.text.x` executable.
+/// Entries are exact (`=`), a prefix (`*`), or the name and its `.`-suffixed
+/// children (`.`), as BFD's suffix lengths 0, -1 and -2 match. ld.lld
+/// derives nothing from the name.
+pub fn name_flags(name: &[u8], lld: bool, x86_64: bool) -> u64 {
+    if lld {
+        return 0;
+    }
+    const WA: u64 = SHF_ALLOC | SHF_WRITE;
+    const AX: u64 = SHF_ALLOC | SHF_EXECINSTR;
+    const LARGE: u64 = 0x1000_0000;
+    const GENERIC: &[(&[u8], u8, u64)] = &[
+        (b".bss", b'.', WA),
+        (b".data", b'.', WA),
+        (b".data1", b'=', WA),
+        (b".dynamic", b'=', SHF_ALLOC),
+        (b".fini", b'=', AX),
+        (b".fini_array", b'.', WA),
+        (b".gnu.linkonce.b", b'.', WA),
+        (b".got", b'=', WA),
+        (b".init", b'=', AX),
+        (b".init_array", b'.', WA),
+        (b".noinit", b'.', WA),
+        (b".persistent.bss", b'=', WA),
+        (b".persistent", b'.', WA),
+        (b".preinit_array", b'.', WA),
+        (b".plt", b'=', AX),
+        (b".tbss", b'.', WA | SHF_TLS),
+        (b".tdata", b'.', WA | SHF_TLS),
+        (b".text", b'.', AX),
+    ];
+    const X86_64: &[(&[u8], u8, u64)] = &[
+        (b".gnu.linkonce.lb", b'.', WA | LARGE),
+        (b".gnu.linkonce.lr", b'.', SHF_ALLOC | LARGE),
+        (b".gnu.linkonce.lt", b'.', AX | LARGE),
+        (b".lbss", b'.', WA | LARGE),
+        (b".ldata", b'.', WA | LARGE),
+        (b".lrodata", b'.', SHF_ALLOC | LARGE),
+    ];
+    let matches = |&&(prefix, kind, _): &&(&[u8], u8, u64)| {
+        name.strip_prefix(prefix).is_some_and(|rest| match kind {
+            b'=' => rest.is_empty(),
+            b'.' => rest.is_empty() || rest[0] == b'.',
+            _ => true,
+        })
+    };
+    // BFD searches the backend's table before the generic one.
+    let backend = if x86_64 { X86_64 } else { &[] };
+    backend
+        .iter()
+        .find(matches)
+        .or_else(|| GENERIC.iter().find(matches))
+        .map_or(0, |&(_, _, flags)| flags)
 }
 
 #[cold]
@@ -142,4 +204,52 @@ pub fn overwrite_flags(
         })
         .next_back()
         .unwrap_or(SHF_ALLOC)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::name_flags;
+    use bald_elf_types::{SHF_ALLOC, SHF_EXECINSTR, SHF_TLS, SHF_WRITE};
+
+    #[test]
+    fn data_only_bodies_take_bfd_special_section_flags() {
+        let gnu = |name: &[u8]| name_flags(name, false, true);
+        let wa = SHF_ALLOC | SHF_WRITE;
+        for name in [
+            &b".data"[..],
+            b".data.rel.ro",
+            b".data1",
+            b".bss",
+            b".bss.x",
+            b".got",
+            b".init_array",
+            b".fini_array.5",
+            b".preinit_array",
+            b".noinit",
+            b".persistent",
+            b".persistent.bss",
+        ] {
+            assert_eq!(gnu(name), wa, "{}", String::from_utf8_lossy(name));
+        }
+        assert_eq!(gnu(b".tdata.x"), wa | SHF_TLS);
+        assert_eq!(gnu(b".tbss"), wa | SHF_TLS);
+        for name in [&b".text"[..], b".text.x", b".init", b".fini", b".plt"] {
+            assert_eq!(gnu(name), SHF_ALLOC | SHF_EXECINSTR);
+        }
+        assert_eq!(gnu(b".ldata"), wa | 0x1000_0000);
+        assert_eq!(gnu(b".lrodata"), SHF_ALLOC | 0x1000_0000);
+        assert_eq!(name_flags(b".ldata", false, false), 0);
+        // Exact entries and `.`-suffixed ones do not match longer names.
+        for name in [
+            &b".data2"[..],
+            b".gotx",
+            b".got.plt",
+            b".textual",
+            b".rodata",
+            b".foo",
+        ] {
+            assert_eq!(gnu(name), 0, "{}", String::from_utf8_lossy(name));
+        }
+        assert_eq!(name_flags(b".data", true, true), 0);
+    }
 }

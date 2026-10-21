@@ -37,6 +37,7 @@ use bald_elf_loongarch::{
 use bald_elf_types::{STT_SECTION, STT_TLS};
 use bald_input_types::{GlobalId, InputSymbolId, ObjectFile, SymbolId};
 use bald_layout_types::{GotEntry, GotTarget};
+use bald_output_apply_routing::tls;
 use bald_output_apply_types::{Job, RelocationLayout};
 use bald_output_apply_util::read32;
 use bald_reloc_records::Relocations;
@@ -252,6 +253,7 @@ pub fn apply_section<'link>(
     let symbol_flags = &layout.symbol_flags[file.index()];
     let tp = layout.tp_addr;
     let dtp = layout.tls_vaddr;
+    let unallocated = obj.sections[shndx].sh_flags & bald_elf_types::SHF_ALLOC == 0;
     let dels = layout.deletions.section(job.section);
     let mut remapper = dels.map(|d| d.remapper());
 
@@ -469,6 +471,7 @@ pub fn apply_section<'link>(
         let desc = || tlsdesc_form(layout.shared, interposable(sym));
         match rtype {
             R_LARCH_32 => {
+                let sa = sa.wrapping_sub(tls::tls_base(layout, unallocated, symbol_flags[sym]));
                 if !obj.elf32
                     && obj.sections[shndx].sh_flags & bald_elf_types::SHF_ALLOC != 0
                     && !(i64::from(i32::MIN)..=i64::from(u32::MAX)).contains(&(sa as i64))
@@ -477,7 +480,10 @@ pub fn apply_section<'link>(
                 }
                 write32(dst, off, sa as u32);
             }
-            R_LARCH_64 => dst[off..off + 8].copy_from_slice(&sa.to_le_bytes()),
+            R_LARCH_64 => {
+                let sa = sa.wrapping_sub(tls::tls_base(layout, unallocated, symbol_flags[sym]));
+                dst[off..off + 8].copy_from_slice(&sa.to_le_bytes());
+            }
             R_LARCH_ABS_LO12 => patch32(dst, off, |w| k12(w, sa)),
             // `lu12i.w` sign-extends: without `lu32i.d`/`lu52i.d` after
             // it, the address must fit 32 bits signed.
@@ -812,9 +818,15 @@ pub fn apply_section<'link>(
                     if fits(v as i64, 12) { with_rj(w, 2) } else { w }
                 });
             }
-            R_LARCH_TLS_DTPREL32 => write32(dst, off, sa.wrapping_sub(dtp) as u32),
-            R_LARCH_TLS_DTPREL64 => {
-                dst[off..off + 8].copy_from_slice(&sa.wrapping_sub(dtp).to_le_bytes())
+            // A discarded variable's tombstone is written as is.
+            R_LARCH_TLS_DTPREL32 | R_LARCH_TLS_DTPREL64 => {
+                let v =
+                    sa.wrapping_sub(tls::dtp_base(layout, symbol_flags[sym], dtp as i64, 0) as u64);
+                if rtype == R_LARCH_TLS_DTPREL32 {
+                    write32(dst, off, v as u32);
+                } else {
+                    dst[off..off + 8].copy_from_slice(&v.to_le_bytes());
+                }
             }
             _ => {
                 return Err(bald_error::unsupported(err("is not supported").to_string()));

@@ -2034,6 +2034,121 @@ fn unwind_tables_keep_room_for_what_they_hold() {
     );
 }
 
+/// clang names the unwind index of a function in `section("farcode")`
+/// `.ARM.exidxfarcode`, with no dot after the prefix: it joins
+/// `.ARM.exidx`, as in lld and GNU ld (`*(.ARM.exidx*)`), since the unwinder
+/// only searches that one table. Left as an orphan of its own, a throw
+/// through the function called `std::terminate`.
+#[test]
+fn unwind_tables_of_undotted_sections_join_the_index() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = "volatile int g; extern char __exidx_start[], __exidx_end[];\n\
+                  __attribute__((section(\"farcode\"),noinline)) void far(int x)\
+                  { volatile int a[4]; a[x&3]=x; g=a[1]; }\n\
+                  int _start(void){ far(3); return g + (__exidx_end - __exidx_start); }\n\
+                  void __aeabi_unwind_cpp_pr0(void){}\n";
+    let Some(object) = bare_object(dir.path(), "armv7a", "undotted", source, true) else {
+        return;
+    };
+    let sections = elf_tools::readelf_stdout(&["-S", "-W"], &object);
+    assert!(sections.contains(".ARM.exidxfarcode"), "{sections}");
+    for flags in [
+        &["-static"][..],
+        &["-static", "--section-start=farcode=0x400000"],
+    ] {
+        let image = dir.path().join("undotted.elf");
+        elf_tools::bald_ok(&image, flags, &[&object]);
+        let sections = elf_tools::readelf_stdout(&["-S", "-W"], &image);
+        assert!(!sections.contains(".ARM.exidxfarcode"), "{sections}");
+        assert_searchable(&image, ".ARM.exidx", &["_start", "far"]);
+        let (start, end) = (
+            sym_addr(&image, "__exidx_start"),
+            sym_addr(&image, "__exidx_end"),
+        );
+        let entries = exidx_entries(&image, ".ARM.exidx");
+        assert_eq!(end - start, entries.len() as u64 * 8, "{sections}");
+    }
+}
+
+/// Where the conditional Thumb `b<cond>.w` at `addr` goes.
+fn thumb_conditional_target(image: &Path, addr: u64) -> u64 {
+    let code = elf_tools::read_at_va(image, addr, 4);
+    let hi = u64::from(u16::from_le_bytes([code[0], code[1]]));
+    let lo = u64::from(u16::from_le_bytes([code[2], code[3]]));
+    assert!(
+        hi & 0xf800 == 0xf000 && lo & 0xd000 == 0x8000,
+        "{hi:#x} {lo:#x}"
+    );
+    let s = (hi >> 10) & 1;
+    let (j1, j2) = ((lo >> 13) & 1, (lo >> 11) & 1);
+    let imm = (s << 20) | (j2 << 19) | (j1 << 18) | ((hi & 0x3f) << 12) | ((lo & 0x7ff) << 1);
+    (addr + 4).wrapping_add_signed(((imm << 43) as i64) >> 43)
+}
+
+/// A `b<cond>.w` (`R_ARM_THM_JUMP19`) reaches only 1 MiB, but one in range
+/// needs no thunk group within that of it: a far `bl` at the start of a
+/// 3 MiB section still reaches a thunk after the section, as in lld,
+/// instead of failing for want of a boundary within 512 KiB. One out of
+/// range still goes through a thunk.
+#[test]
+fn a_conditional_thumb_branch_in_range_keeps_bl_groups_apart() {
+    let dir = tempfile::tempdir().unwrap();
+    if !elf_tools::available("clang") {
+        eprintln!("skipping: no clang");
+        return;
+    }
+    let assemble = |name: &str, text: &str| {
+        let src = dir.path().join(format!("{name}.s"));
+        let text = format!(".syntax unified\n{text}");
+        elf_tools::clang_object(&src, &text, &["--target=armv7a-linux-gnueabi"])
+    };
+    let big = assemble(
+        "big",
+        ".text\n.arm\n.globl _start\n.type _start,%function\n_start:\nbl far_a\nblx tcond\n\
+         mov r7,#1\nsvc 0\n.space 0x300000\n",
+    );
+    let small = assemble(
+        "small",
+        ".text\n.arm\n.globl _start\n.type _start,%function\n_start:\nblx tcond\nmov r7,#1\nsvc 0\n",
+    );
+    let cond = |name: &str, target: &str| {
+        let text = format!(
+            ".text\n.thumb\n.globl tcond\n.type tcond,%function\ntcond:\ncmp r0,#0\n\
+             beq.w {target}\nbx lr\n.globl near_t\n.type near_t,%function\nnear_t:\nbx lr\n"
+        );
+        assemble(name, &text)
+    };
+    let (near, far_cond) = (cond("near", "near_t"), cond("farcond", "far_t"));
+    let far = assemble(
+        "far",
+        ".section farcode,\"ax\",%progbits\n.arm\n.globl far_a\n.type far_a,%function\n\
+         far_a:\nbx lr\n.thumb\n.globl far_t\n.type far_t,%function\nfar_t:\nbx lr\n",
+    );
+    let image = dir.path().join("big.elf");
+    let flags = ["-static", "--section-start=farcode=0x4000000"];
+    elf_tools::bald_ok(&image, &flags, &[&big, &near, &far]);
+    let start = sym_addr(&image, "_start");
+    let word = elf_tools::read_at_va(&image, start, 4);
+    let word = u32::from_le_bytes(word.try_into().unwrap());
+    assert_eq!(word >> 24, 0xeb, "bl: {word:#x}");
+    let thunk = (start + 8).wrapping_add_signed(i64::from(((word << 8) as i32) >> 6));
+    assert!(
+        start + 0x30_0000 < thunk && thunk < 0x400_0000,
+        "{thunk:#x}"
+    );
+    let tcond = sym_addr(&image, "tcond") & !1;
+    let near_t = sym_addr(&image, "near_t") & !1;
+    assert_eq!(thumb_conditional_target(&image, tcond + 2), near_t);
+
+    let image = dir.path().join("far.elf");
+    let flags = ["-static", "--section-start=farcode=0x400000"];
+    elf_tools::bald_ok(&image, &flags, &[&small, &far_cond, &far]);
+    let tcond = sym_addr(&image, "tcond") & !1;
+    let target = thumb_conditional_target(&image, tcond + 2);
+    assert!(target.abs_diff(tcond) < 1 << 20, "{target:#x}");
+    assert_ne!(target, sym_addr(&image, "far_t") & !1);
+}
+
 /// STM32CubeIDE's scripts call the unwind table `.ARM`
 /// (`.ARM : { *(.ARM.exidx*) }`): it is sorted, merged and terminated as
 /// `.ARM.exidx` is, where its entries stayed in output-section order, and
@@ -2414,4 +2529,55 @@ fn conditional_thumb_branch_to_an_unbound_weak_symbol_falls_through() {
         elf_tools::read_at_va(&image, start, 4),
         [0xaf, 0xf3, 0x00, 0x80]
     );
+}
+
+/// `-r` gathers every file's unwind table that describes one output section
+/// into one `.ARM.exidx`, in the order of the code it describes, as ld.lld
+/// does: a final link keeps one table per output section it describes.
+#[test]
+fn relocatable_unwind_tables_merge_in_code_order() {
+    let dir = tempfile::tempdir().unwrap();
+    let sources = [
+        (
+            "u1",
+            "extern int ext(int*);\nint fa(int x){ int v[4]={x}; return ext(v)+1; }\n",
+        ),
+        (
+            "u2",
+            "extern int ext(int*);\nint fb(int x){ int v[30]={x}; return ext(v)*2; }\n",
+        ),
+    ];
+    let mut objects = Vec::new();
+    for (name, source) in sources {
+        let Some(object) = bare_object(dir.path(), "armv7a", name, source, true) else {
+            return;
+        };
+        objects.push(object);
+    }
+    let objects: Vec<&Path> = objects.iter().map(PathBuf::as_path).collect();
+    let script = dir.path().join("rev.ld");
+    std::fs::write(
+        &script,
+        "SECTIONS { .text : { *u2.armv7a.o(.text) *u1.armv7a.o(.text) } }\n",
+    )
+    .unwrap();
+    for (name, args) in [
+        ("plain.o", &["-r"][..]),
+        ("reversed.o", &["-r", "-T", script.to_str().unwrap()]),
+    ] {
+        let partial = dir.path().join(name);
+        elf_tools::bald_ok(&partial, args, &objects);
+        let headers = elf_tools::readelf_stdout(&["-SW"], &partial);
+        assert_eq!(
+            headers.matches(" .ARM.exidx ").count(),
+            1,
+            "{name}: {headers}"
+        );
+        // Each entry's PREL31 addend is its function's offset in `.text`.
+        let addends: Vec<u64> = (exidx_entries(&partial, ".ARM.exidx").iter().enumerate())
+            .map(|(i, &(at, _))| at.wrapping_sub(i as u64 * 8) & 0x7fff_ffff)
+            .collect();
+        assert_eq!(addends.len(), 2, "{name}: {addends:x?}");
+        assert!(addends[0] < addends[1], "{name}: {addends:x?}");
+    }
 }

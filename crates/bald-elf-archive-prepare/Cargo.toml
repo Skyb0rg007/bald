@@ -29,6 +29,7 @@ bald-output-io = { path = "../bald-output-io" }
 bald-resolve-extract = { path = "../bald-resolve-extract" }
 bald-timing = { path = "../bald-timing" }
 rayon.workspace = true
+rustc-hash.workspace = true
 
 [lints]
 workspace = true

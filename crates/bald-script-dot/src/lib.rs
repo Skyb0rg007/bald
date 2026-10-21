@@ -30,12 +30,44 @@ pub fn dot_step(assignment: &Assign, env: &dyn Env) -> Option<DotStep> {
     let value = |expr: &Expr| constant(expr).then(|| eval(expr, env).ok()).flatten();
     match &assignment.expr {
         Expr::Align(None, a) => Some(DotStep::Align(value(a)?)),
-        Expr::Align(Some(v), a) if **v == Expr::Dot => Some(DotStep::Align(value(a)?)),
+        // `ALIGN(., n)` aligns the section-relative value of `.`, not the
+        // address: only layout knows where the section starts.
         Expr::Bin(BinOp::Add, a, b) if **a == Expr::Dot => {
             let advance = value(b)?;
             // Wrapped displacements need the placed address to detect a backwards move.
             (advance <= i64::MAX as u64).then_some(DotStep::Advance(advance))
         }
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{DotStep, Expr, dot_step};
+    use bald_script_expr::{Assign, AssignId, ConstEnv};
+
+    fn step(expr: Expr) -> Option<DotStep> {
+        let env = ConstEnv {
+            max_page_size: 0x1000,
+            common_page_size: 0x1000,
+        };
+        let assignment = Assign {
+            id: AssignId::from_u32(0),
+            name: ".".into(),
+            expr,
+            provide: false,
+            hidden: false,
+        };
+        dot_step(&assignment, &env)
+    }
+
+    #[test]
+    fn align_of_dot_is_left_to_layout() {
+        let n = || Box::new(Expr::Num(16));
+        assert!(matches!(
+            step(Expr::Align(None, n())),
+            Some(DotStep::Align(16))
+        ));
+        assert!(step(Expr::Align(Some(Box::new(Expr::Dot)), n())).is_none());
     }
 }

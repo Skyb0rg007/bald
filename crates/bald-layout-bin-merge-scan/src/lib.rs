@@ -671,7 +671,7 @@ fn scan_merge_sections<'link, const SHARDS: usize, const OFFSETS: usize>(
                     name: output_name(obj.section_name(shdr)),
                     strings: shdr.sh_flags & SHF_STRINGS,
                     entsize: shdr.sh_entsize,
-                    align: shdr.sh_addralign.max(1),
+                    align: obj.section_geometry(section.section().index()).1,
                     data,
                 })
             },

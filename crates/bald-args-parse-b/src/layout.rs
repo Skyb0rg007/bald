@@ -81,7 +81,7 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
             state.elf_layout.set_section_start(
                 (format!(".{}", &arg[2..]), addr),
                 true,
-                state.elf_link.z.flags.symbols.ld_lld,
+                state.common.lld,
             );
         }
         s if s.starts_with("--no-lto-") => bail!(
@@ -91,7 +91,7 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         "--section-start" => state.elf_layout.set_section_start(
             parse_section_start(next(arg)?)?,
             false,
-            state.elf_link.z.flags.symbols.ld_lld,
+            state.common.lld,
         ),
         "--unresolved-symbols" => state.elf_link.set_unresolved(parse_unresolved(next(arg)?)?),
         "--undefined-glob" => state

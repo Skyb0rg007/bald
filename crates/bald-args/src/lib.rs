@@ -59,6 +59,8 @@ fn parse_with_diagnostics_inner<'arg, I: Iterator<Item = &'arg str>>(
     argv: I,
     program: Option<&std::ffi::OsStr>,
 ) -> Result<ParseOutcome<'arg>> {
+    // `--chroot` applies to every file the parser reads, however late it
+    // appears on the command line.
     let argv: Vec<&'arg str> = argv.collect();
     let chroot = bald_chroot::prescan(argv.iter().copied());
     let pe_gnu = bald_args_pe_gnu::emulation(program, &argv);
@@ -80,9 +82,7 @@ fn parse_with_diagnostics_inner<'arg, I: Iterator<Item = &'arg str>>(
             if let Some(error) = &state.optimization.emulation_error {
                 bail!("{error}");
             }
-            if state.common.relocatable {
-                state.diagnostics.gdb_index = false;
-            }
+            state.finish_options();
             let mut args = finish_parse(diagnostics, state, pe_gnu)?;
             if lld {
                 args.elf.dynamic.lld_binding_defaults();
@@ -102,8 +102,9 @@ fn parse_options<'arg, I: Iterator<Item = &'arg str>>(
     (chroot, pe_gnu, mut pe_flags, lld): (Option<PathBuf>, bool, slash::Flags, bool),
     argv: &mut bald_args_spelling::JoinedValues<'_, 'arg, I>,
 ) -> Result<OptionsOutcome<'arg>> {
-    let mut state = ParseState::for_elf(lld);
+    let mut state = ParseState::default();
     state.common.chroot = chroot;
+    state.set_lld(lld);
 
     while let Some(arg) = argv.next() {
         // Relative files and nested absolute paths cannot be options. Avoid
@@ -243,7 +244,6 @@ fn parse_options<'arg, I: Iterator<Item = &'arg str>>(
             },
         )?;
     }
-    state.finish_elf_options(lld);
     anyhow::ensure!(
         !(lld && state.common.shared && state.elf_layout.pie),
         "-shared and -pie may not be used together"
@@ -350,12 +350,7 @@ fn finalize_state(diagnostics: &Diagnostics, state: &mut ParseState<'_>) -> Resu
     {
         state.elf_layout.eh_frame_hdr = false;
     }
-    if !state.common.entry_explicit
-        && let Some(entry) = state.script.script_entry.take()
-    {
-        state.common.entry = entry;
-        state.common.entry_from_script = true;
-    }
+    state.take_script_entry();
     if !state.elf_dynamic.version_text.is_empty() {
         state.elf_dynamic.version_script = Some(
             bald_version_script::VersionScript::parse(&state.elf_dynamic.version_text.join("\n"))
@@ -479,6 +474,7 @@ fn build_common_args<'arg>(
         chroot,
         print_version: _,
         shared_seen: _,
+        lld: _,
     } = state;
     CommonArgs {
         inputs,
@@ -784,6 +780,7 @@ fn build_elf_args(
         dynamic: DynamicArgs {
             rpath_link,
             legacy_rpath,
+            run_path: None,
             audit,
             depaudit,
             filter,
@@ -932,6 +929,7 @@ fn finish_parse<'arg>(
         lld_in_group: _,
         lld_bracket_error,
         lld_options,
+        default_dirlist: _,
     } = input;
 
     let no_section_headers = elf_link.z.no_section_headers;
@@ -982,7 +980,9 @@ fn finish_parse<'arg>(
     })
 }
 
-/// Recognize ld.lld, versioned names and their Windows .exe forms.
+/// Whether `program` was run as ld.lld (or a versioned `ld.lld-18`), with
+/// or without Windows' `.exe`, which lld drops in any case before reading
+/// its name. (`file_stem` would leave `ld` of `ld.lld`.)
 pub fn names_ld_lld(program: &std::ffi::OsStr) -> bool {
     let Some(name) = std::path::Path::new(program)
         .file_name()

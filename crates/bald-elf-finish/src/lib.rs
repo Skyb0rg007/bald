@@ -191,8 +191,7 @@ pub fn finish_link_expanded<'link>(
         } else {
             None
         };
-    let rpath_joined =
-        bald_elf_link_options::join_rpath(&args.common.rpath, args.elf.linking.ld_lld);
+    let rpath_joined = bald_elf_link_options::output_rpath(args);
     let opts = build_link_options(LinkOptionsInputs {
         tuning: layout_tuning,
         args,
@@ -264,6 +263,7 @@ pub fn finish_link_expanded<'link>(
                 undef_action: args.elf.linking.undef_action,
                 ignore_unresolved: &args.elf.linking.ignore_unresolved,
                 require_defined: &args.elf.dynamic.require_defined,
+                wrap: &args.elf.dynamic.wrap,
                 warn_common: args.elf.diagnostics.warn_common,
                 just_symbols: &args.elf.linking.just_symbols,
                 script: args.elf.script.script_sections.as_deref(),
@@ -488,7 +488,7 @@ pub fn finish_link_expanded<'link>(
                     lld: args.elf.linking.ld_lld,
                     common_type: args.elf.linking.z_flags.common_type,
                     unique_locals: args.elf.linking.z_flags.unique_locals,
-                    discard_locals: args.common.discard_locals,
+                    discard_locals: args.common.discard_locals || args.common.strip_all,
                     discard_temps: args.common.temporaries == bald_args_common::Temporaries::None,
                     force_group_allocation: args.elf.script.force_group_allocation,
                 },
