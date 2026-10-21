@@ -9856,7 +9856,6 @@ dependencies = [
  "bald-input-name",
  "bald-input-storage",
  "bald-input-types",
- "bald-parallel-write",
  "bald-performance-policy",
  "bald-pool-topology",
  "bald-rayon",
@@ -9867,6 +9866,7 @@ dependencies = [
  "bald-resolve-extract-queue",
  "bald-resolve-extract-seeds",
  "bald-resolve-extract-types",
+ "bald-resolve-extract-worklist",
  "bald-resolve-lazy-table",
  "bald-resolve-queries",
  "bald-resolve-scan-order",
@@ -9987,6 +9987,25 @@ dependencies = [
  "bald-pool-topology",
  "bald-rayon",
  "bald-resolve-scan-order",
+]
+
+[[package]]
+name = "bald-resolve-extract-worklist"
+version = "1.0.0"
+dependencies = [
+ "bald-input-name",
+ "bald-input-storage",
+ "bald-input-types",
+ "bald-parallel-write",
+ "bald-performance-policy",
+ "bald-rayon",
+ "bald-resolve-extract-chosen",
+ "bald-resolve-extract-drain",
+ "bald-resolve-extract-queue",
+ "bald-resolve-extract-seeds",
+ "bald-resolve-extract-types",
+ "bald-resolve-lazy-table",
+ "bald-resolve-types",
 ]
 
 [[package]]
@@ -10783,14 +10802,21 @@ dependencies = [
  "bald-llvm-lto",
  "bald-pool",
  "bald-relink-reuse",
+ "bald-wasm-archive-plan-codec",
  "bald-wasm-archive-resolve",
  "bald-wasm-binary",
  "bald-wasm-definition-cache",
  "bald-wasm-definitions",
- "bald-wasm-lto",
  "bald-wasm-object",
  "bald-wasm-parse",
  "bald-wasm-reports",
+]
+
+[[package]]
+name = "bald-wasm-archive-plan-codec"
+version = "1.0.0"
+dependencies = [
+ "bald-wasm-lto",
  "bald-wasm-variants",
  "serde",
  "serde_json",
