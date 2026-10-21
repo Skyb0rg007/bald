@@ -181,14 +181,27 @@ fn rebuild(
         }
     }
     for note in extra {
-        if let Some(old) = notes.get(&note.path)
-            && (old.size != note.size
-                || old.time != note.time
-                || old.content_hash != note.content_hash)
-        {
-            return None;
+        let mut note = note.clone();
+        if let Some(old) = notes.get(&note.path) {
+            if old.size != note.size
+                || old.time.mtime_ns != note.time.mtime_ns
+                || old.content_hash != note.content_hash
+            {
+                return None;
+            }
+            if old.time.stamp != note.time.stamp {
+                // Two stable reads can straddle the racy-timestamp window.
+                // Keep its conservative zero stamp so the next link hashes
+                // again; two different settled stamps remain a refusal.
+                if (old.time.stamp != 0 && note.time.stamp != 0)
+                    || note.content_hash == bald_input_fingerprint::UNKNOWN_CONTENT_HASH
+                {
+                    return None;
+                }
+                note.time.stamp = 0;
+            }
         }
-        notes.insert(note.path.clone(), note.clone());
+        notes.insert(note.path.clone(), note);
     }
     let length = cache_notes_encoded_len(notes.keys(), misses.iter(), direct.iter())?;
     let mut bytes = data.get(..tail)?.to_vec();

@@ -282,3 +282,40 @@ fn archive_records_and_payload_prefix_stay_at_their_original_offsets() {
     assert_eq!((header.entry_count, header.notes_offset), (1, tail));
     assert_eq!(decoded(&data).2, ["members.lib", "new.rcgu.o"]);
 }
+
+#[test]
+fn duplicate_reads_crossing_the_racy_timestamp_window_keep_a_zero_stamp() {
+    for (first, second) in [(0, 2), (2, 0), (0, 0), (2, 2)] {
+        let mut old = note("member.o");
+        old.time.stamp = first;
+        let data = image(&[old], &[]);
+        let mut extra = note("member.o");
+        extra.time.stamp = second;
+        let plan = rebuild(data.clone(), &[], &[], &[], &[extra]).unwrap();
+        let mut next = data;
+        apply(&mut next, plan);
+        assert_eq!(
+            decoded(&next).0[0].time.stamp,
+            if first == second { first } else { 0 }
+        );
+    }
+    let data = image(&[note("member.o")], &[]);
+    let mut extra = note("member.o");
+    extra.time.stamp = 3;
+    assert!(rebuild(data.clone(), &[], &[], &[], &[extra]).is_none());
+    for field in 0..3 {
+        let mut extra = note("member.o");
+        extra.time.stamp = 0;
+        match field {
+            0 => extra.size += 1,
+            1 => extra.time.mtime_ns += 1,
+            _ => extra.content_hash += 1,
+        }
+        assert!(rebuild(data.clone(), &[], &[], &[], &[extra]).is_none());
+    }
+    let mut old = note("member.o");
+    old.content_hash = bald_input_fingerprint::UNKNOWN_CONTENT_HASH;
+    let data = image(&[old.clone()], &[]);
+    old.time.stamp = 0;
+    assert!(rebuild(data, &[], &[], &[], &[old]).is_none());
+}
