@@ -45,7 +45,7 @@ class Graphs(unittest.TestCase):
             def assemble(name, source):
                 (root/f'{name}.s').write_text(source+'\n.subsections_via_symbols\n')
                 run(['clang','-target',arch+'-apple-macos14','-c',name+'.s','-o',name+'.o'])
-            assemble('stable', '.text\n.globl _entry\n_entry:ret\n.section __TEXT,__const\n.space 1048576\n')
+            assemble('stable', '.text\n.globl _entry\n_entry:ret\n.data\n.p2align 3\n_stable_keep:.quad _keep\n.section __TEXT,__const\n.space 1048576\n')
             flags = [BINARY,'--no-fork','--threads=1','--stats','--incremental','-dylib','-arch',arch,
                 '-platform_version','macos','14','14','-install_name','/graph.dylib',
                 '-fixup_chains' if chained else '-no_fixup_chains']
@@ -55,7 +55,11 @@ class Graphs(unittest.TestCase):
             for step, target in enumerate(['_keep', '_far', '_keep', '_far']):
                 assemble('edit', '.data\n.p2align 3\n.globl _pointer\n_pointer:.quad '+target+'+7\n')
                 log = run([*flags,'-o','out.dylib'])
-                if step:
+                if step == 2:
+                    # Import retirement is a separate, still guarded capability.
+                    self.assertIn('fast relink declined:', log, log)
+                    self.assertNotIn('patch-link:', log, log)
+                elif step:
                     self.assertIn('patch-link:',log,log)
                 run([*flags,'-o','fresh.dylib'],True)
                 observed = []
