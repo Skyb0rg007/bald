@@ -3,7 +3,7 @@ from pathlib import Path
 import argparse,json,os,subprocess,tempfile
 parser=argparse.ArgumentParser()
 parser.add_argument('binary',type=Path);parser.add_argument('--output',type=Path)
-args=parser.parse_args();binary=str(args.binary.resolve());rows=[]
+config=parser.parse_args();binary=str(config.binary.resolve());rows=[]
 for triple in ['aarch64-linux-gnu','aarch64_be-linux-gnu']:
  for cet in [False,True]:
   with tempfile.TemporaryDirectory(prefix='bald-a53-owned-veneer-') as tmp:
@@ -20,5 +20,5 @@ for triple in ['aarch64-linux-gnu','aarch64_be-linux-gnu']:
     out=(d/'out').read_bytes();assert out==(d/'scratch/fresh').read_bytes(),(triple,cet,step,'fresh bytes differ')
     assert b'\x00\x02\x1f\xd6' in out,(triple,cet,step,'range veneer not exercised')
     rows.append(dict(triple=triple,cet=cet,step=step,phase='cold' if not step else phase,bytes_equal=True,veneer_present=True,log=log))
-if args.output:args.output.write_text(json.dumps(rows,indent=2)+'\n')
+if config.output:config.output.write_text(json.dumps(rows,indent=2)+'\n')
 print('all20 owned-pool/growth/veneer/CET/null/fresh-image generations passed')
