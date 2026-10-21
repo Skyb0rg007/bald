@@ -101,8 +101,22 @@ pub(crate) fn replace(bytes: &[u8], key: u128, value: &[u8]) -> Option<Vec<u8>> 
     if bytes.len() > 1024 || value.is_empty() {
         return None;
     }
-    let current = Base::new(bytes)?.get(key)??;
+    let base = Base::new(bytes)?;
+    let current = base.get(key)??;
     if current.len() != value.len() {
+        return None;
+    }
+    // Legacy readers accept noncanonical rows. Copying a value in-place must
+    // never modify another row that happens to alias the same payload range.
+    let mut end = 0usize;
+    for row in base.rows {
+        let value = base.value(row)?;
+        if value.is_empty() || !std::ptr::eq(value.as_ptr(), base.data.get(end..)?.as_ptr()) {
+            return None;
+        }
+        end = end.checked_add(value.len())?;
+    }
+    if end != base.data.len() {
         return None;
     }
     let at = current.as_ptr().addr().checked_sub(bytes.as_ptr().addr())?;

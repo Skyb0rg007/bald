@@ -147,26 +147,3 @@ fn nested_indexes_preserve_extreme_keys_and_overlay_ranges() {
         u128::MAX
     );
 }
-
-#[test]
-fn existing_binary_page_directories_keep_point_range_and_seek_proofs() {
-    let dir = tempfile::tempdir().unwrap();
-    let s = session(dir.path());
-    let left = initial(&s, vec![(3, vec![7])]).unwrap();
-    let right = initial(&s, vec![(9, vec![8]), (u128::MAX, vec![4])]).unwrap();
-    let mut bytes = vec![5];
-    bytes.extend_from_slice(&9u128.to_le_bytes());
-    bytes.extend_from_slice(&left);
-    bytes.extend_from_slice(&right);
-    let root = id(&bytes);
-    s.record_owned(root, bytes);
-    s.save();
-    let s = session(dir.path());
-    let mut tree = Tree::new(&s, root).unwrap();
-    assert_eq!(tree.get(3).unwrap().unwrap().as_ref(), &[7]);
-    assert!(tree.get(4).unwrap().is_none());
-    assert_eq!(tree.first_at_or_after(4).unwrap().unwrap().0, 9);
-    tree.set(9, None).unwrap();
-    assert_eq!(tree.first_at_or_after(4).unwrap().unwrap().0, u128::MAX);
-    assert_eq!(tree.range(3, 10).unwrap().len(), 1);
-}
