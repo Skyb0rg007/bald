@@ -6173,7 +6173,6 @@ dependencies = [
  "bald-output-apply-x86-64",
  "bald-reloc",
  "bald-resolve-types",
- "bald-symbol-pattern",
  "bald-veneer-routes",
 ]
 

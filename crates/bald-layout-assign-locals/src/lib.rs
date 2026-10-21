@@ -292,7 +292,9 @@ fn visit_local<'a, 'link, const CURSOR: bool>(
             st_other: symbol.st_other & context.prep.other_mask,
             st_shndx: shndx,
             st_value: if symbol_type == STT_TLS {
-                value_slot.resolved_value().wrapping_sub(context.prep.tls_vaddr)
+                value_slot
+                    .resolved_value()
+                    .wrapping_sub(context.prep.tls_vaddr)
             } else {
                 record_value.unwrap_or_else(|| value_slot.resolved_value())
             },
