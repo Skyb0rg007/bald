@@ -1,0 +1,32 @@
+[package]
+license.workspace = true
+license-file.workspace = true
+name = "bald-pe-incr-weak-state"
+version = "1.0.0"
+edition.workspace = true
+
+[dependencies]
+bald-pe-incr-weak-placement = { path = "../bald-pe-incr-weak-placement" }
+bald-pe-incr-weak-users = { path = "../bald-pe-incr-weak-users" }
+bald-pe-incr-selection = { path = "../bald-pe-incr-selection" }
+bald-pe-incr-root-patch = { path = "../bald-pe-incr-root-patch" }
+bald-pe-incr-place = { path = "../bald-pe-incr-place" }
+bald-cache-codec = { path = "../bald-cache-codec" }
+bald-coff = { path = "../bald-coff" }
+bald-coff-types = { path = "../bald-coff-types" }
+bald-input-cache-state = { path = "../bald-input-cache-state" }
+bald-pe-incr-model = { path = "../bald-pe-incr-model" }
+bald-pe-incr-record-types = { path = "../bald-pe-incr-record-types" }
+bald-pe-incr-refs = { path = "../bald-pe-incr-refs" }
+bald-pe-incr-source-state = { path = "../bald-pe-incr-source-state" }
+bald-pe-incr-state = { path = "../bald-pe-incr-state" }
+bald-pe-incr-weak-frontier = { path = "../bald-pe-incr-weak-frontier" }
+bald-pe-weak = { path = "../bald-pe-weak" }
+bald-pe-write-plan = { path = "../bald-pe-write-plan" }
+bald-relink-frontier = { path = "../bald-relink-frontier" }
+bald-relink-reuse = { path = "../bald-relink-reuse" }
+bald-relink-state-map = { path = "../bald-relink-state-map" }
+rustc-hash.workspace = true
+
+[lints]
+workspace = true

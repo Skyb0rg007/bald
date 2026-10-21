@@ -31,6 +31,7 @@ impl NativeBackend for Backend {
         } = request;
         let mut request = bald_pe_driver_types::LinkRequest {
             stats: args.common.stats,
+            retry_archive_selection: false,
             ld_lld: args.elf.linking.ld_lld,
             worker_route: pe_route,
             inputs: &args.common.inputs,
@@ -73,15 +74,18 @@ impl NativeBackend for Backend {
                 "--defsym takes only a number or a symbol name, once per name, in a PE link",
             ));
         }
+        let mut retry_selection = false;
         if let Some(result) = bald_pe_driver_relink::relink::try_relink(
             input_context,
             cache_commit,
             &request,
             args.common.stats,
             timer,
+            &mut retry_selection,
         ) {
             return result;
         }
+        request.retry_archive_selection = retry_selection;
         // Price only cold deferred Linux links: cache hits avoid metadata
         // probes and explicit worker settings remain authoritative.
         if cfg!(target_os = "linux")

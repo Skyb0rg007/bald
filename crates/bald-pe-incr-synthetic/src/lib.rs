@@ -54,6 +54,34 @@ pub struct Guard<'a> {
     pub untyped: Vec<u128>,
 }
 impl<'a> Guard<'a> {
+    /// Remove one proven loader cell, preserving the alignment origins of
+    /// surviving cells on both sides of a coalesced range.
+    pub fn retire_slot(&mut self, rva: u32, width: u32) -> Option<()> {
+        if !matches!(width, 4 | 8) {
+            return None;
+        }
+        let end = rva.checked_add(width)?;
+        let at = self
+            .slots
+            .partition_point(|row| row.0 <= rva)
+            .checked_sub(1)?;
+        let (first, last) = self.slots[at];
+        if end > last || !(rva - first).is_multiple_of(width) {
+            return None;
+        }
+        match (first < rva, end < last) {
+            (true, true) => {
+                self.slots[at].1 = rva;
+                self.slots.insert(at + 1, (end, last));
+            }
+            (true, false) => self.slots[at].1 = rva,
+            (false, true) => self.slots[at].0 = end,
+            (false, false) => {
+                self.slots.remove(at);
+            }
+        }
+        Some(())
+    }
     pub fn valid_indices(&self, objects: usize, outputs: usize) -> bool {
         self.origins
             .iter()
@@ -67,10 +95,12 @@ impl<'a> Guard<'a> {
                 .pending
                 .values()
                 .all(|users| users.last().is_none_or(|&owner| (owner as usize) < objects))
-            && self.owners.iter().all(|owners| {
+            && self.owners.iter().enumerate().all(|(kind, owners)| {
                 owners
-                    .last_key_value()
+                    .range(..u32::MAX)
+                    .next_back()
                     .is_none_or(|(&owner, _)| (owner as usize) < objects)
+                    && (kind == 0 || !owners.contains_key(&u32::MAX))
             })
     }
     pub fn merge_slots(&mut self) {

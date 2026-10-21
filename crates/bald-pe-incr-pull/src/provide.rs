@@ -96,7 +96,7 @@ fn provider_of(state: &State, key: u128) -> Option<usize> {
 /// short lists (`State::referencers`) and the patches'.
 fn referrers(state: &State, key: u128) -> Vec<usize> {
     let mut out: Vec<usize> = Vec::new();
-    if let Ok(at) = state.names.binary_search_by_key(&key, |entry| entry.0)
+    if let Ok(at) = state.names.search(key)
         && let Ok(i) = state
             .referencers
             .binary_search_by_key(&(at as u32), |r| r.0)

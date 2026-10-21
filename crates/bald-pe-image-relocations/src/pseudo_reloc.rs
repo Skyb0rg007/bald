@@ -1,4 +1,5 @@
 //! MinGW v2 runtime fixups for references initially linked to an IAT slot.
+mod record;
 use anyhow::{Context, Result, bail, ensure};
 use bald_coff::CoffObject;
 use bald_coff_types::{
@@ -20,15 +21,18 @@ struct Entry<'a> {
 }
 pub struct Table<'a> {
     entries: Vec<Entry<'a>>,
+    record: Option<Box<record::Recorder<'a>>>,
 }
 
 pub fn reserve<'a>(
     objects: &[CoffObject<'_>],
     prepared: &mut Prepared<'_>,
     opts: &'a PeOptions,
+    record_candidate: bool,
 ) -> Result<Table<'a>> {
     let mut table = Table {
         entries: Vec::new(),
+        record: (opts.auto_import && record_candidate).then(Default::default),
     };
     if !opts.auto_import {
         return Ok(table);
@@ -79,7 +83,11 @@ pub fn reserve<'a>(
             break;
         }
     }
+    if let Some(recorder) = &mut table.record {
+        recorder.aliases(&imported);
+    }
     for (oi, object) in objects.iter().enumerate() {
+        let keys = std::cell::OnceCell::new();
         for (si, section) in object.sections.iter().enumerate() {
             let placement = prepared.placements[oi][si];
             if placement.dropped
@@ -135,6 +143,20 @@ pub fn reserve<'a>(
                         .is_some_and(|end| end <= object.section_data(section).len()),
                     "auto-import relocation field extends past its input section"
                 );
+                if let Some(recorder) = &mut table.record {
+                    let keys = keys.get_or_init(|| {
+                        bald_pe_incr_model::keys::section_keys(object, &prepared.comdats[oi])
+                    });
+                    recorder.capture(record::Source {
+                        owner: u32::try_from(oi)?,
+                        source: bald_pe_incr_ordered_state::symbol_key(object.symbol_name(symbol)),
+                        section: bald_pe_incr_ordered_state::symbol_key(&keys[si]),
+                        offset: reloc.virtual_address,
+                        bits,
+                        ordinal: u32::try_from(si)?,
+                        import,
+                    });
+                }
                 table.entries.push(Entry {
                     import,
                     out: placement.out,
@@ -154,6 +176,24 @@ pub fn reserve<'a>(
 }
 
 impl Table<'_> {
+    pub fn ownership(&self, symbols: &Symbols<'_>, gnu: bool) -> Option<u8> {
+        self.record
+            .as_ref()
+            .map(|_| record::ownership(symbols, gnu))
+    }
+    pub fn snapshot(self, prepared: &Prepared<'_>, owned: Option<u8>) -> Result<Option<Vec<u8>>> {
+        match self.record {
+            Some(recorder) => recorder
+                .finish(
+                    &self.entries,
+                    prepared,
+                    owned.context("missing pseudo-relocation ownership")?,
+                )
+                .map(Some),
+            None => Ok(None),
+        }
+    }
+
     pub fn write(
         &self,
         file: &mut [u8],

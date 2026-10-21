@@ -1,8 +1,13 @@
 //! An immutable initial directory plus a persistent sparse overlay.
 //! The main cache commits the current root. Missing publication cannot make an
 //! old row look current, even after an input reverts to earlier bytes.
-use bald_cache_codec::{Cursor, write_blob, write_usize};
+mod base;
+mod bounded;
+mod pages;
+#[cfg(test)]
+mod tests;
 use bald_relink_reuse::{Key, Session};
+use base::{Base, Branch};
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::sync::{Arc, LazyLock};
@@ -36,43 +41,19 @@ fn prefix(key: u128, bit: u8) -> u128 {
 
 /// Full links publish a compact flat directory, without building a tree node
 /// or a separate allocation for every unmodified contribution.
-pub fn initial(session: &Session, mut items: Vec<(u128, Vec<u8>)>) -> Option<Id> {
-    if items.is_empty() {
-        return Some(empty());
-    }
-    items.sort_unstable_by_key(|item| item.0);
-    if items.windows(2).any(|pair| pair[0].0 == pair[1].0) {
-        return None;
-    }
-    let total = items
-        .iter()
-        .try_fold(0usize, |n, (_, v)| n.checked_add(v.len()))?;
-    let mut rows = Vec::with_capacity(items.len().checked_mul(32)?);
-    let mut data = Vec::with_capacity(total);
-    for (key, value) in items {
-        if value.is_empty() {
-            return None;
-        }
-        rows.extend_from_slice(&key.to_le_bytes());
-        for n in [data.len(), value.len()] {
-            write_usize(&mut rows, n);
-        }
-        data.extend_from_slice(&value);
-    }
-    let mut bytes = Vec::with_capacity(17 + rows.len() + data.len());
-    bytes.push(1);
-    write_blob(&mut bytes, &rows);
-    write_blob(&mut bytes, &data);
-    let key = id(&bytes);
-    session.record_owned(key, bytes);
-    Some(key)
+pub fn initial(session: &Session, items: Vec<(u128, Vec<u8>)>) -> Option<Id> {
+    base::initial(session, items)
 }
 
 pub struct Tree<'a> {
     session: &'a Session,
     root: Id,
     staged: BTreeMap<Id, Arc<[u8]>>,
-    verified: RefCell<BTreeMap<Id, Arc<[u8]>>>,
+    verified: RefCell<BTreeMap<Id, Verified>>,
+}
+struct Verified {
+    bytes: Arc<[u8]>,
+    index: bool,
 }
 impl<'a> Tree<'a> {
     pub fn new(session: &'a Session, root: Id) -> Option<Self> {
@@ -96,16 +77,38 @@ impl<'a> Tree<'a> {
             .staged
             .get(&key)
             .cloned()
-            .or_else(|| self.verified.borrow().get(&key).cloned())
+            .or_else(|| self.verified.borrow().get(&key).map(|v| v.bytes.clone()))
         {
             return Some(bytes);
         }
-        let bytes = self.session.retained(key)?;
+        let bytes = self
+            .session
+            .retained(key)
+            .or_else(|| self.session.recorded(key))?;
         if id(&bytes) != key {
             return None;
         }
-        self.verified.borrow_mut().insert(key, bytes.clone());
+        self.verified.borrow_mut().insert(
+            key,
+            Verified {
+                bytes: bytes.clone(),
+                index: false,
+            },
+        );
         Some(bytes)
+    }
+
+    // Called only for bytes returned by load: content authentication and this
+    // shape proof stay bound to the same retained immutable payload ID.
+    fn index<'b>(&self, key: Id, bytes: &'b [u8]) -> Option<pages::Index<'b>> {
+        if self.verified.borrow().get(&key).is_some_and(|v| v.index) {
+            return pages::Index::view(bytes);
+        }
+        let index = pages::Index::new(bytes)?;
+        if let Some(verified) = self.verified.borrow_mut().get_mut(&key) {
+            verified.index = true;
+        }
+        Some(index)
     }
 
     fn store(&mut self, bytes: Vec<u8>) -> Id {
@@ -123,6 +126,14 @@ impl<'a> Tree<'a> {
         match bytes.first()? {
             1 => {
                 Base::new(&bytes)?;
+                Some((self.root, empty()))
+            }
+            6 => {
+                self.index(self.root, &bytes)?;
+                Some((self.root, empty()))
+            }
+            5 => {
+                Branch::new(&bytes)?;
                 Some((self.root, empty()))
             }
             2 if bytes.len() == 33 => {
@@ -170,12 +181,17 @@ impl<'a> Tree<'a> {
         if base == empty() {
             return Some(None);
         }
-        let bytes = self.load(base)?;
-        let base = Base::new(&bytes)?;
-        Some(base.get(key)?.map(Arc::from))
+        self.base_get(base, key)
     }
     pub fn set(&mut self, key: u128, value: Option<&[u8]>) -> Option<()> {
         if self.get(key)?.as_deref() == value {
+            return Some(());
+        }
+        if let Some(value) = value
+            && let Some(bytes) = self.load(self.root)
+            && let Some(bytes) = base::replace(&bytes, key, value)
+        {
+            self.root = self.store(bytes);
             return Some(());
         }
         let (base, delta) = self.roots()?;
@@ -257,8 +273,81 @@ impl<'a> Tree<'a> {
         }
         let (base, delta) = self.roots()?;
         let mut items = BTreeMap::new();
-        if base != empty() {
-            let bytes = self.load(base)?;
+        self.range_base(base, low, high, &mut items, 0)?;
+        self.range_delta(delta, low, high, &mut items, 0)?;
+        Some(items.into_iter().collect())
+    }
+    fn base_get(&self, mut root: Id, key: u128) -> Option<Option<Arc<[u8]>>> {
+        let (mut lower, mut upper) = (None, None);
+        for _ in 0..129 {
+            if root == empty() {
+                return Some(None);
+            }
+            let bytes = self.load(root)?;
+            if bytes.first() == Some(&1) {
+                return Some(Base::new(&bytes)?.get(key)?.map(Arc::from));
+            }
+            if bytes.first() == Some(&6) {
+                let index = self.index(root, &bytes)?;
+                let at = index
+                    .0
+                    .partition_point(|row| pages::Index::entry(row).1 < key);
+                let Some(row) = index.0.get(at) else {
+                    return Some(None);
+                };
+                let (first, _, child) = pages::Index::entry(row);
+                if key < first {
+                    return Some(None);
+                }
+                root = child;
+                continue;
+            }
+            let branch = Branch::new(&bytes)?;
+            if lower.is_some_and(|bound| branch.pivot <= bound)
+                || upper.is_some_and(|bound| branch.pivot >= bound)
+            {
+                return None;
+            }
+            if key < branch.pivot {
+                root = branch.left;
+                upper = Some(branch.pivot);
+            } else {
+                root = branch.right;
+                lower = Some(branch.pivot);
+            }
+        }
+        None
+    }
+    fn range_base(
+        &self,
+        root: Id,
+        low: u128,
+        high: u128,
+        out: &mut BTreeMap<u128, Arc<[u8]>>,
+        depth: u16,
+    ) -> Option<()> {
+        if root == empty() {
+            return Some(());
+        }
+        if depth > 128 {
+            return None;
+        }
+        let bytes = self.load(root)?;
+        if bytes.first() == Some(&6) {
+            let index = self.index(root, &bytes)?;
+            let first = index
+                .0
+                .partition_point(|row| pages::Index::entry(row).1 < low);
+            for row in &index.0[first..] {
+                let (start, _, child) = pages::Index::entry(row);
+                if start >= high {
+                    break;
+                }
+                self.range_base(child, low, high, out, depth + 1)?;
+            }
+            return Some(());
+        }
+        if bytes.first() == Some(&1) {
             let base = Base::new(&bytes)?;
             let first = base.rows.partition_point(|row| Base::key(row) < low);
             for row in &base.rows[first..] {
@@ -266,11 +355,18 @@ impl<'a> Tree<'a> {
                 if key >= high {
                     break;
                 }
-                items.insert(key, Arc::from(base.value(row)?));
+                out.insert(key, Arc::from(base.value(row)?));
+            }
+        } else {
+            let branch = Branch::new(&bytes)?;
+            if low < branch.pivot {
+                self.range_base(branch.left, low, high, out, depth + 1)?;
+            }
+            if high > branch.pivot {
+                self.range_base(branch.right, low, high, out, depth + 1)?;
             }
         }
-        self.range_delta(delta, low, high, &mut items, 0)?;
-        Some(items.into_iter().collect())
+        Some(())
     }
     fn range_delta(
         &self,
@@ -320,33 +416,6 @@ impl<'a> Tree<'a> {
             }
         }
         Some(())
-    }
-}
-struct Base<'a> {
-    rows: &'a [[u8; 32]],
-    data: &'a [u8],
-}
-impl<'a> Base<'a> {
-    fn new(bytes: &'a [u8]) -> Option<Self> {
-        let mut c = Cursor::new(bytes.strip_prefix(&[1])?);
-        let (rows, tail) = c.blob()?.as_chunks::<32>();
-        let data = c.blob()?;
-        (tail.is_empty() && c.is_done()).then_some(Self { rows, data })
-    }
-    fn key(row: &[u8; 32]) -> u128 {
-        u128::from_le_bytes(row[..16].try_into().expect("fixed row"))
-    }
-    fn value(&self, row: &[u8; 32]) -> Option<&'a [u8]> {
-        let start = usize::try_from(u64::from_le_bytes(row[16..24].try_into().ok()?)).ok()?;
-        let len = usize::try_from(u64::from_le_bytes(row[24..].try_into().ok()?)).ok()?;
-        self.data.get(start..start.checked_add(len)?)
-    }
-    fn get(&self, key: u128) -> Option<Option<&'a [u8]>> {
-        let at = self.rows.partition_point(|row| Self::key(row) < key);
-        let Some(row) = self.rows.get(at).filter(|row| Self::key(row) == key) else {
-            return Some(None);
-        };
-        Some(Some(self.value(row)?))
     }
 }
 #[derive(Clone, Copy)]

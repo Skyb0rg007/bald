@@ -119,6 +119,7 @@ pub fn place(
     state: &mut State,
     oi: usize,
     object: &CoffObject<'_>,
+    invariants: Option<u64>,
 ) -> Result<Layout, crate::refusal::Refusal> {
     if object.header.machine != state.machine {
         return Err(format!("{} changes COFF machine", object.name).into());
@@ -184,10 +185,43 @@ pub fn place(
     // Only definitions something else uses keep their addresses.
     // Pinned definitions by their names' keys.
     let key = bald_pe_incr_state::state::name_key;
+    // Keeping a usable public entry avoids dirtying loader-table pages for
+    // an ordinary code edit. Data and incompatible entries still move.
+    let mut code_roots: FxHashMap<_, _> = detail
+        .pinned
+        .iter()
+        .filter(|p| {
+            p.thunk_room >= state.jump_len()
+                && state.code.entry.is_empty()
+                && state.roots.as_ref().is_some_and(|r| r.address_cell(p.key))
+        })
+        .map(|p| (p.key, p.rva))
+        .collect();
+    if !code_roots.is_empty() {
+        let current: rustc_hash::FxHashSet<_> = object
+            .symbols
+            .iter()
+            .filter_map(|symbol| {
+                if symbol.storage_class != IMAGE_SYM_CLASS_EXTERNAL || symbol.section_number <= 0 {
+                    return None;
+                }
+                let section = &object.sections[symbol.section_number as usize - 1];
+                if section.characteristics & IMAGE_SCN_CNT_CODE == 0 {
+                    return None;
+                }
+                let key = key(object.symbol_name(symbol));
+                let &rva = code_roots.get(&key)?;
+                (symbol.value != 0
+                    || rva.is_multiple_of(align_of_characteristics(section.characteristics)))
+                .then_some(key)
+            })
+            .collect();
+        code_roots.retain(|key, _| current.contains(key));
+    }
     let unused_names: rustc_hash::FxHashSet<u128> = detail
         .pinned
         .iter()
-        .filter(|p| state.movable(p.key))
+        .filter(|p| !code_roots.contains_key(&p.key) && state.movable(p.key))
         .map(|p| p.key)
         .collect();
     let unused = |key: u128| unused_names.contains(&key);
@@ -214,7 +248,9 @@ pub fn place(
         .into());
     }
     // Exports, aliases and other directives are the full link's to apply.
-    if bald_pe_incr_refs::policy::invariants_digest(object) != state.objects[oi].invariants {
+    if invariants.unwrap_or_else(|| bald_pe_incr_refs::policy::invariants_digest(object))
+        != state.objects[oi].invariants
+    {
         return Err(format!("{}'s fixed bindings or directives changed", object.name).into());
     }
     if let Some(name) = (object.symbols.iter()).find_map(|s| {

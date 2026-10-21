@@ -169,3 +169,18 @@ fn directory(data: &[u8]) -> Option<BTreeMap<String, Option<Entry>>> {
 
 #[cfg(test)]
 mod tests;
+
+/// Request only proved current users not already in this transaction.
+pub fn request(state: &State, binding: u128) -> Option<Vec<Input>> {
+    let users = crate::users(state, binding)?;
+    if users.rooted && !state.root_covered(binding) {
+        return None;
+    }
+    let inputs = users
+        .objects
+        .into_iter()
+        .filter(|oi| !state.in_patch.contains(&(*oi as usize)))
+        .map(|oi| Input::recorded(state, oi))
+        .collect::<Option<Vec<_>>>()?;
+    (!inputs.is_empty()).then_some(inputs)
+}

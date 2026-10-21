@@ -1,5 +1,4 @@
 use bald_pe_driver_directives as directives;
-use bald_pe_driver_relink::relink;
 use bald_pe_driver_types::LinkRequest;
 use bald_pe_incr_files as relink_files;
 use bald_pe_resources::resources;
@@ -233,7 +232,7 @@ pub fn finish<'link>(
         runtime_pseudo_reloc: pe_args.runtime_pseudo_reloc,
         auto_import_symbols: auto_import_names,
         incremental,
-        incremental_record: input_context.cache_read().is_enabled() && !auto_import,
+        incremental_record: input_context.cache_read().is_enabled(),
         incremental_generation: input_context.cache_recorder().next_generation(),
         // Loose objects, and the archive members recent patches found
         // changed, get growth slots and patch records.
@@ -426,7 +425,8 @@ pub fn finish<'link>(
         );
         opts.image_base = image_base;
     } else if dll && pe_args.auto_image_base && !pe_args.lld_link {
-        opts.image_base = auto_image_base(&name.to_string_lossy(), i386);
+        opts.image_base =
+            bald_pe_write_plan::image_base::auto_image_base(&name.to_string_lossy(), i386);
     } else if dll {
         // The DLL defaults of lld-link and GNU ld; EXEs keep 0x140000000,
         // or 0x400000 for i386.
@@ -495,8 +495,14 @@ pub fn finish<'link>(
     let linked = bald_execution::threads::scope(|scope| -> Result<_> {
         if let Some(sender) = archive_sender {
             let (paths, datas, delay_load) = (&paths, &datas, &pe_args.delay_load);
+            let auto_import = opts.auto_import;
             scope.spawn(move || {
-                let _ = sender.send(bald_pe_incr_archive::record(paths, datas, delay_load));
+                let _ = sender.send(bald_pe_incr_archive::record(
+                    paths,
+                    datas,
+                    delay_load,
+                    auto_import,
+                ));
             });
         }
         Ok(if let Some(path) = &pe_args.pdb {
@@ -644,7 +650,9 @@ pub fn finish<'link>(
                 pe_args.pdb.clone(),
                 cache.to_path_buf(),
             );
-            input_context.defer(move |_| relink::retain_outputs(&output, pdb.as_deref(), &cache));
+            input_context.defer(move |_| {
+                bald_pe_driver_relink_commit::retain_outputs(&output, pdb.as_deref(), &cache)
+            });
         }
     }
     timer.phase("pe-write");
@@ -682,39 +690,4 @@ fn spare_initializers(machine: u16) -> Vec<u8> {
     }
     out.extend_from_slice(&4u32.to_le_bytes());
     out
-}
-
-/// GNU ld's `--enable-auto-image-base` for a 64-bit DLL: a hash of the
-/// output name as the command line gave it, in 64 KiB steps above
-/// 0x1c0000000, so DLLs built alike rarely ask for the same base.
-fn auto_image_base(output: &str, i386: bool) -> u64 {
-    let mut hash: u64 = 0;
-    let mut len: u64 = 0;
-    for &c in output.as_bytes() {
-        let c = u64::from(c);
-        hash = hash.wrapping_add(c + (c << 17));
-        hash ^= hash >> 2;
-        len += 1;
-    }
-    hash = hash.wrapping_add(len + (len << 17));
-    hash ^= hash >> 2;
-    // GNU ld's pe.em and pep.em: the 32-bit range is smaller.
-    if i386 {
-        0x6150_0000 + ((hash << 16) & 0x0ffc_0000)
-    } else {
-        0x1_c000_0000 + ((hash << 16) & 0x1_ffff_0000)
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn auto_image_base_matches_gnu_ld() {
-        // Bases x86_64-w64-mingw32-ld 2.42 gave these output names.
-        assert_eq!(super::auto_image_base("nd-ld.dll", false), 0x3_8404_0000);
-        assert_eq!(
-            super::auto_image_base("/tmp/mingw/sub-name.dll", false),
-            0x3_b4a6_0000
-        );
-    }
 }

@@ -159,6 +159,12 @@ impl<'a, V: Copy + Send + Sync> NameMap<'a, V> {
             .par_iter()
             .flat_map_iter(|shard| shard.iter().map(|entry| (entry.name, &entry.value)))
     }
+    /// Every name with its value, without entering the worker pool.
+    pub fn entries(&self) -> impl Iterator<Item = (&'a [u8], &V)> {
+        self.shards
+            .iter()
+            .flat_map(|shard| shard.iter().map(|entry| (entry.name, &entry.value)))
+    }
     pub fn values_mut(&mut self) -> impl Iterator<Item = &mut V> {
         self.shards
             .iter_mut()

@@ -1855,6 +1855,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-pe-guid"
+version = "1.0.0"
+dependencies = [
+ "bald-cache-codec",
+ "bald-coff-archive",
+]
+
+[[package]]
 name = "bald-pe-import"
 version = "1.0.0"
 dependencies = [
@@ -1910,6 +1918,7 @@ dependencies = [
  "bald-error",
  "bald-input-types",
  "bald-pe-auto-export",
+ "bald-pe-guid",
  "bald-pe-import",
  "bald-pe-names",
  "bald-pe-write-types",

@@ -13,7 +13,11 @@ use rustc_hash::FxHashSet;
 /// referred to, which they no longer refer to, is an archive member's,
 /// and some member of the image has effects beyond its code and data
 /// (any member may be the one that alone pulls such a member in).
-pub fn dropped(state: &State, objects: &[(usize, CoffObject<'_>)]) -> Option<String> {
+pub fn dropped(
+    state: &State,
+    objects: &[(usize, CoffObject<'_>)],
+    managed_import: impl Fn(u128) -> bool,
+) -> Option<String> {
     let mut in_patch = vec![0u64; state.objects.len().div_ceil(64)];
     for &(index, _) in objects {
         if let Some(word) = in_patch.get_mut(index / 64) {
@@ -56,7 +60,7 @@ pub fn dropped(state: &State, objects: &[(usize, CoffObject<'_>)]) -> Option<Str
         .collect();
     let mut keys: Vec<u128> = candidates
         .iter()
-        .map(|&entry| state.names[state.referencers[entry].0 as usize].0)
+        .map(|&entry| state.names.at(state.referencers[entry].0 as usize).0)
         .collect();
     keys.extend(
         (state.referenced.iter())
@@ -106,7 +110,7 @@ pub fn dropped(state: &State, objects: &[(usize, CoffObject<'_>)]) -> Option<Str
         if now.contains(&key) || outside(key) {
             return false;
         }
-        let Ok(at) = state.names.binary_search_by_key(&key, |entry| entry.0) else {
+        let Ok(at) = state.names.search(key) else {
             return true;
         };
         let used = (state.used.get(at / 64)).is_none_or(|word| word >> (at % 64) & 1 == 1);
@@ -136,6 +140,7 @@ pub fn dropped(state: &State, objects: &[(usize, CoffObject<'_>)]) -> Option<Str
     if keys.iter().any(|&key| {
         if !(matches!(state.resolve_key(key), Some(Resolved::Address(_))) || local(key))
             || !unreferenced(key)
+            || managed_import(key)
         {
             return false;
         }

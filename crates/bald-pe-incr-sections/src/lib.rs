@@ -254,3 +254,23 @@ fn create(
     });
     Ok(())
 }
+
+/// COMMON storage has no input section header from which prepare can infer it.
+pub fn common(
+    state: &mut State,
+    image: &mut Image<'_>,
+    headers: &Headers,
+    size: u32,
+    alignment: u64,
+) -> Result<Option<Headers>, bald_relink_reason::Decline> {
+    if state
+        .outputs
+        .iter()
+        .any(|o| o.name == b".bss" && o.rva != 0)
+    {
+        return Ok(None);
+    }
+    let mut headers = headers.clone();
+    create(state, image, &mut headers, b".bss", size, alignment)?;
+    Ok(Some(headers))
+}

@@ -8,6 +8,10 @@ edition.workspace = true
 
 [dependencies]
 bald-pe-incr-live-users = { path = "../bald-pe-incr-live-users" }
+bald-pe-incr-archive = { path = "../bald-pe-incr-archive" }
+bald-input-storage = { path = "../bald-input-storage" }
+bald-input-cache-manifest = { path = "../bald-input-cache-manifest" }
+bald-pe-write-plan = { path = "../bald-pe-write-plan" }
 bald-pe-incr-model = { path = "../bald-pe-incr-model" }
 bald-pe-incr-refs = { path = "../bald-pe-incr-refs" }
 bald-coff = { path = "../bald-coff" }
