@@ -1,4 +1,4 @@
-use bald_relink_store_index::pages::{SIZE, find, initial};
+use bald_relink_store_index::pages::{Reader, SIZE, encoded_size, find, initial};
 use bald_relink_store_index::types::{Entry, Location, Page};
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -54,6 +54,7 @@ fn fixture(entries: &[Entry]) -> (Memory, Page) {
 fn large_reopened_points_and_absence_read_bounded_metadata() {
     let entries = rows(100_000);
     let (memory, root) = fixture(&entries);
+    assert_eq!(encoded_size(entries.len()), Some(memory.at - (16 << 20)));
     assert_eq!(root.count, entries.len());
     assert_eq!(root.logical, 56 * entries.len());
     let mut certificate = Vec::new();
@@ -144,4 +145,63 @@ fn builder_rejects_invalid_sources_and_bad_writers() {
         })
         .is_none()
     );
+}
+
+#[test]
+fn repeated_points_authenticate_each_page_once_and_keep_descriptor_checks() {
+    let entries = rows(100_000);
+    let (memory, root) = fixture(&entries);
+    let reader = Reader::default();
+    let mut bytes_read = 0;
+    for _ in 0..1024 {
+        assert_eq!(
+            reader.find(root, entries[17_019].key, memory.at, |location| {
+                let bytes = memory.pages.get(&location.offset)?.clone();
+                bytes_read += bytes.len();
+                Some(bytes)
+            }),
+            Some(Some(entries[17_019].value))
+        );
+    }
+    assert!(bytes_read <= 2 * SIZE, "reread {bytes_read} bytes");
+    let mut wrong = root;
+    wrong.logical += 1;
+    assert_eq!(
+        reader.find(wrong, entries[17_019].key, memory.at, |_| panic!(
+            "cached page should reject different metadata"
+        )),
+        None
+    );
+}
+
+#[test]
+fn nested_directory_points_and_compaction_walk_preserve_every_record() {
+    // Cross the 1365-entry leaf and 819-child directory capacities.
+    let entries = rows(1_118_000);
+    let (memory, root) = fixture(&entries);
+    let reader = Reader::default();
+    let mut read = 0;
+    assert_eq!(
+        reader.find(root, entries[1_117_999].key, memory.at, |location| {
+            let bytes = memory.pages.get(&location.offset)?.clone();
+            read += bytes.len();
+            Some(bytes)
+        }),
+        Some(Some(entries[1_117_999].value))
+    );
+    assert!(read <= 3 * SIZE);
+    let mut at = 0;
+    reader
+        .visit(
+            root,
+            memory.at,
+            |location| memory.pages.get(&location.offset).cloned(),
+            |entry| {
+                assert_eq!(entry, entries[at]);
+                at += 1;
+                Some(())
+            },
+        )
+        .unwrap();
+    assert_eq!(at, entries.len());
 }
