@@ -45,7 +45,7 @@ use std::cell::Cell;
 /// keep their slots.
 pub fn scan_file_aarch64(
     context: &ScanInputs<'_>,
-    pie: bool,
+    (pie, lld): (bool, bool),
     (relax, far_got): (bool, Option<&FxHashSet<GotTarget>>),
     file_idx: FileId,
     obj: &ObjectFile,
@@ -55,6 +55,7 @@ pub fn scan_file_aarch64(
     scan_file(
         &mut Aarch64 {
             pic,
+            lld,
             relax,
             far_got,
             first_global_info: (obj.first_global as u64) << 32,
@@ -85,6 +86,7 @@ fn rtype_name(rtype: u32) -> String {
 struct Aarch64<'a> {
     /// A PIE or a shared library: the image moves as a whole.
     pic: bool,
+    lld: bool,
     relax: bool,
     far_got: Option<&'a FxHashSet<GotTarget>>,
     first_global_info: u64,
@@ -273,7 +275,7 @@ impl RelocScan for Aarch64<'_> {
             R_AARCH64_TLSLE_MOVW_TPREL_G2..=R_AARCH64_TLSLE_LDST64_TPREL_LO12_NC
             | R_AARCH64_TLSLE_LDST128_TPREL_LO12
             | R_AARCH64_TLSLE_LDST128_TPREL_LO12_NC
-                if shared =>
+                if shared && self.lld =>
             {
                 return Err(pic_error(
                     rtype_name,

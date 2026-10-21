@@ -617,7 +617,7 @@ fn arm_erratum_veneers_stop_the_preceding_unwind_description() {
             let entries = &bytes[hex(index + 3)..hex(index + 3) + hex(index + 4)];
             let mut at = table;
             let mut found = false;
-            for words in entries.chunks_exact(8) {
+            for words in entries.as_chunks::<8>().0 {
                 let offset = u32::from_le_bytes(words[..4].try_into().unwrap());
                 let function = at.wrapping_add_signed((((offset << 1) as i32) >> 1) as i64);
                 if function == stub {

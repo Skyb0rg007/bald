@@ -358,12 +358,9 @@ fn merge_riscv_attribute(
     arch_cache: &mut Option<ArchMerge>,
 ) -> Result<()> {
     if !matches!(tag, 4 | 5 | 6 | 8 | 10 | 12 | 14 | 16) {
-        if tag % 128 < 64 {
-            return Err(bald_error::unsupported(format!(
-                "unknown mandatory RISC-V attribute tag {tag}"
-            )));
-        }
-        // The ABI permits unknown optional attributes to be ignored.
+        // GNU ld and LLD accept future tags, whose parity already tells
+        // the parser how to consume the value. Do not mistake an integer
+        // value for another tag or reject objects from newer toolchains.
         return Ok(());
     }
     let Some(previous) = merged.get(&tag).cloned() else {

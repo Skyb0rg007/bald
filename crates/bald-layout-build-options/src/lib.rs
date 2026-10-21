@@ -237,7 +237,7 @@ pub struct BuildOptions<'a> {
 /// A PIE whose interpreter `-dynamic-linker` named (see
 /// `DynamicOutputOptions::pie_loader`).
 fn pie_loader(opts: &Options<'_>) -> bool {
-    opts.image.pie
+    (opts.image.pie || opts.dynamic.lld_exports)
         && !opts.image.shared
         && opts.dynamic.interp_given
         && !opts.dynamic.interp.is_empty()

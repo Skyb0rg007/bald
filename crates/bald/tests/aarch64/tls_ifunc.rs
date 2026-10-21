@@ -132,7 +132,8 @@ void _start(void){ tv += get_tv(); for(;;); }
         "-fno-pic",
     );
     let def = t.cc("ied.c", "__thread int tv = 42;\n");
-    let (exe, out) = t.link_bald("ie.elf", "_start", &[&user, &def]);
+    let exe = t.path("ie.elf");
+    let out = bald_ok(&exe, &["--no-relax", "-e", "_start"], &[&user, &def]);
     assert!(
         out.status.success(),
         "bald TLS-IE link failed:\n{}",

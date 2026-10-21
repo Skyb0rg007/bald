@@ -2876,6 +2876,7 @@ name = "bald-layout-assign-relocs"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-aarch64-got-relax",
  "bald-elf-abi",
  "bald-elf-types",
  "bald-folded-sections",
@@ -6191,6 +6192,7 @@ name = "bald-output-apply-aarch64-site"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-aarch64-got-relax",
  "bald-elf-abi",
  "bald-elf-types",
  "bald-input-types",
@@ -6199,6 +6201,7 @@ dependencies = [
  "bald-output-apply-routing",
  "bald-output-apply-types",
  "bald-reloc",
+ "bald-reloc-records",
  "bald-resolve-types",
  "bald-veneer-routes",
 ]

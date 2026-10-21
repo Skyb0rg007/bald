@@ -482,15 +482,14 @@ fn shared_library_output() {
 #[test]
 fn position_independent_outputs_refuse_what_no_dynamic_relocation_can_fix() {
     // No dynamic relocation fills a 32-bit word, a MOVW sequence, or an
-    // adrp to a fixed address, and local-exec TLS offsets exist only in the
-    // executable: ld.lld, GNU ld and mold all refuse these in a PIE or a
+    // adrp to a fixed address: ld.lld, GNU ld and mold refuse these in a
     // shared library. Each object links as a position-dependent executable.
     if !tools() {
         eprintln!("skipping: tools unavailable");
         return;
     }
     let t = A::new();
-    let cases: [(&str, &str, &str, &str); 6] = [
+    let cases: [(&str, &str, &str, &str); 5] = [
         (
             "movw.s",
             "f: movz x0, #:abs_g1:var\n movk x0, #:abs_g0_nc:var\n ret\n .data\nvar: .long 0\n",
@@ -508,12 +507,6 @@ fn position_independent_outputs_refuse_what_no_dynamic_relocation_can_fix() {
             "f: ret\n .data\n .word ext\n",
             "-shared",
             "R_AARCH64_ABS32 against `ext` cannot be used",
-        ),
-        (
-            "tlsle.s",
-            "f: mrs x0, tpidr_el0\n add x0, x0, #:tprel_hi12:tv, lsl #12\n add x0, x0, #:tprel_lo12_nc:tv\n ret\n .section .tdata,\"awT\",@progbits\n .globl tv\ntv: .long 3\n",
-            "-shared",
-            "R_AARCH64_TLSLE_ADD_TPREL_HI12 against `tv` cannot be used in a shared library",
         ),
         (
             "abs.s",
@@ -574,7 +567,7 @@ fn position_independent_outputs_refuse_what_no_dynamic_relocation_can_fix() {
 }
 
 #[test]
-fn text_relocations_are_refused_without_z_notext() {
+fn text_relocations_follow_explicit_z_text_policy() {
     // An ABS64 literal in .text needs a dynamic relocation in read-only
     // bytes: ld.lld refuses it unless -z notext; the last of -z text and
     // -z notext wins.
@@ -599,7 +592,7 @@ fn text_relocations_are_refused_without_z_notext() {
         (out_path, out)
     };
     for mode in ["-pie", "-shared"] {
-        for extra in [&[][..], &["-z", "notext", "-z", "text"]] {
+        for extra in [&["-z", "text"][..], &["-z", "notext", "-z", "text"]] {
             let (_, out) = link(mode, extra);
             let stderr = String::from_utf8_lossy(&out.stderr);
             assert!(

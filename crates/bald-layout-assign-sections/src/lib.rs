@@ -618,8 +618,7 @@ pub fn prepare<'link>(
             Some(sc) => sc.marks_relro_end(),
             None => dyn_info.is_some() || !opts.headerless,
         };
-    // Additional headers describe the stack, TLS, unwinding, notes, RELRO and
-    // dynamic loading. PT_NOTE makes notes accessible without section headers.
+    // Additional headers describe loading, attributes, stack, TLS and unwinding.
     let note_groups = note_groups(&outsecs, &order);
     // The built-in layout has a RELRO region only if a section belongs in
     // it: `-z rodynamic` leaves `.dynamic` read-only, and without `-z now`
@@ -631,6 +630,7 @@ pub fn prepare<'link>(
                 section.flags & SHF_ALLOC != 0 && section.size > 0 && in_relro(section, opts.now)
             }));
     let fixed_extra_phdrs = opts.gnu_stack as u64
+        + if arch.is_riscv() { outsecs.iter().filter(|s| s.sh_type == bald_elf_types::SHT_RISCV_ATTRIBUTES).count() as u64 } else { 0 }
         + has_tls as u64
         + eh_hdr_sec.is_some() as u64
         + note_groups.len() as u64

@@ -33,6 +33,7 @@ pub fn apply_site<const BE: bool>(
     site: Site<'_, '_>,
     err: &dyn Fn(&str) -> Error,
     routes: impl bald_veneer_routes::calls::Lookup,
+    (relas, index): (&bald_reloc_records::Relocations<'_>, usize),
 ) -> Result<bool> {
     let Site {
         job,
@@ -69,6 +70,46 @@ pub fn apply_site<const BE: bool>(
     // GOT-relative forms reference a GOT slot's address, not the symbol's.
     // Address loads use an Addr slot, TLS initial-exec a TpOff slot, and a
     // kept TLSDESC descriptor a 16-byte TlsDesc slot.
+    // A defined executable TLS offset is fixed. Keep the allocated slot for
+    // unpaired users and very large TLS blocks, but remove the load from a
+    // standard pair once the final offset is known to fit both MOVWs.
+    if layout.x86_relax
+        && !layout.shared
+        && matches!(
+            rtype,
+            bald_elf_types::R_AARCH64_TLSIE_ADR_GOTTPREL_PAGE21
+                | bald_elf_types::R_AARCH64_TLSIE_LD64_GOTTPREL_LO12_NC
+        )
+        && !layout.tls_loader_bound(obj, resolution, target_id)
+    {
+        let high = rtype == bald_elf_types::R_AARCH64_TLSIE_ADR_GOTTPREL_PAGE21;
+        let offset = if symbol == 0
+            && bald_output_apply_routing::undefined_weak(obj, resolution, job, sym_idx).is_some()
+        {
+            0
+        } else {
+            symbol.wrapping_sub(thread_pointer)
+        };
+        if u32::try_from(offset).is_ok()
+            && bald_aarch64_got_relax::tls_ie_pair(
+                relas,
+                index,
+                obj.section_bytes(job.section.section().index())?,
+            )
+        {
+            let word = dst
+                .get_mut(off..off + 4)
+                .ok_or_else(|| err("has out-of-bounds offset"))?;
+            let register = u32::from_le_bytes(word.try_into().unwrap()) & 31;
+            let insn = if high {
+                0xd2a0_0000 | (((offset as u32 >> 16) & 0xffff) << 5)
+            } else {
+                0xf280_0000 | ((offset as u32 & 0xffff) << 5)
+            } | register;
+            word.copy_from_slice(&insn.to_le_bytes());
+            return Ok(false);
+        }
+    }
     let got_slot = match rtype {
         // The scan keeps no slot for a target it relaxed every pair of.
         R_AARCH64_ADR_GOT_PAGE | R_AARCH64_LD64_GOT_LO12_NC | R_AARCH64_LD64_GOTPAGE_LO15 => {
@@ -130,7 +171,8 @@ pub fn apply_site<const BE: bool>(
     // ADR, a literal load or a relative word reach the place plus addend.
     if (branch || page || relative)
         && symbol == 0
-        && bald_output_apply_routing::undefined_weak(obj, resolution, job, sym_idx).is_some()
+        && bald_output_apply_routing::undefined_weak(obj, resolution, job, sym_idx)
+            .is_some_and(|g| resolution.globals[g.index()].strong_ref.is_none())
     {
         if branch {
             return aarch64::unresolved_weak_branch(dst, off, err).map(|()| false);
