@@ -1,7 +1,7 @@
 //! Small bases preserve the existing flat format; large bases authenticate
 //! bounded pages independently, sharing immutable directory branches.
 use crate::{Id, empty, id};
-use bald_cache_codec::{Cursor, write_blob, write_usize};
+use bald_cache_codec::{Cursor, write_usize};
 use bald_relink_reuse::Session;
 const PAGE: usize = 64 << 10;
 pub(crate) fn initial(session: &Session, mut items: Vec<(u128, Vec<u8>)>) -> Option<Id> {
@@ -18,60 +18,38 @@ pub(crate) fn initial(session: &Session, mut items: Vec<(u128, Vec<u8>)>) -> Opt
     let encoded = 17usize
         .checked_add(items.len().checked_mul(32)?)?
         .checked_add(total)?;
-    if items.len() == 1 || encoded <= PAGE {
-        return flat(session, &items, total);
+    if encoded > PAGE {
+        return crate::pages::initial(session, items);
     }
-    let mut pages = Vec::new();
-    let (mut start, mut size) = (0usize, 0usize);
-    for (index, (_, value)) in items.iter().enumerate() {
-        let next = size.checked_add(value.len())?;
-        let encoded = 17usize
-            .checked_add((index - start + 1).checked_mul(32)?)?
-            .checked_add(next)?;
-        if index > start && encoded > PAGE {
-            pages.push((items[start].0, flat(session, &items[start..index], size)?));
-            start = index;
-            size = value.len();
-        } else {
-            size = next;
-        }
-    }
-    pages.push((items[start].0, flat(session, &items[start..], size)?));
-    Some(directory(session, &pages))
+    flat(session, &items, total)
 }
-fn flat(session: &Session, items: &[(u128, Vec<u8>)], total: usize) -> Option<Id> {
-    let mut rows = Vec::with_capacity(items.len().checked_mul(32)?);
-    let mut data = Vec::with_capacity(total);
-    for (key, value) in items {
-        rows.extend_from_slice(&key.to_le_bytes());
-        for n in [data.len(), value.len()] {
-            write_usize(&mut rows, n);
-        }
-        data.extend_from_slice(value);
-    }
-    let mut bytes = Vec::with_capacity(17 + rows.len() + data.len());
+pub(crate) fn flat(session: &Session, items: &[(u128, Vec<u8>)], total: usize) -> Option<Id> {
+    let rows = items.len().checked_mul(32)?;
+    let mut bytes = Vec::with_capacity(17usize.checked_add(rows)?.checked_add(total)?);
     bytes.push(1);
-    write_blob(&mut bytes, &rows);
-    write_blob(&mut bytes, &data);
+    write_usize(&mut bytes, rows);
+    let mut offset = 0usize;
+    for (key, value) in items {
+        if value.is_empty() {
+            return None;
+        }
+        bytes.extend_from_slice(&key.to_le_bytes());
+        write_usize(&mut bytes, offset);
+        write_usize(&mut bytes, value.len());
+        offset = offset.checked_add(value.len())?;
+    }
+    if offset != total {
+        return None;
+    }
+    write_usize(&mut bytes, total);
+    for (_, value) in items {
+        bytes.extend_from_slice(value);
+    }
     let key = id(&bytes);
     session.record_owned(key, bytes);
     Some(key)
 }
-fn directory(session: &Session, pages: &[(u128, Id)]) -> Id {
-    if pages.len() == 1 {
-        return pages[0].1;
-    }
-    let middle = pages.len() / 2;
-    let left = directory(session, &pages[..middle]);
-    let right = directory(session, &pages[middle..]);
-    let mut bytes = vec![5];
-    bytes.extend_from_slice(&pages[middle].0.to_le_bytes());
-    bytes.extend_from_slice(&left);
-    bytes.extend_from_slice(&right);
-    let key = id(&bytes);
-    session.record_owned(key, bytes);
-    key
-}
+
 pub(crate) struct Branch {
     pub(crate) pivot: u128,
     pub(crate) left: Id,

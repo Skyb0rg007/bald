@@ -58,6 +58,30 @@ impl Tree<'_> {
             return None;
         }
         let bytes = self.load(root)?;
+        if bytes.first() == Some(&6) {
+            let index = self.index(root, &bytes)?;
+            let entry = crate::pages::Index::entry;
+            if lower.is_some_and(|v| entry(index.0.first().expect("nonempty index")).0 < v)
+                || upper.is_some_and(|v| entry(index.0.last().expect("nonempty index")).1 >= v)
+            {
+                return None;
+            }
+            let start = index.0.partition_point(|row| entry(row).1 < low);
+            for row in &index.0[start..] {
+                let (first, last, child) = entry(row);
+                let found = self.first_base(
+                    child,
+                    low.max(first),
+                    Some(first),
+                    last.checked_add(1),
+                    depth + 1,
+                )?;
+                if found.is_some() {
+                    return Some(found);
+                }
+            }
+            return Some(None);
+        }
         if bytes.first() == Some(&1) {
             let base = Base::new(&bytes)?;
             let at = base.rows.partition_point(|row| Base::key(row) < low);

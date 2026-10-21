@@ -3,6 +3,9 @@
 //! old row look current, even after an input reverts to earlier bytes.
 mod base;
 mod bounded;
+mod pages;
+#[cfg(test)]
+mod tests;
 use bald_relink_reuse::{Key, Session};
 use base::{Base, Branch};
 use std::cell::RefCell;
@@ -46,7 +49,11 @@ pub struct Tree<'a> {
     session: &'a Session,
     root: Id,
     staged: BTreeMap<Id, Arc<[u8]>>,
-    verified: RefCell<BTreeMap<Id, Arc<[u8]>>>,
+    verified: RefCell<BTreeMap<Id, Verified>>,
+}
+struct Verified {
+    bytes: Arc<[u8]>,
+    index: bool,
 }
 impl<'a> Tree<'a> {
     pub fn new(session: &'a Session, root: Id) -> Option<Self> {
@@ -70,7 +77,7 @@ impl<'a> Tree<'a> {
             .staged
             .get(&key)
             .cloned()
-            .or_else(|| self.verified.borrow().get(&key).cloned())
+            .or_else(|| self.verified.borrow().get(&key).map(|v| v.bytes.clone()))
         {
             return Some(bytes);
         }
@@ -78,8 +85,27 @@ impl<'a> Tree<'a> {
         if id(&bytes) != key {
             return None;
         }
-        self.verified.borrow_mut().insert(key, bytes.clone());
+        self.verified.borrow_mut().insert(
+            key,
+            Verified {
+                bytes: bytes.clone(),
+                index: false,
+            },
+        );
         Some(bytes)
+    }
+
+    // Called only for bytes returned by load: content authentication and this
+    // shape proof stay bound to the same retained immutable payload ID.
+    fn index<'b>(&self, key: Id, bytes: &'b [u8]) -> Option<pages::Index<'b>> {
+        if self.verified.borrow().get(&key).is_some_and(|v| v.index) {
+            return pages::Index::view(bytes);
+        }
+        let index = pages::Index::new(bytes)?;
+        if let Some(verified) = self.verified.borrow_mut().get_mut(&key) {
+            verified.index = true;
+        }
+        Some(index)
     }
 
     fn store(&mut self, bytes: Vec<u8>) -> Id {
@@ -97,6 +123,10 @@ impl<'a> Tree<'a> {
         match bytes.first()? {
             1 => {
                 Base::new(&bytes)?;
+                Some((self.root, empty()))
+            }
+            6 => {
+                self.index(self.root, &bytes)?;
                 Some((self.root, empty()))
             }
             5 => {
@@ -240,9 +270,27 @@ impl<'a> Tree<'a> {
     fn base_get(&self, mut root: Id, key: u128) -> Option<Option<Arc<[u8]>>> {
         let (mut lower, mut upper) = (None, None);
         for _ in 0..129 {
+            if root == empty() {
+                return Some(None);
+            }
             let bytes = self.load(root)?;
             if bytes.first() == Some(&1) {
                 return Some(Base::new(&bytes)?.get(key)?.map(Arc::from));
+            }
+            if bytes.first() == Some(&6) {
+                let index = self.index(root, &bytes)?;
+                let at = index
+                    .0
+                    .partition_point(|row| pages::Index::entry(row).1 < key);
+                let Some(row) = index.0.get(at) else {
+                    return Some(None);
+                };
+                let (first, _, child) = pages::Index::entry(row);
+                if key < first {
+                    return Some(None);
+                }
+                root = child;
+                continue;
             }
             let branch = Branch::new(&bytes)?;
             if lower.is_some_and(|bound| branch.pivot <= bound)
@@ -275,6 +323,20 @@ impl<'a> Tree<'a> {
             return None;
         }
         let bytes = self.load(root)?;
+        if bytes.first() == Some(&6) {
+            let index = self.index(root, &bytes)?;
+            let first = index
+                .0
+                .partition_point(|row| pages::Index::entry(row).1 < low);
+            for row in &index.0[first..] {
+                let (start, _, child) = pages::Index::entry(row);
+                if start >= high {
+                    break;
+                }
+                self.range_base(child, low, high, out, depth + 1)?;
+            }
+            return Some(());
+        }
         if bytes.first() == Some(&1) {
             let base = Base::new(&bytes)?;
             let first = base.rows.partition_point(|row| Base::key(row) < low);
