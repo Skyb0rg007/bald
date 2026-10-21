@@ -216,7 +216,39 @@ fn compute_icf(
             .get_or_insert_with(|| vec![false; files[removed.file().index()].sections.len()])
             [removed.section().index()] = true;
     }
+    discard_link_order_dependents(files, &folds, discarded);
     Ok(folds)
+}
+
+/// A folded section's SHF_LINK_ORDER dependents (`__patchable_function_entries`,
+/// `.stack_sizes`) go with it, as in lld: kept, they would describe the
+/// representative once per fold (`.ARM.exidx`, flagged or not, too).
+fn discard_link_order_dependents(
+    files: &[FileRef<'_>],
+    folds: &[SectionFold],
+    discarded: &mut [Option<Vec<bool>>],
+) {
+    const SHT_ARM_EXIDX: u32 = 0x7000_0001;
+    let mut removed: Vec<InputSectionId> = folds.iter().map(|fold| fold.removed()).collect();
+    removed.sort_unstable();
+    for chunk in removed.chunk_by(|a, b| a.file() == b.file()) {
+        let file = chunk[0].file().index();
+        let mut folded = vec![false; files[file].sections.len()];
+        for id in chunk {
+            folded[id.section().index()] = true;
+        }
+        let Some(gone) = discarded[file].as_mut() else {
+            continue;
+        };
+        for (index, shdr) in files[file].sections.iter().enumerate() {
+            if (shdr.sh_flags & bald_elf_types::SHF_LINK_ORDER != 0
+                || shdr.sh_type == SHT_ARM_EXIDX)
+                && folded.get(shdr.sh_link as usize) == Some(&true)
+            {
+                gone[index] = true;
+            }
+        }
+    }
 }
 
 /// Sections defining a symbol the output exports, as far as that is known

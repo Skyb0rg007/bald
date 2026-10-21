@@ -22,8 +22,8 @@ use bald_layout_script_order::Plan;
 use bald_layout_script_output::{DeclaredPhdrInputs, declared_phdrs};
 use bald_layout_script_replay::replay_script_section;
 use bald_layout_script_state::{
-    EmptySections, ObjSym, PassInputs, PassResult, Replayed, ScriptLayoutInputs, ScriptSymbols,
-    SectionSnapshot, refresh_common_symbols, refresh_objsyms,
+    EmptySections, ObjSym, PassInputs, PassResult, RelroBounds, Replayed, ScriptLayoutInputs,
+    ScriptSymbols, SectionSnapshot, refresh_common_symbols, refresh_objsyms,
 };
 use bald_layout_script_types::{ScriptDot, ScriptItem, ScriptSecPlan};
 use bald_script_expr::AssignId;
@@ -56,6 +56,8 @@ pub struct AssignInputs<'a> {
     pub separate_code: bool,
     pub load_headers: bool,
     pub lld: bool,
+    /// `extras` reserves PT_GNU_RELRO; it stays only if a region has contents.
+    pub relro_phdr: bool,
 }
 
 fn dot_offsets(script_dots: &[ScriptDot]) -> FxHashMap<AssignId, u64> {
@@ -103,6 +105,23 @@ fn check_assertions(failures: &[String]) -> Result<()> {
     }
 }
 
+/// ld refuses to discard the PLT code calls reach (`/DISCARD/ : { *(.plt) }`):
+/// without it they would jump to address 0.
+fn check_discarded_plt(sc: &Sections, outsecs: &[OutputSection]) -> Result<()> {
+    let discarded = |o: &&OutputSection| {
+        matches!(o.name.as_ref(), b".plt" | b".iplt" | b".glink")
+            && o.size > 0
+            && sc.claim_linker_made(&o.name) == Some(bald_script_sections::Place::Discard)
+    };
+    match outsecs.iter().find(discarded) {
+        Some(o) => Err(bald_error::invalid_invocation(format!(
+            "discarded output section: `{}'",
+            String::from_utf8_lossy(&o.name)
+        ))),
+        None => Ok(()),
+    }
+}
+
 pub struct Assigned {
     pub plan: Plan,
     pub object_symbols: FxHashMap<Vec<u8>, ObjSym>,
@@ -118,6 +137,21 @@ pub fn attribute_phdrs(outsecs: &[OutputSection], arch: bald_elf_types::Arch) ->
     } else {
         0
     }
+}
+
+/// The RELRO region a pass ended with, if it protects anything. A region
+/// with no loaded section in it (only `.got.plt`'s reserved head) is no
+/// region, and ld emits no PT_GNU_RELRO for it either.
+fn live_relro(pass: &PassResult, outsecs: &[OutputSection]) -> Option<RelroBounds> {
+    let loaded = |at| (pass.segments.iter()).any(|s| (s.vaddr..s.vaddr + s.memsz).contains(&at));
+    pass.relro.filter(|b| {
+        (outsecs.iter()).any(|o| {
+            o.flags & SHF_ALLOC != 0
+                && o.size > 0
+                && (b.start..b.content_end).contains(&o.addr)
+                && loaded(o.addr)
+        })
+    })
 }
 
 /// Lay the image out under the script. `extras` is the number of program
@@ -151,7 +185,9 @@ pub fn assign(
         separate_code,
         load_headers,
         lld,
+        relro_phdr,
     } = inputs;
+    check_discarded_plt(sc, outsecs)?;
     let dots = dot_offsets(script_dots);
     let bounds = linker_bounds(sc, outsecs, base, &objsyms);
     objsyms.extend(bounds);
@@ -171,7 +207,13 @@ pub fn assign(
                 add_empty_inputs(&mut linker_made, arch, outsecs);
                 empty_inputs_added = true;
             }
-            bald_layout_bin_script::apply_backend_inputs(plan, &linker_made, outsecs, sc, false);
+            bald_layout_bin_script::apply_backend_inputs(
+                plan,
+                &linker_made,
+                outsecs,
+                sc,
+                (false, lld),
+            );
         }
         let provisional = replay_script_section(plan, 0, &linker_made, placements, None)?.size;
         let section = plan.out_sec.index();
@@ -182,7 +224,7 @@ pub fn assign(
     // Script replay can change an attribute host to PROGBITS or NOBITS.
     // Its header count must converge together with the LOAD count and addresses.
     let fixed_extras = extras
-        .checked_sub(attribute_phdrs(outsecs, arch))
+        .checked_sub(attribute_phdrs(outsecs, arch) + u64::from(relro_phdr))
         .context("attribute program-header count exceeds planned extras")?;
     let mut extras = extras;
     let declared = (!sc.phdrs().is_empty()).then(|| sc.phdrs().len() as u64);
@@ -245,7 +287,9 @@ pub fn assign(
         )?;
         common_block = pass.replayed.bases.commons;
         let segment_count = pass.segments.len();
-        let actual_extras = fixed_extras + attribute_phdrs(outsecs, arch);
+        let live_relro = live_relro(&pass, outsecs);
+        let has_relro = relro_phdr && live_relro.is_some();
+        let actual_extras = fixed_extras + attribute_phdrs(outsecs, arch) + u64::from(has_relro);
         let sections: Vec<SectionAddress> = outsecs
             .iter()
             .map(|section| SectionAddress {
@@ -289,20 +333,12 @@ pub fn assign(
                     page_size: page,
                     arch,
                     lld,
-                    relro: pass
-                        .relro
-                        .filter(|bounds| bounds.content_end > bounds.start)
-                        .map(|bounds| (bounds.start, bounds.region_end)),
+                    relro: live_relro.map(|bounds| (bounds.start, bounds.region_end)),
                 })?)
             } else {
                 None
             };
-            // A region with no contents is no region: nothing to protect,
-            // and ld emits no PT_GNU_RELRO for it either.
-            let relro = pass
-                .relro
-                .filter(|bounds| bounds.content_end > bounds.start)
-                .map(|bounds| (bounds.start, bounds.region_end - bounds.start));
+            let relro = live_relro.map(|bounds| (bounds.start, bounds.region_end - bounds.start));
             // ld computes in 64 bits and writes an ELF32 value truncated: the
             // vDSO's `vvar_start = . - 4 * PAGE_SIZE` at address 0 is
             // 0xffffc000 there.
@@ -312,7 +348,7 @@ pub fn assign(
             // are smaller than DATA_SEGMENT_ALIGN's maximum. Keep it NOBITS
             // padding, and leave explicitly declared PHDRS under script control.
             if phdrs.is_none()
-                && let Some(bounds) = pass.relro.filter(|b| b.content_end > b.start)
+                && let Some(bounds) = live_relro
                 && let Some(segment) = pass
                     .segments
                     .iter_mut()
@@ -355,9 +391,12 @@ pub fn assign(
         previous_requested = Some(nseg);
         nseg = actual.max(segment_floor);
         // The CONTENT length, not the padded one.
-        prev_relro_len = pass
-            .relro
-            .map(|bounds| (bounds.content_end - bounds.start, bounds.align));
+        prev_relro_len = pass.relro.map(|bounds| {
+            (
+                bounds.content_end.saturating_sub(bounds.start),
+                bounds.align,
+            )
+        });
         prev = snapshots(outsecs);
         for (name, &(address, _)) in &pass.replayed.empty.listed {
             let empty = SectionSnapshot::new(
@@ -605,7 +644,7 @@ pub fn prepare_note_types(
             if matches!(*name, b".riscv.attributes" | b".ARM.attributes" | b".gnu.attributes")
                 && made.iter().any(|input| input.name == *name)));
         let saved = (outsecs[section].flags, outsecs[section].sh_type);
-        bald_layout_bin_script::apply_backend_inputs(plan, made, outsecs, script, false);
+        bald_layout_bin_script::apply_backend_inputs(plan, made, outsecs, script, (false, false));
         if attributes {
             outsecs[section].flags = saved.0;
             if plan.noload() || bald_layout_script_types::output_description(script, &outsecs[section])

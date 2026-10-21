@@ -297,6 +297,7 @@ pub fn layout_reusing(
             };
             let mut prev_relro = false;
             let mut wrote_writable = false;
+            let mut tbss_cursor = None;
             for &sec in &order[seg.first..=seg.last] {
                 let section = &mut outsecs[sec.index()];
                 let relro = relro_enabled && in_relro(section, now);
@@ -314,6 +315,7 @@ pub fn layout_reusing(
                         relro_end,
                         previous_relro: &mut prev_relro,
                         wrote_writable: &mut wrote_writable,
+                        tbss_cursor: &mut tbss_cursor,
                     },
                     session,
                 )

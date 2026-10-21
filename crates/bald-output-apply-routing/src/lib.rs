@@ -4,9 +4,10 @@
 //! loop they would otherwise crowd.
 
 pub mod discarded;
+pub mod tls;
 pub mod unapplied;
 
-use bald_elf_types::{Arch, SHF_ALLOC, SHT_PROGBITS};
+use bald_elf_types::Arch;
 use bald_input_types::{GlobalId, InputSectionId, ObjectFile};
 use bald_layout_placement::DROPPED;
 use bald_output_apply_types::{Job, RelocationLayout};
@@ -184,9 +185,12 @@ pub fn discarded_target(
     )
 }
 
-/// Where a debug reference into a discarded COMDAT copy of a debug section
-/// lands: the same place in the kept copy, as GNU ld resolves it, rather
-/// than the tombstone, which in `.debug_macro` is the first unit's offset.
+/// Where a debug reference into a discarded COMDAT copy of a section lands:
+/// the same place in the kept copy, as GNU ld resolves it, rather than the
+/// tombstone, which in `.debug_macro` is the first unit's offset. GNU ld
+/// (`PRETEND`, `_bfd_elf_check_kept_section`) also follows a kept twin of
+/// allocated code or data, so a discarded inline copy's DWARF still covers
+/// the kept one; lld tombstones those, as it does without a twin.
 #[cold]
 pub fn kept_twin(
     obj: &ObjectFile<'_>,
@@ -195,13 +199,14 @@ pub fn kept_twin(
     sym_idx: usize,
 ) -> Option<u64> {
     let section = obj.sym_real_section(sym_idx)?;
-    // Only non-allocated PROGBITS members can be twin-map keys. Cached
-    // flags reject code/metadata without fetching a full header, and avoid
-    // initializing a global map for a query that can never find an entry.
+    // Only PROGBITS members can be twin-map keys (allocated ones only for
+    // GNU ld). Cached flags reject metadata without fetching a full header,
+    // and avoid initializing a global map for a query that can never find
+    // an entry.
     if obj
         .sec_class
         .get(section.index())
-        .is_some_and(|class| class.alloc() || !class.copied())
+        .is_some_and(|class| (layout.lld && class.alloc()) || !class.copied())
     {
         return None;
     }
@@ -211,7 +216,7 @@ pub fn kept_twin(
             layout.files,
             |obj, shndx| {
                 let header = &obj.sections[shndx];
-                header.sh_type == SHT_PROGBITS && header.sh_flags & SHF_ALLOC == 0
+                bald_comdat_twins::debug_twin_candidate(layout.lld, header.sh_type, header.sh_flags)
             },
             |fi, shndx| {
                 placements[fi]

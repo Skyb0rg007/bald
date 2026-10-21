@@ -323,6 +323,25 @@ fn empty_array_bounds_are_local_and_section_relative_in_gnu_mode() {
     );
 }
 
+/// A script that loads the headers away from the default base moves
+/// `__ehdr_start` with them, as GNU ld and lld do.
+#[test]
+fn ehdr_start_follows_headers_a_script_places() {
+    let mut t = TestDir::new();
+    let obj = t.obj("ehdr.s", ".text\n.globl _start\n_start: ret\n.data\n.quad __ehdr_start\n.section .note.GNU-stack,\"\",@progbits\n", &[]);
+    let script = t.path("ehdr.ld");
+    std::fs::write(
+        &script,
+        "SECTIONS { . = 0x20000000 + SIZEOF_HEADERS; .text : { *(.text) } .data : { *(.data) } }",
+    )
+    .unwrap();
+    let image = t.path("out");
+    bald_ok(&image, &["-T", script.to_str().unwrap()], &[&obj]);
+    assert_eq!(sym_addr(&image, "__ehdr_start"), 0x2000_0000);
+    let data = readelf_stdout(&["-x", ".data"], &image);
+    assert!(data.contains("00000020 00000000"), "{data}");
+}
+
 #[test]
 fn partial_group_signatures_and_discarded_function_declarations_keep_metadata() {
     let mut t = TestDir::new();
@@ -350,6 +369,21 @@ fn partial_stripping_keeps_locals_named_by_relocations() {
     let image = t.path("out");
     bald_ok(&image, &[], &[&partial]);
     assert_eq!(Command::new(image).status().unwrap().code(), Some(42));
+}
+
+/// GNU ld's `-r -s` drops the locals no relocation names, as `-r -x` does.
+#[test]
+fn partial_strip_all_discards_unnamed_locals() {
+    let mut t = TestDir::new();
+    let obj = t.obj("strip.s", ".text\n.globl _start\n_start: call used\nret\nused: ret\nunused: nop\n.section .note.GNU-stack,\"\",@progbits\n", &[]);
+    let partial = t.path("partial.o");
+    bald_ok(&partial, &["-r", "-s"], &[&obj]);
+    let symbols = readelf_stdout(&["-Ws"], &partial);
+    assert!(symbols.lines().any(|line| line.ends_with(" _start")));
+    assert!(
+        !symbols.lines().any(|line| line.ends_with(" unused")),
+        "{symbols}"
+    );
 }
 
 #[test]

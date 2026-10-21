@@ -59,11 +59,13 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
             other => bail!("-a {other}: expected archive, shared or default"),
         },
         // An a.out architecture name, a SunOS assertion, a small-data
-        // threshold, a SunOS default search path: values with nothing to
-        // act on here, consumed so the flag does not eat an input file.
-        "-A" | "--architecture" | "-assert" | "-G" | "--gpsize" | "-Y" => {
+        // threshold: values with nothing to act on here, consumed so the
+        // flag does not eat an input file.
+        "-A" | "--architecture" | "-assert" | "-G" | "--gpsize" => {
             next(arg)?;
         }
+        // GNU ld's default search path, which replaces an earlier one.
+        "-Y" => input.default_dirlist = Some(next(arg)?.to_string()),
         // Refused by name rather than ignored: each of these changes what
         // the link produces or which files it reads.
         "-c" | "--mri-script" => bail!(

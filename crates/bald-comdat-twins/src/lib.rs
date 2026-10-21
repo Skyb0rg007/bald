@@ -10,6 +10,16 @@
 use bald_input_types::{FileId, FileRef, InputSectionId, SectionId};
 use rustc_hash::FxHashMap;
 
+/// The members a non-allocated (debug) section's reference to a discarded
+/// copy may follow to their kept twin, the `wanted` of the twin map relocation
+/// application shares: PROGBITS debug sections, and for GNU ld (not `lld`)
+/// allocated code and data too (`PRETEND`), except thread-local sections,
+/// whose DTP-relative references take a discarded variable as tombstoned.
+pub fn debug_twin_candidate(lld: bool, sh_type: u32, sh_flags: u64) -> bool {
+    use bald_elf_types::{SHF_ALLOC, SHF_TLS, SHT_PROGBITS};
+    sh_type == SHT_PROGBITS && (sh_flags & SHF_ALLOC == 0 || !lld && sh_flags & SHF_TLS == 0)
+}
+
 /// Each discarded member that `wanted` selects, mapped to the member of the
 /// group's surviving copy with the same name and size. Groups are the same
 /// group when their signatures are, the identity COMDAT election uses, and

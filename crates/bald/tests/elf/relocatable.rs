@@ -1248,3 +1248,68 @@ fn debug_hex_dump(image: &Path, section: &str) -> Vec<String> {
         .map(str::to_owned)
         .collect()
 }
+
+/// The binding (for linker-reserved names) and type (for script aliases)
+/// of each named symbol in a `-r` output.
+fn partial_symbols(t: &TestDir, extra: &[&str], names: &[&str]) -> Vec<String> {
+    let symbols = readelf_stdout(&["-sW"], &t.link_ok(&[&["-r"], extra].concat()));
+    names
+        .iter()
+        .map(|name| {
+            let line = symbols
+                .lines()
+                .find(|line| line.split_whitespace().last() == Some(name))
+                .unwrap_or_else(|| panic!("no {name}: {symbols}"));
+            let fields: Vec<_> = line.split_whitespace().collect();
+            format!("{name} {} {}", fields[3], fields[4])
+        })
+        .collect()
+}
+
+#[test]
+fn relocatable_output_keeps_weak_references_to_linker_defined_names() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: x86-64 ELF assembler unavailable");
+        return;
+    }
+    // A later final link defines these; a weak reference must stay weak
+    // there (as with ld -r and ld.lld -r), and a strong one strong.
+    let mut t = TestDir::new();
+    t.compile(
+        "refs.s",
+        ".weak _DYNAMIC\n.weak __ehdr_start\n.weak _end\n.globl _start\n\
+         _start: mov $_DYNAMIC,%rax\nmov $__ehdr_start,%rax\nmov $_end,%rax\n\
+         mov $etext,%rax\nret\n",
+        &[],
+    );
+    assert_eq!(
+        partial_symbols(&t, &[], &["_DYNAMIC", "__ehdr_start", "_end", "etext"]),
+        [
+            "_DYNAMIC NOTYPE WEAK",
+            "__ehdr_start NOTYPE WEAK",
+            "_end NOTYPE WEAK",
+            "etext NOTYPE GLOBAL"
+        ]
+    );
+}
+
+#[test]
+fn relocatable_script_aliases_keep_their_targets_type() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: x86-64 ELF assembler unavailable");
+        return;
+    }
+    // `alias = f;` in a -r script is a function, as ld -r and ld.lld -r say.
+    let mut t = TestDir::new();
+    t.compile(
+        "f.s",
+        ".text\n.globl f\n.type f,@function\nf: ret\n.size f,1\n",
+        &[],
+    );
+    let script = t.path("alias.ld");
+    std::fs::write(&script, "f_alias = f;\n").unwrap();
+    assert_eq!(
+        partial_symbols(&t, &["-T", script.to_str().unwrap()], &["f", "f_alias"]),
+        ["f FUNC GLOBAL", "f_alias FUNC GLOBAL"]
+    );
+}

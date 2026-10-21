@@ -463,7 +463,7 @@ fn dedup_frags<'link, const SHARDS: usize, const OFFSETS: usize>(
                     Some(suffix) => output_name(storage.retain([b".debug_", suffix].concat())),
                     None => output_name(raw_name),
                 };
-                let align = shdr.sh_addralign.max(1);
+                let align = obj.section_geometry(index).1;
                 let local = match stats.iter().position(|n| same_name(n.name, oname)) {
                     Some(i) => i,
                     None => {

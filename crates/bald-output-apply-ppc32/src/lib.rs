@@ -28,6 +28,7 @@ use bald_elf_ppc32::{
 use bald_elf_types::{SHF_ALLOC, SHF_EXECINSTR, STT_TLS};
 use bald_input_types::{InputSymbolId, ObjectFile, SymbolId};
 use bald_layout_types::{GotEntry, GotTarget};
+use bald_output_apply_routing::tls;
 use bald_output_apply_types::{Job, RelocationLayout};
 use bald_output_apply_util::{read32_be, write16_be, write32_be};
 use bald_reloc_scan::symbol_name;
@@ -197,7 +198,11 @@ pub fn apply_section<'link>(
             // only, as mold's `apply_reloc_nonalloc` allows.
             match rtype {
                 R_PPC_ADDR32 | R_PPC_UADDR32 => write32_be(dst, off, (s + a) as u32),
-                R_PPC_DTPREL32 => write32_be(dst, off, (s + a - dtp) as u32),
+                // A discarded variable's tombstone, which lld biases.
+                R_PPC_DTPREL32 => {
+                    let dtp = tls::dtp_base(layout, symbol_flags[sym], dtp, DTP_OFFSET as i64);
+                    write32_be(dst, off, (s + a - dtp) as u32);
+                }
                 _ => return Err(err("is not allowed in a non-allocated section")),
             }
             continue;

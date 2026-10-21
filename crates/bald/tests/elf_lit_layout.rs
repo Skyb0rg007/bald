@@ -125,8 +125,28 @@ fn partial_script_groups_share_their_replayed_output_storage() {
     );
     let script = t.path("combine.lds");
     std::fs::write(&script, "SECTIONS { .text : { *(.text .text.*) } }").unwrap();
+    // lld merges the group members into the scripted `.text`; GNU ld (and
+    // bald in its default GNU mode) keeps each as its own grouped section.
+    let bald_lld = t.path("ld.lld");
+    std::os::unix::fs::symlink(bald_executable(), &bald_lld).unwrap();
+    let gnu = t.path("gnu.o");
+    link(
+        &bald_executable(),
+        &gnu,
+        &[&object, &object],
+        &["-r", "-T", script.to_str().unwrap()],
+    );
+    let sections = readelf_stdout(&["-SW"], &gnu);
+    for name in [".text.foo", ".text.bar"] {
+        assert!(
+            sections
+                .lines()
+                .any(|line| line.contains(name) && line.contains("AXG")),
+            "{sections}"
+        );
+    }
     let mut reference = None;
-    for linker in [reference_lld_path(Flavor::LdLld), bald_executable()] {
+    for linker in [reference_lld_path(Flavor::LdLld), bald_lld] {
         let image = t.path("partial.o");
         link(
             &linker,

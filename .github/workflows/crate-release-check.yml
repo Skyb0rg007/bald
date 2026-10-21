@@ -1,0 +1,35 @@
+name: Crate release check
+
+on:
+  workflow_dispatch:
+    inputs:
+      package:
+        description: Exact workspace library crate name
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  release-check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install uv
+        uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9 # v9.0.0
+        with:
+          enable-cache: false
+      - name: Install uv-managed Python
+        run: uv python install
+      - name: Native build prerequisites
+        run: sudo apt-get update && sudo apt-get install -y clang llvm llvm-dev lld
+      - name: Install SemVer checker
+        run: cargo install cargo-semver-checks --version 0.51.0 --locked
+      - name: Test the release gate
+        run: uv run --managed-python --script scripts/test-publish-crate.py
+      - name: Check the selected release and package
+        env:
+          PACKAGE: ${{ inputs.package }}
+        run: uv run --managed-python --script scripts/publish-crate.py "$PACKAGE"

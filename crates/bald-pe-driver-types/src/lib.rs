@@ -59,6 +59,8 @@ pub fn subsystem_id(name: &str) -> Option<u16> {
 pub struct LinkRequest<'view, 'arg> {
     pub stats: bool,
     pub retry_archive_selection: bool,
+    /// GNU-style PE options invoked through ld.lld retain LLD precedence.
+    pub ld_lld: bool,
     pub worker_route: Option<bald_pool_policy::PeRoute>,
     pub inputs: &'view [Input<'arg>],
     pub lib_dirs: &'view [std::path::PathBuf],

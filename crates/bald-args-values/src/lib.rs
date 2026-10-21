@@ -108,8 +108,11 @@ pub fn parse_build_id(style: &str) -> Result<Option<BuildId>> {
 
 pub fn handle_z(diagnostics: &Diagnostics, kw: &str, z: &mut ZOptions) -> Result<()> {
     match kw {
-        "execstack" => z.execstack = Some(true),
-        "noexecstack" => z.execstack = Some(false),
+        // The last of these and `-z nognustack` wins, as in ld.lld.
+        "execstack" | "noexecstack" => {
+            z.execstack = Some(kw == "execstack");
+            z.flags.nognustack = false;
+        }
         // Executable only when an input's .note.GNU-stack asks — bald's
         // default decision — but asked for, so not worth a warning. As in
         // mold, it outlasts a later `-z noexecstack` and yields to

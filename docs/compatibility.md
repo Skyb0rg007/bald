@@ -282,9 +282,11 @@ their own sections below.
   through a private temporary file and streamed into the path, never renamed
   over it; so is a path whose symbolic links pass through `/proc`
   (`/dev/stdout`, `/dev/fd/3`). An output that is a symbolic link to a
-  regular file replaces the file it names and keeps the link, as GNU ld
-  writes through it; links that loop are an error, as in GNU ld. Run as
-  ld.lld or lld-link, bald replaces the link with the output, as they do. The
+  regular file is replaced by the output and the file it names left alone,
+  as GNU ld, gold, ld.lld and lld-link replace it. A link to no file is
+  written through as GNU ld writes it, creating the file it names and
+  keeping the link; links that loop are an error, as in GNU ld. Run as
+  ld.lld or lld-link, bald replaces those links with the output too. The
   output keeps the name the command line gave it: a `--dependency-file`
   rule's target, a PE DLL's own name, and the relink cache's location.
 - An input named by path (on the command line, in a `-T` linker script, or
@@ -368,6 +370,10 @@ their own sections below.
   (glibc alias sets honored), R_X86_64_RELATIVE, `.dynsym`,
   `--hash-style=sysv|gnu|both` (`.gnu.hash` sized and ordered as lld does),
   DT_NEEDED, DT_FLAGS_1, `-rpath` (DT_RUNPATH), `-E`/`--export-dynamic`.
+  Run as GNU ld, an output with a dynamic section and no `-rpath` takes
+  `LD_RUN_PATH` as its DT_RUNPATH (DT_RPATH under `--disable-new-dtags`),
+  as written, as GNU ld does; ld.lld ignores it. An empty run path, from
+  either, is left out (GNU ld writes an empty entry).
   As in GNU ld, `--export-dynamic` does nothing in a non-PIE executable
   without shared libraries (every `-static` one), which has no `.dynsym`:
   it roots nothing for `--gc-sections` and keeps no LTO definition. A

@@ -634,6 +634,13 @@ fn machine_mismatch(
     )
 }
 
+/// The output's run path: the `-rpath`s joined, else (GNU ld)
+/// `LD_RUN_PATH`.
+pub fn output_rpath(args: &LinkArgs<'_, '_>) -> Option<String> {
+    join_rpath(&args.common.rpath, args.elf.linking.ld_lld)
+        .or_else(|| args.elf.dynamic.run_path.clone())
+}
+
 /// GNU ld deduplicates a colon-bounded sequence already in the joined
 /// path; LLD deduplicates identical option values before joining them.
 pub fn join_rpath(paths: &[String], lld: bool) -> Option<String> {

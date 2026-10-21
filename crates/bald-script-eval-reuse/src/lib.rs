@@ -110,6 +110,9 @@ impl Env for Trace<'_> {
     fn section_align(&self, name: &str) -> Option<u64> {
         self.read(18, Some(name), None, self.env.section_align(name))
     }
+    fn relro_enabled(&self) -> bool {
+        self.read(19, None, None, self.env.relro_enabled())
+    }
     fn note_relro_end(&self, raw: u64, rounded: u64) {
         self.env.note_relro_end(raw, rounded);
         self.effects.borrow_mut().push(Effect::Relro(raw, rounded));
@@ -145,6 +148,7 @@ fn matches(read: &Read, env: &dyn Env) -> Option<bool> {
         16 => serde_json::to_value(env.common_page_size()).ok()?,
         17 => serde_json::to_value(env.segment_start(read.name.as_deref()?)).ok()?,
         18 => serde_json::to_value(env.section_align(read.name.as_deref()?)).ok()?,
+        19 => serde_json::to_value(env.relro_enabled()).ok()?,
         _ => return None,
     };
     Some(value == read.value)

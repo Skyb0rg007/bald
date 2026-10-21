@@ -125,10 +125,15 @@ fn run(
     } else {
         // GNU ld searches these for the libraries a shared library needs,
         // so a cached link made under other values is no match.
+        // LD_RUN_PATH is also the output's run path when no -rpath is given.
         for name in ["LD_LIBRARY_PATH", "LD_RUN_PATH"] {
             let value = std::env::var_os(name).map(|value| value.into_encoded_bytes());
             let hash = &mut parsed.elf.dynamic.aux_hash;
-            *hash = hash.rotate_left(17) ^ value.map_or(0, |value| bald_args_values::fnv1a(&value));
+            *hash = hash.rotate_left(17) ^ value.as_deref().map_or(0, bald_args_values::fnv1a);
+            if name == "LD_RUN_PATH" {
+                parsed.elf.dynamic.run_path =
+                    value.map(|value| String::from_utf8_lossy(&value).into_owned());
+            }
         }
         // lld's dynamic relocation format, which GNU ld knows nothing of.
         if let Some(rela) = parsed.elf.linking.z_flags.dynamic_rela.take() {
@@ -160,8 +165,8 @@ fn run(
             1,
         ));
     }
-    // GNU ld writes through an output's symbolic link; ld.lld and lld-link
-    // replace the link.
+    // GNU ld writes through an output's symbolic link to no file (ld.lld and
+    // lld-link replace it); a link to a regular file all of them replace.
     let follow = !parsed.pe.lld_link && !parsed.elf.linking.ld_lld;
     let redirect = bald_special_output::redirect(&mut parsed.common.output, follow)
         .map_err(|error| CliFailure::categorized(ErrorKind::Environment, error, 1))?;

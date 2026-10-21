@@ -40,7 +40,8 @@ pub fn check_excluded_references(
         (dsos.iter().chain(&needed.libraries)).any(|other| other.defs.contains_key(name))
     };
     let excluded = |obj: &&FileRef| {
-        archive_member_is_excluded(obj.name, obj.origin.archive_name_len(), exclude_libs)
+        // ld.lld links returned above.
+        archive_member_is_excluded(obj.name, obj.origin.archive_name_len(), exclude_libs, false)
     };
     for dso in kept {
         for reference in &dso.refs {

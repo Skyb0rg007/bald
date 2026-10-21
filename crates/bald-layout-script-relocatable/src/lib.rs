@@ -73,7 +73,13 @@ pub fn assign_reusing(
             .iter()
             .any(|item| matches!(item, bald_layout_script_types::ScriptItem::Synthetic { .. }))
         {
-            bald_layout_bin_script::apply_backend_inputs(plan, &linker_made, outsecs, sc, true);
+            bald_layout_bin_script::apply_backend_inputs(
+                plan,
+                &linker_made,
+                outsecs,
+                sc,
+                (true, false),
+            );
         }
         if plan.name_derived_note()
             && bald_layout_script_types::restore_script_only_note_type(

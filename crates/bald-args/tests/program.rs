@@ -73,3 +73,46 @@ fn supplied_lld_names_preserve_dash_options_and_defaults() {
     };
     assert!(!args.pe.lld_link);
 }
+
+#[test]
+fn ld_lld_keeps_the_stack_non_executable_unless_asked() {
+    fn parse<'a>(program: &str, argv: &[&'a str]) -> bald_args_types::Args<'a> {
+        let parsed = parse_with_diagnostics_and_program(
+            &Diagnostics::default(),
+            argv.iter().copied(),
+            Some(OsStr::new(program)),
+        )
+        .unwrap();
+        let ControlFlow::Continue(args) = parsed else {
+            panic!("unexpected print request");
+        };
+        args
+    }
+    let execstack = |program: &str, argv: &[&str]| parse(program, argv).elf.layout.execstack;
+    assert_eq!(execstack("ld.lld", &["a.o"]), Some(false));
+    assert_eq!(execstack("ld.lld", &["-z", "execstack", "a.o"]), Some(true));
+    assert_eq!(
+        execstack("ld.lld", &["-z", "execstack-if-needed", "a.o"]),
+        Some(false)
+    );
+    // GNU ld follows the inputs' `.note.GNU-stack`.
+    assert_eq!(execstack("ld", &["a.o"]), None);
+    // LLD disables RWX warnings; executable-stack diagnostics remain enabled.
+    let lld = parse("ld.lld", &["a.o"]).elf.diagnostics;
+    assert!(lld.warn_execstack && !lld.warn_rwx_segments);
+    let gnu = parse("ld", &["a.o"]).elf.diagnostics;
+    assert!(gnu.warn_execstack && gnu.warn_rwx_segments);
+    // The last of -z execstack/noexecstack/nognustack wins in ld.lld; GNU ld
+    // ignores -z nognustack.
+    let nognustack =
+        |program: &str, argv: &[&str]| parse(program, argv).elf.linking.z_flags.nognustack;
+    assert!(!nognustack(
+        "ld.lld",
+        &["-z", "nognustack", "-z", "execstack", "a.o"]
+    ));
+    assert!(nognustack(
+        "ld.lld",
+        &["-z", "noexecstack", "-z", "nognustack", "a.o"]
+    ));
+    assert!(!nognustack("ld", &["-z", "nognustack", "a.o"]));
+}

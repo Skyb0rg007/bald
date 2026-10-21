@@ -332,3 +332,43 @@ fn relocation_field_past_its_section_is_rejected() {
         assert_rejected(&out, expected);
     }
 }
+
+/// An R_LARCH_ALIGN claiming more NOP padding than its section holds, or
+/// padding that overlaps the previous run's, is malformed: the planner
+/// deleted past the section's end (a debug-build overflow panic) or deleted
+/// real instructions.
+#[test]
+fn loongarch_alignment_padding_past_its_section_is_rejected() {
+    let dir = tempfile::tempdir().unwrap();
+    for (name, body) in [
+        ("past", "nop\n.reloc ., R_LARCH_ALIGN, 28\nnop\nret\n"),
+        (
+            "overlap",
+            ".reloc ., R_LARCH_ALIGN, 12\n.reloc .+4, R_LARCH_ALIGN, 4\n\
+             nop\nnop\nnop\nnop\nret\n",
+        ),
+    ] {
+        let source = dir.path().join(format!("{name}.s"));
+        std::fs::write(&source, format!(".globl _start\n.text\n_start:\n{body}")).unwrap();
+        let object = dir.path().join(format!("{name}.o"));
+        let Ok(assembled) = Command::new("clang")
+            .args(["--target=loongarch64-unknown-elf", "-c"])
+            .arg(&source)
+            .arg("-o")
+            .arg(&object)
+            .status()
+        else {
+            eprintln!("skipping: no clang");
+            return;
+        };
+        assert!(assembled.success());
+        let out = Command::new(env!("CARGO_BIN_EXE_bald"))
+            .args(["--no-fork", "-m", "elf64loongarch", "-e", "_start", "-o"])
+            .arg(dir.path().join("out"))
+            .arg(&object)
+            .env("BALD_CACHE", "0")
+            .output()
+            .unwrap();
+        assert_rejected(&out, "R_LARCH_ALIGN at");
+    }
+}

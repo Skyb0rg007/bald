@@ -134,9 +134,21 @@ pub struct InputState<'arg> {
     /// An option only ld.lld (of the ELF linkers' drivers) takes was given:
     /// a failed GNU-style link suggests running bald as ld.lld.
     pub lld_options: bool,
+    /// GNU ld's `-Y [P,]DIRS`: the last one's colon-separated directories,
+    /// searched after every `-L` one.
+    pub default_dirlist: Option<String>,
 }
 
 impl InputState<'_> {
+    /// Append `-Y`'s directories to the search path, after the `-L` ones.
+    pub fn finish_default_dirlist(&mut self) {
+        if let Some(list) = self.default_dirlist.take() {
+            let list = list.strip_prefix("P,").unwrap_or(&list);
+            let dirs = list.split(':').filter(|dir| !dir.is_empty());
+            self.lib_dirs.extend(dirs.map(PathBuf::from));
+        }
+    }
+
     /// Track a `--start-group`, `--end-group`, `--start-lib` or `--end-lib`
     /// as ld.lld 23's driver does, keeping the first error it reports.
     pub fn lld_bracket(&mut self, start: bool, lib: bool) {
@@ -245,6 +257,9 @@ pub struct CommonState {
     pub chroot: Option<PathBuf>,
     /// `-v`/`-V`: print the version, then link any inputs named.
     pub print_version: bool,
+    /// The program is ld.lld, whose options differ from GNU ld's here and
+    /// there (`-R FILE`, bare `--build-id`, repeated `--filter`).
+    pub lld: bool,
 }
 
 pub struct ElfLayoutState {
@@ -273,6 +288,8 @@ pub struct ElfLayoutState {
     pub hash_style: HashStyle,
     pub compress_debug: DebugCompress,
     pub section_start: Vec<(String, u64)>,
+    /// LLD short section options override generic --section-start requests.
+    pub section_start_short: [bool; 3],
     pub content: ContentOptions,
     pub control: bald_layout_control::LayoutControl,
 }
@@ -314,10 +331,31 @@ pub struct ElfLinkState {
 impl ElfLinkState {
     /// `--unresolved-symbols=MODE` also decides shared libraries' references,
     /// replacing an earlier `--(no-)allow-shlib-undefined`, as in GNU ld.
+    /// The later of it and `--no-undefined`/`-z defs` wins, as in both
+    /// GNU ld and ld.lld.
     pub fn set_unresolved(&mut self, mode: Unresolved) {
         self.unresolved = mode;
+        if matches!(
+            mode,
+            Unresolved::IgnoreAll | Unresolved::IgnoreInObjectFiles
+        ) {
+            self.z.no_undefined = false;
+        }
         self.allow_shlib_undefined = mode.ignores_shared_libs();
         self.report_shlib_undefined = !mode.ignores_shared_libs();
+    }
+
+    /// `--no-undefined`/`-z defs`: report undefined references from objects,
+    /// replacing that half of an earlier `--unresolved-symbols=MODE`.
+    pub fn set_no_undefined(&mut self) {
+        self.z.no_undefined = true;
+        if matches!(
+            self.unresolved,
+            Unresolved::IgnoreAll | Unresolved::IgnoreInObjectFiles
+        ) {
+            self.unresolved =
+                Unresolved::ReportAll.with_shlib_undefined(self.allow_shlib_undefined);
+        }
     }
 
     /// `--(no-)allow-shlib-undefined`, replacing the shared-library half of
@@ -352,6 +390,67 @@ pub enum DefsymKind {
     Absolute,
     Alias,
     Expression,
+}
+
+impl ParseState<'_> {
+    /// The defaults that differ when the program is ld.lld.
+    pub fn set_lld(&mut self, lld: bool) {
+        self.common.lld = lld;
+        self.elf_link.z.flags.symbols.start_stop_gc = lld;
+        // ld.lld 16 and later default to --no-undefined-version.
+        self.elf_dynamic.no_undefined_version = lld;
+        // ld.lld ignores the note for stack permissions; only -z execstack
+        // requests them. Its RWX warning is disabled by default.
+        self.elf_link.z.execstack = lld.then_some(false);
+        self.diagnostics.warn_execstack = true;
+        self.diagnostics.warn_rwx_segments = !lld;
+    }
+
+    /// What the options decide together once all are read. ld.lld ignores
+    /// -s and -S under -r (GNU ld strips there too).
+    pub fn finish_options(&mut self) {
+        self.input.finish_default_dirlist();
+        if self.common.relocatable {
+            self.diagnostics.gdb_index = false;
+            if self.common.lld {
+                (self.common.strip_all, self.common.strip_debug) = (false, false);
+            }
+        }
+    }
+}
+
+impl ElfLayoutState {
+    pub fn set_section_start(&mut self, request: (String, u64), short: bool, lld: bool) {
+        if lld
+            && let Some(index) = [".text", ".data", ".bss"]
+                .iter()
+                .position(|&s| s == request.0)
+        {
+            if !short && self.section_start_short[index] {
+                return;
+            }
+            self.section_start_short[index] |= short;
+        }
+        if let Some(existing) = self
+            .section_start
+            .iter_mut()
+            .find(|(name, _)| *name == request.0)
+        {
+            existing.1 = request.1;
+        } else {
+            self.section_start.push(request);
+        }
+    }
+}
+
+impl ElfDynamicState {
+    /// `--filter`/`-F`: GNU ld keeps the last name, ld.lld every one.
+    pub fn push_filter(&mut self, name: &str, lld: bool) {
+        if !lld {
+            self.filter.clear();
+        }
+        self.filter.push(name.to_string());
+    }
 }
 
 pub struct ElfDynamicState {
@@ -434,6 +533,26 @@ pub struct ScriptState {
     /// The `-T` scripts' `SEARCH_DIR`s, and whether one replaced the
     /// default script.
     pub search_dirs: (Vec<PathBuf>, bool),
+}
+
+impl ParseState<'_> {
+    /// The entry the scripts name, unless `-e` did. A replacing SECTIONS
+    /// script without `ENTRY` displaces GNU ld's default script's
+    /// `ENTRY(_start)`, and ld falls back to the target's `start` (then
+    /// `.text`, or no entry for a library); ld.lld keeps `_start`.
+    pub fn take_script_entry(&mut self) {
+        if self.common.entry_explicit {
+            return;
+        }
+        if let Some(entry) = self.script.script_entry.take() {
+            self.common.entry = entry;
+            self.common.entry_from_script = true;
+        } else if !self.common.lld
+            && (self.script.script_sections.as_ref()).is_some_and(|sc| sc.insert().is_none())
+        {
+            self.common.entry = String::from("start");
+        }
+    }
 }
 
 /// The text of the INSERT scripts read so far, and of the files they
@@ -523,6 +642,7 @@ impl Default for CommonState {
             relocatable: false,
             chroot: None,
             print_version: false,
+            lld: false,
         }
     }
 }
@@ -554,6 +674,7 @@ impl Default for ElfLayoutState {
             hash_style: HashStyle::Both,
             compress_debug: DebugCompress::None,
             section_start: Vec::new(),
+            section_start_short: [false; 3],
             content: ContentOptions::default(),
             control: Default::default(),
         }

@@ -665,6 +665,15 @@ pub const STANDARD_LINKER_SYMBOLS: [&[u8]; 7] = [
     b"_edata",
 ];
 
+/// Does the linker define `name` for an undefined reference? A replacing
+/// SECTIONS script (`standard_symbols` false) leaves the standard bounds
+/// and `__etext` to its own assignments, as GNU ld and lld do.
+pub fn defines_reserved(name: &[u8], rela: bool, standard_symbols: bool) -> bool {
+    is_linker_defined(name)
+        && !is_other_iplt_bound(name, rela)
+        && (standard_symbols || !(STANDARD_LINKER_SYMBOLS.contains(&name) || name == b"__etext"))
+}
+
 pub fn is_linker_defined(name: &[u8]) -> bool {
     matches!(
         name,
@@ -726,6 +735,51 @@ pub fn build_wrap_rename<'link>(
         rename.insert(real, orig);
     }
     rename
+}
+
+/// ld.lld's --wrap also sends a file's references through its own defined
+/// `foo` to `__wrap_foo` (GNU ld renames only undefined references, as
+/// phase 1 did), while `__real_foo` still names `foo`. Only a wrapper that
+/// something defines takes them over.
+pub fn redirect_wrapped_definitions(
+    files: &[bald_input_types::FileRef<'_>],
+    resolution: &mut Resolution<'_>,
+    wrap: &[String],
+) {
+    use rayon::prelude::{IntoParallelRefMutIterator, ParallelIterator};
+    let renames: FxHashMap<GlobalId, GlobalId> = (wrap.iter())
+        .filter_map(|name| {
+            let real = resolution.lookup_idx(name.as_bytes())?;
+            let wrapper = resolution.lookup_idx(format!("__wrap_{name}").as_bytes())?;
+            let defined = match resolution.globals[wrapper.index()].def {
+                Definition::WeakUndef | Definition::DeferredUndef => false,
+                Definition::Dynamic { source, .. } => source != DynamicSource::UNRESOLVED,
+                _ => true,
+            };
+            (defined && real != wrapper).then_some((real, wrapper))
+        })
+        .collect();
+    if renames.is_empty() {
+        return;
+    }
+    let mut slots: Vec<_> = (files.iter())
+        .zip(resolution.file_globals.iter_mut())
+        .map(|(file, slots)| {
+            (
+                &file.symbols[file.first_global.min(file.symbols.len())..],
+                &mut **slots,
+            )
+        })
+        .collect();
+    slots.par_iter_mut().for_each(|(symbols, slots)| {
+        for (symbol, slot) in symbols.iter().zip(slots.iter_mut()) {
+            if !symbol.is_undef()
+                && let Some(&wrapper) = renames.get(slot)
+            {
+                *slot = wrapper;
+            }
+        }
+    });
 }
 
 /// One global-symbol occurrence from phase 1: symbol index, final (post

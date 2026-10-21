@@ -21,6 +21,7 @@ fn request<'a>(
 ) -> LinkRequest<'a, 'a> {
     LinkRequest {
         stats: false,
+        ld_lld: false,
         worker_route: None,
         inputs: &[],
         lib_dirs: &[],

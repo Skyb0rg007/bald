@@ -109,6 +109,21 @@ The supported utility libraries are `bald-call-graph-sort`, `bald-msvc-demangle`
 their public option/error crates are also supported. Other Bald crates are
 implementation details: external use is unsupported and their APIs will break.
 
+Every first-party crate starts publishing at `1.0.0` and follows
+[Semantic Versioning](https://semver.org/), including internal crates. Breaking
+API changes require a major version bump, backward-compatible additions a minor
+bump, and backward-compatible bug fixes a patch bump. Internal status describes
+the support commitment; the same compatibility rules apply to its releases.
+Each crate owns its version in its `Cargo.toml` and advances independently.
+Version changes are assessed per crate against its externally visible API;
+only crates with a new release are bumped and published.
+
+Before publishing a library crate, run
+`uv run --script scripts/publish-crate.py CRATE`. This checks its API against the
+registry baseline with `cargo-semver-checks` and dry-runs Cargo publishing.
+The first `1.0.0` release establishes the baseline. See the
+[release commands](scripts/README.md#publishing-a-crate).
+
 `bald`, `bald-elf`, `bald-macho`, `bald-pe` and `bald-wasm` expose the same
 synchronous `link` API. Host controls come from `bald-link-api`; errors are
 `bald_error::Error`, with a stable `kind()` and a descriptive message.

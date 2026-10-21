@@ -233,9 +233,8 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
     let link_order_targets = ordering::apply_link_order(
         diagnostics,
         files,
-        relocatable,
         deletions,
-        &link_order_inputs,
+        (&link_order_inputs, &script_plans),
         &mut outsecs,
         &mut placements,
         incremental,
@@ -459,6 +458,7 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
         opts.cet,
         opts.x86,
         opts.aarch64,
+        opts.lld,
     )?;
     if opts.lld && opts.x86 {
         gnu_properties

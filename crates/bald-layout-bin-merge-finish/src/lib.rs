@@ -533,9 +533,9 @@ fn gc_merge_fragments<'link, const SHARDS: usize, const OFFSETS: usize>(
             if pd_view.representatives[si].index() != si || wholly_live_names[name.index()] {
                 return 1;
             }
-            files[section.file().index()].sections[section.section().index()]
-                .sh_addralign
-                .max(1)
+            files[section.file().index()]
+                .section_geometry(section.section().index())
+                .1
         })
         .collect();
     // Dedup let a stricter section share an owner only where the owner's

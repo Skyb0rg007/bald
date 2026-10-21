@@ -1,4 +1,5 @@
 use super::*;
+use bald_test_support_lld::{Flavor, reference_lld_path};
 
 fn nm(image: &Path) -> String {
     let out = Command::new("nm").arg(image).output().unwrap();
@@ -122,6 +123,48 @@ fn exclude_libs_hides_archive_symbols_from_exports() {
     let (so, out) = t.link(&["-shared", "--exclude-libs", "ALL"]);
     assert_success(&out);
     assert!(!dynsyms(&so).contains("helper"));
+}
+
+/// GNU ld also matches an archive's name without `.a`; ld.lld only the
+/// exact file name.
+#[test]
+fn exclude_libs_matches_the_stem_only_for_gnu_ld() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    let mut t = TestDir::new();
+    let flags = &["-ffreestanding", "-fpic"];
+    t.compile(
+        "api.c",
+        "extern int helper(void); int api(void) { return helper(); }",
+        flags,
+    );
+    let member = t.obj("helper.c", "int helper(void) { return 1; }", flags);
+    t.archive("libhelper.a", &[&member], "rcs");
+    let bald_lld = t.path("ld.lld");
+    std::os::unix::fs::symlink(bald_executable(), &bald_lld).unwrap();
+    let exports_helper = |linker: &Path, exclusion: &str| {
+        let so = t.path("out.so");
+        let out = Command::new(linker)
+            .args(["-shared", "-o"])
+            .arg(&so)
+            .arg(format!("--exclude-libs={exclusion}"))
+            .args(&t.objects)
+            .output()
+            .unwrap();
+        assert_success(&out);
+        readelf_stdout(&["--dyn-syms", "-W"], &so).contains("helper")
+    };
+    assert!(!exports_helper(&bald_executable(), "libhelper"));
+    for linker in [reference_lld_path(Flavor::LdLld), bald_lld] {
+        assert!(exports_helper(&linker, "libhelper"), "{}", linker.display());
+        assert!(
+            !exports_helper(&linker, "libhelper.a"),
+            "{}",
+            linker.display()
+        );
+    }
 }
 
 #[test]

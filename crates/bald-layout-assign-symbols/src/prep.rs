@@ -1,6 +1,6 @@
 use rustc_hash::FxHashMap;
 
-use bald_elf_types::{Arch, SHF_ALLOC, SHF_EXECINSTR, SHN_ABS};
+use bald_elf_types::{Arch, SHF_ALLOC, SHF_EXECINSTR, SHF_TLS, SHN_ABS};
 use bald_input_types::{GlobalId, SymbolValue};
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_types::{DynInfo, IPLT_ENTRY_SIZE, IpltSlotId, TlsInfo};
@@ -91,24 +91,34 @@ pub fn prepare_globals(request: GlobalPrepRequest<'_, '_>) -> GlobalPrep {
         script_gp,
         incremental_recording,
     } = request;
-    let image_end = vaddr;
-    let file_backed_end = outsecs
+    // The traditional end symbols mark positions in the section order, as
+    // GNU ld's default script and lld define them, not address maxima: a
+    // `-Ttext` below the base or an "awx" section in the data must not move
+    // them. A `.tbss` takes no room in the image.
+    let image: Vec<&OutputSection> = order
         .iter()
-        .filter(|s| !s.is_nobits() && s.flags & SHF_ALLOC != 0)
-        .map(|s| s.addr + s.size)
-        .max()
-        .unwrap_or(base);
+        .map(|section| &outsecs[section.index()])
+        .filter(|s| {
+            s.flags & SHF_ALLOC != 0 && s.size != 0 && !(s.flags & SHF_TLS != 0 && s.is_nobits())
+        })
+        .collect();
+    let end_of = |s: &&OutputSection| s.addr + s.size;
+    let image_end = image.last().map_or(vaddr, end_of);
+    // The last initialized section, ahead of the trailing NOBITS run.
+    let file_backed_end = image.iter().rfind(|s| !s.is_nobits()).map_or(base, end_of);
     let bss_start = by_name
         .get(b".bss".as_slice())
         .map(|section| outsecs[section.index()].addr)
         .unwrap_or(file_backed_end);
-    // End of the executable region, for the traditional etext/_etext/__etext.
-    let exec_end = outsecs
+    // End of the executable region, for the traditional etext/_etext/__etext:
+    // the last of the first run of code sections.
+    let is_exec = |s: &&OutputSection| s.flags & SHF_EXECINSTR != 0;
+    let exec_end = image
         .iter()
-        .filter(|s| s.flags & SHF_EXECINSTR != 0)
-        .map(|s| s.addr + s.size)
-        .max()
-        .unwrap_or(base);
+        .skip_while(|s| !is_exec(s))
+        .take_while(|s| is_exec(s))
+        .last()
+        .map_or(base, end_of);
     // riscv64's GP anchor, shared by the two places that need it: the value
     // of `__global_pointer$` itself, and the relaxation pass, which may only
     // turn an absolute access into a gp-relative one when the link really

@@ -3,7 +3,7 @@ name = "bald-itanium-demangle"
 license.workspace = true
 license-file.workspace = true
 description = "Itanium C++ ABI symbol demangling."
-version.workspace = true
+version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
