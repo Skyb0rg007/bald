@@ -663,6 +663,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-elf-incr-route"
+version = "1.0.0"
+dependencies = [
+ "bald-elf-types",
+]
+
+[[package]]
 name = "bald-elf-loongarch"
 version = "1.0.0"
 
@@ -936,11 +943,14 @@ dependencies = [
  "bald-code-rewrite",
  "bald-elf-code-fill",
  "bald-elf-drift",
+ "bald-elf-incr-route",
  "bald-elf-types",
  "bald-elf64-view",
  "bald-input-cache-fingerprint",
  "bald-input-fingerprint",
  "bald-input-name",
+ "bald-input-patch-compare",
+ "bald-input-patch-relocs",
  "bald-input-patch-spans",
  "bald-input-types",
 ]
@@ -1110,8 +1120,32 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-input-patch-compare"
+version = "1.0.0"
+dependencies = [
+ "bald-elf-types",
+ "bald-input-fingerprint",
+ "bald-input-patch-spans",
+]
+
+[[package]]
+name = "bald-input-patch-relocs"
+version = "1.0.0"
+dependencies = [
+ "bald-binary-read",
+ "bald-elf-incr-route",
+ "bald-elf-types",
+ "bald-input-cache-fingerprint",
+ "bald-input-fingerprint",
+ "bald-input-patch-spans",
+]
+
+[[package]]
 name = "bald-input-patch-spans"
 version = "1.0.0"
+dependencies = [
+ "bald-input-types",
+]
 
 [[package]]
 name = "bald-input-ppc64-opd"
@@ -1855,6 +1889,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-pe-guid"
+version = "1.0.0"
+dependencies = [
+ "bald-cache-codec",
+ "bald-coff-archive",
+]
+
+[[package]]
 name = "bald-pe-import"
 version = "1.0.0"
 dependencies = [
@@ -1910,6 +1952,7 @@ dependencies = [
  "bald-error",
  "bald-input-types",
  "bald-pe-auto-export",
+ "bald-pe-guid",
  "bald-pe-import",
  "bald-pe-names",
  "bald-pe-write-types",

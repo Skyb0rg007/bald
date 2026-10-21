@@ -5,7 +5,7 @@ license-file.workspace = true
 description = "An embeddable Mach-O linker."
 version = "1.0.0"
 edition.workspace = true
-rust-version = "1.0.0"
+rust-version.workspace = true
 
 [features]
 default = ["cli"]
