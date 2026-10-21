@@ -101,6 +101,7 @@ where
     T: ExtractionInput<'link>,
     R: Fn(&[u8]) -> Option<&'link [u8]> + Sync,
 {
+    let lld = lazy.order().is_lld();
     let mut seeds: Vec<_> = files
         .par_iter()
         .enumerate()
@@ -146,12 +147,11 @@ where
                 ExtractionView::Dso(dso) => {
                     seed.dso = true;
                     seed.as_needed = dso.as_needed;
-                    collect_dso_definitions(name_hash_keys, dso, file_index, lazy, &mut seed);
+                    collect_dso_definitions(name_hash_keys, dso, file_index, lazy, lld, &mut seed);
                     // GNU ld extracts archive members for what a shared
                     // library needs defined, as for an object's references.
-                    // A versioned need (`memset@GLIBC_2.2.5`) asks for another
-                    // library's definition, so neither GNU ld nor lld extracts
-                    // an archive's plain one for it.
+                    // A versioned need never extracts a plain definition.
+                    // LLD can extract the exact qualified name below.
                     let strong = dso.refs.iter().filter(|reference| {
                         matches!(reference.kind, DsoRefKind::Strong) && !reference.versioned
                     });
@@ -161,6 +161,25 @@ where
                                 .push(QueueEntry::reference_from(lazy, target, file_index));
                             if want_why {
                                 seed.names.push(name);
+                            }
+                        }
+                    }
+                    if lld {
+                        let mut qualified = Vec::new();
+                        for &(name, version) in &dso.strong_undefs {
+                            let Some(version) = version else {
+                                continue;
+                            };
+                            qualified.clear();
+                            qualified.extend_from_slice(name);
+                            qualified.push(b'@');
+                            qualified.extend_from_slice(version.name);
+                            if let Some(target) = lazy.entry_by_name(name_hash_keys, &qualified) {
+                                seed.queue
+                                    .push(QueueEntry::reference_from(lazy, target, file_index));
+                                if want_why {
+                                    seed.names.push(name);
+                                }
                             }
                         }
                     }
@@ -612,6 +631,7 @@ fn collect_dso_definitions<'link, 'table>(
     dso: &bald_dynamic::SharedObject<'link>,
     file_index: usize,
     lazy: &'table LazyTable,
+    lld: bool,
     seed: &mut FileSeed<'link, 'table>,
 ) {
     for name in dso.defs.keys() {
@@ -625,9 +645,9 @@ fn collect_dso_definitions<'link, 'table>(
         // references; a reference read before either binds to it where GNU
         // ld's scan reaches it first. A library call LTO code generation
         // adds is read after every input and binds to either, as in lld.
-        if !dso.as_needed && file_index < target.as_match().member.index() {
+        if (!dso.as_needed || lld) && file_index < target.as_match().member.index() {
             seed.definitions.push(DefinitionSeed::shared(target));
-        } else if !dso.as_needed {
+        } else if !dso.as_needed || lld {
             seed.shadows.push(target);
         } else {
             seed.codegen_shadows.push(target);

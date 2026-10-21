@@ -270,7 +270,7 @@ pub fn output_name<'link>(name: &'link [u8]) -> &'link [u8] {
         Some(b't') => {
             if section_prefix(name, b".text") {
                 Some(b".text")
-            } else if section_prefix(name, b".tbss") {
+            } else if section_prefix(name, b".tbss") || name == b".tcommon" {
                 Some(b".tbss")
             } else if section_prefix(name, b".tdata") {
                 Some(b".tdata")
@@ -288,6 +288,7 @@ pub fn output_name<'link>(name: &'link [u8]) -> &'link [u8] {
             }
         }
         Some(b'r') if section_prefix(name, b".rodata") => Some(b".rodata"),
+        Some(b's') if section_prefix(name, b".srodata") => Some(b".srodata"),
         Some(b'b') if section_prefix(name, b".bss") => Some(b".bss"),
         Some(b'i') if section_prefix(name, b".init_array") => Some(b".init_array"),
         Some(b'f') if section_prefix(name, b".fini_array") => Some(b".fini_array"),

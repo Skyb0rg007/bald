@@ -543,6 +543,21 @@ pub struct EhFrames {
     pub wide_hdr: bool,
 }
 
+impl EhFrames {
+    pub fn relocation_offset(
+        &self,
+        section: bald_input_types::InputSectionId,
+        offset: u64,
+    ) -> Option<u64> {
+        let end = self
+            .frags
+            .partition_point(|f| (f.section, u64::from(f.in_off)) <= (section, offset));
+        let f = self.frags.get(end.checked_sub(1)?)?;
+        (f.section == section && offset - u64::from(f.in_off) < u64::from(f.len))
+            .then(|| self.base + f.out_off + offset - u64::from(f.in_off))
+    }
+}
+
 /// Script input-spec identity to output-description identity.
 #[derive(Default)]
 pub struct ScriptBindings(Vec<usize>);

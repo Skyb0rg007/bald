@@ -251,6 +251,7 @@ pub enum GotUse {
     RelaxMovToLea,
     /// `call *sym@GOTPCREL(%rip)` → `addr32 call sym`
     RelaxCallToDirect,
+    RelaxJumpToDirect,
     /// Keep a real GOT slot.
     Slot,
 }
@@ -358,6 +359,7 @@ pub fn classify_gotpcrel(
             GotUse::RelaxMovToLea
         }
         R_X86_64_GOTPCRELX if indirect_call() => GotUse::RelaxCallToDirect,
+        R_X86_64_GOTPCRELX if sec[off - 2..off] == [0xff, 0x25] => GotUse::RelaxJumpToDirect,
         // Rust's current x86-64 codegen uses legacy GOTPCREL for -fno-plt
         // indirect calls and address loads, even when the final target binds
         // locally. The relocation's opcode is not an assembler promise as it

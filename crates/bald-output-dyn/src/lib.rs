@@ -1,5 +1,3 @@
-//! Dynamic-linking tables: .interp, .dynsym and hashes, PLT/.got.plt,
-//! .rela.dyn/.rela.plt, symbol versions, and .dynamic.
 use bald_output_dyn_tables::plt;
 mod relocs;
 use anyhow::Result;
@@ -24,7 +22,6 @@ pub struct DynamicLayout<'a, 'link> {
     pub merge: &'a [FragMap<'link>],
     pub got: &'a GotTable,
     pub got_addr: u64,
-    /// The IFUNC stubs' targets, and their resolvers in the same order.
     pub ifuncs: (&'a IpltTable, &'a [u64]),
     pub ifunc_sections: Option<IfuncSections>,
     pub abs64_sites: &'a [Vec<SectionRelocationId>],
@@ -37,13 +34,9 @@ pub struct DynamicLayout<'a, 'link> {
     pub android_relr_tags: bool,
     pub mark_plt: bool,
     pub dynamic: Option<&'a DynInfo>,
-    /// Relaxation's deletions.
     pub deletions: &'a Deletions,
-    /// `.relr.dyn`'s entries, as layout encoded them.
     pub relr: Option<&'a [u64]>,
 }
-/// Write the dynamic-linking tables and return the REL addends to store
-/// after the section contents are written.
 pub fn write_dynamic<'link>(
     cache: bald_input_cache_state::CacheRecorder<'link>,
     out: &mut [u8],
@@ -157,6 +150,19 @@ pub fn write_dynamic<'link>(
     relocs::write_iplt(out, relocation_layout, relocation_info)?;
     relocs::write_dynamic(out, files, resolution, relocation_layout, relocation_info)?;
     relocs::write_relr(out, relocation_layout, relocation_info, layout.relr)?;
+    let packed_size = if sections.android_reloc_count > 0 {
+        let section = &layout.outsecs[sections.rela_dyn_sec.unwrap().index()];
+        Some(bald_android_relocs::pack_into(
+            out,
+            section.offset,
+            section.size,
+            sections.android_reloc_count,
+            !layout.arch.is_32bit(),
+            layout.arch.uses_rela(),
+        )?)
+    } else {
+        None
+    };
     write_version_tables(
         out,
         VersionLayout {
@@ -216,6 +222,7 @@ pub fn write_dynamic<'link>(
                 init_symbol: sections.init_symbol,
                 fini_symbol: sections.fini_symbol,
             },
+            packed_size,
             dynstr_len: metadata.dynstr.len(),
             relacount: sections.relacount,
             verneed_count: metadata.verneeds.len(),
@@ -238,9 +245,6 @@ pub fn write_dynamic<'link>(
     Ok(addends)
 }
 
-/// Turn every table written above into a big-endian target's byte order.
-/// Each is whole by now, and nothing else in the link writes to them; the
-/// PLT's code was written in the target's order to begin with.
 fn swap_tables(
     out: &mut [u8],
     arch: Arch,
@@ -277,7 +281,9 @@ fn swap_tables(
         &|b| swap_words(b, class.word),
     );
     bytes(sections.rela_plt_sec, &|b| swap_records(b, relocation));
-    bytes(sections.rela_dyn_sec, &|b| swap_records(b, relocation));
+    if sections.android_reloc_count == 0 {
+        bytes(sections.rela_dyn_sec, &|b| swap_records(b, relocation));
+    }
     bytes(sections.relr_dyn_sec, &|b| swap_words(b, class.word));
     bytes(sections.gnu_version_sec, &|b| swap_words(b, 2));
     bytes(sections.gnu_version_r_sec, &|b| swap_verneed(b, false));

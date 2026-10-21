@@ -193,6 +193,7 @@ where
             pie_loader: pie_loader(opts),
             hash_style: opts.dynamic.hash_style,
             android_relr_tags: opts.dynamic.android_relr_tags,
+            android_packed_relocs: opts.dynamic.android_packed_relocs,
             mark_plt: opts.dynamic.mark_plt,
             arm_long_plt: opts.target.arm.long_plt,
             init: opts.dynamic.init,

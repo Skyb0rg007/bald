@@ -26,6 +26,7 @@ pub struct DsoSym<'link> {
     /// STV_PROTECTED: the library binds it locally, so a copy in an
     /// executable would split it in two.
     pub protected: bool,
+    pub readonly: bool,
     pub sym_type: u8,
     /// The defining section's index, for the alignment a copy keeps (see
     /// [`SharedObject::copy_alignment`]). Fits in the padding.
@@ -94,7 +95,7 @@ const _: [(); 24] = [(); std::mem::size_of::<DsoRef<'static>>()];
 pub struct SharedObject<'link> {
     pub has_variant_cc: bool,
     pub name: String,
-    pub soname: String,
+    pub soname: Vec<u8>,
     /// Plain and versioned names share one link-owned symbol record.
     pub defs: FxHashMap<&'link [u8], &'link DsoSym<'link>>,
     /// The undefined dynsym names this library needs someone to define: a
@@ -251,6 +252,25 @@ impl<'link> SharedObject<'link> {
         let sections: &'link [Shdr] = cast_slice(data, ehdr.e_shoff, shnum, "section headers")
             .with_context(|| format!("{name}: bad section headers"))?;
 
+        let phdrs: &[bald_elf_abi::Phdr] = if ehdr.e_phnum == 0 {
+            &[]
+        } else {
+            anyhow::ensure!(
+                ehdr.e_phentsize as usize == std::mem::size_of::<bald_elf_abi::Phdr>(),
+                "{name}: invalid program header entry size"
+            );
+            cast_slice(data, ehdr.e_phoff, ehdr.e_phnum as usize, "program headers")?
+        };
+        let readonly = |sym: &Sym| {
+            sections
+                .get(sym.st_shndx as usize)
+                .is_some_and(|s| s.sh_flags & bald_elf_types::SHF_WRITE == 0)
+                || phdrs.iter().any(|p| {
+                    p.p_type == bald_elf_types::PT_GNU_RELRO
+                        && sym.st_value >= p.p_vaddr
+                        && sym.st_value - p.p_vaddr < p.p_memsz
+                })
+        };
         let mut defs: FxHashMap<&'link [u8], &'link DsoSym<'link>> = FxHashMap::default();
         let mut strong_undefs: Vec<(&'link [u8], Option<NeededVersion<'link>>)> = Vec::new();
         // The versions references ask for, read once one does.
@@ -259,7 +279,7 @@ impl<'link> SharedObject<'link> {
         let mut audit = Vec::new();
         let (mut runpath, mut rpath): (Vec<&'link [u8]>, Vec<&'link [u8]>) = Default::default();
         let mut refs: Vec<DsoRef<'link>> = Vec::new();
-        let mut soname: Option<String> = None;
+        let mut soname: Option<Vec<u8>> = None;
 
         // Locate the version sections first so dynsym parsing can attach the
         // version name to each definition.
@@ -329,18 +349,18 @@ impl<'link> SharedObject<'link> {
                             continue;
                         }
                         if sym.is_undef() {
+                            let index = versym
+                                .and_then(|v| v.get(i).copied())
+                                .map_or(0, |raw| raw & !VERSYM_HIDDEN);
+                            let version = (index > VER_NDX_GLOBAL)
+                                .then(|| {
+                                    verneed_names
+                                        .get_or_insert_with(|| parse_verneed(data, sections))
+                                        .get(&index)
+                                        .copied()
+                                })
+                                .flatten();
                             if sym.binding() != STB_WEAK {
-                                let index = versym
-                                    .and_then(|versions| versions.get(i).copied())
-                                    .map_or(0, |raw| raw & !VERSYM_HIDDEN);
-                                let version = (index > VER_NDX_GLOBAL)
-                                    .then(|| {
-                                        verneed_names
-                                            .get_or_insert_with(|| parse_verneed(data, sections))
-                                            .get(&index)
-                                            .copied()
-                                    })
-                                    .flatten();
                                 strong_undefs.push((nm, version));
                             }
                             refs.push(DsoRef {
@@ -381,6 +401,7 @@ impl<'link> SharedObject<'link> {
                             variant_cc: sym.st_other & 0x80 != 0,
                             weak: sym.binding() == STB_WEAK,
                             protected: sym.st_other & 3 == 3,
+                            readonly: readonly(sym),
                             sym_type: sym.sym_type(),
                             shndx: sym.st_shndx,
                             size: sym.st_size,
@@ -460,11 +481,7 @@ impl<'link> SharedObject<'link> {
                                         "{name}: DT_SONAME string offset {string_offset} is outside .dynstr"
                                     )
                                 })?;
-                                soname = Some(
-                                    std::str::from_utf8(value)
-                                        .with_context(|| format!("{name}: DT_SONAME is not UTF-8"))?
-                                        .to_owned(),
-                                );
+                                soname = Some(value.to_vec());
                             }
                             bald_elf_types::DT_AUDIT => {
                                 audit.push(c_str(strtab, d.d_val).with_context(|| {
@@ -520,7 +537,7 @@ impl<'link> SharedObject<'link> {
         // dependency identity. Direct files retain their exact path; a -l
         // search retains the requested library filename rather than the
         // filesystem path found through -L.
-        let soname = soname.unwrap_or_else(|| fallback_soname.to_string());
+        let soname = soname.unwrap_or_else(|| fallback_soname.as_bytes().to_vec());
         if runpath.is_empty() {
             runpath = rpath;
         }

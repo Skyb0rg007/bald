@@ -127,6 +127,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-android-relocs"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bald-layout-merge-types",
+]
+
+[[package]]
 name = "bald-ar"
 version = "0.1.0"
 dependencies = [
@@ -206,6 +214,7 @@ name = "bald-args-diagnostics"
 version = "0.1.0"
 dependencies = [
  "cpp_demangle",
+ "rustc-demangle",
 ]
 
 [[package]]
@@ -2882,6 +2891,7 @@ dependencies = [
  "bald-input-types",
  "bald-layout-merge-types",
  "bald-layout-placement",
+ "bald-layout-script-types",
  "bald-layout-types",
  "bald-rayon",
  "bald-reloc",
@@ -3410,6 +3420,7 @@ name = "bald-layout-dyn"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-android-relocs",
  "bald-args-elf",
  "bald-dynamic",
  "bald-elf-abi",
@@ -6083,6 +6094,7 @@ name = "bald-output"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-android-relocs",
  "bald-args-elf",
  "bald-arithmetic",
  "bald-cache-metadata-types",
@@ -6694,6 +6706,7 @@ name = "bald-output-dyn"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-android-relocs",
  "bald-elf-abi",
  "bald-elf-arch-dynamic",
  "bald-elf-byteorder",
@@ -6763,6 +6776,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-aarch64-encoding",
+ "bald-android-relocs",
  "bald-binary-write",
  "bald-elf-abi",
  "bald-elf-ppc32",
@@ -7288,6 +7302,7 @@ name = "bald-output-tail"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bald-android-relocs",
  "bald-elf-abi",
  "bald-elf-byteorder",
  "bald-elf-types",
@@ -12615,6 +12630,12 @@ dependencies = [
  "crossbeam-deque",
  "crossbeam-utils",
 ]
+
+[[package]]
+name = "rustc-demangle"
+version = "0.1.28"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b74b56ffa8bb2830709a538c2cbcae9aa062db0d2a42563bfb09bdaae44020eb"
 
 [[package]]
 name = "rustc-hash"

@@ -1,6 +1,3 @@
-//! Layout phase 2: dynamic symbol selection, relocation demand, and synthetic
-//! section sizing.
-
 mod sections;
 
 use bald_layout_dyn_inputs::{inputs, relocations};
@@ -28,8 +25,6 @@ use relocations::{
 };
 use sections::{DynamicSectionPlan, configure_dynamic_sections};
 
-/// Dynamic-layout policy grouped by the downstream subsystem that consumes
-/// each part. The root linker options never cross this crate boundary.
 #[derive(Clone, Copy)]
 pub struct DynamicOptions<'a> {
     pub scan: ScanOptions<'a>,
@@ -47,14 +42,11 @@ pub struct DynamicOutputOptions<'a> {
     pub shared: bool,
     pub pie: bool,
     pub interp: &'a str,
-    /// A PIE whose interpreter the command line named: it gets PT_INTERP,
-    /// and the loader binds its undefined weak symbols, even without shared
-    /// libraries, as in GNU ld and lld. Otherwise such a PIE is static.
     pub pie_loader: bool,
     pub hash_style: bald_args_elf::HashStyle,
     pub android_relr_tags: bool,
+    pub android_packed_relocs: bool,
     pub mark_plt: bool,
-    /// ARM `--long-plt`.
     pub arm_long_plt: bool,
     pub init: Option<&'a str>,
     pub fini: Option<&'a str>,
@@ -63,21 +55,12 @@ pub struct DynamicOutputOptions<'a> {
     pub dt_flags_1: u64,
     pub gnu_flags_1: u64,
     pub dt_flags: u64,
-    /// `-z text` (the default): a dynamic relocation against a read-only
-    /// section fails the link instead of marking the output DT_TEXTREL.
     pub text: bool,
-    /// `-z rodynamic`: `.dynamic` is read-only and has no DT_DEBUG slot.
     pub rodynamic: bool,
-    /// Landing pads in the PLT: the merged output claims IBT or BTI, or
-    /// `-z ibtplt` asked for them.
     pub ibt_plt: bool,
-    /// `-z pac-plt`: AArch64 PLT entries authenticate their target.
     pub pac_plt: bool,
-    /// `-z retpolineplt`: x86 PLT and `.iplt` stubs branch through a
-    /// retpoline; it outranks `ibt_plt`, as in lld.
     pub retpoline_plt: bool,
     pub spare_dynamic_tags: u64,
-    /// `--section-start`/`-T` places a section by hand.
     pub placed_sections: bool,
 }
 

@@ -772,7 +772,7 @@ pub fn resolve_mid<'link>(
                             _ => "<internal>",
                         };
                         errors.push(format!(
-                            "duplicate symbol: {} defined in both {} and {}",
+                            "duplicate symbol: {}\n>>> defined in {}\n>>> defined in {}",
                             bald_args_diagnostics::symbol_name(name, demangle),
                             prev,
                             obj.name

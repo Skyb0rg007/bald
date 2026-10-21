@@ -99,6 +99,7 @@ pub struct ExtractionReports<'a> {
     pub map: bool,
     /// How many times `-t` was given.
     pub trace: u8,
+    pub lld: bool,
     /// `--warn-backrefs` is in force.
     pub backrefs: Option<&'a bald_args_diagnostics::Diagnostics>,
 }
@@ -180,7 +181,7 @@ pub fn write_extraction_reports<'a>(
     use std::io::Write as _;
     if reports.trace != 0 {
         let mut out = std::io::stdout().lock();
-        out.write_all(render_trace(reports.trace, live, units, name_of).as_bytes())?;
+        out.write_all(render_trace(reports.trace, reports.lld, live, units, name_of).as_bytes())?;
         out.flush()?;
     }
     if let Some(path) = reports.why_extract {
@@ -227,6 +228,7 @@ pub fn write_extraction_reports<'a>(
 /// extracted from it as `(archive)member`.
 fn render_trace<'a>(
     trace: u8,
+    lld: bool,
     live: &[bool],
     units: usize,
     name_of: &dyn Fn(input::FileId) -> &'a str,
@@ -246,8 +248,12 @@ fn render_trace<'a>(
                     out.push('\n');
                     archive_open = Some(archive);
                 }
-                if trace > 1 && is_live {
-                    out.push_str(&format!("({archive}){member}\n"));
+                if is_live {
+                    if lld {
+                        out.push_str(&format!("{archive}({member})\n"));
+                    } else if trace > 1 {
+                        out.push_str(&format!("({archive}){member}\n"));
+                    }
                 }
             }
             None => {

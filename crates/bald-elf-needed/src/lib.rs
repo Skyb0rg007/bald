@@ -197,7 +197,7 @@ fn search<'link>(
             // One a library on the line answers to (by soname, or by the
             // name it was given) is not looked for.
             None if (dsos.iter())
-                .any(|dso| dso.soname.as_bytes() == name || dso.name.as_bytes() == name) =>
+                .any(|dso| dso.soname.as_slice() == name || dso.name.as_bytes() == name) =>
             {
                 Found::Line
             }
@@ -387,7 +387,7 @@ impl<'link> Search<'_, 'link> {
         mut library: Box<SharedObject<'link>>,
         file: &str,
     ) -> Box<SharedObject<'link>> {
-        library.soname = file.rsplit('/').next().unwrap_or(file).to_string();
+        library.soname = file.rsplit('/').next().unwrap_or(file).as_bytes().to_vec();
         library
     }
 
@@ -412,7 +412,7 @@ impl<'link> Search<'_, 'link> {
             let prefix = &name[..at + 4];
             !name.contains(&b'/')
                 && self.line.iter().any(|dso| {
-                    let soname = dso.soname.as_bytes();
+                    let soname = dso.soname.as_slice();
                     let soname = soname.rsplit(|&byte| byte == b'/').next().unwrap_or(soname);
                     soname != name && soname.starts_with(prefix)
                 })

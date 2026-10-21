@@ -693,6 +693,7 @@ pub struct ZOptions {
     pub relro: bool,
     pub now: bool,
     pub pack_relative_relocs: bool,
+    pub android_packed_relocs: bool,
     /// `-z mark-plt`: x86-64 PLT tags and JUMP_SLOT addends for glibc's
     /// PLT rewriting.
     pub mark_plt: bool,
@@ -716,6 +717,7 @@ impl Default for ZOptions {
             relro: true,
             now: false,
             pack_relative_relocs: false,
+            android_packed_relocs: false,
             mark_plt: false,
             no_undefined: false,
             allow_multiple_def: false,

@@ -209,6 +209,9 @@ impl<'a> TopParser for Parser<'a> {
         let mut depth = 1usize;
         while depth > 0 {
             self.skip_ws();
+            if let Some(error) = self.st.lex_error.take() {
+                return Err(error);
+            }
             match self.src.get(self.pos) {
                 None => return Err("unterminated `{` in script".into()),
                 Some(b'{') => {

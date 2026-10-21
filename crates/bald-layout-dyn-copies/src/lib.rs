@@ -64,7 +64,7 @@ pub fn allocate(
     let mut by_source = FxHashMap::default();
     let mut slot_of_copy = Vec::with_capacity(copies.len());
     let mut slots: Vec<Slot> = Vec::new();
-    for (index, copy) in copies.iter().enumerate() {
+    for (index, copy) in copies.iter_mut().enumerate() {
         let global_index = copy.global;
         let metadata = dynamic_metadata(global_index, resolution, effective).ok_or_else(|| {
             bald_error::internal(format!(
@@ -87,6 +87,7 @@ pub fn allocate(
         let (source_value, alignment) = source.defs.get(global.name).map_or((0, 1), |symbol| {
             (symbol.value, source.copy_alignment(symbol))
         });
+        copy.readonly = source.defs.get(global.name).is_some_and(|s| s.readonly);
         let solitary = displaced.contains(&global_index).then_some(index);
         let slot = *by_source
             .entry((dso, source_value, solitary))
@@ -96,6 +97,7 @@ pub fn allocate(
                     largest: Largest::Copy(index),
                     size: metadata.size,
                     alignment,
+                    readonly: copy.readonly,
                 });
                 slots.len() - 1
             });
@@ -117,10 +119,16 @@ pub fn allocate(
             }
         }
     }
-    let bss = outsecs.get_sec(b".bss", SHF_ALLOC | SHF_WRITE, SHT_NOBITS);
-    let section = &mut outsecs.secs[bss.index()];
+
     let mut addresses = Vec::with_capacity(slots.len());
     for slot in &slots {
+        let (name, ty): (&[u8], u32) = if slot.readonly {
+            (b".data.rel.ro", bald_elf_types::SHT_PROGBITS)
+        } else {
+            (b".bss", SHT_NOBITS)
+        };
+        let id = outsecs.get_sec(name, SHF_ALLOC | SHF_WRITE, ty);
+        let section = &mut outsecs.secs[id.index()];
         section.align = section.align.max(slot.alignment);
         section.size = align_up(section.size, slot.alignment);
         addresses.push(section.size);
@@ -145,6 +153,7 @@ struct Slot {
     largest: Largest,
     size: u64,
     alignment: u64,
+    readonly: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]

@@ -8,6 +8,7 @@ edition.workspace = true
 
 [dependencies]
 cpp_demangle.workspace = true
+rustc-demangle = "0.1.27"
 
 [lints]
 workspace = true

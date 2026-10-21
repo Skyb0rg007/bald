@@ -141,7 +141,7 @@ pub fn check_shlib_undefined<'link>(
         .file_name()
         .map(|name| name.as_encoded_bytes());
     let interpreter = (dsos.iter())
-        .filter(|dso| interpreter_soname == Some(dso.soname.as_bytes()))
+        .filter(|dso| interpreter_soname == Some(dso.soname.as_slice()))
         .filter(|dso| !kept.iter().any(|kept| std::ptr::eq(*kept, *dso)));
     // LLD takes a definition from any library on the line, checked or not.
     let providers: Vec<_> = if lld {
@@ -215,7 +215,7 @@ pub fn check_shlib_undefined<'link>(
                 // named as `.gnu.version_r` names it, and checks nothing
                 // else: the reference may bind to any `name` at run time.
                 Some(version)
-                    if lld && !dsos.iter().any(|d| d.soname.as_bytes() == version.file) => {}
+                    if lld && !dsos.iter().any(|d| d.soname.as_slice() == version.file) => {}
                 Some(version) => {
                     if let Some(key) = versioned(name, version.name) {
                         open.push((key.into(), &dso.name));

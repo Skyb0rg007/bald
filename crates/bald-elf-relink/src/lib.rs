@@ -112,6 +112,9 @@ fn prove(cache: input_cache::CacheRead<'_>, args: &LinkArgs<'_, '_>) -> FastVerd
     // Erratum sites depend on instruction bytes, so a code edit that keeps
     // the layout can still need new stubs (or leave stale ones).
     match verdict {
+        FastVerdict::Patch(_) if args.elf.layout.android_packed_relocs => {
+            FastVerdict::Full(FastRelinkMiss::PatchProofFailed)
+        }
         FastVerdict::Patch(_) if args.elf.diagnostics.debug_names => {
             FastVerdict::Full(FastRelinkMiss::PatchProofFailed)
         }

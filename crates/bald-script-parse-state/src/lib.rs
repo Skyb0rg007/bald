@@ -224,7 +224,7 @@ pub fn phdr_type(name: &str) -> Option<u32> {
 /// Characters a *pattern* word may contain: everything a filename or section
 /// glob needs, stopping only at the punctuation the grammar reserves.
 fn pattern_char(b: u8) -> bool {
-    !b.is_ascii_whitespace()
+    !(b.is_ascii_whitespace() || b == 0x0b)
         && !matches!(
             b,
             b'(' | b')' | b'{' | b'}' | b';' | b',' | b'=' | b':' | b'"'
@@ -301,11 +301,9 @@ pub struct Acc {
 impl<'a> Parser<'a> {
     #[inline]
     pub fn skip_ws(&mut self) {
-        if self
-            .src
-            .get(self.pos)
-            .is_some_and(|byte| !byte.is_ascii_whitespace() && !matches!(*byte, b'/' | b'#'))
-        {
+        if self.src.get(self.pos).is_some_and(|byte| {
+            !(byte.is_ascii_whitespace() || *byte == 0x0b) && !matches!(*byte, b'/' | b'#')
+        }) {
             return;
         }
         self.skip_ws_and_comments();
@@ -313,7 +311,9 @@ impl<'a> Parser<'a> {
 
     fn skip_ws_and_comments(&mut self) {
         loop {
-            while self.pos < self.src.len() && self.src[self.pos].is_ascii_whitespace() {
+            while self.pos < self.src.len()
+                && (self.src[self.pos].is_ascii_whitespace() || self.src[self.pos] == 0x0b)
+            {
                 self.pos += 1;
             }
             if self.src[self.pos..].starts_with(b"/*") {
@@ -324,7 +324,7 @@ impl<'a> Parser<'a> {
                             bald_error::Diagnostic::at(
                                 bald_error::ErrorKind::MalformedInput,
                                 self.pos,
-                                "unterminated comment in linker script",
+                                "unclosed comment (unterminated comment in linker script)",
                             )
                         });
                         self.pos = self.src.len();

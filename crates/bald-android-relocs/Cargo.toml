@@ -1,0 +1,14 @@
+[package]
+name = "bald-android-relocs"
+license.workspace = true
+license-file.workspace = true
+description.workspace = true
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+bald-layout-merge-types = { path = "../bald-layout-merge-types" }
+
+[lints]
+workspace = true

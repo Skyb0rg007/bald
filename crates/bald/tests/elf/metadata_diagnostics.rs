@@ -1537,7 +1537,10 @@ fn android_relr_tags_are_androids_numbers() {
         .lines()
         .find(|l| l.contains(".relr.dyn"))
         .unwrap_or_else(|| panic!("{sec}"));
-    assert!(line.contains("fffff00"), "{line}");
+    assert!(
+        line.contains("fffff00") || line.contains("ANDROID_RELR"),
+        "{line}"
+    );
     assert!(line.split_whitespace().any(|f| f == "08"), "{line}");
 }
 

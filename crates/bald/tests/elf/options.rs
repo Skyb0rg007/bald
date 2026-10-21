@@ -320,7 +320,7 @@ fn undefined_option_does_not_excuse_a_real_reference() {
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(!out.status.success(), "{stderr}");
     assert!(
-        stderr.contains("undefined symbol: s1 (referenced by"),
+        stderr.contains("undefined symbol: s1\n>>> referenced by"),
         "{stderr}"
     );
     // Alone, a -u name may stay undefined.

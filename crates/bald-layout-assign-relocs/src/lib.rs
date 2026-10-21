@@ -21,6 +21,10 @@ pub struct EmitRelocInputs<'a, 'link> {
     pub files: &'a [FileRef<'link>],
     pub resolution: &'a Resolution<'link>,
     pub deletions: &'a Deletions,
+    pub eh: (
+        Option<OutputSectionId>,
+        &'a bald_layout_script_types::EhFrames,
+    ),
     pub emit_reloc_secs: &'a [OutputRelocationPlan],
     pub emit_symtab: bool,
     pub outsecs: &'a [OutputSection],
@@ -55,6 +59,7 @@ pub fn build<'link>(inputs: EmitRelocInputs<'_, 'link>) -> Result<EmitRelocOutpu
         resolution,
         deletions,
         emit_reloc_secs,
+        eh,
         emit_symtab,
         outsecs,
         order,
@@ -154,7 +159,12 @@ pub fn build<'link>(inputs: EmitRelocInputs<'_, 'link>) -> Result<EmitRelocOutpu
         .zip(files.par_iter().enumerate())
         .try_for_each(|(buckets, (fi, obj))| -> Result<()> {
             for (shndx, p) in placements[fi].iter().enumerate() {
-                let Some(output_section) = p.out_sec.output_section() else {
+                let rebuilt = p.out_sec == bald_layout_placement::EH_FRAME_SEC;
+                let Some(output_section) =
+                    p.out_sec
+                        .output_section()
+                        .or(if rebuilt { eh.0 } else { None })
+                else {
                     continue;
                 };
                 let Some(&slot) = slot_of.get(&output_section) else {
@@ -178,9 +188,20 @@ pub fn build<'link>(inputs: EmitRelocInputs<'_, 'link>) -> Result<EmitRelocOutpu
                     if sec_dels.is_some_and(|sd| !sd.emits_record(rela.r_offset)) {
                         continue;
                     }
+                    let mapped = if rebuilt {
+                        let Some(mapped) = eh.1.relocation_offset(
+                            InputSectionId::from_usize_unchecked(fi, shndx),
+                            rela.r_offset,
+                        ) else {
+                            continue;
+                        };
+                        mapped
+                    } else {
+                        rela.r_offset
+                    };
                     let r_offset = match sec_dels {
                         Some(sd) => sd.remap(rela.r_offset),
-                        None => rela.r_offset,
+                        None => mapped,
                     };
                     let mut r_offset = legacy
                         .as_ref()
@@ -259,7 +280,9 @@ pub fn build<'link>(inputs: EmitRelocInputs<'_, 'link>) -> Result<EmitRelocOutpu
                                 ) {
                                     GotReach::PcRelative => {
                                         rtype = R_X86_64_PC32;
-                                        if kind == GotUse::RelaxCallToDirect && call_nop_suffix {
+                                        if kind == GotUse::RelaxJumpToDirect
+                                            || kind == GotUse::RelaxCallToDirect && call_nop_suffix
+                                        {
                                             r_offset -= 1;
                                         }
                                     }

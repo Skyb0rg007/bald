@@ -655,6 +655,9 @@ pub fn write_tail(
                 // rejects the whole file as "not recognized" if a SHT_RELR
                 // section has entsize 0, even though the kernel loads it fine.
                 SHT_RELR | SHT_ANDROID_RELR => (0, 0, word),
+                bald_android_relocs::SHT_REL | bald_android_relocs::SHT_RELA => {
+                    (dynsym_shndx, 0, 1)
+                }
                 SHT_HASH => (dynsym_shndx, 0, layout.arch.sysv_hash_word()),
                 SHT_GNU_HASH => (dynsym_shndx, 0, 0),
                 SHT_DYNAMIC => (dynstr_shndx, 0, word * 2),
@@ -666,7 +669,7 @@ pub fn write_tail(
                 // The arrays are tables of pointers, and ld says so:
                 // an entry size of one word is what a reader uses to walk one.
                 SHT_INIT_ARRAY | SHT_FINI_ARRAY | SHT_PREINIT_ARRAY => (0, 0, word),
-                _ => (0, 0, 0),
+                _ => (0, 0, osec.entsize),
             };
             // SHF_LINK_ORDER survives into the output, pointing at the
             // output section this one describes — the header a reader
