@@ -115,8 +115,9 @@ pub fn rechain(
                     .next()
                     .ok_or("a bind has no import request")? as usize;
                 let record = *bindings.get(index).ok_or("a bind has no import record")?;
-                let limit = if segment.arm64e { 1 << 16 } else { 1 << 24 };
-                if record >= limit {
+                // Both formats the full link writes (DYLD_CHAINED_PTR_64_OFFSET
+                // and ARM64E_USERLAND24) carry a 24-bit import ordinal.
+                if record >= 1 << 24 {
                     return Err("too many chained imports for the pointer format".into());
                 }
                 (
