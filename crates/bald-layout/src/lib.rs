@@ -676,6 +676,10 @@ fn relax_layout<'link>(
     if dels.is_empty() {
         return Ok(unrelaxed);
     }
+    if !dels.changes_size() {
+        unrelaxed.relocations.deletions = dels;
+        return Ok(unrelaxed);
+    }
     let prepared = match rebin {
         Some((first, rebin))
             if first

@@ -376,11 +376,21 @@ fn loongarch_allocated_word_overflow_is_diagnosed_but_debug_words_truncate() {
     };
     let obj = t.asm(
         "word.s",
-        ".globl _start\n_start: jr $ra\n.data\n.long target\n",
+        ".globl _start\n_start: jr $ra\n.data\n.globl p\np: .long target\n",
     );
     let output = t.link("ld", "bad", &["--defsym=target=0x100000007"], &[&obj]);
     assert!(!output.status.success());
     assert!(String::from_utf8_lossy(&output.stderr).contains("32-bit address field"));
+    // A signed 32-bit address/sentinel is representable too, as on RISC-V.
+    for (value, bits) in [
+        ("-1", u32::MAX),
+        ("-0x80000000", 0x80000000),
+        ("0xffffffff", u32::MAX),
+    ] {
+        let flag = format!("--defsym=target={value}");
+        let valid = t.ok("representable", &[&flag], &[&obj]);
+        assert_eq!(t.word(&valid, "p", 0), bits);
+    }
     let debug = t.asm(
         "debug.s",
         ".globl _start\n_start: jr $ra\n.section .debug_info\n.long target\n",
@@ -393,13 +403,27 @@ fn far_aarch64_pie_veneer_executes_beyond_four_gib() {
     let Some(t) = T::new("aarch64-linux-gnu") else {
         return;
     };
-    let obj=t.asm("far.s", ".globl _start\n_start: bl far\nmov x8,#93\nsvc #0\n.section .far,\"ax\"\n.globl far\nfar: mov x0,#42\nret\n");
-    let exe = t.ok(
-        "exe",
-        &["-pie", "--section-start=.far=0x400000000"],
-        &[&obj],
-    );
-    t.run("qemu-aarch64", &exe, 42);
+    for padding in ["", "nop\n"] {
+        let obj = t.asm("far.s", &format!(".globl _start\n_start: bl far\nmov x8,#93\nsvc #0\n{padding}.section .far,\"ax\"\n.globl far\nfar: mov x0,#42\nret\n"));
+        let exe = t.ok(
+            "exe",
+            &["-pie", "--section-start=.far=0x400000000"],
+            &[&obj],
+        );
+        let start = sym_addr(&exe, "_start");
+        let call = t.word(&exe, "_start", 0);
+        let stub = start.wrapping_add_signed(i64::from((call as i32) << 6 >> 4));
+        let load = u32::from_le_bytes(read_at_va(&exe, stub, 4).try_into().unwrap());
+        assert_eq!(load & 0xff00_001f, 0x5800_0010);
+        let literal = stub.wrapping_add_signed(i64::from((load as i32) << 8 >> 13) * 4);
+        assert_eq!(literal & 7, 0, "veneer literal must be naturally aligned");
+        let delta = u64::from_le_bytes(read_at_va(&exe, literal, 8).try_into().unwrap());
+        assert_eq!(
+            stub.wrapping_add(4).wrapping_add(delta),
+            sym_addr(&exe, "far")
+        );
+        t.run("qemu-aarch64", &exe, 42);
+    }
 }
 
 #[test]

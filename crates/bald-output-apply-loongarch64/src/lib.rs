@@ -471,7 +471,7 @@ pub fn apply_section<'link>(
             R_LARCH_32 => {
                 if !obj.elf32
                     && obj.sections[shndx].sh_flags & bald_elf_types::SHF_ALLOC != 0
-                    && sa > u32::MAX as u64
+                    && !(i64::from(i32::MIN)..=i64::from(u32::MAX)).contains(&(sa as i64))
                 {
                     return Err(err("overflows its 32-bit address field"));
                 }

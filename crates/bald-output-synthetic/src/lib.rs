@@ -70,7 +70,7 @@ impl VeneerLayout<'_> {
                 && !(-(1 << 20)..(1 << 20))
                     .contains(&((target & !0xfff).wrapping_sub(addr & !0xfff) as i64 >> 12)) =>
             {
-                24
+                24 + (addr & 4)
             }
             _ => 16,
         }
@@ -464,13 +464,19 @@ fn write_veneers(out: &mut [u8], layout: VeneerLayout<'_>) -> anyhow::Result<()>
         }
         let page = (target & !0xfff).wrapping_sub(addr & !0xfff) as i64 >> 12;
         if !(-(1 << 20)..(1 << 20)).contains(&page) {
-            write32(out, o, 0x5800_0090); // ldr x16, literal at +16
+            // Veneers need only instruction alignment. Align the literal
+            // independently for targets that enable strict data alignment.
+            let literal = 16 + (addr as usize & 4);
+            write32(out, o, 0x5800_0010 | ((literal as u32) << 3)); // ldr x16
             write32(out, o + 4, 0x1000_0011); // adr x17, .
             write32(out, o + 8, 0x8b10_0230); // add x16, x17, x16
             write32(out, o + 12, 0xd61f_0200); // br x16
+            if literal == 20 {
+                write32(out, o + 16, bald_aarch64_encoding::NOP);
+            }
             bald_elf_byteorder::write(
                 out,
-                o + 16,
+                o + literal,
                 8,
                 layout.arch.big_endian(),
                 target.wrapping_sub(addr + 4),

@@ -558,6 +558,12 @@ impl Deletions {
     pub fn is_empty(&self) -> bool {
         self.map.is_empty()
     }
+    /// Whether the plan removes bytes, rather than only rewriting registers.
+    pub fn changes_size(&self) -> bool {
+        self.map
+            .values()
+            .any(|sd| sd.cum.last().is_some_and(|&n| n != 0))
+    }
     /// Whether a deletion begins exactly at `off` — used to tell whether a
     /// call's `jalr` was removed (i.e. the call relaxed to `jal`).
     pub fn deleted_at(&self, section: InputSectionId, off: u64) -> bool {
@@ -579,6 +585,9 @@ impl Deletions {
         let Some(sd) = self.map.get(&section) else {
             return std::borrow::Cow::Borrowed(input);
         };
+        if sd.dels.is_empty() {
+            return std::borrow::Cow::Borrowed(input);
+        }
         let mut out = Vec::with_capacity(input.len());
         let mut pos = 0usize;
         for &(o, c) in &sd.dels {
@@ -611,6 +620,22 @@ pub struct Segment {
 #[cfg(test)]
 mod deletion_length_tests {
     use super::*;
+
+    #[test]
+    fn register_rewrites_do_not_change_layout() {
+        let id = InputSectionId::from_usize_unchecked(0, 1);
+        let mut deletions = Deletions::default();
+        assert!(!deletions.changes_size());
+        deletions.insert(id, SectionDels::with_rebase(vec![], vec![(0, 1)]));
+        assert!(!deletions.is_empty());
+        assert!(!deletions.changes_size());
+        assert!(matches!(
+            deletions.relaxed(id, &[0; 8]),
+            std::borrow::Cow::Borrowed(_)
+        ));
+        deletions.insert(id, SectionDels::new(vec![(4, 4)]));
+        assert!(deletions.changes_size());
+    }
 
     #[test]
     fn totals_match_materialized_lengths() {
