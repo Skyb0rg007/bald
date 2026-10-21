@@ -297,11 +297,9 @@ impl VersionScript {
         self.validate()
             .map_err(|error| bald_error::message(error.kind(), error.message()))
     }
-
     pub fn has_named_version(&self) -> bool {
         self.nodes.iter().any(|n| n.name.is_some())
     }
-
     /// [`Self::classify`] for global `index` of `globals` (`name` is its
     /// script name), reusing an answer remembered for the same table (address
     /// and length). Only `remember` calls create or fill the memo.
@@ -345,13 +343,11 @@ impl VersionScript {
         }
         version
     }
-
     /// The node whose `global:` list names `name` literally, not by a
     /// wildcard.
     pub fn exact_global_node(&self, name: &[u8]) -> Option<usize> {
         self.exact_global.get(name).copied()
     }
-
     /// Resolve a defined global's fate: `Some` if the symbol is exported,
     /// distinguishing the base version from a named script node; `None` if it
     /// is local/hidden.
@@ -367,7 +363,6 @@ impl VersionScript {
     pub fn classify(&self, name: &[u8]) -> Option<ExportVersion> {
         self.classify_with(name, false)
     }
-
     fn classify_with(&self, name: &[u8], accelerate: bool) -> Option<ExportVersion> {
         // Exact matches first, across all nodes, global beating local.
         if name.len() <= self.exact_global_max
@@ -410,7 +405,7 @@ impl VersionScript {
         // catch-alls match, global wins. The last non-star global match owns
         // the version.
         let mut global = None;
-        let mut local = false;
+        let mut local = None;
         let mut star_global = None;
         let mut star_local = false;
         let demangled = demangled.as_deref();
@@ -435,14 +430,21 @@ impl VersionScript {
                     star_global = Some(i);
                 }
                 let (specific, star) = filters[1].matches(locals, name, accelerate);
-                local |= specific;
+                if specific {
+                    local = Some(i);
+                }
                 star_local |= star;
             }
         }
-        if let Some(i) = global.or(star_global.filter(|_| !local)) {
+        // LLD applies specific wildcards in node order, with globals winning
+        // within a node. Bare stars retain their lower-priority fallback.
+        if self.lld && global.zip(local).is_some_and(|(g, l)| l > g) {
+            return None;
+        }
+        if let Some(i) = global.or(star_global.filter(|_| local.is_none())) {
             return Some(ExportVersion::Node(i));
         }
-        if local || star_local {
+        if local.is_some() || star_local {
             return None;
         }
         // Matched nothing: default is to export (ld keeps unmatched globals
@@ -452,12 +454,10 @@ impl VersionScript {
                 .map_or(ExportVersion::Base, ExportVersion::Node),
         )
     }
-
     /// The `--default-symver` node, if any: what unversioned exports take.
     pub fn default_node(&self) -> Option<usize> {
         self.default_node
     }
-
     /// `--default-symver`: add version `name` (the soname) ahead of the
     /// script's nodes, as GNU ld numbers it, for the globals no node matches
     /// instead of the base version. It has no patterns of its own.
@@ -474,7 +474,6 @@ impl VersionScript {
         self
     }
 }
-
 impl VersionScript {
     /// The fate of a `.symver` definition `base@version`, or `None` when no
     /// node is named `version` (an error in a shared library). GNU ld matches
@@ -501,7 +500,6 @@ impl VersionScript {
             !hits(&node.globals, &node.cpp_globals) && hits(&node.locals, &node.cpp_locals);
         Some((!hidden).then_some(ExportVersion::Node(index)))
     }
-
     /// The text `extern "C++"` patterns match: the demangled name, spelled as
     /// GNU ld's libiberty spells it (`vtable for A`, `std::string`), or the
     /// name itself when it does not demangle (GNU ld and lld both fall back,
@@ -511,7 +509,6 @@ impl VersionScript {
             bald_itanium_demangle::demangle(name).map_or_else(|| name.to_vec(), String::into_bytes)
         })
     }
-
     /// Every exact `global:` name with its node's version name, for
     /// `--no-undefined-version`, and whether a plain definition of the name
     /// takes this node's version (the first node listing it does). Glob
@@ -534,12 +531,10 @@ impl VersionScript {
             })
     }
 }
-
 enum ParseError {
     Malformed(String),
     Unsupported(String),
 }
-
 impl ParseError {
     fn kind(&self) -> bald_error::ErrorKind {
         match self {
@@ -547,28 +542,23 @@ impl ParseError {
             Self::Unsupported(_) => bald_error::ErrorKind::UnsupportedFeature,
         }
     }
-
     fn message(self) -> String {
         match self {
             Self::Malformed(message) | Self::Unsupported(message) => message,
         }
     }
 }
-
 impl From<String> for ParseError {
     fn from(message: String) -> Self {
         Self::Malformed(message)
     }
 }
-
 impl From<&str> for ParseError {
     fn from(message: &str) -> Self {
         Self::Malformed(message.to_owned())
     }
 }
-
 // --- tokenizer + recursive-descent parser -------------------------------
-
 #[derive(Debug, PartialEq)]
 enum Tok {
     LBrace,
@@ -580,7 +570,6 @@ enum Tok {
     /// literally rather than passing them to fnmatch.
     Literal(String),
 }
-
 fn tokenize(text: &str) -> Result<Vec<Tok>, ParseError> {
     let b = text.as_bytes();
     let mut toks = Vec::new();
@@ -672,13 +661,11 @@ fn tokenize(text: &str) -> Result<Vec<Tok>, ParseError> {
     }
     Ok(toks)
 }
-
 struct Parser<'a> {
     toks: &'a [Tok],
     pos: usize,
     dynamic_list: bool,
 }
-
 impl Parser<'_> {
     fn peek(&self) -> Option<&Tok> {
         self.toks.get(self.pos)
@@ -688,7 +675,6 @@ impl Parser<'_> {
         self.pos += 1;
         t
     }
-
     fn semicolon(&mut self) -> Result<(), ParseError> {
         if self.next() == Some(&Tok::Semi) {
             Ok(())
@@ -696,7 +682,6 @@ impl Parser<'_> {
             Err("expected ';' in version script".into())
         }
     }
-
     fn push_pattern(node: &mut VersionNode, global: bool, cpp: bool, pattern: Pattern) {
         match (global, cpp) {
             (true, false) => node.globals.push(pattern),
@@ -705,7 +690,6 @@ impl Parser<'_> {
             (false, true) => node.cpp_locals.push(pattern),
         }
     }
-
     fn extern_block(
         &mut self,
         node: &mut VersionNode,
@@ -753,7 +737,6 @@ impl Parser<'_> {
         self.semicolon()?;
         Ok(())
     }
-
     fn node(&mut self) -> Result<VersionNode, ParseError> {
         let mut node = VersionNode::default();
         if !self.dynamic_list
@@ -818,15 +801,12 @@ impl Parser<'_> {
         Ok(node)
     }
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
     fn node(index: usize) -> Option<ExportVersion> {
         Some(ExportVersion::Node(index))
     }
-
     #[test]
     fn global_memo_repeats_and_keys_on_the_table() {
         let vs = VersionScript::parse("V { global: a; local: *; };").unwrap();
@@ -838,7 +818,6 @@ mod tests {
         assert_eq!(vs.classify_global(&globals, 1, b"a", false), None);
         assert_eq!(vs.classify_global(&[0u8; 2], 1, b"a", false), node(0));
     }
-
     #[test]
     fn many_chained_nodes_validate_quickly() {
         // Each node names the one before it; the checks once scanned every
