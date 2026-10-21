@@ -1401,6 +1401,7 @@ dependencies = [
  "bald-elf-image-headers",
  "bald-elf-incr-cet-state",
  "bald-elf-incr-endbr-codec",
+ "bald-elf-incr-endbr-scalar",
  "bald-elf-incr-geometry",
  "bald-elf-incr-route",
  "bald-elf-types",
@@ -1425,6 +1426,21 @@ version = "0.1.0"
 dependencies = [
  "bald-cache-codec",
  "bald-elf-incr-cet-state",
+]
+
+[[package]]
+name = "bald-elf-incr-endbr-scalar"
+version = "0.1.0"
+dependencies = [
+ "bald-elf-abi",
+ "bald-elf-image-headers",
+ "bald-elf-incr-cet-state",
+ "bald-elf-incr-endbr-codec",
+ "bald-elf-types",
+ "bald-input-cache-fingerprint",
+ "bald-input-cache-patch",
+ "bald-input-types",
+ "bald-relink-state-map",
 ]
 
 [[package]]

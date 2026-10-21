@@ -109,6 +109,7 @@ pub fn prepare(
                 return None;
             }
             let mut tables = BTreeMap::new();
+            let mut survivors = BTreeMap::new();
             for header in view.sections() {
                 if header.section_type() == bald_elf_types::SHT_RELA {
                     let body = data.get(header.file_range(data.len())?)?;
@@ -158,10 +159,20 @@ pub fn prepare(
                         return None;
                     }
                     let prior = ri.ok().map(|at| member.references[at].clone());
-                    let repaired = crate::scalar::prepare(
+                    let repaired = bald_elf_incr_endbr_scalar::prepare(
                         member,
                         &old_blob,
-                        crate::scalar::Context {
+                        bald_elf_incr_endbr_scalar::Context {
+                            surviving: *survivors
+                                .entry(change.section)
+                                .or_insert_with(|| {
+                                    bald_elf_incr_endbr_scalar::coverage::survivors(table)
+                                })
+                                .as_ref()?
+                                .get(change.ordinal as usize)?,
+                            allocated: view.section(change.section as usize)?.flags()
+                                & bald_elf_types::SHF_ALLOC
+                                != 0,
                             file,
                             image,
                             tree,
@@ -178,11 +189,11 @@ pub fn prepare(
                     {
                         // A different jump destination can affect unchanged
                         // threaded callers. Its reverse graph is a separate proof.
-                        if repaired.write.is_some() {
+                        if repaired.writes.changed() {
                             return None;
                         }
-                        crate::scalar::threaded(prior.as_ref()?, old_row, tree)?;
-                        crate::scalar::threaded(&repaired.reference, row, tree)?;
+                        bald_elf_incr_endbr_scalar::threaded(prior.as_ref()?, old_row, tree)?;
+                        bald_elf_incr_endbr_scalar::threaded(&repaired.reference, row, tree)?;
                     }
                     if let Some(prior) = &prior
                         && !prior.direct
@@ -203,8 +214,8 @@ pub fn prepare(
                         }
                         Err(_) => {}
                     }
-                    if let Some(write) = repaired.write {
-                        scalar_writes.entry(fi).or_default().push(write);
+                    if repaired.writes.changed() {
+                        repaired.writes.append(scalar_writes.entry(fi).or_default());
                     }
                     consumed += 1;
                     continue;

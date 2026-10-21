@@ -1,10 +1,13 @@
 //! A scalar relocation consumes selected addresses, never input visibility.
+pub mod coverage;
+pub mod writes;
 use bald_elf_incr_cet_state::key;
 use bald_elf_incr_endbr_codec::{Member, Reference, Targets};
 use bald_input_cache_fingerprint::PatchBlobView;
 use bald_input_cache_patch::{FieldTarget, FieldWrite, PatchFile, PatchMode};
 use bald_input_types::SectionId;
 use bald_relink_state_map::Tree;
+use writes::Writes;
 
 fn word(row: &[u8], at: usize) -> Option<u64> {
     Some(u64::from_le_bytes(
@@ -39,9 +42,11 @@ fn target(sections: &[bald_elf_abi::Shdr], address: u64, tree: &Tree<'_>) -> Opt
 }
 pub struct Repair {
     pub reference: Reference,
-    pub write: Option<FieldWrite>,
+    pub writes: Writes,
 }
 pub struct Context<'a, 'tree> {
+    pub surviving: u8,
+    pub allocated: bool,
     pub file: &'a PatchFile,
     pub image: &'a [u8],
     pub tree: &'a Tree<'tree>,
@@ -56,6 +61,8 @@ pub fn prepare(
     rows: (&[u8], &[u8]),
 ) -> Option<Repair> {
     let Context {
+        surviving,
+        allocated,
         file,
         image,
         tree,
@@ -84,8 +91,16 @@ pub fn prepare(
     let index = |row: &[u8]| Some(u32::from_le_bytes(row.get(12..16)?.try_into().ok()?));
     let old_address = binding(member, index(old)?)?;
     let address = binding(member, index(new)?)?;
-    let old_targets = target(&headers.1, old_address, tree)?;
-    let targets = target(&headers.1, address, tree)?;
+    let old_targets = if allocated {
+        target(&headers.1, old_address, tree)?
+    } else {
+        Targets::from_slice(&[])?
+    };
+    let targets = if allocated {
+        target(&headers.1, address, tree)?
+    } else {
+        Targets::from_slice(&[])?
+    };
     match reference {
         Some(prior)
             if !prior.plain || prior.executable != executable || prior.targets != old_targets =>
@@ -129,17 +144,59 @@ pub fn prepare(
     }
     let at = usize::try_from(offset).ok()?;
     let field = image.get(at..at.checked_add(width)?)?;
-    let (value, changed) = if width == 4 {
-        let stored = i32::from_le_bytes(field.try_into().ok()?);
-        let value = i32::try_from(i128::from(stored).checked_add(delta)?).ok()?;
-        (u64::from(value as u32), value != stored)
+    let full_mask = ((1u16 << width) - 1) as u8;
+    if surviving & !full_mask != 0 {
+        return None;
+    }
+    let writes = if surviving == 0 {
+        Writes::Empty
+    } else if surviving != full_mask {
+        let place = headers.1.iter().find_map(|s| {
+            (offset >= s.sh_offset && offset - s.sh_offset < s.sh_size)
+                .then(|| s.sh_addr.checked_add(offset - s.sh_offset))
+                .flatten()
+        })?;
+        let value = |base: u64, addend: i64| -> Option<u64> {
+            if width == 8 {
+                Some(base.wrapping_add(addend as u64))
+            } else {
+                Some(u64::from(
+                    i32::try_from(i128::from(base) + i128::from(addend) - i128::from(place)).ok()?
+                        as u32,
+                ))
+            }
+        };
+        Writes::fragments(
+            offset,
+            surviving,
+            field,
+            value(old_address, addend(old)?)?.to_le_bytes(),
+            value(address, addend(new)?)?.to_le_bytes(),
+        )?
     } else {
-        let stored = u64::from_le_bytes(field.try_into().ok()?);
-        // ELF absolute 64-bit arithmetic is modulo 2^64, including signed
-        // addends. The unchanged field authenticates the old selected S+A.
-        let value = stored.wrapping_add(delta as u64);
-        (value, value != stored)
+        let (value, changed) = if width == 4 {
+            let stored = i32::from_le_bytes(field.try_into().ok()?);
+            let value = i32::try_from(i128::from(stored).checked_add(delta)?).ok()?;
+            (u64::from(value as u32), value != stored)
+        } else {
+            let stored = u64::from_le_bytes(field.try_into().ok()?);
+            // ELF absolute 64-bit arithmetic is modulo 2^64, including signed
+            // addends. The unchanged field authenticates the old selected S+A.
+            let value = stored.wrapping_add(delta as u64);
+            (value, value != stored)
+        };
+        if changed {
+            Writes::One(FieldWrite {
+                output_offset: offset,
+                value,
+                width: width as u8,
+                target: FieldTarget::Section,
+            })
+        } else {
+            Writes::Empty
+        }
     };
+
     Some(Repair {
         reference: Reference {
             section,
@@ -149,12 +206,7 @@ pub fn prepare(
             plain: true,
             executable,
         },
-        write: changed.then_some(FieldWrite {
-            output_offset: offset,
-            value,
-            width: width as u8,
-            target: FieldTarget::Section,
-        }),
+        writes,
     })
 }
 

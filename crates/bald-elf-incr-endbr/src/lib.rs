@@ -2,7 +2,6 @@
 use bald_elf_incr_endbr_codec as codec;
 pub mod references;
 use bald_elf_incr_geometry as geometry;
-mod scalar;
 mod source;
 mod transitions;
 use bald_code_rewrite::{Kind, LandingPads};
