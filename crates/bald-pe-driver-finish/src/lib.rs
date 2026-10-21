@@ -65,6 +65,7 @@ pub fn finish<'link>(
         retain_symbols,
         omagic,
         stats,
+        ld_lld,
         ..
     } = request;
     let LoadedInputs {
@@ -384,7 +385,7 @@ pub fn finish<'link>(
         base_file: pe_args.base_file.is_some(),
         // GNU ld's --exclude-all-symbols wins in either order; lld-link's does not.
         export_all_symbols: pe_args.export_all_symbols
-            && (pe_args.lld_link || !pe_args.exclude_all_symbols),
+            && (ld_lld || pe_args.lld_link || !pe_args.exclude_all_symbols),
         auto_export_all: dll
             && (!pe_args.lld_link || pe_args.lld_mingw)
             && !pe_args.exclude_all_symbols,

@@ -97,9 +97,9 @@ fn ld_lld_keeps_the_stack_non_executable_unless_asked() {
     );
     // GNU ld follows the inputs' `.note.GNU-stack`.
     assert_eq!(execstack("ld", &["a.o"]), None);
-    // ld.lld has no execstack or RWX-segment warnings.
+    // LLD disables RWX warnings; executable-stack diagnostics remain enabled.
     let lld = parse("ld.lld", &["a.o"]).elf.diagnostics;
-    assert!(!lld.warn_execstack && !lld.warn_rwx_segments);
+    assert!(lld.warn_execstack && !lld.warn_rwx_segments);
     let gnu = parse("ld", &["a.o"]).elf.diagnostics;
     assert!(gnu.warn_execstack && gnu.warn_rwx_segments);
     // The last of -z execstack/noexecstack/nognustack wins in ld.lld; GNU ld

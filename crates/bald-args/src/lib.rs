@@ -244,6 +244,10 @@ fn parse_options<'arg, I: Iterator<Item = &'arg str>>(
             },
         )?;
     }
+    anyhow::ensure!(
+        !(lld && state.common.shared && state.elf_layout.pie),
+        "-shared and -pie may not be used together"
+    );
     slash::finish(&mut state, pe_flags)?;
     Ok(ControlFlow::Continue(state))
 }
@@ -563,6 +567,7 @@ fn build_elf_args(
         hash_style,
         compress_debug,
         section_start,
+        section_start_short: _,
         content,
         mut control,
     } = layout;

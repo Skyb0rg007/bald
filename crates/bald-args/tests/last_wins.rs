@@ -124,10 +124,10 @@ fn gnu_keeps_only_the_last_filter() {
 }
 
 #[test]
-fn bare_build_id_is_fast_for_lld() {
+fn bare_build_id_is_sha1_for_both_drivers() {
     assert_eq!(
         lld(&["--build-id", "a.o"]).elf.layout.build_id,
-        Some(BuildId::Hash(8))
+        Some(BuildId::Hash(20))
     );
     assert_eq!(
         gnu(&["--build-id", "a.o"]).elf.layout.build_id,

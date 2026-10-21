@@ -124,21 +124,26 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         "-Bdynamic" | "-dy" | "-call_shared" => state.input.link_static = false,
         // Also undoes ld64's -no_pie. -pie, -no-pie and -shared each undo
         // the others: GNU ld takes the last, so `-shared -no-pie` links a
-        // position-dependent executable. In ld.lld -shared sticks and the
-        // last of -pie and -no-pie wins: -no-pie beside -shared is ignored
-        // and -shared with -pie is refused (see `finish_options`).
+        // position-dependent executable (lld refuses -shared -pie, and
+        // ignores -no-pie beside -shared).
         "-pie" | "--pic-executable" => {
             state.elf_layout.pie = true;
             state.macho.no_pie = false;
-            state.common.shared &= state.common.lld;
+            if !state.common.lld {
+                state.common.shared = false;
+            }
         }
         "-no-pie" | "--no-pie" | "-nopie" | "--nopie" => {
             state.elf_layout.pie = false;
-            state.common.shared &= state.common.lld;
+            if !state.common.lld {
+                state.common.shared = false;
+            }
         }
         "-shared" | "--shared" | "-Bshareable" | "--dll" => {
             state.common.shared = true;
-            state.elf_layout.pie &= state.common.lld;
+            if !state.common.lld {
+                state.elf_layout.pie = false;
+            }
             state.common.shared_seen = true;
         }
         // Not positional: ld64 loads every archive in full, wherever the

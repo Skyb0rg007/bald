@@ -288,6 +288,8 @@ pub struct ElfLayoutState {
     pub hash_style: HashStyle,
     pub compress_debug: DebugCompress,
     pub section_start: Vec<(String, u64)>,
+    /// LLD short section options override generic --section-start requests.
+    pub section_start_short: [bool; 3],
     pub content: ContentOptions,
     pub control: bald_layout_control::LayoutControl,
 }
@@ -397,10 +399,10 @@ impl ParseState<'_> {
         self.elf_link.z.flags.symbols.start_stop_gc = lld;
         // ld.lld 16 and later default to --no-undefined-version.
         self.elf_dynamic.no_undefined_version = lld;
-        // ld.lld ignores an executable `.note.GNU-stack` (only -z execstack
-        // asks) and has neither of GNU ld's execstack and RWX warnings.
+        // ld.lld ignores the note for stack permissions; only -z execstack
+        // requests them. Its RWX warning is disabled by default.
         self.elf_link.z.execstack = lld.then_some(false);
-        self.diagnostics.warn_execstack = !lld;
+        self.diagnostics.warn_execstack = true;
         self.diagnostics.warn_rwx_segments = !lld;
     }
 
@@ -423,11 +425,26 @@ impl ParseState<'_> {
 }
 
 impl ElfLayoutState {
-    /// `--section-start` and `-Ttext`/`-Tdata`/`-Tbss`: the last address
-    /// given for a section wins, as in GNU ld and ld.lld.
-    pub fn set_section_start(&mut self, (name, address): (String, u64)) {
-        self.section_start.retain(|(other, _)| *other != name);
-        self.section_start.push((name, address));
+    pub fn set_section_start(&mut self, request: (String, u64), short: bool, lld: bool) {
+        if lld
+            && let Some(index) = [".text", ".data", ".bss"]
+                .iter()
+                .position(|&s| s == request.0)
+        {
+            if !short && self.section_start_short[index] {
+                return;
+            }
+            self.section_start_short[index] |= short;
+        }
+        if let Some(existing) = self
+            .section_start
+            .iter_mut()
+            .find(|(name, _)| *name == request.0)
+        {
+            existing.1 = request.1;
+        } else {
+            self.section_start.push(request);
+        }
     }
 }
 
@@ -666,6 +683,7 @@ impl Default for ElfLayoutState {
             hash_style: HashStyle::Both,
             compress_debug: DebugCompress::None,
             section_start: Vec::new(),
+            section_start_short: [false; 3],
             content: ContentOptions::default(),
             control: Default::default(),
         }

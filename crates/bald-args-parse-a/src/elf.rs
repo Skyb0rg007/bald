@@ -130,16 +130,20 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
             state.elf_dynamic.bsymbolic = Bsymbolic::NonWeakFunctions
         }
         "--no-undefined" | "-no-undefined" => state.elf_link.set_no_undefined(),
-        s if s.starts_with("--section-start=") => state
-            .elf_layout
-            .set_section_start(parse_section_start(&s["--section-start=".len()..])?),
+        s if s.starts_with("--section-start=") => state.elf_layout.set_section_start(
+            parse_section_start(&s["--section-start=".len()..])?,
+            false,
+            state.common.lld,
+        ),
         // -Ttext/-Tdata/-Tbss name the same request for the three
         // sections a bare-metal link usually places by hand.
         s if s.starts_with("-Ttext=") || s.starts_with("-Tdata=") || s.starts_with("-Tbss=") => {
             let (which, addr) = s.split_once('=').unwrap();
-            state
-                .elf_layout
-                .set_section_start((format!(".{}", &which[2..]), parse_section_address(addr)?));
+            state.elf_layout.set_section_start(
+                (format!(".{}", &which[2..]), parse_section_address(addr)?),
+                true,
+                state.common.lld,
+            );
         }
         s if s.starts_with("--spare-dynamic-tags=") => {
             let value = &s["--spare-dynamic-tags=".len()..];
@@ -147,10 +151,8 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
                 .parse()
                 .map_err(|_| anyhow::anyhow!("cannot parse --spare-dynamic-tags={value}"))?;
         }
-        // GNU ld's default style is sha1; ld.lld's is fast (8 bytes).
-        "--build-id" => {
-            state.elf_layout.build_id = Some(BuildId::Hash(if state.common.lld { 8 } else { 20 }))
-        }
+        // Both GNU ld and the pinned LLD 23 reference default to SHA-1.
+        "--build-id" => state.elf_layout.build_id = Some(BuildId::Hash(20)),
         "--warn-unresolved-symbols" => state.elf_link.undef_action = UndefAction::Warn,
         "--error-unresolved-symbols" => state.elf_link.undef_action = UndefAction::Fail,
         // Keeping the output takes precedence over downgrading the

@@ -103,9 +103,7 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
             state.elf_layout.dynamic_linker = s[2..].to_string();
             state.elf_layout.dynamic_linker_given = true;
         }
-        // The format this link would write. bald takes the architecture
-        // from the objects, which are not open yet, so this is the
-        // default — the target it was built for — as ld's is.
+        // Before opening objects, report the native architecture's ELF format.
         "--print-output-format" => {
             return Ok(ParseAction::Print(PrintRequest::OutputFormat));
         }
@@ -186,7 +184,6 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         "-m" => emulation(&mut state, next("-m")?)?,
         s if s.starts_with("-m") && s.len() > 2 => emulation(&mut state, &s[2..])?,
         "-z" => z_option(diagnostics, next("-z")?, state.elf_link, state.common.lld)?,
-        // Glued -z form (`-znoexecstack`) some drivers emit.
         s if s.starts_with("-z") && s.len() > 2 => {
             z_option(diagnostics, &s[2..], state.elf_link, state.common.lld)?
         }
@@ -373,8 +370,7 @@ fn z_option(
     link: &mut ElfLinkState,
     lld: bool,
 ) -> Result<()> {
-    // GNU ld 2.42 ignores `-z nognustack` on its Linux targets; ld.lld does
-    // not know `-z execstack-if-needed`.
+    // GNU ld ignores -z nognustack; LLD ignores -z execstack-if-needed.
     if matches!(
         (value, lld),
         ("nognustack", false) | ("execstack-if-needed", true)
