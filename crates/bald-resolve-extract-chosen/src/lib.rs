@@ -47,6 +47,9 @@ pub struct Chosen<'link> {
     pub visits: Option<Vec<Visit>>,
     /// Draining in lld's order instead (run as ld.lld): depth first.
     pub lld_order: bool,
+    /// Initial roots still need referrers for LLD ordering. Recursive
+    /// references need causes only when the owner will report extraction.
+    pub lld_omit_member_causes: bool,
     /// Run as ld.lld, draining breadth first: the member each name more
     /// than one member provides was extracted for, and whether lld's order
     /// may have found another member defining it first (`note_lld_pick`).
@@ -126,7 +129,8 @@ impl FirstSweep {
             .find(|&member| order.archive_start(member) != archive)
             .unwrap_or(order.inputs());
         let within = |member: usize| (archive..end).contains(&member);
-        let first_in = |entry: EntryRef<'_>, target: usize| leads(entry, target) && within(target);
+        let first_in =
+            |entry: EntryRef<'_>, target: usize| leads(lazy, entry, target) && within(target);
         let mut first = vec![false; end - archive];
         // A seed not read after its provider finds its name undefined when
         // the visit starts, and no member before its provider defines it.
@@ -269,7 +273,7 @@ impl Chosen<'_> {
     /// then nothing is extracted for it: draining in lld's order decides
     /// where the name is defined already, or was extracted for before.
     #[inline]
-    pub fn note_lld_pick(&mut self, entry: &QueueEntry<'_>, member: usize) {
+    pub fn note_lld_pick(&mut self, lazy: &LazyTable, entry: &QueueEntry<'_>, member: usize) {
         let name = entry.entry;
         if !self.lld_watch || entry.upgrade_common {
             return;
@@ -283,7 +287,7 @@ impl Chosen<'_> {
             return;
         }
         let pick = *self.lld_picks.entry(name.key()).or_insert(member);
-        if pick != member || name.state_and_members().0 != NO_DEF {
+        if pick != member || name.definition_state(lazy) != NO_DEF {
             *self.lld_conflict.get_mut() = true;
         }
     }
@@ -563,9 +567,10 @@ impl Chosen<'_> {
     /// of the archive or earlier in its walk, and found the name defined
     /// (`note_redefined`).
     #[inline]
-    pub fn admits(&mut self, order: &ScanOrder, entry: &QueueEntry<'_>, member: usize) -> bool {
+    pub fn admits(&mut self, lazy: &LazyTable, entry: &QueueEntry<'_>, member: usize) -> bool {
+        let order = lazy.order();
         if entry.entry.dup()
-            && (entry.upgrade_common || entry.entry.state_and_members().0 != NO_DEF)
+            && (entry.upgrade_common || entry.entry.definition_state(lazy) != NO_DEF)
         {
             self.note_redefined(order, member);
         }
@@ -580,7 +585,7 @@ impl Chosen<'_> {
             (provider, _) if provider == member => true,
             // lld extracts both; GNU ld's scan may find the name defined.
             (provider, claim) => {
-                let both = claim == Claim::Lld && !Self::scan_pick(entry, member);
+                let both = claim == Claim::Lld && !Self::scan_pick(lazy, entry, member);
                 *self.contested.get_mut() |= !order.backward(provider, member);
                 if both {
                     *chosen = (member, Claim::Picked);
@@ -593,10 +598,10 @@ impl Chosen<'_> {
     /// Whether a plain reference's pick `member` is one only GNU ld's scan
     /// order makes: not the name's first provider, which lld takes.
     #[inline]
-    fn scan_pick(entry: &QueueEntry<'_>, member: usize) -> bool {
+    fn scan_pick(lazy: &LazyTable, entry: &QueueEntry<'_>, member: usize) -> bool {
         !entry.upgrade_common
             && entry.entry.multi()
-            && entry.entry.as_match().member.index() != member
+            && entry.entry.as_match(lazy).member.index() != member
     }
 
     /// Record `member`, just extracted for `entry`, as the provider of every
@@ -611,12 +616,13 @@ impl Chosen<'_> {
     /// chose, it extracts no other.
     pub fn claim_names(
         &mut self,
-        order: &ScanOrder,
+        lazy: &LazyTable,
         entry: &QueueEntry<'_>,
         member: usize,
         names: impl IntoIterator<Item = (usize, u8)>,
     ) {
-        let claim = if Self::scan_pick(entry, member) {
+        let order = lazy.order();
+        let claim = if Self::scan_pick(lazy, entry, member) {
             Claim::Scan
         } else {
             Claim::Lld
@@ -647,9 +653,10 @@ impl Chosen<'_> {
     /// The table keys of the names more than one archive provides that a
     /// member defines, as a common symbol too: GNU ld finds such a name
     /// defined, so only a common upgrade extracts another provider.
-    pub fn multi_names(
-        (symbols, metadata, resolved): MemberSymbols<'_, '_, '_>,
-    ) -> impl Iterator<Item = (usize, u8)> {
+    pub fn multi_names<'a, 'link: 'a, 'table: 'a>(
+        lazy: &'a LazyTable,
+        (symbols, metadata, resolved): MemberSymbols<'a, 'link, 'table>,
+    ) -> impl Iterator<Item = (usize, u8)> + 'a {
         symbols
             .iter()
             .zip(resolved)
@@ -665,7 +672,7 @@ impl Chosen<'_> {
                                 .get(index)
                                 .is_some_and(|m| m.flags & GsymMeta::GROUPED_DEFINITION != 0)
                         {
-                            1 + u8::from(entry.regular_state() == NO_DEF)
+                            1 + u8::from(entry.regular_state(lazy) == NO_DEF)
                         } else {
                             0
                         },
@@ -707,8 +714,8 @@ where
 /// Whether `member` is the first member of its archive to provide the name
 /// of `entry`, which no other archive does: the table keeps the first
 /// provider it met, in input order.
-fn leads(entry: EntryRef<'_>, member: usize) -> bool {
-    !entry.multi() && entry.as_match().member.index() == member
+fn leads(lazy: &LazyTable, entry: EntryRef<'_>, member: usize) -> bool {
+    !entry.multi() && entry.as_match(lazy).member.index() == member
 }
 
 /// The first member after `referrer` in its archive that provides the name

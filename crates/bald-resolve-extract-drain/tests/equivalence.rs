@@ -57,6 +57,15 @@ fn run(
     names: &[Vec<u8>],
     threshold: usize,
 ) -> (Vec<bool>, Vec<(usize, Option<usize>)>) {
+    run_mode(scenario, names, threshold, None)
+}
+
+fn run_mode(
+    scenario: &(Vec<Member>, Vec<(usize, bool)>),
+    names: &[Vec<u8>],
+    threshold: usize,
+    omit_lld_causes: Option<bool>,
+) -> (Vec<bool>, Vec<(usize, Option<usize>)>) {
     let context = NameHashContext::default();
     let keys = context.keys();
     let (members, seeds) = scenario;
@@ -104,7 +113,10 @@ fn run(
         .iter()
         .map(|meta| (meta.as_slice(), meta.len()))
         .collect();
-    let table: LazyTable = build_lazy_table(keys, &files, &lazy_metadata);
+    let mut table: LazyTable = build_lazy_table(keys, &files, &lazy_metadata);
+    if omit_lld_causes.is_some() {
+        table.choose_as_lld();
+    }
     let entry = |symbol: usize| {
         let meta = meta_of(symbol);
         table.entry(meta.h, meta.c, meta.len as usize)
@@ -118,7 +130,7 @@ fn run(
         .filter_map(|&(symbol, after_provider)| {
             entry(symbol).map(|entry| QueueEntry {
                 after_provider,
-                ..QueueEntry::new(entry, false)
+                ..QueueEntry::new(&table, entry, false)
             })
         })
         .collect();
@@ -139,6 +151,11 @@ fn run(
             resolved[index].as_slice(),
         ))
     };
+    let mut chosen = Chosen::default();
+    if let Some(omit) = omit_lld_causes {
+        chosen.lld_order = true;
+        chosen.lld_omit_member_causes = omit;
+    }
     drain_with_threshold(
         &member_symbols,
         &|_: &[u8]| None,
@@ -148,7 +165,7 @@ fn run(
             queue: &mut queue,
             causes: &mut causes,
             live: &mut live,
-            chosen: &mut Chosen::default(),
+            chosen: &mut chosen,
             own_pool: &std::cell::Cell::new(true),
             read_definitions: &[],
         },
@@ -178,5 +195,21 @@ fn speculative_drains_match_the_serial_drain() {
             "seed {seed} extracts too little to test"
         );
         assert_eq!(serial, speculative, "seed {seed}");
+    }
+}
+
+#[test]
+fn lld_cause_reporting_does_not_change_recursive_selection_or_order() {
+    for seed in 0..40 {
+        let names: Vec<Vec<u8>> = (0..400).map(|i| format!("name_{i}").into_bytes()).collect();
+        let scenario = scenario(seed, 300, names.len());
+        let with_causes = run_mode(&scenario, &names, usize::MAX, Some(false));
+        let without_causes = run_mode(&scenario, &names, usize::MAX, Some(true));
+        assert_eq!(with_causes.0, without_causes.0, "seed {seed}");
+        assert_eq!(
+            with_causes.1.iter().map(|v| v.0).collect::<Vec<_>>(),
+            without_causes.1.iter().map(|v| v.0).collect::<Vec<_>>(),
+            "seed {seed}"
+        );
     }
 }

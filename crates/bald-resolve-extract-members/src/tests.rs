@@ -87,8 +87,8 @@ fn on_demand_member_resolution_matches_eager_across_state_reset() {
     assert_eq!(first[3], keys_of(eager.member(1))[1]);
 
     for entry in eager.member(1).iter().flatten() {
-        raise_definition_state(entry.state(), REAL_DEF);
-        raise_definition_state(entry.shared_state(), REAL_DEF);
+        raise_definition_state(entry.state(&table), REAL_DEF);
+        raise_definition_state(entry.shared_state(&table), REAL_DEF);
     }
     // A lookup first performed while definitions are raised has the same
     // identity as a cached one. Neither may capture the mutable state.
@@ -103,8 +103,8 @@ fn on_demand_member_resolution_matches_eager_across_state_reset() {
     for resolved in [&eager, &on_demand, &while_defined] {
         assert_eq!(keys_of(resolved.member(0)), first);
         for entry in resolved.member(1).iter().flatten() {
-            assert_eq!(entry.regular_state(), NO_DEF);
-            assert_eq!(entry.state_and_members().0, NO_DEF);
+            assert_eq!(entry.regular_state(&table), NO_DEF);
+            assert_eq!(entry.state_and_members(&table).0, NO_DEF);
         }
     }
 }
@@ -262,6 +262,6 @@ fn fused_walk_settles_a_forward_wrapped_self_reference() {
     assert_eq!(queue.len(), 1);
     assert_eq!(queue[0].target(), 0);
     queue[0].after_provider = true;
-    assert!(queue[0].settled());
+    assert!(queue[0].settled(&lazy));
     assert_eq!(causes[0].0, names[1]);
 }

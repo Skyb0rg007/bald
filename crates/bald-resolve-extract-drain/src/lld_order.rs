@@ -76,7 +76,7 @@ where
             None => {
                 // Their order is not the queue's: fetch ahead.
                 if let Some(&(_, ahead)) = read.get(next_read + 16) {
-                    queue[ahead].entry.prefetch();
+                    queue[ahead].entry.prefetch(lazy);
                 }
                 let next = match (read.get(next_read), waiting.peek()) {
                     (Some(&first), Some(queued)) if queued < first => waiting.pop(),
@@ -104,8 +104,21 @@ where
         // A name defined since the reference was made needs nothing more.
         let entry = &mut queue[position];
         entry.after_provider |= !entry.upgrade_common;
+        // Only the initial root ordering reads referrers. References added
+        // below are processed relative to `now`; retain their causes only
+        // when the owner requests an extraction report.
+        let member_causes = !chosen.lld_omit_member_causes;
         let extracted = serial_step::<true, _, _, _>(
-            lazy, chosen, members, rename, true, queue, causes, live, position, on_extract,
+            lazy,
+            chosen,
+            members,
+            rename,
+            member_causes,
+            queue,
+            causes,
+            live,
+            position,
+            on_extract,
         )?;
         if extracted.is_none() {
             continue;

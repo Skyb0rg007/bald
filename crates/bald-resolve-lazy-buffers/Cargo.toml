@@ -1,0 +1,13 @@
+[package]
+name = "bald-resolve-lazy-buffers"
+license.workspace = true
+license-file.workspace = true
+description.workspace = true
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+rayon.workspace = true
+
+[lints]
+workspace = true

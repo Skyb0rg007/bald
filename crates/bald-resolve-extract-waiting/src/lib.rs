@@ -43,6 +43,7 @@ impl Waiting {
         }
     }
 
+    #[inline]
     pub fn push(&mut self, (input, position): (usize, usize)) {
         let (head, tail) = self.ends[input];
         let node = Node {
@@ -83,6 +84,7 @@ impl Waiting {
         self.len += 1;
     }
 
+    #[inline]
     pub fn peek(&mut self) -> Option<(usize, usize)> {
         if self.len == 0 {
             return None;
@@ -97,6 +99,7 @@ impl Waiting {
         Some((input, self.nodes[self.ends[input].0].position))
     }
 
+    #[inline]
     pub fn pop(&mut self) -> Option<(usize, usize)> {
         let result @ (input, _) = self.peek()?;
         let index = self.ends[input].0;
