@@ -359,7 +359,11 @@ pub fn order_keys(
 /// names, keeping them in script order. Everything else keeps the ordinary
 /// ranking — an INSERT script adds to the layout, it does not own it. Each
 /// INSERT moves its own commands, in turn, as GNU ld applies them.
-pub fn insert_order(sc: &Sections, outsecs: &[OutputSection], order: &mut Vec<OutputSectionId>) {
+pub fn insert_order(
+    sc: &Sections,
+    outsecs: &[OutputSection],
+    order: &mut Vec<OutputSectionId>,
+) -> anyhow::Result<()> {
     let names: Vec<&[u8]> = sc.names().collect();
     let trailing = sc.insert_trailing();
     let mut leading = Vec::new();
@@ -391,6 +395,15 @@ pub fn insert_order(sc: &Sections, outsecs: &[OutputSection], order: &mut Vec<Ou
             // rank put them rather than moving them somewhere arbitrary.
             continue;
         };
+        if outsecs[order[at].index()]
+            .script_index()
+            .is_some_and(|index| commands.contains(&index))
+        {
+            anyhow::bail!(
+                "cannot INSERT relative to the group's own section {}",
+                ins.section
+            );
+        }
         let mut moved: Vec<OutputSectionId> = Vec::new();
         for command in commands.filter(|&index| matches!(sc.commands[index], Command::Output(_))) {
             if let Some(p) = order
@@ -408,6 +421,7 @@ pub fn insert_order(sc: &Sections, outsecs: &[OutputSection], order: &mut Vec<Ou
             .unwrap_or(at);
         order.splice(at..at, moved);
     }
+    Ok(())
 }
 
 /// What a section of this name would hold, for the descriptions a script

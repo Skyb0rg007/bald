@@ -33,6 +33,8 @@ pub struct DiscoveryOptions {
     /// A GNU-style link or lld-link's MinGW mode (`-lldmingw`): COMDAT
     /// selection merges `SAME_SIZE` with `ANY`, as lld's MinGW mode does.
     pub mingw: bool,
+    /// LLD's MinGW output names end at the first dot after the leading one.
+    pub mingw_names: bool,
     /// `/FORCE:MULTIPLE` or GNU `--allow-multiple-definition`: COMDAT
     /// duplicates selection rejects keep the first copy.
     pub force_multiple: bool,
@@ -46,7 +48,10 @@ pub fn discover<'a>(
     selected: Option<&[Vec<bool>]>,
     folds: &FxHashMap<InputSectionRef, InputSectionRef>,
     DiscoveryOptions {
-        guard_cf, lld_link, ..
+        guard_cf,
+        lld_link,
+        mingw_names,
+        ..
     }: DiscoveryOptions,
 ) -> Discovered<'a> {
     // Classify contributions per object in parallel, then merge the handful of
@@ -67,10 +72,18 @@ pub fn discover<'a>(
                     pl[si].collected = !droppable && selected.is_some_and(|s| s[oi][si]);
                     continue;
                 }
-                let (cn, mut key) = gnu_placement(o.section_name_at(si), lld_link).unwrap_or((
-                    canonical(o.section_name_at(si)),
-                    bald_pe_section_order::name_key(o.section_name_at(si)),
-                ));
+                let name = o.section_name_at(si);
+                let (cn, mut key) = if mingw_names {
+                    let end = name
+                        .iter()
+                        .enumerate()
+                        .find_map(|(i, &c)| (c == b'$' || (c == b'.' && i != 0)).then_some(i))
+                        .unwrap_or(name.len());
+                    (&name[..end], bald_pe_section_order::name_key(name))
+                } else {
+                    gnu_placement(name, lld_link)
+                        .unwrap_or((canonical(name), bald_pe_section_order::name_key(name)))
+                };
                 // crtend's `.eh_frame` opens with the table's zero
                 // terminator: last, wherever its object falls among archive
                 // members (GNU ld keeps the command line's order).

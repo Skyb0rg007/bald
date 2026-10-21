@@ -190,6 +190,7 @@ pub fn run<'link>(
                     files,
                     dsos,
                     shared: resolve.shared,
+                    dynamic: resolve.synthetic.is_dynamic(),
                     relocatable: resolve.relocatable,
                     allocate_common: resolve.allocate_common,
                     defsyms: resolve.defsyms,

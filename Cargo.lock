@@ -3929,6 +3929,7 @@ dependencies = [
 name = "bald-layout-script-order"
 version = "1.0.0"
 dependencies = [
+ "anyhow",
  "bald-elf-abi",
  "bald-elf-types",
  "bald-layout-merge-types",
