@@ -1,0 +1,18 @@
+[package]
+name = "bald-resolve-queries"
+license.workspace = true
+license-file.workspace = true
+description.workspace = true
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bald-performance-policy = { path = "../bald-performance-policy" }
+bald-input-name = { path = "../bald-input-name" }
+bald-input-types = { path = "../bald-input-types" }
+bald-elf-types = { path = "../bald-elf-types" }
+bald-resolve-extract-types = { path = "../bald-resolve-extract-types" }
+rayon.workspace = true
+
+[lints]
+workspace = true

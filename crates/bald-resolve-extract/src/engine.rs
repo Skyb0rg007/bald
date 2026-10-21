@@ -16,7 +16,7 @@ use bald_resolve_extract_queue::{Cause, NO_DEF, QueueEntry, REAL_DEF, WEAK_DEF};
 use bald_resolve_extract_seeds::shadows::{DsoShadows, dso_shadows};
 use bald_resolve_extract_seeds::{FileSeed, collect_eager_seeds};
 use bald_resolve_extract_types::{ExtractionInput, ExtractionView, WhyExtract, WhyReferrer};
-use bald_resolve_lazy_table::{LazyTable, build_lazy_table};
+use bald_resolve_lazy_table::{LazyTable, build_lazy_table_query};
 use bald_resolve_types::{name_confirm, name_hash};
 
 struct Worklist<'link, 'table> {
@@ -68,7 +68,22 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
     let wrap_rename = bald_resolve_types::build_wrap_rename(storage, wrap);
     let rename = |name: &[u8]| wrap_rename.get(name).copied();
     let lazy_metadata = collect_lazy_metadata(files, pre);
-    let mut lazy = build_lazy_table(name_hash_keys, files, &lazy_metadata);
+    let mut lazy = build_lazy_table_query(
+        name_hash_keys,
+        files,
+        &lazy_metadata,
+        ld_lld.then_some({
+            || {
+                bald_resolve_queries::NameQueries::collect_if_worthwhile(
+                    name_hash_keys,
+                    files,
+                    undefined,
+                    &rename,
+                    lazy_metadata.iter().map(|(_, count)| count).sum(),
+                )
+            }
+        }),
+    );
     if ld_lld {
         lazy.choose_as_lld();
     }

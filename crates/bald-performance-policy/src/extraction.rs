@@ -94,6 +94,13 @@ impl ExtractionPolicy {
         }
     }
 
+    /// A complete query scan is worthwhile only for namespaces dominated by
+    /// archive definitions: otherwise eager symbols pay for mostly unused work.
+    #[inline]
+    pub fn prune_lazy_definitions(self, definitions: usize, scanned_symbols: usize) -> bool {
+        definitions >= scanned_symbols.div_ceil(2)
+    }
+
     #[inline]
     pub fn lazy_shards(self, definitions: usize, wide_shards: usize) -> usize {
         if definitions >= self.lazy_shard_min_definitions {
@@ -148,6 +155,9 @@ mod tests {
 
     #[test]
     fn extraction_routes_preserve_boundaries() {
+        assert!(PRODUCTION.prune_lazy_definitions(500, 1000));
+        assert!(!PRODUCTION.prune_lazy_definitions(499, 1000));
+        assert!(!PRODUCTION.prune_lazy_definitions(500, 1001));
         assert!(!PRODUCTION.parallel_dso_seeds(16_383, 16));
         assert!(!PRODUCTION.parallel_dso_seeds(16_384, 1));
         assert!(PRODUCTION.parallel_dso_seeds(16_384, 16));

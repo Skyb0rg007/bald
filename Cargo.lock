@@ -9795,6 +9795,7 @@ dependencies = [
  "bald-resolve-extract-seeds",
  "bald-resolve-extract-types",
  "bald-resolve-lazy-table",
+ "bald-resolve-queries",
  "bald-resolve-scan-order",
  "bald-resolve-types",
  "rustc-hash",
@@ -9903,6 +9904,7 @@ version = "0.1.0"
 dependencies = [
  "bald-dynamic",
  "bald-input-types",
+ "bald-parallel-write",
 ]
 
 [[package]]
@@ -9948,10 +9950,23 @@ dependencies = [
  "bald-rayon",
  "bald-resolve-extract-types",
  "bald-resolve-lazy-buffers",
+ "bald-resolve-queries",
  "bald-resolve-scan-order",
  "bald-resolve-types",
  "hashbrown 0.15.5",
  "rustc-hash",
+]
+
+[[package]]
+name = "bald-resolve-queries"
+version = "0.1.0"
+dependencies = [
+ "bald-performance-policy",
+ "bald-elf-types",
+ "bald-input-name",
+ "bald-input-types",
+ "bald-rayon",
+ "bald-resolve-extract-types",
 ]
 
 [[package]]
