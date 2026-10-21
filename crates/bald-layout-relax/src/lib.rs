@@ -16,25 +16,6 @@
 //! the register — which is why `Layout::synthetic.gp_addr` is an `Option` rather than
 //! an address.
 //!
-//! Both are decided per symbol across all of a file's code rather than per
-//! instruction pair. The compiler may put the access well after the `lui`
-//! that set its register up, even in another section, and may feed several
-//! accesses from one `lui`, so removing a high part is only safe if every
-//! low part for that symbol is being rewritten with it. The low parts that
-//! were rewritten, and the register each now reads from, are recorded in
-//! `SectionDels::rebase`; the relocation apply reads that decision back
-//! rather than trying to re-derive it from where the bytes ended up.
-//!
-//! The plan is taken once, as mold takes it: every section's deletions are
-//! decided on the unrelaxed layout, processing its relocations in offset
-//! order and tracking the bytes deleted so far so an ALIGN sees its
-//! post-deletion position, and the final layout only applies them. Deleting
-//! bytes can bring further targets into range; a single pass leaves those
-//! few alone. Its soundness argument — addresses only shrink, and a distance
-//! grows by less than the largest alignment between its two ends — is in
-//! bald-layout-relax-drift, and the relocation writer refuses any relaxed
-//! instruction whose target the final layout put out of reach.
-
 use anyhow::{Result, anyhow};
 use bald_reloc_records::Relocations;
 use rayon::prelude::*;
@@ -704,7 +685,19 @@ impl Section<'_, '_, '_> {
                     // it either, and the drift bound is from there.
                     let d = target as i64 - (base + off) as i64;
                     // `jal` reaches ±1 MB and needs an even target.
-                    if d & 1 == 0 && reaches(d, margin, -(1 << 20), 1 << 20) {
+                    let compressed_tail = obj.e_flags & 1 != 0
+                        && d & 1 == 0
+                        && reaches(d, margin, -2048, 2048)
+                        && obj
+                            .section_bytes(self.shndx)?
+                            .get(off as usize + 4..off as usize + 8)
+                            .is_some_and(|b| {
+                                u32::from_le_bytes(b.try_into().unwrap()) & 0xfff == 0x67
+                            });
+                    if compressed_tail {
+                        dels.push((off as u32 + 2, 6));
+                        deleted += 6;
+                    } else if d & 1 == 0 && reaches(d, margin, -(1 << 20), 1 << 20) {
                         dels.push((off as u32 + 4, 4)); // delete the jalr
                         deleted += 4;
                     }

@@ -66,6 +66,12 @@ impl VeneerLayout<'_> {
                 let to = bald_elf_ppc64::thunk_parts(target).0;
                 bald_output_plt_ppc64::v1::thunk_code(addr, to, 0).1 as u64
             }
+            _ if target & bald_veneer_pads::PAD_TAG == 0
+                && !(-(1 << 20)..(1 << 20))
+                    .contains(&((target & !0xfff).wrapping_sub(addr & !0xfff) as i64 >> 12)) =>
+            {
+                24 + (addr & 4)
+            }
             _ => 16,
         }
     }
@@ -456,7 +462,27 @@ fn write_veneers(out: &mut [u8], layout: VeneerLayout<'_>) -> anyhow::Result<()>
             }
             continue;
         }
-        let page = ((target as i64 & !0xfff) - (addr as i64 & !0xfff)) >> 12;
+        let page = (target & !0xfff).wrapping_sub(addr & !0xfff) as i64 >> 12;
+        if !(-(1 << 20)..(1 << 20)).contains(&page) {
+            // Veneers need only instruction alignment. Align the literal
+            // independently for targets that enable strict data alignment.
+            let literal = 16 + (addr as usize & 4);
+            write32(out, o, 0x5800_0010 | ((literal as u32) << 3)); // ldr x16
+            write32(out, o + 4, 0x1000_0011); // adr x17, .
+            write32(out, o + 8, 0x8b10_0230); // add x16, x17, x16
+            write32(out, o + 12, 0xd61f_0200); // br x16
+            if literal == 20 {
+                write32(out, o + 16, bald_aarch64_encoding::NOP);
+            }
+            bald_elf_byteorder::write(
+                out,
+                o + literal,
+                8,
+                layout.arch.big_endian(),
+                target.wrapping_sub(addr + 4),
+            );
+            continue;
+        }
         write32(out, o, bald_aarch64_encoding::patch_adr(0x9000_0010, page)); // adrp x16
         write32(out, o + 4, 0x9100_0210 | (((target & 0xfff) as u32) << 10)); // add x16,x16,#lo12
         write32(out, o + 8, 0xd61f_0200); // br x16

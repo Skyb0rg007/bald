@@ -26,6 +26,8 @@ use bald_output_patch_validate::{
     ValidatedPatchOperation, ValidatedWrite, patched_exec_ranges, validate_patch_plan,
 };
 
+const PT_RISCV_ATTRIBUTES: u32 = 0x7000_0003;
+
 #[derive(Clone, Copy)]
 pub struct DynamicHeaderSections {
     pub interp: Option<OutputSectionId>,
@@ -304,6 +306,23 @@ pub fn write_elf_headers(
             exidx.size,
             4,
         ));
+    }
+    // Binutils reconstructs this segment when stripping RISC-V images. It
+    // must have a program-header slot even though the attributes are not loaded.
+    if arch.is_riscv() {
+        for sec in layout
+            .outsecs
+            .iter()
+            .filter(|s| s.sh_type == bald_elf_types::SHT_RISCV_ATTRIBUTES)
+        {
+            phdrs.push(readonly_phdr(
+                PT_RISCV_ATTRIBUTES,
+                sec.offset,
+                sec.addr,
+                sec.size,
+                sec.align,
+            ));
+        }
     }
     // `-z stack-size=N` asks the loader for a stack of N bytes, and the
     // header's p_memsz is the whole of how that is said.

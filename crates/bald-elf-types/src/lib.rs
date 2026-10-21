@@ -294,7 +294,13 @@ impl Arch {
     /// three the s390x psABI keeps (`_DYNAMIC` first).
     pub const fn got_reserved(self) -> u64 {
         match self {
-            Arch::Ppc64 | Arch::Ppc64Be | Arch::Ppc64V1 | Arch::Ppc32 | Arch::Sparc64 => 1,
+            Arch::Aarch64
+            | Arch::Aarch64Be
+            | Arch::Ppc64
+            | Arch::Ppc64Be
+            | Arch::Ppc64V1
+            | Arch::Ppc32
+            | Arch::Sparc64 => 1,
             Arch::S390x => 3,
             _ => 0,
         }

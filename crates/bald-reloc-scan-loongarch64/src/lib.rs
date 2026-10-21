@@ -122,6 +122,8 @@ fn relaxable_pair(
     };
     if !relaxable(relas, i)
         || lo.rtype() != lo_type
+        || lo.sym() != relas.at(i).sym()
+        || lo.r_addend != relas.at(i).r_addend
         || lo.r_offset != relas.at(i).r_offset + 4
         || !relaxable(relas, i + 2)
     {
