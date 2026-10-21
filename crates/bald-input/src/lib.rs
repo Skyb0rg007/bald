@@ -485,7 +485,13 @@ fn binary_object<'link>(storage: &'link LinkStorage, path: &str, data: &[u8]) ->
     // alphanumeric turned into an underscore.
     let stem: String = path
         .bytes()
-        .map(|b| if b.is_ascii_alphanumeric() { b as char } else { '_' })
+        .map(|b| {
+            if b.is_ascii_alphanumeric() {
+                b as char
+            } else {
+                '_'
+            }
+        })
         .collect();
     let names = [
         format!("_binary_{stem}_start"),
