@@ -4,6 +4,7 @@ members = ["crates/*"]
 exclude = ["fuzz", "third-party/rayon", "third-party/rayon-core", "third-party/wasmparser"]
 
 [workspace.package]
+repository = "https://github.com/kevinheavey/bald"
 license = "MIT"
 license-file = "LICENSE"
 # Internal packages inherit this; supported libraries override it.
