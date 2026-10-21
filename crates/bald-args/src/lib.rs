@@ -1,5 +1,4 @@
 //! Command-line argument parsing.
-//!
 //! We accept the subset of GNU ld's interface that Bald implements or whose
 //! requested behavior is already an invariant. Output- or diagnostic-changing
 //! options are rejected explicitly instead of being silently consumed.
@@ -899,6 +898,7 @@ fn finish_parse<'arg>(
         separate_debug_file,
         time_trace,
     } = finalize_state(diagnostics, &mut state)?;
+    state.finish_map_file(pe_gnu);
     let ParseState {
         relink_ignored_args,
         input,

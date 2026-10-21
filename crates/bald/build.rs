@@ -5,10 +5,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 fn main() {
-    if env::var_os("CARGO_FEATURE_CLI").is_none() {
-        return;
-    }
-    bald_lto_build::allocator::allocator_exports("bald");
+    bald_lto_build_lib::allocator::allocator_exports("bald");
     println!("cargo:rerun-if-changed=build.rs");
     for name in ["RUSTC_LINKER", "RUSTC", "PATH"] {
         println!("cargo:rerun-if-env-changed={name}");

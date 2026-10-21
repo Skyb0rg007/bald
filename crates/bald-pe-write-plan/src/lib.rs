@@ -271,6 +271,8 @@ pub struct PeOptions {
     pub coff_symbols: bool,
     /// lld-link's warning for each long section name it writes.
     pub warn_long_section_names: bool,
+    /// LLD MinGW: split output names at dots as well as COFF `$` suffixes.
+    pub mingw_section_names: bool,
     /// GNU `--disable-long-section-names`: no long section name at all.
     pub short_section_names: bool,
     /// lld-link's `/STUB`: the DOS program in place of Bald's own.
@@ -404,6 +406,7 @@ impl Default for PeOptions {
             safe_seh: false,
             coff_symbols: false,
             warn_long_section_names: false,
+            mingw_section_names: false,
             short_section_names: false,
             dos_stub: None,
             section_layout: Vec::new(),

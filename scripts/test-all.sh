@@ -100,6 +100,7 @@ uv run --managed-python --script scripts/test-format-binaries.py target/release 
 uv run --managed-python --script scripts/test-elf-link-regressions.py target/release/bald-elf || exit 1
 uv run --managed-python --script scripts/test-elf-semantic-backlog.py target/release/bald || exit 1
 uv run --managed-python --script scripts/test-cataloged-options.py target/release/bald || exit 1
+uv run --managed-python --script scripts/test-second-cataloged-ten.py target/release/bald || exit 1
 uv run --managed-python --script scripts/test-process-heap-policy.py target/release || exit 1
 echo
 

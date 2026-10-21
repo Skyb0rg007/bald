@@ -39,6 +39,7 @@ pub struct TableSections {
 
 #[derive(Clone, Copy)]
 pub struct LoaderNames<'a> {
+    pub lld: bool,
     pub needed: &'a [DynStringOffset],
     pub soname: Option<DynStringOffset>,
     pub runpath: Option<DynStringOffset>,
@@ -313,7 +314,13 @@ pub fn write(
         push(&mut entries, DT_TEXTREL, 0);
     }
     let mut flags = layout.dt_flags;
-    if layout.names.legacy_rpath && flags & bald_elf_types::DF_BIND_NOW != 0 {
+    if !layout.names.lld && flags & bald_elf_types::DF_SYMBOLIC != 0 {
+        push(&mut entries, bald_elf_types::DT_SYMBOLIC, 0);
+        if layout.names.legacy_rpath {
+            flags &= !bald_elf_types::DF_SYMBOLIC;
+        }
+    }
+    if !layout.names.lld && layout.names.legacy_rpath && flags & bald_elf_types::DF_BIND_NOW != 0 {
         push(&mut entries, bald_elf_types::DT_BIND_NOW, 0);
         flags &= !bald_elf_types::DF_BIND_NOW;
     }
