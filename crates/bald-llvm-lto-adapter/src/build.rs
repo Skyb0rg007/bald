@@ -21,7 +21,7 @@ fn toolchain(config: &Path, release: &str, major: u32) -> std::result::Result<Pa
     let exe = std::env::consts::EXE_SUFFIX;
     let program = config.as_os_str().to_owned();
     let query = |args: &[&str]| {
-        bald_lto_build::sdk::query(&program, args).map_err(|error| format!("{error:#}"))
+        bald_lto_build_lib::sdk::query(&program, args).map_err(|error| format!("{error:#}"))
     };
     let reported = query(&["--version"])?;
     if reported != release {
@@ -79,7 +79,7 @@ pub(crate) fn helper(
         Err(why) => return Ok(Err(why)),
     };
     let mut key = format!("{version}\0{}\0", library.display()).into_bytes();
-    for (name, text) in bald_lto_build::sources::SOURCES {
+    for (name, text) in bald_lto_build_lib::sources::SOURCES {
         key.extend_from_slice(name.as_bytes());
         key.push(0);
         key.extend_from_slice(text.as_bytes());
@@ -113,7 +113,7 @@ pub(crate) fn helper(
         "bald: building the LTO helper for LLVM {release} into {} (once)",
         directory.display()
     );
-    let options = bald_lto_build::options::Options {
+    let options = bald_lto_build_lib::options::Options {
         llvm_config: config.into_os_string(),
         cxx: Some(cxx.into_os_string()),
         output: Some(path.clone()),
@@ -122,7 +122,7 @@ pub(crate) fn helper(
         quiet: true,
     };
     // Loading it below checks it against this very LLVM runtime.
-    bald_lto_build::build::helper(&options, |_, _, _| Ok(()))
+    bald_lto_build_lib::build::helper(&options, |_, _, _| Ok(()))
         .with_context(|| format!("building the LTO helper for LLVM {release}"))?;
     Compiler::open(&path, runtime)
         .with_context(|| format!("loading the LTO helper built at {}", path.display()))?;

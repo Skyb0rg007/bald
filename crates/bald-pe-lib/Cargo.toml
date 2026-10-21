@@ -1,0 +1,18 @@
+[package]
+name = "bald-pe-lib"
+license.workspace = true
+license-file.workspace = true
+description = "An embeddable PE/COFF linker."
+version = "1.0.0"
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+bald-link-isolate = { path = "../bald-link-isolate" }
+bald-link-api = { path = "../bald-link-api" }
+bald-pe-frontend = { path = "../bald-pe-frontend" }
+bald-native-types = { path = "../bald-native-types" }
+bald-error = { path = "../bald-error" }
+
+[lints]
+workspace = true

@@ -1,8 +1,5 @@
 fn main() {
-    if std::env::var_os("CARGO_FEATURE_CLI").is_none() {
-        return;
-    }
-    bald_lto_build::allocator::allocator_exports("bald-wasm-lto");
+    bald_lto_build_lib::allocator::allocator_exports("bald-wasm-lto");
     compact_relocations();
 }
 

@@ -69,10 +69,14 @@ process-lifetime retention rather than leaked references.
   `bald-binary-write` provide checked decoding and common encodings.
 - `bald-elf-driver`, `bald-macho-driver`, `bald-pe-driver`, and `bald-wasm-frontend`
   coordinate the format-specific pipelines.
-- `bald-elf`, `bald-macho`, and `bald-pe` provide callable frontends and
-  standalone executables; `bald-wasm` provides its library and executable.
-  `bald` dispatches to these same frontends. The standalone packages depend
+- `bald-lib`, `bald-elf-lib`, `bald-macho-lib`, `bald-pe-lib`, and `bald-wasm-lib`
+  provide the supported callable frontends. Their corresponding packages
+  without `-lib` contain the executables. `bald` dispatches to the same
+  implementation frontends. The standalone packages depend
   only on their format's linking pipeline, while sharing detection and readers.
+- `bald-lto-build-lib` builds and verifies the LLVM helper for Cargo build
+  scripts and runtime compilation; `bald-lto-build` provides its command-line
+  packaging tool. Both are internal and unsupported for external use.
 - `bald-native-runtime` owns native invocation setup and output/reporting
   lifecycle; `bald-native-process` wraps one-shot startup and cleanup.
   `bald-native-types` defines internal `Invocation`, `CliFailure`, `Completion`,
