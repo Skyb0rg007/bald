@@ -35,3 +35,48 @@ pub fn symbol_metadata(symtab: &SymtabPlan<'_>, serial: bool) -> SymbolMetadata 
         global_bytes,
     }
 }
+
+/// Record the gathered input origins at their final static-symbol indices.
+pub fn record_slots<'link>(
+    cache: bald_input_cache_state::CacheRecorder<'link>,
+    files: &[bald_input_types::FileRef<'link>],
+    symtab: &SymtabPlan<'link>,
+) {
+    use bald_input_cache_types::SymbolSlot;
+    use bald_input_types::{SymbolId, SymbolTableId};
+    let SymtabPlan {
+        local_chunks,
+        local_idxs,
+        global_origins,
+        ..
+    } = symtab;
+    let mut per_file: Vec<Vec<SymbolSlot<SymbolTableId>>> = vec![Vec::new(); files.len()];
+    let mut entry = 1u32;
+    for (fi, idxs) in local_idxs.iter().enumerate() {
+        if files[fi].cache_record.is_some() {
+            for (k, &in_idx) in idxs.iter().enumerate() {
+                // Index zero owns the synthesized FILE name for input renames.
+                per_file[fi].push(SymbolSlot::new(
+                    SymbolId::from_u32(in_idx),
+                    SymbolTableId::from_u32(entry + k as u32),
+                ));
+            }
+        }
+        entry += local_chunks[fi].len() as u32;
+    }
+    for (k, origin) in global_origins.iter().enumerate() {
+        if let Some(origin) = origin
+            && files[origin.file.index()].cache_record.is_some()
+        {
+            per_file[origin.file.index()].push(SymbolSlot::new(
+                origin.sym,
+                SymbolTableId::from_u32(entry + k as u32),
+            ));
+        }
+    }
+    for (fi, slots) in per_file.into_iter().enumerate() {
+        if !slots.is_empty() {
+            bald_input_cache_state::record_symtab_slots(cache, files[fi].cache_record, slots);
+        }
+    }
+}
