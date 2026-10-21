@@ -297,6 +297,7 @@ fn link_output<'a>(
         bald_pe_incr_refs::RelocationOptions {
             reuse: opts.replan.as_deref(),
             machine: opts.machine,
+            mingw: !opts.stdcall.msvc || opts.stdcall.mingw,
             image_base: opts.image_base,
             data_crcs: data_crcs.as_ref(),
             interiors: interiors.as_ref(),

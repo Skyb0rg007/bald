@@ -40,15 +40,20 @@ exception without that binding.  Export comparisons are restricted to
 generated names (`sym_*`, `probe_*`), so linker-provided symbols such as
 `__bss_start`/`_edata`/`_end` are out of scope here.
 
+Each case picks an architecture (x86-64, or AArch64, RISC-V, LoongArch and
+POWER under QEMU) and a mode: Bald as `ld` against GNU ld, or as `ld.lld`
+against LLD.
+
 Usage: uv run --script scripts/fuzz-dynamic-semantic.py [seconds] [seed] [--bald PATH]
+           [--arch x86_64,aarch64,...] [--mode gnu,lld]
 """
 
 import json
 import os
-from pathlib import Path
 import re
 import shutil
 import sys
+from pathlib import Path
 
 from fuzz_support import (
     add_coverage,
@@ -60,9 +65,11 @@ from fuzz_support import (
     make_success_checker,
     run_cases,
     semantic_tools_available,
+)
+from fuzz_support import (
     write_text as write,
 )
-
+from fuzz_targets import TARGETS, add_target_arguments, direct, reference_linker
 
 ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_BALD = ROOT / "target" / "release" / "bald"
@@ -98,7 +105,26 @@ ARCHES = {
         "pie_copies": False,
         "loader": "/lib/ld-linux-riscv64-lp64d.so.1",
     },
+    "loongarch64": {
+        "cc": TARGETS["loongarch64"].cc,
+        "ld": TARGETS["loongarch64"].gnu_ld,
+        "run": TARGETS["loongarch64"].run,
+        "pie_copies": False,
+        "loader": "/lib64/ld-linux-loongarch-lp64d.so.1",
+    },
+    "ppc64le": {
+        "cc": TARGETS["ppc64le"].cc,
+        "ld": TARGETS["ppc64le"].gnu_ld,
+        "run": TARGETS["ppc64le"].run,
+        "pie_copies": False,
+        "loader": "/lib64/ld64.so.2",
+    },
 }
+
+# The (architecture, mode) pairs the model was measured against. Elsewhere
+# the copy-relocation and canonical-PLT rules are the reference linker's
+# business, so its observed result is the oracle.
+CALIBRATED = {("x86_64", "gnu"), ("aarch64", "gnu"), ("riscv64", "gnu")}
 
 
 class HarnessError(Exception):
@@ -375,7 +401,7 @@ def list_flags(spec, case, stem):
     return [f"{option}={path}"]
 
 
-def generate_list(rng, symbols, *, for_library):
+def generate_list(rng, symbols, *, for_library, linker_mode="gnu"):
     modes = (
         "none",
         "dynamic-list",
@@ -385,6 +411,10 @@ def generate_list(rng, symbols, *, for_library):
         "export-dynamic-symbol-list",
     )
     weights = (8, 4, 2, 2, 3, 3) if for_library else (12, 3, 1, 1, 3, 2)
+    if linker_mode == "lld":
+        # LLD has no --dynamic-list-data or --dynamic-list-cpp-*.
+        weights = tuple(0 if name.startswith("dynamic-list-") else weight
+                        for name, weight in zip(modes, weights, strict=True))
     mode = rng.choices(modes, weights=weights)[0]
     spec = {"mode": mode, "names": []}
     if mode == "dynamic-list-cpp":
@@ -525,10 +555,10 @@ def model_case(
     return total & 0xFF, library_exports, program_exports, copies, canonical
 
 
-def dynamic_symbols(path, case, *, candidate=False):
+def dynamic_symbols(path, case, arch, *, candidate=False):
     """Return (defined exports, canonical-PLT names) for generated symbols."""
     result = run(
-        ["readelf", "--dyn-syms", "--wide", path],
+        [TARGETS[arch].tool("readelf"), "--dyn-syms", "--wide", path],
         cwd=case,
         candidate=candidate,
     )
@@ -540,6 +570,8 @@ def dynamic_symbols(path, case, *, candidate=False):
     exports = set()
     canonical = set()
     for line in result.stdout.decode("utf-8", "replace").splitlines():
+        # POWER prints a function's local entry offset as an extra column.
+        line = re.sub(r"\[<localentry>: \d+\]\s*", "", line)
         match = re.match(
             r"\s*\d+:\s+([0-9a-fA-F]+)\s+\d+\s+\S+\s+\S+\s+\S+\s+(\S+)\s+(\S+)\s*$",
             line,
@@ -557,8 +589,8 @@ def dynamic_symbols(path, case, *, candidate=False):
     return exports, canonical
 
 
-def copy_relocations(path, case, *, candidate=False):
-    result = run(["readelf", "-rW", path], cwd=case, candidate=candidate)
+def copy_relocations(path, case, arch, *, candidate=False):
+    result = run([TARGETS[arch].tool("readelf"), "-rW", path], cwd=case, candidate=candidate)
     require_success(
         result,
         f"reading relocations from {Path(path).name}",
@@ -631,6 +663,22 @@ static __inline__ void exit_now(int code) {
   register long a7 __asm__("a7") = 93;
   register long a0 __asm__("a0") = code;
   __asm__ __volatile__("ecall" :: "r"(a7), "r"(a0) : "memory");
+  __builtin_unreachable();
+}
+""",
+    "loongarch64": """
+static __inline__ void exit_now(int code) {
+  register long a7 __asm__("$a7") = 93;
+  register long a0 __asm__("$a0") = code;
+  __asm__ __volatile__("syscall 0" :: "r"(a7), "r"(a0) : "memory");
+  __builtin_unreachable();
+}
+""",
+    "ppc64le": """
+static __inline__ void exit_now(int code) {
+  register long r0 __asm__("r0") = 1;
+  register long r3 __asm__("r3") = code;
+  __asm__ __volatile__("sc" :: "r"(r0), "r"(r3) : "memory");
   __builtin_unreachable();
 }
 """,
@@ -841,14 +889,17 @@ def link_program(
 
 
 def execute(program, library_dir, case, expected, arch, *, candidate=False):
+    """Run ``program``; with ``expected`` None, return its exit status."""
     result = run(
         [*ARCHES[arch]["run"], case / program],
         cwd=case,
         candidate=candidate,
         env={"LD_LIBRARY_PATH": str(case / library_dir)},
     )
+    if expected is None and result.returncode >= 0:
+        return result.returncode
     if result.returncode == expected:
-        return
+        return expected
     error = Finding if candidate else HarnessError
     if result.returncode < 0:
         detail = f"signal {-result.returncode}"
@@ -857,8 +908,9 @@ def execute(program, library_dir, case, expected, arch, *, candidate=False):
     raise error(f"{program} returned {detail}, expected {expected}")
 
 
-def generate(case, rng, arches):
+def generate(case, rng, arches, modes):
     arch = rng.choice(arches)
+    mode = rng.choice(modes)
     native = arch == "x86_64"
     count = rng.randint(4, 9)
     symbols = []
@@ -905,10 +957,11 @@ def generate(case, rng, arches):
     bsymbolic = rng.choices(("none", "all", "functions"), weights=(4, 3, 3))[0]
     pie = rng.random() < 0.5 if native else False
     export_dynamic = rng.random() < 0.6
-    library_list = generate_list(rng, symbols, for_library=True)
-    program_list = generate_list(rng, symbols, for_library=False)
+    library_list = generate_list(rng, symbols, for_library=True, linker_mode=mode)
+    program_list = generate_list(rng, symbols, for_library=False, linker_mode=mode)
     # The plugin is the host compiler's, so IR cases stay native.
-    lto = native and rng.random() < 0.35
+    # LLD has no GCC plugin, so IR cases are GNU mode's.
+    lto = native and mode == "gnu" and rng.random() < 0.35
     expected, library_exports, program_exports, copies, canonical = model_case(
         symbols, bsymbolic, pie, export_dynamic, library_list, program_list, lto, arch
     )
@@ -955,6 +1008,7 @@ def generate(case, rng, arches):
         ),
         "lto": lto,
         "arch_" + arch: True,
+        "mode_" + mode: True,
         # The state both LTO defects hid in: a definition the executable
         # exports while nothing in the link references it. The plugin deletes
         # exactly these unless the linker claims them as roots, and no
@@ -983,6 +1037,7 @@ def generate(case, rng, arches):
         "symbols": symbols,
         "bsymbolic": bsymbolic,
         "arch": arch,
+        "mode": mode,
         "lto": lto,
         "library_list": library_list,
         "program_list": program_list,
@@ -999,6 +1054,7 @@ def generate(case, rng, arches):
     return {
         "bsymbolic": bsymbolic,
         "arch": arch,
+        "mode": mode,
         "lto": lto,
         "library_list": library_list,
         "program_list": program_list,
@@ -1012,29 +1068,37 @@ def generate(case, rng, arches):
     }
 
 
-def fuzz_case(case, bald, loader, rng, arches):
-    plan = generate(case, rng, arches)
-    for producer in ("gnu", "bald"):
+def fuzz_case(case, bald, loader, rng, arches, modes):
+    plan = generate(case, rng, arches, modes)
+    arch, mode = plan["arch"], plan["mode"]
+    calibrated = (arch, mode) in CALIBRATED
+    for producer in ("ref", "bald"):
         (case / producer).mkdir()
+    if mode == "gnu":
+        reference = ARCHES[arch]["ld"]
+    else:
+        reference = direct(case, mode, reference_linker(TARGETS[arch], mode), "reference")
+    candidate_linker = direct(case, mode, str(bald), "bald")
 
     link_library(
-        ARCHES[plan["arch"]]["ld"],
-        f"gnu/{SONAME}",
+        reference,
+        f"ref/{SONAME}",
         case,
         plan["bsymbolic"],
         plan["library_list"],
         plan["lto"],
-        "gnu",
+        "ref",
     )
-    gnu_exports, _ = dynamic_symbols(case / "gnu" / SONAME, case)
-    if gnu_exports != plan["library_exports"]:
+    ref_exports, _ = dynamic_symbols(case / "ref" / SONAME, case, arch)
+    if calibrated and ref_exports != plan["library_exports"]:
         raise HarnessError(
-            f"GNU library exports {sorted(gnu_exports)}, "
+            f"GNU library exports {sorted(ref_exports)}, "
             f"model {sorted(plan['library_exports'])}"
         )
+    expected_library = plan["library_exports"] if calibrated else ref_exports
 
     link_library(
-        bald,
+        candidate_linker,
         f"bald/{SONAME}",
         case,
         plan["bsymbolic"],
@@ -1044,18 +1108,22 @@ def fuzz_case(case, bald, loader, rng, arches):
         candidate=True,
         bald_linker=True,
     )
-    bald_exports, _ = dynamic_symbols(case / "bald" / SONAME, case, candidate=True)
-    if bald_exports != plan["library_exports"]:
+    bald_exports, _ = dynamic_symbols(case / "bald" / SONAME, case, arch, candidate=True)
+    if bald_exports != expected_library:
         raise Finding(
             f"library exports {sorted(bald_exports)}, "
-            f"model {sorted(plan['library_exports'])}"
+            f"{'model' if calibrated else mode} {sorted(expected_library)}"
         )
 
+    expected = None
+    if calibrated:
+        expected = {"exports": plan["program_exports"], "copies": plan["copies"],
+                    "canonical": plan["canonical"], "exit": plan["expected"]}
     combinations = (
-        ("gnu-gnu", "gnu", ARCHES[plan["arch"]]["ld"], False, False),
-        ("gnu-bald", "gnu", bald, True, True),
-        ("bald-gnu", "bald", ARCHES[plan["arch"]]["ld"], True, False),
-        ("bald-bald", "bald", bald, True, True),
+        ("ref-ref", "ref", reference, False, False),
+        ("ref-bald", "ref", candidate_linker, True, True),
+        ("bald-ref", "bald", reference, True, False),
+        ("bald-bald", "bald", candidate_linker, True, True),
     )
     for output, library_dir, linker, candidate, bald_linker in combinations:
         link_program(
@@ -1068,40 +1136,40 @@ def fuzz_case(case, bald, loader, rng, arches):
             plan["export_dynamic"],
             plan["program_list"],
             plan["lto"],
-            "bald" if bald_linker else "gnu",
-            plan["arch"],
+            "bald" if bald_linker else "ref",
+            arch,
             candidate=candidate,
             bald_linker=bald_linker,
         )
-        exports, canonical = dynamic_symbols(case / output, case, candidate=candidate)
-        copies = copy_relocations(case / output, case, candidate=candidate)
+        exports, canonical = dynamic_symbols(case / output, case, arch, candidate=candidate)
+        copies = copy_relocations(case / output, case, arch, candidate=candidate)
+        if expected is None:
+            # The reference's own program is the oracle for the other three.
+            expected = {"exports": exports, "copies": copies, "canonical": canonical,
+                        "exit": execute(output, library_dir, case, None, arch)}
+            continue
         error = Finding if candidate else HarnessError
-        if exports != plan["program_exports"]:
+        what = "model" if calibrated else mode
+        if exports != expected["exports"]:
             raise error(
-                f"{output} exports {sorted(exports)}, "
-                f"model {sorted(plan['program_exports'])}"
-            )
-        if copies != plan["copies"]:
+                f"{output} exports {sorted(exports)}, {what} {sorted(expected['exports'])}")
+        if copies != expected["copies"]:
             raise error(
                 f"{output} copy relocations {sorted(copies)}, "
-                f"model {sorted(plan['copies'])}"
-            )
-        if canonical != plan["canonical"]:
+                f"{what} {sorted(expected['copies'])}")
+        if canonical != expected["canonical"]:
             raise error(
                 f"{output} canonical PLTs {sorted(canonical)}, "
-                f"model {sorted(plan['canonical'])}"
-            )
-        execute(
-            output, library_dir, case, plan["expected"], plan["arch"],
-            candidate=candidate,
-        )
+                f"{what} {sorted(expected['canonical'])}")
+        execute(output, library_dir, case, expected["exit"], arch, candidate=candidate)
 
 
 parse_args = make_argument_parser(DEFAULT_BALD, __doc__)
 
 
 def main():
-    budget, seed, bald = parse_args(sys.argv)
+    targets, modes, argv = add_target_arguments(sys.argv[1:])
+    budget, seed, bald = parse_args([sys.argv[0], *argv])
     if not semantic_tools_available("semantic dynamic", bald, ("cc", "ld", "readelf")):
         return 0
     loader = next((path for path in LOADERS if os.path.exists(path)), None)
@@ -1109,13 +1177,14 @@ def main():
         print("skipping semantic dynamic fuzzing: no x86-64 dynamic loader")
         return 0
 
-    arches = available_arches(ARCHES)
+    arches = [name for name in available_arches(ARCHES)
+              if name in {target.name for target in targets}]
     pie_cases = 0
     covered = {}
 
     def fuzz_one(case, case_rng):
         nonlocal pie_cases
-        fuzz_case(case, bald, loader, case_rng, arches)
+        fuzz_case(case, bald, loader, case_rng, arches, modes)
         pie_cases += int(add_coverage(covered, case / "manifest.json")["pie"])
 
     status, cases = run_cases(

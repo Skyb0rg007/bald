@@ -75,7 +75,6 @@ fn string_at(file: &File, overlay: &mut Overlay<'_>, limit: u64, at: u64) -> Opt
     }
 }
 
-/// The NUL-terminated string at file offset `at`, read from the file.
 fn read_string(file: &File, at: u64, limit: u64) -> Option<Vec<u8>> {
     let mut out = Vec::new();
     let mut offset = at;
@@ -122,11 +121,11 @@ pub fn rebuild(
     options: SymbolOptions<'_>,
     slots: &[NewSlots],
     new_exports: Option<&[u8]>,
+    strengths: &FxHashMap<String, bool>,
 ) -> Result<Tail, String> {
     let base = image.base();
     let symtab = image.symtab;
     let string_end = u64::from(symtab.stroff) + u64::from(symtab.strsize);
-    // The body is written: the link-edit data may be rewritten from here.
     overlay.set_limit(u64::MAX);
     let old_ranges = &mini.old_ranges;
     let freed = bald_macho_incr_image::ranges::Ranges::new(old_ranges);
@@ -143,8 +142,6 @@ pub fn rebuild(
             n_value: u64::from_le_bytes(bytes[8..].try_into().unwrap_or_default()),
         })
         .collect();
-    // The names end after the last one a symbol uses: what follows is
-    // padding, or names nothing uses, and later names may go there.
     let used = match u32::try_from(state.strings_used) {
         Ok(used) if used != 0 && used <= symtab.strsize => used,
         _ => {
@@ -170,7 +167,6 @@ pub fn rebuild(
         )
     };
 
-    // The changed objects' debug-map groups go, by their object path.
     let dropped: FxHashSet<String> = (mini.old.iter().chain(&mini.removed))
         .filter(|&&index| index < state.object_count())
         .map(|&index| resolved(state.object_name(index)))
@@ -407,8 +403,6 @@ pub fn rebuild(
             defined.push(symbol);
         }
     }
-    // New imports join the undefined symbols, at the end so that the
-    // indirect table's entries keep naming theirs.
     let mut undefined_index: FxHashMap<Vec<u8>, u32> = FxHashMap::default();
     // Imports the changed objects use that may have no symbol: new ones,
     // bound only from data, and ones no object used before.
@@ -427,12 +421,24 @@ pub fn rebuild(
         })
         .collect();
     if !unnamed.is_empty()
+        || !strengths.is_empty()
         || slots
             .iter()
             .any(|slot| slot.local.is_none() && slot.objc.is_none())
     {
-        for (index, symbol) in undefined.iter().enumerate() {
+        for (index, symbol) in undefined.iter_mut().enumerate() {
             let name = string(overlay, symbol.n_strx).ok_or("an import's name cannot be read")?;
+            if let Some(&weak) = std::str::from_utf8(&name)
+                .ok()
+                .and_then(|name| strengths.get(name))
+            {
+                symbol.n_desc = (symbol.n_desc & !bald_macho_types::N_WEAK_REF)
+                    | if weak {
+                        bald_macho_types::N_WEAK_REF
+                    } else {
+                        0
+                    };
+            }
             undefined_index.insert(name, index as u32);
         }
     }

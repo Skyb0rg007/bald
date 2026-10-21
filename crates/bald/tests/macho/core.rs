@@ -572,7 +572,11 @@ fn platform_version_reaches_final_and_relocatable_load_commands() {
         return;
     }
     let t = Md::new();
-    let object = t.cc("platform.c", "int platform_symbol(void) { return 7; }");
+    let object = t.cc_for(
+        "arm64-apple-ios17.2-simulator",
+        "platform.c",
+        "int platform_symbol(void) { return 7; }",
+    );
     let requested = ["-platform_version", "ios-simulator", "17.2", "18.1.3"];
 
     for (name, mode) in [("platform.dylib", "-dylib"), ("platform.partial.o", "-r")] {

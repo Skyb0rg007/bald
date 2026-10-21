@@ -150,6 +150,17 @@ pub struct MachoLoh {
 }
 
 impl MachoSection {
+    /// Legacy compilers mark DWARF frames coalesced; modern compilers use
+    /// regular sections. Both describe the same frame stream.
+    #[inline]
+    pub fn compatible_type(&self, flags: u32) -> bool {
+        let kind = flags & SECTION_TYPE;
+        self.sect_type() == kind
+            || (self.segname == "__TEXT"
+                && self.sectname == "__eh_frame"
+                && matches!(self.sect_type(), 0 | 0xb)
+                && matches!(kind, 0 | 0xb))
+    }
     pub fn sect_type(&self) -> u32 {
         self.flags & SECTION_TYPE
     }
@@ -182,6 +193,9 @@ pub struct MachoObject<'link> {
     /// starts an independently-relocatable subsection, which is what makes
     /// splitting `__text` into per-function atoms legal.
     pub flags: u32,
+    /// Apple platform, or zero for objects without a version command. This
+    /// uses existing byte padding rather than widening per-object state.
+    pub platform: u8,
     pub sections: Vec<MachoSection>,
     pub symbols: Vec<Nlist64>,
     /// Allows ordinary links to skip the object-alias scan entirely.
@@ -231,6 +245,30 @@ impl<'link> MachoObject<'link> {
 }
 
 impl MachoObject<'_> {
+    /// Legacy x86 objects may spell a simulator's device platform. That
+    /// compatibility is within one OS family, never across Apple OSes.
+    pub fn validate_platform(&self, expected: u32) -> Result<()> {
+        let found = u32::from(self.platform);
+        let family = |platform| match platform {
+            7 => 2,
+            8 => 3,
+            9 => 4,
+            other => other,
+        };
+        if found == 0
+            || expected == 0
+            || found == expected
+            || (self.cputype == bald_macho_types::CPU_TYPE_X86_64
+                && family(found) == family(expected))
+        {
+            return Ok(());
+        }
+        bail!(
+            "{}: object platform {found} differs from target platform {expected}",
+            self.name
+        )
+    }
+
     /// An explicit target can link only dylibs or synthetic sections.
     pub fn empty(cputype: i32) -> Self {
         const HEADER: &[u8] =
@@ -405,11 +443,32 @@ fn parse_bytes_impl(name: String, data: &[u8]) -> Result<MachoObject<'_>> {
     let mut strtab_off = 0usize;
     let mut strtab_len = 0usize;
     let mut has_symtab = false;
+    let mut platform = 0;
 
     let commands = command_iter(data, &hdr)?;
     for (off, lc, command) in commands {
         let cmdsize = command.len();
         match lc.cmd {
+            bald_macho_types::LC_BUILD_VERSION => {
+                let version: bald_macho_types::BuildVersionCommand =
+                    read_at(command, 0, "LC_BUILD_VERSION")?;
+                platform =
+                    u8::try_from(version.platform).context("unrecognized Mach-O platform")?;
+            }
+            0x24 | 0x25 | 0x2f | 0x30 => {
+                let _: u32 = read_at(command, 12, "LC_VERSION_MIN SDK")?;
+                let simulator = hdr.cputype == bald_macho_types::CPU_TYPE_X86_64;
+                platform = match (lc.cmd, simulator) {
+                    (0x24, _) => 1,
+                    (0x25, false) => 2,
+                    (0x25, true) => 7,
+                    (0x2f, false) => 3,
+                    (0x2f, true) => 8,
+                    (0x30, false) => 4,
+                    (0x30, true) => 9,
+                    _ => unreachable!(),
+                };
+            }
             LC_SEGMENT_64 => {
                 let seg: SegmentCommand64 = read_at(command, 0, "LC_SEGMENT_64")?;
                 array_bounds(command, 72, seg.nsects as usize, 80, "section headers")?;
@@ -720,6 +779,7 @@ fn parse_bytes_impl(name: String, data: &[u8]) -> Result<MachoObject<'_>> {
         cputype: hdr.cputype,
         cpusubtype: hdr.cpusubtype,
         flags: hdr.flags,
+        platform,
         linker_options,
         optimization_hints,
         data_in_code,

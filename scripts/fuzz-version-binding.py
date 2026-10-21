@@ -20,24 +20,26 @@ runtime answer can still come from a table that says the wrong thing.
 
 GNU ld must reproduce the model before Bald is judged against it.
 
+Each case picks an architecture (x86-64, or AArch64, RISC-V, LoongArch and
+POWER under QEMU) and a mode: Bald as `ld` against GNU ld, or as `ld.lld`
+against LLD.
+
 Usage: uv run --script scripts/fuzz-version-binding.py [seconds] [seed] [--bald PATH]
+           [--arch x86_64,aarch64,...] [--mode gnu,lld]
 """
 
 import json
-import os
-from pathlib import Path
-import shutil
 import sys
+from pathlib import Path
 
 from fuzz_support import (
-    linker_driver_directory,
-    run_covered_cases,
     coverage_summary,
     make_argument_parser,
     make_runner,
     make_success_checker,
+    run_covered_cases,
 )
-
+from fuzz_targets import add_target_arguments, driver, pick
 
 ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_BALD = ROOT / "target" / "release" / "bald"
@@ -55,7 +57,7 @@ run = make_runner(Finding, HarnessError, default_timeout=60)
 require_success = make_success_checker(Finding, HarnessError)
 
 
-def generate(case, rng):
+def generate(case, rng, target, mode):
     version_count = rng.randint(2, 4)
     versions = [f"VERS_{i + 1}" for i in range(version_count)]
 
@@ -167,7 +169,11 @@ def generate(case, rng):
             {versions[s["default"]] for s in visible}
             | {versions[v] for _, v in explicit}
         ),
+        "arch": target.name,
+        "mode": mode,
         "coverage": {
+            f"arch_{target.name}": True,
+            f"mode_{mode}": True,
             "multi_version_symbol": any(len(s["versions"]) > 1 for s in symbols),
             "hidden_symbol": any(s["hidden"] for s in symbols),
             "explicit_request": bool(explicit),
@@ -179,9 +185,8 @@ def generate(case, rng):
     return model
 
 
-def build(case, linker, name, model, *, candidate=False):
-    directory = linker_driver_directory(case, linker, name)
-    base = ["gcc", f"-B{directory}", "-O1"]
+def build(case, target, linker, name, model, *, candidate=False):
+    base = [target.cc, *driver(case, target, model["mode"], linker, name), "-O1"]
     library = f"lib{name}.so"
     require_success(
         run(
@@ -213,85 +218,93 @@ def build(case, linker, name, model, *, candidate=False):
     return library
 
 
-def check_tables(case, name, library, model, *, candidate=False):
-    """The VERDEF chain and VERNEED list must say what the model says."""
-    error = Finding if candidate else HarnessError
-    listing = run(["readelf", "-VW", library], cwd=case).stdout.decode("utf-8", "replace")
+def observe_tables(case, target, name, library):
+    """The library's VERDEF names and the executable's VERNEED names for it."""
+    listing = run([target.tool("readelf"), "-VW", library], cwd=case).stdout.decode(
+        "utf-8", "replace")
     defined = {
         line.split("Name: ")[1].split()[0]
         for line in listing.splitlines()
         if "Name: " in line and "Rev:" in line
     }
-    # The soname appears as the base version definition; the model's versions
-    # are the rest.
-    expected = set(model["versions"]) | {library}
-    if defined != expected:
-        raise error(
-            f"{name}: VERDEF is {sorted(defined)}, model says {sorted(expected)}"
-        )
-
-    listing = run(["readelf", "-VW", f"main.{name}"], cwd=case).stdout.decode(
-        "utf-8", "replace"
-    )
+    listing = run([target.tool("readelf"), "-VW", f"main.{name}"], cwd=case).stdout.decode(
+        "utf-8", "replace")
     needed = set()
     for line in listing.splitlines():
         if "Name: " in line and "Flags:" in line and "Rev:" not in line:
-            name = line.split("Name: ")[1].split()[0]
+            version = line.split("Name: ")[1].split()[0]
             # Only this library's versions are modelled; the executable also
             # needs glibc's, which say nothing about the linker under test.
-            if name.startswith("VERS_"):
-                needed.add(name)
-    if needed != set(model["needed_versions"]):
-        raise error(
-            f"{name}: VERNEED is {sorted(needed)}, model says {model['needed_versions']}"
-        )
+            if version.startswith("VERS_"):
+                needed.add(version)
+    # The soname is the base version definition; it differs by name only.
+    return {"defined": sorted(defined - {library}), "needed": sorted(needed)}
 
 
-def execute(case, name, library, *, candidate=False):
-    error = Finding if candidate else HarnessError
-    result = run([f"./main.{name}"], cwd=case, candidate=candidate)
-    if result.returncode != 0:
-        raise error(
-            f"main.{name} bound the wrong implementation (exit {result.returncode}): "
-            + result.stderr.decode("utf-8", "replace").strip()
-        )
-    result = run(["./probe", f"./{library}"], cwd=case, candidate=candidate)
-    if result.returncode != 0:
-        raise error(
-            f"runtime lookup disagreed for {name} (exit {result.returncode}): "
-            + result.stderr.decode("utf-8", "replace").strip()
-        )
+def observe_runs(case, target, name, library):
+    """Exit status and stderr of the program and of the dlvsym probe."""
+    main = run([*target.run, f"./main.{name}"], cwd=case)
+    probe = run([*target.run, "./probe", f"./{library}"], cwd=case)
+    def text(result):
+        # The two builds differ in their file names and nothing else.
+        return (result.stderr.decode("utf-8", "replace").strip()
+                .replace(library, "LIBRARY").replace(f"main.{name}", "MAIN"))
+
+    return {"main": [main.returncode, text(main)], "probe": [probe.returncode, text(probe)]}
 
 
-def fuzz_case(case, bald, rng):
-    model = generate(case, rng)
-    require_success(
-        run(["gcc", "-O1", "-o", "probe", "probe.c", "-ldl"], cwd=case), "building probe"
+def modelled(model):
+    """What a link that follows the model's (GNU ld's) rules shows."""
+    return (
+        {"defined": sorted(model["versions"]), "needed": sorted(model["needed_versions"])},
+        {"main": [0, ""], "probe": [0, ""]},
     )
-    library = build(case, "ld", "gnu", model)
-    check_tables(case, "gnu", library, model)
-    execute(case, "gnu", library)
-    library = build(case, str(bald), "bald", model, candidate=True)
-    check_tables(case, "bald", library, model, candidate=True)
-    execute(case, "bald", library, candidate=True)
+
+
+def compare(observed, expected, what, error):
+    if observed != expected:
+        raise error(f"{what}: {json.dumps(observed)}, expected {json.dumps(expected)}")
+
+
+def fuzz_case(case, bald, rng, targets, modes):
+    target, mode = pick(rng, targets, modes)
+    model = generate(case, rng, target, mode)
+    require_success(
+        run([target.cc, "-O1", "-o", "probe", "probe.c", "-ldl"], cwd=case), "building probe"
+    )
+    library = build(case, target, None, "reference", model)
+    reference = (observe_tables(case, target, "reference", library),
+                 observe_runs(case, target, "reference", library))
+    if mode == "gnu":
+        # GNU ld must follow the model before Bald is judged against it.
+        compare(reference, modelled(model), "GNU ld", HarnessError)
+        expected = modelled(model)
+    else:
+        # LLD's version-script rules differ from GNU ld's (an explicit `@@`
+        # definition escapes `local: *`), so in LLD mode the oracle is LLD.
+        expected = reference
+        model["coverage"]["lld_differs_from_model"] = reference != modelled(model)
+        (case / "model.json").write_text(json.dumps(model, indent=2) + "\n", encoding="utf-8")
+    library = build(case, target, str(bald), "bald", model, candidate=True)
+    observed = (observe_tables(case, target, "bald", library),
+                observe_runs(case, target, "bald", library))
+    compare(observed, expected, f"Bald in {mode} mode", Finding)
 
 
 parse_args = make_argument_parser(DEFAULT_BALD, __doc__)
 
 
 def main():
-    budget, seed, bald = parse_args(sys.argv)
-    if not shutil.which("gcc"):
+    targets, modes, argv = add_target_arguments(sys.argv[1:])
+    budget, seed, bald = parse_args([sys.argv[0], *argv])
+    if not targets:
         print("skipping version-binding fuzzing: no gcc")
-        return 0
-    if os.uname().machine not in ("x86_64", "amd64"):
-        print("skipping version-binding fuzzing: x86-64 execution oracle required")
         return 0
     if not bald.exists():
         raise SystemExit(f"build the release binary first ({bald} missing)")
 
     status, cases, covered = run_covered_cases(
-        "bald-version-binding-", budget, seed, lambda case, rng: fuzz_case(case, bald, rng),
+        "bald-version-binding-", budget, seed, lambda case, rng: fuzz_case(case, bald, rng, targets, modes),
         Finding, HarnessError, "model.json",
     )
     if status:

@@ -293,7 +293,29 @@ pub struct ScriptSecPlan {
     pub order_groups: Vec<ScriptOrderGroup>,
 }
 
+/// A generated or input interpreter must contain bytes, even when a script
+/// has not assigned its provisional size yet. Empty input sections do not count.
+pub fn interpreter_section(
+    sections: &[OutputSection],
+    names: &FxHashMap<Vec<u8>, OutputSectionId>,
+    plans: &[ScriptSecPlan],
+    generated: Option<OutputSectionId>,
+) -> Option<OutputSectionId> {
+    let id = generated.or_else(|| names.get(b".interp".as_slice()).copied())?;
+    let output = &sections[id.index()];
+    (output.flags & SHF_ALLOC != 0
+        && (output.size > 0 || plans.iter().any(|p| p.out_sec == id && p.has_input_bytes())))
+    .then_some(id)
+}
+
 impl ScriptSecPlan {
+    /// Input bytes whose provisional output size is not assigned yet.
+    pub fn has_input_bytes(&self) -> bool {
+        self.items.iter().any(|item| {
+            matches!(item, ScriptItem::Input { advance, .. } if *advance > 0)
+                || matches!(item, ScriptItem::Data { size, .. } if *size > 0)
+        })
+    }
     /// Partial output addresses retain native alignment even under SUBALIGN.
     pub fn natural_alignment(&self, made: &[LinkerMade]) -> u64 {
         self.items

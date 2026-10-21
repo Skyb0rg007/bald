@@ -67,6 +67,28 @@ merge-cache tests now pass, together with four veneer-index unit tests. Local LT
 corrected; the LTO, CodeView/PDB and interruption retests pass apart from that
 baseline PE comparison. These failures are outside the ten reproduced fixes.
 
+## Revalidation on 2026-10-21
+
+All ten repairs are present on main in `952c803a9`. Revalidation at
+`a77a2ebc4` passed 52 integration tests across the three original regression
+suites and six nearby safety suites, with no failures or skipped test bodies.
+The incremental-state round-trip test, affected component doctests and the
+crate-size, wildcard-import and path-attribute guards also passed.
+
+Eleven semantic fuzz checks passed 3,143 generated cases with seed `20261021`
+and a 30-second budget per check. Coverage includes resolution, dynamic
+binding, as-needed libraries, versions, GC, COMDATs, unwinding, initializer
+ordering, scripts, TLS and incremental linking. The incremental check compared
+273 relinks with fresh output: 113 patches, eight null links and 152 full
+links. The separate semantic ICF fuzzer skipped because GNU gold was absent;
+the original folded-COMDAT integration regression ran successfully.
+
+This revalidation required no production-code changes and makes no new timing
+claim. The original paired measurements below remain the performance evidence
+for the ten repairs. This was a focused check, not the full workspace gate.
+The [receipt and compressed test logs](../scripts/results/incremental-linking-revalidation-2026-10-21/validation.json)
+record the source commit, binary hash, suite names and individual fuzz results.
+
 ## Paired timings
 
 The reproducible harness and raw timings are in

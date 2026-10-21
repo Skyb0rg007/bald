@@ -824,6 +824,8 @@ pub struct SyntheticLayout {
     pub eh: EhFrames,
     pub eh_sec: Option<OutputSectionId>,
     pub eh_hdr_sec: Option<OutputSectionId>,
+    /// PT_INTERP can describe input bytes even without dynamic metadata.
+    pub interp_phdr: Option<OutputSectionId>,
     pub iplt: IpltTable,
     pub iplt_addr: u64,
     pub igot_addr: u64,

@@ -16,8 +16,17 @@ pub fn of<'a>(layout: &'a Layout<'_>) -> ElfHeaderLayout<'a> {
             .info
             .as_ref()
             .map(|dynamic| DynamicHeaderSections {
-                interp: dynamic.layout.interp_phdr,
-                dynamic: dynamic.layout.dynamic_sec,
+                interp: layout.synthetic.interp_phdr,
+                dynamic: Some(dynamic.layout.dynamic_sec),
+            })
+            .or_else(|| {
+                layout
+                    .synthetic
+                    .interp_phdr
+                    .map(|interp| DynamicHeaderSections {
+                        interp: Some(interp),
+                        dynamic: None,
+                    })
             }),
         base: layout.image.base,
         outsecs: &layout.sections.outsecs,

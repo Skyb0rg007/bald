@@ -285,7 +285,11 @@ pub fn load<'link>(
             let _ = mmap_input(input_context, path);
         }
     }
-    let mut datas = load_unique_inputs(&paths, |path| mmap_input(input_context, path))?;
+    let staged = load_unique_inputs(&paths, |path| mmap_input(input_context, path))?;
+    let mut datas = staged.data;
+    if pe_args.lld_link {
+        inputs::deduplicate_objects(&mut paths, &mut datas, &mut modes, &staged.duplicates);
+    }
     // SCons emits raw Windows resource streams with an .obj suffix. Route
     // them to resource conversion by magic before parsing COFF headers.
     let mut object_paths = Vec::with_capacity(paths.len());

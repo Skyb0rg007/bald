@@ -1,4 +1,4 @@
-use super::{Request, extend};
+use super::{Request, extend, set_strengths};
 use bald_binary_read::read_u32_le;
 
 fn initial() -> Vec<u8> {
@@ -16,6 +16,25 @@ fn request(addend: i64, inline: bool) -> Request<'static> {
         ordinal: 1,
         weak: false,
         record_addend: if inline { 0 } else { addend },
+    }
+}
+#[test]
+fn strength_changes_preserve_indices_in_all_addend_formats() {
+    for addend in [0, 300, 1 << 40] {
+        let mut blob = initial();
+        let indices = extend(&mut blob, &[request(addend, false)]).unwrap();
+        let original = blob.clone();
+        let changes = rustc_hash::FxHashMap::from_iter([("_x".to_owned(), true)]);
+        set_strengths(&mut blob, &changes).unwrap();
+        let weak = Request {
+            weak: true,
+            ..request(addend, false)
+        };
+        assert_eq!(extend(&mut blob, &[weak]).unwrap(), indices);
+        assert_eq!(read_u32_le(&blob, 16), read_u32_le(&original, 16));
+        let changes = rustc_hash::FxHashMap::from_iter([("_x".to_owned(), false)]);
+        set_strengths(&mut blob, &changes).unwrap();
+        assert_eq!(blob, original);
     }
 }
 #[test]

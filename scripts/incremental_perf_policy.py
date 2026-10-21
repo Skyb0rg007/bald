@@ -36,7 +36,7 @@ def assess(row: dict) -> dict:
         decision = "review_cold_setup_cost"
     else:
         decision = "hold_regression"
-    return {**row, "strict_limit": STRICT_LIMIT, "decision": decision}
+    return {**row, "policy_strict_limit": STRICT_LIMIT, "policy_decision": decision}
 
 
 def review(report: dict) -> dict:
@@ -44,11 +44,11 @@ def review(report: dict) -> dict:
     if not isinstance(rows, list) or not rows:
         raise ValueError("a nonempty measurement row list is required")
     assessed = [assess(row) for row in rows]
-    decisions = {row["decision"] for row in assessed}
+    decisions = {row["policy_decision"] for row in assessed}
     status = ("hold_regression" if "hold_regression" in decisions else
               "review_cold_setup_cost" if "review_cold_setup_cost" in decisions
               else "pass")
-    return {**report, "rows": assessed, "decision": status}
+    return {**report, "rows": assessed, "policy_decision": status}
 
 
 def main() -> int:
@@ -57,7 +57,7 @@ def main() -> int:
     args = parser.parse_args()
     result = review(json.loads(args.report.read_text()))
     print(json.dumps(result, indent=2, allow_nan=False))
-    return {"pass": 0, "hold_regression": 1, "review_cold_setup_cost": 2}[result["decision"]]
+    return {"pass": 0, "hold_regression": 1, "review_cold_setup_cost": 2}[result["policy_decision"]]
 
 
 if __name__ == "__main__":

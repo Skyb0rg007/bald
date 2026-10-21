@@ -31,7 +31,7 @@ const PT_RISCV_ATTRIBUTES: u32 = 0x7000_0003;
 #[derive(Clone, Copy)]
 pub struct DynamicHeaderSections {
     pub interp: Option<OutputSectionId>,
-    pub dynamic: OutputSectionId,
+    pub dynamic: Option<OutputSectionId>,
 }
 
 #[derive(Clone, Copy)]
@@ -222,10 +222,10 @@ pub fn write_elf_headers(
         }
         phdrs.push(phdr);
     }
-    if let Some(dynamic) = layout.dynamic {
+    if let Some(dynamic) = layout.dynamic.and_then(|sections| sections.dynamic) {
         let dynsec = layout
             .outsecs
-            .get(dynamic.dynamic.index())
+            .get(dynamic.index())
             .internal_context("internal error: missing dynamic output section")?;
         phdrs.push(Phdr {
             p_type: PT_DYNAMIC,

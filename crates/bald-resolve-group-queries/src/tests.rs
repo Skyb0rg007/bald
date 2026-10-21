@@ -20,7 +20,7 @@ impl<'link> ExtractionInput<'link> for Input<'link> {
         }
     }
     fn archive_name_len(&self) -> u32 {
-        3
+        self.name.find('(').unwrap() as u32
     }
     fn rank(&self) -> u32 {
         self.rank
@@ -99,6 +99,11 @@ fn closure_covers_backward_duplicate_and_wrapped_providers_and_whole_archives() 
     let lazy = build_lazy_table(keys, &files, &lazy_metadata);
     let rename = |name: &[u8]| (name == b"wrap_me").then_some(b"__wrap_wrap_me".as_slice());
     let queries = collect(&files, &lazy, keys, &rename);
+    let full: FxHashSet<_> = collect_with::<_, _, false>(&files, &lazy, keys, &rename)
+        .into_iter()
+        .map(|(name, _)| name)
+        .collect();
+    assert_eq!(full, queries.iter().map(|&(name, _)| name).collect());
     for name in [
         b"helper".as_slice(),
         b"backward",
@@ -110,14 +115,30 @@ fn closure_covers_backward_duplicate_and_wrapped_providers_and_whole_archives() 
         b"wrap_need",
     ] {
         assert!(
-            queries.contains(name),
+            queries
+                .find(name_confirm(keys, name), |&(prior, _)| prior == name)
+                .is_some(),
             "missing {}",
             String::from_utf8_lossy(name)
         );
     }
     for name in [b"application".as_slice(), b"irrelevant", b"root", b"extra"] {
-        assert!(!queries.contains(name));
+        assert!(
+            !queries
+                .find(name_confirm(keys, name), |&(prior, _)| prior == name)
+                .is_some()
+        );
     }
+    // Summaries without cached metadata retain the same closure.
+    let cached: FxHashSet<_> = queries.into_iter().map(|(name, _)| name).collect();
+    for file in &mut files {
+        file.metadata = &[];
+    }
+    let fallback: FxHashSet<_> = collect(&files, &lazy, keys, &rename)
+        .into_iter()
+        .map(|(name, _)| name)
+        .collect();
+    assert_eq!(cached, fallback);
     // Equal ranks confined to one archive do not make a group. Without
     // any repeated rank across archives no group pass can grow.
     for (index, file) in files.iter_mut().enumerate().skip(2) {
@@ -125,4 +146,87 @@ fn closure_covers_backward_duplicate_and_wrapped_providers_and_whole_archives() 
     }
     let ungrouped = build_lazy_table(keys, &files, &lazy_metadata);
     assert!(collect(&files, &ungrouped, keys, &rename).is_empty());
+}
+
+#[test]
+fn large_parallel_frontier_matches_depth_first_closure() {
+    let context = NameHashContext::default();
+    let keys = context.keys();
+    let names: Vec<_> = (0..5000).map(|i| format!("name_{i}")).collect();
+    let archive_names: Vec<_> = (0..5000).map(|i| format!("lib{i}(a)")).collect();
+    let mut symbols: Vec<Vec<_>> = names
+        .iter()
+        .map(|name| {
+            vec![
+                LazySym::StrongDef(name.as_bytes()),
+                LazySym::StrongUndef(b"terminal"),
+            ]
+        })
+        .collect();
+    symbols.push(
+        names
+            .iter()
+            .map(|name| LazySym::StrongUndef(name.as_bytes()))
+            .collect(),
+    );
+    symbols.push(vec![]);
+    let metadata: Vec<Vec<_>> = symbols
+        .iter()
+        .map(|syms| {
+            syms.iter()
+                .map(|sym| {
+                    let name = match sym {
+                        LazySym::StrongDef(n) | LazySym::StrongUndef(n) => n,
+                        _ => unreachable!(),
+                    };
+                    GsymMeta {
+                        c: name_confirm(keys, name),
+                        h: name_bytes_hash(name),
+                        len: name.len() as u32,
+                        flags: 0,
+                    }
+                })
+                .collect()
+        })
+        .collect();
+    let files: Vec<_> = symbols
+        .iter()
+        .enumerate()
+        .map(|(i, syms)| Input {
+            name: if i < 5000 {
+                &archive_names[i]
+            } else if i == 5000 {
+                "one(a)"
+            } else {
+                "two(a)"
+            },
+            symbols: syms,
+            metadata: &metadata[i],
+            rank: if i < 5000 { i as u32 * 2 + 4 } else { 2 },
+        })
+        .collect();
+    let lazy_meta: Vec<_> = metadata
+        .iter()
+        .enumerate()
+        .map(|(i, m)| (m.as_slice(), usize::from(i < 5000)))
+        .collect();
+    let lazy = build_lazy_table(keys, &files, &lazy_meta);
+    let original: FxHashSet<_> = collect_with::<_, _, false>(&files, &lazy, keys, &|_| None)
+        .into_iter()
+        .map(|(name, _)| name)
+        .collect();
+    assert_eq!(original.len(), 5001);
+    for workers in [1, 4] {
+        rayon::ThreadPoolBuilder::new()
+            .num_threads(workers)
+            .build()
+            .unwrap()
+            .install(|| {
+                let result: FxHashSet<_> = collect(&files, &lazy, keys, &|_| None)
+                    .into_iter()
+                    .map(|(name, _)| name)
+                    .collect();
+                assert_eq!(original, result);
+            });
+    }
 }

@@ -53,12 +53,12 @@ fn prepared_references_and_definitions_preserve_group_pass_decisions() {
                     .iter()
                     .map(|root| Cow::Owned(root.as_bytes().to_vec())),
             );
-            let mut dense = DensePasses::new(
-                context.keys(),
-                [b"a".as_slice(), b"b", b"c", b"d"].into_iter().collect(),
-                eager,
-                &roots,
-            );
+            let mut names = bald_resolve_group_queries::QueryNames::new();
+            for name in [b"a".as_slice(), b"b", b"c", b"d"] {
+                let hash = bald_input_name::name_confirm(context.keys(), name);
+                names.insert_unique(hash, (name, hash), |&(_, hash)| hash);
+            }
+            let mut dense = DensePasses::new(context.keys(), names, eager, &roots);
             dense.prepare(&files);
             let mut visit = order.read(0);
             for index in 0..12 {

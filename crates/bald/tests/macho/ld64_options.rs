@@ -162,38 +162,46 @@ fn macos_version_min_sets_the_deployment_target() {
 /// either order, and is ignored beside `-platform_version`.
 #[test]
 fn other_platform_version_min_options_set_the_platform() {
-    let cases: &[(&[&str], &str)] = &[
+    let cases: &[(&[&str], &str, &str)] = &[
         (
             &["-iphoneos_version_min", "14.0"],
             "platform ios sdk 14.0 minos 14.0",
+            "arm64-apple-ios14",
         ),
         (
             &["-ios_version_min", "14.0"],
             "platform ios sdk 14.0 minos 14.0",
+            "arm64-apple-ios14",
         ),
         (
             &["-ios_simulator_version_min", "14.0"],
             "platform iossimulator sdk 14.0 minos 14.0",
+            "arm64-apple-ios14-simulator",
         ),
         (
             &["-tvos_version_min", "14.0", "-sdk_version", "15.1"],
             "platform tvos sdk 15.1 minos 14.0",
+            "arm64-apple-tvos14",
         ),
         (
             &["-tvos_simulator_version_min", "14.0"],
             "platform tvossimulator sdk 14.0 minos 14.0",
+            "arm64-apple-tvos14-simulator",
         ),
         (
             &["-sdk_version", "9.1", "-watchos_version_min", "7.0"],
             "platform watchos sdk 9.1 minos 7.0",
+            "arm64-apple-watchos7",
         ),
         (
             &["-watchos_simulator_version_min", "7.0"],
             "platform watchossimulator sdk 7.0 minos 7.0",
+            "arm64-apple-watchos7-simulator",
         ),
         (
             &["-maccatalyst_version_min", "14.0"],
             "platform macCatalyst sdk 14.0 minos 14.0",
+            "arm64-apple-ios14-macabi",
         ),
         (
             &[
@@ -205,6 +213,7 @@ fn other_platform_version_min_options_set_the_platform() {
                 "15.1",
             ],
             "platform ios sdk 16.0 minos 14.0",
+            "arm64-apple-ios14",
         ),
     ];
     // A macOS SDK's libSystem does not link for these platforms; a stub
@@ -220,10 +229,17 @@ fn other_platform_version_min_options_set_the_platform() {
             "arm64-maccatalyst",
         ])
     };
-    for (flags, expected) in cases {
-        let Some((_t, exe)) = link_with(sdk, false, flags) else {
-            return;
-        };
+    if !have_tools() {
+        eprintln!("skipping: no arm64 clang or LLVM tools");
+        return;
+    }
+    for (flags, expected, target) in cases {
+        let sdk = sdk();
+        let t = Md::new();
+        let object = t.cc_for(target, "main.c", MAIN);
+        let mut all = base(&sdk).to_vec();
+        all.extend(*flags);
+        let exe = t.link_to_ok("a.out", &[&object], &all);
         let headers = private_headers(&exe);
         let build = (headers.split("cmd LC_BUILD_VERSION").nth(1))
             .unwrap_or_default()
