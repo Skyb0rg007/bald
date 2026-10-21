@@ -1,10 +1,12 @@
 //! Match full-link CFG/SafeSEH metadata selection and resolve current targets.
 use bald_coff::CoffObject;
-use bald_coff_types::{IMAGE_REL_I386_REL32, IMAGE_SCN_MEM_EXECUTE, IMAGE_SYM_CLASS_STATIC};
+use bald_coff_types::{
+    IMAGE_REL_I386_REL32, IMAGE_SCN_MEM_EXECUTE, IMAGE_SYM_CLASS_EXTERNAL, IMAGE_SYM_CLASS_STATIC,
+};
 use bald_pe_comdat::Comdat;
 use bald_pe_incr_model::Resolved;
 use bald_pe_incr_place::place::Layout;
-use bald_pe_incr_state::state::State;
+use bald_pe_incr_state::state::{State, name_key};
 use bald_pe_incr_synthetic::{Guard, TABLE_NAMES, mangle};
 use bald_pe_write_plan::NO_RVA;
 
@@ -94,18 +96,23 @@ fn address(
         return None;
     }
     let name = object.symbol_name(symbol);
+    // An address an uninstrumented object takes by name is a FID only for
+    // an input's COFF function, as the full link (`bald-pe-security`) asks.
+    let function = |out: u32| {
+        executable(out) && (explicit || guard.untyped.binary_search(&name_key(name)).is_err())
+    };
     if name.starts_with(b"__") {
         let pe32 = state.machine == bald_coff_types::IMAGE_FILE_MACHINE_I386;
         for (i, &table) in TABLE_NAMES.iter().enumerate().skip(kind) {
             if guard.owned & (1 << i) != 0 && name == mangle(table, pe32) {
                 return guard.origins[i].and_then(|(_, rva, out)| {
-                    (kind != 0 || executable(out)).then_some(u64::from(rva))
+                    (kind != 0 || function(out)).then_some(u64::from(rva))
                 });
             }
         }
     }
-    match state.resolve(object.symbol_name(symbol))? {
-        Resolved::Defined { rva, out } => (kind != 0 || executable(out)).then_some(rva),
+    match state.resolve(name)? {
+        Resolved::Defined { rva, out } => (kind != 0 || function(out)).then_some(rva),
         Resolved::Address(rva) => {
             let slots = &guard.slots;
             let at = slots.partition_point(|row| u64::from(row.0) <= rva);
@@ -170,4 +177,41 @@ pub fn values(
         }
     }
     Ok(values)
+}
+
+/// Keep `Guard::untyped` exact: a changed object's external definition in
+/// an executable section must keep whether it is a COFF function, which the
+/// unchanged objects' FIDs depend on, or the patch relinks in full.
+pub fn keep_types(
+    state: &State,
+    object: &CoffObject<'_>,
+    layout: &Layout,
+    guard: &Guard<'_>,
+) -> Result<(), String> {
+    for symbol in &object.symbols {
+        if symbol.storage_class != IMAGE_SYM_CLASS_EXTERNAL || symbol.section_number <= 0 {
+            continue;
+        }
+        let Some(out) = layout
+            .outs
+            .get(symbol.section_number as usize - 1)
+            .copied()
+            .flatten()
+        else {
+            continue;
+        };
+        if state.outputs[out as usize].chars & IMAGE_SCN_MEM_EXECUTE == 0 {
+            continue;
+        }
+        let name = object.symbol_name(symbol);
+        let untyped = symbol.sym_type & 0x30 != 0x20;
+        if untyped != guard.untyped.binary_search(&name_key(name)).is_ok() {
+            return Err(format!(
+                "{}: {} changes whether a CFG function is defined, requiring a full link",
+                object.name,
+                String::from_utf8_lossy(name)
+            ));
+        }
+    }
+    Ok(())
 }

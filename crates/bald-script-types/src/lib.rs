@@ -31,6 +31,8 @@ pub struct Script {
     /// `OUTPUT_FORMAT(...)` and `OUTPUT_ARCH(...)`: target constraints the
     /// eventual input architecture must satisfy. Keep every declaration — a
     /// later included script cannot silently weaken an earlier constraint.
+    /// A three-name `OUTPUT_FORMAT(default, big, little)` is one entry,
+    /// "default,big,little"; the link picks by its endianness.
     pub target_constraints: Vec<String>,
     /// `OUTPUT("name")`: where to write, when `-o` did not say.
     pub output: Option<String>,

@@ -285,6 +285,7 @@ impl<'t, 'a> Printer<'t, 'a> {
                 },
                 id,
             ),
+            Kind::Reftemp if self.llvm => self.special("reference temporary for ", id),
             Kind::Reftemp => {
                 self.s("reference temporary #");
                 self.comp(node.right);
@@ -412,7 +413,7 @@ impl<'t, 'a> Printer<'t, 'a> {
             }
             Kind::Number => self.num(node.num),
             Kind::Decltype => {
-                self.s("decltype (");
+                self.s(if self.llvm { "decltype(" } else { "decltype (" });
                 self.comp(node.left);
                 self.c(b')');
             }

@@ -2,7 +2,10 @@ use anyhow::{Context, Result, anyhow, bail};
 
 use bald_dynamic::validate_elf_string_table;
 use bald_elf_abi::Sym;
-use bald_elf_types::{SHF_GROUP, SHN_COMMON, SHN_UNDEF, SHT_STRTAB, SHT_SYMTAB, STB_WEAK};
+use bald_elf_types::{
+    SHF_GROUP, SHN_COMMON, SHN_LORESERVE, SHN_UNDEF, SHN_XINDEX, SHT_STRTAB, SHT_SYMTAB,
+    SHT_SYMTAB_SHNDX, STB_WEAK,
+};
 use bald_elf64_view::{Elf64View, SymbolTable};
 use bald_input_elf32 as elf32;
 use bald_input_name::{NameHashKeys, c_str_hash2, name_bytes_hash, name_confirm};
@@ -305,6 +308,7 @@ fn scan_member_impl<'link>(
     let mut lto = false;
     let mut lto_symtab = None;
     let mut symtab_section = None;
+    let mut extended_indices = None;
     for (i, sh) in view.sections().enumerate() {
         // Names sit scattered through a cold section-name table; fetch the
         // name a few headers ahead.
@@ -330,7 +334,10 @@ fn scan_member_impl<'link>(
             }
         }
         if symtab_section.is_none() && sh.section_type() == SHT_SYMTAB {
-            symtab_section = Some(sh);
+            symtab_section = Some((i, sh));
+        }
+        if extended_indices.is_none() && sh.section_type() == SHT_SYMTAB_SHNDX {
+            extended_indices = Some(sh);
         }
     }
 
@@ -349,7 +356,7 @@ fn scan_member_impl<'link>(
 
     let mut syms: &'link [LazySym<'link>] = &[];
     let mut meta: &'link [GsymMeta] = &[];
-    if let Some(sh) = symtab_section {
+    if let Some((symtab_index, sh)) = symtab_section {
         // Construction couples the entry-size, divisibility, first-global,
         // and file-range proofs to the exact records iterated below.
         let symtab = SymbolTable::parse(data, sh).map_err(|error| anyhow!("{name}: {error}"))?;
@@ -368,6 +375,11 @@ fn scan_member_impl<'link>(
             .map(|range| &data[range])
             .with_context(|| format!("{name}: bad strtab"))?;
         let strtab = validate_elf_string_table(name, strtab, "symbol string table")?;
+        // A definition in section 0xff00 or later names it here (SHN_XINDEX).
+        let extended = extended_indices
+            .filter(|table| table.link() as usize == symtab_index)
+            .and_then(|table| table.file_range(data.len()))
+            .map_or(&[][..], |range| &data[range]);
         let nglobals = symtab.global_count();
         let (sym_slots, globals) = storage.with_arena(|arena| {
             // SAFETY: the count comes from a validated suffix of the ELF Sym
@@ -410,10 +422,19 @@ fn scan_member_impl<'link>(
                 globals[gi].flags |= GsymMeta::NON_DATA_DEFINITION;
             }
             let binding = st_info >> 4;
+            let section = match st_shndx {
+                SHN_XINDEX => {
+                    let at = (sh.info() as usize + gi) * 4;
+                    let index = extended.get(at..at + 4).and_then(|b| b.try_into().ok());
+                    index.map_or(usize::MAX, |b| u32::from_le_bytes(b) as usize)
+                }
+                index if index >= SHN_LORESERVE => usize::MAX,
+                index => usize::from(index),
+            };
             if binding == STB_WEAK
                 && !undefined
                 && view
-                    .section(st_shndx as usize)
+                    .section(section)
                     .is_some_and(|section| section.flags() & SHF_GROUP != 0)
             {
                 globals[gi].flags |= GsymMeta::GROUPED_DEFINITION;
@@ -572,6 +593,56 @@ mod tests {
         let mut data = elf_with_symtab(1, 24, 24);
         *data.last_mut().unwrap() = b'x';
         assert!(error_message(&data).contains("must begin and end with a NUL byte"));
+    }
+
+    /// One weak global defined in grouped section 1, named through the
+    /// extended index table when `xindex`.
+    fn elf_with_grouped_weak_definition(xindex: bool) -> Vec<u8> {
+        const SHOFF: usize = 64;
+        const SYMOFF: usize = SHOFF + 5 * 64;
+        const STROFF: usize = SYMOFF + 48;
+        const SHNDX: usize = STROFF + 3;
+        let mut data = vec![0; SHNDX + 8];
+        data[..7].copy_from_slice(b"\x7fELF\x02\x01\x01");
+        data[20..24].copy_from_slice(&1u32.to_le_bytes());
+        data[52..54].copy_from_slice(&64u16.to_le_bytes());
+        data[0x28..0x30].copy_from_slice(&(SHOFF as u64).to_le_bytes());
+        data[0x3a..0x3c].copy_from_slice(&(64u16).to_le_bytes());
+        data[0x3c..0x3e].copy_from_slice(&(5u16).to_le_bytes());
+        data[0x3e..0x40].copy_from_slice(&(3u16).to_le_bytes());
+        let mut header = |i: usize, kind: u32, flags: u64, at: usize, size: usize, link: u32| {
+            let h = SHOFF + i * 64;
+            data[h + 4..h + 8].copy_from_slice(&kind.to_le_bytes());
+            data[h + 8..h + 16].copy_from_slice(&flags.to_le_bytes());
+            data[h + 24..h + 32].copy_from_slice(&(at as u64).to_le_bytes());
+            data[h + 32..h + 40].copy_from_slice(&(size as u64).to_le_bytes());
+            data[h + 40..h + 44].copy_from_slice(&link.to_le_bytes());
+            data[h + 44..h + 48].copy_from_slice(&1u32.to_le_bytes());
+            data[h + 56..h + 64].copy_from_slice(&24u64.to_le_bytes());
+        };
+        header(1, SHT_PROGBITS, SHF_GROUP | 2, 0, 0, 0);
+        header(2, SHT_SYMTAB, 0, SYMOFF, 48, 3);
+        header(3, SHT_STRTAB, 0, STROFF, 3, 0);
+        header(4, SHT_SYMTAB_SHNDX, 0, SHNDX, 8, 2);
+        let symbol = SYMOFF + 24;
+        data[symbol..symbol + 4].copy_from_slice(&1u32.to_le_bytes());
+        data[symbol + 4] = (STB_WEAK << 4) | 1;
+        let shndx = if xindex { SHN_XINDEX } else { 1 };
+        data[symbol + 6..symbol + 8].copy_from_slice(&shndx.to_le_bytes());
+        data[STROFF..STROFF + 3].copy_from_slice(b"\0w\0");
+        data[SHNDX + 4..SHNDX + 8].copy_from_slice(&1u32.to_le_bytes());
+        data
+    }
+
+    #[test]
+    fn extended_section_indices_mark_grouped_definitions() {
+        for xindex in [false, true] {
+            let storage = LinkStorage::new();
+            let data = elf_with_grouped_weak_definition(xindex);
+            let scan = scan_member_retained(&storage, "grouped.o", &data).unwrap();
+            assert!(matches!(scan.symbols, [LazySym::Def(b"w")]));
+            assert_ne!(scan.metadata[0].flags & GsymMeta::GROUPED_DEFINITION, 0);
+        }
     }
 
     #[test]

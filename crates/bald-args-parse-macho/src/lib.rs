@@ -83,12 +83,10 @@ pub fn handle<'arg, I: Iterator<Item = &'arg str>>(
         "-syslibroot" => state.macho.syslibroot = Some(PathBuf::from(next("-syslibroot")?)),
         "-dead_strip" => state.macho.dead_strip = true,
         "-demangle" => state.macho.demangle = true,
+        "-keep_private_externs" => state.macho.keep_private_externs = true,
         // Driver defaults that bald already follows. Imports are bound at
-        // load time, none lazily, and -r keeps private externs.
-        "-dynamic"
-        | "-no_dead_strip_inits_and_terms"
-        | "-bind_at_load"
-        | "-keep_private_externs" => {}
+        // load time, none lazily.
+        "-dynamic" | "-no_dead_strip_inits_and_terms" | "-bind_at_load" => {}
         // How a common symbol meets a dylib's definition: the object's
         // common is used, as ld64's default (`ignore_dylibs`) has it.
         "-commons" => match next(arg)? {

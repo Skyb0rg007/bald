@@ -266,13 +266,19 @@ fn relocate(
                 })
                 .flatten()
         });
+        // MSVC's SECTION sentinel for absolute and synthetic header symbols
+        // counts the image's sections, `.reloc` included, which this patch
+        // may change for objects it leaves alone: a full link writes it, and
+        // records no re-placing state for an image with one.
+        if out.is_none() && matches!(r.rtype, 10 | 13) {
+            return Err(format!(
+                "{} has a SECTION relocation to an absolute symbol, requiring a full link",
+                object.name
+            ));
+        }
         let number = out
             .and_then(|out| numbers.get(out as usize).copied())
-            .filter(|&n| n != 0)
-            .or_else(|| {
-                (out.is_none() && matches!(r.rtype, 10 | 13))
-                    .then(|| numbers.iter().copied().max().unwrap_or(0).wrapping_add(1))
-            });
+            .filter(|&n| n != 0);
         if section_relative(state.arm64(), r.rtype) && number.is_none() {
             return Err(format!(
                 "{} has a section-relative relocation to a symbol outside any section",

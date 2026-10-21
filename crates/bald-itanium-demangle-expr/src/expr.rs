@@ -19,6 +19,19 @@ pub(crate) fn expression_1(p: &mut Parser<'_>) -> R<Id> {
     p.leave(result)
 }
 
+/// `fp`'s `[T | <CV-qualifiers> [<number>] _]`; GNU reads no qualifiers.
+fn function_param(p: &mut Parser<'_>, qualified: bool) -> R<Id> {
+    let index = if p.check(b'T') {
+        0
+    } else {
+        while qualified && matches!(p.peek(), b'r' | b'V' | b'K') {
+            p.bump();
+        }
+        p.compact_number()?.checked_add(1)?
+    };
+    Some(p.numbered(Kind::FunctionParam, None, index))
+}
+
 fn expression_2(p: &mut Parser<'_>) -> R<Id> {
     let (c, next) = (p.peek(), p.peek_next());
     match (c, next) {
@@ -30,14 +43,20 @@ fn expression_2(p: &mut Parser<'_>) -> R<Id> {
             let e = expression_1(p)?;
             Some(p.add(Kind::PackExpansion, Some(e), None))
         }
+        // LLVM also reads an enclosing function's parameter, `fL <level> p`,
+        // and the parameter's own qualifiers.
+        (b'f', b'L') if p.llvm => {
+            p.pos += 2;
+            if !p.peek().is_ascii_digit() {
+                return None;
+            }
+            p.number()?;
+            (p.check(b'p') && p.peek() != b'T').then_some(())?;
+            function_param(p, true)
+        }
         (b'f', b'p') => {
             p.pos += 2;
-            let index = if p.check(b'T') {
-                0
-            } else {
-                p.compact_number()?.checked_add(1)?
-            };
-            Some(p.numbered(Kind::FunctionParam, None, index))
+            function_param(p, p.llvm)
         }
         (b'0'..=b'9', _) | (b'o', b'n') => {
             if c == b'o' {

@@ -8,7 +8,6 @@ edition.workspace = true
 
 [dependencies]
 bald-veneer-routes = { path = "../bald-veneer-routes" }
-bald-symbol-pattern = { path = "../bald-symbol-pattern" }
 bald-args-elf = { path = "../bald-args-elf" }
 bald-output-apply-ppc32 = { path = "../bald-output-apply-ppc32" }
 bald-output-apply-m68k = { path = "../bald-output-apply-m68k" }

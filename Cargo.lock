@@ -403,6 +403,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-args-pe",
+ "bald-args-spelling",
 ]
 
 [[package]]
@@ -6192,7 +6193,6 @@ dependencies = [
  "bald-output-apply-x86-64",
  "bald-reloc",
  "bald-resolve-types",
- "bald-symbol-pattern",
  "bald-veneer-routes",
 ]
 

@@ -144,7 +144,8 @@ impl<'a> Parser<'a> {
         let name = self.name();
         self.tagging = hold;
         let name = name?;
-        if matches!(self.peek(), 0 | b'E') {
+        // LLVM also ends a data name's encoding at a clone suffix.
+        if matches!(self.peek(), 0 | b'E') || (self.llvm && self.peek() == b'.') {
             return Some(name);
         }
         let mut function = self.bare_function_type(self.has_return_type(name))?;

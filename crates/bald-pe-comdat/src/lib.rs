@@ -74,7 +74,14 @@ pub fn comdat_info<'a>(o: &'a CoffObject) -> Result<Vec<Option<Comdat<'a>>>> {
         }
         let selection = aux[14];
         if selection == IMAGE_COMDAT_SELECT_ASSOCIATIVE {
-            let parent = u32::from_le_bytes([aux[12], aux[13], aux[16], aux[17]]) as usize;
+            // Only bigobj's 20-byte aux record has a high half (bytes
+            // 16-17); in an ordinary 18-byte one those bytes are padding.
+            let high = if aux.len() >= 20 {
+                [aux[16], aux[17]]
+            } else {
+                [0, 0]
+            };
+            let parent = u32::from_le_bytes([aux[12], aux[13], high[0], high[1]]) as usize;
             if parent == 0 || parent > o.sections.len() || parent - 1 == sidx {
                 bail!(
                     "{}: COMDAT section {} has invalid associative parent {}",
@@ -600,6 +607,20 @@ mod comdat_key_tests {
         bytes[table + 16] = IMAGE_SYM_CLASS_EXTERNAL;
         bytes[strings..strings + 4].copy_from_slice(&((4 + string_bytes) as u32).to_le_bytes());
         bytes
+    }
+
+    #[test]
+    fn ordinary_coff_associative_parent_ignores_aux_padding() {
+        let mut bytes = object_bytes(b"first", IMAGE_COMDAT_SELECT_ANY, &[]);
+        let aux = 20 + 2 * 40 + 4 * 18;
+        bytes[aux + 12..aux + 14].copy_from_slice(&1u16.to_le_bytes());
+        bytes[aux + 14] = IMAGE_COMDAT_SELECT_ASSOCIATIVE;
+        bytes[aux + 16..aux + 18].copy_from_slice(&[0xff, 0xff]);
+        let object = CoffObject::parse("object".to_string(), &bytes).unwrap();
+        let Some(Comdat::Associative { parent }) = comdat_info(&object).unwrap()[1] else {
+            panic!("missing associative section")
+        };
+        assert_eq!(parent.index(), 0);
     }
 
     #[test]
