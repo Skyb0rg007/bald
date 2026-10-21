@@ -31,8 +31,7 @@ pub fn value(
 }
 
 /// Select the last explicit rule, or the section's default discarded value.
-#[cold]
-#[inline(never)]
+#[inline(always)]
 pub fn tombstone(obj: &ObjectFile<'_>, section: usize, rules: &[(String, u64)]) -> u64 {
     let name = obj.section_name(&obj.sections[section]);
     rules
@@ -45,9 +44,8 @@ pub fn tombstone(obj: &ObjectFile<'_>, section: usize, rules: &[(String, u64)]) 
         )
 }
 
-/// A discarded debug DTPOFF is a literal tombstone, not a TLS-relative address.
-#[cold]
-#[inline(never)]
+/// Keep the ordinary discarded relocations outside the DTPOFF writer.
+#[inline(always)]
 pub fn dtp_tombstone(arch: Arch, rtype: u32, dst: &mut [u8], off: usize, value: i64) -> bool {
     if arch != Arch::X86_64 {
         return false;
@@ -57,6 +55,13 @@ pub fn dtp_tombstone(arch: Arch, rtype: u32, dst: &mut [u8], off: usize, value: 
         R_X86_64_DTPOFF64 => 8,
         _ => return false,
     };
+    write_dtp_tombstone(dst, off, width, value)
+}
+
+// A discarded debug DTPOFF holds the literal tombstone, not a TLS-relative address.
+#[cold]
+#[inline(never)]
+fn write_dtp_tombstone(dst: &mut [u8], off: usize, width: usize, value: i64) -> bool {
     let Some(field) = off.checked_add(width).and_then(|end| dst.get_mut(off..end)) else {
         return false;
     };
