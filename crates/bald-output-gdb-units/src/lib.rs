@@ -167,6 +167,7 @@ fn decoded_ranges(
             spec.implicit_const,
             unit.addr_size,
             unit.offset_size,
+            unit.version,
         )?;
         match spec.attr {
             DW_AT_LOW_PC => low_pc = Some(value),

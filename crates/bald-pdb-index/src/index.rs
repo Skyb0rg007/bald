@@ -438,12 +438,14 @@ pub fn patch_procedures(
             let (new, name, procedure, seen) = patches
                 .get_mut(&old)
                 .context("unknown procedure reference")?;
+            // S_PROCREF holds the name truncated as `record_name` does.
+            let name = record_name(name);
             ensure!(
                 !*seen && kind == if *procedure == 0x110f { 0x1127 } else { 0x1125 },
                 "ambiguous procedure reference"
             );
             ensure!(
-                global.get(at + 14..at + 14 + name.len()) == Some(*name),
+                global.get(at + 14..at + 14 + name.len()) == Some(name),
                 "procedure name changed"
             );
             put32(global, at + 8, *new);
@@ -583,6 +585,19 @@ mod tests {
             scope_free_records(&mixed).is_err(),
             "only S_UDT/S_CONSTANT may be global-only"
         );
+    }
+
+    #[test]
+    fn procedure_references_match_truncated_long_names() {
+        let long = vec![b'p'; MAX_RECORD_NAME + 100];
+        let proc = fixture_record(0x1110, 35, &long);
+        let end = fixture_record(0x0006, 0, b"");
+        let stream = [4u32.to_le_bytes().as_slice(), &proc, &end].concat();
+        let size = stream.len() as u32;
+        let mut global = fixture_record(0x1125, 10, record_name(&long));
+        global[8..12].copy_from_slice(&4u32.to_le_bytes());
+        global[12..14].copy_from_slice(&1u16.to_le_bytes());
+        patch_procedures(&stream, size, &stream, size, 0, &mut global).unwrap();
     }
 
     #[test]
