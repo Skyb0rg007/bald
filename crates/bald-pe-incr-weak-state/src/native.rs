@@ -102,6 +102,11 @@ pub fn finish(
     };
     finish_present(plan, state, layouts, objects, aliases, roots)
 }
+// Keep the large state out of the caller's stack frame when its plan is absent.
+#[expect(
+    clippy::boxed_local,
+    reason = "unbox only in the outlined present-plan frame"
+)]
 #[inline(never)]
 fn finish_present(
     plan: Box<Prepared>,
