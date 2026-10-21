@@ -341,7 +341,7 @@ impl<'a> Roots<'a> {
             }
         }
         if let Some(order) = &self.selection_order {
-            out.extend_from_slice(&order.root);
+            order.write(out);
         }
     }
     #[inline]
