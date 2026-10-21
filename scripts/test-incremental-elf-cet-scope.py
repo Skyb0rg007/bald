@@ -1,4 +1,4 @@
-"""Unproved selected destinations must not consume deferred scalar edits."""
+"""Require proved loader repairs and preserve refusals for unproved bindings."""
 from pathlib import Path
 import json,os,subprocess,sys,tempfile
 binary=str(Path(sys.argv[1]).resolve());rows=[];absolute='--absolute' in sys.argv
@@ -48,11 +48,13 @@ ret
      if (d/'lib.a').exists():(d/'lib.a').unlink()
      checked(['llvm-ar','rcsT' if storage=='thin' else 'rcs','lib.a','caller.o'])
     result=run([binary,*flags,'-o','out']);full=run([binary,*flags,'-o','scratch/full'],True)
-    log=result.stderr.decode();assert 'patch-link:' not in log,(policy,storage,step,'unproved scalar destination was patched',log)
+    log=result.stderr.decode()
+    proved = absolute and policy in ['pie','shared-local'] and step > 0
+    assert ('patch-link:' in log) == proved,(policy,storage,step,'scalar proof route differs',proved,log)
     assert result.returncode==full.returncode,(policy,storage,step,result.stderr,full.stderr)
     if not step:assert result.returncode==0,(policy,storage,result.stderr)
     if result.returncode==0:
      assert (d/'out').read_bytes()==(d/'scratch/full').read_bytes(),(policy,storage,step,'full bytes differ')
      if policy in ['weak','competing']:assert subprocess.run([str(d/'out')]).returncode==({'a':7,'b':9}[target])
-    row=dict(policy=policy,storage=storage,step=step,exit=result.returncode,log=log);rows.append(row);print(json.dumps(row),flush=True)
-print(json.dumps(dict(status='unproved_selected_binding_classes_preserve_full_resolver_semantics',rows=rows),indent=2))
+    row=dict(policy=policy,storage=storage,step=step,exit=result.returncode,proved=proved,log=log);rows.append(row);print(json.dumps(row),flush=True)
+print(json.dumps(dict(status='scalar_binding_scope_matches_fresh_full_resolver_semantics',rows=rows),indent=2))
