@@ -222,6 +222,15 @@ impl Session {
     pub fn retained(&self, key: [u8; 16]) -> Option<Arc<[u8]>> {
         self.previous.load(&key)
     }
+    /// Read immutable metadata staged in this publication, without treating it
+    /// as a previous cache hit. Content-addressed callers still authenticate it.
+    pub fn recorded(&self, key: [u8; 16]) -> Option<Arc<[u8]>> {
+        let next = self.next.lock().unwrap_or_else(|e| e.into_inner());
+        Some(match next.get(&key)? {
+            Payload::Shared(bytes) => bytes.clone(),
+            Payload::Owned(bytes) => Arc::from(bytes.as_slice()),
+        })
+    }
     pub fn accept(&self, key: [u8; 16], bytes: Arc<[u8]>, relocated: bool) {
         self.hits.fetch_add(1, Ordering::Relaxed);
         self.bytes.fetch_add(bytes.len(), Ordering::Relaxed);

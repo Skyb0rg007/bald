@@ -303,3 +303,26 @@ fn overlapping_legacy_values_keep_independent_sparse_edits() {
     assert_eq!(tree.get(1).unwrap().unwrap().as_ref(), &[9; 8]);
     assert_eq!(tree.get(2).unwrap().unwrap().as_ref(), &[3; 8]);
 }
+
+#[test]
+fn freshly_staged_directories_can_be_opened_without_publishing_or_claiming_hits() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = session(dir.path());
+    let root = initial(&s, vec![(1, vec![2; 16]), (3, vec![4; 48])]).unwrap();
+    assert!(s.retained(root).is_none());
+    assert!(s.probe(root).is_none());
+    let mut first = Tree::new(&s, root).unwrap();
+    assert_eq!(first.get(3).unwrap().unwrap().as_ref(), &[4; 48]);
+    first.set(3, Some(&[5; 48])).unwrap();
+    let second = Tree::new(&s, first.root()).unwrap();
+    assert_eq!(second.get(1).unwrap().unwrap().as_ref(), &[2; 16]);
+    assert_eq!(second.get(3).unwrap().unwrap().as_ref(), &[5; 48]);
+    assert!(s.probe(first.root()).is_none());
+    assert!(!dir.path().join("cache.paged-map-test-reuse").exists());
+    s.save();
+    let s = session(dir.path());
+    let reopened = Tree::new(&s, second.root()).unwrap();
+    assert_eq!(reopened.get(3).unwrap().unwrap().as_ref(), &[5; 48]);
+    assert!(s.recorded(second.root()).is_none());
+    assert!(s.probe(second.root()).is_some());
+}
