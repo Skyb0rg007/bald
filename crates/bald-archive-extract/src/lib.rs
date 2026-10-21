@@ -192,7 +192,7 @@ where
     extend(
         IdState::new(symbol_count)?,
         defined,
-        roots,
+        roots.into_iter().map(|root| (root, false)),
         definer,
         |member, name, _: &Frontier<'_>| load(member, name),
         Order::Stack,
@@ -236,6 +236,10 @@ impl Frontier<'_> {
 /// fresh extraction. Previously unresolved names need not be revisited because
 /// the same table still cannot provide them. Check `IdState::can_extend` first:
 /// malformed archive claims require the caller's original restart behavior.
+///
+/// Each root carries whether it was already pending when a definition after
+/// it on the command line arrived: lld-link and GNU ld then still pull its
+/// member, so such a root is queued although `defined` holds it.
 pub fn extend_ids_with_state<M, D, I, F, S>(
     previous: IdState,
     defined: D,
@@ -246,7 +250,7 @@ pub fn extend_ids_with_state<M, D, I, F, S>(
 where
     M: Copy + Eq + Hash,
     D: IntoIterator<Item = usize>,
-    I: IntoIterator<Item = usize>,
+    I: IntoIterator<Item = (usize, bool)>,
     F: FnMut(M, &usize, &Frontier<'_>) -> Result<S>,
     S: SymbolIds,
 {
@@ -268,7 +272,7 @@ fn extend<M, D, I, F, S>(
 where
     M: Copy + Eq + Hash,
     D: IntoIterator<Item = usize>,
-    I: IntoIterator<Item = usize>,
+    I: IntoIterator<Item = (usize, bool)>,
     F: FnMut(M, &usize, &Frontier<'_>) -> Result<S>,
     S: SymbolIds,
 {
@@ -286,8 +290,8 @@ where
     let wanted = |state: &[u8], id: usize| order == Order::Stack || state[id] & 1 == 0;
     let mut queue = Vec::new();
     let mut head = 0;
-    for root in roots {
-        if mark(&mut state, root, 2)? && wanted(&state, root) {
+    for (root, pending) in roots {
+        if mark(&mut state, root, 2)? && (pending || wanted(&state, root)) {
             queue.push(root);
         }
     }
@@ -632,7 +636,7 @@ mod tests {
                 let (_, restarted) = extend(
                     IdState::new(1).unwrap(),
                     eager.iter().copied(),
-                    roots.iter().copied(),
+                    roots.iter().map(|&root| (root, false)),
                     lookup,
                     |member, reason, _: &Frontier<'_>| load(member, reason, &mut restarted_order),
                     order,
@@ -641,7 +645,7 @@ mod tests {
                 let (_, continued) = extend(
                     state,
                     eager.iter().copied(),
-                    roots.iter().copied(),
+                    roots.iter().map(|&root| (root, false)),
                     lookup,
                     |member, reason, _: &Frontier<'_>| load(member, reason, &mut continued_order),
                     order,
@@ -676,7 +680,7 @@ mod tests {
             let (pulled, _) = extend_ids_with_state(
                 IdState::new(2).unwrap(),
                 [],
-                roots,
+                roots.map(|root| (root, false)),
                 definer,
                 |member, _: &usize, _: &Frontier<'_>| {
                     loaded.push(member);
@@ -690,6 +694,28 @@ mod tests {
             assert_eq!(pulled.len(), 2, "roots {roots:?}");
             assert_eq!(loaded, roots.map(|id| id + 10), "loads in reference order");
         }
+    }
+
+    #[test]
+    fn pending_roots_pull_their_member_despite_a_later_definition() {
+        // Name 0 was pending when its definer's archive was read; an object
+        // after the archive defines it too. Name 1 was defined first.
+        let mut loaded = Vec::new();
+        extend_ids_with_state(
+            IdState::new(2).unwrap(),
+            [0, 1],
+            [(0, true), (1, false)],
+            |id| Some(id + 10),
+            |member, _: &usize, _: &Frontier<'_>| {
+                loaded.push(member);
+                Ok(Symbols::<usize> {
+                    defined: vec![member - 10],
+                    undefined: Vec::new(),
+                })
+            },
+        )
+        .unwrap();
+        assert_eq!(loaded, [10]);
     }
 
     #[test]
@@ -713,7 +739,7 @@ mod tests {
                 extend_ids_with_state(
                     state,
                     [],
-                    [2],
+                    [(2, false)],
                     |_| Some(0),
                     |_, _, _: &Frontier<'_>| -> Result<Symbols<usize>> { unreachable!() },
                 )
@@ -752,7 +778,7 @@ mod tests {
         let (_, continued) = extend_ids_with_state(
             state,
             [],
-            [0, 2],
+            [(0, false), (2, false)],
             lookup,
             |member, reason, _: &Frontier<'_>| load(member, reason, &mut continued_order),
         )

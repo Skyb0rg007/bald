@@ -235,6 +235,73 @@ pub fn next<'a>(
     Ok(pulls)
 }
 
+/// The names the changed objects newly refer to that the image resolves.
+/// lld-link and GNU ld queue a library's member for a name still undefined
+/// when they read the library, even if an object later on the command line
+/// defines it, so such a reference can pull a member (`shadowed`).
+pub fn new_references(state: &State, objects: &[(usize, CoffObject<'_>)]) -> FxHashSet<u128> {
+    let mut out = FxHashSet::default();
+    for (index, object) in objects {
+        for symbol in &object.symbols {
+            if symbol.section_number != 0
+                || symbol.storage_class != IMAGE_SYM_CLASS_EXTERNAL
+                || symbol.value != 0
+            {
+                continue;
+            }
+            let key = name_key(object.symbol_name(symbol));
+            // A weak external's default is `needed`'s to handle.
+            if state.resolve_key(key).is_none() || state.weak_default(key) || out.contains(&key) {
+                continue;
+            }
+            let known = bald_pe_incr_live_users::users(state, key)
+                .is_some_and(|users| users.objects.contains(&(*index as u32)));
+            if !known {
+                out.insert(key);
+            }
+        }
+    }
+    out
+}
+
+/// Why a patch must link in full: a library's first definer of a name in
+/// `keys` is a member the image lacks, which a full link may pull in.
+pub fn shadowed(
+    state: &State,
+    archives: &[(&str, bald_coff_archive::Archive<'_>)],
+    keys: &FxHashSet<u128>,
+) -> Option<String> {
+    if keys.is_empty() {
+        return None;
+    }
+    let linked: FxHashSet<&str> = state.objects.iter().map(|o| o.name.as_str()).collect();
+    let mut found = FxHashSet::default();
+    for (path, archive) in archives {
+        for &(name, offset) in &archive.index {
+            let key = name_key(name);
+            if !keys.contains(&key) || !found.insert(key) {
+                continue;
+            }
+            let Ok(at) = archive
+                .members
+                .binary_search_by_key(&offset, |(offset, _)| *offset)
+            else {
+                return Some(format!("{path}'s index names a missing member"));
+            };
+            if matches!(archive.members[at].1, bald_coff_archive::Member::Import(_)) {
+                continue;
+            }
+            let object = format!("{path}({})", archive.names[at]);
+            if !linked.contains(object.as_str()) {
+                return Some(format!(
+                    "a new reference may pull {object} in for a name an object defines"
+                ));
+            }
+        }
+    }
+    None
+}
+
 /// Whether a member to pull in has directives a patch cannot follow.
 pub fn has_directives(object: &CoffObject<'_>) -> bool {
     (0..object.sections.len()).any(|si| {

@@ -26,6 +26,7 @@ pub fn prepare<'a>(
         object_slots,
         bitcode_slots,
         definers: ar_index,
+        definer_ranks,
         archives,
         objects: cached_objects,
         missing_definers,
@@ -83,6 +84,7 @@ pub fn prepare<'a>(
                     members: vec![(0, coff_archive::Member::Coff(d))],
                     names: vec![std::borrow::Cow::Borrowed("")],
                     index,
+                    sorted_index: false,
                 },
                 true,
             ));
@@ -108,6 +110,7 @@ pub fn prepare<'a>(
         .collect();
     let mut ids = names.intern_all(batch).into_iter();
     ar_index.resize(ar_index.len().max(names.symbol_count()), None);
+    definer_ranks.resize(ar_index.len(), 0);
     for (i, mut ar, lazy_object) in parsed {
         // A lazy object's bytes are an input's, which the driver renamed.
         if let Some(rewrite) = rewrite_member.filter(|_| !lazy_object) {
@@ -119,10 +122,11 @@ pub fn prepare<'a>(
                 }
             }
         }
-        for ((_, off), id) in ar.index.into_iter().zip(ids.by_ref()) {
+        for (rank, (&(_, off), id)) in ar.index.iter().zip(ids.by_ref()).enumerate() {
             if ar_index[id].is_none() {
                 unchanged = unchanged && !missing_definers.contains(&id);
                 ar_index[id] = Some((i, off));
+                definer_ranks[id] = u32::try_from(rank).unwrap_or(u32::MAX);
             }
         }
         archives.insert(
@@ -131,6 +135,8 @@ pub fn prepare<'a>(
                 members: ar.members,
                 names: ar.names,
                 lazy_object,
+                index: ar.index,
+                sorted_index: ar.sorted_index,
             },
         );
     }

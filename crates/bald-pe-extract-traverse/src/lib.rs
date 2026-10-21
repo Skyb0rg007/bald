@@ -10,6 +10,7 @@ use bald_pe_extract_types::{
     ArchiveSymbols, ExportRoots, ExtractionCache, ParsedCoff, PlannedSymbols,
     cached_archive_symbols, cached_archive_symbols_all, coff_local_export_target,
 };
+mod command_line;
 mod export_roots;
 pub struct Input<'ctx, 'lto, 'a> {
     pub paths: &'ctx [std::path::PathBuf],
@@ -37,6 +38,7 @@ pub fn extract<'a>(
         eager_imports,
         object_slots,
         definers: ar_index,
+        definer_ranks,
         archives,
         symbols: symbol_cache,
         objects: cached_objects,
@@ -99,6 +101,31 @@ pub fn extract<'a>(
         imports.iter().map(|import| import.member).collect();
     let mut archive_claims: rustc_hash::FxHashSet<usize> = Default::default();
     let mut previous_state: Option<archive_extract::IdState> = None;
+    let eager_count = summaries.len();
+    let keep_out: rustc_hash::FxHashSet<usize> = (weak_defined.iter().copied())
+        .chain(import_ids.iter().flat_map(|&(public, slot)| [public, slot]))
+        .collect();
+    // Generated objects (`<lto:N>`, `<auto-import>`) stand for definitions
+    // the command line made earlier: they never pull a member themselves.
+    let definition_slots: Vec<usize> = (object_slots.iter())
+        .map(|&slot| {
+            let generated = paths[slot].as_os_str().as_encoded_bytes().starts_with(b"<");
+            if generated { 0 } else { slot }
+        })
+        .collect();
+    let command_line_roots = command_line::roots(
+        command_line::Inputs {
+            summaries: &summaries,
+            slots: object_slots,
+            definition_slots: &definition_slots,
+            definers: ar_index,
+            ranks: definer_ranks,
+            archives,
+            symbol_count: names.symbol_count(),
+            by_name: exports.msvc,
+        },
+        |id| keep_out.contains(&id),
+    );
     // Members already considered for speculative parsing.
     let mut speculated: rustc_hash::FxHashSet<(usize, u64)> = Default::default();
     loop {
@@ -142,10 +169,18 @@ pub fn extract<'a>(
             .iter()
             .flat_map(|symbols| symbols.defined.iter().copied())
             .chain(eager.defined);
-        let roots = initial
-            .iter()
-            .flat_map(|symbols| symbols.undefined.iter().copied())
-            .chain(eager.undefined);
+        // A restart replays the command line's queue, then the members
+        // selected so far; continuation has nothing new to replay.
+        let (command_line, selected) = match initial.get(eager_count..) {
+            Some(selected) => (&command_line_roots[..], selected),
+            None => (&[][..], &[][..]),
+        };
+        let roots = (command_line.iter().copied())
+            .chain(
+                (selected.iter())
+                    .flat_map(|symbols| symbols.undefined.iter().map(|&id| (id, false))),
+            )
+            .chain(eager.undefined.into_iter().map(|id| (id, false)));
         let state = match previous {
             Some(state) => state,
             None => archive_extract::IdState::new(names.symbol_count())?,

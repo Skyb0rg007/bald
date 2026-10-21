@@ -11,6 +11,7 @@ bald-args-elf-formats = { path = "../bald-args-elf-formats" }
 bald-args-lto = { path = "../bald-args-lto" }
 bald-args-script = { path = "../bald-args-script" }
 bald-script-sort-section = { path = "../bald-script-sort-section" }
+bald-script-wrap = { path = "../bald-script-wrap" }
 bald-chroot = { path = "../bald-chroot" }
 bald-args-pe-gnu = { path = "../bald-args-pe-gnu" }
 bald-args-pe-options = { path = "../bald-args-pe-options" }

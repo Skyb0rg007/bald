@@ -198,12 +198,12 @@ fn relocatable_output_keeps_addends_in_place() {
     for line in relocations.lines().filter(|line| line.contains("R_SH_")) {
         assert!(line.split_whitespace().last() == Some("0"), "{line}");
     }
+    // Not /dev/stdout: objcopy renames a temporary file over its output,
+    // which as root replaces the /dev/stdout symlink.
     let text = |path: &str| {
-        t.tool(
-            "objcopy",
-            &["-O", "binary", "-j", ".text", path, "/dev/stdout"],
-        )
-        .stdout
+        let out = format!("{path}.text");
+        t.tool("objcopy", &["-O", "binary", "-j", ".text", path, &out]);
+        std::fs::read(&out).unwrap()
     };
     assert_eq!(text("r.o"), text("gnu.o"));
     t.cc(&["-pthread", "-o", "linked", "r.o"]);

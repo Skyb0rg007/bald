@@ -19,7 +19,7 @@ use bald_args_elf::{
 use bald_args_elf_formats::RawFormat;
 use bald_args_types::Args;
 
-use bald_args_spelling::canonical_option;
+use bald_args_spelling::{canonical_option, names_ld_lld};
 use bald_args_state::{
     CommonState, DiagnosticsState, ElfDynamicState, ElfLayoutState, ElfLinkState, InputState,
     OptimizationState, ParseAction, ParseState, PrintRequest, ScriptState,
@@ -81,7 +81,7 @@ fn parse_with_diagnostics_inner<'arg, I: Iterator<Item = &'arg str>>(
             if let Some(error) = &state.optimization.emulation_error {
                 bail!("{error}");
             }
-            state.finish_options();
+            state.finish_options().map_err(anyhow::Error::msg)?;
             let mut args = finish_parse(diagnostics, state, pe_gnu)?;
             if lld {
                 args.elf.dynamic.lld_binding_defaults();
@@ -301,6 +301,8 @@ fn finalize_state(diagnostics: &Diagnostics, state: &mut ParseState<'_>) -> Resu
         &mut dynamic.defsym_aliases,
         state.common.relocatable,
     )? || ordered_defsyms_only;
+    let sections = state.script.script_sections.as_mut();
+    bald_script_wrap::rename_references(sections, &mut dynamic.defsym_aliases, &dynamic.wrap);
     if let (Some(size), Some(sections)) = (
         state.elf_link.z.common_page_size,
         state.script.script_sections.as_mut(),
@@ -618,6 +620,7 @@ fn build_elf_args(
         defsym_aliases,
         defsym_exprs: _,
         defsym_order: _,
+        defsyms_before_script: _,
         bsymbolic,
         undefined,
         require_defined,
@@ -978,23 +981,4 @@ fn finish_parse<'arg>(
         pe,
         elf,
     })
-}
-
-/// Whether `program` was run as ld.lld (or a versioned `ld.lld-18`), with
-/// or without Windows' `.exe`, which lld drops in any case before reading
-/// its name. (`file_stem` would leave `ld` of `ld.lld`.)
-pub fn names_ld_lld(program: &std::ffi::OsStr) -> bool {
-    let Some(name) = std::path::Path::new(program)
-        .file_name()
-        .and_then(|name| name.to_str())
-    else {
-        return false;
-    };
-    let name = match name.len().checked_sub(4) {
-        Some(stem) if name.is_char_boundary(stem) && name[stem..].eq_ignore_ascii_case(".exe") => {
-            &name[..stem]
-        }
-        _ => name,
-    };
-    name == "ld.lld" || name.starts_with("ld.lld-")
 }

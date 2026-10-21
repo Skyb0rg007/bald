@@ -312,12 +312,12 @@ fn relocatable_output_gc_icf_and_emit_relocs() {
         relocations.contains("R_68K_TLS_LE32") && relocations.contains("lib_exit_through"),
         "{relocations}"
     );
+    // Not /dev/stdout: objcopy renames a temporary file over its output,
+    // which as root replaces the /dev/stdout symlink.
     let text = |path: &str| {
-        t.tool(
-            "objcopy",
-            &["-O", "binary", "-j", ".text", path, "/dev/stdout"],
-        )
-        .stdout
+        let out = format!("{path}.text");
+        t.tool("objcopy", &["-O", "binary", "-j", ".text", path, &out]);
+        std::fs::read(&out).unwrap()
     };
     assert_eq!(text("r.o"), text("gnu.o"));
     t.cc(&["-pthread", "-o", "linked", "r.o"]);

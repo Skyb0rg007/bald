@@ -7,6 +7,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-pe-incr-live-users = { path = "../bald-pe-incr-live-users" }
 bald-pe-incr-archive = { path = "../bald-pe-incr-archive" }
 bald-input-storage = { path = "../bald-input-storage" }
 bald-input-cache-manifest = { path = "../bald-input-cache-manifest" }

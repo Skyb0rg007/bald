@@ -255,7 +255,8 @@ fn once<D: AsRef<[u8]>>(
         });
     }
     given_up.extend(cold_given_up.into_iter().map(|pin| (pin.key, pin)));
-    if pull::needed(&state, &objects, &given_up) {
+    let new_references = pull::new_references(&state, &objects);
+    if pull::needed(&state, &objects, &given_up) || !new_references.is_empty() {
         maps.extend(state.archives.iter().map(|(path, _)| {
             if changed.contains_key(path) {
                 return None;
@@ -277,6 +278,14 @@ fn once<D: AsRef<[u8]>>(
                 Some((path.as_str(), bald_coff_archive::Archive::parse(data).ok()?))
             })
             .collect();
+        if let Some(reason) = pull::shadowed(&state, &archives, &new_references) {
+            return Err(Miss {
+                kind: bald_relink_reason::Kind::Proof,
+                reason,
+                cold,
+                replay: None,
+            });
+        }
         loop {
             let pulls = pull::next(&state, &archives, &objects, &given_up, &inputs)?;
             if pulls.is_empty() {

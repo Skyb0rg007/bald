@@ -2,6 +2,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
 use bald_args_common::{Input, InputKind, NamedFilePosition};
+use bald_args_defsym_order::append_assignments;
 use bald_args_values::{fnv1a, parse_remap_rule};
 use bald_error::{ErrorKind, ResultExt as _};
 use bald_script_expr::{Assign, AssignId, Expr};
@@ -469,6 +470,8 @@ pub fn ordered_defsym_assignments(
     relocatable: bool,
 ) -> Result<bool> {
     use bald_args_state::DefsymKind;
+    // A `-T` script's own assignment decides some names first.
+    bald_args_defsym_order::order_against_script(sections, state, relocatable)?;
     if state.defsym_order.len() <= 1 {
         state.defsym_order.clear();
         return Ok(false);
@@ -593,43 +596,6 @@ pub fn add_defsym_assignments(
     Ok(append_assignments(sections, assigns))
 }
 
-/// Add assignments outside SECTIONS to the `-T` script, or, without one,
-/// to a script of their own that adds to the linker's own layout the way
-/// an INSERT script does. Returns whether it made that script.
-fn append_assignments(sections: &mut Option<Sections>, assigns: Vec<Assign>) -> bool {
-    if assigns.is_empty() {
-        return false;
-    }
-    let synthetic = sections.is_none();
-    let sections = sections.get_or_insert_with(|| {
-        // An INSERT anchored to no section: the built-in layout, untouched.
-        let insert = bald_script_decls::Insert {
-            after: true,
-            section: String::new(),
-            end: 0,
-        };
-        Sections::from_parsed(Vec::new(), Vec::new(), vec![insert], vec![], vec![], vec![])
-    });
-    let ids = sections.commands.iter().flat_map(|command| match command {
-        Command::Assign(assign) => vec![assign.id.get()],
-        Command::Output(output) => (output.body.iter())
-            .filter_map(|command| match command {
-                SecCommand::Assign(assign) => Some(assign.id.get()),
-                _ => None,
-            })
-            .collect(),
-        Command::Discard(_) | Command::Assert(..) => vec![],
-    });
-    let first = ids.max().map_or(0, |id| id + 1);
-    for (id, assign) in (first..).zip(assigns) {
-        sections.commands.push(Command::Assign(Assign {
-            id: AssignId::from_u32(id),
-            ..assign
-        }));
-    }
-    synthetic
-}
-
 /// The options once what linker scripts read as inputs asked of the link
 /// is applied, if one asked anything: an ENTRY, an EXTERN, an assignment.
 /// A plain GROUP script, libc.so's, asks nothing and costs no copy.
@@ -657,8 +623,10 @@ pub fn apply_implicit_scripts(
     scripts: Vec<bald_input_script::ImplicitScript>,
 ) -> Result<()> {
     let mut assigns = Vec::new();
+    let wrap = elf.dynamic.wrap.clone();
     for mut script in scripts {
         bald_args_implicit_directives::apply(common, elf, &mut script)?;
+        bald_script_wrap::rename_implicit(&mut script, &wrap);
         if let Some(layout) = script.sections.take() {
             replace_layout(elf, common, &script.path, layout)?;
         }
@@ -753,13 +721,8 @@ fn replace_layout(
             end: layout.commands.len(),
         });
     }
-    let control = &elf.layout.control;
-    set_address_overrides(
-        &mut layout,
-        &elf.layout.section_start,
-        common.image_base,
-        control,
-    );
+    let (starts, control) = (&elf.layout.section_start, &elf.layout.control);
+    set_address_overrides(&mut layout, starts, common.image_base, control);
     if elf.linking.orphan_handling == bald_args_elf::OrphanHandling::Discard {
         layout.set_discard_orphans();
     }

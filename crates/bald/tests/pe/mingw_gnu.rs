@@ -389,6 +389,43 @@ fn weak_externals_do_not_keep_archive_members_out() {
     }
 }
 
+/// GNU ld walks an archive's index when it reaches the archive and loads
+/// each still-undefined name's member in index order, so that member's
+/// `selectany` copy wins whatever order `main` references the names in.
+#[test]
+fn archive_members_load_in_index_order() {
+    let (gcc, ar) = ("x86_64-w64-mingw32-gcc", "x86_64-w64-mingw32-ar");
+    if !have(gcc) || !have(ar) {
+        return;
+    }
+    let t = P::new();
+    for (name, value, function) in [("ga.c", 111, "fa"), ("gb.c", 222, "fb")] {
+        let source = format!(
+            "__declspec(selectany) int shared_val = {value};\n\
+             int {function}(void) {{ return shared_val; }}\n"
+        );
+        compile(&t, gcc, name, &source, &[]);
+    }
+    compile(
+        &t,
+        gcc,
+        "main.c",
+        "#include <stdio.h>\nint fb(void); int fa(void); extern int shared_val;\n\
+         int main() { printf(\"%d %d %d\\n\", fb(), fa(), shared_val); return 0; }\n",
+        &[],
+    );
+    run(Command::new(ar)
+        .current_dir(t.dir.path())
+        .args(["rc", "libsel.a", "ga.o", "gb.o"]));
+    let args = ["main.o", "-L.", "-lsel", "-o", "gnu.exe"];
+    run(Command::new(gcc).current_dir(t.dir.path()).args(args));
+    let gnu = output(&t, "gnu.exe");
+    assert_eq!(gnu, "111 111 111\r\n", "GNU ld");
+    let args = ["main.o", "-L.", "-lsel", "-o", "bald.exe"];
+    run(&mut gcc_bald(gcc, t.dir.path(), &args));
+    assert_eq!(output(&t, "bald.exe"), gnu);
+}
+
 /// The exit code of `image` run in `t`'s own Wine prefix.
 fn exit_code(t: &P, image: &str) -> Option<i32> {
     let out = pe_command(&t.path(image))

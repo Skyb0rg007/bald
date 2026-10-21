@@ -1,0 +1,230 @@
+//! `--defsym` beside a `-T` script's assignment to the same name.
+//!
+//! GNU ld and ld.lld make both assignments in command-line order, so the
+//! later one decides the value: a `--defsym` before `-T s.ld` loses to the
+//! script's `marker = 0x1000;`, one after it wins. A `PROVIDE` in the
+//! script never competes, since a `--defsym` definition takes it up.
+
+use anyhow::{Context, Result, bail};
+use bald_args_state::{DefsymKind, ElfDynamicState};
+use bald_script_expr::{Assign, AssignId, Expr};
+use bald_script_sections::{Command, SecCommand, Sections};
+use rustc_hash::FxHashSet;
+
+/// Drop the `--defsym`s of names the `-T` script assigns after them, and
+/// move those of names it assigns before them into assignments that follow
+/// the script's own.
+pub fn order_against_script(
+    sections: &mut Option<Sections>,
+    state: &mut ElfDynamicState,
+    relocatable: bool,
+) -> Result<()> {
+    let (Some(before), Some(script)) = (state.defsyms_before_script.take(), sections.as_ref())
+    else {
+        return Ok(());
+    };
+    if relocatable {
+        return Ok(());
+    }
+    let assigned: FxHashSet<&str> = (script.symbols().into_iter())
+        .filter(|&(_, provide, _)| !provide)
+        .map(|(name, ..)| name)
+        .collect();
+    // Without an explicit order every `--defsym` is a number.
+    let order: Vec<(DefsymKind, usize)> = if state.defsym_order.is_empty() {
+        (0..state.defsyms.len())
+            .map(|index| (DefsymKind::Absolute, index))
+            .collect()
+    } else {
+        state.defsym_order.clone()
+    };
+    let mut removed: [FxHashSet<usize>; 3] = Default::default();
+    let mut assigns = Vec::new();
+    for &(kind, index) in &order {
+        let (name, expr) = match kind {
+            DefsymKind::Absolute => {
+                let (name, value) = &state.defsyms[index];
+                (name, Expr::Num(*value))
+            }
+            DefsymKind::Alias => {
+                let (name, target) = &state.defsym_aliases[index];
+                (name, Expr::Sym(target.clone()))
+            }
+            DefsymKind::Expression => {
+                let (name, text) = &state.defsym_exprs[index];
+                if !assigned.contains(name.as_str()) {
+                    continue;
+                }
+                let expr = bald_script::parse_expression(text)
+                    .with_context(|| format!("--defsym {name}={text}"))?;
+                if expr.reads_dot() {
+                    bail!(
+                        "--defsym {name}={text}: the location counter has no value outside SECTIONS"
+                    );
+                }
+                (name, expr)
+            }
+        };
+        if !assigned.contains(name.as_str()) {
+            continue;
+        }
+        let slot = kind as usize;
+        removed[slot].insert(index);
+        if index >= before[slot] {
+            assigns.push(Assign {
+                id: AssignId::from_u32(0),
+                name: name.clone(),
+                expr,
+                provide: false,
+                hidden: false,
+            });
+        }
+    }
+    if removed.iter().all(FxHashSet::is_empty) {
+        return Ok(());
+    }
+    let renumbered = [
+        retain_unremoved(&mut state.defsyms, &removed[0]),
+        retain_unremoved(&mut state.defsym_aliases, &removed[1]),
+        retain_unremoved(&mut state.defsym_exprs, &removed[2]),
+    ];
+    if !state.defsym_order.is_empty() {
+        state.defsym_order = (order.into_iter())
+            .filter_map(|(kind, index)| Some((kind, renumbered[kind as usize][index]?)))
+            .collect();
+    }
+    append_assignments(sections, assigns);
+    Ok(())
+}
+
+/// Remove the `removed` indices of `items`, returning each old index's new one.
+fn retain_unremoved<T>(items: &mut Vec<T>, removed: &FxHashSet<usize>) -> Vec<Option<usize>> {
+    let mut next = 0;
+    let renumbered = (0..items.len())
+        .map(|index| {
+            (!removed.contains(&index)).then(|| {
+                next += 1;
+                next - 1
+            })
+        })
+        .collect();
+    let mut index = 0;
+    items.retain(|_| {
+        index += 1;
+        !removed.contains(&(index - 1))
+    });
+    renumbered
+}
+
+/// Add assignments outside SECTIONS to the `-T` script, or, without one,
+/// to a script of their own that adds to the linker's own layout the way
+/// an INSERT script does. Returns whether it made that script. A script of
+/// assignments alone runs as one anchorless INSERT, which these join, so
+/// they follow its own assignments.
+pub fn append_assignments(sections: &mut Option<Sections>, assigns: Vec<Assign>) -> bool {
+    if assigns.is_empty() {
+        return false;
+    }
+    let synthetic = sections.is_none();
+    let sections = sections.get_or_insert_with(|| {
+        // An INSERT anchored to no section: the built-in layout, untouched.
+        let insert = bald_script_decls::Insert {
+            after: true,
+            section: String::new(),
+            end: 0,
+        };
+        Sections::from_parsed(Vec::new(), Vec::new(), vec![insert], vec![], vec![], vec![])
+    });
+    let ids = sections.commands.iter().flat_map(|command| match command {
+        Command::Assign(assign) => vec![assign.id.get()],
+        Command::Output(output) => (output.body.iter())
+            .filter_map(|command| match command {
+                SecCommand::Assign(assign) => Some(assign.id.get()),
+                _ => None,
+            })
+            .collect(),
+        Command::Discard(_) | Command::Assert(..) => vec![],
+    });
+    let first = ids.max().map_or(0, |id| id + 1);
+    let len = sections.commands.len();
+    for (id, assign) in (first..).zip(assigns) {
+        sections.commands.push(Command::Assign(Assign {
+            id: AssignId::from_u32(id),
+            ..assign
+        }));
+    }
+    if let [insert] = sections.inserts.as_mut_slice()
+        && insert.section.is_empty()
+        && insert.end == len
+        && len > 0
+    {
+        insert.end = sections.commands.len();
+    }
+    synthetic
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{append_assignments, order_against_script};
+    use bald_args_state::{DefsymKind, ElfDynamicState};
+    use bald_script_expr::Expr;
+    use bald_script_sections::Command;
+
+    fn values(sections: &bald_script_sections::Sections) -> Vec<(&str, &Expr)> {
+        (sections.commands.iter())
+            .filter_map(|command| match command {
+                Command::Assign(assign) => Some((assign.name.as_str(), &assign.expr)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_later_of_defsym_and_script_assignment_wins() {
+        let script = "marker = 0x1000; other = 0x10; PROVIDE(kept = 1);";
+        let mut sections = bald_script::parse(script).unwrap().sections;
+        // --defsym marker=0x2000 --defsym kept=2 -T s.ld --defsym other=alias
+        let mut state = ElfDynamicState {
+            defsyms: vec![("marker".into(), 0x2000), ("kept".into(), 2)],
+            defsym_aliases: vec![("other".into(), "alias".into())],
+            defsym_order: vec![
+                (DefsymKind::Absolute, 0),
+                (DefsymKind::Absolute, 1),
+                (DefsymKind::Alias, 0),
+            ],
+            defsyms_before_script: Some([2, 0, 0]),
+            ..ElfDynamicState::default()
+        };
+        order_against_script(&mut sections, &mut state, false).unwrap();
+        assert_eq!(state.defsyms, [("kept".to_string(), 2)]);
+        assert!(state.defsym_aliases.is_empty());
+        assert!(state.defsym_order == [(DefsymKind::Absolute, 0)]);
+        let sections = sections.unwrap();
+        let alias = Expr::Sym("alias".into());
+        assert_eq!(
+            values(&sections),
+            [
+                ("marker", &Expr::Num(0x1000)),
+                ("other", &Expr::Num(0x10)),
+                ("kept", &Expr::Num(1)),
+                ("other", &alias)
+            ]
+        );
+        // The appended assignment joins the script's anchorless INSERT.
+        assert_eq!(sections.inserts[0].end, sections.commands.len());
+    }
+
+    #[test]
+    fn defsym_only_scripts_keep_running_before_the_layout() {
+        let mut sections = None;
+        let assign = bald_script_expr::Assign {
+            id: bald_script_expr::AssignId::from_u32(0),
+            name: "x".into(),
+            expr: Expr::Num(1),
+            provide: false,
+            hidden: false,
+        };
+        assert!(append_assignments(&mut sections, vec![assign]));
+        assert_eq!(sections.unwrap().inserts[0].end, 0);
+    }
+}

@@ -1203,3 +1203,49 @@ fn guard_fids_of_uninstrumented_objects_need_function_definitions() {
     assert_eq!(after.len(), 3, "{after:x?}");
     assert_eq!(after, fids(&scratch(&t, &objects, &guard)));
 }
+
+/// A library read while a name is still undefined queues its member even
+/// though an object after the library defines the name: a patch that newly
+/// refers to such a name, defined in the image, links in full and pulls the
+/// member as a full link does.
+#[test]
+fn new_references_to_names_a_later_object_defines_link_in_full() {
+    if !tools() || !has("llvm-lib") {
+        return;
+    }
+    let t = P::new();
+    let member = cc(
+        &t,
+        "ma.c",
+        "__declspec(selectany) int s_ma = 1; int ma_marker = 0x5a5a5a5a;",
+    );
+    let lib = t.llvm_lib("l.lib", &[&member]);
+    let later = cc(
+        &t,
+        "z.c",
+        "__declspec(selectany) int s_ma = 7; int other(void){return 3;}",
+    );
+    let main = |body: &str| {
+        cc(
+            &t,
+            "me.c",
+            &format!("extern int s_ma; int other(void); int entry(void){{{body}}}"),
+        )
+    };
+    let me = main("return other()+1;");
+    let inputs: [&Path; 3] = [&me, &lib, &later];
+    link(&t, &inputs);
+    main("return other()+2;");
+    assert_patched(&link(&t, &inputs), "no new reference");
+    main("return other()+s_ma;");
+    assert_full(
+        &link(&t, &inputs),
+        "new reference",
+        "new reference may pull",
+    );
+    let marker = 0x5a5a_5a5au32.to_le_bytes();
+    let app = fs::read(t.path("app.exe")).unwrap();
+    assert!(app.windows(4).any(|window| window == marker));
+    let fresh = fs::read(scratch(&t, &inputs, &[])).unwrap();
+    assert_eq!(app.len(), fresh.len());
+}
