@@ -111,16 +111,38 @@ pub fn is_thumb_reloc(rtype: u32) -> bool {
     )
 }
 
-/// The state a branch lands in. A section symbol or local label names a
-/// place, not a function, and carries no Thumb bit, so the caller's state
-/// is the only guess that cannot be wrong.
+/// The state a branch lands in. A place (a section symbol, a label with no
+/// `.type %function`) carries no Thumb bit: `place` is the state its
+/// instruction names (see `encoded_call_thumb`), which GNU ld and lld keep.
 #[inline]
-pub fn target_is_thumb(caller_thumb: bool, value: u64, place_symbol: bool) -> bool {
-    if place_symbol {
-        caller_thumb
+pub fn target_is_thumb(value: u64, place: Option<bool>) -> bool {
+    place.unwrap_or(value & 1 != 0)
+}
+
+/// The state a call at `offset` lands in as encoded: BLX changes the
+/// caller's state and BL keeps it. `None` for anything but R_ARM_CALL and
+/// R_ARM_THM_CALL (whose instruction cannot change state), or a site past
+/// the end of `bytes`.
+pub fn encoded_call_thumb<const BE: bool>(bytes: &[u8], offset: usize, rtype: u32) -> Option<bool> {
+    let (thumb, field) = match rtype {
+        R_ARM_THM_CALL => (true, crate::Field::ThumbBranch25),
+        R_ARM_CALL => (false, crate::Field::Word),
+        _ => return None,
+    };
+    let word = crate::load::<BE>(bytes.get(offset..offset.checked_add(4)?)?, field);
+    let blx = if thumb {
+        word & 0x1000_0000 == 0
     } else {
-        value & 1 != 0
-    }
+        word & 0xfe00_0000 == 0xfa00_0000
+    };
+    Some(thumb != blx)
+}
+
+/// The state a branch to a place lands in: what a call's instruction names,
+/// the caller's for any other branch.
+#[inline]
+pub fn place_state<const BE: bool>(bytes: &[u8], offset: usize, rtype: u32) -> bool {
+    encoded_call_thumb::<BE>(bytes, offset, rtype).unwrap_or_else(|| is_thumb_reloc(rtype))
 }
 
 /// The planned target of a branch relocation, or `None` for a relocation
@@ -132,7 +154,7 @@ pub fn thunk_target(
     rtype: u32,
     value: u64,
     addend: i64,
-    place_symbol: bool,
+    place: Option<bool>,
     undef_weak: bool,
 ) -> Option<u64> {
     let thumb = is_thumb_reloc(rtype);
@@ -147,7 +169,7 @@ pub fn thunk_target(
     }
     let bias = if thumb { 4 } else { 8 };
     let dest = value.wrapping_add_signed(addend).wrapping_add(bias);
-    let to_thumb = target_is_thumb(thumb, value, place_symbol);
+    let to_thumb = target_is_thumb(value, place);
     let in_plt = dest >= ctx.plt.0 && dest < ctx.plt.1;
     let forced = match rtype {
         R_ARM_JUMP24 | R_ARM_PLT32 => to_thumb,
@@ -156,8 +178,8 @@ pub fn thunk_target(
         R_ARM_THM_CALL => !to_thumb && !in_plt && ctx.no_blx,
         _ => false,
     };
-    // A place symbol's destination carries the caller's state explicitly.
-    let dest = if place_symbol {
+    // A place's destination carries its state explicitly.
+    let dest = if place.is_some() {
         (dest & !1) | u64::from(to_thumb)
     } else {
         dest
@@ -324,5 +346,25 @@ mod tests {
         // A-profile cores keep the interworking thunk.
         assert_eq!(ThunkStyle::new(10, false, false), ThunkStyle::Interworking);
         assert_eq!(ThunkStyle::new(9, false, true), ThunkStyle::PreV7);
+    }
+
+    /// A call to a place lands in the state its instruction names: an ARM
+    /// BLX to a Thumb label plans a Thumb target, a Thumb BL a Thumb one.
+    #[test]
+    fn places_take_the_encoded_state() {
+        let blx = 0xfa00_0000u32.to_le_bytes();
+        assert!(place_state::<false>(&blx, 0, R_ARM_CALL));
+        assert!(!place_state::<false>(&blx, 0, R_ARM_JUMP24));
+        let thumb_bl = [0x00, 0xf0, 0x00, 0xf8];
+        assert!(place_state::<false>(&thumb_bl, 0, R_ARM_THM_CALL));
+        let ctx = BranchContext::default();
+        let place = Some(place_state::<false>(&blx, 0, R_ARM_CALL));
+        assert_eq!(
+            thunk_target(ctx, R_ARM_CALL, 0x1000, -8, place, false),
+            Some(0x1001)
+        );
+        // Without a place, the value's Thumb bit decides.
+        assert!(target_is_thumb(0x1001, None) && !target_is_thumb(0x1000, None));
+        assert!(target_is_thumb(0x1000, Some(true)));
     }
 }

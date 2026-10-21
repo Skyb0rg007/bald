@@ -47,8 +47,8 @@ use bald_macho_rel_symbols::{
 
 /// Build the merged relocatable object.
 /// `-exported_symbol(s_list)` and `-unexported_symbol(s_list)` with `-r`:
-/// a global definition the lists leave out stays global but becomes a
-/// private extern, as ld64 -r writes it, so the next link keeps it local.
+/// a global definition the lists leave out becomes a private extern, which
+/// `-r` then makes static (bar `-keep_private_externs`), as ld64 -r does.
 pub fn hide_unexported(
     objects: &mut [MachoObject],
     exported: Option<&[String]>,
@@ -82,6 +82,7 @@ pub fn build_reusing(
     platform_version: (u32, u32, u32),
     demangle: bool,
     discard_locals: bool,
+    keep_private_externs: bool,
     reuse: Option<&bald_relink_reuse::Session>,
 ) -> Result<Vec<u8>> {
     validate_id_capacities(objects)?;
@@ -112,6 +113,7 @@ pub fn build_reusing(
         out_number: &layout.out_number,
         carve: &live.carved_records,
         discard_locals,
+        keep_private_externs,
     })?;
     relocations::rewrite(
         objects,

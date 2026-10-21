@@ -54,18 +54,15 @@ pub fn boolean(value: Option<&str>) -> Result<bool> {
     }
 }
 
-/// A decimal or `0x` hexadecimal number.
+/// A number as lld-link reads one (LLVM's `getAsInteger(0)`): `0x` hex,
+/// `0b` binary, `0o` or a leading `0` octal, else decimal.
 pub fn number(value: &str) -> Result<u64> {
-    Ok(
-        if let Some(hex) = value
-            .strip_prefix("0x")
-            .or_else(|| value.strip_prefix("0X"))
-        {
-            u64::from_str_radix(hex, 16)?
-        } else {
-            value.parse()?
-        },
-    )
+    let (radix, digits) = bald_args_spelling::auto_radix_digits(value);
+    // `from_str_radix` would also take a sign.
+    if !digits.starts_with(|c: char| c.is_digit(radix)) {
+        bail!("invalid number: {value}");
+    }
+    Ok(u64::from_str_radix(digits, radix)?)
 }
 
 /// `major[.minor]`.

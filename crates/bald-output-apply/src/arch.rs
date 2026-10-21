@@ -117,8 +117,16 @@ pub(super) fn apply_arm<const BE: bool>(dst: &mut [u8], input: ApplyInput<'_, '_
                 bald_resolve_types::Definition::WeakUndef
             )
         });
-    let place_symbol =
-        sym_idx < obj.first_global && obj.symbols[sym_idx].sym_type() != bald_elf_types::STT_FUNC;
+    // A place has no Thumb bit: a local, or a global defined in an object,
+    // that is no function (lld: "interworking not performed").
+    let place_symbol = match global.map(|global| &resolution.globals[global.index()].def) {
+        None => obj.symbols[sym_idx].sym_type() != bald_elf_types::STT_FUNC,
+        Some(bald_resolve_types::Definition::Section(id)) => !matches!(
+            layout.files[id.file.index()].symbols[id.sym.index()].sym_type(),
+            bald_elf_types::STT_FUNC | bald_elf_types::STT_GNU_IFUNC
+        ),
+        Some(_) => false,
+    };
     // An import's plain PLT entry (calls only) is no address the word
     // could hold: the loader fills it, as the dynamic writer decided.
     let symbolic = rtype == bald_elf_types::R_ARM_ABS32
@@ -129,13 +137,8 @@ pub(super) fn apply_arm<const BE: bool>(dst: &mut [u8], input: ApplyInput<'_, '_
             global,
             layout.word_symbol(global, symbol),
         );
-    let thumb_target = !plt_entry
-        && place_symbol
-            .then(|| bald_output_apply_arm::place_call_thumb::<BE>(dst, off, rtype))
-            .flatten()
-            .unwrap_or_else(|| {
-                branch::target_is_thumb(branch::is_thumb_reloc(rtype), s as u64, place_symbol)
-            });
+    let place_state = place_symbol.then(|| branch::place_state::<BE>(dst, off, rtype));
+    let thumb_target = !plt_entry && branch::target_is_thumb(s as u64, place_state);
     bald_output_apply_arm::apply::<BE>(
         dst,
         bald_output_apply_arm::ApplyInput {

@@ -9,6 +9,7 @@ edition.workspace = true
 [dependencies]
 anyhow.workspace = true
 bald-args-pe = { path = "../bald-args-pe" }
+bald-args-spelling = { path = "../bald-args-spelling" }
 
 [lints]
 workspace = true

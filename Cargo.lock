@@ -403,6 +403,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bald-args-pe",
+ "bald-args-spelling",
 ]
 
 [[package]]
