@@ -7,24 +7,37 @@ relocation edges, an archive subset, and roots supplied by the entry point,
 An independent model computes archive extraction and the live-section closure;
 GNU ld validates that model before bald is compared and both outputs execute.
 
+Each case picks an architecture (x86-64, or AArch64, RISC-V, LoongArch and
+POWER under QEMU) and a mode. In GNU mode GNU ld must reproduce the model and
+Bald, as `ld`, must match GNU ld. In LLD mode Bald, as `ld.lld`, must match
+LLD, whose rules for `__start_`/`__stop_` roots differ from GNU ld's.
+
 Usage: uv run --script scripts/fuzz-gc-semantic.py [seconds] [random-seed] [--bald PATH]
+           [--arch x86_64,aarch64,...] [--mode gnu,lld]
 """
 
 import json
-from pathlib import Path
 import re
 import sys
+from pathlib import Path
 
 from fuzz_support import (
     make_argument_parser,
-    make_assembler,
     make_runner,
     make_success_checker,
-    run_cases,
-    semantic_tools_available,
+)
+from fuzz_support import (
     write_text as write,
 )
-
+from fuzz_targets import (
+    FREESTANDING,
+    RUNTIME_C,
+    asm_return,
+    direct,
+    reference_linker,
+    run_target_cases,
+    split_arguments,
+)
 
 ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_BALD = ROOT / "target" / "release" / "bald"
@@ -42,19 +55,23 @@ run = make_runner(Finding, HarnessError, default_timeout=10)
 require_success = make_success_checker(Finding, HarnessError)
 
 
-assemble = make_assembler(run, require_success)
+def assemble(case, target, stem, source):
+    write(case / f"{stem}.s", source + '.section .note.GNU-stack,"",@progbits\n')
+    result = run([target.cc, "-c", "-o", f"{stem}.o", f"{stem}.s"], cwd=case)
+    require_success(result, f"assembling {stem}")
 
 
-def node_source(index, edges, retain):
+def node_source(index, edges, retain, arch):
     flags = "axR" if retain else "ax"
     lines = [
         f'.section .text.node_{index},"{flags}",@progbits',
         f".globl node_{index}",
         f".type node_{index}, @function",
         f"node_{index}:",
-        f"  mov ${index + 1}, %eax",
-        "  ret",
+        asm_return(arch, index + 1).rstrip("\n"),
         f".size node_{index}, .-node_{index}",
+        # The edges are data after the code: relocated, never executed.
+        ".p2align 3",
     ]
     bridges = []
     for ordinal, (target, weak, local_bridge) in enumerate(edges):
@@ -76,36 +93,17 @@ def node_source(index, edges, retain):
 
 
 def entry_source(roots, registry):
-    lines = [
-        ".text",
-        ".globl _start",
-        ".type _start, @function",
-        "_start:",
-        "  xor %ebx, %ebx",
-    ]
-    for root in roots:
-        lines.extend((f"  call node_{root}", "  add %eax, %ebx"))
+    """`compute()` sums the entry roots' values. Merely naming both
+    encapsulation symbols roots every allocatable `registry` section."""
+    lines = [RUNTIME_C, *(f"unsigned int node_{root}(void);" for root in roots)]
     if registry:
-        # Merely naming both encapsulation symbols is enough to root every
-        # allocatable input section named `registry`. Keep the arithmetic live
-        # without changing the exit oracle.
-        lines.extend(
-            (
-                "  lea __start_registry(%rip), %rax",
-                "  lea __stop_registry(%rip), %rcx",
-                "  sub %rax, %rcx",
-                "  and $0, %ecx",
-                "  add %ecx, %ebx",
-            )
-        )
-    lines.extend(
-        (
-            "  mov %ebx, %edi",
-            "  mov $60, %eax",
-            "  syscall",
-            ".size _start, .-_start",
-        )
-    )
+        lines.append("extern char __start_registry[], __stop_registry[];")
+    lines += ["u64 compute(void) {", "  u64 sum = 0;"]
+    lines += [f"  sum += node_{root}();" for root in roots]
+    if registry:
+        # Keep both references without changing the result.
+        lines.append('  __asm__ volatile("" :: "r"(__start_registry), "r"(__stop_registry));')
+    lines += ["  return sum;", "}"]
     return "\n".join(lines) + "\n"
 
 
@@ -135,9 +133,9 @@ def model_loaded(direct, archived, edges, strong_roots):
         pending = list(new)
 
 
-def defined_nodes(path, case, *, candidate=False):
+def defined_nodes(target, path, case, *, candidate=False):
     result = run(
-        ["nm", "--defined-only", "--format=posix", path],
+        [target.tool("nm"), "--defined-only", "--format=posix", path],
         cwd=case,
         candidate=candidate,
     )
@@ -150,8 +148,8 @@ def defined_nodes(path, case, *, candidate=False):
     return nodes
 
 
-def bridge_sections(path, case, *, candidate=False):
-    result = run(["readelf", "-SW", path], cwd=case, candidate=candidate)
+def bridge_sections(target, path, case, *, candidate=False):
+    result = run([target.tool("readelf"), "-SW", path], cwd=case, candidate=candidate)
     require_success(result, f"reading sections from {Path(path).name}", candidate=candidate)
     return set(
         re.findall(
@@ -161,15 +159,16 @@ def bridge_sections(path, case, *, candidate=False):
     )
 
 
-def execute(path, case, *, candidate=False):
-    result = run([path], cwd=case, candidate=candidate)
-    if result.returncode < 0:
+def execute(target, path, case, *, candidate=False):
+    """The sum the program reports."""
+    result = run([*target.run, path], cwd=case, candidate=candidate)
+    if result.returncode != 42 or len(result.stdout) != 8:
         error = Finding if candidate else HarnessError
-        raise error(f"{Path(path).name} died from signal {-result.returncode}")
-    return result.returncode
+        raise error(f"{Path(path).name} failed: exit {result.returncode}")
+    return int.from_bytes(result.stdout, "little")
 
 
-def generate(case, rng):
+def generate(case, rng, arch, mode):
     count = rng.randint(6, 18)
     edges = []
     for source in range(count):
@@ -209,8 +208,14 @@ def generate(case, rng):
     }
 
     for index in range(count):
-        assemble(case, f"node-{index}", node_source(index, edges[index], index in retained))
-    assemble(case, "entry", entry_source(sorted(entry_roots), bool(registry_roots)))
+        assemble(case, arch, f"node-{index}",
+                 node_source(index, edges[index], index in retained, arch))
+    write(case / "entry.c", entry_source(sorted(entry_roots), bool(registry_roots)))
+    require_success(
+        run([arch.cc, "-O1", *FREESTANDING, "-fno-pic", "-c", "-o", "entry.o", "entry.c"],
+            cwd=case),
+        "compiling entry.c",
+    )
     companions = []
     if init_roots:
         source = []
@@ -221,12 +226,13 @@ def generate(case, rng):
                     f".quad node_{target}",
                 )
             )
-        assemble(case, "init-roots", "\n".join(source) + "\n")
+        assemble(case, arch, "init-roots", "\n".join(source) + "\n")
         companions.append("init-roots.o")
     for ordinal, target in enumerate(sorted(registry_roots)):
         stem = f"registry-{ordinal}"
         assemble(
             case,
+            arch,
             stem,
             f'.section registry,"aw",@progbits\n.quad node_{target}\n',
         )
@@ -234,7 +240,7 @@ def generate(case, rng):
 
     archive_members = [f"node-{index}.o" for index in sorted(archived)]
     if archive_members:
-        result = run(["ar", "rcs", "libnodes.a", *archive_members], cwd=case)
+        result = run([arch.ar, "rcs", "libnodes.a", *archive_members], cwd=case)
         require_success(result, "building graph archive")
     inputs = ["entry.o", *companions, *(f"node-{index}.o" for index in sorted(direct))]
     if archive_members:
@@ -247,6 +253,8 @@ def generate(case, rng):
             forced_args.extend(("-u", f"node_{index}"))
     args = ["--gc-sections", "--build-id=none", "-e", "_start", *forced_args, *inputs]
     manifest = {
+        "arch": arch.name,
+        "mode": mode,
         "count": count,
         "edges": edges,
         "archived": sorted(archived),
@@ -262,62 +270,60 @@ def generate(case, rng):
         "args": args,
     }
     write(case / "manifest.json", json.dumps(manifest, indent=2) + "\n")
-    expected_exit = sum(index + 1 for index in entry_roots) & 0xFF
-    return args, expected, expected_bridges, expected_exit
+    expected_sum = sum(index + 1 for index in entry_roots)
+    return args, expected, expected_bridges, expected_sum
 
 
-def fuzz_case(case, bald, rng):
-    args, expected, expected_bridges, expected_exit = generate(case, rng)
-    reference = run(["ld", "-o", "gnu-program", *args], cwd=case)
-    require_success(reference, "GNU graph link")
-    gnu_nodes = defined_nodes("gnu-program", case)
-    if gnu_nodes != expected:
-        raise HarnessError(f"GNU live set {sorted(gnu_nodes)}, model {sorted(expected)}")
-    gnu_bridges = bridge_sections("gnu-program", case)
-    if gnu_bridges != expected_bridges:
-        raise HarnessError(
-            f"GNU bridge set {sorted(gnu_bridges)}, model {sorted(expected_bridges)}"
-        )
-    gnu_exit = execute(case / "gnu-program", case)
-    if gnu_exit != expected_exit:
-        raise HarnessError(f"GNU program returned {gnu_exit}, expected {expected_exit}")
+def observe(target, path, case, *, candidate=False):
+    return (defined_nodes(target, path, case, candidate=candidate),
+            bridge_sections(target, path, case, candidate=candidate),
+            execute(target, case / path, case, candidate=candidate))
 
-    candidate = run(
-        [bald, "--no-fork", "-o", "bald-program", *args],
-        cwd=case,
-        candidate=True,
-    )
-    require_success(candidate, "bald graph link", candidate=True)
-    bald_nodes = defined_nodes("bald-program", case, candidate=True)
-    if bald_nodes != gnu_nodes:
-        raise Finding(f"live-set mismatch: GNU {sorted(gnu_nodes)}, bald {sorted(bald_nodes)}")
-    bald_bridges = bridge_sections("bald-program", case, candidate=True)
-    if bald_bridges != gnu_bridges:
+
+def fuzz_case(case, bald, rng, target, mode):
+    args, expected, expected_bridges, expected_sum = generate(case, rng, target, mode)
+    if mode == "lld":
+        # GNU ld's rule, that a __start_/__stop_ reference keeps the sections.
+        # LLD's default, -z start-stop-gc, is one Bald does not follow yet
+        # (CORRECTNESS-BACKLOG.md); the fuzzer covers the shared rule.
+        args = ["-z", "nostart-stop-gc", *args]
+    reference = direct(case, mode, reference_linker(target, mode), "reference")
+    candidate = direct(case, mode, str(bald), "bald")
+    result = run([reference, "-o", "ref-program", *args], cwd=case)
+    require_success(result, "reference link")
+    ref_nodes, ref_bridges, ref_sum = observe(target, "ref-program", case)
+    if mode == "gnu":
+        # GNU ld must follow the model before it is the reference.
+        if ref_nodes != expected:
+            raise HarnessError(f"GNU live set {sorted(ref_nodes)}, model {sorted(expected)}")
+        if ref_bridges != expected_bridges:
+            raise HarnessError(
+                f"GNU bridge set {sorted(ref_bridges)}, model {sorted(expected_bridges)}")
+        if ref_sum != expected_sum:
+            raise HarnessError(f"GNU program computed {ref_sum}, expected {expected_sum}")
+    require_success(
+        run([candidate, "--no-fork", "-o", "bald-program", *args], cwd=case, candidate=True),
+        "bald graph link", candidate=True)
+    bald_nodes, bald_bridges, bald_sum = observe(target, "bald-program", case, candidate=True)
+    if bald_nodes != ref_nodes:
+        raise Finding(f"live-set mismatch: {mode} {sorted(ref_nodes)}, bald {sorted(bald_nodes)}")
+    if bald_bridges != ref_bridges:
         raise Finding(
-            f"bridge-section mismatch: GNU {sorted(gnu_bridges)}, bald {sorted(bald_bridges)}"
-        )
-    bald_exit = execute(case / "bald-program", case, candidate=True)
-    if bald_exit != gnu_exit:
-        raise Finding(f"execution mismatch: GNU={gnu_exit}, bald={bald_exit}")
+            f"bridge-section mismatch: {mode} {sorted(ref_bridges)}, bald {sorted(bald_bridges)}")
+    if bald_sum != ref_sum:
+        raise Finding(f"execution mismatch: {mode}={ref_sum}, bald={bald_sum}")
 
 
 parse_args = make_argument_parser(DEFAULT_BALD, __doc__)
 
 
 def main():
-    budget, seed, bald = parse_args(sys.argv)
-    if not semantic_tools_available("semantic GC", bald, ("cc", "ar", "ld", "nm", "readelf")):
-        return 0
-
-    status, cases = run_cases(
-        "bald-gc-semantic-", budget, seed,
-        lambda case, case_rng: fuzz_case(case, bald, case_rng),
-        Finding, HarnessError,
+    own, targets = split_arguments(sys.argv)
+    budget, seed, bald = parse_args(own)
+    return run_target_cases(
+        "semantic GC reachability", "bald-gc-semantic-", budget, seed, bald, targets,
+        fuzz_case, Finding, HarnessError, tools=("gcc", "ar", "nm", "readelf"),
     )
-    if status:
-        return status
-    print(f"{cases} semantic GC reachability cases — clean")
-    return 0
 
 
 if __name__ == "__main__":
