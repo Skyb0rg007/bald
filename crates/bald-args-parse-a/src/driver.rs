@@ -10,6 +10,7 @@ pub(super) struct State<'state, 'arg> {
     pub elf_layout: &'state mut ElfLayoutState,
     pub macho: &'state mut MachoArgs,
     pub elf_dynamic: &'state mut bald_args_state::ElfDynamicState,
+    pub lld: bool,
 }
 
 pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
@@ -129,15 +130,21 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         "-pie" | "--pic-executable" => {
             state.elf_layout.pie = true;
             state.macho.no_pie = false;
-            state.common.shared = false;
+            if !state.lld {
+                state.common.shared = false;
+            }
         }
         "-no-pie" | "--no-pie" | "-nopie" | "--nopie" => {
             state.elf_layout.pie = false;
-            state.common.shared = false;
+            if !state.lld {
+                state.common.shared = false;
+            }
         }
         "-shared" | "--shared" | "-Bshareable" | "--dll" => {
             state.common.shared = true;
-            state.elf_layout.pie = false;
+            if !state.lld {
+                state.elf_layout.pie = false;
+            }
             state.common.shared_seen = true;
         }
         // Not positional: ld64 loads every archive in full, wherever the

@@ -41,6 +41,28 @@ pub struct ParseState<'arg> {
     pub input_stack: Vec<SavedInputState>,
 }
 
+impl ParseState<'_> {
+    /// Driver defaults must precede options that explicitly override them.
+    pub fn for_elf(lld: bool) -> Self {
+        let mut state = Self::default();
+        state.elf_link.z.flags.symbols.start_stop_gc = lld;
+        state.elf_link.z.flags.symbols.ld_lld = lld;
+        state.elf_dynamic.no_undefined_version = lld;
+        state.diagnostics.warn_rwx_segments = !lld;
+        state
+    }
+
+    pub fn finish_elf_options(&mut self, lld: bool) {
+        // BFD keeps one filter; LLD keeps every request. Framework paths
+        // remain independent on the Mach-O side of the unified parser.
+        if !lld && self.elf_dynamic.filter.len() > 1 {
+            let last = self.elf_dynamic.filter.pop().unwrap();
+            self.elf_dynamic.filter.clear();
+            self.elf_dynamic.filter.push(last);
+        }
+    }
+}
+
 #[derive(Clone, Copy)]
 pub struct SavedInputState {
     as_needed: bool,
@@ -273,6 +295,8 @@ pub struct ElfLayoutState {
     pub hash_style: HashStyle,
     pub compress_debug: DebugCompress,
     pub section_start: Vec<(String, u64)>,
+    /// In LLD, -Ttext/-Tdata/-Tbss override --section-start in either order.
+    pub section_start_short: [bool; 3],
     pub content: ContentOptions,
     pub control: bald_layout_control::LayoutControl,
 }
@@ -311,7 +335,46 @@ pub struct ElfLinkState {
     pub plugin_opts: Vec<String>,
 }
 
+impl ElfLayoutState {
+    pub fn set_section_start(&mut self, request: (String, u64), short: bool, lld: bool) {
+        if lld
+            && let Some(index) = [".text", ".data", ".bss"]
+                .iter()
+                .position(|&s| s == request.0)
+        {
+            if !short && self.section_start_short[index] {
+                return;
+            }
+            self.section_start_short[index] |= short;
+        }
+        if let Some(existing) = self
+            .section_start
+            .iter_mut()
+            .find(|(name, _)| *name == request.0)
+        {
+            existing.1 = request.1;
+        } else {
+            self.section_start.push(request);
+        }
+    }
+}
+
 impl ElfLinkState {
+    /// Change regular objects' policy without changing the DSO policy.
+    pub fn set_no_undefined(&mut self, strict: bool) {
+        self.z.no_undefined = strict;
+        if !strict {
+            self.unresolved =
+                Unresolved::IgnoreInObjectFiles.with_shlib_undefined(self.allow_shlib_undefined);
+        } else if matches!(
+            self.unresolved,
+            Unresolved::IgnoreAll | Unresolved::IgnoreInObjectFiles
+        ) {
+            self.unresolved =
+                Unresolved::ReportAll.with_shlib_undefined(self.allow_shlib_undefined);
+        }
+    }
+
     /// `--unresolved-symbols=MODE` also decides shared libraries' references,
     /// replacing an earlier `--(no-)allow-shlib-undefined`, as in GNU ld.
     pub fn set_unresolved(&mut self, mode: Unresolved) {
@@ -554,6 +617,7 @@ impl Default for ElfLayoutState {
             hash_style: HashStyle::Both,
             compress_debug: DebugCompress::None,
             section_start: Vec::new(),
+            section_start_short: [false; 3],
             content: ContentOptions::default(),
             control: Default::default(),
         }

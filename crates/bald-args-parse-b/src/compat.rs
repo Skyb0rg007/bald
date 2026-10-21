@@ -61,9 +61,11 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         // An a.out architecture name, a SunOS assertion, a small-data
         // threshold, a SunOS default search path: values with nothing to
         // act on here, consumed so the flag does not eat an input file.
-        "-A" | "--architecture" | "-assert" | "-G" | "--gpsize" | "-Y" => {
+        "-A" | "--architecture" | "-assert" | "-G" | "--gpsize" => {
             next(arg)?;
         }
+        // GNU ld's SunOS-style list of library search directories.
+        "-Y" => input.lib_dirs.extend(next(arg)?.split(':').map(Into::into)),
         // Refused by name rather than ignored: each of these changes what
         // the link produces or which files it reads.
         "-c" | "--mri-script" => bail!(

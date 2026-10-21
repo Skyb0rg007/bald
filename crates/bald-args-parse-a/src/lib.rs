@@ -60,6 +60,7 @@ pub fn handle<'arg, I: Iterator<Item = &'arg str>>(
             elf_layout: &mut *state.elf_layout,
             macho: &mut *state.macho,
             elf_dynamic: &mut *state.elf_dynamic,
+            lld: state.elf_link.z.flags.symbols.ld_lld,
         },
     )?;
     if !matches!(action, ParseAction::Unrecognized) {

@@ -224,7 +224,9 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         s if s.starts_with("-R") && s.len() > 2 => {
             // As for `-R PATH`: an existing file is --just-symbols.
             let root = state.common.chroot.as_deref();
-            if bald_args_script::r_is_just_symbols(root, &s[2..], &mut state.common.aux_hash) {
+            if !state.elf_link.z.flags.symbols.ld_lld
+                && bald_args_script::r_is_just_symbols(root, &s[2..], &mut state.common.aux_hash)
+            {
                 state.elf_link.just_symbols.push(s[2..].to_string());
             } else {
                 state.common.rpath.push(s[2..].to_string());
@@ -232,6 +234,9 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         }
         "-aarchive" => state.input.link_static = true,
         "-ashared" | "-adefault" => state.input.link_static = false,
+        s if s.starts_with("-f") && s.len() > 2 => {
+            state.elf_dynamic.auxiliary.push(s[2..].to_string())
+        }
         s if s.starts_with('-') => bail!("unknown flag: {s}"),
         _ => {
             let input = state

@@ -371,17 +371,8 @@ fn z_option(
     link: &mut ElfLinkState,
 ) -> Result<()> {
     handle_z(diagnostics, value, &mut link.z)?;
-    if value == "undefs" {
-        link.unresolved = bald_args_elf::Unresolved::IgnoreInObjectFiles
-            .with_shlib_undefined(link.allow_shlib_undefined);
-    } else if value == "defs"
-        && matches!(
-            link.unresolved,
-            bald_args_elf::Unresolved::IgnoreAll | bald_args_elf::Unresolved::IgnoreInObjectFiles
-        )
-    {
-        link.unresolved =
-            bald_args_elf::Unresolved::ReportAll.with_shlib_undefined(link.allow_shlib_undefined);
+    if matches!(value, "defs" | "undefs") {
+        link.set_no_undefined(value == "defs");
     }
     Ok(())
 }

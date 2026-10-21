@@ -59,8 +59,6 @@ fn parse_with_diagnostics_inner<'arg, I: Iterator<Item = &'arg str>>(
     argv: I,
     program: Option<&std::ffi::OsStr>,
 ) -> Result<ParseOutcome<'arg>> {
-    // `--chroot` applies to every file the parser reads, however late it
-    // appears on the command line.
     let argv: Vec<&'arg str> = argv.collect();
     let chroot = bald_chroot::prescan(argv.iter().copied());
     let pe_gnu = bald_args_pe_gnu::emulation(program, &argv);
@@ -104,9 +102,8 @@ fn parse_options<'arg, I: Iterator<Item = &'arg str>>(
     (chroot, pe_gnu, mut pe_flags, lld): (Option<PathBuf>, bool, slash::Flags, bool),
     argv: &mut bald_args_spelling::JoinedValues<'_, 'arg, I>,
 ) -> Result<OptionsOutcome<'arg>> {
-    let mut state = ParseState::default();
+    let mut state = ParseState::for_elf(lld);
     state.common.chroot = chroot;
-    state.elf_link.z.flags.symbols.start_stop_gc = lld;
 
     while let Some(arg) = argv.next() {
         // Relative files and nested absolute paths cannot be options. Avoid
@@ -246,6 +243,11 @@ fn parse_options<'arg, I: Iterator<Item = &'arg str>>(
             },
         )?;
     }
+    state.finish_elf_options(lld);
+    anyhow::ensure!(
+        !(lld && state.common.shared && state.elf_layout.pie),
+        "-shared and -pie may not be used together"
+    );
     slash::finish(&mut state, pe_flags)?;
     Ok(ControlFlow::Continue(state))
 }
@@ -567,6 +569,7 @@ fn build_elf_args(
         hash_style,
         compress_debug,
         section_start,
+        section_start_short: _,
         content,
         mut control,
     } = layout;
@@ -979,9 +982,7 @@ fn finish_parse<'arg>(
     })
 }
 
-/// Whether `program` was run as ld.lld (or a versioned `ld.lld-18`), with
-/// or without Windows' `.exe`, which lld drops in any case before reading
-/// its name. (`file_stem` would leave `ld` of `ld.lld`.)
+/// Recognize ld.lld, versioned names and their Windows .exe forms.
 pub fn names_ld_lld(program: &std::ffi::OsStr) -> bool {
     let Some(name) = std::path::Path::new(program)
         .file_name()

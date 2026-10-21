@@ -28,7 +28,9 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         "-R" => {
             let v = next(arg)?.to_string();
             let root = state.common.chroot.as_deref();
-            if bald_args_script::r_is_just_symbols(root, &v, &mut state.common.aux_hash) {
+            if !state.elf_link.z.flags.symbols.ld_lld
+                && bald_args_script::r_is_just_symbols(root, &v, &mut state.common.aux_hash)
+            {
                 state.elf_link.just_symbols.push(v);
             } else {
                 state.common.rpath.push(v);
@@ -126,19 +128,21 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         "--Bsymbolic-non-weak-functions" | "-Bsymbolic-non-weak-functions" => {
             state.elf_dynamic.bsymbolic = Bsymbolic::NonWeakFunctions
         }
-        "--no-undefined" | "-no-undefined" => state.elf_link.z.no_undefined = true,
-        s if s.starts_with("--section-start=") => state
-            .elf_layout
-            .section_start
-            .push(parse_section_start(&s["--section-start=".len()..])?),
+        "--no-undefined" | "-no-undefined" => state.elf_link.set_no_undefined(true),
+        s if s.starts_with("--section-start=") => state.elf_layout.set_section_start(
+            parse_section_start(&s["--section-start=".len()..])?,
+            false,
+            state.elf_link.z.flags.symbols.ld_lld,
+        ),
         // -Ttext/-Tdata/-Tbss name the same request for the three
         // sections a bare-metal link usually places by hand.
         s if s.starts_with("-Ttext=") || s.starts_with("-Tdata=") || s.starts_with("-Tbss=") => {
             let (which, addr) = s.split_once('=').unwrap();
-            state
-                .elf_layout
-                .section_start
-                .push((format!(".{}", &which[2..]), parse_section_address(addr)?));
+            state.elf_layout.set_section_start(
+                (format!(".{}", &which[2..]), parse_section_address(addr)?),
+                true,
+                state.elf_link.z.flags.symbols.ld_lld,
+            );
         }
         s if s.starts_with("--spare-dynamic-tags=") => {
             let value = &s["--spare-dynamic-tags=".len()..];
