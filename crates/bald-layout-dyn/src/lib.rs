@@ -1,15 +1,12 @@
 mod sections;
-
-use bald_layout_dyn_inputs::{inputs, relocations};
-
 use anyhow::Result;
-
 #[cfg(test)]
 use bald_elf_hash::{elf_hash, gnu_hash};
 use bald_elf_types::{SHF_ALLOC, SHF_WRITE, SHT_PROGBITS};
 use bald_input_types::{DsoId, FileRef, SectionRelocationId};
 #[cfg(test)]
 use bald_layout_dyn_common::dynamic_symbol_hashes;
+use bald_layout_dyn_inputs::{inputs, relocations};
 use bald_layout_dyn_scan::{ScanOptions, ScanPre};
 use bald_layout_dyn_select::SelectionOptions;
 use bald_layout_merge_types::OutputSectionId;
@@ -46,6 +43,7 @@ pub struct DynamicOutputOptions<'a> {
     pub hash_style: bald_args_elf::HashStyle,
     pub android_relr_tags: bool,
     pub android_packed_relocs: bool,
+    pub legacy_rpath: bool,
     pub mark_plt: bool,
     pub arm_long_plt: bool,
     pub init: Option<&'a str>,
@@ -465,7 +463,7 @@ pub fn attach_eh_frame(
     eh: &EhFrames,
     hdr: bool,
 ) -> (Option<OutputSectionId>, Option<OutputSectionId>) {
-    if eh.frags.is_empty() {
+    if eh.size == 0 {
         return (None, None);
     }
     let sec = outsecs.get_sec(b".eh_frame", SHF_ALLOC, SHT_PROGBITS);
@@ -473,7 +471,7 @@ pub fn attach_eh_frame(
     let payload_alignment = 8;
     osec.size = eh.size;
     osec.set_generated_alignment(payload_alignment);
-    if !hdr {
+    if !hdr || eh.frags.is_empty() {
         return (Some(sec), None);
     }
     let table = outsecs.get_sec(b".eh_frame_hdr", SHF_ALLOC, SHT_PROGBITS);

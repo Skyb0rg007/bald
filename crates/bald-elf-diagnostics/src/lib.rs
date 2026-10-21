@@ -23,6 +23,7 @@ pub struct SymbolUseOptions<'a> {
 #[derive(Clone, Copy)]
 pub struct ExecStackOptions {
     pub requested: Option<bool>,
+    pub explicit: bool,
     pub warn: bool,
     pub error: bool,
 }
@@ -208,7 +209,7 @@ fn check_exec_stack(
     options: ExecStackOptions,
     diagnostics: &Diagnostics,
 ) -> Result<()> {
-    if !executable || !options.warn || options.requested == Some(true) {
+    if !executable || !options.warn || (options.requested == Some(true) && !options.explicit) {
         return Ok(());
     }
     let culprits: Vec<&str> = files
@@ -226,9 +227,13 @@ fn check_exec_stack(
     } else {
         culprits.join(", ")
     };
-    let what = format!(
-        "{who}: requires executable stack (because the .note.GNU-stack section is executable)"
-    );
+    let what = if options.requested == Some(true) {
+        "enabling an executable stack because of -z execstack".to_owned()
+    } else {
+        format!(
+            "{who}: requires executable stack (because the .note.GNU-stack section is executable)"
+        )
+    };
     if options.error {
         anyhow::bail!("{what}");
     }

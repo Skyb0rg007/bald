@@ -185,11 +185,9 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         // the `-m <emu>` or joined `-m<emu>` spelling).
         "-m" => emulation(&mut state, next("-m")?)?,
         s if s.starts_with("-m") && s.len() > 2 => emulation(&mut state, &s[2..])?,
-        "-z" => handle_z(diagnostics, next("-z")?, &mut state.elf_link.z)?,
+        "-z" => z_option(diagnostics, next("-z")?, state.elf_link)?,
         // Glued -z form (`-znoexecstack`) some drivers emit.
-        s if s.starts_with("-z") && s.len() > 2 => {
-            handle_z(diagnostics, &s[2..], &mut state.elf_link.z)?
-        }
+        s if s.starts_with("-z") && s.len() > 2 => z_option(diagnostics, &s[2..], state.elf_link)?,
         "--pack-dyn-relocs" => pack_dyn_relocs(state.elf_link, next(arg)?)?,
         s if s.starts_with("--pack-dyn-relocs=") => {
             pack_dyn_relocs(state.elf_link, &s["--pack-dyn-relocs=".len()..])?
@@ -346,13 +344,43 @@ fn opt_level(level: &str) -> Result<u8> {
 /// ARM64), which decides i386 name decoration and which libraries a search
 /// accepts.
 fn emulation(state: &mut State<'_, '_>, emulation: &str) -> Result<()> {
-    state.optimization.emulation_big_endian = check_emulation(emulation)?;
+    match check_emulation(emulation) {
+        Ok(endian) => {
+            state.optimization.emulation_big_endian = endian;
+            state.optimization.emulation_error = None;
+        }
+        Err(error) => {
+            state.optimization.emulation_error = Some(error.to_string());
+            return Ok(());
+        }
+    }
     state.optimization.arm.bare_metal = matches!(emulation, "armelf" | "armelfb");
     match emulation {
         "i386pe" => state.pe.machine = Some(0x014c),
         "i386pep" => state.pe.machine = Some(0x8664),
         "arm64pe" => state.pe.machine = Some(0xaa64),
         _ => {}
+    }
+    Ok(())
+}
+
+fn z_option(
+    diagnostics: &bald_args_diagnostics::Diagnostics,
+    value: &str,
+    link: &mut ElfLinkState,
+) -> Result<()> {
+    handle_z(diagnostics, value, &mut link.z)?;
+    if value == "undefs" {
+        link.unresolved = bald_args_elf::Unresolved::IgnoreInObjectFiles
+            .with_shlib_undefined(link.allow_shlib_undefined);
+    } else if value == "defs"
+        && matches!(
+            link.unresolved,
+            bald_args_elf::Unresolved::IgnoreAll | bald_args_elf::Unresolved::IgnoreInObjectFiles
+        )
+    {
+        link.unresolved =
+            bald_args_elf::Unresolved::ReportAll.with_shlib_undefined(link.allow_shlib_undefined);
     }
     Ok(())
 }

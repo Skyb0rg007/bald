@@ -355,7 +355,7 @@ pub struct RelocatableOutput<'a, 'cache> {
     pub script: Option<&'a Sections>,
     pub script_symbols: Option<ScriptSymbols<'a>>,
     pub note_offsets: &'a [(bald_layout_merge_types::OutputSectionId, u64, u64)],
-    pub symbols: bald_output_rel_plan::SymbolOptions,
+    pub symbols: bald_output_rel_metadata::SymbolOptions,
 }
 
 fn create_output(output: &RelocatableOutput<'_, '_>, size: u64) -> Result<(std::fs::File, Image)> {

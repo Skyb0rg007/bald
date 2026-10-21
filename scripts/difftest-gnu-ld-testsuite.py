@@ -9,10 +9,14 @@ fail with Bald. Tests that fail for GNU ld itself in this environment
 (missing compilers, toolchain versions) drop out of the comparison.
 
     scripts/difftest-gnu-ld-testsuite.py WORK [--bald PATH] [--version 2.44]
-        [--exclude ld-ctf,ld-plugin]
+        [--exclude ld-ctf,ld-plugin] [--target TRIPLE]
 
 WORK keeps the source, the build and the results between runs; a rerun
-reuses the build and the baseline and only reruns Bald. Results:
+reuses the build and the baseline and only reruns Bald. --target builds a
+cross binutils (aarch64-linux-gnu, riscv64-linux-gnu, ...) and runs that
+target's cases. Most are dump tests, which need only the cross gas and ld;
+the ones that run programs need a cross compiler and are left out when
+there is none. Results, with -TRIPLE after each name for a --target run:
 
     WORK/gnu.sum, WORK/bald.sum   the two DejaGnu summaries
     WORK/regressions.tsv          directory, Bald's result, test name
@@ -47,11 +51,11 @@ ROOT = Path(__file__).resolve().parent.parent
 def sh(command, cwd, log, env=None):
     with open(log, "w") as out:
         result = subprocess.run(command, cwd=cwd, stdout=out, stderr=subprocess.STDOUT,
-                                env=dict(os.environ, **(env or {})))
+                                env=dict(os.environ, **(env or {})), check=False)
     return result.returncode
 
 
-def build(work, version):
+def build(work, version, target):
     source = work / f"binutils-{version}"
     if not source.exists():
         tarball = work / f"binutils-{version}.tar.xz"
@@ -61,16 +65,18 @@ def build(work, version):
             urllib.request.urlretrieve(url, tarball)
         with tarfile.open(tarball) as archive:
             archive.extractall(work, filter="data")
-    tree = work / "build"
+    tree = work / ("build" + (f"-{target}" if target else ""))
     if not (tree / "ld" / "ld-new.gnu").exists():
         tree.mkdir(exist_ok=True)
         flags = ["--disable-gdb", "--disable-gdbserver", "--disable-sim", "--disable-gprofng",
                  "--disable-nls", "--disable-werror", "--without-zstd"]
-        if sh([source / "configure", *flags], tree, work / "configure.log"):
-            raise SystemExit(f"configure failed: see {work / 'configure.log'}")
+        if target:
+            flags.append(f"--target={target}")
+        if sh([source / "configure", *flags], tree, tree / "configure.log"):
+            raise SystemExit(f"configure failed: see {tree / 'configure.log'}")
         jobs = str(os.cpu_count() or 4)
-        if sh(["make", f"-j{jobs}", "all-ld", "all-gas", "all-binutils"], tree, work / "make.log"):
-            raise SystemExit(f"build failed: see {work / 'make.log'}")
+        if sh(["make", f"-j{jobs}", "all-ld", "all-gas", "all-binutils"], tree, tree / "make.log"):
+            raise SystemExit(f"build failed: see {tree / 'make.log'}")
         shutil.copy2(tree / "ld" / "ld-new", tree / "ld" / "ld-new.gnu")
     return tree
 
@@ -83,13 +89,15 @@ def check(tree, linker, summary, log):
     (tree / "ld" / "ld.sum").unlink(missing_ok=True)
     jobs = str(os.cpu_count() or 4)
     sh(["make", f"-j{jobs}", "check-ld"], tree, log, env={"BALD_CACHE": "0"})
+    if not ld.is_symlink():
+        raise SystemExit(f"make rebuilt {ld} over the linker under test; see {log}")
     shutil.copy2(tree / "ld" / "ld.sum", summary)
     shutil.copy2(tree / "ld" / "ld.log", summary.with_suffix(".log"))
 
 
 def results(summary):
     found, directory = {}, None
-    for line in open(summary, errors="replace"):
+    for line in Path(summary).read_text(errors="replace").splitlines(keepends=True):
         match = re.match(r"Running .*/testsuite/(ld-[^/]+)/", line)
         if match:
             directory = match.group(1)
@@ -109,7 +117,7 @@ def causes(log, names):
 
     grouped = collections.defaultdict(list)
     lines = []
-    for line in open(log, errors="replace"):
+    for line in Path(log).read_text(errors="replace").splitlines(keepends=True):
         match = re.match(r"(PASS|FAIL|XFAIL|UNRESOLVED): (.*)", line)
         if not match:
             lines.append(line.rstrip("\n"))
@@ -136,6 +144,7 @@ def main():
     parser.add_argument("--bald", type=Path, default=ROOT / "target" / "release" / "bald")
     parser.add_argument("--version", default="2.44")
     parser.add_argument("--exclude", default="ld-ctf,ld-plugin")
+    parser.add_argument("--target", help="a cross target triple, such as aarch64-linux-gnu")
     parser.add_argument("--expect", type=Path, help="cases Bald must still pass")
     parser.add_argument("--update", action="store_true", help="rewrite --expect")
     args = parser.parse_args()
@@ -146,42 +155,47 @@ def main():
     bald = args.bald.resolve()
     if not bald.exists():
         raise SystemExit(f"{bald} missing: build bald first")
-    tree = build(work, args.version)
-    if not (work / "gnu.sum").exists():
+    tree = build(work, args.version, args.target)
+    suffix = f"-{args.target}" if args.target else ""
+
+    def out(name):
+        stem, dot, extension = name.partition(".")
+        return work / f"{stem}{suffix}{dot}{extension}"
+
+    if not out("gnu.sum").exists():
         print("baseline: GNU ld")
-        check(tree, tree / "ld" / "ld-new.gnu", work / "gnu.sum", work / "check-gnu.out")
+        check(tree, tree / "ld" / "ld-new.gnu", out("gnu.sum"), out("check-gnu.out"))
     # A copy, so rebuilding Bald mid-run cannot change the binary under test.
     under_test = work / "bald-under-test"
-    shutil.copy2(bald, under_test)
+    # A fresh mtime too: make would relink an ld-new older than its objects.
+    shutil.copy(bald, under_test)
     print("candidate: Bald")
-    check(tree, under_test, work / "bald.sum", work / "check-bald.out")
+    check(tree, under_test, out("bald.sum"), out("check-bald.out"))
 
     excluded = set(filter(None, args.exclude.split(",")))
-    gnu, candidate = results(work / "gnu.sum"), results(work / "bald.sum")
+    gnu, candidate = results(out("gnu.sum")), results(out("bald.sum"))
     regressions = sorted(key for key, verdict in gnu.items()
                          if verdict == "PASS" and candidate.get(key) != "PASS"
                          and key[0] not in excluded)
-    with open(work / "regressions.tsv", "w") as out:
-        for directory, name in regressions:
-            out.write(f"{directory}\t{candidate.get((directory, name), 'MISSING')}\t{name}\n")
-    grouped = causes(work / "bald.log", {name for _, name in regressions})
-    with open(work / "causes.txt", "w") as out:
+    with open(out("regressions.tsv"), "w") as file:
+        file.writelines(f"{directory}\t{candidate.get((directory, name), 'MISSING')}\t{name}\n" for directory, name in regressions)
+    grouped = causes(out("bald.log"), {name for _, name in regressions})
+    with open(out("causes.txt"), "w") as file:
         for key, names in sorted(grouped.items(), key=lambda item: -len(item[1])):
-            out.write(f"{len(names):5} {key}\n")
-            for name in names:
-                out.write(f"        {name}\n")
+            file.write(f"{len(names):5} {key}\n")
+            file.writelines(f"        {name}\n" for name in names)
     passing = sorted(f"{d}\t{name}" for (d, name), verdict in candidate.items()
                      if verdict == "PASS")
-    (work / "bald-passes.txt").write_text("\n".join(passing) + "\n")
-    passes = lambda found: sum(verdict == "PASS" for verdict in found.values())  # noqa: E731
+    out("bald-passes.txt").write_text("\n".join(passing) + "\n")
+    passes = lambda found: sum(verdict == "PASS" for verdict in found.values())
     print(f"GNU ld passes {passes(gnu)}, Bald passes {passes(candidate)}; "
           f"{len(regressions)} pass with GNU ld only (excluding {', '.join(sorted(excluded))})")
-    print(f"details: {work / 'regressions.tsv'}, {work / 'causes.txt'}")
+    print(f"details: {out('regressions.tsv')}, {out('causes.txt')}")
     if args.expect is None:
         return 1 if regressions else 0
     if args.update:
         args.expect.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(work / "bald-passes.txt", args.expect)
+        shutil.copy2(out("bald-passes.txt"), args.expect)
         print(f"updated {args.expect}: {len(passing)} cases")
         return 0
     expected = [line for line in args.expect.read_text().splitlines() if line]

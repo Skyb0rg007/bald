@@ -196,7 +196,10 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
             .push(s["--auxiliary=".len()..].to_string()),
         // Executable stacks and RWX segments: ld warns about both by
         // default, and so does bald. The error forms make them fatal.
-        "--warn-execstack" | "--warn-execstack-objects" => state.diagnostics.warn_execstack = true,
+        "--warn-execstack" | "--warn-execstack-objects" => {
+            state.diagnostics.warn_execstack = true;
+            state.diagnostics.warn_execstack_explicit = arg == "--warn-execstack";
+        }
         "--no-warn-execstack" => state.diagnostics.warn_execstack = false,
         "--error-execstack" => {
             state.diagnostics.warn_execstack = true;
@@ -219,7 +222,10 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         "-nodefaultlibs" => {}
         "--no-build-id" => state.elf_layout.build_id = None,
         "--no-warn-textrel" | "--no-warn-shared-textrel" => state.diagnostics.warn_textrel = false,
-        "--warn-rwx-segments" => state.diagnostics.warn_rwx_segments = true,
+        "--warn-rwx-segments" => {
+            state.diagnostics.warn_rwx_segments = true;
+            state.diagnostics.warn_rwx_explicit = true;
+        }
         "--no-warn-rwx-segments" => state.diagnostics.warn_rwx_segments = false,
         "--error-rwx-segments" => {
             state.diagnostics.warn_rwx_segments = true;

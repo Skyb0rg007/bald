@@ -19,6 +19,7 @@ pub struct GlobalPrep {
     pub sec_shndx: Vec<u32>,
     /// The commons' `(st_shndx, extended index)`.
     pub common_shndx: (u16, u32),
+    pub tls_common_shndx: (u16, u32),
     pub tls_vaddr: u64,
     /// st_other bits beyond visibility that travel from a definition to its
     /// output symbol: ppc64's local entry point, which a debugger or a later
@@ -57,6 +58,7 @@ pub struct GlobalPrepRequest<'a, 'link> {
     pub resolution: &'a mut Resolution<'link>,
     pub dyn_info: &'a mut Option<DynInfo>,
     pub common_sec: Option<OutputSectionId>,
+    pub tls_common_sec: Option<OutputSectionId>,
     pub common_sec_base: Option<(OutputSectionId, u64)>,
     pub common_offsets: &'a [(GlobalId, u64)],
     pub order: &'a [OutputSectionId],
@@ -81,6 +83,7 @@ pub fn prepare_globals(request: GlobalPrepRequest<'_, '_>) -> GlobalPrep {
         resolution,
         dyn_info,
         common_sec,
+        tls_common_sec,
         common_sec_base,
         common_offsets,
         order,
@@ -152,15 +155,51 @@ pub fn prepare_globals(request: GlobalPrepRequest<'_, '_>) -> GlobalPrep {
     // Under a replacing script the block's offset inside that section comes
     // from the replay at the final address, not from binning's provisional
     // pass, so the offsets recorded there are rebased onto it.
-    if let Some(csec) = common_sec {
-        let base_addr = outsecs[csec.index()].addr;
+    let tls_bytes = if tls_common_sec.is_some() {
+        common_offsets
+            .iter()
+            .filter_map(|(id, off)| {
+                let g = &resolution.globals[id.index()];
+                match g.def {
+                    Definition::Common { size, .. }
+                        if g.tls & bald_resolve_types::TLS_COMMON != 0 =>
+                    {
+                        Some(off + size)
+                    }
+                    _ => None,
+                }
+            })
+            .max()
+            .unwrap_or(0)
+    } else {
+        0
+    };
+    let common_base = common_sec.map(|section| {
         let shift = match common_sec_base {
-            Some((sec, base)) if sec == csec => base,
+            Some((sec, base)) if sec == section => base,
             _ => 0,
         };
+        outsecs[section.index()].addr + shift
+    });
+    let tls_base = tls_common_sec
+        .map(|section| outsecs[section.index()].addr + outsecs[section.index()].size - tls_bytes);
+    if tls_base.is_none() {
+        if let Some(base) = common_base {
+            for (gidx, offset) in common_offsets {
+                resolution.globals[gidx.index()].value = SymbolValue::resolved(base + offset);
+            }
+        }
+    } else {
         for (gidx, offset) in common_offsets {
-            resolution.globals[gidx.index()].value =
-                SymbolValue::resolved(base_addr + shift + offset);
+            let global = &mut resolution.globals[gidx.index()];
+            let base = if global.tls & bald_resolve_types::TLS_COMMON != 0 {
+                tls_base
+            } else {
+                common_base
+            };
+            if let Some(base) = base {
+                global.value = SymbolValue::resolved(base + offset);
+            }
         }
     }
     // Section header index per output section, for the static symbol
@@ -192,8 +231,11 @@ pub fn prepare_globals(request: GlobalPrepRequest<'_, '_>) -> GlobalPrep {
         gp_addr,
         emit_symtab,
         record_origins,
-        sec_shndx,
         common_shndx,
+        tls_common_shndx: tls_common_sec
+            .map(|s| bald_layout_placement::symbol_section(sec_shndx[s.index()]))
+            .unwrap_or((SHN_ABS, 0)),
+        sec_shndx,
         tls_vaddr,
         other_mask: if matches!(arch, Arch::Ppc64 | Arch::Ppc64Be) {
             0xe0

@@ -127,6 +127,7 @@ pub fn is_pinned(name: &[u8], shdr: &Shdr) -> bool {
         Some(b'd') => one(b".dtors"),
         Some(b'n') => one(b".note"),
         Some(b't') => one(b".tm_clone_table"),
+        Some(b's') => name == b".stapsdt.base",
         _ => false,
     }
 }

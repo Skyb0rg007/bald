@@ -34,8 +34,9 @@ fn discarded_section(obj: &ObjectFile<'_>, shndx: usize) -> anyhow::Error {
 
 /// Which globals a relocation names, by resolution index.
 ///
-/// Only `--retain-symbols-file` under `--emit-relocs` asks: the trimmed
-/// symbol table still has to be able to describe every record it keeps.
+/// Symbol stripping under `--emit-relocs` must retain referenced globals.
+/// Losing COMDAT-only declarations also need this to distinguish live uses
+/// from undefined names left behind by discarded groups.
 pub fn relocation_globals(
     files: &[FileRef],
     placements: &[&mut [Placement]],

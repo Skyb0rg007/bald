@@ -1,7 +1,7 @@
 //! Immutable name lookup plus mutable, dense group-rescan state.
 use bald_input_name::{NameHashKeys, name_confirm};
 use bald_input_types::{GsymMeta, LazySym};
-use bald_resolve_lazy_table::EntryRef;
+use bald_resolve_lazy_table::{EntryRef, LazyTable};
 use bald_resolve_scan_order::Visit;
 use hashbrown::HashTable;
 use rustc_hash::FxHashSet;
@@ -92,6 +92,7 @@ impl<'link> DensePasses<'link> {
     }
     pub(super) fn extracted(
         &mut self,
+        lazy: &LazyTable,
         visit: Visit,
         symbols: &[LazySym<'link>],
         metadata: &[GsymMeta],
@@ -110,7 +111,7 @@ impl<'link> DensePasses<'link> {
                 let flags = &mut self.states[id].flags;
                 if *flags & DEFINED == 0
                     && (matches!(symbol, LazySym::Common(_))
-                        || entry.is_none_or(|entry| entry.state_and_members().0 == 0))
+                        || entry.is_none_or(|entry| entry.definition_state(lazy) == 0))
                     && *flags & SEEN == 0
                 {
                     *flags |= SEEN;
@@ -136,6 +137,7 @@ impl<'link> DensePasses<'link> {
 
     pub(super) fn extracted_member(
         &mut self,
+        lazy: &LazyTable,
         member: usize,
         visit: Visit,
         symbols: &[LazySym<'link>],
@@ -143,7 +145,7 @@ impl<'link> DensePasses<'link> {
         entries: &[Option<EntryRef<'_>>],
     ) {
         let Some(Some(actions)) = self.prepared.get(member) else {
-            self.extracted(visit, symbols, metadata, entries);
+            self.extracted(lazy, visit, symbols, metadata, entries);
             return;
         };
         let mut grew = false;
@@ -151,7 +153,7 @@ impl<'link> DensePasses<'link> {
             if let Some(entry) = entries.get(symbol) {
                 let flags = &mut self.states[id].flags;
                 if *flags & (DEFINED | SEEN) == 0
-                    && (common || entry.is_none_or(|entry| entry.state_and_members().0 == 0))
+                    && (common || entry.is_none_or(|entry| entry.definition_state(lazy) == 0))
                 {
                     *flags |= SEEN;
                     grew = true;

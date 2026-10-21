@@ -508,6 +508,7 @@ pub const DT_PLTREL: i64 = 20;
 pub const DT_DEBUG: i64 = 21;
 /// Relocations write to a non-writable segment; the loader must make it
 /// writable while it relocates.
+pub const DT_BIND_NOW: i64 = 24;
 pub const DT_TEXTREL: i64 = 22;
 pub const DT_JMPREL: i64 = 23;
 pub const DT_FLAGS: i64 = 30;

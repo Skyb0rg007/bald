@@ -18,12 +18,15 @@
 #   gnu-ld     binutils' own `make check-ld` with bald as ld, failing when a
 #              case in scripts/results/gnu-ld-testsuite/bald-passes.txt
 #              stops passing
+#   gnu-ld-cross  the same for the AArch64, RISC-V, LoongArch and POWER
+#              cross targets, gated on bald-passes-TRIPLE.txt beside it
 #   mold       mold's test suite with bald as ld and as ld.lld, GNU ld and
-#              LLD as the references; fails when a test in
+#              LLD as the references, on x86-64 and under QEMU on AArch64,
+#              RISC-V, LoongArch and POWER; fails when a test in
 #              scripts/results/mold-testsuite/bald-passes.txt stops passing
-#   wild       Wild's integration tests with bald standing in for wild;
-#              fails when a test in scripts/results/wild-testsuite/
-#              bald-passes.txt stops passing
+#   wild       Wild's integration tests with bald standing in for wild, on
+#              the same architectures; fails when a test in
+#              scripts/results/wild-testsuite/bald-passes.txt stops passing
 #   fuzz       every scripts/fuzz-*.py for $BALD_FUZZ_SECONDS (default 300)
 #              each, seed $BALD_FUZZ_SEED (default the day of the year);
 #              fuzz-relocations only with BALD_FUZZ_CONTROL, a baseline bald
@@ -50,7 +53,7 @@ else
   echo "warning: $prefix/env.sh missing; run scripts/provision-test-env.sh" >&2
 fi
 stages=("$@")
-[ ${#stages[@]} -eq 0 ] && stages=(build suite llvm22 verify relink gnu-ld mold wild fuzz)
+[ ${#stages[@]} -eq 0 ] && stages=(build suite llvm22 verify relink gnu-ld gnu-ld-cross mold wild fuzz)
 
 # Cases whose inputs need clang 22 (LoongArch PCADD and s390x GOTENT
 # relocations, CFGuard feature symbols); clang 22 in turn lacks the clang 18
@@ -152,15 +155,31 @@ stage_gnu-ld() {
     --bald target/ci-test/bald --expect scripts/results/gnu-ld-testsuite/bald-passes.txt
 }
 
+cross_targets=(aarch64-linux-gnu riscv64-linux-gnu loongarch64-linux-gnu powerpc64le-linux-gnu)
+
+stage_gnu-ld-cross() {
+  local failed=0 target
+  for target in "${cross_targets[@]}"; do
+    echo "== $target"
+    python3 scripts/difftest-gnu-ld-testsuite.py "${BALD_GNU_LD_WORK:-$out/gnu-ld}" \
+      --target "$target" --bald target/ci-test/bald \
+      --expect "scripts/results/gnu-ld-testsuite/bald-passes-$target.txt" || failed=1
+  done
+  return $failed
+}
+
 stage_mold() {
-  python3 scripts/difftest-mold-testsuite.py "${BALD_MOLD_WORK:-$out/mold}" \
+  PATH=${BALD_TEST_CROSS_BIN:?run provision-test-env.sh}:$PATH \
+    python3 scripts/difftest-mold-testsuite.py "${BALD_MOLD_WORK:-$out/mold}" \
     --bald target/ci-test/bald --gnu-ld "${BALD_REFERENCE_GNU_LD:-/usr/bin/ld.bfd}" \
-    --expect scripts/results/mold-testsuite/bald-passes.txt
+    --arch all --expect scripts/results/mold-testsuite/bald-passes.txt
 }
 
 stage_wild() {
-  python3 scripts/difftest-wild-testsuite.py "${BALD_WILD_WORK:-$out/wild}" \
-    --bald target/ci-test/bald --expect scripts/results/wild-testsuite/bald-passes.txt
+  PATH=${BALD_TEST_CROSS_BIN:?run provision-test-env.sh}:$PATH \
+    python3 scripts/difftest-wild-testsuite.py "${BALD_WILD_WORK:-$out/wild}" \
+    --bald target/ci-test/bald --arch all \
+    --expect scripts/results/wild-testsuite/bald-passes.txt
 }
 
 stage_fuzz() {
