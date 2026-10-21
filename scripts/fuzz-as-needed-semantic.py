@@ -50,15 +50,23 @@ Libraries are produced by both linkers, then consumed in all four GNU/Bald
 producer-consumer combinations.  This checks the candidate's DSO writer and
 reader as well as its final --as-needed decision.
 
+`--mode lld` (both modes by default) judges Bald as `ld.lld` against LLD,
+which does not decide --as-needed by position: an occurrence of a library
+counts if anything in the link references it. The model is GNU ld's
+positional rule, so in LLD mode the oracle is what LLD's own
+library-and-program build records and computes. The generators write
+x86-64 assembly; which libraries are needed does not depend on the target.
+
 Usage: uv run --script scripts/fuzz-as-needed-semantic.py [seconds] [seed] [--bald PATH]
+           [--mode gnu,lld]
 """
 
 import json
 import os
-from pathlib import Path
 import re
 import shutil
 import sys
+from pathlib import Path
 
 from fuzz_support import (
     add_coverage,
@@ -67,9 +75,11 @@ from fuzz_support import (
     make_runner,
     make_success_checker,
     run_cases,
+)
+from fuzz_support import (
     write_text as write,
 )
-
+from fuzz_targets import add_target_arguments, direct, reference_lld
 
 ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_BALD = ROOT / "target" / "release" / "bald"
@@ -1114,10 +1124,17 @@ def assemble(case, source, output):
     require_success(result, f"assembling {source}")
 
 
+def linker_for(case, bald, plan, side):
+    """The command that runs the reference (``side`` "gnu") or Bald."""
+    if side == "bald":
+        return [direct(case, plan["mode"], str(bald), "bald"), "--no-fork"]
+    return ["ld"] if plan["mode"] == "gnu" else [direct(case, "lld", reference_lld(), "lld")]
+
+
 def build_libraries(case, bald, producer, plan):
     directory = case / producer
     directory.mkdir()
-    linker = ["ld"] if producer == "gnu" else [bald, "--no-fork"]
+    linker = linker_for(case, bald, plan, producer)
     for index in plan["build_order"]:
         dso = plan["dsos"][index]
         index = dso["index"]
@@ -1198,12 +1215,26 @@ def dynamic_symbols(path, case):
     return symbols
 
 
-def link_and_check(case, bald, plan, producer, consumer, loader):
+def observe(output, case, plan):
+    """What a link decided and what its program computes: LLD mode's oracle."""
+    # A definition's section index is layout; whether it is defined is not.
+    symbols = {name: (kind, bind, ndx if ndx == "UND" else "defined")
+               for name, (kind, bind, ndx) in dynamic_symbols(output, case).items()
+               if name.startswith(("root_", "orphan_"))}
+    result = run([output], cwd=case)
+    return {"needed": needed(output, case), "symbols": symbols, "exit": result.returncode}
+
+
+def link_and_check(case, bald, plan, producer, consumer, loader, oracle):
     candidate = producer == "bald" or consumer == "bald"
-    linker = ["ld"] if consumer == "gnu" else [bald, "--no-fork"]
+    linker = linker_for(case, bald, plan, consumer)
     output = case / f"{producer}-libs-{consumer}-link.out"
+    # LLD refuses a library's undefined reference by default; GNU ld, whose
+    # rule the orphan case follows, forgives it.
+    lenient = ["--allow-shlib-undefined"] if plan["mode"] == "lld" else []
     command = [
         *linker,
+        *lenient,
         "-pie",
         "-e",
         "_start",
@@ -1264,6 +1295,16 @@ def link_and_check(case, bald, plan, producer, consumer, loader):
         f"{consumer} final link with {producer} libraries",
         candidate=candidate,
     )
+
+    if plan["mode"] == "lld":
+        observed = observe(output, case, plan)
+        if not oracle:
+            # LLD's own libraries and link: the oracle for the other three.
+            oracle.update(observed)
+        elif observed != oracle:
+            raise Finding(f"{producer}-libs/{consumer}-link {json.dumps(observed)}\n"
+                          f"  LLD: {json.dumps(oracle)}")
+        return
 
     expected_needed = [plan["dsos"][index]["soname"] for index in plan["retained"]]
     expected_needed.append("liborphan-observer.so")
@@ -1341,8 +1382,14 @@ def link_and_check(case, bald, plan, producer, consumer, loader):
         )
 
 
-def fuzz_case(case, bald, rng, loader):
+def fuzz_case(case, bald, rng, loader, modes):
+    mode = rng.choice(modes)
     plan = generate(case, rng)
+    plan["mode"] = mode
+    manifest = json.loads((case / "manifest.json").read_text(encoding="utf-8"))
+    manifest["mode"] = mode
+    manifest.setdefault("coverage", {})[f"mode_{mode}"] = True
+    write(case / "manifest.json", json.dumps(manifest, indent=2) + "\n")
     assemble(case, "main.s", "main.o")
     assemble(case, "regular.s", "regular.o")
     assemble(case, "naked-reference.s", "naked-reference.o")
@@ -1363,19 +1410,22 @@ def fuzz_case(case, bald, rng, loader):
         assemble(case, f"dso_{dso['index']}.s", f"dso_{dso['index']}.o")
     build_libraries(case, bald, "gnu", plan)
     build_libraries(case, bald, "bald", plan)
-    # Establish the model against the system linker first. Any combination
-    # involving Bald is a candidate result.
-    link_and_check(case, bald, plan, "gnu", "gnu", loader)
-    link_and_check(case, bald, plan, "gnu", "bald", loader)
-    link_and_check(case, bald, plan, "bald", "gnu", loader)
-    link_and_check(case, bald, plan, "bald", "bald", loader)
+    # Establish the oracle with the reference first (the model, which GNU ld
+    # must match; or LLD's own result). Any combination involving Bald is a
+    # candidate result.
+    oracle = {}
+    link_and_check(case, bald, plan, "gnu", "gnu", loader, oracle)
+    link_and_check(case, bald, plan, "gnu", "bald", loader, oracle)
+    link_and_check(case, bald, plan, "bald", "gnu", loader, oracle)
+    link_and_check(case, bald, plan, "bald", "bald", loader, oracle)
 
 
 parse_args = make_argument_parser(DEFAULT_BALD, __doc__)
 
 
 def main():
-    budget, seed, bald = parse_args(sys.argv)
+    _, modes, argv = add_target_arguments(sys.argv[1:])
+    budget, seed, bald = parse_args([sys.argv[0], *argv])
     if os.uname().machine not in ("x86_64", "amd64"):
         print("skipping semantic --as-needed fuzzing: x86-64 execution oracle required")
         return 0
@@ -1397,7 +1447,7 @@ def main():
     covered = {}
 
     def fuzz_one(case, case_rng):
-        fuzz_case(case, bald, case_rng, loader)
+        fuzz_case(case, bald, case_rng, loader, modes)
         add_coverage(covered, case / "manifest.json")
 
     status, cases = run_cases(

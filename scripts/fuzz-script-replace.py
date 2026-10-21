@@ -19,18 +19,27 @@ the script's order.
 
 GNU ld must reproduce the model before Bald is judged against it.
 
+Each case picks an architecture (x86-64, or AArch64, RISC-V, LoongArch and
+POWER under QEMU) and a mode: Bald as `ld` against GNU ld, or as `ld.lld`
+against LLD.
+
 Usage: uv run --script scripts/fuzz-script-replace.py [seconds] [seed] [--bald PATH]
+           [--arch x86_64,aarch64,...] [--mode gnu,lld]
 """
 
-from pathlib import Path
 import sys
+from pathlib import Path
 
 from fuzz_script_support import (
-    checker_program, make_builder, make_executor, run_script_cases, script_chunks, write_case,
+    checker_program,
+    make_builder,
+    make_executor,
+    run_script_cases,
+    script_chunks,
+    write_case,
 )
-
 from fuzz_support import make_argument_parser, make_runner, make_success_checker
-
+from fuzz_targets import FREESTANDING, split_arguments
 
 ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_BALD = ROOT / "target" / "release" / "bald"
@@ -78,6 +87,10 @@ def script_source(groups, discarded_sections):
         lines.append("  }")
     lines.append("  .rodata : { *(.rodata .rodata.*) }")
     lines.append("  .data : { *(.data .data.*) }")
+    # POWER's TOC data, placed with the other writable data: as an orphan
+    # LLD puts it straight after .text, sharing (and remapping) its page.
+    lines.append("  .got : { *(.got) }")
+    lines.append("  .toc : { *(.toc) }")
     lines.append("  .bss : { *(.bss .bss.*) *(COMMON) }")
     if discarded_sections:
         lines.append("  /DISCARD/ :")
@@ -141,25 +154,28 @@ def generate(case, rng):
     return groups
 
 
-build = make_builder(run, require_success, ["-fno-pic", "-nostdlib", "-static", "-ffreestanding", "-fno-asynchronous-unwind-tables"])
+build = make_builder(run, require_success, ["-fno-pic", "-static", *FREESTANDING])
 execute = make_executor(run, Finding, HarnessError, absolute=True)
 
 
-def fuzz_case(case, bald, rng):
+def fuzz_case(case, bald, rng, target, mode):
     generate(case, rng)
-    build(case, "ld", "gnu")
-    execute(case, "gnu")
-    build(case, str(bald), "bald", candidate=True)
-    execute(case, "bald", candidate=True)
+    build(case, target, mode, None, "reference")
+    # GNU ld must follow the model; where LLD departs from it, Bald as
+    # ld.lld must depart the same way.
+    status = execute(case, target, "reference", expected=0 if mode == "gnu" else None)
+    build(case, target, mode, str(bald), "bald", candidate=True)
+    execute(case, target, "bald", candidate=True, expected=status)
 
 
 parse_args = make_argument_parser(DEFAULT_BALD, __doc__)
 
 
 def main():
-    budget, seed, bald = parse_args(sys.argv)
+    own, targets = split_arguments(sys.argv)
+    budget, seed, bald = parse_args(own)
     return run_script_cases(
-        budget, seed, bald, fuzz_case, Finding, HarnessError, replace=True
+        budget, seed, bald, fuzz_case, Finding, HarnessError, argv=targets, replace=True
     )
 
 

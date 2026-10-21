@@ -6,19 +6,40 @@ instead generates valid links and compares GNU ld with bald while composing
 --defsym aliases, --wrap, forced archive extraction, --whole-archive,
 --gc-sections, and --exclude-libs.
 
+Each case picks an architecture (x86-64, or AArch64, RISC-V, LoongArch and
+POWER under QEMU) and a mode: Bald as `ld` against GNU ld, or as `ld.lld`
+against LLD. The expected values encode GNU ld's evaluation; in LLD mode the
+oracle is what LLD's program computes, and a case LLD refuses is skipped.
+
 Usage: uv run --script scripts/fuzz-symbol-options.py [seconds] [random-seed] [--bald PATH]
+           [--arch x86_64,aarch64,...] [--mode gnu,lld]
 """
 
 
-from pathlib import Path
 import random
 import shutil
 import sys
 import tempfile
 import time
+from pathlib import Path
 
-from fuzz_support import make_argument_parser, make_assembler, make_runner, make_success_checker, make_case_runner, semantic_tools_available, write_text as write
-
+from fuzz_support import (
+    make_argument_parser,
+    make_case_runner,
+    make_runner,
+    make_success_checker,
+)
+from fuzz_support import (
+    write_text as write,
+)
+from fuzz_targets import (
+    FREESTANDING,
+    RUNTIME_C,
+    add_target_arguments,
+    asm_return,
+    direct,
+    reference_linker,
+)
 
 ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_BALD = ROOT / "target" / "release" / "bald"
@@ -36,147 +57,105 @@ run = make_runner(Finding, HarnessError, default_timeout=10)
 require_success = make_success_checker(Finding, HarnessError)
 
 
-assemble = make_assembler(run, require_success)
+class Skip(Exception):
+    """LLD refused a link GNU ld's rules allow: nothing to compare."""
 
 
-def archive(directory, name, members):
-    result = run(["ar", "rcs", name, *members], cwd=directory)
+def assemble(directory, target, stem, source):
+    write(directory / f"{stem}.s", source + '.section .note.GNU-stack,"",@progbits\n')
+    result = run([target.cc, "-c", "-o", f"{stem}.o", f"{stem}.s"], cwd=directory)
+    require_success(result, f"assembling {stem}")
+
+
+def compile_c(directory, target, stem, source, *, pic=False):
+    """An entry point or wrapper in C, on the freestanding runtime."""
+    write(directory / f"{stem}.c", source)
+    result = run([target.cc, "-O1", *FREESTANDING, *target.cflags, "-ffunction-sections",
+                  "-fPIC" if pic else "-fno-pic", "-c", "-o", f"{stem}.o", f"{stem}.c"],
+                 cwd=directory)
+    require_success(result, f"compiling {stem}")
+
+
+def entry(body):
+    """A program whose `compute()` returns ``body``."""
+    return RUNTIME_C + body + "\n"
+
+
+def archive(directory, target, name, members):
+    result = run([target.ar, "rcs", name, *members], cwd=directory)
     require_success(result, f"building {name}")
 
 
-def function(name, value, section=None):
+def function(target, name, value, section=None):
     section = section or f".text.{name}"
     return f""".section {section},"ax",@progbits
+.p2align 2
 .globl {name}
 .type {name}, @function
 {name}:
-  mov ${value}, %eax
-  ret
-.size {name}, .-{name}
+{asm_return(target, value)}.size {name}, .-{name}
 """
 
 
-def build_fixtures(work):
-    fixtures = work / "fixtures"
+def build_fixtures(work, target):
+    fixtures = work / f"fixtures-{target.name}"
     fixtures.mkdir()
 
-    assemble(
-        fixtures,
-        "alias-main",
-        """.text
-.globl _start
-.type _start, @function
-_start:
-  call chain_0
-  mov %eax, %edi
-  mov $60, %eax
-  syscall
-.size _start, .-_start
-""",
-    )
-    assemble(fixtures, "alias-real", function("real_target", 31))
-    assemble(fixtures, "alias-shadow", function("chain_1", 11))
-    assemble(
-        fixtures,
-        "absolute-main",
-        """.text
-.globl _start
-.type _start, @function
-_start:
-  mov $value_0, %edi
-  mov $60, %eax
-  syscall
-.size _start, .-_start
-""",
-    )
+    compile_c(fixtures, target, "alias-main",
+              entry("unsigned chain_0(void);\nu64 compute(void) { return chain_0(); }"))
+    assemble(fixtures, target, "alias-real", function(target, "real_target", 31))
+    assemble(fixtures, target, "alias-shadow", function(target, "chain_1", 11))
+    # The symbol's value is the result: an absolute address, read as one.
+    # LoongArch code sits above 4 GB, beyond PC-relative reach of a small
+    # absolute value, so it spells the absolute load out.
+    if target.name == "loongarch64":
+        reader = ('__asm__(".pushsection .text\\n.globl compute\\n.type compute,@function\\n'
+                  'compute:\\n  la.abs $a0, value_0\\n  jr $ra\\n.popsection\\n");')
+    else:
+        reader = "extern char value_0[];\nu64 compute(void) { return (u64)value_0; }"
+    compile_c(fixtures, target, "absolute-main", entry(reader))
 
-    assemble(
-        fixtures,
-        "wrap-main",
-        """.text
-.globl _start
-.type _start, @function
-_start:
-  call alpha
-  mov %eax, %ebx
-  call beta
-  add %ebx, %eax
-  mov %eax, %edi
-  mov $60, %eax
-  syscall
-.size _start, .-_start
-""",
-    )
+    compile_c(fixtures, target, "wrap-main",
+              entry("unsigned alpha(void), beta(void);\n"
+                    "u64 compute(void) { return alpha() + beta(); }"))
     wrap_members = []
     for name, real_value, bonus in (("alpha", 11, 40), ("beta", 23, 80)):
         real = f"wrap-real-{name}"
-        assemble(fixtures, real, function(name, real_value))
+        assemble(fixtures, target, real, function(target, name, real_value))
         wrapper = f"wrap-wrapper-{name}"
-        assemble(
-            fixtures,
-            wrapper,
-            f""".section .text.__wrap_{name},"ax",@progbits
-.globl __wrap_{name}
-.type __wrap_{name}, @function
-__wrap_{name}:
-  call __real_{name}
-  add ${bonus}, %eax
-  ret
-.size __wrap_{name}, .-__wrap_{name}
-""",
-        )
+        compile_c(fixtures, target, wrapper,
+                  f"unsigned __real_{name}(void);\n"
+                  f"unsigned __wrap_{name}(void) {{ return __real_{name}() + {bonus}; }}\n")
         wrap_members.extend((f"{real}.o", f"{wrapper}.o"))
-    archive(fixtures, "libwrap.a", wrap_members)
+    archive(fixtures, target, "libwrap.a", wrap_members)
 
-    assemble(
-        fixtures,
-        "forced-main",
-        """.text
-.globl _start
-.type _start, @function
-_start:
-  mov $7, %edi
-  mov $60, %eax
-  syscall
-.size _start, .-_start
-""",
-    )
+    compile_c(fixtures, target, "forced-main", entry("u64 compute(void) { return 7; }"))
     forced_members = []
     for index in range(5):
         stem = f"forced-{index}"
-        assemble(fixtures, stem, function(f"forced_{index}", 50 + index))
+        assemble(fixtures, target, stem, function(target, f"forced_{index}", 50 + index))
         forced_members.append(f"{stem}.o")
         wrap_stem = f"forced-wrap-{index}"
         assemble(
             fixtures,
+            target,
             wrap_stem,
-            function(f"__wrap_forced_{index}", 100 + index),
+            function(target, f"__wrap_forced_{index}", 100 + index),
         )
         forced_members.append(f"{wrap_stem}.o")
-    archive(fixtures, "libforced.a", forced_members)
+    archive(fixtures, target, "libforced.a", forced_members)
 
-    assemble(
-        fixtures,
-        "export-api",
-        """.section .text.api,"ax",@progbits
-.globl api
-.type api, @function
-api:
-  push %rbx
-  call helper_a
-  mov %eax, %ebx
-  call helper_b
-  add %ebx, %eax
-  pop %rbx
-  ret
-.size api, .-api
-""",
-    )
+    compile_c(fixtures, target, "export-api",
+              "unsigned helper_a(void), helper_b(void);\n"
+              "unsigned api(void) { return helper_a() + helper_b(); }\n", pic=True)
     for suffix, value in (("a", 19), ("b", 23)):
-        assemble(fixtures, f"helper-{suffix}", function(f"helper_{suffix}", value))
-        assemble(fixtures, f"extra-{suffix}", function(f"extra_{suffix}", 70 + value))
+        assemble(fixtures, target, f"helper-{suffix}",
+                 function(target, f"helper_{suffix}", value))
+        assemble(fixtures, target, f"extra-{suffix}",
+                 function(target, f"extra_{suffix}", 70 + value))
         archive(
             fixtures,
+            target,
             f"libh{suffix}.a",
             [f"helper-{suffix}.o", f"extra-{suffix}.o"],
         )
@@ -192,36 +171,42 @@ int main(int argc, char **argv) {
 }
 """,
     )
-    result = run(["cc", "-O2", "-o", "loader", "loader.c", "-ldl"], cwd=fixtures)
+    result = run([target.cc, "-O2", "-o", "loader", "loader.c", "-ldl"], cwd=fixtures)
     require_success(result, "building shared-library loader")
     return fixtures
 
 
 def link_pair(case, fixtures, bald, args, *, shared=False):
+    target, mode = case.target, case.mode
     output = "case.so" if shared else "program"
     # Assembly fixtures need no executable stack. Current glibc refuses to
     # dlopen legacy objects that leave their stack requirement unspecified.
     common = ["--build-id=none", "-z", "noexecstack", "-o", output, *args]
-    write(case / "args.txt", " ".join(common) + "\n")
-    reference = run(["ld", *common], cwd=fixtures)
-    require_success(reference, "GNU ld link")
-    shutil.copy2(fixtures / output, case / f"gnu-{output}")
-    candidate = run([bald, "--no-fork", *common], cwd=fixtures, candidate=True)
+    write(case / "args.txt", f"{target.name} {mode}: " + " ".join(common) + "\n")
+    reference = run([direct(case, mode, reference_linker(target, mode), "reference"), *common],
+                    cwd=fixtures)
+    if mode == "lld" and reference.returncode:
+        raise Skip(reference.stderr.decode("utf-8", "replace")[-300:])
+    require_success(reference, f"{mode} link")
+    shutil.copy2(fixtures / output, case / f"ref-{output}")
+    candidate = run([direct(case, mode, str(bald), "bald"), "--no-fork", *common], cwd=fixtures,
+                    candidate=True)
     require_success(candidate, "bald link", candidate=True)
     shutil.copy2(fixtures / output, case / f"bald-{output}")
-    return case / f"gnu-{output}", case / f"bald-{output}"
+    return case / f"ref-{output}", case / f"bald-{output}"
 
 
-def execute(path, cwd, *, candidate=False):
-    result = run([path], cwd=cwd, candidate=candidate)
-    if result.returncode < 0:
+def execute(path, cwd, target, *, candidate=False):
+    """The value the program reports."""
+    result = run([*target.run, path], cwd=cwd, candidate=candidate)
+    if result.returncode != 42 or len(result.stdout) != 8:
         error = Finding if candidate else HarnessError
-        raise error(f"{path.name} died from signal {-result.returncode}")
-    return result.returncode
+        raise error(f"{path.name} failed: exit {result.returncode}")
+    return int.from_bytes(result.stdout, "little")
 
 
 def symbols(path, cwd, prefix, *, dynamic=False, candidate=False):
-    cmd = ["nm"]
+    cmd = [cwd.target.tool("nm")]
     if dynamic:
         cmd.append("-D")
     cmd.extend(["--defined-only", "--format=posix", path])
@@ -236,12 +221,13 @@ def symbols(path, cwd, prefix, *, dynamic=False, candidate=False):
 
 
 def compare_execution(case, gnu, candidate, expected=None):
-    gnu_code = execute(gnu, case)
-    if expected is not None and gnu_code != expected:
+    gnu_code = execute(gnu, case, case.target)
+    # The expected values are GNU ld's evaluation; LLD's is its own.
+    if expected is not None and case.mode == "gnu" and gnu_code != expected:
         raise HarnessError(f"GNU program returned {gnu_code}, expected {expected}")
-    bald_code = execute(candidate, case, candidate=True)
+    bald_code = execute(candidate, case, case.target, candidate=True)
     if bald_code != gnu_code:
-        raise Finding(f"execution mismatch: GNU={gnu_code}, bald={bald_code}")
+        raise Finding(f"execution mismatch: {case.mode}={gnu_code}, bald={bald_code}")
 
 
 def fuzz_defsym_alias(case, fixtures, bald, rng):
@@ -364,10 +350,10 @@ def fuzz_exclude_libs(case, fixtures, bald, rng):
     bald_symbols |= symbols(candidate, case, "extra_", dynamic=True, candidate=True)
     if bald_symbols != gnu_symbols:
         raise Finding(f"dynamic-symbol mismatch: GNU {gnu_symbols}, bald {bald_symbols}")
-    gnu_run = run([fixtures / "loader", gnu], cwd=case)
+    gnu_run = run([*case.target.run, fixtures / "loader", gnu], cwd=case)
     if gnu_run.returncode != 42:
-        raise HarnessError(f"GNU DSO loader returned {gnu_run.returncode}, expected 42")
-    bald_run = run([fixtures / "loader", candidate], cwd=case, candidate=True)
+        raise HarnessError(f"{case.mode} DSO loader returned {gnu_run.returncode}, expected 42")
+    bald_run = run([*case.target.run, fixtures / "loader", candidate], cwd=case, candidate=True)
     if bald_run.returncode != gnu_run.returncode:
         raise Finding(
             f"DSO execution mismatch: GNU={gnu_run.returncode}, bald={bald_run.returncode}"
@@ -388,28 +374,53 @@ parse_args = make_argument_parser(DEFAULT_BALD, __doc__)
 
 run_case = make_case_runner(Finding, HarnessError)
 
+class CaseDirectory(type(Path())):
+    """A case directory that also carries the case's target and mode."""
+
+    target = None
+    mode = None
+
+
 def main():
-    budget, seed, bald = parse_args(sys.argv)
-    if not semantic_tools_available("semantic symbol-option", bald, ("cc", "ar", "ld", "nm")):
+    targets, modes, argv = add_target_arguments(sys.argv[1:])
+    budget, seed, bald = parse_args([sys.argv[0], *argv])
+    targets = [t for t in targets if shutil.which(t.tool("nm"))]
+    if not targets:
+        print("skipping semantic symbol-option fuzzing: no toolchain")
         return 0
+    if not bald.exists():
+        raise SystemExit(f"build the release binary first ({bald} missing)")
 
     rng = random.Random(seed)
     work = Path(tempfile.mkdtemp(prefix="bald-symbol-options-"))
     failures = work / "failures"
     failures.mkdir()
     counts = {name: 0 for name, _ in FUZZERS}
+    skipped = 0
     started = time.monotonic()
     cases = 0
+    fixtures = {}
     try:
-        fixtures = build_fixtures(work)
         while cases == 0 or time.monotonic() - started < budget:
             case_seed = rng.getrandbits(64)
             case_rng = random.Random(case_seed)
             kind, fuzz = FUZZERS[cases % len(FUZZERS)]
-            case = work / f"case-{cases:06d}"
+            target, mode = case_rng.choice(targets), case_rng.choice(modes)
+            if target.name not in fixtures:
+                fixtures[target.name] = build_fixtures(work, target)
+            case = CaseDirectory(work / f"case-{cases:06d}")
+            case.target, case.mode = target, mode
             case.mkdir()
-            status = run_case(case, failures, case_seed, cases,
-                              lambda: fuzz(case, fixtures, bald, case_rng), kind=kind)
+
+            def attempt(case=case, fuzz=fuzz, target=target, rng=case_rng):
+                nonlocal skipped
+                try:
+                    fuzz(case, fixtures[target.name], bald, rng)
+                except Skip:
+                    skipped += 1
+
+            status = run_case(case, failures, case_seed, cases, attempt,
+                              kind=f"{kind}-{target.name}-{mode}")
             if status:
                 return status
             counts[kind] += 1
@@ -419,7 +430,8 @@ def main():
         if failures.exists() and not any(failures.iterdir()):
             shutil.rmtree(work, ignore_errors=True)
     summary = ", ".join(f"{counts[name]} {name}" for name, _ in FUZZERS)
-    print(f"{cases} semantic symbol-option cases ({summary}) — clean")
+    print(f"{cases} semantic symbol-option cases ({summary}; {skipped} refused by LLD) "
+          "— clean")
     return 0
 
 

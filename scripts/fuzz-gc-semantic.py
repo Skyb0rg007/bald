@@ -65,6 +65,7 @@ def node_source(index, edges, retain, arch):
     flags = "axR" if retain else "ax"
     lines = [
         f'.section .text.node_{index},"{flags}",@progbits',
+        ".p2align 2",
         f".globl node_{index}",
         f".type node_{index}, @function",
         f"node_{index}:",
