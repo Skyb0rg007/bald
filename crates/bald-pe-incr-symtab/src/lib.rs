@@ -399,7 +399,22 @@ pub fn refresh_bounds(state: &mut State) {
 }
 /// Retained storage for an empty output does not keep GNU bounds alive.
 /// Prove retirement against the recorded users and this patch's references.
+// Keep absent-feature checks in the caller: entering the full repair routine
+// needlessly faults in its code and stack on ordinary warm links.
+#[inline(always)]
 pub fn retire_bounds(
+    state: &mut State,
+    objects: &[(usize, CoffObject<'_>)],
+    layouts: &[Layout],
+) -> Result<(), String> {
+    if state.symtab_policy.first().copied().unwrap_or(0) & 8 == 0 {
+        return Ok(());
+    }
+    retire_bounds_present(state, objects, layouts)
+}
+
+#[inline(never)]
+fn retire_bounds_present(
     state: &mut State,
     objects: &[(usize, CoffObject<'_>)],
     layouts: &[Layout],

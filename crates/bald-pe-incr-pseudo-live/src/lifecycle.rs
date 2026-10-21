@@ -15,7 +15,21 @@ pub struct Plan {
 }
 /// Scope comparisons trigger this work; ordinary body edits do not enumerate
 /// generated aliases or loader descriptors.
+// Keep absent-feature checks in the caller: entering the full repair routine
+// needlessly faults in its code and stack on ordinary warm links.
+#[inline(always)]
 pub fn prepare(
+    state: &mut State<'_>,
+    affected: impl Iterator<Item = u128>,
+) -> Result<Plan, Decline> {
+    if state.pseudo.is_none() {
+        return Ok(Plan::default());
+    }
+    prepare_present(state, affected)
+}
+
+#[inline(never)]
+fn prepare_present(
     state: &mut State<'_>,
     affected: impl Iterator<Item = u128>,
 ) -> Result<Plan, Decline> {

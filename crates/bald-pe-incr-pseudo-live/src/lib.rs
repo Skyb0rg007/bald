@@ -120,7 +120,22 @@ fn rows(
     Ok(replacements)
 }
 
+// Keep absent-feature checks in the caller: entering the full repair routine
+// needlessly faults in its code and stack on ordinary warm links.
+#[inline(always)]
 pub fn prepare(
+    state: &mut State<'_>,
+    objects: &[(usize, CoffObject<'_>)],
+    layouts: &[Layout],
+) -> Result<Option<Plan>, Decline> {
+    if state.pseudo.is_none() {
+        return Ok(None);
+    }
+    prepare_present(state, objects, layouts)
+}
+
+#[inline(never)]
+fn prepare_present(
     state: &mut State<'_>,
     objects: &[(usize, CoffObject<'_>)],
     layouts: &[Layout],

@@ -8,7 +8,32 @@ use std::collections::{BTreeMap, BTreeSet};
 
 /// Record the normal dependency edges and compare auto-import scopes in the
 /// same symbol pass. No untouched source is opened to prove an affected name.
+#[inline(always)]
 pub fn refer(
+    state: &mut State<'_>,
+    objects: &[(usize, CoffObject<'_>)],
+) -> Result<Vec<u128>, Decline> {
+    if state.pseudo.is_some() {
+        return refer_present(state, objects);
+    }
+    state.in_patch = objects.iter().map(|(index, _)| *index).collect();
+    let mut refs = Vec::new();
+    for (owner, object) in objects {
+        let owner = u32::try_from(*owner).map_err(|_| "pseudo owner exceeds u32")?;
+        for symbol in &object.symbols {
+            if (symbol.section_number == 0 && symbol.storage_class != IMAGE_SYM_CLASS_STATIC)
+                || bald_pe_incr_refs::policy::refers(object, symbol)
+            {
+                refs.push((name_key(object.symbol_name(symbol)), owner));
+            }
+        }
+    }
+    state.refer(refs);
+    Ok(Vec::new())
+}
+
+#[inline(never)]
+fn refer_present(
     state: &mut State<'_>,
     objects: &[(usize, CoffObject<'_>)],
 ) -> Result<Vec<u128>, Decline> {
