@@ -1,44 +1,27 @@
 //! Symbol, COMDAT-group, and relocation planning for ELF -r output.
 mod tombstones;
-
 use anyhow::{Context, Result, bail};
 use bald_elf_abi::{Rela, Sym};
 use bald_elf_ppc32::R_PPC_PLTREL24;
 use bald_elf_types::{
-    EM_PPC, R_X86_64_NONE, SHF_ALLOC, SHF_GROUP, SHN_ABS, SHN_COMMON, SHN_LORESERVE, SHN_UNDEF,
-    SHN_XINDEX, SHT_GROUP, STB_GLOBAL, STB_WEAK, STT_COMMON, STT_FILE, STT_NOTYPE, STT_OBJECT,
-    STT_SECTION,
+    EM_PPC, R_X86_64_NONE, SHF_ALLOC, SHF_GROUP, SHN_ABS, SHN_LORESERVE, SHN_UNDEF, SHN_XINDEX,
+    SHT_GROUP, STB_GLOBAL, STB_WEAK, STT_FILE, STT_NOTYPE, STT_OBJECT, STT_SECTION,
 };
-use bald_layout_script_state::ScriptSymbols;
-use bald_script_expr::eval::SymbolSection;
-use rustc_hash::{FxHashMap, FxHashSet};
-
 use bald_input_storage::LinkStorage;
 use bald_input_types::{FileId, FileRef, GlobalId, InputSectionId, SectionId};
 use bald_layout_bin_types::Bin;
 use bald_layout_placement::DROPPED;
+use bald_layout_script_state::ScriptSymbols;
+use bald_output_rel_metadata::{SymbolOptions, SymbolSection as SecIdx};
 use bald_resolve_types::{Definition, Resolution};
-
-/// How a relocatable link writes symbols, as GNU ld's `-z` options ask.
-#[derive(Clone, Copy, Default)]
-pub struct SymbolOptions {
-    /// `-z common`: common symbols are STT_COMMON rather than STT_OBJECT.
-    pub common_type: bool,
-    /// `-z unique-symbol`: each local's name gets a `.N` suffix counting
-    /// the locals of that name, so no two share one (kernel livepatch).
-    pub unique_locals: bool,
-    /// `--force-group-allocation` (`FORCE_GROUP_ALLOCATION`): the surviving
-    /// group members are ordinary sections, and no group is written.
-    pub force_group_allocation: bool,
-}
-
+use bald_script_expr::eval::SymbolSection;
+use rustc_hash::{FxHashMap, FxHashSet};
 pub struct GroupPlan {
     pub sig_sym: u32,
     pub flags: u32,
     pub members: Vec<u32>,
     pub rela_members: Vec<usize>,
 }
-
 pub struct RelPlan {
     pub n_groups: usize,
     pub n_content: usize,
@@ -52,7 +35,6 @@ pub struct RelPlan {
     pub sym_xindex: Option<Vec<u32>>,
     tombstones: Vec<(usize, u64, u32, u64)>,
 }
-
 impl RelPlan {
     pub fn n_headers(&self) -> usize {
         self.n_content - self.n_hidden as usize
@@ -60,12 +42,10 @@ impl RelPlan {
 }
 #[cfg(target_pointer_width = "64")]
 const _: [(); 192] = [(); std::mem::size_of::<RelPlan>()];
-
 fn add_u64(left: u64, right: u64, what: &str) -> Result<u64> {
     left.checked_add(right)
         .with_context(|| format!("{what} overflows u64"))
 }
-
 fn push_name(strtab: &mut Vec<u8>, name: &[u8]) -> Result<u32> {
     let offset =
         u32::try_from(strtab.len()).context("relocatable string-table offset exceeds u32")?;
@@ -73,11 +53,9 @@ fn push_name(strtab: &mut Vec<u8>, name: &[u8]) -> Result<u32> {
     strtab.push(0);
     Ok(offset)
 }
-
 fn symbol_index(len: usize) -> Result<u32> {
     u32::try_from(len).context("relocatable symbol-table index exceeds u32")
 }
-
 pub fn plan<'link>(
     storage: &'link LinkStorage,
     files: &[FileRef<'link>],
@@ -160,21 +138,10 @@ pub fn plan<'link>(
             .checked_add(groups.len())
             .context("relocatable COMDAT-group count overflows usize")
     })?;
-
     // --- Section header slots: null, SHT_GROUP sections, content sections,
     // .note.GNU-stack, then one .rela.X per relocated section, then
     // symtab/strtab/shstrtab. shndx_of[i] = header index of output section i.
     let n_content = outsecs.len();
-    // Either a real output-section index — which may pass SHN_LORESERVE and
-    // then has to be spelled SHN_XINDEX plus a .symtab_shndx entry — or one
-    // of ELF's reserved values, which occupy the same numeric range and are
-    // always written literally.
-    #[derive(Clone, Copy)]
-    enum SecIdx {
-        Real(u32),
-        Reserved(u16),
-    }
-
     // Real section indices are not u16: an ET_REL output with one section
     // per function can pass 65535 sections.
     let first_section = n_groups
@@ -264,6 +231,11 @@ pub fn plan<'link>(
     let mut local_map: Vec<Vec<u32>> = Vec::with_capacity(files.len());
     let mut name_counts: FxHashMap<&[u8], u32> = FxHashMap::default();
     for (fi, obj) in files.iter().enumerate() {
+        let referenced = if options.discard_locals || options.discard_temps {
+            bald_output_rel_metadata::referenced_locals(obj, placements[fi])?
+        } else {
+            Vec::new()
+        };
         let mut map = vec![0u32; obj.first_global];
         for (i, sym) in obj.symbols.iter().take(obj.first_global).enumerate() {
             let ty = sym.sym_type();
@@ -285,6 +257,15 @@ pub fn plan<'link>(
                 .sym_real_section(i)
                 .and_then(|section| obj.sections.get(section.index()))
                 .is_some_and(|section| section.sh_type == SHT_GROUP);
+            if !in_group
+                && (options.discard_locals
+                    || (options.discard_temps && obj.sym_name(sym).starts_with(b".L")))
+                && referenced
+                    .get(i / 64)
+                    .is_none_or(|word| word & (1u64 << (i % 64)) == 0)
+            {
+                continue;
+            }
             let (shndx, value) = if sym.is_abs() || in_group {
                 (
                     SecIdx::Reserved(SHN_ABS),
@@ -341,6 +322,25 @@ pub fn plan<'link>(
     // Commons stay SHN_COMMON unless -d allocated them in this partial link;
     // linker-magic names (__start_X, __tls_get_addr) stay undefined too.
     let mut global_map: Vec<u32> = Vec::with_capacity(resolution.globals.len());
+    let tls_bytes = if bin.tls_common_sec.is_some() {
+        bin.common_offsets
+            .iter()
+            .filter_map(|(id, off)| {
+                let g = &resolution.globals[id.index()];
+                match g.def {
+                    Definition::Common { size, .. }
+                        if g.tls & bald_resolve_types::TLS_COMMON != 0 =>
+                    {
+                        Some(off + size)
+                    }
+                    _ => None,
+                }
+            })
+            .max()
+            .unwrap_or(0)
+    } else {
+        0
+    };
     let common_offsets: FxHashMap<_, _> = bin.common_offsets.iter().copied().collect();
     let omitted = bald_output_rel_metadata::omitted_globals(files, resolution, bin)?;
     for (index, g) in resolution.globals.iter().enumerate() {
@@ -393,7 +393,7 @@ pub fn plan<'link>(
                         })?;
                     if p.out_sec == DROPPED {
                         (
-                            (STB_GLOBAL << 4) | STT_NOTYPE,
+                            g.defined_info(sym.st_info),
                             g.visibility(),
                             SecIdx::Reserved(SHN_UNDEF),
                             0,
@@ -413,31 +413,16 @@ pub fn plan<'link>(
                     }
                 }
             }
-            Definition::Common { size, .. } if bin.common_sec.is_some() => {
-                let section = bin.common_sec.unwrap();
-                let offset = common_offsets
+            Definition::Common { .. } => bald_output_rel_metadata::common_symbol(
+                g,
+                bin,
+                &shndx_of,
+                common_offsets
                     .get(&GlobalId::from_usize_unchecked(index))
-                    .context("allocated common symbol has no output offset")?;
-                (
-                    (STB_GLOBAL << 4) | STT_OBJECT,
-                    g.visibility(),
-                    SecIdx::Real(shndx_of[section.index()]),
-                    *offset,
-                    size,
-                )
-            }
-            Definition::Common { size, align } => (
-                (STB_GLOBAL << 4)
-                    | if options.common_type {
-                        STT_COMMON
-                    } else {
-                        STT_OBJECT
-                    },
-                g.visibility(),
-                SecIdx::Reserved(SHN_COMMON),
-                align,
-                size,
-            ),
+                    .copied(),
+                tls_bytes,
+                options.common_type,
+            )?,
             Definition::Absolute(v) => (
                 (STB_GLOBAL << 4) | STT_NOTYPE,
                 g.visibility(),
@@ -599,22 +584,6 @@ pub fn plan<'link>(
         }
     }
 
-    // Every symbol exists, so the encoding is decidable. A real index at or
-    // past SHN_LORESERVE becomes SHN_XINDEX with the true value in the
-    // parallel .symtab_shndx table; reserved values are written as they are.
-    let needs_xindex = sym_sec
-        .iter()
-        .any(|s| matches!(s, SecIdx::Real(i) if *i >= SHN_LORESERVE as u32));
-    for (sym, sec) in syms.iter_mut().zip(&sym_sec) {
-        sym.st_shndx = match *sec {
-            SecIdx::Reserved(v) => v,
-            SecIdx::Real(i) if i >= SHN_LORESERVE as u32 => SHN_XINDEX,
-            SecIdx::Real(i) => {
-                u16::try_from(i).context("relocatable symbol section index exceeds u16")?
-            }
-        };
-    }
-
     // --- Group records: signature symbol + member header indices. The
     // members' relocation sections join their group (a later link that
     // discards a duplicate group must discard those too); their header
@@ -703,6 +672,12 @@ pub fn plan<'link>(
                         obj.name
                     );
                 }
+                if obj
+                    .sym_real_section(si)
+                    .is_some_and(|s| obj.sections[s.index()].sh_type == SHT_GROUP)
+                {
+                    sym_sec[signature as usize] = SecIdx::Real(symbol_index(groups.len() + 1)?);
+                }
                 signature
             };
             groups.push(GroupPlan {
@@ -712,6 +687,22 @@ pub fn plan<'link>(
                 rela_members,
             });
         }
+    }
+
+    // Every symbol exists, so the encoding is decidable. A real index at or
+    // past SHN_LORESERVE becomes SHN_XINDEX with the true value in the
+    // parallel .symtab_shndx table; reserved values are written as they are.
+    let needs_xindex = sym_sec
+        .iter()
+        .any(|s| matches!(s, SecIdx::Real(i) if *i >= SHN_LORESERVE as u32));
+    for (sym, sec) in syms.iter_mut().zip(&sym_sec) {
+        sym.st_shndx = match *sec {
+            SecIdx::Reserved(v) => v,
+            SecIdx::Real(i) if i >= SHN_LORESERVE as u32 => SHN_XINDEX,
+            SecIdx::Real(i) => {
+                u16::try_from(i).context("relocatable symbol section index exceeds u16")?
+            }
+        };
     }
 
     // --- Rewrite relocations into per-output-section tables.

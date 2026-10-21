@@ -481,9 +481,11 @@ pub fn finish_link_expanded<'link>(
                 compress: compress.then_some(&scheme as &bald_output_rel_compress::Scheme<'_>),
                 transaction: output_transaction,
                 script: args.elf.script.script_sections.as_deref(),
-                symbols: bald_output_rel_plan::SymbolOptions {
+                symbols: bald_output_rel_metadata::SymbolOptions {
                     common_type: args.elf.linking.z_flags.common_type,
                     unique_locals: args.elf.linking.z_flags.unique_locals,
+                    discard_locals: args.common.discard_locals,
+                    discard_temps: args.common.temporaries == bald_args_common::Temporaries::None,
                     force_group_allocation: args.elf.script.force_group_allocation,
                 },
                 script_symbols: script_symbols
@@ -655,6 +657,7 @@ pub fn finish_link_expanded<'link>(
                 print_memory_usage: args.elf.optimization.print_memory_usage,
                 exec_stack: bald_elf_diagnostics::ExecStackOptions {
                     requested: args.elf.layout.execstack,
+                    explicit: args.elf.diagnostics.warn_execstack_explicit,
                     // `-z execstack-if-needed` asked for exactly this.
                     warn: args.elf.diagnostics.warn_execstack
                         && !args.elf.linking.z_flags.execstack_if_needed,
@@ -666,6 +669,10 @@ pub fn finish_link_expanded<'link>(
                     // is RWX by design; binutils builds its SPARC ld without
                     // the warning, and only an error is asked for there.
                     warn: args.elf.diagnostics.warn_rwx_segments
+                        && (args.elf.script.script_sections.is_none()
+                            || args.elf.script.defsyms_only
+                            || args.elf.diagnostics.warn_rwx_explicit
+                            || args.elf.diagnostics.error_rwx_segments)
                         && (arch != bald_elf_types::Arch::Sparc64
                             || args.elf.diagnostics.error_rwx_segments),
                     error: args.elf.diagnostics.error_rwx_segments,

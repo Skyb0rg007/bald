@@ -136,6 +136,7 @@ pub fn assign_addresses<'link>(
         resolution,
         dyn_info: &mut layout.synthetic.dyn_info,
         common_sec: symbols.common_sec,
+        tls_common_sec: symbols.tls_common_sec,
         common_sec_base: symbols.block_bases.commons,
         common_offsets: &symbols.common_offsets,
         order: &layout.sections.order,
@@ -174,8 +175,12 @@ pub fn assign_addresses<'link>(
             .collect();
         resolution.undefined_assigned.sort_unstable();
     }
-    let relocation_needed = if options.emit_relocs
-        && (!resolution.rejected_symbols.is_empty() || options.retain_symbols.is_some())
+    let relocation_needed = if (options.emit_relocs
+        && (!resolution.rejected_symbols.is_empty() || options.retain_symbols.is_some()))
+        || resolution
+            .undefined
+            .iter()
+            .any(|id| resolution.globals[id.index()].lost_copy)
     {
         relocation_globals(files, &layout.sections.placements, resolution)?
     } else {
@@ -189,6 +194,7 @@ pub fn assign_addresses<'link>(
         GlobalResolvePolicy {
             rejected: &resolution.rejected_symbols,
             shared: options.sections.shared,
+            lld: options.sections.lld,
             relocation_needed: &relocation_needed,
             script: options.sections.script,
             gnu_unique: options.finish.gnu_unique,

@@ -1,8 +1,6 @@
-//! Serial binning for small, relocatable, --unique, and
-//! -z keep-text-section-prefix links.
-
+//! Serial binning for small, relocatable, --unique and -z keep-text-section-prefix links.
+use crate::BinOptions;
 use anyhow::{Context, Result, bail};
-
 use bald_arithmetic::checked_align_up_pow2 as align_up;
 use bald_elf_types::{
     SHF_ALLOC, SHF_EXCLUDE, SHF_EXECINSTR, SHF_LINK_ORDER, SHF_MERGE, SHF_TLS, SHF_WRITE,
@@ -22,9 +20,6 @@ use bald_layout_placement::{DROPPED, Deletions, EH_FRAME_SEC, MERGE_SEC, Placeme
 use bald_layout_script_types::OutSecs;
 use bald_layout_types::LinkWarning;
 use bald_merge_eligibility::is_mergeable;
-
-use crate::BinOptions;
-
 pub(super) fn bin<'link, const COMMON: bool>(
     storage: &'link LinkStorage,
     files: &[FileRef<'link>],
@@ -272,7 +267,7 @@ pub(super) fn bin<'link, const COMMON: bool>(
             // Merge flags; a NOBITS output section becomes PROGBITS if any
             // contributor has file contents.
             osec.flags |= shdr.sh_flags & (SHF_ALLOC | SHF_WRITE | SHF_EXECINSTR | SHF_TLS);
-            if relocatable {
+            if relocatable || shdr.sh_flags & SHF_MERGE != 0 || osec.entsize != 0 {
                 // Retain contributor flags and entsize for the final link,
                 // excluding SHF_COMPRESSED because the contents are decompressed.
                 // As in ld, SHF_MERGE and SHF_STRINGS stay only while every
@@ -283,7 +278,12 @@ pub(super) fn bin<'link, const COMMON: bool>(
                 if osec.size == 0 {
                     (osec.flags, osec.entsize) = (osec.flags & !merge, 0);
                 }
-                osec.flags |= shdr.sh_flags & !bald_elf_types::SHF_COMPRESSED;
+                osec.flags |= shdr.sh_flags
+                    & if relocatable {
+                        !bald_elf_types::SHF_COMPRESSED
+                    } else {
+                        merge
+                    };
                 osec.entsize = osec.entsize.max(shdr.sh_entsize);
                 if osec.size != 0 && differs {
                     (osec.flags, osec.entsize) = (osec.flags & !merge, 0);

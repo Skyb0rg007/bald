@@ -198,6 +198,10 @@ def main():
         map_file = f"{output}.bald-map"
         extra = [f"-Map={map_file}"]
     result = subprocess.run(["ld", *kept, *extra], executable=bald, env=env, check=False)
+    if result.returncode == 0 and layout and relocatable:
+        # ET_REL addresses are not final; there is no address placement map.
+        # Supply an explicitly empty layout so structural comparison can run.
+        write_layout("", Path(output), Path.cwd())
     if result.returncode == 0 and layout and not relocatable:
         cwd = Path.cwd()
         write_layout((cwd / map_file).read_text(errors="replace"), cwd / output, cwd)

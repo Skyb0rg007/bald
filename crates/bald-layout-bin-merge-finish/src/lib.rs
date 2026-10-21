@@ -783,7 +783,7 @@ pub fn finish_merge_dedup<'link, const SHARDS: usize, const OFFSETS: usize>(
         .zip(merge_inputs)
         .map(|(&name, input)| {
             let id = osec_of[name.index()];
-            if outsecs.secs[id.index()].flags & SHF_ALLOC == 0 {
+            {
                 let sh = &files[input.file().index()].sections[input.section().index()];
                 let metadata = (
                     sh.sh_entsize,

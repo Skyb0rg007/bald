@@ -160,7 +160,7 @@ pub(super) fn configure_dynamic_sections(
         use_relr,
         init_fini.tag_count(),
         relacount,
-        dt_flags,
+        (dt_flags, opts.legacy_rpath),
         dt_flags_1,
         word,
         opts.shared,
@@ -431,13 +431,14 @@ fn configure_dynamic_table(
     use_relr: bool,
     init_fini_tags: u64,
     relacount: u64,
-    dt_flags: u64,
+    flags: (u64, bool),
     dt_flags_1: u64,
     word: u64,
     shared: bool,
     rodynamic: bool,
     spare_dynamic_tags: u64,
 ) -> (OutputSectionId, u64) {
+    let (dt_flags, legacy) = flags;
     let dyn_count = metadata.needed_off.len() as u64
         + 4
         + u64::from(!shared && !rodynamic)
@@ -463,6 +464,11 @@ fn configure_dynamic_table(
         + if versions.definitions.is_some() { 2 } else { 0 }
         + u64::from(dt_flags_1 != 0)
         + u64::from(dt_flags != 0)
+        + u64::from(
+            legacy
+                && dt_flags & bald_elf_types::DF_BIND_NOW != 0
+                && dt_flags & !bald_elf_types::DF_BIND_NOW != 0,
+        )
         + u64::from(dt_flags & DF_TEXTREL != 0)
         + 1
         + spare_dynamic_tags;

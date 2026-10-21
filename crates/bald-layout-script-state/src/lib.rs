@@ -41,6 +41,7 @@ pub struct EmptySections {
     /// Listed sections with no output section of their own, by name:
     /// (address, alignment) where the walk passed them.
     pub listed: FxHashMap<Vec<u8>, (u64, u64)>,
+    pub load_addresses: FxHashMap<Vec<u8>, u64>,
 }
 impl EmptySections {
     /// The always-made sections of `arch` (GNU ld 2.42's x86 backends).
@@ -449,6 +450,7 @@ impl Env for LayoutEnv<'_> {
     fn section_lma(&self, name: &str) -> Option<u64> {
         self.placed_section(name)
             .map(|o| o.lma)
+            .or_else(|| self.empty.load_addresses.get(name.as_bytes()).copied())
             .or_else(|| {
                 self.prev
                     .get(name.as_bytes())
@@ -626,7 +628,6 @@ pub enum Event {
     /// Place output section `si`; `cmd` is `None` for an orphan.
     Section(usize, Option<usize>),
 }
-
 pub struct PassInputs<'a> {
     pub reuse: Option<&'a bald_relink_reuse::Session>,
     pub layout: ScriptLayoutInputs<'a>,
@@ -653,7 +654,6 @@ pub struct PassInputs<'a> {
     /// The linker-made sections' sizes before the walk (see `LinkerMade`).
     pub linker_made: &'a [LinkerMade],
 }
-
 /// Check what a pass is handed: the page size, anchors, order and plans
 /// name sections and commands that exist.
 pub fn validate(

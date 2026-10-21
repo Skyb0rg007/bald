@@ -264,7 +264,7 @@ void _start(void) {{ exit(pf(2)); }}"
         t
     };
     let t1 = with_x();
-    let exe1 = t1.link_ok(&[]);
+    let exe1 = t1.link_ok(&["--eh-frame-hdr"]);
 
     let mut t2 = with_x();
     t2.compile_cxx(
@@ -272,7 +272,7 @@ void _start(void) {{ exit(pf(2)); }}"
         &format!("{SRC} int (*pg)(int) = &comdat_fn;"),
         unwind_flags,
     );
-    let exe2 = t2.link_ok(&[]);
+    let exe2 = t2.link_ok(&["--eh-frame-hdr"]);
 
     assert_eq!(run(&exe1).status.code(), Some(7));
     assert_eq!(run(&exe2).status.code(), Some(7));
