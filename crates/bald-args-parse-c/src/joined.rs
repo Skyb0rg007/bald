@@ -294,6 +294,14 @@ fn apply_script(state: &mut State<'_, '_>, path: &str, default: bool) -> Result<
     {
         state.script.script_position = Some(state.input.inputs.len());
     }
+    // `-dT` is read once the command line is: after every `--defsym`.
+    let dynamic = &mut *state.elf_dynamic;
+    let counts = [
+        dynamic.defsyms.len(),
+        dynamic.defsym_aliases.len(),
+        dynamic.defsym_exprs.len(),
+    ];
+    dynamic.defsyms_before_script = Some(if default { [usize::MAX; 3] } else { counts });
     Ok(())
 }
 

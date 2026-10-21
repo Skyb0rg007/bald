@@ -8,8 +8,7 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
     let mut next = |flag: &str| bald_args_values::required_value(argv, flag);
     match arg {
         // Defaults or process-tuning hints that cannot change the image.
-        "--no-warn-mismatch"
-        | "--no-ld-generated-unwind-info"
+        "--no-ld-generated-unwind-info"
         // Advisory too: these ask the linker to trade memory for speed,
         // to size a hash table, or to keep doing what bald already does.
         // None of them changes the output, and refusing one fails a

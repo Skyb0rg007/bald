@@ -667,10 +667,12 @@ pub const STANDARD_LINKER_SYMBOLS: [&[u8]; 7] = [
 
 /// Does the linker define `name` for an undefined reference? A replacing
 /// SECTIONS script (`standard_symbols` false) leaves the standard bounds
-/// and `__etext` to its own assignments, as GNU ld and lld do.
-pub fn defines_reserved(name: &[u8], rela: bool, standard_symbols: bool) -> bool {
+/// and `__etext` to its own assignments, as GNU ld and lld do. ld.lld
+/// (`lld`) has no `__etext` at all.
+pub fn defines_reserved(name: &[u8], rela: bool, standard_symbols: bool, lld: bool) -> bool {
     is_linker_defined(name)
         && !is_other_iplt_bound(name, rela)
+        && !(lld && name == b"__etext")
         && (standard_symbols || !(STANDARD_LINKER_SYMBOLS.contains(&name) || name == b"__etext"))
 }
 

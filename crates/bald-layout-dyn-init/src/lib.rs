@@ -69,13 +69,40 @@ pub fn configure_init_fini(
     }
 }
 
-/// DT_FLAGS and DT_FLAGS_1.
+/// DT_SYMBOLIC's tag.
+pub const DT_SYMBOLIC: i64 = 16;
+/// Not a DT_FLAGS bit: GNU ld's -Bsymbolic writes DT_SYMBOLIC beside
+/// DF_SYMBOLIC (ld.lld only DF_SYMBOLIC). `split_dt_flags` takes it out.
+pub const DT_SYMBOLIC_REQUESTED: u64 = 1 << 63;
+
+/// How the DT_FLAGS word of `configure_dynamic_flags` is written: whether
+/// DT_SYMBOLIC and DT_BIND_NOW entries come with it, and the DT_FLAGS value
+/// left (0 = no entry). Under --disable-new-dtags (`legacy`) DF_BIND_NOW is
+/// a DT_BIND_NOW of its own, and GNU ld's DF_SYMBOLIC only DT_SYMBOLIC.
+pub fn split_dt_flags(dt_flags: u64, legacy: bool) -> (bool, bool, u64) {
+    let symbolic = dt_flags & DT_SYMBOLIC_REQUESTED != 0;
+    let bind_now = legacy && dt_flags & DF_BIND_NOW != 0;
+    let mut flags = dt_flags & !DT_SYMBOLIC_REQUESTED;
+    if legacy {
+        flags &= !(DF_BIND_NOW | (u64::from(symbolic) * DF_SYMBOLIC));
+    }
+    (symbolic, bind_now, flags)
+}
+
+/// The `.dynamic` entries `split_dt_flags` writes.
+pub fn dt_flags_entries(dt_flags: u64, legacy: bool) -> u64 {
+    let (symbolic, bind_now, flags) = split_dt_flags(dt_flags, legacy);
+    u64::from(symbolic) + u64::from(bind_now) + u64::from(flags != 0)
+}
+
+/// DT_FLAGS and DT_FLAGS_1. `symbolic` is -Bsymbolic and whether the link
+/// is ld.lld's.
 pub fn configure_dynamic_flags(
     got: &GotTable,
     shared: bool,
     pie: bool,
     bind_now: bool,
-    symbolic: bool,
+    (symbolic, lld): (bool, bool),
     dt_flags: u64,
     dt_flags_1: u64,
 ) -> (u64, u64) {
@@ -84,7 +111,7 @@ pub fn configure_dynamic_flags(
         flags |= DF_BIND_NOW;
     }
     if symbolic {
-        flags |= DF_SYMBOLIC;
+        flags |= DF_SYMBOLIC | (u64::from(!lld) * DT_SYMBOLIC_REQUESTED);
     }
     if shared
         && got

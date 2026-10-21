@@ -165,12 +165,18 @@ fn symbolic_functions_keep_scripted_data_and_tls_interposable() {
         );
         std::fs::write(t.path("symbols.ld"), "alias = value;\n").unwrap();
         let loader = loader(&t, tls);
-        for linker in linkers(&t) {
+        for (lld, linker) in [false, true].into_iter().zip(linkers(&t)) {
             for threads in ["--threads=1", "--threads=8"] {
                 for (binding, expected) in [
                     (vec!["-Bsymbolic-functions"], "99"),
                     (vec!["-Bsymbolic-non-weak-functions"], "99"),
-                    (vec!["-Bsymbolic", "--dynamic-list-data"], "99"),
+                    // GNU ld lets a dynamic list cancel -Bsymbolic; ld.lld
+                    // keeps DF_SYMBOLIC beside one, so the loader binds the
+                    // library's own definition first.
+                    (
+                        vec!["-Bsymbolic", "--dynamic-list-data"],
+                        if lld { "7" } else { "99" },
+                    ),
                     (vec!["-Bsymbolic"], "7"),
                 ] {
                     let mut flags = vec![threads];

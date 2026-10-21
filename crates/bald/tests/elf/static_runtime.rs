@@ -217,6 +217,8 @@ int main(void) { level1(); return frames >= 4 ? 0 : 1; }
         Command::new(env!("CARGO_BIN_EXE_bald"))
             .arg("-o")
             .arg(&exe)
+            // Like ld, bald builds .eh_frame_hdr only when asked.
+            .arg("--eh-frame-hdr")
             .arg("-static")
             .arg(format!("{MUSL_DIR}/crt1.o"))
             .arg(format!("{MUSL_DIR}/crti.o"))

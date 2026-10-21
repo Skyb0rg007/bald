@@ -55,6 +55,10 @@ pub struct Archive<'a> {
     /// long-name members, and for names more than one member shares.
     pub names: Vec<std::borrow::Cow<'a, str>>,
     pub index: Vec<(&'a [u8], u64)>,
+    /// Whether a COFF second linker member follows the first. lld-link (and
+    /// link.exe) then walk the symbol table in its name-sorted order; `index`
+    /// keeps the first member's order.
+    pub sorted_index: bool,
 }
 
 impl<'a> Archive<'a> {
@@ -67,6 +71,7 @@ impl<'a> Archive<'a> {
         let mut index = Vec::new();
         let mut off = ARCHIVE_MAGIC.len();
         let mut linker_member_seen = false;
+        let mut sorted_index = false;
         let thin = data.starts_with(THIN_MAGIC);
         let mut long_names = &[][..];
         while off < data.len() {
@@ -112,6 +117,7 @@ impl<'a> Archive<'a> {
                 linker_member_seen = true;
                 Member::Meta
             } else if matches!(name, "/" | "/SYM64/" | "") {
+                sorted_index |= linker_member_seen && name == "/";
                 if !linker_member_seen {
                     parse_first_linker_member(body, &mut index, name == "/SYM64/")?;
                 }
@@ -215,6 +221,7 @@ impl<'a> Archive<'a> {
             members,
             names,
             index,
+            sorted_index,
         })
     }
 }

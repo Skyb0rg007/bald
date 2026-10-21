@@ -196,12 +196,26 @@ dependencies = [
  "bald-error",
  "bald-layout-control",
  "bald-script-sort-section",
+ "bald-script-wrap",
  "bald-version-script",
 ]
 
 [[package]]
 name = "bald-args-common"
 version = "1.0.0"
+
+[[package]]
+name = "bald-args-defsym-order"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "bald-args-state",
+ "bald-script",
+ "bald-script-decls",
+ "bald-script-expr",
+ "bald-script-sections",
+ "rustc-hash",
+]
 
 [[package]]
 name = "bald-args-diagnostics"
@@ -406,6 +420,7 @@ version = "1.0.0"
 dependencies = [
  "anyhow",
  "bald-args-common",
+ "bald-args-defsym-order",
  "bald-args-elf",
  "bald-args-implicit-directives",
  "bald-args-script-aliases",
@@ -421,6 +436,7 @@ dependencies = [
  "bald-script-sections",
  "bald-script-sort-section",
  "bald-script-types",
+ "bald-script-wrap",
  "bald-version-script",
  "rustc-hash",
 ]
@@ -6790,6 +6806,7 @@ dependencies = [
  "bald-elf-types",
  "bald-error",
  "bald-input-types",
+ "bald-layout-dyn-init",
  "bald-layout-merge-types",
  "bald-layout-placement",
  "bald-layout-types",
@@ -8515,6 +8532,7 @@ dependencies = [
  "bald-coff",
  "bald-coff-archive",
  "bald-coff-types",
+ "bald-pe-incr-live-users",
  "bald-pe-incr-model",
  "bald-pe-incr-refs",
  "bald-pe-incr-state",
@@ -10333,6 +10351,17 @@ version = "1.0.0"
 dependencies = [
  "bald-error",
  "bald-script-sections",
+]
+
+[[package]]
+name = "bald-script-wrap"
+version = "1.0.0"
+dependencies = [
+ "bald-input-script",
+ "bald-script",
+ "bald-script-expr",
+ "bald-script-sections",
+ "rustc-hash",
 ]
 
 [[package]]

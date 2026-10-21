@@ -60,7 +60,7 @@ pub fn render_map(
                 Definition::Section(_) | Definition::Common { .. } | Definition::Absolute(_)
             )
         })
-        .map(|g| (g.value.resolved_value(), g.name))
+        .map(|g| (symtab_value(files, layout, g), g.name))
         .collect();
     symbols.sort_unstable();
     let _ = writeln!(out, "\n{:>18}  SYMBOL", "VMA");
@@ -68,6 +68,29 @@ pub fn render_map(
         let _ = writeln!(out, "{value:>#18x}  {}", String::from_utf8_lossy(name));
     }
     out
+}
+
+/// The value `.symtab` gives a global, which GNU ld's map lists: an IFUNC's
+/// is its resolver, where references (and `Global::value`) use its stub.
+fn symtab_value(
+    files: &[input::FileRef],
+    layout: MapLayout<'_, '_>,
+    global: &bald_resolve_types::Global<'_>,
+) -> u64 {
+    if let Definition::Section(origin) = global.def
+        && let Some(sym) = files[origin.file.index()].symbols.get(origin.sym.index())
+        && sym.sym_type() == bald_elf_types::STT_GNU_IFUNC
+        && let Some(section) = files[origin.file.index()].sym_real_section(origin.sym.index())
+        && let Some(p) = layout.placements[origin.file.index()].get(section.index())
+        && p.out_sec.output_section().is_some()
+    {
+        let id = input::InputSectionId::new(origin.file, section);
+        let value = layout
+            .deletions
+            .map_or(sym.st_value, |d| d.remap(id, sym.st_value));
+        return layout.outsecs[p.out_sec.output_index()].addr + p.offset + value;
+    }
+    global.value.resolved_value()
 }
 
 pub fn raw_unit_name<'a>(unit: &'a input::RawInput<'_>) -> &'a str {

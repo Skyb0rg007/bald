@@ -6,7 +6,7 @@ use std::path::PathBuf;
 
 use bald_args::parse_with_diagnostics_and_program;
 use bald_args_diagnostics::Diagnostics;
-use bald_args_elf::{BuildId, Unresolved};
+use bald_args_elf::{BuildId, OutputKind, Unresolved};
 use bald_args_types::Args;
 
 fn parse_as<'arg>(program: &str, argv: &'arg [&'arg str]) -> anyhow::Result<Args<'arg>> {
@@ -173,4 +173,37 @@ fn gnu_takes_a_joined_auxiliary_name() {
         ["libaux.so"]
     );
     assert!(parse_as("ld.lld", &["-flibaux.so", "a.o"]).is_err());
+}
+
+#[test]
+fn lld_keeps_shared_beside_no_pie_and_refuses_it_with_pie() {
+    for argv in [
+        &["-shared", "-no-pie", "a.o"][..],
+        &["-no-pie", "-shared", "a.o"],
+        &["-Bshareable", "-no-pie", "a.o"],
+        &["-shared", "-pie", "-no-pie", "a.o"],
+    ] {
+        assert_eq!(lld(argv).elf.output_kind, OutputKind::Shared, "{argv:?}");
+    }
+    for argv in [
+        &["-shared", "-pie", "a.o"][..],
+        &["-pie", "-shared", "a.o"],
+        &["-shared", "-no-pie", "-pie", "a.o"],
+    ] {
+        let error = parse_as("ld.lld", argv).err().expect("refused");
+        assert!(format!("{error:#}").contains("-shared and -pie may not be used together"));
+    }
+    // GNU ld takes the last of them.
+    assert_eq!(
+        gnu(&["-shared", "-no-pie", "a.o"]).elf.output_kind,
+        OutputKind::Executable
+    );
+    assert_eq!(
+        gnu(&["-shared", "-pie", "a.o"]).elf.output_kind,
+        OutputKind::Pie
+    );
+    assert_eq!(
+        gnu(&["-pie", "-shared", "a.o"]).elf.output_kind,
+        OutputKind::Shared
+    );
 }

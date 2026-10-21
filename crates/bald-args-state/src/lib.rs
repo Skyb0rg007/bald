@@ -405,8 +405,12 @@ impl ParseState<'_> {
     }
 
     /// What the options decide together once all are read. ld.lld ignores
-    /// -s and -S under -r (GNU ld strips there too).
-    pub fn finish_options(&mut self) {
+    /// -s and -S under -r (GNU ld strips there too), and refuses -shared
+    /// with -pie (GNU ld takes the last of the two).
+    pub fn finish_options(&mut self) -> Result<(), &'static str> {
+        if self.common.lld && self.common.shared && self.elf_layout.pie {
+            return Err("-shared and -pie may not be used together");
+        }
         self.input.finish_default_dirlist();
         if self.common.relocatable {
             self.diagnostics.gdb_index = false;
@@ -414,6 +418,7 @@ impl ParseState<'_> {
                 (self.common.strip_all, self.common.strip_debug) = (false, false);
             }
         }
+        Ok(())
     }
 }
 
@@ -459,6 +464,10 @@ pub struct ElfDynamicState {
     /// Argument order across the three storage paths. Empty for the ordinary
     /// all-numeric case, whose injection loop already applies last-wins order.
     pub defsym_order: Vec<(DefsymKind, usize)>,
+    /// How many `defsyms`, `defsym_aliases` and `defsym_exprs` came before
+    /// the last `-T` script: a script assignment beats those and loses to
+    /// the rest, as GNU ld and lld assign them in command-line order.
+    pub defsyms_before_script: Option<[usize; 3]>,
     pub bsymbolic: Bsymbolic,
     pub undefined: Vec<String>,
     pub require_defined: Vec<String>,
@@ -720,6 +729,7 @@ impl Default for ElfDynamicState {
             defsym_aliases: Vec::new(),
             defsym_exprs: Vec::new(),
             defsym_order: Vec::new(),
+            defsyms_before_script: None,
             bsymbolic: Bsymbolic::Off,
             undefined: Vec::new(),
             require_defined: Vec::new(),

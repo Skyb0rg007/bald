@@ -368,7 +368,14 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
         .map(|file| file.e_flags);
     let dso_flags = dsos.iter().map(|dso| dso.e_flags);
     let e_flags = if arch.is_riscv() {
-        bald_input_types::merge_riscv_eflags(arch, object_flags.chain(dso_flags))?
+        // GNU ld's --no-warn-mismatch leaves out of the merge each input
+        // whose float ABI or RVE bit disagrees with the first's (ld.lld
+        // refuses it anyway).
+        let relax = args.elf.linking.z_flags.no_warn_mismatch && !args.elf.linking.ld_lld;
+        let mut flags = object_flags.chain(dso_flags).peekable();
+        let first = flags.peek().copied().unwrap_or(0);
+        let flags = flags.filter(|&next| !relax || (first ^ next) & RISCV_ABI_SELECTORS == 0);
+        bald_input_types::merge_riscv_eflags(arch, flags)?
     } else if arch.is_sh4() {
         // GNU ld merges regular objects only; libc.so says sh4 while crt1.o
         // says sh1, and the output claims what the linked code needs.
@@ -618,6 +625,9 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
         script,
     })
 }
+
+/// EF_RISCV_FLOAT_ABI and EF_RISCV_RVE.
+const RISCV_ABI_SELECTORS: u32 = 0x0006 | 0x0008;
 
 fn machine_mismatch(
     kind: &str,

@@ -188,6 +188,9 @@ pub fn assign(
         relro_phdr,
     } = inputs;
     check_discarded_plt(sc, outsecs)?;
+    // The caller counted `extras` from these types; the replays below can
+    // retype a host before the passes settle what it really is.
+    let planned_attributes = attribute_phdrs(outsecs, arch);
     let dots = dot_offsets(script_dots);
     let bounds = linker_bounds(sc, outsecs, base, &objsyms);
     objsyms.extend(bounds);
@@ -224,7 +227,7 @@ pub fn assign(
     // Script replay can change an attribute host to PROGBITS or NOBITS.
     // Its header count must converge together with the LOAD count and addresses.
     let fixed_extras = extras
-        .checked_sub(attribute_phdrs(outsecs, arch) + u64::from(relro_phdr))
+        .checked_sub(planned_attributes + u64::from(relro_phdr))
         .context("attribute program-header count exceeds planned extras")?;
     let mut extras = extras;
     let declared = (!sc.phdrs().is_empty()).then(|| sc.phdrs().len() as u64);

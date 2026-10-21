@@ -11,8 +11,8 @@ use bald_resolve_shards::ResolveMid;
 use bald_resolve_types::{
     Definition, DynamicSource, Global, NSHARDS, PositionalHistory, RANK_STRONG, RANK_UNDEF,
     Resolution, Shard, StrongReference, defines_reserved, intern_extra, lookup_gidx,
-    phys_start_stop_target, section_names, start_stop_spells, start_stop_suffix, start_stop_target,
-    tls_mismatch, visibility_name,
+    merge_visibility, phys_start_stop_target, section_names, start_stop_spells, start_stop_suffix,
+    start_stop_target, tls_mismatch, visibility_name,
 };
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -49,6 +49,8 @@ pub struct ResolveInputs<'a, 'link> {
     /// No SECTIONS script lays the image out, so the linker defines its
     /// standard bounds (`STANDARD_LINKER_SYMBOLS`).
     pub standard_symbols: bool,
+    /// The output has a `.dynamic` (or is `-r`): else only a weak `_DYNAMIC` binds.
+    pub dynamic_section: bool,
 }
 #[derive(Clone, Copy)]
 struct ExplicitDefinitionInputs<'a, 'link> {
@@ -84,6 +86,7 @@ struct UndefinedBindingInputs<'a, 'link> {
     symbols: bald_args_elf::SymbolPolicy,
     phys_start_stop: bool,
     standard_symbols: bool,
+    dynamic_section: bool,
 }
 #[derive(Clone, Copy)]
 pub struct UndefinedDiagnosticInputs<'a, 'link> {
@@ -313,11 +316,7 @@ fn inject_explicit_definitions<'link>(
                 && let Some(index) = lookup_gidx(shards, name_hash_keys, name.as_bytes())
             {
                 let visibility = &mut globals[index.index()].visibility;
-                *visibility = if *visibility == 0 {
-                    2
-                } else {
-                    (*visibility).min(2)
-                };
+                *visibility = merge_visibility(*visibility, 2);
             }
         }
         // -u/--require-defined is a strong reference in its own right.
@@ -325,12 +324,9 @@ fn inject_explicit_definitions<'link>(
             let name = arena.aligned_copy(name.as_bytes());
             let index = intern_extra(shards, globals, name_hash_keys, name);
             let global = &mut globals[index.index()];
-            if global.strong_ref.is_none() {
-                global.strong_ref = Some(StrongReference::Forced);
-            }
-            if global.rank == RANK_UNDEF {
-                // A command-line requirement survives collection of every
-                // object section that happened to reference the same name.
+            // A command-line requirement of an undefined name survives
+            // collection of every object section that referenced it too.
+            if global.strong_ref.is_none() || global.rank == RANK_UNDEF {
                 global.strong_ref = Some(StrongReference::Forced);
             }
         }
@@ -428,7 +424,10 @@ fn classify_undefined<'link>(
         let index = GlobalId::from_usize_unchecked(index);
         let weak_unresolved = inputs.symbols.weak_unresolved;
         let weak_ref = global.strong_ref.is_none();
-        if defines_reserved(global.name, rela, inputs.standard_symbols) {
+        let (standard, lld) = (inputs.standard_symbols, inputs.symbols.ld_lld);
+        if defines_reserved(global.name, rela, standard, lld)
+            && (inputs.dynamic_section || weak_ref || global.name != b"_DYNAMIC")
+        {
             global.def = Definition::LinkerDefined;
         } else if start_stop_target(global.name).is_some_and(&mut have_section) {
             global.def = Definition::LinkerDefined;
@@ -751,6 +750,7 @@ pub fn resolve_finish<'link>(
         allow_multiple_definitions,
         lld_duplicates,
         standard_symbols,
+        dynamic_section,
     } = inputs;
     // Bound pending insertions before filling the final global table.
     let spare = [
@@ -880,6 +880,7 @@ pub fn resolve_finish<'link>(
             symbols,
             phys_start_stop,
             standard_symbols,
+            dynamic_section,
         },
     );
     let (linker_aliases, alias_globals) = bald_resolve_defsym::resolve_defsym_aliases(

@@ -1162,13 +1162,19 @@ fn i386_absolute_words_into_many_merged_strings_keep_their_neighbours() {
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
-    let data = Command::new("objcopy")
-        .args(["-O", "binary", "--only-section=.data"])
-        .arg(&exe)
-        .arg("/dev/stdout")
-        .output()
-        .unwrap()
-        .stdout;
+    // Not /dev/stdout: objcopy replaces its output by renaming a temporary
+    // file over it, which as root clobbers the /dev/stdout symlink.
+    let data_path = t.path("strings.data");
+    assert!(
+        Command::new("objcopy")
+            .args(["-O", "binary", "--only-section=.data"])
+            .arg(&exe)
+            .arg(&data_path)
+            .status()
+            .unwrap()
+            .success()
+    );
+    let data = std::fs::read(&data_path).unwrap();
     let words: Vec<u32> = data
         .as_chunks::<4>()
         .0

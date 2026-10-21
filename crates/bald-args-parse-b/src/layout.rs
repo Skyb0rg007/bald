@@ -115,6 +115,7 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         "--dependent-libraries" => state.elf_link.dependent_libraries = true,
         "--no-dependent-libraries" => state.elf_link.dependent_libraries = false,
         "--gnu-unique" => state.elf_link.gnu_unique = true,
+        "--no-warn-mismatch" => state.elf_link.z.flags.no_warn_mismatch = true,
         "--no-gnu-unique" => state.elf_link.gnu_unique = false,
         "--use-android-relr-tags" => state.optimization.android_relr_tags = true,
         "--no-use-android-relr-tags" => state.optimization.android_relr_tags = false,

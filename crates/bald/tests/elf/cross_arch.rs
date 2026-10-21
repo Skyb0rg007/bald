@@ -287,6 +287,19 @@ fn data_pointers_in_writable_data_are_bound_by_name() {
     }
 }
 
+/// Whether the compiler driver finds its C startup files: `gcc -m32`
+/// without the multilib packages prints the bare name back.
+fn has_startup_files(cc: &[&str]) -> bool {
+    std::process::Command::new(cc[0])
+        .args(&cc[1..])
+        .arg("-print-file-name=crti.o")
+        .output()
+        .is_ok_and(|out| {
+            let path = String::from_utf8_lossy(&out.stdout);
+            std::path::Path::new(path.trim()).is_absolute()
+        })
+}
+
 /// Local-exec TLS reaches only the executable's own thread-locals: the
 /// thread-pointer offset of one a shared library defines is the loader's
 /// to choose. lld refuses it ("cannot be used against symbol"), and so
@@ -307,7 +320,7 @@ fn local_exec_tls_against_a_library_thread_local_is_refused() {
         (&["sh4-linux-gnu-gcc"], "R_SH_TLS_LE_32"),
     ];
     for (cc, relocation) in targets {
-        if !available(cc[0]) {
+        if !available(cc[0]) || !has_startup_files(cc) {
             eprintln!("skipping {cc:?}: not available");
             continue;
         }
