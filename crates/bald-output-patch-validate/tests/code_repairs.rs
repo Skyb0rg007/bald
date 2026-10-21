@@ -1,7 +1,7 @@
 use bald_input_cache_patch::{
-    BuildIdDescriptor, FieldWrite, PatchFile, PatchMode, PatchPlan, PatchReloc, PatchSec,
-    RelocTransplant,
+    BuildIdDescriptor, FieldWrite, PatchFile, PatchMode, PatchPlan, PatchSec,
 };
+use bald_input_patch_relocs::{PatchReloc, RelocTransplant};
 use bald_output_patch_validate::{ValidatedPatchOperation, validate_patch_plan};
 
 fn image(big: bool) -> Vec<u8> {
@@ -33,6 +33,14 @@ fn empty_plan() -> PatchPlan {
 }
 
 fn transplant(map: &[u8], originals: &[FieldWrite], reloc: PatchReloc) -> Vec<u8> {
+    transplant_to(map, originals, reloc, 8)
+}
+fn transplant_to(
+    map: &[u8],
+    originals: &[FieldWrite],
+    reloc: PatchReloc,
+    new_offset: u32,
+) -> Vec<u8> {
     let mut map = map.to_vec();
     // Resize patches require a named .text slot, as a real incremental output has.
     let names = b"\0.text\0.shstrtab\0";
@@ -69,7 +77,7 @@ fn transplant(map: &[u8], originals: &[FieldWrite], reloc: PatchReloc) -> Vec<u8
                 slot: 32,
                 transplants: vec![RelocTransplant {
                     old_offset: 0,
-                    new_offset: 8,
+                    new_offset,
                     reloc,
                 }],
                 snapshot_file_off: 0,
@@ -307,4 +315,35 @@ fn filename_repairs_are_confined_to_symbol_string_tables_in_both_byte_orders() {
         bald_test_support_base::bytes::write_word(&mut map, 192 + 4, 4, 11, big);
         assert!(validate_patch_plan(&map, &plan).is_err()); // dynamic-only strings
     }
+}
+
+#[test]
+fn fixed_windows_preserve_instruction_bytes_and_original_repairs_in_both_byte_orders() {
+    for big in [false, true] {
+        let mut map = image(big);
+        let raw = [0x00, 0x00, 0x00, 0x94, 0x5f, 0x24, 0x03, 0xd5];
+        map[0x200..0x208].copy_from_slice(&raw);
+        for width in [1, 2, 4, 8] {
+            assert_eq!(
+                transplant_to(&map, &[], PatchReloc::Fixed(width), 0),
+                raw[..usize::from(width)]
+            );
+        }
+        map[0x200..0x204].copy_from_slice(&[5, 0, 0, 0x14]);
+        let original = FieldWrite {
+            target: bald_input_cache_patch::FieldTarget::Section,
+            output_offset: 0x200,
+            value: u64::from(u32::from_le_bytes(raw[..4].try_into().unwrap())),
+            width: 4,
+        };
+        assert_eq!(
+            transplant_to(&map, &[original], PatchReloc::Fixed(8), 0),
+            raw
+        );
+    }
+}
+#[test]
+#[should_panic(expected = "fixed relocation window moved")]
+fn fixed_instruction_windows_cannot_be_rebased_as_scalar_fields() {
+    transplant_to(&image(false), &[], PatchReloc::Fixed(4), 4);
 }

@@ -1,6 +1,5 @@
-use bald_input_cache_patch::{
-    FieldWrite, PatchFile, PatchMode, PatchPlan, PatchReloc, PatchSec, RelocTransplant,
-};
+use bald_input_cache_patch::{FieldWrite, PatchFile, PatchMode, PatchPlan, PatchSec};
+use bald_input_patch_relocs::{PatchReloc, RelocTransplant};
 use bald_input_patch_spans::{GapCopy, PatchWindow};
 use bald_output_io::{OutputMode, OutputTransaction};
 use bald_output_patch::preview::Preview;

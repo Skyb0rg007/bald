@@ -1,3 +1,4 @@
+use bald_input_patch_relocs::PatchReloc;
 use std::ops::Range;
 
 mod loader;
@@ -257,7 +258,7 @@ pub fn validate_patch_plan<'a>(
     map: &[u8],
     plan: &'a bald_input_cache_patch::PatchPlan,
 ) -> Result<ValidatedPatchPlan<'a>> {
-    use bald_input_cache_patch::{PatchMode, PatchReloc};
+    use bald_input_cache_patch::PatchMode;
 
     anyhow::ensure!(
         plan.files.iter().all(|file| file.route_changes.is_empty()),
@@ -466,7 +467,8 @@ pub fn validate_patch_plan<'a>(
                     let mut writes = Vec::with_capacity(transplants.len());
                     for transplant in transplants {
                         let width = match transplant.reloc {
-                            PatchReloc::Pc(width @ (2 | 4 | 8))
+                            PatchReloc::Fixed(width @ (1 | 2 | 4 | 8))
+                            | PatchReloc::Pc(width @ (2 | 4 | 8))
                             | PatchReloc::Abs(width @ (2 | 4 | 8)) => usize::from(width),
                             _ => anyhow::bail!("invalid relocation transplant width"),
                         };
@@ -709,10 +711,10 @@ fn compile_transplant(
     output_offset: usize,
     old_offset: usize,
     new_offset: usize,
-    kind: bald_input_cache_patch::PatchReloc,
+    kind: bald_input_patch_relocs::PatchReloc,
     width: usize,
 ) -> Result<ValidatedWrite> {
-    use bald_input_cache_patch::PatchReloc;
+    use bald_input_patch_relocs::PatchReloc;
 
     let start = output_offset
         .checked_add(old_offset)
@@ -739,6 +741,9 @@ fn compile_transplant(
     let old = &restored[..width];
     let delta = i64::try_from(old_offset).context("old transplant offset exceeds i64")?
         - i64::try_from(new_offset).context("new transplant offset exceeds i64")?;
+    if matches!(kind, PatchReloc::Fixed(_)) {
+        anyhow::ensure!(old_offset == new_offset, "fixed relocation window moved");
+    }
     let big = map.get(5) == Some(&ELFDATA2MSB);
     let value = match kind {
         PatchReloc::Pc(2) => {
@@ -778,7 +783,7 @@ fn compile_transplant(
             };
             old.wrapping_add(delta).cast_unsigned()
         }
-        PatchReloc::Abs(2 | 4 | 8) => {
+        PatchReloc::Abs(2 | 4 | 8) | PatchReloc::Fixed(1 | 2 | 4 | 8) => {
             let mut bytes = [0u8; 8];
             bytes[..width].copy_from_slice(old);
             u64::from_le_bytes(bytes)

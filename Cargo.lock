@@ -2356,6 +2356,7 @@ dependencies = [
  "bald-input-fingerprint",
  "bald-input-name",
  "bald-input-patch-compare",
+ "bald-input-patch-relocs",
  "bald-input-patch-spans",
  "bald-input-types",
 ]
@@ -2592,6 +2593,18 @@ name = "bald-input-patch-compare"
 version = "0.1.0"
 dependencies = [
  "bald-elf-types",
+ "bald-input-fingerprint",
+ "bald-input-patch-spans",
+]
+
+[[package]]
+name = "bald-input-patch-relocs"
+version = "0.1.0"
+dependencies = [
+ "bald-binary-read",
+ "bald-elf-incr-route",
+ "bald-elf-types",
+ "bald-input-cache-fingerprint",
  "bald-input-fingerprint",
  "bald-input-patch-spans",
 ]
@@ -7007,6 +7020,7 @@ dependencies = [
  "bald-elf-types",
  "bald-error",
  "bald-input-cache-patch",
+ "bald-input-patch-relocs",
  "bald-input-patch-spans",
  "bald-layout-merge-types",
  "bald-layout-placement",
@@ -7036,6 +7050,7 @@ dependencies = [
  "bald-elf-types",
  "bald-error",
  "bald-input-cache-patch",
+ "bald-input-patch-relocs",
  "bald-input-patch-spans",
  "bald-input-types",
  "bald-layout-placement",

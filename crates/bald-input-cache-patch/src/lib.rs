@@ -12,10 +12,9 @@
 
 use bald_binary_read::{read_u32_le as rd_u32, read_u64_le as rd_u64};
 use bald_elf_types::{
-    Arch, R_AARCH64_ABS16, R_AARCH64_ABS32, R_AARCH64_ABS64, R_AARCH64_NONE, R_AARCH64_PREL16,
-    R_AARCH64_PREL32, R_AARCH64_PREL64, R_RISCV_32, R_RISCV_32_PCREL, R_RISCV_64, R_RISCV_NONE,
-    R_X86_64_32, R_X86_64_32S, R_X86_64_64, R_X86_64_NONE, R_X86_64_PC32, R_X86_64_PC64,
-    R_X86_64_PLT32,
+    Arch, R_AARCH64_ABS32, R_AARCH64_ABS64, R_AARCH64_PREL32, R_AARCH64_PREL64, R_RISCV_32,
+    R_RISCV_32_PCREL, R_RISCV_64, R_X86_64_32, R_X86_64_32S, R_X86_64_64, R_X86_64_PC32,
+    R_X86_64_PC64, R_X86_64_PLT32,
 };
 use bald_input_cache_fingerprint::{PatchBlobView, decode_patch_blob};
 use bald_input_fingerprint::relocation_windows;
@@ -49,7 +48,7 @@ pub enum PatchMode {
     Resize {
         new_size: u64,
         slot: u64,
-        transplants: Vec<RelocTransplant>,
+        transplants: Vec<bald_input_patch_relocs::RelocTransplant>,
         /// Absolute cache-file range of the stored rela snapshot, and the
         /// NEW rela bytes to write over it on commit (equal length —
         /// enforced by the pairwise check).
@@ -76,34 +75,6 @@ pub struct FieldWrite {
 }
 
 const _: [(); std::mem::size_of::<(u64, u64, u8)>()] = [(); std::mem::size_of::<FieldWrite>()];
-
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct RelocTransplant {
-    pub old_offset: u32,
-    pub new_offset: u32,
-    pub reloc: PatchReloc,
-}
-
-const _: [(); std::mem::size_of::<(u32, u32, PatchReloc)>()] =
-    [(); std::mem::size_of::<RelocTransplant>()];
-
-/// Architecture-independent meaning of a relocation value that can be
-/// transplanted after its input offset moves. Instruction encodings are
-/// deliberately absent: only raw integer ABS/PREL fields reach this enum.
-#[derive(Clone, Copy)]
-pub enum PatchReloc {
-    Abs(u8),
-    Pc(u8),
-}
-
-impl PatchReloc {
-    fn width(self) -> u64 {
-        match self {
-            PatchReloc::Abs(width) | PatchReloc::Pc(width) => width as u64,
-        }
-    }
-}
 
 /// One drifted section to patch: copy from `data[src_off..]` of the NEW
 /// object to output offset `out_off` per `mode`.
@@ -585,72 +556,22 @@ pub fn build_patch_file(
         if old_rela.len() != new_rela.len() {
             return None;
         }
-        let mut transplants = Vec::with_capacity(old_rela.len() / 24);
-        for (ordinal, (o, n)) in old_rela
-            .as_chunks::<24>()
-            .0
-            .iter()
-            .zip(new_rela.as_chunks::<24>().0)
-            .enumerate()
-        {
-            // r_info and r_addend must match pairwise; r_offset may move.
-            if o[8..24] != n[8..24] {
-                if !bald_elf_incr_route::equivalent(fp.arch, o, n) {
-                    return None;
-                }
-                route_changes.push(bald_elf_incr_route::Change {
-                    blob_offset: patch_blob_file_off,
-                    section: i as u32,
-                    ordinal: u32::try_from(ordinal).ok()?,
-                });
-            }
-            let rtype = rd_u32(o, 8)?;
-            // riscv64 admits no R_RISCV_RELAX or R_RISCV_ALIGN here: moved,
-            // they could relax where the old content did not.
-            let kind = match (fp.arch, rtype) {
-                (Arch::X86_64, R_X86_64_NONE)
-                | (Arch::Aarch64, R_AARCH64_NONE)
-                | (Arch::Riscv64, R_RISCV_NONE) => continue,
-                (Arch::Riscv64, R_RISCV_64) => PatchReloc::Abs(8),
-                (Arch::Riscv64, R_RISCV_32) => PatchReloc::Abs(4),
-                (Arch::Riscv64, R_RISCV_32_PCREL) => PatchReloc::Pc(4),
-                (Arch::X86_64, R_X86_64_64) => PatchReloc::Abs(8),
-                (Arch::X86_64, R_X86_64_32 | R_X86_64_32S) => PatchReloc::Abs(4),
-                (Arch::X86_64, R_X86_64_PC32 | R_X86_64_PLT32) => PatchReloc::Pc(4),
-                (Arch::X86_64, R_X86_64_PC64) => PatchReloc::Pc(8),
-                (Arch::Aarch64, R_AARCH64_ABS64) => PatchReloc::Abs(8),
-                (Arch::Aarch64, R_AARCH64_ABS32) => PatchReloc::Abs(4),
-                (Arch::Aarch64, R_AARCH64_ABS16) => PatchReloc::Abs(2),
-                (Arch::Aarch64, R_AARCH64_PREL64) => PatchReloc::Pc(8),
-                (Arch::Aarch64, R_AARCH64_PREL32) => PatchReloc::Pc(4),
-                (Arch::Aarch64, R_AARCH64_PREL16) => PatchReloc::Pc(2),
-                _ => return None,
-            };
-            let old_off = rd_u64(o, 0)?;
-            let new_off = rd_u64(n, 0)?;
-            let width = kind.width();
-            if old_off.checked_add(width)? > slot
-                || new_off.checked_add(width)? > sec.body.len as u64
-            {
-                return None;
-            }
-            transplants.push(RelocTransplant {
-                old_offset: u32::try_from(old_off).ok()?,
-                new_offset: u32::try_from(new_off).ok()?,
-                reloc: kind,
-            });
-        }
-        if !bald_input_cache_fingerprint::fields::independent(
-            transplants
-                .iter()
-                .map(|t| (u64::from(t.old_offset), t.reloc.width())),
-        ) || !bald_input_cache_fingerprint::fields::independent(
-            transplants
-                .iter()
-                .map(|t| (u64::from(t.new_offset), t.reloc.width())),
-        ) {
-            return None;
-        }
+        let relocation_plan = bald_input_patch_relocs::prepare(
+            bald_input_patch_relocs::Section {
+                arch: fp.arch,
+                index: i as u32,
+                blob_offset: patch_blob_file_off,
+                old_size,
+                size: sec.body.len as u64,
+                capacity: slot,
+                unchanged_windows: sec.winhash == pb.winhash[i],
+                alloc: sec.alloc,
+            },
+            old_rela,
+            new_rela,
+        )?;
+        route_changes.extend(relocation_plan.route_changes);
+        let transplants = relocation_plan.transplants;
         symsize_commits.push(SymbolSizeCommit {
             cache_offset: patch_blob_file_off + size_field,
             size: sec.body.len as u32,

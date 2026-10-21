@@ -7,6 +7,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-input-patch-relocs = { path = "../bald-input-patch-relocs" }
 bald-elf-incr-route = { path = "../bald-elf-incr-route" }
 bald-input-patch-compare = { path = "../bald-input-patch-compare" }
 bald-elf-code-fill = { path = "../bald-elf-code-fill" }
