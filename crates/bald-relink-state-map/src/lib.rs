@@ -7,7 +7,7 @@ use bald_relink_reuse::{Key, Session};
 use base::{Base, Branch};
 use std::cell::RefCell;
 use std::collections::BTreeMap;
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 type Id = [u8; 16];
 fn id(bytes: &[u8]) -> Id {
     let mut key = Key::default();
@@ -16,7 +16,9 @@ fn id(bytes: &[u8]) -> Id {
     key.finish()
 }
 pub fn empty() -> Id {
-    id(&[0])
+    // This sentinel is independent of the session and generation.
+    static EMPTY: LazyLock<Id> = LazyLock::new(|| id(&[0]));
+    *EMPTY
 }
 fn word(bytes: &[u8], at: usize) -> Option<u128> {
     Some(u128::from_le_bytes(
