@@ -2,6 +2,7 @@
 /// How a relocatable link writes symbols, as GNU ld's `-z` options ask.
 #[derive(Clone, Copy, Default)]
 pub struct SymbolOptions {
+    pub lld: bool,
     /// `-z common`: common symbols are STT_COMMON rather than STT_OBJECT.
     pub common_type: bool,
     /// `-z unique-symbol`: each local's name gets a `.N` suffix counting

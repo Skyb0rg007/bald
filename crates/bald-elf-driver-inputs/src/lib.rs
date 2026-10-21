@@ -579,3 +579,19 @@ pub fn append_startup<'link>(
     *raw = units;
     Ok(())
 }
+
+/// LLD wraps option roots for symbol liveness after archive extraction.
+pub fn wrap_roots(mut roots: Vec<String>, wrap: &[String], lld: bool) -> Vec<String> {
+    if lld && !wrap.is_empty() {
+        for root in &mut roots {
+            if wrap.iter().any(|name| name == root) {
+                *root = format!("__wrap_{root}");
+            } else if let Some(name) = root.strip_prefix("__real_")
+                && wrap.iter().any(|wrapped| wrapped == name)
+            {
+                *root = name.to_string();
+            }
+        }
+    }
+    roots
+}
