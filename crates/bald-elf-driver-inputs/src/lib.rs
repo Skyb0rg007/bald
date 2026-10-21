@@ -442,6 +442,77 @@ pub fn expand_inputs<'arg: 'link, 'link>(
     Ok(expanded)
 }
 
+/// An implicit STARTUP is read before every ordinary input.
+pub fn append_startup<'link>(
+    context: &InputContext<'link>,
+    args: &bald_args_elf::LinkArgs<'_, '_>,
+    raw: &mut Vec<RawInput<'link>>,
+) -> Result<()> {
+    let Some((script, startup)) = &args.elf.script.startup else {
+        return Ok(());
+    };
+    let parent = std::path::Path::new(script)
+        .parent()
+        .unwrap_or(std::path::Path::new("."));
+    let direct =
+        context.script_input_path(std::path::Path::new(script), std::path::Path::new(startup));
+    let path = std::iter::once(parent.join(startup))
+        .chain(std::iter::once(direct.clone()))
+        .chain(args.common.lib_dirs.iter().map(|dir| dir.join(startup)))
+        .find_map(|path| bald_input_libsearch::probe(context, path).ok())
+        .unwrap_or(direct);
+    let input = Input {
+        kind: InputKind::File(path.to_string_lossy().into_owned().into()),
+        direct: false,
+        script_applied: false,
+        as_needed: false,
+        copy_needed: false,
+        whole_archive: false,
+        weak: false,
+        lazy: false,
+        binary: false,
+        link_static: false,
+        group: 0,
+    };
+    let expanded = input::expand_inputs_with_stats(
+        context,
+        &[input],
+        &args.common.lib_dirs,
+        args.elf.linking.static_mode,
+    )?;
+    let shift = expanded
+        .units
+        .iter()
+        .map(bald_input_rank::unit_rank)
+        .max()
+        .unwrap_or(0);
+    let mut units = expanded.units;
+    for unit in std::mem::take(raw) {
+        units.push(
+            bald_input_rank::shifted(context.storage(), unit, shift)
+                .context("too many STARTUP inputs to order")?,
+        );
+    }
+    *raw = units;
+    Ok(())
+}
+
+/// LLD wraps option roots for symbol liveness after archive extraction.
+pub fn wrap_roots(mut roots: Vec<String>, wrap: &[String], lld: bool) -> Vec<String> {
+    if lld && !wrap.is_empty() {
+        for root in &mut roots {
+            if wrap.iter().any(|name| name == root) {
+                *root = format!("__wrap_{root}");
+            } else if let Some(name) = root.strip_prefix("__real_")
+                && wrap.iter().any(|wrapped| wrapped == name)
+            {
+                *root = name.to_string();
+            }
+        }
+    }
+    roots
+}
+
 #[cfg(test)]
 mod just_symbols_tests {
     use super::parse_just_symbols;
@@ -523,75 +594,4 @@ mod just_symbols_tests {
         data[..std::mem::size_of::<Ehdr>()].copy_from_slice(bytemuck::bytes_of(&header));
         assert!(parse_just_symbols("symbols", &data).is_err());
     }
-}
-
-/// An implicit STARTUP is read before every ordinary input.
-pub fn append_startup<'link>(
-    context: &InputContext<'link>,
-    args: &bald_args_elf::LinkArgs<'_, '_>,
-    raw: &mut Vec<RawInput<'link>>,
-) -> Result<()> {
-    let Some((script, startup)) = &args.elf.script.startup else {
-        return Ok(());
-    };
-    let parent = std::path::Path::new(script)
-        .parent()
-        .unwrap_or(std::path::Path::new("."));
-    let direct =
-        context.script_input_path(std::path::Path::new(script), std::path::Path::new(startup));
-    let path = std::iter::once(parent.join(startup))
-        .chain(std::iter::once(direct.clone()))
-        .chain(args.common.lib_dirs.iter().map(|dir| dir.join(startup)))
-        .find_map(|path| bald_input_libsearch::probe(context, path).ok())
-        .unwrap_or(direct);
-    let input = Input {
-        kind: InputKind::File(path.to_string_lossy().into_owned().into()),
-        direct: false,
-        script_applied: false,
-        as_needed: false,
-        copy_needed: false,
-        whole_archive: false,
-        weak: false,
-        lazy: false,
-        binary: false,
-        link_static: false,
-        group: 0,
-    };
-    let expanded = input::expand_inputs_with_stats(
-        context,
-        &[input],
-        &args.common.lib_dirs,
-        args.elf.linking.static_mode,
-    )?;
-    let shift = expanded
-        .units
-        .iter()
-        .map(bald_input_rank::unit_rank)
-        .max()
-        .unwrap_or(0);
-    let mut units = expanded.units;
-    for unit in std::mem::take(raw) {
-        units.push(
-            bald_input_rank::shifted(context.storage(), unit, shift)
-                .context("too many STARTUP inputs to order")?,
-        );
-    }
-    *raw = units;
-    Ok(())
-}
-
-/// LLD wraps option roots for symbol liveness after archive extraction.
-pub fn wrap_roots(mut roots: Vec<String>, wrap: &[String], lld: bool) -> Vec<String> {
-    if lld && !wrap.is_empty() {
-        for root in &mut roots {
-            if wrap.iter().any(|name| name == root) {
-                *root = format!("__wrap_{root}");
-            } else if let Some(name) = root.strip_prefix("__real_")
-                && wrap.iter().any(|wrapped| wrapped == name)
-            {
-                *root = name.to_string();
-            }
-        }
-    }
-    roots
 }
