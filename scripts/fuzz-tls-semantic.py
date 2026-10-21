@@ -20,56 +20,45 @@ GNU ld must reproduce the model before Bald is judged against it. Cases vary
 PIE, the TLS dialect (`-mtls-dialect=gnu2` produces TLSDESC sequences), which
 side defines each variable, alignment, and how many threads run.
 
+Each case picks an architecture (x86-64, or AArch64, RISC-V, LoongArch and
+POWER under QEMU) and a mode: Bald as `ld` against GNU ld, or as `ld.lld`
+against LLD. The reference must reproduce the model before Bald is judged.
+
 Usage: uv run --script scripts/fuzz-tls-semantic.py [seconds] [seed] [--bald PATH]
+           [--arch x86_64,aarch64,...] [--mode gnu,lld]
 """
 
 import hashlib
 import json
 import os
-from pathlib import Path
 import random
 import shutil
 import sys
 import tempfile
 import time
+from pathlib import Path
 
 from fuzz_support import (
     add_coverage,
-    available_arches,
     coverage_summary,
-    linker_driver_directory as linker_dir,
     make_argument_parser,
     make_runner,
+)
+from fuzz_support import (
     write_text as write,
 )
-
+from fuzz_targets import TARGETS, add_target_arguments, driver
 
 ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_BALD = ROOT / "target" / "release" / "bald"
 SONAME = "libtls.so"
 
-# Each architecture with the compiler that targets it, how to run its output,
-# and the flag that asks for TLS descriptors — spelled `gnu2` on x86-64 and
-# `desc` on aarch64, and absent on RISC-V, whose GCC has no such option.
-ARCHES = {
-    "x86_64": {
-        "cc": "gcc",
-        "ld": "ld",
-        "run": [],
-        "descriptors": "-mtls-dialect=gnu2",
-    },
-    "aarch64": {
-        "cc": "aarch64-linux-gnu-gcc",
-        "ld": "aarch64-linux-gnu-ld",
-        "run": ["qemu-aarch64-static", "-L", "/usr/aarch64-linux-gnu"],
-        "descriptors": "-mtls-dialect=desc",
-    },
-    "riscv64": {
-        "cc": "riscv64-linux-gnu-gcc",
-        "ld": "riscv64-linux-gnu-ld",
-        "run": ["qemu-riscv64-static", "-L", "/usr/riscv64-linux-gnu"],
-        "descriptors": None,
-    },
+# The flag that asks each target's GCC for TLS descriptors: `gnu2` on
+# x86-64 and `desc` on AArch64. RISC-V's GCC 13 and POWER have none, and
+# the LoongArch glibc 2.39 that Ubuntu 24.04 cross-builds cannot load them.
+DESCRIPTORS = {
+    "x86_64": "-mtls-dialect=gnu2",
+    "aarch64": "-mtls-dialect=desc",
 }
 
 
@@ -191,14 +180,15 @@ def model_exit(variables, threads):
 
 def build(case, linker, name, plan, *, candidate=False):
     """Compile and link one library/executable pair with the given linker."""
-    directory = linker_dir(case, linker, name)
+    target = TARGETS[plan["arch"]]
+    linking = driver(case, target, plan["mode"], linker, name)
     (case / name).mkdir(exist_ok=True)
-    arch = ARCHES[plan["arch"]]
-    dialect = [arch["descriptors"]] if plan["gnu2"] and arch["descriptors"] else []
+    descriptors = DESCRIPTORS.get(target.name)
+    dialect = [descriptors] if plan["gnu2"] and descriptors else []
     result = run(
         [
-            arch["cc"],
-            f"-B{directory}",
+            target.cc,
+            *linking,
             "-O1",
             "-fpic",
             "-shared",
@@ -214,8 +204,8 @@ def build(case, linker, name, plan, *, candidate=False):
     require_success(result, f"building {name} library", candidate=candidate)
     result = run(
         [
-            arch["cc"],
-            f"-B{directory}",
+            target.cc,
+            *linking,
             "-O1",
             "-pie" if plan["pie"] else "-no-pie",
             "-fpie" if plan["pie"] else "-fno-pie",
@@ -235,7 +225,7 @@ def build(case, linker, name, plan, *, candidate=False):
 
 def execute(case, name, expected, plan, *, candidate=False):
     result = run(
-        [*ARCHES[plan["arch"]]["run"], case / f"{name}.out"],
+        [*TARGETS[plan["arch"]].run, case / f"{name}.out"],
         cwd=case,
         candidate=candidate,
         timeout=60,
@@ -252,8 +242,9 @@ def execute(case, name, expected, plan, *, candidate=False):
     raise error(f"{name}.out returned {detail}, expected {expected}")
 
 
-def generate(case, rng, arches):
+def generate(case, rng, arches, modes):
     arch = rng.choice(arches)
+    mode = rng.choice(modes)
     count = rng.randint(2, 6)
     threads = rng.randint(2, 4)
     pie = rng.random() < 0.5
@@ -290,7 +281,7 @@ def generate(case, rng, arches):
     for variable in variables:
         variable["hidden"] = False
 
-    plan = {"pie": pie, "gnu2": gnu2, "threads": threads, "arch": arch}
+    plan = {"pie": pie, "gnu2": gnu2, "threads": threads, "arch": arch, "mode": mode}
     write(case / "lib.c", library_source(variables))
     write(case / "main.c", program_source(variables, threads))
     expected = model_exit(variables, threads)
@@ -303,8 +294,9 @@ def generate(case, rng, arches):
                 "expected_exit": expected,
                 "coverage": {
                     "arch_" + arch: True,
+                    "mode_" + mode: True,
                     "pie": pie,
-                    "tlsdesc": gnu2 and ARCHES[arch]["descriptors"] is not None,
+                    "tlsdesc": gnu2 and arch in DESCRIPTORS,
                     "library_defined": any(v["home"] == "library" for v in variables),
                     "program_defined": any(v["home"] == "program" for v in variables),
                     "initial_exec": any(v["model"] == "initial-exec" for v in variables),
@@ -321,11 +313,10 @@ def generate(case, rng, arches):
     return plan, expected
 
 
-def fuzz_case(case, bald, rng, arches):
-    plan, expected = generate(case, rng, arches)
-    # Bald links every target itself; GNU needs the ld built for that one.
-    build(case, ARCHES[plan["arch"]]["ld"], "gnu", plan)
-    execute(case, "gnu", expected, plan)
+def fuzz_case(case, bald, rng, arches, modes):
+    plan, expected = generate(case, rng, arches, modes)
+    build(case, None, "reference", plan)
+    execute(case, "reference", expected, plan)
     build(case, str(bald), "bald", plan, candidate=True)
     execute(case, "bald", expected, plan, candidate=True)
 
@@ -334,17 +325,11 @@ parse_args = make_argument_parser(DEFAULT_BALD, __doc__)
 
 
 def main():
-    budget, seed, bald = parse_args(sys.argv)
-    if not shutil.which("gcc"):
-        print("skipping semantic TLS fuzzing: no gcc")
-        return 0
+    targets, modes, argv = add_target_arguments(sys.argv[1:])
+    budget, seed, bald = parse_args([sys.argv[0], *argv])
     if not bald.exists():
         raise SystemExit(f"build the release binary first ({bald} missing)")
-    if os.uname().machine not in ("x86_64", "amd64"):
-        print("skipping semantic TLS fuzzing: x86-64 execution oracle required")
-        return 0
-
-    arches = available_arches(ARCHES)
+    arches = [target.name for target in targets]
     if not arches:
         print("skipping semantic TLS fuzzing: no usable toolchain")
         return 0
@@ -364,7 +349,7 @@ def main():
             case = work / f"case-{cases:06d}"
             case.mkdir()
             try:
-                fuzz_case(case, bald, case_rng, arches)
+                fuzz_case(case, bald, case_rng, arches, modes)
             except Unsupported as exc:
                 unsupported += 1
                 unsupported_kinds.add(str(exc).split(":")[-1].strip())
