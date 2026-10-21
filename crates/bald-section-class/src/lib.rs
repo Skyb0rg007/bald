@@ -128,6 +128,8 @@ pub fn is_pinned(name: &[u8], shdr: &Shdr) -> bool {
         Some(b'n') => one(b".note"),
         Some(b't') => one(b".tm_clone_table"),
         Some(b's') => name == b".stapsdt.base",
+        // GNU ld's KEEP (*(.jcr)); ld.lld keeps it too.
+        Some(b'j') => name == b".jcr",
         _ => false,
     }
 }
@@ -152,6 +154,8 @@ mod tests {
         let alloc = shdr(SHF_ALLOC);
         assert!(is_pinned(b".init_array.00099", &alloc));
         assert!(!is_pinned(b".init_arrayx", &alloc));
+        assert!(is_pinned(b".jcr", &alloc));
+        assert!(!is_pinned(b".jcr.x", &alloc));
         assert!(is_pinned(b".text.f", &shdr(SHF_ALLOC | SHF_GNU_RETAIN)));
         let typed = |sh_type, flags| {
             let mut header = shdr(flags);

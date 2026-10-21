@@ -180,7 +180,8 @@ fn linker_script_input_specs_order_across_files() {
         "order.ld",
         "SECTIONS { . = 0x300000; .text : { *(.text.zeta) *(.text.alpha) *(.text) } }",
     );
-    let exe = t.link_ok(&["-T", script.to_str().unwrap()]);
+    // Without ENTRY, a replacing script starts at `start`, else `.text`, as in ld.
+    let exe = t.link_ok(&["-T", script.to_str().unwrap(), "-e", "_start"]);
     let v = |n: &str| symbol_value(&exe, n).unwrap_or_else(|| panic!("no {n}"));
     assert!(v("zeta_a") < v("zeta_b"), "same spec keeps file order");
     assert!(v("zeta_b") < v("alpha_a"), "spec order beats file order");

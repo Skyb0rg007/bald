@@ -83,7 +83,7 @@ pub fn plan<'link>(
                 continue;
             }
             let data = obj.section_bytes(shndx)?;
-            let align = shdr.sh_addralign.max(1);
+            let align = obj.section_geometry(shndx).1;
             let entsize = shdr.sh_entsize;
             let strings = shdr.sh_flags & SHF_STRINGS != 0;
             // ld's sanity check: characters narrower than the alignment

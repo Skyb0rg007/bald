@@ -41,7 +41,7 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         "-F" => {
             let value = next("-F")?;
             state.macho.framework_dirs.push(PathBuf::from(value));
-            state.elf_dynamic.filter.push(value.to_string());
+            state.elf_dynamic.push_filter(value, state.common.lld);
         }
         // -weak_framework differs only in how dyld treats a missing
         // symbol at runtime; the search is the same, and bald does not

@@ -102,3 +102,13 @@ pub struct PreparedSymbols {
     pub script_sym_sections: FxHashMap<Vec<u8>, SymbolSection>,
     pub rela_iplt_bounds: (u64, u64),
 }
+impl PreparedSymbols {
+    /// Whether `name` is a `__start_`/`__stop_` marker for a section that no
+    /// output section is named after (a script put it in another) and no
+    /// script assignment defines: ld and lld leave a strong one undefined.
+    pub fn unplaced_start_stop(&self, name: &[u8]) -> bool {
+        let section = (name.strip_prefix(b"__start_")).or_else(|| name.strip_prefix(b"__stop_"));
+        section.is_some_and(|section| !self.by_name.contains_key(section))
+            && !self.script_syms.contains_key(name)
+    }
+}

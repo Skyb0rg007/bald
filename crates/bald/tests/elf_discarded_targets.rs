@@ -49,7 +49,24 @@ fn object(t: &TestDir, name: &str, target: Target, source: &str) -> PathBuf {
     clang_object(&t.path(name), source, &["-target", target.triple])
 }
 fn link(t: &TestDir, inputs: &[&Path], flags: &[&str], threads: &str) -> Output {
-    Command::new(bald_executable())
+    link_as(bald_executable(), t, inputs, flags, threads)
+}
+/// Link in ld.lld mode, through a symlink of that name.
+fn link_lld(t: &TestDir, inputs: &[&Path], flags: &[&str], threads: &str) -> Output {
+    let lld = t.path("ld.lld");
+    if !lld.exists() {
+        std::os::unix::fs::symlink(bald_executable(), &lld).unwrap();
+    }
+    link_as(lld, t, inputs, flags, threads)
+}
+fn link_as(
+    program: impl AsRef<std::ffi::OsStr>,
+    t: &TestDir,
+    inputs: &[&Path],
+    flags: &[&str],
+    threads: &str,
+) -> Output {
+    Command::new(program)
         .env("BALD_CACHE", "off")
         .args(["--no-fork", threads, "-o"])
         .arg(t.path("image"))
@@ -95,6 +112,14 @@ fn section_word(t: &TestDir, name: &str, target: Target) -> u64 {
         value[..target.bytes].copy_from_slice(&bytes[offset..offset + target.bytes]);
         u64::from_le_bytes(value)
     }
+}
+fn symbol_value(t: &TestDir, name: &str) -> u64 {
+    let rows = readelf_stdout(&["-sW"], &t.path("image"));
+    let row = rows
+        .lines()
+        .find(|row| row.split_whitespace().last() == Some(name))
+        .unwrap();
+    u64::from_str_radix(row.split_whitespace().nth(1).unwrap(), 16).unwrap()
 }
 fn allocated(target: Target) {
     if !ready() {
@@ -144,14 +169,23 @@ fn debug(target: Target) {
             ),
         );
         for threads in ["--threads=1", "--threads=4"] {
+            // GNU ld follows the kept same-size copy of the group.
             success(link(&t, &[&a, &b], &[], threads));
+            assert_eq!(
+                section_word(&t, name, target),
+                symbol_value(&t, "foo") + 4,
+                "{}/{name}",
+                target.triple
+            );
+            // lld tombstones a reference into the discarded copy.
+            success(link_lld(&t, &[&a, &b], &[], threads));
             assert_eq!(
                 section_word(&t, name, target),
                 value,
                 "{}/{name}",
                 target.triple
             );
-            success(link(
+            success(link_lld(
                 &t,
                 &[&a, &b],
                 &["-z", "dead-reloc-in-nonalloc=.debug_*=77"],

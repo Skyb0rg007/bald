@@ -187,6 +187,51 @@ int total(void){int s=0; for(int i=0;i<6;i++) s+=fns[i](); return s;}
     );
 }
 
+/// GNU ld marks only a libc the output keeps and already requires a
+/// GLIBC_2.* version of: an --as-needed libc that is dropped gets no bare
+/// `GLIBC_ABI_DT_RELR` requirement (ld.so asserts on a verneed without its
+/// DT_NEEDED), and a link without libc still packs.
+#[test]
+fn relr_marker_follows_needed_libc() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    if !relr_prereqs() {
+        eprintln!("skipping: gcc/readelf unavailable");
+        return;
+    }
+    let t = TestDir::new();
+    let src = t.path("l.c");
+    std::fs::write(&src, "static int x; int *p = &x; int *q = &x;\n").unwrap();
+    for (name, extra, marked) in [
+        ("dropped.so", "-Wl,--as-needed", false),
+        ("kept.so", "-Wl,--no-as-needed", true),
+        ("bare.so", "-nostdlib", false),
+    ] {
+        let so = &t.path(name);
+        let flags = ["-shared", "-fPIC", extra];
+        link(
+            &t,
+            "gcc",
+            &flags,
+            so,
+            &src,
+            &["-Wl,-z,pack-relative-relocs"],
+        );
+        let d = readelf_dynamic(so);
+        assert!(d.contains("(RELR)"), "no DT_RELR in {}:\n{d}", so.display());
+        assert_eq!(d.contains("libc.so.6"), marked, "{}:\n{d}", so.display());
+        let vt = readelf_stdout(&["-V", "-W"], so);
+        assert_eq!(
+            vt.contains("GLIBC_ABI_DT_RELR"),
+            marked,
+            "{}:\n{vt}",
+            so.display()
+        );
+    }
+}
+
 /// Packed pointers at odd addresses: `.relr.dyn` can only describe
 /// word-aligned places, so these must stay R_X86_64_RELATIVE in `.rela.dyn`.
 const MISALIGNED_PROG: &str = r#"

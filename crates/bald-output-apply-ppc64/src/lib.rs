@@ -39,6 +39,7 @@ use bald_elf_ppc64_abi::{R_PPC64_ADDR64, R_PPC64_TOC};
 use bald_elf_types::Arch;
 use bald_input_types::{InputSymbolId, ObjectFile, SectionId, SymbolId};
 use bald_layout_types::{GotEntry, GotTarget};
+use bald_output_apply_routing::{discarded, tls::dtp_base};
 use bald_output_apply_types::{Job, RelocationLayout};
 use bald_ppc64_calls::Calls;
 use bald_reloc::got_target;
@@ -221,14 +222,7 @@ impl Section<'_, '_> {
             & bald_input_types::symbol_flags::DISCARDED
             != 0
         {
-            bald_output_apply_routing::discarded::value(
-                self.job,
-                self.obj,
-                self.layout,
-                sym,
-                0,
-                0,
-            )?;
+            discarded::value(self.job, self.obj, self.layout, sym, 0, 0)?;
         }
         let target = got_target(
             self.obj,
@@ -346,8 +340,11 @@ fn apply_in<'link, A: Abi>(
                 let v = s.value_of(rela, sym)? - p;
                 write64::<A>(dst, off, v);
             }
+            // A discarded variable's tombstone, which lld biases.
             R_PPC64_DTPREL64 => {
-                let v = s.value_of(rela, sym)? - s.dtp;
+                let flags = s.layout.symbol_flags[s.job.section.file().index()][sym];
+                let v =
+                    s.value_of(rela, sym)? - dtp_base(s.layout, flags, s.dtp, DTP_OFFSET as i64);
                 write64::<A>(dst, off, v);
             }
             R_PPC64_TPREL64 => {

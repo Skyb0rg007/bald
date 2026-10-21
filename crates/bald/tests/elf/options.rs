@@ -981,7 +981,7 @@ fn start_lib_objects_are_taken_only_when_needed() {
     std::fs::write(
         &sections,
         format!(
-            "INPUT({} {})\nSECTIONS {{ . = 0x400000; .text : {{ *(.text*) }} }}\n",
+            "ENTRY(_start)\nINPUT({} {})\nSECTIONS {{ . = 0x400000; .text : {{ *(.text*) }} }}\n",
             used.display(),
             unused.display()
         ),
@@ -1821,4 +1821,196 @@ fn function_order(exe: &Path, names: &[&str]) -> Vec<String> {
         .collect();
     functions.sort();
     functions.into_iter().map(|(_, name)| name).collect()
+}
+
+/// The PT_GNU_RELRO range covers one contiguous run inside one LOAD: a RELRO
+/// section `--section-start` moves elsewhere is left out rather than
+/// stretching the range over the unmapped gap, which ld.so cannot protect.
+#[test]
+fn relro_range_stops_at_a_relro_section_placed_apart() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    let mut t = TestDir::new();
+    t.compile(
+        "r.s",
+        ".text\n.globl _start\n_start: ret\n\
+         .section .init_array,\"aw\",@init_array\n.quad _start\n\
+         .section .fini_array,\"aw\",@fini_array\n.quad _start\n\
+         .data\n.quad 1\n",
+        &[],
+    );
+    let exe = t.link_ok(&[
+        "-z",
+        "relro",
+        "-z",
+        "now",
+        "--section-start=.fini_array=0x600000",
+    ]);
+    let headers = readelf_stdout(&["-lW"], &exe);
+    let relro = headers
+        .lines()
+        .find_map(|line| {
+            let f: Vec<&str> = line.split_whitespace().collect();
+            let hex = |s: &str| u64::from_str_radix(s.trim_start_matches("0x"), 16).ok();
+            if f.first() != Some(&"GNU_RELRO") {
+                return None;
+            }
+            Some((hex(f[2])?, hex(f[5])?))
+        })
+        .expect("no PT_GNU_RELRO");
+    assert!(
+        load_segments(&exe)
+            .iter()
+            .any(|&(vaddr, _, _, memsz)| vaddr <= relro.0 && relro.0 + relro.1 <= vaddr + memsz),
+        "PT_GNU_RELRO {relro:x?} outside every LOAD:\n{headers}"
+    );
+}
+
+/// `--section-start=.tbss=` far from `.tdata` would stretch PT_TLS over the
+/// sections between; GNU ld refuses it as "TLS sections are not adjacent".
+#[test]
+fn tls_sections_placed_apart_are_refused() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    let mut t = TestDir::new();
+    t.compile(
+        "t.s",
+        ".text\n.globl _start\n_start: ret\n\
+         .section .tdata,\"awT\",@progbits\n.quad 1\n\
+         .section .tbss,\"awT\",@nobits\n.p2align 6\n.zero 16\n\
+         .data\n.quad 1\n",
+        &[],
+    );
+    // An aligned `.tbss` alone is fine.
+    t.link_ok(&[]);
+    let (_, out) = t.link(&["--section-start=.tbss=0x600000"]);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        !out.status.success() && stderr.contains("TLS sections are not adjacent"),
+        "{stderr}"
+    );
+}
+
+/// `etext`, `_edata` and `_end` mark positions in the section order, as in
+/// GNU ld's default script, not address maxima: `-Ttext` below the base and
+/// an "awx" section among the data must not move them.
+#[test]
+fn end_symbols_follow_section_order() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    let mut t = TestDir::new();
+    t.compile(
+        "e.s",
+        ".text\n.globl _start\n_start: ret\n\
+         .data\n.quad etext, _edata, _end\n\
+         .section .wx,\"awx\",@progbits\n.quad 2\n\
+         .bss\n.zero 16\n",
+        &[],
+    );
+    for args in [&[][..], &["-Ttext=0x100000"], &["-Tdata=0x300000"]] {
+        let exe = t.link_ok(args);
+        let secs = section_table(&exe);
+        let end = |name: &str| {
+            let &(_, addr, size) = secs.iter().find(|(n, _, _)| n == name).unwrap();
+            addr + size
+        };
+        let at = |name: &str| symbol_value(&exe, name).unwrap();
+        assert_eq!(at("etext"), end(".text"), "{args:?}");
+        assert_eq!(at("_edata"), end(".wx").max(end(".data")), "{args:?}");
+        assert_eq!(at("_end"), end(".bss"), "{args:?}");
+    }
+}
+
+/// A replacing SECTIONS script leaves the standard bounds to its own
+/// assignments, as GNU ld and lld do; an INSERT script keeps them.
+#[test]
+fn replacing_script_leaves_standard_bounds_undefined() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    let mut t = TestDir::new();
+    let names = [
+        "__bss_start",
+        "_edata",
+        "edata",
+        "etext",
+        "_etext",
+        "__etext",
+        "_end",
+        "end",
+    ];
+    let refs: String = names
+        .iter()
+        .map(|n| format!(".weak {n}\n.quad {n}\n"))
+        .collect();
+    t.compile(
+        "n.s",
+        &format!(".text\n.globl _start\n_start: ret\n.data\n{refs}.bss\n.zero 8\n"),
+        &[],
+    );
+    let replacing = t.path("nl.ld");
+    std::fs::write(
+        &replacing,
+        "SECTIONS { . = 0x10000; .text : { *(.text) } . = 0x20000; \
+         .data : { *(.data) } .bss : { *(.bss) } }\n",
+    )
+    .unwrap();
+    let insert = t.path("ins.ld");
+    std::fs::write(
+        &insert,
+        "SECTIONS { .foo : { *(.foo) } } INSERT AFTER .data;\n",
+    )
+    .unwrap();
+    let exe = t.link_ok(&["-T", replacing.to_str().unwrap()]);
+    for name in names {
+        assert_eq!(
+            symbol_value(&exe, name),
+            Some(0),
+            "{name} defined under a replacing script"
+        );
+    }
+    let exe = t.link_ok(&["-T", insert.to_str().unwrap()]);
+    for name in names {
+        assert_ne!(
+            symbol_value(&exe, name),
+            Some(0),
+            "{name} undefined under INSERT"
+        );
+    }
+}
+
+/// With a replacing script, no `ENTRY` and no `-e`, GNU ld starts at the
+/// target's `start` symbol, then `.text`; `_start` is the default script's.
+#[test]
+fn replacing_script_without_entry_starts_at_start() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
+        return;
+    }
+    let entry = |exe: &Path| {
+        let header = readelf_stdout(&["-hW"], exe);
+        let line = header.lines().find(|l| l.contains("Entry point")).unwrap();
+        u64::from_str_radix(line.rsplit("0x").next().unwrap().trim(), 16).unwrap()
+    };
+    for (source, want) in [
+        (
+            "nop\n.globl _start\n_start: ret\n.globl start\nstart: ret\n",
+            0x10002,
+        ),
+        ("nop\n.globl _start\n_start: ret\n", 0x10000),
+    ] {
+        let mut t = TestDir::new();
+        t.compile("s.s", &format!(".text\n{source}"), &[]);
+        let script = t.path("e.ld");
+        std::fs::write(&script, "SECTIONS { . = 0x10000; .text : { *(.text) } }\n").unwrap();
+        let exe = t.link_ok(&["-T", script.to_str().unwrap()]);
+        assert_eq!(entry(&exe), want, "{source}");
+    }
 }

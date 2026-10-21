@@ -17,6 +17,8 @@ pub struct ScanOrder {
     /// lld without `--fortran-common`.
     keeps_commons: bool,
     skip_backward: bool,
+    /// Only a shared library's references do not extract backward.
+    skip_backward_from_dsos: bool,
 }
 
 impl ScanOrder {
@@ -54,6 +56,7 @@ impl ScanOrder {
             lld: false,
             keeps_commons: false,
             skip_backward: false,
+            skip_backward_from_dsos: false,
         }
     }
 
@@ -64,6 +67,17 @@ impl ScanOrder {
 
     pub fn blocks(&self, provider: usize, referrer: usize) -> bool {
         self.skip_backward && self.backward(provider, referrer)
+    }
+
+    /// GNU ld leaves a shared library's references that may stay undefined
+    /// to the loader rather than extract an archive member it has passed.
+    pub fn skip_backward_from_dsos(&mut self) {
+        self.skip_backward_from_dsos = true;
+    }
+
+    /// [`Self::blocks`] for a reference from the shared library `referrer`.
+    pub fn blocks_from_dso(&self, provider: usize, referrer: usize) -> bool {
+        (self.skip_backward || self.skip_backward_from_dsos) && self.backward(provider, referrer)
     }
 
     pub fn keep_commons(&mut self) {
@@ -271,6 +285,7 @@ mod tests {
             lld: false,
             keeps_commons: false,
             skip_backward: false,
+            skip_backward_from_dsos: false,
         };
         let object = order.read(0);
         let first = order.next_visit(1, object);
@@ -293,6 +308,7 @@ mod tests {
             lld: false,
             keeps_commons: false,
             skip_backward: false,
+            skip_backward_from_dsos: false,
         };
         let visit = order.next_visit(2, order.read(0));
         assert_eq!(order.next_sweep(3, (visit, 0), 2), (visit, 0));

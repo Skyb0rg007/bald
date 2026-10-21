@@ -921,8 +921,10 @@ pub const R_RISCV_TLSDESC_CALL: u32 = 65;
 pub const R_RISCV_SET8: u32 = 54;
 pub const R_RISCV_SET16: u32 = 55;
 pub const R_RISCV_SET32: u32 = 56;
+pub const R_RISCV_GOT32_PCREL: u32 = 41;
 pub const R_RISCV_32_PCREL: u32 = 57;
 pub const R_RISCV_IRELATIVE: u32 = 58;
+pub const R_RISCV_PLT32: u32 = 59;
 pub const R_RISCV_SET_ULEB128: u32 = 60;
 pub const R_RISCV_SUB_ULEB128: u32 = 61;
 

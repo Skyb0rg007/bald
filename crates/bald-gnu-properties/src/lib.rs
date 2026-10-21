@@ -29,7 +29,7 @@ use bald_layout_records::GnuProperty;
 /// options then add their bits, as in ld and mold; on AArch64 `-z force-bti`,
 /// `-z pac-plt` and `-z gcs=always|never` set or clear theirs, as in ld and
 /// lld. An AArch64 object's feature bits may come from its build attributes
-/// instead of a note.
+/// instead of a note. `lld` picks ld.lld's reports over GNU ld's.
 pub fn merge(
     diagnostics: &bald_args_diagnostics::Diagnostics,
     files: &[FileRef<'_>],
@@ -37,6 +37,7 @@ pub fn merge(
     cet: CetOptions,
     x86: bool,
     aarch64: bool,
+    lld: bool,
 ) -> Result<Vec<GnuProperty>> {
     // (value, distinct-file count, last file counted) per AND or OR_AND
     // property.
@@ -56,7 +57,7 @@ pub fn merge(
     let has_code = |file: &FileRef<'_>| file.e_machine != 0;
     let code_files = files.iter().filter(|file| has_code(file)).count();
     // Per-file feature bits, only when a report asks who lacks them.
-    let (feature, reports) = feature_reports(cet, x86, aarch64);
+    let (feature, reports) = feature_reports(cet, x86, aarch64, lld);
     let report = !reports.is_empty();
     let mut feature_bits = if report {
         vec![0u32; files.len()]
@@ -314,25 +315,49 @@ type FeatureReport = (u32, &'static str, &'static str, CetReport);
 /// the reports asked for: `-z cet-report` (or a warning under `-z
 /// force-ibt`, as lld gives) on x86; `-z bti-report` (or a
 /// warning under `-z force-bti`, as ld and lld give) and, under `-z
-/// gcs=always`, `-z gcs-report` on AArch64.
-fn feature_reports(cet: CetOptions, x86: bool, aarch64: bool) -> (u32, Vec<FeatureReport>) {
+/// gcs=always`, `-z gcs-report` on AArch64. GNU ld does not report a bit
+/// that `-z ibt`, `-z shstk` or `-z lam-u48`/`-z lam-u57` sets in the
+/// output; lld checks the inputs whatever it forces.
+fn feature_reports(
+    cet: CetOptions,
+    x86: bool,
+    aarch64: bool,
+    lld: bool,
+) -> (u32, Vec<FeatureReport>) {
     let mut reports = Vec::new();
     if x86 {
-        for (bit, name, option, report) in [
+        let forced = |set: bool| set && !lld;
+        for (bit, name, option, report, forced) in [
             (
                 GNU_PROPERTY_X86_FEATURE_1_LAM_U48,
                 "GNU_PROPERTY_X86_FEATURE_1_LAM_U48",
                 "lam-u48-report",
                 cet.lam_u48_report,
+                forced(cet.lam_u48),
             ),
             (
                 GNU_PROPERTY_X86_FEATURE_1_LAM_U57,
                 "GNU_PROPERTY_X86_FEATURE_1_LAM_U57",
                 "lam-u57-report",
                 cet.lam_u57_report,
+                forced(cet.lam_u57),
+            ),
+            (
+                GNU_PROPERTY_X86_FEATURE_1_IBT,
+                "GNU_PROPERTY_X86_FEATURE_1_IBT",
+                "cet-report",
+                cet.report,
+                forced(cet.ibt && !cet.force_ibt),
+            ),
+            (
+                GNU_PROPERTY_X86_FEATURE_1_SHSTK,
+                "GNU_PROPERTY_X86_FEATURE_1_SHSTK",
+                "cet-report",
+                cet.report,
+                forced(cet.shstk),
             ),
         ] {
-            if report != CetReport::None {
+            if report != CetReport::None && !forced {
                 reports.push((bit, name, option, report));
             }
         }
@@ -340,20 +365,6 @@ fn feature_reports(cet: CetOptions, x86: bool, aarch64: bool) -> (u32, Vec<Featu
             let name = "GNU_PROPERTY_X86_FEATURE_1_IBT";
             let report = CetReport::Warning;
             reports.push((GNU_PROPERTY_X86_FEATURE_1_IBT, name, "force-ibt", report));
-        }
-        if cet.report != CetReport::None {
-            reports.push((
-                GNU_PROPERTY_X86_FEATURE_1_IBT,
-                "GNU_PROPERTY_X86_FEATURE_1_IBT",
-                "cet-report",
-                cet.report,
-            ));
-            reports.push((
-                GNU_PROPERTY_X86_FEATURE_1_SHSTK,
-                "GNU_PROPERTY_X86_FEATURE_1_SHSTK",
-                "cet-report",
-                cet.report,
-            ));
         }
         return (GNU_PROPERTY_X86_FEATURE_1_AND, reports);
     }
@@ -466,8 +477,66 @@ fn report_isa_level(report: u8, file: &str, kind: u32, bits: u32) {
 
 #[cfg(test)]
 mod tests {
-    use super::{GnuProperty, aarch64_attributes, attribute_features};
+    use super::{GnuProperty, aarch64_attributes, attribute_features, feature_reports};
     use bald_aarch64_encoding::GNU_PROPERTY_AARCH64_FEATURE_1_AND;
+    use bald_args_elf::{CetOptions, CetReport};
+    use bald_elf_types::{
+        GNU_PROPERTY_X86_FEATURE_1_IBT, GNU_PROPERTY_X86_FEATURE_1_LAM_U48,
+        GNU_PROPERTY_X86_FEATURE_1_LAM_U57, GNU_PROPERTY_X86_FEATURE_1_SHSTK,
+    };
+
+    fn reported(cet: CetOptions, lld: bool) -> Vec<u32> {
+        let (_, reports) = feature_reports(cet, true, false, lld);
+        reports.iter().map(|&(bit, ..)| bit).collect()
+    }
+
+    #[test]
+    fn gnu_skips_reports_of_forced_x86_features() {
+        let report = CetOptions {
+            report: CetReport::Warning,
+            lam_u48_report: CetReport::Warning,
+            lam_u57_report: CetReport::Warning,
+            ..CetOptions::default()
+        };
+        let all = [
+            GNU_PROPERTY_X86_FEATURE_1_LAM_U48,
+            GNU_PROPERTY_X86_FEATURE_1_LAM_U57,
+            GNU_PROPERTY_X86_FEATURE_1_IBT,
+            GNU_PROPERTY_X86_FEATURE_1_SHSTK,
+        ];
+        assert_eq!(reported(report, false), all);
+        let ibt = CetOptions {
+            ibt: true,
+            ..report
+        };
+        assert_eq!(reported(ibt, false), [all[0], all[1], all[3]]);
+        let shstk = CetOptions {
+            shstk: true,
+            ..report
+        };
+        assert_eq!(reported(shstk, false), [all[0], all[1], all[2]]);
+        // `-z lam-u48` sets U57 too.
+        let u48 = CetOptions {
+            lam_u48: true,
+            lam_u57: true,
+            ..report
+        };
+        assert_eq!(reported(u48, false), [all[2], all[3]]);
+        let u57 = CetOptions {
+            lam_u57: true,
+            ..report
+        };
+        assert_eq!(reported(u57, false), [all[0], all[2], all[3]]);
+        // `-z force-ibt` reports as lld does, and lld reports what it forces.
+        let force = CetOptions {
+            ibt: true,
+            force_ibt: true,
+            ..report
+        };
+        assert_eq!(reported(force, false), all);
+        let forced_all = CetOptions { shstk: true, ..u48 };
+        assert_eq!(reported(forced_all, true), all);
+    }
 
     fn blob(bits: u32) -> Vec<u8> {
         let property = GnuProperty::new(GNU_PROPERTY_AARCH64_FEATURE_1_AND, bits);

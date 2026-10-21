@@ -16,6 +16,8 @@ pub struct BindingPolicy<'a> {
     pub dynamic_data: bool,
     pub version_script: Option<&'a VersionScript>,
     pub exclude_libs: &'a [String],
+    /// ld.lld matches `--exclude-libs` names exactly.
+    pub lld: bool,
     pub excluded_lto_symbols: &'a FxHashSet<Vec<u8>>,
 }
 
@@ -32,6 +34,7 @@ impl<'a> BindingPolicy<'a> {
             dynamic_data: args.dynamic.dynamic_data,
             version_script: args.dynamic.version_script.as_ref(),
             exclude_libs: &args.dynamic.exclude_libs,
+            lld: args.linking.ld_lld,
             excluded_lto_symbols,
         }
     }
@@ -136,6 +139,7 @@ impl<'a> BindingPolicy<'a> {
                 object.name,
                 object.origin.archive_name_len(),
                 self.exclude_libs,
+                self.lld,
             ) || self.excluded_lto_symbols.contains(global.name)
             {
                 return false;

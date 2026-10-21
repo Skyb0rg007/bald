@@ -34,10 +34,13 @@ pub struct DsoShadows {
     /// archive provider, which only a reference codegen added binds to.
     /// Filled only when there are LTO objects.
     codegen: FxHashSet<usize>,
-    /// The same entries, valued by the last such library: a reference read
-    /// before it binds to it, and so needs it, where GNU ld's scan reaches
-    /// it before the member the reference picked.
-    needed: FxHashMap<usize, usize>,
+    /// The same entries, valued by each such library in input order: a
+    /// reference read before one binds to the first, and so needs it, where
+    /// GNU ld's scan reaches it before the member the reference picked.
+    needed: FxHashMap<usize, Vec<usize>>,
+    /// The shared libraries' input indices, in order: their references
+    /// keep no --as-needed library.
+    dsos: Vec<usize>,
 }
 
 impl DsoShadows {
@@ -64,13 +67,16 @@ impl DsoShadows {
             Some(&library) => read_first(order, library, entry, file) || added_by_codegen(),
             None => self.codegen.contains(&key) && added_by_codegen(),
         };
-        // Only a pick before the reference, or among several providers, can
-        // come after a later library in the scan.
+        // GNU ld reads the first such library after the reference with the
+        // name still undefined, so keeps it and its definition.
         hidden
-            || ((entry.target() < file || entry.entry.multi())
-                && self.needed.get(&key).is_some_and(|&library| {
-                    library > file && read_first(order, library, entry, file)
-                }))
+            || self.dsos.binary_search(&file).is_err()
+                && self.needed.get(&key).is_some_and(|libraries| {
+                    libraries
+                        .iter()
+                        .find(|&&library| library > file)
+                        .is_some_and(|&library| read_first(order, library, entry, file))
+                })
     }
 
     /// The inputs inside a group that define a name after its first
@@ -119,6 +125,9 @@ where
 {
     let mut shadows = DsoShadows::default();
     for (file_index, file) in file_seeds.iter().enumerate() {
+        if file.dso {
+            shadows.dsos.push(file_index);
+        }
         for entry in &file.shadows {
             shadows.first.entry(entry.key()).or_insert(file_index);
             if !file.dso {
@@ -126,7 +135,11 @@ where
             }
         }
         for entry in &file.codegen_shadows {
-            shadows.needed.insert(entry.key(), file_index);
+            shadows
+                .needed
+                .entry(entry.key())
+                .or_default()
+                .push(file_index);
         }
         if !lto_objects.is_empty() {
             shadows

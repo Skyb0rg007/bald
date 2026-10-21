@@ -201,6 +201,38 @@ fn definition_constant_and_description_match_the_references() {
     }
 }
 
+/// GNU ld's `--exclude-all-symbols` wins over `--export-all-symbols`,
+/// whichever comes last: the DLL exports nothing.
+#[test]
+fn exclude_all_symbols_wins_over_export_all_symbols() {
+    if !tools() {
+        eprintln!("skipping: tools unavailable");
+        return;
+    }
+    let t = P::new();
+    let object = t.cc("exclude.c", "int get(void){ return 1; }\n");
+    for flags in [
+        ["--exclude-all-symbols", "--export-all-symbols"],
+        ["--export-all-symbols", "--exclude-all-symbols"],
+    ] {
+        let dll = t.path("exclude.dll");
+        run(bald_dll(&dll)
+            .args(["-m", "i386pep", "-e", "get"])
+            .args(flags)
+            .arg(&object));
+        assert!(export_table(&dll).is_empty(), "{flags:?}");
+        if has("x86_64-w64-mingw32-ld") {
+            let ld = t.path("exclude_ld.dll");
+            run(Command::new("x86_64-w64-mingw32-ld")
+                .args(["-m", "i386pep", "--shared", "-e", "get", "-o"])
+                .arg(&ld)
+                .args(flags)
+                .arg(&object));
+            assert!(export_table(&ld).is_empty(), "{flags:?}");
+        }
+    }
+}
+
 /// A client of an IMPORT_OBJECT_CONST member (`.def` CONSTANT) names it
 /// bare: as in lld-link (and lld's MinGW mode, with no auto-import), the
 /// bare name is the import's address slot, like `__imp_`.
@@ -2617,6 +2649,7 @@ fn lldmingw_takes_lld_link_mingw_options() {
         &["-kill-at", "-export-all-symbols"][..],
         &["-exclude-all-symbols"],
         &["-export-all-symbols", "-exclude-all-symbols"],
+        &["-exclude-all-symbols", "-export-all-symbols"],
     ] {
         let mut outputs = Vec::new();
         for tag in ["bald", "lld"] {

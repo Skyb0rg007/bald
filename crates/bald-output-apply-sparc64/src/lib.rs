@@ -37,6 +37,7 @@ use bald_elf_sparc64::{
 use bald_elf_types::STT_TLS;
 use bald_input_types::{GlobalId, InputSymbolId, ObjectFile, SymbolId};
 use bald_layout_types::{GotEntry, GotTarget};
+use bald_output_apply_routing::tls;
 use bald_output_apply_types::{Job, RelocationLayout};
 use bald_output_apply_util::{read32_be, write32_be};
 use bald_reloc_scan::{
@@ -206,6 +207,7 @@ pub fn apply_section<'link>(
     let tp = layout.tp_addr;
     let dtp = layout.tls_vaddr;
     let got = layout.got_base;
+    let unallocated = obj.sections[shndx].sh_flags & bald_elf_types::SHF_ALLOC == 0;
 
     for rela in relas.iter().rev() {
         let rela = &rela;
@@ -287,6 +289,7 @@ pub fn apply_section<'link>(
         };
         match rtype {
             R_SPARC_64 | R_SPARC_UA64 | R_SPARC_REGISTER => {
+                let sa = sa.wrapping_sub(tls::tls_base(layout, unallocated, symbol_flags[sym]));
                 dst[off..off + 8].copy_from_slice(&sa.to_be_bytes())
             }
             R_SPARC_PLT64 => dst[off..off + 8].copy_from_slice(&via_plt().to_be_bytes()),
@@ -294,7 +297,10 @@ pub fn apply_section<'link>(
                 let v = via_plt() as i64;
                 write32_be(dst, off, field(v, 32)? as u32);
             }
-            R_SPARC_32 | R_SPARC_UA32 => write32_be(dst, off, field(sa as i64, 32)? as u32),
+            R_SPARC_32 | R_SPARC_UA32 => {
+                let sa = sa.wrapping_sub(tls::tls_base(layout, unallocated, symbol_flags[sym]));
+                write32_be(dst, off, field(sa as i64, 32)? as u32);
+            }
             R_SPARC_16 | R_SPARC_UA16 => {
                 let v = field(sa as i64, 16)?;
                 dst[off..off + 2].copy_from_slice(&(v as u16).to_be_bytes());
@@ -354,9 +360,24 @@ pub fn apply_section<'link>(
                 }
                 patch(dst, off, 0x3fff_ffff, bits(v as u64, 31, 2));
             }
-            R_SPARC_HI22 | R_SPARC_LM22 => patch(dst, off, 0x3f_ffff, bits(sa, 31, 10)),
+            // `%hi` names a 32-bit address; `%lm` is the middle of a longer one.
+            R_SPARC_HI22 => patch(
+                dst,
+                off,
+                0x3f_ffff,
+                bits(check(sa as i64, sa >> 32 == 0)? as u64, 31, 10),
+            ),
+            R_SPARC_LM22 => patch(dst, off, 0x3f_ffff, bits(sa, 31, 10)),
             R_SPARC_LO10 => patch(dst, off, 0x3ff, bits(sa, 9, 0)),
-            R_SPARC_HIPLT22 => patch(dst, off, 0x3f_ffff, bits(via_plt(), 31, 10)),
+            R_SPARC_HIPLT22 => {
+                let v = via_plt();
+                patch(
+                    dst,
+                    off,
+                    0x3f_ffff,
+                    bits(check(v as i64, v >> 32 == 0)? as u64, 31, 10),
+                );
+            }
             R_SPARC_LOPLT10 => patch(dst, off, 0x3ff, bits(via_plt(), 9, 0)),
             R_SPARC_PC10 => patch(dst, off, 0x3ff, bits(pc, 9, 0)),
             // `%pc22` holds bits 31:10 of a 32-bit distance, GNU ld's
@@ -413,8 +434,15 @@ pub fn apply_section<'link>(
                 }
             }
             // An address relative to the GOT, as a `%hix`/`%lox` pair.
-            R_SPARC_GOTDATA_HIX22 => patch(dst, off, 0x3f_ffff, hix22(sa.wrapping_sub(got))),
-            R_SPARC_GOTDATA_LOX10 => patch(dst, off, 0x1fff, lox10(sa.wrapping_sub(got))),
+            R_SPARC_GOTDATA_HIX22 | R_SPARC_GOTDATA_LOX10 => {
+                let v = sa.wrapping_sub(got);
+                let v = check(v as i64, fits_signed(v as i64, 33))? as u64;
+                if rtype == R_SPARC_GOTDATA_HIX22 {
+                    patch(dst, off, 0x3f_ffff, hix22(v));
+                } else {
+                    patch(dst, off, 0x1fff, lox10(v));
+                }
+            }
             R_SPARC_GOTDATA_OP_HIX22 | R_SPARC_GOTDATA_OP_LOX10 | R_SPARC_GOTDATA_OP => {
                 let mut form = gotdata_form(s.interposable(sym), s.absolute(sym));
                 let base = if form == GotData::GotRelative { got } else { 0 };
@@ -503,9 +531,15 @@ pub fn apply_section<'link>(
             }
             R_SPARC_TLS_LE_HIX22 => patch(dst, off, 0x3f_ffff, bits(!sa.wrapping_sub(tp), 31, 10)),
             R_SPARC_TLS_LE_LOX10 => patch(dst, off, 0x1fff, lox10_tp(sa.wrapping_sub(tp))),
-            R_SPARC_TLS_DTPOFF32 => write32_be(dst, off, sa.wrapping_sub(dtp) as u32),
-            R_SPARC_TLS_DTPOFF64 => {
-                dst[off..off + 8].copy_from_slice(&sa.wrapping_sub(dtp).to_be_bytes())
+            // A discarded variable's tombstone is written as is.
+            R_SPARC_TLS_DTPOFF32 | R_SPARC_TLS_DTPOFF64 => {
+                let v =
+                    sa.wrapping_sub(tls::dtp_base(layout, symbol_flags[sym], dtp as i64, 0) as u64);
+                if rtype == R_SPARC_TLS_DTPOFF32 {
+                    write32_be(dst, off, v as u32);
+                } else {
+                    dst[off..off + 8].copy_from_slice(&v.to_be_bytes());
+                }
             }
             R_SPARC_SIZE32 => {
                 write32_be(dst, off, symbol_size(&s, sym).wrapping_add_signed(a) as u32)

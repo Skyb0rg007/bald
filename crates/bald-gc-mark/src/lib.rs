@@ -826,7 +826,11 @@ fn gc_finish_reusing<'link>(
     let mut start_stop_edges = None;
     if let Some(markers) = &start_stop
         && !start_stop_gc
-        && (!keep_exported || !markers.root_exports(resolution, version_script, &mut late_roots))
+        && !if keep_exported {
+            markers.root_exports(resolution, version_script, &mut late_roots)
+        } else {
+            markers.root_dynamic(dynamic_globals, &mut late_roots)
+        }
     {
         let mut group = ArmedFdeGroup {
             fdes: Vec::new(),

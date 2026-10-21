@@ -115,12 +115,16 @@ pub struct ExtractionReports<'a> {
 /// Warn for each member an input's reference extracted from an archive GNU
 /// ld would have passed for good (`backward`), unless the member's
 /// definition is weak (`weak`): a traditional linker would leave the
-/// reference undefined.
+/// reference undefined. Nor when an archive member or `--start-lib` object
+/// after the referrer defines the symbol too (`later`): lld drops the
+/// pending warning on seeing that lazy definition, as a traditional linker
+/// would extract it instead.
 pub fn warn_backward_references<'a>(
     diagnostics: &bald_args_diagnostics::Diagnostics,
     why: &[WhyExtract],
     backward: &dyn Fn(input::FileId, input::FileId) -> bool,
     weak: &dyn Fn(input::FileId, &[u8]) -> bool,
+    later: &dyn Fn(input::FileId, &[u8]) -> bool,
     name_of: &dyn Fn(input::FileId) -> &'a str,
 ) {
     let exclude = diagnostics.backrefs_exclude().unwrap_or_default();
@@ -128,7 +132,10 @@ pub fn warn_backward_references<'a>(
         let WhyReferrer::File(referrer) = record.referrer else {
             continue;
         };
-        if !backward(record.member, referrer) || weak(record.member, record.symbol) {
+        if !backward(record.member, referrer)
+            || weak(record.member, record.symbol)
+            || later(referrer, record.symbol)
+        {
             continue;
         }
         let to = name_of(record.member);

@@ -185,9 +185,11 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         // the `-m <emu>` or joined `-m<emu>` spelling).
         "-m" => emulation(&mut state, next("-m")?)?,
         s if s.starts_with("-m") && s.len() > 2 => emulation(&mut state, &s[2..])?,
-        "-z" => z_option(diagnostics, next("-z")?, state.elf_link)?,
+        "-z" => z_option(diagnostics, next("-z")?, state.elf_link, state.common.lld)?,
         // Glued -z form (`-znoexecstack`) some drivers emit.
-        s if s.starts_with("-z") && s.len() > 2 => z_option(diagnostics, &s[2..], state.elf_link)?,
+        s if s.starts_with("-z") && s.len() > 2 => {
+            z_option(diagnostics, &s[2..], state.elf_link, state.common.lld)?
+        }
         "--pack-dyn-relocs" => pack_dyn_relocs(state.elf_link, next(arg)?)?,
         s if s.starts_with("--pack-dyn-relocs=") => {
             pack_dyn_relocs(state.elf_link, &s["--pack-dyn-relocs=".len()..])?
@@ -369,19 +371,23 @@ fn z_option(
     diagnostics: &bald_args_diagnostics::Diagnostics,
     value: &str,
     link: &mut ElfLinkState,
+    lld: bool,
 ) -> Result<()> {
+    // GNU ld 2.42 ignores `-z nognustack` on its Linux targets; ld.lld does
+    // not know `-z execstack-if-needed`.
+    if matches!(
+        (value, lld),
+        ("nognustack", false) | ("execstack-if-needed", true)
+    ) {
+        diagnostics.warn(format_args!("-z {value} ignored"));
+        return Ok(());
+    }
     handle_z(diagnostics, value, &mut link.z)?;
     if value == "undefs" {
         link.unresolved = bald_args_elf::Unresolved::IgnoreInObjectFiles
             .with_shlib_undefined(link.allow_shlib_undefined);
-    } else if value == "defs"
-        && matches!(
-            link.unresolved,
-            bald_args_elf::Unresolved::IgnoreAll | bald_args_elf::Unresolved::IgnoreInObjectFiles
-        )
-    {
-        link.unresolved =
-            bald_args_elf::Unresolved::ReportAll.with_shlib_undefined(link.allow_shlib_undefined);
+    } else if value == "defs" {
+        link.set_no_undefined();
     }
     Ok(())
 }

@@ -396,3 +396,72 @@ fn compile_pic(root: &Path, name: &str, source: &str) -> std::path::PathBuf {
     );
     obj
 }
+
+/// Run as GNU ld, `LD_RUN_PATH` is the run path of an output with no
+/// `-rpath`, as written (checked against ld.bfd 2.42);
+/// ld.lld ignores it. A cached relink under another value sees the change.
+/// bald wrote no run path.
+#[test]
+fn ld_run_path_is_the_run_path_without_rpath() {
+    if !["clang", readelf()].into_iter().all(available) {
+        eprintln!("skipping: ELF LLVM tools unavailable");
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let object = compile_pic(root, "f", "int f(void) { return 1; }");
+    let lld = root.join("ld.lld");
+    std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_bald"), &lld).unwrap();
+    let tags = |linker: &Path, run_path: Option<&str>, flags: &[&str]| {
+        let mut command = Command::new(linker);
+        command.env_remove("LD_RUN_PATH").current_dir(root);
+        if let Some(value) = run_path {
+            command.env("LD_RUN_PATH", value);
+        }
+        success(
+            command
+                .args(["-shared", "-o", "g.so"])
+                .arg(&object)
+                .args(flags),
+        );
+        success(Command::new(readelf()).arg("-d").arg(root.join("g.so")))
+    };
+    let bald = Path::new(env!("CARGO_BIN_EXE_bald"));
+    let mut linkers = vec![bald];
+    if cfg!(target_os = "linux") && Command::new("ld.bfd").arg("--version").output().is_ok() {
+        linkers.push(Path::new("ld.bfd"));
+    }
+    for linker in linkers {
+        let run_path = tags(linker, Some("/xx:$ORIGIN/yy"), &[]);
+        assert!(
+            run_path.contains("(RUNPATH)") && run_path.contains("[/xx:$ORIGIN/yy]"),
+            "{run_path}"
+        );
+        // The relink cache is not fooled by the changed variable.
+        let run_path = tags(linker, Some("/zz"), &[]);
+        assert!(
+            run_path.contains("[/zz]") && !run_path.contains("/xx"),
+            "{run_path}"
+        );
+        let rpath = tags(linker, Some("/xx"), &["--disable-new-dtags"]);
+        assert!(
+            rpath.contains("(RPATH)") && rpath.contains("[/xx]"),
+            "{rpath}"
+        );
+        let option = tags(linker, Some("/xx"), &["-rpath", "/opt"]);
+        assert!(
+            option.contains("[/opt]") && !option.contains("/xx"),
+            "{option}"
+        );
+        let none = tags(linker, None, &[]);
+        assert!(
+            !none.contains("RUNPATH") && !none.contains("RPATH"),
+            "{none}"
+        );
+    }
+    let lld_tags = tags(&lld, Some("/xx"), &[]);
+    assert!(
+        !lld_tags.contains("RUNPATH") && !lld_tags.contains("/xx"),
+        "{lld_tags}"
+    );
+}

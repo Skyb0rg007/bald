@@ -39,6 +39,7 @@ pub(super) fn bin<'link, const COMMON: bool>(
     let mut riscv_attribute_inputs = Vec::new();
     let mut priority_inputs = Vec::new();
     let mut link_order_inputs = Vec::new();
+    let mut link_order_secs = rustc_hash::FxHashMap::default();
     let mut link_warnings = Vec::new();
     let mut contribs: Vec<Contrib<'link>> = Vec::new();
     let stack_exec = execstack.unwrap_or_else(|| {
@@ -90,7 +91,6 @@ pub(super) fn bin<'link, const COMMON: bool>(
         // each output section it names keeps its own, as in ld and lld.
         let deferred = |&i: &usize| relocatable && obj.sections[i].sh_flags & SHF_LINK_ORDER != 0;
         let count = obj.sections.len();
-        let mut link_order_secs = rustc_hash::FxHashMap::default();
         for shndx in (0..count)
             .filter(|i| !deferred(i))
             .chain((0..count).filter(deferred))
@@ -202,13 +202,13 @@ pub(super) fn bin<'link, const COMMON: bool>(
             } else {
                 output_name_from(obj.name, in_name)
             };
-            // Claimed inputs follow the script; orphans keep the default name.
+            // Claimed inputs follow the script; orphans and ld -r group members keep theirs.
             let mut rank = ContribRank::ORPHAN;
             if let Some(bald_script_sections::Place::Into {
                 name: into,
                 rank: r,
                 ..
-            }) = script_place
+            }) = script_place.filter(|_| !group_member[shndx] || opts.mode.lld())
             {
                 name = into;
                 rank = ContribRank::named(r)?;

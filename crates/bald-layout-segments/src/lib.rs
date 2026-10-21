@@ -332,6 +332,26 @@ pub fn validate_tls_adjacent(outsecs: &[OutputSection], order: &[OutputSectionId
             String::from_utf8_lossy(&intruder.name)
         )));
     }
+    // Nor between them in memory: a `--section-start=.tbss=` placed apart
+    // would stretch the PT_TLS template over everything in between, which
+    // GNU ld refuses the same way.
+    for pair in placed[first..=last].windows(2) {
+        let (end, next) = (pair[0].addr + pair[0].size, pair[1]);
+        if next.addr <= end.next_multiple_of(next.align.max(1)) {
+            continue;
+        }
+        if let Some(intruder) = (placed.iter())
+            .find(|s| !is_tls(s) && s.size != 0 && (end..=next.addr).contains(&s.addr))
+        {
+            return Err(bald_error::invalid_invocation(format!(
+                "TLS sections are not adjacent: non-TLS section {} lies between {} and {} \
+                 in memory",
+                String::from_utf8_lossy(&intruder.name),
+                String::from_utf8_lossy(&pair[0].name),
+                String::from_utf8_lossy(&next.name)
+            )));
+        }
+    }
     Ok(())
 }
 
@@ -436,5 +456,45 @@ mod tests {
         use super::validate_elf_program_header_count as validate;
         assert!(validate(u64::from(u16::MAX) - 1).is_ok());
         assert!(validate(u64::from(u16::MAX)).is_err());
+    }
+
+    #[test]
+    fn tls_sections_placed_apart_in_memory_are_not_adjacent() {
+        use bald_elf_types::{SHF_ALLOC, SHF_TLS, SHF_WRITE, SHT_NOBITS, SHT_PROGBITS};
+        use bald_layout_merge_types::{OutputSection, OutputSectionId};
+        let section = |name: &[u8], tls: bool, sh_type: u32, addr: u64| OutputSection {
+            name: name.into(),
+            flags: SHF_ALLOC | SHF_WRITE | if tls { SHF_TLS } else { 0 },
+            sh_type,
+            script_command: None,
+            align: 4,
+            size: 8,
+            entsize: 0,
+            addr,
+            lma: addr,
+            offset: 0,
+            rank: 0,
+            inputs: 1,
+            script_name_primary: false,
+            backend_metadata: 0,
+            script_input_policy: 0,
+        };
+        let order: Vec<_> = (0..3).map(OutputSectionId::from_u32).collect();
+        let mut outsecs = vec![
+            section(b".tdata", true, SHT_PROGBITS, 0x403000),
+            section(b".tbss", true, SHT_NOBITS, 0x403008),
+            section(b".init_array", false, SHT_PROGBITS, 0x403008),
+        ];
+        assert!(super::validate_tls_adjacent(&outsecs, &order).is_ok());
+        // An aligned `.tbss` takes no room: `.init_array` starts below it.
+        for align in [64, 512, 4096, 8192] {
+            outsecs[1].align = align;
+            outsecs[1].addr = 0x403008u64.next_multiple_of(align);
+            assert!(super::validate_tls_adjacent(&outsecs, &order).is_ok());
+        }
+        // `--section-start=.tbss=0x600000`.
+        outsecs[1].addr = 0x600000;
+        let err = super::validate_tls_adjacent(&outsecs, &order).unwrap_err();
+        assert!(err.to_string().contains(".init_array"), "{err}");
     }
 }

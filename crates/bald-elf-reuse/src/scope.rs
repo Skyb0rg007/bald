@@ -128,8 +128,12 @@ impl Scope {
                 bald_comdat_twins::twins(
                     l.files,
                     |o, i| {
-                        o.sections[i].sh_type == bald_elf_types::SHT_PROGBITS
-                            && o.sections[i].sh_flags & bald_elf_types::SHF_ALLOC == 0
+                        let header = &o.sections[i];
+                        bald_comdat_twins::debug_twin_candidate(
+                            l.lld,
+                            header.sh_type,
+                            header.sh_flags,
+                        )
                     },
                     |f, s| {
                         l.placements[f]

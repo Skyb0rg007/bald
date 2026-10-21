@@ -31,12 +31,13 @@ pub fn hide_excluded(
     resolution: &mut Resolution<'_>,
     libraries: &[String],
     lto_symbols: &FxHashSet<Vec<u8>>,
+    lld: bool,
 ) {
     if libraries.is_empty() && lto_symbols.is_empty() {
         return;
     }
     for (index, file) in files.iter().enumerate() {
-        if !archive_member_is_excluded(file.name, file.origin.archive_name_len(), libraries) {
+        if !archive_member_is_excluded(file.name, file.origin.archive_name_len(), libraries, lld) {
             continue;
         }
         for (symbol, &id) in file.symbols[file.first_global..]

@@ -1,0 +1,176 @@
+//! Repeated and conflicting options: which one wins, and where GNU ld and
+//! ld.lld (or lld-link) read them differently.
+use std::ffi::OsStr;
+use std::ops::ControlFlow;
+use std::path::PathBuf;
+
+use bald_args::parse_with_diagnostics_and_program;
+use bald_args_diagnostics::Diagnostics;
+use bald_args_elf::{BuildId, Unresolved};
+use bald_args_types::Args;
+
+fn parse_as<'arg>(program: &str, argv: &'arg [&'arg str]) -> anyhow::Result<Args<'arg>> {
+    let parsed = parse_with_diagnostics_and_program(
+        &Diagnostics::default(),
+        argv.iter().copied(),
+        Some(OsStr::new(program)),
+    )?;
+    match parsed {
+        ControlFlow::Continue(args) => Ok(args),
+        ControlFlow::Break(_) => anyhow::bail!("unexpected print request"),
+    }
+}
+
+fn gnu<'arg>(argv: &'arg [&'arg str]) -> Args<'arg> {
+    parse_as("ld", argv).unwrap()
+}
+
+fn lld<'arg>(argv: &'arg [&'arg str]) -> Args<'arg> {
+    parse_as("ld.lld", argv).unwrap()
+}
+
+#[test]
+fn lld_link_reads_only_the_last_stack_heap_and_subsystem() {
+    let args = parse_as(
+        "lld-link",
+        &[
+            "/stack:0x100000,0x2000",
+            "/stack:0x300000",
+            "/heap:0x100000,0x2000",
+            "/heap:0x300000",
+            "/subsystem:windows,6.2",
+            "/subsystem:console",
+            "a.obj",
+        ],
+    )
+    .unwrap();
+    assert_eq!(
+        (args.pe.stack_reserve, args.pe.stack_commit),
+        (0x300000, 0x1000)
+    );
+    assert_eq!(
+        (args.pe.heap_reserve, args.pe.heap_commit),
+        (0x300000, 0x1000)
+    );
+    assert_eq!(args.pe.subsystem.as_deref(), Some("console"));
+    assert_eq!(args.pe.subsystem_version, (6, 0));
+}
+
+#[test]
+fn the_last_section_start_for_a_section_wins() {
+    let args = gnu(&[
+        "-Ttext=0x600000",
+        "--section-start=.text=0x500000",
+        "-Tdata",
+        "0x1000",
+        "--section-start",
+        ".data=0x2000",
+        "-Tbss=0x3000",
+        "-Tbss=0x4000",
+        "a.o",
+    ]);
+    assert_eq!(
+        args.elf.layout.section_start,
+        [
+            (".text".to_string(), 0x500000),
+            (".data".to_string(), 0x2000),
+            (".bss".to_string(), 0x4000)
+        ]
+    );
+}
+
+#[test]
+fn no_undefined_and_unresolved_symbols_take_the_later_one() {
+    for parse in [gnu, lld] {
+        let args = parse(&["--unresolved-symbols=ignore-all", "--no-undefined", "a.o"]);
+        assert!(args.elf.linking.no_undefined);
+        assert_eq!(args.elf.linking.unresolved, Unresolved::IgnoreInSharedLibs);
+        let args = parse(&[
+            "--unresolved-symbols=ignore-in-object-files",
+            "-z",
+            "defs",
+            "a.o",
+        ]);
+        assert!(args.elf.linking.no_undefined);
+        assert_eq!(args.elf.linking.unresolved, Unresolved::ReportAll);
+        let args = parse(&["--no-undefined", "--unresolved-symbols=ignore-all", "a.o"]);
+        assert!(!args.elf.linking.no_undefined);
+        assert_eq!(args.elf.linking.unresolved, Unresolved::IgnoreAll);
+        let args = parse(&[
+            "-z",
+            "defs",
+            "--unresolved-symbols=ignore-in-shared-libs",
+            "a.o",
+        ]);
+        assert!(args.elf.linking.no_undefined);
+    }
+}
+
+#[test]
+fn lld_ignores_strip_options_in_a_relocatable_link() {
+    let args = lld(&["-r", "-s", "a.o"]);
+    assert!(!args.common.strip_all);
+    let args = lld(&["-r", "-S", "a.o"]);
+    assert!(!args.common.strip_debug);
+    assert!(gnu(&["-r", "-s", "a.o"]).common.strip_all);
+    assert!(lld(&["-s", "a.o"]).common.strip_all);
+}
+
+#[test]
+fn gnu_keeps_only_the_last_filter() {
+    let argv = ["-F", "a.so", "--filter=b.so", "-Fc.so", "a.o"];
+    assert_eq!(gnu(&argv).elf.dynamic.filter, ["c.so"]);
+    assert_eq!(lld(&argv).elf.dynamic.filter, ["a.so", "b.so", "c.so"]);
+}
+
+#[test]
+fn bare_build_id_is_fast_for_lld() {
+    assert_eq!(
+        lld(&["--build-id", "a.o"]).elf.layout.build_id,
+        Some(BuildId::Hash(8))
+    );
+    assert_eq!(
+        gnu(&["--build-id", "a.o"]).elf.layout.build_id,
+        Some(BuildId::Hash(20))
+    );
+}
+
+#[test]
+fn lld_r_names_an_rpath_even_for_an_existing_file() {
+    for argv in [&["-R", "Cargo.toml", "a.o"][..], &["-RCargo.toml", "a.o"]] {
+        let args = lld(argv);
+        assert_eq!(args.common.rpath, ["Cargo.toml"]);
+        assert!(args.elf.linking.just_symbols.is_empty());
+        let args = gnu(argv);
+        assert!(args.common.rpath.is_empty());
+        assert_eq!(args.elf.linking.just_symbols, ["Cargo.toml"]);
+    }
+}
+
+#[test]
+fn lld_defaults_to_no_undefined_version() {
+    assert!(lld(&["a.o"]).elf.dynamic.no_undefined_version);
+    assert!(
+        !lld(&["--undefined-version", "a.o"])
+            .elf
+            .dynamic
+            .no_undefined_version
+    );
+    assert!(!gnu(&["a.o"]).elf.dynamic.no_undefined_version);
+}
+
+#[test]
+fn gnu_y_appends_the_last_default_search_path_after_every_l() {
+    let args = gnu(&["-La", "-Y", "/old", "-Y", "P,/x:/y", "-Lb", "a.o"]);
+    let dirs: Vec<PathBuf> = ["a", "b", "/x", "/y"].map(PathBuf::from).into();
+    assert_eq!(args.common.lib_dirs, dirs);
+}
+
+#[test]
+fn gnu_takes_a_joined_auxiliary_name() {
+    assert_eq!(
+        gnu(&["-flibaux.so", "a.o"]).elf.dynamic.auxiliary,
+        ["libaux.so"]
+    );
+    assert!(parse_as("ld.lld", &["-flibaux.so", "a.o"]).is_err());
+}

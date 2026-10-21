@@ -373,6 +373,8 @@ pub struct Sections {
     sane_expr: bool,
     /// `-z common-page-size` for constants and data-segment expressions.
     common_page_size: u64,
+    /// GNU ld's `-z norelro`: the DATA_SEGMENT commands make no RELRO region.
+    pub norelro: bool,
     /// Whole-script section-name bloom filter.
     bloom: u64,
     index: SpecIndex,
@@ -469,6 +471,7 @@ impl Sections {
             discard_orphans: false,
             sane_expr: false,
             common_page_size: 0x1000,
+            norelro: false,
             bloom,
             index,
             constrained,

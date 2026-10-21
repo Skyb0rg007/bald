@@ -128,12 +128,33 @@ impl<'a> StartStop<'a> {
                 rooted[name as usize] = true;
             }
         }
-        for (targets, &exported) in self.targets.iter().zip(&rooted) {
+        self.root(&rooted, roots)
+    }
+
+    /// An executable exports the markers its shared libraries name (in
+    /// `dynamic_globals`), and GNU ld keeps an export's sections.
+    pub fn root_dynamic(
+        &self,
+        dynamic_globals: &[Option<GlobalId>],
+        roots: &mut Vec<InputSectionId>,
+    ) -> bool {
+        let mut rooted = vec![false; self.targets.len()];
+        for &global in dynamic_globals.iter().flatten() {
+            if let Some(name) = self.marker(global) {
+                rooted[name as usize] = true;
+            }
+        }
+        self.root(&rooted, roots)
+    }
+
+    /// Root the targets of each `rooted` name; whether that was all of them.
+    fn root(&self, rooted: &[bool], roots: &mut Vec<InputSectionId>) -> bool {
+        for (targets, &exported) in self.targets.iter().zip(rooted) {
             if exported {
                 roots.extend(targets);
             }
         }
-        rooted.into_iter().all(|exported| exported)
+        rooted.iter().all(|&exported| exported)
     }
 
     /// The index in `targets` of what a marker global selects.

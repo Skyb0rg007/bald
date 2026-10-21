@@ -492,6 +492,9 @@ pub struct DynamicArgs {
     pub rpath_link: Vec<String>,
     /// Emit DT_RPATH instead of DT_RUNPATH.
     pub legacy_rpath: bool,
+    /// `LD_RUN_PATH` as GNU ld read it at entry: the output's run path when
+    /// no `-rpath` is given (never set for ld.lld, which ignores it).
+    pub run_path: Option<String>,
     /// `--audit`/`--depaudit`: audit libraries for this object (DT_AUDIT)
     /// and for its dependencies (DT_DEPAUDIT).
     pub audit: Vec<String>,
