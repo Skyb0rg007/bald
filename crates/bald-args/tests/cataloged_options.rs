@@ -226,3 +226,14 @@ fn x19_4_lld_shared_and_pie_are_independent_options() {
         );
     }
 }
+
+#[test]
+fn x8_13_lld_explicit_export_survives_exclusion_in_both_orders() {
+    for options in [
+        ["--export-all-symbols", "--exclude-all-symbols"],
+        ["--exclude-all-symbols", "--export-all-symbols"],
+    ] {
+        let args = parse("ld.lld", &options);
+        assert!(args.pe.export_all_symbols && args.pe.exclude_all_symbols);
+    }
+}

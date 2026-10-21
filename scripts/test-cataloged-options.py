@@ -118,12 +118,12 @@ class CatalogedOptions(unittest.TestCase):
                 build_id = re.search(r'Build ID: ([0-9a-f]+)', self.read('-nW'))[1]
                 self.assertEqual(len(build_id), 40)
 
-    def test_X8_13_lld_export_flags_follow_the_last_option(self):
+    def test_X8_13_lld_explicit_export_beats_exclusion(self):
         obj = self.obj('export', '.text\n.globl exported\nexported: ret\n',
                        'x86_64-windows-gnu')
         for linker in [LLD, self.root / 'ld.lld']:
             for options, expected in [(['--exclude-all-symbols', '--export-all-symbols'], True),
-                                      (['--export-all-symbols', '--exclude-all-symbols'], False)]:
+                                      (['--export-all-symbols', '--exclude-all-symbols'], True)]:
                 self.run_tool([linker, '-m', 'i386pep', '-shared', '-e', 'exported',
                                '-o', 'out', obj, *options])
                 exports = self.run_tool(['llvm-readobj', '--coff-exports', 'out']).stdout

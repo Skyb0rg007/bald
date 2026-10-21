@@ -103,9 +103,7 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
             state.elf_layout.dynamic_linker = s[2..].to_string();
             state.elf_layout.dynamic_linker_given = true;
         }
-        // The format this link would write. bald takes the architecture
-        // from the objects, which are not open yet, so this is the
-        // default — the target it was built for — as ld's is.
+        // Before opening objects, report the native architecture's ELF format.
         "--print-output-format" => {
             return Ok(ParseAction::Print(PrintRequest::OutputFormat));
         }
