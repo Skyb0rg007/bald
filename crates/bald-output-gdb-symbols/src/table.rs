@@ -98,23 +98,17 @@ pub fn plan(symbols: &mut [(&[u8], CuVector)]) -> Result<Plan> {
     })
 }
 
-/// The slot count lld gives `count` symbols: a power of two at least 1024,
-/// filled to at most three quarters.
+/// The slot count lld gives `count` symbols: the power of two above
+/// `count * 4 / 3` (`NextPowerOf2`, strictly greater), and at least 1024.
 pub fn table_size(count: usize) -> Result<usize> {
-    let mut table_size = 1024usize;
-    let required_load = count
+    let load = count
         .checked_mul(4)
-        .context(".gdb_index symbol-table load factor overflows usize")?;
-    while table_size
-        .checked_mul(3)
-        .context(".gdb_index hash-table size overflows usize")?
-        < required_load
-    {
-        table_size = table_size
-            .checked_mul(2)
-            .context(".gdb_index hash-table size overflows usize")?;
-    }
-    Ok(table_size)
+        .context(".gdb_index symbol-table load factor overflows usize")?
+        / 3;
+    load.checked_add(1)
+        .and_then(usize::checked_next_power_of_two)
+        .map(|size| size.max(1024))
+        .context(".gdb_index hash-table size overflows usize")
 }
 
 fn place(hashes: &[u32], table_size: usize, mask: u32) -> Vec<u32> {
@@ -299,4 +293,19 @@ fn ranges<'a>(
         area = rest;
     }
     parts
+}
+
+#[cfg(test)]
+mod table_size_tests {
+    use super::table_size;
+
+    #[test]
+    fn sizes_match_lld_at_exact_three_quarter_loads() {
+        // ld.lld 18 writes 1024 slots for 767 symbols and 2048 for 768.
+        assert_eq!(table_size(0).unwrap(), 1024);
+        assert_eq!(table_size(767).unwrap(), 1024);
+        assert_eq!(table_size(768).unwrap(), 2048);
+        assert_eq!(table_size(1535).unwrap(), 2048);
+        assert_eq!(table_size(1536).unwrap(), 4096);
+    }
 }

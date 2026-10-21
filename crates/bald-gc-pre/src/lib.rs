@@ -32,7 +32,8 @@ fn collectable_sections<'link>(
             continue;
         }
         let name = obj.section_name(shdr);
-        if name != b".eh_frame" && !name.starts_with(b".eh_frame.") {
+        // As the uncached walk: neither unwind table is ever swept.
+        if name != b".eh_frame" && !name.starts_with(b".eh_frame.") && name != b".sframe" {
             out[si / 64] |= 1u64 << (si % 64);
         }
     }

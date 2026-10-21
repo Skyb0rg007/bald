@@ -16,6 +16,14 @@ pub fn ensure(
     if !initialized || needed <= u64::from(header.raw_size) {
         return Ok(None);
     }
+    // Below a page the loader maps the file directly: a section's raw
+    // offset must stay its RVA, so its storage cannot move to the file end.
+    if headers.section_alignment < 0x1000 {
+        return Err(Decline::new(
+            Kind::Capacity,
+            "ordered TLS cannot move file storage in a directly mapped image",
+        ));
+    }
     let mapped = u64::from(header.virtual_size.max(header.raw_size).max(1))
         .next_multiple_of(u64::from(headers.section_alignment.max(1)));
     let next = headers

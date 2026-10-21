@@ -105,3 +105,37 @@ fn an_elf_reproduction_writes_its_output_beside_the_response_file() {
     assert_eq!(separate, ["--chroot", ".", "-o", "out"]);
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+/// GNU `-R FILE` reads FILE's symbols (--just-symbols): the replay finds
+/// its copy, while `-R DIR` stays an rpath.
+#[test]
+fn just_symbols_files_named_by_dash_r_point_at_their_copies() {
+    let dir = std::env::temp_dir().join(format!("bald-repro-just-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("syms.o"), b"").unwrap();
+    let root = std::fs::canonicalize(&dir).unwrap();
+    let stored = format!(
+        "{}/syms.o",
+        root.display().to_string().trim_start_matches('/')
+    );
+    let elf = response_for(
+        &dir,
+        &["syms.o"],
+        &["-R", "syms.o", "-Rsyms.o", "-R", "/run/lib"],
+        true,
+    );
+    assert_eq!(
+        elf,
+        [
+            "--chroot",
+            ".",
+            "-R",
+            stored.as_str(),
+            &format!("-R{stored}"),
+            "-R",
+            "/run/lib"
+        ]
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
+}

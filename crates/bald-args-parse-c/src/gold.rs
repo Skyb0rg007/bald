@@ -104,9 +104,6 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         "--strip-debug-non-line" => {
             bail!("{arg} is not implemented: it rewrites .debug_info down to the line tables")
         }
-        // 32-bit ARM: bald applies neither erratum fix, and its PLT entries
-        // are the short form unless `--long-plt` asks.
-        "--no-long-plt" => {}
         // 32-bit PowerPC: bald's PLT is the secure one, in executable
         // `.plt` stubs and a data `.got.plt` the loader rebases, as mold's.
         "--secure-plt" => {}
