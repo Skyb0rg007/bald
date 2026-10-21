@@ -38,6 +38,23 @@ struct Row {
     owners: Owners,
 }
 
+/// Source symbol order commonly follows placement order. A cursor only predicts
+/// the next row: equality is still required, and arbitrary order uses the exact
+/// sorted-directory lookup. Repeated aliases can reuse the preceding row.
+fn row_index(rows: &[Row], offset: u64, next: &mut usize) -> Option<usize> {
+    if rows.get(*next).is_some_and(|row| row.offset == offset) {
+        let index = *next;
+        *next += 1;
+        return Some(index);
+    }
+    if *next != 0 && rows[*next - 1].offset == offset {
+        return Some(*next - 1);
+    }
+    let index = rows.binary_search_by_key(&offset, |row| row.offset).ok()?;
+    *next = index + 1;
+    Some(index)
+}
+
 #[inline(never)]
 pub(super) fn stage(
     out: &[u8],
@@ -99,10 +116,9 @@ pub(super) fn stage(
         let owner = (source.heads.len() > 8)
             .then(|| source.record.and_then(|r| u32::try_from(r.index()).ok()))
             .flatten();
+        let mut next = 0;
         for head in &mut source.heads {
-            let index = rows
-                .binary_search_by_key(&head.offset, |row| row.offset)
-                .unwrap();
+            let index = row_index(&rows, head.offset, &mut next).unwrap();
             let row = &mut rows[index];
             head.baseline = row.target;
             if let Some(owner) = owner {
