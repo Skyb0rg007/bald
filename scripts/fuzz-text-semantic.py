@@ -4,12 +4,16 @@
 Unlike fuzz-text.py, which mutates arbitrary bytes and looks for crashes, this
 fuzzer generates valid scripts and uses GNU ld plus execution as its oracle.
 
+Each case picks an architecture (x86-64, or AArch64, RISC-V, LoongArch and
+POWER under QEMU) and a mode: Bald as `ld` against GNU ld, or as `ld.lld`
+against LLD, whose version-script precedence is its own.
+
 Usage: uv run --script scripts/fuzz-text-semantic.py [seconds] [random-seed] [--bald PATH]
+           [--arch x86_64,aarch64,...] [--mode gnu,lld]
 """
 
 
 import os
-from pathlib import Path
 import random
 import re
 import shutil
@@ -17,9 +21,26 @@ import subprocess
 import sys
 import tempfile
 import time
+from pathlib import Path
 
-from fuzz_support import make_argument_parser, make_success_checker, make_case_runner, semantic_tools_available, write_text as write
-
+from fuzz_support import (
+    make_argument_parser,
+    make_case_runner,
+    make_success_checker,
+)
+from fuzz_support import (
+    write_text as write,
+)
+from fuzz_targets import (
+    FREESTANDING,
+    RUNTIME_C,
+    TARGETS,
+    Target,
+    add_target_arguments,
+    asm_return,
+    direct,
+    reference_linker,
+)
 
 ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_BALD = ROOT / "target" / "release" / "bald"
@@ -30,6 +51,20 @@ SYMBOLS = {
     "helper_one": 11,
     "helper_two": 13,
     "private_hidden": 17,
+}
+
+
+# The case's target and mode: every tool, link and run below uses them.
+TARGET: Target = TARGETS["x86_64"]
+MODE = "gnu"
+
+# What the scripts name each target as, and where its loader lives.
+FORMATS = {
+    "x86_64": ("elf64-x86-64", "i386:x86-64", "/lib64/ld-linux-x86-64.so.2"),
+    "aarch64": ("elf64-littleaarch64", "aarch64", "/lib/ld-linux-aarch64.so.1"),
+    "riscv64": ("elf64-littleriscv", "riscv", "/lib/ld-linux-riscv64-lp64d.so.1"),
+    "loongarch64": ("elf64-loongarch", "loongarch", "/lib64/ld-linux-loongarch-lp64d.so.1"),
+    "ppc64le": ("elf64-powerpcle", "powerpc:common64", "/lib64/ld64.so.2"),
 }
 
 
@@ -49,6 +84,7 @@ def run(cmd, *, cwd, timeout=10, env=None, timeout_error=Finding):
             env=env,
             capture_output=True,
             timeout=timeout,
+            check=False,
         )
     except subprocess.TimeoutExpired as exc:
         raise timeout_error(f"hang: {' '.join(str(x) for x in cmd)}") from exc
@@ -57,31 +93,27 @@ def run(cmd, *, cwd, timeout=10, env=None, timeout_error=Finding):
 require_success = make_success_checker(Finding, HarnessError)
 
 
-def build_fixtures(work):
-    fixtures = work / "fixtures"
+def build_fixtures(work, target):
+    fixtures = work / f"fixtures-{target.name}"
     fixtures.mkdir()
 
-    functions = []
-    for name, value in SYMBOLS.items():
-        functions.extend(
-            [
-                f".globl {name}",
-                f".type {name}, @function",
-                f"{name}:",
-                f"  mov ${value}, %eax",
-                "  ret",
-                f".size {name}, .-{name}",
-            ]
+    def function(name, value):
+        # Aligned as a compiler would: POWER's assembler leaves .text at
+        # byte alignment otherwise, and LLD places it so.
+        return (f".p2align 2\n.globl {name}\n.type {name}, @function\n{name}:\n"
+                f"{asm_return(target, value)}.size {name}, .-{name}\n")
+
+    def assemble(stem, source, *extra):
+        write(fixtures / f"{stem}.s", ".text\n" + source
+              + '.section .note.GNU-stack,"",@progbits\n')
+        require_success(
+            run([target.cc, *extra, "-c", "-o", f"{stem}.o", f"{stem}.s"], cwd=fixtures,
+                timeout_error=HarnessError),
+            f"building fixture {stem}",
         )
-    write(fixtures / "exports.s", ".text\n" + "\n".join(functions) + '\n.section .note.GNU-stack,"",@progbits\n')
-    require_success(
-        run(
-            ["cc", "-c", "-fPIC", "-o", "exports.o", "exports.s"],
-            cwd=fixtures,
-            timeout_error=HarnessError,
-        ),
-        "building version-script fixture",
-    )
+
+    assemble("exports", "".join(function(name, value) for name, value in SYMBOLS.items()),
+             "-fPIC")
 
     write(
         fixtures / "loader.c",
@@ -110,69 +142,27 @@ int main(int argc, char **argv) {
     )
     require_success(
         run(
-            ["cc", "-O2", "-o", "loader", "loader.c", "-ldl"],
+            [target.cc, "-O2", "-o", "loader", "loader.c", "-ldl"],
             cwd=fixtures,
             timeout_error=HarnessError,
         ),
         "building DSO loader",
     )
 
-    write(
-        fixtures / "main.s",
-        """.globl _start
-.type _start, @function
-_start:
-  call provider_one
-  mov %eax, %edi
-  call provider_two
-  add %eax, %edi
-  mov $60, %eax
-  syscall
-.size _start, .-_start
-""",
+    # The program reports provider_one() + provider_two(): 42.
+    write(fixtures / "main.c", RUNTIME_C + "unsigned provider_one(void), provider_two(void);\n"
+          "u64 compute(void) { return provider_one() + provider_two(); }\n")
+    require_success(
+        run([target.cc, "-O1", *FREESTANDING, "-fno-pic", "-c", "-o", "main.o", "main.c"],
+            cwd=fixtures, timeout_error=HarnessError),
+        "building linker-script fixture main",
     )
-    write(
-        fixtures / "one.s",
-        """.globl provider_one
-.type provider_one, @function
-provider_one:
-  mov $19, %eax
-  ret
-.size provider_one, .-provider_one
-""",
-    )
-    write(
-        fixtures / "two.s",
-        """.globl provider_two
-.type provider_two, @function
-provider_two:
-  mov $23, %eax
-  ret
-.size provider_two, .-provider_two
-""",
-    )
-    write(
-        fixtures / "optional.s",
-        """.globl optional_fn
-.type optional_fn, @function
-optional_fn:
-  mov $71, %eax
-  ret
-.size optional_fn, .-optional_fn
-""",
-    )
-    for stem in ("main", "one", "two", "optional"):
-        require_success(
-            run(
-                ["cc", "-c", "-o", f"{stem}.o", f"{stem}.s"],
-                cwd=fixtures,
-                timeout_error=HarnessError,
-            ),
-            f"building linker-script fixture {stem}",
-        )
+    assemble("one", function("provider_one", 19))
+    assemble("two", function("provider_two", 23))
+    assemble("optional", function("optional_fn", 71))
     require_success(
         run(
-            ["ar", "rcs", "libproviders.a", "one.o", "two.o"],
+            [target.ar, "rcs", "libproviders.a", "one.o", "two.o"],
             cwd=fixtures,
             timeout_error=HarnessError,
         ),
@@ -180,7 +170,7 @@ optional_fn:
     )
     require_success(
         run(
-            ["ar", "rcs", "libone.a", "one.o"],
+            [target.ar, "rcs", "libone.a", "one.o"],
             cwd=fixtures,
             timeout_error=HarnessError,
         ),
@@ -189,7 +179,8 @@ optional_fn:
     for output, obj in (("libused.so", "two.o"), ("liboptional.so", "optional.o")):
         require_success(
             run(
-                ["ld", "-shared", "-soname", output, "--build-id=none", "-o", output, obj],
+                [target.gnu_ld, "-shared", "-soname", output, "--build-id=none", "-o", output,
+                 obj],
                 cwd=fixtures,
                 timeout_error=HarnessError,
             ),
@@ -325,7 +316,7 @@ def version_script(rng):
 
 def dynamic_symbols(path, cwd, *, candidate=False):
     result = run(
-        ["nm", "-D", "--defined-only", "--format=posix", path],
+        [TARGET.tool("nm"), "-D", "--defined-only", "--format=posix", path],
         cwd=cwd,
         timeout_error=Finding if candidate else HarnessError,
     )
@@ -346,7 +337,7 @@ def version_names(path, expected_names, cwd, *, candidate=False):
     if not expected_names:
         return set()
     result = run(
-        ["readelf", "--version-info", "--wide", path],
+        [TARGET.tool("readelf"), "--version-info", "--wide", path],
         cwd=cwd,
         timeout_error=Finding if candidate else HarnessError,
     )
@@ -358,7 +349,7 @@ def version_names(path, expected_names, cwd, *, candidate=False):
 
 def needed_libraries(path, cwd, *, candidate=False):
     result = run(
-        ["readelf", "--dynamic", "--wide", path],
+        [TARGET.tool("readelf"), "--dynamic", "--wide", path],
         cwd=cwd,
         timeout_error=Finding if candidate else HarnessError,
     )
@@ -372,14 +363,15 @@ def fuzz_version(case, fixtures, bald, rng):
     write(case / "versions.map", script)
     common = ["-shared", "-soname", "libcase.so", "--build-id=none"]
     reference = run(
-        ["ld", *common, "-o", "gnu.so", fixtures / "exports.o", "--version-script=versions.map"],
+        [direct(case, MODE, reference_linker(TARGET, MODE), "reference"), *common,
+         "-o", "gnu.so", fixtures / "exports.o", "--version-script=versions.map"],
         cwd=case,
         timeout_error=HarnessError,
     )
-    require_success(reference, "GNU version-script link")
+    require_success(reference, f"{MODE} version-script link")
     env = dict(os.environ, BALD_CACHE="0")
     candidate = run(
-        [bald, "--no-fork", *common, "-o", "bald.so", fixtures / "exports.o", "--version-script=versions.map"],
+        [direct(case, MODE, str(bald), "bald"), "--no-fork", *common, "-o", "bald.so", fixtures / "exports.o", "--version-script=versions.map"],
         cwd=case,
         env=env,
     )
@@ -391,17 +383,19 @@ def fuzz_version(case, fixtures, bald, rng):
         raise Finding(f"dynamic-symbol mismatch:\nGNU {gnu_symbols}\nbald {bald_symbols}")
     gnu_versions = version_names("gnu.so", expected_versions, case)
     bald_versions = version_names("bald.so", expected_versions, case, candidate=True)
-    if gnu_versions != expected_versions:
+    if MODE == "gnu" and gnu_versions != expected_versions:
         raise HarnessError(f"GNU omitted generated versions: {expected_versions - gnu_versions}")
     if bald_versions != gnu_versions:
         raise Finding(f"version-definition mismatch: GNU {gnu_versions}, bald {bald_versions}")
 
     gnu_run = run(
-        [fixtures / "loader", case / "gnu.so"], cwd=case, timeout_error=HarnessError
+        [*TARGET.run, fixtures / "loader", case / "gnu.so"], cwd=case,
+        timeout_error=HarnessError,
     )
-    bald_run = run([fixtures / "loader", case / "bald.so"], cwd=case)
-    if gnu_run.returncode == 127:
-        raise HarnessError("GNU DSO failed to load: " + gnu_run.stderr.decode("utf-8", "replace"))
+    bald_run = run([*TARGET.run, fixtures / "loader", case / "bald.so"], cwd=case)
+    if gnu_run.returncode == 127 or gnu_run.returncode < 0:
+        raise HarnessError(f"{MODE} DSO failed to load ({gnu_run.returncode}): "
+                           + gnu_run.stderr.decode("utf-8", "replace"))
     if gnu_run.returncode >= 100:
         raise HarnessError(f"GNU DSO function oracle failed with {gnu_run.returncode}")
     if bald_run.returncode != gnu_run.returncode:
@@ -423,13 +417,14 @@ def write_linker_scripts(case, rng):
     if shape == 0:
         leaf = "INPUT(main.o)\nGROUP(libproviders.a)\n"
     elif shape == 1:
-        leaf = "OUTPUT_FORMAT(elf64-x86-64)\nINPUT(main.o libproviders.a)\n"
+        leaf = f"OUTPUT_FORMAT({FORMATS[TARGET.name][0]})\nINPUT(main.o libproviders.a)\n"
     elif shape == 2:
         # TARGET changes how following input files are interpreted and Bald
         # deliberately rejects it. OUTPUT_ARCH exercises the supported target
         # constraint without turning an acknowledged feature gap into a fuzz
         # finding.
-        leaf = "OUTPUT_ARCH(i386:x86-64)\nGROUP(main.o AS_NEEDED(libproviders.a))\n"
+        leaf = (f"OUTPUT_ARCH({FORMATS[TARGET.name][1]})\n"
+                "GROUP(main.o AS_NEEDED(libproviders.a))\n")
     elif shape == 3:
         leaf = "INPUT(main.o)\nGROUP(-lproviders)\n"
     elif shape == 4:
@@ -455,7 +450,7 @@ def write_linker_scripts(case, rng):
         copies = (("main.o", "main object.o"), ("libproviders.a", "lib providers.a"))
     else:
         leaf = (
-            'OUTPUT_FORMAT("elf64-x86-64")\n'
+            f'OUTPUT_FORMAT("{FORMATS[TARGET.name][0]}")\n'
             'INPUT("main object.o") GROUP("lib providers.a")\n'
         )
         copies = (("main.o", "main object.o"), ("libproviders.a", "lib providers.a"))
@@ -489,21 +484,18 @@ def fuzz_linker_script(case, fixtures, bald, rng):
         "-L.", "-Lparts", "top.ld",
     ]
     if dynamic:
-        interpreter = next(
-            (p for p in (Path("/lib64/ld-linux-x86-64.so.2"), Path("/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2")) if p.exists()),
-            None,
-        )
-        if interpreter is None:
-            raise HarnessError("no x86-64 ELF interpreter found")
         common[0:0] = [
-            "--dynamic-linker", str(interpreter), "-rpath", str(script_dir), "-z", "now",
+            "--dynamic-linker", FORMATS[TARGET.name][2], "-rpath", str(script_dir),
+            "-z", "now",
         ]
-    reference = run(["ld", *common], cwd=case, timeout_error=HarnessError)
-    require_success(reference, "GNU input-script link")
+    reference = run([direct(case, MODE, reference_linker(TARGET, MODE), "reference"), *common],
+                    cwd=case, timeout_error=HarnessError)
+    require_success(reference, f"{MODE} input-script link")
     os.replace(case / "program", case / "gnu-program")
 
     env = dict(os.environ, BALD_CACHE="0")
-    candidate = run([bald, "--no-fork", *common], cwd=case, env=env)
+    candidate = run([direct(case, MODE, str(bald), "bald"), "--no-fork", *common], cwd=case,
+                    env=env)
     require_success(candidate, "bald input-script link", candidate=True)
     os.replace(case / "program", case / "bald-program")
 
@@ -511,20 +503,21 @@ def fuzz_linker_script(case, fixtures, bald, rng):
         relevant = {"libused.so", "liboptional.so"}
         gnu_needed = needed_libraries("gnu-program", case) & relevant
         bald_needed = needed_libraries("bald-program", case, candidate=True) & relevant
-        if gnu_needed != expected_needed:
+        if MODE == "gnu" and gnu_needed != expected_needed:
             raise HarnessError(
                 f"GNU DT_NEEDED set {gnu_needed}, expected {expected_needed}"
             )
         if bald_needed != gnu_needed:
             raise Finding(f"DT_NEEDED mismatch: GNU {gnu_needed}, bald {bald_needed}")
 
-    gnu_run = run([case / "gnu-program"], cwd=case, timeout_error=HarnessError)
-    if gnu_run.returncode != 42:
-        raise HarnessError(f"GNU input-script program returned {gnu_run.returncode}, expected 42")
-    bald_run = run([case / "bald-program"], cwd=case)
-    if bald_run.returncode != gnu_run.returncode:
+    gnu_run = run([*TARGET.run, case / "gnu-program"], cwd=case, timeout_error=HarnessError)
+    if gnu_run.returncode != 42 or gnu_run.stdout != (42).to_bytes(8, "little"):
+        raise HarnessError(f"{MODE} input-script program returned {gnu_run.returncode}")
+    bald_run = run([*TARGET.run, case / "bald-program"], cwd=case)
+    if (bald_run.returncode, bald_run.stdout) != (gnu_run.returncode, gnu_run.stdout):
         raise Finding(
-            f"input-script execution mismatch: GNU={gnu_run.returncode}, bald={bald_run.returncode}"
+            f"input-script execution mismatch: {MODE}={gnu_run.returncode}, "
+            f"bald={bald_run.returncode} {bald_run.stdout.hex()}"
         )
 
 
@@ -534,9 +527,15 @@ parse_args = make_argument_parser(DEFAULT_BALD, __doc__)
 run_case = make_case_runner(Finding, HarnessError)
 
 def main():
-    budget, seed, bald = parse_args(sys.argv)
-    if not semantic_tools_available("semantic text", bald, ("cc", "ar", "ld", "nm", "readelf")):
+    global TARGET, MODE  # one case at a time
+    targets, modes, argv = add_target_arguments(sys.argv[1:])
+    budget, seed, bald = parse_args([sys.argv[0], *argv])
+    targets = [t for t in targets if shutil.which(t.tool("nm"))]
+    if not targets:
+        print("skipping semantic text fuzzing: no toolchain")
         return 0
+    if not bald.exists():
+        raise SystemExit(f"build the release binary first ({bald} missing)")
 
     rng = random.Random(seed)
     work = Path(tempfile.mkdtemp(prefix="bald-text-semantic-"))
@@ -545,17 +544,22 @@ def main():
     counts = {"version": 0, "input": 0}
     started = time.monotonic()
     cases = 0
+    fixtures = {}
     try:
-        fixtures = build_fixtures(work)
         while cases == 0 or time.monotonic() - started < budget:
             case_seed = rng.getrandbits(64)
             case_rng = random.Random(case_seed)
+            TARGET, MODE = case_rng.choice(targets), case_rng.choice(modes)
+            if TARGET.name not in fixtures:
+                fixtures[TARGET.name] = build_fixtures(work, TARGET)
             kind = "version" if cases % 2 == 0 else "input"
             case = work / f"case-{cases:06d}"
             case.mkdir()
             fuzz = fuzz_version if kind == "version" else fuzz_linker_script
             status = run_case(case, failures, case_seed, cases,
-                              lambda: fuzz(case, fixtures, bald, case_rng), kind=kind)
+                              lambda fuzz=fuzz, case=case, rng=case_rng, name=TARGET.name:
+                              fuzz(case, fixtures[name], bald, rng),
+                              kind=f"{kind}-{TARGET.name}-{MODE}")
             if status:
                 return status
             counts[kind] += 1

@@ -296,8 +296,13 @@ def run_target_cases(label, prefix, budget, seed, bald, argv, action, finding, h
         for key in (target.name, mode):
             tally[key] = tally.get(key, 0) + 1
         manifest = case / "manifest.json"
-        if manifest.exists() and json.loads(manifest.read_text()).get("gc_sections"):
-            tally["gc-sections"] = tally.get("gc-sections", 0) + 1
+        if manifest.exists():
+            record = json.loads(manifest.read_text())
+            if record.get("gc_sections"):
+                tally["gc-sections"] = tally.get("gc-sections", 0) + 1
+            for state, reached in record.get("coverage", {}).items():
+                if reached and not state.startswith(("arch_", "mode_")):
+                    tally[state] = tally.get(state, 0) + 1
 
     status, cases = run_cases(prefix, budget, seed, fuzz_one, finding, harness)
     if status:
