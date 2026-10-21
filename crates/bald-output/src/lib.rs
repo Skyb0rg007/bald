@@ -28,7 +28,7 @@ use bald_output_prepare::{
     MapRequest, MappedOutput, OpenPlan, OpenPlanRequest, Population, map_output, open_and_plan,
     retained_merge_output_bytes, section_file_bytes,
 };
-use bald_output_prepopulate::preparation::LayoutPrepopulate;
+use bald_output_prepopulate::LayoutPrepopulate;
 use bald_output_unmap::digest_mapped_prefix;
 use bald_resolve_types::Resolution;
 use rayon::prelude::*;

@@ -14,7 +14,7 @@ use bald_input_types::{LazySym, LoadedFile, ObjectFile, RawInput};
 use bald_link_lto::ExcludedLtoSymbols;
 use bald_lto::LtoPlugin;
 use bald_output_io::OutputTransaction;
-use bald_output_prepopulate::preparation::LayoutPrepopulate;
+use bald_output_prepopulate::LayoutPrepopulate;
 use bald_resolve_extract as resolve;
 use bald_resolve_extract_types::{ExtractionInput, WhyExtract};
 use bald_timing::Timer;
