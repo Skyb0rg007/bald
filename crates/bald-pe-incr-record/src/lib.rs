@@ -80,11 +80,10 @@ fn record_inner(inputs: &Inputs<'_, '_>) -> State<'static> {
     // alias resolution can publish that source under another spelling.
     let direct = p.weak_aliases.is_empty() && p.directive_aliases.is_empty();
     let observed = std::sync::Mutex::new(Vec::new());
-    let (mut names, mut owners): (Vec<Named>, Vec<Option<u32>>) = inputs
-        .definitions
-        .par_iter()
-        .map_with(
-            bald_pe_incr_root_record::observations::Batch::new(&observed),
+    let (mut names, mut owners): (Vec<Named>, Vec<Option<u32>>) =
+        bald_pe_incr_root_record::observations::collect(
+            inputs.definitions,
+            &observed,
             |batch, (name, def)| {
                 batch.observe(inputs.objects, direct, name, *def);
                 let out = u32::try_from(def.out.index()).unwrap_or(u32::MAX);
@@ -106,8 +105,7 @@ fn record_inner(inputs: &Inputs<'_, '_>) -> State<'static> {
                     }),
                 )
             },
-        )
-        .unzip();
+        );
     names.extend(
         inputs
             .absolutes

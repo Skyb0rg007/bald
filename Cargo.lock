@@ -8811,6 +8811,7 @@ dependencies = [
  "bald-pe-names",
  "bald-pe-write-plan",
  "bald-pe-write-prepare",
+ "bald-rayon",
  "rustc-hash",
 ]
 
