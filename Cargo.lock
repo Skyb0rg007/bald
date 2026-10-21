@@ -45,30 +45,29 @@ dependencies = [
  "bald-bumpalloc",
  "bald-coff",
  "bald-debug-compress",
- "bald-elf",
+ "bald-elf-lib",
  "bald-elf-types",
  "bald-elf64-view",
  "bald-error",
+ "bald-lib",
  "bald-link-api",
- "bald-link-isolate",
  "bald-llvm-lto",
  "bald-llvm-lto-bridge",
  "bald-llvm-lto-types",
- "bald-lto-build",
- "bald-macho",
+ "bald-lto-build-lib",
  "bald-macho-incr-state",
+ "bald-macho-lib",
  "bald-native-dispatch",
  "bald-native-process",
- "bald-native-types",
  "bald-output-digest",
  "bald-output-patch",
  "bald-pdb-msf",
- "bald-pe",
  "bald-pe-driver-lto",
  "bald-pe-incr-model",
  "bald-pe-incr-provider-facts",
  "bald-pe-incr-pseudo-state",
  "bald-pe-incr-state",
+ "bald-pe-lib",
  "bald-test-support-base",
  "bald-test-support-dynamic",
  "bald-test-support-elf",
@@ -79,9 +78,9 @@ dependencies = [
  "bald-test-support-pe",
  "bald-test-support-relink",
  "bald-test-support-relink-program",
- "bald-wasm",
  "bald-wasm-binary",
  "bald-wasm-frontend",
+ "bald-wasm-lib",
  "libc",
  "memmap2",
  "mold-mimalloc-sys",
@@ -928,11 +927,8 @@ version = "1.0.0"
 dependencies = [
  "bald-bumpalloc",
  "bald-elf-frontend",
- "bald-error",
- "bald-link-api",
- "bald-link-isolate",
+ "bald-elf-lib",
  "bald-native-process",
- "bald-native-types",
 ]
 
 [[package]]
@@ -1517,6 +1513,17 @@ name = "bald-elf-incr-route"
 version = "1.0.0"
 dependencies = [
  "bald-elf-types",
+]
+
+[[package]]
+name = "bald-elf-lib"
+version = "1.0.0"
+dependencies = [
+ "bald-elf-frontend",
+ "bald-error",
+ "bald-link-api",
+ "bald-link-isolate",
+ "bald-native-types",
 ]
 
 [[package]]
@@ -4060,6 +4067,7 @@ dependencies = [
 name = "bald-layout-script-order"
 version = "1.0.0"
 dependencies = [
+ "anyhow",
  "bald-elf-abi",
  "bald-elf-types",
  "bald-layout-merge-types",
@@ -4365,6 +4373,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-lib"
+version = "1.0.0"
+dependencies = [
+ "bald-error",
+ "bald-link-api",
+ "bald-link-isolate",
+ "bald-native-dispatch",
+ "bald-native-types",
+ "bald-wasm-lib",
+]
+
+[[package]]
 name = "bald-link-api"
 version = "1.0.0"
 
@@ -4459,7 +4479,7 @@ dependencies = [
  "bald-llvm-lto-bridge",
  "bald-llvm-lto-core",
  "bald-llvm-lto-types",
- "bald-lto-build",
+ "bald-lto-build-lib",
  "bald-lto-built",
  "bald-lto-request",
  "bald-sha256",
@@ -4581,6 +4601,15 @@ name = "bald-lto-build"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-lto-build-lib",
+ "tempfile",
+]
+
+[[package]]
+name = "bald-lto-build-lib"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
  "bald-dynamic-library",
  "shlex",
  "tempfile",
@@ -4593,7 +4622,7 @@ version = "1.0.0"
 dependencies = [
  "anyhow",
  "bald-dynamic-library",
- "bald-lto-build",
+ "bald-lto-build-lib",
  "bald-sha256",
  "libc",
  "tempfile",
@@ -4636,12 +4665,9 @@ name = "bald-macho"
 version = "1.0.0"
 dependencies = [
  "bald-bumpalloc",
- "bald-error",
- "bald-link-api",
- "bald-link-isolate",
  "bald-macho-frontend",
+ "bald-macho-lib",
  "bald-native-process",
- "bald-native-types",
  "bald-test-support-macho",
 ]
 
@@ -5549,6 +5575,17 @@ dependencies = [
  "bald-relink-reuse",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "bald-macho-lib"
+version = "1.0.0"
+dependencies = [
+ "bald-error",
+ "bald-link-api",
+ "bald-link-isolate",
+ "bald-macho-frontend",
+ "bald-native-types",
 ]
 
 [[package]]
@@ -7748,12 +7785,9 @@ name = "bald-pe"
 version = "1.0.0"
 dependencies = [
  "bald-bumpalloc",
- "bald-error",
- "bald-link-api",
- "bald-link-isolate",
  "bald-native-process",
- "bald-native-types",
  "bald-pe-frontend",
+ "bald-pe-lib",
  "bald-test-support-lld",
  "tempfile",
 ]
@@ -9317,6 +9351,17 @@ dependencies = [
  "bald-pe-incremental-debug",
  "bald-pe-write-plan",
  "twox-hash",
+]
+
+[[package]]
+name = "bald-pe-lib"
+version = "1.0.0"
+dependencies = [
+ "bald-error",
+ "bald-link-api",
+ "bald-link-isolate",
+ "bald-native-types",
+ "bald-pe-frontend",
 ]
 
 [[package]]
@@ -11249,14 +11294,11 @@ version = "1.0.0"
 dependencies = [
  "anyhow",
  "bald-bumpalloc",
- "bald-error",
- "bald-execution",
- "bald-link-api",
- "bald-link-isolate",
  "bald-loader-host",
- "bald-lto-build",
+ "bald-lto-build-lib",
  "bald-response",
  "bald-wasm-frontend",
+ "bald-wasm-lib",
  "mold-mimalloc-sys",
 ]
 
@@ -11986,6 +12028,17 @@ dependencies = [
  "bald-test-support-wasm-instructions",
  "bald-wasm-binary",
  "bald-wasm-value-types",
+]
+
+[[package]]
+name = "bald-wasm-lib"
+version = "1.0.0"
+dependencies = [
+ "bald-error",
+ "bald-execution",
+ "bald-link-api",
+ "bald-link-isolate",
+ "bald-wasm-frontend",
 ]
 
 [[package]]

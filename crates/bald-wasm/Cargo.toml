@@ -2,7 +2,7 @@
 name = "bald-wasm"
 license.workspace = true
 license-file.workspace = true
-description = "An embeddable WebAssembly linker."
+description = "A standalone WebAssembly linker."
 version = "1.0.0"
 edition.workspace = true
 rust-version.workspace = true
@@ -11,35 +11,26 @@ default-run = "bald-wasm"
 [[bin]]
 name = "bald-wasm"
 path = "src/main.rs"
-required-features = ["cli"]
 
 [[bin]]
 name = "bald-wasm-lto"
 path = "src/lto_main.rs"
-required-features = ["cli"]
-
-[features]
-default = ["cli"]
-cli = ["dep:bald-bumpalloc", "dep:bald-response", "dep:bald-loader-host", "dep:mold-mimalloc-sys"]
 
 [dependencies]
-bald-link-isolate = { path = "../bald-link-isolate" }
+bald-wasm-lib = { path = "../bald-wasm-lib" }
 bald-wasm-frontend = { path = "../bald-wasm-frontend" }
-bald-error = { path = "../bald-error" }
-bald-link-api = { path = "../bald-link-api" }
-bald-execution = { path = "../bald-execution" }
-bald-bumpalloc = { path = "../bald-bumpalloc", optional = true }
+bald-bumpalloc = { path = "../bald-bumpalloc" }
 anyhow.workspace = true
-bald-response = { path = "../bald-response", optional = true }
+bald-response = { path = "../bald-response" }
 
 [target.'cfg(target_os = "linux")'.dependencies]
-bald-loader-host = { path = "../bald-loader-host", optional = true }
+bald-loader-host = { path = "../bald-loader-host" }
 
 [target.'cfg(all(target_os = "linux", target_env = "gnu"))'.dependencies]
-mold-mimalloc-sys = { optional = true, version = "=0.1.49", features = ["override", "v2", "extended"] }
+mold-mimalloc-sys = { version = "=0.1.49", features = ["override", "v2", "extended"] }
 
 [lints]
 workspace = true
 
 [build-dependencies]
-bald-lto-build = { path = "../bald-lto-build" }
+bald-lto-build-lib = { path = "../bald-lto-build-lib" }

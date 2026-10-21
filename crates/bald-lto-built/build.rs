@@ -5,8 +5,8 @@
 //! C++ compiler still builds Bald, with a warning and no embedded helper;
 //! naming one with `LLVM_CONFIG` (or a compiler with `CXX`) requires it.
 use anyhow::{Context, Result};
-use bald_lto_build::options::Options;
-use bald_lto_build::{build, sdk, verify};
+use bald_lto_build_lib::options::Options;
+use bald_lto_build_lib::{build, sdk, verify};
 use std::path::{Path, PathBuf};
 
 /// What to do without a helper, for every fallback's warning.

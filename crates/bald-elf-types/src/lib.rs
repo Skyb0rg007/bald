@@ -505,6 +505,7 @@ pub const DT_AUXILIARY: i64 = 0x7fff_fffd;
 pub const DT_AUDIT: i64 = 0x6fff_fefc;
 pub const DT_DEPAUDIT: i64 = 0x6fff_fefb;
 pub const DT_RPATH: i64 = 15;
+pub const DT_SYMBOLIC: i64 = 16;
 pub const DT_INIT_ARRAY: i64 = 25;
 pub const DT_FINI_ARRAY: i64 = 26;
 pub const DT_INIT_ARRAYSZ: i64 = 27;

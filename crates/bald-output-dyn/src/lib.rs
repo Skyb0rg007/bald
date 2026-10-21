@@ -214,6 +214,7 @@ pub fn write_dynamic<'link>(
                 dynamic: sections.dynamic_sec,
             },
             names: table::LoaderNames {
+                lld: metadata.lld,
                 needed: &metadata.needed_off,
                 soname: metadata.soname_off,
                 runpath: metadata.runpath_off,

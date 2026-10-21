@@ -226,6 +226,7 @@ pub fn build_dyn_info(request: DynInfoRequest<'_>) -> Result<DynamicMetadata> {
     )?;
 
     Ok(DynamicMetadata {
+        lld: options.lld,
         arch: options.arch,
         shared: options.shared,
         preemptible,

@@ -1,14 +1,12 @@
 mod origins;
 use anyhow::{Result, bail};
+use bald_elf_abi::Rela;
 use bald_elf_arch_dynamic::{
     irelative_in_rela_dyn, r_abs64, r_copy, r_dtpmod, r_dtpoff, r_glob_dat, r_irelative,
     r_relative, r_tlsdesc, r_tpoff64,
 };
-use bald_error::InternalErrorExt as _;
-use rayon::prelude::*;
-
-use bald_elf_abi::Rela;
 use bald_elf_types::{Arch, STT_SECTION};
+use bald_error::InternalErrorExt as _;
 use bald_input_types::{
     FileId, FileRef, GlobalId, InputSectionId, InputSymbolId, SectionRelocationId, SymbolId,
     SymbolValue,
@@ -21,6 +19,7 @@ use bald_layout_types::{
 };
 use bald_output_plt::{RelAddends, put_reloc};
 use bald_resolve_types::Resolution;
+use rayon::prelude::*;
 
 #[derive(Clone, Copy)]
 pub struct RelocationLayout<'view, 'link> {

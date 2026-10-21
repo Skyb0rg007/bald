@@ -1415,7 +1415,7 @@ dependencies = [
  "bald-llvm-lto-bridge",
  "bald-llvm-lto-core",
  "bald-llvm-lto-types",
- "bald-lto-build",
+ "bald-lto-build-lib",
  "bald-lto-built",
  "bald-lto-request",
  "bald-sha256",
@@ -1510,7 +1510,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "bald-lto-build"
+name = "bald-lto-build-lib"
 version = "1.0.0"
 dependencies = [
  "anyhow",
@@ -1525,7 +1525,7 @@ name = "bald-lto-built"
 version = "1.0.0"
 dependencies = [
  "anyhow",
- "bald-lto-build",
+ "bald-lto-build-lib",
  "bald-sha256",
  "libc",
  "tempfile",

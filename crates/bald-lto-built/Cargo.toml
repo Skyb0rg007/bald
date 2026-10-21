@@ -14,7 +14,7 @@ libc.workspace = true
 
 [build-dependencies]
 anyhow.workspace = true
-bald-lto-build = { path = "../bald-lto-build" }
+bald-lto-build-lib = { path = "../bald-lto-build-lib" }
 
 [dev-dependencies]
 bald-dynamic-library = { path = "../bald-dynamic-library" }

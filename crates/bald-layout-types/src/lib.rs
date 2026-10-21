@@ -385,6 +385,7 @@ const _: [(); 8] = [(); std::mem::size_of::<DynamicSymbolHash>()];
 /// this phase separate means required section ids do not need placeholder values.
 #[derive(Clone)]
 pub struct DynamicMetadata {
+    pub lld: bool,
     /// Target architecture (PLT encoding, dynamic reloc types).
     pub arch: Arch,
     /// Building a shared library (affects preemption: an import's address is

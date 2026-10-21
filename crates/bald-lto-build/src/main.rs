@@ -1,8 +1,9 @@
-//! Build Bald's in-process LLVM helper without a Python interpreter.
+//! Internal build and packaging tool for Bald's in-process LLVM helper.
+//! External use is unsupported; this CLI will break.
 
 use anyhow::{Context, Result, ensure};
-use bald_lto_build::options::{Action, Options};
-use bald_lto_build::{build, verify};
+use bald_lto_build_lib::options::{Action, Options};
+use bald_lto_build_lib::{build, verify};
 use std::path::Path;
 
 fn run() -> Result<()> {
