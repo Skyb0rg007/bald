@@ -165,10 +165,15 @@ class CatalogedTen(unittest.TestCase):
         for linker in [REFS['ld.lld'], self.root / 'ld.lld']:
             result = self.run_tool([linker, '-o', 'out', 'entry.o', '-Map=maps/'], success=False)
             self.assertEqual(result.returncode, 1)
-        for linker in [GNU, self.root / 'bald']:
-            result = self.run_tool([linker, '-o', 'out', 'entry.o', '-Map=missing/'], success=False)
-            self.assertEqual(result.returncode, 1)
-            self.assertFalse((self.root / 'missing').exists())
+        # GNU ld 2.42 diagnoses this error but returns success. Keep Bald's
+        # nonzero status requirement independent of that reference quirk.
+        result = self.run_tool([GNU, '-o', 'out', 'entry.o', '-Map=missing/'], success=False)
+        self.assertIn('cannot open map file', result.stderr)
+        self.assertFalse((self.root / 'missing').exists())
+        result = self.run_tool([self.root / 'bald', '-o', 'out', 'entry.o', '-Map=missing/'],
+                               success=False)
+        self.assertEqual(result.returncode, 1)
+        self.assertFalse((self.root / 'missing').exists())
 
     def test_X2_3_rv32_64bit_field(self):
         obj = self.obj('rv', '.text\n.globl _start\n_start: ret\n'
