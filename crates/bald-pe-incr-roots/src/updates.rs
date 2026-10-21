@@ -51,7 +51,7 @@ impl Roots<'_> {
     pub fn encode_updates(&self, out: &mut Vec<u8>) {
         self.encode_action_updates(out);
         if let Some(order) = &self.selection_order {
-            out.extend_from_slice(&order.root);
+            order.write(out);
         }
     }
     fn encode_action_updates(&self, out: &mut Vec<u8>) {
@@ -86,7 +86,9 @@ impl Roots<'_> {
     pub fn read_updates(&mut self, c: &mut Cursor<'_>) -> Option<()> {
         self.read_action_updates(c)?;
         if let Some(order) = &mut self.selection_order {
-            order.root = c.array()?;
+            let current = crate::order::Order::read(c)?;
+            order.root = current.root;
+            order.inline = current.inline;
         }
         Some(())
     }

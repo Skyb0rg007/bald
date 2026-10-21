@@ -13,6 +13,7 @@ use bald_pe_incr_state::state::State;
 use bald_relink_reuse::Session;
 use bald_relink_state_map::{Tree, initial};
 use std::collections::{BTreeMap, BTreeSet};
+mod small;
 type Id = [u8; 16];
 const MAGIC: &[u8] = b"PEORDR08";
 fn indices(state: &State<'_>) -> Option<Vec<u32>> {
@@ -134,6 +135,22 @@ fn record_present(
         commutative = false;
     }
     let shared = shared_marked || names.mark_strong(strong.iter().map(|row| row.0));
+    if shared_marked
+        && let Some(inline) = small::record(
+            inputs.options.incremental_generation,
+            states.len(),
+            &owners,
+            &order,
+            commutative,
+            native_order_independent,
+        )
+    {
+        return Some(Box::new(Order {
+            root: [0; 16],
+            inline,
+            owners: None,
+        }));
+    }
     let strong_root = if shared {
         bald_relink_state_map::empty()
     } else {
@@ -161,7 +178,11 @@ fn record_present(
             (10, vec![u8::from(shared_marked)]),
         ],
     )?;
-    Some(Box::new(Order { root, owners: None }))
+    Some(Box::new(Order {
+        root,
+        inline: Vec::new(),
+        owners: None,
+    }))
 }
 fn directory<'a>(session: &'a Session, root: Id, generation: Id) -> Option<Tree<'a>> {
     let tree = Tree::new(session, root)?;
@@ -180,8 +201,8 @@ fn active(state: &State<'_>) -> Option<Id> {
         .as_ref()?
         .selection_order
         .as_ref()
+        .filter(|o| o.active())
         .map(|o| o.root)
-        .filter(|r| *r != [0; 16])
 }
 fn archive<'a>(name: &'a str, state: &'a State<'_>) -> Option<&'a str> {
     state.archives.iter().find_map(|(path, _)| {
@@ -216,15 +237,20 @@ fn begin_present(
     if selected.is_none() && !needs_guid_order {
         return Ok(());
     }
-    let session =
-        Session::open_proven(cache, "pe").ok_or("selected order session is unavailable")?;
-    let tree = directory(&session, root, state.generation)
-        .ok_or("selected order directory is unavailable")?;
-    let prior = decode(
-        &tree.get(4).flatten().ok_or("selected order is absent")?,
-        state,
-    )
-    .ok_or("selected order membership changed")?;
+    let (prior, commutative) = if root == [0; 16] {
+        small::prior(state).ok_or("inline selected order membership changed")?
+    } else {
+        let session =
+            Session::open_proven(cache, "pe").ok_or("selected order session is unavailable")?;
+        let tree = directory(&session, root, state.generation)
+            .ok_or("selected order directory is unavailable")?;
+        let prior = decode(
+            &tree.get(4).flatten().ok_or("selected order is absent")?,
+            state,
+        )
+        .ok_or("selected order membership changed")?;
+        (prior, tree.get(6).flatten().as_deref() == Some(&[1]))
+    };
     let owners = if let Some(selected) = selected {
         let names: BTreeMap<_, _> = state
             .objects
@@ -244,7 +270,7 @@ fn begin_present(
             return Err("selected member membership changed".into());
         }
         if current != prior {
-            if tree.get(6).flatten().as_deref() != Some(&[1]) {
+            if !commutative {
                 return Err("selected namespace does not permit reordered members".into());
             }
             // Expansion still proves archive order and immutable opaque import/
@@ -283,6 +309,18 @@ pub fn prepare(
     pending: &mut Option<Pending>,
 ) -> Result<(), String> {
     if active(state).is_none() {
+        return Ok(());
+    }
+    if active(state) == Some([0; 16])
+        && small::prepare(
+            state,
+            objects,
+            cache,
+            selection_proven,
+            needs_guid_order,
+            pending,
+        )?
+    {
         return Ok(());
     }
     prepare_present(
