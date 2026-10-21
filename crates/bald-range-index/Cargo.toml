@@ -2,7 +2,7 @@
 license.workspace = true
 license-file.workspace = true
 name = "bald-range-index"
-version.workspace = true
+version = "1.0.0"
 edition.workspace = true
 [lints]
 workspace = true
