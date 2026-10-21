@@ -184,6 +184,13 @@ impl<'a> Tree<'a> {
         if self.get(key)?.as_deref() == value {
             return Some(());
         }
+        if let Some(value) = value
+            && let Some(bytes) = self.load(self.root)
+            && let Some(bytes) = base::replace(&bytes, key, value)
+        {
+            self.root = self.store(bytes);
+            return Some(());
+        }
         let (base, delta) = self.roots()?;
         let value = match value {
             Some(bytes) if !bytes.is_empty() => Some(self.store(bytes.to_vec())),

@@ -94,3 +94,21 @@ impl<'a> Base<'a> {
         Some(Some(self.value(row)?))
     }
 }
+
+// Small fixed-width directory edits need one payload, rather than a value,
+// leaf and overlay. Larger bases and structural edits keep sparse updates.
+pub(crate) fn replace(bytes: &[u8], key: u128, value: &[u8]) -> Option<Vec<u8>> {
+    if bytes.len() > 1024 || value.is_empty() {
+        return None;
+    }
+    let current = Base::new(bytes)?.get(key)??;
+    if current.len() != value.len() {
+        return None;
+    }
+    let at = current.as_ptr().addr().checked_sub(bytes.as_ptr().addr())?;
+    let mut replaced = bytes.to_vec();
+    replaced
+        .get_mut(at..at.checked_add(value.len())?)?
+        .copy_from_slice(value);
+    Some(replaced)
+}
