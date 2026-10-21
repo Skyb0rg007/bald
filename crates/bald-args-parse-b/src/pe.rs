@@ -3,11 +3,11 @@ use super::{PathBuf, PeArgs, Result, bail, parse_pe_alignment, parse_pe_size_pai
 pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
     arg: &str,
     argv: &mut I,
+    lld: bool,
     pe: &mut PeArgs,
 ) -> Result<bool> {
-    let handled = handle_option(arg, argv, pe)?;
-    // GNU ld's ELF emulations know none of these but the LTO options and
-    // `--out-implib` (its CMSE import library).
+    let handled = handle_option(arg, argv, lld, pe)?;
+    // Only LTO and --out-implib also belong to GNU ELF emulations.
     if handled
         && pe.gnu_pe_option.is_none()
         && !arg.starts_with("--lto-")
@@ -21,6 +21,7 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
 fn handle_option<'arg, I: Iterator<Item = &'arg str>>(
     arg: &str,
     argv: &mut I,
+    lld: bool,
     pe: &mut PeArgs,
 ) -> Result<bool> {
     if bald_args_pe_gnu::header_switch(arg, pe) {
@@ -195,7 +196,7 @@ fn handle_option<'arg, I: Iterator<Item = &'arg str>>(
         }
         "--disable-stdcall-fixup" => pe.stdcall.fixup = false,
         "--exclude-all-symbols" => {
-            pe.export_all_symbols = false;
+            pe.export_all_symbols &= lld;
             pe.exclude_all_symbols = true;
         }
         "--export" => {

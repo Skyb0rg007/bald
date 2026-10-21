@@ -1,4 +1,4 @@
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
 use bald_arithmetic::align_up_pow2 as align_up;
 use bald_elf_types::{SHF_ALLOC, SHF_EXECINSTR, SHF_TLS, SHF_WRITE, SHT_NOBITS};
 use bald_layout_bin_script::power_of_two;
@@ -20,6 +20,7 @@ use bald_script_expr::{AssignId, Expr, SectionRef};
 use bald_script_sections::{Command, SecCommand};
 use rustc_hash::FxHashMap;
 use std::cell::{Cell, RefCell};
+const RELRO_END_FIRST: &str = "linker script: invalid assignment to location counter";
 pub struct Walker<'pass, 'script, 'out, 'link> {
     outsecs: &'out mut [OutputSection],
     placements: &'out mut [&'link mut [Placement]],
@@ -32,7 +33,7 @@ pub struct Walker<'pass, 'script, 'out, 'link> {
     replay: Vec<ReplayOut>,
     local_dots: FxHashMap<AssignId, u64>,
     commons_base: Option<(OutputSectionId, u64)>,
-    relro_end: Cell<Option<(u64, u64)>>,
+    relro_end: Cell<Option<(u64, u64, u64)>>,
     data_segment: Cell<Option<(u64, u64)>>,
     placed: Vec<bool>,
     regions: Vec<Region>,
@@ -953,17 +954,19 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                     },
                 )?;
                 let relro = match (self.data_segment.get(), self.relro_end.get()) {
-                    (Some((start, _)), Some((content_end, region_end))) => Some(RelroBounds {
-                        start,
-                        content_end,
-                        region_end,
-                        align: (self.outsecs.iter())
-                            .filter(|o| o.flags & SHF_ALLOC != 0)
-                            .filter(|o| (start..content_end).contains(&o.addr))
-                            .map(|o| o.align)
-                            .max()
-                            .unwrap_or(1),
-                    }),
+                    (Some((start, _)), Some((end, pad_end, dot))) if start <= end => {
+                        let inside = (self.outsecs.iter())
+                            .filter(|o| o.flags & SHF_ALLOC != 0 && (start..end).contains(&o.addr));
+                        // ld has no region, nor adjusts ALIGN, if no section precedes RELRO_END.
+                        let live = inside.clone().any(|o| o.size > 0 && o.addr < dot);
+                        live.then(|| RelroBounds {
+                            start,
+                            content_end: end,
+                            region_end: pad_end,
+                            align: inside.fold(1, |align, o| align.max(o.align)),
+                        })
+                    }
+                    (_, Some(_)) if !self.inputs.lld => bail!("{RELRO_END_FIRST}"),
                     _ => None,
                 };
                 (segments, offset, image_end, relro)

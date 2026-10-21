@@ -114,10 +114,9 @@ fn order_sections(
             }
         }
     }
-    // The TLS template image must start aligned to the whole segment's
-    // alignment (e.g. .tbss may be more aligned than .tdata), or TP-relative
-    // offsets computed from align_up(vaddr + memsz, align) would be wrong at
-    // runtime.
+    // The TLS template image must start aligned to the whole segment's alignment (e.g.
+    // .tbss may be more aligned than .tdata), or TP-relative offsets computed from
+    // align_up(vaddr + memsz, align) would be wrong at runtime.
     let tls_align = outsecs
         .iter()
         .filter(|s| s.flags & SHF_TLS != 0)
@@ -252,6 +251,8 @@ fn assign_addresses(
     let (script_syms, script_sym_sections) = if let Some(plan) = script_plan {
         empty = plan.replayed.empty;
         segments = plan.segments;
+        let headers = |s: &&Segment| s.offset == 0 && s.filesz >= headers_size;
+        base = (segments.iter().find(headers).filter(|_| !headerless)).map_or(base, |s| s.vaddr);
         off = plan.file_off;
         vaddr = plan.image_end;
         prepared_script.script_phdrs = plan.phdrs;
@@ -606,10 +607,8 @@ pub fn prepare<'link>(
     let has_tls = outsecs
         .iter()
         .any(|s| s.flags & SHF_TLS != 0 && (s.size != 0 || s.inputs != 0));
-    // RELRO is a page-granular region the linker inserts padding to create.
-    // A replacing script owns the addresses, so the linker cannot pad one
-    // into existence: `DATA_SEGMENT_RELRO_END` is how a script says where
-    // one ends, and without it there is none.
+    // RELRO is page-granular padding the linker inserts. A replacing script owns the addresses,
+    // so none is padded into existence: `DATA_SEGMENT_RELRO_END` says where one ends.
     let replacing_script = opts.script.filter(|sc| sc.insert().is_none());
     // A static image protects its region too, as in ld and lld; a raw
     // image's follows ld's script (`ld_relro`) instead.
@@ -707,6 +706,7 @@ pub fn prepare<'link>(
                         .control
                         .script_separate_code(matches!(arch, Arch::X86_64 | Arch::X86)),
                     load_headers: sc.reads_headers_size() || interp_phdr.is_some(),
+                    relro_phdr,
                 },
                 &mut outsecs,
                 &script_plans,
@@ -715,7 +715,9 @@ pub fn prepare<'link>(
                 extra_phdrs,
                 arch,
             )?;
-            extra_phdrs = extra_phdrs - attribute_phdrs + script::attribute_phdrs(&outsecs, arch);
+            // The reserved PT_GNU_RELRO goes when the region holds nothing.
+            extra_phdrs = extra_phdrs - attribute_phdrs + script::attribute_phdrs(&outsecs, arch)
+                - u64::from(relro_phdr && assigned.plan.relro.is_none());
             (Some(assigned.plan), assigned.object_symbols)
         }
         None => (None, script_objsyms),
@@ -779,8 +781,7 @@ pub fn prepare<'link>(
         Some(p) => p.headers_size,
         None => ehdr_size(arch) + phnum * phdr_size(arch),
     };
-    // With EHDR in the order the headers, and so the image base, are where
-    // it put them.
+    // With EHDR in the order, or a script loading them, the base is the headers'.
     let AssignedAddresses {
         headers_addr,
         mut segments,

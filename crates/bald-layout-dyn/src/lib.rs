@@ -130,21 +130,24 @@ struct RelrPolicy {
 }
 
 impl RelrPolicy {
+    /// GNU ld and lld pack relative relocations whenever asked; the
+    /// `GLIBC_ABI_DT_RELR` marker goes only on a libc the output already
+    /// requires a version of (`build_requirements` checks that), so the
+    /// provider here is just a candidate.
     fn determine(
         dsos: &[bald_dynamic::SharedObject],
         pack_relative_relocs: bool,
-        shared: bool,
         pic: bool,
         size_hint: u64,
     ) -> Self {
-        let needs_marker = pack_relative_relocs && pic && (shared || !dsos.is_empty());
-        let provider = needs_marker
+        let enabled = pack_relative_relocs && pic;
+        let provider = enabled
             .then(|| dsos.iter().position(|dso| dso.provides_relr_ver))
             .flatten()
             .map(DsoId::from_usize_unchecked);
         Self {
             provider,
-            enabled: pack_relative_relocs && pic && (!needs_marker || provider.is_some()),
+            enabled,
             size_hint,
         }
     }
@@ -214,13 +217,7 @@ pub fn build_dynamic_shape(
     deletions: &Deletions,
 ) -> Result<DynShape> {
     let pic = opts.output.pie || opts.output.shared;
-    let relr = RelrPolicy::determine(
-        dsos,
-        opts.pack_relative_relocs,
-        opts.output.shared,
-        pic,
-        relr_size_hint,
-    );
+    let relr = RelrPolicy::determine(dsos, opts.pack_relative_relocs, pic, relr_size_hint);
     let DynamicInputs {
         mut exports,
         dso_name_globals,

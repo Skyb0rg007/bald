@@ -143,7 +143,7 @@ impl Reader<'_, '_> {
         if self.name_len < 10
             && !self.names[..self.name_len]
                 .iter()
-                .any(|n| self.text(*n) == self.text(name))
+                .any(|n| n.len() == name.len() && self.text(*n) == self.text(name))
         {
             self.names[self.name_len] = name;
             self.name_len += 1;
@@ -275,9 +275,10 @@ impl Reader<'_, '_> {
             }
         }
         let n = self.state.parts[mark];
-        if self.text(n).starts_with("{ctor}") || self.text(n).starts_with("{dtor}") {
+        let text = self.text(n);
+        if text.starts_with("{ctor}") || text.starts_with("{dtor}") {
             let class = *self.state.parts.get(mark + 1)?;
-            let dtor = self.text(n).starts_with("{dtor}");
+            let dtor = text.starts_with("{dtor}");
             let remainder = match n {
                 Name::Input(s) => Name::Input(Span::new(s.start as usize + 6, s.len as usize - 6)),
                 Name::Text(s) => Name::Text(Span::new(s.start as usize + 6, s.len as usize - 6)),
@@ -289,6 +290,10 @@ impl Reader<'_, '_> {
                 remainder,
             ])?;
             self.state.parts[mark] = n;
+        }
+        if self.state.parts.len() == mark + 1 {
+            self.state.parts.truncate(mark);
+            return self.charge(n);
         }
         let start = self.state.arena.text.len();
         for i in (mark..self.state.parts.len()).rev() {
@@ -816,6 +821,9 @@ impl Reader<'_, '_> {
             name = self.replace(name, "{conversion}", replacement)?;
         }
         let rendered = self.render(t, name)?;
+        if access.is_empty() {
+            return Some(rendered);
+        }
         self.concat(&[
             if adjust.is_some() || vtordisp {
                 Name::Static("[thunk]: ")
@@ -901,6 +909,9 @@ impl Reader<'_, '_> {
             _ => "",
         };
         let rendered = self.render(t, name)?;
+        if prefix.is_empty() {
+            return Some(rendered);
+        }
         self.concat(&[Name::Static(prefix), rendered])
     }
     fn string_literal(&mut self) -> Result<Name> {

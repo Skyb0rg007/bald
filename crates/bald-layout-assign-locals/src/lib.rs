@@ -9,7 +9,7 @@ use bald_args_common::Temporaries;
 use bald_elf_abi::Sym;
 use bald_elf_types::{SHN_ABS, STT_FILE, STT_GNU_IFUNC, STT_SECTION, STT_TLS, plain_binding};
 use bald_input_storage::LinkStorage;
-use bald_input_types::symbol_flags::{DISCARDED, MERGE};
+use bald_input_types::symbol_flags::{DISCARDED, MERGE, TLS};
 use bald_input_types::{
     FileId, FileRef, InputSectionId, InputSymbolId, SectionId, SymbolId, SymbolValue,
 };
@@ -173,7 +173,8 @@ fn visit_local<'a, 'link, const CURSOR: bool>(
                 && placed.is_some_and(|(_, placement)| placement.out_sec == MERGE_SEC),
         ) * MERGE)
             | (u8::from(placed.is_some_and(|(_, placement)| placement.out_sec == DROPPED))
-                * DISCARDED),
+                * DISCARDED)
+            | (u8::from(symbol_type == STT_TLS && !undefined) * TLS),
     );
     let dropped = placed.is_some_and(|(_, placement)| {
         placement.out_sec == DROPPED || placement.out_sec == EH_FRAME_SEC
@@ -521,7 +522,8 @@ fn build_object_symbols<'a, 'link, const CURSOR: bool>(
                 symbol_type == STT_SECTION
                     && placed.is_some_and(|(_, placement)| placement.out_sec == MERGE_SEC),
             ) * MERGE)
-                | (u8::from(discarded) * DISCARDED),
+                | (u8::from(discarded) * DISCARDED)
+                | (u8::from(symbol_type == STT_TLS) * TLS),
         );
     }
     // SAFETY: each slot below local_count was initialized exactly

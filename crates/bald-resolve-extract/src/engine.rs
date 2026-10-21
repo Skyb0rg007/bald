@@ -60,6 +60,7 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
         ld_lld,
         keep_commons,
         skip_backward,
+        skip_backward_from_dsos,
     } = roots;
     let wrap_rename = bald_resolve_types::build_wrap_rename(storage, wrap);
     let rename = |name: &[u8]| wrap_rename.get(name).copied();
@@ -122,6 +123,9 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
     }
     if skip_backward {
         lazy.skip_backward();
+    }
+    if skip_backward_from_dsos {
+        lazy.skip_backward_from_dsos();
     }
     if keep_commons {
         lazy.keep_commons();
@@ -352,14 +356,7 @@ where
         chosen.note_group_shadow(key, input, regular);
     }
     apply_definitions(file_seeds);
-    let mut held = hold_unneeded_libraries(
-        name_hash_keys,
-        files,
-        &worklist.live,
-        (shadows, lazy),
-        file_seeds,
-        &mut scan,
-    );
+    let mut held = hold_as_needed_libraries((shadows, lazy), file_seeds);
     if chosen.lld_order {
         worklist.read_definitions = read_definitions(lazy, file_seeds);
     }
@@ -438,28 +435,25 @@ where
         }
     }
 }
-/// The references of --as-needed libraries nothing before them needs yet,
-/// by library: GNU ld drops such a library with its references, so they
-/// extract nothing unless an extracted member turns out to need it.
+/// The references of --as-needed libraries, by library: GNU ld drops one
+/// nothing before it needs with its references, so they extract nothing
+/// until a drain shows that something does. A member extracted before the
+/// library may define what it would provide, so none is asked yet.
 struct HeldReferences<'a, 'link, 'table> {
     library: usize,
     seed: &'a FileSeed<'link, 'table>,
 }
-fn hold_unneeded_libraries<'a, 'link, 'table, T: ExtractionInput<'link>>(
-    name_hash_keys: &NameHashKeys,
-    files: &[T],
-    live: &[bool],
+fn hold_as_needed_libraries<'a, 'link, 'table>(
     (shadows, lazy): (&DsoShadows, &LazyTable),
     file_seeds: &'a [FileSeed<'link, 'table>],
-    scan: &mut Option<DemandScan>,
 ) -> Vec<HeldReferences<'a, 'link, 'table>> {
     let order = lazy.order();
     if order.is_lld() {
         return Vec::new();
     }
     // Only a library a reference of which would still extract something is
-    // asked: every definition is applied, so the rest extract nothing.
-    let mut held: Vec<_> = file_seeds
+    // held: every definition is applied, so the rest extract nothing.
+    file_seeds
         .iter()
         .enumerate()
         .filter(|(library, seed)| {
@@ -470,15 +464,7 @@ fn hold_unneeded_libraries<'a, 'link, 'table, T: ExtractionInput<'link>>(
                     .any(|entry| keeps_seed(lazy, entry) && !shadows.hides(entry, *library, order))
         })
         .map(|(library, seed)| HeldReferences { library, seed })
-        .collect();
-    if held.is_empty() {
-        return held;
-    }
-    let libraries: Vec<usize> = held.iter().map(|library| library.library).collect();
-    let demanded = as_needed_libraries_demanded(name_hash_keys, files, &libraries, live, scan);
-    let mut demanded = demanded.into_iter();
-    held.retain(|_| demanded.next() != Some(true));
-    held
+        .collect()
 }
 /// Queue the held references of each library a member extracted since now
 /// needs. Returns whether there is more to drain.

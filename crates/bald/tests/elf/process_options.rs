@@ -478,11 +478,14 @@ fn a_fifo_beside_the_output_holds_no_relink_cache() {
     }
 }
 
-/// An output that is a symbolic link is written through, as GNU ld does: to
-/// `/proc/self/fd/1` (what `/dev/stdout` names) the bytes reach the
-/// linker's standard output, even when that is a regular file; to a regular
-/// file, the file is replaced and the link kept. bald replaced the link with
-/// a regular file, which done to `/dev/stdout` clobbered the system's.
+/// An output that is a symbolic link to `/proc/self/fd/1` (what
+/// `/dev/stdout` names) is written through, as GNU ld does: the bytes reach
+/// the linker's standard output, even when that is a regular file. bald
+/// replaced the link with a regular file, which done to `/dev/stdout`
+/// clobbered the system's. A link to a regular file is replaced by the
+/// output and its target left alone, as ld.bfd 2.42, gold and ld.lld do;
+/// bald wrote through it. A link to no file is written through: it stays,
+/// and the file it names is created, as in ld.bfd and gold.
 #[test]
 fn symbolic_link_outputs_are_written_through() {
     if !elf_x86_64_host() {
@@ -523,13 +526,21 @@ fn symbolic_link_outputs_are_written_through() {
     std::os::unix::fs::symlink("target.bin", &link).unwrap();
     let (_, output) = t.link(&["-o", link.to_str().unwrap()]);
     assert_success(&output);
-    assert!(is_link(&link));
-    assert_eq!(std::fs::read(&target).unwrap(), expected);
+    assert!(!is_link(&link));
+    assert_eq!(std::fs::read(&link).unwrap(), expected);
+    assert_eq!(std::fs::read(&target).unwrap(), b"previous output");
+
+    let dangling = t.path("dangling");
+    std::os::unix::fs::symlink("created.bin", &dangling).unwrap();
+    let (_, output) = t.link(&["-o", dangling.to_str().unwrap()]);
+    assert_success(&output);
+    assert!(is_link(&dangling));
+    assert_eq!(std::fs::read(t.path("created.bin")).unwrap(), expected);
 }
 
 /// Run as ld.lld, bald replaces an output's symbolic link with the output,
 /// as ld.lld does (18.1.3 and 23.1.1), a loop included; the GNU drivers
-/// write through it.
+/// refuse a loop.
 #[test]
 fn ld_lld_replaces_a_symbolic_link_output() {
     if !elf_x86_64_host() {

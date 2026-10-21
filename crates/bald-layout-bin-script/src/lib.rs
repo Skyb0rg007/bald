@@ -5,6 +5,7 @@ use bald_input_types::{FileRef, InputSectionId};
 use bald_layout_bin_names::{empty_output_type, linker_made_type};
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_placement::Placement;
+use bald_layout_script_flags::name_flags;
 use bald_layout_script_input_order::{compare_sections, init_priority_of, tree_order};
 use bald_layout_script_replay::replay_script_section;
 use bald_layout_script_types::{
@@ -269,6 +270,7 @@ pub fn apply_script_order(
     let property_input_policy =
         (u8::from(notes.contains(b".note.gnu.property")) << 3) | (u8::from(notes.any()) << 4);
     let insert_mode = sc.insert().is_some();
+    let x86_64 = files.first().map(|file| file.e_machine) == Some(bald_elf_types::EM_X86_64);
     let allocated_common = files
         .last()
         .is_some_and(|file| file.common_storage.is_some());
@@ -431,15 +433,13 @@ pub fn apply_script_order(
         if sc.dropped(ci) {
             continue;
         }
-        // Only a body with no contents of its own: one with inputs or data
-        // exists anyway, and an absent table must not type or fill it.
-        let own_orphan = own_orphans
-            .iter()
+        // ld keeps the section in its own name's description even when that
+        // body's patterns all miss it (`*(.rela.text*)` in `.rela.dyn`). Not
+        // a body with data: an absent table must not type or fill it.
+        let own_orphan = (own_orphans.iter())
             .position(|(name, _)| *name == os.name.as_bytes())
             .map(|at| own_orphans.swap_remove(at))
-            .filter(|_| {
-                !(os.body.iter()).any(|c| matches!(c, SecCommand::Input(_) | SecCommand::Data(_)))
-            });
+            .filter(|_| !os.body.iter().any(|c| matches!(c, SecCommand::Data(_))));
         let writes_bytes = os.body.iter().any(|c| matches!(c, SecCommand::Data(_)));
         // A body that only moves the location counter reserves space: the
         // kernel's `.orc_lookup` is `{ orc_lookup = .; . += <expr>;
@@ -455,7 +455,10 @@ pub fn apply_script_order(
                 contribs.iter().any(|input| input.out_sec.index() == oi)
             })
         } else {
-            bald_layout_script_flags::script_only_flags(os)
+            bald_layout_script_flags::script_only_flags(
+                os,
+                name_flags(os.name.as_bytes(), lld, x86_64),
+            )
         };
         let idx = match outsecs.by_command.get(&ci).copied().or_else(|| {
             outsecs
@@ -567,6 +570,9 @@ pub fn apply_script_order(
             items.push(fill_item(&f.bytes));
         }
         let mut kept_inputs = false;
+        // ld names dynamic relocations after their section (`.rela.data`): the
+        // body's first pattern is where they match. Other contents follow it.
+        let mut own = own_orphan.map(|&(name, _)| name);
         for c in &os.body {
             match c {
                 SecCommand::Assign(a) if a.is_dot() => match bald_script_dot::dot_step(a, &cenv) {
@@ -598,6 +604,9 @@ pub fn apply_script_order(
                 }),
                 SecCommand::Fill(f) => items.push(fill_item(&f.bytes)),
                 SecCommand::Input(spec) => {
+                    if let Some(name) = own.take_if(|name| name.starts_with(b".rel")) {
+                        items.push(ScriptItem::Synthetic { name });
+                    }
                     let begin = items.len();
                     let run = &contribs[spec_range(spec.rank)];
                     kept_inputs |= spec.keep && !run.is_empty();
@@ -652,10 +661,14 @@ pub fn apply_script_order(
                 }
             }
         }
-        if let Some(&(name, _)) = own_orphan {
+        if let Some(name) = own {
             items.push(ScriptItem::Synthetic { name });
         }
-        if let Some(&(own, _)) = linker_made.iter().find(|(n, _)| *n == os.name.as_bytes())
+        if let Some(own) = (linker_made
+            .iter()
+            .map(|&(n, _)| n)
+            .chain(own_orphan.map(|o| o.0)))
+        .find(|n| *n == os.name.as_bytes())
             && !bald_layout_script_types::metadata_name(own)
         {
             bald_layout_script_types::own_contents_first(&mut items, &mut order_groups, own);
@@ -867,7 +880,7 @@ pub fn apply_backend_inputs(
     linker_made: &[bald_layout_script_types::LinkerMade],
     outsecs: &mut [OutputSection],
     sc: &Sections,
-    relocatable: bool,
+    (relocatable, lld): (bool, bool),
 ) {
     if !plan.items.iter().any(|item| {
         matches!(
@@ -889,7 +902,8 @@ pub fn apply_backend_inputs(
             bald_layout_script_types::output_description(sc, &outsecs[plan.out_sec.index()])
         {
             let output = &mut outsecs[plan.out_sec.index()];
-            output.flags = bald_layout_script_flags::script_only_flags(description);
+            let name_flags = name_flags(&output.name, lld, false);
+            output.flags = bald_layout_script_flags::script_only_flags(description, name_flags);
             if relocatable
                 && output.size == 0
                 && !plan.items.iter().any(|item| {

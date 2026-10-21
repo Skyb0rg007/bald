@@ -257,7 +257,7 @@ pub fn scripted_orphan_name<'link>(
     match shdr.sh_type {
         bald_elf_types::SHT_RELA if shdr.sh_flags & bald_elf_types::SHF_ALLOC != 0 => b".rela.dyn",
         bald_elf_types::SHT_REL if shdr.sh_flags & bald_elf_types::SHF_ALLOC != 0 => b".rel.dyn",
-        _ if section_prefix(name, b".ARM.exidx") => b".ARM.exidx",
+        _ if name.starts_with(b".ARM.exidx") => b".ARM.exidx",
         _ => name,
     }
 }
@@ -293,11 +293,14 @@ pub fn output_name<'link>(name: &'link [u8]) -> &'link [u8] {
         Some(b'i') if section_prefix(name, b".init_array") => Some(b".init_array"),
         Some(b'f') if section_prefix(name, b".fini_array") => Some(b".fini_array"),
         Some(b'g') if section_prefix(name, b".gcc_except_table") => Some(b".gcc_except_table"),
-        // 32-bit ARM's unwind tables, one index and one table per function.
+        // 32-bit ARM's unwind tables, one index and one table per function,
+        // even with no dot after the prefix: clang names a function's in
+        // `section("farcode")` `.ARM.exidxfarcode`, and the unwinder only
+        // searches the one table (GNU ld's `*(.ARM.exidx*)`, lld's type).
         Some(b'A') => {
-            if section_prefix(name, b".ARM.exidx") {
+            if name.starts_with(b".ARM.exidx") {
                 Some(b".ARM.exidx")
-            } else if section_prefix(name, b".ARM.extab") {
+            } else if name.starts_with(b".ARM.extab") {
                 Some(b".ARM.extab")
             } else {
                 None

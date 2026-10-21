@@ -82,9 +82,7 @@ fn parse_with_diagnostics_inner<'arg, I: Iterator<Item = &'arg str>>(
             if let Some(error) = &state.optimization.emulation_error {
                 bail!("{error}");
             }
-            if state.common.relocatable {
-                state.diagnostics.gdb_index = false;
-            }
+            state.finish_options();
             let mut args = finish_parse(diagnostics, state, pe_gnu)?;
             if lld {
                 args.elf.dynamic.lld_binding_defaults();
@@ -106,7 +104,7 @@ fn parse_options<'arg, I: Iterator<Item = &'arg str>>(
 ) -> Result<OptionsOutcome<'arg>> {
     let mut state = ParseState::default();
     state.common.chroot = chroot;
-    state.elf_link.z.flags.symbols.start_stop_gc = lld;
+    state.set_lld(lld);
 
     while let Some(arg) = argv.next() {
         // Relative files and nested absolute paths cannot be options. Avoid
@@ -246,6 +244,10 @@ fn parse_options<'arg, I: Iterator<Item = &'arg str>>(
             },
         )?;
     }
+    anyhow::ensure!(
+        !(lld && state.common.shared && state.elf_layout.pie),
+        "-shared and -pie may not be used together"
+    );
     slash::finish(&mut state, pe_flags)?;
     Ok(ControlFlow::Continue(state))
 }
@@ -348,12 +350,7 @@ fn finalize_state(diagnostics: &Diagnostics, state: &mut ParseState<'_>) -> Resu
     {
         state.elf_layout.eh_frame_hdr = false;
     }
-    if !state.common.entry_explicit
-        && let Some(entry) = state.script.script_entry.take()
-    {
-        state.common.entry = entry;
-        state.common.entry_from_script = true;
-    }
+    state.take_script_entry();
     if !state.elf_dynamic.version_text.is_empty() {
         state.elf_dynamic.version_script = Some(
             bald_version_script::VersionScript::parse(&state.elf_dynamic.version_text.join("\n"))
@@ -477,6 +474,7 @@ fn build_common_args<'arg>(
         chroot,
         print_version: _,
         shared_seen: _,
+        lld: _,
     } = state;
     CommonArgs {
         inputs,
@@ -567,6 +565,7 @@ fn build_elf_args(
         hash_style,
         compress_debug,
         section_start,
+        section_start_short: _,
         content,
         mut control,
     } = layout;
@@ -781,6 +780,7 @@ fn build_elf_args(
         dynamic: DynamicArgs {
             rpath_link,
             legacy_rpath,
+            run_path: None,
             audit,
             depaudit,
             filter,
@@ -929,6 +929,7 @@ fn finish_parse<'arg>(
         lld_in_group: _,
         lld_bracket_error,
         lld_options,
+        default_dirlist: _,
     } = input;
 
     let no_section_headers = elf_link.z.no_section_headers;

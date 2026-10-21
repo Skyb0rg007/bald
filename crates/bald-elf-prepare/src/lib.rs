@@ -34,6 +34,10 @@ pub fn prepare_link_expanded<'link>(
         || (args.elf.output_kind.is_shared()
             && !linking.no_undefined
             && linking.unresolved == bald_args_elf::Unresolved::Default);
+    // An executable's shared libraries may keep their references undefined.
+    let skip_backward_from_dsos = !args.elf.output_kind.is_shared()
+        && !args.elf.output_kind.is_relocatable()
+        && !args.elf.checks_shlib_undefined();
     let keep_commons = !linking.fortran_common.unwrap_or(!linking.ld_lld);
     let lto_output_kind = match args.elf.output_kind {
         ElfOutputKind::Executable => lto::OutputKind::Executable,
@@ -116,6 +120,7 @@ pub fn prepare_link_expanded<'link>(
                         ld_lld: args.elf.linking.ld_lld,
                         keep_commons,
                         skip_backward,
+                        skip_backward_from_dsos,
                     },
                 },
                 libraries: lto::LibraryOptions {
@@ -156,6 +161,7 @@ pub fn prepare_link_expanded<'link>(
             ld_lld: args.elf.linking.ld_lld,
             keep_commons,
             skip_backward,
+            skip_backward_from_dsos,
             lto: bald_resolve_extract::LtoObjects {
                 start: lto_objects.start,
                 count: lto_objects.count,

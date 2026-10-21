@@ -206,6 +206,7 @@ fn plan_section(
     let mut dels: Vec<(u32, u32)> = Vec::new();
     let mut rebase: Vec<(u32, u8)> = Vec::new();
     let mut deleted = 0u64;
+    let mut padding_end = 0u64;
     for (i, r) in relas.iter().enumerate() {
         let off = r.r_offset;
         let addend = r.r_addend;
@@ -243,6 +244,17 @@ fn plan_section(
                 }
                 a
             };
+            // The padding, alignment - 4 bytes, must lie in the section
+            // after the previous run.
+            let end = off.checked_add(alignment - 4);
+            if off < padding_end || end.is_none_or(|end| end > bytes.len() as u64) {
+                bail!(
+                    "{}: section {shndx}: R_LARCH_ALIGN at {off:#x} claims padding past the \
+                     section or overlapping other padding",
+                    cx.obj.name
+                );
+            }
+            padding_end = end.unwrap_or(u64::MAX);
             // Where the padding starts once the deletions before it are
             // gone. The section keeps its address modulo its own alignment,
             // which covers this one, so the choice stands in the final

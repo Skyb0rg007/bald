@@ -1,7 +1,7 @@
 [package]
 name = "bald-layout-settle"
 description.workspace = true
-version.workspace = true
+version = "1.0.0"
 edition.workspace = true
 
 [dependencies]

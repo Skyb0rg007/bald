@@ -16,7 +16,7 @@ use bald_lto::LtoPlugin;
 use bald_output_io::OutputTransaction;
 use bald_output_prepopulate::LayoutPrepopulate;
 use bald_resolve_extract as resolve;
-use bald_resolve_extract_types::{ExtractionInput, WhyExtract};
+use bald_resolve_extract_types::{ExtractionInput, ExtractionView, WhyExtract};
 use bald_timing::Timer;
 use rayon::iter::{IndexedParallelIterator, IntoParallelRefIterator, ParallelIterator};
 
@@ -42,6 +42,8 @@ pub struct Roots<'a> {
     pub keep_commons: bool,
     /// GNU references allowed to remain undefined do not extract backward.
     pub skip_backward: bool,
+    /// Only a shared library's references do not extract backward.
+    pub skip_backward_from_dsos: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -278,6 +280,7 @@ fn prepare_population<'link, P: ArchivePopulation<'link>>(
                 ld_lld: options.roots.ld_lld,
                 keep_commons: options.roots.keep_commons,
                 skip_backward: options.roots.skip_backward,
+                skip_backward_from_dsos: options.roots.skip_backward_from_dsos,
             },
             pre.as_ref(),
             (merge_pipeline.is_some() || gc_pipeline.is_some())
@@ -324,11 +327,41 @@ fn prepare_population<'link, P: ArchivePopulation<'link>>(
                     .any(|defined| matches!(defined, LazySym::Def(name) if *name == symbol))
             })
         };
+        // Built on the first backward record only: the latest lazy unit
+        // defining each name.
+        let latest = std::cell::OnceCell::new();
+        let later = |referrer: bald_input_types::FileId, symbol: &[u8]| {
+            let latest = latest.get_or_init(|| {
+                let mut latest = rustc_hash::FxHashMap::<&[u8], usize>::default();
+                for (index, unit) in population.units().iter().enumerate() {
+                    let ExtractionView::Summary {
+                        syms, lazy: true, ..
+                    } = unit.extraction_view()
+                    else {
+                        continue;
+                    };
+                    for defined in syms {
+                        if let LazySym::Def(name)
+                        | LazySym::StrongDef(name)
+                        | LazySym::Common(name) = *defined
+                        {
+                            let best = latest.entry(name).or_insert(index);
+                            if order.backward(*best, index) {
+                                *best = index;
+                            }
+                        }
+                    }
+                }
+                latest
+            });
+            (latest.get(symbol)).is_some_and(|&unit| order.backward(referrer.index(), unit))
+        };
         warn_backward_references(
             diagnostics,
             &why_records,
             &|member, referrer| order.backward(member.index(), referrer.index()),
             &weak,
+            &later,
             &name_of,
         );
     }

@@ -504,6 +504,9 @@ pub fn plan<'link>(
                             g.strong_reference().is_some() || !undefined,
                         )
                     });
+                let sym_type = resolution
+                    .script_symbol(GlobalId::from_usize_unchecked(index))
+                    .map_or(STT_NOTYPE, |symbol| symbol.sym_type);
                 let visibility = if binding == bald_elf_types::STB_LOCAL {
                     0
                 } else {
@@ -511,14 +514,14 @@ pub fn plan<'link>(
                 };
                 match section {
                     Some(index) => (
-                        (binding << 4) | STT_NOTYPE,
+                        (binding << 4) | sym_type,
                         visibility,
                         SecIdx::Real(*shndx_of.get(index).context("missing output section")?),
                         value.wrapping_sub(outsecs[index].addr),
                         0,
                     ),
                     None => (
-                        (binding << 4) | STT_NOTYPE,
+                        (binding << 4) | sym_type,
                         visibility,
                         SecIdx::Reserved(if undefined { SHN_UNDEF } else { SHN_ABS }),
                         value,
@@ -538,8 +541,14 @@ pub fn plan<'link>(
                 let info = (STB_GLOBAL << 4) | STT_OBJECT;
                 (info, g.visibility(), shndx, *offset, 0)
             }
+            // Left for the final link to define: keep how it was referenced.
             Definition::LinkerDefined | Definition::DeferredUndef => (
-                (STB_GLOBAL << 4) | g.unresolved_type(),
+                ((if g.strong_reference().is_some() {
+                    STB_GLOBAL
+                } else {
+                    STB_WEAK
+                }) << 4)
+                    | g.unresolved_type(),
                 g.visibility(),
                 SecIdx::Reserved(SHN_UNDEF),
                 0,
@@ -865,7 +874,7 @@ pub fn plan<'link>(
                 if target.is_none() && input_section.sh_flags & SHF_ALLOC == 0 {
                     let value = u64::from(matches!(
                         obj.section_name(input_section),
-                        b".debug_ranges" | b".debug_loc"
+                        b".debug_ranges" | b".debug_loc" | b".zdebug_ranges" | b".zdebug_loc"
                     ));
                     tombstones.push((p.out_sec.output_index(), r_offset, rela.rtype(), value));
                 }

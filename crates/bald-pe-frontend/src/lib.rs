@@ -32,6 +32,7 @@ impl NativeBackend for Backend {
         let mut request = bald_pe_driver_types::LinkRequest {
             stats: args.common.stats,
             retry_archive_selection: false,
+            ld_lld: args.elf.linking.ld_lld,
             worker_route: pe_route,
             inputs: &args.common.inputs,
             lib_dirs: &args.common.lib_dirs,

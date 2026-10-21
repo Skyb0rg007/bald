@@ -742,7 +742,9 @@ fn pe_optional_header_controls() {
     assert_eq!(a.pe.image_version, (3, 4));
     assert_eq!(a.pe.subsystem_version, (7, 5));
     assert_eq!(a.pe.subsystem.as_deref(), Some("windows"));
-    assert!(p(&["--stack=4096,8192", "o.o"]).is_err());
+    // GNU ld writes a commit above its reserve as given.
+    let big = ok(&["--stack=4096,8192", "o.o"]);
+    assert_eq!((big.pe.stack_reserve, big.pe.stack_commit), (4096, 8192));
     assert!(p(&["--file-alignment=768", "o.o"]).is_err());
     assert_eq!(
         ok(&["--pdb=app.pdb", "o.o"]).pe.pdb.as_deref(),

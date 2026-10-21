@@ -23,17 +23,18 @@ use bald_output_apply_util::read32;
 use bald_ragged_table::dense::DenseRange;
 use bald_riscv_encoding::{
     is_pcrel_hi20, padding_alignment, patch_hi20 as set_hi20, patch_lo12_i as set_lo12_i,
+    set_rvc_branch, set_rvc_jump,
 };
 use rustc_hash::FxHashMap;
 
 use bald_elf_types::{
     R_RISCV_32, R_RISCV_32_PCREL, R_RISCV_64, R_RISCV_ADD8, R_RISCV_ADD16, R_RISCV_ADD32,
     R_RISCV_ADD64, R_RISCV_ALIGN, R_RISCV_BRANCH, R_RISCV_CALL, R_RISCV_CALL_PLT, R_RISCV_GOT_HI20,
-    R_RISCV_HI20, R_RISCV_JAL, R_RISCV_LO12_I, R_RISCV_LO12_S, R_RISCV_NONE, R_RISCV_PCREL_HI20,
-    R_RISCV_PCREL_LO12_I, R_RISCV_PCREL_LO12_S, R_RISCV_RELAX, R_RISCV_RVC_BRANCH,
-    R_RISCV_RVC_JUMP, R_RISCV_SET_ULEB128, R_RISCV_SET6, R_RISCV_SET8, R_RISCV_SET16,
-    R_RISCV_SET32, R_RISCV_SUB_ULEB128, R_RISCV_SUB6, R_RISCV_SUB8, R_RISCV_SUB16, R_RISCV_SUB32,
-    R_RISCV_SUB64, R_RISCV_TLS_GD_HI20, R_RISCV_TLS_GOT_HI20, R_RISCV_TPREL_ADD,
+    R_RISCV_GOT32_PCREL, R_RISCV_HI20, R_RISCV_JAL, R_RISCV_LO12_I, R_RISCV_LO12_S, R_RISCV_NONE,
+    R_RISCV_PCREL_HI20, R_RISCV_PCREL_LO12_I, R_RISCV_PCREL_LO12_S, R_RISCV_PLT32, R_RISCV_RELAX,
+    R_RISCV_RVC_BRANCH, R_RISCV_RVC_JUMP, R_RISCV_SET_ULEB128, R_RISCV_SET6, R_RISCV_SET8,
+    R_RISCV_SET16, R_RISCV_SET32, R_RISCV_SUB_ULEB128, R_RISCV_SUB6, R_RISCV_SUB8, R_RISCV_SUB16,
+    R_RISCV_SUB32, R_RISCV_SUB64, R_RISCV_TLS_GD_HI20, R_RISCV_TLS_GOT_HI20, R_RISCV_TPREL_ADD,
     R_RISCV_TPREL_HI20, R_RISCV_TPREL_LO12_I, R_RISCV_TPREL_LO12_S,
 };
 use bald_elf_types::{
@@ -44,6 +45,7 @@ use bald_input_types::{InputSymbolId, ObjectFile, SymbolId, SymbolValue};
 use bald_layout_types::{GotEntry, GotTarget};
 use bald_resolve_types::Resolution;
 
+use bald_output_apply_routing::tls;
 use bald_output_apply_types::{Job, RelocationLayout};
 
 // Most function sections contain one PC-relative pair. Keep that index inline;
@@ -214,39 +216,6 @@ fn set_jal(insn: u32, v: i64) -> u32 {
     let b10_1 = (i >> 1) & 0x3ff;
     (insn & 0x0000_0fff) | (b20 << 31) | (b10_1 << 21) | (b11 << 20) | (b19_12 << 12)
 }
-/// CB-type compressed branch (c.beqz/c.bnez): 9-bit signed, even.
-fn set_rvc_branch(insn: u32, v: i64) -> u32 {
-    let i = v as u32;
-    let b8 = (i >> 8) & 1;
-    let b7_6 = (i >> 6) & 3;
-    let b5 = (i >> 5) & 1;
-    let b4_3 = (i >> 3) & 3;
-    let b2_1 = (i >> 1) & 3;
-    let imm_hi = (b8 << 2) | b4_3; // bits 12:10
-    let imm_lo = (b7_6 << 3) | (b2_1 << 1) | b5; // bits 6:2
-    (insn & 0xe383) | (imm_hi << 10) | (imm_lo << 2)
-}
-/// CJ-type compressed jump (c.j): 12-bit signed, even.
-fn set_rvc_jump(insn: u32, v: i64) -> u32 {
-    let i = v as u32;
-    let b11 = (i >> 11) & 1;
-    let b10 = (i >> 10) & 1;
-    let b9_8 = (i >> 8) & 3;
-    let b7 = (i >> 7) & 1;
-    let b6 = (i >> 6) & 1;
-    let b5 = (i >> 5) & 1;
-    let b4 = (i >> 4) & 1;
-    let b3_1 = (i >> 1) & 7;
-    let field = (b11 << 10)
-        | (b4 << 9)
-        | (b9_8 << 7)
-        | (b10 << 6)
-        | (b6 << 5)
-        | (b7 << 4)
-        | (b3_1 << 1)
-        | b5;
-    (insn & 0xe003) | (field << 2)
-}
 
 /// Apply every relocation of one input section.
 pub fn apply_section<'link, const BE: bool>(
@@ -295,6 +264,9 @@ pub fn apply_section<'link, const BE: bool>(
     };
 
     let symbol_flags = &layout.symbol_flags[job.section.file().index()];
+    let unallocated = obj.sections[shndx].sh_flags & SHF_ALLOC == 0;
+    // An absolute reference's TLS base, after `sym_val` checked the index.
+    let tls_base = |sym: u32| tls::tls_base(layout, unallocated, symbol_flags[sym as usize]) as i64;
     let sym_val = |idx: u32, addend: i64| -> Result<i64> {
         let i = idx as usize;
         if i >= obj.symbols.len() {
@@ -562,7 +534,7 @@ pub fn apply_section<'link, const BE: bool>(
 
         match rtype {
             R_RISCV_32 => {
-                let v = sym_val(rela.sym(), rela.r_addend)? + rela.r_addend;
+                let v = sym_val(rela.sym(), rela.r_addend)? + rela.r_addend - tls_base(rela.sym());
                 if check_word && !(i64::from(i32::MIN)..=i64::from(u32::MAX)).contains(&v) {
                     return Err(err(&format!(
                         "is out of range: {v:#x} does not fit 32 bits"
@@ -571,22 +543,29 @@ pub fn apply_section<'link, const BE: bool>(
                 put32::<BE>(&mut dst[off..], v as u32);
             }
             R_RISCV_64 => {
-                let v = (sym_val(rela.sym(), rela.r_addend)? + rela.r_addend) as u64;
-                put64::<BE>(&mut dst[off..], v);
+                let v = sym_val(rela.sym(), rela.r_addend)? + rela.r_addend - tls_base(rela.sym());
+                put64::<BE>(&mut dst[off..], v as u64);
             }
             // `.dtpreldword x+0x800` (GCC's DWARF location of a thread-local):
             // the offset from the module's DTV pointer, 0x800 into its block.
+            // A discarded variable's tombstone is written as is.
             R_RISCV_TLS_DTPREL32 | R_RISCV_TLS_DTPREL64 => {
-                let v = sym_val(rela.sym(), rela.r_addend)? + rela.r_addend
-                    - (layout.tls_vaddr as i64 + 0x800);
+                let v = sym_val(rela.sym(), rela.r_addend)? + rela.r_addend;
+                let base = layout.tls_vaddr as i64 + 0x800;
+                let v = v - tls::dtp_base(layout, symbol_flags[rela.sym() as usize], base, 0);
                 if rtype == R_RISCV_TLS_DTPREL64 {
                     put64::<BE>(&mut dst[off..], v as u64);
                 } else {
                     put32::<BE>(&mut dst[off..], v as u32);
                 }
             }
-            R_RISCV_32_PCREL => {
-                let v = sym_val(rela.sym(), rela.r_addend)? + rela.r_addend - p;
+            R_RISCV_32_PCREL | R_RISCV_PLT32 | R_RISCV_GOT32_PCREL => {
+                let s = match rtype {
+                    R_RISCV_PLT32 => call_target(rela.sym(), rela.r_addend)?,
+                    R_RISCV_GOT32_PCREL => slot_of(rela.sym(), GotEntry::Addr)?,
+                    _ => sym_val(rela.sym(), rela.r_addend)?,
+                };
+                let v = s + rela.r_addend - p;
                 if rv64 && i32::try_from(v).is_err() {
                     return Err(err(&format!(
                         "is out of range: {v:#x} does not fit a signed 32-bit offset"

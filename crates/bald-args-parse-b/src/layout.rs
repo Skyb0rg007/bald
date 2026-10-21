@@ -78,19 +78,21 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         }
         "-Ttext" | "-Tdata" | "-Tbss" => {
             let addr = parse_section_address(next(arg)?)?;
-            state
-                .elf_layout
-                .section_start
-                .push((format!(".{}", &arg[2..]), addr));
+            state.elf_layout.set_section_start(
+                (format!(".{}", &arg[2..]), addr),
+                true,
+                state.common.lld,
+            );
         }
         s if s.starts_with("--no-lto-") => bail!(
             "{s} is not implemented: silently discarding an LTO policy can change the program"
         ),
         "--hash-style" => state.elf_layout.hash_style = parse_hash_style(next(arg)?)?,
-        "--section-start" => state
-            .elf_layout
-            .section_start
-            .push(parse_section_start(next(arg)?)?),
+        "--section-start" => state.elf_layout.set_section_start(
+            parse_section_start(next(arg)?)?,
+            false,
+            state.common.lld,
+        ),
         "--unresolved-symbols" => state.elf_link.set_unresolved(parse_unresolved(next(arg)?)?),
         "--undefined-glob" => state
             .elf_dynamic

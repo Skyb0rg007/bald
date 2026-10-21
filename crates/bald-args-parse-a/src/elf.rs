@@ -25,10 +25,13 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         // --just-symbols, anything else (a directory, or a path that is
         // not there yet) is an rpath. That is ld's own rule, decided by
         // one stat.
+        // ld.lld's -R is always an rpath.
         "-R" => {
             let v = next(arg)?.to_string();
             let root = state.common.chroot.as_deref();
-            if bald_args_script::r_is_just_symbols(root, &v, &mut state.common.aux_hash) {
+            if !state.common.lld
+                && bald_args_script::r_is_just_symbols(root, &v, &mut state.common.aux_hash)
+            {
                 state.elf_link.just_symbols.push(v);
             } else {
                 state.common.rpath.push(v);
@@ -126,19 +129,21 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         "--Bsymbolic-non-weak-functions" | "-Bsymbolic-non-weak-functions" => {
             state.elf_dynamic.bsymbolic = Bsymbolic::NonWeakFunctions
         }
-        "--no-undefined" | "-no-undefined" => state.elf_link.z.no_undefined = true,
-        s if s.starts_with("--section-start=") => state
-            .elf_layout
-            .section_start
-            .push(parse_section_start(&s["--section-start=".len()..])?),
+        "--no-undefined" | "-no-undefined" => state.elf_link.set_no_undefined(),
+        s if s.starts_with("--section-start=") => state.elf_layout.set_section_start(
+            parse_section_start(&s["--section-start=".len()..])?,
+            false,
+            state.common.lld,
+        ),
         // -Ttext/-Tdata/-Tbss name the same request for the three
         // sections a bare-metal link usually places by hand.
         s if s.starts_with("-Ttext=") || s.starts_with("-Tdata=") || s.starts_with("-Tbss=") => {
             let (which, addr) = s.split_once('=').unwrap();
-            state
-                .elf_layout
-                .section_start
-                .push((format!(".{}", &which[2..]), parse_section_address(addr)?));
+            state.elf_layout.set_section_start(
+                (format!(".{}", &which[2..]), parse_section_address(addr)?),
+                true,
+                state.common.lld,
+            );
         }
         s if s.starts_with("--spare-dynamic-tags=") => {
             let value = &s["--spare-dynamic-tags=".len()..];
@@ -146,6 +151,7 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
                 .parse()
                 .map_err(|_| anyhow::anyhow!("cannot parse --spare-dynamic-tags={value}"))?;
         }
+        // Both GNU ld and the pinned LLD 23 reference default to SHA-1.
         "--build-id" => state.elf_layout.build_id = Some(BuildId::Hash(20)),
         "--warn-unresolved-symbols" => state.elf_link.undef_action = UndefAction::Warn,
         "--error-unresolved-symbols" => state.elf_link.undef_action = UndefAction::Fail,
@@ -184,11 +190,10 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         // `--filter` only: `-F` is ld's short form for it, but it is also
         // ld64's framework search path, which the Mach-O side of this
         // linker takes and drivers pass far more often.
-        "--filter" => state.elf_dynamic.filter.push(next(arg)?.to_string()),
+        "--filter" => state.elf_dynamic.push_filter(next(arg)?, state.common.lld),
         s if s.starts_with("--filter=") => state
             .elf_dynamic
-            .filter
-            .push(s["--filter=".len()..].to_string()),
+            .push_filter(&s["--filter=".len()..], state.common.lld),
         "--auxiliary" | "-f" => state.elf_dynamic.auxiliary.push(next(arg)?.to_string()),
         s if s.starts_with("--auxiliary=") => state
             .elf_dynamic

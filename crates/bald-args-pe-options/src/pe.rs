@@ -90,10 +90,10 @@ pub fn handle(
         }
         "subsystem" => {
             let (name, version) = bald_args_pe_values::subsystem(required()?)?;
+            // lld-link parses only the last `/subsystem`: an earlier
+            // version does not survive a later bare name.
             state.pe.subsystem = name;
-            if let Some(version) = version {
-                state.pe.subsystem_version = version;
-            }
+            state.pe.subsystem_version = version.unwrap_or((6, 0));
         }
         "osversion" => state.pe.os_version = version_pair(required()?)?,
         "version" => state.pe.image_version = version_pair(required()?)?,
@@ -109,10 +109,10 @@ pub fn handle(
             } else {
                 (&mut state.pe.heap_reserve, &mut state.pe.heap_commit)
             };
+            // lld-link parses only the last `/stack` (`/heap`): an earlier
+            // commit size does not survive a later bare reserve size.
             *reserve_field = reserve;
-            if let Some(commit) = commit {
-                *commit_field = commit;
-            }
+            *commit_field = commit.unwrap_or(0x1000);
         }
         "timestamp" => {
             state.pe.timestamp = u32::try_from(number(required()?)?)?;

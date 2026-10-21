@@ -11,6 +11,7 @@ paths, and the filename prefixes are the catalog (see [Families](#families)).
 
 | Task | Command | Purpose |
 | --- | --- | --- |
+| Check a library release | `uv run --script scripts/publish-crate.py CRATE` | Checks one crate's SemVer compatibility and dry-runs publishing; [details below](#publishing-a-crate). |
 | Validate a change | `scripts/test-all.sh` | Workspace tests, skip census, harness checks, and fuzz-target compilation. `--full` adds differential, fuzz, soak, self-host, and corpus runs. |
 | Find copied and near-duplicated code | `uv run --script scripts/check-duplicates.py` | Pinned token and syntax-tree scans with HTML and stable JSON reports; first run `npm ci --prefix scripts --ignore-scripts`. See [scope and interpretation](../docs/duplicate-code.md). |
 | Prepare a Linux cloud agent | `scripts/setup.sh` | Align uv with the repo pin, install Python and the test toolchains, and build the reference linkers with the pinned Rust toolchain. `BALD_SETUP_BENCH=1` also builds the benchmark workloads, including the C++ mold that W6/W8 link. |
@@ -50,6 +51,36 @@ paths, and the filename prefixes are the catalog (see [Families](#families)).
 | Inventory incremental fallback coverage | `uv run --managed-python --script scripts/test-incremental-fallbacks.py target/ci-test/bald --work /tmp/bald-fallbacks --rounds 2` | Deterministic edit/revert/repeat loops across ELF, Mach-O, PE and Wasm, with unchanged controls and scratch byte/behavior checks. Records final outcomes and diagnostics without benchmarking. Use `--policy-boundaries` in a separate run to isolate intentional object-count/byte/share cutoffs. See the [initial findings](results/incremental-fallbacks-2026-10-16/report.txt) and [capability fixes](results/incremental-fallbacks-2026-10-16/fixes/report.txt). |
 | Run a linked PE program without Windows | `uvx uv@0.12.8 run --managed-python --script scripts/pe-emulate.py IMAGE [--relocate] [--json]` | Loads an x64, ARM64 or i386 image into unicorn (relocated with `--relocate`), binds its imports to a stand-in kernel32/msvcrt (exit, stdio, heap, TLS slots, string routines), runs its TLS callbacks around the entry point, and reports the exit code, output and any fault (an unresolved call faults at its target). `--structure` prints imports, exports, TLS callbacks and sections. CRT-free programs run their own `.CRT$XC*` constructors. |
 | Fuzz PE `/incremental` patches by behaviour | `uvx uv@0.12.8 run --managed-python --script scripts/fuzz-pe-relink-behavior.py --arch x64\|arm64\|i386 [--seed N] [--seeds N] [--steps N]` | Random multi-TU C/C++ programs and random edits (constants, calls, globals, header inlines, selectany and `#define`s, strings, TLS and its callbacks, static constructors, imports, weak definitions, function tables, functions, the only provider of a COMDAT); after each, the `/incremental` relink and a scratch link run under `pe-emulate.py` (the patched image also relocated) and must print, exit and import alike. Findings land in `WORK/findings/` with a `REPRO.txt`. Uses `target/release/bald` unless `--bald` says otherwise. |
+
+## Publishing a crate
+
+Install the SemVer checker tested by the release workflow:
+
+```sh
+cargo install cargo-semver-checks --version 0.51.0 --locked
+uv run --script scripts/publish-crate.py bald-msvc-syntax
+```
+
+The command accepts one exact workspace library crate name and defaults to
+`cargo publish --dry-run --locked`. The **Crate release check** workflow runs the
+same gate for a manually selected crate. It does not publish automatically.
+
+The first publication must be `1.0.0` and establishes that crate's baseline.
+For subsequent versions, `cargo-semver-checks` selects the registry baseline and
+checks the proposed version bump, including for internal crates. Existing
+published versions are rejected before packaging. Network failures and registry
+rate limits stop the release instead of skipping compatibility checks.
+
+Crates with features are checked with default features, all features, and no
+features. For platform-dependent APIs, add `--target TRIPLE` once per relevant
+target; the Rust targets and native build prerequisites must already be installed.
+Behavioral tests remain part of release validation.
+
+After reviewing the dry run, explicitly append `--publish` to run the same gate
+and upload the selected crate. `--allow-dirty` forwards Cargo's corresponding
+option when intentionally checking uncommitted changes. Crate versions are
+independent, and this command never selects the whole workspace. Binary-only
+packages need their own CLI/ABI release checks rather than this Rust-library gate.
 
 ## Relink fuzzing
 

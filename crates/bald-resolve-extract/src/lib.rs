@@ -29,8 +29,9 @@ pub struct Roots<'a> {
     /// No archive member upgrades a common symbol (lld's default, or
     /// `--no-fortran-common`).
     pub keep_commons: bool,
-    /// GNU references allowed to remain undefined do not extract backward.
+    /// GNU references (for the second, DSOs') allowed to stay undefined do not extract backward.
     pub skip_backward: bool,
+    pub skip_backward_from_dsos: bool,
 }
 
 /// The objects an LTO plugin compiled, among the inputs.

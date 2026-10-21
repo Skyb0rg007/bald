@@ -165,13 +165,10 @@ pub trait Env {
     fn region(&self, _name: &str) -> Option<(u64, u64)> {
         None
     }
-    /// Record where `DATA_SEGMENT_RELRO_END` put the end of the RELRO
-    /// region. Evaluation is otherwise pure; this one command exists to tell
-    /// the linker something.
-    /// `raw` is where the region's contents end, `rounded` where the region
-    /// does after the page round-up. The distinction matters: feeding the
-    /// rounded length back into `DATA_SEGMENT_ALIGN` would preserve the very
-    /// padding the alignment exists to remove.
+    /// Record where `DATA_SEGMENT_RELRO_END` put the end of the RELRO region
+    /// (evaluation is otherwise pure): `raw` where its contents end, `rounded`
+    /// after the page round-up. Feeding the rounded length back into
+    /// `DATA_SEGMENT_ALIGN` would keep the padding the alignment removes.
     fn note_relro_end(&self, _raw: u64, _rounded: u64) {}
     /// Record where `DATA_SEGMENT_ALIGN` started the data segment.
     fn note_data_segment(&self, _addr: u64, _max_page: u64) {}
@@ -186,14 +183,17 @@ pub trait Env {
     fn relro_len(&self) -> Option<(u64, u64)> {
         None
     }
+    /// False under GNU ld's `-z norelro`: `DATA_SEGMENT_RELRO_END` is `exp`.
+    fn relro_enabled(&self) -> bool {
+        true
+    }
     /// A false `ASSERT`. Returning true (the default) makes it the error it
     /// reads as; a caller that is still iterating towards final addresses
     /// records the message instead and answers false.
     fn note_assert(&self, _msg: &str) -> bool {
         true
     }
-    /// Whether a name the script itself assigns LATER may read as zero for
-    /// now.
+    /// Whether a name the script itself assigns LATER may read as zero now.
     ///
     /// A script may use a symbol above the assignment that defines it — the
     /// kernel's `setup.ld` computes `pecompat_fsize` from a `setup_size`
@@ -265,12 +265,20 @@ fn eval_segment(e: &Expr, env: &dyn Env) -> Result<u64, bald_error::Diagnostic> 
             base
         }
         Expr::DataSegmentRelroEnd(off, exp) => {
-            let raw = eval::eval_absolute(exp, env)?.wrapping_add(eval::eval_absolute(off, env)?);
+            let (off, exp) = (
+                eval::eval_absolute(off, env)?,
+                eval::eval_absolute(exp, env)?,
+            );
+            if !env.relro_enabled() {
+                return Ok(exp);
+            }
+            let raw = exp.wrapping_add(off);
             // Match GNU ld >= 2.39: protect the final page on every kernel
             // page size up to DATA_SEGMENT_ALIGN's maximum, not just common.
             let end = align_up(raw, env.data_segment_page_size().max(1));
             env.note_relro_end(raw, end);
-            end
+            // The region ends `off` bytes into what follows (`.got.plt`'s head).
+            end.wrapping_sub(off)
         }
         _ => unreachable!("not a DATA_SEGMENT command"),
     })

@@ -285,3 +285,46 @@ fn got_and_tls_sequences_ignore_stale_immediates() {
         );
     }
 }
+
+/// `%hi` and its PLT form name a 32-bit address, and `%gdop`-less
+/// `%hix`/`%lox` reach 2^32 either side of the GOT: past those the link
+/// fails as lld's does, while `%lm` (the middle of a 64-bit address) does not.
+#[test]
+fn hi22_and_gotdata_out_of_range_are_refused() {
+    let Some(t) = Fixture::new() else { return };
+    for (reloc, opcode, refused) in [
+        ("R_SPARC_HI22", 0x0300_0000u32, true),
+        ("R_SPARC_HIPLT22", 0x0300_0000, true),
+        ("R_SPARC_LM22", 0x0300_0000, false),
+        ("R_SPARC_GOTDATA_HIX22", 0x0300_0000, true),
+        ("R_SPARC_GOTDATA_LOX10", 0x9018_6000, true),
+    ] {
+        for (value, far) in [("0x12345678", false), ("0x500000000", true)] {
+            let input = t.assembly(
+                "input",
+                &format!(".text\n.globl _start\n_start:\n.reloc .,{reloc},value\n.word {opcode}\n"),
+            );
+            let provider = t.assembly("provider", &format!(".globl value\n.set value,{value}\n"));
+            let out = Command::new(bald_executable())
+                .args(["--no-fork", "--threads=1", "-static"])
+                .env("BALD_CACHE", "0")
+                .arg(&input)
+                .arg(&provider)
+                .arg("-o")
+                .arg(t.path("exe"))
+                .output()
+                .unwrap();
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            if far && refused {
+                assert!(
+                    !out.status.success()
+                        && stderr.contains(reloc)
+                        && stderr.contains("out of range"),
+                    "{reloc} at {value}: {stderr}"
+                );
+            } else {
+                assert!(out.status.success(), "{reloc} at {value}: {stderr}");
+            }
+        }
+    }
+}

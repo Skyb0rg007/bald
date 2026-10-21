@@ -44,6 +44,7 @@ uv run --managed-python --script scripts/check-git-size.py || exit 1
 echo
 
 echo "== benchmark and routing harness checks =="
+uv run --managed-python --script scripts/test-publish-crate.py || exit 1
 uv run --managed-python --script scripts/test-reference-lld.py || exit 1
 uv run --managed-python --script scripts/test-bench-pe.py || exit 1
 uv run --managed-python --script scripts/test-bench-rwargs.py || exit 1
@@ -98,6 +99,7 @@ echo "== standalone format binaries =="
 uv run --managed-python --script scripts/test-format-binaries.py target/release || exit 1
 uv run --managed-python --script scripts/test-elf-link-regressions.py target/release/bald-elf || exit 1
 uv run --managed-python --script scripts/test-elf-semantic-backlog.py target/release/bald || exit 1
+uv run --managed-python --script scripts/test-cataloged-options.py target/release/bald || exit 1
 uv run --managed-python --script scripts/test-process-heap-policy.py target/release || exit 1
 echo
 

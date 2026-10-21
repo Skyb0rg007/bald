@@ -304,6 +304,7 @@ pub fn scan_prepare(
                         obj.name,
                         obj.origin.archive_name_len(),
                         exclude_libs,
+                        lld_exports,
                     ) || (has_excluded_lto && excluded_lto_symbols.contains(g.name))
                     {
                         return false;
@@ -487,6 +488,7 @@ pub fn scan_prepare(
                         obj.name,
                         obj.origin.archive_name_len(),
                         exclude_libs,
+                        lld_exports,
                     ) && !(has_excluded_lto && excluded_lto_symbols.contains(g.name))
                         && matches!(g.visibility(), 0 | 3)
                 }
@@ -497,6 +499,7 @@ pub fn scan_prepare(
                     matches!(g.visibility(), 0 | 3)
                         && (script_defined.contains(g.name)
                             || resolution.is_defsym_alias(gidx)
+                            || resolution.start_stop_defined.contains(&gidx)
                             || bald_resolve_types::STANDARD_LINKER_SYMBOLS.contains(&g.name))
                 }
                 Definition::Absolute(_) => matches!(g.visibility(), 0 | 3),
@@ -551,6 +554,7 @@ pub fn scan_prepare(
         dynamic_data,
         version_script,
         exclude_libs,
+        lld: lld_exports,
         excluded_lto_symbols,
     };
     let preemptible = if binding.may_preempt() {

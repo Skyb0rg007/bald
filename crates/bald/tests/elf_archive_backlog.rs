@@ -361,6 +361,235 @@ fn permitted_unresolved_references_do_not_extract_backward_in_gnu_mode() {
     }
 }
 
+/// GNU ld leaves an executable's shared library references that may stay
+/// undefined to the loader: under `--allow-shlib-undefined` they extract no
+/// member of an archive read before the library, while an object's
+/// reference still does.
+#[test]
+fn permitted_shlib_references_do_not_extract_backward_in_gnu_mode() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    let library = t.obj("lib.s", ".text\n.globl g\ng: jmp helper@PLT\n", &[]);
+    let library_so = t.path("libd.so");
+    output_ok(
+        Command::new("ld")
+            .args(["-shared", "-soname", "libd.so"])
+            .arg(&library)
+            .arg("-o")
+            .arg(&library_so),
+        "DSO",
+    );
+    let provider = t.obj(
+        "provider.s",
+        ".text\n.globl helper\nhelper: ret\n.globl marker\n.set marker,23\n",
+        &[],
+    );
+    let archive = t.path("libbackward.a");
+    output_ok(
+        Command::new("ar").arg("rcs").arg(&archive).arg(&provider),
+        "ar",
+    );
+    for (object_reference, flag) in [
+        (false, "--allow-shlib-undefined"),
+        (false, "--unresolved-symbols=ignore-in-shared-libs"),
+        (true, "--allow-shlib-undefined"),
+    ] {
+        let call = if object_reference {
+            "call helper\n"
+        } else {
+            ""
+        };
+        let main = t.obj(
+            "main.s",
+            &format!(".text\n.globl _start\n_start: call g@PLT\n{call}"),
+            &[],
+        );
+        let image = t.path("backward.out");
+        output_ok(
+            Command::new(bald_executable())
+                .env("BALD_CACHE", "off")
+                .arg("--no-fork")
+                .arg(flag)
+                .arg(&main)
+                .arg(&archive)
+                .arg(&library_so)
+                .arg("-o")
+                .arg(&image),
+            "backward link",
+        );
+        assert_eq!(
+            sym_addr_opt(&image, "marker").is_some(),
+            object_reference,
+            "{flag} object_reference={object_reference}"
+        );
+    }
+}
+
+/// GNU ld keeps an --as-needed library read while a name it defines is
+/// undefined, so an archive read after it extracts no member for that name,
+/// whether the reference comes from an object or an extracted member; a
+/// shared library's reference keeps no --as-needed library.
+#[test]
+fn an_as_needed_library_before_an_archive_shadows_its_member() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    let foo = t.obj(
+        "foo.s",
+        ".text\n.globl foo\n.type foo,@function\nfoo: ret\n",
+        &[],
+    );
+    let libfoo = t.path("libfoo.so");
+    output_ok(
+        Command::new("ld")
+            .args(["-shared", "-soname", "libfoo.so"])
+            .arg(&foo)
+            .arg("-o")
+            .arg(&libfoo),
+        "libfoo",
+    );
+    let user = t.obj("user.s", ".text\n.globl user\nuser: jmp foo@PLT\n", &[]);
+    let libuser = t.path("libuser.so");
+    output_ok(
+        Command::new("ld")
+            .args(["-shared", "-soname", "libuser.so"])
+            .arg(&user)
+            .arg(&libfoo)
+            .arg("-o")
+            .arg(&libuser),
+        "libuser",
+    );
+    let member = t.obj(
+        "member.s",
+        ".text\n.globl foo\nfoo: ret\n.globl marker\n.set marker,23\n",
+        &[],
+    );
+    let archive = t.path("libmember.a");
+    output_ok(
+        Command::new("ar").arg("rcs").arg(&archive).arg(&member),
+        "ar",
+    );
+    let caller = t.obj(
+        "caller.s",
+        ".text\n.globl caller\ncaller: call foo@PLT\n",
+        &[],
+    );
+    let callers = t.path("libcaller.a");
+    output_ok(
+        Command::new("ar").arg("rcs").arg(&callers).arg(&caller),
+        "ar",
+    );
+    let direct = t.obj(
+        "direct.s",
+        ".text\n.globl _start\n_start: call foo@PLT\n",
+        &[],
+    );
+    let indirect = t.obj(
+        "indirect.s",
+        ".text\n.globl _start\n_start: call caller\n",
+        &[],
+    );
+    let through = t.obj(
+        "through.s",
+        ".text\n.globl _start\n_start: call user@PLT\n",
+        &[],
+    );
+    for (main, before, shadowed) in [
+        (&direct, None, true),
+        (&indirect, Some(&callers), true),
+        (&through, Some(&libuser), false),
+    ] {
+        let image = t.path("shadow.out");
+        output_ok(
+            Command::new(bald_executable())
+                .env("BALD_CACHE", "off")
+                .arg("--no-fork")
+                .arg(main)
+                .args(before)
+                .arg("--as-needed")
+                .arg(&libfoo)
+                .arg(&archive)
+                .arg("-o")
+                .arg(&image),
+            "shadow link",
+        );
+        let dynamic = readelf_stdout(&["-d"], &image);
+        assert_eq!(
+            dynamic.contains("[libfoo.so]"),
+            shadowed,
+            "{}:\n{dynamic}",
+            main.display()
+        );
+        assert_eq!(
+            sym_addr_opt(&image, "marker").is_none(),
+            shadowed,
+            "{}",
+            main.display()
+        );
+    }
+}
+
+/// An --as-needed library whose definition a member extracted before it
+/// provides is dropped with its references, which extract no member of an
+/// earlier archive even though nothing defined the name before the first
+/// drain.
+#[test]
+fn a_dropped_as_needed_library_extracts_nothing_backward() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    let library = t.obj(
+        "lib.s",
+        ".text\n.globl f4\n.type f4,@function\nf4: jmp helper@PLT\n",
+        &[],
+    );
+    let library_so = t.path("libd.so");
+    output_ok(
+        Command::new("ld")
+            .args(["-shared", "-soname", "libd.so"])
+            .arg(&library)
+            .arg("-o")
+            .arg(&library_so),
+        "DSO",
+    );
+    let helper = t.obj(
+        "helper.s",
+        ".text\n.globl helper\nhelper: ret\n.globl marker\n.set marker,23\n",
+        &[],
+    );
+    let f4 = t.obj("f4.s", ".text\n.globl f4\nf4: ret\n", &[]);
+    let archive = t.path("liba.a");
+    output_ok(
+        Command::new("ar")
+            .arg("rcs")
+            .arg(&archive)
+            .arg(&helper)
+            .arg(&f4),
+        "ar",
+    );
+    let main = t.obj("main.s", ".text\n.globl _start\n_start: call f4\n", &[]);
+    let image = t.path("dropped.out");
+    output_ok(
+        Command::new(bald_executable())
+            .env("BALD_CACHE", "off")
+            .arg("--no-fork")
+            .arg(&main)
+            .arg(&archive)
+            .arg("--as-needed")
+            .arg(&library_so)
+            .arg("-o")
+            .arg(&image),
+        "dropped link",
+    );
+    let dynamic = readelf_stdout(&["-d"], &image);
+    assert!(!dynamic.contains("[libd.so]"), "{dynamic}");
+    assert!(sym_addr_opt(&image, "marker").is_none());
+}
+
 #[test]
 fn copying_needed_entries_requires_a_kept_parent() {
     if !elf_x86_64_host() {

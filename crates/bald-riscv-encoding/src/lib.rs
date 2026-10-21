@@ -45,6 +45,40 @@ pub fn padding_alignment(addend: i64, offset: u64, size: u64) -> Option<u64> {
     Some((padding + 1).next_power_of_two())
 }
 
+/// CB-type compressed branch (c.beqz/c.bnez): 9-bit signed, even.
+pub fn set_rvc_branch(insn: u32, v: i64) -> u32 {
+    let i = v as u32;
+    let b8 = (i >> 8) & 1;
+    let b7_6 = (i >> 6) & 3;
+    let b5 = (i >> 5) & 1;
+    let b4_3 = (i >> 3) & 3;
+    let b2_1 = (i >> 1) & 3;
+    let imm_hi = (b8 << 2) | b4_3; // bits 12:10
+    let imm_lo = (b7_6 << 3) | (b2_1 << 1) | b5; // bits 6:2
+    (insn & 0xe383) | (imm_hi << 10) | (imm_lo << 2)
+}
+/// CJ-type compressed jump (c.j): 12-bit signed, even.
+pub fn set_rvc_jump(insn: u32, v: i64) -> u32 {
+    let i = v as u32;
+    let b11 = (i >> 11) & 1;
+    let b10 = (i >> 10) & 1;
+    let b9_8 = (i >> 8) & 3;
+    let b7 = (i >> 7) & 1;
+    let b6 = (i >> 6) & 1;
+    let b5 = (i >> 5) & 1;
+    let b4 = (i >> 4) & 1;
+    let b3_1 = (i >> 1) & 7;
+    let field = (b11 << 10)
+        | (b4 << 9)
+        | (b9_8 << 7)
+        | (b10 << 6)
+        | (b6 << 5)
+        | (b7 << 4)
+        | (b3_1 << 1)
+        | b5;
+    (insn & 0xe003) | (field << 2)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

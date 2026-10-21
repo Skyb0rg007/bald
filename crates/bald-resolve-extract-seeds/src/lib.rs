@@ -157,8 +157,7 @@ where
                     });
                     for &DsoRef { name, .. } in strong {
                         if let Some(target) = lazy.entry_by_name(name_hash_keys, name) {
-                            seed.queue
-                                .push(QueueEntry::reference_from(lazy, target, file_index));
+                            seed.queue.push(dso_reference(lazy, target, file_index));
                             if want_why {
                                 seed.names.push(name);
                             }
@@ -175,8 +174,7 @@ where
                             qualified.push(b'@');
                             qualified.extend_from_slice(version.name);
                             if let Some(target) = lazy.entry_by_name(name_hash_keys, &qualified) {
-                                seed.queue
-                                    .push(QueueEntry::reference_from(lazy, target, file_index));
+                                seed.queue.push(dso_reference(lazy, target, file_index));
                                 if want_why {
                                     seed.names.push(name);
                                 }
@@ -464,6 +462,19 @@ fn define_default_versions<'table>(
             REAL_DEF
         };
         define(lazy, file_index, target, state, seed);
+    }
+}
+
+/// A reference from the shared library at position `file`.
+fn dso_reference<'table>(
+    lazy: &'table LazyTable,
+    target: EntryRef<'table>,
+    file: usize,
+) -> QueueEntry<'table> {
+    let entry = QueueEntry::reference_from(lazy, target, file);
+    QueueEntry {
+        blocked: lazy.order().blocks_from_dso(entry.target(), file),
+        ..entry
     }
 }
 

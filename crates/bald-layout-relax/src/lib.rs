@@ -384,6 +384,8 @@ pub struct RelaxLayout<'a, 'link> {
     outsecs: &'a [OutputSection],
     placements: &'a [&'link mut [Placement]],
     values: &'a [&'link [SymbolValue]],
+    /// Off: plan only the mandatory `R_RISCV_ALIGN` deletions.
+    relax: bool,
     gp_addr: Option<u64>,
     tp_addr: u64,
     /// Where RELRO ends, when the link has any: a page boundary.
@@ -415,11 +417,12 @@ fn movable_globals(layout: &RelaxLayout<'_, '_>) -> Vec<bool> {
 }
 
 /// `plan` against the unrelaxed layout. `pinned`: a script or an address
-/// option fixes where some sections go (see `Drift`).
+/// option fixes where some sections go (see `Drift`). Without `relax`
+/// (--no-relax) only `R_RISCV_ALIGN` padding shrinks.
 pub fn plan_layout<'link>(
     (files, resolution): (&[FileRef<'link>], &Resolution<'link>),
     layout: &Layout<'link>,
-    pinned: bool,
+    (pinned, relax): (bool, bool),
     plt: Option<&(dyn Fn(usize, usize) -> Option<u64> + Sync)>,
     folds: &[SectionFold],
 ) -> anyhow::Result<Deletions> {
@@ -438,7 +441,8 @@ pub fn plan_layout<'link>(
         outsecs: &layout.sections.outsecs,
         placements: &layout.sections.placements,
         values: &layout.symbols.values,
-        gp_addr: layout.synthetic.gp_addr,
+        relax,
+        gp_addr: layout.synthetic.gp_addr.filter(|_| relax),
         tp_addr: layout.synthetic.tp_addr,
         relro_end: (layout.dynamic.relro_size != 0)
             .then(|| layout.dynamic.relro_addr + layout.dynamic.relro_size),
@@ -453,7 +457,11 @@ pub fn plan_layout<'link>(
 fn plan(layout: RelaxLayout<'_, '_>) -> anyhow::Result<Deletions> {
     let files = layout.files;
     let gp = GpWindow::new(&layout);
-    let movable = movable_globals(&layout);
+    let movable = if layout.relax {
+        movable_globals(&layout)
+    } else {
+        Vec::new()
+    };
     // A page or less of surviving code cannot repay parallel planning.
     // Keep tiny post-GC plans and small input sets in one task. A startup
     // object beside one substantial code object supplies no useful split.
@@ -552,7 +560,7 @@ impl Agreement {
         let layout = section.layout;
         let values = layout.values[section.file_idx];
         let gp = section.gp;
-        if !relas.iter().any(|rela| absolute_or_tls(rela.rtype())) {
+        if !layout.relax || !relas.iter().any(|rela| absolute_or_tls(rela.rtype())) {
             return;
         }
         for (i, r) in relas.iter().enumerate() {
@@ -662,7 +670,7 @@ impl Section<'_, '_, '_> {
         for (i, rela) in relas.iter().enumerate() {
             let off = rela.r_offset;
             match rela.rtype() {
-                R_RISCV_CALL | R_RISCV_CALL_PLT if relaxable(relas, i) => {
+                R_RISCV_CALL | R_RISCV_CALL_PLT if layout.relax && relaxable(relas, i) => {
                     let sym = SymbolId::from_u32(rela.sym()).index();
                     let plt = layout.plt.filter(|_| sym >= obj.first_global);
                     let Some(value) = plt
