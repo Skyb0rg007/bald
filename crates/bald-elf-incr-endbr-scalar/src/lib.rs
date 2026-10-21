@@ -186,9 +186,10 @@ pub fn prepare(
     // A four-byte landing pad overlaps this field exactly when its start
     // lies in [offset - 3, end). Seek that same authenticated interval once
     // instead of repeating a point proof for each byte of every scalar.
-    if tree
-        .first_at_or_after(key(offset.saturating_sub(3)))?
-        .is_some_and(|(head, _)| head < key(end))
+    // The upper bound also keeps unrelated later payloads unopened.
+    if !tree
+        .range(key(offset.saturating_sub(3)), key(end - 1))?
+        .is_empty()
     {
         return None;
     }
