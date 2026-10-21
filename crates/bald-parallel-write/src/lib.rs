@@ -184,7 +184,17 @@ pub struct UninitVec<T> {
 impl<T> UninitVec<T> {
     #[inline]
     pub fn new(len: usize) -> Self {
-        let mut slots = Vec::with_capacity(len);
+        Self::with_spare(len, 0)
+    }
+
+    /// Allocate `len` uninitialized slots, leaving capacity for later pushes.
+    /// The spare tail never becomes part of the initialization contract.
+    #[inline]
+    pub fn with_spare(len: usize, spare: usize) -> Self {
+        let capacity = len
+            .checked_add(spare)
+            .expect("uninitialized vector capacity overflow");
+        let mut slots = Vec::with_capacity(capacity);
         // SAFETY: every bit pattern is valid for `MaybeUninit<T>`.
         unsafe { slots.set_len(len) };
         Self { slots }
@@ -558,5 +568,52 @@ mod tests {
         // SAFETY: all writers ended and all three slots were initialized.
         let values = unsafe { values.assume_init() };
         assert_eq!(values, ["a", "b", "c"]);
+    }
+}
+
+#[cfg(test)]
+mod spare_tests {
+    use super::UninitVec;
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+    struct Item(Arc<AtomicUsize>, usize);
+    impl Drop for Item {
+        fn drop(&mut self) {
+            self.0.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+    #[test]
+    fn initialized_prefix_can_grow_without_copying_or_dropping_spare_slots() {
+        let drops = Arc::new(AtomicUsize::new(0));
+        let mut slots = UninitVec::with_spare(2, 3);
+        let writer = slots.writer();
+        assert_eq!(writer.len(), 2);
+        // SAFETY: each of the two exposed slots is initialized once.
+        unsafe {
+            writer.write(0, Item(drops.clone(), 0));
+            writer.write(1, Item(drops.clone(), 1));
+        }
+        // SAFETY: all exposed slots are initialized and writers have ended.
+        let mut values = unsafe { slots.assume_init() };
+        assert_eq!(values.len(), 2);
+        assert!(values.capacity() >= 5);
+        let pointer = values.as_ptr();
+        for index in 2..5 {
+            values.push(Item(drops.clone(), index));
+        }
+        assert_eq!(values.as_ptr(), pointer);
+        assert_eq!(
+            values.iter().map(|item| item.1).collect::<Vec<_>>(),
+            [0, 1, 2, 3, 4]
+        );
+        drop(values);
+        assert_eq!(drops.load(Ordering::Relaxed), 5);
+    }
+    #[test]
+    #[should_panic(expected = "uninitialized vector capacity overflow")]
+    fn spare_capacity_overflow_is_checked_before_allocation() {
+        let _ = UninitVec::<()>::with_spare(usize::MAX, 1);
     }
 }

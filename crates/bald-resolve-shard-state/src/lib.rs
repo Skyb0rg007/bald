@@ -1,4 +1,5 @@
-//! Typed state at the ELF resolution-shard boundary.
+//! Typed state at the ELF resolution and shard boundaries.
+use bald_input_name::NameHashKeys;
 use bald_input_types::{FileId, GlobalId};
 use bald_resolve_types::{Global, NSHARDS, PositionalHistory, Shard};
 /// Per-shard phase-2 output, held between `resolve_mid` and
@@ -128,3 +129,28 @@ impl ShardedGlobalId {
 }
 
 const _: [(); 4] = [(); std::mem::size_of::<ShardedGlobalId>()];
+
+/// Concatenated shards awaiting synthetic definitions and undefined binding.
+pub struct MergedResolution<'link> {
+    pub name_hash_keys: &'link NameHashKeys,
+    pub globals: Vec<Global<'link>>,
+    pub file_globals: Vec<&'link mut [GlobalId]>,
+    pub shards: Vec<Shard>,
+    pub errors: Vec<String>,
+    pub positional_history: Vec<PositionalHistory>,
+    pub has_common: bool,
+    pub undefined: Vec<GlobalId>,
+    pub tls_candidates: Vec<GlobalId>,
+}
+
+/// Names classified after explicit and dynamic definitions are installed.
+pub struct UndefinedClassification<'link> {
+    pub start_stop_defined: Vec<GlobalId>,
+    pub strong_dynamic_references: Vec<GlobalId>,
+    pub start_stop_renamed: Vec<(&'link [u8], &'link [u8])>,
+    pub tls_candidates: Vec<GlobalId>,
+}
+
+/// `--just-symbols` names, values and whether each is absolute, and
+/// whether they collide with the link's definitions (GNU ld).
+pub type JustSymbols<'a> = (&'a [(Vec<u8>, u64, bool)], bool);
