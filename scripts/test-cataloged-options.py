@@ -33,6 +33,8 @@ class CatalogedOptions(unittest.TestCase):
                  '.section .note.GNU-stack,"",@progbits\n')
 
     def run_tool(self, args, success=True):
+        if Path(args[0]).parent == self.root and Path(args[0]).name in ['bald', 'ld.lld', 'lld-link']:
+            args = [args[0], '--no-fork', *args[1:]]
         result = subprocess.run(list(map(str, args)), cwd=self.root, env=self.env,
                                 capture_output=True, text=True, timeout=90)
         if success:
