@@ -1,5 +1,6 @@
 [package]
 name = "bald-wasm"
+include = ["/src/**", "/LICENSE", "/build.rs", "/MIMALLOC-NOTICES"]
 license.workspace = true
 license-file.workspace = true
 description = "A standalone WebAssembly linker."

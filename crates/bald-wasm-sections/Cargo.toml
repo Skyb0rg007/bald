@@ -1,5 +1,6 @@
 [package]
 name = "bald-wasm-sections"
+include.workspace = true
 license.workspace = true
 license-file.workspace = true
 description = "Checked, zero-copy framing of WebAssembly sections."

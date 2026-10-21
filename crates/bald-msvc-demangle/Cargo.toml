@@ -1,5 +1,6 @@
 [package]
 name = "bald-msvc-demangle"
+include.workspace = true
 license.workspace = true
 license-file.workspace = true
 description = "Microsoft Visual C++ symbol demangling."

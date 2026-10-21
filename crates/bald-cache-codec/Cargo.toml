@@ -1,5 +1,6 @@
 [package]
 name = "bald-cache-codec"
+include.workspace = true
 license.workspace = true
 license-file.workspace = true
 description.workspace = true
