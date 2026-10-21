@@ -7,6 +7,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-performance-policy = { path = "../bald-performance-policy" }
 bald-resolve-extract-queue = { path = "../bald-resolve-extract-queue" }
 bald-resolve-scan-order = { path = "../bald-resolve-scan-order" }
 rustc-hash.workspace = true

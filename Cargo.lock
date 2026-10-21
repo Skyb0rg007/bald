@@ -9872,6 +9872,7 @@ dependencies = [
  "bald-elf-types",
  "bald-input-name",
  "bald-input-types",
+ "bald-performance-policy",
  "bald-rayon",
  "bald-resolve-extract-demand",
  "bald-resolve-extract-queue",
@@ -9915,6 +9916,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-resolve-lazy-buffers"
+version = "0.1.0"
+dependencies = [
+ "bald-rayon",
+]
+
+[[package]]
 name = "bald-resolve-lazy-table"
 version = "0.1.0"
 dependencies = [
@@ -9925,6 +9933,7 @@ dependencies = [
  "bald-performance-policy",
  "bald-rayon",
  "bald-resolve-extract-types",
+ "bald-resolve-lazy-buffers",
  "bald-resolve-scan-order",
  "bald-resolve-types",
  "hashbrown 0.15.5",

@@ -60,7 +60,7 @@ fn map_history_includes_commons_in_unselected_members() {
     let mut filtered = bald_resolve_extract_chosen::map_walk::MapWalk::default();
     filtered.track_commons(keys, &files, &table);
     for entry in entries.iter().flatten() {
-        raise_definition_state(entry.state(), WEAK_DEF);
+        raise_definition_state(entry.state(&table), WEAK_DEF);
     }
     for map in [&mut full, &mut filtered] {
         map.advance(&table, &member_symbols, (table.order().read(0), 0, 0), &[]);
@@ -69,7 +69,7 @@ fn map_history_includes_commons_in_unselected_members() {
     let ordinary = entries[1].unwrap().key();
     assert!(full.skipped(watched, 0) && filtered.skipped(watched, 0));
     assert!(full.skipped(ordinary, 0) && !filtered.skipped(ordinary, 0));
-    entries[0].unwrap().state().store(
+    entries[0].unwrap().state(&table).store(
         bald_resolve_extract_queue::COMMON_DEF,
         std::sync::atomic::Ordering::Relaxed,
     );

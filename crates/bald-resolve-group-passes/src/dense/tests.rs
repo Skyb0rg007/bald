@@ -26,6 +26,11 @@ impl ExtractionInput<'static> for Input {
 #[test]
 fn dense_flags_and_pass_growth_match_the_original_tracker() {
     let context = NameHashContext::default();
+    let lazy = bald_resolve_lazy_table::build_lazy_table::<bald_input_types::LoadedFile<'_>>(
+        context.keys(),
+        &[],
+        &[],
+    );
     let keys = context.keys();
     let names: [&[u8]; 3] = [b"a", b"b", b"c"];
     let order = ScanOrder::new(&[Input("one(a)"), Input("two(b)")]);
@@ -57,8 +62,8 @@ fn dense_flags_and_pass_growth_match_the_original_tracker() {
                 _ => vec![LazySym::StrongUndef(name)],
             };
             let entries = vec![None; symbols.len()];
-            original.extracted(visit, &symbols, &entries);
-            dense.extracted(visit, &symbols, &[], &entries);
+            original.extracted(&lazy, visit, &symbols, &entries);
+            dense.extracted(&lazy, visit, &symbols, &[], &entries);
             assert_eq!(original.changed, dense.changed);
             for name in names {
                 let id = dense.find(name_confirm(keys, name), name).unwrap();
