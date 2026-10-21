@@ -35,7 +35,23 @@ impl Definitions {
 /// The caller proves exact consumers before placing any contribution. A retry
 /// starts from the original state, so neither suppressed roots nor provenance
 /// updates can escape an unsuccessful transaction.
+// Keep absent-feature checks in the caller: entering the full repair routine
+// needlessly faults in its code and stack on ordinary warm links.
+#[inline(always)]
 pub fn prepare(
+    state: &mut State<'_>,
+    objects: &[(usize, CoffObject<'_>)],
+    prior_absolute: &[(usize, u128)],
+    absolute_values: &[(u128, Resolved)],
+) -> Result<Definitions, Decline> {
+    if state.pseudo.is_none() {
+        return Ok(Definitions::default());
+    }
+    prepare_present(state, objects, prior_absolute, absolute_values)
+}
+
+#[inline(never)]
+fn prepare_present(
     state: &mut State<'_>,
     objects: &[(usize, CoffObject<'_>)],
     prior_absolute: &[(usize, u128)],
@@ -170,7 +186,21 @@ pub fn prepare(
 
 /// Generated source aliases still follow a base after a real definition wins.
 /// The reverse base index limits work to definitions this transaction placed.
+// Keep absent-feature checks in the caller: entering the full repair routine
+// needlessly faults in its code and stack on ordinary warm links.
+#[inline(always)]
 pub fn propagate(
+    state: &mut State<'_>,
+    bases: impl Iterator<Item = u128>,
+) -> Result<Vec<u128>, Decline> {
+    if state.pseudo.is_none() {
+        return Ok(Vec::new());
+    }
+    propagate_present(state, bases)
+}
+
+#[inline(never)]
+fn propagate_present(
     state: &mut State<'_>,
     bases: impl Iterator<Item = u128>,
 ) -> Result<Vec<u128>, Decline> {

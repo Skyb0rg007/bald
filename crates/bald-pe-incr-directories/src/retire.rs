@@ -50,7 +50,23 @@ pub(crate) fn directory(image: &Image<'_>, headers: &Headers) -> Result<(u32, u3
     Ok((word(&bytes, 0)?, word(&bytes, 4)?))
 }
 
+// Keep absent-feature checks in the caller: entering the full repair routine
+// needlessly faults in its code and stack on ordinary warm links.
+#[inline(always)]
 pub fn imports(
+    state: &mut State<'_>,
+    headers: &Headers,
+    image: &mut Image<'_>,
+    slots: &[(u128, u64)],
+) -> Result<(), String> {
+    if slots.is_empty() {
+        return Ok(());
+    }
+    imports_present(state, headers, image, slots)
+}
+
+#[inline(never)]
+fn imports_present(
     state: &mut State<'_>,
     headers: &Headers,
     image: &mut Image<'_>,
