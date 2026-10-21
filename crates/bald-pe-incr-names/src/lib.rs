@@ -23,9 +23,10 @@ impl Default for Names<'_> {
 }
 impl Names<'static> {
     pub fn record(entries: impl ExactSizeIterator<Item = Entry>) -> Self {
-        let mut bytes = Vec::with_capacity(entries.len() * 32);
+        let mut rows = Vec::<[u8; 32]>::with_capacity(entries.len());
         for entry in entries {
-            bytes.extend_from_slice(&entry.key.to_le_bytes());
+            let mut row = [0; 32];
+            row[..16].copy_from_slice(&entry.key.to_le_bytes());
             let (mut tag, value) = match entry.resolved {
                 Resolved::Defined { rva, out } => (u64::from(out) << 8, rva),
                 Resolved::Absolute(value) => (1, value),
@@ -37,10 +38,11 @@ impl Names<'static> {
             {
                 tag |= (u64::from(owner) + 1) << 40;
             }
-            bytes.extend_from_slice(&tag.to_le_bytes());
-            bytes.extend_from_slice(&value.to_le_bytes());
+            row[16..24].copy_from_slice(&tag.to_le_bytes());
+            row[24..].copy_from_slice(&value.to_le_bytes());
+            rows.push(row);
         }
-        Self(Bytes::Owned(bytes.into_boxed_slice()))
+        Self(Bytes::Owned(rows.into_flattened().into_boxed_slice()))
     }
 }
 impl From<Vec<(u128, Resolved)>> for Names<'static> {

@@ -17,6 +17,7 @@ impl<'r, 'a> Batch<'r, 'a> {
             pending: Vec::new(),
         }
     }
+    #[inline]
     pub fn observe(
         &mut self,
         objects: &[CoffObject<'_>],

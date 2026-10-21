@@ -47,6 +47,7 @@ pub struct Recorded {
 /// Collect the uncommon definitions that can contribute root actions during
 /// the caller's existing name pass. Ordinary external definitions contribute
 /// no private boundary, alias-selection, or local import-pointer action.
+#[inline]
 pub fn observes(
     objects: &[bald_coff::CoffObject<'_>],
     direct: bool,
