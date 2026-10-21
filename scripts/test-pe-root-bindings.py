@@ -38,7 +38,8 @@ class RootBindings(unittest.TestCase):
                 for step in range(6):
                     code=f'bl {pre}helper\nldp x29,x30,[sp],#16\nret' if arm else (f'call {pre}helper\nret' if x86 else f'subq $40,%rsp\ncall {pre}helper\naddq $40,%rsp\nret')
                     if arm:code='stp x29,x30,[sp,#-16]!\n'+code
-                    asm('entry',f'.def @feat.00;.scl 3;.type 0;.endef\n.globl @feat.00\n.set @feat.00,2048\n.text\n.globl {pre}entry\n{pre}entry:\n.rept {2048*step}\nnop\n.endr\n{code}\n')
+                    # CFG admits typed function definitions, not every executable label.
+                    asm('entry',f'.def @feat.00;.scl 3;.type 0;.endef\n.globl @feat.00\n.set @feat.00,2048\n.text\n.def {pre}entry;.scl 2;.type 32;.endef\n.globl {pre}entry\n{pre}entry:\n.rept {2048*step}\nnop\n.endr\n{code}\n')
                     asm('data',f'.data\n.globl {pre}data\n{pre}data:.long {40+step}\n.zero {4096*step}\n')
                     log=run([BINARY,*flags,'/out:out.exe'])
                     if step:self.assertIn('patch-link:',log,log)
