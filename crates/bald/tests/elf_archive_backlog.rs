@@ -419,3 +419,75 @@ fn copying_needed_entries_requires_a_kept_parent() {
         }
     }
 }
+
+#[test]
+fn large_dso_seed_probes_preserve_order_as_needed_and_hidden_references() {
+    use std::fmt::Write as _;
+    if !elf_x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    let mut source = ".text\n.globl foo\nfoo: mov $37,%eax\n ret\n".to_owned();
+    for i in 0..16_384 {
+        writeln!(source, ".globl pad_{i}\n.set pad_{i},{i}").unwrap();
+    }
+    let object = t.obj("many.s", &source, &[]);
+    let shared = t.path("libmany.so");
+    output_ok(
+        Command::new("cc")
+            .args(["-nostdlib", "-shared", "-Wl,-soname,libmany.so", "-o"])
+            .arg(&shared)
+            .arg(&object),
+        "build large shared library",
+    );
+    let provider = t.obj("provider.s", ".text\n.globl foo\nfoo: mov $42,%eax\n ret\n.globl extracted_marker\n.set extracted_marker,23\n", &[]);
+    let archive = t.archive("provider.a", &[&provider], "rcs");
+    let entry = ".text\n.globl _start\n_start: call foo\n mov %eax,%edi\n mov $60,%eax\n syscall\n";
+    let normal = t.obj("normal.s", entry, &[]);
+    let hidden = t.obj("hidden.s", &format!("{entry}.hidden foo\n"), &[]);
+    for flavor in ["ld", "ld.lld"] {
+        let linker = t.path(flavor);
+        std::os::unix::fs::symlink(bald_executable(), &linker).unwrap();
+        for threads in [1, 4, 16, 32] {
+            // (DSO first, as-needed, hidden reference, archive selected).
+            for (first, needed, local, selected) in [
+                (true, false, false, false),
+                (false, false, false, true),
+                (true, true, false, flavor == "ld"),
+                (true, false, true, true),
+            ] {
+                let image = t.path("large-seeds");
+                let main = if local { &hidden } else { &normal };
+                let mut command = Command::new(&linker);
+                command
+                    .env("BALD_CACHE", "0")
+                    .arg("--no-fork")
+                    .arg(format!("--threads={threads}"))
+                    .args(["--dynamic-linker", "/lib64/ld-linux-x86-64.so.2", "-rpath"])
+                    .arg(t.dir.path())
+                    .arg(if needed {
+                        "--as-needed"
+                    } else {
+                        "--no-as-needed"
+                    })
+                    .arg("-o")
+                    .arg(&image);
+                if first {
+                    command.arg(&shared).arg(main).arg(&archive);
+                } else {
+                    command.arg(main).arg(&archive).arg(&shared);
+                }
+                output_ok(&mut command, "link with large DSO");
+                assert_eq!(
+                    sym_addr_opt(&image, "extracted_marker").is_some(),
+                    selected,
+                    "{flavor} t{threads} first={first} needed={needed} hidden={local}"
+                );
+                assert_eq!(
+                    Command::new(&image).status().unwrap().code(),
+                    Some(if selected { 42 } else { 37 })
+                );
+            }
+        }
+    }
+}
