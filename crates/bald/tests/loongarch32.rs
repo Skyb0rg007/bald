@@ -73,6 +73,9 @@ impl T {
         let out = Command::new("clang")
             .args([
                 CLANG_TARGET,
+                "-mfpu=64",
+                "-mabi=ilp32d",
+                "-mtls-dialect=trad",
                 "-O2",
                 "-ffreestanding",
                 "-fno-builtin",
@@ -702,10 +705,23 @@ fn shared_library_matches_lld() {
             .filter(|r| !r.contains("IRELATIVE") && !r.contains("lib_ifunc"))
             .collect()
     };
-    assert_eq!(
-        strip(dynamic_relocations(&ours)),
-        strip(dynamic_relocations(&lld))
-    );
+    let ours_relocs = strip(dynamic_relocations(&ours));
+    let mut reference = strip(dynamic_relocations(&lld));
+    // Clang 22 emits TLS_GD_PCADD_HI20 here. LLD 23.1.1 accepts it but
+    // omits the external TLS index's loader records on LA32. Check those
+    // mandatory psABI records independently; compare every other record.
+    let required = [
+        "R_LARCH_TLS_DTPMOD32 ext_tls",
+        "R_LARCH_TLS_DTPREL32 ext_tls",
+    ];
+    for record in required {
+        assert!(ours_relocs.iter().any(|r| r == record), "{ours_relocs:?}");
+    }
+    if !reference.iter().any(|r| r.ends_with(" ext_tls")) {
+        reference.extend(required.into_iter().map(str::to_owned));
+        reference.sort();
+    }
+    assert_eq!(ours_relocs, reference);
     assert!(readelf(&["-h"], &ours).contains("ELF32"));
     assert!(
         readelf(&["-d"], &ours)

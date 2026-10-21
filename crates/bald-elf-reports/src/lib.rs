@@ -3,7 +3,7 @@ pub mod dependencies;
 use anyhow::{Context, Result};
 use bald_input_types as input;
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
-use bald_layout_placement::Placement;
+use bald_layout_placement::{Deletions, Placement};
 use bald_resolve_extract_types::{WhyExtract, WhyReferrer};
 use bald_resolve_types::{Definition, Resolution};
 
@@ -12,6 +12,7 @@ pub struct MapLayout<'a, 'link> {
     pub order: &'a [OutputSectionId],
     pub outsecs: &'a [OutputSection],
     pub placements: &'a [&'link mut [Placement]],
+    pub deletions: Option<&'a Deletions>,
 }
 
 pub fn render_map(
@@ -33,6 +34,11 @@ pub fn render_map(
                     .is_some_and(|section| section == i)
                 {
                     let (size, _) = obj.section_geometry(shndx);
+                    let section = input::InputSectionId::new(
+                        input::FileId::from_usize_unchecked(fi),
+                        input::SectionId::from_usize_unchecked(shndx),
+                    );
+                    let size = size - layout.deletions.map_or(0, |d| d.total(section));
                     let _ = writeln!(
                         out,
                         "    {:<20} {:>#18x} {:>#10x} {}",

@@ -514,6 +514,7 @@ pub fn finish_link_expanded<'link>(
                         order: &order,
                         outsecs: &bin.outsecs.secs,
                         placements: &bin.placements,
+                        deletions: None,
                     },
                 );
             if let Some(path) = args.common.map_file.as_deref() {
@@ -713,6 +714,7 @@ pub fn finish_link_expanded<'link>(
                 order: &layout.sections.order,
                 outsecs: &layout.sections.outsecs,
                 placements: &layout.sections.placements,
+                deletions: Some(&layout.relocations.deletions),
             },
         },
     )?;

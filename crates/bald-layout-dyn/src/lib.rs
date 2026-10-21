@@ -245,7 +245,7 @@ pub fn build_dynamic_shape(
     } = inputs::collect(files, dsos, resolution, outsecs, placements, opts.scan, pre)?;
 
     let dynamic = if dynamic_sections_disabled(
-        !dsos.is_empty(),
+        !dsos.is_empty() || opts.output.pie_loader,
         opts.output.shared,
         opts.output.pie,
         opts.script,

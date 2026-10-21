@@ -308,11 +308,16 @@ fn plan_section(
                         inputs.preemptible,
                         sym,
                     )
-                    && let Some((d, m)) = dist(cx)
+                    && let Some(target) = cx.address(sym)
                 {
-                    if d & 3 == 0 && reaches(d, m, -(1 << 21), 1 << 21) {
+                    let distance = measure(target.wrapping_add_signed(addend));
+                    if distance
+                        .is_some_and(|(d, m)| d & 3 == 0 && reaches(d, m, -(1 << 21), 1 << 21))
+                    {
                         remove(4, &mut deleted);
-                    } else if reaches(d, m, PCALA_REACH.0, PCALA_REACH.1) {
+                    } else if distance
+                        .is_none_or(|(d, m)| reaches(d, m, PCALA_REACH.0, PCALA_REACH.1))
+                    {
                         rebase.push((off as u32, REBASE_GOT_TO_ADDI));
                     }
                 }

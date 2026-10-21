@@ -1,7 +1,7 @@
 //! Checked AArch64 fragments must reject values that would change the address.
 
 use bald_test_support_base::bald_executable;
-use bald_test_support_base::elf_tools::{available, read_at_va, readelf, sym_addr};
+use bald_test_support_base::elf_tools::{available, read_at_va, readelf, readelf_stdout, sym_addr};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -275,7 +275,19 @@ fn got_and_tls_slot_addends_match_reference_in_final_and_partial_links() {
                     for name in ["got-bald", "got-lld"] {
                         let image = t.path(name);
                         let place = sym_addr(&image, "_start");
-                        let slot = sym_addr(&image, "got_begin").wrapping_add_signed(addend);
+                        // GNU reserves GOT[0]; LLD may start with the first slot.
+                        // The dynamic relocation identifies the actual slot in each image.
+                        let dynamic = readelf_stdout(&["-Wr"], &image);
+                        let slot = dynamic
+                            .lines()
+                            .find_map(|line| {
+                                let columns: Vec<_> = line.split_whitespace().collect();
+                                (columns.get(4).copied() == Some(symbol))
+                                    .then(|| u64::from_str_radix(columns[0], 16).ok())
+                                    .flatten()
+                            })
+                            .expect("symbol's dynamic GOT slot")
+                            .wrapping_add_signed(addend);
                         let word =
                             u32::from_le_bytes(read_at_va(&image, place, 4).try_into().unwrap());
                         let actual = match kind {

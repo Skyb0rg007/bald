@@ -466,6 +466,8 @@ pub fn assign_addresses<'link>(
         global_flags: &layout.synthetic.global_flags,
         x86_relax: options.finish.x86_relax,
         pic: options.finish.pie || options.finish.shared,
+        shared: options.finish.shared,
+        tp_addr: layout.synthetic.tp_addr,
         call_nop_suffix: options.finish.x86_call_nop.suffix,
     })?;
     if let Some(section_syms) = section_syms {

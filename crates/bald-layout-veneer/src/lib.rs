@@ -432,10 +432,10 @@ pub fn plan(
     let stride = match (layout.ppc32.as_ref(), layout.arm) {
         (Some(_), _) => bald_elf_ppc32::THUNK_SIZE,
         (None, Some(arm)) => arm.style.slot(),
+        (None, None) if layout.wide_aarch64(&by_file) => 32,
         (None, None) => VENEER_SIZE,
     };
-    // Every far branch's target may be reached by a veneer, so each one
-    // without a landing pad gets a pad up front.
+    // A far target without a landing pad gets one up front.
     let aarch64 = layout.arm.is_none() && layout.ppc32.is_none() && layout.ppc64.is_none();
     let pads = if layout.bti && aarch64 {
         let targets = by_file.iter().flatten().map(|call| call.target).collect();
