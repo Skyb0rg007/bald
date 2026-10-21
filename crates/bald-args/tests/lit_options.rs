@@ -125,3 +125,26 @@ fn gcc_plugin_options_keep_their_single_dash_parser_form() {
         assert_eq!(args.elf.linking.plugin_opts, ["/path/to/lto-wrapper"]);
     }
 }
+
+#[test]
+fn start_stop_gc_uses_driver_default_and_last_explicit_option() {
+    for program in ["ld", "ld.lld"] {
+        for (flags, expected) in [
+            (vec![], program == "ld.lld"),
+            (vec!["-z", "start-stop-gc"], true),
+            (vec!["-z", "nostart-stop-gc"], false),
+            (vec!["-z", "start-stop-gc", "-z", "nostart-stop-gc"], false),
+        ] {
+            let outcome = bald_args::parse_with_diagnostics_and_program(
+                &bald_args_diagnostics::Diagnostics::default(),
+                flags.iter().copied().chain(["a.o"]),
+                Some(std::ffi::OsStr::new(program)),
+            )
+            .unwrap();
+            let ControlFlow::Continue(args) = outcome else {
+                panic!("print request")
+            };
+            assert_eq!(args.elf.linking.z_flags.symbols.start_stop_gc, expected);
+        }
+    }
+}

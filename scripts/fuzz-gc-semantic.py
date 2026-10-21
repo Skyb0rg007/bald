@@ -283,14 +283,17 @@ def observe(target, path, case, *, candidate=False):
 
 def fuzz_case(case, bald, rng, target, mode):
     args, expected, expected_bridges, expected_sum = generate(case, rng, target, mode)
-    if mode == "lld":
-        # GNU ld's rule, that a __start_/__stop_ reference keeps the sections.
-        # LLD's default, -z start-stop-gc, is one Bald does not follow yet
-        # (CORRECTNESS-BACKLOG.md); the fuzzer covers the shared rule.
-        args = ["-z", "nostart-stop-gc", *args]
     reference = direct(case, mode, reference_linker(target, mode), "reference")
     candidate = direct(case, mode, str(bald), "bald")
     result = run([reference, "-o", "ref-program", *args], cwd=case)
+    if mode == "lld" and result.returncode != 0 and b"__start_" in result.stderr:
+        # Default start-stop GC can collect every bracketed section. Compare
+        # rejection too, rather than forcing GNU's retention policy.
+        actual = run([candidate, "--no-fork", "-o", "bald-program", *args],
+                     cwd=case, candidate=True)
+        if actual.returncode == 0 or b"__start_" not in actual.stderr:
+            raise Finding("LLD rejects collected start/stop markers but Bald does not")
+        return
     require_success(result, "reference link")
     ref_nodes, ref_bridges, ref_sum = observe(target, "ref-program", case)
     if mode == "gnu":
