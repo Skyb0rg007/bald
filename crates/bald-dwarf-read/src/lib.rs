@@ -294,7 +294,12 @@ pub fn read_form(
         DW_FORM_FLAG_PRESENT => Value::Num(1),
         DW_FORM_IMPLICIT_CONST => Value::Num(u64::from_ne_bytes(implicit_const.to_ne_bytes())),
         DW_FORM_INDIRECT => {
-            let inner = r.uleb()?;
+            // A chain of indirections is read in a loop: recursing once per
+            // byte would let a hostile unit exhaust the stack.
+            let mut inner = r.uleb()?;
+            while inner == DW_FORM_INDIRECT {
+                inner = r.uleb()?;
+            }
             read_form(r, inner, 0, addr_size, offset_size)?
         }
         other => {
@@ -307,8 +312,22 @@ pub fn read_form(
 
 #[cfg(test)]
 mod tests {
-    use super::{DW_FORM_ADDRX3, DW_FORM_STRX3, Reader, Value, read_form};
+    use super::{
+        DW_FORM_ADDRX3, DW_FORM_DATA1, DW_FORM_INDIRECT, DW_FORM_STRX3, Reader, Value, read_form,
+    };
     use bald_binary_read::endian::Endian;
+
+    #[test]
+    fn long_indirect_form_chains_do_not_recurse() {
+        let mut bytes = vec![DW_FORM_INDIRECT as u8; 1 << 20];
+        bytes.extend_from_slice(&[DW_FORM_DATA1 as u8, 0x2a]);
+        let mut reader = Reader::new(&bytes);
+        assert!(matches!(
+            read_form(&mut reader, DW_FORM_INDIRECT, 0, 8, 4).unwrap(),
+            Value::Num(0x2a)
+        ));
+        assert_eq!(reader.left(), 0);
+    }
 
     #[test]
     fn three_byte_indexes_follow_the_target_byte_order() {
