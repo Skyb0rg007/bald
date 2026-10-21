@@ -3,7 +3,7 @@ name = "bald-llvm-lto-types"
 license.workspace = true
 license-file.workspace = true
 description.workspace = true
-version = "0.1.0"
+version = "1.0.0"
 edition = "2021"
 
 [dependencies]

@@ -3,7 +3,7 @@ name = "bald-gc-state"
 license.workspace = true
 license-file.workspace = true
 description.workspace = true
-version.workspace = true
+version = "1.0.0"
 edition.workspace = true
 [dependencies]
 bald-layout-merge-types = { path = "../bald-layout-merge-types" }

@@ -8,7 +8,6 @@ license = "MIT"
 license-file = "LICENSE"
 # Internal packages inherit this; supported libraries override it.
 description = "External use not supported. This will break."
-version = "0.1.0"
 edition = "2024"
 # bald-run-wrapper's shim uses C-variadic functions, stable since Rust 1.99.
 rust-version = "1.99"
