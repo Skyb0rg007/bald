@@ -470,6 +470,7 @@ pub fn validate_patch_plan<'a>(
                             PatchReloc::Fixed(width @ (1 | 2 | 4 | 8))
                             | PatchReloc::Pc(width @ (2 | 4 | 8))
                             | PatchReloc::Abs(width @ (2 | 4 | 8)) => usize::from(width),
+                            PatchReloc::Branch26(_) => 4,
                             _ => anyhow::bail!("invalid relocation transplant width"),
                         };
                         let old_offset = usize::try_from(transplant.old_offset)
@@ -494,8 +495,9 @@ pub fn validate_patch_plan<'a>(
                             output_offset,
                             old_offset,
                             new_offset,
-                            transplant.reloc,
-                            width,
+                            (transplant.reloc, width),
+                            &patch_file.data
+                                [section.src_off + new_offset..section.src_off + new_end],
                         )?);
                     }
                     operations.push(ValidatedPatchOperation::Resize(ValidatedResizePatch {
@@ -711,10 +713,11 @@ fn compile_transplant(
     output_offset: usize,
     old_offset: usize,
     new_offset: usize,
-    kind: bald_input_patch_relocs::PatchReloc,
-    width: usize,
+    reloc: (bald_input_patch_relocs::PatchReloc, usize),
+    input: &[u8],
 ) -> Result<ValidatedWrite> {
     use bald_input_patch_relocs::PatchReloc;
+    let (kind, width) = reloc;
 
     let start = output_offset
         .checked_add(old_offset)
@@ -741,11 +744,27 @@ fn compile_transplant(
     let old = &restored[..width];
     let delta = i64::try_from(old_offset).context("old transplant offset exceeds i64")?
         - i64::try_from(new_offset).context("new transplant offset exceeds i64")?;
-    if matches!(kind, PatchReloc::Fixed(_)) {
+    if matches!(kind, PatchReloc::Fixed(_) | PatchReloc::Branch26(_)) {
         anyhow::ensure!(old_offset == new_offset, "fixed relocation window moved");
     }
     let big = map.get(5) == Some(&ELFDATA2MSB);
     let value = match kind {
+        PatchReloc::Branch26(call) => {
+            let machine = if big { [0, 183] } else { [183, 0] };
+            anyhow::ensure!(
+                map.get(18..20) == Some(&machine),
+                "branch transplant requires AArch64"
+            );
+            let expected = if call { 0x9400_0000 } else { 0x1400_0000 };
+            let old =
+                u32::from_le_bytes(old.try_into().context("invalid branch transplant width")?);
+            let new = u32::from_le_bytes(input.try_into().context("invalid branch input width")?);
+            anyhow::ensure!(
+                old & 0xfc00_0000 == expected && new & 0xfc00_0000 == expected,
+                "branch transplant opcode changed or was relaxed"
+            );
+            u64::from(old)
+        }
         PatchReloc::Pc(2) => {
             let bytes: [u8; 2] = old.try_into().context("invalid PC16 transplant width")?;
             let old = if big {

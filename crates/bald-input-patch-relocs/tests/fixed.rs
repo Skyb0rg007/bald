@@ -1,5 +1,7 @@
-use bald_elf_types::{Arch, R_AARCH64_ABS64, R_AARCH64_CALL26};
-use bald_input_patch_relocs::{PatchReloc, Section, prepare};
+use bald_elf_types::{
+    Arch, R_AARCH64_ABS64, R_AARCH64_CALL26, R_AARCH64_JUMP26, R_AARCH64_TLSGD_ADR_PAGE21,
+};
+use bald_input_patch_relocs::{PatchReloc, Section, prepare, prepare_with_body};
 fn section() -> Section {
     Section {
         arch: Arch::Aarch64,
@@ -61,4 +63,50 @@ fn existing_scalar_transplants_do_not_need_or_consume_the_fixed_window_route() {
     assert!(
         matches!(&plan.transplants[..], [t] if t.old_offset == 0 && t.new_offset == 8 && matches!(t.reloc, PatchReloc::Abs(8)))
     );
+}
+
+#[test]
+fn clipped_branch_fields_require_fixed_records_opcodes_and_logical_bounds() {
+    for arch in [Arch::Aarch64, Arch::Aarch64Be] {
+        for (rtype, opcode, call) in [
+            (R_AARCH64_CALL26, 0x9400_0000u32, true),
+            (R_AARCH64_JUMP26, 0x1400_0000, false),
+        ] {
+            let shape = || {
+                let mut s = section();
+                s.arch = arch;
+                s.old_size = 12;
+                s.size = 16;
+                s.unchanged_windows = false;
+                s
+            };
+            let rela = record(8, rtype);
+            let mut body = vec![0; 16];
+            body[8..12].copy_from_slice(&opcode.to_le_bytes());
+            let plan = prepare_with_body(shape(), &rela, &rela, &body).unwrap();
+            assert!(
+                matches!(&plan.transplants[..], [t] if t.old_offset == 8 && t.new_offset == 8 && matches!(t.reloc, PatchReloc::Branch26(c) if c == call))
+            );
+            assert!(prepare_with_body(shape(), &rela, &record(4, rtype), &body).is_none());
+            let mut different = rela.clone();
+            different[16] = 4;
+            assert!(prepare_with_body(shape(), &rela, &different, &body).is_none());
+            assert!(prepare_with_body(shape(), &rela, &rela, &body[..11]).is_none());
+            for wrong in [0xd503201f, opcode ^ 0x80000000] {
+                body[8..12].copy_from_slice(&wrong.to_le_bytes());
+                assert!(prepare_with_body(shape(), &rela, &rela, &body).is_none());
+            }
+            body[8..12].copy_from_slice(&opcode.to_le_bytes());
+            let mut short = shape();
+            short.old_size = 11;
+            assert!(prepare_with_body(short, &rela, &rela, &body).is_none());
+            let mut debug = shape();
+            debug.alloc = false;
+            assert!(prepare_with_body(debug, &rela, &rela, &body).is_none());
+            let tls = [rela.clone(), record(0, R_AARCH64_TLSGD_ADR_PAGE21)].concat();
+            assert!(prepare_with_body(shape(), &tls, &tls, &body).is_none());
+            let overlap = [rela.clone(), rela.clone()].concat();
+            assert!(prepare_with_body(shape(), &overlap, &overlap, &body).is_none());
+        }
+    }
 }

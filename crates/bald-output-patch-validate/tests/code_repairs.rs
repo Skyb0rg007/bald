@@ -41,6 +41,15 @@ fn transplant_to(
     reloc: PatchReloc,
     new_offset: u32,
 ) -> Vec<u8> {
+    transplant_from(map, originals, reloc, new_offset, vec![0; 16]).unwrap()
+}
+fn transplant_from(
+    map: &[u8],
+    originals: &[FieldWrite],
+    reloc: PatchReloc,
+    new_offset: u32,
+    input: Vec<u8>,
+) -> anyhow::Result<Vec<u8>> {
     let mut map = map.to_vec();
     // Resize patches require a named .text slot, as a real incremental output has.
     let names = b"\0.text\0.shstrtab\0";
@@ -66,7 +75,7 @@ fn transplant_to(
         branches_changed: false,
         symbol_sizes_changed: false,
         path: "input.o".into(),
-        data: vec![0; 16],
+        data: input,
         input_size: 16,
         secs: vec![PatchSec {
             out_off: Some(0x200),
@@ -99,14 +108,14 @@ fn transplant_to(
         additional_checks: Vec::new(),
         verified_time: None,
     });
-    let (operations, _) = validate_patch_plan(&map, &plan).unwrap().into_parts();
-    operations
+    let (operations, _) = validate_patch_plan(&map, &plan)?.into_parts();
+    Ok(operations
         .iter()
         .find_map(|operation| match operation {
             ValidatedPatchOperation::Resize(patch) => Some(patch.writes()[0].bytes().to_vec()),
             _ => None,
         })
-        .expect("missing resize operation")
+        .expect("missing resize operation"))
 }
 
 #[test]
@@ -346,4 +355,42 @@ fn fixed_windows_preserve_instruction_bytes_and_original_repairs_in_both_byte_or
 #[should_panic(expected = "fixed relocation window moved")]
 fn fixed_instruction_windows_cannot_be_rebased_as_scalar_fields() {
     transplant_to(&image(false), &[], PatchReloc::Fixed(4), 4);
+}
+
+#[test]
+fn branch_transplants_independently_reject_wrong_machine_relaxation_and_movement() {
+    for big in [false, true] {
+        for call in [false, true] {
+            let mut map = image(big);
+            let machine = if big {
+                183u16.to_be_bytes()
+            } else {
+                183u16.to_le_bytes()
+            };
+            map[18..20].copy_from_slice(&machine);
+            let opcode = if call { 0x94000000u32 } else { 0x14000000 };
+            let old = opcode | 17;
+            map[0x200..0x204].copy_from_slice(&old.to_le_bytes());
+            let mut input = vec![0; 16];
+            input[..4].copy_from_slice(&opcode.to_le_bytes());
+            assert_eq!(
+                transplant_from(&map, &[], PatchReloc::Branch26(call), 0, input.clone()).unwrap(),
+                old.to_le_bytes()
+            );
+            let mut relaxed = map.clone();
+            relaxed[0x200..0x204].copy_from_slice(&0xd503201fu32.to_le_bytes());
+            assert!(
+                transplant_from(&relaxed, &[], PatchReloc::Branch26(call), 0, input.clone())
+                    .is_err()
+            );
+            let mut wrong = input.clone();
+            wrong[..4].copy_from_slice(&(opcode ^ 0x80000000).to_le_bytes());
+            assert!(transplant_from(&map, &[], PatchReloc::Branch26(call), 0, wrong).is_err());
+            let mut moved = vec![0; 16];
+            moved[8..12].copy_from_slice(&opcode.to_le_bytes());
+            assert!(transplant_from(&map, &[], PatchReloc::Branch26(call), 8, moved).is_err());
+            map[18..20].fill(0);
+            assert!(transplant_from(&map, &[], PatchReloc::Branch26(call), 0, input).is_err());
+        }
+    }
 }

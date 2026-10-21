@@ -2,10 +2,10 @@
 #![forbid(unsafe_code)]
 use bald_binary_read::{read_u32_le as rd_u32, read_u64_le as rd_u64};
 use bald_elf_types::{
-    Arch, R_AARCH64_ABS16, R_AARCH64_ABS32, R_AARCH64_ABS64, R_AARCH64_NONE, R_AARCH64_PREL16,
-    R_AARCH64_PREL32, R_AARCH64_PREL64, R_RISCV_32, R_RISCV_32_PCREL, R_RISCV_64, R_RISCV_NONE,
-    R_X86_64_32, R_X86_64_32S, R_X86_64_64, R_X86_64_NONE, R_X86_64_PC32, R_X86_64_PC64,
-    R_X86_64_PLT32,
+    Arch, R_AARCH64_ABS16, R_AARCH64_ABS32, R_AARCH64_ABS64, R_AARCH64_CALL26, R_AARCH64_JUMP26,
+    R_AARCH64_NONE, R_AARCH64_PREL16, R_AARCH64_PREL32, R_AARCH64_PREL64, R_RISCV_32,
+    R_RISCV_32_PCREL, R_RISCV_64, R_RISCV_NONE, R_X86_64_32, R_X86_64_32S, R_X86_64_64,
+    R_X86_64_NONE, R_X86_64_PC32, R_X86_64_PC64, R_X86_64_PLT32,
 };
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -26,11 +26,14 @@ pub enum PatchReloc {
     Pc(u8),
     /// Restore unchanged bytes at their original coordinate.
     Fixed(u8),
+    /// A fixed-coordinate B/BL, independently checked against the new opcode.
+    Branch26(bool),
 }
 
 impl PatchReloc {
     pub fn width(self) -> u64 {
         match self {
+            PatchReloc::Branch26(_) => 4,
             PatchReloc::Abs(width) | PatchReloc::Pc(width) | PatchReloc::Fixed(width) => {
                 width as u64
             }
@@ -53,6 +56,25 @@ pub struct Plan {
     pub route_changes: Vec<bald_elf_incr_route::Change>,
 }
 pub fn prepare(section: Section, old_rela: &[u8], new_rela: &[u8]) -> Option<Plan> {
+    prepare_inner(section, old_rela, new_rela, None)
+}
+/// Admit unchanged AArch64 branch records even when a conservative relaxation
+/// window was clipped by the previous body size. Unknown instruction contexts
+/// still require the complete original window proof.
+pub fn prepare_with_body(
+    section: Section,
+    old_rela: &[u8],
+    new_rela: &[u8],
+    body: &[u8],
+) -> Option<Plan> {
+    prepare_inner(section, old_rela, new_rela, Some(body))
+}
+fn prepare_inner(
+    section: Section,
+    old_rela: &[u8],
+    new_rela: &[u8],
+    body: Option<&[u8]>,
+) -> Option<Plan> {
     if old_rela.len() != new_rela.len() || !old_rela.len().is_multiple_of(24) {
         return None;
     }
@@ -96,6 +118,12 @@ pub fn prepare(section: Section, old_rela: &[u8], new_rela: &[u8]) -> Option<Pla
             (Arch::Aarch64, R_AARCH64_PREL64) => PatchReloc::Pc(8),
             (Arch::Aarch64, R_AARCH64_PREL32) => PatchReloc::Pc(4),
             (Arch::Aarch64, R_AARCH64_PREL16) => PatchReloc::Pc(2),
+            (arch, R_AARCH64_CALL26 | R_AARCH64_JUMP26) if arch.is_aarch64() => {
+                let Some(kind) = branch(&section, o, n, body) else {
+                    return fixed_windows(&section, old_rela, new_rela);
+                };
+                kind
+            }
             _ => return fixed_windows(&section, old_rela, new_rela),
         };
         let old_off = rd_u64(o, 0)?;
@@ -128,6 +156,20 @@ pub fn prepare(section: Section, old_rela: &[u8], new_rela: &[u8]) -> Option<Pla
         transplants,
         route_changes,
     })
+}
+fn branch(section: &Section, old: &[u8], new: &[u8], body: Option<&[u8]>) -> Option<PatchReloc> {
+    if !section.alloc || old != new {
+        return None;
+    }
+    let offset = usize::try_from(rd_u64(new, 0)?).ok()?;
+    let end = offset.checked_add(4)?;
+    if end as u64 > section.old_size || end as u64 > section.size {
+        return None;
+    }
+    let call = rd_u32(new, 8)? == R_AARCH64_CALL26;
+    let opcode = if call { 0x9400_0000 } else { 0x1400_0000 };
+    let instruction = rd_u32(body?.get(offset..end)?, 0)?;
+    (instruction & 0xfc00_0000 == opcode).then_some(PatchReloc::Branch26(call))
 }
 fn fixed_windows(section: &Section, old_rela: &[u8], new_rela: &[u8]) -> Option<Plan> {
     if !section.arch.is_aarch64() || !section.unchanged_windows || old_rela != new_rela {

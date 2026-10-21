@@ -556,7 +556,7 @@ pub fn build_patch_file(
         if old_rela.len() != new_rela.len() {
             return None;
         }
-        let relocation_plan = bald_input_patch_relocs::prepare(
+        let relocation_plan = bald_input_patch_relocs::prepare_with_body(
             bald_input_patch_relocs::Section {
                 arch: fp.arch,
                 index: i as u32,
@@ -569,6 +569,7 @@ pub fn build_patch_file(
             },
             old_rela,
             new_rela,
+            data.get(sec.body.offset..sec.body.offset.checked_add(sec.body.len)?)?,
         )?;
         route_changes.extend(relocation_plan.route_changes);
         let transplants = relocation_plan.transplants;
