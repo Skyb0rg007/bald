@@ -9437,6 +9437,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-relink-store-index"
+version = "0.1.0"
+dependencies = [
+ "twox-hash",
+]
+
+[[package]]
 name = "bald-reloc"
 version = "0.1.0"
 dependencies = [
