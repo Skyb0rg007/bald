@@ -13,6 +13,7 @@ from reference_lld import reference_lld
 
 BINARY = Path(sys.argv.pop(1)).resolve()
 REFERENCE = reference_lld('ld.lld')
+READELF = shutil.which('readelf') or shutil.which('llvm-readelf') or 'readelf'
 
 
 class Contracts(unittest.TestCase):
@@ -39,7 +40,7 @@ class Contracts(unittest.TestCase):
         return self.run_tool([linker, '-o', name, *args], success)
 
     def read(self, name, *args):
-        return self.run_tool(['readelf', *args, name]).stdout
+        return self.run_tool([READELF, *args, name]).stdout
 
     def test_F3_start_stop_defaults_and_overrides(self):
         obj = self.obj('markers', '.text\n.globl _start\n_start: lea __start_items(%rip),%rax\n'
@@ -155,6 +156,19 @@ class Contracts(unittest.TestCase):
             self.link(linker, 'image', '--as-needed', 'b.so', first, 'a.so', '--no-as-needed', 'b.so')
             needed = re.findall(r'Shared library: \[(.*?)\]', self.read('image', '-dW'))
             self.assertEqual(needed, ['b.so', 'a.so'])
+
+    def test_F2_common_does_not_retain_lld_as_needed_provider(self):
+        obj = self.obj('common-provider', '.text\n.globl foo\n.type foo,@function\nfoo:ret\n'
+                       '.data\n.globl common\n.type common,@object\n.size common,4\ncommon:.long 9\n')
+        self.link(REFERENCE, 'provider.so', '-shared', obj)
+        main = self.obj('common-consumer', '.text\n.globl _start\n.weak foo\n'
+                        '_start: mov foo@GOTPCREL(%rip),%rax\nret\n.comm common,4,4\n')
+        for linker in [REFERENCE, self.root / 'ld.lld']:
+            self.link(linker, 'image', '--as-needed', 'provider.so', main)
+            self.assertNotIn('NEEDED', self.read('image', '-dW'))
+            # A real strong request still retains the same library.
+            self.link(linker, 'image', '--as-needed', '-u', 'foo', 'provider.so', main)
+            self.assertIn('provider.so', self.read('image', '-dW'))
 
     def test_F10_undefined_import_types(self):
         observer = self.obj('observer', '.globl orphan,weak_orphan\n.type orphan,@function\n'
