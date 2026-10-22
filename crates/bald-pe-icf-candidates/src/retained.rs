@@ -12,7 +12,7 @@ pub fn seed(
     };
     let header = &object.sections[si];
     let mut key = Key::default();
-    key.bytes(b"pe-icf-candidate-v1");
+    key.bytes(b"pe-icf-candidate-v2");
     key.word(object.header.machine as u64);
     key.bytes(object.section_name_at(si));
     key.word(header.characteristics as u64);

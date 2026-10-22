@@ -29,6 +29,12 @@ pub fn fold_reusing<'a>(
         &candidates.nodes,
         &targets,
         candidates.classes,
+        candidates.uniform_alignment,
+        |input| {
+            bald_coff_types::align_of_characteristics(
+                objects[input.object().index()].sections[input.section().index()].characteristics,
+            )
+        },
         phase,
         reuse,
     )

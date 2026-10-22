@@ -6,10 +6,12 @@ pub fn fold_reusing(
     nodes: &[Node<'_>],
     targets: &[Target<'_>],
     classes: Vec<u32>,
+    uniform_alignment: bool,
+    alignment: impl Fn(InputSectionRef) -> u64,
     phase: &mut dyn FnMut(&str),
     reuse: Option<&bald_relink_reuse::Session>,
 ) -> FxHashMap<InputSectionRef, InputSectionRef> {
-    let classes = bald_icf_partition::retained::refine(
+    let mut classes = bald_icf_partition::retained::refine(
         classes,
         |i| {
             targets[nodes[i].targets.clone()]
@@ -50,6 +52,22 @@ pub fn fold_reusing(
         "pe-icf-components",
     );
     phase("pe-icf-refine");
+    // A class can fold across alignment requirements. Emit the member with
+    // the strongest requirement so placement preserves every member's ABI.
+    // Uniform inputs keep the original single-pass folding path and allocate
+    // no alignment map. Most compiler-produced code has uniform alignment.
+    if !uniform_alignment {
+        let mut representatives = classes.clone();
+        for (i, &class) in classes.iter().enumerate() {
+            let representative = &mut representatives[class as usize];
+            if alignment(nodes[i].input) > alignment(nodes[*representative as usize].input) {
+                *representative = i as u32;
+            }
+        }
+        for class in &mut classes {
+            *class = representatives[*class as usize];
+        }
+    }
     nodes
         .iter()
         .enumerate()

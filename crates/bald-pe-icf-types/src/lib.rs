@@ -26,4 +26,5 @@ pub struct Candidates<'a> {
     pub ids: Vec<Vec<u32>>,
     pub nodes: Vec<Node<'a>>,
     pub classes: Vec<u32>,
+    pub uniform_alignment: bool,
 }
