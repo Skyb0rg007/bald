@@ -333,7 +333,10 @@ their own sections below.
   `-Bsymbolic`); preemptible targets are refused, as by LLD, rather than
   binding them directly as GNU ld sometimes does.
 - GOT32 (a slot's offset from `_GLOBAL_OFFSET_TABLE_`, signed 32-bit) and
-  SIZE32/SIZE64 (the symbol's `st_size`). A size the loader binds — a shared
+  SIZE32/SIZE64 (the symbol's `st_size`). A SIZE-only weak reference does not
+  retain an `--as-needed` library; with that provider dropped it has no
+  dynamic SIZE record, and reads zero in GNU mode or the original size in
+  ld.lld mode. A size the loader binds — a shared
   library's symbol, or a library's preemptible export — becomes a dynamic
   SIZE32/SIZE64 record with 0 in place, as in lld and GNU ld; against an
   executable's copy of a library symbol the record stays (lld), where GNU
@@ -1381,8 +1384,10 @@ With no `-plugin`, bald finds the compiler's plugin itself (GCC's for GCC IR,
 LLVMgold for bitcode) only when an input is IR with no machine code; fat
 (`-ffat-lto-objects`) objects otherwise link from their machine code, as in
 GNU ld, so `gcc -fno-lto` and `-r` without `-flto` neither compile their IR
-nor turn them slim (ld.lld's `--fat-lto-objects`, linking their `.llvm.lto`
-bitcode instead, is refused). If the plugin found declines to load (GCC's does under
+nor turn them slim. With `--fat-lto-objects`, bald instead selects embedded
+`.llvm.lto` bitcode through LLVMgold, including lazy archive members;
+`--no-fat-lto-objects` selects machine code, and the last spelling wins.
+If the plugin found declines to load (GCC's does under
 `-fno-use-linker-plugin`), the link goes on the same way. Slim IR without a
 plugin to compile it is an error.
 
@@ -1505,7 +1510,10 @@ GNU ld and lld. An `R_386_32` word naming an import is a symbolic dynamic
 `R_386_32` in a PIE or a shared library (an i386 PIC PLT entry jumps through
 %ebx, so its address is no use to another module) and in an executable's
 writable data, as with GNU ld; only an executable's read-only reference gets
-a canonical PLT entry or a copy. For the same reason a PIC image's pointer
+a canonical PLT entry or a copy. In GNU mode `-z nocopyreloc` instead uses
+symbolic `R_386_32` and `R_386_PC32` records for imported data, including
+read-only bytes; `-z text` still refuses those text relocations. For the
+same reason a PIC image's pointer
 to its own IFUNC, in data or in a GOT slot, is the resolver's answer
 (`R_386_IRELATIVE` at the word; a GOT load reuses the `.igot` slot), as with
 GNU ld, rather than the canonical `.iplt` stub, and `.dynsym` exports such
@@ -1586,6 +1594,10 @@ its address.
   chained fixups (an executable linked `-no_pie` or `-static` is refused).
   A common symbol without an alignment of its own is aligned to its size, up
   to `-max_default_common_align` (0x8000 by default), as in ld64.
+  A common definition does not extract an archive member defining that name,
+  as in ld64.lld. `-commons ignore_dylibs` (the default) keeps an object's
+  common over a dylib definition; `use_dylibs` binds to the dylib, and `error`
+  refuses a conflict. A regular object definition still takes precedence.
   `-lazy-l`, `-lazy_library` and `-lazy_framework` link as plain
   dependencies with ld64's deprecation warning; `-multiply_defined` takes
   any treatment, as ld64 ignores it. `-random_uuid`, `-bitcode_bundle`,
@@ -1608,6 +1620,7 @@ its address.
   symbols: alias chains export the new name with the original import name
   and source ordinal, preserving weak definitions and export-list filters.
   Object references to these aliases bind to the original dylib name.
+  An undefined `-alias` base is an error (ld64.lld only warns).
   Such images relink in full.
 - `-warn_duplicate_libraries` reports repeated archives and dylib install
   names; `-warn_unused_dylibs` reports explicit dylibs supplying no live
@@ -1899,7 +1912,8 @@ ones, from COFF objects, import libraries and static archives.
   `LARGEST`; associative `.pdata`/`.xdata` follow the leader. Mixed `ANY`
   and `LARGEST` copies merge as `LARGEST`, as lld-link merges them; a
   GNU-style or `-lldmingw` link also merges `SAME_SIZE` with `ANY` (GCC's
-  and clang's typeinfo) as `ANY`, as lld's MinGW mode does.
+  and clang's typeinfo) as `SAME_SIZE`, as lld's MinGW mode does.
+  A size mismatch is an error in every personality (GNU ld only warns).
 - **GC.** `--gc-sections` (`/OPT:REF`) drops unreachable COMDAT code and data
   with their unwind and debug contributions. Entry points, exports,
   `/INCLUDE` roots and TLS metadata stay live. In an lld-link-style link,
@@ -2468,7 +2482,10 @@ and data exports, rebasing).
   `-ffat-lto-objects` objects link from their machine code. A clang
   fat object (machine code with its bitcode in `.llvm.lto`) links from
   its machine code too, or with lld-link's `/fat-lto-objects` from its
-  bitcode, loose or as an archive member, as in lld-link.
+  bitcode, loose or as an archive member, as in lld-link. ELF's
+  `--fat-lto-objects` likewise selects `.llvm.lto` through the LLVM linker
+  plugin, including lazy archive members; `--no-fat-lto-objects` (the
+  default) selects machine code. The last spelling wins.
 - PE and direct Mach-O links default to the installed libLTO selected by
   `cargo build`. PE falls back to the compiler's libLTO beside tools on `PATH`
   if that SDK is no longer installed. Bitcode from a newer LLVM than that

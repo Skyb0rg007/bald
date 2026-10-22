@@ -90,11 +90,11 @@ class SecondOpenY(unittest.TestCase):
 
     def test_i386_nocopyreloc(self):
         target = 'i386-linux-gnu'
-        self.obj('shared', '.data\n.globl datum\n.type datum,@object\n'
+        self.obj('shared', '.text\n.globl fun\n.type fun,@function\nfun: ret\n.data\n.globl datum\n.type datum,@object\n'
                  '.size datum,4\ndatum: .long 123\n', target)
         self.run_tool([base.GNU, '-m', 'elf_i386', '-shared', '-o', 'lib.so', 'shared.o'])
         obj = self.obj('read', '.text\n.globl _start\n_start: movl datum,%eax\nret\n'
-                       '.long datum-.\n', target)
+                       '.long datum-.\n.long fun\n', target)
         for linker in [base.GNU, self.root / 'bald']:
             self.run_tool([linker, '-m', 'elf_i386', '-o', 'out', obj, './lib.so',
                            '-z', 'nocopyreloc'])
@@ -102,6 +102,7 @@ class SecondOpenY(unittest.TestCase):
             self.assertNotIn('COPY', relocations)
             self.assertIn('R_386_32', relocations)
             self.assertIn('R_386_PC32', relocations)
+            self.assertIn('JUMP_SLOT', relocations)
             self.assertIn('TEXTREL', self.read('-dW'))
             result = self.run_tool([linker, '-m', 'elf_i386', '-o', 'out', obj, './lib.so',
                                     '-z', 'nocopyreloc', '-z', 'text'], success=False)
