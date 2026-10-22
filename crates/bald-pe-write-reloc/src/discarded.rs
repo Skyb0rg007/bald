@@ -29,9 +29,25 @@ pub(super) fn resolve(
     let Some((oi, sym)) = definition.source() else {
         return Ok(None);
     };
-    let Some(winner) = context.objects.get(oi).and_then(|o| o.symbols.get(sym)) else {
+    let Some(selected) = context.objects.get(oi) else {
         return Ok(None);
     };
+    let Some(winner) = selected.symbols.get(sym) else {
+        return Ok(None);
+    };
+    let Some(section) = selected
+        .sections
+        .get(winner.section_number.wrapping_sub(1) as usize)
+    else {
+        return Ok(None);
+    };
+    let size = section.size_of_raw_data.max(section.virtual_size);
+    let old = &object.sections[si];
+    if symbol.value > size
+        || symbol.value == size && symbol.value < old.size_of_raw_data.max(old.virtual_size)
+    {
+        return Ok(None);
+    }
     // Leader values need not be zero, nor equal in the selected and losing
     // copies. Retarget the section base, then apply the local symbol offset.
     let Some(base) = definition.rva.checked_sub(u64::from(winner.value)) else {
