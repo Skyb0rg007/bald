@@ -41,6 +41,7 @@ pub fn order_against_script(
     };
     let mut removed: [FxHashSet<usize>; 3] = Default::default();
     let mut assigns = Vec::new();
+    let mut preceding = Vec::new();
     for &(kind, index) in &order {
         let (name, expr) = match kind {
             DefsymKind::Absolute => {
@@ -71,14 +72,17 @@ pub fn order_against_script(
         }
         let slot = kind as usize;
         removed[slot].insert(index);
-        if index >= before[slot] {
-            assigns.push(Assign {
-                id: AssignId::from_u32(0),
-                name: name.clone(),
-                expr,
-                provide: false,
-                hidden: false,
-            });
+        let assign = Assign {
+            id: AssignId::from_u32(0),
+            name: name.clone(),
+            expr,
+            provide: false,
+            hidden: false,
+        };
+        if index < before[slot] {
+            preceding.push(assign);
+        } else {
+            assigns.push(assign);
         }
     }
     if removed.iter().all(FxHashSet::is_empty) {
@@ -94,8 +98,46 @@ pub fn order_against_script(
             .filter_map(|(kind, index)| Some((kind, renumbered[kind as usize][index]?)))
             .collect();
     }
+    if !preceding.is_empty() {
+        prepend_assignments(
+            sections.as_mut().expect("the parsed script exists"),
+            preceding,
+        );
+    }
     append_assignments(sections, assigns);
     Ok(())
+}
+
+/// Prior definitions are real script inputs, not dead assignments: later
+/// expressions and DEFINED must still observe them before overwriting them.
+fn prepend_assignments(sections: &mut Sections, preceding: Vec<Assign>) {
+    let count = preceding.len();
+    let mut commands: Vec<_> = preceding.into_iter().map(Command::Assign).collect();
+    commands.append(&mut sections.commands);
+    sections.commands = commands;
+    for insert in &mut sections.inserts {
+        insert.end += count;
+    }
+    // Keep assignment identities unique and in the new document order,
+    // including assignments within output-section bodies.
+    let mut next = 0;
+    let mut renumber = |assign: &mut Assign| {
+        assign.id = AssignId::from_u32(next);
+        next += 1;
+    };
+    for command in &mut sections.commands {
+        match command {
+            Command::Assign(assign) => renumber(assign),
+            Command::Output(output) => {
+                for command in &mut output.body {
+                    if let SecCommand::Assign(assign) = command {
+                        renumber(assign);
+                    }
+                }
+            }
+            Command::Discard(_) | Command::Assert(..) => {}
+        }
+    }
 }
 
 /// Remove the `removed` indices of `items`, returning each old index's new one.
@@ -205,6 +247,7 @@ mod tests {
         assert_eq!(
             values(&sections),
             [
+                ("marker", &Expr::Num(0x2000)),
                 ("marker", &Expr::Num(0x1000)),
                 ("other", &Expr::Num(0x10)),
                 ("kept", &Expr::Num(1)),
@@ -213,6 +256,28 @@ mod tests {
         );
         // The appended assignment joins the script's anchorless INSERT.
         assert_eq!(sections.inserts[0].end, sections.commands.len());
+    }
+
+    #[test]
+    fn conditional_self_assignment_keeps_the_prior_defsym_as_input() {
+        let mut sections =
+            bald_script::parse("SECTIONS { .text : { *(.text) } } x = DEFINED(x) ? x : 0x900;")
+                .unwrap()
+                .sections;
+        let mut state = ElfDynamicState {
+            defsyms: vec![("x".into(), 0x800)],
+            defsym_order: vec![(DefsymKind::Absolute, 0)],
+            defsyms_before_script: Some([1, 0, 0]),
+            ..ElfDynamicState::default()
+        };
+        order_against_script(&mut sections, &mut state, false).unwrap();
+        assert!(state.defsyms.is_empty());
+        let sections = sections.unwrap();
+        let assignments = values(&sections);
+        assert_eq!(assignments.len(), 2);
+        assert_eq!(assignments[0], ("x", &Expr::Num(0x800)));
+        assert_eq!(assignments[1].0, "x");
+        assert_ne!(assignments[1].1, &Expr::Num(0x900));
     }
 
     #[test]
