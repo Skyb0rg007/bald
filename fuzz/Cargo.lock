@@ -2761,7 +2761,6 @@ dependencies = [
  "bald-wasm-object",
  "bald-wasm-resolution",
  "bald-wasm-values",
- "hashbrown 0.15.5",
 ]
 
 [[package]]
@@ -3414,7 +3413,6 @@ dependencies = [
  "bald-wasm-parse",
  "bald-wasm-resolution",
  "bald-wasm-values",
- "hashbrown 0.15.5",
 ]
 
 [[package]]
