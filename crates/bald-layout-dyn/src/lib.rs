@@ -92,8 +92,7 @@ impl DynShape {
             word,
         )?)
     }
-    /// A copy for another address assignment. Chrome's two million abs64 sites
-    /// and `.eh_frame` fragments took 3.6 ms to clone on one thread.
+    /// Copy the shape for another address assignment.
     pub fn duplicate(&self) -> Self {
         use rayon::prelude::*;
         let (abs64_sites, frags) = rayon::join(
@@ -177,9 +176,9 @@ impl DynamicMetadataState {
         }
     }
 }
-/// Whether input sections went into output section `name`, which may still
-/// be empty: inputs in a section the linker also fills are set aside until
-/// its contents are sized (`bald_layout_bin::hosted`).
+
+/// Whether an output has input sections, including deferred hosted contents
+/// (`bald_layout_bin::hosted`).
 fn has_inputs(outsecs: &OutSecs, placements: &[&mut [Placement]], name: &[u8]) -> bool {
     let Some(&section) = outsecs.by_name.get(name) else {
         return false;
