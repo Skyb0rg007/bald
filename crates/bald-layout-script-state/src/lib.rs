@@ -75,8 +75,7 @@ pub struct LayoutEnv<'a> {
     pub syms: &'a FxHashMap<Vec<u8>, u64>,
     /// The section each of `syms` is relative to, as ld assigned it.
     pub sym_sections: &'a FxHashMap<Vec<u8>, SymbolSection>,
-    /// What the previous pass assigned: the value of a name read above the
-    /// assignment that defines it, which ld has from its earlier phases.
+    /// Previous-pass values for names read above their assignments.
     pub previous: Option<ScriptSymbols<'a>>,
     /// Deferred ASSERT failures during convergence; None once addresses are final.
     pub asserts: Option<&'a std::cell::RefCell<Vec<String>>>,
@@ -85,13 +84,10 @@ pub struct LayoutEnv<'a> {
     pub outsecs: &'a [OutputSection],
     pub placed: &'a [bool],
     pub regions: &'a [Region],
-    /// Previous-pass addresses for forward section references, such as
-    /// `_data_load = LOADADDR(.data)` before the .data description.
+    /// Previous-pass addresses for forward references such as LOADADDR(.data).
     pub prev: &'a FxHashMap<Vec<u8>, SectionSnapshot>,
-    /// Symbols the LINK defines, which a script may read as freely as the
-    /// ones it assigns itself: `LONG(_start)` in a vector table, or
-    /// `ASSERT(_end < 0x8000, ...)`. Section-relative ones are held as
-    /// (output section, offset) so each pass reads the current address.
+    /// Input/linker symbols for expressions such as LONG(_start). Section-relative
+    /// values retain (output section, offset), reflecting each pass's address.
     pub objsyms: &'a FxHashMap<Vec<u8>, ObjSym>,
     /// Where `DATA_SEGMENT_RELRO_END` ended the RELRO region and where
     /// `DATA_SEGMENT_ALIGN` started the data segment; the last pass's length.
@@ -224,16 +220,14 @@ pub struct Region {
     /// overlap discovered at run time.
     pub cursor: u64,
 }
-/// Evaluate the constant ORIGIN and LENGTH expressions for every MEMORY
-/// region. Layout and late data-command emission must use the same checked
-/// representation: substituting zero here can silently place bytes at the
-/// wrong address. A region may read the ones declared before it
-/// (`ORIGIN = ORIGIN(rom) + LENGTH(rom)`), as in ld and lld.
+/// Evaluate MEMORY origins and lengths consistently for layout and emission.
+/// Earlier regions are available; substituting zero could silently misplace bytes.
 pub fn evaluate_memory_regions(sections: &Sections, page: u64) -> Result<Vec<Region>> {
     let mut regions: Vec<Region> = Vec::with_capacity(sections.regions().len());
     for region in sections.regions() {
         let environment = RegionEnv {
             constants: bald_script_expr::ConstEnv {
+                lld: sections.lld,
                 max_page_size: page,
                 common_page_size: sections.common_page_size(),
             },
@@ -263,6 +257,9 @@ struct RegionEnv<'a> {
     earlier: &'a [Region],
 }
 impl Env for RegionEnv<'_> {
+    fn lld(&self) -> bool {
+        self.sections.lld
+    }
     fn dot(&self) -> u64 {
         self.constants.dot()
     }
@@ -298,6 +295,9 @@ impl LayoutEnv<'_> {
     }
 }
 impl Env for LayoutEnv<'_> {
+    fn lld(&self) -> bool {
+        self.sc.lld
+    }
     fn effect_checkpoint(&self) -> Option<Box<dyn FnOnce() + '_>> {
         let (relro, data) = (self.relro_end.get(), self.dataseg.get());
         Some(Box::new(move || {

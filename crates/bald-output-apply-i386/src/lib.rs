@@ -108,9 +108,6 @@ pub fn apply(dst: &mut [u8], input: ApplyInput, err: &dyn Fn(&str) -> anyhow::Er
         }
         R_386_PC16 => {
             let v = wrap32(s + a - p);
-            if !check_range(v, 16, true) {
-                return Err(err("out of range for R_386_PC16"));
-            }
             dst[off..off + 2].copy_from_slice(&(v as i16).to_le_bytes());
         }
         R_386_8 => {

@@ -81,6 +81,7 @@ impl Acc {
                 self.aliases,
                 self.phdrs,
             );
+            sections.lld = st.lld;
             if self.sane_expr {
                 sections.set_sane_expr();
             }
@@ -255,6 +256,7 @@ pub struct Parser<'a> {
 
 #[derive(Default)]
 pub struct State {
+    pub lld: bool,
     /// Deferred scanner error, checked even when a caller reaches EOF.
     pub lex_error: Option<bald_error::Diagnostic>,
     /// Active INCLUDE nesting, shared by nested parsers.

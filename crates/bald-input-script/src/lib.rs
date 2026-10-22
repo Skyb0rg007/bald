@@ -56,13 +56,22 @@ impl ImplicitScript {
 /// diagnostics are not replaced by a generic "unrecognized file type".
 /// `load` reads the files its `INCLUDE`s name.
 pub fn parse(data: &[u8], load: Option<&IncludeLoader<'_>>) -> Result<Option<Script>> {
+    parse_for(data, load, false)
+}
+
+pub fn parse_for(
+    data: &[u8],
+    load: Option<&IncludeLoader<'_>>,
+    lld: bool,
+) -> Result<Option<Script>> {
     // Scripts are text and small; the bound keeps a stray binary out of the
     // parser rather than describing any real script.
     if data.len() > (1 << 20) || !data.is_ascii() {
         return Ok(None);
     }
     let text = std::str::from_utf8(data).expect("ASCII input is valid UTF-8");
-    let script = bald_script::parse_with(text, load).map_err(bald_error::Error::into_anyhow)?;
+    let script = bald_script::parse_linking_for(text, load, false, lld)
+        .map_err(bald_error::Error::into_anyhow)?;
     let empty = script.inputs.is_empty()
         && script.sections.is_none()
         && script.entry.is_none()

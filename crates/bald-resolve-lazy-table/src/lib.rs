@@ -6,13 +6,13 @@ use bald_parallel_write::prefetch_read;
 use bald_resolve_extract_types::lookahead::DefinitionLookahead;
 use bald_resolve_extract_types::{DefinitionRoutes, ExtractionInput, ExtractionView};
 use bald_resolve_lazy_buffers::{NameOrdinal, Slots};
+use bald_resolve_lazy_providers::{MemberIndex, Metadata as ProviderMetadata, Provider};
 use bald_resolve_queries::NameQueries;
 use bald_resolve_scan_order::ScanOrder;
 use bald_resolve_types::{NSHARDS, name_confirm, name_hash, same_name};
 use rayon::prelude::*;
 use rustc_hash::FxHashMap;
 use std::marker::PhantomData;
-use std::num::NonZeroU32;
 use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
 
 #[cfg(test)]
@@ -27,58 +27,15 @@ pub fn raise_definition_state(target: &AtomicU8, state: u8) {
     }
 }
 
-/// A compact optional file index for the extraction table. Encoding
-/// `index + 1` lets `Option<MemberIndex>` remain four bytes without reserving
-/// a valid raw index as a magic value.
-#[repr(transparent)]
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub struct MemberIndex(NonZeroU32);
-
-impl MemberIndex {
-    #[inline(always)]
-    fn from_usize_unchecked(index: usize) -> Self {
-        debug_assert!(index < u32::MAX as usize);
-        // SAFETY: the phase-entry check proves `index + 1` is in
-        // `1..=u32::MAX`, so the compact optional representation is non-zero.
-        Self(unsafe { NonZeroU32::new_unchecked(index as u32 + 1) })
-    }
-
-    /// Input `index`, unless it is past what the table can index.
-    pub fn new(index: usize) -> Option<Self> {
-        u32::try_from(index + 1)
-            .ok()
-            .and_then(NonZeroU32::new)
-            .map(Self)
-    }
-
-    #[inline]
-    pub fn index(self) -> usize {
-        (self.0.get() - 1) as usize
-    }
-}
-
-const _: [(); 4] = [(); std::mem::size_of::<Option<MemberIndex>>()];
-const _: [(); 24] = [(); std::mem::size_of::<LazyEntry>()];
-
 struct LazyEntry {
     confirm: u64,
     ordinal: NameOrdinal,
     name_len: u32,
 }
 
-#[derive(Clone, Copy)]
-struct ProviderMetadata {
-    any_member: MemberIndex,
-    real_member: Option<MemberIndex>,
-}
+const _: [(); 24] = [(); std::mem::size_of::<LazyEntry>()];
 
-/// The first member of one archive that provides a name, and its first
-/// real definition of it.
-#[derive(Clone, Copy)]
-struct Provider {
-    member: MemberIndex,
-    strong: Option<MemberIndex>,
-}
+type ProviderShard = FxHashMap<(u64, u32), Vec<Provider>>;
 
 /// A resolved name ordinal. The lifetime keeps handles inside the table's
 /// immutable phase; state and provider access explicitly receives that table.
@@ -504,7 +461,8 @@ fn build_table<'link, T: ExtractionInput<'link>, const PARTITION: bool, const FI
                                 .unwrap();
                             if real && provider.real_member.is_none() {
                                 provider.real_member =
-                                    Some(MemberIndex::from_usize_unchecked(file_index));
+                                    // SAFETY: extraction checked all compact file indexes.
+                                    Some(unsafe { MemberIndex::from_usize_unchecked(file_index) });
                             }
                             if entry.ordinal.multi() || provider.any_member.index() < archive {
                                 note_provider(
@@ -523,9 +481,15 @@ fn build_table<'link, T: ExtractionInput<'link>, const PARTITION: bool, const FI
                         }
                         hashbrown::hash_table::Entry::Vacant(vacant) => {
                             metadata_slots[used] = Some(ProviderMetadata {
-                                any_member: MemberIndex::from_usize_unchecked(file_index),
+                                /* SAFETY: extraction checked all compact file indexes. */
+                                any_member: unsafe {
+                                    MemberIndex::from_usize_unchecked(file_index)
+                                },
                                 real_member: real
-                                    .then(|| MemberIndex::from_usize_unchecked(file_index)),
+                                    // SAFETY: extraction checked all compact file indexes.
+                                    .then(|| unsafe {
+                                        MemberIndex::from_usize_unchecked(file_index)
+                                    }),
                             });
                             vacant.insert(LazyEntry {
                                 confirm: meta.c,
@@ -542,11 +506,19 @@ fn build_table<'link, T: ExtractionInput<'link>, const PARTITION: bool, const FI
         })
         .collect::<Vec<_>>();
     let (mut shards, rare): (Vec<_>, Vec<_>) = shards.into_iter().unzip();
-    let (versioned, providers): (Vec<_>, Vec<_>) = rare.into_iter().unzip();
+    let (versioned, mut providers): (Vec<_>, Vec<_>) = rare.into_iter().unzip();
     let mut versioned: Vec<_> = versioned.into_iter().flatten().collect();
     if !versioned.is_empty() {
         versioned.sort_unstable();
-        add_default_version_aliases(keys, files, &versioned, &mut shards, &bloom, &mut slots);
+        add_default_version_aliases(
+            keys,
+            files,
+            &versioned,
+            &mut shards,
+            &bloom,
+            &mut slots,
+            (&order, &mut providers),
+        );
     }
     // Entries stay where they are from here on: key the lists by them.
     let providers = (shards.iter().zip(providers))
@@ -589,34 +561,13 @@ fn note_provider(
     file_index: usize,
     real: bool,
 ) {
-    let member = MemberIndex::from_usize_unchecked(file_index);
-    let same_archive =
-        |other: MemberIndex| order.archive_start(other.index()) == order.archive_start(file_index);
+    // SAFETY: extraction checked all compact file indexes.
+    let member = unsafe { MemberIndex::from_usize_unchecked(file_index) };
     let list = providers
         .entry((entry.confirm, entry.name_len))
-        .or_insert_with(|| {
-            let first = metadata.any_member;
-            let in_first = |strong: &MemberIndex| {
-                order.archive_start(strong.index()) == order.archive_start(first.index())
-            };
-            vec![Provider {
-                member: first,
-                strong: metadata.real_member.filter(in_first),
-            }]
-        });
-    entry.ordinal = entry.ordinal.with_flags(true, false);
-    match list.last_mut() {
-        Some(last) if same_archive(last.member) => {
-            entry.ordinal = entry.ordinal.with_flags(false, last.member != member);
-            if real && last.strong.is_none() {
-                last.strong = Some(member);
-            }
-        }
-        _ => list.push(Provider {
-            member,
-            strong: real.then_some(member),
-        }),
-    }
+        .or_insert_with(|| vec![bald_resolve_lazy_providers::first(order, *metadata)]);
+    let duplicate = bald_resolve_lazy_providers::insert(order, list, member, real);
+    entry.ordinal = entry.ordinal.with_flags(list.len() > 1, duplicate);
 }
 
 /// Let a member's `foo@@V` answer for `foo` and `foo@V` as well, as GNU
@@ -629,6 +580,7 @@ fn add_default_version_aliases<'link, T: ExtractionInput<'link>>(
     shards: &mut [hashbrown::HashTable<LazyEntry>],
     bloom: &[AtomicU64],
     slots: &mut Slots<ProviderMetadata>,
+    (order, providers): (&ScanOrder, &mut [ProviderShard]),
 ) {
     let mask = shards.len() - 1;
     for &(file_index, index, real) in versioned {
@@ -648,26 +600,45 @@ fn add_default_version_aliases<'link, T: ExtractionInput<'link>>(
             let (hash, confirm) = (name_hash(alias), name_confirm(keys, alias));
             let (word, bit) = LazyTable::bloom_slot(hash);
             bloom[word].fetch_or(bit, Ordering::Relaxed);
-            let member = MemberIndex::from_usize_unchecked(file_index);
-            shards[hash as usize & mask]
-                .entry(
-                    confirm,
-                    |entry| same_name(entry.confirm, entry.name_len as usize, confirm, alias.len()),
-                    |entry| entry.confirm,
-                )
-                .or_insert_with(|| LazyEntry {
-                    confirm,
-                    name_len: alias.len() as u32,
-                    ordinal: NameOrdinal::new(
-                        slots.push(ProviderMetadata {
-                            any_member: member,
-                            real_member: real.then_some(member),
-                        }),
-                        false,
-                        false,
-                    )
-                    .expect("archive-name ordinal fits allocated slots"),
-                });
+            // SAFETY: extraction checked all compact file indexes.
+            let member = unsafe { MemberIndex::from_usize_unchecked(file_index) };
+            let shard = hash as usize & mask;
+            match shards[shard].entry(
+                confirm,
+                |entry| same_name(entry.confirm, entry.name_len as usize, confirm, alias.len()),
+                |entry| entry.confirm,
+            ) {
+                hashbrown::hash_table::Entry::Vacant(vacant) => {
+                    vacant.insert(LazyEntry {
+                        confirm,
+                        name_len: alias.len() as u32,
+                        ordinal: NameOrdinal::new(
+                            slots.push(ProviderMetadata {
+                                any_member: member,
+                                real_member: real.then_some(member),
+                            }),
+                            false,
+                            false,
+                        )
+                        .expect("archive-name ordinal fits allocated slots"),
+                    });
+                }
+                hashbrown::hash_table::Entry::Occupied(mut occupied) => {
+                    let entry = occupied.get_mut();
+                    let index = entry.ordinal.index();
+                    let list = providers[shard]
+                        .entry((confirm, alias.len() as u32))
+                        .or_insert_with(|| {
+                            vec![bald_resolve_lazy_providers::first(
+                                order,
+                                *slots.metadata(index),
+                            )]
+                        });
+                    let duplicate = bald_resolve_lazy_providers::insert(order, list, member, real);
+                    slots.set_metadata(index, bald_resolve_lazy_providers::metadata(list));
+                    entry.ordinal = entry.ordinal.with_flags(list.len() > 1, duplicate);
+                }
+            }
         }
     }
 }
@@ -932,13 +903,9 @@ mod tests {
                     entry
                         .shared_state(&table)
                         .store((i % 3) as u8, Ordering::Relaxed);
-                    if i % 3 == 0 {
-                        assert!(entry.multi());
-                        assert_eq!(table.providers[&entry.key()].len(), 2);
-                        assert_eq!(table.pick(entry, 1).index(), 1);
-                    } else {
-                        assert!(!entry.multi());
-                    }
+                    assert!(entry.multi());
+                    assert_eq!(table.providers[&entry.key()].len(), 2);
+                    assert_eq!(table.pick(entry, 1).index(), 1);
                     entry.key()
                 })
                 .collect();

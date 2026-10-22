@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-resolve-lazy-providers = { path = "../bald-resolve-lazy-providers" }
 bald-resolve-extract-members = { path = "../bald-resolve-extract-members" }
 bald-resolve-extract-waiting = { path = "../bald-resolve-extract-waiting" }
 bald-resolve-extract-queue = { path = "../bald-resolve-extract-queue" }
