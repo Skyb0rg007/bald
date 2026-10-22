@@ -198,6 +198,7 @@ struct X86Section<'a> {
     executable: bool,
     /// A writable section's absolute pointers to an import stay dynamic
     /// relocations: GNU ld makes no canonical PLT entry or copy for them.
+    /// So does lld's in any section under `-z notext`.
     writable: bool,
 }
 
@@ -223,7 +224,7 @@ impl RelocScan for X86<'_> {
         Ok(X86Section {
             bytes: cx.obj.section_bytes(shndx)?,
             executable: cx.obj.sections[shndx].sh_flags & SHF_EXECINSTR != 0,
-            writable: cx.obj.sections[shndx].sh_flags & SHF_WRITE != 0,
+            writable: cx.obj.sections[shndx].sh_flags & SHF_WRITE != 0 || self.options.lld_notext,
         })
     }
 
@@ -314,8 +315,10 @@ impl RelocScan for X86<'_> {
                 // A position-dependent executable's weak reference nothing
                 // defines has size 0 at link time, as in GNU ld and lld (the
                 // apply writes it in place); a record naming it would have
-                // the loader read a null symbol.
-                RK_SIZE if !s.cx.common.pic && s.flags() & GF_UNDEFINED_WEAK != 0 => {}
+                // the loader read a null symbol. GNU ld does so in a PIE too.
+                RK_SIZE
+                    if s.flags() & GF_UNDEFINED_WEAK != 0
+                        && (!s.cx.common.pic || !s.cx.common.lld && !s.shared()) => {}
                 RK_SIZE => loader_sized(out, s.shndx, s.index, global),
                 RK_DTPOFF_SH if s.flags() & GF_DYNAMIC == 0 => {}
                 RK_TLSERR
@@ -649,10 +652,14 @@ impl X86<'_> {
         // lands at a base-relative address (GNU ld refuses it as well). So
         // may a library's preemptible export, absolute or not: the loader
         // can bind it elsewhere, and no dynamic record fills the field.
+        // So may an undefined weak reference: GNU ld refuses every one, lld
+        // those the loader may bind.
         let base_relative = match s.gidx {
             Some(_) => {
                 s.flags & (GF_BASE_REL | GF_DYNAMIC) != 0
                     || s.shared() && s.flags & GF_INTERPOSABLE != 0
+                    || s.flags & GF_UNDEFINED_WEAK != 0
+                        && (!s.cx.common.lld || s.flags & GF_INTERPOSABLE != 0)
             }
             None => {
                 s.si < obj.first_global && s.si < obj.symbols.len() && {

@@ -254,6 +254,7 @@ where
         pack_relative_relocs: opts.dynamic.pack_relative_relocs,
         arm: opts.target.arm,
         x86_no_reloc_overflow: opts.target.x86_no_reloc_overflow,
+        x86_lld_notext: opts.dynamic.lld_exports && !opts.dynamic.text,
         no_copy_reloc: opts.dynamic.no_copy_reloc,
         x86_relax: opts.target.relax,
         x86_far_got: None,

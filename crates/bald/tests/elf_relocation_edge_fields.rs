@@ -277,3 +277,214 @@ fn ppc64_misaligned_instruction_fields_stay_in_bounds() {
         }
     }
 }
+/// Link in ld.lld's dialect (through an `ld.lld` name) or GNU ld's.
+fn link_as(t: &TestDir, lld: bool, image: &Path, objects: &[&Path], flags: &[&str]) -> Output {
+    if !lld {
+        return link(image, objects, flags);
+    }
+    let program = t.path("ld.lld");
+    if !program.exists() {
+        std::os::unix::fs::symlink(bald_executable(), &program).unwrap();
+    }
+    Command::new(program)
+        .env("BALD_CACHE", "off")
+        .args(["--no-fork", "--threads=1"])
+        .args(flags)
+        .args(objects)
+        .arg("-o")
+        .arg(image)
+        .output()
+        .unwrap()
+}
+fn x86_64_object(t: &TestDir, name: &str, source: &str) -> std::path::PathBuf {
+    clang_object(&t.path(name), source, &["-target", "x86_64-linux-gnu"])
+}
+/// (relocation, directive, S+A-P or S+A, GNU ld's bytes, lld's bytes)
+type NarrowCase = (
+    &'static str,
+    &'static str,
+    i64,
+    Option<&'static [u8]>,
+    Option<&'static [u8]>,
+);
+/// GNU ld's bitfield check takes -2^n..2^n-1 for R_X86_64_16/8/PC16 (and
+/// wraps the field within it); lld takes the signed or unsigned range for
+/// the absolute fields and the signed one for PC16.
+#[test]
+fn x86_64_narrow_fields_take_each_linkers_overflow_bounds() {
+    if !ready() {
+        return;
+    }
+    let t = TestDir::new();
+    let image = t.path("image");
+    // (relocation, directive, S+A-P or S+A, GNU ld's bytes, lld's bytes)
+    let cases: [NarrowCase; 9] = [
+        ("R_X86_64_16", ".word", -0x8001, Some(&[0xff, 0x7f]), None),
+        ("R_X86_64_16", ".word", -0x10000, Some(&[0, 0]), None),
+        ("R_X86_64_16", ".word", -0x10001, None, None),
+        ("R_X86_64_8", ".byte", -0x81, Some(&[0x7f]), None),
+        ("R_X86_64_8", ".byte", -0x101, None, None),
+        ("R_X86_64_PC16", ".word", -0x8001, Some(&[0xff, 0x7f]), None),
+        ("R_X86_64_PC16", ".word", 0xffff, Some(&[0xff, 0xff]), None),
+        ("R_X86_64_PC16", ".word", 0x1_0000, None, None),
+        (
+            "R_X86_64_PC16",
+            ".word",
+            -0x8000,
+            Some(&[0, 0x80]),
+            Some(&[0, 0x80]),
+        ),
+    ];
+    for (relocation, directive, value, gnu, lld) in cases {
+        // The field is the first byte of .data, placed at 0x500000.
+        let place = if relocation.contains("PC") {
+            0x50_0000
+        } else {
+            0
+        };
+        let object = x86_64_object(
+            &t,
+            "field.s",
+            &format!(
+                ".text\n.globl _start\n_start: ret\n.data\n.globl field\nfield: \
+                 .reloc ., {relocation}, far\n{directive} 0\n\
+                 .globl far\n.set far, {}\n",
+                place + value
+            ),
+        );
+        for (lld_mode, expected) in [(false, gnu), (true, lld)] {
+            let out = link_as(
+                &t,
+                lld_mode,
+                &image,
+                &[&object],
+                &["-Ttext=0x401000", "-Tdata=0x500000"],
+            );
+            let what = format!("{relocation} {value:#x} lld={lld_mode}");
+            match expected {
+                Some(bytes) => {
+                    success(out);
+                    assert_eq!(read_at_va(&image, 0x50_0000, bytes.len()), bytes, "{what}");
+                }
+                None => {
+                    assert!(!out.status.success(), "{what} linked");
+                    let stderr = String::from_utf8_lossy(&out.stderr);
+                    assert!(stderr.contains("out of range"), "{what}: {stderr}");
+                }
+            }
+        }
+    }
+}
+/// A shared library on the link line makes a PIE's default-visibility weak
+/// reference the loader's to bind; one exporting protected data `dso_pd`.
+fn x86_64_library(t: &TestDir) -> std::path::PathBuf {
+    let object = x86_64_object(
+        t,
+        "lib.s",
+        ".data\n.globl dso_pd\n.protected dso_pd\n.type dso_pd,@object\n\
+         .size dso_pd,8\ndso_pd: .quad 1\n",
+    );
+    let library = t.path("libdef.so");
+    success(link(
+        &library,
+        &[&object],
+        &["-shared", "-soname", "libdef.so"],
+    ));
+    library
+}
+/// A narrow absolute field cannot hold a weak reference the loader may bind
+/// in a PIE (no dynamic record fills it): GNU ld and lld refuse, rather
+/// than leave the instruction 0 while data words see the definition.
+#[test]
+fn x86_64_pie_narrow_absolute_fields_refuse_loader_bound_weak() {
+    if !ready() {
+        return;
+    }
+    let t = TestDir::new();
+    let library = x86_64_library(&t);
+    let image = t.path("image");
+    for relocation in [
+        "movl $w, %eax",
+        "movq $w, %rax",
+        "movw $w, %ax",
+        "movb $w, %al",
+    ] {
+        let object = x86_64_object(
+            &t,
+            "weak.s",
+            &format!(".text\n.globl _start\n_start: {relocation}\nret\n.data\n.quad w\n.weak w\n"),
+        );
+        for lld in [false, true] {
+            let out = link_as(&t, lld, &image, &[&object, &library], &["-pie"]);
+            assert!(!out.status.success(), "{relocation} lld={lld} linked");
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            assert!(stderr.contains("`w`"), "{relocation} lld={lld}: {stderr}");
+        }
+        // lld settles a weak reference the loader may not bind to zero.
+        success(link_as(
+            &t,
+            true,
+            &image,
+            &[&object, &library],
+            &["-pie", "-z", "nodynamic-undefined-weak"],
+        ));
+    }
+}
+/// GNU ld gives an undefined weak reference size 0 in a PIE too: a dynamic
+/// R_X86_64_SIZE64 naming it would have glibc's loader read a null symbol.
+#[test]
+fn x86_64_gnu_pie_size_of_undefined_weak_is_zero_in_place() {
+    if !ready() {
+        return;
+    }
+    let t = TestDir::new();
+    let library = x86_64_library(&t);
+    let object = x86_64_object(
+        &t,
+        "size.s",
+        ".text\n.globl _start\n_start: ret\n.data\n.globl field\n\
+         field: .reloc ., R_X86_64_SIZE64, w+3\n.quad 0\n.weak w\n",
+    );
+    let image = t.path("image");
+    success(link(&image, &[&object, &library], &["-pie"]));
+    let relocations = readelf_stdout(&["-rW"], &image);
+    assert!(!relocations.contains("R_X86_64_SIZE64"), "{relocations}");
+    assert_eq!(
+        read_at_va(&image, sym_addr(&image, "field"), 8),
+        [3, 0, 0, 0, 0, 0, 0, 0]
+    );
+}
+/// Under `-z notext`, lld writes an import's absolute word in `.text` as a
+/// text relocation (as in a writable section) instead of a copy, which
+/// protected library data refuses. GNU ld still makes the copy.
+#[test]
+fn x86_64_lld_notext_absolute_text_word_stays_dynamic() {
+    if !ready() {
+        return;
+    }
+    let t = TestDir::new();
+    let library = x86_64_library(&t);
+    let object = x86_64_object(
+        &t,
+        "text.s",
+        ".text\n.globl _start\n_start: movabs $dso_pd, %rax\nret\n",
+    );
+    let image = t.path("image");
+    let flags = ["-no-pie", "-z", "notext"];
+    success(link_as(&t, true, &image, &[&object, &library], &flags));
+    let relocations = readelf_stdout(&["-rW"], &image);
+    assert!(
+        relocations.contains("R_X86_64_64") && relocations.contains("dso_pd"),
+        "{relocations}"
+    );
+    assert!(!relocations.contains("R_X86_64_COPY"), "{relocations}");
+    let out = link_as(&t, false, &image, &[&object, &library], &flags);
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("protected"));
+    // ld.lld's default `-z text` keeps the copy and its refusal.
+    assert!(
+        !link_as(&t, true, &image, &[&object, &library], &["-no-pie"])
+            .status
+            .success()
+    );
+}

@@ -86,6 +86,8 @@ pub struct ScanOptions<'a> {
     pub pack_relative_relocs: bool,
     pub arm: bald_args_elf::ArmOptions,
     pub x86_no_reloc_overflow: bool,
+    /// `-z notext` in ld.lld's dialect (see `X86ScanOptions::lld_notext`).
+    pub x86_lld_notext: bool,
     pub no_copy_reloc: bool,
     /// x86-64 and AArch64 GOT-load relaxation (off under `--no-relax`).
     pub x86_relax: bool,
@@ -648,6 +650,7 @@ pub fn scan_pre(
             has_absolute,
             pie: pic,
             no_reloc_overflow: opts.x86_no_reloc_overflow,
+            lld_notext: opts.x86_lld_notext,
             relax: opts.x86_relax,
             far_got: opts.x86_far_got,
             keep_slots: !opts.x86_relax || !pic || opts.x86_far_got.is_some(),

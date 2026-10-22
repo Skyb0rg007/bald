@@ -340,7 +340,9 @@ their own sections below.
   library's symbol, or a library's preemptible export — becomes a dynamic
   SIZE32/SIZE64 record with 0 in place, as in lld and GNU ld; against an
   executable's copy of a library symbol the record stays (lld), where GNU
-  ld writes the copy's size. SIZE32 is range-checked as signed, as in lld
+  ld writes the copy's size. A PIE's weak reference nothing defines has
+  size 0 in place in GNU mode (GNU ld) and a SIZE record in ld.lld mode
+  (lld 23). SIZE32 is range-checked as signed, as in lld
   (GNU ld: unsigned). A `--defsym` alias has its own size zero, including
   through alias chains; SIZE relocations do not inherit its target's size.
 - TLS: LE/IE, GD/LD relaxed to LE, TLSDESC (`-mtls-dialect=gnu2`) relaxed to

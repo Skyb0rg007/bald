@@ -1216,9 +1216,9 @@ fn narrow_absolute_fields_take_signed_or_unsigned_values() {
         [0x00, 0x80, 0xff, 0xff, 0x80, 0xff]
     );
     for (bounds, rtype) in [
-        ((-0x8001, 0, 0, 0), "R_X86_64_16"),
+        ((-0x10001, 0, 0, 0), "R_X86_64_16"),
         ((0, 0x10000, 0, 0), "R_X86_64_16"),
-        ((0, 0, -0x81, 0), "R_X86_64_8"),
+        ((0, 0, -0x101, 0), "R_X86_64_8"),
         ((0, 0, 0, 0x100), "R_X86_64_8"),
     ] {
         let (_, out) = link(bounds.0, bounds.1, bounds.2, bounds.3);

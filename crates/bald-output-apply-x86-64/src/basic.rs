@@ -104,9 +104,11 @@ pub(crate) fn apply(dst: &mut [u8], input: ApplyInput<'_, '_>, kind: Kind) -> Re
                 .map_err(|_| reloc_err(obj, rtype, sym_idx, "out of range (target too far)"))?;
             unsafe { write32_at_off(dst, off, v as u32) };
         }
+        // GNU ld's bitfield check also accepts -2^16..-2^15 (and wraps
+        // PC16 within it, Y6-5); lld takes the signed or unsigned range.
         Kind::Absolute16 => {
             let v = s.wrapping_add(a);
-            if !(-0x8000..0x1_0000).contains(&v) {
+            if !(if layout.lld { -0x8000 } else { -0x1_0000 }..0x1_0000).contains(&v) {
                 return Err(reloc_err(
                     obj,
                     rtype,
@@ -118,7 +120,12 @@ pub(crate) fn apply(dst: &mut [u8], input: ApplyInput<'_, '_>, kind: Kind) -> Re
         }
         Kind::PcRelative16 => {
             let v = s.wrapping_add(a).wrapping_sub(p);
-            if layout.lld && (v < i16::MIN as i64 || v > i16::MAX as i64) {
+            let (low, high) = if layout.lld {
+                (-0x8000, 0x8000)
+            } else {
+                (-0x1_0000, 0x1_0000)
+            };
+            if !(low..high).contains(&v) {
                 return Err(reloc_err(
                     obj,
                     rtype,
@@ -130,7 +137,7 @@ pub(crate) fn apply(dst: &mut [u8], input: ApplyInput<'_, '_>, kind: Kind) -> Re
         }
         Kind::Absolute8 => {
             let v = s.wrapping_add(a);
-            if !(-0x80..0x100).contains(&v) {
+            if !(if layout.lld { -0x80 } else { -0x100 }..0x100).contains(&v) {
                 return Err(reloc_err(
                     obj,
                     rtype,

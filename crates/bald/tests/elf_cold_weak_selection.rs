@@ -237,7 +237,8 @@ fn locally_bound_versioned_weak_references_need_no_dropped_provider() {
 /// A position-dependent executable's SIZE word naming a weak reference
 /// nothing defines holds 0 at link time with no dynamic record (GNU ld,
 /// lld): glibc would dereference the record's null symbol before `main`.
-/// A PIE keeps the loader record, as both references do.
+/// So does a GNU-mode PIE (GNU ld); an ld.lld-mode one keeps the loader
+/// record, as lld 23 does.
 #[test]
 fn undefined_weak_size_is_link_time_zero_without_pie() {
     if !elf_x86_64_host() {
@@ -306,12 +307,14 @@ fn undefined_weak_size_is_link_time_zero_without_pie() {
                     .arg(&image),
                 &format!("link -pie {fuse} {threads}"),
             );
+            // GNU ld gives it size 0 in place; lld leaves it to the loader.
             let records = readelf_stdout(&["-rW"], &image);
-            assert!(
+            assert_eq!(
                 records
                     .lines()
                     .any(|line| line.contains("R_X86_64_SIZE64") && line.contains("wsym")),
-                "{fuse}: PIE loader record missing:\n{records}"
+                fuse == "-fuse-ld=lld",
+                "{fuse}: PIE loader record:\n{records}"
             );
         }
     }

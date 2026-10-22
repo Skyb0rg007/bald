@@ -240,6 +240,9 @@ pub struct X86ScanOptions<'a> {
     /// `-z noreloc-overflow`: R_X86_64_32 is an absolute word the loader
     /// relocates (R_X86_64_RELATIVE), not a refusal.
     pub no_reloc_overflow: bool,
+    /// ld.lld's `-z notext`: an import's absolute word in a read-only
+    /// section is a text relocation, not a copy or canonical PLT entry.
+    pub lld_notext: bool,
     /// GOT-load relaxation is on (no `--no-relax`); AArch64's too.
     pub relax: bool,
     /// A relaxable GOT load may keep its slot all the same: without
