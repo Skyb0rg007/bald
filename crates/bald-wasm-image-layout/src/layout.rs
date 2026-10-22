@@ -304,13 +304,22 @@ pub fn prepare<'ctx, 'a>(mut input: Image<'ctx, 'a>) -> Result<(Image<'ctx, 'a>,
         table64 || table_size <= u64::from(u32::MAX),
         "32-bit function table size overflow"
     );
+    // Like wasm-ld, an object that names the table through a symbol needs
+    // it only while that symbol is live; dead code's uses do not keep it.
+    // Older (MVP) objects import it without any table symbol, and always
+    // keep it. Only links without table entries get this far.
     let need_table = opts.export_table
         || !table_functions.is_empty()
+        || symbols.iter().any(|&(oi, si)| {
+            let s = &objects[oi].symbols[si];
+            s.kind == 5 && s.name == bald_wasm_types::table_type::INDIRECT
+        })
         || objects.iter().enumerate().any(|(i, o)| {
             active[i]
                 && o.tables
                     .iter()
                     .any(|t| t.name == bald_wasm_types::table_type::INDIRECT)
+                && !o.symbols.iter().any(|s| s.kind == 5)
         });
     // Like wasm-ld, --import-table imports the table only when something
     // uses it.

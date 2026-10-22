@@ -364,3 +364,96 @@ fn debug_info_locates_tls_relative_to_the_block() {
         );
     }
 }
+
+/// As in wasm-ld 23, `-v` and `-V` print the version and still link (only
+/// `--version` stops), so a stale output is replaced; `-v` alone exits 0.
+#[test]
+fn short_version_flags_print_and_link() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    compile(dir, "m", "int m(void) { return 3; }\n", &[]);
+    for flag in ["-v", "-V"] {
+        std::fs::write(dir.join("out.wasm"), b"stale").unwrap();
+        let output = bald(
+            dir,
+            &[flag, "m.o", "--no-entry", "--export=m", "-o", "out.wasm"],
+        );
+        assert!(output.status.success(), "{flag}: {output:?}");
+        assert!(String::from_utf8_lossy(&output.stdout).contains("bald-wasm"));
+        assert!(
+            std::fs::read(dir.join("out.wasm"))
+                .unwrap()
+                .starts_with(b"\0asm")
+        );
+        let alone = bald(dir, &[flag]);
+        assert!(alone.status.success(), "{flag}: {alone:?}");
+    }
+}
+
+/// Like wasm-ld's llvm::demangle, Rust v0, Microsoft and extra-underscore
+/// Itanium names are demangled in diagnostics and the name section.
+#[test]
+fn rust_v0_microsoft_and_underscored_itanium_names_are_demangled() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    compile(
+        dir,
+        "d",
+        "int rv0(int) __asm__(\"_RNvNtCs5eVMdFnYaF2_3dep4util6helper\");\n\
+         int ms(int) __asm__(\"?foo@@YAHH@Z\");\n\
+         int ex(int) __asm__(\"__Z3bazi\");\n\
+         int call(int x) { return rv0(x) + ms(x) + ex(x); }\n",
+        &[],
+    );
+    let base = ["d.o", "--no-entry", "--export=call", "-o", "out.wasm"];
+    let names = ["dep::util::helper", "int __cdecl foo(int)", "baz(int)"];
+    let output = bald(dir, &base);
+    assert!(!output.status.success());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    for name in names {
+        assert!(
+            stderr.contains(&format!("undefined symbol: {name}")),
+            "{stderr}"
+        );
+    }
+    linked(dir, &[&base[..], &["--allow-undefined"]].concat());
+    let bytes = std::fs::read(dir.join("out.wasm")).unwrap();
+    for name in names {
+        assert!(
+            bytes.windows(name.len()).any(|w| w == name.as_bytes()),
+            "{name}"
+        );
+    }
+}
+
+/// As in wasm-ld 23, an object that names `__indirect_function_table`
+/// through a symbol keeps the table only while live code uses it; an MVP
+/// object that imports it without a table symbol still keeps it.
+#[test]
+fn table_used_only_by_dead_code_is_dropped() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let source = "int live(int x) { return x; }\n\
+                  int dead(int (*f)(int), int x) { return f(x); }\n";
+    compile(dir, "sym", source, &["-mreference-types"]);
+    compile(dir, "mvp", source, &["-mcpu=mvp"]);
+    let table = b"__indirect_function_table";
+    for (input, extra, kept) in [
+        ("sym.o", &[][..], false),
+        ("sym.o", &["--export=dead"], true),
+        ("mvp.o", &[], true),
+    ] {
+        let args: Vec<&str> = [input, "--no-entry", "--export=live", "--import-table"]
+            .into_iter()
+            .chain(extra.iter().copied())
+            .chain(["-o", "out.wasm"])
+            .collect();
+        linked(dir, &args);
+        let bytes = std::fs::read(dir.join("out.wasm")).unwrap();
+        assert_eq!(
+            bytes.windows(table.len()).any(|w| w == table),
+            kept,
+            "{args:?}"
+        );
+    }
+}

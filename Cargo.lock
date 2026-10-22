@@ -12279,12 +12279,14 @@ name = "bald-wasm-metadata"
 version = "1.0.0"
 dependencies = [
  "bald-itanium-demangle",
+ "bald-msvc-demangle",
  "bald-rayon",
  "bald-relink-reuse",
  "bald-wasm-binary",
  "bald-wasm-object",
  "bald-wasm-options",
  "hashbrown 0.15.5",
+ "rustc-demangle",
 ]
 
 [[package]]

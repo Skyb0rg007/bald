@@ -74,7 +74,7 @@ fn option_key(key: &str) -> &str {
     ];
     match key {
         "-E" => "--export-dynamic",
-        "-V" => "--version",
+        "-V" => "-v",
         "--library" | "-library" => "-l",
         "--library-path" | "-library-path" => "-L",
         _ => GNU
@@ -164,6 +164,7 @@ pub fn parse(
     let mut explicit_memory_export = false;
     let mut unknown_z = Vec::new();
     let mut libraries = Vec::new();
+    let mut print_version = false;
     // The -Bstatic/-Bdynamic state at each input; an argument that adds
     // inputs never changes the state.
     let mut input_modes = Vec::new();
@@ -335,9 +336,15 @@ pub fn parse(
                 );
                 return Ok(None);
             }
-            "--version" | "-v" => {
+            "--version" => {
                 println!("bald-wasm {}", env!("CARGO_PKG_VERSION"));
                 return Ok(None);
+            }
+            // As in wasm-ld, -v prints the version and still links; only
+            // a command line without input files stops there.
+            "-v" => {
+                println!("bald-wasm {}", env!("CARGO_PKG_VERSION"));
+                print_version = true;
             }
             "-m" => {
                 opts.memory64 = Some(match value()? {
@@ -513,6 +520,10 @@ pub fn parse(
             _ if arg.starts_with('-') => bail!("unsupported WebAssembly option: {arg}"),
             _ => opts.inputs.push((arg.into(), whole)),
         }
+    }
+    // wasm-ld stops after -v unless a file was named; -l does not count.
+    if print_version && opts.inputs.len() == libraries.len() {
+        return Ok(None);
     }
     // As in wasm-ld, an unterminated --start-lib runs to the end.
     if let Some(start) = start_lib {
@@ -767,6 +778,18 @@ mod tests {
         ] {
             assert_eq!(partitions(value), expected, "{value}");
         }
+    }
+
+    /// Like wasm-ld 23, -v and -V print the version and then link; only
+    /// --version, or -v without input files, stops before linking.
+    #[test]
+    fn short_version_flags_still_link() {
+        for flag in ["-v", "-V"] {
+            assert!(parse(&[flag, "a.o"], false).unwrap().is_some(), "{flag}");
+            assert!(parse(&[flag], false).unwrap().is_none(), "{flag}");
+            assert!(parse(&[flag, "-lc"], false).unwrap().is_none(), "{flag}");
+        }
+        assert!(parse(&["--version", "a.o"], false).unwrap().is_none());
     }
 
     /// The relink key covers the `--allow-undefined-file` contents this

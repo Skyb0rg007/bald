@@ -82,11 +82,42 @@ fn append_fresh(
 /// The symbol of a `main` that takes `argc` and `argv`.
 pub const MAIN_ARGC_ARGV: &str = "__main_argc_argv";
 
-/// Whether `symbol` is an Itanium C++ name. Like wasm-ld, only these are
-/// demangled: a short C name such as `f` or `St` is also a valid type
-/// encoding and would otherwise be shown as `float` or `std`.
+/// Whether `symbol` may be a mangled name: like llvm::demangle, wasm-ld
+/// tries Itanium (`_Z`, also behind extra underscores), Rust v0 (`_R`) and
+/// Microsoft (`?`) names only. A short C name such as `f` or `St` is also a
+/// valid type encoding and would otherwise be shown as `float` or `std`.
 fn mangled(symbol: &str) -> bool {
-    symbol.starts_with("_Z")
+    matches!(symbol.as_bytes().first(), Some(b'_' | b'?'))
+        && (symbol.starts_with("_Z")
+            || symbol.starts_with("_R")
+            || symbol.starts_with('?')
+            || symbol.starts_with("__Z")
+            || symbol.starts_with("__R")
+            || symbol.starts_with("___Z"))
+}
+
+/// The demangled `symbol` as llvm::demangle spells it: Itanium or Rust v0,
+/// then the same behind one stripped underscore, then Microsoft.
+fn demangle(symbol: &str) -> Option<String> {
+    fn non_microsoft(symbol: &str) -> Option<String> {
+        if symbol.starts_with("_Z") {
+            bald_itanium_demangle::demangle_llvm(symbol.as_bytes())
+        } else if symbol.starts_with("__Z") {
+            // LLVM's Itanium parser takes `__Z` as it takes `_Z`.
+            bald_itanium_demangle::demangle_llvm(&symbol.as_bytes()[1..])
+        } else if symbol.starts_with("_R") {
+            rustc_demangle::try_demangle(symbol)
+                .ok()
+                .map(|name| format!("{name:#}"))
+        } else {
+            None
+        }
+    }
+    if symbol.starts_with('?') {
+        return bald_msvc_demangle::demangle(symbol.as_bytes())
+            .and_then(|name| String::from_utf8(name).ok());
+    }
+    non_microsoft(symbol).or_else(|| non_microsoft(symbol.strip_prefix('_')?))
 }
 
 /// The name wasm-ld shows for `symbol`. It calls the `main` that takes
@@ -102,7 +133,7 @@ pub fn display_name(symbol: &str, demangle: bool) -> Cow<'_, str> {
     };
     if demangle
         && mangled(mangled_name)
-        && let Some(name) = bald_itanium_demangle::demangle_llvm(mangled_name.as_bytes())
+        && let Some(name) = self::demangle(mangled_name)
     {
         // Ordinary names already own the demangler's result. Only trap stubs
         // need a prefix; avoid allocating and copying every other C++ name.
@@ -267,7 +298,7 @@ fn names_fresh<S: AsRef<str> + Sync>(
             && pool.is_some_and(|pool| pool.current_num_threads() > 1)
             && named().any(|(index, symbol)| {
                 let symbol = symbol.as_ref();
-                if symbol.starts_with("_Z") && !literal.contains(&(*kind, index)) {
+                if mangled(symbol) && !literal.contains(&(*kind, index)) {
                     mangled_bytes = mangled_bytes.saturating_add(symbol.len());
                 }
                 mangled_bytes >= 64 * 1024
@@ -371,6 +402,18 @@ mod tests {
             assert_eq!(display_name(symbol, true), symbol);
         }
         assert_eq!(display_name("_Z1fv", true), "f()");
+        // llvm::demangle also reads Rust v0, Microsoft and `__Z` names.
+        for (symbol, name) in [
+            ("_RNvNtCs5eVMdFnYaF2_3dep4util6helper", "dep::util::helper"),
+            ("?foo@@YAHH@Z", "int __cdecl foo(int)"),
+            ("__Z3bazi", "baz(int)"),
+        ] {
+            assert_eq!(display_name(symbol, true), name);
+            assert_eq!(display_name(symbol, false), symbol);
+        }
+        for symbol in ["_Rnot_valid", "?", "_", "R3foo"] {
+            assert_eq!(display_name(symbol, true), symbol);
+        }
         assert_eq!(display_name(MAIN_ARGC_ARGV, false), "main");
         for prefix in ["undefined_weak:", "signature_mismatch:"] {
             let symbol = format!("{prefix}_ZN3BoxIS_IiEE1fEv");
