@@ -183,6 +183,7 @@ fn previous(
         Some(index) => &mut moved[index],
         None => {
             moved.push(MachoDylib {
+                thread_local_exports: Vec::new(),
                 install_name: install.into(),
                 exports: Vec::new(),
                 weak_exports: Vec::new(),
@@ -195,6 +196,15 @@ fn previous(
             moved.last_mut().unwrap()
         }
     };
+    if dylib
+        .thread_local_exports
+        .iter()
+        .any(|name| name == symbol.as_bytes())
+    {
+        library
+            .thread_local_exports
+            .push(symbol.as_bytes().to_vec());
+    }
     library.exports.push(symbol.as_bytes().to_vec());
     library.own_exports = library.exports.len();
 }
@@ -205,6 +215,7 @@ mod tests {
 
     fn stub(exports: &[&str]) -> MachoDylib {
         MachoDylib {
+            thread_local_exports: Vec::new(),
             install_name: "/usr/lib/libldm.dylib".into(),
             exports: exports
                 .iter()

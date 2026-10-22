@@ -65,6 +65,7 @@ pub(crate) fn parse<const EXPORTS: bool>(
             .map(str::to_string)
     };
     let mut dylib = MachoDylib {
+        thread_local_exports: Vec::new(),
         install_name: install_name(main).context("text stub has no install_names")?,
         exports: Vec::new(),
         weak_exports: Vec::new(),
@@ -153,6 +154,9 @@ fn symbols(section: &Value, keep: &dyn Fn(&[u8]) -> bool, dylib: &mut MachoDylib
             dylib.exports.push(name);
         }
     };
+    for name in strings(section, "thread_local").filter(|name| keep(name.as_bytes())) {
+        dylib.thread_local_exports.push(name.as_bytes().to_vec());
+    }
     for name in strings(section, "global").chain(strings(section, "thread_local")) {
         push(name.as_bytes().to_vec());
     }

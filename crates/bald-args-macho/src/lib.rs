@@ -21,6 +21,7 @@ pub struct MachoArgs {
     pub compatibility_version: Option<u32>,
     pub current_version: Option<u32>,
     pub dependency_info: Option<PathBuf>,
+    pub commons: Commons,
     pub sectcreate: Vec<(String, String, Vec<u8>)>,
     pub lto_library: Option<PathBuf>,
     pub lto_adapter: Option<PathBuf>,
@@ -196,6 +197,7 @@ impl Default for MachoArgs {
             compatibility_version: None,
             current_version: None,
             dependency_info: None,
+            commons: Commons::IgnoreDylibs,
             sectcreate: Vec::new(),
             lto_library: None,
             lto_adapter: None,
@@ -313,5 +315,35 @@ mod tests {
         let joined = read_filelist(&format!("{},/objs", list.display())).unwrap();
         assert_eq!(joined, ["/objs/b.o", "/abs/a.o", "/objs/c.o"]);
         std::fs::remove_dir_all(&directory).unwrap();
+    }
+}
+
+/// How tentative definitions interact with definitions in shared libraries.
+#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
+pub enum Commons {
+    #[default]
+    IgnoreDylibs,
+    UseDylibs,
+    Error,
+}
+
+impl MachoArgs {
+    /// Borrow the snapshot in the common case, copying only to append empty sections.
+    pub fn created_sections(&self) -> std::borrow::Cow<'_, [(String, String, Vec<u8>)]> {
+        if self.empty_sections.is_empty() {
+            std::borrow::Cow::Borrowed(&self.sectcreate)
+        } else {
+            std::borrow::Cow::Owned(
+                self.sectcreate
+                    .iter()
+                    .cloned()
+                    .chain(
+                        self.empty_sections.iter().map(|(segment, section)| {
+                            (segment.clone(), section.clone(), Vec::new())
+                        }),
+                    )
+                    .collect(),
+            )
+        }
     }
 }

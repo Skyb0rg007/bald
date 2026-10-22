@@ -89,14 +89,14 @@ pub fn handle<'arg, I: Iterator<Item = &'arg str>>(
         "-dynamic" | "-no_dead_strip_inits_and_terms" | "-bind_at_load" => {}
         // How a common symbol meets a dylib's definition: the object's
         // common is used, as ld64's default (`ignore_dylibs`) has it.
-        "-commons" => match next(arg)? {
-            "ignore_dylibs" => {}
-            other @ ("use_dylibs" | "error") => bail!(
-                "option -commons {other} is not supported by bald: a common symbol is always \
-                 kept over a dylib's definition"
-            ),
-            other => bail!("-commons: unknown treatment {other}"),
-        },
+        "-commons" => {
+            state.macho.commons = match next(arg)? {
+                "ignore_dylibs" => bald_args_macho::Commons::IgnoreDylibs,
+                "use_dylibs" => bald_args_macho::Commons::UseDylibs,
+                "error" => bald_args_macho::Commons::Error,
+                other => bail!("-commons: unknown treatment {other}"),
+            }
+        }
         // ld64 deduplicates identical unobservable functions at -O1 and
         // above; clang passes -no_deduplicate at -O0.
         "-no_deduplicate" => state.macho.deduplicate = Some(false),

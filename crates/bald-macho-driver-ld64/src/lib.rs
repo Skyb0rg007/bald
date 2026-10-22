@@ -7,6 +7,70 @@ use bald_args_macho::MachoArgs;
 use bald_macho_core::{Arch, DylibUse, OutputKind};
 use std::path::{Path, PathBuf};
 
+pub fn common_roots<'a>(
+    treatment: bald_args_macho::Commons,
+    objects: &'a [bald_macho_input::MachoObject<'_>],
+) -> impl Iterator<Item = &'a [u8]> {
+    objects
+        .iter()
+        .take(if treatment == bald_args_macho::Commons::IgnoreDylibs {
+            0
+        } else {
+            objects.len()
+        })
+        .flat_map(move |object| {
+            object
+                .symbols
+                .iter()
+                .filter(move |s| {
+                    treatment != bald_args_macho::Commons::IgnoreDylibs && s.is_common()
+                })
+                .map(|s| object.sym_name(s))
+        })
+}
+
+pub fn commons<'a>(
+    treatment: bald_args_macho::Commons,
+    objects: &mut [bald_macho_input::MachoObject<'_>],
+    exports: impl Iterator<Item = &'a [u8]>,
+) -> Result<()> {
+    if treatment == bald_args_macho::Commons::IgnoreDylibs {
+        return Ok(());
+    }
+    let exports: std::collections::HashSet<_> = exports.collect();
+    let defined: std::collections::HashSet<Vec<u8>> = objects
+        .iter()
+        .flat_map(|o| {
+            o.symbols
+                .iter()
+                .filter(|s| s.is_ext() && (s.is_defined_sect() || s.is_absolute()))
+                .map(|s| o.sym_name(s).to_vec())
+        })
+        .collect();
+    for object in objects {
+        for i in 0..object.symbols.len() {
+            let symbol = &object.symbols[i];
+            if !symbol.is_common() {
+                continue;
+            }
+            let name = object.sym_name(symbol);
+            if !exports.contains(name) || defined.contains(name) {
+                continue;
+            }
+            if treatment == bald_args_macho::Commons::Error {
+                bail!(
+                    "{}: common symbol {} is also defined in a dylib",
+                    object.name,
+                    String::from_utf8_lossy(name)
+                );
+            }
+            object.symbols[i].n_value = 0;
+            object.symbols[i].n_desc &= !0x0f00;
+        }
+    }
+    Ok(())
+}
+
 /// Check after parsing every option: either namespace spelling may follow
 /// `-undefined`, and a later treatment replaces an earlier one.
 pub fn validate_namespace(args: &MachoArgs) -> Result<()> {

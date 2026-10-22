@@ -2692,18 +2692,21 @@ fn numeric_platform_version() {
     assert!(named == numbered);
 }
 
-/// `-commons use_dylibs` and `-commons error` would change which
-/// definition a common symbol gets; bald refuses them rather than ignore
-/// them.
+/// Explicit common policies do not reject an image with no common conflict.
 #[test]
-fn commons_treatments_other_than_the_default_are_refused() {
+fn commons_treatments_accept_images_without_conflicts() {
     let Some((t, stub)) = stub_libsystem() else {
         return;
     };
     let main = t.cc("main.c", POINTERS);
     for treatment in ["use_dylibs", "error"] {
-        let error = ld64_link_err(&t, &[&main, &stub], &["-commons", treatment]);
-        assert!(error.contains("not supported"), "{error}");
+        ld64_link_ok(
+            &t,
+            "arm64",
+            "common-policy.out",
+            &[&main, &stub],
+            &["-commons", treatment],
+        );
     }
 }
 

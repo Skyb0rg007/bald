@@ -19,6 +19,7 @@ struct Exports {
     public: FxHashSet<Vec<u8>>,
     reexported: FxHashSet<Vec<u8>>,
     weak: FxHashSet<Vec<u8>>,
+    tlv: FxHashSet<Vec<u8>>,
 }
 
 /// New bytes by file offset, and fixups by address.
@@ -172,6 +173,7 @@ fn exports(
     needed: &FxHashSet<&[u8]>,
 ) -> Option<Exports> {
     let dylib = parse(arch, context, search, install, Some(needed))?;
+    let mut tlv: FxHashSet<Vec<u8>> = dylib.thread_local_exports.iter().cloned().collect();
     let strong_own = bald_macho_driver_dylibs::strong_own_exports(&dylib, &dylib.exports);
     let mut excluded_weak = Vec::new();
     let own_count = dylib
@@ -237,6 +239,7 @@ fn exports(
             } else {
                 &mut reexported
             };
+            tlv.extend(nested.thread_local_exports);
             into.extend(nested.exports);
             if !public_here {
                 weak.extend(
@@ -259,6 +262,7 @@ fn exports(
         public,
         reexported,
         weak,
+        tlv,
     })
 }
 
@@ -525,4 +529,51 @@ pub fn contents(
         ));
     }
     Ok((writes, fixups))
+}
+
+/// New slot kinds must agree with the selected library, including a TLVP
+/// reference newly made to an import the image already reached through a GOT.
+pub fn validate_types(
+    context: &InputContext<'_>,
+    image: &OutputImage,
+    search: &DylibSearch<'_>,
+    slots: &[bald_macho_incr_slots::NewSlots],
+    new_imports: &FxHashMap<String, i64>,
+) -> Result<(), String> {
+    if slots.is_empty() && new_imports.is_empty() {
+        return Ok(());
+    }
+    let mut references: Vec<(&[u8], i64, bool)> = slots
+        .iter()
+        .filter(|slot| slot.local.is_none() && slot.objc.is_none())
+        .map(|slot| (slot.name.as_slice(), slot.ordinal, slot.tlv))
+        .collect();
+    for (name, &ordinal) in new_imports {
+        if !references.iter().any(|(n, _, _)| *n == name.as_bytes()) {
+            references.push((name.as_bytes(), ordinal, false));
+        }
+    }
+    let needed: FxHashSet<&[u8]> = references.iter().map(|(n, _, _)| *n).collect();
+    let mut libraries = FxHashMap::default();
+    for (name, ordinal, tlv) in &references {
+        let Some(install) = ordinal
+            .checked_sub(1)
+            .and_then(|i| usize::try_from(i).ok())
+            .and_then(|i| image.dylibs.get(i))
+        else {
+            continue;
+        };
+        if let std::collections::hash_map::Entry::Vacant(entry) = libraries.entry(*ordinal) {
+            let library = exports(image.arch, context, search, install, &needed)
+                .ok_or_else(|| format!("{install} cannot be read"))?;
+            entry.insert(library);
+        }
+        if libraries[ordinal].tlv.contains(*name) != *tlv {
+            return Err(format!(
+                "{}: TLS relocation kind disagrees with its dylib definition",
+                String::from_utf8_lossy(name)
+            ));
+        }
+    }
+    Ok(())
 }

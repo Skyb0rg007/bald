@@ -54,7 +54,15 @@ pub fn plan(
     // library loaded directly binds its own symbols.
     let mut import_ordinal = FxHashMap::default();
     let exports: Vec<Vec<Vec<u8>>> = (dylibs.iter_mut())
-        .map(|dylib| std::mem::take(&mut dylib.exports))
+        .map(|dylib| {
+            // Inlined libraries moved to separate load commands leave this set too.
+            dylib
+                .thread_local_exports
+                .retain(|name| dylib.exports.contains(name));
+            dylib.thread_local_exports.sort_unstable();
+            dylib.thread_local_exports.dedup();
+            std::mem::take(&mut dylib.exports)
+        })
         .collect();
     // A weak export is only a default: ld resolves a name to a later dylib's
     // strong export in preference, where dyld would otherwise coalesce to the
@@ -221,6 +229,7 @@ mod tests {
     #[test]
     fn options_on_a_repeated_library_apply_to_its_one_load_command() {
         let dylib = || MachoDylib {
+            thread_local_exports: Vec::new(),
             install_name: "/S/L/F/Foo.framework/Foo".into(),
             exports: Vec::new(),
             weak_exports: Vec::new(),
