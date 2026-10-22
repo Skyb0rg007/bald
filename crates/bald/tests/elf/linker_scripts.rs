@@ -1392,6 +1392,40 @@ fn a_memory_only_script_places_sections_in_its_regions() {
     assert_eq!(find(&secs, ".data").1, 0xa00000, "{secs:?}");
 }
 
+/// An input script that asks nothing of the link (empty, comments only, or
+/// only TARGET) is accepted, as GNU ld and lld accept it; binary data is
+/// still no script.
+#[test]
+fn input_scripts_asking_nothing_are_accepted() {
+    if !x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    t.compile(
+        "m.s",
+        ".text\n.globl _start\n_start:\n mov $0, %edi\n mov $60, %eax\n syscall\n",
+        &[],
+    );
+    for (name, text) in [
+        ("empty.ld", ""),
+        ("comment.ld", "/* nothing here */\n"),
+        ("target.ld", "TARGET(elf64-x86-64)\n"),
+    ] {
+        let script = write_file(&t, name, text);
+        let (exe, out) = t.link(&[script.to_str().unwrap()]);
+        assert_success(&out);
+        assert_eq!(run(&exe).status.code(), Some(0), "{name}");
+    }
+    let garbage = t.path("zero.bin");
+    std::fs::write(&garbage, [0u8; 64]).unwrap();
+    let (_, out) = t.link(&[garbage.to_str().unwrap()]);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        !out.status.success() && stderr.contains("unrecognized file type"),
+        "{stderr}"
+    );
+}
+
 /// Within a PHDRS LOAD, ld lays the sections out in the file by load
 /// address (offset = p_offset + lma - p_paddr), whatever their addresses:
 /// across a gap of more than a page, across one inside a page, for OVERLAY

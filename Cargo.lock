@@ -4290,6 +4290,7 @@ dependencies = [
  "bald-link-isolate",
  "bald-native-dispatch",
  "bald-native-types",
+ "bald-response",
  "bald-wasm-lib",
 ]
 
@@ -4811,6 +4812,7 @@ dependencies = [
  "bald-llvm-lto",
  "bald-macho-core",
  "bald-macho-driver-archive",
+ "bald-macho-driver-dylibs",
  "bald-macho-driver-lto",
  "bald-macho-driver-paths",
  "bald-macho-dylib",
@@ -11160,7 +11162,6 @@ dependencies = [
  "bald-wasm-object",
  "bald-wasm-resolution",
  "bald-wasm-values",
- "hashbrown 0.15.5",
 ]
 
 [[package]]
@@ -11827,7 +11828,6 @@ dependencies = [
  "bald-wasm-parse",
  "bald-wasm-resolution",
  "bald-wasm-values",
- "hashbrown 0.15.5",
 ]
 
 [[package]]

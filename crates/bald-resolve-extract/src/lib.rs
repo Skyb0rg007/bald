@@ -43,6 +43,9 @@ pub struct LtoObjects<'a> {
     /// The names the IR referenced before codegen. A reference to any other
     /// name was added by codegen and is read after every input.
     pub references: &'a [String],
+    /// Those of them the IR referenced strongly and did not define: they
+    /// extract from the first object as if it still referenced them.
+    pub undefined: &'a [String],
 }
 
 /// Select archive members before the linker plugin is loaded. IR without a
@@ -52,6 +55,15 @@ pub fn select_live_raw<'link>(
     files: &[RawInput<'link>],
     roots: Roots<'_>,
 ) -> Result<Option<Vec<bool>>> {
+    Ok(select_raw(storage, files, roots)?.map(|selection| selection.live))
+}
+
+/// [`select_live_raw`], with the order the members are extracted in.
+pub fn select_raw<'link>(
+    storage: &'link bald_input_storage::LinkStorage,
+    files: &[RawInput<'link>],
+    roots: Roots<'_>,
+) -> Result<Option<Selection>> {
     if files
         .iter()
         .any(|file| matches!(file, RawInput::Lto(unit) if unit.syms.is_none()))
@@ -62,9 +74,9 @@ pub fn select_live_raw<'link>(
         lto: LtoObjects::default(),
         ..roots
     };
-    Ok(Some(
-        engine::select_live_inputs(storage, files, roots, None, None, None)?.live,
-    ))
+    Ok(Some(engine::select_live_inputs(
+        storage, files, roots, None, None, None,
+    )?))
 }
 
 /// Select ordinary archive members directly from the expansion table while

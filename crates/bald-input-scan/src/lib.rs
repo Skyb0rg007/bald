@@ -43,7 +43,7 @@ fn default_version_flag(definition: bool, name: &[u8]) -> u32 {
 fn scan_gcc_lto_symbols<'link>(
     storage: &'link LinkStorage,
     name_hash_keys: &NameHashKeys,
-    data: &'link [u8],
+    tables: &[&'link [u8]],
 ) -> Option<(&'link [LazySym<'link>], &'link [GsymMeta])> {
     const RECORD_TAIL: usize = 1 + 1 + 8 + 4;
     const DEF: u8 = 0;
@@ -52,7 +52,7 @@ fn scan_gcc_lto_symbols<'link>(
     const WEAK_UNDEF: u8 = 3;
     const COMMON: u8 = 4;
 
-    let next = |pos: &mut usize| -> Option<(&'link [u8], u8)> {
+    let next = |data: &'link [u8], pos: &mut usize| -> Option<LazySym<'link>> {
         let rest = data.get(*pos..)?;
         let name_len = rest.iter().position(|&byte| byte == 0)?;
         let name = &rest[..name_len];
@@ -61,40 +61,62 @@ fn scan_gcc_lto_symbols<'link>(
         let comdat_len = rest.iter().position(|&byte| byte == 0)?;
         *pos = pos.checked_add(comdat_len + 1)?;
         let tail = data.get(*pos..pos.checked_add(RECORD_TAIL)?)?;
-        let kind = tail[0];
-        if kind > COMMON {
-            return None;
-        }
+        let symbol = match tail[0] {
+            DEF => LazySym::StrongDef(name),
+            WEAK_DEF => LazySym::Def(name),
+            UNDEF => LazySym::StrongUndef(name),
+            WEAK_UNDEF => LazySym::WeakUndef(name),
+            COMMON => LazySym::Common(name),
+            _ => return None,
+        };
         *pos += RECORD_TAIL;
-        Some((name, kind))
+        Some(symbol)
+    };
+    let decode = |data: &'link [u8]| {
+        let mut pos = 0usize;
+        std::iter::from_fn(move || (pos < data.len()).then(|| next(data, &mut pos)))
     };
 
-    // Validate and count first so the metadata can use the same arena-backed,
-    // exactly-sized representation as ordinary object summaries.
-    let mut pos = 0usize;
-    let mut count = 0usize;
-    while pos < data.len() {
-        next(&mut pos)?;
-        count += 1;
+    if let [data] = tables {
+        // Validate and count first so the metadata can use the same
+        // arena-backed, exactly-sized representation as ordinary object
+        // summaries.
+        let mut count = 0usize;
+        for symbol in decode(data) {
+            symbol?;
+            count += 1;
+        }
+        return Some(retain_summary(
+            storage,
+            name_hash_keys,
+            count,
+            decode(data).flatten(),
+        ));
     }
-    pos = 0;
-    let summary = retain_summary(
+    // Several tables: a relocatable link (`ld -r`) of LTO objects keeps each
+    // input's. A name one of them defines is no longer undefined.
+    let symbols = (tables.iter())
+        .flat_map(|data| decode(data))
+        .collect::<Option<Vec<_>>>()?;
+    let defined = (symbols.iter())
+        .filter_map(|symbol| match *symbol {
+            LazySym::StrongDef(name) | LazySym::Def(name) | LazySym::Common(name) => Some(name),
+            LazySym::StrongUndef(_) | LazySym::WeakUndef(_) => None,
+        })
+        .collect::<std::collections::HashSet<_>>();
+    let symbols = symbols
+        .into_iter()
+        .filter(|symbol| match *symbol {
+            LazySym::StrongUndef(name) | LazySym::WeakUndef(name) => !defined.contains(name),
+            _ => true,
+        })
+        .collect::<Vec<_>>();
+    Some(retain_summary(
         storage,
         name_hash_keys,
-        count,
-        std::iter::from_fn(|| {
-            let (name, kind) = next(&mut pos)?;
-            Some(match kind {
-                DEF => LazySym::StrongDef(name),
-                WEAK_DEF => LazySym::Def(name),
-                UNDEF => LazySym::StrongUndef(name),
-                WEAK_UNDEF => LazySym::WeakUndef(name),
-                COMMON => LazySym::Common(name),
-                _ => unreachable!(),
-            })
-        }),
-    );
-    Some(summary)
+        symbols.len(),
+        symbols.into_iter(),
+    ))
 }
 
 /// LLVM bitcode's IR symbol table as an archive summary, as lld reads it to
@@ -306,7 +328,7 @@ fn scan_member_impl<'link>(
     // object — a fat LTO member the plugin declines joins the extraction
     // fixpoint like any other member.
     let mut lto = false;
-    let mut lto_symtab = None;
+    let mut lto_symtabs: Vec<&[u8]> = Vec::new();
     let mut symtab_section = None;
     let mut extended_indices = None;
     for (i, sh) in view.sections().enumerate() {
@@ -326,11 +348,12 @@ fn scan_member_impl<'link>(
         let rest = &shstr[name_off..];
         if let Some(lto_name) = rest.strip_prefix(b".gnu.lto_") {
             lto = true;
+            // `ld -r` of several LTO objects keeps a table for each.
             if prefer_lto_symbols
-                && lto_symtab.is_none()
                 && (lto_name.starts_with(b".symtab\0") || lto_name.starts_with(b".symtab."))
+                && let Some(range) = sh.file_range(data.len())
             {
-                lto_symtab = sh.file_range(data.len()).map(|range| &data[range]);
+                lto_symtabs.push(&data[range]);
             }
         }
         if symtab_section.is_none() && sh.section_type() == SHT_SYMTAB {
@@ -343,8 +366,8 @@ fn scan_member_impl<'link>(
 
     if lto
         && prefer_lto_symbols
-        && let Some(lto_data) = lto_symtab
-        && let Some(summary) = scan_gcc_lto_symbols(storage, name_hash_keys, lto_data)
+        && !lto_symtabs.is_empty()
+        && let Some(summary) = scan_gcc_lto_symbols(storage, name_hash_keys, &lto_symtabs)
     {
         return Ok(MemberScan {
             symbols: summary.0,
@@ -651,5 +674,33 @@ mod tests {
         let data = elf_with_extended_shstrndx();
         let scan = scan_member_retained(&storage, "extended.o", &data).unwrap();
         assert!(scan.is_lto);
+    }
+
+    fn gcc_lto_record(name: &[u8], kind: u8) -> Vec<u8> {
+        let mut record = name.to_vec();
+        record.extend_from_slice(b"\0\0");
+        record.push(kind);
+        record.extend_from_slice(&[0; 13]);
+        record
+    }
+
+    #[test]
+    fn decodes_every_gcc_lto_symbol_table() {
+        let storage = LinkStorage::new();
+        let first = [gcc_lto_record(b"first", 0), gcc_lto_record(b"second", 2)].concat();
+        let second = [gcc_lto_record(b"second", 0), gcc_lto_record(b"puts", 2)].concat();
+        let keys = storage.name_hash().keys();
+        let (symbols, metadata) =
+            scan_gcc_lto_symbols(&storage, keys, &[&first, &second]).unwrap();
+        assert!(matches!(
+            symbols,
+            [
+                LazySym::StrongDef(b"first"),
+                LazySym::StrongDef(b"second"),
+                LazySym::StrongUndef(b"puts"),
+            ]
+        ));
+        assert_eq!(metadata.len(), 3);
+        assert!(scan_gcc_lto_symbols(&storage, keys, &[&first, &[1][..]]).is_none());
     }
 }

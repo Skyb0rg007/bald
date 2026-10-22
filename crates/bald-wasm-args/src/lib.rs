@@ -439,6 +439,9 @@ pub fn parse(
                 opts.aux_files.push(path.into());
                 let text =
                     std::fs::read_to_string(path).with_context(|| format!("reading {path}"))?;
+                opts.aux_hash = (text.bytes()).fold(opts.aux_hash.rotate_left(5) ^ 0xff, |h, b| {
+                    (h ^ u64::from(b)).wrapping_mul(0x0000_0100_0000_01B3)
+                });
                 opts.allowed_undefined.extend(
                     text.lines()
                         .map(str::trim)
@@ -764,5 +767,23 @@ mod tests {
         ] {
             assert_eq!(partitions(value), expected, "{value}");
         }
+    }
+
+    /// The relink key covers the `--allow-undefined-file` contents this
+    /// parse read, not just the file's name.
+    #[test]
+    fn allow_undefined_file_contents_reach_the_relink_key() {
+        let path = std::env::temp_dir().join(format!("bald-undef-{}.txt", std::process::id()));
+        let path_text = path.to_str().unwrap();
+        let hash = |contents: &str| {
+            std::fs::write(&path, contents).unwrap();
+            let arg = format!("--allow-undefined-file={path_text}");
+            parse(&[&arg, "a.o"], false).unwrap().unwrap().0.aux_hash
+        };
+        let (first, again, edited) = (hash("imp\n"), hash("imp\n"), hash("imp\nfoo\n"));
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(first, again);
+        assert_ne!(first, edited);
+        assert_ne!(parse(&["a.o"], false).unwrap().unwrap().0.aux_hash, first);
     }
 }

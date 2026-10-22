@@ -17,6 +17,7 @@ bald-input-storage = { path = "../bald-input-storage" }
 bald-llvm-lto = { path = "../bald-llvm-lto" }
 bald-macho-types = { path = "../bald-macho-types" }
 bald-macho-driver-archive = { path = "../bald-macho-driver-archive" }
+bald-macho-driver-dylibs = { path = "../bald-macho-driver-dylibs" }
 bald-macho-driver-lto = { path = "../bald-macho-driver-lto" }
 bald-macho-driver-paths = { path = "../bald-macho-driver-paths" }
 bald-macho-dylib = { path = "../bald-macho-dylib" }

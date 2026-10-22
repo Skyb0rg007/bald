@@ -177,6 +177,59 @@ int entry(void) {
     }
 }
 
+/// lld-link takes a file alignment below 512 when the section alignment
+/// equals it, and the image runs.
+#[test]
+fn tiny_equal_section_and_file_alignment_runs() {
+    if !tools() {
+        eprintln!("skipping: LLVM PE tools unavailable");
+        return;
+    }
+    let t = P::new();
+    let entry = t.cc("main.c", "int mainCRTStartup(void) { return 42; }");
+    let image = t.path("tiny.exe");
+    run(Command::new(bald_executable())
+        .args(["--no-fork", "/ENTRY:mainCRTStartup", "/SUBSYSTEM:CONSOLE"])
+        .args(["/ALIGN:16", "/FILEALIGN:16"])
+        .arg(format!("/OUT:{}", image.display()))
+        .arg(&entry));
+    assert_eq!(header_field(&image, "SectionAlignment"), "16");
+    assert_eq!(header_field(&image, "FileAlignment"), "16");
+    assert_runs_42(&image);
+}
+
+/// lld-link reads `/NATVIS` files only into a PDB, and skips one it cannot
+/// open with a warning.
+#[test]
+fn missing_natvis_warns_and_links() {
+    if !tools() {
+        eprintln!("skipping: LLVM PE tools unavailable");
+        return;
+    }
+    let t = P::new();
+    let entry = t.cc("main.c", "int mainCRTStartup(void) { return 42; }");
+    let missing = t.path("missing.natvis");
+    for (debug, warns) in [("/DEBUG", true), ("/DEBUG:NONE", false)] {
+        let output = Command::new(bald_executable())
+            .args([
+                "--no-fork",
+                "/ENTRY:mainCRTStartup",
+                "/SUBSYSTEM:CONSOLE",
+                debug,
+            ])
+            .arg(format!("/NATVIS:{}", missing.display()))
+            .arg(format!("/OUT:{}", t.path("natvis.exe").display()))
+            .arg(&entry)
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success(), "{debug}: {stderr}");
+        let warning = format!("Cannot open input file: {}", missing.display());
+        assert_eq!(stderr.contains(&warning), warns, "{debug}: {stderr}");
+        assert_runs_42(&t.path("natvis.exe"));
+    }
+}
+
 #[test]
 fn windows_response_directives_and_natvis_reach_the_image_and_pdb() {
     if !tools() || !has("llvm-pdbutil") {

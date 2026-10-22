@@ -14,6 +14,7 @@ bald-link-isolate = { path = "../bald-link-isolate" }
 bald-link-api = { path = "../bald-link-api" }
 bald-native-dispatch = { path = "../bald-native-dispatch" }
 bald-native-types = { path = "../bald-native-types" }
+bald-response = { path = "../bald-response" }
 bald-error = { path = "../bald-error" }
 
 [lints]

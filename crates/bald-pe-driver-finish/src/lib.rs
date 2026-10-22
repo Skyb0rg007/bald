@@ -298,17 +298,18 @@ pub fn finish<'link>(
             .pdb_source_path
             .as_ref()
             .map(|path| path.to_string_lossy().into_owned()),
-        natvis: pe_args
-            .natvis
-            .iter()
-            .map(|path| {
-                Ok((
-                    path.to_string_lossy().into_owned(),
-                    std::fs::read(path)
-                        .with_context(|| format!("cannot read Natvis {}", path.display()))?,
-                ))
+        // lld-link reads Natvis files only into a PDB, skipping with a
+        // warning one that cannot be read.
+        natvis: (pe_args.natvis.iter())
+            .filter(|_| pe_args.pdb.is_some())
+            .filter_map(|path| match std::fs::read(path) {
+                Ok(bytes) => Some((path.to_string_lossy().into_owned(), bytes)),
+                Err(_) => {
+                    warnings.push(format!("Cannot open input file: {}", path.display()));
+                    None
+                }
             })
-            .collect::<Result<_>>()?,
+            .collect(),
         timestamp: pe_args.timestamp,
         cet_compat: pe_args.cet_compat,
         ex_dll_characteristics: pe_args.ex_dll_characteristics,

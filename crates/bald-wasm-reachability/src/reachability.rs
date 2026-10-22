@@ -5,7 +5,6 @@ use crate::definitions::Definitions;
 use crate::object::Object;
 use crate::values::FrozenResolution;
 use bald_wasm_binary::Ref;
-use hashbrown::HashMap;
 use std::{
     collections::BTreeSet,
     sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
@@ -53,11 +52,8 @@ impl Marks {
 }
 struct Graph<'a, 'input> {
     objects: &'a [Object<'input>],
-    active: &'a [bool],
     defs: &'a Definitions<'input>,
     cache: &'a FrozenResolution,
-    synthetic: usize,
-    bounds: &'a HashMap<String, &'input str>,
     symbols: Marks,
     code: Marks,
     data: Marks,
@@ -80,7 +76,6 @@ impl Graph<'_, '_> {
             // worker instead of creating a frontier item (and potentially a
             // separate task) solely to mark the segment in the next round.
             if symbol.kind == 1
-                && r.0 != self.synthetic
                 && !symbol.undefined()
                 && !symbol.common()
                 && !symbol.absolute()
@@ -101,29 +96,6 @@ impl Graph<'_, '_> {
         }
         if o.discarded(s) {
             return None;
-        }
-        if r.0 == self.synthetic
-            && let Some(section) = self.bounds.get(s.name)
-        {
-            for (oi, object) in self
-                .objects
-                .iter()
-                .enumerate()
-                .filter(|(i, _)| self.active[*i])
-            {
-                for (di, name) in object.data_names.iter().enumerate() {
-                    let chunk = &object.data[di];
-                    if name == section && !chunk.discarded && self.data.mark((oi, di)) {
-                        for rel in object
-                            .relocs(chunk)
-                            .iter()
-                            .filter(|r| !matches!(r.kind, 6 | 9))
-                        {
-                            self.enqueue((oi, rel.index()), found);
-                        }
-                    }
-                }
-            }
         }
         if s.common() || s.absolute() {
             return Some(());
@@ -219,11 +191,8 @@ fn chase<'sc, 'input: 'sc>(
 #[expect(clippy::too_many_arguments)]
 pub fn mark(
     objects: &[Object<'_>],
-    active: &[bool],
     defs: &Definitions<'_>,
     cache: &FrozenResolution,
-    synthetic: usize,
-    bounds: &HashMap<String, &str>,
     seeds: &[Ref],
     pool: &rayon::ThreadPool,
     symbols: &mut Reachable,
@@ -234,11 +203,8 @@ pub fn mark(
 ) -> bool {
     let graph = Graph {
         objects,
-        active,
         defs,
         cache,
-        synthetic,
-        bounds,
         symbols: Marks::new(objects.iter().map(|o| o.symbols.len())),
         code: Marks::new(objects.iter().map(|o| o.code.len())),
         data: Marks::new(objects.iter().map(|o| o.data.len())),
@@ -346,7 +312,7 @@ mod tests {
     }
 
     #[test]
-    fn literal_leaves_keep_reachability_bounds_and_discarded_fallback() {
+    fn literal_leaves_keep_reachability_and_discarded_fallback() {
         let edges = vec![vec![1, 2], vec![3], vec![], vec![], vec![]];
         let bytes = fixture(&edges);
         let mut objects = vec![crate::parse::parse("leaves.o".into(), &bytes).unwrap()];
@@ -362,36 +328,30 @@ mod tests {
                 .num_threads(threads)
                 .build()
                 .unwrap();
-            for synthetic in [usize::MAX, 0] {
-                let bounds = HashMap::from([("node-2".to_owned(), "bucket")]);
-                let mut symbols = Reachable::new([5], true);
-                let mut code = Reachable::new([0], true);
-                let mut data = Reachable::new([5], true);
-                assert!(mark(
-                    &objects,
-                    &[true],
-                    &defs,
-                    &frozen,
-                    synthetic,
-                    &bounds,
-                    &[(0, 0), (0, 2), (0, 0)],
-                    &pool,
-                    &mut symbols,
-                    &mut code,
-                    &mut data,
-                    &mut BTreeSet::new(),
-                    &mut BTreeSet::new()
-                ));
-                assert_eq!(
-                    symbols.into_sorted_positions(),
-                    (0..4).map(|i| (0, i)).collect::<Vec<_>>()
-                );
-                let last = if synthetic == 0 { 5 } else { 4 };
-                assert_eq!(
-                    data.into_sorted_positions(),
-                    (0..last).map(|i| (0, i)).collect::<Vec<_>>()
-                );
-            }
+            // Section names never keep a segment alive.
+            let mut symbols = Reachable::new([5], true);
+            let mut code = Reachable::new([0], true);
+            let mut data = Reachable::new([5], true);
+            assert!(mark(
+                &objects,
+                &defs,
+                &frozen,
+                &[(0, 0), (0, 2), (0, 0)],
+                &pool,
+                &mut symbols,
+                &mut code,
+                &mut data,
+                &mut BTreeSet::new(),
+                &mut BTreeSet::new()
+            ));
+            assert_eq!(
+                symbols.into_sorted_positions(),
+                (0..4).map(|i| (0, i)).collect::<Vec<_>>()
+            );
+            assert_eq!(
+                data.into_sorted_positions(),
+                (0..4).map(|i| (0, i)).collect::<Vec<_>>()
+            );
             objects[0].comdats.push(Comdat {
                 name: "discarded",
                 entries: vec![],
@@ -403,11 +363,8 @@ mod tests {
             data.insert((0, 4));
             assert!(!mark(
                 &objects,
-                &[true],
                 &defs,
                 &frozen,
-                usize::MAX,
-                &HashMap::new(),
                 &[(0, 0)],
                 &pool,
                 &mut symbols,
@@ -463,11 +420,8 @@ mod tests {
                 let mut tags = BTreeSet::new();
                 assert!(mark(
                     &objects,
-                    &[true],
                     &defs,
                     &frozen,
-                    usize::MAX,
-                    &HashMap::new(),
                     &seeds,
                     &pool,
                     &mut symbols,
@@ -492,11 +446,8 @@ mod tests {
             data.insert((0, 4095));
             assert!(!mark(
                 &objects,
-                &[true],
                 &defs,
                 &frozen,
-                usize::MAX,
-                &HashMap::new(),
                 &[(0, 0), (0, 35)],
                 &pool,
                 &mut symbols,

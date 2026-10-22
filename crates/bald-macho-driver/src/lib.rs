@@ -505,12 +505,14 @@ fn link_inner(
         objects: &objects,
         target_cputype,
         platform: macho_args.platform_version.0,
+        min_os: macho_args.platform_version.1,
         export_patterns: &(macho_args.exported_symbols.iter().flatten())
             .chain(macho_args.reexported_symbols.iter().flatten())
             .filter(|name| name.bytes().any(|byte| b"*?[".contains(&byte)))
             .cloned()
             .collect::<Vec<_>>(),
         syslibroot: &macho_args.syslibroot,
+        executable: (!shared && !macho_args.bundle).then_some(output),
         implicit_dylibs: !macho_args.no_implicit_dylibs && !macho_args.flat_namespace,
         // Names the command line needs from a dylib if no object does.
         roots: &(undefined.iter())

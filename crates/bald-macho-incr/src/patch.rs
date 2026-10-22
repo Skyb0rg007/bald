@@ -238,6 +238,8 @@ pub fn patch(
                         continue;
                     }
                     selected_first(&snapshot, &archives, &candidate.defines, &imports)?;
+                    let dylibs = (request.context, &image, &request.dylibs);
+                    bald_macho_incr_imports::unexported(dylibs, &candidate.defines, &imports)?;
                     imports.retain(|name| !candidate.defines.contains(name));
                     candidate.object.index = state.object_count()
                         + (changed.iter())

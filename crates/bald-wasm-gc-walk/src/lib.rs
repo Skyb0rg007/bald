@@ -1,9 +1,9 @@
 #![forbid(unsafe_code)]
 use anyhow::{Context, Result, bail, ensure};
 use bald_wasm_values::reachable::Reachable;
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 
-use bald_wasm_gc_types::{Live, Prepared};
+use bald_wasm_gc_types::{Live, Prepared, SelectionState};
 use bald_wasm_object::object::{Chunk, Object, Symbol};
 use bald_wasm_reachability::reachability;
 use bald_wasm_resolution::link::function_type_index;
@@ -50,6 +50,57 @@ fn root_file(
     }
 }
 
+/// Undefine the live section bounds of sections without a live segment.
+/// Returns whether any was undefined.
+fn unbound_sections(
+    selection: &mut SelectionState<'_>,
+    live_symbols: &Reachable,
+    live_data: &Reachable,
+) -> bool {
+    let synthetic = selection.synthetic_object;
+    let mut live_bounds: Vec<(&str, &str)> = (selection.section_bounds.iter())
+        .filter(|(name, _)| {
+            selection
+                .defs
+                .get(name.as_str())
+                .is_some_and(|&r| r.0 == synthetic && live_symbols.contains(&r))
+        })
+        .map(|(name, &section)| (name.as_str(), section))
+        .collect();
+    if live_bounds.is_empty() {
+        return false;
+    }
+    let live_sections: HashSet<&str> = (live_data.iter())
+        .map(|(oi, di)| selection.objects[oi].data_names[di])
+        .collect();
+    live_bounds.retain(|(_, section)| !live_sections.contains(section));
+    if live_bounds.is_empty() {
+        return false;
+    }
+    let names: HashSet<String> = live_bounds
+        .iter()
+        .map(|(name, _)| (*name).to_owned())
+        .collect();
+    for name in &names {
+        selection.defs.remove(name);
+        selection.section_bounds.remove(name);
+        selection.linker_names.remove(name);
+    }
+    for (oi, object) in selection.objects.iter_mut().enumerate() {
+        for (si, symbol) in object.symbols.iter_mut().enumerate() {
+            if symbol.local() || !names.contains(symbol.name) {
+                continue;
+            }
+            if oi == synthetic {
+                // A weak hidden reference neither binds nor makes others strong.
+                symbol.flags = 0x15;
+            }
+            selection.resolution_cache.set((oi, si), (oi, si));
+        }
+    }
+    true
+}
+
 pub fn walk<'ctx, 'a>(prepared: Prepared<'ctx, 'a>) -> Result<Live<'a>> {
     let Prepared {
         mut selection,
@@ -57,6 +108,10 @@ pub fn walk<'ctx, 'a>(prepared: Prepared<'ctx, 'a>) -> Result<Live<'a>> {
         opts,
         timer,
     } = prepared;
+    // Links that may define section bounds keep their roots, to walk again
+    // without the bounds of sections no live segment is in.
+    let retry =
+        (!selection.section_bounds.is_empty()).then(|| (queue.clone(), selection.exports.clone()));
     // Archive extraction, LTO, and synthetic object creation are complete: the
     // object/item indices remain stable throughout reachability.
     let resolve = |r| {
@@ -259,9 +314,6 @@ pub fn walk<'ctx, 'a>(prepared: Prepared<'ctx, 'a>) -> Result<Live<'a>> {
                 bald_wasm_gc_graph::compute(
                     &selection.objects,
                     &selection.defs,
-                    &selection.active,
-                    selection.synthetic_object,
-                    &selection.section_bounds,
                     &queue,
                     &pending,
                     bald_wasm_gc_reuse::Seeds {
@@ -311,11 +363,8 @@ pub fn walk<'ctx, 'a>(prepared: Prepared<'ctx, 'a>) -> Result<Live<'a>> {
             let frozen = selection.resolution_cache.freeze();
             let complete = reachability::mark(
                 &selection.objects,
-                &selection.active,
                 &selection.defs,
                 &frozen,
-                selection.synthetic_object,
-                &selection.section_bounds,
                 &queue,
                 pool,
                 &mut live_symbols,
@@ -353,23 +402,6 @@ pub fn walk<'ctx, 'a>(prepared: Prepared<'ctx, 'a>) -> Result<Live<'a>> {
                     "reference to discarded COMDAT local symbol {}",
                     s.name
                 );
-                if r.0 == selection.synthetic_object
-                    && let Some(section) = selection.section_bounds.get(s.name)
-                {
-                    for (oi, object) in selection
-                        .objects
-                        .iter()
-                        .enumerate()
-                        .filter(|(i, _)| selection.active[*i])
-                    {
-                        for (di, name) in object.data_names.iter().enumerate() {
-                            let chunk = &object.data[di];
-                            if name == section && !chunk.discarded && live_data.insert((oi, di)) {
-                                push_relocs(&mut queue, object, oi, chunk);
-                            }
-                        }
-                    }
-                }
                 if s.common() || s.absolute() {
                     continue;
                 }
@@ -441,6 +473,19 @@ pub fn walk<'ctx, 'a>(prepared: Prepared<'ctx, 'a>) -> Result<Live<'a>> {
         }
         (live_symbols, promoted)
     };
+    // As in wasm-ld, __start_SEC and __stop_SEC keep no segment alive: they
+    // bound the live segments named SEC, and with none they are undefined.
+    if let Some((queue, exports)) = retry
+        && unbound_sections(&mut selection, &live_symbols, &live_data)
+    {
+        selection.exports = exports;
+        return walk(Prepared {
+            selection,
+            queue,
+            opts,
+            timer,
+        });
+    }
     let resolve = |r| {
         selection.resolution_cache.resolve(r, || {
             bald_wasm_resolution::link::resolve(&selection.objects, &selection.defs, r)

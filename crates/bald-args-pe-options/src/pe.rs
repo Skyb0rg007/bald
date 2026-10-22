@@ -118,7 +118,7 @@ pub fn handle(
             state.pe.timestamp = u32::try_from(number(required()?)?)?;
             state.pe.repro = false;
         }
-        "include" | "alternatename" | "defaultlib" | "section" | "merge" => {
+        "include" | "alternatename" | "defaultlib" | "section" | "merge" | "failifmismatch" => {
             state
                 .pe
                 .directives

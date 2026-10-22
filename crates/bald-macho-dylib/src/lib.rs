@@ -13,8 +13,8 @@ use bald_macho_fat::{fat_slice, is_fat};
 use bald_macho_read::{array_bounds, command_iter, filetype, read_at, validate_string_table};
 use bald_macho_types::{
     DyldInfoCommand, DylibCommand, EXPORT_SYMBOL_FLAGS_WEAK_DEFINITION, LC_DYLD_EXPORTS_TRIE,
-    LC_DYLD_INFO, LC_DYLD_INFO_ONLY, LC_ID_DYLIB, LC_REEXPORT_DYLIB, LC_SYMTAB,
-    LinkeditDataCommand, MH_DYLIB, MH_EXECUTE, MachHeader64, Nlist64, SymtabCommand,
+    LC_DYLD_INFO, LC_DYLD_INFO_ONLY, LC_ID_DYLIB, LC_REEXPORT_DYLIB, LC_RPATH, LC_SYMTAB,
+    LinkeditDataCommand, MH_DYLIB, MH_EXECUTE, MH_MAGIC_64, MachHeader64, Nlist64, SymtabCommand,
 };
 
 /// A shared library on the link line: its install name (recorded as an
@@ -83,6 +83,38 @@ pub fn parse_loader_bytes(
     cputype: i32,
 ) -> bald_error::Result<MachoDylib> {
     parse_dylib_bytes_impl(name, whole, cputype, true).with_kind(ErrorKind::MalformedInput)
+}
+
+/// A binary dylib's `LC_RPATH` entries, unexpanded; none for a text stub
+/// or anything unreadable. Only a re-export that is not found otherwise
+/// needs them, so they are read on that miss rather than with the exports.
+pub fn rpaths(whole: &[u8], cputype: i32) -> Vec<String> {
+    let data = if is_fat(whole) {
+        fat_slice("", whole, cputype).unwrap_or(&[])
+    } else {
+        whole
+    };
+    let hdr = data
+        .get(..32)
+        .map(bytemuck::pod_read_unaligned::<MachHeader64>);
+    let Some(hdr) = hdr.filter(|hdr| hdr.magic == MH_MAGIC_64) else {
+        return Vec::new();
+    };
+    let Ok(commands) = command_iter(data, &hdr) else {
+        return Vec::new();
+    };
+    commands
+        .filter(|(_, lc, _)| lc.cmd == LC_RPATH)
+        .filter_map(|(_, _, command)| {
+            let offset = u32::from_le_bytes(command.get(8..12)?.try_into().ok()?) as usize;
+            let rest = command.get(offset..)?;
+            let end = rest
+                .iter()
+                .position(|&byte| byte == 0)
+                .unwrap_or(rest.len());
+            String::from_utf8(rest[..end].to_vec()).ok()
+        })
+        .collect()
 }
 
 fn parse_dylib_bytes_impl(

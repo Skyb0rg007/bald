@@ -403,6 +403,10 @@ fn link_full<'arg: 'link, 'link>(
         layout_prepopulate = None;
         output_transaction.discard(&args.common.output)?;
     }
+    let script = scripted
+        .as_ref()
+        .and_then(|s| s.elf.script.script_sections.as_deref());
+    bald_fast_relink_probe::veto_rename_for_script(input_context.cache_recorder(), script);
     let args = scripted.as_ref().unwrap_or(args);
     let mut raw = expanded.units;
     append_implied_inputs(input_context, args, &mut raw)?;
@@ -611,6 +615,10 @@ fn link_full_two_stage<'arg: 'link, 'link>(
         layout_prepopulate = None;
         output_transaction.discard(&args.common.output)?;
     }
+    let script = scripted
+        .as_ref()
+        .and_then(|s| s.elf.script.script_sections.as_deref());
+    bald_fast_relink_probe::veto_rename_for_script(input_context.cache_recorder(), script);
     let args = scripted.as_ref().unwrap_or(args);
     // Measure the fixed-width expansion itself before dropping its executor.
     // The following `expand` boundary preserves the routing objective: it is

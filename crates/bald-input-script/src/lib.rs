@@ -51,9 +51,10 @@ impl ImplicitScript {
 }
 
 /// Parse text that may be a linker script. Returns None for data that
-/// cannot be one, or for a script that asks nothing of the link: such a
-/// file is no input of any kind. Syntax errors stay errors so their precise
-/// diagnostics are not replaced by a generic "unrecognized file type".
+/// cannot be one. A script that asks nothing of the link (empty, comments
+/// only, or only `TARGET(...)`) is still one, as GNU ld and lld accept it.
+/// Syntax errors stay errors so their precise diagnostics are not replaced
+/// by a generic "unrecognized file type".
 /// `load` reads the files its `INCLUDE`s name.
 pub fn parse(data: &[u8], load: Option<&IncludeLoader<'_>>) -> Result<Option<Script>> {
     parse_for(data, load, false)
@@ -64,28 +65,15 @@ pub fn parse_for(
     load: Option<&IncludeLoader<'_>>,
     lld: bool,
 ) -> Result<Option<Script>> {
-    // Scripts are text and small; the bound keeps a stray binary out of the
-    // parser rather than describing any real script.
-    if data.len() > (1 << 20) || !data.is_ascii() {
+    // Scripts are text and small; the bound keeps a stray binary (NUL bytes
+    // included) out of the parser rather than describing any real script.
+    if data.len() > (1 << 20) || !data.is_ascii() || data.contains(&0) {
         return Ok(None);
     }
     let text = std::str::from_utf8(data).expect("ASCII input is valid UTF-8");
     let script = bald_script::parse_linking_for(text, load, false, lld)
         .map_err(bald_error::Error::into_anyhow)?;
-    let empty = script.inputs.is_empty()
-        && script.sections.is_none()
-        && script.entry.is_none()
-        && script.externs.is_empty()
-        && script.search_dirs.is_empty()
-        && script.target_constraints.is_empty()
-        && script.output.is_none()
-        && script.startup.is_none()
-        && script.version.is_empty()
-        && script.no_cross_refs.is_empty()
-        && !script.force_common
-        && !script.inhibit_common
-        && !script.force_group_allocation;
-    Ok((!empty).then_some(script))
+    Ok(Some(script))
 }
 
 /// What `script` asks of the link besides its files. OUTPUT_FORMAT and
@@ -173,11 +161,31 @@ mod tests {
             .collect();
         assert_eq!(names, [("p", true), ("q", false)]);
         assert!(parse(b"OUTPUT_ARCH(i386:x86-64)", None).unwrap().is_some());
-        assert!(parse(b"/* nothing */", None).unwrap().is_none());
         let mut layout = parse(b"SECTIONS { .text : { *(.text) } }", None)
             .unwrap()
             .unwrap();
         let found = directives("l.ld", &mut layout).unwrap();
         assert!(found.sections.is_some() && found.assignments.is_empty());
+    }
+
+    #[test]
+    fn scripts_asking_nothing_are_still_scripts() {
+        for text in [
+            &b""[..],
+            b"/* nothing */\n",
+            b"  \n",
+            b"TARGET(elf64-x86-64)",
+        ] {
+            let script = parse(text, None).unwrap().expect("a linker script");
+            assert!(script.inputs.is_empty() && script.sections.is_none());
+        }
+        let garbage = [
+            &b"\x00\x00\x00\x00"[..],
+            b"\x7fELF\x02\x01\xff\xfe",
+            b"a\x00b",
+        ];
+        for data in garbage {
+            assert!(parse(data, None).unwrap().is_none());
+        }
     }
 }
