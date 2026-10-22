@@ -106,8 +106,13 @@ pub fn apply(dst: &mut [u8], input: ApplyInput, err: &dyn Fn(&str) -> anyhow::Er
             }
             dst[off..off + 2].copy_from_slice(&(v as u16).to_le_bytes());
         }
+        // Wrapped within GNU ld's bitfield range, which lld also takes
+        // (Y6-5), but refused outside it, as both do.
         R_386_PC16 => {
             let v = wrap32(s + a - p);
+            if !(-0x1_0000..0x1_0000).contains(&v) {
+                return Err(err("out of range for R_386_PC16"));
+            }
             dst[off..off + 2].copy_from_slice(&(v as i16).to_le_bytes());
         }
         R_386_8 => {
@@ -288,5 +293,21 @@ mod tests {
         assert_eq!(dst[0], 0x80);
         assert!(apply(&mut dst, input(R_386_8, 0xffff_ff7f), &err).is_err());
         assert!(apply(&mut dst, input(R_386_16, 0x1_0000), &err).is_err());
+    }
+
+    /// R_386_PC16 takes S + A - P in -0x10000..0xffff, GNU ld's bitfield
+    /// range and lld's, and wraps it into the field.
+    #[test]
+    fn pc16_is_bounded_to_the_bitfield_range() {
+        let err = |what: &str| anyhow::anyhow!("{what}");
+        let mut dst = [0u8; 4];
+        let place = 0x0804_9000;
+        apply(&mut dst, input(R_386_PC16, place + 0xffff), &err).unwrap();
+        assert_eq!(dst[..2], [0xff, 0xff]);
+        apply(&mut dst, input(R_386_PC16, place - 0x1_0000), &err).unwrap();
+        assert_eq!(dst[..2], [0, 0]);
+        assert!(apply(&mut dst, input(R_386_PC16, place + 0x1_0000), &err).is_err());
+        assert!(apply(&mut dst, input(R_386_PC16, place - 0x1_0001), &err).is_err());
+        assert!(apply(&mut dst, input(R_386_PC16, 0x1234), &err).is_err());
     }
 }

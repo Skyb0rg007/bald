@@ -379,7 +379,7 @@ fn is_place(files: &[FileRef], layout: VeneerLayout<'_, '_>, file_idx: usize, sy
         return obj
             .symbols
             .get(sym)
-            .is_some_and(|s| s.sym_type() != STT_FUNC);
+            .is_some_and(|s| !matches!(s.sym_type(), STT_FUNC | STT_GNU_IFUNC));
     };
     let Some(resolution) = layout.resolution else {
         return false;

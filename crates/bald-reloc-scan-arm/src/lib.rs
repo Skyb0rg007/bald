@@ -20,12 +20,13 @@ use bald_elf_arm::{
     R_ARM_TLS_CALL, R_ARM_TLS_GD32, R_ARM_TLS_GOTDESC, R_ARM_TLS_IE32, R_ARM_TLS_LDM32,
     R_ARM_TLS_LDO32, R_ARM_TLS_LE32, R_ARM_V4BX,
 };
-use bald_elf_types::R_ARM_ABS32;
+use bald_elf_types::{R_ARM_ABS32, SHF_WRITE};
 use bald_got_types::GotEntry;
 use bald_input_types::{FileId, ObjectFile};
 use bald_layout_placement::Placement;
+use bald_layout_types::ImportKind;
 use bald_reloc_records::Relocations;
-use bald_reloc_scan::{ScanInputs, ScanResult};
+use bald_reloc_scan::{NarrowField, ScanInputs, ScanResult, check_narrow_field};
 use bald_reloc_scan_loop::demands::Demands;
 use bald_reloc_scan_loop::{EhField, FileCx, RelocScan, Site, scan_eh_frame, scan_file};
 
@@ -58,11 +59,14 @@ struct Arm {
 
 impl RelocScan for Arm {
     type Class = u32;
-    type Section<'a> = ();
+    /// Whether the section is writable: there an ABS32 to an import stays a
+    /// symbolic dynamic relocation, as in lld and GNU ld (and in any section
+    /// under `-z notext`, `bald_reloc_scan::notext_words`).
+    type Section<'a> = bool;
 
     #[inline(always)]
-    fn section(&self, _: &FileCx<'_>, _: usize, _: &Relocations<'_>) -> Result<()> {
-        Ok(())
+    fn section(&self, cx: &FileCx<'_>, shndx: usize, _: &Relocations<'_>) -> Result<bool> {
+        Ok(cx.obj.sections[shndx].sh_flags & SHF_WRITE != 0 || cx.common.notext_words)
     }
 
     #[inline(always)]
@@ -81,13 +85,24 @@ impl RelocScan for Arm {
     }
 
     #[inline(always)]
-    fn scan(&mut self, rtype: u32, s: &Site<'_>, _: &mut (), out: &mut Demands) -> Result<usize> {
+    fn scan(
+        &mut self,
+        rtype: u32,
+        s: &Site<'_>,
+        writable: &mut bool,
+        out: &mut Demands,
+    ) -> Result<usize> {
         let shared = s.shared();
         match rtype {
             // Bound by the loader, as aarch64's ABS64: no copy and no
             // canonical PLT for a word it can simply fill in, unless an
             // executable's read-only data holds it.
-            R_ARM_ABS32 | R_ARM_TARGET1 => out.absolute_word_or_canonical(s),
+            R_ARM_ABS32 | R_ARM_TARGET1 => {
+                out.absolute_word(s);
+                if !shared && !*writable {
+                    out.import_if(s.dso(), ImportKind::Direct);
+                }
+            }
             // A symbol's address built in registers: no dynamic relocation
             // can patch a MOVW/MOVT pair.
             // ... or a byte at a time (Thumb-1 execute-only code), or a
@@ -99,7 +114,25 @@ impl RelocScan for Arm {
             | R_ARM_THM_ALU_ABS_G0_NC..=R_ARM_THM_ALU_ABS_G3_NC
             | R_ARM_ABS16
             | R_ARM_ABS8 => {
-                out.absolute_field(s, shared || self.pie, rtype_name)?;
+                let pic = shared || self.pie;
+                // A MOVW/MOVT pair against a global the loader may bind:
+                // refused by GNU ld against any global, by lld against one
+                // the loader may bind elsewhere.
+                if pic
+                    && matches!(
+                        rtype,
+                        R_ARM_MOVW_ABS_NC
+                            | R_ARM_MOVT_ABS
+                            | R_ARM_THM_MOVW_ABS_NC
+                            | R_ARM_THM_MOVT_ABS
+                    )
+                    && s.gidx().is_some()
+                    && !s.moves()
+                {
+                    let site = (s.cx.obj, rtype, s.si());
+                    check_narrow_field(rtype_name, site, s.flags(), s.cx.common.lld, NarrowField::RefuseAll)?;
+                }
+                out.absolute_field(s, pic, rtype_name)?;
             }
             // `.ARM.extab`'s pointer to the personality routine: code,
             // reached through a PLT entry wherever the loader binds it.
@@ -160,7 +193,10 @@ impl RelocScan for Arm {
                 )));
             }
             R_ARM_TLS_LE32 => s.local_exec(rtype_name)?,
-            R_ARM_TLS_CALL | R_ARM_THM_TLS_CALL | R_ARM_TLS_LDO32 | R_ARM_BASE_PREL => {}
+            // An offset in this module's TLS block: none for another
+            // module's thread-local (GNU ld: "unresolvable", lld refuses).
+            R_ARM_TLS_LDO32 => s.module_tls_offset(|| rtype_name(rtype))?,
+            R_ARM_TLS_CALL | R_ARM_THM_TLS_CALL | R_ARM_BASE_PREL => {}
             other => {
                 return Err(bald_error::unsupported(format!(
                     "{}: {} is not supported for 32-bit ARM",

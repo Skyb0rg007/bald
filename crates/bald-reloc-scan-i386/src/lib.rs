@@ -8,15 +8,15 @@ use bald_elf_types::{
     R_386_TLS_GD, R_386_TLS_GD_32, R_386_TLS_GD_CALL, R_386_TLS_GD_POP, R_386_TLS_GD_PUSH,
     R_386_TLS_GOTDESC, R_386_TLS_GOTIE, R_386_TLS_IE, R_386_TLS_IE_32, R_386_TLS_LDM,
     R_386_TLS_LDM_32, R_386_TLS_LDM_CALL, R_386_TLS_LDM_POP, R_386_TLS_LDM_PUSH, R_386_TLS_LDO_32,
-    R_386_TLS_LE, R_386_TLS_LE_32, SHF_WRITE,
+    R_386_TLS_LE, R_386_TLS_LE_32, SHF_EXECINSTR, SHF_WRITE,
 };
 use bald_got_types::GotEntry;
-use bald_input_types::{FileId, ObjectFile};
+use bald_input_types::{FileId, GlobalId, ObjectFile};
 use bald_layout_placement::Placement;
 use bald_layout_types::ImportKind;
 use bald_reloc_records::Relocations;
 use bald_reloc_scan::{
-    GF_UNDEFINED_WEAK, ScanInputs, ScanResult, ifunc_target, scan_eh_frame_absolute,
+    GF_UNDEFINED_WEAK, ScanInputs, ScanResult, dynamic_pc32, ifunc_target, scan_eh_frame_absolute,
 };
 use bald_reloc_scan_loop::demands::Demands;
 use bald_reloc_scan_loop::{FileCx, Ifunc, RelocScan, Site, scan_file};
@@ -65,10 +65,48 @@ fn relative_ifunc_error(s: Site<'_>, rtype: u32) -> anyhow::Error {
     ))
 }
 
+/// What an executable's R_386_PC32 naming `global`, which a shared library
+/// defines, binds to.
+enum Pc32 {
+    /// A dynamic R_386_PC32 the loader fills: lld's choice wherever a record
+    /// may write (writable data, or any section under `-z notext`), GNU
+    /// ld's for a variable in writable data or under `-z nocopyreloc`.
+    /// Neither needs a copy, so a protected variable works too.
+    Loader,
+    /// The function's PLT entry, not made canonical: GNU ld's choice for
+    /// position-dependent code (no pointer equality is asked of code), so
+    /// a protected function works too.
+    Plt,
+    /// The import's process-wide address: a copy or a canonical PLT entry.
+    Address,
+}
+
+#[inline(never)]
+fn pc32_import(s: Site<'_>, global: GlobalId, writable: bool) -> Pc32 {
+    let flags = s.cx.obj.sections[s.shndx].sh_flags;
+    let function = dynamic_pc32(s.cx.common.resolution, global);
+    if s.shared() {
+        Pc32::Address
+    } else if s.cx.common.lld {
+        if writable {
+            Pc32::Loader
+        } else {
+            Pc32::Address
+        }
+    } else if !function && (s.cx.common.no_copy_reloc || flags & SHF_WRITE != 0) {
+        Pc32::Loader
+    } else if function && !s.cx.common.pic && flags & SHF_EXECINSTR != 0 {
+        Pc32::Plt
+    } else {
+        Pc32::Address
+    }
+}
+
 impl RelocScan for I386 {
     type Class = u32;
     /// Whether the section is writable: an absolute word there to an
-    /// import stays a symbolic dynamic relocation.
+    /// import stays a symbolic dynamic relocation (and in any section under
+    /// `-z notext`, `bald_reloc_scan::notext_words`).
     type Section<'a> = bool;
 
     // Debug sections are not scanned: a reference from one needs nothing
@@ -80,7 +118,7 @@ impl RelocScan for I386 {
 
     #[inline(always)]
     fn section(&self, cx: &FileCx<'_>, shndx: usize, _: &Relocations<'_>) -> Result<bool> {
-        Ok(cx.obj.sections[shndx].sh_flags & SHF_WRITE != 0)
+        Ok(cx.obj.sections[shndx].sh_flags & SHF_WRITE != 0 || cx.common.notext_words)
     }
 
     #[inline(always)]
@@ -106,7 +144,10 @@ impl RelocScan for I386 {
     ) -> Result<usize> {
         let shared = s.shared();
         match rtype {
-            R_386_NONE | R_386_GOTPC | R_386_TLS_LDO_32 => {}
+            R_386_NONE | R_386_GOTPC => {}
+            // An offset in this module's TLS block: none for another
+            // module's thread-local (GNU ld: "unresolvable").
+            R_386_TLS_LDO_32 => s.module_tls_offset(|| bald_elf_i386::rtype_name(rtype))?,
             // A thread-local's offset from the thread pointer is known only
             // in an executable: a library's TLS block goes wherever the
             // loader puts it. lld refuses these; GNU ld would emit a
@@ -132,16 +173,23 @@ impl RelocScan for I386 {
             {
                 return Err(relative_ifunc_error(*s, rtype));
             }
+            // An executable's weak reference nothing defines has size 0, as
+            // GNU ld writes it (lld has no i386 SIZE32): a dynamic record
+            // naming it would have glibc read a null symbol.
+            R_386_SIZE32 if !shared && s.flags() & GF_UNDEFINED_WEAK != 0 => {}
             R_386_SIZE32 => out.size_word(s),
             // Non-PIC code's call to, or address of, a library's function in
             // a PIE: the PLT entry jumps through %ebx, which such code does
             // not set up, so the loader fills the word (a dynamic
             // R_386_PC32, a text relocation in code), as GNU ld and lld do.
+            // So does it a weak reference the loader may bind, where a
+            // record may write.
             R_386_PC32
                 if s.cx.common.pic
                     && !shared
-                    && let Some(g) = s.dso()
-                    && bald_reloc_scan::dynamic_pc32(s.cx.common.resolution, g) =>
+                    && let Some(g) = s.interposable()
+                    && (dynamic_pc32(s.cx.common.resolution, g)
+                        || *writable && s.cx.global_flags[g.index()] & GF_UNDEFINED_WEAK != 0) =>
             {
                 out.loader_word(s, g);
             }
@@ -161,17 +209,18 @@ impl RelocScan for I386 {
             // the same way. A PIC image cannot reach an absolute symbol
             // like this, nor a shared library a preemptible one through a
             // field no dynamic relocation fills (lld refuses both); an
-            // executable gets a canonical PLT or a copy for an import.
-            R_386_PC32
-                if !shared
-                    && !s.cx.common.lld
-                    && s.cx.common.no_copy_reloc
-                    && let Some(g) = s.dso()
-                    && !bald_reloc_scan::dynamic_pc32(s.cx.common.resolution, g) =>
-            {
-                out.loader_word(s, g);
+            // executable gets a canonical PLT or a copy for an import,
+            // unless the loader fills the word (`pc32_loader_word`).
+            R_386_PC32 => {
+                if let Some(g) = s.pc_relative_dso(bald_elf_i386::rtype_name)? {
+                    match pc32_import(*s, g, *writable) {
+                        Pc32::Loader => out.loader_word(s, g),
+                        Pc32::Plt => out.call(s),
+                        Pc32::Address => out.address_import(g),
+                    }
+                }
             }
-            R_386_PC32 | R_386_PC16 | R_386_PC8 | R_386_GOTOFF => {
+            R_386_PC16 | R_386_PC8 | R_386_GOTOFF => {
                 out.pc_relative(s, bald_elf_i386::rtype_name)?;
             }
             // An absolute word naming an import or a preemptible export.

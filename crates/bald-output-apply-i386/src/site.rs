@@ -97,10 +97,13 @@ pub fn apply_site(
     let symbol = if symbolic {
         0
     } else if let Some((_, resolver)) = ifunc.filter(|_| {
-        rtype == R_386_32 && obj.sections[job.section.section().index()].sh_flags & SHF_ALLOC != 0
+        rtype == R_386_32
+            && site.addend == 0
+            && obj.sections[job.section.section().index()].sh_flags & SHF_ALLOC != 0
     }) {
         // The IRELATIVE record's in-place addend: the dynamic writer puts
-        // the same value here.
+        // the same value here. A word with an addend is the `.iplt` stub's
+        // address plus it instead (`bald_reloc::base_relative_site`).
         resolver as i64
     } else if rtype == R_386_SIZE32 {
         // A SIZE relocation's S is the symbol's size.
@@ -111,6 +114,16 @@ pub fn apply_site(
     } else if rtype == R_386_PC32 && (layout.pie || layout.shared) && loader_pc32(&site, target) {
         // The loader adds S - P to the addend kept in place.
         (job.addr + offset as u64) as i64
+    } else if rtype == R_386_PC32
+        && site.symbol == 0
+        && !layout.pie
+        && !layout.shared
+        && library_symbol(&site, target)
+    {
+        // Position-dependent code's PC32 to a library function without a
+        // canonical PLT entry names its plain one, as GNU ld's does (the
+        // dynamic writer gives a loader-filled word its addend instead).
+        site.call_symbol(true)
     } else if rtype == R_386_PLT32 {
         // L+A-P applies to data tables too. Weak imports have S=0, so
         // they need L explicitly when the code-only routing did not run.
@@ -163,6 +176,16 @@ fn loader_pc32(site: &Site<'_, '_>, target: InputSymbolId) -> bool {
                 bald_reloc_scan::dynamic_pc32(site.resolution, global)
             }
         }
+}
+
+/// Whether the relocation names a global a shared library defines.
+#[cold]
+fn library_symbol(site: &Site<'_, '_>, target: InputSymbolId) -> bool {
+    let (obj, index) = (site.obj, target.sym.index());
+    index >= obj.first_global && {
+        let global = site.resolution.file_globals[target.file.index()][index - obj.first_global];
+        site.layout.global_flags[global.index()] & bald_reloc_scan::GF_DYNAMIC != 0
+    }
 }
 
 /// An IFUNC's `.igot` slot, which an R_386_IRELATIVE record fills, and its

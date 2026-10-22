@@ -285,7 +285,10 @@ impl<'a, 'link> Calls<'a, 'link> {
                 return Ok(value.wrapping_add(local));
             }
         }
-        self.conditional_interworking(file, obj, rela, sym, value)
+        // A preemptible function this file defines is reached through its
+        // PLT stub with nothing to restore r2, as a recursive call may be.
+        let here = flags & GF_INTERPOSABLE != 0 && !symbol.is_undef();
+        self.conditional_interworking(file, obj, rela, (sym, here), value)
     }
 
     fn conditional_interworking(
@@ -293,13 +296,13 @@ impl<'a, 'link> Calls<'a, 'link> {
         file: usize,
         obj: &ObjectFile,
         rela: &Rela,
-        sym: usize,
+        (sym, here): (usize, bool),
         value: u64,
     ) -> Result<u64> {
         let plan = self.plan(file, obj, rela, sym, value).ok_or_else(|| {
             bald_error::unsupported("ppc64 conditional branch has a reserved local entry")
         })?;
-        if plan.forced.is_some() || plan.restore_r2 {
+        if plan.forced.is_some() || plan.restore_r2 && !here {
             bail!(
                 "{}: ppc64 conditional branch requires a TOC interworking stub",
                 obj.name

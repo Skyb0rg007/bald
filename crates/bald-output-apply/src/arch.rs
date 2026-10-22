@@ -36,6 +36,7 @@ pub(super) fn apply_arm<const BE: bool>(dst: &mut [u8], input: ApplyInput<'_, '_
         R_ARM_THM_JUMP24, R_ARM_THM_TLS_CALL, R_ARM_TLS_CALL, R_ARM_TLS_GD32, R_ARM_TLS_GOTDESC,
         R_ARM_TLS_IE32, R_ARM_TLS_LDM32, branch,
     };
+    use bald_elf_types::{STT_FUNC, STT_GNU_IFUNC};
     use bald_output_apply_arm::TlsDesc;
     let ApplyInput {
         job,
@@ -118,12 +119,12 @@ pub(super) fn apply_arm<const BE: bool>(dst: &mut [u8], input: ApplyInput<'_, '_
             )
         });
     // A place has no Thumb bit: a local, or a global defined in an object,
-    // that is no function (lld: "interworking not performed").
+    // that is no function or IFUNC (lld: "interworking not performed").
     let place_symbol = match global.map(|global| &resolution.globals[global.index()].def) {
-        None => obj.symbols[sym_idx].sym_type() != bald_elf_types::STT_FUNC,
+        None => !matches!(obj.symbols[sym_idx].sym_type(), STT_FUNC | STT_GNU_IFUNC),
         Some(bald_resolve_types::Definition::Section(id)) => !matches!(
             layout.files[id.file.index()].symbols[id.sym.index()].sym_type(),
-            bald_elf_types::STT_FUNC | bald_elf_types::STT_GNU_IFUNC
+            STT_FUNC | STT_GNU_IFUNC
         ),
         Some(_) => false,
     };

@@ -65,9 +65,11 @@ pub fn clear_dynamic_places(
                         .is_some())
         };
         // `-z noreloc-overflow`'s R_X86_64_32 and R_X86_64_SIZE32 are the
-        // narrower words.
+        // narrower words, and LoongArch's TLS_DTPREL32.
         let width = if layout.arch == Arch::X86_64
             && matches!(rela.rtype(), R_X86_64_32 | R_X86_64_SIZE32)
+            || layout.arch.is_loongarch()
+                && rela.rtype() == bald_elf_loongarch::R_LARCH_TLS_DTPREL32
         {
             4
         } else {

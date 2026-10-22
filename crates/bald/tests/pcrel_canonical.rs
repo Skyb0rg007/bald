@@ -185,7 +185,13 @@ fn imported_relative_words_publish_a_canonical_address() {
                 continue;
             }
             assert!(out.status.success(), "{target} {mode}: {out:?}");
-            assert_ne!(t.published_address("exe"), 0, "{target} {mode}");
+            if target == "i386" {
+                // GNU ld words a position-dependent PC32 through the plain
+                // PLT entry and publishes no canonical address.
+                assert_eq!(t.published_address("exe"), 0, "{target} {mode}");
+            } else {
+                assert_ne!(t.published_address("exe"), 0, "{target} {mode}");
+            }
             // The shared image cannot resolve an interposable relative word.
             // i386 has a dynamic R_386_PC32 for it: GNU ld writes that text
             // relocation (DT_TEXTREL) and refuses only under `-z text`.
@@ -222,6 +228,12 @@ fn protected_relative_addresses_keep_target_policy() {
                 &[mode, "--no-dynamic-linker"]
             };
             let out = t.link("exe", &object, &library, flags);
+            if target == "i386" && mode == "--no-pie" {
+                // GNU ld reaches a protected function through its PLT entry
+                // without a canonical address, so nothing is preempted.
+                assert!(out.status.success(), "{target} {mode}: {out:?}");
+                continue;
+            }
             if matches!(target, "m68k" | "sh4" | "sh4eb") {
                 // These targets follow GNU ld's existing warning policy.
                 assert!(out.status.success(), "{target} {mode}: {out:?}");

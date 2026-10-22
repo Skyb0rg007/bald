@@ -47,8 +47,10 @@ fn branch_threading_preserves_dispatch_literals_and_their_retained_relocations()
                         command.args([
                             "--no-fork",
                             threads,
+                            // GNU-mode -O2 leaves branches alone (as ld does);
+                            // ask for threading explicitly.
                             if optimized {
-                                "-O2"
+                                "--branch-to-branch"
                             } else {
                                 "--no-branch-to-branch"
                             },

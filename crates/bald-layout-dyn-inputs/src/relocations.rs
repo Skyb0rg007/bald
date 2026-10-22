@@ -141,6 +141,10 @@ pub fn count_abs64_dynamic_relocations<const SCRIPTED: bool>(
                 {
                     counts.symbolic += 1;
                     true
+                } else if pic && bald_reloc_scan::tp_word(arch, rela.rtype()) {
+                    // A library's own thread-local: a TPREL64 with no symbol.
+                    counts.symbolic += 1;
+                    true
                 } else if pic
                     && matches!(
                         arch,

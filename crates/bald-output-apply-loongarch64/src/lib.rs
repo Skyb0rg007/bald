@@ -23,18 +23,19 @@ use bald_elf_loongarch::{
     R_LARCH_PCALA_HI20, R_LARCH_PCALA_LO12, R_LARCH_PCALA64_HI12, R_LARCH_PCALA64_LO20,
     R_LARCH_PCREL20_S2, R_LARCH_RELAX, R_LARCH_SUB_ULEB128, R_LARCH_SUB6, R_LARCH_SUB8,
     R_LARCH_SUB16, R_LARCH_SUB32, R_LARCH_SUB64, R_LARCH_TLS_DESC_CALL, R_LARCH_TLS_DESC_LD,
-    R_LARCH_TLS_DESC_PC_HI20, R_LARCH_TLS_DESC_PC_LO12, R_LARCH_TLS_DESC64_PC_HI12,
-    R_LARCH_TLS_DESC64_PC_LO20, R_LARCH_TLS_DTPREL32, R_LARCH_TLS_DTPREL64, R_LARCH_TLS_GD_HI20,
-    R_LARCH_TLS_GD_PC_HI20, R_LARCH_TLS_GD_PCADD_HI20, R_LARCH_TLS_GD_PCADD_LO12,
-    R_LARCH_TLS_GD_PCREL20_S2, R_LARCH_TLS_IE_HI20, R_LARCH_TLS_IE_LO12, R_LARCH_TLS_IE_PC_HI20,
-    R_LARCH_TLS_IE_PC_LO12, R_LARCH_TLS_IE_PCADD_HI20, R_LARCH_TLS_IE64_HI12,
-    R_LARCH_TLS_IE64_LO20, R_LARCH_TLS_IE64_PC_HI12, R_LARCH_TLS_IE64_PC_LO20, R_LARCH_TLS_LD_HI20,
-    R_LARCH_TLS_LD_PC_HI20, R_LARCH_TLS_LD_PCADD_HI20, R_LARCH_TLS_LD_PCREL20_S2,
-    R_LARCH_TLS_LE_ADD_R, R_LARCH_TLS_LE_HI20, R_LARCH_TLS_LE_HI20_R, R_LARCH_TLS_LE_LO12,
-    R_LARCH_TLS_LE_LO12_R, R_LARCH_TLS_LE64_HI12, R_LARCH_TLS_LE64_LO20, d5k16, d10k16, hi20,
-    higher20, highest12, is_jirl, j20, k12, k16, rd, rtype_name, with_rj,
+    R_LARCH_TLS_DESC_PC_HI20, R_LARCH_TLS_DESC_PC_LO12, R_LARCH_TLS_DESC_PCREL20_S2,
+    R_LARCH_TLS_DESC64_PC_HI12, R_LARCH_TLS_DESC64_PC_LO20, R_LARCH_TLS_DTPREL32,
+    R_LARCH_TLS_DTPREL64, R_LARCH_TLS_GD_HI20, R_LARCH_TLS_GD_PC_HI20, R_LARCH_TLS_GD_PCADD_HI20,
+    R_LARCH_TLS_GD_PCADD_LO12, R_LARCH_TLS_GD_PCREL20_S2, R_LARCH_TLS_IE_HI20, R_LARCH_TLS_IE_LO12,
+    R_LARCH_TLS_IE_PC_HI20, R_LARCH_TLS_IE_PC_LO12, R_LARCH_TLS_IE_PCADD_HI20,
+    R_LARCH_TLS_IE64_HI12, R_LARCH_TLS_IE64_LO20, R_LARCH_TLS_IE64_PC_HI12,
+    R_LARCH_TLS_IE64_PC_LO20, R_LARCH_TLS_LD_HI20, R_LARCH_TLS_LD_PC_HI20,
+    R_LARCH_TLS_LD_PCADD_HI20, R_LARCH_TLS_LD_PCREL20_S2, R_LARCH_TLS_LE_ADD_R,
+    R_LARCH_TLS_LE_HI20, R_LARCH_TLS_LE_HI20_R, R_LARCH_TLS_LE_LO12, R_LARCH_TLS_LE_LO12_R,
+    R_LARCH_TLS_LE64_HI12, R_LARCH_TLS_LE64_LO20, d5k16, d10k16, hi20, higher20, highest12,
+    is_jirl, j20, k12, k16, rd, rtype_name, with_rj,
 };
-use bald_elf_types::{STT_SECTION, STT_TLS};
+use bald_elf_types::{STT_GNU_IFUNC, STT_SECTION, STT_TLS};
 use bald_got_types::{GotEntry, GotTarget};
 use bald_input_types::{GlobalId, InputSymbolId, ObjectFile, SymbolId};
 
@@ -95,6 +96,21 @@ impl Calls<'_, '_, '_> {
         self.cached
             .1
             .map_or(value, |plt| plt.wrapping_add_signed(addend))
+    }
+
+    /// GNU ld measures a shared library's label difference naming its
+    /// preemptible IFUNC to the IFUNC's PLT entry, which the scan made.
+    #[cold]
+    #[inline(never)]
+    fn ifunc_plt(&mut self, sym: usize, sa: u64, a: i64) -> u64 {
+        let g = self.globals[sym - self.first_global];
+        if matches!(self.resolution.globals[g.index()].def, Definition::Section(r)
+            if self.layout.files[r.file.index()].symbols[r.sym.index()].sym_type() == STT_GNU_IFUNC)
+        {
+            self.address(sym, sa, a)
+        } else {
+            sa
+        }
     }
 
     #[inline(always)]
@@ -435,7 +451,26 @@ pub fn apply_section<'link>(
             }
             (value, a)
         };
-        let sa = s.wrapping_add_signed(a);
+        let mut sa = s.wrapping_add_signed(a);
+        if layout.shared
+            && !layout.lld
+            && sym >= obj.first_global
+            && matches!(
+                rtype,
+                R_LARCH_ADD6
+                    | R_LARCH_ADD8
+                    | R_LARCH_ADD16
+                    | R_LARCH_ADD32
+                    | R_LARCH_ADD64
+                    | R_LARCH_SUB6
+                    | R_LARCH_SUB8
+                    | R_LARCH_SUB16
+                    | R_LARCH_SUB32
+                    | R_LARCH_SUB64
+            )
+        {
+            sa = calls.ifunc_plt(sym, sa, a);
+        }
         // Only branches use the cached PLT address; address fields retain S.
         if matches!(
             rtype,
@@ -762,6 +797,21 @@ pub fn apply_section<'link>(
                         patch32(dst, off, |w| k12(w, g));
                     }
                 }
+            }
+            // lld's `pcaddi` form: the descriptor's address, or a `nop`
+            // where the load and call slots take the rewritten sequence.
+            R_LARCH_TLS_DESC_PCREL20_S2 => {
+                let insn = if desc() == TlsDescForm::Descriptor {
+                    let g = slot(sym, GotEntry::TlsDesc)?.wrapping_add_signed(a);
+                    let d = g.wrapping_sub(p) as i64;
+                    if !fits(d, 22) || d & 3 != 0 {
+                        return Err(err("is out of range"));
+                    }
+                    j20(PCADDI | rd(read32(dst, off)), (d >> 2) as u64)
+                } else {
+                    0x0340_0000 // andi $zero, $zero, 0
+                };
+                write32(dst, off, insn);
             }
             // The extreme code model's upper halves of the descriptor's
             // offset. A relaxed sequence leaves them, and the `li.d` before

@@ -841,3 +841,321 @@ fn riscv64_dtprel_in_allocated_data_is_gnu_only() {
             .success()
     );
 }
+/// The words of `image`'s symbol `name`, little-endian.
+fn le_words(image: &Path, name: &str, count: usize) -> Vec<u64> {
+    read_at_va(image, sym_addr(image, name), count * 8)
+        .chunks(8)
+        .map(|chunk| u64::from_le_bytes(chunk.try_into().unwrap()))
+        .collect()
+}
+/// LoongArch's TLS_DTPREL32/64 in allocated data: this module's offset at
+/// link time in both personalities, and in a shared library a record of
+/// the same type for a preemptible variable, which only GNU ld writes
+/// (Y30-16).
+#[test]
+fn loongarch64_dtprel_in_allocated_data() {
+    if !ready() {
+        return;
+    }
+    let t = TestDir::new();
+    let target = "loongarch64-linux-gnu";
+    let object = cross_object(
+        &t,
+        target,
+        "dtprel.s",
+        ".text\n.globl _start\n_start: ret\n.data\n.globl word\n\
+         word: .reloc ., R_LARCH_TLS_DTPREL64, x+8\n.dword 0\n\
+         .reloc ., R_LARCH_TLS_DTPREL32, x\n.word 0\n\
+         .section .tdata,\"awT\",@progbits\n.dword 0\nx: .dword 1\n",
+    );
+    let image = t.path("image");
+    for lld in [false, true] {
+        success(link_as(&t, lld, &image, &[&object], &["-static"]));
+        let bytes = read_at_va(&image, sym_addr(&image, "word"), 12);
+        assert_eq!(bytes, [16, 0, 0, 0, 0, 0, 0, 0, 8, 0, 0, 0], "lld={lld}");
+    }
+    let global = cross_object(
+        &t,
+        target,
+        "global.s",
+        ".data\n.reloc ., R_LARCH_TLS_DTPREL64, x\n.dword 0\n\
+         .section .tdata,\"awT\",@progbits\n.globl x\nx: .dword 1\n",
+    );
+    success(link_as(&t, false, &image, &[&global], &["-shared"]));
+    assert_eq!(records(&image, "R_LARCH_TLS_DTPREL64").len(), 1);
+    assert!(
+        !link_as(&t, true, &image, &[&global], &["-shared"])
+            .status
+            .success()
+    );
+}
+/// LoongArch's narrow absolute fields against a symbol the loader may bind:
+/// R_LARCH_32 against an undefined weak symbol, `la.abs` against any
+/// global that does not move (GNU ld), anything preemptible (lld) (Y30-17).
+#[test]
+fn loongarch64_narrow_fields_refuse_loader_bound_symbols() {
+    if !ready() {
+        return;
+    }
+    let t = TestDir::new();
+    let target = "loongarch64-linux-gnu";
+    // (field, output, GNU ld links, lld links)
+    let cases = [
+        (".word w", "-pie", false, false),
+        (".word a", "-shared", true, false),
+        (".word a", "-pie", true, true),
+        ("lu12i.w $a0, %abs_hi20(a)", "-shared", false, false),
+        ("lu12i.w $a0, %abs_hi20(a)", "-pie", false, true),
+    ];
+    let image = t.path("image");
+    let absolute = cross_object(&t, target, "abs.s", ".globl a\n.set a, 0x1234\n");
+    let library = cross_library(&t, target);
+    for (field, output, gnu, lld) in cases {
+        let object = cross_object(
+            &t,
+            target,
+            "field.s",
+            &format!(".text\n.globl _start\n_start: {field}\n.weak w\n"),
+        );
+        for (personality, links) in [(false, gnu), (true, lld)] {
+            let objects = [object.as_path(), absolute.as_path(), library.as_path()];
+            let out = link_as(&t, personality, &image, &objects, &[output]);
+            assert_eq!(
+                out.status.success(),
+                links,
+                "`{field}` {output} lld={personality}: {}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+        }
+    }
+}
+/// LoongArch under `-z notext`: an executable's R_LARCH_64 word in `.text`
+/// naming a shared library's symbol stays a symbolic text relocation in
+/// both personalities, even position-dependent (Y30-18); a writable word
+/// naming an undefined weak symbol there keeps its addend at link time
+/// (Y30-21).
+#[test]
+fn loongarch64_notext_and_nopie_weak_words() {
+    if !ready() {
+        return;
+    }
+    let t = TestDir::new();
+    let target = "loongarch64-linux-gnu";
+    let library = cross_library(&t, target);
+    let object = cross_object(
+        &t,
+        target,
+        "text.s",
+        ".text\n.globl _start\n_start: .dword pd\n.dword d\n\
+         .data\n.globl word\nword: .dword w+8\n.weak w\n",
+    );
+    let image = t.path("image");
+    for lld in [false, true] {
+        for output in ["-no-pie", "-pie"] {
+            let flags = [output, "-z", "notext"];
+            success(link_as(&t, lld, &image, &[&object, &library], &flags));
+            // A PIE's weak data word is one more.
+            let symbolic = records(&image, "R_LARCH_64");
+            let count = if output == "-pie" { 3 } else { 2 };
+            assert_eq!(symbolic.len(), count, "{output} lld={lld}: {symbolic:?}");
+            assert!(records(&image, "COPY").is_empty(), "{output} lld={lld}");
+        }
+        success(link_as(
+            &t,
+            lld,
+            &image,
+            &[&object, &library],
+            &["-no-pie", "-z", "notext"],
+        ));
+        assert_eq!(le_words(&image, "word", 1), [8], "lld={lld}");
+    }
+}
+/// GNU ld measures a shared library's ADD/SUB label difference naming its
+/// own preemptible IFUNC to the IFUNC's PLT entry (Y30-19).
+#[test]
+fn loongarch64_gnu_label_difference_to_preemptible_ifunc_uses_its_plt() {
+    if !ready() {
+        return;
+    }
+    let t = TestDir::new();
+    let object = cross_object(
+        &t,
+        "loongarch64-linux-gnu",
+        "ifunc.s",
+        ".text\n.globl f\n.type f, @gnu_indirect_function\nf: ret\n\
+         .data\n.globl word\nword: .reloc word, R_LARCH_ADD64, f\n\
+         .reloc word, R_LARCH_SUB64, word\n.dword 0\n",
+    );
+    let image = t.path("lib.so");
+    success(link_as(&t, false, &image, &[&object], &["-shared"]));
+    assert_eq!(records(&image, "R_LARCH_JUMP_SLOT").len(), 1);
+    let target = sym_addr(&image, "word").wrapping_add(le_words(&image, "word", 1)[0]);
+    let plt = readelf_stdout(&["-SW"], &image)
+        .lines()
+        .find(|line| line.contains(" .plt "))
+        .map(|line| {
+            let fields: Vec<&str> = line.split_whitespace().collect();
+            let at = fields.iter().position(|f| *f == ".plt").unwrap();
+            let start = u64::from_str_radix(fields[at + 2], 16).unwrap();
+            start..start + u64::from_str_radix(fields[at + 4], 16).unwrap()
+        })
+        .unwrap();
+    assert!(plt.contains(&target), "{target:#x} not in .plt {plt:x?}");
+}
+/// lld's one-instruction TLS descriptor address (`pcaddi`,
+/// R_LARCH_TLS_DESC_PCREL20_S2): kept in a shared library, rewritten to
+/// local-exec in an executable; GNU ld 2.44 cannot link it (Y30-20).
+#[test]
+fn loongarch64_lld_tls_descriptor_pcaddi() {
+    if !ready() {
+        return;
+    }
+    let t = TestDir::new();
+    let object = cross_object(
+        &t,
+        "loongarch64-linux-gnu",
+        "desc.s",
+        ".text\n.globl _start\n_start:\n.reloc ., R_LARCH_TLS_DESC_PCREL20_S2, x\n\
+         pcaddi $a0, 0\n.reloc ., R_LARCH_TLS_DESC_LD, x\nld.d $ra, $a0, 0\n\
+         .reloc ., R_LARCH_TLS_DESC_CALL, x\njirl $ra, $ra, 0\n\
+         .section .tdata,\"awT\",@progbits\n.dword 0\n.globl x\nx: .dword 1\n",
+    );
+    let image = t.path("image");
+    success(link_as(&t, true, &image, &[&object], &["-static"]));
+    let words: Vec<u32> = read_at_va(&image, sym_addr(&image, "_start"), 12)
+        .chunks(4)
+        .map(|chunk| u32::from_le_bytes(chunk.try_into().unwrap()))
+        .collect();
+    // nop; lu12i.w $a0, 0; ori $a0, $zero, 8
+    assert_eq!(words, [0x0340_0000, 0x1400_0004, 0x0380_2004]);
+    success(link_as(&t, true, &image, &[&object], &["-shared"]));
+    assert_eq!(records(&image, "R_LARCH_TLS_DESC").len(), 1);
+    let pcaddi = read_at_va(&image, sym_addr(&image, "_start"), 4);
+    assert_eq!(u32::from_le_bytes(pcaddi.try_into().unwrap()) >> 25, 0x0c);
+    assert!(
+        !link_as(&t, false, &image, &[&object], &["-static"])
+            .status
+            .success()
+    );
+}
+/// GNU ld's dynamic R_PPC64_TPREL64: a shared library's word names its
+/// variable, or for its own non-preemptible one has no symbol and the
+/// offset in the TLS segment as addend; an executable's names a library's
+/// variable (Y30-12). An executable's DTPREL64 word naming a library's
+/// variable takes a record too (Y30-14). lld knows neither.
+#[test]
+fn ppc64_gnu_thread_local_words_take_loader_records() {
+    if !ready() {
+        return;
+    }
+    let t = TestDir::new();
+    let target = "powerpc64le-linux-gnu";
+    let library = cross_object(
+        &t,
+        target,
+        "lib.s",
+        ".abiversion 2\n.section .tdata,\"awT\",@progbits\n.quad 0\ntl: .quad 1\n\
+         .globl th\n.hidden th\nth: .quad 2\n.globl tg\ntg: .quad 3\n\
+         .data\n.quad tl@tprel+8\n.quad th@tprel\n.quad tg@tprel+8\n",
+    );
+    let shared = t.path("libtls.so");
+    success(link_as(&t, false, &shared, &[&library], &["-shared"]));
+    let tprel = records(&shared, "R_PPC64_TPREL64");
+    assert_eq!(tprel.len(), 3, "{tprel:?}");
+    assert_eq!(
+        tprel
+            .iter()
+            .filter(|r| r.trim_end().ends_with(" 10"))
+            .count(),
+        2,
+        "{tprel:?}"
+    );
+    assert!(tprel.iter().any(|r| r.contains("tg + 8")), "{tprel:?}");
+    assert!(
+        !link_as(&t, true, &t.path("lld.so"), &[&library], &["-shared"])
+            .status
+            .success()
+    );
+    let exe = cross_object(
+        &t,
+        target,
+        "exe.s",
+        ".abiversion 2\n.globl _start\n_start: blr\n.data\n.quad tg@tprel\n.quad tg@dtprel\n",
+    );
+    let image = t.path("image");
+    success(link_as(&t, false, &image, &[&exe, &shared], &["-no-pie"]));
+    assert_eq!(records(&image, "R_PPC64_TPREL64").len(), 1);
+    assert_eq!(records(&image, "R_PPC64_DTPREL64").len(), 1);
+}
+/// In ld.lld mode a narrow absolute ppc64 field cannot name a symbol the
+/// loader may bind (lld refuses); GNU ld links it (Y30-13).
+#[test]
+fn ppc64_lld_narrow_fields_refuse_loader_bound_symbols() {
+    if !ready() {
+        return;
+    }
+    let t = TestDir::new();
+    let target = "powerpc64le-linux-gnu";
+    let absolute = cross_object(&t, target, "abs.s", ".globl a\n.set a, 0x1234\n");
+    let library = cross_library(&t, target);
+    let image = t.path("image");
+    for (field, output) in [
+        (".long w", "-pie"),
+        (".long a", "-shared"),
+        ("lis 3, a@highest", "-shared"),
+    ] {
+        let object = cross_object(
+            &t,
+            target,
+            "field.s",
+            &format!(".abiversion 2\n.text\n.globl _start\n_start: {field}\n.weak w\n"),
+        );
+        let objects = [object.as_path(), absolute.as_path(), library.as_path()];
+        success(link_as(&t, false, &image, &objects, &[output]));
+        assert!(
+            !link_as(&t, true, &image, &objects, &[output])
+                .status
+                .success(),
+            "`{field}` {output}"
+        );
+    }
+}
+/// A shared library's conditional branch to a preemptible function it
+/// defines goes through the function's PLT stub; to one another object
+/// defines it is refused, as no `nop` follows to restore r2 (Y30-15).
+#[test]
+fn ppc64_conditional_branch_to_preemptible_function_uses_its_plt() {
+    if !ready() {
+        return;
+    }
+    let t = TestDir::new();
+    let target = "powerpc64le-linux-gnu";
+    let caller =
+        ".abiversion 2\n.text\n.globl f\n.type f, @function\nf: cmpd 3, 3\nbeq 0, g\nblr\n";
+    let callee = ".globl g\n.type g, @function\ng: li 3, 42\nblr\n";
+    let same = cross_object(&t, target, "same.s", &format!("{caller}{callee}"));
+    let image = t.path("lib.so");
+    for lld in [false, true] {
+        success(link_as(&t, lld, &image, &[&same], &["-shared"]));
+        assert_eq!(records(&image, "R_PPC64_JMP_SLOT").len(), 1, "lld={lld}");
+        let insn = read_at_va(&image, sym_addr(&image, "f") + 4, 4);
+        let insn = u32::from_le_bytes(insn.try_into().unwrap());
+        let disp = (insn & 0xfffc) as i16 as i64;
+        assert_ne!(
+            (sym_addr(&image, "f") + 4).wrapping_add_signed(disp),
+            sym_addr(&image, "g"),
+            "lld={lld}: the branch bypasses the PLT"
+        );
+    }
+    let split = cross_object(&t, target, "caller.s", caller);
+    let other = cross_object(
+        &t,
+        target,
+        "callee.s",
+        &format!(".abiversion 2\n.text\n{callee}"),
+    );
+    for lld in [false, true] {
+        let out = link_as(&t, lld, &image, &[&split, &other], &["-shared"]);
+        assert!(!out.status.success(), "lld={lld}");
+    }
+}

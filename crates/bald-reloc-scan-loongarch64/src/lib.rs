@@ -17,12 +17,12 @@ use bald_elf_loongarch::{
     R_LARCH_RELAX, R_LARCH_SOP_POP_32_U, R_LARCH_SOP_PUSH_PCREL, R_LARCH_SUB_ULEB128, R_LARCH_SUB6,
     R_LARCH_SUB8, R_LARCH_SUB16, R_LARCH_SUB32, R_LARCH_SUB64, R_LARCH_TLS_DESC_CALL,
     R_LARCH_TLS_DESC_LD, R_LARCH_TLS_DESC_PC_HI20, R_LARCH_TLS_DESC_PC_LO12,
-    R_LARCH_TLS_DESC64_PC_HI12, R_LARCH_TLS_DESC64_PC_LO20, R_LARCH_TLS_DTPREL32,
-    R_LARCH_TLS_DTPREL64, R_LARCH_TLS_GD_HI20, R_LARCH_TLS_GD_PC_HI20, R_LARCH_TLS_GD_PCADD_HI20,
-    R_LARCH_TLS_GD_PCADD_LO12, R_LARCH_TLS_GD_PCREL20_S2, R_LARCH_TLS_IE_HI20, R_LARCH_TLS_IE_LO12,
-    R_LARCH_TLS_IE_PC_HI20, R_LARCH_TLS_IE_PC_LO12, R_LARCH_TLS_IE_PCADD_HI20,
-    R_LARCH_TLS_IE_PCADD_LO12, R_LARCH_TLS_IE64_HI12, R_LARCH_TLS_IE64_LO20,
-    R_LARCH_TLS_IE64_PC_HI12, R_LARCH_TLS_IE64_PC_LO20, R_LARCH_TLS_LD_HI20,
+    R_LARCH_TLS_DESC_PCREL20_S2, R_LARCH_TLS_DESC64_PC_HI12, R_LARCH_TLS_DESC64_PC_LO20,
+    R_LARCH_TLS_DTPREL32, R_LARCH_TLS_DTPREL64, R_LARCH_TLS_GD_HI20, R_LARCH_TLS_GD_PC_HI20,
+    R_LARCH_TLS_GD_PCADD_HI20, R_LARCH_TLS_GD_PCADD_LO12, R_LARCH_TLS_GD_PCREL20_S2,
+    R_LARCH_TLS_IE_HI20, R_LARCH_TLS_IE_LO12, R_LARCH_TLS_IE_PC_HI20, R_LARCH_TLS_IE_PC_LO12,
+    R_LARCH_TLS_IE_PCADD_HI20, R_LARCH_TLS_IE_PCADD_LO12, R_LARCH_TLS_IE64_HI12,
+    R_LARCH_TLS_IE64_LO20, R_LARCH_TLS_IE64_PC_HI12, R_LARCH_TLS_IE64_PC_LO20, R_LARCH_TLS_LD_HI20,
     R_LARCH_TLS_LD_PC_HI20, R_LARCH_TLS_LD_PCADD_HI20, R_LARCH_TLS_LD_PCADD_LO12,
     R_LARCH_TLS_LD_PCREL20_S2, R_LARCH_TLS_LE_ADD_R, R_LARCH_TLS_LE_HI20, R_LARCH_TLS_LE_HI20_R,
     R_LARCH_TLS_LE_LO12, R_LARCH_TLS_LE_LO12_R, R_LARCH_TLS_LE64_HI12, R_LARCH_TLS_LE64_LO20,
@@ -34,7 +34,7 @@ use bald_input_types::{FileId, FileRef, ObjectFile};
 use bald_layout_placement::Placement;
 use bald_layout_types::{GlobalSet, ImportKind};
 use bald_reloc_records::Relocations;
-use bald_reloc_scan::{GF_INTERPOSABLE, ScanInputs, ScanResult};
+use bald_reloc_scan::{GF_INTERPOSABLE, NarrowField, ScanInputs, ScanResult, check_narrow_field};
 use bald_reloc_scan_loop::demands::Demands;
 use bald_reloc_scan_loop::{EhField, FileCx, RelocScan, Site, scan_eh_frame, scan_file};
 use bald_resolve_types::{Definition, Resolution};
@@ -237,6 +237,7 @@ pub fn scan_file_loongarch64(
     let word = if obj.elf32 { R_LARCH_32 } else { R_LARCH_64 };
     scan_file(
         &mut LoongArch {
+            files: context.files,
             word,
             short_symbol: Cell::new(u32::MAX),
             short_needed: Cell::new(false),
@@ -248,13 +249,15 @@ pub fn scan_file_loongarch64(
     )
 }
 
-struct LoongArch {
+struct LoongArch<'a> {
+    /// For a rare look at a definition's symbol type.
+    files: &'a [FileRef<'a>],
     word: u32,
     short_symbol: Cell<u32>,
     short_needed: Cell<bool>,
 }
 
-impl RelocScan for LoongArch {
+impl RelocScan for LoongArch<'_> {
     type Class = u32;
     type Section<'a> = ();
 
@@ -309,7 +312,9 @@ impl RelocScan for LoongArch {
         match rtype {
             // A data pointer to an interposable symbol: a symbolic dynamic
             // relocation, or in an executable's read-only data a canonical
-            // PLT entry or a copy, as on the other targets.
+            // PLT entry or a copy, as on the other targets — except under
+            // `-z notext`, where GNU ld and lld write a text relocation.
+            t if t == self.word && s.cx.common.notext_words => out.absolute_word(s),
             t if t == self.word => out.absolute_word_or_canonical(s),
             R_LARCH_64 => {
                 return Err(refuse(
@@ -322,9 +327,22 @@ impl RelocScan for LoongArch {
             // or LA64's 32-bit word: no dynamic relocation fills either,
             // so a PIC image cannot point one at anything that moves (lld
             // refuses these too). An executable gets a canonical PLT
-            // entry or a copy for an import.
+            // entry or a copy for an import. Nor can one name a global the
+            // loader may bind (GNU ld refuses `la.abs` against any global
+            // that does not move, and R_LARCH_32 against a weak one).
             R_LARCH_32 | R_LARCH_ABS_HI20 | R_LARCH_ABS_LO12 | R_LARCH_ABS64_LO20
-            | R_LARCH_ABS64_HI12 => out.absolute_field(s, s.cx.common.pic, name)?,
+            | R_LARCH_ABS64_HI12 => {
+                if s.cx.common.pic && s.gidx().is_some() && !s.moves() {
+                    let gnu = match rtype {
+                        R_LARCH_32 => NarrowField::RefuseWeak,
+                        R_LARCH_ABS_HI20 => NarrowField::RefuseAll,
+                        _ => NarrowField::Accept,
+                    };
+                    let site = (obj, rtype, s.si());
+                    check_narrow_field(name, site, s.flags(), s.cx.common.lld, gnu)?;
+                }
+                out.absolute_field(s, s.cx.common.pic, name)?;
+            }
             // An executable that forms an import's address in its own
             // code (a PC-relative `la.pcrel`) is owed one by the linker:
             // a canonical PLT entry for a function, a copy relocation for
@@ -402,6 +420,37 @@ impl RelocScan for LoongArch {
             // the other three name the same symbol and slot. Its form is
             // `tlsdesc_form`'s.
             R_LARCH_TLS_DESC_PC_HI20 => out.tls_descriptor(s),
+            // lld's one-instruction `pcaddi` form (GNU ld 2.44 cannot link it).
+            R_LARCH_TLS_DESC_PCREL20_S2 if s.cx.common.lld => out.tls_descriptor(s),
+            // A module's own thread-local's offset in its TLS block, written
+            // into data: a link-time constant, or for a preemptible export
+            // of a shared library a record of the same type (GNU ld; lld
+            // refuses that).
+            R_LARCH_TLS_DTPREL32 | R_LARCH_TLS_DTPREL64 => {
+                s.module_tls_offset(|| name(rtype))?;
+                if let Some(g) = s.interposable() {
+                    if s.cx.common.lld {
+                        return Err(refuse(
+                            obj,
+                            rtype,
+                            "cannot be used against a preemptible symbol; recompile with -fPIC",
+                        ));
+                    }
+                    out.loader_word(s, g);
+                }
+            }
+            // GNU ld measures a shared library's label difference naming
+            // its preemptible IFUNC to the IFUNC's PLT entry.
+            R_LARCH_ADD6 | R_LARCH_ADD8 | R_LARCH_ADD16 | R_LARCH_ADD32 | R_LARCH_ADD64
+            | R_LARCH_SUB6 | R_LARCH_SUB8 | R_LARCH_SUB16 | R_LARCH_SUB32 | R_LARCH_SUB64
+                if shared && !s.cx.common.lld && s.interposable().is_some() =>
+            {
+                let g = s.interposable();
+                out.import_if(
+                    g.filter(|&g| self.ifunc(s.cx.common.resolution, g)),
+                    ImportKind::PltCall,
+                );
+            }
             t if inert(t) => {}
             R_LARCH_SOP_PUSH_PCREL..=R_LARCH_SOP_POP_32_U => {
                 return Err(refuse(
@@ -423,5 +472,15 @@ impl RelocScan for LoongArch {
             R_LARCH_64_PCREL | R_LARCH_32_PCREL => EhField::PcRelative,
             _ => EhField::Other,
         })
+    }
+}
+
+impl LoongArch<'_> {
+    /// Whether this link's definition of `g` is an IFUNC.
+    #[cold]
+    #[inline(never)]
+    fn ifunc(&self, resolution: &Resolution, g: bald_input_types::GlobalId) -> bool {
+        matches!(resolution.globals[g.index()].def, Definition::Section(r)
+            if self.files[r.file.index()].symbols[r.sym.index()].sym_type() == STT_GNU_IFUNC)
     }
 }

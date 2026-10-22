@@ -1518,19 +1518,29 @@ negated offset (`R_386_TLS_TPOFF32`); an executable relaxes `@indntpoff`
 and a PIC output refuses it otherwise. `R_386_TLS_LE`/`LE_32` are refused in
 a shared library, as by lld (GNU ld emits a dynamic `R_386_TLS_TPOFF`). `R_386_SIZE32` is the
 symbol's size, or a dynamic `R_386_SIZE32` when the loader binds the symbol,
-as on x86-64 (GNU ld; lld, 23.1.1 included, has no i386 SIZE32). `R_386_GOT32`/`GOT32X` without
+as on x86-64 (GNU ld; lld, 23.1.1 included, has no i386 SIZE32); an
+executable's undefined weak symbol has size 0 and no record, as with GNU ld.
+`R_386_TLS_LDO_32` against another module's thread-local is refused
+("unresolvable"), as by GNU ld. `R_386_GOT32`/`GOT32X` without
 a base register is the slot's absolute address, refused in PIC output as by
-GNU ld and lld. An `R_386_32` word naming an import is a symbolic dynamic
+GNU ld (LLD 23 links it). An `R_386_32` word naming an import is a symbolic dynamic
 `R_386_32` in a PIE or a shared library (an i386 PIC PLT entry jumps through
 %ebx, so its address is no use to another module) and in an executable's
 writable data, as with GNU ld; only an executable's read-only reference gets
 a canonical PLT entry or a copy. In GNU mode `-z nocopyreloc` instead uses
 symbolic `R_386_32` and `R_386_PC32` records for imported data, including
-read-only bytes; `-z text` still refuses those text relocations. For the
+read-only bytes; `-z text` still refuses those text relocations. An
+executable's `R_386_PC32` naming a library's variable in writable data is a
+dynamic `R_386_PC32` too, no copy (so a protected variable works), as with
+GNU ld; in ld.lld mode so is any import's, in writable data or, under
+`-z notext`, in read-only bytes, where its `R_386_32` words likewise stay
+symbolic, as with lld. For the
 same reason a PIC image's pointer
 to its own IFUNC, in data or in a GOT slot, is the resolver's answer
 (`R_386_IRELATIVE` at the word; a GOT load reuses the `.igot` slot), as with
-GNU ld, rather than the canonical `.iplt` stub, and `.dynsym` exports such
+GNU ld, rather than the canonical `.iplt` stub (a word with an addend is the
+stub's address plus it, `R_386_RELATIVE`, as with lld: GNU ld's IRELATIVE
+would call into the resolver's middle), and `.dynsym` exports such
 an IFUNC (protected, `-Bsymbolic`, or a PIE's) as `STT_GNU_IFUNC` at its
 resolver, as GNU ld does (lld 18 exports a protected one's stub, which
 crashes a caller in another module); an `R_386_GOTOFF` or
@@ -1539,10 +1549,13 @@ refused there, as by GNU ld (lld makes the stub the address everywhere). Non-PIC
 `R_386_PC32` call to (or address of) a shared library's function in a PIE
 cannot land on its PLT entry, which needs %ebx: as in GNU ld and lld, the
 loader fills it with a dynamic `R_386_PC32`, a text relocation in code, so
-refused unless `-z notext` (GNU ld's default). Its `R_386_PC16`/`PC8` or
+refused unless `-z notext` (GNU ld's default), and likewise one naming an
+undefined weak symbol the loader may bind. Its `R_386_PC16`/`PC8` or
 `R_386_GOTOFF`, which no dynamic relocation fills, is refused there ("symbol
 'f' cannot be preempted; recompile with -fPIE", as by lld). A PIC
-output refuses `R_386_16`/`R_386_8` against anything that moves, as lld does. A shared
+output refuses `R_386_16`/`R_386_8` against anything that moves, as lld does.
+`R_386_PC16` is wrapped within -0x10000..0xffff and refused outside it, as by
+GNU ld and lld. A shared
 library's `R_386_PC32` to a symbol the loader may bind elsewhere is a
 dynamic `R_386_PC32`, as with GNU ld and lld; in read-only bytes that is a
 text relocation, refused under `-z text` (lld's default; an `R_386_GOTOFF`, `PC16` or
@@ -2856,7 +2869,15 @@ including for `-r` and `--emit-relocs`.
   signed or unsigned, as GNU ld checks them). Others are refused by name (as
   readelf names them), as are absolute MOVW/MOVT, address bytes and narrow
   data words against movable symbols in PIC output and `TLS_LE32` in shared
-  libraries. `R_ARM_TLS_DESCSEQ`-style relaxation
+  libraries. Absolute MOVW/MOVT against a global the loader may bind (an
+  undefined weak symbol in a PIE, a library's preemptible absolute symbol)
+  are refused in PIC output, as by GNU ld (against any global) and lld, and
+  `TLS_LDO32` against another module's thread-local is refused
+  ("unresolvable"), as by both. An executable's `ABS32`/`TARGET1` word in
+  read-only bytes naming an import stays a symbolic text relocation under
+  `-z notext` in a PIE or in ld.lld mode, as with GNU ld and lld (GNU mode's
+  position-dependent executable still gives it a canonical PLT entry or a
+  copy, so a protected import is refused there). `R_ARM_TLS_DESCSEQ`-style relaxation
   hints and pre-EABI relocations are refused.
 - **Interworking.** Calls become BL or BLX to match the target state. State-
   changing B/B.W and branches beyond their reach (±16 MiB for Thumb, ±32 MiB
@@ -2871,7 +2892,9 @@ including for `-r` and `--emit-relocs`.
   an input boundary off a word starts after two bytes of padding (and two
   more after it keep what follows aligned), so a link whose every boundary
   in reach is off a word still gets its thunks, as in GNU ld and lld. Calls to
-  undefined weak symbols become NOPs. A conditional Thumb B.W (`THM_JUMP19`) to an import or
+  undefined weak symbols become NOPs. A local IFUNC's address is its ARM-state
+  `.iplt` stub, so a Thumb call to it becomes BLX (and a B.W goes through a
+  thunk), as in GNU ld and lld. A conditional Thumb B.W (`THM_JUMP19`) to an import or
   a preemptible export goes to the PLT entry's Thumb stub, as in GNU ld and
   lld (it has no thunk, so the stub must be within ±1 MiB).
 - **PLT/GOT.** GNU ld's 20-byte PLT0 and 16-byte entries (Thumb `bx pc` stub

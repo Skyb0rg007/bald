@@ -50,7 +50,7 @@ use bald_input_types::{FileId, FileRef, ObjectFile};
 use bald_layout_placement::Placement;
 use bald_layout_types::ImportKind;
 use bald_reloc_records::Relocations;
-use bald_reloc_scan::{ScanInputs, ScanResult, pic_error};
+use bald_reloc_scan::{NarrowField, ScanInputs, ScanResult, check_narrow_field, pic_error};
 use bald_reloc_scan_loop::demands::Demands;
 use bald_reloc_scan_loop::{EhField, FileCx, RelocScan, Site, scan_eh_frame, scan_file};
 use bald_resolve_types::{Definition, Resolution};
@@ -281,9 +281,6 @@ fn inert(rtype: u32) -> bool {
     matches!(
         rtype,
         R_PPC64_NONE
-            | R_PPC64_REL14
-            | R_PPC64_REL14_BRTAKEN
-            | R_PPC64_REL14_BRNTAKEN
             | R_PPC64_ADDR14
             | R_PPC64_ADDR14_BRTAKEN
             | R_PPC64_ADDR14_BRNTAKEN
@@ -478,8 +475,11 @@ impl<A: Abi> RelocScan for Ppc64<A> {
                 name(rtype)
             )));
         }
-        // Only GNU shared links bind an allocated DTPREL64 word dynamically.
-        if rtype == R_PPC64_DTPREL64 && (cx.common.lld || !cx.shared) {
+        // Only GNU links bind an allocated DTPREL64 word dynamically: a
+        // shared library's, or an executable's naming a library's variable.
+        if rtype == R_PPC64_DTPREL64
+            && (cx.common.lld || !cx.shared && (rela.sym() as usize) < cx.obj.first_global)
+        {
             return Ok(None);
         }
         // A DTP-relative offset to a local is this module's: nothing to ask.
@@ -531,6 +531,11 @@ impl<A: Abi> RelocScan for Ppc64<A> {
                         "cannot be used in a position-independent output",
                     ));
                 } else {
+                    if s.cx.common.pic && s.cx.common.lld && s.gidx().is_some() {
+                        // lld refuses one against a symbol the loader may bind.
+                        let site = (s.cx.obj, rtype, s.si());
+                        check_narrow_field(name, site, s.flags(), true, NarrowField::Accept)?;
+                    }
                     s.dso()
                 };
                 if let Some(g) = dso {
@@ -564,6 +569,11 @@ impl<A: Abi> RelocScan for Ppc64<A> {
                     out.import(g, ImportKind::PltCall);
                     out.notoc_plt |= rtype == R_PPC64_REL24_NOTOC;
                 }
+            }
+            // A conditional branch to a function the loader binds goes
+            // through its PLT stub (`bald_ppc64_calls::Calls::local_branch`).
+            R_PPC64_REL14 | R_PPC64_REL14_BRTAKEN | R_PPC64_REL14_BRNTAKEN => {
+                out.import_if(s.interposable(), ImportKind::PltCall);
             }
             R_PPC64_GOT16 | R_PPC64_GOT16_LO | R_PPC64_GOT16_HI | R_PPC64_GOT16_HA
             | R_PPC64_GOT16_DS | R_PPC64_GOT16_LO_DS
@@ -669,9 +679,20 @@ impl<A: Abi> RelocScan for Ppc64<A> {
             _ if dtp_relative(rtype) => tls_not_in_dso(s, rtype)?,
             // Words an executable fills itself, as GNU ld does: lld has no
             // such relocations.
-            R_PPC64_TPREL64 | R_PPC64_DTPMOD64 if !shared && !s.cx.common.lld => {
-                tls_not_in_dso(s, rtype)?;
-            }
+            R_PPC64_TPREL64 | R_PPC64_DTPMOD64
+                if !shared && !s.cx.common.lld && s.dso().is_none() => {}
+            // GNU ld's dynamic TPREL64: symbolic for a variable the loader
+            // binds, else this library's own (`bald_reloc_scan::tp_word`).
+            R_PPC64_TPREL64 if !s.cx.common.lld => match s.interposable() {
+                Some(global) => out.loader_word(s, global),
+                None => {
+                    out.absolute
+                        .push(bald_input_types::SectionRelocationId::from_usize_unchecked(
+                            s.shndx, s.index,
+                        ))
+                }
+            },
+            R_PPC64_DTPMOD64 if !shared && !s.cx.common.lld => tls_not_in_dso(s, rtype)?,
             other => {
                 return Err(bald_error::unsupported(format!(
                     "{}: {} against `{}` is not supported for ppc64",

@@ -230,7 +230,7 @@ pub fn base_relative_target_cached(
 /// [`base_relative_target_cached`] for an absolute site of type `rtype`:
 /// a [`size_site`] never is, though its symbol may be (the executable's copy
 /// or canonical PLT entry of a shared library's symbol). Only such a symbol
-/// costs the type test. An x86-64 IFUNC word with an addend is the `.iplt`
+/// costs the type test. An x86 IFUNC word with an addend is the `.iplt`
 /// stub's address plus it, as in lld: IRELATIVE would call resolver+A.
 #[inline(always)]
 pub fn base_relative_site(
@@ -243,9 +243,10 @@ pub fn base_relative_site(
 ) -> bool {
     let i = target.sym.index();
     if i >= obj.symbols.len()
+        || bald_reloc_scan::tp_word(arch, rtype)
         || matches!(arch, Arch::X86 | Arch::X86_64)
             && irelative_site(obj, resolution, global_flags, target).is_some()
-            && (addend == 0 || arch == Arch::X86)
+            && addend == 0
     {
         return false;
     }
@@ -420,14 +421,15 @@ pub fn size_site(arch: Arch, rtype: u32) -> bool {
 }
 
 /// A site the loader fills with a record of its own type, rather than a
-/// word relocation: a SIZE one ([`size_site`]), and an i386 PIE's
-/// R_386_PC32 naming a library's function ([`bald_reloc_scan::dynamic_pc32`]).
+/// word relocation: a SIZE one ([`size_site`]), an i386 PIE's R_386_PC32 naming
+/// a library's function ([`bald_reloc_scan::dynamic_pc32`]), and the
+/// thread-local words of [`bald_reloc_scan::loader_tls_word`].
 #[inline]
 pub fn loader_type_site(arch: Arch, rtype: u32) -> bool {
     size_site(arch, rtype)
         || arch == Arch::X86 && rtype == R_386_PC32
         || arch == Arch::S390x && rtype == bald_elf_s390x::R_390_PC64
-        || rtype == bald_elf_ppc64::R_PPC64_DTPREL64 && arch.is_ppc64()
+        || bald_reloc_scan::loader_tls_word(arch, rtype)
 }
 
 /// The `Z` a SIZE relocation writes in place, or `None` where a symbolic

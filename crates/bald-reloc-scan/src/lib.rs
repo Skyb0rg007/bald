@@ -237,23 +237,42 @@ pub struct ScanCommonInputs<'a> {
 /// data does, rather than an import's copy or canonical PLT entry (and, in a
 /// PIC image, a loader-bound weak reference's link-time zero, which
 /// [`GF_NOTEXT_WORD`] marks): lld's choice everywhere, GNU ld's in a PIC image
-/// on targets other than x86-64.
+/// on targets other than x86-64, and in any LoongArch executable.
 #[inline]
 pub fn notext_words(arch: Arch, notext: bool, lld: bool, pic: bool) -> bool {
-    notext && (lld || pic && arch != Arch::X86_64)
+    notext && (lld || (pic || arch.is_loongarch()) && arch != Arch::X86_64)
 }
 
 /// Whether a position-dependent executable's writable words naming a
 /// loader-bound undefined weak reference stay symbolic records (ppc64's
 /// `.toc` words for crtstuff's `_ITM_*` hooks, as lld leaves them). Not on
-/// x86-64 or RISC-V, where GNU ld and lld write the link-time value and
-/// glibc's RISC-V loader would leave the word 0, addend and all.
+/// x86-64, RISC-V or LoongArch, where GNU ld and lld write the link-time
+/// value and glibc's loader would leave the word 0, addend and all.
 #[inline]
 pub fn nopie_weak_words(arch: Arch) -> bool {
     !matches!(
         arch,
         Arch::X86_64 | Arch::Riscv64 | Arch::Riscv32 | Arch::Riscv64Be | Arch::Riscv32Be
-    )
+    ) && !arch.is_loongarch()
+}
+
+/// A thread-local word the loader fills with a record of its own type when
+/// the scan lists it as an absolute site: ppc64's DTPREL64 and TPREL64,
+/// LoongArch's TLS_DTPREL32/64.
+#[inline]
+pub fn loader_tls_word(arch: Arch, rtype: u32) -> bool {
+    use bald_elf_loongarch::{R_LARCH_TLS_DTPREL32, R_LARCH_TLS_DTPREL64};
+    use bald_elf_ppc64::{R_PPC64_DTPREL64, R_PPC64_TPREL64};
+    arch.is_ppc64() && matches!(rtype, R_PPC64_DTPREL64 | R_PPC64_TPREL64)
+        || arch.is_loongarch() && matches!(rtype, R_LARCH_TLS_DTPREL32 | R_LARCH_TLS_DTPREL64)
+}
+
+/// A ppc64 shared library's R_PPC64_TPREL64 word (GNU ld): never
+/// base-relative; naming this module's own variable, its record has no
+/// symbol and the variable's offset in the TLS segment as addend.
+#[inline(always)]
+pub fn tp_word(arch: Arch, rtype: u32) -> bool {
+    rtype == bald_elf_ppc64::R_PPC64_TPREL64 && arch.is_ppc64()
 }
 
 /// GNU ld's policy for a narrow absolute field (no dynamic record fills it)

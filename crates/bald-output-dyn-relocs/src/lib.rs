@@ -125,7 +125,7 @@ pub fn write_dynamic(
     let mut symbolic_offset = rela_dyn.offset as usize + dynamic.relacount as usize * stride;
     write_imports_and_ifuncs(out, resolution, layout, dynamic, &mut symbolic_offset)?;
     write_tls(out, resolution, layout, dynamic, &mut symbolic_offset)?;
-    let (symbolic, irelative) = if layout.pie {
+    let (symbolic, irelative, tp_words) = if layout.pie {
         if layout.cet.is_some() {
             write_pie_relative::<Track>(
                 out,
@@ -147,7 +147,7 @@ pub fn write_dynamic(
         }
     } else {
         let symbolic = collect_non_pie_symbolic(files, resolution, layout, dynamic)?;
-        (symbolic, Vec::new())
+        (symbolic, Vec::new(), Vec::new())
     };
     let prefix = (rela_dyn.offset, dynamic.relacount, stride);
     bald_output_record_copy::coverage::check_end(prefix, relative_offset)?;
@@ -161,6 +161,14 @@ pub fn write_dynamic(
             r_offset: address,
             r_info: ((symbol.get() as u64) << 32) | kind as u64,
             r_addend: addend,
+        };
+        layout.put(out, &mut symbolic_offset, relocation)?;
+    }
+    for (address, offset) in tp_words {
+        let relocation = Rela {
+            r_offset: address,
+            r_info: r_tpoff64(layout.arch) as u64,
+            r_addend: offset,
         };
         layout.put(out, &mut symbolic_offset, relocation)?;
     }
@@ -499,6 +507,8 @@ struct FileRelocations<C: Capture = Ignore> {
     symbolic: Vec<Symbolic>,
     /// i386 R_386_IRELATIVE records for words naming an IFUNC.
     irelative: Vec<Irelative>,
+    /// ppc64 TPREL64 records with no symbol ([`bald_reloc_scan::tp_word`]).
+    tp_words: Vec<Irelative>,
 }
 
 fn pie_file_relocations<C: Capture>(
@@ -518,6 +528,7 @@ fn pie_file_relocations<C: Capture>(
         cet: C::Rows::default(),
         symbolic: Vec::new(),
         irelative: Vec::new(),
+        tp_words: Vec::new(),
     };
     for &site in sites {
         let section_index = site.section().index();
@@ -607,6 +618,12 @@ fn pie_file_relocations<C: Capture>(
                 symbolic_type(layout.arch, relocation.rtype()),
                 relocation.r_addend,
             ));
+        } else if bald_reloc_scan::tp_word(layout.arch, relocation.rtype()) {
+            let value = layout.values[file_index][relocation.sym() as usize].resolved_value();
+            let value = value.wrapping_add_signed(relocation.r_addend);
+            found
+                .tp_words
+                .push((address, value.wrapping_sub(layout.tls_base) as i64));
         } else if matches!(layout.arch, Arch::X86 | Arch::X86_64)
             && let Some(ifunc) =
                 bald_reloc::irelative_site(object, resolution, layout.global_flags, target)
@@ -665,7 +682,7 @@ fn write_pie_relative<C: Capture>(
     layout: RelocationLayout<'_, '_>,
     dynamic: RelocationInfo<'_>,
     relative_offset: &mut usize,
-) -> Result<(Vec<Symbolic>, Vec<Irelative>)> {
+) -> Result<(Vec<Symbolic>, Vec<Irelative>, Vec<Irelative>)> {
     let relr_active = dynamic.relr_dyn_sec.is_some();
     let mut runs = files
         .par_iter()
@@ -678,7 +695,10 @@ fn write_pie_relative<C: Capture>(
         .collect::<Result<Vec<_>>>()?;
     if dynamic.rela_dyn_sec.is_none()
         && runs.iter().any(|run| {
-            !run.relative.is_empty() || !run.symbolic.is_empty() || !run.irelative.is_empty()
+            !run.relative.is_empty()
+                || !run.symbolic.is_empty()
+                || !run.irelative.is_empty()
+                || !run.tp_words.is_empty()
         })
     {
         bail!("internal error: loader records without a RELA section");
@@ -704,6 +724,8 @@ fn write_pie_relative<C: Capture>(
         .iter()
         .flat_map(|run| run.irelative.iter().copied())
         .collect();
+    let tp_words = runs.iter().flat_map(|run| run.tp_words.iter().copied());
+    let tp_words: Vec<Irelative> = tp_words.collect();
     let symbolic =
         bald_parallel_write::par_flatten(runs.into_iter().map(|run| run.symbolic).collect());
     // Local GOT slots holding base-relative addresses. Index imports once rather
@@ -745,7 +767,7 @@ fn write_pie_relative<C: Capture>(
             )?;
         }
     }
-    Ok((symbolic, irelative))
+    Ok((symbolic, irelative, tp_words))
 }
 
 fn non_pie_file_symbolic(

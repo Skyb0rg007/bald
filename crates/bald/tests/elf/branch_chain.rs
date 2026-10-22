@@ -95,12 +95,16 @@ fn branch_chains_preserve_addresses_and_collapse_without_a_depth_limit() {
         }
         let plain = t.path("plain");
         t.link_ok(&["--no-branch-to-branch", "-o", plain.to_str().unwrap()]);
-        // As in lld, chaining is off by default and on from -O2.
+        // Chaining is off by default and, as in ld, -O2 leaves it off;
+        // --branch-to-branch turns it on (ld.lld also turns it on from -O2).
         let default = t.path("default");
         t.link_ok(&["-o", default.to_str().unwrap()]);
         let code = |path: &Path| dump(path).split_once("Disassembly").unwrap().1.to_owned();
         assert_eq!(code(&default), code(&plain));
-        let optimized = t.link_ok(&["-O2"]);
+        let level = t.path("level");
+        t.link_ok(&["-O2", "-o", level.to_str().unwrap()]);
+        assert_eq!(code(&level), code(&plain));
+        let optimized = t.link_ok(&["--branch-to-branch"]);
         let plain_dump = dump(&plain);
         let optimized_dump = dump(&optimized);
         assert!(

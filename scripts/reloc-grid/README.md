@@ -295,6 +295,13 @@ big-endian-only finding. Re-running x86-64 and aarch64 subsets with the
 extended harness gives the same verdicts and shapes as before, and the
 three original architectures' stored results triage identically.
 
+After the Y30 fixes (Y30-1 to Y30-21), a fresh run leaves ppc64le, ppc64
+and loongarch64 with no open signatures. i386 and arm keep three bug rules
+whose remaining cells are reference-linker limitations or one GNU-mode
+case: I386-2 (GNU refuses PC16 to a library variable that bald copies),
+I386-3 (GNU ld 2.44's own IFUNC-word output is wrong) and ARM-1 (a GNU-mode
+position-dependent text word naming a library's protected symbol).
+
 ## Limitations
 
 - The shape compares kinds of records, not their number or addends. A GOT
