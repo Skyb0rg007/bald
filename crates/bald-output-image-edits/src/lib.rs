@@ -38,7 +38,11 @@ impl ImageEdits {
         let (cache, session) = recording;
         if let Some(session) = session
             && let Some(items) = session.take_state_items()
-            && let Some(root) = bald_relink_state_map::initial(session, items)
+            && let Some(root) = (if self.rewrite_endbr {
+                bald_relink_state_map::initial_local
+            } else {
+                bald_relink_state_map::initial
+            })(session, items)
         {
             cache.record_code_root(root);
         }

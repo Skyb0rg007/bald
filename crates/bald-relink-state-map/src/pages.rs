@@ -18,7 +18,7 @@ fn index(session: &Session, entries: &[Entry]) -> Id {
     session.record_owned(key, bytes);
     key
 }
-pub(crate) fn initial(session: &Session, items: Vec<(u128, Vec<u8>)>) -> Option<Id> {
+pub(crate) fn initial(session: &Session, items: Vec<(u128, Vec<u8>)>, page: usize) -> Option<Id> {
     let mut entries = Vec::new();
     let mut pending = Vec::new();
     let mut size = 17usize;
@@ -35,7 +35,7 @@ pub(crate) fn initial(session: &Session, items: Vec<(u128, Vec<u8>)>) -> Option<
     };
     for (key, value) in items {
         let added = value.len().checked_add(32)?;
-        if !pending.is_empty() && size.checked_add(added)? > SIZE {
+        if !pending.is_empty() && size.checked_add(added)? > page {
             flush(&mut pending, &mut entries, size)?;
             size = 17;
         }
