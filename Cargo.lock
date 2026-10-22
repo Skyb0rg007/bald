@@ -4812,6 +4812,7 @@ dependencies = [
  "bald-llvm-lto",
  "bald-macho-core",
  "bald-macho-driver-archive",
+ "bald-macho-driver-dylibs",
  "bald-macho-driver-lto",
  "bald-macho-driver-paths",
  "bald-macho-dylib",

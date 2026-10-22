@@ -143,7 +143,7 @@ fn parse(
     let path = locate(context, search, install)
         .or_else(|| search.recorded_path(context, arch, install))?;
     let data = bald_input_load::mmap_input(context, &path).ok()?;
-    if bald_macho_dylib::is_tbd(data) {
+    let dylib = if bald_macho_dylib::is_tbd(data) {
         bald_macho_dylib::parse_tbd_bytes(
             &path,
             data,
@@ -152,12 +152,15 @@ fn parse(
                 arch_name(arch),
                 bald_macho_tbd_syntax::platform_name(search.platform)
             )),
-            &|name| needed.is_none_or(|names| names.contains(name)),
+            &|name| needed.is_none_or(|names| names.contains(name)) || name.starts_with(b"$ld$"),
         )
         .ok()
     } else {
         bald_macho_dylib::parse_dylib_bytes(&path.display().to_string(), data, arch.cputype()).ok()
-    }
+    }?;
+    // `$ld$` directives depend on the deployment target; the full link
+    // applies them.
+    (!dylib.exports.iter().any(|name| name.starts_with(b"$ld$"))).then_some(dylib)
 }
 
 /// A dylib's exports: its own, and those of the libraries it re-exports.
@@ -278,6 +281,36 @@ pub fn weak_exports(
         queue.extend(dylib.reexported);
     }
     Ok(weak)
+}
+
+/// Refuse a member an archive gained for the `needed` names it `defines`
+/// when a linked dylib exports one: a full link searches libraries in
+/// command-line order and binds a dylib's before an archive's after it.
+pub fn unexported(
+    (context, image, search): (&InputContext<'_>, &OutputImage, &DylibSearch<'_>),
+    defines: &[String],
+    needed: &[String],
+) -> Result<(), String> {
+    let names: FxHashSet<&[u8]> = (defines.iter())
+        .filter(|name| needed.contains(name))
+        .map(|name| name.as_bytes())
+        .collect();
+    for install in &image.dylibs {
+        let library = exports(image.arch, context, search, install, &names)
+            .ok_or_else(|| format!("{install} cannot be read"))?;
+        let exported = |name: &&&[u8]| {
+            [&library.own, &library.public, &library.reexported]
+                .iter()
+                .any(|set| set.contains(**name))
+        };
+        if let Some(name) = names.iter().find(exported) {
+            let name = String::from_utf8_lossy(name);
+            return Err(format!(
+                "{name} is newly needed, and a dylib exports it too"
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// Each of `names` with the ordinal of the dylib it binds to.

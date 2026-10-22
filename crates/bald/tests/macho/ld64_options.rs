@@ -2673,3 +2673,266 @@ fn classic_weak_stream_announces_strong_overrides_in_symbol_order() {
         }
     }
 }
+
+/// `-platform_version` takes a platform by its `PLATFORM_*` number too.
+#[test]
+fn numeric_platform_version() {
+    let Some((t, stub)) = stub_libsystem() else {
+        return;
+    };
+    let main = t.cc("main.c", POINTERS);
+    let named = ld64_link_ok(&t, "arm64", "a.out", &[&main, &stub], &[]);
+    let numbered = ld64_link_ok(
+        &t,
+        "arm64",
+        "a.out",
+        &[&main, &stub],
+        &["-platform_version", "1", "11.0", "11.0"],
+    );
+    assert!(named == numbered);
+}
+
+/// `-commons use_dylibs` and `-commons error` would change which
+/// definition a common symbol gets; bald refuses them rather than ignore
+/// them.
+#[test]
+fn commons_treatments_other_than_the_default_are_refused() {
+    let Some((t, stub)) = stub_libsystem() else {
+        return;
+    };
+    let main = t.cc("main.c", POINTERS);
+    for treatment in ["use_dylibs", "error"] {
+        let error = ld64_link_err(&t, &[&main, &stub], &["-commons", treatment]);
+        assert!(error.contains("not supported"), "{error}");
+    }
+}
+
+/// A one-library text stub exporting `symbols`, for `arm64-macos`.
+fn write_stub(path: &Path, install: &str, symbols: &str) {
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(
+        path,
+        format!(
+            "--- !tapi-tbd\ntbd-version: 4\ntargets: [ arm64-macos ]\n\
+             install-name: '{install}'\nexports:\n  - targets: [ arm64-macos ]\n\
+             \x20   symbols: [ {symbols} ]\n...\n"
+        ),
+    )
+    .unwrap();
+}
+
+/// `-framework Name,suffix` prefers `Name<suffix>` in `Name.framework`,
+/// falling back to `Name`, as ld64 does.
+#[test]
+fn framework_suffix_prefers_the_suffixed_binary() {
+    let Some((t, stub)) = stub_libsystem() else {
+        return;
+    };
+    let fw = t.path("fw");
+    write_stub(&fw.join("Foo.framework/Foo.tbd"), "/F/Foo", "_foo_fn");
+    write_stub(
+        &fw.join("Foo.framework/Foo_debug.tbd"),
+        "/F/Foo_debug",
+        "_foo_fn",
+    );
+    let main = t.cc(
+        "main.c",
+        "int foo_fn(void); int main(void) { return foo_fn(); }",
+    );
+    let fw = fw.to_str().unwrap();
+    for (framework, load) in [
+        ("Foo,_debug", "/F/Foo_debug"),
+        ("Foo,_profile", "/F/Foo"),
+        ("Foo", "/F/Foo"),
+    ] {
+        for option in ["-framework", "-weak_framework"] {
+            let flags = ["-F", fw, option, framework];
+            let image = ld64_link_ok(&t, "arm64", "a.out", &[&main, &stub], &flags);
+            // LC_LOAD_DYLIB, or LC_LOAD_WEAK_DYLIB.
+            let mut loads = command_strings(&image, 0xc);
+            loads.extend(command_strings(&image, 0x8000_0018));
+            assert!(
+                loads.iter().any(|name| name == load),
+                "{flags:?}: {loads:?}"
+            );
+        }
+    }
+}
+
+/// A re-exported library not under `-syslibroot` is found at its install
+/// name itself, or with `@loader_path` or `@rpath` (the re-exporting
+/// library's LC_RPATHs) expanded, as ld64 finds it.
+#[test]
+fn reexports_outside_the_sdk_are_found_as_ld64_finds_them() {
+    let Some((t, stub)) = stub_libsystem() else {
+        return;
+    };
+    let inner = t.cc("in.c", "int inner(void) { return 1; }");
+    let outer = t.cc("out.c", "int outer(void) { return 2; }");
+    let main = t.cc(
+        "main.c",
+        "int inner(void), outer(void); int main(void) { return inner() + outer(); }",
+    );
+    let dir = t.path("lp");
+    std::fs::create_dir_all(&dir).unwrap();
+    let absolute = dir.join("libabs.dylib");
+    let absolute = absolute.to_str().unwrap();
+    for (inner_install, rpath) in [
+        ("@rpath/libin.dylib", Some("@loader_path")),
+        ("@loader_path/libin.dylib", None),
+        (absolute, None),
+    ] {
+        let inner_name = Path::new(inner_install)
+            .file_name()
+            .unwrap()
+            .to_str()
+            .unwrap();
+        let inner_path = dir.join(inner_name);
+        let (_, linked) = ld64_link(
+            &t,
+            "arm64",
+            inner_path.to_str().unwrap(),
+            &[&inner, &stub],
+            &["-dylib", "-install_name", inner_install],
+        );
+        assert_success(&linked, "bald (inner)");
+        let mut flags = vec![
+            "-dylib",
+            "-install_name",
+            "@rpath/libout.dylib",
+            "-reexport_library",
+            inner_path.to_str().unwrap(),
+        ];
+        if let Some(rpath) = rpath {
+            flags.extend(["-rpath", rpath]);
+        }
+        let out_path = dir.join("libout.dylib");
+        let (_, linked) = ld64_link(
+            &t,
+            "arm64",
+            out_path.to_str().unwrap(),
+            &[&outer, &stub],
+            &flags,
+        );
+        assert_success(&linked, "bald (outer)");
+        let image = ld64_link_ok(
+            &t,
+            "arm64",
+            "a.out",
+            &[&main, &out_path, &stub],
+            &["-syslibroot", t.path("no-sdk").to_str().unwrap()],
+        );
+        let loads = command_strings(&image, 0xc);
+        assert!(
+            loads.iter().any(|name| name == "@rpath/libout.dylib"),
+            "{inner_install}: {loads:?}"
+        );
+    }
+}
+
+/// `$ld$` directives in a stub's exports apply for the deployment target
+/// (11.0 here) and are not exported themselves: `hide` and `add` change
+/// the names, `install_name` the library's, and a `previous` with a symbol
+/// binds that symbol to the library it names.
+#[test]
+fn ld_directives_in_stub_exports() {
+    let Some((t, stub)) = stub_libsystem() else {
+        return;
+    };
+    let ldm = t.path("libldm.tbd");
+    write_stub(
+        &ldm,
+        "/usr/lib/libldm.dylib",
+        "_crfn, _crfn2, '$ld$hide$os11.0$_crfn2', \
+         '$ld$install_name$os11.0$/usr/lib/libnewname.dylib', '$ld$add$os11.0$_added', \
+         '$ld$add$os12.0$_later'",
+    );
+    let uses = t.cc(
+        "uses.c",
+        "int crfn(void), added(void); int main(void) { return crfn() + added(); }",
+    );
+    let image = ld64_link_ok(&t, "arm64", "a.out", &[&uses, &ldm, &stub], &[]);
+    let loads = command_strings(&image, 0xc);
+    assert!(
+        loads.iter().any(|name| name == "/usr/lib/libnewname.dylib"),
+        "{loads:?}"
+    );
+    for name in ["crfn2", "later"] {
+        let source = format!("int {name}(void); int main(void) {{ return {name}(); }}");
+        let object = t.cc(&format!("{name}.c"), &source);
+        let error = ld64_link_err(&t, &[&object, &ldm, &stub], &[]);
+        assert!(error.contains(&format!("_{name}")), "{error}");
+    }
+
+    let prev = t.path("libprevnew.tbd");
+    write_stub(
+        &prev,
+        "/usr/lib/libprevnew.dylib",
+        "_crfn, _crfn2, '$ld$previous$/usr/lib/libprevold.dylib$$1$10.0$12.0$_crfn$'",
+    );
+    let both = t.cc(
+        "both.c",
+        "int crfn(void), crfn2(void); int main(void) { return crfn() + crfn2(); }",
+    );
+    let image = ld64_link_ok(&t, "arm64", "b.out", &[&both, &prev, &stub], &[]);
+    let loads = command_strings(&image, 0xc);
+    for load in ["/usr/lib/libprevold.dylib", "/usr/lib/libprevnew.dylib"] {
+        assert!(loads.iter().any(|name| name == load), "{loads:?}");
+    }
+}
+
+/// `-ObjC` loads archive members with Swift code (`__TEXT,__swift*`), as
+/// ld64 and lld do.
+#[test]
+fn objc_flag_loads_swift_members() {
+    let Some((t, stub)) = stub_libsystem() else {
+        return;
+    };
+    let swift = t.cc(
+        "swift.s",
+        ".section __TEXT,__swift5_types\n.globl _swift_types\n_swift_types: .long 0\n",
+    );
+    let archive = t.archive("libswift.a", &[&swift]);
+    let main = t.cc("main.c", "int main(void) { return 0; }");
+    let (path, linked) = ld64_link(&t, "arm64", "a.out", &[&main, &archive, &stub], &["-ObjC"]);
+    assert_success(&linked, "bald -ObjC");
+    assert!(nm(&path).contains("_swift_types"), "{}", nm(&path));
+}
+
+/// ld64 searches libraries in command-line order: a dylib before an
+/// archive supplies a name both define, and the archive's member stays
+/// out; after it, the member is loaded.
+#[test]
+fn a_dylib_before_an_archive_supplies_names_first() {
+    let Some((t, stub)) = stub_libsystem() else {
+        return;
+    };
+    let libx = t.path("libx.tbd");
+    write_stub(&libx, "/usr/lib/libx.dylib", "_strlen2");
+    let member = t.cc("s.c", "int strlen2(void) { return 9; }");
+    let archive = t.archive("libs.a", &[&member]);
+    let main = t.cc(
+        "m.c",
+        "int strlen2(void); int main(void) { return strlen2(); }",
+    );
+    let (first, linked) = ld64_link(
+        &t,
+        "arm64",
+        "dylib-first",
+        &[&main, &libx, &archive, &stub],
+        &[],
+    );
+    assert_success(&linked, "bald (dylib first)");
+    let symbols = nm(&first);
+    assert!(symbols.contains("U _strlen2"), "{symbols}");
+    let (second, linked) = ld64_link(
+        &t,
+        "arm64",
+        "archive-first",
+        &[&main, &archive, &libx, &stub],
+        &[],
+    );
+    assert_success(&linked, "bald (archive first)");
+    let symbols = nm(&second);
+    assert!(symbols.contains("T _strlen2"), "{symbols}");
+}

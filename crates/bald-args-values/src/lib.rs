@@ -383,7 +383,11 @@ pub fn parse_prot(v: &str) -> Result<i32> {
     Ok(p)
 }
 
+/// A platform by name, or by its `PLATFORM_*` number as ld64 and lld take it.
 pub fn parse_macho_platform(platform: &str) -> Result<u32> {
+    if let Ok(number @ 1..=12) = platform.parse::<u32>() {
+        return Ok(number);
+    }
     Ok(match platform.to_ascii_lowercase().as_str() {
         "macos" => 1,
         "ios" => 2,

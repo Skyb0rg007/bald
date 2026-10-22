@@ -84,6 +84,7 @@ pub fn run_lto<'link>(
                 request.why_load,
                 request.options.demangle,
                 roots,
+                None,
             )?;
             if state.objects.len() == native_count {
                 return Ok(());
@@ -210,6 +211,7 @@ pub fn run_lto<'link>(
             request.why_load,
             request.options.demangle,
             roots,
+            None,
         )?;
         select_bitcode_archive_members(state, roots, &lto)?;
         if state.objects.len() == generated_end && state.bitcode.len() == bitcode_count {

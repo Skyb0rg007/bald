@@ -1,0 +1,289 @@
+//! `$ld$` directives in a dylib's exports, which change what the library
+//! exports, or under which install name, for one deployment target, as
+//! ld64 and lld's `DylibFile::handleLDSymbol` apply them.
+
+use bald_macho_dylib::MachoDylib;
+use rustc_hash::FxHashSet;
+use std::ops::Range;
+
+/// The target the directives are matched against: its `PLATFORM_*` number
+/// and minimum OS version, packed like a dylib version.
+#[derive(Clone, Copy)]
+pub struct Target {
+    pub platform: u32,
+    pub min_os: u32,
+}
+
+/// A dotted version packed into 16 major, 8 minor and 8 patch bits.
+fn version(text: &str) -> Option<u32> {
+    let mut parts = text.split('.');
+    let mut field = |max: u32| match parts.next() {
+        None => Some(0),
+        Some(part) => part.parse::<u32>().ok().filter(|&n| n <= max),
+    };
+    let packed = (field(0xffff)? << 16) | (field(0xff)? << 8) | field(0xff)?;
+    parts.next().is_none().then_some(packed)
+}
+
+/// `os<version>$<rest>` when the version is the target's.
+fn for_target(text: &str, target: Target) -> Option<&str> {
+    let (condition, rest) = text.strip_prefix("os")?.split_once('$')?;
+    (version(condition)? == target.min_os).then_some(rest)
+}
+
+/// Apply `dylib`'s `$ld$` directives for `target` and drop them from its
+/// exports: `hide` drops a name, `add` adds one, `install_name` and a
+/// `previous` without a symbol rename the library (or the inlined library
+/// listing it), and a `previous` with one moves that name to the library
+/// it names, returned as libraries of their own. Costs a prefix check per
+/// export when there are none.
+pub fn apply(dylib: &mut MachoDylib, target: Target) -> Vec<MachoDylib> {
+    if !dylib.exports.iter().any(|name| name.starts_with(b"$ld$")) {
+        return Vec::new();
+    }
+    let mut hidden: FxHashSet<Vec<u8>> = FxHashSet::default();
+    let mut added: Vec<(usize, Vec<u8>)> = Vec::new();
+    let mut moved: Vec<MachoDylib> = Vec::new();
+    // Which document lists the export: None for the library's own.
+    let document = |dylib: &MachoDylib, index: usize| {
+        (dylib.inlined.iter()).position(|inlined| inlined.exports.contains(&index))
+    };
+    for index in 0..dylib.exports.len() {
+        let Some(directive) = dylib.exports[index].strip_prefix(b"$ld$") else {
+            continue;
+        };
+        let Ok(directive) = std::str::from_utf8(directive).map(str::to_owned) else {
+            continue;
+        };
+        let Some((action, rest)) = directive.split_once('$') else {
+            continue;
+        };
+        let doc = document(dylib, index);
+        match action {
+            "hide" => {
+                let name = if rest.starts_with("os") {
+                    for_target(rest, target)
+                } else {
+                    Some(rest)
+                };
+                hidden.extend(name.map(|name| name.as_bytes().to_vec()));
+            }
+            "add" => added.extend(for_target(rest, target).map(|name| (index, name.into()))),
+            "install_name" => {
+                if let Some(name) = for_target(rest, target) {
+                    match doc {
+                        Some(doc) => dylib.inlined[doc].install_name = name.into(),
+                        None => dylib.install_name = name.into(),
+                    }
+                }
+            }
+            "previous" => previous(dylib, doc, rest, target, &mut hidden, &mut moved),
+            _ => {}
+        }
+    }
+    let add_at: Vec<usize> = added.iter().map(|(index, _)| *index).collect();
+    let mut names = added.into_iter().map(|(_, name)| name);
+    let exports = std::mem::take(&mut dylib.exports);
+    let mut kept = Vec::with_capacity(exports.len());
+    // Each old index's position in the new list, and the new length.
+    let mut map = Vec::with_capacity(exports.len() + 1);
+    for (index, name) in exports.into_iter().enumerate() {
+        map.push(kept.len());
+        if add_at.contains(&index) {
+            kept.extend(names.next());
+        }
+        if !name.starts_with(b"$ld$") && !hidden.contains(&name) {
+            kept.push(name);
+        }
+    }
+    map.push(kept.len());
+    dylib.exports = kept;
+    let remap = |range: &Range<usize>, map: &[usize]| map[range.start]..map[range.end];
+    dylib.own_exports = map[dylib.own_exports.min(map.len() - 1)];
+    let weak = std::mem::take(&mut dylib.weak_exports);
+    let mut weak_map = Vec::with_capacity(weak.len() + 1);
+    for name in weak {
+        weak_map.push(dylib.weak_exports.len());
+        if !hidden.contains(&name) {
+            dylib.weak_exports.push(name);
+        }
+    }
+    weak_map.push(dylib.weak_exports.len());
+    for inlined in &mut dylib.inlined {
+        inlined.exports = remap(&inlined.exports, &map);
+        inlined.weak_exports = remap(&inlined.weak_exports, &weak_map);
+    }
+    moved
+}
+
+/// `$ld$previous$<install name>$<compatibility version>$<platform>$<start>$<end>$<symbol>$`:
+/// from `start` up to, not including, `end` on `platform`, the symbol (or,
+/// with none, the whole library) was in the library `install name`.
+fn previous(
+    dylib: &mut MachoDylib,
+    doc: Option<usize>,
+    rest: &str,
+    target: Target,
+    hidden: &mut FxHashSet<Vec<u8>>,
+    moved: &mut Vec<MachoDylib>,
+) {
+    let mut fields = rest.splitn(6, '$');
+    let (Some(install), Some(compat), Some(platform), Some(start), Some(end)) = (
+        fields.next(),
+        fields.next(),
+        fields.next(),
+        fields.next(),
+        fields.next(),
+    ) else {
+        return;
+    };
+    let symbol = fields.next().unwrap_or("");
+    let symbol = symbol.rsplit_once('$').map_or(symbol, |(symbol, _)| symbol);
+    if platform.parse::<u32>().ok() != Some(target.platform) {
+        return;
+    }
+    let (Some(start), Some(end)) = (version(start), version(end)) else {
+        return;
+    };
+    if target.min_os < start || target.min_os >= end {
+        return;
+    }
+    let (current, compatibility) = match doc {
+        Some(doc) => {
+            let inlined = &dylib.inlined[doc];
+            (inlined.current_version, inlined.compatibility_version)
+        }
+        None => (dylib.current_version, dylib.compatibility_version),
+    };
+    let compat = if compat.is_empty() {
+        None
+    } else {
+        match version(compat) {
+            Some(compat) => Some(compat),
+            None => return,
+        }
+    };
+    if symbol.is_empty() {
+        let compat = compat.unwrap_or(compatibility);
+        match doc {
+            Some(doc) => {
+                let inlined = &mut dylib.inlined[doc];
+                inlined.install_name = install.into();
+                inlined.compatibility_version = compat;
+            }
+            None => {
+                dylib.install_name = install.into();
+                dylib.compatibility_version = compat;
+            }
+        }
+        return;
+    }
+    hidden.insert(symbol.as_bytes().to_vec());
+    let library = match moved.iter_mut().position(|lib| lib.install_name == install) {
+        Some(index) => &mut moved[index],
+        None => {
+            moved.push(MachoDylib {
+                install_name: install.into(),
+                exports: Vec::new(),
+                weak_exports: Vec::new(),
+                reexported: Vec::new(),
+                compatibility_version: compat.unwrap_or(compatibility),
+                current_version: compat.unwrap_or(current),
+                own_exports: 0,
+                inlined: Vec::new(),
+            });
+            moved.last_mut().unwrap()
+        }
+    };
+    library.exports.push(symbol.as_bytes().to_vec());
+    library.own_exports = library.exports.len();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn stub(exports: &[&str]) -> MachoDylib {
+        MachoDylib {
+            install_name: "/usr/lib/libldm.dylib".into(),
+            exports: exports
+                .iter()
+                .map(|name| name.as_bytes().to_vec())
+                .collect(),
+            weak_exports: Vec::new(),
+            reexported: Vec::new(),
+            compatibility_version: 0x1_0000,
+            current_version: 0x1_0000,
+            own_exports: exports.len(),
+            inlined: Vec::new(),
+        }
+    }
+
+    const MACOS_13: Target = Target {
+        platform: 1,
+        min_os: 13 << 16,
+    };
+
+    fn names(dylib: &MachoDylib) -> Vec<&str> {
+        (dylib.exports.iter())
+            .map(|name| std::str::from_utf8(name).unwrap())
+            .collect()
+    }
+
+    #[test]
+    fn hide_add_and_install_name_match_the_target_version() {
+        let directives = [
+            "_crfn",
+            "_crfn2",
+            "$ld$hide$os13.0$_crfn2",
+            "$ld$hide$os12.0$_crfn",
+            "$ld$install_name$os13$/usr/lib/libnewname.dylib",
+            "$ld$add$os13.0$_added",
+            "$ld$add$os14.0$_later",
+        ];
+        let mut dylib = stub(&directives);
+        assert!(apply(&mut dylib, MACOS_13).is_empty());
+        assert_eq!(names(&dylib), ["_crfn", "_added"]);
+        assert_eq!(dylib.own_exports, 2);
+        assert_eq!(dylib.install_name, "/usr/lib/libnewname.dylib");
+
+        let mut other = stub(&directives);
+        let macos_12 = Target {
+            min_os: 12 << 16,
+            ..MACOS_13
+        };
+        apply(&mut other, macos_12);
+        assert_eq!(names(&other), ["_crfn2"]);
+        assert_eq!(other.install_name, "/usr/lib/libldm.dylib");
+    }
+
+    #[test]
+    fn previous_moves_a_symbol_or_renames_the_library() {
+        let mut dylib = stub(&[
+            "_crfn",
+            "_other",
+            "$ld$previous$/usr/lib/libprevold.dylib$$1$10.0$14.0$_crfn$",
+            "$ld$previous$/usr/lib/libios.dylib$$2$10.0$14.0$_other$",
+        ]);
+        let moved = apply(&mut dylib, MACOS_13);
+        assert_eq!(names(&dylib), ["_other"]);
+        assert_eq!(moved.len(), 1);
+        assert_eq!(moved[0].install_name, "/usr/lib/libprevold.dylib");
+        assert_eq!(names(&moved[0]), ["_crfn"]);
+
+        let mut whole = stub(&[
+            "_crfn",
+            "$ld$previous$/usr/lib/libold.dylib$1.2$1$10$13.1$$",
+        ]);
+        assert!(apply(&mut whole, MACOS_13).is_empty());
+        assert_eq!(names(&whole), ["_crfn"]);
+        assert_eq!(whole.install_name, "/usr/lib/libold.dylib");
+        assert_eq!(whole.compatibility_version, 0x1_0200);
+
+        // Outside [start, end) nothing changes but the directive's removal.
+        let mut late = stub(&["_crfn", "$ld$previous$/usr/lib/libold.dylib$$1$10$13$$"]);
+        apply(&mut late, MACOS_13);
+        assert_eq!(late.install_name, "/usr/lib/libldm.dylib");
+        assert_eq!(names(&late), ["_crfn"]);
+    }
+}

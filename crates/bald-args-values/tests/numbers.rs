@@ -3,8 +3,8 @@ use std::path::{Path, PathBuf};
 use bald_args_diagnostics::Diagnostics;
 use bald_args_state::ZOptions;
 use bald_args_values::{
-    expand_sysroot_path, handle_z, parse_address, parse_c_u64, parse_pe_alignment,
-    parse_pe_size_pair,
+    expand_sysroot_path, handle_z, parse_address, parse_c_u64, parse_macho_platform,
+    parse_pe_alignment, parse_pe_size_pair,
 };
 
 fn z(options: &[&str]) -> ZOptions {
@@ -89,4 +89,13 @@ fn sysroot_marker_without_a_sysroot_is_dropped() {
         expand_sysroot_path(Path::new("=dir"), Some(Path::new("/sr"))),
         PathBuf::from("/sr/dir")
     );
+}
+
+#[test]
+fn macho_platforms_by_number() {
+    assert_eq!(parse_macho_platform("1").unwrap(), 1);
+    assert_eq!(parse_macho_platform("12").unwrap(), 12);
+    assert_eq!(parse_macho_platform("ios").unwrap(), 2);
+    assert!(parse_macho_platform("0").is_err());
+    assert!(parse_macho_platform("13").is_err());
 }
