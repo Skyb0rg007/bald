@@ -28,6 +28,13 @@
 #   gnu_msg, lld_msg, bald_msg, ref_msg   regex over the first error line
 #   shape_diff   regex over a shape mismatch's "+extra -missing" tokens
 #   expected     "none" to match only cells without an expected value
+#   opt          option profile (options.py; "none" for the plain grid)
+#   ipos         1 for a -shared cell whose loading executable interposes
+#   bound        "local" when the profile binds a library's global target
+#                locally (-Bsymbolic, an unlisted name), else "-"
+#
+# Rules with an opt, ipos or bound key belong to the options axis: a plain
+# report never lists them as stale, an options report lists only them.
 #
 # Classes: bug (confirmed bald bug, not yet in the backlog: give the repro),
 # backlog (a CORRECTNESS-BACKLOG.md id), documented (a documented choice),
@@ -36,6 +43,373 @@
 # meaning), harness (the cell cannot judge this). Order matters: put narrow
 # rules first. A ppc64 (big-endian) mismatch no rule matches takes the rule
 # of its ppc64le twin cell (triage.TWIN), shown as "ppc64le:<id>".
+
+# ======================================================================
+# Options axis (options.py; grid.py --options). These rules match option
+# cells only (an opt key that excludes "none").
+# ======================================================================
+
+# ---- confirmed new bugs (repros/OPT-*)
+
+[[rule]]
+id = "OPT-1"
+class = "bug"
+arch = ["x86_64", "aarch64"]
+opt = "nocopyreloc"
+sym = "dso_*"
+personality = "ld"
+ref_sig = "ok"
+bald_sig = "ref"
+bald_msg = "nocopyreloc: input requires a COPY relocation"
+reason = "GNU mode, -z nocopyreloc -z notext: an executable's absolute word in read-only bytes naming a library object (x86-64 PIE and non-PIE; aarch64 non-PIE) still asks for a COPY and the link fails; GNU ld (and LLD) write a symbolic R_X86_64_64/R_AARCH64_ABS64 text relocation"
+ref = "repros/OPT-1-nocopyreloc-text-word.sh (ARCH=aarch64 for the aarch64 form); bald-reloc-scan-x86-64/src/lib.rs:227 and bald-reloc-scan-aarch64/src/lib.rs:110 (a read-only word is copy-bound unless notext_words, bald-reloc-scan/src/lib.rs:242-244, which ignores no_copy_reloc); bald-elf-finish/src/lib.rs:645-652 then refuses"
+
+[[rule]]
+id = "OPT-2"
+class = "bug"
+arch = "x86_64"
+opt = ["ztext", "zdefault"]
+type = ["64", "SIZE32", "SIZE64"]
+sym = "wu"
+out = "pie"
+place = "text"
+personality = "lld"
+ref_sig = "ref"
+bald_sig = "ok"
+reason = "ld.lld mode with -z text (explicit, or ld.lld's default): a PIE's read-only R_X86_64_64/SIZE32/SIZE64 naming an undefined weak symbol the loader may bind is silently resolved to 0 (the symbol is still exported, with a stray JUMP_SLOT); LLD refuses (\"cannot be used against symbol 'wu'; recompile with -fPIC\"). Under -z notext the same word is a symbolic text relocation (Y29-2)"
+ref = "repros/OPT-2-ztext-undef-weak-text-word.sh; bald-layout-dyn-scan/src/lib.rs:571-578 (GF_NOTEXT_WORD only under -z notext) and bald-reloc/src/lib.rs:333-339 (symbolic_word_gidx falls back to the link-time zero instead of the text-relocation refusal)"
+
+[[rule]]
+id = "OPT-3"
+class = "bug"
+arch = "x86_64"
+opt = ["ztext", "zdefault"]
+type = ["SIZE32", "SIZE64"]
+sym = "dso_*"
+personality = "lld"
+ref_sig = "ok"
+bald_sig = "ref"
+bald_msg = "in read-only section"
+reason = "ld.lld mode with -z text: an executable's read-only SIZE32/SIZE64 naming a library object is refused as a text relocation; LLD copies the object (R_X86_64_COPY) and writes its size at link time (low: GNU ld refuses too, \"read-only segment has dynamic relocations\")"
+ref = "repros/OPT-3-lld-ztext-size-import.sh; bald-reloc-scan-x86-64/src/lib.rs:322 (loader_sized: always a dynamic SIZE record, no copy fallback under -z text)"
+
+[[rule]]
+id = "OPT-2a"
+class = "bug"
+arch = "aarch64"
+opt = ["ztext", "zdefault"]
+type = "ABS64"
+sym = "wu"
+out = "pie"
+place = "text"
+ref_sig = "ref"
+bald_sig = "ok"
+reason = "OPT-2 on aarch64, in both personalities: with -z text a PIE's read-only ABS64 word naming a loader-bound undefined weak symbol is silently 0; GNU ld (\"read-only segment has dynamic relocations\") and LLD (\"recompile with -fPIC\") refuse"
+ref = "repros/OPT-2-ztext-undef-weak-text-word.sh (ARCH=aarch64); bald-layout-dyn-scan/src/lib.rs:571-578, bald-reloc/src/lib.rs:333-339"
+
+# ---- aarch64 options: documented, equivalent, reference, harness
+
+[[rule]]
+id = "DOC-opt-aarch64-static-tls-flag"
+class = "documented"
+kind = "shape"
+arch = "aarch64"
+opt = "!none"
+type = ["ie_*"]
+out = "shared"
+personality = "ld"
+shape_diff = "^\\+FLAG:STATIC_TLS$"
+reason = "A shared library's initial-exec access sets DF_STATIC_TLS, as LLD does; GNU ld 2.44 on aarch64 does not (advisory: the loader may refuse to dlopen it late)"
+ref = "docs/compatibility.md#relocations-and-tls-x86-64 (IE in a library uses TPOFF64 with DF_STATIC_TLS)"
+
+[[rule]]
+id = "DOC-opt-aarch64-pic-got-relaxation-relr"
+class = "documented"
+kind = "shape"
+arch = "aarch64"
+opt = ["relr", "pack-dyn-relr"]
+type = "adrp_got"
+shape_diff = "^-RELATIVE@got -RELR$"
+reason = "DOC-aarch64-pic-got-relaxation with RELR: the relaxed adrp/ldr leaves no GOT slot and so no .relr.dyn"
+ref = "docs/compatibility.md#aarch64-elf (GOT relaxation)"
+
+[[rule]]
+id = "EQ-opt-ifunc-relr"
+class = "equivalent"
+kind = "shape"
+opt = ["relr", "pack-dyn-relr"]
+sym = "if_*"
+shape_diff = "^\\+RELATIVE@(got|data) \\+RELR( -IRELATIVE@data)?$"
+reason = "EQ-ifunc-extra-got-slot / EQ-gnu-symbolic-for-bound-symbol-a64 with RELR: the extra canonical-stub RELATIVE goes to .relr.dyn"
+ref = "docs/compatibility.md#core-linking (IFUNC/IRELATIVE)"
+
+[[rule]]
+id = "REF-gnu-ld-module-of-interposer"
+class = "reference-bug"
+arch = "aarch64"
+type = ["ld", "ld_*"]
+sym = ["tg_s", "tg_o"]
+ipos = 1
+personality = ["ld", "lld"]
+gnu = "val"
+reason = "GNU ld writes the local-dynamic tls_index module slot as a DTPMOD64 naming the (preemptible) variable, so with an interposing executable the module is the executable's while the offset is the library's: it reads another variable. A local-dynamic access is the module's own block (bald: DTPMOD64 with no symbol); LLD lacks these forms"
+ref = "GNU ld bug; grid.py one aarch64-insn-ld-tg_s-p0-text-shared+interpose+ipos (libgnu.so: R_AARCH64_TLS_DTPMOD64 against tg_s)"
+
+[[rule]]
+id = "H-opt-le-in-dso-interposed"
+class = "harness"
+kind = ["selfcheck", "run"]
+arch = "aarch64"
+type = ["le_*", "ld_ldst128"]
+ipos = 1
+reason = "No expected value for a DSO's local-exec access once the interposing executable has thread-locals of its own (the library's static block moves); ld_ldst128 (no reference) reads the module's own variable, which the model of the interposed cell calls the executable's"
+ref = "options.adjust_expected"
+
+[[rule]]
+id = "REF-gnu-aarch64-znow-gotoff-ifunc"
+class = "reference-bug"
+arch = "aarch64"
+opt = "znow"
+type = ["gotoff_lo15", "movw_gotoff"]
+sym = "if_*"
+personality = "ld"
+gnu_msg = "relocation truncated to fit"
+reason = "GNU ld under -z now places a PIE's IFUNC GOT slot (.got.plt/.igot) below _GLOBAL_OFFSET_TABLE_ so LD64_GOTOFF_LO15 / MOVW_GOTOFF_G1 (unsigned) overflow; bald and LLD link it"
+ref = "GNU ld layout limitation"
+
+[[rule]]
+id = "REF-gnu-internal-error-gnu-only-form"
+class = "reference-bug"
+opt = "!none"
+personality = "lld"
+gnu_msg = "assertion fail|internal error"
+reason = "REF-gnu-internal-error for a GNU-only form (here gotpage_lo15 to an IFUNC under -Bsymbolic-functions), where ld.lld mode is held to GNU ld too"
+ref = "GNU ld bug (bfd assertion)"
+
+[[rule]]
+id = "REF-lld-crash-lld-only-profile"
+class = "reference-bug"
+arch = "aarch64"
+opt = ["nodynuw", "dynuw"]
+lld_msg = "PLEASE submit a bug report|Stack dump"
+reason = "REF-lld-crash (MOVW_PREL to an undefined weak symbol) under an option GNU ld 2.44 ignores on aarch64, where GNU mode is held to LLD"
+ref = "LLD bug"
+
+[[rule]]
+id = "VER-opt-aarch64-gnu-ignores-undefined-weak-option"
+class = "version"
+arch = "aarch64"
+opt = ["nodynuw", "dynuw"]
+personality = "ld"
+gnu = "ok"
+bald_sig = "ok"
+reason = "GNU ld 2.44 ignores -z [no]dynamic-undefined-weak on aarch64 (\"warning: ... ignored\"), so the option's oracle is LLD; GNU mode links as GNU ld does where LLD refuses"
+ref = "options.py (oracle per architecture)"
+
+[[rule]]
+id = "H-opt-adrp-undef-weak-nodynuw"
+class = "harness"
+arch = "aarch64"
+opt = "nodynuw"
+type = ["adrp*", "adr"]
+sym = "wu"
+lld = "val"
+reason = "LLD under -z nodynamic-undefined-weak points adrp/adr at address 0 (so the value is load-base dependent) where GNU ld and bald keep the undefined-weak convention (its own page); no layout-independent value for LLD's choice"
+ref = "README.md (options axis)"
+
+[[rule]]
+id = "REF-lld-ztext-import-word"
+class = "reference-bug"
+arch = "aarch64"
+opt = ["ztext", "zdefault"]
+type = "ABS64"
+sym = "dso_*"
+personality = "lld"
+lld = ["SIG*", "EXIT*"]
+bald_sig = "ref"
+reason = "LLD under -z text gives a PIE's read-only ABS64 naming a library symbol a COPY or canonical PLT entry and the program crashes; bald refuses it as a text relocation (as GNU ld does under -z text)"
+ref = "LLD bug"
+
+# ---- documented choices
+
+[[rule]]
+id = "DOC-opt-bsymbolic-functions-ifunc"
+class = "documented"
+kind = ["run", "shape"]
+opt = "Bsymbolic-functions"
+sym = "if_*"
+personality = "ld"
+ref_sig = "!ref"
+reason = "-Bsymbolic-functions binds only STT_FUNC, as in LLD: an IFUNC stays interposable and exported as an IFUNC (GLOB_DAT/JUMP_SLOT; an interposing executable's definition wins); GNU ld binds it directly"
+ref = "docs/compatibility.md#dynamic-linking-and-symbols (-Bsymbolic-functions: the -functions forms bind only STT_FUNC)"
+
+[[rule]]
+id = "DOC-opt-dynamic-undefined-weak-nopie"
+class = "documented"
+kind = "shape"
+opt = "dynuw"
+sym = "wu"
+out = ["nopie", "pie"]
+shape_diff = "^-UNDEF:S$"
+reason = "-z dynamic-undefined-weak requests the default: an x86-64 position-dependent executable's words and code (and a GNU-mode PIE's SIZE) naming an undefined weak symbol take 0 with no record, and then bald leaves the name out of .dynsym; GNU ld and LLD list it (no record refers to it, same values)"
+ref = "docs/compatibility.md#dynamic-linking-and-symbols (Undefined weak references; -z dynamic-undefined-weak requests the default)"
+
+[[rule]]
+id = "DOC-opt-gotpcrel-plain-relaxed-relr"
+class = "documented"
+kind = "shape"
+arch = "x86_64"
+opt = ["relr", "pack-dyn-relr"]
+type = "mov_gotpcrel"
+personality = "lld"
+shape_diff = "^-RELATIVE@got -RELR$"
+reason = "DOC-gotpcrel-plain-relaxed with RELR: the relaxed plain GOTPCREL load leaves no GOT slot, so no .relr.dyn at all"
+ref = "docs/compatibility.md#relocations-and-tls-x86-64 (GOTPCREL relaxation)"
+
+[[rule]]
+id = "DOC-opt-lld-only-profile-gnu-forms"
+class = "documented"
+arch = "x86_64"
+opt = "pack-dyn-relr"
+type = ["GOTPCREL64", "GOTPLT64"]
+personality = "ld"
+lld = "ref"
+reason = "Under an option only LLD has (--pack-dyn-relocs), GNU mode is held to LLD, which refuses GOTPCREL64/GOTPLT64; bald accepts them (DOC-gotpcrel64-gotplt64)"
+ref = "docs/compatibility.md#relocations-and-tls-x86-64 (Large code model)"
+
+# ---- equivalent shapes
+
+[[rule]]
+id = "EQ-opt-symbolic-ifunc"
+class = "equivalent"
+kind = "shape"
+opt = "Bsymbolic"
+sym = "if_*"
+personality = "ld"
+shape_diff = "^(\\+I?RELATIVE@\\w+ )*(-JUMP_SLOT:S@got|-SYM:S@\\w+)( -SYM:S@\\w+)?$"
+reason = "-Bsymbolic library: GNU ld keeps symbolic JUMP_SLOT/R_X86_64_64 records naming its own IFUNC, which DF_SYMBOLIC makes the loader bind to the library's definition; bald writes IRELATIVE for the bound IFUNC. Same resolver answer, an interposing executable included"
+ref = "docs/compatibility.md#dynamic-linking-and-symbols (-Bsymbolic binds directly)"
+
+[[rule]]
+id = "EQ-opt-symbolic-tls"
+class = "equivalent"
+kind = "shape"
+opt = "Bsymbolic"
+sym = ["tg_*"]
+personality = "ld"
+shape_diff = "^(\\+FLAG:STATIC_TLS )?\\+(TPOFF|TLSDESC|DTPMOD)@got( -\\w+:S@got)+$"
+reason = "-Bsymbolic library: GNU ld keeps the TLS GOT records symbolic (DTPMOD/DTPOFF/TPOFF/TLSDESC naming the variable; DF_SYMBOLIC binds them to the library), bald writes the module's own symbol-less records"
+ref = "docs/compatibility.md#dynamic-linking-and-symbols (-Bsymbolic binds directly)"
+
+[[rule]]
+id = "EQ-opt-exported-exe-tls"
+class = "equivalent"
+kind = "shape"
+opt = ["export-dynamic", "dynlist", "vscript", "vscript-ver"]
+sym = ["tg_*"]
+out = "pie"
+personality = "ld"
+shape_diff = "^-TPOFF:S@got$"
+reason = "A PIE that exports its own thread-local (--export-dynamic, a dynamic list): GNU ld keeps a symbolic TPOFF slot for its IE/TLSDESC access; bald relaxes to local-exec. An executable's definition is never preempted"
+ref = "executables bind their own definitions (GNU ld keeps a needless record)"
+
+[[rule]]
+id = "EQ-opt-relr-bound-symbol"
+class = "equivalent"
+kind = "shape"
+opt = ["relr", "pack-dyn-relr"]
+sym = ["ps_*", "po_*", "dso_*"]
+personality = "ld"
+shape_diff = "^\\+RELATIVE@(text|data) \\+RELR -SYM:S@(text|data)$"
+reason = "EQ-gnu-symbolic-for-bound-symbol with RELR: GNU ld's symbolic record for a protected symbol is bald's RELATIVE, which -z pack-relative-relocs moves to .relr.dyn"
+ref = "docs/compatibility.md#dynamic-linking-and-symbols"
+
+[[rule]]
+id = "EQ-opt-movl-gotpcrelx-kept-relr"
+class = "equivalent"
+kind = "shape"
+arch = "x86_64"
+opt = ["relr", "pack-dyn-relr"]
+type = "movl_gotpcrelx"
+shape_diff = "^\\+RELATIVE@got \\+RELR$"
+reason = "EQ-movl-gotpcrelx-kept with RELR: the kept GOT slot's RELATIVE goes to .relr.dyn"
+ref = "missed relaxation (not a correctness issue)"
+
+# ---- reference bugs and GNU strictness
+
+[[rule]]
+id = "REF-gnu-dynlist-leaves-ifunc-tls-interposable"
+class = "reference-bug"
+kind = ["run", "shape"]
+opt = "dynlist"
+sym = ["if_o", "tg_o"]
+out = "shared"
+personality = "ld"
+ref_sig = ["ok", "val"]
+reason = "GNU ld --dynamic-list binds unlisted definitions locally except IFUNCs and thread-locals: their records stay symbolic and an interposing executable's definition wins; LLD and bald bind them like every unlisted name"
+ref = "ld(1) --dynamic-list (unlisted references are bound to the library's definition); +ipos cells"
+
+[[rule]]
+id = "REF-gnu-ipos-ifunc-unsupported"
+class = "reference-bug"
+ipos = 1
+sym = "if_*"
+personality = "ld"
+gnu_msg = "against STT_GNU_IFUNC symbol .*(isn't supported|isn't handled|has non-zero addend)"
+expected = "none"
+reason = "REF-gnu-ifunc-unsupported in an interposed cell, whose value (the interposer's size) has no expected value"
+ref = "GNU ld limitation (elf_x86_64_relocate_section)"
+
+[[rule]]
+id = "REF-gnu-ztext-size-local"
+class = "reference-bug"
+arch = "x86_64"
+opt = "ztext"
+type = ["SIZE32", "SIZE64"]
+sym = ["loc_*", "if_l", "tl_loc"]
+personality = "ld"
+gnu_msg = "read-only segment has dynamic relocations"
+reason = "GNU ld under -z text refuses a read-only SIZE of a local symbol (\"read-only segment has dynamic relocations\") although it writes no record for it; LLD and bald link it"
+ref = "GNU ld bug"
+
+[[rule]]
+id = "REF-lld-ifunc-size-zero-lld-only-profile"
+class = "reference-bug"
+arch = "x86_64"
+opt = "pack-dyn-relr"
+type = ["SIZE32", "SIZE64"]
+sym = "if_*"
+personality = "ld"
+lld = "val"
+reason = "REF-lld-ifunc-size-zero, with GNU mode held to LLD under an LLD-only option"
+ref = "LLD quirk"
+
+[[rule]]
+id = "VER-opt-gnu-pc32-undef-weak-nodynuw"
+class = "version"
+arch = "x86_64"
+opt = "nodynuw"
+sym = "wu"
+type = ["PC32", "PC16", "PC8"]
+personality = "ld"
+ref_sig = "ref"
+gnu_msg = "can not be used when making a"
+reason = "Under -z nodynamic-undefined-weak the weak reference is settled to 0 at link time; GNU ld still refuses a read-only PC32 to it in a PIE or DSO (\"recompile with -fPIE\"), LLD and bald link it"
+ref = "GNU ld strictness"
+
+# ---- harness
+
+[[rule]]
+id = "H-opt-pcrel-undef-weak-nodynuw"
+class = "harness"
+opt = ["nodynuw", "dynuw"]
+sym = "wu"
+type = ["PC*", "PREL*", "GOTOFF64", "PLT32"]
+out = ["pie", "shared"]
+ref_sig = "val"
+bald_sig = "val"
+reason = "A PC-relative (or GOT-relative) field to an undefined weak symbol settled to 0 in a PIC image measures from the link-time place, so the observed value is the load base: no layout-independent value"
+ref = "README.md (options axis)"
 
 # ======================================================================
 # Confirmed new bugs (repros in repros/)

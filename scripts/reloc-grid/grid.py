@@ -3,10 +3,14 @@
 ld.lld, GNU ld, LLD) for x86-64, aarch64, riscv64, i386, arm, ppc64le and
 loongarch64. See README.md.
 
-  grid.py run    [--arch A,B] [--jobs N] [--filter REGEX] [--limit N] [--keep]
-  grid.py report [--arch A,B] [-v]
+  grid.py run    [--arch A,B] [--jobs N] [--filter REGEX] [--limit N] [--keep] [--options P]
+  grid.py report [--arch A,B] [-v] [--options P]
   grid.py one    CELL_ID
-  grid.py list   [--arch A,B] [--filter REGEX]
+  grid.py list   [--arch A,B] [--filter REGEX] [--options P]
+
+--options takes none (the plain grid, the default), all, or a comma list of
+option profiles (options.py); option cells run on x86_64 and aarch64 and are
+stored apart from the plain ones (results/<arch>.opt.jsonl, report-opt.txt).
 """
 
 import argparse
@@ -23,6 +27,7 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import config  # noqa: E402
 import elfshape  # noqa: E402
+import options  # noqa: E402
 import triage  # noqa: E402
 
 RESULTS = os.path.join(config.WORK, "results")
@@ -70,7 +75,7 @@ class Ctx:
     def asm(self, src, obj, cwd):
         return sh(self.arch.gas + [src, "-o", obj], cwd, env=self.gas_env)
 
-    def build_common(self):
+    def build_common(self, opts=False):
         os.makedirs(self.common, exist_ok=True)
         os.makedirs(self.work, exist_ok=True)
         for name, text in (("other.s", self.mod.OTHER_OBJECT), ("libdef.s", self.mod.LIBDEF)):
@@ -92,6 +97,9 @@ class Ctx:
             rc, _, e = sh(cmd, self.common, env=env)
             if rc:
                 sys.exit(f"common build failed: {cmd}\n{e}")
+        if opts:
+            options.write_common(self.mod, self.common,
+                                 lambda src, obj: self.asm(src, obj, self.common))
 
     def link_one(self, lname, cell, d):
         """(outcome, detail, output path). outcome: REFUSE | PANIC | FINAL_REFUSE | RUN:..."""
@@ -107,15 +115,17 @@ class Ctx:
         # are not run (RUN:LINKED); their shapes are still compared.
         sysdeps = [libdef, a.libc, a.ldso_file] if a.dynamic else [libdef]
         product = os.path.join(d, tag)
+        # -z notext and nothing else, unless the cell has an option profile.
+        notext, opt = options.link_args(cell, self.common)
         if out == "static":
             start = os.path.join(self.common, "start_static.o")
-            cmd = cmd0 + ["-static", "-z", "notext", "-o", tag, start, "t.o", other]
+            cmd = cmd0 + ["-static", *notext, *opt, "-o", tag, start, "t.o", other]
         elif out in ("nopie", "pie"):
             flag = "-no-pie" if out == "nopie" else "-pie"
-            cmd = cmd0 + [flag, "-z", "notext", "-o", tag] + dyn + [start, "t.o", other] + sysdeps
+            cmd = cmd0 + [flag, *notext, *opt, "-o", tag] + dyn + [start, "t.o", other] + sysdeps
         elif out == "shared":
             product = os.path.join(d, f"lib{tag}.so")
-            cmd = cmd0 + ["-shared", "-z", "notext", "-o", f"lib{tag}.so", "t.o", other] + sysdeps
+            cmd = cmd0 + ["-shared", *notext, *opt, "-o", f"lib{tag}.so", "t.o", other] + sysdeps
         else:
             product = None
             cmd = cmd0 + ["-r", "-o", f"{tag}.r.o", "t.o", other]
@@ -129,9 +139,13 @@ class Ctx:
         if rc != 0:
             return "REFUSE", first_line(e), None
         if out == "shared":
+            # The interposition variant: the executable also defines the
+            # target (another magic word) and exports it.
+            ipos = [os.path.join(self.common, f"ipos_{cell['sym']}.o"), "--export-dynamic"] \
+                if cell.get("ipos") else []
             rc, _, e = sh(gnu + ["-pie", "-o", tag, "-dynamic-linker", a.ldso, "-rpath",
-                                 f"{d}:{self.common}", start, f"lib{tag}.so"] + sysdeps, d,
-                          env=genv)
+                                 f"{d}:{self.common}", start, *ipos, f"lib{tag}.so"] + sysdeps,
+                          d, env=genv)
             if rc:
                 return "FINAL_REFUSE", first_line(e), product
         elif out == "r":
@@ -167,6 +181,7 @@ class Ctx:
             rc, _, e = sh(self.arch.llvm_mc() + ["t.s", "-o", "t.o"], d)
         else:
             rc, _, e = self.asm("t.s", "t.o", d)
+        expected = options.adjust_expected(cell, expected, self.mod)
         rec = dict(cell)
         rec["expected"] = None if expected is None else "%016x" % expected
         if rc:
@@ -184,7 +199,8 @@ class Ctx:
             rec["res"] = res
             rec["verdict"] = judge(res, rec["expected"], cell, self.mod)
             if cell["out"] != "r" and all(o.startswith("RUN:") for o, _ in res.values()):
-                shapes = {k: elfshape.shape(p, cell["sym"], self.mod.DYN_TYPES)
+                extra = options.shape_extras(cell)
+                shapes = {k: elfshape.shape(p, cell["sym"], self.mod.DYN_TYPES, extra)
                           for k, p in products.items()}
                 rec["shape_verdict"] = judge_shape(shapes, cell, self.mod)
                 if rec["shape_verdict"] != "shape_agree":
@@ -298,8 +314,18 @@ def tool_versions(ctx):
                 gas=first(ctx.arch.gas))
 
 
+def all_cells(mod, args):
+    names = options.select(getattr(args, "options", None))
+    return options.enumerate_cells(mod, names) if names else mod.enumerate_cells()
+
+
+def results_path(arch, args, ext="jsonl"):
+    opt = options.select(getattr(args, "options", None))
+    return os.path.join(RESULTS, f"{arch}.opt.{ext}" if opt else f"{arch}.{ext}")
+
+
 def selected_cells(mod, args):
-    cells = mod.enumerate_cells()
+    cells = all_cells(mod, args)
     if args.filter:
         rx = re.compile(args.filter)
         cells = [c for c in cells if rx.search(c["id"])]
@@ -325,17 +351,17 @@ def cmd_run(args):
             cells = selected_cells(ctx.mod, args)
             if not cells:
                 continue
-            ctx.build_common()
+            ctx.build_common(opts=bool(options.select(args.options)))
             shutil.rmtree(ctx.work, ignore_errors=True)
             os.makedirs(ctx.work)
             t0 = time.time()
-            path = os.path.join(RESULTS, f"{arch}.jsonl")
+            path = results_path(arch, args)
             # A filtered run replaces only its own cells' records.
             keep = {}
             if args.filter or args.limit:
                 # ... and drops records of cells the module no longer has.
-                valid = {c["id"] for c in ctx.mod.enumerate_cells()}
-                keep = {r["id"]: r for r in load_results([arch]) if r["id"] in valid}
+                valid = {c["id"] for c in all_cells(ctx.mod, args)}
+                keep = {r["id"]: r for r in load_results([arch], args) if r["id"] in valid}
             n = 0
             with cf.ThreadPoolExecutor(args.jobs) as ex:
                 for rec in ex.map(lambda c: ctx.do_cell(c, args.keep), cells):
@@ -349,10 +375,11 @@ def cmd_run(args):
             os.replace(path + ".tmp", path)
             el = time.time() - t0
             m = dict(meta, arch=arch, cells=len(cells), seconds=round(el), jobs=args.jobs,
-                     filter=args.filter, binutils=config.BINUTILS, **tool_versions(ctx))
+                     filter=args.filter, options=args.options, binutils=config.BINUTILS,
+                     **tool_versions(ctx))
             if args.filter or args.limit:
                 m["partial"] = True
-            with open(os.path.join(RESULTS, f"{arch}.meta.json"), "w") as f:
+            with open(results_path(arch, args, "meta.json"), "w") as f:
                 json.dump(m, f, indent=1)
             print(f"{arch}: {len(cells)} cells in {el:.0f}s")
             if not args.keep:
@@ -362,10 +389,10 @@ def cmd_run(args):
     cmd_report(args)
 
 
-def load_results(names):
+def load_results(names, args=None):
     recs = []
     for arch in names:
-        path = os.path.join(RESULTS, f"{arch}.jsonl")
+        path = results_path(arch, args)
         if os.path.exists(path):
             recs += [json.loads(x) for x in open(path)]
     return recs
@@ -373,13 +400,14 @@ def load_results(names):
 
 def cmd_report(args):
     names = arches(args)
-    recs = load_results(names)
+    recs = load_results(names, args)
     if not recs:
         sys.exit(f"no results under {RESULTS}")
+    opts = bool(options.select(getattr(args, "options", None)))
     twins = [t for t in {triage.TWIN.get(n) for n in names} - set(names) if t]
     text = triage.report(recs, names, verbose=getattr(args, "verbose", False),
-                         twin_recs=load_results(twins))
-    path = os.path.join(RESULTS, "report.txt")
+                         twin_recs=load_results(twins, args), opts=opts)
+    path = os.path.join(RESULTS, "report-opt.txt" if opts else "report.txt")
     with open(path, "w") as f:
         f.write(text)
     summary = text.split("\n## ")[0]
@@ -398,12 +426,15 @@ def cmd_one(args):
     if arch is None:
         sys.exit(f"cell ids start with an architecture: {', '.join(config.ARCHES)}")
     ctx = Ctx(arch)
-    cells = {c["id"]: c for c in ctx.mod.enumerate_cells()}
+    opts = "+" in args.id
+    if opts:
+        args.options = args.id.split("+")[1]
+    cells = {c["id"]: c for c in all_cells(ctx.mod, args)}
     if args.id not in cells:
         sys.exit(f"no cell {args.id}")
     snapshot_bald()
     try:
-        ctx.build_common()
+        ctx.build_common(opts=opts)
         rec = ctx.do_cell(cells[args.id], keep=True)
     finally:
         release_snapshot()
@@ -431,15 +462,18 @@ def main():
     r.add_argument("--limit", type=int)
     r.add_argument("--keep", action="store_true")
     r.add_argument("-v", "--verbose", action="store_true")
+    r.add_argument("--options", default="none")
     rp = sp.add_parser("report")
     rp.add_argument("--fail-on-untriaged", action="store_true")
     rp.add_argument("--arch")
     rp.add_argument("-v", "--verbose", action="store_true")
+    rp.add_argument("--options", default="none")
     o = sp.add_parser("one")
     o.add_argument("id")
     ls = sp.add_parser("list")
     ls.add_argument("--arch")
     ls.add_argument("--filter")
+    ls.add_argument("--options", default="none")
     a = p.parse_args()
     {"run": cmd_run, "report": cmd_report, "one": cmd_one, "list": cmd_list}[a.cmd](a)
 

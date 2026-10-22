@@ -14,6 +14,16 @@ link produced, independent of addresses and counts:
              read-only section: a text relocation) or data (other writable)
   CANON_PLT:S        the target is undefined in .dynsym with a non-zero value
 
+With extras (the options axis, options.py) more tokens are added:
+
+  FLAG:<SYMBOLIC|BIND_NOW|STATIC_TLS>, FLAG1:NOW   (flags)
+      DT_FLAGS bits (or the DT_SYMBOLIC/DT_BIND_NOW tags), DF_1_NOW
+  RELR                (relr)   a SHT_RELR section exists
+  EXPORT:S[@@V|@V]    (export) the target is defined in .dynsym, with its
+                      verdef version when not the base one
+  HASH:<sysv|gnu>     (hash)   SHT_HASH / SHT_GNU_HASH present
+  UNDEF:S             (undef)  the target is undefined in .dynsym
+
 PLT and GOT use show up as JUMP_SLOT/GLOB_DAT/RELATIVE@got/IRELATIVE@got
 records. Records against __tls_get_addr are left out: GNU ld keeps its PLT
 entry after relaxing every call to it, which says nothing about the cell.
@@ -24,6 +34,8 @@ IGNORED_SYMBOLS = {"__tls_get_addr", "___tls_get_addr"}
 import struct
 
 SHT_RELA, SHT_REL, SHT_DYNSYM, SHT_RELR = 4, 9, 11, 19
+SHT_HASH, SHT_DYNAMIC, SHT_GNU_HASH = 5, 6, 0x6FFFFFF6
+SHT_GNU_VERDEF, SHT_GNU_VERSYM = 0x6FFFFFFD, 0x6FFFFFFF
 SHF_WRITE, SHF_ALLOC = 1, 2
 
 
@@ -94,7 +106,77 @@ def _where(secs, addr):
     return "?"
 
 
-def shape(path, target, dyn_types):
+def _verdefs(f, secs):
+    """{version index: name} from .gnu.version_d."""
+    out = {}
+    for s in secs:
+        if s["type"] != SHT_GNU_VERDEF:
+            continue
+        strtab = secs[s["link"]]["off"]
+        o = s["off"]
+        while True:
+            _, _, ndx, cnt, _, aux, nxt = f.u("HHHHIII", o)
+            if cnt:
+                name, = f.u("I", o + aux)
+                out[ndx] = _strz(f.b, strtab + name)
+            if not nxt:
+                break
+            o += nxt
+    return out
+
+
+def _extras(f, secs, syms, target, extra):
+    tokens = set()
+    if "relr" in extra and any(s["type"] == SHT_RELR for s in secs):
+        tokens.add("RELR")
+    if "hash" in extra:
+        for s in secs:
+            if s["type"] == SHT_HASH:
+                tokens.add("HASH:sysv")
+            elif s["type"] == SHT_GNU_HASH:
+                tokens.add("HASH:gnu")
+    if "flags" in extra:
+        w = f.word
+        for s in secs:
+            if s["type"] != SHT_DYNAMIC:
+                continue
+            for o in range(s["off"], s["off"] + s["size"], 2 * w):
+                tag, val = f.u("qQ" if f.is64 else "iI", o)
+                if tag == 0:
+                    break
+                if tag == 30:  # DT_FLAGS
+                    # DF_TEXTREL is left out: LLD sets it for any -z notext
+                    # link; text relocations show as @text tokens.
+                    for bit, n in ((2, "SYMBOLIC"), (8, "BIND_NOW"), (16, "STATIC_TLS")):
+                        if val & bit:
+                            tokens.add("FLAG:" + n)
+                elif tag in (16, 24):
+                    tokens.add("FLAG:" + {16: "SYMBOLIC", 24: "BIND_NOW"}[tag])
+                elif tag == 0x6FFFFFFB and val & 1:  # DT_FLAGS_1, DF_1_NOW
+                    tokens.add("FLAG1:NOW")
+    if "export" in extra or "undef" in extra:
+        versym = next((s for s in secs if s["type"] == SHT_GNU_VERSYM), None)
+        names = _verdefs(f, secs) if versym else {}
+        for idx, table in syms.items():
+            for i, (name, shndx, value) in enumerate(table):
+                if name != target:
+                    continue
+                if shndx == 0:
+                    if "undef" in extra:
+                        tokens.add("UNDEF:S")
+                    continue
+                if "export" not in extra:
+                    continue
+                tag = ""
+                if versym and versym["link"] == idx:
+                    v, = f.u("H", versym["off"] + 2 * i)
+                    if (v & 0x7FFF) in names and (v & 0x7FFF) > 1:
+                        tag = ("@" if v & 0x8000 else "@@") + names[v & 0x7FFF]
+                tokens.add("EXPORT:S" + tag)
+    return tokens
+
+
+def shape(path, target, dyn_types, extra=frozenset()):
     try:
         b = open(path, "rb").read()
     except OSError:
@@ -143,6 +225,8 @@ def shape(path, target, dyn_types):
                         if v >> bit & 1:
                             tokens.add(f"RELATIVE@{_where(secs, base + (bit - 1) * w)}")
                     base += (bits - 1) * w
+    if extra:
+        tokens |= _extras(f, secs, syms, target, extra)
     return ",".join(sorted(tokens))
 
 

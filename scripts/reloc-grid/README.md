@@ -18,6 +18,7 @@ compared by their *dynamic shape*. Mismatches are triaged against
     python3 scripts/reloc-grid/grid.py report [-v]  # re-triage stored results (after editing rules)
     python3 scripts/reloc-grid/grid.py one x86_64-field-PC16-abs_sym-p0-text-static   # keep its work dir
     python3 scripts/reloc-grid/grid.py list --arch riscv64 --filter desc
+    scripts/reloc-grid/run.sh --arch x86_64,aarch64 --options all   # the options axis (see below)
 
 `run` and `report` take `--fail-on-untriaged`: they exit non-zero when bald
 panicked or a mismatch matches no rule. The `reloc-grid` job of the
@@ -164,6 +165,80 @@ fields, `site` for PC-relative fields, 64-bit fields, and SIZE.
   forms. Every relaxable form repeats as `<form>_norelax` under
   `.option norelax` (GNU as 2.44 relaxes by default).
 
+## Options axis
+
+`--options` (on `run`, `report` and `list`) adds link-option *profiles*
+on x86-64 and aarch64 (`options.py`). It takes `none` (the default: the
+plain grid, unchanged), `all`, or a comma list of profiles:
+
+    scripts/reloc-grid/run.sh --arch x86_64,aarch64 --options all     # ~14 + ~17 min on 4 jobs
+    scripts/reloc-grid/run.sh --arch aarch64 --options Bsymbolic,interpose
+    python3 scripts/reloc-grid/grid.py report --options all [-v]
+    python3 scripts/reloc-grid/grid.py one x86_64-field-64-gs_d-p0-text-shared+Bsymbolic+ipos
+
+Option cells are stored apart from the plain ones
+(`results/<arch>.opt.jsonl`, `<arch>.opt.meta.json`, `report-opt.txt`, about
+12 MB per architecture), so a plain run or report never sees them. An option
+cell is a plain cell (addend 0 or +8 only) plus `opt` (the profile) and
+`ipos`; its id is the plain id plus `+<profile>` and, for the interposition
+variant, `+ipos`. All four linkers get the profile's options on the cell's
+link; GNU ld's second step (the PIE that loads a `-shared` output, the
+`-r` final link) does not.
+
+| profile | options | outputs | targets |
+|---|---|---|---|
+| `interpose` | none (`+ipos` only: the baseline) | shared | global, protected |
+| `Bsymbolic` | `-Bsymbolic` | shared (+ipos) | global, protected, `hs_d`, `if_h` |
+| `Bsymbolic-functions` | `-Bsymbolic-functions` | shared (+ipos) | same |
+| `dynlist` | `--dynamic-list` naming `gs_d gs_f if_s tg_s ps_d ps_f` | shared (+ipos), pie | same and `dso_*` |
+| `vscript` | `--version-script` `{ global: observe; <the same>; local: *; }` | shared (+ipos), pie | same |
+| `vscript-ver` | the same script as node `V1` (exports become `@@V1`) | shared (+ipos), pie | same |
+| `znow` | `-z now` | pie, shared | functions, IFUNCs, `dso_f/pf/if`, `wu` |
+| `nocopyreloc` | `-z nocopyreloc` | nopie, pie | `dso_*`, `wu` |
+| `norelax` | `--no-relax` | nopie, pie, shared | GOT and TLS instruction forms only |
+| `export-dynamic` | `--export-dynamic` | pie | global, protected, `hs_d` |
+| `ztext` | `-z text` instead of `-z notext` | nopie, pie, shared | text fields and instruction forms |
+| `zdefault` | neither: each personality's default (GNU notext, LLD text) | pie, shared | same |
+| `relr` | `-z pack-relative-relocs` | pie, shared | targets with RELATIVE records |
+| `pack-dyn-relr` | `--pack-dyn-relocs=relr` (LLD only) | shared | same |
+| `hash-gnu`, `hash-sysv` | `--hash-style=...` (shape only) | pie, shared | a few word/call/GOT forms |
+| `nodynuw`, `dynuw` | `-z [no]dynamic-undefined-weak` | nopie, pie, shared | `wu` |
+
+The plain grid already passes `-z notext` explicitly; `ztext` and `zdefault` are its counterparts. "global" is
+`gs_* go_* if_s if_o tg_s tg_o`, "protected" `ps_* po_*`.
+
+**Interposition** (`+ipos`). For a `-shared` cell whose target the library
+defines globally, the loading PIE also links `ipos_<sym>.o`, which defines
+the same name (data, function or TLS; an IFUNC is interposed by a plain
+function, since glibc refuses an executable IFUNC a library's relocation
+names) with a different magic word, and exports it (`--export-dynamic`). The
+expected value is the executable's word when the profile leaves the
+library's definition interposable (`options.preemptible`: not under
+`-Bsymbolic`, not for an unlisted name under `--dynamic-list` or the version
+scripts, not for a function under `-Bsymbolic-functions`, where an IFUNC and
+data stay interposable as in LLD), else the library's own. Local-dynamic TLS
+forms keep the library's value; a DSO's local-exec access has none.
+
+**Oracle.** A profile one reference lacks narrows the cell's oracle through
+the `GNU_ONLY`/`LLD_ONLY` mechanism (`options.combine`): GNU ld 2.44 rejects
+`--pack-dyn-relocs` and ignores `-z [no]dynamic-undefined-weak` on aarch64,
+so those are judged against LLD (GNU mode included); a GNU-only form under
+an LLD-only profile has no oracle.
+
+**Shape.** Option cells add tokens to the dynamic shape (`elfshape.py`
+extras): `FLAG:SYMBOLIC`, `FLAG:BIND_NOW`, `FLAG:STATIC_TLS`, `FLAG1:NOW`
+(DF_TEXTREL is left out: LLD sets it for every `-z notext` link), `RELR`,
+`EXPORT:S[@@V]` (the target defined in `.dynsym`, with its version);
+`HASH:gnu|sysv` for the hash profiles and `UNDEF:S` for the undefined-weak
+ones. Plain cells keep their shapes.
+
+**Triage.** Signatures carry the profile (`...|<type>|<profile>[+ipos]|...`)
+and the report adds a line per profile. Rules can match `opt`, `ipos` and
+`bound` (`local` when the profile binds a library's global target locally),
+so a plain rule can be kept off cells where a profile changes its premise;
+an options report lists only option rules as stale, a plain report only
+plain ones. The options section of `known-differences.toml` comes first.
+
 ## Oracle
 
 Each link has an outcome: REFUSE, FINAL_REFUSE (the second step of `-r`
@@ -242,7 +317,9 @@ fixed: Y28-1…5 match nothing on bald built after 14:03 on 2026-10-22.
 
 `repros/` holds one script per confirmed bug: `RG*` for findings of this
 grid, `Y28-*` for the prototype's backlog items, and `<ARCH>-<n>-*` (I386,
-ARM, PPC64, LA) for the findings on the later architectures. Each script sources
+ARM, PPC64, LA) for the findings on the later architectures, and `OPT-<n>-*`
+for the options axis (`ARCH=aarch64` selects the aarch64 form where the
+script has one). Each script sources
 `repros/common.sh`, which finds the same four linkers as the grid
 (`ARCH=` picks the target) and prints each linker's outcome; most also
 run the outputs.
@@ -302,6 +379,43 @@ case: I386-2 (GNU refuses PC16 to a library variable that bald copies),
 I386-3 (GNU ld 2.44's own IFUNC-word output is wrong) and ARM-1 (a GNU-mode
 position-dependent text word naming a library's protected symbol).
 
+## Results of the options axis (2026-10-22, debug bald built 20:58, GNU ld 2.44, LLD 23.1.1)
+
+| arch | option cells (+ipos) | links | runtime (4 jobs) | mismatches | open signatures after rules |
+|---|---|---|---|---|---|
+| x86_64 | 21,288 (3,696) | 85,152 | 810 s | 6,387 (5,561 cells) | 11 (OPT-1, OPT-2, OPT-3) |
+| aarch64 | 17,181 (2,712) | 68,724 | 1,026 s | 3,246 (2,820 cells) | 19 (OPT-1, OPT-2a; RG-4 again) |
+
+Links count the four links under test; `-shared` cells add GNU ld's loading
+PIE. No bald panics, nothing untriaged. New bugs, with repros:
+
+- **OPT-1** GNU mode, `-z nocopyreloc -z notext`: a read-only word naming a
+  library object still asks for a COPY and the link fails (x86-64 PIE and
+  non-PIE, aarch64 non-PIE); GNU ld and LLD write a text relocation.
+- **OPT-2** `-z text` (ld.lld mode's default too): a PIE's read-only word
+  naming a loader-bound undefined weak symbol is silently 0; LLD (and on
+  aarch64 GNU ld) refuse. ld.lld mode on x86-64 (64, SIZE32, SIZE64), both
+  personalities on aarch64 (OPT-2a).
+- **OPT-3** (low) ld.lld mode, `-z text`: an executable's read-only SIZE of
+  a library object is refused; LLD copies the object and writes its size.
+
+The rest are documented choices (`-Bsymbolic-functions` leaves IFUNCs
+interposable, DF_STATIC_TLS, aarch64 GOT relaxation, `-z
+dynamic-undefined-weak` as the default), equivalent shapes (GNU's symbolic
+IFUNC/TLS records under `-Bsymbolic`, RELR variants of the plain
+equivalences), reference bugs (GNU's `--dynamic-list` leaves IFUNCs and TLS
+interposable; GNU's aarch64 local-dynamic module slot names the variable, so
+an interposer changes it; GNU's `-z text` SIZE of a local; LLD crashes) and
+harness limits (load-base values of PC-relative fields to a weak symbol
+settled to 0). The aarch64 `RG-4` cells are the plain grid's (GNU-mode PIE
+text words naming imports) repeated under other profiles. Harness-class
+mismatches are 3.3 % (x86-64) and 3.0 % (aarch64) of the total.
+
+A plain run with the extended harness gives the same verdicts and shapes as
+before: 7,346 x86-64 and aarch64 cells re-run with both harnesses differ
+only in ASLR-dependent raw values, and every architecture's stored results
+triage to an identical report.
+
 ## Limitations
 
 - The shape compares kinds of records, not their number or addends. A GOT
@@ -314,7 +428,11 @@ position-dependent text word naming a library's protected symbol).
 - A branch to an undefined weak symbol, an instruction-form PLT reference
   to `wu` or `abs_sym`, and SET of an address have no layout-independent
   value. They are harness rules or have no expected value.
-- No `-z text`, version script, `--no-relax` or `-Bsymbolic` axes.
+- The options axis (x86-64 and aarch64 only) crosses each profile with a
+  subset of targets and outputs and with addends 0 and +8; an interposing
+  library (rather than the executable) and LD_PRELOAD are not modelled.
+  `-Bsymbolic-non-weak`, `--dynamic-list-data` and `-z nodefaultlib` are
+  not profiles.
 - REL targets (i386, arm) cannot carry an addend wider than the field, so
   their narrow fields have no out-of-field addend cells.
 - LLD's i386 outputs often fail to load (`EXIT127`): it emits dynamic

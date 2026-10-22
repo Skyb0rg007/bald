@@ -14,11 +14,13 @@ import tomllib
 from collections import Counter, defaultdict
 
 import elfshape
+import options
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 RULES = os.environ.get("RELOC_GRID_RULES", os.path.join(HERE, "known-differences.toml"))
 CLASSES = ["bug", "backlog", "documented", "reference-bug", "version", "equivalent", "harness"]
-FIELDS = ("arch", "kind", "type", "sym", "out", "place", "personality", "addend", "fam")
+FIELDS = ("arch", "kind", "type", "sym", "out", "place", "personality", "addend", "fam", "opt",
+          "ipos", "bound")
 
 
 def sig(o, exp):
@@ -60,7 +62,8 @@ def mismatches(rec, oracle_of):
     if not rec.get("res"):
         if v.startswith("harness"):
             yield dict(rec, kind="harness", personality="-", ref_sig="-", bald_sig="asm_error",
-                       msgs={"bald": rec.get("asm_error", "")})
+                       msgs={"bald": rec.get("asm_error", "")}, opt=rec.get("opt", "none"),
+                       ipos=rec.get("ipos", 0))
         return
     res, exp = rec["res"], rec["expected"]
     out = {k: res[k][0] for k in res}
@@ -68,6 +71,9 @@ def mismatches(rec, oracle_of):
     sigs = {k: sig(out[k], exp) for k in out}
     how = oracle_of(rec)
     base = dict(rec, gnu=sigs["gnu"], lld=sigs["lld"], msgs=msgs)
+    base.setdefault("opt", "none")
+    base.setdefault("ipos", 0)
+    base["bound"] = options.bound(rec)
     base.pop("res", None)
     base.pop("shape", None)
     pairs = []
@@ -182,6 +188,8 @@ TWIN = {"ppc64": "ppc64le"}
 def signature(m):
     t = m.get("form", m["rtype"])
     s = [m["arch"], m["kind"], t, m["personality"], f"{m['ref_sig']}->{m['bald_sig']}"]
+    if m.get("opt", "none") != "none":
+        s.insert(3, m["opt"] + ("+ipos" if m.get("ipos") else ""))
     if m["kind"] == "shape":
         s.append(m["shape_diff"])
     elif m["bald_sig"] == "ref":
@@ -204,11 +212,14 @@ def oracle(cell, mod):
     """How a cell is judged: both references, GNU only (LLD lacks the form),
     LLD only (GNU ld lacks it), or none (the expected value alone)."""
     form = cell.get("form", cell["rtype"])
-    for how, attr in (("none", "NO_ORACLE"), ("gnu", "GNU_ONLY"), ("lld", "LLD_ONLY")):
+    how = "both"
+    for h, attr in (("none", "NO_ORACLE"), ("gnu", "GNU_ONLY"), ("lld", "LLD_ONLY")):
         names = getattr(mod, attr, ())
         if form in names or cell["rtype"] in names:
-            return how
-    return "both"
+            how = h
+            break
+    # The options axis: a profile one reference lacks narrows the oracle.
+    return options.combine(how, options.oracle(cell))
 
 
 def references(g, l, how):
@@ -229,7 +240,7 @@ def oracle_function():
     return lambda rec: oracle(rec, importlib.import_module(f"cells_{rec['arch']}"))
 
 
-def report(recs, arches, verbose=False, twin_recs=()):
+def report(recs, arches, verbose=False, twin_recs=(), opts=False):
     rules = load_rules()
     of = oracle_function()
     ms = [m for r in recs for m in mismatches(r, of)]
@@ -258,10 +269,22 @@ def report(recs, arches, verbose=False, twin_recs=()):
         w("  by class: " + ", ".join(f"{k}={v}" for k, v in sorted(by_class.items())))
         sigs = {signature(m) for m in open_}
         w(f"  open (untriaged + bug): {len(open_)} mismatches, {len(sigs)} signatures")
+        if opts:
+            for o in sorted({r.get("opt", "none") for r in rs}):
+                ro = [r for r in rs if r.get("opt", "none") == o]
+                mo = [m for m in am if m.get("opt", "none") == o]
+                oo = [m for m in mo if m["rule"] is None or m["rule"]["class"] == "bug"]
+                w(f"    {o}: {len(ro)} cells, {sum(1 for r in ro if r.get('ipos'))} +ipos; "
+                  f"agree_run={sum(1 for r in ro if r['verdict'] == 'agree_run')}; "
+                  f"mismatches {len(mo)} in {len({m['id'] for m in mo})} cells; "
+                  f"open {len(oo)} ({len({signature(m) for m in oo})} signatures)")
     hits = Counter(m["rule"]["id"] for m in ms if m["rule"])
+    # Option rules (an opt or ipos key) are reported stale only for an
+    # options run, and the plain rules only for a plain run.
     stale = [r["id"] for r in rules
              if not hits[r["id"]] and any(_match_any(a, _globs(r.get("arch", "*")))
-                                          for a in arches)]
+                                          for a in arches)
+             and opts == ("opt" in r or "ipos" in r)]
     if stale:
         w("rules that matched nothing (fixed, or out of this run's scope): " + ", ".join(stale))
     w("")
