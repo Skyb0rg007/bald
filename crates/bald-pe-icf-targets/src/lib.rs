@@ -18,6 +18,7 @@ pub fn resolve<'a>(
         ids,
         nodes,
         classes,
+        ..
     } = candidates;
     // Initial singleton classes can never fold or change representative.
     // Their outgoing relocations cannot influence another class, so resolve

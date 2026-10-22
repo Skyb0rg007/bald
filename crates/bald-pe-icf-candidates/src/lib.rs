@@ -1,5 +1,7 @@
 use bald_coff::CoffObject;
-use bald_coff_types::{IMAGE_SCN_MEM_EXECUTE, IMAGE_SCN_MEM_WRITE};
+use bald_coff_types::{
+    IMAGE_SCN_ALIGN_MASK, IMAGE_SCN_MEM_EXECUTE, IMAGE_SCN_MEM_WRITE, IMAGE_SCN_TYPE_NO_PAD,
+};
 use bald_icf_partition::partition;
 use bald_pe_comdat::Comdat;
 use bald_pe_icf_types::{Candidates, Node};
@@ -34,12 +36,18 @@ pub fn build_reusing<'a>(
         .collect();
     let mut nodes = Vec::new();
     let mut target_count = 0usize;
+    let mut alignment_and = u32::MAX;
+    let mut alignment_or = 0;
     for (oi, object) in objects.iter().enumerate() {
         for si in 0..object.sections.len() {
             if kept[oi][si]
                 && unique.is_none_or(|unique| !unique[oi][si])
                 && eligible(object, si, &roles[oi][si])
             {
+                let alignment = object.sections[si].characteristics
+                    & (IMAGE_SCN_ALIGN_MASK | IMAGE_SCN_TYPE_NO_PAD);
+                alignment_and &= alignment;
+                alignment_or |= alignment;
                 ids[oi][si] = u32::try_from(nodes.len()).expect("too many PE ICF candidates");
                 let target_end = target_count
                     .checked_add(object.relocs(si).len())
@@ -64,7 +72,7 @@ pub fn build_reusing<'a>(
         (
             object.header.machine,
             object.section_name_at(si),
-            header.characteristics,
+            header.characteristics & !(IMAGE_SCN_ALIGN_MASK | IMAGE_SCN_TYPE_NO_PAD),
             header.virtual_size,
             header.size_of_raw_data,
             object.section_data(header),
@@ -105,5 +113,6 @@ pub fn build_reusing<'a>(
         ids,
         nodes,
         classes,
+        uniform_alignment: alignment_and == alignment_or,
     })
 }

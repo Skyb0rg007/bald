@@ -15,7 +15,7 @@ pub enum Definition<'a> {
     Error(anyhow::Error),
 }
 
-fn fresh<'a>(
+fn fresh<'a, const EMPTY: bool>(
     object_index: usize,
     object: &'a CoffObject<'a>,
     prepared: &Prepared<'a>,
@@ -58,7 +58,7 @@ fn fresh<'a>(
         }
         // An output section with no storage is omitted from the image. Its
         // symbols have no address; unused empty contributions remain legal.
-        if prepared.outsecs[placement.out.index()].size == 0 {
+        if EMPTY && prepared.outsecs[placement.out.index()].size == 0 {
             continue;
         }
         let rva = prepared.outsecs[placement.out.index()].rva + placement.off + symbol.value as u64;
@@ -143,7 +143,13 @@ pub fn events<'a>(
         session.accept_plan("symbol-addresses", key, bytes);
         return result;
     }
-    let result = fresh(index, o, p);
+    // Omitted outputs are uncommon. Keep their validation out of the normal
+    // per-symbol loop; the section list is much smaller than a symbol table.
+    let result = if p.outsecs.iter().any(|section| section.size == 0) {
+        fresh::<true>(index, o, p)
+    } else {
+        fresh::<false>(index, o, p)
+    };
     if let Some((session, key)) = session.zip(key) {
         let names: std::collections::HashMap<_, _> = o
             .symbols

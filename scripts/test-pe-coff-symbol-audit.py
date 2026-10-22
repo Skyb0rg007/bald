@@ -166,6 +166,28 @@ class CoffSymbols(unittest.TestCase):
                     ('value', 0, 0, 105, aux), (f'fallback{i}', 111 * (i + 1), -1, 3)]))
             self.assertEqual(self.link(inputs, ['/incremental'], cache=True).pointer(), expected)
 
+    def test_icf_preserves_maximum_alignment(self):
+        for alignments in [(1, 64), (64, 1), (4, 8), (8, 4)]:
+            objects = [self.entry]
+            for i, alignment in enumerate(alignments):
+                aux = bytearray(18)
+                struct.pack_into('<I', aux, 0, 2)
+                struct.pack_into('<H', aux, 12, 1)
+                aux[14] = 2
+                chars = (TEXT & ~0xf00000) | (alignment.bit_length() << 20) | 0x1000
+                objects.append(self.object(f'icf{i}', [('.text$fold', b'\x90\xc3', chars, [])],
+                                           [('.text', 0, 1, 3, aux), (f'fold{i}', 0, 1, 2)]))
+            refs = self.object('icf-refs', [('.rdata', bytes(16), READ, [(0, 0, 1), (8, 1, 1)])],
+                               [('fold0', 0, 0, 2), ('fold1', 0, 0, 2)])
+            for reference in [False, True]:
+                image = self.link([*objects, refs], ['/opt:icf'], reference=reference)
+                first, second = struct.unpack('<QQ', image.sections['.rdata'][1][:16])
+                self.assertEqual(first, second, (alignments, reference))
+                self.assertEqual(first % max(alignments), 0)
+                image = self.link([*objects, refs], ['/opt:noicf'], reference=reference)
+                first, second = struct.unpack('<QQ', image.sections['.rdata'][1][:16])
+                self.assertNotEqual(first, second)
+
     def test_empty_output_section_has_no_address(self):
         for storage in [2, 3]:
             empty = self.object('empty', [('.empty', b'', DATA, [])], [('value', 0, 1, storage)])

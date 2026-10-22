@@ -372,12 +372,14 @@ pub fn duplicate_weak_definitions(
             );
         }
         for (index, symbol) in object.symbols.iter().enumerate() {
-            let Some(id) = object.weak_fallback_index(SymbolId::from_usize_unchecked(index)) else {
+            if symbol.storage_class != bald_coff_types::IMAGE_SYM_CLASS_WEAK_EXTERNAL {
+                continue;
+            }
+            let Some((id, search)) = object.weak_external(SymbolId::from_usize_unchecked(index))
+            else {
                 continue;
             };
-            if object.weak_search(SymbolId::from_usize_unchecked(index))
-                == Some(bald_coff_types::IMAGE_WEAK_EXTERN_ANTI_DEPENDENCY)
-            {
+            if search == bald_coff_types::IMAGE_WEAK_EXTERN_ANTI_DEPENDENCY {
                 continue;
             }
             let Some(fallback) = object.symbols.get(id.index()) else {
@@ -389,16 +391,19 @@ pub fn duplicate_weak_definitions(
                 Target::Local(fallback as *const _)
             };
             let name = object.symbol_name(symbol);
-            if defined.contains_key(name) || absolute.contains(name) {
-                continue;
-            }
             match first.get(name) {
                 None => _ = first.insert(name, target),
-                Some(previous) if *previous != target => duplicates.push(format!(
-                    "duplicate symbol: {}\n>>> defined at {}",
-                    String::from_utf8_lossy(name),
-                    object.name
-                )),
+                Some(previous)
+                    if *previous != target
+                        && !defined.contains_key(name)
+                        && !absolute.contains(name) =>
+                {
+                    duplicates.push(format!(
+                        "duplicate symbol: {}\n>>> defined at {}",
+                        String::from_utf8_lossy(name),
+                        object.name
+                    ))
+                }
                 Some(_) => {}
             }
         }
