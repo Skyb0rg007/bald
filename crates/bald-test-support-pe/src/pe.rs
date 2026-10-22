@@ -279,11 +279,14 @@ impl P {
         );
         lib
     }
-    /// A GNU-style archive built by `llvm-ar rcs`.
+    /// A GNU-style archive; LLVM can otherwise infer COFF from its members.
     pub fn llvm_ar(&self, name: &str, members: &[&Path]) -> PathBuf {
         let lib = self.path(name);
         output_ok(
-            Command::new("llvm-ar").arg("rcs").arg(&lib).args(members),
+            Command::new("llvm-ar")
+                .args(["--format=gnu", "rcs"])
+                .arg(&lib)
+                .args(members),
             "llvm-ar",
         );
         lib
