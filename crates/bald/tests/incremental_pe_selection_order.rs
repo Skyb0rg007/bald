@@ -22,7 +22,10 @@ fn ordered_archive_references_refresh_selection_and_hashed_guid() {
         for (name, value) in [("one", 11), ("two", 22)] {
             compile(
                 name,
-                format!(".data\n.globl provider_{name}\nprovider_{name}: .long {value}\n"),
+                format!(
+                    ".data\n.globl provider_{name}\nprovider_{name}: .long {value}\n.globl dependency_{name}\ndependency_{name}: .quad provider_{}\n",
+                    if name == "one" { "two" } else { "one" },
+                ),
             );
         }
         run(Command::new("llvm-ar").current_dir(t.path("")).args([
@@ -66,14 +69,11 @@ fn ordered_archive_references_refresh_selection_and_hashed_guid() {
         };
         let mut generation = None;
         let mut previous_order = None;
-        for (step, (one, two)) in [("one", "two"), ("two", "one"), ("one", "two")]
-            .into_iter()
-            .enumerate()
-        {
+        for (step, one) in ["one", "two", "one"].into_iter().enumerate() {
             compile(
                 "consumer",
                 format!(
-                    ".text\n.globl entry\nentry: ret\n.data\n.globl pointer\npointer: .quad provider_{one},provider_{two}\n"
+                    ".text\n.globl entry\nentry: ret\n.data\n.globl pointer\npointer: .quad provider_{one}\n"
                 ),
             );
             let log = link("warm");
