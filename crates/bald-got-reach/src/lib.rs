@@ -165,7 +165,7 @@ fn file_far_targets(
                 })
             } else {
                 let flags = gidx.map(|g| layout.relocations.global_flags[g.index()]);
-                if !gotpcrel_relaxable(flags, symbol, pic)
+                if !gotpcrel_relaxable(flags, symbol, pic, !layout.synthetic.iplt.keys.is_empty())
                     || flags.map_or_else(|| symbol.is_abs(), absolute_global)
                 {
                     continue;

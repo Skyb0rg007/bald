@@ -28,8 +28,8 @@ use bald_reloc_records::Relocations;
 use bald_reloc_scan::{
     GF_BASE_REL, GF_DYNAMIC, GF_INTERPOSABLE, GF_UNDEFINED_WEAK, GotUse, ScanCommonInputs,
     ScanResult, X86ScanOptions, absolute_global, absolute_pc_error, classify_gotpcrel,
-    gotpcrel_relaxable, gottpoff_relaxable, pic_error, target_of, tlsdesc_relaxable, tlsgd_form,
-    tlsld_form,
+    gotpcrel_relaxable, gottpoff_relaxable, ifunc_target, pic_error, target_of, tlsdesc_relaxable,
+    tlsgd_form, tlsld_form,
 };
 use bald_reloc_scan_loop::demands::Demands;
 use bald_reloc_scan_loop::{EhField, FileCx, RelocScan, Site, scan_eh_frame, scan_sections};
@@ -765,6 +765,33 @@ impl X86<'_> {
     ) -> Result<usize> {
         let relocation = s.rela;
         let obj = s.cx.obj;
+        // The IPLT already owns a loader-filled address slot for an IFUNC.
+        // In PIC, every GOT reference must load that resolver result.
+        if s.cx.common.has_ifuncs
+            && (self.options.pie || s.shared())
+            && ifunc_target(
+                obj,
+                s.cx.global_flags,
+                s.gidx,
+                InputSymbolId::new(s.cx.file, SymbolId::from_u32(s.rela.sym())),
+            )
+            .is_some()
+            && matches!(
+                s.rtype,
+                R_X86_64_GOT32
+                    | R_X86_64_GOT64
+                    | R_X86_64_GOTPCREL64
+                    | R_X86_64_GOTPLT64
+                    | R_X86_64_GOTPCREL
+                    | R_X86_64_GOTPCRELX
+                    | R_X86_64_REX_GOTPCRELX
+                    | R_X86_64_CODE_4_GOTPCRELX
+                    | R_X86_64_CODE_5_GOTPCRELX
+                    | R_X86_64_CODE_6_GOTPCRELX
+            )
+        {
+            return Ok(0);
+        }
         match s.rtype {
             R_X86_64_TPOFF32 | R_X86_64_TPOFF64 if s.shared() => bail!(
                 "{}: local-exec TLS access against `{}` cannot be used in a shared \
@@ -792,6 +819,7 @@ impl X86<'_> {
                         s.gidx.map(|_| s.flags),
                         &obj.symbols[s.si],
                         self.options.pie || s.shared(),
+                        s.cx.common.has_ifuncs,
                     );
                 if !relaxable
                     || classify_gotpcrel(

@@ -240,7 +240,8 @@ pub fn base_relative_site(
 ) -> bool {
     let i = target.sym.index();
     if i >= obj.symbols.len()
-        || arch == Arch::X86 && irelative_site(obj, resolution, global_flags, target).is_some()
+        || matches!(arch, Arch::X86 | Arch::X86_64)
+            && irelative_site(obj, resolution, global_flags, target).is_some()
     {
         return false;
     }
@@ -254,10 +255,9 @@ pub fn base_relative_site(
     }
 }
 
-/// An i386 absolute word naming this image's own IFUNC, which in a PIC
-/// image takes the resolver's answer from the loader (R_386_IRELATIVE) as
-/// with GNU ld: the canonical `.iplt` stub jumps through %ebx, which a
-/// caller in another module does not set up. Never base-relative there.
+/// This image's own IFUNC: a PIC x86 address word takes the resolver's
+/// answer from an IRELATIVE record, and a GOT reference reuses its `.igot`
+/// slot. This keeps function addresses equal across aliases and modules.
 #[inline]
 pub fn irelative_site(
     obj: &ObjectFile,

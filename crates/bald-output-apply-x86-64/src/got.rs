@@ -67,20 +67,17 @@ pub(crate) fn apply(dst: &mut [u8], input: ApplyInput<'_, '_>, kind: Kind) -> Re
         }
         Kind::Got64 => {
             let slot = got_addr_offset(obj, resolution, layout, target)?;
-            unsafe {
-                write64_at_off(
-                    dst,
-                    off,
-                    (layout
-                        .got_addr
-                        .wrapping_add(slot)
-                        .wrapping_sub(layout.got_base) as i64)
-                        .wrapping_add(a) as u64,
-                )
-            };
+            let v = layout
+                .got_addr
+                .wrapping_add(slot)
+                .wrapping_sub(layout.got_base)
+                .wrapping_add(a as u64);
+            unsafe { write64_at_off(dst, off, v) };
         }
         Kind::GotPcRelative64 => {
-            let slot = layout.got_addr + got_addr_offset(obj, resolution, layout, target)?;
+            let slot = layout
+                .got_addr
+                .wrapping_add(got_addr_offset(obj, resolution, layout, target)?);
             unsafe { write64_at_off(dst, off, sap(slot as i64, a, p) as u64) };
         }
         Kind::PltOffset64 => {
@@ -114,7 +111,8 @@ pub(crate) fn apply(dst: &mut [u8], input: ApplyInput<'_, '_>, kind: Kind) -> Re
             });
             let symbol = &obj.symbols[sym_idx];
             let pic = layout.pie || layout.shared;
-            let use_kind = if gotpcrel_relaxable(global, symbol, pic) {
+            let use_kind = if gotpcrel_relaxable(global, symbol, pic, !layout.iplt.keys.is_empty())
+            {
                 classify_gotpcrel(
                     rtype,
                     src,
@@ -176,7 +174,9 @@ pub(crate) fn apply(dst: &mut [u8], input: ApplyInput<'_, '_>, kind: Kind) -> Re
                 false
             };
             if slot {
-                let got_entry = layout.got_addr + got_addr_offset(obj, resolution, layout, target)?;
+                let got_entry = layout
+                    .got_addr
+                    .wrapping_add(got_addr_offset(obj, resolution, layout, target)?);
                 let v = sap(got_entry as i64, a, p);
                 check_i32(v).map_err(|_| reloc_err(obj, rtype, sym_idx, "GOT out of range"))?;
                 unsafe { write32_at_off(dst, off, v as u32) };

@@ -74,6 +74,7 @@ pub fn write_dynamic<'link>(
         },
         DynamicSymbols {
             iplt: layout.ifuncs.0,
+            iplt_resolvers: layout.ifuncs.1,
             interp_sec: sections.interp_sec,
             dynstr_sec: sections.dynstr_sec,
             dynstr: &metadata.dynstr,

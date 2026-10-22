@@ -59,6 +59,10 @@ pub fn clear_dynamic_places(
                     && bald_reloc::relr_packable(align, offset, layout.arch.word_size()))
         } else {
             bald_reloc::interposable_gidx(obj, resolution, dynamic.preemptible, target).is_some()
+                || (layout.pie
+                    && layout.arch == Arch::X86_64
+                    && bald_reloc::irelative_site(obj, resolution, layout.global_flags, target)
+                        .is_some())
         };
         // `-z noreloc-overflow`'s R_X86_64_32 and R_X86_64_SIZE32 are the
         // narrower words.

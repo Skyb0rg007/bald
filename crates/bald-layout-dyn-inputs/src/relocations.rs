@@ -142,10 +142,13 @@ pub fn count_abs64_dynamic_relocations<const SCRIPTED: bool>(
                     counts.symbolic += 1;
                     true
                 } else if pic
-                    && arch == bald_elf_types::Arch::X86
+                    && matches!(
+                        arch,
+                        bald_elf_types::Arch::X86 | bald_elf_types::Arch::X86_64
+                    )
                     && irelative_site(object, resolution, global_flags, target).is_some()
                 {
-                    // An R_386_IRELATIVE record, after the RELATIVE prefix.
+                    // An x86 IRELATIVE record, after the RELATIVE prefix.
                     counts.symbolic += 1;
                     true
                 } else {

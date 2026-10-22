@@ -588,7 +588,7 @@ fn pie_file_relocations<C: Capture>(
                 symbolic_type(layout.arch, relocation.rtype()),
                 relocation.r_addend,
             ));
-        } else if layout.arch == Arch::X86
+        } else if matches!(layout.arch, Arch::X86 | Arch::X86_64)
             && let Some(ifunc) =
                 bald_reloc::irelative_site(object, resolution, layout.global_flags, target)
         {

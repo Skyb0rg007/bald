@@ -268,10 +268,24 @@ pub enum GotUse {
 /// address: a defined target the loader cannot preempt, whose value moves
 /// with a position-independent image. `global` holds a global target's
 /// flags; a local target is `local`. The scan and apply passes both ask.
-pub fn gotpcrel_relaxable(global: Option<u8>, local: &bald_elf_abi::Sym, pic: bool) -> bool {
+pub fn gotpcrel_relaxable(
+    global: Option<u8>,
+    local: &bald_elf_abi::Sym,
+    pic: bool,
+    ifuncs: bool,
+) -> bool {
     match global {
-        Some(flags) => flags & GF_RELAXABLE != 0 && (!pic || flags & GF_BASE_REL != 0),
-        None => !local.is_undef() && !(pic && local.is_abs()),
+        Some(flags) => {
+            flags & GF_RELAXABLE != 0
+                && (!pic || flags & GF_BASE_REL != 0)
+                && !(pic && ifuncs && flags & GF_IFUNC != 0)
+        }
+        None => {
+            !local.is_undef()
+                && !(pic
+                    && (local.is_abs()
+                        || (ifuncs && local.sym_type() == bald_elf_types::STT_GNU_IFUNC)))
+        }
     }
 }
 

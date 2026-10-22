@@ -20,11 +20,11 @@ use bald_elf_types::{
     R_X86_64_TLSGD, R_X86_64_TLSLD, R_X86_64_TPOFF32, R_X86_64_TPOFF64,
 };
 use bald_elf_x86_64::rtype_name;
-use bald_input_types::{GlobalId, InputSymbolId, ObjectFile};
+use bald_input_types::{GlobalId, ObjectFile};
 use bald_layout_merge_types::OutputSection;
+use bald_output_apply_routing::got_addr_offset;
 use bald_output_apply_types::{DynamicLayout, Job, RelocationLayout};
 use bald_output_apply_util::field_fits;
-use bald_reloc::got_target;
 use bald_resolve_types::Resolution;
 
 #[cold]
@@ -56,24 +56,6 @@ fn unsupported_relocation(name: &str, rtype: u32) -> anyhow::Error {
         "{name}: unsupported relocation {}",
         rtype_name(rtype)
     ))
-}
-
-#[inline]
-fn got_addr_offset(
-    obj: &ObjectFile,
-    resolution: &Resolution,
-    layout: &RelocationLayout<'_, '_>,
-    target: InputSymbolId,
-) -> Result<u64> {
-    let sym_idx = target.sym.index();
-    if sym_idx >= obj.first_global {
-        let global = resolution.file_globals[target.file.index()][sym_idx - obj.first_global];
-        if let Some(offset) = layout.got_addr_off_global[global.index()] {
-            return Ok(offset.get() as u64);
-        }
-    }
-    let got_target = got_target(obj, resolution, target)?;
-    layout.got.offset_of(GotEntry::Addr(got_target))
 }
 
 #[inline(always)]
