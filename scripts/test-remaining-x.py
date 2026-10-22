@@ -65,7 +65,86 @@ class RemainingX(unittest.TestCase):
                             self.assertEqual(observed, expected)
                         expected = observed
 
+    def test_X14_2_group_reconsiders_as_needed_dso(self):
+        main = self.obj('main', '.text\n.globl _start\n_start: call wrapper\nmov %eax,%edi\nmov $60,%eax\nsyscall\n')
+        wrapper = self.archive('wrapper', '.text\n.globl wrapper\nwrapper: jmp value\n')
+        value = self.obj('value', '.text\n.globl value\nvalue: mov $42,%eax\nret\n')
+        self.run_tool([base.GNU, '-shared', '-soname', 'libvalue.so', '-o', 'libvalue.so', value])
+        for pair in self.elf_linkers():
+            for linker in pair:
+                for libraries in [['libvalue.so', wrapper], [wrapper, 'libvalue.so']]:
+                    self.run_tool([linker, '-o', 'out', main, '--as-needed', '--start-group', *libraries,
+                                   '--end-group', '--dynamic-linker=/lib64/ld-linux-x86-64.so.2', '-rpath', self.root])
+                    self.assertIn('libvalue.so', self.read('-dW'))
+                    self.execute(42)
+                # A later loose input is outside the group and cannot retain
+                # an earlier as-needed DSO in GNU mode.
+                result = self.run_tool([linker, '-o', 'out', '--as-needed', '--start-group', 'libvalue.so',
+                                        '--end-group', main, wrapper], success=False)
+                self.assertEqual(result.returncode == 0, str(linker).endswith('ld.lld'), result.stderr)
 
+    def test_X14_2_preparsed_archive_members_keep_their_group_rank(self):
+        main = self.obj('main', '.text\n.globl _start\n_start: call wrapper\nmov %eax,%edi\nmov $60,%eax\nsyscall\n')
+        wrapper = self.archive('large', '.text\n.globl wrapper\nwrapper: jmp value\n'
+                               '.section .debug.padding,"",@progbits\n.space 8388608\n')
+        value = self.obj('value', '.text\n.globl value\nvalue: mov $42,%eax\nret\n')
+        self.run_tool([base.GNU, '-shared', '-soname', 'libvalue.so', '-o', 'libvalue.so', value])
+        for linker in [base.GNU, self.root / 'bald']:
+            self.run_tool([linker, '-o', 'out', main, '--strip-debug', '--as-needed', '--start-group',
+                           'libvalue.so', wrapper, '--end-group', '--dynamic-linker=/lib64/ld-linux-x86-64.so.2',
+                           '-rpath', self.root])
+            self.execute(42)
+
+    def test_X14_2_later_dso_wins_before_an_earlier_group_dso_is_revisited(self):
+        main = self.obj('main', '.text\n.globl _start\n_start: call wrapper\nmov %eax,%edi\nmov $60,%eax\nsyscall\n')
+        wrapper = self.archive('wrapper', '.text\n.globl wrapper\nwrapper: jmp value\n')
+        for name, value in [('early', 99), ('late', 42)]:
+            obj = self.obj(name, f'.text\n.globl value\nvalue: mov ${value},%eax\nret\n')
+            self.run_tool([base.GNU, '-shared', '-soname', name + '.so', '-o', name + '.so', obj])
+        for linker in [base.GNU, self.root / 'bald']:
+            self.run_tool([linker, '-o', 'out', main, '--as-needed', '--start-group', 'early.so', wrapper,
+                           'late.so', '--end-group', '--dynamic-linker=/lib64/ld-linux-x86-64.so.2', '-rpath', self.root])
+            self.assertNotIn('early.so', self.read('-dW'))
+            self.assertIn('late.so', self.read('-dW'))
+            self.execute(42)
+
+    def test_X14_2_weak_group_reference_does_not_retain_an_as_needed_dso(self):
+        main = self.obj('main', '.text\n.globl _start\n_start: call wrapper\nmov %eax,%edi\nmov $60,%eax\nsyscall\n')
+        wrapper = self.archive('wrapper', '.text\n.globl wrapper\n.weak value\nwrapper: mov value@GOTPCREL(%rip),%rax\ntest %rax,%rax\nsetne %al\nmovzbl %al,%eax\nret\n')
+        value = self.obj('value', '.text\n.globl value\nvalue: ret\n')
+        self.run_tool([base.GNU, '-shared', '-soname', 'libvalue.so', '-o', 'libvalue.so', value])
+        for pair in self.elf_linkers():
+            for linker in pair:
+                self.run_tool([linker, '-o', 'out', main, '--as-needed', '--start-group', 'libvalue.so', wrapper,
+                               '--end-group', '--dynamic-linker=/lib64/ld-linux-x86-64.so.2', '-rpath', self.root])
+                self.assertNotIn('libvalue.so', self.read('-dW'))
+                self.execute(0)
+
+    def test_X14_2_needed_dso_can_extract_a_group_member(self):
+        main = self.obj('main', '.text\n.globl _start\n_start: call wrapper\nmov %eax,%edi\nmov $60,%eax\nsyscall\n')
+        wrapper = self.archive('wrapper', '.text\n.globl wrapper\nwrapper: jmp value\n')
+        support = self.archive('support', '.text\n.globl helper\nhelper: mov $23,%eax\nret\n')
+        value = self.obj('value', '.text\n.globl value\nvalue: call helper@PLT\nadd $19,%eax\nret\n')
+        self.run_tool([base.GNU, '-shared', '-soname', 'libvalue.so', '-o', 'libvalue.so', value])
+        for pair in self.elf_linkers():
+            for linker in pair:
+                self.run_tool([linker, '-o', 'out', main, '--as-needed', '--start-group', 'libvalue.so',
+                               wrapper, support, '--end-group', '--dynamic-linker=/lib64/ld-linux-x86-64.so.2', '-rpath', self.root])
+                self.execute(42)
+
+    def test_X6_1_grouped_dso_shadows_earlier_archive(self):
+        main = self.obj('main', '.text\n.globl _start\n_start: call wrapper\nmov %eax,%edi\nmov $60,%eax\nsyscall\n')
+        earlier = self.archive('earlier', '.text\n.globl value\nvalue: mov $99,%eax\nret\n')
+        wrapper = self.archive('wrapper', '.text\n.globl wrapper\nwrapper: jmp value\n')
+        value = self.obj('value', '.text\n.globl value\nvalue: mov $42,%eax\nret\n')
+        self.run_tool([base.GNU, '-shared', '-soname', 'libvalue.so', '-o', 'libvalue.so', value])
+        for linker in [base.GNU, self.root / 'bald']:
+            for libraries in [[earlier, 'libvalue.so', wrapper], [earlier, wrapper, 'libvalue.so']]:
+                for scripted in [False, True]:
+                    (self.root / 'group.ld').write_text('GROUP ( ' + ' '.join(libraries) + ' )')
+                    group = ['group.ld'] if scripted else ['--start-group', *libraries, '--end-group']
+                    self.run_tool([linker, '-o', 'out', main, *group, '--dynamic-linker=/lib64/ld-linux-x86-64.so.2', '-rpath', self.root])
+                    self.execute(42)
 
 
 
