@@ -141,7 +141,11 @@ fn exclude_libs_hides_symver_aliases_of_gcc_ir() {
     );
     let lib = archive(&t, "l.a", &[&member]);
     let map = t.path("v.map");
-    std::fs::write(&map, "VER_1 { global: *; };\nVER_2 { global: api; } VER_1;\n").unwrap();
+    std::fs::write(
+        &map,
+        "VER_1 { global: *; };\nVER_2 { global: api; } VER_1;\n",
+    )
+    .unwrap();
     let so = t.path("o.so");
     output_ok(
         with_bald("gcc", &t)
@@ -207,7 +211,10 @@ fn ld_lld_defsym_and_script_assignments_preempt_ir_definitions() {
     }
     let t = TestDir::new();
     let ir = |name: &str, src: &str| compile_with(&t, "clang", &["-O2", "-flto"], name, src);
-    let f = ir("f.c", "int foo(void) { return 1; }\nint bar(void) { return 2; }\n");
+    let f = ir(
+        "f.c",
+        "int foo(void) { return 1; }\nint bar(void) { return 2; }\n",
+    );
     let main = ir(
         "m.c",
         "#include <stdio.h>\nint foo(void);\nint main(void) { printf(\"%d\\n\", foo()); return 0; }\n",
