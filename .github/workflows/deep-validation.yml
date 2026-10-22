@@ -36,12 +36,52 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install --no-install-recommends -y \
-            clang lld llvm mingw-w64 wine musl-tools \
+            clang lld llvm mingw-w64 wine musl-tools bison flex texinfo zlib1g-dev gdb \
             g++-aarch64-linux-gnu g++-riscv64-linux-gnu qemu-user-static
       - name: Full differential and semantic campaign
         env:
           FUZZ_SECS: 20
         run: scripts/test-all.sh --full
+      - name: GNU gold upstream suite
+        run: |
+          uv run --managed-python --script scripts/difftest-gold-testsuite.py "$RUNNER_TEMP/gold-suite" \
+            --expect scripts/results/gold-testsuite/bald-passes.txt \
+            --semantic-expect scripts/results/gold-testsuite/semantic-passes.txt
+      - name: Preserve gold suite evidence
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: gold-testsuite
+          path: |
+            ${{ runner.temp }}/gold-suite/*.json
+            ${{ runner.temp }}/gold-suite/*.jsonl
+            ${{ runner.temp }}/gold-suite/*.log
+            ${{ runner.temp }}/gold-suite/*.tsv
+            ${{ runner.temp }}/gold-suite/bald-passes.txt
+            ${{ runner.temp }}/gold-suite/semantic-passes.txt
+            ${{ runner.temp }}/gold-suite/semantic/**/*.log
+            ${{ runner.temp }}/gold-suite/semantic/**/links.jsonl
+            ${{ runner.temp }}/gold-suite/semantic/**/result.json
+            ${{ runner.temp }}/gold-suite/*-testsuite/**/*.log
+            ${{ runner.temp }}/gold-suite/*-testsuite/**/*.trs
+      - name: Apple ld64 fixtures on Linux
+        run: |
+          uv run --managed-python --script scripts/difftest-ld64-testsuite.py "$RUNNER_TEMP/ld64-cross" \
+            --mode cross --expect scripts/results/ld64-cross/bald-passes.txt \
+            --assertions-expect scripts/results/ld64-cross/bald-assertions.txt
+      - name: Preserve ld64 cross evidence
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: ld64-cross
+          path: |
+            ${{ runner.temp }}/ld64-cross/*.json
+            ${{ runner.temp }}/ld64-cross/*.tsv
+            ${{ runner.temp }}/ld64-cross/bald-passes.txt
+            ${{ runner.temp }}/ld64-cross/bald-assertions.txt
+            ${{ runner.temp }}/ld64-cross/cases/**/commands.log
+            ${{ runner.temp }}/ld64-cross/cases/**/prepare.log
+            ${{ runner.temp }}/ld64-cross/cases/**/result.json
 
   macos:
     if: ${{ !inputs.wasm_only }}
@@ -67,3 +107,18 @@ jobs:
         run: |
           uv run --managed-python --script scripts/fuzz-macho.py 60
           uv run --managed-python --script scripts/fuzz-macho-semantic.py 60
+      - name: Apple ld64 upstream suite
+        run: |
+          uv run --managed-python --script scripts/difftest-ld64-testsuite.py "$RUNNER_TEMP/ld64-suite" \
+            --mode native --report-only
+      - name: Preserve ld64 suite evidence
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: ld64-testsuite
+          path: |
+            ${{ runner.temp }}/ld64-suite/*.json
+            ${{ runner.temp }}/ld64-suite/*.tsv
+            ${{ runner.temp }}/ld64-suite/bald-passes.txt
+            ${{ runner.temp }}/ld64-suite/**/make.log
+            ${{ runner.temp }}/ld64-suite/**/links.jsonl

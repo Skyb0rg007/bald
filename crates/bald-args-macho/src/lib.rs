@@ -283,11 +283,19 @@ impl Default for MachoArgs {
 /// each under `dirname` if one is given. SwiftPM and Xcode pass every
 /// object this way.
 pub fn read_filelist(spec: &str) -> std::io::Result<Vec<String>> {
-    let (path, directory) = match spec.split_once(',') {
-        Some((path, directory)) => (path, Some(directory.trim_end_matches('/'))),
-        None => (spec, None),
+    // ld64 tries the literal path first, then treats the last comma as the
+    // optional directory separator. A file list's own path may contain commas.
+    let (file, directory) = match std::fs::File::open(spec) {
+        Ok(file) => (file, None),
+        Err(error) => match spec.rsplit_once(',') {
+            Some((path, directory)) => (
+                std::fs::File::open(path)?,
+                Some(directory.trim_end_matches('/')),
+            ),
+            None => return Err(error),
+        },
     };
-    Ok(std::fs::read_to_string(path)?
+    Ok(std::io::read_to_string(file)?
         .lines()
         .filter(|line| !line.is_empty())
         .map(|line| match directory {
@@ -314,6 +322,18 @@ mod tests {
         );
         let joined = read_filelist(&format!("{},/objs", list.display())).unwrap();
         assert_eq!(joined, ["/objs/b.o", "/abs/a.o", "/objs/c.o"]);
+        let comma = directory.join("with,comma");
+        std::fs::write(&comma, "d.o\n").unwrap();
+        assert_eq!(read_filelist(comma.to_str().unwrap()).unwrap(), ["d.o"]);
+        assert_eq!(
+            read_filelist(&format!("{},/objs/", comma.display())).unwrap(),
+            ["/objs/d.o"]
+        );
+        std::fs::write(&comma, [0xff]).unwrap();
+        assert_eq!(
+            read_filelist(comma.to_str().unwrap()).unwrap_err().kind(),
+            std::io::ErrorKind::InvalidData
+        );
         std::fs::remove_dir_all(&directory).unwrap();
     }
 }

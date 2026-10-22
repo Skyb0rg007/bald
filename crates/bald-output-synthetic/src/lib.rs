@@ -565,15 +565,28 @@ fn write_notes(out: &mut [u8], layout: NoteLayout<'_>, own: &[(OutputSectionId, 
         write32(out, o, 4); // namesz "GNU\0"
         // Each property is padded to the class's word: 12 bytes in ELF32,
         // 16 in ELF64.
-        let stride = if layout.arch.is_32bit() { 12 } else { 16 };
-        write32(out, o + 4, (properties.value.len() * stride) as u32); // descsz
+        let size: u64 = properties
+            .value
+            .iter()
+            .map(|property| property.encoded_size(layout.arch.is_32bit()))
+            .sum();
+        write32(out, o + 4, size as u32); // descsz
         write32(out, o + 8, NT_GNU_PROPERTY_TYPE_0);
         out[o + 12..o + 16].copy_from_slice(b"GNU\0");
-        for (i, property) in properties.value.iter().enumerate() {
-            let p = o + 16 + i * stride;
+        let mut p = o + 16;
+        for property in properties.value {
             write32(out, p, property.kind);
-            write32(out, p + 4, 4); // pr_datasz
-            write32(out, p + 8, property.value);
+            write32(out, p + 4, property.size);
+            if property.size == 8 && big {
+                write32(out, p + 8, property.upper);
+                write32(out, p + 12, property.value);
+            } else if property.size != 0 {
+                write32(out, p + 8, property.value);
+                if property.size == 8 {
+                    write32(out, p + 12, property.upper);
+                }
+            }
+            p += property.encoded_size(layout.arch.is_32bit()) as usize;
         }
     }
     if let Some(attributes) = layout.riscv_attributes

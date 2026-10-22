@@ -76,6 +76,7 @@ pub fn resolve(input: ResolveInputs<'_, '_>) -> Result<Plan> {
         names,
         import_ordinal,
         demangle,
+        |name| live.is_none_or(|live| live.name_is_referenced(name.index())),
     )?;
     let alias_common_targets = aliases.commons;
     let import_aliases = aliases.imports;
@@ -126,9 +127,12 @@ fn defined_symbols(
                         }
                     };
                     // A weak copy is hidden if private extern or auto-hidden.
-                    let weak = symbol
-                        .is_weak_def()
-                        .then(|| symbol.is_private_ext() || symbol.n_desc & N_WEAK_REF != 0);
+                    let weak = symbol.is_weak_def().then(|| {
+                        symbol.is_private_ext()
+                            || symbol.n_desc & N_WEAK_REF != 0
+                            || (object.sym_name(symbol).starts_with(b"l")
+                                && symbol.n_desc & bald_macho_types::REFERENCED_DYNAMICALLY == 0)
+                    });
                     (name, definition, weak, symbol_index)
                 })
                 .collect()
@@ -207,16 +211,19 @@ fn common_symbols(
         })
         .collect();
     let mut commons: FxHashMap<NameId, CommonDefinition> = FxHashMap::default();
-    for (name, size, align, private) in found.into_iter().flatten() {
-        let definition = CommonDefinition {
-            size,
-            align: u32::from(align),
-            private,
-        };
-        let entry = commons.entry(name).or_insert(definition);
-        entry.size = entry.size.max(definition.size);
-        entry.align = entry.align.max(definition.align);
-        entry.private &= definition.private;
+    for (object, found) in found.into_iter().enumerate() {
+        for (name, size, align, private) in found {
+            let definition = CommonDefinition {
+                size,
+                align: u32::from(align),
+                private,
+                object,
+            };
+            let entry = commons.entry(name).or_insert(definition);
+            entry.size = entry.size.max(definition.size);
+            entry.align = entry.align.max(definition.align);
+            entry.private &= definition.private;
+        }
     }
     commons
 }

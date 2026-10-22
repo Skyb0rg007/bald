@@ -120,6 +120,13 @@ fn build_gdb_index<'a>(
             "--gdb-index: the inputs have no .debug_gnu_pubnames \
              (compile with -ggnu-pubnames); the index has no symbol table"
         ));
+    } else if !bald_output_gdb_index::coverage::complete(&sections, input_pubs)? {
+        diagnostics.warn(format_args!(
+            "--gdb-index: some compilation units lack GNU pubnames/pubtypes \
+             (compile all sources with -ggnu-pubnames); omitting the incomplete \
+             index so GDB can read the full DWARF"
+        ));
+        return Ok(None);
     }
     bald_output_gdb_reuse::prepare(&sections, input_pubs, size_hint, reuse)
 }

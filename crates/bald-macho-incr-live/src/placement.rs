@@ -55,7 +55,7 @@ pub fn extend_tails(
                 || before.slot >= atom.size
                 || section.segname != atom.segname
                 || section.sectname != atom.sectname
-                || !before.addr.is_multiple_of(1u64 << atom.align_pow2)
+                || atom.alignment_padding(before.addr) != 0
                 || before.addr.checked_add(before.slot) != section.addr.checked_add(cursors[out])
             {
                 continue;

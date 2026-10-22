@@ -150,6 +150,19 @@ pub struct MachoLoh {
 }
 
 impl MachoSection {
+    /// Padding needed to preserve this atom's original alignment modulus.
+    /// Input exponents have already been checked to be below 32.
+    pub fn alignment_padding(&self, address: u64) -> u64 {
+        let modulus = if self.sect_type() == bald_macho_types::S_CSTRING_LITERALS
+            || self.flags & S_ATTR_PURE_INSTRUCTIONS != 0
+        {
+            0
+        } else {
+            self.addr
+        };
+        modulus.wrapping_sub(address) & ((1u64 << self.align_pow2) - 1)
+    }
+
     /// Legacy compilers mark DWARF frames coalesced; modern compilers use
     /// regular sections. Both describe the same frame stream.
     #[inline]

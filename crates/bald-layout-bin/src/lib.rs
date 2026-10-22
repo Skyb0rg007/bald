@@ -1,7 +1,3 @@
-//! Layout phase 1: bin input sections into output sections, deduplicate
-//! SHF_MERGE fragments, allocate common symbols in .bss, merge program
-//! property notes, and reserve the build-id note. Produces the placements
-//! every later phase keys on.
 use bald_layout_bin_ordering as ordering;
 pub mod hosted;
 pub mod rebin;
@@ -39,7 +35,6 @@ pub struct BinFinishOptions<'a> {
     pub script: Option<&'a bald_script_sections::Sections>,
     pub build_id: Option<&'a bald_args_elf::BuildId>,
     pub symbol_order: &'a [Vec<u8>],
-    /// gold's `--section-ordering-file` lines.
     pub section_ordering: &'a [Vec<u8>],
     pub warn_symbol_ordering: bool,
     pub balanced_order: &'a bald_balanced_order_types::BalancedOrder,
@@ -502,11 +497,13 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
             let s = outsecs.get_sec(b".note.gnu.property", SHF_ALLOC, note_type);
             let osec = &mut outsecs.secs[s.index()];
             osec.sh_type = note_type;
-            // namesz/descsz/type + "GNU\0" + each 4-byte property padded to the
-            // class's word: 16 bytes in ELF64, 12 in ELF32.
-            let (align, stride) = if opts.elf32 { (4, 12) } else { (8, 16) };
+            let align = if opts.elf32 { 4 } else { 8 };
             osec.set_metadata_alignment(align);
-            osec.size = 16 + gnu_properties.len() as u64 * stride;
+            let size = gnu_properties
+                .iter()
+                .map(|p| p.encoded_size(opts.elf32))
+                .sum::<u64>();
+            osec.size = 16 + size;
             Some(MetadataSection::new(s, gnu_properties))
         };
     let sframe = bald_layout_bin_sframe::merge(
@@ -610,7 +607,9 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
             &mut outsecs.secs,
         )?;
     }
-    // Merge script inputs in place, then provisionally replay at offset zero.
+    if !relocatable {
+        ordering::section_order::apply(files, opts.section_ordering, &mut script_plans);
+    }
     let pending = script_merge::plan(
         storage,
         files,
@@ -692,6 +691,7 @@ mod tests {
             (b".bss.foo", b".bss"),
             (b".init_array.101", b".init_array"),
             (b".fini_array.101", b".fini_array"),
+            (b".preinit_array.01000", b".preinit_array"),
             (b".gcc_except_table.foo", b".gcc_except_table"),
             (b".ldata.foo", b".ldata"),
             (b".lrodata.foo", b".lrodata"),

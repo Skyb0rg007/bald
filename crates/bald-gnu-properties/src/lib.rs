@@ -1,5 +1,6 @@
 //! `.note.gnu.property` merging and the CET and AArch64 branch-protection
 //! requests that adjust it.
+mod metadata;
 
 use anyhow::{Result, bail};
 use rayon::prelude::*;
@@ -15,7 +16,6 @@ use bald_elf_types::{
     GNU_PROPERTY_X86_FEATURE_1_AND, GNU_PROPERTY_X86_FEATURE_1_IBT,
     GNU_PROPERTY_X86_FEATURE_1_LAM_U48, GNU_PROPERTY_X86_FEATURE_1_LAM_U57,
     GNU_PROPERTY_X86_FEATURE_1_SHSTK, GNU_PROPERTY_X86_ISA_1_NEEDED, GNU_PROPERTY_X86_ISA_1_USED,
-    parse_gnu_properties,
 };
 use bald_input_types::{FileRef, InputSectionId};
 use bald_layout_bin_attrs::{is_and_property, is_or_and_property, is_or_property};
@@ -77,19 +77,21 @@ pub fn merge(
     };
     let parsed = property_inputs
         .par_iter()
-        .map(|&section| -> Result<Vec<(u32, u32)>> {
-            let file = &files[section.file().index()];
-            let data = file.section_bytes(section.section().index())?;
-            // As GNU ld does, warn and ignore the file's properties.
-            Ok(
-                parse_gnu_properties(data, file.big_endian, file.elf32, four_byte).unwrap_or_else(
-                    |corrupt| {
-                        diagnostics.warn(format_args!("{}: {corrupt}", file.name));
-                        Vec::new()
-                    },
-                ),
-            )
-        })
+        .map(
+            |&section| -> Result<(Vec<(u32, u32)>, metadata::Metadata)> {
+                let file = &files[section.file().index()];
+                let data = file.section_bytes(section.section().index())?;
+                // As GNU ld does, warn and ignore the file's properties.
+                Ok(
+                    metadata::read(data, file.big_endian, file.elf32, four_byte).unwrap_or_else(
+                        |corrupt| {
+                            diagnostics.warn(format_args!("{}: {corrupt}", file.name));
+                            Default::default()
+                        },
+                    ),
+                )
+            },
+        )
         .collect::<Vec<_>>();
     // Each AArch64 object's GNU_PROPERTY_AARCH64_FEATURE_1_AND, `None` for
     // one with neither a property nor build attributes giving it. An object
@@ -108,12 +110,15 @@ pub fn merge(
     } else {
         Vec::new()
     };
+    let mut metadata = metadata::Metadata::default();
     for (&section, properties) in property_inputs.iter().zip(parsed) {
         debug_assert!(section.file().get() < u32::MAX);
         // SAFETY: finish_link_expanded bounds the finalized file count to
         // u32::MAX, so every zero-based FileId is at most u32::MAX - 1.
         let fi = unsafe { std::num::NonZeroU32::new_unchecked(section.file().get() + 1) };
-        for (kind, value) in properties? {
+        let (properties, input_metadata) = properties?;
+        metadata.merge(input_metadata);
+        for (kind, value) in properties {
             if x86 {
                 report_isa_level(
                     cet.isa_level_report,
@@ -209,6 +214,13 @@ pub fn merge(
         .filter(|&(kind, value)| value != 0 || is_or_and_property(kind))
         .map(|(kind, value)| GnuProperty::new(kind, value))
         .collect();
+    metadata.append(
+        &mut props,
+        files
+            .iter()
+            .find(|file| has_code(file))
+            .is_some_and(|file| file.elf32),
+    );
     props.sort_unstable(); // the gABI requires ascending pr_type order
     Ok(props)
 }

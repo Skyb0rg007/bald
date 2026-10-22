@@ -772,6 +772,7 @@ mod tests {
         let commons = [(
             common,
             CommonDefinition {
+                object: 0,
                 size: 8,
                 align: 3,
                 private: false,

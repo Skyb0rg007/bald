@@ -368,7 +368,12 @@ fn add_common(
         return Ok((None, Vec::new()));
     }
     let mut ids: Vec<NameId> = commons.keys().copied().collect();
-    ids.sort_by(|&left, &right| names[left].cmp(&names[right]));
+    ids.sort_by(|&left, &right| {
+        commons[&left]
+            .object
+            .cmp(&commons[&right].object)
+            .then_with(|| names[left].cmp(&names[right]))
+    });
     let mut size = 0u64;
     let mut max_align = 3u32;
     let mut layout = Vec::with_capacity(ids.len());
@@ -377,6 +382,7 @@ fn add_common(
             size: symbol_size,
             align: align_pow2,
             private,
+            ..
         } = commons[&name];
         max_align = max_align.max(align_pow2);
         let alignment = 1u64

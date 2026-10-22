@@ -751,7 +751,7 @@ impl Parser<'_> {
                         self.pos += 2; // word + colon
                         continue;
                     }
-                    if w == "extern" {
+                    if w == "extern" && self.toks.get(self.pos + 1) != Some(&Tok::Semi) {
                         self.extern_block(&mut node, current_global)?;
                         continue;
                     }

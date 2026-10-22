@@ -944,57 +944,13 @@ pub fn parse_gnu_properties(
     elf32: bool,
     four_byte: impl Fn(u32) -> bool,
 ) -> Result<Vec<(u32, u32)>, String> {
-    let u32le = |off: usize| {
-        let word = u32::from_le_bytes(data.get(off..off.checked_add(4)?)?.try_into().ok()?);
-        Some(if big { word.swap_bytes() } else { word })
-    };
-    let mut props = Vec::new();
-    // A section may hold several notes (glibc's abi-note.o has one for the
-    // ISA level and one for the CET features); GNU ld reads them all.
-    let mut note = 0usize;
-    while let (Some(namesz), Some(descsz), Some(ntype)) =
-        (u32le(note), u32le(note + 4), u32le(note + 8))
-    {
-        // The name is padded to 4 bytes: another owner's note may name
-        // itself at any length, and its descriptor follows the padding.
-        let desc = (note + 12).saturating_add((namesz as usize).next_multiple_of(4));
-        let next = desc.saturating_add((descsz as usize).next_multiple_of(4));
-        if namesz != 4
-            || ntype != NT_GNU_PROPERTY_TYPE_0
-            || data.get(note + 12..desc) != Some(b"GNU\0")
-        {
-            note = next;
-            continue;
-        }
-        let corrupt_size = || format!("corrupt GNU_PROPERTY_TYPE ({ntype}) size: {descsz:#x}");
-        let desc_end = desc
-            .checked_add(descsz as usize)
-            .filter(|&end| end <= data.len())
-            .ok_or_else(corrupt_size)?;
-        let mut pos = desc;
-        while pos < desc_end {
-            let (Some(pr_type), Some(pr_datasz)) = (u32le(pos), u32le(pos + 4)) else {
-                return Err(corrupt_size());
-            };
-            let payload = desc_end - (pos + 8).min(desc_end);
-            if pos + 8 > desc_end
-                || pr_datasz as usize > payload
-                || (pr_datasz != 4 && four_byte(pr_type))
-            {
-                return Err(format!(
-                    "corrupt GNU_PROPERTY_TYPE ({ntype}) type ({pr_type:#x}) datasz: {pr_datasz:#x}"
-                ));
-            }
-            if pr_datasz == 4
-                && let Some(v) = u32le(pos + 8)
-            {
-                props.push((pr_type, v));
-            }
-            // Payload padded to the class's word.
-            let align = if elf32 { 4 } else { 8 };
-            pos += 8 + (pr_datasz as usize).next_multiple_of(align);
-        }
-        note = next;
-    }
-    Ok(props)
+    Ok(
+        bald_elf_property_read::read(data, big, elf32, |kind, size| !four_byte(kind) || size == 4)?
+            .into_iter()
+            .filter_map(|(kind, bytes)| {
+                let value = u32::from_le_bytes(bytes.try_into().ok()?);
+                Some((kind, if big { value.swap_bytes() } else { value }))
+            })
+            .collect(),
+    )
 }

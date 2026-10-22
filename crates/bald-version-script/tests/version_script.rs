@@ -275,11 +275,12 @@ fn dynamic_lists_reject_version_nodes_dependencies_and_visibility_scopes() {
         assert!(DynamicList::parse_file(text).is_err(), "{text}");
         assert!(DynamicList::default().add_file(text).is_err(), "{text}");
     }
-    let text = "{ foo; }; { extern \"C++\" { \"bar()\"; }; baz*; };";
+    let text = "{ foo; }; { extern \"C++\" { \"bar()\"; }; baz*; extern; };";
     assert!(DynamicList::parse_file(text).is_ok());
     let mut list = DynamicList::default();
     list.add_file(text).unwrap();
     assert!(list.matches(b"foo", false));
     assert!(list.matches(b"baz1", false));
     assert!(list.matches(b"_Z3barv", false));
+    assert!(list.matches(b"extern", false));
 }

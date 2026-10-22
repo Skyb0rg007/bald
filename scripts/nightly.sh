@@ -20,6 +20,12 @@
 #              stops passing
 #   gnu-ld-cross  the same for the AArch64, RISC-V, LoongArch and POWER
 #              cross targets, gated on bald-passes-TRIPLE.txt beside it
+#   gold       GNU gold's separate native end-to-end suite; regression gate
+#              in scripts/results/gold-testsuite/bald-passes.txt
+#   ld64       opt-in on macOS: Apple's suite against the public SDK;
+#              survey mode until BALD_LD64_EXPECT names an observed pass gate
+#   ld64-cross  SDK-free Apple fixtures on arm64/x86-64, using LLD and Unicorn;
+#              gate in scripts/results/ld64-cross/bald-passes.txt
 #   mold       mold's test suite with bald as ld and as ld.lld, GNU ld and
 #              LLD as the references, on x86-64 and under QEMU on AArch64,
 #              RISC-V, LoongArch and POWER; fails when a test in
@@ -53,7 +59,7 @@ else
   echo "warning: $prefix/env.sh missing; run scripts/provision-test-env.sh" >&2
 fi
 stages=("$@")
-[ ${#stages[@]} -eq 0 ] && stages=(build suite llvm22 verify relink gnu-ld gnu-ld-cross mold wild fuzz)
+[ ${#stages[@]} -eq 0 ] && stages=(build suite llvm22 verify relink gnu-ld gnu-ld-cross gold ld64-cross mold wild fuzz)
 
 # Cases whose inputs need clang 22 (LoongArch PCADD and s390x GOTENT
 # relocations, CFGuard feature symbols); clang 22 in turn lacks the clang 18
@@ -153,6 +159,27 @@ EOF
 stage_gnu-ld() {
   python3 scripts/difftest-gnu-ld-testsuite.py "${BALD_GNU_LD_WORK:-$out/gnu-ld}" \
     --bald target/ci-test/bald --expect scripts/results/gnu-ld-testsuite/bald-passes.txt
+}
+
+stage_gold() {
+  uv run --managed-python --script scripts/difftest-gold-testsuite.py "${BALD_GOLD_WORK:-$out/gold}" \
+    --bald target/ci-test/bald --expect scripts/results/gold-testsuite/bald-passes.txt \
+    --semantic-expect scripts/results/gold-testsuite/semantic-passes.txt
+}
+
+stage_ld64() {
+  local arguments=(--report-only)
+  if [ -n "${BALD_LD64_EXPECT:-}" ]; then
+    arguments=(--expect "$BALD_LD64_EXPECT")
+  fi
+  uv run --managed-python --script scripts/difftest-ld64-testsuite.py "${BALD_LD64_WORK:-$out/ld64}" \
+    --mode native --bald target/release/bald "${arguments[@]}"
+}
+
+stage_ld64-cross() {
+  uv run --managed-python --script scripts/difftest-ld64-testsuite.py "${BALD_LD64_CROSS_WORK:-$out/ld64-cross}" \
+    --mode cross --bald target/ci-test/bald --expect scripts/results/ld64-cross/bald-passes.txt \
+    --assertions-expect scripts/results/ld64-cross/bald-assertions.txt
 }
 
 cross_targets=(aarch64-linux-gnu riscv64-linux-gnu loongarch64-linux-gnu powerpc64le-linux-gnu)

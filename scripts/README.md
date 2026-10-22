@@ -40,6 +40,9 @@ paths, and the filename prefixes are the catalog (see [Families](#families)).
 | Measure section-ordering effects | `uv run --script scripts/bench-section-ordering.py --help` | Compare SQLite/Lua startup, runtime, compressed size and full-link time; [recorded results](results/section-ordering-2026-09-19/README.md). |
 | Check real linked programs | `scripts/corpus-check.sh` | Self-host, sqlite, ICF, and loader/runtime checks when their corpora are available. |
 | Full differential fuzzing | `scripts/difftest.py` | Randomized ELF comparison with the reference linker. |
+| Run GNU gold's own suite | `uv run --managed-python --script scripts/difftest-gold-testsuite.py WORK --expect scripts/results/gold-testsuite/bald-passes.txt --semantic-expect scripts/results/gold-testsuite/semantic-passes.txt` | Builds pinned binutils 2.44 and runs gold's separate end-to-end tests with gold and Bald, followed by 36 semantic companions. Internal gold unit tests are excluded. Needs GCC/G++, make, bison, flex, texinfo, zlib development files, llvm-dwarfdump and GDB (`GDB=PATH` overrides it). Runs in `nightly.sh` and Linux deep validation. |
+| Run Apple's ld64 suite natively | `uv run --managed-python --script scripts/difftest-ld64-testsuite.py WORK --mode native --report-only` | On macOS, runs pinned ld64-951.9 Makefiles with Apple's linker and Bald using the public SDK. Defaults to the host architecture; `--arch arm64,x86_64` tries both. `--tools-dir DIR` supplies optional Apple helpers such as machocheck and ObjectDump; cases missing these stay visible as reference failures. Runs as a survey in macOS deep validation until a native pass gate is established. |
+| Run Apple fixtures on Linux | `uv run --managed-python --script scripts/difftest-ld64-testsuite.py WORK --mode cross --expect scripts/results/ld64-cross/bald-passes.txt --assertions-expect scripts/results/ld64-cross/bald-assertions.txt` | Cross-compiles 19 upstream source-fixture families for arm64 and x86-64. Adapted assertions cover archives, symbols, stripping, layout and strings; Unicorn executes self-contained code. Reference: pinned LLD, not Apple ld. Original Makefiles and macOS runtime behavior remain native coverage. Runs in nightly and Linux deep validation; [observed coverage](results/ld64-cross/README.md). |
 | Run LLD's own test suite against Bald | `uv run --script scripts/difftest-lld-lit.py run --suite llvm-project/lld/test --work DIR`, then `report --work DIR` | Runs LLD 23's lit tests (ELF, wasm, COFF, MachO) with the reference LLD. At every linker invocation, `lld_lit_shim.py` also runs Bald on the same inputs. The report sorts invocations into crashes, links Bald rejects or accepts against LLD, warning parity and address-independent output differences (`elf_facts.py`), and ranks first the consistency rules Bald's output breaks and LLD's keeps. Needs `llvm-23-tools` from apt.llvm.org; the script's docstring shows the checkout. `run --mode strict` lets the tests' own CHECK lines judge Bald instead. |
 | Check every output a test suite links | `BALD_INTERNAL_VERIFY_OUTPUT=$PWD/scripts/verify-output.py cargo test -p bald` (or `verify-output.py FILE...`) | Makes each Bald link run in a child process, then checks its output against reference-free ELF consistency rules (`elf_verify.py`): segment and section mapping, symbol ranges, dynamic tags and relocation targets, hash-table lookups, version indices, `.eh_frame_hdr`, `-r` and `--emit-relocs` relocation offsets. A broken rule fails the link. `BALD_VERIFY_LOG=FILE` records every checked output; `BALD_VERIFY_SKIP=rule,...` ignores rules. |
 | Fuzz Mach-O and COFF links end to end | `scripts/fuzz-link-inputs.py BALD OUT --seconds 600` | Mutates clang-built Mach-O (arm64, x86-64) and COFF/CodeView (x64, ARM64) objects and links them; panics, signals and hangs land in `OUT/findings/` with a replay script. Use a build with `-C overflow-checks=on -C debug-assertions=on` to catch silent wraparound. |
@@ -51,6 +54,35 @@ paths, and the filename prefixes are the catalog (see [Families](#families)).
 | Inventory incremental fallback coverage | `uv run --managed-python --script scripts/test-incremental-fallbacks.py target/ci-test/bald --work /tmp/bald-fallbacks --rounds 2` | Deterministic edit/revert/repeat loops across ELF, Mach-O, PE and Wasm, with unchanged controls and scratch byte/behavior checks. Records final outcomes and diagnostics without benchmarking. Use `--policy-boundaries` in a separate run to isolate intentional object-count/byte/share cutoffs. See the [initial findings](results/incremental-fallbacks-2026-10-16/report.txt) and [capability fixes](results/incremental-fallbacks-2026-10-16/fixes/report.txt). |
 | Run a linked PE program without Windows | `uvx uv@0.12.8 run --managed-python --script scripts/pe-emulate.py IMAGE [--relocate] [--json]` | Loads an x64, ARM64 or i386 image into unicorn (relocated with `--relocate`), binds its imports to a stand-in kernel32/msvcrt (exit, stdio, heap, TLS slots, string routines), runs its TLS callbacks around the entry point, and reports the exit code, output and any fault (an unresolved call faults at its target). `--structure` prints imports, exports, TLS callbacks and sections. CRT-free programs run their own `.CRT$XC*` constructors. |
 | Fuzz PE `/incremental` patches by behaviour | `uvx uv@0.12.8 run --managed-python --script scripts/fuzz-pe-relink-behavior.py --arch x64\|arm64\|i386 [--seed N] [--seeds N] [--steps N]` | Random multi-TU C/C++ programs and random edits (constants, calls, globals, header inlines, selectany and `#define`s, strings, TLS and its callbacks, static constructors, imports, weak definitions, function tables, functions, the only provider of a COMDAT); after each, the `/incremental` relink and a scratch link run under `pe-emulate.py` (the patched image also relocated) and must print, exit and import alike. Findings land in `WORK/findings/` with a `REPRO.txt`. Uses `target/release/bald` unless `--bald` says otherwise. |
+
+The gold and ld64 runners retain full logs and linker invocation traces, and
+record the upstream commit and linker binary hashes in `WORK/results.json`.
+They rerun the reference on each invocation. Reference failures remain visible
+but do not count as Bald findings. Without `--expect`, compatibility findings
+fail the run; `--report-only` permits a survey while still failing on setup
+errors or zero reference passes.
+
+Establish or refresh a gate with `--expect FILE --update`, then use
+`--expect FILE` to fail on lost passes, including loss of reference coverage.
+Use the same test selection and architectures when recording and checking it.
+Gold also keeps separate results in `WORK/semantic-results.json` and artifacts
+under `WORK/semantic/`. Its companions check Linux x86-64 execution, ELF load
+mapping, script expressions, DWARF targets, ICF and explicit symbol policies.
+They use original object inputs and isolated outputs, recording any copied
+script adjustments or replacement drivers. The semantic gate preserves Bald
+passes even when gold fails a companion; it never changes original verdicts.
+Replay an existing fixture build with `scripts/difftest-gold-semantics.py WORK
+--source SOURCE --bald BALD --expect scripts/results/gold-testsuite/semantic-passes.txt`.
+See the [layout audit and feature recommendations](results/gold-testsuite/semantic-audit/README.md).
+The ld64 command selects cross mode automatically on Linux and native mode
+on macOS. Cross mode uses separate fixture recipes and a separate gate; it
+does not claim the original Apple Makefiles passed. It records original input
+hashes, portability edits, per-case assertions, skipped fixtures and emulated
+return values. It supplies a minimal libSystem text stub for link metadata,
+with no implementation of libc, dyld, constructors, threads or system calls.
+Import-dependent execution is rejected. Native acceptance must still run on
+macOS; no native pass baseline is assumed from Linux checks. After establishing one, use
+`BALD_LD64_EXPECT=FILE scripts/nightly.sh OUT ld64` on that Mac.
 
 ## Publishing a crate
 

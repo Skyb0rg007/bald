@@ -19,7 +19,9 @@ impl<'link> Survivors<'link> {
     ) -> Option<(u32, u64)> {
         let object = files[fi];
         let section = &object.sections[target.index()];
-        if section.sh_flags & SHF_GROUP != 0 {
+        if section.sh_flags & SHF_GROUP != 0
+            || object.section_name(section).starts_with(b".gnu.linkonce.")
+        {
             let twins = self.twins.get_or_insert_with(|| {
                 crate::twins(
                     files,

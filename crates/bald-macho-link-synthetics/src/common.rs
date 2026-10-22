@@ -11,6 +11,8 @@ pub struct Definition {
     pub align: u32,
     /// A merged common is private only when every copy is private.
     pub private: bool,
+    /// First declaring object, for ld64's per-object common allocation order.
+    pub object: usize,
 }
 
 pub struct Symbol {

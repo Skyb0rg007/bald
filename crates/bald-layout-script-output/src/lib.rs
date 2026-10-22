@@ -6,7 +6,7 @@ use anyhow::{Context, Result};
 use rustc_hash::FxHashMap;
 
 use bald_elf_abi::Phdr;
-use bald_elf_types::{PF_R, PT_LOAD, PT_PHDR, PT_TLS, SHF_ALLOC, SHF_TLS, SHT_NOBITS};
+use bald_elf_types::{PF_R, PT_INTERP, PT_LOAD, PT_PHDR, PT_TLS, SHF_ALLOC, SHF_TLS, SHT_NOBITS};
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_placement::ehdr_size;
 use bald_layout_script_state::{
@@ -104,6 +104,17 @@ pub fn phdr_members(
             continue;
         }
         for &d in &current {
+            // Orphan loader tables between .interp and the next explicit
+            // section must not enlarge the interpreter pathname. With enough
+            // exports this exceeds the kernel's pathname limit and an otherwise
+            // runnable image fails execve. Explicit :interp assignments remain
+            // the script's responsibility.
+            if sc.phdrs()[d].p_type == PT_INTERP
+                && own.is_none()
+                && output.name.as_ref() != b".interp"
+            {
+                continue;
+            }
             members[d].push(si);
         }
     }

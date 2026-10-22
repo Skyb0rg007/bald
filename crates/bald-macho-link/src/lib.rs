@@ -145,6 +145,21 @@ pub fn link<'link>(
         dylib_uses,
         phase,
     )?;
+    let kept_aliases: Vec<_> = opts
+        .aliases
+        .iter()
+        .filter(|(_, alias)| {
+            live.as_ref().is_none_or(|live| {
+                names
+                    .find(alias.as_bytes())
+                    .is_none_or(|name| live.name_is_referenced(name.index()))
+            })
+        })
+        .cloned()
+        .collect();
+    let mut stripped_opts = opts.clone();
+    stripped_opts.aliases = &kept_aliases;
+    let opts = &stripped_opts;
     // As ld64, which names the first in its own order.
     if opts.no_weak_imports
         && let Some(name) = (weak_imports.iter())
