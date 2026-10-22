@@ -141,7 +141,8 @@ fn trad_general_dynamic_runs_kept_and_relaxed() {
 /// layout.
 fn code(t: &Cross, exe: &str, func: &str) -> Vec<String> {
     let dis = t.view("objdump", &["-d", &format!("--disassemble={func}")], exe);
-    dis.lines()
+    let mut words: Vec<String> = dis
+        .lines()
         .filter_map(|line| {
             let mut fields = line.split('\t').skip(1);
             let word = fields.next()?.trim();
@@ -156,7 +157,13 @@ fn code(t: &Cross, exe: &str, func: &str) -> Vec<String> {
                 format!("{word} {insn}")
             })
         })
-        .collect()
+        .collect();
+    // What follows the final `ret` is the section's fill, not the
+    // function: GNU ld 2.42 writes no-ops there, 2.44 (and bald) zeros.
+    if let Some(end) = words.iter().rposition(|insn| insn.ends_with(" ret")) {
+        words.truncate(end + 1);
+    }
+    words
 }
 
 #[test]
