@@ -25,7 +25,6 @@ fn branch_range_and_alignment_checks_precede_writes() {
                     shared: false,
                     got_slot: None,
                     got_addr: 0,
-                    prel_unsigned: false,
                 };
                 let mut bytes = [0xa5; 6];
                 bytes[1..5].copy_from_slice(&opcode.to_le_bytes());

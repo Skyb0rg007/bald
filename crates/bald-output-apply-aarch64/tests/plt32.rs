@@ -2,8 +2,8 @@ use bald_elf_types::R_AARCH64_PLT32;
 use bald_output_apply_aarch64::{ApplyInput, apply};
 
 #[test]
-fn plt32_is_signed_even_when_lld_prel_fields_accept_unsigned_values() {
-    for unsigned in [false, true] {
+fn plt32_is_signed() {
+    {
         for displacement in [
             i32::MIN as i64 - 1,
             i32::MIN as i64,
@@ -22,7 +22,6 @@ fn plt32_is_signed_even_when_lld_prel_fields_accept_unsigned_values() {
                 shared: false,
                 got_slot: None,
                 got_addr: 0,
-                prel_unsigned: unsigned,
             };
             let mut le = [0u8; 4];
             let mut be = [0u8; 4];

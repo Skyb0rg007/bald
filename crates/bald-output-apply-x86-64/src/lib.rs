@@ -1,6 +1,5 @@
 //! x86-64 relocation encodings and TLS/GOT relaxations.
 
-use bald_got_types::GotEntry;
 mod basic;
 mod got;
 mod tls;

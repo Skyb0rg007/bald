@@ -225,7 +225,6 @@ pub fn apply_site<const BE: bool>(
             shared: layout.shared,
             got_slot,
             got_addr: layout.got_addr,
-            prel_unsigned: layout.lld,
         },
         err,
     )
@@ -264,7 +263,6 @@ fn general_dynamic(
         shared: layout.shared,
         got_slot,
         got_addr: layout.got_addr,
-        prel_unsigned: layout.lld,
     };
     aarch64::tlsgd::apply(dst, input, err)
 }
@@ -293,7 +291,6 @@ fn local_dynamic(dst: &mut [u8], site: &Site<'_, '_>, err: &dyn Fn(&str) -> Erro
         shared: layout.shared,
         got_slot,
         got_addr: layout.got_addr,
-        prel_unsigned: layout.lld,
     };
     aarch64::tlsld::apply(dst, input, err)
 }
@@ -351,7 +348,6 @@ fn rare_form(
         shared: layout.shared,
         got_slot,
         got_addr: layout.got_addr,
-        prel_unsigned: layout.lld,
     };
     rare::apply(dst, input, err).map(|()| false)
 }

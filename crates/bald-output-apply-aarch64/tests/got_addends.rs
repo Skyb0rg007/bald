@@ -18,7 +18,6 @@ fn input(rtype: u32, addend: i64) -> ApplyInput {
         shared: true,
         got_slot: Some(0x1ff8),
         got_addr: 0x1000,
-        prel_unsigned: false,
     }
 }
 

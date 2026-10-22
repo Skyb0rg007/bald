@@ -679,7 +679,9 @@ fn generic_relative_words_refuse_loader_bound_weak_symbols_in_pie() {
 }
 
 #[test]
-fn aarch64_prel_unsigned_positive_values_follow_the_selected_driver() {
+/// PREL16/PREL32 are signed in both drivers, as GNU ld and LLD 23 check them
+/// (LLD 18 also took values up to the unsigned maximum).
+fn aarch64_prel_unsigned_positive_values_are_refused_by_both_drivers() {
     if !clang_ready() {
         return;
     }
@@ -699,7 +701,7 @@ fn aarch64_prel_unsigned_positive_values_follow_the_selected_driver() {
         );
         let script = t.path("prel.ld");
         std::fs::write(&script, "SECTIONS { .data 0x1000 : { *(.data) } }").unwrap();
-        for (linker, unsigned) in [(bald_executable(), false), (lld.clone(), true)] {
+        for linker in [bald_executable(), lld.clone()] {
             let image = t.path("prel");
             let out = Command::new(linker)
                 .env("BALD_CACHE", "off")
@@ -710,11 +712,7 @@ fn aarch64_prel_unsigned_positive_values_follow_the_selected_driver() {
                 .arg(&image)
                 .output()
                 .unwrap();
-            assert_eq!(out.status.success(), unsigned, "{rtype}: {out:?}");
-            if unsigned {
-                let bytes = read_at_va(&image, 0x1000, width);
-                assert_eq!(bytes, (value - 0x1000).to_le_bytes()[..width]);
-            }
+            assert!(!out.status.success(), "{rtype}: {out:?}");
         }
     }
 }

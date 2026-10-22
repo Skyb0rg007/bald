@@ -161,7 +161,6 @@ pub struct ApplyInput {
     pub shared: bool,
     pub got_slot: Option<u64>,
     pub got_addr: u64,
-    pub prel_unsigned: bool,
 }
 
 // Keep per-site argument setup and field checks fused into the writing loop.
@@ -181,7 +180,6 @@ pub fn apply<const BE: bool>(
         shared,
         got_slot,
         got_addr,
-        prel_unsigned,
     } = input;
     let width = match rtype {
         R_AARCH64_NONE => return Ok(()),
@@ -243,26 +241,14 @@ pub fn apply<const BE: bool>(
         }
         R_AARCH64_PREL32 | R_AARCH64_PLT32 => {
             let v = sa.wrapping_sub(p);
-            if v < i32::MIN as i64
-                || v > if prel_unsigned && rtype != R_AARCH64_PLT32 {
-                    u32::MAX as i64
-                } else {
-                    i32::MAX as i64
-                }
-            {
+            if i32::try_from(v).is_err() {
                 return Err(err("out of range for PREL32"));
             }
             put32::<BE>(&mut dst[off..], v as u32);
         }
         R_AARCH64_PREL16 => {
             let v = sa.wrapping_sub(p);
-            if v < i16::MIN as i64
-                || v > if prel_unsigned {
-                    u16::MAX as i64
-                } else {
-                    i16::MAX as i64
-                }
-            {
+            if i16::try_from(v).is_err() {
                 return Err(err("out of range for PREL16"));
             }
             put16::<BE>(&mut dst[off..], v as u16);

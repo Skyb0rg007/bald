@@ -588,16 +588,6 @@ reason = "bald's -r output carries a relocation the GNU ld that final-links it d
 ref = "README.md (the -r output is final-linked by GNU ld)"
 
 [[rule]]
-id = "VER-lld-prel-unsigned"
-class = "version"
-arch = "aarch64"
-type = ["PREL32", "PREL16"]
-personality = "lld"
-lld = "ref"
-reason = "ld.lld mode accepts PREL32/PREL16 up to 2^32-1 / 2^16-1 (prel_unsigned), as LLD 18 does; LLD 23 checks the signed range"
-ref = "crates/bald-output-apply-aarch64/src/lib.rs:244-268; bald/tests/elf_cross_relocation_contracts.rs:682"
-
-[[rule]]
 id = "REF-gnu-aarch64-abs-range"
 class = "reference-bug"
 arch = "aarch64"

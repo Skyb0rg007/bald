@@ -18,7 +18,6 @@ fn input(offset: usize, rtype: u32, symbol: i64, slot: Option<u64>) -> ApplyInpu
         shared: slot.is_some(),
         got_slot: slot,
         got_addr: 0x2_0000,
-        prel_unsigned: false,
     }
 }
 

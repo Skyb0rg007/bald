@@ -483,7 +483,7 @@ fn loongarch_align_with_a_maximum_skip() {
         // `li.w $a0, 5` is `ori $a0, $zero, 5`.
         let li = if nops == 1 { 4 } else { 16 };
         assert_eq!(t.word(&exe, "_start", li), 0x0380_1404, "{nops} nops");
-        assert_eq!((start + li) % 16 == 0, nops == 2, "{nops} nops");
+        assert_eq!((start + li).is_multiple_of(16), nops == 2, "{nops} nops");
         let sections = readelf_stdout(&["-SW"], &exe);
         let text = sections.lines().find(|l| l.contains(" .text ")).unwrap();
         assert!(text.contains(&format!(" {text_size:06x} ")), "{text}");

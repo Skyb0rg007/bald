@@ -21,7 +21,6 @@ fn run(rtype: u32, word: u32, place: i64, slot: Option<u64>, shared: bool, got: 
         shared,
         got_slot: slot,
         got_addr: got,
-        prel_unsigned: false,
     };
     apply(&mut bytes, input, &|s| anyhow::anyhow!("{s}")).unwrap();
     u32::from_le_bytes(bytes)
@@ -129,7 +128,6 @@ fn gotoff_forms_match_gnu_ld_and_check_their_ranges() {
         shared: false,
         got_slot: Some(got + (1 << 15)),
         got_addr: got,
-        prel_unsigned: false,
     };
     assert!(apply(&mut bytes, far, &|s| anyhow::anyhow!("{s}")).is_err());
     // A field past the section's end is refused, not written.
@@ -149,7 +147,6 @@ fn initial_exec_tlsdesc_refuses_an_addend() {
         shared: false,
         got_slot: Some(0x1000),
         got_addr: 0,
-        prel_unsigned: false,
     };
     assert!(apply(&mut bytes, input, &|s| anyhow::anyhow!("{s}")).is_err());
 }
