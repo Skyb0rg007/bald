@@ -416,9 +416,9 @@ pub fn build_dynamic_shape(
         opts.output.arch,
         opts.output.retpoline_plt,
     );
-    // SPARC code reaches its GOT with a `sethi`/`add` of the distance from the PC, which `sethi` zero-extends: the GOT must lie above the code,
-    // with the writable data, even in a static image. So it does wherever `--section-start` places a section, as in GNU ld's layout: a
-    // read-only GOT ahead of a moved `.text` would stay at the image base, out of the code's reach.
+    // SPARC's zero-extended PC-relative GOT loads need the table above code.
+    // Moved sections and GNU replacing scripts also put static GOTs with
+    // writable orphans, preserving reach and the script's storage class.
     let writable = dyn_info.is_some()
         || opts.output.arch == bald_elf_types::Arch::Sparc64
         || opts.output.placed_sections

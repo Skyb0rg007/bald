@@ -155,24 +155,28 @@ class ThirdOpenY(previous.FifthTen):
                            'ld 3, value@got(2)\nld 4, value+8@got(2)\n'
                            'ld 5, value-8@got(2)\nld 6, value+8@got(2)\nblr\n'
                            '.data\n.globl value\nvalue: .quad 7,8\n', target)
-            self.run_tool([self.root / 'bald', '-o', 'out', obj])
-            got = self.dump('.got')
-            values = struct.unpack(endian + 'Q' * (len(got) // 8), got)
-            value = self.symbols()['value']
-            self.assertEqual(values[1:], (value, value + 8, value - 8))
-            code = self.dump('.text')
-            immediates = [struct.unpack_from(endian + 'I', code, n)[0] & 0xffff for n in [0, 4, 8, 12]]
-            self.assertEqual(immediates[1], immediates[3])
-            self.assertEqual((immediates[1] - immediates[0]) & 0xffff, 8)
-            self.assertEqual((immediates[2] - immediates[0]) & 0xffff, 16)
+            reference = shutil.which(target.replace('-linux-gnu', '-linux-gnu-ld'))
+            for linker in ([reference] if reference else []) + [self.root / 'bald']:
+                self.run_tool([linker, '--no-relax', '--no-toc-optimize', '-o', 'out', obj])
+                got = self.dump('.got')
+                values = struct.unpack(endian + 'Q' * (len(got) // 8), got)
+                value = self.symbols()['value']
+                self.assertEqual(set(values[1:]), {value, value + 8, value - 8})
+                code = self.dump('.text')
+                immediates = [struct.unpack_from(endian + 'I', code, n)[0] & 0xffff for n in [0, 4, 8, 12]]
+                self.assertEqual(immediates[1], immediates[3])
+                self.assertEqual(len(set(immediates)), 3)
+                for displacement, addend in zip(immediates, [0, 8, -8, 8]):
+                    signed = displacement - 0x10000 if displacement & 0x8000 else displacement
+                    self.assertEqual(values[(0x8000 + signed) // 8], value + addend)
 
-            # An interposable target needs one GLOB_DAT per distinct slot,
-            # carrying each addend; repeated +8 references share a slot.
-            self.run_tool([self.root / 'bald', '-shared', '-o', 'out', obj])
-            relocations = self.read('-rW')
-            self.assertEqual(relocations.count('R_PPC64_GLOB_DAT'), 3, relocations)
-            self.assertRegex(relocations, r'value \+ 8')
-            self.assertRegex(relocations, r'value - 8')
+                # An interposable target needs one GLOB_DAT per distinct slot,
+                # carrying each addend; repeated +8 references share a slot.
+                self.run_tool([linker, '-shared', '-o', 'out', obj])
+                relocations = self.read('-rW')
+                self.assertEqual(relocations.count('R_PPC64_GLOB_DAT'), 3, relocations)
+                self.assertRegex(relocations, r'value \+ 8')
+                self.assertRegex(relocations, r'value - 8')
             imported = self.obj('imported', '.text\n.globl _start\n_start:\n'
                                 'ld 3, value+8@got(2)\nld 4, value+8@got(2)\nblr\n', target)
             self.run_tool([self.root / 'bald', '-shared', '-o', 'libvalue.so', obj])
