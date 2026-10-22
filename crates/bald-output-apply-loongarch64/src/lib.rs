@@ -312,7 +312,23 @@ pub fn apply_section<'link>(
             };
             let padded = rela.r_offset + alignment.saturating_sub(4);
             let end = dels.map_or(padded, |d| d.remap(padded));
-            if !job.addr.wrapping_add(end).is_multiple_of(alignment.max(1)) {
+            // Past a maximum skip (above the low byte) no padding is kept.
+            let start = dels.map_or(rela.r_offset, |d| d.remap(rela.r_offset));
+            let skip = job.addr.wrapping_add(start).wrapping_neg() & (alignment.max(1) - 1);
+            let max_skip = if rela.sym() != 0 {
+                rela.r_addend as u64 >> 8
+            } else {
+                0
+            };
+            if max_skip != 0 && skip > max_skip {
+                if end != start {
+                    bail!(
+                        "{}: R_LARCH_ALIGN at {:#x} keeps padding past its maximum",
+                        obj.name,
+                        { rela.r_offset }
+                    );
+                }
+            } else if !job.addr.wrapping_add(end).is_multiple_of(alignment.max(1)) {
                 bail!(
                     "{}: R_LARCH_ALIGN at {:#x} does not align after relaxation: its \
                      section is less aligned than the padding asks",

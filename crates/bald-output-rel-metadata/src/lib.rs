@@ -361,6 +361,21 @@ pub fn referenced_locals(
     Ok(bits)
 }
 
+/// Whether `symbol` is clear in a [`referenced_locals`] set (or there is none).
+pub fn unreferenced(bits: Option<&[u64]>, symbol: usize) -> bool {
+    bits.and_then(|bits| bits.get(symbol / 64))
+        .is_none_or(|word| word & (1u64 << (symbol % 64)) == 0)
+}
+
+/// A `.L` temporary the assembler kept in a merge-string section.
+pub fn merge_temporary(object: &bald_input_types::ObjectFile<'_>, symbol: usize) -> bool {
+    const MERGE_STRINGS: u64 = bald_elf_types::SHF_MERGE | bald_elf_types::SHF_STRINGS;
+    object.sym_name(&object.symbols[symbol]).starts_with(b".L")
+        && object.sym_real_section(symbol).is_some_and(|section| {
+            object.sections[section.index()].sh_flags & MERGE_STRINGS == MERGE_STRINGS
+        })
+}
+
 /// A real ELF section index or a literal SHN_* reserved value.
 #[derive(Clone, Copy)]
 pub enum SymbolSection {

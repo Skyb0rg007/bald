@@ -232,11 +232,9 @@ pub fn plan<'link>(
     let mut local_map: Vec<Vec<u32>> = Vec::with_capacity(files.len());
     let mut name_counts: FxHashMap<&[u8], u32> = FxHashMap::default();
     for (fi, obj) in files.iter().enumerate() {
-        let referenced = if options.discard_locals || options.discard_temps {
-            bald_output_rel_metadata::referenced_locals(obj, placements[fi])?
-        } else {
-            Vec::new()
-        };
+        let mut referenced = (options.discard_locals || options.discard_temps)
+            .then(|| bald_output_rel_metadata::referenced_locals(obj, placements[fi]))
+            .transpose()?;
         let mut map = vec![0u32; obj.first_global];
         for (i, sym) in obj.symbols.iter().take(obj.first_global).enumerate() {
             let ty = sym.sym_type();
@@ -249,15 +247,17 @@ pub fn plan<'link>(
             if ty == STT_SECTION || sym.is_undef() {
                 continue; // section refs remap via section_sym at reloc rewrite
             }
-            if options.lld
-                && obj.sym_name(sym).starts_with(b".L")
-                && obj.sym_real_section(i).is_some_and(|section| {
-                    let h = &obj.sections[section.index()];
-                    h.sh_flags & (bald_elf_types::SHF_MERGE | bald_elf_types::SHF_STRINGS)
-                        == bald_elf_types::SHF_MERGE | bald_elf_types::SHF_STRINGS
-                })
-            {
-                continue;
+            if options.lld && bald_output_rel_metadata::merge_temporary(obj, i) {
+                // LLD keeps one a live relocation names (Y18-1).
+                if referenced.is_none() {
+                    referenced = Some(bald_output_rel_metadata::referenced_locals(
+                        obj,
+                        placements[fi],
+                    )?);
+                }
+                if bald_output_rel_metadata::unreferenced(referenced.as_deref(), i) {
+                    continue;
+                }
             }
             // GCC names a group whose members define a C5/D5 constructor or
             // destructor pair with a local symbol defined in the group
@@ -271,9 +271,7 @@ pub fn plan<'link>(
             if !in_group
                 && (options.discard_locals
                     || (options.discard_temps && obj.sym_name(sym).starts_with(b".L")))
-                && referenced
-                    .get(i / 64)
-                    .is_none_or(|word| word & (1u64 << (i % 64)) == 0)
+                && bald_output_rel_metadata::unreferenced(referenced.as_deref(), i)
             {
                 continue;
             }

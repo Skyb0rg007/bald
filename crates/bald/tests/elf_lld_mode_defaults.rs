@@ -220,3 +220,54 @@ fn lld_option_defaults() {
     let stderr = success(&link(&t, true, &[&object], &quiet));
     assert!(!stderr.contains("nowhere"), "{stderr}");
 }
+
+/// ld.lld `-r` drops a `.L` temporary the assembler kept in a merge-string
+/// section unless a live relocation still names it; a named one keeps its
+/// symbol, since merging moves the string a section offset would name.
+#[test]
+fn lld_relocatable_keeps_referenced_merge_string_temporaries() {
+    let t = TestDir::new();
+    let source = ".globl _start\n_start: leaq .Lused(%rip), %rax\n ret\n\
+                  .section .rodata.str1.1,\"aMS\",@progbits,1\n\
+                  .Lunused: .asciz \"zzz\"\n.Lused: .asciz \"hello\"\n";
+    let object = clang_object(
+        &t.path("m.s"),
+        source,
+        &["-target", "x86_64-linux-gnu", "-Wa,-L"],
+    );
+    assert!(readelf_stdout(&["-sW"], &object).contains(".Lunused"));
+    success(&link(&t, true, &[&object], &["-r"]));
+    let symbols = readelf_stdout(&["-sW"], &t.path("image"));
+    assert!(!symbols.contains(".Lunused"), "{symbols}");
+    assert!(symbols.contains(".Lused"), "{symbols}");
+    let relocs = readelf_stdout(&["-rW"], &t.path("image"));
+    assert!(relocs.contains(".Lused - 4"), "{relocs}");
+    // GNU ld keeps every local of a relocatable link.
+    success(&link(&t, false, &[&object], &["-r"]));
+    let symbols = readelf_stdout(&["-sW"], &t.path("image"));
+    assert!(symbols.contains(".Lunused"), "{symbols}");
+}
+
+/// Outside a shared library a call to `__tls_get_addr` nothing defines is
+/// an error unless relaxed away, but once undefined symbols are waived
+/// ld.lld settles it to zero like any other.
+#[test]
+fn lld_waived_undefined_tls_get_addr_is_settled() {
+    let t = TestDir::new();
+    let source = ".globl _start\n_start: la.tls.gd $a0, x\n bl %plt(__tls_get_addr)\n ret\n\
+                  .section .tbss,\"awT\",@nobits\n.globl x\nx: .space 4\n";
+    let object = clang_object(
+        &t.path("g.s"),
+        source,
+        &["-target", "loongarch64-linux-gnu"],
+    );
+    assert!(!link(&t, true, &[&object], &[]).status.success());
+    for flags in [
+        &["-z", "undefs"][..],
+        &["-pie", "--unresolved-symbols=ignore-all"],
+        &["--warn-unresolved-symbols"],
+    ] {
+        let stderr = success(&link(&t, true, &[&object], flags));
+        assert!(!stderr.contains("R_LARCH_B26"), "{flags:?}: {stderr}");
+    }
+}

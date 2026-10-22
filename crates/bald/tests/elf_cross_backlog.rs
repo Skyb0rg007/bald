@@ -445,3 +445,47 @@ fn loongarch_copy_addresses_must_fit_the_allocated_word() {
     assert!(readelf_stdout(&["-Wr"], &low).contains("R_LARCH_COPY"));
     assert_eq!(u64::from(t.word(&low, "p", 0)), sym_addr(&low, "v"));
 }
+
+/// `.p2align 4,,8` under +relax: R_LARCH_ALIGN's upper addend bits bound
+/// the padding. Past the bound none is kept (as in lld and GNU ld); within
+/// it the padding aligns as usual.
+#[test]
+fn loongarch_align_with_a_maximum_skip() {
+    let Some(t) = T::new("loongarch64-linux-gnu") else {
+        return;
+    };
+    if !available("llvm-mc") {
+        return;
+    }
+    for (nops, text_size) in [(1, 0xc), (2, 0x18)] {
+        let source = t.path(&format!("align{nops}.s"));
+        let object = source.with_extension("o");
+        let body = " nop\n".repeat(nops);
+        std::fs::write(
+            &source,
+            format!(".globl _start\n_start:\n{body} .p2align 4,,8\n li.w $a0, 5\n ret\n"),
+        )
+        .unwrap();
+        output_ok(
+            Command::new("llvm-mc")
+                .args([
+                    "-triple=loongarch64",
+                    "-mattr=+relax",
+                    "-filetype=obj",
+                    "-o",
+                ])
+                .arg(&object)
+                .arg(&source),
+            "llvm-mc",
+        );
+        let exe = t.ok(&format!("align{nops}"), &["-static"], &[&object]);
+        let start = sym_addr(&exe, "_start");
+        // `li.w $a0, 5` is `ori $a0, $zero, 5`.
+        let li = if nops == 1 { 4 } else { 16 };
+        assert_eq!(t.word(&exe, "_start", li), 0x0380_1404, "{nops} nops");
+        assert_eq!((start + li) % 16 == 0, nops == 2, "{nops} nops");
+        let sections = readelf_stdout(&["-SW"], &exe);
+        let text = sections.lines().find(|l| l.contains(" .text ")).unwrap();
+        assert!(text.contains(&format!(" {text_size:06x} ")), "{text}");
+    }
+}

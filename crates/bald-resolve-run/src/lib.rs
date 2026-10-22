@@ -62,8 +62,7 @@ struct ExplicitDefinitionInputs<'a, 'link> {
 /// Script expression reads are references that take up `PROVIDE` definitions.
 #[derive(Default)]
 pub struct ScriptReads<'a> {
-    /// Read wherever the script stands: an assignment, a data command, an
-    /// address.
+    /// Read wherever the script stands: an assignment, a data command, an address.
     pub always: Vec<&'a str>,
     /// Read by a `PROVIDE(name = ...)`, which only counts once that
     /// `PROVIDE` is itself taken up.
@@ -471,11 +470,13 @@ fn classify_undefined<'link>(
                 strong_dynamic_references.push(index);
             }
         } else if (global.visibility == 0 || inputs.relocatable)
-            // i386 spells it with three underscores; s390x calls
-            // `__tls_get_offset`.
+            // i386 spells it with three underscores; s390x calls `__tls_get_offset`.
             && (matches!(global.name, b"__tls_get_addr" | b"___tls_get_addr")
                 || (global.name == b"__tls_get_offset" && arch == Some(Arch::S390x)))
             && !inputs.shared
+            // LLD settles it to zero, as any other, when undefined symbols are waived.
+            && !(inputs.symbols.ld_lld && (inputs.undef_action != UndefAction::Fail
+                || matches!(inputs.unresolved, Unresolved::IgnoreAll | Unresolved::IgnoreInObjectFiles)))
         {
             global.def = Definition::DeferredUndef;
         } else if (global.visibility == 0 || inputs.relocatable)
@@ -531,9 +532,8 @@ fn diagnose_undefined<'link>(
     if candidates.is_empty() {
         return;
     }
-    // Only candidate globals matter. Mark them, then find their live and
-    // discarded references with one parallel pass over each file's
-    // relocations.
+    // Only candidate globals matter. Mark them, then find their live and discarded
+    // references with one parallel pass over each file's relocations.
     // 2 marks a weak definition lost with a discarded COMDAT copy: only
     // references through the losing file's own definition count.
     let mut candidate = vec![0u8; globals.len()];

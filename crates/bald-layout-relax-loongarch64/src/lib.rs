@@ -216,16 +216,17 @@ fn plan_section(
             *deleted += n;
         };
         if rtype == R_LARCH_ALIGN {
-            // With a symbol the addend is log2 of the alignment (the upper
-            // bits would bound how much padding may be kept, which mold
-            // refuses too); without one it is the padding, 2^n - 4 bytes.
+            // With a symbol the low byte of the addend is log2 of the
+            // alignment and the rest the most padding to keep (0: no limit;
+            // past it, none is kept, as in lld); without one it is the
+            // padding, 2^n - 4 bytes.
+            let max_skip = if r.sym() != 0 {
+                (addend as u64) >> 8
+            } else {
+                0
+            };
             let alignment = if r.sym() != 0 {
-                if addend >> 8 != 0 {
-                    bail!(
-                        "{}: section {shndx}: R_LARCH_ALIGN with a maximum padding is not supported",
-                        cx.obj.name
-                    );
-                }
+                let addend = addend & 0xff;
                 if !(2..64).contains(&addend) {
                     bail!(
                         "{}: section {shndx}: R_LARCH_ALIGN with invalid alignment 2^{addend}",
@@ -268,7 +269,9 @@ fn plan_section(
                     cx.obj.name
                 );
             }
-            if desired != actual {
+            if max_skip != 0 && desired - p > max_skip {
+                remove(alignment - 4, &mut deleted);
+            } else if desired != actual {
                 remove(actual - desired, &mut deleted);
             }
             continue;
