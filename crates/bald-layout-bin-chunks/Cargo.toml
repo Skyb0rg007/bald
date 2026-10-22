@@ -17,3 +17,6 @@ bald-parallel-write = { path = "../bald-parallel-write" }
 
 [lints]
 workspace = true
+
+[dev-dependencies]
+bald-script-sections = { path = "../bald-script-sections" }

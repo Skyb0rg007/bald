@@ -19,6 +19,21 @@ fn output_section(name: &[u8]) -> OutSec {
     }
 }
 
+type NameClass<'a> = (&'a [u8], u32, &'a [u8]);
+
+fn local_output<'a>(
+    name: &'a [u8],
+    chars: u32,
+    input: &'a [u8],
+    sections: &mut Vec<OutSec>,
+    names: &mut Vec<NameClass<'a>>,
+) -> OutputSectionId {
+    let index = OutputSectionId::from_usize_unchecked(sections.len());
+    sections.push(output_section(name));
+    names.push((name, chars, input));
+    index
+}
+
 /// How contributions are grouped into output sections.
 #[derive(Clone, Copy, Default)]
 pub struct DiscoveryOptions {
@@ -60,7 +75,10 @@ pub fn discover<'a>(
         .enumerate()
         .map(|(oi, o)| {
             let mut outsecs: Vec<OutSec> = Vec::new();
-            let mut out_index: FxHashMap<(&'a [u8], u32), OutputSectionId> = FxHashMap::default();
+            let mut out_index: FxHashMap<&'a [u8], OutputSectionId> = FxHashMap::default();
+            // Ordinary objects need one name lookup. Only permission variants
+            // allocate a second table; the common path hashes no extra flags.
+            let mut variants: FxHashMap<(&'a [u8], u32), OutputSectionId> = FxHashMap::default();
             let mut names = Vec::new();
             let mut contributions = Vec::new();
             let mut pl = vec![Placement::default(); o.sections.len()];
@@ -94,18 +112,21 @@ pub fn discover<'a>(
                 } else {
                     sh.characteristics & 0xFF00_00E0
                 };
-                let output_key = (cn, if split { chars } else { 0 });
-                let idx = match out_index.get(&output_key) {
-                    Some(&idx) => idx,
+                let class = if split { chars } else { 0 };
+                let idx = match out_index.get(cn) {
+                    Some(&idx) if !split || outsecs[idx.index()].chars == chars => idx,
+                    Some(_) => *variants
+                        .entry((cn, class))
+                        .or_insert_with(|| local_output(cn, class, name, &mut outsecs, &mut names)),
                     None => {
-                        outsecs.push(output_section(cn));
-                        let output = OutputSectionId::from_usize_unchecked(outsecs.len() - 1);
-                        out_index.insert(output_key, output);
-                        names.push((cn, output_key.1, name));
+                        let output = local_output(cn, class, name, &mut outsecs, &mut names);
+                        out_index.insert(cn, output);
                         output
                     }
                 };
-                if name < names[idx.index()].2 {
+                // Standard names always bind their canonical section. Only
+                // custom names use input-name priority for named /MERGE rules.
+                if split && characteristics::standard(cn).is_none() && name < names[idx.index()].2 {
                     names[idx.index()].2 = name;
                 }
                 let os = &mut outsecs[idx.index()];

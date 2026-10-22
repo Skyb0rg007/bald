@@ -3263,6 +3263,7 @@ dependencies = [
  "bald-id",
  "bald-layout-bin-script",
  "bald-parallel-write",
+ "bald-script-sections",
  "bytemuck",
  "rustc-hash",
 ]

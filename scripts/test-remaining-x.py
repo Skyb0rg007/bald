@@ -4,6 +4,8 @@
 Usage: scripts/test-remaining-x.py target/release/bald
 """
 import shutil
+import platform
+import sys
 import struct
 import unittest
 from pathlib import Path
@@ -12,6 +14,8 @@ from script_support import load_script
 base = load_script('test-cataloged-options.py', 'remaining_x_support')
 
 
+@unittest.skipUnless(sys.platform == 'linux' and platform.machine() == 'x86_64',
+                     'requires x86-64 Linux with GNU ELF and pinned LLD references')
 class RemainingX(unittest.TestCase):
     setUp = base.CatalogedOptions.setUp
     run_tool = base.CatalogedOptions.run_tool
