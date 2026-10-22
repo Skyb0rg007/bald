@@ -1,14 +1,12 @@
 //! Plan changed contribution repairs from a bounded preview of native writes.
-use crate::codec::{
+use bald_elf_incr_errata_state::{
     Rewrite, Section, decode_section, decode_stub, encode_section, stub_key, stub_value,
 };
 use bald_fast_relink_plan::FastPatchPlan;
 use bald_input_cache_patch::{FieldWrite, PatchMode};
 use bald_input_cache_state::CacheRead;
 use bald_output_patch::preview::Preview;
-use bald_relink_reuse::Session;
 use bald_relink_state_map::Tree;
-use std::sync::Arc;
 
 #[derive(Clone, Copy)]
 pub struct Options {
@@ -56,6 +54,7 @@ fn intersects(a: (u64, u64), b: (u64, u64)) -> bool {
 }
 fn write(offset: u64, value: u32) -> FieldWrite {
     FieldWrite {
+        target: bald_input_cache_patch::FieldTarget::Section,
         output_offset: offset,
         value: u64::from(value),
         width: 4,
@@ -112,12 +111,18 @@ pub fn prepare(
     cache: CacheRead<'_>,
     plan: &mut FastPatchPlan,
     options: Options,
-    session: Arc<Session>,
+    tree: &mut Tree<'_>,
 ) -> Result<Pending, Miss> {
     let mut miss = Miss::State;
     let result = (|| {
-        let loaded = cache.loaded()?;
-        let mut tree = Tree::new(&session, loaded.code_root)?;
+        let before_root = tree.root();
+        if tree
+            .get(bald_elf_incr_errata_state::COVERAGE_KEY)?
+            .as_deref()
+            != Some(bald_elf_incr_errata_state::COVERAGE.as_slice())
+        {
+            return None;
+        }
         let file = bald_input_cache_io::open_regular(cache.output_path()?, false).ok()?;
         // SAFETY: the native proof established the output generation; this view is read-only.
         let image = unsafe { memmap2::Mmap::map(&file) }.ok()?;
@@ -141,7 +146,7 @@ pub fn prepare(
                         .map(|(old, _)| old.as_str())
                 })
                 .unwrap_or(&file.path);
-            let placement = bald_elf_incr_geometry::current(cache, old, file)?;
+            let placement = bald_elf_incr_geometry::current_with_slots(cache, old, file, true)?;
             let objects = if file.data.starts_with(b"!<arch>\n") {
                 bald_elf_incr_geometry::members(
                     file.data.get(..usize::try_from(file.input_size).ok()?)?,
@@ -180,7 +185,12 @@ pub fn prepare(
                     );
                 }
                 let address = crate::view::address(&image, base)?;
-                let room = slot_end.checked_sub(base)?;
+                let room = placement
+                    .slots
+                    .get(member)
+                    .and_then(|slots| slots.get(&input))
+                    .copied()
+                    .unwrap_or(slot_end.checked_sub(base)?);
                 let section = match tree.get(u128::from(base))? {
                     Some(row) => {
                         let section = decode_section(&row)?;
@@ -192,14 +202,34 @@ pub fn prepare(
                         }
                         section
                     }
-                    None => Section {
-                        input: (input.index() as u32),
-                        offset: base,
-                        address,
-                        len: size,
-                        capacity: room,
-                        rewrites: Vec::new(),
-                    },
+                    None => {
+                        // No captured pool owns synthetic words in this slot.
+                        // A new pool may only replace the full writer's fill.
+                        if room > size {
+                            let start = usize::try_from(base.checked_add(size)?).ok()?;
+                            let end = usize::try_from(base.checked_add(room)?).ok()?;
+                            let tail = image.get(start..end)?;
+                            if !tail.len().is_multiple_of(4)
+                                || tail
+                                    .as_chunks::<4>()
+                                    .0
+                                    .iter()
+                                    .any(|word| u32::from_le_bytes(*word) != 0xd503201f)
+                            {
+                                return None;
+                            }
+                        }
+                        Section {
+                            pool: room > size,
+                            input: (input.index() as u32),
+                            offset: base,
+                            address,
+                            len: size,
+                            capacity: room,
+                            rewrites: Vec::new(),
+                            reserved: Vec::new(),
+                        }
+                    }
                 };
                 let len = end.checked_sub(base)?;
                 let room = room.min(section.capacity);
@@ -378,13 +408,16 @@ pub fn prepare(
             // reserves room for every site. Only a site set and body length
             // a full link would lay out the same way keeps its old stubs.
             let old = std::mem::take(&mut section.rewrites);
-            if work.len != section.len && old.iter().any(|rewrite| rewrite.stub.is_some()) {
+            if !section.pool
+                && work.len != section.len
+                && old.iter().any(|rewrite| rewrite.stub.is_some())
+            {
                 return None;
             }
             // Unused stub room after the body reads as zeros, where the slot
             // refill would write code fill: keep it, or relink if it moves.
             let mut at = section.offset.checked_add(section.len)?.checked_add(3)? & !3;
-            while at.checked_add(4)? <= section.offset.checked_add(work.room)? {
+            while !section.pool && at.checked_add(4)? <= section.offset.checked_add(work.room)? {
                 if crate::record::word(&image, at)? == 0 {
                     if work.len != section.len {
                         return None;
@@ -393,7 +426,38 @@ pub fn prepare(
                 }
                 at += 4;
             }
+            let mut cursor = section.offset.checked_add(work.len)?.checked_add(3)? & !3;
+            if section.pool {
+                // Retired stubs become ordinary code fill. Each current
+                // candidate replaces its own reserved pair below.
+                if work.len % 4 != 0 {
+                    return None;
+                }
+                let end = section.offset.checked_add(work.room)?;
+                if !tree
+                    .range(stub_key(cursor.saturating_sub(7)), stub_key(end))?
+                    .is_empty()
+                {
+                    return None;
+                }
+                for at in (cursor..end).step_by(4) {
+                    repairs.push(write(at, 0xd503201f));
+                }
+            }
+            if section.pool
+                && cursor.checked_add(candidates.len() as u64 * 8)?
+                    > section.offset.checked_add(work.room)?
+            {
+                miss = Miss::Capacity;
+                return None;
+            }
+            section.reserved.clear();
             for relative in candidates {
+                let pool_stub = cursor;
+                if section.pool {
+                    section.reserved.push(pool_stub);
+                }
+                cursor = cursor.checked_add(8)?;
                 let site = section.offset.checked_add(relative as u64)?;
                 let address = section.address.checked_add(relative as u64)?;
                 if options.adr {
@@ -421,13 +485,22 @@ pub fn prepare(
                                 });
                             }
                         }
+                        // The full writer reserves every candidate's two
+                        // words, including an ADR repair that needs no jump.
+                        if section.pool {
+                            repairs.push(write(pool_stub, 0));
+                            repairs.push(write(pool_stub + 4, 0));
+                        }
                         continue;
                     }
                 }
-                let next = old
-                    .iter()
-                    .find(|rewrite| rewrite.offset == site)
-                    .and_then(|rewrite| rewrite.stub)?;
+                let next = if section.pool {
+                    pool_stub
+                } else {
+                    old.iter()
+                        .find(|rewrite| rewrite.offset == site)
+                        .and_then(|rewrite| rewrite.stub)?
+                };
                 let stub_address = crate::view::address(&image, next)?;
                 let original =
                     u32::from_le_bytes(read(&preview, &repairs, site, 4)?.try_into().ok()?);
@@ -450,11 +523,11 @@ pub fn prepare(
                 key.sort_unstable();
                 key
             };
-            if key(&old) != key(&section.rewrites) {
+            if !section.pool && key(&old) != key(&section.rewrites) {
                 return None;
             }
             section.len = work.len;
-            if !section.rewrites.is_empty() {
+            if section.pool || !section.rewrites.is_empty() {
                 tree.set(u128::from(section.offset), Some(&encode_section(section)))?;
             }
         }
@@ -466,8 +539,7 @@ pub fn prepare(
             .map(|word| (word.output_offset, word))
             .collect();
         plan.output.repairs.extend(final_words.into_values());
-        let changed = tree.root() != loaded.code_root;
-        plan.cache.code_root = changed.then_some(tree.root());
+        let changed = tree.root() != before_root;
         Some(Pending {
             bytes: checked,
             changed,
@@ -476,7 +548,7 @@ pub fn prepare(
     result.ok_or(miss)
 }
 
-fn verify_stub(image: &[u8], section: &Section, rewrite: &Rewrite) -> Option<()> {
+pub(crate) fn verify_stub(image: &[u8], section: &Section, rewrite: &Rewrite) -> Option<()> {
     let stub = rewrite.stub?;
     let site_va = section
         .address

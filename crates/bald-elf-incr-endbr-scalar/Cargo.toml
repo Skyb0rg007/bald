@@ -1,0 +1,27 @@
+[package]
+name = "bald-elf-incr-endbr-scalar"
+license.workspace = true
+license-file.workspace = true
+description.workspace = true
+version = "1.0.0"
+edition.workspace = true
+[dependencies]
+bald-elf-incr-loader = { path = "../bald-elf-incr-loader" }
+bald-elf-abi = { path = "../bald-elf-abi" }
+bald-elf-types = { path = "../bald-elf-types" }
+bald-elf-image-headers = { path = "../bald-elf-image-headers" }
+bald-elf-incr-cet-state = { path = "../bald-elf-incr-cet-state" }
+bald-elf-incr-endbr-codec = { path = "../bald-elf-incr-endbr-codec" }
+bald-input-cache-fingerprint = { path = "../bald-input-cache-fingerprint" }
+bald-input-cache-patch = { path = "../bald-input-cache-patch" }
+bald-input-types = { path = "../bald-input-types" }
+bald-relink-state-map = { path = "../bald-relink-state-map" }
+[lints]
+workspace = true
+
+[dev-dependencies]
+bald-env = { path = "../bald-env" }
+bald-input-cache-state = { path = "../bald-input-cache-state" }
+bald-input-storage = { path = "../bald-input-storage" }
+bald-relink-reuse = { path = "../bald-relink-reuse" }
+tempfile.workspace = true

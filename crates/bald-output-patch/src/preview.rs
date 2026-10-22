@@ -7,16 +7,37 @@ use bald_output_patch_validate::{ValidatedPatchOperation, validate_patch_plan};
 use std::ops::Range;
 
 pub struct Preview<'a> {
+    length: usize,
     image: &'a [u8],
     operations: Vec<ValidatedPatchOperation<'a>>,
+    index: Option<bald_range_index::Index>,
     arch: Arch,
     executable: Vec<(usize, usize)>,
 }
 impl<'a> Preview<'a> {
     pub fn new(image: &'a [u8], plan: &'a PatchPlan) -> anyhow::Result<Self> {
+        Self::for_reads(image, plan, 1)
+    }
+    pub fn for_reads(image: &'a [u8], plan: &'a PatchPlan, reads: usize) -> anyhow::Result<Self> {
         let (arch, executable) = patched_exec_ranges(image)?;
-        let (operations, _) = validate_patch_plan(image, plan)?.into_parts();
+        let validated = validate_patch_plan(image, plan)?;
+        let length = image.len();
+        let (operations, _) = validated.into_parts();
+        let index = (reads > 8).then(|| {
+            bald_range_index::Index::new(operations.iter().enumerate().filter_map(|(id, op)| {
+                let range = match op {
+                    ValidatedPatchOperation::FieldWrite(p) => p.output().as_range(),
+                    ValidatedPatchOperation::Window(p) => p.slot().as_range(),
+                    ValidatedPatchOperation::Gaps(p) => p.slot().as_range(),
+                    ValidatedPatchOperation::Resize(p) => p.slot().as_range(),
+                    ValidatedPatchOperation::CodeRewrites(_) => return None,
+                };
+                Some((range, id))
+            }))
+        });
         Ok(Self {
+            index,
+            length,
             image,
             operations,
             arch,
@@ -27,9 +48,21 @@ impl<'a> Preview<'a> {
     /// Read after original-byte repairs, copies, fills and relocation writes,
     /// but before any conditional code rewrite or build-id update.
     pub fn read(&self, range: Range<usize>) -> Option<Vec<u8>> {
-        let mut bytes = self.image.get(range.clone())?.to_vec();
-        for operation in &self.operations {
-            match operation {
+        if range.end > self.length {
+            return None;
+        }
+        let mut bytes = vec![0; range.end.checked_sub(range.start)?];
+        if let Some(part) = overlap(&range, &(0..self.image.len())) {
+            bytes[..part.len()].copy_from_slice(&self.image[part]);
+        }
+        let ids = match &self.index {
+            Some(index) => {
+                bald_range_index::Matches::Selected(index.overlapping(range.clone()).into_iter())
+            }
+            None => bald_range_index::Matches::All(0..self.operations.len()),
+        };
+        for id in ids {
+            match &self.operations[id] {
                 ValidatedPatchOperation::CodeRewrites(_) => {}
                 ValidatedPatchOperation::FieldWrite(write) => {
                     overlay(&range, &mut bytes, write.output().as_range(), write.bytes());

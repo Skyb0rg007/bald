@@ -46,6 +46,71 @@ def function_head(path,name):
     raise AssertionError(name)
 
 class LandingPads(unittest.TestCase):
+    def test_call_address_routes_repair_unchanged_targets_across_owners(self):
+        for storage in ['object','archive','thin']:
+            with self.subTest(storage=storage), tempfile.TemporaryDirectory(prefix='bald-route-heads-') as directory:
+                d=Path(directory);(d/'scratch').mkdir()
+                def run(args,fresh=False):
+                    result=subprocess.run(args,cwd=d,env=dict(os.environ,BALD_CACHE='0' if fresh else str(d/'cache'),RAYON_NUM_THREADS='1'),capture_output=True,timeout=90)
+                    self.assertEqual(result.returncode,0,result.stderr.decode(errors='replace'))
+                    return result.stderr.decode(errors='replace')
+                def asm(name,text):
+                    (d/(name+'.s')).write_text(text)
+                    run(['clang','-target','x86_64-linux-gnu','-c',name+'.s','-o',name+'.o'])
+                asm('fixed','.text\n.globl _start,target\n.hidden target\n.type _start,@function\n_start:endbr64\nret\n.size _start,.-_start\n.section .text.target,"ax"\n.type target,@function\ntarget:endbr64\nret\n.size target,.-target\n')
+                inputs=['fixed.o','a.o','b.o'] if storage=='object' else ['fixed.o','--whole-archive','libcallers.a','--no-whole-archive']
+                flags=['--no-fork','--threads=1','--stats','--incremental','--build-id=sha1','-z','rewrite-endbr','-e','_start',*inputs]
+                for step,modes in enumerate([(True,True),(False,True),(False,False),(True,False),(True,True),(False,True),(True,False),(True,True)]):
+                    for name,direct in zip(['a','b'],modes):
+                        # The effective S+A-P target is identical. Field position
+                        # also moves, exercising numeric relocation transplantation.
+                        body='call target\nnop' if direct else 'leal target(%rip),%eax'
+                        asm(name,f'.section .text.{name},"ax"\n.globl {name}\n.type {name},@function\n{name}:endbr64\n{body}\nret\n.size {name},.-{name}\n')
+                    if storage!='object':
+                        (d/'libcallers.a').unlink(missing_ok=True)
+                        run(['llvm-ar','rcsT' if storage=='thin' else 'rcs','libcallers.a','a.o','b.o'])
+                    log=run([BINARY,*flags,'-o','out'])
+                    if step:self.assertIn('patch-link:',log,(storage,step,log))
+                    run([BINARY,*flags,'-o','scratch/out'],True)
+                    run([CONTROL,*flags,'-o','scratch/control'],True)
+                    self.assertEqual((d/'out').read_bytes(),(d/'scratch/out').read_bytes(),(storage,step))
+                    self.assertEqual((d/'out').read_bytes(),(d/'scratch/control').read_bytes(),(storage,step))
+                    self.assertEqual(function_head(d/'out','target'),bytes.fromhex('0f1f4000' if all(modes) else 'f30f1efa'))
+                    self.assertIn('null-link:',run([BINARY,*flags,'-o','out']))
+
+    def test_reserved_slot_exposes_future_function_head(self):
+        for triple in ['x86_64-linux-gnu','aarch64-linux-gnu','aarch64_be-linux-gnu']:
+            for storage in ['object','archive','thin']:
+                for referenced in [False,True]:
+                    with self.subTest(triple=triple,storage=storage,referenced=referenced), tempfile.TemporaryDirectory(prefix='bald-future-head-') as directory:
+                        d=Path(directory);(d/'scratch').mkdir()
+                        x64=triple.startswith('x86_64');kind='@function' if x64 else '%function'
+                        pad='endbr64' if x64 else 'bti c'
+                        def run(args,fresh=False):
+                            result=subprocess.run(args,cwd=d,env=dict(os.environ,BALD_CACHE='0' if fresh else str(d/'cache'),RAYON_NUM_THREADS='1'),capture_output=True,timeout=90)
+                            self.assertEqual(result.returncode,0,result.stderr.decode(errors='replace'))
+                            return result.stderr.decode(errors='replace')
+                        def asm(name,text):
+                            (d/(name+'.s')).write_text(text)
+                            run(['clang','-target',triple,'-c',name+'.s','-o',name+'.o'])
+                        asm('fixed',f'.text\n.globl _start\n_start: {pad}\nret\n'+('.data\n.quad future\n' if referenced else ''))
+                        inputs=['fixed.o','edit.o'] if storage=='object' else ['fixed.o','--whole-archive','libedit.a','--no-whole-archive']
+                        flags=['--no-fork','--threads=1','--stats','--incremental','--build-id=sha1','-z','rewrite-endbr','-e','_start',*inputs]
+                        for step,shape in enumerate(['short','pad','short','pad','nop','short','pad']):
+                            prefix=('.rept 12\nnop\n.endr\n' if x64 else 'nop\nnop\nnop\n') if shape=='short' else (('.rept 16\nnop\n.endr\n' if x64 else '.rept 4\nnop\n.endr\n')+(pad if shape=='pad' else ('nopl 0(%rax)' if x64 else 'nop'))+'\nret\n')
+                            asm('edit',f'.section .text.bundle,"ax"\n.globl code,future\n.type code,{kind}\n.type future,{kind}\ncode:\n{prefix}.size code,.-code\n.set future,code+16\n.size future,0\n')
+                            if storage!='object':
+                                (d/'libedit.a').unlink(missing_ok=True)
+                                run(['llvm-ar','rcsT' if storage=='thin' else 'rcs','libedit.a','edit.o'])
+                            log=run([BINARY,*flags,'-o','out'])
+                            if step:self.assertIn('patch-link:',log,(step,log))
+                            run([BINARY,*flags,'-o','scratch/out'],True)
+                            self.assertEqual((d/'out').read_bytes(),(d/'scratch/out').read_bytes(),(triple,storage,referenced,step))
+                            if shape=='pad':
+                                expected=bytes.fromhex('f30f1efa' if x64 else '5f2403d5') if referenced else bytes.fromhex('0f1f4000' if x64 else '1f2003d5')
+                                self.assertEqual(function_head(d/'out','future'),expected)
+                            self.assertIn('null-link:',run([BINARY,*flags,'-o','out']))
+
     def test_repeated_growth_pad_changes_and_short_functions(self):
         for triple in ['x86_64-linux-gnu','aarch64-linux-gnu','aarch64_be-linux-gnu']:
             with self.subTest(triple=triple), tempfile.TemporaryDirectory(prefix='bald-endbr-') as directory:
@@ -121,6 +186,11 @@ class LandingPads(unittest.TestCase):
             entry(False);target(False);run([BINARY,*flags,'-o','out'])
             before=(d/'out').read_bytes();old=(d/'cache.elf-reuse').read_bytes()
             generation=(d/'cache').read_bytes()[44:60]
+            # A kind-only relocation change can now patch. Change build-ID
+            # policy to force a complete link while preserving every byte.
+            notes=subprocess.check_output(['llvm-readelf','-n',str(d/'out')],text=True)
+            build_id=next(line.split('Build ID:',1)[1].strip() for line in notes.splitlines() if 'Build ID:' in line)
+            flags=['--build-id=0x'+build_id if value=='--build-id=sha1' else value for value in flags]
             entry(True);log=run([BINARY,*flags,'-o','out'])
             self.assertNotIn('patch-link:',log)
             self.assertEqual(before,(d/'out').read_bytes())
@@ -232,11 +302,12 @@ class LandingPads(unittest.TestCase):
                     edit(0,'aaaa.o')
                     if duplicate:(d/'bbbb.o').write_bytes((d/'aaaa.o').read_bytes())
                     flags=['--no-fork','--threads=1','--stats','--incremental','--build-id=sha1','-z','rewrite-endbr','-e','_start','fixed.o','aaaa.o',*(['bbbb.o'] if duplicate else [])]
-                    run([BINARY,*flags,'-o','out']);before=(d/'out').read_bytes()
+                    run([BINARY,*flags,'-o','out'])
                     generation=(d/'cache').read_bytes()[44:60]
                     (d/'aaaa.o').rename(d/'peer.o');flags=[value if value!='aaaa.o' else 'peer.o' for value in flags]
-                    self.assertIn('null-link:',run([BINARY,*flags,'-o','out']))
-                    self.assertEqual(before,(d/'out').read_bytes())
+                    self.assertIn('null-link:' if x64 else 'patch-link:',run([BINARY,*flags,'-o','out']))
+                    run([CONTROL,*flags,'-o','scratch/control'],True)
+                    self.assertEqual((d/'scratch/control').read_bytes(),(d/'out').read_bytes())
                     for step in [1,2,0,3]:
                         edit(step,'peer.o');log=run([BINARY,*flags,'-o','out'])
                         self.assertIn('patch-link:',log,(triple,duplicate,step,log))

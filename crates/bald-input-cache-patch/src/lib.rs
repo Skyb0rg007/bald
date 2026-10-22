@@ -12,15 +12,14 @@
 
 use bald_binary_read::{read_u32_le as rd_u32, read_u64_le as rd_u64};
 use bald_elf_types::{
-    Arch, R_AARCH64_ABS16, R_AARCH64_ABS32, R_AARCH64_ABS64, R_AARCH64_NONE, R_AARCH64_PREL16,
-    R_AARCH64_PREL32, R_AARCH64_PREL64, R_RISCV_32, R_RISCV_32_PCREL, R_RISCV_64, R_RISCV_NONE,
-    R_X86_64_32, R_X86_64_32S, R_X86_64_64, R_X86_64_NONE, R_X86_64_PC32, R_X86_64_PC64,
-    R_X86_64_PLT32,
+    Arch, R_AARCH64_ABS32, R_AARCH64_ABS64, R_AARCH64_PREL32, R_AARCH64_PREL64, R_RISCV_32,
+    R_RISCV_32_PCREL, R_RISCV_64, R_X86_64_32, R_X86_64_32S, R_X86_64_64, R_X86_64_PC32,
+    R_X86_64_PC64, R_X86_64_PLT32,
 };
 use bald_input_cache_fingerprint::{PatchBlobView, decode_patch_blob};
-use bald_input_fingerprint::{
-    Fingerprint, SecFp, SectionCheck, aggregate_hash, fingerprint, relocation_windows,
-};
+use bald_input_fingerprint::relocation_windows;
+use bald_input_fingerprint::{Fingerprint, SectionCheck, aggregate_hash, fingerprint};
+use bald_input_patch_compare::matches_output;
 use bald_input_patch_spans::{GapCopy, PatchWindow, gap_copies, merged_windows};
 use bald_input_types::{SectionId, SymbolId, incremental_slot_of};
 
@@ -49,7 +48,7 @@ pub enum PatchMode {
     Resize {
         new_size: u64,
         slot: u64,
-        transplants: Vec<RelocTransplant>,
+        transplants: Vec<bald_input_patch_relocs::RelocTransplant>,
         /// Absolute cache-file range of the stored rela snapshot, and the
         /// NEW rela bytes to write over it on commit (equal length —
         /// enforced by the pairwise check).
@@ -58,120 +57,24 @@ pub enum PatchMode {
     },
 }
 
-/// Whether a placed section's new bytes equal the output's outside its
-/// relocation windows, whose input bytes the window hash covers. Anything
-/// unprovable counts as a change, which a window patch then rewrites.
-fn matches_output(
-    arch: bald_elf_types::Arch,
-    sec: &SecFp,
-    data: &[u8],
-    job: Option<&(u64, u64)>,
-    deletions: Option<&Vec<(u32, u32)>>,
-    output: &[u8],
-) -> bool {
-    let len = sec.body.len;
-    if let Some(deletions) = deletions {
-        return matches_relaxed_output(arch, sec, data, job, deletions, output).unwrap_or(false);
-    }
-    let Some(&(out_off, _)) = job.filter(|&&(_, size)| size == len as u64) else {
-        return false;
-    };
-    let (Some(input), Some(out)) = (
-        data.get(sec.body.offset..sec.body.offset + len),
-        usize::try_from(out_off)
-            .ok()
-            .and_then(|at| output.get(at..at.checked_add(len)?)),
-    ) else {
-        return false;
-    };
-    let windows = match &sec.rela {
-        Some(rela) => rela
-            .bytes(data)
-            .and_then(|records| relocation_windows(arch, records, len, sec.alloc)),
-        None => Some(Vec::new()),
-    };
-    let Some(windows) = windows else {
-        return false;
-    };
-    let mut at = 0;
-    for (start, end) in windows {
-        if start > at && input[at..start] != out[at..start] {
-            return false;
-        }
-        at = at.max(end);
-    }
-    input[at..] == out[at..]
+/// Section writes use their existing context bounds; symbol names require
+/// the explicit non-allocated symbol-string-table contract.
+#[repr(u8)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum FieldTarget {
+    Section,
+    SymbolName,
 }
-
-/// `matches_output` for a section relaxation shrank: each gap between
-/// windows is compared where the deletions moved it.
-fn matches_relaxed_output(
-    arch: bald_elf_types::Arch,
-    sec: &SecFp,
-    data: &[u8],
-    job: Option<&(u64, u64)>,
-    deletions: &[(u32, u32)],
-    output: &[u8],
-) -> Option<bool> {
-    let len = sec.body.len;
-    let &(out_off, size) = job?;
-    let input = data.get(sec.body.offset..sec.body.offset.checked_add(len)?)?;
-    let out = output.get(usize::try_from(out_off).ok()?..)?;
-    let windows = merged_windows(relocation_windows(
-        arch,
-        sec.rela.as_ref()?.bytes(data)?,
-        len,
-        sec.alloc,
-    )?);
-    let copies = gap_copies(&windows, deletions, len)?;
-    let removed: u64 = deletions.iter().map(|&(_, count)| u64::from(count)).sum();
-    if size != (len as u64).checked_sub(removed)? {
-        return Some(false);
-    }
-    Some(copies.iter().all(|copy| {
-        let span = copy.input_end - copy.input_start;
-        out.get(copy.output_start..copy.output_start + span)
-            == Some(&input[copy.input_start..copy.input_end])
-    }))
-}
-
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct FieldWrite {
     pub output_offset: u64,
     pub value: u64,
     pub width: u8,
+    pub target: FieldTarget,
 }
 
 const _: [(); std::mem::size_of::<(u64, u64, u8)>()] = [(); std::mem::size_of::<FieldWrite>()];
-
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct RelocTransplant {
-    pub old_offset: u32,
-    pub new_offset: u32,
-    pub reloc: PatchReloc,
-}
-
-const _: [(); std::mem::size_of::<(u32, u32, PatchReloc)>()] =
-    [(); std::mem::size_of::<RelocTransplant>()];
-
-/// Architecture-independent meaning of a relocation value that can be
-/// transplanted after its input offset moves. Instruction encodings are
-/// deliberately absent: only raw integer ABS/PREL fields reach this enum.
-#[derive(Clone, Copy)]
-pub enum PatchReloc {
-    Abs(u8),
-    Pc(u8),
-}
-
-impl PatchReloc {
-    fn width(self) -> u64 {
-        match self {
-            PatchReloc::Abs(width) | PatchReloc::Pc(width) => width as u64,
-        }
-    }
-}
 
 /// One drifted section to patch: copy from `data[src_off..]` of the NEW
 /// object to output offset `out_off` per `mode`.
@@ -216,6 +119,9 @@ impl PatchSec {
 }
 
 pub struct PatchFile {
+    pub protected_tails: Vec<bald_input_patch_spans::ProtectedTail>,
+    /// Numeric-equivalent routes awaiting authoritative target proof.
+    pub route_changes: Vec<bald_elf_incr_route::Change>,
     pub member_drifts: Option<Box<[bald_elf_drift::Member]>>,
     /// The current jump graph or its discovery gate changed.
     pub branches_changed: bool,
@@ -236,7 +142,7 @@ pub struct PatchFile {
     pub new_chash: u64,
     /// The patch blob's checksum once the commit's writes land in it.
     pub new_patch_check: u32,
-    /// Additional member-blob checksums in a regular archive transaction.
+    /// Checksums and packed header words to publish with the input transaction.
     pub additional_checks: Vec<(usize, u32)>,
     /// Metadata proven stable across the parallel object read. Large mapped
     /// commits use it directly instead of re-statting every path serially.
@@ -422,6 +328,8 @@ pub fn build_patch_file(
     {
         return None;
     }
+    let mut additional_checks = Vec::new();
+    let mut protected_tails = Vec::new();
     // Any change to an aggregated (ineligible) section is fatal.
     let aggregated = |i| pb.check(SectionId::from_usize_unchecked(i)) == SectionCheck::Aggregate;
     if aggregate_hash(&fp.secs, aggregated) != pb.aggregate_hash {
@@ -429,6 +337,7 @@ pub fn build_patch_file(
     }
     let patch_blob_file_off = cached.patch_file_off;
     let nsec = fp.secs.len();
+    let mut route_changes = Vec::new();
     let mut secs = Vec::new();
     let mut drifted = Vec::new();
     // Stored section and symbol sizes to refresh on commit.
@@ -624,7 +533,12 @@ pub fn build_patch_file(
         };
         bald_elf_code_fill::code_fill(fp.arch, fill, tail_at as u64);
         if tail != fill {
-            return None;
+            protected_tails.push(bald_input_patch_spans::ProtectedTail {
+                section,
+                offset: out_off,
+                size: old_size,
+                capacity: slot,
+            });
         }
         if incremental_slot_of(job_size) != slot || incremental_slot_of(sec.body.len as u64) != slot
         {
@@ -642,62 +556,23 @@ pub fn build_patch_file(
         if old_rela.len() != new_rela.len() {
             return None;
         }
-        let mut transplants = Vec::with_capacity(old_rela.len() / 24);
-        for (o, n) in old_rela
-            .as_chunks::<24>()
-            .0
-            .iter()
-            .zip(new_rela.as_chunks::<24>().0)
-        {
-            // r_info and r_addend must match pairwise; r_offset may move.
-            if o[8..24] != n[8..24] {
-                return None;
-            }
-            let rtype = rd_u32(o, 8)?;
-            // riscv64 admits no R_RISCV_RELAX or R_RISCV_ALIGN here: moved,
-            // they could relax where the old content did not.
-            let kind = match (fp.arch, rtype) {
-                (Arch::X86_64, R_X86_64_NONE)
-                | (Arch::Aarch64, R_AARCH64_NONE)
-                | (Arch::Riscv64, R_RISCV_NONE) => continue,
-                (Arch::Riscv64, R_RISCV_64) => PatchReloc::Abs(8),
-                (Arch::Riscv64, R_RISCV_32) => PatchReloc::Abs(4),
-                (Arch::Riscv64, R_RISCV_32_PCREL) => PatchReloc::Pc(4),
-                (Arch::X86_64, R_X86_64_64) => PatchReloc::Abs(8),
-                (Arch::X86_64, R_X86_64_32 | R_X86_64_32S) => PatchReloc::Abs(4),
-                (Arch::X86_64, R_X86_64_PC32 | R_X86_64_PLT32) => PatchReloc::Pc(4),
-                (Arch::X86_64, R_X86_64_PC64) => PatchReloc::Pc(8),
-                (Arch::Aarch64, R_AARCH64_ABS64) => PatchReloc::Abs(8),
-                (Arch::Aarch64, R_AARCH64_ABS32) => PatchReloc::Abs(4),
-                (Arch::Aarch64, R_AARCH64_ABS16) => PatchReloc::Abs(2),
-                (Arch::Aarch64, R_AARCH64_PREL64) => PatchReloc::Pc(8),
-                (Arch::Aarch64, R_AARCH64_PREL32) => PatchReloc::Pc(4),
-                (Arch::Aarch64, R_AARCH64_PREL16) => PatchReloc::Pc(2),
-                _ => return None,
-            };
-            let old_off = rd_u64(o, 0)?;
-            let new_off = rd_u64(n, 0)?;
-            let width = kind.width();
-            if old_off + width > slot || new_off + width > sec.body.len as u64 {
-                return None;
-            }
-            transplants.push(RelocTransplant {
-                old_offset: old_off as u32,
-                new_offset: new_off as u32,
-                reloc: kind,
-            });
-        }
-        if !bald_input_cache_fingerprint::fields::independent(
-            transplants
-                .iter()
-                .map(|t| (u64::from(t.old_offset), t.reloc.width())),
-        ) || !bald_input_cache_fingerprint::fields::independent(
-            transplants
-                .iter()
-                .map(|t| (u64::from(t.new_offset), t.reloc.width())),
-        ) {
-            return None;
-        }
+        let relocation_plan = bald_input_patch_relocs::prepare_with_body(
+            bald_input_patch_relocs::Section {
+                arch: fp.arch,
+                index: i as u32,
+                blob_offset: patch_blob_file_off,
+                old_size,
+                size: sec.body.len as u64,
+                capacity: slot,
+                unchanged_windows: sec.winhash == pb.winhash[i],
+                alloc: sec.alloc,
+            },
+            old_rela,
+            new_rela,
+            data.get(sec.body.offset..sec.body.offset.checked_add(sec.body.len)?)?,
+        )?;
+        route_changes.extend(relocation_plan.route_changes);
+        let transplants = relocation_plan.transplants;
         symsize_commits.push(SymbolSizeCommit {
             cache_offset: patch_blob_file_off + size_field,
             size: sec.body.len as u32,
@@ -728,7 +603,45 @@ pub fn build_patch_file(
         let section = SectionId::from_usize_unchecked(i);
         let target = fp.rela_target[i]?.index();
         if !resized[target] {
-            return None;
+            let id = SectionId::from_usize_unchecked(target);
+            let sec = &fp.secs[target];
+            if !pb.incremental
+                || !cached.incremental
+                || sec.body.len as u64 != u64::from(pb.sizes[target])
+                || sec.winhash != pb.winhash[target]
+                || pb.deletions.contains_key(&id)
+                || pb
+                    .jobs
+                    .get(&id)
+                    .is_none_or(|&(_, size)| size != sec.body.len as u64)
+            {
+                return None;
+            }
+            // Fixed coordinates and identical scalar windows need no slot
+            // slack: this path changes only relocation metadata, including
+            // data fields that materialize an indirect target address.
+            let snapshot = pb.relocation_snapshot(id)?;
+            let new = sec.rela.as_ref()?.bytes(&data)?;
+            for change in bald_elf_incr_route::scalar_changes(fp.arch, snapshot.bytes, new)? {
+                let ordinal = change.ordinal;
+                let at = patch_blob_file_off
+                    .checked_add(snapshot.offset)?
+                    .checked_add((ordinal as usize).checked_mul(24)?)?
+                    .checked_add(8)?;
+                for (i, word) in change.words.into_iter().enumerate() {
+                    if change.mask & (1 << i) != 0 {
+                        additional_checks.push((at.checked_add(i * 4)?, word));
+                    }
+                }
+                route_changes.push(bald_elf_incr_route::Change {
+                    blob_offset: patch_blob_file_off,
+                    section: target as u32,
+                    ordinal,
+                });
+            }
+            if let Err(at) = drifted.binary_search(&id) {
+                drifted.insert(at, id);
+            }
         }
         let hash_fields = pb.hash_field_offsets(section)?;
         secs.push(PatchSec::refresh_only(
@@ -810,6 +723,7 @@ pub fn build_patch_file(
                     return None;
                 }
                 writes.push(FieldWrite {
+                    target: crate::FieldTarget::Section,
                     output_offset: pb.out_symtab_off + slot.index() as u64 * 24 + 16,
                     value: new_size,
                     width: 8,
@@ -829,6 +743,7 @@ pub fn build_patch_file(
                     return None;
                 }
                 writes.push(FieldWrite {
+                    target: crate::FieldTarget::Section,
                     output_offset: pb.out_dynsym_off + slot.index() as u64 * 24 + 16,
                     value: new_size,
                     width: 8,
@@ -970,13 +885,15 @@ pub fn build_patch_file(
         ));
     }
     Some(PatchFile {
+        protected_tails,
+        route_changes,
         member_drifts: None,
         branches_changed: fp.branch_hash != pb.branch_hash,
         symbol_sizes_changed,
         // The caller, which holds the blob, computes it (see
         // `bald_fast_relink_cache`'s `build_patch_file`).
         new_patch_check: 0,
-        additional_checks: Vec::new(),
+        additional_checks,
         path: c.path.to_owned(),
         input_size: data.len() as u64,
         data,

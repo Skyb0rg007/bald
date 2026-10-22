@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-relink-state-map = { path = "../bald-relink-state-map" }
 bald-relink-reuse = { path = "../bald-relink-reuse" }
 bald-input-cache-state = { path = "../bald-input-cache-state" }
 bald-arm-be8 = { path = "../bald-arm-be8" }

@@ -1,7 +1,9 @@
 //! Source-keyed pre-transformation landing-pad facts for localized ELF edits.
-pub mod codec;
+use bald_elf_incr_endbr_codec as codec;
+pub mod references;
 use bald_elf_incr_geometry as geometry;
 mod source;
+mod transitions;
 use bald_code_rewrite::{Kind, LandingPads};
 use bald_fast_relink_plan::FastPatchPlan;
 use bald_input_cache_patch::{FieldWrite, PatchMode};
@@ -16,10 +18,12 @@ pub struct Source<'a> {
     pub data: &'a [u8],
     pub record: Option<bald_input_types::CacheRecordId>,
     pub heads: Vec<Head>,
+    pub references: Vec<codec::Reference>,
+    pub bindings: Vec<codec::Binding>,
 }
 fn key(generation: [u8; 16], placement: [u8; 16], hash: u64) -> [u8; 16] {
     let mut key = Key::default();
-    key.bytes(b"elf-endbr-target-proof-v4");
+    key.bytes(b"elf-endbr-target-proof-v11");
     key.bytes(&generation);
     key.bytes(&placement);
     key.word(hash);
@@ -47,12 +51,15 @@ pub fn record(cache: CacheRecorder<'_>, sources: Vec<Source<'_>>, session: Optio
                     })
             });
             source.heads.dedup_by_key(|head| head.offset);
+            let owner = (source.heads.len() > 8)
+                .then(|| source.record.and_then(|r| u32::try_from(r.index()).ok()))
+                .flatten();
             geometry::groups::Source {
                 path: source.path,
                 member: source.member,
                 data: source.data,
                 record: source.record,
-                payload: source.heads,
+                payload: (source.heads, source.references, source.bindings, owner),
             }
         })
         .collect();
@@ -60,7 +67,13 @@ pub fn record(cache: CacheRecorder<'_>, sources: Vec<Source<'_>>, session: Optio
         let members: Vec<_> = group
             .members
             .into_iter()
-            .map(|(name, heads)| Member { name, heads })
+            .map(|(name, (heads, references, bindings, owner))| Member {
+                bindings,
+                name,
+                heads,
+                references,
+                owner,
+            })
             .collect();
         session.record(
             key(generation, group.placement, group.content_hash),
@@ -122,7 +135,15 @@ pub fn prepare(
     cache: CacheRead<'_>,
     plan: &mut FastPatchPlan,
     session: Arc<Session>,
+    tree: &mut bald_relink_state_map::Tree<'_>,
+    threading: bool,
+    scalar_graph_fixed: bool,
 ) -> Option<Pending> {
+    if tree.get(bald_elf_incr_cet_state::COVERAGE_KEY)?.as_deref()
+        != Some(bald_elf_incr_cet_state::COVERAGE)
+    {
+        return None;
+    }
     let loaded = cache.loaded()?;
     let generation = loaded.generation;
     if generation == [0; 16] {
@@ -137,8 +158,24 @@ pub fn prepare(
         _ => return None,
     };
     let (pad, nop) = (kind.pad(), kind.nop());
+    let mut overrides = bald_elf_incr_cet_state::Overrides::open(&session, tree)?;
+    let mut changes = transitions::prepare(
+        transitions::Context {
+            cache,
+            session: &session,
+            image: &image,
+            pad,
+            nop,
+            threading,
+            scalar_graph_fixed,
+        },
+        plan,
+        tree,
+        &mut overrides,
+    )?;
     let mut updates = Vec::new();
-    for file in &plan.output.files {
+    let mut raw_heads = std::collections::BTreeMap::new();
+    for (fi, file) in plan.output.files.iter().enumerate() {
         if file.secs.is_empty() {
             continue;
         }
@@ -158,7 +195,10 @@ pub fn prepare(
             .unwrap_or(&file.path);
         let placement = geometry::current(cache, old_path, file)?;
         let bytes = session.retained(key(generation, placement.key, hash))?;
-        let mut members = codec::decode(&bytes)?;
+        let mut members = match changes.members.remove(&fi) {
+            Some(members) => members,
+            None => codec::decode(&bytes)?,
+        };
         let mut ranges: Vec<_> = file
             .secs
             .iter()
@@ -205,6 +245,12 @@ pub fn prepare(
             } else {
                 *archive.as_ref()?.get(member.name.as_str())?
             };
+            let mut current_states = std::collections::BTreeMap::new();
+            if let Some(owner) = member.owner {
+                for &(start, end) in &ranges {
+                    current_states.extend(overrides.range(owner, start.saturating_sub(3), end)?);
+                }
+            }
             for (hi, head) in member.heads.iter_mut().enumerate() {
                 if !touched(head.offset) {
                     continue;
@@ -216,20 +262,37 @@ pub fn prepare(
                 if base.checked_add(head.value)? != head.offset {
                     return None;
                 }
-                if head.rewritten {
-                    let at = usize::try_from(head.offset).ok()?;
-                    if image.get(at..at.checked_add(4)?)? != nop {
-                        return None;
-                    }
+                let state = if member.owner.is_some() {
+                    current_states
+                        .get(&head.offset)
+                        .copied()
+                        .unwrap_or(head.baseline)
+                } else {
+                    bald_elf_incr_cet_state::Record::decode(
+                        &tree.get(bald_elf_incr_cet_state::key(head.offset))??,
+                    )?
+                    .current
+                };
+                let at = usize::try_from(head.offset).ok()?;
+                let old = changes.old.get(&head.offset).copied().unwrap_or(state);
+                if old.raw
+                    && image.get(at..at.checked_add(4)?)? != if old.rewritten() { nop } else { pad }
+                {
+                    return None;
+                }
+                if old.rewritten() {
                     plan.output.originals.push(FieldWrite {
+                        target: bald_input_cache_patch::FieldTarget::Section,
                         output_offset: head.offset,
                         value: u64::from(u32::from_le_bytes(pad)),
                         width: 4,
                     });
                 }
+                head.complete = source::full_head(data, head.section, head.value)?;
+                raw_heads.insert(head.offset, (state, head.complete));
                 sites.push((
                     head.offset,
-                    source::full_head(data, head.section, head.value)?,
+                    head.complete && !state.hard && state.count == 0,
                 ));
                 targets.push((mi, hi));
             }
@@ -251,5 +314,25 @@ pub fn prepare(
             observation,
         });
     }
+    let reads = raw_heads.values().filter(|(_, complete)| *complete).count();
+    let preview = if reads == 0 {
+        None
+    } else {
+        Some(bald_output_patch::preview::Preview::for_reads(&image, &plan.output, reads).ok()?)
+    };
+    let mut changed = Vec::new();
+    for (offset, (mut state, complete)) in raw_heads {
+        let at = usize::try_from(offset).ok()?;
+        let raw = complete && preview.as_ref()?.read(at..at.checked_add(4)?)? == pad;
+        if raw != state.raw {
+            state.raw = raw;
+            changed.push((offset, state));
+        }
+    }
+    drop(preview);
+    for (offset, state) in changed {
+        overrides.set(tree, offset, state)?;
+    }
+    overrides.finish(tree)?;
     Some(Pending { session, updates })
 }

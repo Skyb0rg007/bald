@@ -8,6 +8,8 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-input-patch-relocs = { path = "../bald-input-patch-relocs" }
+bald-range-index = { path = "../bald-range-index" }
 bald-x86-features = { path = "../bald-x86-features" }
 bald-layout-records = { path = "../bald-layout-records" }
 bald-elf-byteorder = { path = "../bald-elf-byteorder" }

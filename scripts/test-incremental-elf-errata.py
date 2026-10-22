@@ -108,6 +108,7 @@ class Errata(unittest.TestCase):
                                 log=run([BINARY,*flags,'-o','out'])
                                 if step:self.assertIn('patch-link:',log,(triple,flag,cet,step,log))
                                 run([BINARY,*flags,'-o','scratch/fresh'],True)
+                                self.assertEqual((d/'out').read_bytes(),(d/'scratch/fresh').read_bytes(),(triple,flag,cet,step))
                                 run([CONTROL,*flags,'-o','scratch/control'],True)
                                 if kind=='multiply' or flag.endswith('=adrp'):
                                     at=20 if kind=='multiply' else 0x1000
@@ -147,6 +148,8 @@ class Errata(unittest.TestCase):
                             run(['llvm-ar','rcsT' if container=='thin' else 'rcs','libedit.a','edit.o'])
                         log=run([BINARY,*flags,'-o','out'])
                         if step:self.assertIn('patch-link:',log,(triple,container,step,log))
+                        run([BINARY,*flags,'-o','scratch/fresh'],True)
+                        self.assertEqual((d/'out').read_bytes(),(d/'scratch/fresh').read_bytes(),(triple,container,step))
                         run([CONTROL,*flags,'-o','scratch/control'],True)
                         self.assertEqual(execute(d/'out'),execute(d/'scratch/control'))
                         self.assertIn('null-link:',run([BINARY,*flags,'-o','out']))

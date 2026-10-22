@@ -8,6 +8,7 @@ use std::sync::{Arc, Mutex};
 
 use bald_relink_store::{LIMIT, Store};
 type Entries = BTreeMap<[u8; 16], Payload>;
+pub type StateItem = (u128, Vec<u8>);
 
 enum Payload {
     Shared(Arc<[u8]>),
@@ -66,6 +67,7 @@ pub struct Session {
     engine: [u8; 16],
     previous: Store,
     next: Mutex<Entries>,
+    state_items: Mutex<Option<Vec<StateItem>>>,
     retained: AtomicUsize,
     lookups: AtomicUsize,
     hits: AtomicUsize,
@@ -134,6 +136,7 @@ impl Session {
             engine,
             previous,
             next: Mutex::default(),
+            state_items: Mutex::default(),
             retained: AtomicUsize::new(0),
             lookups: AtomicUsize::new(0),
             hits: AtomicUsize::new(0),
@@ -142,6 +145,23 @@ impl Session {
             planning: Mutex::default(),
             warm,
         }))
+    }
+    /// Full-output transformations contribute owned facts to one authoritative
+    /// state root. Keep absence distinct from a complete empty component.
+    pub fn stage_state_items(&self, mut items: Vec<StateItem>) {
+        let mut pending = self.state_items.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(previous) = pending.as_mut() {
+            previous.append(&mut items);
+        } else {
+            *pending = Some(items);
+        }
+    }
+    /// Called once after all full-output transformations have joined.
+    pub fn take_state_items(&self) -> Option<Vec<StateItem>> {
+        self.state_items
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take()
     }
     /// Retain a generated metadata payload; a hit skips its encoder entirely.
     pub fn generate<E>(

@@ -1,6 +1,5 @@
-use bald_input_cache_patch::{
-    FieldWrite, PatchFile, PatchMode, PatchPlan, PatchReloc, PatchSec, RelocTransplant,
-};
+use bald_input_cache_patch::{FieldWrite, PatchFile, PatchMode, PatchPlan, PatchSec};
+use bald_input_patch_relocs::{PatchReloc, RelocTransplant};
 use bald_input_patch_spans::{GapCopy, PatchWindow};
 use bald_output_io::{OutputMode, OutputTransaction};
 use bald_output_patch::preview::Preview;
@@ -30,6 +29,8 @@ fn image(big: bool, arm: bool) -> Vec<u8> {
 }
 fn file(mode: PatchMode, size: u64) -> PatchFile {
     PatchFile {
+        protected_tails: Vec::new(),
+        route_changes: Vec::new(),
         member_drifts: None,
         branches_changed: false,
         symbol_sizes_changed: false,
@@ -109,7 +110,9 @@ fn bounded_reads_match_native_window_gap_and_resize_execution() {
             std::fs::write(&path, &original).unwrap();
             let plan = PatchPlan {
                 repairs: Vec::new(),
+
                 originals: vec![FieldWrite {
+                    target: bald_input_cache_patch::FieldTarget::Section,
                     output_offset: 0x200,
                     value: 0xfa1e0ff3,
                     width: 4,

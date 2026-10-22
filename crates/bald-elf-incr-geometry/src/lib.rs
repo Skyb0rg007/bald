@@ -48,12 +48,22 @@ pub fn recorded<'a>(
 pub struct Current {
     pub key: [u8; 16],
     pub members: FxHashMap<String, FxHashMap<SectionId, (u64, u64)>>,
+    pub slots: FxHashMap<String, FxHashMap<SectionId, u64>>,
     pub hashes: FxHashMap<String, Vec<u64>>,
 }
 pub fn current(cache: CacheRead<'_>, path: &str, file: &PatchFile) -> Option<Current> {
+    current_with_slots(cache, path, file, false)
+}
+pub fn current_with_slots(
+    cache: CacheRead<'_>,
+    path: &str,
+    file: &PatchFile,
+    collect_slots: bool,
+) -> Option<Current> {
     let loaded = cache.loaded()?;
     let mut positions = FxHashMap::default();
     let mut hashes = FxHashMap::default();
+    let mut slots = FxHashMap::default();
     if file.data.starts_with(bald_ar::ARCHIVE_MAGIC) {
         let data = file.data.get(..usize::try_from(file.input_size).ok()?)?;
         let members = members(data)?;
@@ -63,11 +73,17 @@ pub fn current(cache: CacheRead<'_>, path: &str, file: &PatchFile) -> Option<Cur
                 continue;
             };
             let object = decode_patch_blob(entry.patch)?;
+            if collect_slots {
+                slots.insert((*name).to_owned(), padded_slots(&object));
+            }
             hashes.insert((*name).to_owned(), object.sechash);
             positions.insert((*name).to_owned(), object.jobs);
         }
     } else {
         let object = decode_patch_blob(loaded.index.get(path.as_bytes())?.patch)?;
+        if collect_slots {
+            slots.insert(String::new(), padded_slots(&object));
+        }
         hashes.insert(String::new(), object.sechash);
         positions.insert(String::new(), object.jobs);
     }
@@ -87,6 +103,7 @@ pub fn current(cache: CacheRead<'_>, path: &str, file: &PatchFile) -> Option<Cur
         key: group(keys),
         members: positions,
         hashes,
+        slots,
     })
 }
 
@@ -107,4 +124,15 @@ pub fn members(data: &[u8]) -> Option<rustc_hash::FxHashMap<&str, &[u8]>> {
         at = member.next;
     }
     Some(found)
+}
+
+fn padded_slots(
+    object: &bald_input_cache_fingerprint::PatchBlobView<'_>,
+) -> FxHashMap<SectionId, u64> {
+    object
+        .jobs
+        .iter()
+        .filter(|&(section, _)| object.flags[section.index()] & (2 | 64) == 2)
+        .map(|(&section, &(_, size))| (section, bald_input_types::incremental_slot_of(size)))
+        .collect()
 }

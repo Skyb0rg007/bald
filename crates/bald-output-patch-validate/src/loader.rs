@@ -30,12 +30,8 @@ pub(super) fn check(map: &[u8], plan: &PatchPlan) -> Result<()> {
         return Ok(());
     }
     let (header, sections) = super::section_table(map)?;
-    let word = if header.e_ident[4] == ELFCLASS64 {
-        8
-    } else {
-        4
-    };
-    let big = header.e_ident[5] == ELFDATA2MSB;
+    let word = if header.ident[4] == ELFCLASS64 { 8 } else { 4 };
+    let big = header.ident[5] == ELFDATA2MSB;
     let mut addresses = Vec::with_capacity(moved.len());
     let mut writable = false;
     for (offset, width, repair) in moved.into_iter().map(|offset| (offset, 1u64, false)).chain(

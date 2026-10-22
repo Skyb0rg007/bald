@@ -32,10 +32,13 @@ fn section(mode: PatchMode, out_off: Option<u64>) -> PatchSec {
 fn plan(section: PatchSec) -> PatchPlan {
     PatchPlan {
         repairs: Vec::new(),
+
         originals: Vec::new(),
         code_rewrites: Vec::new(),
         build_id: None,
         files: vec![PatchFile {
+            protected_tails: Vec::new(),
+            route_changes: Vec::new(),
             member_drifts: None,
             branches_changed: false,
             symbol_sizes_changed: false,
@@ -129,5 +132,29 @@ fn both_modes_register_their_destinations_for_overlap_checks() {
         plan.files[0].secs.push(section(mode(window, 0), Some(4)));
         let error = validate_patch_plan(&[0; 16], &plan).err().unwrap();
         assert_eq!(error.to_string(), "patch output ranges overlap");
+    }
+}
+
+#[test]
+fn protected_synthetic_tails_need_a_completed_owner_proof() {
+    for window in [true, false] {
+        let mut pending = plan(section(mode(window, 0), Some(0)));
+        pending.files[0]
+            .protected_tails
+            .push(bald_input_patch_spans::ProtectedTail {
+                section: bald_input_types::SectionId::from_usize_unchecked(1),
+                offset: 0,
+                size: 8,
+                capacity: 16,
+            });
+        assert_eq!(
+            validate_patch_plan(&[0; 16], &pending)
+                .err()
+                .unwrap()
+                .to_string(),
+            "unproven synthetic code tail"
+        );
+        pending.files[0].protected_tails.clear();
+        assert!(validate_patch_plan(&[0; 16], &pending).is_ok());
     }
 }

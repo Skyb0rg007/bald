@@ -8,6 +8,8 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-input-patch-relocs = { path = "../bald-input-patch-relocs" }
+bald-elf-image-headers = { path = "../bald-elf-image-headers" }
 bald-code-rewrite = { path = "../bald-code-rewrite" }
 bald-layout-placement = { path = "../bald-layout-placement" }
 anyhow.workspace = true
@@ -22,5 +24,6 @@ bald-layout-types = { path = "../bald-layout-types" }
 workspace = true
 
 [dev-dependencies]
+bald-input-types = { path = "../bald-input-types" }
 bald-test-support-base = { path = "../bald-test-support-base" }
 bald-input-patch-spans = { path = "../bald-input-patch-spans" }

@@ -76,5 +76,13 @@ pub fn merged_windows(sorted: Vec<(usize, usize)>) -> Vec<PatchWindow> {
     windows
 }
 
+/// A resize that still needs authenticated ownership of non-padding tail bytes.
+pub struct ProtectedTail {
+    pub section: bald_input_types::SectionId,
+    pub offset: u64,
+    pub size: u64,
+    pub capacity: u64,
+}
+
 #[cfg(test)]
 mod tests;

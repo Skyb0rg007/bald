@@ -5,9 +5,8 @@ use bald_arithmetic::align_up_pow2 as align_up;
 use bald_error::{ErrorKind, ResultExt as _};
 use bald_input_cache_io::output_digest::{OutputDigests, needed};
 use bald_input_cache_state as cache;
-use bald_input_cache_types::SymbolSlot;
 use bald_input_storage::LinkStorage;
-use bald_input_types::{FileRef, SymbolId, SymbolTableId};
+use bald_input_types::FileRef;
 use bald_layout_merge_types::MergeWritePlan;
 use bald_layout_placement::{shdr_size, sym_size};
 use bald_layout_types::{Layout, SymtabPlan};
@@ -214,6 +213,9 @@ fn write_parallel(request: ParallelWriteRequest<'_, '_>) -> Result<ParallelWrite
             resolution,
             DynamicLayout {
                 compare_reused,
+                cet: reuse
+                    .filter(|_| image_edits.rewrite_endbr && layout.image.incremental)
+                    .map(|reuse| reuse.session.as_ref()),
                 common_sec: layout.sections.common_sec,
                 eh_sec: layout.synthetic.eh_sec,
                 arch: layout.target.arch,
@@ -333,7 +335,7 @@ fn write_parallel(request: ParallelWriteRequest<'_, '_>) -> Result<ParallelWrite
                 bald_join::join(
                     serial,
                     || bald_join::join(serial, content_side, dyn_eh_side),
-                    || Some(image_edits.prepare(files, resolution, layout)),
+                    || Some(image_edits.prepare(files, resolution, layout, reuse.is_some())),
                 )
             } else {
                 (bald_join::join(serial, content_side, dyn_eh_side), None)
@@ -378,6 +380,9 @@ fn write_parallel(request: ParallelWriteRequest<'_, '_>) -> Result<ParallelWrite
                     &layout.relocations.emit_relocs,
                     &layout.script.script_writes,
                 );
+            }
+            if content_res.is_ok() && dyn_eh_res.is_ok() {
+                image_edits.record_state((cache, reuse.map(|reuse| reuse.session.as_ref())));
             }
             if hash_id
                 && content_res.is_ok()
@@ -598,8 +603,7 @@ fn write_inner(
         local_chunks,
         global_syms,
         local_globals,
-        local_idxs,
-        global_origins,
+        ..
     } = &layout.symbols.symtab;
 
     // Independent startup jobs share one join: the small name-byte reduction
@@ -683,34 +687,7 @@ fn write_inner(
     // in place. Only standalone objects with cache records keep theirs.
     if cache::incremental_enabled(cache.read()) && !strip {
         cache::record_symtab_base(cache, symtab_off);
-        let mut per_file: Vec<Vec<SymbolSlot<SymbolTableId>>> = vec![Vec::new(); files.len()];
-        let mut entry = 1u32;
-        for (fi, idxs) in local_idxs.iter().enumerate() {
-            for (k, &in_idx) in idxs.iter().enumerate() {
-                // Index zero marks a synthesized FILE record, with no input origin.
-                if in_idx == 0 {
-                    continue;
-                }
-                per_file[fi].push(SymbolSlot::new(
-                    SymbolId::from_u32(in_idx),
-                    SymbolTableId::from_u32(entry + k as u32),
-                ));
-            }
-            entry += local_chunks[fi].len() as u32;
-        }
-        for (k, origin) in global_origins.iter().enumerate() {
-            if let Some(origin) = origin {
-                per_file[origin.file.index()].push(SymbolSlot::new(
-                    origin.sym,
-                    SymbolTableId::from_u32(entry + k as u32),
-                ));
-            }
-        }
-        for (fi, slots) in per_file.into_iter().enumerate() {
-            if !slots.is_empty() {
-                cache::record_symtab_slots(cache, files[fi].cache_record, slots);
-            }
-        }
+        bald_output_build::symbol_metadata::record_slots(cache, files, &layout.symbols.symtab);
     }
     let strtab_off = symtab_off + symtab_size;
     let symbol_count = symtab_size / sym_size(layout.target.arch);

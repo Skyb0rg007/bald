@@ -1,5 +1,3 @@
-use bald_output_dyn_tables::plt;
-mod relocs;
 use anyhow::Result;
 use bald_elf_types::Arch;
 use bald_input_types::{FileRef, SectionRelocationId, SymbolValue};
@@ -7,12 +5,15 @@ use bald_layout_merge_types::{FragMap, OutputSection, OutputSectionId};
 use bald_layout_placement::{Deletions, Placement};
 use bald_layout_types::{DynInfo, GotTable, IfuncSections, IpltTable};
 use bald_output_dyn_meta::{HashLayout, VersionLayout, write_hash_tables, write_version_tables};
+use bald_output_dyn_relocs as relocs;
 use bald_output_dyn_symbols::{DynamicSymbols, SymbolLayout, write_symbols};
+use bald_output_dyn_tables::plt;
 use bald_output_dyn_tables::table;
 use bald_resolve_types::Resolution;
 #[derive(Clone, Copy)]
 pub struct DynamicLayout<'a, 'link> {
     pub compare_reused: bool,
+    pub cet: Option<&'a bald_relink_reuse::Session>,
     pub common_sec: Option<OutputSectionId>,
     pub eh_sec: Option<OutputSectionId>,
     pub arch: Arch,
@@ -117,6 +118,10 @@ pub fn write_dynamic<'link>(
     )?;
     let relocation_layout = relocs::RelocationLayout {
         compare_reused: layout.compare_reused,
+        cet: layout
+            .cet
+            .filter(|_| sections.android_reloc_count == 0 && layout.arch == Arch::X86_64)
+            .map(|session| (session, cache.next_generation(), cache.read())),
         arch: layout.arch,
         outsecs: layout.outsecs,
         placements: layout.placements,
