@@ -1,5 +1,6 @@
 //! Each input file's symbol values and its local `.symtab` records.
 
+use bald_got_types::GotTarget;
 use std::mem::MaybeUninit;
 
 use rayon::prelude::*;
@@ -20,7 +21,6 @@ use bald_layout_assign_values::eh_frame_label;
 use bald_layout_placement::{
     DROPPED, Deletions, EH_FRAME_SEC, MERGE_SEC, Placement, symbol_section,
 };
-use bald_layout_types::GotTarget;
 use bald_parallel_write::{prefetch_ahead, prefetch_read};
 use bald_resolve_types::Resolution;
 

@@ -21,9 +21,9 @@ use bald_elf_arm::{
     R_ARM_TLS_LDO32, R_ARM_TLS_LE32, R_ARM_V4BX,
 };
 use bald_elf_types::R_ARM_ABS32;
+use bald_got_types::GotEntry;
 use bald_input_types::{FileId, ObjectFile};
 use bald_layout_placement::Placement;
-use bald_layout_types::GotEntry;
 use bald_reloc_records::Relocations;
 use bald_reloc_scan::{ScanInputs, ScanResult};
 use bald_reloc_scan_loop::demands::Demands;

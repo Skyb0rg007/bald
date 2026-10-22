@@ -5,10 +5,11 @@
 
 use bald_elf_abi::Sym;
 use bald_elf_types::{SHN_ABS, SHN_UNDEF, STB_GLOBAL, STB_LOCAL, STT_FUNC, STT_GNU_IFUNC, STT_TLS};
+use bald_got_types::GotTarget;
 use bald_input_types::GlobalId;
 use bald_layout_assign_values::{GlobalRecords, GlobalResolveContext};
 use bald_layout_placement::symbol_section;
-use bald_layout_types::{CopyRelocation, GotTarget};
+use bald_layout_types::CopyRelocation;
 use bald_resolve_types::{Definition, Global, Resolution, ScriptSection};
 use rustc_hash::FxHashSet;
 

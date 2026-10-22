@@ -1,6 +1,7 @@
 //! Explicit planned dependencies for one ELF section's transformations.
 use crate::scope::Scope;
-use bald_layout_types::{GotEntry, GotTarget};
+use bald_got_types::{GotEntry, GotTarget};
+
 use bald_output_apply_types::RelocationLayout;
 use bald_relink_reuse::Key;
 use bald_resolve_types::Resolution;

@@ -16,14 +16,13 @@ use bald_elf_types::{
     STT_FILE,
 };
 use bald_elf_x86_64::rtype_name;
+use bald_got_types::{GotEntry, GotTarget};
 use bald_input_types::{
     FileId, GlobalId, InputSymbolId, ObjectFile, SectionRelocationId, SymbolId,
 };
 use bald_layout_placement::DROPPED;
 use bald_layout_placement::MERGE_SEC;
 use bald_layout_placement::Placement;
-use bald_layout_types::GotEntry;
-use bald_layout_types::GotTarget;
 use bald_layout_types::ImportKind;
 use bald_reloc_records::Relocations;
 use bald_reloc_scan::{

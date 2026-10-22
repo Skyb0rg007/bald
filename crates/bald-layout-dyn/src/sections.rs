@@ -3,15 +3,14 @@ use bald_elf_types::{
     SHT_GNU_HASH, SHT_GNU_VERDEF, SHT_GNU_VERNEED, SHT_GNU_VERSYM, SHT_HASH, SHT_PROGBITS, SHT_REL,
     SHT_RELA, SHT_RELR, SHT_STRTAB,
 };
+use bald_got_types::{GotEntry, GotTable, GotTarget};
 use bald_layout_dyn_got::IfuncRouting;
 use bald_layout_dyn_init::{configure_dynamic_flags, configure_init_fini};
 use bald_layout_dyn_plt::{PltLayout, PltProtection, configure_plt_relocations};
 use bald_layout_merge_types::OutputSectionId;
 use bald_layout_placement::sym_size;
 use bald_layout_script_types::OutSecs;
-use bald_layout_types::{
-    DynInfo, DynamicLayout, DynamicMetadata, GotEntry, GotTable, GotTarget, IpltTable,
-};
+use bald_layout_types::{DynInfo, DynamicLayout, DynamicMetadata, IpltTable};
 use bald_resolve_types::Resolution;
 
 use crate::{DynamicOutputOptions, relocations::DynamicRelocCounts};
@@ -100,7 +99,7 @@ pub(super) fn configure_dynamic_sections(
         + (metadata.copy_aliases.iter())
             .filter(|alias| alias.copy_record)
             .count();
-    let dynamic_reloc_count = (metadata.glob_dat.len() + copy_records) as u64
+    let dynamic_reloc_count = (got.import_slot_count(&metadata.glob_dat) + copy_records) as u64
         + tls_reloc_count
         + relacount
         + irelative_count
@@ -362,7 +361,7 @@ fn count_tls_relocations(global_flags: &[u8], got: &GotTable, shared: bool, load
             GotEntry::TlsIndex(_) => u64::from(loader),
             GotEntry::TlsLdIndex => u64::from(loader),
             GotEntry::TlsDesc(_) => 1,
-            GotEntry::Addr(_) => 0,
+            GotEntry::Addr(_) | GotEntry::AddrAt(..) => 0,
         })
         .sum()
 }

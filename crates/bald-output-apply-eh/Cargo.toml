@@ -8,6 +8,8 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-got-types = { path = "../bald-got-types" }
+bald-eh-personality = { path = "../bald-eh-personality" }
 bald-output-compare = { path = "../bald-output-compare" }
 bald-reloc-records = { path = "../bald-reloc-records" }
 bald-binary-write = { path = "../bald-binary-write" }

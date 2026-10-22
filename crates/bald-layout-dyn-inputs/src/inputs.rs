@@ -1,4 +1,5 @@
 use anyhow::Result;
+use bald_got_types::GotTable;
 use rustc_hash::FxHashMap;
 
 use bald_input_types::{FileRef, GlobalId, SectionRelocationId};
@@ -6,7 +7,7 @@ use bald_layout_dyn_scan::{ScanOptions, ScanPre, scan_pre};
 use bald_layout_dyn_select::{ImportFlags, RefFlags};
 use bald_layout_placement::Placement;
 use bald_layout_script_types::OutSecs;
-use bald_layout_types::{GlobalSet, GotTable, ImportKind, IpltTable};
+use bald_layout_types::{GlobalSet, ImportKind, IpltTable};
 use bald_resolve_types::{Definition, Resolution};
 
 pub struct DynamicInputs {
@@ -93,7 +94,23 @@ pub fn collect(
         notoc_plt |= scan.notoc_plt;
         toc_base |= scan.toc_base;
         for key in scan.got {
-            got.add(key);
+            if let bald_got_types::GotEntry::AddrAt(file, site) = key {
+                let object = &files[file.index()];
+                let relocation = object
+                    .relas_for(site.section().index())?
+                    .at(site.relocation().index());
+                let symbol = bald_input_types::SymbolId::from_u32(relocation.sym());
+                let target = if symbol.index() < object.first_global {
+                    bald_got_types::GotTarget::Local(file, symbol)
+                } else {
+                    bald_got_types::GotTarget::Global(
+                        resolution.file_globals[file.index()][symbol.index() - object.first_global],
+                    )
+                };
+                got.add_address_at(key, target, relocation.r_addend);
+            } else {
+                got.add(key);
+            }
         }
         for target in scan.ifunc_targets {
             if !iplt.try_add(target) {

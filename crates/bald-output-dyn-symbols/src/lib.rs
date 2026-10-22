@@ -1,5 +1,6 @@
 //! Dynamic string and symbol table emission.
 
+use bald_got_types::GotTarget;
 use std::ops::Range;
 
 use anyhow::{Context, Result, bail};
@@ -24,8 +25,8 @@ use bald_layout_types::CopyAlias;
 use bald_layout_types::CopyRelocation;
 use bald_layout_types::DynStringOffset;
 use bald_layout_types::GlobalSet;
+use bald_layout_types::IpltTable;
 use bald_layout_types::PltSlotId;
-use bald_layout_types::{GotTarget, IpltTable};
 use bald_resolve_types::{Definition, Resolution, ScriptSection};
 use rayon::prelude::*;
 use rustc_hash::FxHashMap;

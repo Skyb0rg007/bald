@@ -1,10 +1,10 @@
 //! Architecture-specific dispatch around the small encoding crates.
 
 use anyhow::Result;
+use bald_got_types::GotEntry;
 
 use bald_elf_abi::Rela;
 use bald_input_types::{InputSymbolId, ObjectFile, SymbolId};
-use bald_layout_types::GotEntry;
 use bald_output_apply_types::{DynamicLayout, Job, RelocationLayout};
 use bald_resolve_types::Resolution;
 

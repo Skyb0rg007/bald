@@ -9,15 +9,14 @@ use bald_elf_types::{
     Arch, R_386_PC32, R_386_SIZE32, R_AARCH64_JUMP26, R_X86_64_PC32, R_X86_64_PLT32,
     R_X86_64_SIZE32, R_X86_64_SIZE64, SHF_EXECINSTR, SHF_WRITE, STT_GNU_IFUNC, STT_SECTION,
 };
+use bald_got_types::{GotEntry, GotTable, GotTarget};
 use bald_input_types::{
     DynamicSymbolId, FileId, FileRef, GlobalId, InputSectionId, InputSymbolId, ObjectFile,
     SectionRelocationId, SymbolId, SymbolValue,
 };
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_placement::{Deletions, Placement};
-use bald_layout_types::{
-    CopyRelocation, DynamicMetadata, DynsymMap, GlobalSet, GotEntry, GotTable, GotTarget, PltSlotId,
-};
+use bald_layout_types::{CopyRelocation, DynamicMetadata, DynsymMap, GlobalSet, PltSlotId};
 use bald_reloc_scan::{
     GF_BASE_REL, GF_DYNAMIC, GF_IFUNC, GF_INTERPOSABLE, GF_RELAXABLE, GF_UNDEFINED_WEAK, target_of,
 };
@@ -419,7 +418,9 @@ pub fn size_site(arch: Arch, rtype: u32) -> bool {
 /// R_386_PC32 naming a library's function ([`bald_reloc_scan::dynamic_pc32`]).
 #[inline]
 pub fn loader_type_site(arch: Arch, rtype: u32) -> bool {
-    size_site(arch, rtype) || arch == Arch::X86 && rtype == R_386_PC32
+    size_site(arch, rtype)
+        || arch == Arch::X86 && rtype == R_386_PC32
+        || arch == Arch::S390x && rtype == bald_elf_s390x::R_390_PC64
 }
 
 /// The `Z` a SIZE relocation writes in place, or `None` where a symbolic

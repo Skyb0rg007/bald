@@ -54,6 +54,7 @@ pub struct AssignInputs<'a> {
     pub base: u64,
     pub page: u64,
     pub separate_code: bool,
+    pub headerless: bool,
     pub load_headers: bool,
     pub lld: bool,
     /// `extras` reserves PT_GNU_RELRO; it stays only if a region has contents.
@@ -183,6 +184,7 @@ pub fn assign(
         base,
         page,
         separate_code,
+        headerless,
         load_headers,
         lld,
         relro_phdr,
@@ -268,6 +270,7 @@ pub fn assign(
                     base,
                     page,
                     separate_code,
+                    headerless,
                     load_headers,
                     always_made: EmptySections::made(arch),
                 },

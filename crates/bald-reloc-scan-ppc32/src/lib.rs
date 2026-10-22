@@ -9,6 +9,7 @@
 //! `R_PPC_ADDR32` words, reached from r30; those are ordinary absolute data
 //! here. `-fpic` code uses the GOT proper through `R_PPC_GOT16`.
 
+use bald_got_types::GotEntry;
 pub mod calls;
 
 use anyhow::Result;
@@ -29,7 +30,7 @@ use bald_elf_ppc32::{
 };
 use bald_input_types::{FileId, ObjectFile};
 use bald_layout_placement::Placement;
-use bald_layout_types::{GotEntry, ImportKind};
+use bald_layout_types::ImportKind;
 use bald_reloc_records::Relocations;
 use bald_reloc_scan::{ScanInputs, ScanResult, pic_error};
 use bald_reloc_scan_loop::demands::Demands;

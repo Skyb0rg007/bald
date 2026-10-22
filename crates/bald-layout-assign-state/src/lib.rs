@@ -1,5 +1,6 @@
 //! State transferred between ELF layout-assignment phases.
 
+use bald_got_types::GotTable;
 use bald_script_expr::eval::SymbolSection;
 use rustc_hash::FxHashMap;
 
@@ -11,8 +12,7 @@ use bald_layout_merge_types::{
 use bald_layout_placement::{Placement, Segment};
 use bald_layout_script_types::{EhFrames, MemoryRegionUsage, ScriptWrite};
 use bald_layout_types::{
-    DynInfo, GotTable, IfuncSections, IpltTable, LinkWarning, MetadataLayout, OutputRelocationPlan,
-    TlsInfo,
+    DynInfo, IfuncSections, IpltTable, LinkWarning, MetadataLayout, OutputRelocationPlan, TlsInfo,
 };
 
 pub struct Prepared<'link> {

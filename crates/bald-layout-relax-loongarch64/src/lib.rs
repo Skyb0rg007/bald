@@ -33,6 +33,7 @@
 //! layout put out of reach.
 
 use anyhow::{Result, bail};
+use bald_got_types::{GotEntry, GotTable};
 use bald_reloc_records::Relocations;
 use rayon::prelude::*;
 
@@ -48,7 +49,7 @@ use bald_input_types::{
 use bald_layout_merge_types::OutputSection;
 use bald_layout_placement::{DROPPED, Deletions, EH_FRAME_SEC, MERGE_SEC, Placement, SectionDels};
 use bald_layout_relax_drift::{Drift, reaches};
-use bald_layout_types::{GlobalSet, GotEntry, GotTable, Layout};
+use bald_layout_types::{GlobalSet, Layout};
 use bald_reloc_scan_loongarch64::{
     REBASE_GOT_TO_ADDI, TlsDescForm, pcrel_linktime_const, relaxable, relaxable_got_load,
     relaxable_pcala, tlsdesc_form,

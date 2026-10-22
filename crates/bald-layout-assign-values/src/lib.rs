@@ -4,12 +4,13 @@ use bald_elf_types::{
     Arch, SHF_ALLOC, SHF_TLS, SHN_ABS, SHN_LORESERVE, SHN_UNDEF, STB_GLOBAL, STB_LOCAL, STB_WEAK,
     STT_GNU_IFUNC, STT_NOTYPE, STT_OBJECT, STT_TLS, plain_binding,
 };
+use bald_got_types::GotTarget;
 use bald_input_types::{FileRef, GlobalId, InputSectionId, InputSymbolId, SymbolValue};
 use bald_layout_assign_state::{PreparedLayout, PreparedSymbols};
 use bald_layout_assign_symbols::prep::GlobalPrep;
 use bald_layout_assign_symbols::{PrefetchStage, section_sym_value};
 use bald_layout_placement::{DROPPED, Deletions, EH_FRAME_SEC, MERGE_SEC, symbol_section};
-use bald_layout_types::{CopyRelocation, GotTarget};
+use bald_layout_types::CopyRelocation;
 use bald_parallel_write::prefetch_read;
 use bald_resolve_types::{Definition, Global, Resolution, StrongReference};
 use bald_script_expr::eval::SymbolSection;
@@ -167,7 +168,6 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
             absolute_syms,
         }
     }
-
     /// Value ordinary targets (COMMONs and imports get their slots only at
     /// layout) before the `--defsym` aliases themselves are valued. `bulk`
     /// is the COPY table detached for `assign_bulk_copies`, when it was.

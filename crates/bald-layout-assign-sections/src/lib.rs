@@ -74,8 +74,7 @@ fn order_sections(
     for osec in &mut *outsecs {
         osec.rank = user_placement::large_data_rank(control, &osec.name)
             .unwrap_or_else(|| section_rank(&osec.name, osec.flags, osec.sh_type));
-        // An orphan placed by hand is laid out apart from the rest, which
-        // goes on as if it were not there: last, so it splits no segment.
+        // Hand-placed orphans come last so they split no ordinary segment.
         if script.is_none()
             && osec.flags & SHF_ALLOC != 0
             && bald_layout_builtin_segments::orphan_placement(&osec.name, section_start)
@@ -233,8 +232,7 @@ fn assign_addresses(
     } = inputs;
     let big_endian = arch.big_endian();
     let (inputs_base, mut base) = (base, base);
-    // A raw image loads no headers: its first section starts at the base,
-    // the file (only a staging copy) a page in to keep offsets congruent.
+    // Raw staging offsets are page-congruent; loaded sections start at base.
     let (mut vaddr, mut off) = if headerless {
         (base, align_up(headers_size, page))
     } else {
@@ -299,6 +297,7 @@ fn assign_addresses(
                         base,
                         page,
                         separate_code: false,
+                        headerless,
                         load_headers: false,
                         always_made: &[],
                     },
@@ -704,6 +703,7 @@ pub fn prepare<'link>(
                     separate_code: opts
                         .control
                         .script_separate_code(matches!(arch, Arch::X86_64 | Arch::X86)),
+                    headerless: opts.headerless,
                     load_headers: sc.reads_headers_size() || interp_phdr.is_some(),
                     relro_phdr,
                 },

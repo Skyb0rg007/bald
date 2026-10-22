@@ -35,8 +35,9 @@ use bald_elf_sparc64::{
     rtype_name, type_data,
 };
 use bald_elf_types::STT_TLS;
+use bald_got_types::{GotEntry, GotTarget};
 use bald_input_types::{GlobalId, InputSymbolId, ObjectFile, SymbolId};
-use bald_layout_types::{GotEntry, GotTarget};
+
 use bald_output_apply_routing::tls;
 use bald_output_apply_types::{Job, RelocationLayout};
 use bald_output_apply_util::{read32_be, write32_be};

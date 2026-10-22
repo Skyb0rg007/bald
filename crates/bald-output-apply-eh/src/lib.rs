@@ -248,6 +248,8 @@ pub struct EhLayout<'a, 'link> {
     /// import the link gave no address from a symbol that is zero.
     pub global_flags: &'a [u8],
     pub resolution: &'a Resolution<'link>,
+    pub got: &'a bald_got_types::GotTable,
+    pub got_addr: u64,
     /// A PIE or a shared library.
     pub pic: bool,
 }
@@ -266,6 +268,8 @@ impl<'a, 'link> EhLayout<'a, 'link> {
             merge: &layout.sections.merge,
             global_flags: &layout.relocations.global_flags,
             resolution,
+            got: &layout.synthetic.got,
+            got_addr: layout.synthetic.got_addr,
             pic: layout.image.pie || layout.dynamic.shared,
         }
     }
@@ -475,16 +479,20 @@ fn write_run<const BE: bool, const CLEAR_GAPS: bool>(
             // for one (a canonical PLT entry, a copy); without it the field
             // would point at zero.
             if s == 0 && layout.imported(obj, frag.section.file().index(), si) {
-                // ppc64 gives an import no canonical PLT entry (GNU ld's and
-                // lld's global-entry stub) to stand for its address.
-                if layout.arch.is_ppc64() {
-                    return Err(bald_error::unsupported(format!(
-                        "{}: .eh_frame holds the absolute address of `{}`, which a shared \
-                         library defines; bald gives ppc64 imports no canonical PLT entry, \
-                         so recompile with -fPIC",
-                        obj.name,
-                        obj.sym_display_name(si)
-                    )));
+                if layout.arch.is_ppc64()
+                    && matches!(kind, EhReloc::Abs64)
+                    && let Some((encoding, pointer)) = bald_eh_personality::absolute(bytes)
+                    && pointer == rel
+                {
+                    let global = layout.resolution.file_globals[frag.section.file().index()]
+                        [si - obj.first_global];
+                    let target = bald_got_types::GotTarget::Global(global);
+                    let slot =
+                        layout.got_addr + layout.got.address_offset(target, rela.r_addend)?;
+                    // DW_EH_PE_indirect | pcrel | sdata8, preserving CIE size.
+                    out[dst_off + encoding] = 0x9c;
+                    write64(out, field, slot.wrapping_sub(frag_addr + rel as u64));
+                    continue;
                 }
                 return Err(bald_error::internal(format!(
                     "internal error: {}: .eh_frame refers to `{}`, which a shared library \

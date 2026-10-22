@@ -175,9 +175,9 @@ pub fn configure_reserved_got_plt(
     script: &bald_script_sections::Sections,
 ) -> Option<OutputSectionId> {
     if !matches!(arch, Arch::X86 | Arch::X86_64)
-        || !matches!(
+        || matches!(
             script.place(script.linker_file(), b".got.plt", SHF_ALLOC | SHF_WRITE),
-            Some(bald_script_sections::Place::Into { .. })
+            Some(bald_script_sections::Place::Discard)
         )
     {
         return None;

@@ -1,5 +1,6 @@
 //! Shared output-copy and relocation-application job descriptions.
 
+use bald_got_types::{GotEntry, GotTable, GotTarget};
 pub mod site;
 
 use bald_elf_types::Arch;
@@ -10,11 +11,10 @@ use bald_layout_merge_types::{FragMap, OutputSection, OutputSectionId};
 use bald_layout_placement::Deletions;
 use bald_layout_placement::Placement;
 use bald_layout_types::GlobalSet;
-use bald_layout_types::GotTable;
 use bald_layout_types::IpltTable;
 use bald_layout_types::Layout;
 use bald_layout_types::PltSlotId;
-use bald_layout_types::{GotEntry, GotTarget};
+
 use bald_resolve_types::Resolution;
 use rustc_hash::FxHashMap;
 
@@ -261,7 +261,7 @@ pub struct RelocationLayout<'a, 'link> {
     pub got: &'a GotTable,
     pub got_addr: u64,
     pub got_base: u64,
-    pub got_addr_off_global: &'a [Option<bald_layout_types::GotOffset>],
+    pub got_addr_off_global: &'a [Option<bald_got_types::GotOffset>],
     pub tp_addr: u64,
     pub tls_vaddr: u64,
     pub shared: bool,

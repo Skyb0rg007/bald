@@ -29,9 +29,10 @@ use bald_elf_loongarch::{
     is_addi_d, is_ld_d, rd, rj,
 };
 use bald_elf_types::{SHN_ABS, STT_GNU_IFUNC};
+use bald_got_types::GotEntry;
 use bald_input_types::{FileId, FileRef, ObjectFile};
 use bald_layout_placement::Placement;
-use bald_layout_types::{GlobalSet, GotEntry, ImportKind};
+use bald_layout_types::{GlobalSet, ImportKind};
 use bald_reloc_records::Relocations;
 use bald_reloc_scan::{GF_INTERPOSABLE, ScanInputs, ScanResult};
 use bald_reloc_scan_loop::demands::Demands;

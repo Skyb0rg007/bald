@@ -1,0 +1,187 @@
+//! GOT keys and tables, with rare PPC64 addends kept off ordinary slot storage.
+use bald_elf_types::Arch;
+use bald_input_types::{FileId, GlobalId, SectionRelocationId, SymbolId};
+use rustc_hash::{FxHashMap, FxHashSet};
+use std::collections::hash_map::Entry;
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub enum GotTarget {
+    Global(GlobalId),
+    Local(FileId, SymbolId),
+}
+
+impl GotTarget {
+    #[inline]
+    pub const fn global(index: GlobalId) -> Self {
+        Self::Global(index)
+    }
+
+    #[inline]
+    pub const fn local(file: FileId, symbol: SymbolId) -> Self {
+        Self::Local(file, symbol)
+    }
+}
+
+/// One GOT entry. Address and TP-offset entries occupy one 8-byte slot; the
+/// `tls_index` entries that un-relaxed general/local-dynamic TLS sequences
+/// point at occupy two (module id + offset within the module's TLS block).
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub enum GotEntry {
+    /// The symbol's address (plain GOTPCREL indirection / GLOB_DAT).
+    Addr(GotTarget),
+    /// A PPC64 GOT16 reference with a nonzero addend. Store its input site,
+    /// keeping ordinary GOT keys at 16 bytes on every architecture.
+    AddrAt(FileId, SectionRelocationId),
+    /// The symbol's TP-relative offset (initial-exec, GOTTPOFF).
+    TpOff(GotTarget),
+    /// That offset negated, for i386 code that subtracts it from the
+    /// thread pointer (R_386_TLS_IE_32, filled by R_386_TLS_TPOFF32).
+    NegTpOff(GotTarget),
+    /// tls_index for general-dynamic __tls_get_addr calls (shared libraries).
+    TlsIndex(GotTarget),
+    /// tls_index for local-dynamic: module id + offset 0 (one per module).
+    TlsLdIndex,
+    /// TLSDESC descriptor (resolver fn ptr + argument), lazily resolved by
+    /// the loader via an R_X86_64_TLSDESC record (shared libraries).
+    TlsDesc(GotTarget),
+}
+
+impl GotEntry {
+    /// How many bytes this entry occupies, at the target's word size: one
+    /// word for an address or a TP offset, two for the pairs.
+    fn size(self, word: u64) -> u64 {
+        match self {
+            GotEntry::Addr(_)
+            | GotEntry::AddrAt(..)
+            | GotEntry::TpOff(_)
+            | GotEntry::NegTpOff(_) => word,
+            GotEntry::TlsIndex(_) | GotEntry::TlsLdIndex | GotEntry::TlsDesc(_) => word * 2,
+        }
+    }
+}
+
+#[derive(Clone, Default)]
+pub struct GotTable {
+    /// Byte offset of each entry within .got.
+    pub offsets: FxHashMap<GotEntry, u64>,
+    /// Entries with their offsets, in allocation order.
+    pub entries: Vec<(GotEntry, u64)>,
+    /// Total .got size in bytes.
+    pub size: u64,
+    /// The target's word size: 4 on i386, 8 elsewhere. A GOT of the wrong
+    /// stride is a table the code indexes past.
+    pub word: u64,
+    /// Allocated only for GNU PPC64 references with nonzero addends.
+    pub addends: Option<Box<GotAddends>>,
+}
+const _: [(); 16] = [(); std::mem::size_of::<GotEntry>()];
+#[derive(Clone, Default)]
+pub struct GotAddends {
+    offsets: FxHashMap<(GotTarget, i64), u64>,
+    targets: FxHashMap<GotEntry, (GotTarget, i64)>,
+}
+
+#[cold]
+#[inline(never)]
+fn missing_got_entry() -> anyhow::Error {
+    bald_error::message(
+        bald_error::ErrorKind::MalformedInput,
+        "a GOT relocation in a non-allocated section, which has no GOT entry",
+    )
+    .into_anyhow()
+}
+
+impl GotTable {
+    pub fn new(arch: Arch) -> GotTable {
+        GotTable {
+            word: arch.word_size(),
+            ..Default::default()
+        }
+    }
+    pub fn add(&mut self, entry: GotEntry) {
+        if let Entry::Vacant(e) = self.offsets.entry(entry) {
+            e.insert(self.size);
+            self.entries.push((entry, self.size));
+            self.size += entry.size(self.word);
+        }
+    }
+    /// Intern an addended PPC64 address without changing ordinary entry layout.
+    pub fn add_address_at(&mut self, entry: GotEntry, target: GotTarget, addend: i64) {
+        let addends = self.addends.get_or_insert_with(Default::default);
+        if addends.offsets.contains_key(&(target, addend)) {
+            return;
+        }
+        addends.offsets.insert((target, addend), self.size);
+        addends.targets.insert(entry, (target, addend));
+        self.add(entry);
+    }
+    pub fn address_entry(&self, entry: GotEntry) -> Option<(GotTarget, i64)> {
+        match entry {
+            GotEntry::Addr(target) => Some((target, 0)),
+            GotEntry::AddrAt(..) => self.addends.as_ref()?.targets.get(&entry).copied(),
+            _ => None,
+        }
+    }
+    pub fn import_slot_count(&self, imports: &[GlobalId]) -> usize {
+        if self.addends.is_none() {
+            return imports.len();
+        }
+        let imports: FxHashSet<_> = imports.iter().copied().collect();
+        self.entries.iter().filter(|(entry, _)| {
+            matches!(self.address_entry(*entry), Some((GotTarget::Global(global), _)) if imports.contains(&global))
+        }).count()
+    }
+    pub fn address_offset(&self, target: GotTarget, addend: i64) -> anyhow::Result<u64> {
+        if addend == 0 {
+            return self.offset_of(GotEntry::Addr(target));
+        }
+        self.addends
+            .as_ref()
+            .and_then(|entries| entries.offsets.get(&(target, addend)))
+            .copied()
+            .ok_or_else(missing_got_entry)
+    }
+    /// Byte offset of an entry recorded during the scan. The scan skips
+    /// non-allocated sections on most targets, so a GOT relocation in debug
+    /// info finds no entry: that is malformed input.
+    pub fn offset_of(&self, entry: GotEntry) -> anyhow::Result<u64> {
+        self.offsets
+            .get(&entry)
+            .copied()
+            .ok_or_else(missing_got_entry)
+    }
+    /// Per-global byte offset of each global's `Addr` slot, indexed by global index (`None` where a
+    /// global has no `Addr` slot). Built once from the entry list so the apply pass can skip the
+    /// per-relocation hash lookup for the common GOTPCREL-slot case.
+    pub fn global_addr_offsets(&self, num_globals: usize) -> Option<Vec<Option<GotOffset>>> {
+        let mut v = vec![None; num_globals];
+        for (entry, off) in &self.entries {
+            if let GotEntry::Addr(GotTarget::Global(g)) = entry {
+                v[g.index()] = Some(GotOffset::try_new(*off)?);
+            }
+        }
+        Some(v)
+    }
+}
+
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct GotOffset(std::num::NonZeroU32);
+
+const _: [(); 4] = [(); std::mem::size_of::<Option<GotOffset>>()];
+
+impl GotOffset {
+    #[inline]
+    fn try_new(offset: u64) -> Option<Self> {
+        let encoded = u32::try_from(offset)
+            .ok()?
+            .checked_add(1)
+            .and_then(std::num::NonZeroU32::new)?;
+        Some(Self(encoded))
+    }
+
+    #[inline]
+    pub const fn get(self) -> u32 {
+        self.0.get() - 1
+    }
+}

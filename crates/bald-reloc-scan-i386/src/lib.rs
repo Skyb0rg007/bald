@@ -10,9 +10,10 @@ use bald_elf_types::{
     R_386_TLS_LDM_32, R_386_TLS_LDM_CALL, R_386_TLS_LDM_POP, R_386_TLS_LDM_PUSH, R_386_TLS_LDO_32,
     R_386_TLS_LE, R_386_TLS_LE_32, SHF_WRITE,
 };
+use bald_got_types::GotEntry;
 use bald_input_types::{FileId, ObjectFile};
 use bald_layout_placement::Placement;
-use bald_layout_types::{GotEntry, ImportKind};
+use bald_layout_types::ImportKind;
 use bald_reloc_records::Relocations;
 use bald_reloc_scan::{
     GF_UNDEFINED_WEAK, ScanInputs, ScanResult, ifunc_target, scan_eh_frame_absolute,

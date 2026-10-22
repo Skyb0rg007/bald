@@ -4,8 +4,9 @@
 use crate::Site;
 use anyhow::Result;
 use bald_elf_types::SHF_WRITE;
+use bald_got_types::{GotEntry, GotTarget};
 use bald_input_types::{GlobalId, SectionRelocationId};
-use bald_layout_types::{GotEntry, GotTarget, ImportKind};
+use bald_layout_types::ImportKind;
 use bald_reloc_scan::{ScanResult, TlsForm, pic_error, tls_form};
 use std::mem::MaybeUninit;
 

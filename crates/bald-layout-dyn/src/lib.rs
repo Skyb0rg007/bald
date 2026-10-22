@@ -1,3 +1,4 @@
+use bald_got_types::GotTable;
 mod sections;
 use anyhow::Result;
 #[cfg(test)]
@@ -13,7 +14,7 @@ use bald_layout_dyn_select::SelectionOptions;
 use bald_layout_merge_types::OutputSectionId;
 use bald_layout_placement::{Deletions, Placement};
 use bald_layout_script_types::{EhFrames, OutSecs};
-use bald_layout_types::{DynInfo, DynamicMetadata, GlobalSet, GotTable, IfuncSections, IpltTable};
+use bald_layout_types::{DynInfo, DynamicMetadata, GlobalSet, IfuncSections, IpltTable};
 use bald_resolve_types::Resolution;
 use inputs::DynamicInputs;
 use relocations::{
@@ -170,14 +171,12 @@ impl DynamicMetadataState {
             Self::Enabled(metadata) => Some(metadata),
         }
     }
-
     fn preemptible(&self) -> &GlobalSet {
         match self {
             Self::Disabled(preemptible) => preemptible,
             Self::Enabled(metadata) => &metadata.preemptible,
         }
     }
-
     fn into_metadata(self) -> Option<DynamicMetadata> {
         match self {
             Self::Disabled(_) => None,
@@ -422,8 +421,12 @@ pub fn build_dynamic_shape(
     // out of the code's reach.
     let writable = dyn_info.is_some()
         || opts.output.arch == bald_elf_types::Arch::Sparc64
-        || opts.output.placed_sections;
+        || opts.output.placed_sections
+        || opts.script.is_some_and(|script| script.insert().is_none());
     let got_sec = configure_got_section(outsecs, &got, resolution, writable, toc_base);
+    if dyn_info.is_none() && got_sec.is_some() && let Some(script) = opts.script {
+        bald_layout_dyn_plt::configure_reserved_got_plt(outsecs, opts.output.arch, script);
+    }
     Ok(DynShape {
         got,
         iplt,
@@ -482,7 +485,6 @@ pub fn attach_eh_frame(
 #[cfg(test)]
 mod tests {
     use super::*;
-
     #[test]
     fn combined_dynamic_hashes_match_independent_hashes() {
         for name in [

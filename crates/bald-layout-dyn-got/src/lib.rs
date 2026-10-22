@@ -4,9 +4,10 @@
 use bald_elf_types::{
     Arch, SHF_ALLOC, SHF_EXECINSTR, SHF_WRITE, SHT_NOBITS, SHT_PROGBITS, SHT_REL, SHT_RELA,
 };
+use bald_got_types::GotTable;
 use bald_layout_merge_types::OutputSectionId;
 use bald_layout_script_types::OutSecs;
-use bald_layout_types::{GotTable, IPLT_ENTRY_SIZE, IfuncSections, IpltTable};
+use bald_layout_types::{IPLT_ENTRY_SIZE, IfuncSections, IpltTable};
 use bald_resolve_types::Resolution;
 
 /// Which relocation table an IFUNC's `IRELATIVE` record goes in.

@@ -395,7 +395,7 @@ pub fn data_writes(
     if sites.is_empty() {
         return Ok(Vec::new());
     }
-    let regions = evaluate_memory_regions(sc, page)?;
+    let regions = evaluate_memory_regions(sc, page, objsyms)?;
     let placed = vec![true; outsecs.len()];
     let prev = FxHashMap::default();
     let mut by_id: FxHashMap<DataCommandId, &DataCommand> = FxHashMap::default();

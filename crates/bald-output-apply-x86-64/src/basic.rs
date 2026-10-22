@@ -36,7 +36,6 @@ pub(crate) fn apply(dst: &mut [u8], input: ApplyInput<'_, '_>, kind: Kind) -> Re
         place: p,
         ..
     } = input;
-
     // SAFETY for unchecked stores: apply validated the relocation field before dispatch.
     match kind {
         Kind::Absolute64 => unsafe { write64_at_off(dst, off, s.wrapping_add(a) as u64) },

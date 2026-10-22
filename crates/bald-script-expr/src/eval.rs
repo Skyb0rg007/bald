@@ -57,7 +57,6 @@ impl Evaluator<'_> {
     fn vma(&self, section: &SectionRef) -> u64 {
         self.env.section_ref(section).map_or(0, |(addr, _)| addr)
     }
-
     fn absolute(&self, v: &Val) -> u64 {
         match &v.base {
             Base::Number => match self.section {
@@ -68,7 +67,6 @@ impl Evaluator<'_> {
             Base::Section(s) => v.value.wrapping_add(self.vma(s)),
         }
     }
-
     fn make_abs(&mut self, v: Val) -> Val {
         self.from_dot = false;
         let value = match &v.base {
@@ -80,7 +78,6 @@ impl Evaluator<'_> {
             base: Base::Absolute,
         }
     }
-
     /// An absolute address read as an offset into the current section.
     fn rel_from_abs(&mut self, value: u64) -> Val {
         self.from_dot = true;
@@ -95,7 +92,6 @@ impl Evaluator<'_> {
             },
         }
     }
-
     /// A number written in the script, or the value of an absolute symbol.
     fn number(&self, value: u64) -> Val {
         let base = if self.section.is_none() && !self.sane {
@@ -105,7 +101,6 @@ impl Evaluator<'_> {
         };
         Val { value, base }
     }
-
     fn plain(value: u64) -> Val {
         Val {
             value,
@@ -225,15 +220,13 @@ impl Evaluator<'_> {
             },
             Expr::Origin(name) => {
                 let origin = env
-                    .region(name)
-                    .ok_or_else(|| format!("ORIGIN({name}): no such memory region"))?
-                    .0;
+                    .region_origin(name)
+                    .ok_or_else(|| format!("ORIGIN({name}): no such memory region"))?;
                 self.rel_from_abs(origin)
             }
             Expr::Length(name) => Self::plain(
-                env.region(name)
-                    .ok_or_else(|| format!("LENGTH({name}): no such memory region"))?
-                    .1,
+                env.region_length(name)
+                    .ok_or_else(|| format!("LENGTH({name}): no such memory region"))?,
             ),
             Expr::SizeOf(name) => Self::plain(env.section(name).map_or(0, |(_, size)| size)),
             Expr::AlignOf(name) => Self::plain(env.section_align(name).unwrap_or(0)),

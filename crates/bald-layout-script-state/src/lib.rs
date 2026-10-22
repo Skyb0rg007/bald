@@ -220,70 +220,32 @@ pub struct Region {
     /// overlap discovered at run time.
     pub cursor: u64,
 }
-/// Evaluate MEMORY origins and lengths consistently for layout and emission.
-/// Earlier regions are available; substituting zero could silently misplace bytes.
-pub fn evaluate_memory_regions(sections: &Sections, page: u64) -> Result<Vec<Region>> {
-    let mut regions: Vec<Region> = Vec::with_capacity(sections.regions().len());
-    for region in sections.regions() {
-        let environment = RegionEnv {
-            constants: bald_script_expr::ConstEnv {
-                lld: sections.lld,
-                max_page_size: page,
-                common_page_size: sections.common_page_size(),
-            },
-            sections,
-            earlier: &regions,
-        };
-        let origin = bald_script_expr::eval(&region.origin, &environment).map_err(|message| {
-            anyhow::anyhow!("memory region `{}` ORIGIN: {message}", region.name)
+/// Resolve a layout pass's MEMORY dependencies.
+pub fn layout_regions(inputs: &ScriptLayoutInputs<'_>) -> Result<Vec<Region>> {
+    evaluate_memory_regions(inputs.sections, inputs.page, inputs.object_symbols)
+}
+/// Evaluate constant script and command-line symbols as MEMORY dependencies.
+pub fn evaluate_memory_regions(
+    sections: &Sections,
+    page: u64,
+    symbols: &FxHashMap<Vec<u8>, ObjSym>,
+) -> Result<Vec<Region>> {
+    let values =
+        bald_script_memory::evaluate(sections, page, &|name| match symbols.get(name.as_bytes()) {
+            Some(ObjSym::Abs(value)) => Some(*value),
+            _ => None,
         })?;
-        let length = bald_script_expr::eval(&region.length, &environment).map_err(|message| {
-            anyhow::anyhow!("memory region `{}` LENGTH: {message}", region.name)
-        })?;
-        regions.push(Region {
+    Ok(sections
+        .regions()
+        .iter()
+        .zip(values)
+        .map(|(region, (origin, length))| Region {
             name: region.name.clone(),
             origin,
             length,
             cursor: origin,
-        });
-    }
-    Ok(regions)
-}
-/// What a MEMORY region's expressions see: constants, and the regions
-/// declared before it.
-struct RegionEnv<'a> {
-    constants: bald_script_expr::ConstEnv,
-    sections: &'a Sections,
-    earlier: &'a [Region],
-}
-impl Env for RegionEnv<'_> {
-    fn lld(&self) -> bool {
-        self.sections.lld
-    }
-    fn dot(&self) -> u64 {
-        self.constants.dot()
-    }
-    fn symbol(&self, name: &str) -> Option<u64> {
-        self.constants.symbol(name)
-    }
-    fn section(&self, name: &str) -> Option<(u64, u64)> {
-        self.constants.section(name)
-    }
-    fn region(&self, name: &str) -> Option<(u64, u64)> {
-        let name = self.sections.region_of(name);
-        (self.earlier.iter())
-            .find(|r| r.name == name)
-            .map(|r| (r.origin, r.length))
-    }
-    fn headers_size(&self) -> u64 {
-        self.constants.headers_size()
-    }
-    fn max_page_size(&self) -> u64 {
-        self.constants.max_page_size()
-    }
-    fn common_page_size(&self) -> u64 {
-        self.constants.common_page_size()
-    }
+        })
+        .collect())
 }
 impl LayoutEnv<'_> {
     fn placed_section(&self, name: &str) -> Option<&OutputSection> {
@@ -523,6 +485,8 @@ pub struct ScriptLayoutInputs<'a> {
     pub page: u64,
     /// Code gets LOAD segments of its own (`-z separate-code`).
     pub separate_code: bool,
+    /// Raw output does not allocate NOLOAD storage, including MEMORY cursors.
+    pub headerless: bool,
     /// The image has an interpreter, so a PT_PHDR, or the script reads
     /// SIZEOF_HEADERS: ld then loads the headers, lowering the first LOAD to
     /// cover them when there is room.

@@ -3,6 +3,7 @@
 //! was relaxed, and whether a reference into a discarded section is allowed. Both run only on uncommon paths, so they live apart from the
 //! loop they would otherwise crowd.
 
+use bald_got_types::GotEntry;
 pub mod discarded;
 pub mod tls;
 pub mod unapplied;
@@ -10,7 +11,6 @@ pub mod unapplied;
 use bald_elf_types::Arch;
 use bald_input_types::{GlobalId, InputSectionId, ObjectFile};
 use bald_layout_placement::DROPPED;
-use bald_layout_types::GotEntry;
 use bald_output_apply_types::{Job, RelocationLayout};
 use bald_reloc_records::Relocations;
 use bald_resolve_types::Resolution;

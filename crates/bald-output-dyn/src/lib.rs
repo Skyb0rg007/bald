@@ -1,9 +1,10 @@
 use anyhow::Result;
 use bald_elf_types::Arch;
+use bald_got_types::GotTable;
 use bald_input_types::{FileRef, SectionRelocationId, SymbolValue};
 use bald_layout_merge_types::{FragMap, OutputSection, OutputSectionId};
 use bald_layout_placement::{Deletions, Placement};
-use bald_layout_types::{DynInfo, GotTable, IfuncSections, IpltTable};
+use bald_layout_types::{DynInfo, IfuncSections, IpltTable};
 use bald_output_dyn_meta::{HashLayout, VersionLayout, write_hash_tables, write_version_tables};
 use bald_output_dyn_relocs as relocs;
 use bald_output_dyn_symbols::{DynamicSymbols, SymbolLayout, write_symbols};

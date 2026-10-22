@@ -1,4 +1,5 @@
 use anyhow::Result;
+use bald_got_types::{GotTable, GotTarget};
 use rayon::prelude::*;
 
 use bald_elf_types::SHF_WRITE;
@@ -8,7 +9,7 @@ use bald_input_types::{
 };
 use bald_layout_merge_types::OutputSection;
 use bald_layout_placement::{Deletions, Placement};
-use bald_layout_types::{GlobalSet, GotEntry, GotTable, GotTarget};
+use bald_layout_types::GlobalSet;
 use bald_reloc::{BaseRelativeDynamic, base_relative_site, irelative_site, symbolic_word_gidx};
 use bald_reloc_scan::GF_BASE_REL;
 use bald_resolve_types::{Definition, Resolution};
@@ -240,7 +241,7 @@ pub fn count_got_relative_relocations(
     got.entries
         .iter()
         .filter(|&&(entry, _)| {
-            let GotEntry::Addr(target) = entry else {
+            let Some((target, _)) = got.address_entry(entry) else {
                 return false;
             };
             match target {

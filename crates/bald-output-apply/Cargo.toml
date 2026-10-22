@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-got-types = { path = "../bald-got-types" }
 bald-veneer-routes = { path = "../bald-veneer-routes" }
 bald-args-elf = { path = "../bald-args-elf" }
 bald-output-apply-ppc32 = { path = "../bald-output-apply-ppc32" }

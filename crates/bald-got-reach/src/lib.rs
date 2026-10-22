@@ -14,6 +14,7 @@
 //! wherever it needs one; the AArch64 one relaxes exactly the loads whose
 //! target has no slot.
 #![forbid(unsafe_code)]
+use bald_got_types::{GotEntry, GotTarget};
 
 use anyhow::Result;
 use bald_elf_types::{
@@ -22,7 +23,7 @@ use bald_elf_types::{
 };
 use bald_input_types::{FileId, FileRef, InputSymbolId, SymbolId};
 use bald_layout_placement::{DROPPED, EH_FRAME_SEC, MERGE_SEC};
-use bald_layout_types::{GotEntry, GotTarget, Layout};
+use bald_layout_types::Layout;
 use bald_reloc_scan::{
     GotReach, GotUse, absolute_global, classify_gotpcrel, gotpcrel_reach, gotpcrel_relaxable,
     target_of,

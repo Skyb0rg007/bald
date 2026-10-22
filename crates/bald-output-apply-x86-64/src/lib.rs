@@ -1,5 +1,6 @@
 //! x86-64 relocation encodings and TLS/GOT relaxations.
 
+use bald_got_types::GotEntry;
 mod basic;
 mod got;
 mod tls;
@@ -21,7 +22,6 @@ use bald_elf_types::{
 use bald_elf_x86_64::rtype_name;
 use bald_input_types::{GlobalId, InputSymbolId, ObjectFile};
 use bald_layout_merge_types::OutputSection;
-use bald_layout_types::GotEntry;
 use bald_output_apply_types::{DynamicLayout, Job, RelocationLayout};
 use bald_output_apply_util::field_fits;
 use bald_reloc::got_target;

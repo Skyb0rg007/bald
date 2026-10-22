@@ -5,10 +5,11 @@ use bald_elf_types::{
     Arch, R_X86_64_CODE_4_GOTPCRELX, R_X86_64_CODE_4_GOTTPOFF, R_X86_64_GOTPCREL,
     R_X86_64_GOTPCRELX, R_X86_64_REX_GOTPCRELX, STT_FUNC, STT_GNU_IFUNC,
 };
+use bald_got_types::{GotEntry, GotTarget};
 use bald_input_types::{
     FileId, FileRef, GlobalId, InputSymbolId, ObjectFile, SectionRelocationId, SymbolId,
 };
-use bald_layout_types::{GotEntry, GotTarget, ImportKind};
+use bald_layout_types::ImportKind;
 use bald_resolve_types::{Definition, Resolution};
 use rustc_hash::FxHashSet;
 

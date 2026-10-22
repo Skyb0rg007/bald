@@ -2,6 +2,7 @@
 //! TLS rewrites and call plans agree with the scanner and thunk planner;
 //! local calls enter after TOC setup, while interworking calls restore r2.
 
+use bald_got_types::{GotEntry, GotTarget};
 mod tls;
 
 use anyhow::{Result, bail};
@@ -39,7 +40,7 @@ use bald_elf_ppc64::{
 use bald_elf_ppc64_abi::{R_PPC64_ADDR64, R_PPC64_TOC};
 use bald_elf_types::Arch;
 use bald_input_types::{InputSymbolId, ObjectFile, SectionId, SymbolId};
-use bald_layout_types::{GotEntry, GotTarget};
+
 use bald_output_apply_routing::{discarded, tls::dtp_base};
 use bald_output_apply_types::{Job, RelocationLayout};
 use bald_ppc64_calls::Calls;
@@ -72,11 +73,9 @@ impl Section<'_, '_> {
             self.describe(sym)
         )
     }
-
     fn describe(&self, sym: usize) -> String {
         format!("`{}`", self.obj.sym_display_name(sym))
     }
-
     #[cold]
     #[inline(never)]
     fn range_err(
@@ -102,7 +101,6 @@ impl Section<'_, '_> {
             &format!("is out of range: {v} is not in [{lo}, {hi}]{hint}"),
         )
     }
-
     #[inline]
     fn check_biased(
         &self,
@@ -117,7 +115,6 @@ impl Section<'_, '_> {
         }
         Err(self.range_err(rtype, sym, v, bias, range))
     }
-
     #[inline]
     pub(crate) fn check(
         &self,
@@ -128,12 +125,10 @@ impl Section<'_, '_> {
     ) -> Result<()> {
         self.check_biased(rtype, sym, v, 0, range)
     }
-
     #[inline]
     pub(crate) fn check16(&self, rtype: u32, sym: usize, v: i64) -> Result<()> {
         self.check(rtype, sym, v, -0x8000..=0x7fff)
     }
-
     #[inline]
     pub(crate) fn check_hi(&self, rtype: u32, sym: usize, v: i64) -> Result<()> {
         self.check(rtype, sym, v, i64::from(i32::MIN)..=i64::from(i32::MAX))
@@ -233,6 +228,17 @@ impl Section<'_, '_> {
         Ok((self.layout.got_addr + self.layout.got.offset_of(kind(target))?) as i64)
     }
 
+    fn address_slot(&self, sym: usize, addend: i64) -> Result<i64> {
+        if self.layout.lld || addend == 0 {
+            return Ok(self.slot(sym, GotEntry::Addr)?.wrapping_add(addend));
+        }
+        let target = got_target(
+            self.obj,
+            self.resolution,
+            InputSymbolId::new(self.job.section.file(), SymbolId::from_usize_unchecked(sym)),
+        )?;
+        Ok((self.layout.got_addr + self.layout.got.address_offset(target, addend)?) as i64)
+    }
     fn tld_slot(&self) -> Result<i64> {
         Ok((self.layout.got_addr + self.layout.got.offset_of(GotEntry::TlsLdIndex)?) as i64)
     }
@@ -507,8 +513,11 @@ fn apply_in<'link, A: Abi>(
                         s.value_of(rela, sym)?.wrapping_sub(p)
                     }
                     R_PPC64_GOT16 | R_PPC64_GOT16_LO | R_PPC64_GOT16_HI | R_PPC64_GOT16_HA
-                    | R_PPC64_GOT16_DS | R_PPC64_GOT16_LO_DS | R_PPC64_PLT16_LO
-                    | R_PPC64_PLT16_HI | R_PPC64_PLT16_HA | R_PPC64_PLT16_LO_DS => s
+                    | R_PPC64_GOT16_DS | R_PPC64_GOT16_LO_DS => {
+                        s.address_slot(sym, rela.r_addend)?.wrapping_sub(s.toc)
+                    }
+                    R_PPC64_PLT16_LO | R_PPC64_PLT16_HI | R_PPC64_PLT16_HA
+                    | R_PPC64_PLT16_LO_DS => s
                         .slot(sym, GotEntry::Addr)?
                         .wrapping_add(rela.r_addend)
                         .wrapping_sub(s.toc),

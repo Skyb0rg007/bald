@@ -14,6 +14,7 @@
 //! and a relocation's checks run in a fixed order, so the first refusal a
 //! malformed input meets is the same on every run.
 
+use bald_got_types::{GotEntry, GotTarget};
 pub mod demands;
 
 use anyhow::Result;
@@ -23,7 +24,7 @@ use bald_input_types::{
     FileId, GlobalId, InputSymbolId, ObjectFile, SectionRelocationId, SymbolId,
 };
 use bald_layout_placement::{DROPPED, EH_FRAME_SEC, MERGE_SEC, Placement};
-use bald_layout_types::GotTarget;
+use bald_layout_types::ImportKind;
 use bald_reloc_records::Relocations;
 use bald_reloc_scan::{
     GF_DYNAMIC, GF_INTERPOSABLE, GF_UNDEFINED_WEAK, ScanCommonInputs, ScanResult, absolute_global,
@@ -422,6 +423,8 @@ fn preemptible_error(
 /// [`scan_eh_frame`].
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum EhField {
+    /// An imported absolute personality rewritten through its GOT slot.
+    Indirect,
     /// An absolute address: a personality routine or LSDA pointer encoded
     /// `absptr`/`udata`/`sdata`, or a non-PIC object's `pc_begin`.
     Absolute,
@@ -506,7 +509,21 @@ fn eh_frame_relocation(
         alloc: true,
     };
     match field {
-        EhField::Absolute => out.absolute_field(&site, cx.common.pic, name),
+        EhField::Indirect if site.dso().is_some() => {
+            if site.rela.r_addend == 0 {
+                out.got_address(&site);
+            } else {
+                out.got.push(GotEntry::AddrAt(
+                    cx.file,
+                    bald_input_types::SectionRelocationId::from_usize_unchecked(shndx, index),
+                ));
+                if let Some(global) = site.interposable() {
+                    out.import(global, ImportKind::Got);
+                }
+            }
+            Ok(())
+        }
+        EhField::Absolute | EhField::Indirect => out.absolute_field(&site, cx.common.pic, name),
         EhField::PcRelative => out.pc_relative(&site, name),
         EhField::Other => Ok(()),
     }

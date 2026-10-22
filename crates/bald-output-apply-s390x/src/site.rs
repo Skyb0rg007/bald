@@ -4,6 +4,7 @@
 //! predicates.
 
 use anyhow::Result;
+use bald_got_types::{GotEntry, GotTarget};
 
 use bald_elf_abi::Rela;
 use bald_elf_s390x::{
@@ -16,7 +17,7 @@ use bald_elf_s390x::{
 };
 use bald_elf_types::STT_GNU_IFUNC;
 use bald_input_types::{InputSymbolId, ObjectFile, SymbolId};
-use bald_layout_types::{GotEntry, GotTarget};
+
 use bald_output_apply_types::{DynamicLayout, Job, RelocationLayout};
 use bald_reloc_scan::{GF_BASE_REL, TlsForm, tls_form};
 use bald_resolve_types::{Definition, Resolution};
@@ -136,13 +137,14 @@ pub fn apply_site(
                 !sym.is_undef() && !sym.is_abs() && sym.sym_type() != STT_GNU_IFUNC
             }),
         };
+    let loader_pc64 = rtype == bald_elf_s390x::R_390_PC64 && interposable;
     apply(
         dst,
         ApplyInput {
             offset,
             rtype,
-            symbol: s,
-            addend,
+            symbol: if loader_pc64 { place } else { s },
+            addend: if loader_pc64 { 0 } else { addend },
             place,
             thread_pointer: layout.tp_addr as i64,
             tls_block: layout.tls_vaddr as i64,

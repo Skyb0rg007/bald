@@ -1,11 +1,12 @@
 //! Layout field-grouping guard and placement-target identities.
 
+use bald_got_types::{GotEntry, GotTable, GotTarget};
 use bald_input_types::{GlobalId, InputSectionId, SectionRelocationId};
 use bald_layout_merge_types::OutputSectionId;
 use bald_layout_placement::{DROPPED, EH_FRAME_SEC, MERGE_SEC, PlacementTarget};
 use bald_layout_types::{
-    DynamicPlt, GotEntry, GotTable, GotTarget, IPLT_ENTRY_SIZE, IpltSlotId, Layout, LinkWarning,
-    MetadataSection, PLT_ENTRY_SIZE, PltSections, PltSlotId, X86JumpFlip,
+    DynamicPlt, IPLT_ENTRY_SIZE, IpltSlotId, Layout, LinkWarning, MetadataSection, PLT_ENTRY_SIZE,
+    PltSections, PltSlotId, X86JumpFlip,
 };
 use rustc_hash::FxHashMap;
 

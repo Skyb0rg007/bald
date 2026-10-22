@@ -9,8 +9,9 @@ use bald_elf_types::{
     R_386_TLS_GD_32, R_386_TLS_GOTDESC, R_386_TLS_GOTIE, R_386_TLS_IE, R_386_TLS_IE_32,
     R_386_TLS_LDM, R_386_TLS_LDM_32, SHF_ALLOC,
 };
+use bald_got_types::{GotEntry, GotTarget};
 use bald_input_types::{InputSymbolId, SymbolId};
-use bald_layout_types::{GotEntry, GotTarget};
+
 use bald_output_apply_types::site::Site;
 use bald_reloc::irelative_site;
 

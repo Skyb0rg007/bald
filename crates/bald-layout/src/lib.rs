@@ -171,7 +171,7 @@ fn compute_impl<'link>(
     inputs: LayoutInputs<'_, '_, 'link>,
     resolution: &mut Resolution<'link>,
     pre: Option<PreLayout<'link>>,
-    far_got: Option<&rustc_hash::FxHashSet<bald_layout_types::GotTarget>>,
+    far_got: Option<&rustc_hash::FxHashSet<bald_got_types::GotTarget>>,
 ) -> Result<Layout<'link>> {
     let pack_relative_relocs = inputs.options.dynamic.pack_relative_relocs;
     let mut plan = layout_plan(inputs);

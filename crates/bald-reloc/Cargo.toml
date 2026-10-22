@@ -8,6 +8,8 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-elf-s390x = { path = "../bald-elf-s390x" }
+bald-got-types = { path = "../bald-got-types" }
 bald-parallel-write = { path = "../bald-parallel-write" }
 bald-layout-placement = { path = "../bald-layout-placement" }
 bald-resolve-types = { path = "../bald-resolve-types" }

@@ -166,10 +166,10 @@ impl Reuse {
             let got = bald_reloc::got_target(object, resolution, target).ok();
             if scope.needs.got {
                 for kind in [
-                    bald_layout_types::GotEntry::Addr as fn(_) -> _,
-                    bald_layout_types::GotEntry::TpOff,
-                    bald_layout_types::GotEntry::TlsIndex,
-                    bald_layout_types::GotEntry::TlsDesc,
+                    bald_got_types::GotEntry::Addr as fn(_) -> _,
+                    bald_got_types::GotEntry::TpOff,
+                    bald_got_types::GotEntry::TlsIndex,
+                    bald_got_types::GotEntry::TlsDesc,
                 ] {
                     key.optional(
                         got.and_then(|target| layout.got.offsets.get(&kind(target)).copied()),
@@ -179,7 +179,7 @@ impl Reuse {
                     layout
                         .got
                         .offsets
-                        .get(&bald_layout_types::GotEntry::TlsLdIndex)
+                        .get(&bald_got_types::GotEntry::TlsLdIndex)
                         .copied(),
                 );
             }
