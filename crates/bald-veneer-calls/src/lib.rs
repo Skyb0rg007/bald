@@ -38,6 +38,14 @@ pub struct VeneerLayout<'view, 'link> {
 }
 
 impl VeneerLayout<'_, '_> {
+    pub fn conditional_range(self) -> i64 {
+        if self.ppc64.is_some() {
+            bald_veneer_bins::PPC64_CONDITIONAL_RANGE
+        } else {
+            bald_veneer_bins::ARM_CONDITIONAL_RANGE
+        }
+    }
+
     /// Keep short veneers in ordinary images. Spans beyond 2 GiB reserve
     /// room for a literal delta, including the possible call-to-stub drift.
     pub fn wide_aarch64(&self, calls: &[Vec<Call>]) -> bool {
@@ -254,14 +262,16 @@ pub fn file_calls(
                         file_idx,
                         obj,
                         obj.relas_for(shndx)?,
-                        |at, target, forced| {
+                        |at, target, forced, short| {
                             let site = sec_addr + at;
                             calls(Call {
                                 index: 0,
                                 out_sec,
                                 site,
                                 target,
-                                origin: if forced {
+                                origin: if short {
+                                    Origin::UNKNOWN_PPC64_SHORT
+                                } else if forced {
                                     Origin::UNKNOWN_FORCED
                                 } else {
                                     Origin::UNKNOWN

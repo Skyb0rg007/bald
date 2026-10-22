@@ -8,6 +8,8 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-ppc64-calls = { path = "../bald-ppc64-calls" }
+bald-error = { path = "../bald-error" }
 bald-got-types = { path = "../bald-got-types" }
 bald-reloc-records = { path = "../bald-reloc-records" }
 bald-symbol-pattern = { path = "../bald-symbol-pattern" }

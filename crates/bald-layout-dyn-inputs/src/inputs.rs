@@ -94,7 +94,9 @@ pub fn collect(
         notoc_plt |= scan.notoc_plt;
         toc_base |= scan.toc_base;
         for key in scan.got {
-            if let bald_got_types::GotEntry::AddrAt(file, site) = key {
+            if let bald_got_types::GotEntry::AddrAt(file, site)
+            | bald_got_types::GotEntry::DtpOffAt(file, site) = key
+            {
                 let object = &files[file.index()];
                 let relocation = object
                     .relas_for(site.section().index())?
@@ -107,7 +109,11 @@ pub fn collect(
                         resolution.file_globals[file.index()][symbol.index() - object.first_global],
                     )
                 };
-                got.add_address_at(key, target, relocation.r_addend);
+                if matches!(key, bald_got_types::GotEntry::DtpOffAt(..)) {
+                    got.add_dtpoff_at(key, target, relocation.r_addend);
+                } else {
+                    got.add_address_at(key, target, relocation.r_addend);
+                }
             } else {
                 got.add(key);
             }

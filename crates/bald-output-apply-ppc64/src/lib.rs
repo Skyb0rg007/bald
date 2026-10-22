@@ -5,25 +5,26 @@ mod tls;
 
 use anyhow::{Result, bail};
 use bald_elf_abi::Rela;
-use bald_elf_ppc64::field::{branch14, patch, read32, write_ds, write16, write32, write64};
+use bald_elf_ppc64::field::{branch14, patch, write_ds, write16, write32, write64};
 use bald_elf_ppc64::{
-    Abi, CROR_15, CROR_31, DTP_OFFSET, NOP, R_PPC64_ADDR14, R_PPC64_ADDR14_BRNTAKEN,
-    R_PPC64_ADDR14_BRTAKEN, R_PPC64_ADDR16, R_PPC64_ADDR16_DS, R_PPC64_ADDR16_HA,
-    R_PPC64_ADDR16_HI, R_PPC64_ADDR16_HIGH, R_PPC64_ADDR16_HIGHA, R_PPC64_ADDR16_HIGHER,
-    R_PPC64_ADDR16_HIGHERA, R_PPC64_ADDR16_HIGHEST, R_PPC64_ADDR16_HIGHESTA, R_PPC64_ADDR16_LO,
-    R_PPC64_ADDR16_LO_DS, R_PPC64_ADDR24, R_PPC64_ADDR32, R_PPC64_DTPMOD64, R_PPC64_DTPREL16,
-    R_PPC64_DTPREL16_DS, R_PPC64_DTPREL16_HA, R_PPC64_DTPREL16_HI, R_PPC64_DTPREL16_HIGH,
-    R_PPC64_DTPREL16_HIGHA, R_PPC64_DTPREL16_HIGHER, R_PPC64_DTPREL16_HIGHERA,
-    R_PPC64_DTPREL16_HIGHEST, R_PPC64_DTPREL16_HIGHESTA, R_PPC64_DTPREL16_LO,
-    R_PPC64_DTPREL16_LO_DS, R_PPC64_DTPREL34, R_PPC64_DTPREL64, R_PPC64_ENTRY, R_PPC64_GOT_PCREL34,
-    R_PPC64_GOT_TLSGD_PCREL34, R_PPC64_GOT_TLSGD16, R_PPC64_GOT_TLSGD16_HA, R_PPC64_GOT_TLSGD16_HI,
-    R_PPC64_GOT_TLSGD16_LO, R_PPC64_GOT_TLSLD_PCREL34, R_PPC64_GOT_TLSLD16, R_PPC64_GOT_TLSLD16_HA,
-    R_PPC64_GOT_TLSLD16_HI, R_PPC64_GOT_TLSLD16_LO, R_PPC64_GOT_TPREL_PCREL34,
-    R_PPC64_GOT_TPREL16_DS, R_PPC64_GOT_TPREL16_HA, R_PPC64_GOT_TPREL16_HI,
-    R_PPC64_GOT_TPREL16_LO_DS, R_PPC64_GOT16, R_PPC64_GOT16_DS, R_PPC64_GOT16_HA, R_PPC64_GOT16_HI,
-    R_PPC64_GOT16_LO, R_PPC64_GOT16_LO_DS, R_PPC64_NONE, R_PPC64_PCREL_OPT, R_PPC64_PCREL34,
-    R_PPC64_PLT_PCREL34, R_PPC64_PLT_PCREL34_NOTOC, R_PPC64_PLT16_HA, R_PPC64_PLT16_HI,
-    R_PPC64_PLT16_LO, R_PPC64_PLT16_LO_DS, R_PPC64_PLTCALL, R_PPC64_PLTCALL_NOTOC, R_PPC64_PLTSEQ,
+    Abi, DTP_OFFSET, R_PPC64_ADDR14, R_PPC64_ADDR14_BRNTAKEN, R_PPC64_ADDR14_BRTAKEN,
+    R_PPC64_ADDR16, R_PPC64_ADDR16_DS, R_PPC64_ADDR16_HA, R_PPC64_ADDR16_HI, R_PPC64_ADDR16_HIGH,
+    R_PPC64_ADDR16_HIGHA, R_PPC64_ADDR16_HIGHER, R_PPC64_ADDR16_HIGHERA, R_PPC64_ADDR16_HIGHEST,
+    R_PPC64_ADDR16_HIGHESTA, R_PPC64_ADDR16_LO, R_PPC64_ADDR16_LO_DS, R_PPC64_ADDR24,
+    R_PPC64_ADDR32, R_PPC64_DTPMOD64, R_PPC64_DTPREL16, R_PPC64_DTPREL16_DS, R_PPC64_DTPREL16_HA,
+    R_PPC64_DTPREL16_HI, R_PPC64_DTPREL16_HIGH, R_PPC64_DTPREL16_HIGHA, R_PPC64_DTPREL16_HIGHER,
+    R_PPC64_DTPREL16_HIGHERA, R_PPC64_DTPREL16_HIGHEST, R_PPC64_DTPREL16_HIGHESTA,
+    R_PPC64_DTPREL16_LO, R_PPC64_DTPREL16_LO_DS, R_PPC64_DTPREL34, R_PPC64_DTPREL64, R_PPC64_ENTRY,
+    R_PPC64_GOT_DTPREL16_DS, R_PPC64_GOT_DTPREL16_HA, R_PPC64_GOT_DTPREL16_HI,
+    R_PPC64_GOT_DTPREL16_LO_DS, R_PPC64_GOT_PCREL34, R_PPC64_GOT_TLSGD_PCREL34,
+    R_PPC64_GOT_TLSGD16, R_PPC64_GOT_TLSGD16_HA, R_PPC64_GOT_TLSGD16_HI, R_PPC64_GOT_TLSGD16_LO,
+    R_PPC64_GOT_TLSLD_PCREL34, R_PPC64_GOT_TLSLD16, R_PPC64_GOT_TLSLD16_HA, R_PPC64_GOT_TLSLD16_HI,
+    R_PPC64_GOT_TLSLD16_LO, R_PPC64_GOT_TPREL_PCREL34, R_PPC64_GOT_TPREL16_DS,
+    R_PPC64_GOT_TPREL16_HA, R_PPC64_GOT_TPREL16_HI, R_PPC64_GOT_TPREL16_LO_DS, R_PPC64_GOT16,
+    R_PPC64_GOT16_DS, R_PPC64_GOT16_HA, R_PPC64_GOT16_HI, R_PPC64_GOT16_LO, R_PPC64_GOT16_LO_DS,
+    R_PPC64_NONE, R_PPC64_PCREL_OPT, R_PPC64_PCREL34, R_PPC64_PLT_PCREL34,
+    R_PPC64_PLT_PCREL34_NOTOC, R_PPC64_PLT16_HA, R_PPC64_PLT16_HI, R_PPC64_PLT16_LO,
+    R_PPC64_PLT16_LO_DS, R_PPC64_PLTCALL, R_PPC64_PLTCALL_NOTOC, R_PPC64_PLTSEQ,
     R_PPC64_PLTSEQ_NOTOC, R_PPC64_REL14, R_PPC64_REL14_BRNTAKEN, R_PPC64_REL14_BRTAKEN,
     R_PPC64_REL16, R_PPC64_REL16_HA, R_PPC64_REL16_HI, R_PPC64_REL16_LO, R_PPC64_REL24,
     R_PPC64_REL24_NOTOC, R_PPC64_REL32, R_PPC64_REL64, R_PPC64_TLS, R_PPC64_TLSGD, R_PPC64_TLSLD,
@@ -236,6 +237,17 @@ impl Section<'_, '_> {
         )?;
         Ok((self.layout.got_addr + self.layout.got.address_offset(target, addend)?) as i64)
     }
+    fn dtpoff_slot(&self, sym: usize, addend: i64) -> Result<i64> {
+        if self.layout.lld || addend == 0 {
+            return Ok(self.slot(sym, GotEntry::DtpOff)?.wrapping_add(addend));
+        }
+        let target = got_target(
+            self.obj,
+            self.resolution,
+            InputSymbolId::new(self.job.section.file(), SymbolId::from_usize_unchecked(sym)),
+        )?;
+        Ok((self.layout.got_addr + self.layout.got.dtpoff_offset(target, addend)?) as i64)
+    }
     fn tld_slot(&self) -> Result<i64> {
         Ok((self.layout.got_addr + self.layout.got.offset_of(GotEntry::TlsLdIndex)?) as i64)
     }
@@ -364,14 +376,19 @@ fn apply_in<'link, A: Abi>(
                 apply_call::<A>(&s, dst, rela, sym, p)?;
             }
             R_PPC64_REL14 | R_PPC64_REL14_BRTAKEN | R_PPC64_REL14_BRNTAKEN => {
-                let v = (s.calls.local_branch(
+                let target = s.calls.local_branch(
                     job.section.file().index(),
                     obj,
                     rela,
                     sym,
                     s.value_of(rela, sym)? as u64,
-                )? as i64)
-                    .wrapping_sub(p);
+                )?;
+                let v = s
+                    .layout
+                    .veneer_route
+                    .get_at(p as u64, || (s.job.output.start() + off) as u64)
+                    .unwrap_or(target) as i64;
+                let v = v.wrapping_sub(p);
                 if !(-0x8000..0x8000).contains(&v) || v & 3 != 0 {
                     return Err(s.err(rtype, sym, "branch is out of range"));
                 }
@@ -521,6 +538,12 @@ fn apply_in<'link, A: Abi>(
                         .slot(sym, GotEntry::Addr)?
                         .wrapping_add(rela.r_addend)
                         .wrapping_sub(s.toc),
+                    R_PPC64_GOT_DTPREL16_DS
+                    | R_PPC64_GOT_DTPREL16_LO_DS
+                    | R_PPC64_GOT_DTPREL16_HI
+                    | R_PPC64_GOT_DTPREL16_HA => {
+                        s.dtpoff_slot(sym, rela.r_addend)?.wrapping_sub(s.toc)
+                    }
                     R_PPC64_TPREL16
                     | R_PPC64_TPREL16_LO
                     | R_PPC64_TPREL16_HI
@@ -565,8 +588,12 @@ fn apply_in<'link, A: Abi>(
                         s.check16(rtype, sym, v)?;
                         write16::<A>(dst, off, lo(u));
                     }
-                    R_PPC64_ADDR16_DS | R_PPC64_TOC16_DS | R_PPC64_GOT16_DS
-                    | R_PPC64_TPREL16_DS | R_PPC64_DTPREL16_DS => {
+                    R_PPC64_ADDR16_DS
+                    | R_PPC64_TOC16_DS
+                    | R_PPC64_GOT16_DS
+                    | R_PPC64_TPREL16_DS
+                    | R_PPC64_DTPREL16_DS
+                    | R_PPC64_GOT_DTPREL16_DS => {
                         s.check16(rtype, sym, v)?;
                         if v & 3 != 0 {
                             return Err(s.err(rtype, sym, "is not 4-byte aligned"));
@@ -578,7 +605,8 @@ fn apply_in<'link, A: Abi>(
                     | R_PPC64_GOT16_LO_DS
                     | R_PPC64_PLT16_LO_DS
                     | R_PPC64_TPREL16_LO_DS
-                    | R_PPC64_DTPREL16_LO_DS => {
+                    | R_PPC64_DTPREL16_LO_DS
+                    | R_PPC64_GOT_DTPREL16_LO_DS => {
                         if v & 3 != 0 {
                             return Err(s.err(rtype, sym, "is not 4-byte aligned"));
                         }
@@ -588,13 +616,25 @@ fn apply_in<'link, A: Abi>(
                     | R_PPC64_PLT16_LO | R_PPC64_TPREL16_LO | R_PPC64_DTPREL16_LO => {
                         write16::<A>(dst, off, lo(u))
                     }
-                    R_PPC64_ADDR16_HI | R_PPC64_TOC16_HI | R_PPC64_REL16_HI | R_PPC64_GOT16_HI
-                    | R_PPC64_PLT16_HI | R_PPC64_TPREL16_HI | R_PPC64_DTPREL16_HI => {
+                    R_PPC64_ADDR16_HI
+                    | R_PPC64_TOC16_HI
+                    | R_PPC64_REL16_HI
+                    | R_PPC64_GOT16_HI
+                    | R_PPC64_PLT16_HI
+                    | R_PPC64_TPREL16_HI
+                    | R_PPC64_DTPREL16_HI
+                    | R_PPC64_GOT_DTPREL16_HI => {
                         s.check_hi(rtype, sym, v)?;
                         write16::<A>(dst, off, hi(u));
                     }
-                    R_PPC64_ADDR16_HA | R_PPC64_TOC16_HA | R_PPC64_REL16_HA | R_PPC64_GOT16_HA
-                    | R_PPC64_PLT16_HA | R_PPC64_TPREL16_HA | R_PPC64_DTPREL16_HA => {
+                    R_PPC64_ADDR16_HA
+                    | R_PPC64_TOC16_HA
+                    | R_PPC64_REL16_HA
+                    | R_PPC64_GOT16_HA
+                    | R_PPC64_PLT16_HA
+                    | R_PPC64_TPREL16_HA
+                    | R_PPC64_DTPREL16_HA
+                    | R_PPC64_GOT_DTPREL16_HA => {
                         s.check_ha(rtype, sym, v)?;
                         write16::<A>(dst, off, ha(u));
                     }
@@ -638,8 +678,7 @@ pub(crate) fn put34<A: Abi>(
     Ok(())
 }
 
-/// A `bl`: to the target's local entry point in this module, or to a stub
-/// that saves r2 — whose caller then reloads it where the `nop` was.
+/// A call through its local entry, descriptor, or TOC interworking stub.
 fn apply_call<A: Abi>(
     s: &Section<'_, '_>,
     dst: &mut [u8],
@@ -647,65 +686,18 @@ fn apply_call<A: Abi>(
     sym: usize,
     p: i64,
 ) -> Result<()> {
-    let rtype = rela.rtype();
-    let off = rela.r_offset as usize;
-    let file = s.job.section.file().index();
-    let mut value = s.value_of(rela, sym)? as u64;
-    // ELFv1: the symbol is the callee's descriptor; branch to its code.
-    if A::V1
-        && let Some(code) = s.calls.code_address(file, s.obj, sym, rela.r_addend)?
-    {
-        value = code;
+    bald_output_apply_routing::ppc64::Call {
+        obj: s.obj,
+        job: s.job,
+        layout: s.layout,
+        calls: &s.calls,
     }
-    let Some(plan) = s.calls.plan(file, s.obj, rela, sym, value) else {
-        return Err(s.err(
-            rtype,
-            sym,
-            "names a function whose local entry is reserved (7)",
-        ));
-    };
-    // A weak function nobody defined: the call is guarded and never runs,
-    // so branch to the call itself rather than fail a range check.
-    let v = if plan.target == 0 && s.obj.symbols[sym].is_undef() {
-        0
-    } else if let Some(thunk) =
-        (s.layout.veneer_route).get_at(p as u64, || (s.job.output.start() + off) as u64)
-    {
-        (thunk as i64).wrapping_sub(p)
-    } else if plan.forced.is_some() {
-        return Err(bald_error::internal(
-            s.err(rtype, sym, "needs a thunk the layout did not plan")
-                .to_string(),
-        ));
-    } else {
-        (plan.target as i64).wrapping_sub(p)
-    };
-    if !(-(1 << 25)..(1 << 25)).contains(&v) || v & 3 != 0 {
-        return Err(s.err(rtype, sym, &format!("branch is out of range: {v:#x}")));
-    }
-    patch::<A>(dst, off, 0x03ff_fffc, v as u32);
-    if !plan.restore_r2 {
-        return Ok(());
-    }
-    let next = (off + 8 <= dst.len()).then(|| read32::<A>(dst, off + 4));
-    match next {
-        // The `nop` compilers leave, and the `cror`s older ones did.
-        Some(NOP | CROR_15 | CROR_31) => write32::<A>(dst, off + 4, A::RESTORE_R2),
-        Some(next) if next == A::RESTORE_R2 => {}
-        // A tail call (`b`) has no slot and needs none: the stub saved the
-        // r2 its caller's caller will reload.
-        _ if read32::<A>(dst, off) & 1 == 0 => {}
-        // Older GCCs call a function recursively without a `nop` even when
-        // it is preemptible; like lld, allow it in the file defining it.
-        _ if s.defined_here(sym) => {}
-        _ => {
-            return Err(s.err(
-                rtype,
-                sym,
-                "is a call that lacks a `nop` after it, so can't restore the TOC \
-                 pointer (r2) the call's stub saves",
-            ));
-        }
-    }
-    Ok(())
+    .apply::<A>(
+        dst,
+        rela,
+        sym,
+        (s.value_of(rela, sym)?, p),
+        || s.defined_here(sym),
+        |message| s.err(rela.rtype(), sym, message),
+    )
 }

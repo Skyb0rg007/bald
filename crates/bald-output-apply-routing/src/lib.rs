@@ -5,6 +5,7 @@
 
 use bald_got_types::GotEntry;
 pub mod discarded;
+pub mod ppc64;
 pub mod tls;
 pub mod unapplied;
 

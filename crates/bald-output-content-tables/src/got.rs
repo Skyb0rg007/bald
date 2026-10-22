@@ -129,7 +129,9 @@ pub fn write(output: &mut [u8], resolution: &Resolution, layout: GotLayout<'_, '
             GotEntry::Addr(_)
             | GotEntry::AddrAt(..)
             | GotEntry::TpOff(_)
-            | GotEntry::NegTpOff(_) => word,
+            | GotEntry::NegTpOff(_)
+            | GotEntry::DtpOff(_)
+            | GotEntry::DtpOffAt(..) => word,
         };
         let offset = usize::try_from(got_offset).context("GOT entry offset exceeds usize")?;
         let end = offset
@@ -181,6 +183,19 @@ pub fn write(output: &mut [u8], resolution: &Resolution, layout: GotLayout<'_, '
                         output_offset(),
                         target_value(target)?.wrapping_add(addend as u64),
                     );
+                }
+            }
+            GotEntry::DtpOff(_) | GotEntry::DtpOffAt(..) => {
+                let (target, addend) = layout
+                    .got
+                    .dtpoff_entry(entry)
+                    .context("missing GOT DTP-relative target")?;
+                if !loader_bound(target) {
+                    let value = target_value(target)?
+                        .wrapping_sub(tls_base)
+                        .wrapping_sub(dtv_bias(layout.arch))
+                        .wrapping_add_signed(addend);
+                    put(output, output_offset(), value);
                 }
             }
             GotEntry::TpOff(target) => {

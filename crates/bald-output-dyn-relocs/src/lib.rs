@@ -329,6 +329,25 @@ fn write_tls(
                     )?;
                 }
             }
+            GotEntry::DtpOff(_) | GotEntry::DtpOffAt(..) => {
+                let (target, addend) = layout
+                    .got
+                    .dtpoff_entry(entry)
+                    .internal_context("internal error: missing GOT DTP-relative target")?;
+                if let Some(symbol) =
+                    bald_reloc::got_target_dynsym(target, layout.global_flags, dynamic.dynsym_map)
+                {
+                    layout.put(
+                        out,
+                        offset,
+                        Rela {
+                            r_offset: address,
+                            r_info: ((symbol.get() as u64) << 32) | r_dtpoff(layout.arch) as u64,
+                            r_addend: addend,
+                        },
+                    )?;
+                }
+            }
             GotEntry::TlsIndex(target) => {
                 let dtpmod = r_dtpmod(layout.arch) as u64;
                 if let Some(symbol) =

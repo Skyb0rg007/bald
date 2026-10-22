@@ -9,6 +9,8 @@ import sys
 import tempfile
 import unittest
 
+from reference_lld import reference_lld
+
 
 BINARY = Path(sys.argv.pop(1)).resolve()
 
@@ -42,8 +44,159 @@ class FirstY(unittest.TestCase):
                 re.finditer(r'(?m)^\s*\d+:\s+([0-9a-f]+)\s+\d+\s+\S+\s+\S+\s+\S+\s+\S+\s+(\S+)\s*$', table)}
 
     def dump(self, section):
-        self.run_tool(['llvm-objcopy', '--dump-section', f'{section}=section.bin', 'out'])
-        return (self.root / 'section.bin').read_bytes()
+        data, _, sections = self.image()
+        row = sections[section]
+        return data[row[4]:row[4] + row[5]]
+
+    def image(self):
+        data = (self.root / 'out').read_bytes()
+        endian = '<' if data[5] == 1 else '>'
+        offset = struct.unpack_from(endian + 'Q', data, 40)[0]
+        stride, count, names = struct.unpack_from(endian + 'HHH', data, 58)
+        rows = [struct.unpack_from(endian + 'IIQQQQIIQQ', data, offset + stride * i)
+                for i in range(count)]
+        table = rows[names]
+        strings = data[table[4]:table[4] + table[5]]
+        return data, endian, {strings[row[0]:].split(b'\0')[0].decode(): row for row in rows}
+
+    def assert_thunk(self, address, target):
+        data, endian, sections = self.image()
+        text = sections['.text']
+        words = struct.unpack_from(endian + 'IIII', data, text[4] + address - text[3])
+        if words[0] >> 26 == 18:
+            delta = (words[0] & 0x3fffffc) - (0x4000000 if words[0] & 0x2000000 else 0)
+            self.assertEqual(address + delta, target)
+        else:
+            self.assertEqual(words[0] & 0xffff0000, 0x3d820000)
+            self.assertIn(words[1] & 0xffff0000, (0x398c0000, 0xe98c0000))
+            self.assertEqual(words[2:], (0x7d8903a6, 0x4e800420))
+            high = struct.unpack('h', struct.pack('H', words[0] & 0xffff))[0]
+            low = struct.unpack('h', struct.pack('H', words[1] & 0xffff))[0]
+            toc = self.symbols().get('.TOC.', sections['.got'][3] + 0x8000)
+            destination = (toc + (high << 16) + low) & ((1 << 64) - 1)
+            if words[1] >> 26 == 58:
+                table = next(row for row in sections.values()
+                             if row[3] <= destination < row[3] + row[5] and row[1] == 1)
+                destination = struct.unpack_from(endian + 'Q', data,
+                    table[4] + destination - table[3])[0]
+            self.assertEqual(destination, target)
+
+    def test_Y6_4_conditional_branches_use_nearby_thunks(self):
+        for target, abi in [('powerpc64le-linux-gnu', 2), ('powerpc64-linux-gnu', 2),
+                            ('powerpc64-linux-gnu', 1)]:
+            for backward in [False, True]:
+                for hint in ['', '+', '-']:
+                    for padding in [16, 65536]:
+                        branch = ('.section .text.start,"ax",@progbits\n.globl _start\n'
+                                  f'_start: beq{hint} far\nblr\n')
+                        gap = f'.section .text.pad,"ax",@progbits\n.space {padding}\n'
+                        far = ('.section .text.far,"ax",@progbits\n.globl far\n'
+                               '.type far,@function\nfar: blr\n')
+                        obj = self.obj('branch', f'.abiversion {abi}\n' +
+                                       (far + gap + branch if backward else branch + gap + far) +
+                                       '.section .got,"aw",@progbits\n.quad .TOC.\n', target)
+                        for linker in ([reference_lld('ld.lld')] if abi == 2 else []) + [self.root / 'bald', self.root / 'ld.lld']:
+                            self.run_tool([linker, obj, '-o', 'out'])
+                            data, endian, sections = self.image()
+                            symbols = self.symbols()
+                            text = sections['.text']
+                            start = symbols['_start']
+                            word = struct.unpack_from(endian + 'I', data, text[4] + start - text[3])[0]
+                            displacement = (word & 0xfffc) - (0x10000 if word & 0x8000 else 0)
+                            destination = start + displacement
+                            self.assertEqual(word >> 26, 16)
+                            self.assertTrue(-32768 <= displacement < 32768)
+                            if padding == 16:
+                                self.assertEqual(destination, symbols['far'])
+                            else:
+                                self.assertNotEqual(destination, symbols['far'])
+                                self.assertTrue(text[3] <= destination < text[3] + text[5])
+                                self.assert_thunk(destination, symbols['far'])
+
+    def test_Y6_4_thunks_do_not_push_another_branch_out_of_reach(self):
+        for target in ['powerpc64le-linux-gnu', 'powerpc64-linux-gnu']:
+            obj = self.obj('edge', '.abiversion 2\n.section .text.start,"ax",@progbits\n'
+                '.globl _start\n_start: beq near\nbeq far\n'
+                '.section .text.mid,"ax",@progbits\n.space 32756\n'
+                '.section .text.near,"ax",@progbits\n.globl near\nnear: blr\n'
+                '.section .text.pad,"ax",@progbits\n.space 65536\n'
+                '.section .text.far,"ax",@progbits\n.globl far\nfar: blr\n'
+                '.section .got,"aw",@progbits\n.quad .TOC.\n', target)
+            for linker in [reference_lld('ld.lld'), self.root / 'bald', self.root / 'ld.lld']:
+                self.run_tool([linker, obj, '-o', 'out'])
+                data, endian, sections = self.image()
+                symbols = self.symbols()
+                text = sections['.text']
+                def word(address):
+                    return struct.unpack_from(endian + 'I', data, text[4] + address - text[3])[0]
+                for offset, symbol in [(0, 'near'), (4, 'far')]:
+                    site = symbols['_start'] + offset
+                    branch = word(site)
+                    delta = (branch & 0xfffc) - (0x10000 if branch & 0x8000 else 0)
+                    destination = site + delta
+                    if destination != symbols[symbol]:
+                        self.assert_thunk(destination, symbols[symbol])
+
+    def test_Y6_9_dtprel_slots_and_dynamic_records(self):
+        for target, abi in [('powerpc64le-linux-gnu', 2), ('powerpc64-linux-gnu', 2),
+                            ('powerpc64-linux-gnu', 1)]:
+            obj = self.obj('dtprel', f'.abiversion {abi}\n.text\n.globl _start\n'
+                '_start: addis 3,2,local_tls@got@dtprel@ha\n'
+                'ld 3,local_tls@got@dtprel@l(3)\n'
+                'ld 4,local_tls@got@dtprel(2)\n'
+                'addis 5,2,local_tls@got@dtprel@h\nblr\n'
+                '.section .tdata,"awT",@progbits\n.zero 16\n'
+                '.globl local_tls\n.hidden local_tls\n.type local_tls,@tls_object\n'
+                'local_tls: .quad 7\n', target)
+            for linker in ([reference_lld('ld.lld')] if abi == 2 else []) + [self.root / 'bald', self.root / 'ld.lld']:
+                for flags in [[], ['-shared']]:
+                    self.run_tool([linker, obj, '-o', 'out', *flags])
+                    _, endian, _ = self.image()
+                    got = self.dump('.got')
+                    self.assertIn(struct.pack(endian + 'q', 16 - 0x8000), got)
+                    self.assertEqual(len(got), 16)
+                    data, _, sections = self.image()
+                    text = sections['.text']
+                    words = struct.unpack_from(endian + 'IIII', data, text[4])
+                    displacement = sections['.got'][3] + 8 - self.symbols().get('.TOC.', sections['.got'][3] + 0x8000)
+                    self.assertEqual(words[0] & 0xffff, ((displacement + 0x8000) >> 16) & 0xffff)
+                    self.assertEqual(words[1] & 0xfffc, displacement & 0xfffc)
+                    self.assertEqual(words[2] & 0xfffc, displacement & 0xfffc)
+                    self.assertEqual(words[3] & 0xffff, (displacement >> 16) & 0xffff)
+            imported = self.obj('imported', f'.abiversion {abi}\n.text\n.globl _start\n'
+                '_start: addis 3,2,external_tls@got@dtprel@ha\n'
+                'ld 3,external_tls@got@dtprel@l(3)\nblr\n', target)
+            for mode in ['bald', 'ld.lld']:
+                self.run_tool([self.root / mode, '-shared', imported, '-o', 'out'])
+                records = self.run_tool(['readelf', '-rW', 'out']).stdout
+                self.assertRegex(records, r'R_PPC64_DTPREL64\s+\S+\s+external_tls')
+
+    def test_Y6_9_addended_slots_survive_got_reordering(self):
+        obj = self.obj('addended', '.abiversion 2\n.text\n.globl _start\n'
+            '_start: addis 3,2,local_tls@got@dtprel@ha+8\n'
+            'ld 3,local_tls@got@dtprel@l+8(3)\n'
+            'ld 4,local_tls@got@dtprel(2)\nblr\n'
+            '.section .tdata,"awT",@progbits\n.zero 16\n'
+            '.globl local_tls\n.hidden local_tls\n.type local_tls,@tls_object\n'
+            'local_tls: .quad 7,9\n', 'powerpc64le-linux-gnu')
+        arguments = [self.root / 'bald', '--incremental', '--stats', '-o', 'out',
+                     '--section-start=.got=0x30000', '--section-start=.tdata=0x60000']
+        self.env['BALD_CACHE'] = str(self.root / 'reuse.cache')
+        for add_reference in [False, True]:
+            relocation = '.reloc extra,R_PPC64_GOT_DTPREL16_HA,local_tls+16\n' if add_reference else ''
+            extra = self.obj('extra', '.abiversion 2\n.data\n'
+                '.globl extra,local_tls\n.type local_tls,@tls_object\nextra: .long 0\n'
+                + relocation, 'powerpc64le-linux-gnu')
+            self.run_tool([*arguments, extra, obj])
+            got = self.dump('.got')
+            self.assertIn(struct.pack('<q', 16 - 0x8000), got)
+            self.assertIn(struct.pack('<q', 24 - 0x8000), got)
+            if add_reference:
+                self.assertIn(struct.pack('<q', 32 - 0x8000), got)
+        warm = (self.root / 'out').read_bytes()
+        self.env['BALD_CACHE'] = 'off'
+        self.run_tool([*arguments, extra, obj])
+        self.assertEqual(warm, (self.root / 'out').read_bytes())
 
     def test_Y12_7_documented_gnu_cpp_spellings_in_both_personalities(self):
         obj = self.obj('cpp', '.text\n.globl _Z1f1AI1BIiEE, _Z1fDn\n'

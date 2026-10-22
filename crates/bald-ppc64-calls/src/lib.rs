@@ -9,8 +9,9 @@
 use anyhow::{Result, bail};
 use bald_elf_abi::Rela;
 use bald_elf_ppc64::{
-    R_PPC64_REL24, R_PPC64_REL24_NOTOC, R_PPC64_TLSGD, R_PPC64_TLSLD, V1_DESCRIPTOR, iplt_count,
-    iplt_notoc_shift, iplt_toc_shift, plt_notoc_shift,
+    R_PPC64_REL14, R_PPC64_REL14_BRNTAKEN, R_PPC64_REL14_BRTAKEN, R_PPC64_REL24,
+    R_PPC64_REL24_NOTOC, R_PPC64_TLSGD, R_PPC64_TLSLD, V1_DESCRIPTOR, iplt_count, iplt_notoc_shift,
+    iplt_toc_shift, local_entry_offset, plt_notoc_shift, preserves_r2,
 };
 use bald_elf_ppc64_abi::R_PPC64_ADDR64;
 use bald_elf_types::{STT_GNU_IFUNC, STT_SECTION};
@@ -91,7 +92,21 @@ impl<'a, 'link> Calls<'a, 'link> {
     /// `R_PPC64_ADDR64`, plus the addend (a section symbol's addend picks
     /// the descriptor instead). `None` when `sym` is no descriptor: a label
     /// in code, an import, an IFUNC (whose value is its `.igot` slot).
+    #[inline]
     pub fn code_address(
+        &self,
+        file: usize,
+        obj: &ObjectFile,
+        sym: usize,
+        addend: i64,
+    ) -> Result<Option<u64>> {
+        if self.v1.is_none() {
+            return Ok(None);
+        }
+        self.descriptor_address(file, obj, sym, addend)
+    }
+
+    fn descriptor_address(
         &self,
         file: usize,
         obj: &ObjectFile,
@@ -235,6 +250,7 @@ impl<'a, 'link> Calls<'a, 'link> {
     /// A conditional branch also enters a function at its local entry (or
     /// at the code named by an ELFv1 descriptor). A call requiring TOC
     /// interworking cannot be encoded as an unassisted conditional branch.
+    #[inline(always)]
     pub fn local_branch(
         &self,
         file: usize,
@@ -246,6 +262,40 @@ impl<'a, 'link> Calls<'a, 'link> {
         let value = self
             .code_address(file, obj, sym, rela.r_addend)?
             .unwrap_or(value);
+        let symbol = &obj.symbols[sym];
+        let flags = self.flags(file, obj, sym);
+        let global = sym >= obj.first_global;
+        let ifunc = if global {
+            flags & GF_IFUNC != 0
+        } else {
+            symbol.sym_type() == STT_GNU_IFUNC
+        };
+        if flags & GF_INTERPOSABLE == 0 && !ifunc {
+            let other = if symbol.sym_type() == STT_SECTION {
+                0
+            } else if global {
+                flags
+            } else {
+                symbol.st_other
+            };
+            let local = local_entry_offset(other).ok_or_else(|| {
+                bald_error::unsupported("ppc64 conditional branch has a reserved local entry")
+            })?;
+            if preserves_r2(other) {
+                return Ok(value.wrapping_add(local));
+            }
+        }
+        self.conditional_interworking(file, obj, rela, sym, value)
+    }
+
+    fn conditional_interworking(
+        &self,
+        file: usize,
+        obj: &ObjectFile,
+        rela: &Rela,
+        sym: usize,
+        value: u64,
+    ) -> Result<u64> {
         let plan = self.plan(file, obj, rela, sym, value).ok_or_else(|| {
             bald_error::unsupported("ppc64 conditional branch has a reserved local entry")
         })?;
@@ -267,7 +317,7 @@ impl<'a, 'link> Calls<'a, 'link> {
         file: usize,
         obj: &ObjectFile,
         relas: &Relocations<'_>,
-        mut push: impl FnMut(u64, u64, bool),
+        mut push: impl FnMut(u64, u64, bool, bool),
     ) -> Result<()> {
         let values = self.values[file];
         let mut markers = None;
@@ -291,6 +341,19 @@ impl<'a, 'link> Calls<'a, 'link> {
                     if ld_form(self.shared, markers()) != TlsForm::Keep {
                         relaxed_call = Some(marker_insn(rela.r_offset));
                     }
+                }
+                R_PPC64_REL14 | R_PPC64_REL14_BRTAKEN | R_PPC64_REL14_BRNTAKEN => {
+                    let Some(value) = values[sym].get() else {
+                        continue;
+                    };
+                    let target = self.local_branch(
+                        file,
+                        obj,
+                        &rela,
+                        sym,
+                        value.wrapping_add_signed(rela.r_addend),
+                    )?;
+                    push(rela.r_offset, target, false, true);
                 }
                 R_PPC64_REL24 | R_PPC64_REL24_NOTOC if relaxed_call != Some(rela.r_offset) => {
                     let Some(value) = values[sym].get() else {
@@ -316,6 +379,7 @@ impl<'a, 'link> Calls<'a, 'link> {
                         rela.r_offset,
                         plan.thunk_key(rtype == R_PPC64_REL24_NOTOC),
                         plan.forced.is_some(),
+                        false,
                     );
                 }
                 _ => {}

@@ -125,6 +125,9 @@ pub fn key(l: RelocationLayout<'_, '_>, r: &Resolution<'_>, scope: &Scope) -> [u
                 k.optional(l.got.offsets.get(&kind(t)).copied());
             }
         }
+        if scope.needs.got && l.arch.is_ppc64() {
+            k.optional(l.got.offsets.get(&GotEntry::DtpOff(t)).copied());
+        }
         let slot = l.iplt.slots.get(&t).map(|s| s.index());
         k.optional(slot.map(|s| s as u64));
         if slot.is_some() {

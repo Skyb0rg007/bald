@@ -3,6 +3,7 @@ use bald_elf_types::Arch;
 use bald_input_types::{FileId, GlobalId, SectionRelocationId, SymbolId};
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::collections::hash_map::Entry;
+use std::hash::{Hash, Hasher};
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub enum GotTarget {
@@ -25,7 +26,7 @@ impl GotTarget {
 /// One GOT entry. Address and TP-offset entries occupy one 8-byte slot; the
 /// `tls_index` entries that un-relaxed general/local-dynamic TLS sequences
 /// point at occupy two (module id + offset within the module's TLS block).
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub enum GotEntry {
     /// The symbol's address (plain GOTPCREL indirection / GLOB_DAT).
     Addr(GotTarget),
@@ -44,6 +45,49 @@ pub enum GotEntry {
     /// TLSDESC descriptor (resolver fn ptr + argument), lazily resolved by
     /// the loader via an R_X86_64_TLSDESC record (shared libraries).
     TlsDesc(GotTarget),
+    /// The module-relative TLS offset (PPC64 GOT_DTPREL).
+    DtpOff(GotTarget),
+    /// The same offset for a GNU PPC64 reference with a nonzero addend.
+    DtpOffAt(FileId, SectionRelocationId),
+}
+
+// Hash ordinary global slots with one word. Derived enum hashing adds a
+// discriminant write at every nested enum and grows with rare slot kinds.
+impl Hash for GotEntry {
+    #[inline]
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        let (kind, target) = match *self {
+            Self::Addr(target) => (0, target),
+            Self::TpOff(target) => (2, target),
+            Self::NegTpOff(target) => (3, target),
+            Self::TlsIndex(target) => (4, target),
+            Self::TlsDesc(target) => (6, target),
+            Self::DtpOff(target) => (7, target),
+            Self::AddrAt(file, site) | Self::DtpOffAt(file, site) => {
+                let kind = if matches!(self, Self::AddrAt(..)) {
+                    1u64
+                } else {
+                    8
+                };
+                state.write_u64((kind << 32) | u64::from(file.get()));
+                state.write_u64(
+                    (u64::from(site.section().get()) << 32) | u64::from(site.relocation().get()),
+                );
+                return;
+            }
+            Self::TlsLdIndex => {
+                state.write_u64(5u64 << 32);
+                return;
+            }
+        };
+        match target {
+            GotTarget::Global(global) => state.write_u64((kind << 32) | u64::from(global.get())),
+            GotTarget::Local(file, symbol) => {
+                state.write_u64(((kind | 0x80) << 32) | u64::from(file.get()));
+                state.write_u32(symbol.get());
+            }
+        }
+    }
 }
 
 impl GotEntry {
@@ -54,7 +98,9 @@ impl GotEntry {
             GotEntry::Addr(_)
             | GotEntry::AddrAt(..)
             | GotEntry::TpOff(_)
-            | GotEntry::NegTpOff(_) => word,
+            | GotEntry::NegTpOff(_)
+            | GotEntry::DtpOff(_)
+            | GotEntry::DtpOffAt(..) => word,
             GotEntry::TlsIndex(_) | GotEntry::TlsLdIndex | GotEntry::TlsDesc(_) => word * 2,
         }
     }
@@ -77,7 +123,7 @@ pub struct GotTable {
 const _: [(); 16] = [(); std::mem::size_of::<GotEntry>()];
 #[derive(Clone, Default)]
 pub struct GotAddends {
-    offsets: FxHashMap<(GotTarget, i64), u64>,
+    offsets: FxHashMap<(bool, GotTarget, i64), u64>,
     targets: FxHashMap<GotEntry, (GotTarget, i64)>,
 }
 
@@ -107,11 +153,17 @@ impl GotTable {
     }
     /// Intern an addended PPC64 address without changing ordinary entry layout.
     pub fn add_address_at(&mut self, entry: GotEntry, target: GotTarget, addend: i64) {
+        self.add_addended(entry, target, addend, false);
+    }
+    pub fn add_dtpoff_at(&mut self, entry: GotEntry, target: GotTarget, addend: i64) {
+        self.add_addended(entry, target, addend, true);
+    }
+    fn add_addended(&mut self, entry: GotEntry, target: GotTarget, addend: i64, dtp: bool) {
         let addends = self.addends.get_or_insert_with(Default::default);
-        if addends.offsets.contains_key(&(target, addend)) {
+        if addends.offsets.contains_key(&(dtp, target, addend)) {
             return;
         }
-        addends.offsets.insert((target, addend), self.size);
+        addends.offsets.insert((dtp, target, addend), self.size);
         addends.targets.insert(entry, (target, addend));
         self.add(entry);
     }
@@ -121,6 +173,23 @@ impl GotTable {
             GotEntry::AddrAt(..) => self.addends.as_ref()?.targets.get(&entry).copied(),
             _ => None,
         }
+    }
+    pub fn dtpoff_entry(&self, entry: GotEntry) -> Option<(GotTarget, i64)> {
+        match entry {
+            GotEntry::DtpOff(target) => Some((target, 0)),
+            GotEntry::DtpOffAt(..) => self.addends.as_ref()?.targets.get(&entry).copied(),
+            _ => None,
+        }
+    }
+    pub fn dtpoff_offset(&self, target: GotTarget, addend: i64) -> anyhow::Result<u64> {
+        if addend == 0 {
+            return self.offset_of(GotEntry::DtpOff(target));
+        }
+        self.addends
+            .as_ref()
+            .and_then(|entries| entries.offsets.get(&(true, target, addend)))
+            .copied()
+            .ok_or_else(missing_got_entry)
     }
     pub fn import_slot_count(&self, imports: &[GlobalId]) -> usize {
         if self.addends.is_none() {
@@ -137,7 +206,7 @@ impl GotTable {
         }
         self.addends
             .as_ref()
-            .and_then(|entries| entries.offsets.get(&(target, addend)))
+            .and_then(|entries| entries.offsets.get(&(false, target, addend)))
             .copied()
             .ok_or_else(missing_got_entry)
     }

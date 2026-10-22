@@ -355,6 +355,10 @@ fn count_tls_relocations(global_flags: &[u8], got: &GotTable, shared: bool, load
             GotEntry::TpOff(target) | GotEntry::NegTpOff(target) => {
                 u64::from(uses_dynsym(target) || shared)
             }
+            GotEntry::DtpOff(_) | GotEntry::DtpOffAt(..) => u64::from(
+                got.dtpoff_entry(entry)
+                    .is_some_and(|(target, _)| uses_dynsym(target)),
+            ),
             // A symbolic tls_index always needs both module and offset, even without PT_INTERP (the loader can be invoked directly).
             GotEntry::TlsIndex(target) if uses_dynsym(target) => 2,
             GotEntry::TlsIndex(_) => u64::from(loader),
