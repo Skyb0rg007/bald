@@ -1,0 +1,427 @@
+#!/usr/bin/env python3
+"""Enumerated four-way relocation differential grid (bald as ld and as
+ld.lld, GNU ld, LLD) for x86-64, aarch64 and riscv64. See README.md.
+
+  grid.py run    [--arch A,B] [--jobs N] [--filter REGEX] [--limit N] [--keep]
+  grid.py report [--arch A,B] [-v]
+  grid.py one    CELL_ID
+  grid.py list   [--arch A,B] [--filter REGEX]
+"""
+
+import argparse
+import concurrent.futures as cf
+import importlib
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import config  # noqa: E402
+import elfshape  # noqa: E402
+import triage  # noqa: E402
+
+RESULTS = os.path.join(config.WORK, "results")
+# Per-process, so that concurrent runs (say, one per architecture) do not
+# share the bald snapshot.
+BIN = os.path.join(config.WORK, f"bin.{os.getpid()}")
+BASE_ENV = dict(os.environ, BALD_CACHE="0", LC_ALL="C")
+
+
+def cells_module(arch):
+    return importlib.import_module(f"cells_{arch}")
+
+
+def sh(cmd, cwd, timeout=60, env=None):
+    e = dict(BASE_ENV, **(env or {}))
+    try:
+        p = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, timeout=timeout, env=e,
+                           errors="replace")
+        return p.returncode, p.stdout, p.stderr
+    except subprocess.TimeoutExpired:
+        return -999, "", "TIMEOUT"
+
+
+class Ctx:
+    """Per-architecture linkers and shared inputs."""
+
+    def __init__(self, arch):
+        self.arch = config.ARCHES[arch]
+        self.mod = cells_module(arch)
+        self.common = os.path.join(config.WORK, arch, "common")
+        self.work = os.path.join(config.WORK, arch, "work")
+        gnu = self.arch.gnu_ld_path()
+        self.linkers = {
+            "gnu": ([gnu], self.arch.gnu_env()),
+            "lld": ([config.LLD, "-flavor", "gnu"], {}),
+            "bald_ld": ([os.path.join(BIN, "ld")], {}),
+            "bald_lld": ([os.path.join(BIN, "ld.lld")], {}),
+        }
+
+    def asm(self, src, obj, cwd):
+        return sh(self.arch.gas + [src, "-o", obj], cwd)
+
+    def build_common(self):
+        os.makedirs(self.common, exist_ok=True)
+        os.makedirs(self.work, exist_ok=True)
+        for name, text in (("other.s", self.mod.OTHER_OBJECT), ("libdef.s", self.mod.LIBDEF)):
+            with open(os.path.join(self.common, name), "w") as f:
+                f.write(text)
+        cc = "gcc" if self.arch.name == "x86_64" else f"{self.arch.triple}-gcc"
+        gnu, genv = self.linkers["gnu"]
+        cflags = [cc, "-c", "-O1", "-fPIE", "-ffreestanding", "-fno-stack-protector",
+                  "-fno-builtin", "-fno-asynchronous-unwind-tables", *self.arch.cflags,
+                  os.path.join(config.HERE, f"start_{self.arch.name}.c")]
+        steps = [
+            (cflags + ["-o", "start.o"], {}),
+            # Static outputs also set up TLS and apply IRELATIVE records.
+            (cflags + ["-DSTATIC_START", "-o", "start_static.o"], {}),
+            (self.arch.gas + ["other.s", "-o", "other.o"], {}),
+            (self.arch.gas + ["libdef.s", "-o", "libdef.o"], {}),
+            (gnu + ["-shared", "-soname", "libdef.so", "-o", "libdef.so", "libdef.o"], genv),
+        ]
+        for cmd, env in steps:
+            rc, _, e = sh(cmd, self.common, env=env)
+            if rc:
+                sys.exit(f"common build failed: {cmd}\n{e}")
+
+    def link_one(self, lname, cell, d):
+        """(outcome, detail, output path). outcome: REFUSE | PANIC | FINAL_REFUSE | RUN:..."""
+        cmd0, env = self.linkers[lname]
+        gnu, genv = self.linkers["gnu"]
+        a = self.arch
+        out = cell["out"]
+        tag = lname
+        start, other, libdef = (os.path.join(self.common, x)
+                                for x in ("start.o", "other.o", "libdef.so"))
+        dyn = ["-dynamic-linker", a.ldso, "-rpath", self.common]
+        sysdeps = [libdef, a.libc, a.ldso_file]
+        product = os.path.join(d, tag)
+        if out == "static":
+            start = os.path.join(self.common, "start_static.o")
+            cmd = cmd0 + ["-static", "-z", "notext", "-o", tag, start, "t.o", other]
+        elif out in ("nopie", "pie"):
+            flag = "-no-pie" if out == "nopie" else "-pie"
+            cmd = cmd0 + [flag, "-z", "notext", "-o", tag] + dyn + [start, "t.o", other] + sysdeps
+        elif out == "shared":
+            product = os.path.join(d, f"lib{tag}.so")
+            cmd = cmd0 + ["-shared", "-z", "notext", "-o", f"lib{tag}.so", "t.o", other] + sysdeps
+        else:
+            product = None
+            cmd = cmd0 + ["-r", "-o", f"{tag}.r.o", "t.o", other]
+        rc, _, e = sh(cmd, d, env=env)
+        bald = lname.startswith("bald")
+        if bald and (rc == 101 or "panicked" in e or (rc < 0 and rc != -999)):
+            line = next((x for x in e.splitlines() if "panicked" in x), first_line(e))
+            return "PANIC", line[:300], None
+        if rc == -999:
+            return ("PANIC" if bald else "REFUSE"), "TIMEOUT", None
+        if rc != 0:
+            return "REFUSE", first_line(e), None
+        if out == "shared":
+            rc, _, e = sh(gnu + ["-pie", "-o", tag, "-dynamic-linker", a.ldso, "-rpath",
+                                 f"{d}:{self.common}", start, f"lib{tag}.so"] + sysdeps, d,
+                          env=genv)
+            if rc:
+                return "FINAL_REFUSE", first_line(e), product
+        elif out == "r":
+            rc, _, e = sh(gnu + ["-no-pie", "-o", tag] + dyn + [start, f"{tag}.r.o"] + sysdeps, d,
+                          env=genv)
+            if rc:
+                return "FINAL_REFUSE", first_line(e), None
+        return self.run_exe(os.path.join(d, tag), d), "", product
+
+    def run_exe(self, path, cwd):
+        rc, out, err = sh(self.arch.runner + [path], cwd, timeout=20, env=self.arch.run_env())
+        if rc == 0 and out.startswith("V "):
+            return "RUN:" + out.split()[1]
+        if rc == -999:
+            return "RUN:TIMEOUT"
+        if rc < 0:
+            return f"RUN:SIG{-rc}"
+        if rc >= 128 and self.arch.runner:  # qemu reports a guest signal as 128+n
+            return f"RUN:SIG{rc - 128}"
+        return f"RUN:EXIT{rc}:{(out + err).strip()[:80]}"
+
+    def do_cell(self, cell, keep=False):
+        d = os.path.join(self.work, cell["id"])
+        shutil.rmtree(d, ignore_errors=True)
+        os.makedirs(d)
+        src, expected = self.mod.cell_source(cell)
+        with open(os.path.join(d, "t.s"), "w") as f:
+            f.write(src)
+        which = getattr(self.mod, "assembler", lambda _: None)(src)
+        if which == "llvm-mc":
+            rc, _, e = sh(self.arch.llvm_mc() + ["t.s", "-o", "t.o"], d)
+        else:
+            rc, _, e = self.asm("t.s", "t.o", d)
+        rec = dict(cell)
+        rec["expected"] = None if expected is None else "%016x" % expected
+        if rc:
+            rec["verdict"] = "harness_asm_error"
+            rec["asm_error"] = first_line(e)
+        else:
+            post = getattr(self.mod, "post_assemble", None)
+            if post:
+                post(cell, os.path.join(d, "t.o"))
+            res, products = {}, {}
+            for lname in self.linkers:
+                o, det, prod = self.link_one(lname, cell, d)
+                res[lname] = (o, det)
+                products[lname] = prod
+            rec["res"] = res
+            rec["verdict"] = judge(res, rec["expected"], cell, self.mod)
+            if cell["out"] != "r" and all(o.startswith("RUN:") for o, _ in res.values()):
+                shapes = {k: elfshape.shape(p, cell["sym"], self.mod.DYN_TYPES)
+                          for k, p in products.items()}
+                rec["shape_verdict"] = judge_shape(shapes, cell, self.mod)
+                if rec["shape_verdict"] != "shape_agree":
+                    rec["shape"] = shapes
+        # Sources are deterministic: `grid.py one CELL_ID` regenerates any cell.
+        if not keep:
+            shutil.rmtree(d, ignore_errors=True)
+        return rec
+
+
+def first_line(err):
+    for line in err.splitlines():
+        line = line.strip()
+        # skip warnings and GNU ld's "x.o: in function `f':" context lines
+        if not line or "warning" in line.lower() or line.endswith(":"):
+            continue
+        return line[:300]
+    return err.strip()[:300]
+
+
+oracle = triage.oracle
+
+
+def judge(res, expected, cell, mod):
+    g, l, bg, bl = (res[k][0] for k in ("gnu", "lld", "bald_ld", "bald_lld"))
+    if "PANIC" in (bg, bl):
+        return "panic"
+    how = oracle(cell, mod)
+    if how == "none":
+        exp = None if expected is None else "RUN:" + expected
+        if cell["out"] != "r" and any(b.startswith("RUN:") and exp and b != exp
+                                      for b in (bg, bl)):
+            return "cand_selfcheck"
+        return "no_oracle"
+    refs = triage.references(g, l, how)
+    rg, rl = res[refs["ld"][0]][0], res[refs["lld"][0]][0]
+    if bg in refs["ld"][1] and bl in refs["lld"][1]:
+        vals = [g, l, bg, bl] if how == "both" else [rg, bg, bl]
+        if all(v == "REFUSE" for v in vals):
+            return "all_refuse"
+        if all(v.startswith("RUN:") for v in vals) and len(set(vals)) == 1:
+            if expected is not None and rg != "RUN:" + expected:
+                return "agree_unexpected"
+            return "agree_run"
+        return "agree_mixed"
+    kinds = set()
+    for b, r, acc in ((bg, rg, refs["ld"][1]), (bl, rl, refs["lld"][1])):
+        if b in acc:
+            continue
+        if b.startswith("RUN:") and r.startswith("RUN:"):
+            kinds.add("cand_runtime")
+        elif b == "REFUSE" and r.startswith("RUN:"):
+            kinds.add("cand_bald_refuses")
+        elif b.startswith("RUN:") and r == "REFUSE":
+            kinds.add("cand_bald_accepts")
+        else:
+            kinds.add("cand_other")
+    return "+".join(sorted(kinds))
+
+
+def judge_shape(shapes, cell, mod):
+    g, l, bg, bl = (shapes[k] for k in ("gnu", "lld", "bald_ld", "bald_lld"))
+    if None in (g, l, bg, bl):
+        return "shape_unreadable"
+    how = oracle(cell, mod)
+    if how == "none":
+        return "shape_agree"
+    refs = triage.references(g, l, how)
+    if bg in refs["ld"][1] and bl in refs["lld"][1]:
+        return "shape_agree" if g == l else "shape_mixed"
+    return "shape_cand"
+
+
+def snapshot_bald():
+    """Hard-links the bald binary so a concurrent rebuild does not change it
+    mid-run (falls back to a copy, then to the path itself)."""
+    os.makedirs(BIN, exist_ok=True)
+    snap = os.path.join(BIN, "bald")
+    if os.path.lexists(snap):
+        os.unlink(snap)
+    try:
+        os.link(config.BALD, snap)
+    except OSError:
+        snap = config.BALD
+    for name in ("ld", "ld.lld"):
+        link = os.path.join(BIN, name)
+        if os.path.lexists(link):
+            os.unlink(link)
+        os.symlink(snap, link)
+    st = os.stat(snap)
+    return dict(bald=config.BALD, bald_mtime=time.strftime("%Y-%m-%d %H:%M:%S",
+                                                           time.localtime(st.st_mtime)),
+                bald_size=st.st_size)
+
+
+def release_snapshot():
+    for name in ("bald", "ld", "ld.lld"):
+        path = os.path.join(BIN, name)
+        if os.path.lexists(path):
+            os.unlink(path)
+    if os.path.isdir(BIN):
+        os.rmdir(BIN)
+
+
+def tool_versions(ctx):
+    def first(cmd, env=None):
+        rc, o, e = sh(cmd + ["--version"], "/", env=env)
+        return (o or e).splitlines()[0] if (o or e) else "?"
+    gnu, genv = ctx.linkers["gnu"]
+    return dict(gnu=first(gnu, genv), lld=first([config.LLD, "-flavor", "gnu"]),
+                gas=first(ctx.arch.gas))
+
+
+def selected_cells(mod, args):
+    cells = mod.enumerate_cells()
+    if args.filter:
+        rx = re.compile(args.filter)
+        cells = [c for c in cells if rx.search(c["id"])]
+    if getattr(args, "limit", None):
+        cells = cells[: args.limit]
+    return cells
+
+
+def arches(args):
+    names = args.arch.split(",") if args.arch else list(config.ARCHES)
+    for n in names:
+        if n not in config.ARCHES:
+            sys.exit(f"unknown arch {n}; known: {', '.join(config.ARCHES)}")
+    return names
+
+
+def cmd_run(args):
+    os.makedirs(RESULTS, exist_ok=True)
+    meta = snapshot_bald()
+    try:
+        for arch in arches(args):
+            ctx = Ctx(arch)
+            cells = selected_cells(ctx.mod, args)
+            if not cells:
+                continue
+            ctx.build_common()
+            shutil.rmtree(ctx.work, ignore_errors=True)
+            os.makedirs(ctx.work)
+            t0 = time.time()
+            path = os.path.join(RESULTS, f"{arch}.jsonl")
+            # A filtered run replaces only its own cells' records.
+            keep = {}
+            if args.filter or args.limit:
+                keep = {r["id"]: r for r in load_results([arch])}
+            n = 0
+            with cf.ThreadPoolExecutor(args.jobs) as ex:
+                for rec in ex.map(lambda c: ctx.do_cell(c, args.keep), cells):
+                    keep[rec["id"]] = rec
+                    n += 1
+                    if n % 500 == 0:
+                        print(f"{arch}: {n}/{len(cells)} {time.time() - t0:.0f}s", flush=True)
+            with open(path + ".tmp", "w") as f:
+                for rec in keep.values():
+                    f.write(json.dumps(rec, separators=(",", ":")) + "\n")
+            os.replace(path + ".tmp", path)
+            el = time.time() - t0
+            m = dict(meta, arch=arch, cells=len(cells), seconds=round(el), jobs=args.jobs,
+                     filter=args.filter, binutils=config.BINUTILS, **tool_versions(ctx))
+            if args.filter or args.limit:
+                m["partial"] = True
+            with open(os.path.join(RESULTS, f"{arch}.meta.json"), "w") as f:
+                json.dump(m, f, indent=1)
+            print(f"{arch}: {len(cells)} cells in {el:.0f}s")
+            if not args.keep:
+                shutil.rmtree(ctx.work, ignore_errors=True)
+    finally:
+        release_snapshot()
+    cmd_report(args)
+
+
+def load_results(names):
+    recs = []
+    for arch in names:
+        path = os.path.join(RESULTS, f"{arch}.jsonl")
+        if os.path.exists(path):
+            recs += [json.loads(x) for x in open(path)]
+    return recs
+
+
+def cmd_report(args):
+    names = arches(args)
+    recs = load_results(names)
+    if not recs:
+        sys.exit(f"no results under {RESULTS}")
+    text = triage.report(recs, names, verbose=getattr(args, "verbose", False))
+    path = os.path.join(RESULTS, "report.txt")
+    with open(path, "w") as f:
+        f.write(text)
+    summary = text.split("\n## ")[0]
+    print(summary)
+    print(f"full report: {path}")
+
+
+def cmd_one(args):
+    arch = next((a for a in config.ARCHES if args.id.startswith(a + "-")), None)
+    if arch is None:
+        sys.exit(f"cell ids start with an architecture: {', '.join(config.ARCHES)}")
+    ctx = Ctx(arch)
+    cells = {c["id"]: c for c in ctx.mod.enumerate_cells()}
+    if args.id not in cells:
+        sys.exit(f"no cell {args.id}")
+    snapshot_bald()
+    try:
+        ctx.build_common()
+        rec = ctx.do_cell(cells[args.id], keep=True)
+    finally:
+        release_snapshot()
+    print(json.dumps(rec, indent=1))
+    print("kept in", os.path.join(ctx.work, args.id))
+
+
+def cmd_list(args):
+    for arch in arches(args):
+        cells = selected_cells(cells_module(arch), args)
+        for c in cells:
+            print(c["id"])
+        print(f"# {arch}: {len(cells)} cells", file=sys.stderr)
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__,
+                                formatter_class=argparse.RawDescriptionHelpFormatter)
+    sp = p.add_subparsers(dest="cmd", required=True)
+    r = sp.add_parser("run")
+    r.add_argument("--arch")
+    r.add_argument("--jobs", type=int, default=os.cpu_count())
+    r.add_argument("--filter")
+    r.add_argument("--limit", type=int)
+    r.add_argument("--keep", action="store_true")
+    r.add_argument("-v", "--verbose", action="store_true")
+    rp = sp.add_parser("report")
+    rp.add_argument("--arch")
+    rp.add_argument("-v", "--verbose", action="store_true")
+    o = sp.add_parser("one")
+    o.add_argument("id")
+    ls = sp.add_parser("list")
+    ls.add_argument("--arch")
+    ls.add_argument("--filter")
+    a = p.parse_args()
+    {"run": cmd_run, "report": cmd_report, "one": cmd_one, "list": cmd_list}[a.cmd](a)
+
+
+if __name__ == "__main__":
+    main()

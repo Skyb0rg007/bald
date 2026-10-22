@@ -1,0 +1,42 @@
+# Sourced by the repro scripts: the four linkers for one target, a scratch
+# directory, and `each`, which links with all four and prints the outcome.
+#   ARCH=x86_64|aarch64|riscv64 (set by the script before sourcing)
+# Linkers come from the same variables as the grid (README.md): BALD,
+# RELOC_GRID_LLD, RELOC_GRID_BINUTILS (or RELOC_GRID_WORK/binutils-2.44).
+set -u
+HERE=$(cd "$(dirname "$0")" && pwd)
+REPO=$(cd "$HERE/../../.." && pwd)
+ARCH=${ARCH:-x86_64}
+export BALD_CACHE=0
+WORK=${RELOC_GRID_WORK:-${TMPDIR:-/tmp}/reloc-grid}
+BINUTILS=${RELOC_GRID_BINUTILS:-$WORK/binutils-2.44}
+BALD=${BALD:-$REPO/target/debug/bald}
+LLD="${RELOC_GRID_LLD:-$HOME/.rustup/toolchains/1.99.0-x86_64-unknown-linux-gnu/lib/rustlib/x86_64-unknown-linux-gnu/bin/rust-lld} -flavor gnu"
+TRIPLE=$ARCH-linux-gnu
+if [ -x "$BINUTILS/usr/bin/$TRIPLE-ld" ]; then
+  GNU="env LD_LIBRARY_PATH=$BINUTILS/usr/lib/x86_64-linux-gnu $BINUTILS/usr/bin/$TRIPLE-ld"
+elif [ "$ARCH" = x86_64 ]; then GNU=ld; else GNU=$TRIPLE-ld; fi
+if [ "$ARCH" = x86_64 ]; then AS=as; RUN=; else AS=$TRIPLE-as; RUN=qemu-$ARCH-static; fi
+case $ARCH in
+  x86_64) LDSO=/lib64/ld-linux-x86-64.so.2; SYSROOT= ;;
+  aarch64) LDSO=/lib/ld-linux-aarch64.so.1; SYSROOT=/usr/aarch64-linux-gnu ;;
+  riscv64) LDSO=/lib/ld-linux-riscv64-lp64d.so.1; SYSROOT=/usr/riscv64-linux-gnu ;;
+esac
+[ -n "$SYSROOT" ] && export QEMU_LD_PREFIX=$SYSROOT
+T=$(mktemp -d); trap 'rm -rf "$T"' EXIT; cd "$T"
+mkdir bin; ln -s "$BALD" bin/ld; ln -s "$BALD" bin/ld.lld
+DYN="-dynamic-linker $LDSO -rpath $T"
+LIBC="$SYSROOT/lib/libc.so.6"; [ -z "$SYSROOT" ] && LIBC=/lib/x86_64-linux-gnu/libc.so.6
+each() { # each <args...>: link out.<linker> with all four; print rc and first error line
+  for n in gnu lld bald-ld bald-ld.lld; do
+    case $n in gnu) L=$GNU;; lld) L=$LLD;; bald-ld) L=bin/ld;; bald-ld.lld) L=bin/ld.lld;; esac
+    if out=$($L "$@" -o "out.$n" 2>&1); then echo "$n: linked";
+    else echo "$n: refused: $(echo "$out" | grep -v -i warning | head -1 | cut -c1-160)"; fi
+  done
+}
+runall() { # runall: run each linked out.<linker>, print its exit status and output
+  for n in gnu lld bald-ld bald-ld.lld; do
+    [ -f out.$n ] || continue
+    o=$($RUN ./out.$n 2>&1); echo "run $n: rc=$? $(echo "$o" | head -1 | cut -c1-120)"
+  done
+}
