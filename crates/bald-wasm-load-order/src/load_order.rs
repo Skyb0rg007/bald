@@ -253,7 +253,6 @@ impl Replay<'_> {
     }
 
     fn offer(&mut self, member: usize) {
-        self.order.extractions.push((member, None));
         self.offered = member + 1;
         if self.pending[member]
             && let Some(&id) =
@@ -261,6 +260,8 @@ impl Replay<'_> {
         {
             self.extract(member, id);
             self.drain();
+        } else {
+            self.order.extractions.push((member, None));
         }
     }
 }
