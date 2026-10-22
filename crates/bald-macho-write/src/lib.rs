@@ -80,7 +80,7 @@ pub fn build_symtab(input: &SymtabInputs<'_>) -> Result<BuiltSymtab> {
 
     // Local and defined symbols' events are gathered while the debug map's
     // are placed: they read only the inputs, and placing is mostly serial.
-    let debug_events = if input.debug_map && !input.discard_locals {
+    let debug_events = if input.debug_map {
         Some(records::per_object(
             input,
             bald_macho_debug::OsoPathResolver::default,
@@ -518,7 +518,7 @@ pub fn object_symbols(input: &SymtabInputs<'_>, object_id: ObjectId) -> Result<O
             })
             .collect()
     };
-    let debug_map = if input.debug_map && !input.discard_locals {
+    let debug_map = if input.debug_map {
         let mut paths = bald_macho_debug::OsoPathResolver::default();
         entries(records::debug_map(input, &mut paths, object_id, object)?)
     } else {

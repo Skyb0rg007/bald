@@ -195,9 +195,9 @@ pub fn build(request: ImageRequest<'_>) -> Result<BuiltImage> {
         &mut output,
         (synthetic.tlvp, addresses.tlvp),
         (tlvp_names, tlvp_local, tlvp_owner),
-        (import_ordinal, flat_ok),
+        (import_ordinal, flat_ok, demangle),
         &linked,
-    );
+    )?;
     Ok(BuiltImage {
         output,
         out_secs,
@@ -439,17 +439,17 @@ fn write_tlvp(
     output: &mut [u8],
     section_and_address: (Option<OutputSectionId>, u64),
     names_and_definitions: (&[NameId], &[Option<Def>], &[Option<InputSymbolId>]),
-    imports_and_mode: (&FxHashMap<NameId, DylibOrdinal>, bool),
+    imports_and_mode: (&FxHashMap<NameId, DylibOrdinal>, bool, bool),
     linked: &LinkView<'_>,
-) -> TlvpFixups {
+) -> Result<TlvpFixups> {
     let (section, section_address) = section_and_address;
     let (names, local_definitions, owners) = names_and_definitions;
-    let (import_ordinal, flat_ok) = imports_and_mode;
+    let (import_ordinal, flat_ok, demangle) = imports_and_mode;
     let Some(section) = section else {
-        return TlvpFixups {
+        return Ok(TlvpFixups {
             rebases: Vec::new(),
             imports: Vec::new(),
-        };
+        });
     };
     let base_offset = linked.out_secs[section.index()].offset as u64;
     let mut rebases = Vec::new();
@@ -463,7 +463,15 @@ fn write_tlvp(
             rebases.push((field as u64, section_address + (index * 8) as u64));
         } else if import_ordinal.contains_key(name) || flat_ok {
             imports.push((TlvpSlotId::from_usize_unchecked(index), *name));
+        } else {
+            // Neither defined nor imported: the slot would stay null and the
+            // access would call through a null descriptor. ld64 and ld64.lld
+            // report the name.
+            bail!(
+                "undefined symbol {}, referenced from a thread-local variable access",
+                diagnostic_symbol(&linked.names[*name], demangle)
+            );
         }
     }
-    TlvpFixups { rebases, imports }
+    Ok(TlvpFixups { rebases, imports })
 }

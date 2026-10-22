@@ -9,7 +9,7 @@ use bald_macho_input::MachoObject;
 use bald_macho_names::NameId;
 use bald_macho_types::{
     N_ABS, N_EXT, N_FUN, N_GSYM, N_OSO, N_PEXT, N_SECT, N_SO, N_STSYM, N_WEAK_DEF, Nlist64,
-    S_ATTR_PURE_INSTRUCTIONS,
+    REFERENCED_DYNAMICALLY, S_ATTR_PURE_INSTRUCTIONS,
 };
 
 use crate::{
@@ -194,6 +194,12 @@ fn debug_section<'data>(
     };
     let is_code = input_section.flags & S_ATTR_PURE_INSTRUCTIONS != 0;
     for (position, &(_, value, symbol_id)) in symbols.iter().enumerate() {
+        // `-x` keeps the debug map, as ld64.lld does, for the symbols kept.
+        let sym = &object.symbols[symbol_id.index()];
+        let kept = sym.is_ext() && !is_hidden(input, object_id, symbol_id.index());
+        if input.discard_locals && !(kept && is_exported(input, object.sym_name(sym))) {
+            continue;
+        }
         let name = input
             .object_names
             .get(InputSymbolId::new(object_id, symbol_id));
@@ -365,11 +371,8 @@ pub(crate) fn defined_symbols<'data>(
         };
         let name = object.sym_name(symbol);
         let hidden = is_hidden(input, object_id, symbol_index);
-        let desc = if kind == N_SECT {
-            symbol.n_desc & N_WEAK_DEF
-        } else {
-            0
-        };
+        let weak = if kind == N_SECT { N_WEAK_DEF } else { 0 };
+        let desc = symbol.n_desc & (weak | REFERENCED_DYNAMICALLY);
         // Keep the chosen definition's attributes even when its own name is hidden.
         if !input.aliases.is_empty() {
             events.push(Event::Defined(

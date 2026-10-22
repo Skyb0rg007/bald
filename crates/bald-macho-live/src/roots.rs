@@ -3,8 +3,8 @@ use bald_macho_ids::{AtomId, InputSymbolId};
 use bald_macho_input::{MachoObject, MachoSection};
 use bald_macho_names::{NameTable, ObjectNames};
 use bald_macho_types::{
-    N_NO_DEAD_STRIP, S_ATTR_LIVE_SUPPORT, S_ATTR_NO_DEAD_STRIP, S_MOD_INIT_FUNC_POINTERS,
-    S_MOD_TERM_FUNC_POINTERS,
+    N_NO_DEAD_STRIP, REFERENCED_DYNAMICALLY, S_ATTR_LIVE_SUPPORT, S_ATTR_NO_DEAD_STRIP,
+    S_MOD_INIT_FUNC_POINTERS, S_MOD_TERM_FUNC_POINTERS,
 };
 
 pub type ExportFilter<'a> = dyn Fn(&[u8]) -> bool + Sync + 'a;
@@ -60,7 +60,10 @@ pub(crate) fn collect(
                     }
                     continue;
                 }
-                let pinned = symbol.n_desc & N_NO_DEAD_STRIP != 0;
+                // ld64 and ld64.lld keep a global marked referenced
+                // dynamically as they keep a no_dead_strip one.
+                let pinned = symbol.n_desc & N_NO_DEAD_STRIP != 0
+                    || (symbol.is_ext() && symbol.n_desc & REFERENCED_DYNAMICALLY != 0);
                 let exported = symbol.is_ext()
                     && !symbol.is_private_ext()
                     && (globals.all

@@ -196,6 +196,7 @@ pub fn link<'link>(
         pers_idx,
         cu_entry_count,
         cu_lsda_count,
+        undefined_personality,
         tlvp_names,
         tlvp_local,
         tlvp_owner,
@@ -212,6 +213,15 @@ pub fn link<'link>(
         flat_ok,
         weak_defs: &weak_defs,
     });
+    // A dropped personality would leave the LSDA without the routine that
+    // runs it, so a throw skips cleanups.
+    if let Some((name, object)) = undefined_personality {
+        anyhow::bail!(
+            "{}: undefined symbol {}, referenced from compact unwind",
+            objects[object.index()].name,
+            bald_macho_names::diagnostic_symbol(&names[name], opts.demangle)
+        );
+    }
     let reexports = reexports::plan(
         reexports::Request {
             opts,

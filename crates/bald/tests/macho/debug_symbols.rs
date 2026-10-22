@@ -846,3 +846,56 @@ fn load_commands_record_each_dependency_s_own_versions() {
         sys.current
     );
 }
+
+/// `-x` drops local symbols but keeps the debug map for the symbols that
+/// stay, as ld64.lld does, so dsymutil still finds the object; each kept
+/// N_FUN still ends where its function does.
+#[test]
+fn discarding_locals_keeps_the_debug_map_for_kept_symbols() {
+    if !bald_test_support_macho::macho::have_tools() {
+        eprintln!("skipping: arm64 toolchain unavailable");
+        return;
+    }
+    let sdk = Sdk::or_stand_in();
+    let t = Md::new();
+    let main = t.cc_with(
+        "x.c",
+        "static int s(int x){ return x * 3; }\n\
+         int pub(int x){ return s(x) + 1; }\n\
+         int main(void){ return pub(2); }\n",
+        &["-g", "-O0"],
+    );
+    let stabs = |flags: &[&str], name: &str| -> Vec<(u8, String, u64)> {
+        let image = t.link_to_ok(name, &[&main], &sdk.with(flags));
+        symbol_table(&std::fs::read(image).unwrap())
+            .into_iter()
+            .filter(|s| s.n_type & 0xe0 != 0 || s.name == "_s")
+            .map(|s| (s.n_type, s.name, s.n_value))
+            .collect()
+    };
+    let size_after = |stabs: &[(u8, String, u64)], name: &str| {
+        let at = (stabs.iter())
+            .position(|(n_type, n, _)| *n_type == 0x24 && n == name)
+            .unwrap_or_else(|| panic!("no N_FUN for {name}: {stabs:?}"));
+        stabs[at + 1].2
+    };
+    let full = stabs(&[], "full.out");
+    let discarded = stabs(&["-x"], "x.out");
+    assert!(
+        discarded
+            .iter()
+            .any(|(t, n, _)| *t == 0x66 && n.ends_with("x.o")),
+        "no N_OSO: {discarded:?}"
+    );
+    assert!(
+        !discarded.iter().any(|(_, n, _)| n == "_s"),
+        "-x kept the local: {discarded:?}"
+    );
+    for name in ["_pub", "_main"] {
+        assert_eq!(
+            size_after(&full, name),
+            size_after(&discarded, name),
+            "{name}: {discarded:?}"
+        );
+    }
+}

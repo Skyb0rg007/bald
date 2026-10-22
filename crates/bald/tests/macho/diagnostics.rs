@@ -876,3 +876,70 @@ fn executable_chained_rebases_below_the_image_base_are_rejected() {
         }
     }
 }
+
+/// A thread-local neither defined nor imported is undefined, as in ld64 and
+/// ld64.lld: its `__thread_ptrs` slot would stay null.
+#[test]
+fn undefined_thread_local_is_an_error() {
+    if !have_tools() {
+        eprintln!("skipping: arm64 Mach-O tools unavailable");
+        return;
+    }
+    let t = Md::new();
+    let sdk = bald_test_support_macho::macho::Sdk::stand_in();
+    for arch in ["arm64", "x86_64"] {
+        let object = t.cc_for(
+            &format!("{arch}-apple-macos13"),
+            &format!("tlv-{arch}.c"),
+            "extern __thread int x;\nint main(void){ return x; }\n",
+        );
+        let flags = sdk.with(&["-arch", arch, "-platform_version", "macos", "13", "13"]);
+        let (_, output) = t.link_to("tlv.out", &[&object], &flags);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            !output.status.success() && stderr.contains("undefined symbol _x"),
+            "{arch}: {stderr}"
+        );
+        // A name the link may leave to dyld is bound instead.
+        let mut lookup = flags.clone();
+        lookup.extend(["-U", "_x"]);
+        t.link_to_ok("tlv-lookup.out", &[&object], &lookup);
+    }
+}
+
+/// A compact-unwind personality neither defined nor imported is undefined,
+/// as in ld64 and ld64.lld; dropping it leaves the LSDA without its routine.
+#[test]
+fn undefined_compact_unwind_personality_is_an_error() {
+    if !have_arm64_clang() {
+        eprintln!("skipping: no arm64 Mach-O clang");
+        return;
+    }
+    let t = Md::new();
+    let sdk = bald_test_support_macho::macho::Sdk::stand_in();
+    let object = t.cxx_with(
+        "personality.cpp",
+        "struct D { ~D(); };\nvoid g();\n\
+         int f() { D d; try { g(); } catch (int) { return 1; } return 0; }\n",
+        &["-O0"],
+    );
+    let mut flags = sdk.with(&["-dylib", "-platform_version", "macos", "13", "13"]);
+    for name in [
+        "__Z1gv",
+        "__ZN1DD1Ev",
+        "___cxa_begin_catch",
+        "___cxa_end_catch",
+        "__Unwind_Resume",
+        "__ZTIi",
+    ] {
+        flags.extend(["-U", name]);
+    }
+    let (_, output) = t.link_to("personality.dylib", &[&object], &flags);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        !output.status.success() && stderr.contains("undefined symbol ___gxx_personality_v0"),
+        "{stderr}"
+    );
+    flags.extend(["-U", "___gxx_personality_v0"]);
+    t.link_to_ok("personality-lookup.dylib", &[&object], &flags);
+}

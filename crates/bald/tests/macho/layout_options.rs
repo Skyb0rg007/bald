@@ -126,6 +126,37 @@ _main:
     assert_eq!(literals % 16, 0, "__literal16 at {literals:#x}");
 }
 
+/// A global marked referenced dynamically (`n_desc` 0x10) is a dead-strip
+/// root and keeps the mark in the output, so `strip` keeps it, as in ld64
+/// and ld64.lld.
+#[test]
+fn dead_strip_keeps_symbols_referenced_dynamically() {
+    let Some(sdk) = link_sdk() else {
+        return;
+    };
+    let t = Md::new();
+    let object = t.cc(
+        "dynamic.s",
+        ".globl _main, _rd, _plain\n.text\n_main: ret\n_rd: ret\n_plain: ret\n\
+         .desc _rd, 0x10\n.subsections_via_symbols\n",
+    );
+    for (label, flags) in [("plain", vec![]), ("strip", vec!["-dead_strip"])] {
+        let exe = t.link_to_ok(&format!("{label}.out"), &[&object], &sdk.with(&flags));
+        let symbols = bald_test_support_macho::macho::nm_with(&["-m"], &exe);
+        assert!(
+            symbols
+                .lines()
+                .any(|line| line.contains("[referenced dynamically]") && line.ends_with(" _rd")),
+            "{label}:\n{symbols}"
+        );
+        assert_eq!(
+            symbols.lines().any(|line| line.ends_with(" _plain")),
+            label == "plain",
+            "{label}:\n{symbols}"
+        );
+    }
+}
+
 /// -dead_strip keeps a `live_support` atom that refers to something live,
 /// and through it what it refers to, as ld64 does; one that refers only to
 /// dead code goes.

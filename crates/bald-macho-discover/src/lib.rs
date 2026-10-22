@@ -45,6 +45,9 @@ pub struct Discovery {
     /// An upper bound on the `__unwind_info` entries.
     pub cu_entry_count: usize,
     pub cu_lsda_count: usize,
+    /// The first compact-unwind personality neither defined nor imported,
+    /// and the object naming it: the link must fail, as in ld64.
+    pub undefined_personality: Option<(NameId, ObjectId)>,
     pub tlvp_names: Vec<NameId>,
     pub tlvp_local: Vec<Option<Def>>,
     /// The non-external symbol each `__thread_ptrs` slot is for.
@@ -458,6 +461,7 @@ pub fn discover(inputs: DiscoveryInputs<'_>) -> Discovery {
     let mut pers_idx: FxHashMap<SymbolKey, PersonalityId> = FxHashMap::default();
     let mut cu_entry_count = 0usize;
     let mut cu_lsda_count = 0usize;
+    let mut undefined_personality = None;
     // Each object's live compact-unwind records, counted, and the
     // personalities they name, first uses in order, found in parallel; the
     // personalities are then merged in object order.
@@ -578,6 +582,8 @@ pub fn discover(inputs: DiscoveryInputs<'_>) -> Discovery {
                     local_got_def.push(section_def(obj, object_id, symbol_id));
                     local_got_owner.push(owner);
                 }
+            } else if undefined_personality.is_none() {
+                undefined_personality = Some((name, object_id));
             }
         }
     }
@@ -594,6 +600,7 @@ pub fn discover(inputs: DiscoveryInputs<'_>) -> Discovery {
         pers_idx,
         cu_entry_count,
         cu_lsda_count,
+        undefined_personality,
         tlvp_names,
         tlvp_local,
         tlvp_owner,
