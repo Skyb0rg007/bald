@@ -83,6 +83,7 @@ pub fn build_reusing(
     demangle: bool,
     discard_locals: bool,
     keep_private_externs: bool,
+    force_common: bool,
     reuse: Option<&bald_relink_reuse::Session>,
 ) -> Result<Vec<u8>> {
     validate_id_capacities(objects)?;
@@ -91,6 +92,9 @@ pub fn build_reusing(
             .iter()
             .map(|object| (object.name.as_str(), object.cputype)),
     )?;
+    if force_common {
+        bald_macho_rel_symbols::commons::allocate(objects, demangle)?;
+    }
     bald_macho_atoms::split_atoms(objects);
     // An x86-64 FDE's pc_begin and LSDA hold resolved in-object distances
     // with no relocation; give them explicit pairs before the sections move,

@@ -353,10 +353,9 @@ fn auto_imported_data_runs_after_v2_runtime_fixup() {
         .replace("values + 1", "values + 0");
     t.cc("runtime.c", &source);
     let log = link_log(&mut incremental());
-    assert!(
-        !log.contains("null-link") && !log.contains("patch-link"),
-        "{log}"
-    );
+    // The pseudo-relocation proof can patch this edit. Its result must be
+    // exactly a fresh link's, whichever supported update path handled it.
+    assert!(!log.contains("null-link"), "{log}");
     let rebuilt = std::fs::read(&exe).unwrap();
     std::fs::remove_file(t.path("auto.exe.bald-cache")).unwrap();
     run(&mut incremental());

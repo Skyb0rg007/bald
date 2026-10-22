@@ -3,8 +3,8 @@
 
 use anyhow::Result;
 use bald_elf_abi::Rela;
+use bald_got_types::GotEntry;
 use bald_input_types::{InputSymbolId, ObjectFile, SymbolId};
-use bald_layout_types::GotEntry;
 use bald_resolve_types::Resolution;
 
 use crate::{DynamicLayout, Job, RelocationLayout};

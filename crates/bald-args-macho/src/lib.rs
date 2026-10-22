@@ -21,7 +21,8 @@ pub struct MachoArgs {
     pub compatibility_version: Option<u32>,
     pub current_version: Option<u32>,
     pub dependency_info: Option<PathBuf>,
-    pub sectcreate: Vec<(String, String, PathBuf)>,
+    pub commons: Commons,
+    pub sectcreate: Vec<(String, String, Vec<u8>)>,
     pub lto_library: Option<PathBuf>,
     pub lto_adapter: Option<PathBuf>,
     pub lto_cache: Option<PathBuf>,
@@ -196,6 +197,7 @@ impl Default for MachoArgs {
             compatibility_version: None,
             current_version: None,
             dependency_info: None,
+            commons: Commons::IgnoreDylibs,
             sectcreate: Vec::new(),
             lto_library: None,
             lto_adapter: None,
@@ -281,11 +283,19 @@ impl Default for MachoArgs {
 /// each under `dirname` if one is given. SwiftPM and Xcode pass every
 /// object this way.
 pub fn read_filelist(spec: &str) -> std::io::Result<Vec<String>> {
-    let (path, directory) = match spec.split_once(',') {
-        Some((path, directory)) => (path, Some(directory.trim_end_matches('/'))),
-        None => (spec, None),
+    // ld64 tries the literal path first, then treats the last comma as the
+    // optional directory separator. A file list's own path may contain commas.
+    let (file, directory) = match std::fs::File::open(spec) {
+        Ok(file) => (file, None),
+        Err(error) => match spec.rsplit_once(',') {
+            Some((path, directory)) => (
+                std::fs::File::open(path)?,
+                Some(directory.trim_end_matches('/')),
+            ),
+            None => return Err(error),
+        },
     };
-    Ok(std::fs::read_to_string(path)?
+    Ok(std::io::read_to_string(file)?
         .lines()
         .filter(|line| !line.is_empty())
         .map(|line| match directory {
@@ -312,6 +322,48 @@ mod tests {
         );
         let joined = read_filelist(&format!("{},/objs", list.display())).unwrap();
         assert_eq!(joined, ["/objs/b.o", "/abs/a.o", "/objs/c.o"]);
+        let comma = directory.join("with,comma");
+        std::fs::write(&comma, "d.o\n").unwrap();
+        assert_eq!(read_filelist(comma.to_str().unwrap()).unwrap(), ["d.o"]);
+        assert_eq!(
+            read_filelist(&format!("{},/objs/", comma.display())).unwrap(),
+            ["/objs/d.o"]
+        );
+        std::fs::write(&comma, [0xff]).unwrap();
+        assert_eq!(
+            read_filelist(comma.to_str().unwrap()).unwrap_err().kind(),
+            std::io::ErrorKind::InvalidData
+        );
         std::fs::remove_dir_all(&directory).unwrap();
+    }
+}
+
+/// How tentative definitions interact with definitions in shared libraries.
+#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
+pub enum Commons {
+    #[default]
+    IgnoreDylibs,
+    UseDylibs,
+    Error,
+}
+
+impl MachoArgs {
+    /// Borrow the snapshot in the common case, copying only to append empty sections.
+    pub fn created_sections(&self) -> std::borrow::Cow<'_, [(String, String, Vec<u8>)]> {
+        if self.empty_sections.is_empty() {
+            std::borrow::Cow::Borrowed(&self.sectcreate)
+        } else {
+            std::borrow::Cow::Owned(
+                self.sectcreate
+                    .iter()
+                    .cloned()
+                    .chain(
+                        self.empty_sections.iter().map(|(segment, section)| {
+                            (segment.clone(), section.clone(), Vec::new())
+                        }),
+                    )
+                    .collect(),
+            )
+        }
     }
 }

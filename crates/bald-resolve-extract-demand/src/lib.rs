@@ -165,7 +165,7 @@ impl DemandScan {
         dsos: &[&SharedObject<'link>],
     ) -> Self {
         let (interest, slots) = Interest::new(demand.name_hash_keys, dsos);
-        let limit = libraries.last().copied().unwrap_or(0);
+        let limit = group_limit(demand.files, libraries.last().copied().unwrap_or(0));
         let mut scan = Self {
             libraries,
             seen: FirstSeen {
@@ -217,7 +217,7 @@ impl DemandScan {
                 dsos.push(dso);
             }
         }
-        let limit = *libraries.last()?;
+        let limit = group_limit(files, *libraries.last()?);
         let (interest, slots) = Interest::new(name_hash_keys, &dsos);
         Some(Self {
             libraries,
@@ -333,13 +333,35 @@ impl<'a, 'link: 'a, T: ExtractionInput<'link>> Demand<'a, T> {
         let Some(scan) = cache.as_ref() else {
             return;
         };
-        for (&library, dso) in asked.iter().zip(&dsos) {
-            let Some(position) = scan.position(library) else {
-                continue;
-            };
-            let slots = &scan.slots[position];
-            let demanded = self.demanded(&scan.interest, &scan.seen, library, dso, slots);
-            self.known.insert(library, demanded);
+        // Mark this batch before following shared-reference chains, so
+        // mutually dependent as-needed DSOs cannot recurse indefinitely.
+        for &library in &asked {
+            self.known.insert(library, false);
+        }
+        loop {
+            let mut changed = false;
+            for (&library, dso) in asked.iter().zip(&dsos) {
+                if self.known[&library] {
+                    continue;
+                }
+                let Some(position) = scan.position(library) else {
+                    continue;
+                };
+                let demanded = self.demanded(
+                    &scan.interest,
+                    &scan.seen,
+                    library,
+                    dso,
+                    &scan.slots[position],
+                );
+                if demanded {
+                    self.known.insert(library, true);
+                    changed = true;
+                }
+            }
+            if !changed {
+                break;
+            }
         }
     }
 
@@ -398,8 +420,9 @@ impl<'a, 'link: 'a, T: ExtractionInput<'link>> Demand<'a, T> {
         slots: &[usize],
     ) -> bool {
         let names = dso.defs.keys();
+        let boundary = group_limit(self.files, library);
         let regular = names.zip(slots).any(|(name, &slot)| {
-            seen.reference[slot] < library
+            seen.reference[slot] < boundary
                 && seen.definition[slot] >= library
                 && !self.shared_definition_before(library, name)
         });
@@ -420,10 +443,12 @@ impl<'a, 'link: 'a, T: ExtractionInput<'link>> Demand<'a, T> {
         // A library that needs this one by DT_NEEDED does not make it
         // needed; one whose own dependencies are missing still does (GNU
         // ld's rule).
+        let boundary = group_limit(self.files, library);
         let referrers: Vec<(usize, &'a SharedObject<'link>)> = self
-            .shared_before(library)
-            .filter(|(_, other)| {
-                !other.needed.contains(&soname)
+            .shared_before(boundary)
+            .filter(|(index, other)| {
+                *index != library
+                    && !other.needed.contains(&soname)
                     && other
                         .refs
                         .iter()
@@ -520,4 +545,17 @@ fn scan_summary(
             hits.push((slot, reference));
         }
     }
+}
+
+/// A grouped DSO is reconsidered after every input sharing its scan rank.
+fn group_limit<'link, T: ExtractionInput<'link>>(files: &[T], library: usize) -> usize {
+    if !matches!(files[library].extraction_view(), ExtractionView::Dso(dso) if dso.grouped) {
+        return library;
+    }
+    let rank = files[library].rank();
+    let mut end = library + 1;
+    while end < files.len() && files[end].rank() == rank {
+        end += 1;
+    }
+    end
 }

@@ -45,6 +45,7 @@ impl NativeBackend for Backend {
             shared: args.common.shared,
             soname: args.common.soname.as_deref(),
             relocatable: args.common.relocatable,
+            force_common: args.elf.linking.force_common,
             rpaths: &args.common.rpath,
             init: args.common.init.as_deref(),
             map_file: args.common.map_file.as_deref(),

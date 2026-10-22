@@ -143,6 +143,20 @@ pub fn changed_objects<'d, D: AsRef<[u8]>>(
             if bald_pe_write_plan::coff_bytes_digest(data) == Some(object.digest) {
                 return None;
             }
+            // Compiled IR leaves an empty source view beside <lto:N> owners.
+            // Its new native header, if any, cannot update generated users.
+            if object.ranges.iter().all(|run| run.2 == 0)
+                && object
+                    .detail
+                    .as_ref()
+                    .is_none_or(|detail| detail.sections.iter().all(|section| section.len == 0))
+                && state
+                    .objects
+                    .iter()
+                    .any(|owner| owner.name.starts_with("<lto:"))
+            {
+                return Some(Err(format!("{} requires LTO code generation", object.name)));
+            }
             match bald_coff::CoffObject::parse(object.name.clone(), data) {
                 Ok(parsed) => (bald_pe_write_plan::coff_content_digest(&parsed) != object.digest)
                     .then_some(Ok((index, data))),

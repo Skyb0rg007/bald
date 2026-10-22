@@ -23,6 +23,7 @@ fn image(big: bool) -> Vec<u8> {
 
 fn empty_plan() -> PatchPlan {
     PatchPlan {
+        lld: false,
         repairs: Vec::new(),
 
         originals: Vec::new(),
@@ -164,6 +165,7 @@ fn moved_fields_read_original_landing_pads_including_adjacent_bytes() {
 fn original_and_final_writes_are_ordered_and_build_id_never_overlaps() {
     let map = image(false);
     let mut plan = PatchPlan {
+        lld: false,
         repairs: Vec::new(),
 
         originals: vec![FieldWrite {
@@ -241,6 +243,7 @@ fn untrusted_repairs_cannot_overlap_or_leave_executable_sections() {
         ],
     ] {
         let plan = PatchPlan {
+            lld: false,
             repairs: writes,
             ..empty_plan()
         };
@@ -267,6 +270,7 @@ fn instruction_repairs_cannot_overwrite_any_byte_of_a_loader_field() {
     put(0x2a8, 8); // R_X86_64_RELATIVE
     map[60..62].copy_from_slice(&4u16.to_le_bytes());
     let mut plan = PatchPlan {
+        lld: false,
         originals: Vec::new(),
         repairs: vec![FieldWrite {
             target: bald_input_cache_patch::FieldTarget::Section,

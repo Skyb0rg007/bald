@@ -123,6 +123,8 @@ pub struct VersionScript {
     exact_global: FxHashMap<Vec<u8>, usize>,
     /// Exact local name to its first version node.
     exact_local: FxHashMap<Vec<u8>, usize>,
+    exact_cpp_global: FxHashMap<Vec<u8>, usize>,
+    exact_cpp_local: FxHashSet<Vec<u8>>,
     exact_global_max: usize,
     exact_local_max: usize,
     has_cpp: bool,
@@ -280,9 +282,23 @@ impl VersionScript {
         // Index exact patterns, with the first node winning.
         let mut exact_global: FxHashMap<Vec<u8>, usize> = FxHashMap::default();
         let mut exact_local: FxHashMap<Vec<u8>, usize> = FxHashMap::default();
+        let mut exact_cpp_global = FxHashMap::default();
+        let mut exact_cpp_local = FxHashSet::default();
         let mut has_cpp = false;
         for (i, n) in nodes.iter().enumerate() {
             has_cpp |= !n.cpp_globals.is_empty() || !n.cpp_locals.is_empty();
+            for pattern in &n.cpp_globals {
+                if let Pattern::Exact(name) = pattern {
+                    exact_cpp_global
+                        .entry(name.as_bytes().to_vec())
+                        .or_insert(i);
+                }
+            }
+            for pattern in &n.cpp_locals {
+                if let Pattern::Exact(name) = pattern {
+                    exact_cpp_local.insert(name.as_bytes().to_vec());
+                }
+            }
             for p in &n.globals {
                 if let Pattern::Exact(s) = p {
                     exact_global.entry(s.as_bytes().to_vec()).or_insert(i);
@@ -301,6 +317,8 @@ impl VersionScript {
             exact_local_max: exact_local.keys().map(Vec::len).max().unwrap_or(0),
             exact_global,
             exact_local,
+            exact_cpp_global,
+            exact_cpp_local,
             has_cpp,
             default_node: None,
             memo: GlobalMemo::default(),
@@ -403,26 +421,17 @@ impl VersionScript {
                 .unwrap_or(Some(ExportVersion::Base));
         }
         let demangled = self.demangle(name);
-        if let Some(demangled) = demangled.as_deref() {
-            for (i, node) in self.nodes.iter().enumerate() {
-                if node
-                    .cpp_globals
-                    .iter()
-                    .any(|p| !p.is_wildcard() && p.matches(demangled))
-                {
-                    return Some(ExportVersion::Node(i));
-                }
-            }
+        if let Some(demangled) = demangled.as_deref()
+            && let Some(&node) = self.exact_cpp_global.get(demangled)
+        {
+            return Some(ExportVersion::Node(node));
         }
         if self.exact_local_node(name).is_some() {
             return None;
         }
-        if let Some(demangled) = demangled.as_deref()
-            && self.nodes.iter().any(|node| {
-                node.cpp_locals
-                    .iter()
-                    .any(|p| !p.is_wildcard() && p.matches(demangled))
-            })
+        if demangled
+            .as_deref()
+            .is_some_and(|name| self.exact_cpp_local.contains(name))
         {
             return None;
         }
@@ -498,6 +507,9 @@ impl VersionScript {
             },
         );
         self.exact_global.values_mut().for_each(|node| *node += 1);
+        self.exact_cpp_global
+            .values_mut()
+            .for_each(|node| *node += 1);
         self.exact_local.values_mut().for_each(|node| *node += 1);
         self.default_node = Some(0);
         self
@@ -739,7 +751,7 @@ impl Parser<'_> {
                         self.pos += 2; // word + colon
                         continue;
                     }
-                    if w == "extern" {
+                    if w == "extern" && self.toks.get(self.pos + 1) != Some(&Tok::Semi) {
                         self.extern_block(&mut node, current_global)?;
                         continue;
                     }
@@ -775,6 +787,23 @@ mod tests {
     fn node(index: usize) -> Option<ExportVersion> {
         Some(ExportVersion::Node(index))
     }
+    #[test]
+    fn cpp_exact_precedence_survives_default_nodes_and_appends() {
+        let script = VersionScript::parse(
+            r#"A { global: extern "C++" { "f()"; }; local: _Z*; }; B { global: *; };"#,
+        )
+        .unwrap();
+        assert_eq!(script.classify(b"_Z1fv"), Some(ExportVersion::Node(0)));
+        let mut script = script.with_default_version("D");
+        assert_eq!(script.classify(b"_Z1fv"), Some(ExportVersion::Node(1)));
+        script.append_text("C { global: _Z1fv; };").unwrap();
+        assert_eq!(script.classify(b"_Z1fv"), Some(ExportVersion::Node(3)));
+        let local =
+            VersionScript::parse(r#"A { local: extern "C++" { "f()"; }; }; B { global: *; };"#)
+                .unwrap();
+        assert_eq!(local.classify(b"_Z1fv"), None);
+    }
+
     #[test]
     fn global_memo_repeats_and_keys_on_the_table() {
         let vs = VersionScript::parse("V { global: a; local: *; };").unwrap();

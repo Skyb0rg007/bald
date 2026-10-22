@@ -550,7 +550,7 @@ where
                             member,
                             name,
                             data,
-                            files[member].archive_name_len(),
+                            (files[member].archive_name_len(), files[member].rank()),
                         ) && let Some(analyze) = on_parsed
                         {
                             analyze(member, object);

@@ -19,6 +19,7 @@
 use anyhow::{Result, bail};
 use bald_binary_write::write_u32_le as write32;
 use bald_elf_byteorder::{get16, get32, get64, put16, put32, put64};
+use bald_got_types::{GotEntry, GotTarget};
 use bald_output_apply_util::read32;
 use bald_ragged_table::dense::DenseRange;
 use bald_riscv_encoding::{
@@ -42,7 +43,7 @@ use bald_elf_types::{
     R_RISCV_TLSDESC_HI20, R_RISCV_TLSDESC_LOAD_LO12, SHF_ALLOC,
 };
 use bald_input_types::{InputSymbolId, ObjectFile, SymbolId, SymbolValue};
-use bald_layout_types::{GotEntry, GotTarget};
+
 use bald_resolve_types::Resolution;
 
 use bald_output_apply_routing::tls;

@@ -354,7 +354,12 @@ pub fn place(
         let bss = header.characteristics & IMAGE_SCN_CNT_UNINITIALIZED_DATA != 0;
         // Its old self, unless that lies in another output section than the
         // one its name goes to: a slot there cannot hold it.
-        let named = output_named(state, name);
+        let named = bald_pe_incr_model::output_for(
+            &state.outputs,
+            &state.merges,
+            name,
+            header.characteristics,
+        );
         if named.is_none() && bald_pe_incr_refs::policy::unanchored_empty(object, si) {
             continue;
         }

@@ -35,8 +35,6 @@ pub struct CopyInputs<'a, 'link> {
     pub layout: ContentLayout<'a, 'link>,
 }
 
-/// Immutable final-layout state consumed by content workers, assembled once at
-/// the output boundary so worker code is independent of the final phase bag.
 #[derive(Clone, Copy)]
 pub struct ContentLayout<'a, 'link> {
     relocation: RelocationLayout<'a, 'link>,
@@ -54,8 +52,6 @@ pub struct ContentLayout<'a, 'link> {
 }
 
 impl<'a, 'link> ContentLayout<'a, 'link> {
-    /// `apply_dynamic_relocs` false: the writers leave zero where a RELA
-    /// dynamic relocation's loader fills in the value.
     pub fn from_layout(
         layout: &'a Layout<'link>,
         files: &'a [FileRef<'link>],
@@ -71,6 +67,7 @@ impl<'a, 'link> ContentLayout<'a, 'link> {
             image: &layout.image,
             linker_contents: &layout.sections.linker_contents,
             stubs: VeneerLayout {
+                ppc64_toc: layout.synthetic.ppc64_toc,
                 outsecs: &layout.sections.outsecs,
                 veneers: &layout.relocations.veneers,
                 patches: &layout.relocations.erratum_patches,
@@ -88,9 +85,12 @@ impl<'a, 'link> ContentLayout<'a, 'link> {
                 sections,
                 resolvers: &layout.synthetic.iplt_resolvers,
                 pic: layout.image.pie || layout.dynamic.shared,
-                got_base: layout.synthetic.got_base,
+                got_base: if layout.target.arch.is_ppc64() {
+                    layout.synthetic.ppc64_toc.wrapping_sub(0x8000)
+                } else {
+                    layout.synthetic.got_base
+                },
                 ibt: layout.metadata.landing_pads,
-                // Every IFUNC slot has an IRELATIVE record, static or not.
                 unapplied: !apply_dynamic_relocs
                     && (sections.rela_iplt.is_some() || layout.dynamic.info.is_some()),
             }),
@@ -131,6 +131,7 @@ impl<'a, 'link> ContentLayout<'a, 'link> {
     fn code_fill(self) -> bald_output_code_fill::CodeFillLayout<'a, 'link> {
         bald_output_code_fill::CodeFillLayout {
             arch: self.relocation.arch,
+            lld: self.relocation.lld,
             outsecs: self.relocation.outsecs,
             placements: self.relocation.placements,
             merge: self.relocation.merge,
@@ -147,7 +148,6 @@ impl<'a, 'link> ContentLayout<'a, 'link> {
     }
 }
 
-/// The chunks one writer owns outright, which it may digest early.
 fn early_chunks(copy: &CopyRequest<'_, '_>) -> Option<digest::EarlyChunks> {
     let digest = copy.early_digest?;
     let layout = copy.inputs.layout;
@@ -157,8 +157,7 @@ fn early_chunks(copy: &CopyRequest<'_, '_>) -> Option<digest::EarlyChunks> {
         (offset + from, offset + to)
     };
     let groups = layout.merge_writes.groups();
-    // Without a retained plan, merged strings are found and written after
-    // the copy, anywhere in the sections that hold them.
+    // Without a retained plan, discover merged strings after copying.
     let discovered = groups.is_empty().then_some(layout.relocation.merge);
     let script = layout.script_writes.iter();
     Some(digest::EarlyChunks::plan(
@@ -183,7 +182,6 @@ fn early_chunks(copy: &CopyRequest<'_, '_>) -> Option<digest::EarlyChunks> {
                 .chain(discovered.into_iter().flatten().map(|fragments| {
                     range(fragments.outsec, 0, outsecs[fragments.outsec.index()].size)
                 }))
-                // The linker's own contents beside inputs in one section.
                 .chain(
                     layout
                         .linker_contents

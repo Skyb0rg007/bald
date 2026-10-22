@@ -109,13 +109,11 @@ fn prove<const SELECT: bool>(
     // and bitcode.
     for (_, member) in &archive.members {
         let body = match member {
-            Member::Import(body) => body,
-            Member::Coff(body)
-                if body.starts_with(b"BC\xC0\xDE")
-                    || body.starts_with(&[0xDE, 0xC0, 0x17, 0x0B]) =>
-            {
-                body
-            }
+            Member::Import(body) => *body,
+            Member::Coff(body) => match bald_coff_types::sections::lto_bitcode(body) {
+                Some(bitcode) => bitcode,
+                None => continue,
+            },
             _ => continue,
         };
         if let Some(digest) = &mut digest {
@@ -371,11 +369,11 @@ mod tests {
         for (_, member) in &archive.members {
             let body = match member {
                 bald_coff_archive::Member::Import(body) => body,
-                bald_coff_archive::Member::Coff(body)
-                    if body.starts_with(b"BC\xC0\xDE")
-                        || body.starts_with(&[0xDE, 0xC0, 0x17, 0x0B]) =>
-                {
-                    body
+                bald_coff_archive::Member::Coff(body) => {
+                    match bald_coff_types::sections::lto_bitcode(body) {
+                        Some(bitcode) => bitcode,
+                        None => continue,
+                    }
                 }
                 bald_coff_archive::Member::Thin(_) => continue,
                 _ => continue,
@@ -478,6 +476,48 @@ mod tests {
         assert!(selection.is_some_and(|s| !s.1.is_empty()));
     }
     #[test]
+    fn fat_lto_payloads_are_opaque_archive_dependencies() {
+        use bald_coff_archive::{Archive, Member};
+        let mut body = vec![0; 86];
+        body[..4].copy_from_slice(&[0x64, 0x86, 1, 0]);
+        body[8..12].copy_from_slice(&72u32.to_le_bytes());
+        body[20..22].copy_from_slice(b"/4");
+        body[36..40].copy_from_slice(&12u32.to_le_bytes());
+        body[40..44].copy_from_slice(&60u32.to_le_bytes());
+        body[60..64].copy_from_slice(b"BC\xc0\xde");
+        body[72..76].copy_from_slice(&14u32.to_le_bytes());
+        body[76..].copy_from_slice(b".llvm.lto\0");
+        let prove = |bytes: &[u8]| {
+            let archive = Archive {
+                members: vec![(1, Member::Coff(bytes))],
+                names: vec!["fat".into()],
+                index: vec![(b"value", 1)],
+                sorted_index: false,
+            };
+            let proof = digest_and_selection(&archive);
+            assert_eq!(proof.0, digest(&archive));
+            assert_eq!(
+                proof.0,
+                bald_pe_incremental::incremental::archive_digest_of(&archive)
+            );
+            assert_eq!(proof.1, selection_of(&archive));
+            proof
+        };
+        let original = prove(&body);
+        body[4] = 1; // Native COFF metadata is outside the IR dependency.
+        assert_eq!(original, prove(&body));
+        body[64] = 1;
+        let edited = prove(&body);
+        assert_ne!(original.0, edited.0);
+        assert_ne!(original.1.as_ref().unwrap().0, edited.1.as_ref().unwrap().0);
+        body[60] = 0;
+        let native = prove(&body);
+        assert_ne!(edited.0, native.0);
+        body[64] = 2;
+        assert_eq!(native, prove(&body));
+    }
+
+    #[test]
     fn auto_import_candidates_prove_bare_and_iat_archive_precedence() {
         use bald_coff_archive::{Archive, Member};
         let export = bald_pe_write_types::ExportSymbol {
@@ -516,11 +556,13 @@ mod tests {
             members: vec![(1, Member::Import(body))],
             names: vec!["import".into()],
             index: vec![(b"__imp_value", 1)],
+            sorted_index: false,
         };
         let real = |name: &'static [u8]| Archive {
             members: vec![(1, Member::Coff(b"real"))],
             names: vec!["real".into()],
             index: vec![(name, 1)],
+            sorted_index: false,
         };
         let expected = vec![(
             super::name_key(b"value"),

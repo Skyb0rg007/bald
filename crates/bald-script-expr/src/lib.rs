@@ -159,6 +159,13 @@ pub trait Env {
     fn region(&self, _name: &str) -> Option<(u64, u64)> {
         None
     }
+    /// Query fields independently when evaluating a region's dependencies.
+    fn region_origin(&self, name: &str) -> Option<u64> {
+        self.region(name).map(|region| region.0)
+    }
+    fn region_length(&self, name: &str) -> Option<u64> {
+        self.region(name).map(|region| region.1)
+    }
     /// Record where `DATA_SEGMENT_RELRO_END` put the end of the RELRO region
     /// (evaluation is otherwise pure): `raw` where its contents end, `rounded`
     /// after the page round-up. Feeding the rounded length back into

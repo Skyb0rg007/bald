@@ -18,6 +18,7 @@ pub fn resolve(
     names: &mut NameTable,
     import_ordinal: &FxHashMap<NameId, DylibOrdinal>,
     demangle: bool,
+    required: impl Fn(NameId) -> bool,
 ) -> Result<Resolved> {
     let mut import_targets = FxHashMap::default();
     let mut common_targets = FxHashMap::default();
@@ -36,6 +37,7 @@ pub fn resolve(
     }
     let mut pending: Vec<_> = aliases
         .iter()
+        .filter(|(_, alias)| required(names.intern_unchecked(alias.as_bytes())))
         .map(|(real, alias)| (real.as_str(), alias.as_str()))
         .collect();
     while !pending.is_empty() {

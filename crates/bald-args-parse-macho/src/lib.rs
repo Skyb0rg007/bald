@@ -89,14 +89,14 @@ pub fn handle<'arg, I: Iterator<Item = &'arg str>>(
         "-dynamic" | "-no_dead_strip_inits_and_terms" | "-bind_at_load" => {}
         // How a common symbol meets a dylib's definition: the object's
         // common is used, as ld64's default (`ignore_dylibs`) has it.
-        "-commons" => match next(arg)? {
-            "ignore_dylibs" => {}
-            other @ ("use_dylibs" | "error") => bail!(
-                "option -commons {other} is not supported by bald: a common symbol is always \
-                 kept over a dylib's definition"
-            ),
-            other => bail!("-commons: unknown treatment {other}"),
-        },
+        "-commons" => {
+            state.macho.commons = match next(arg)? {
+                "ignore_dylibs" => bald_args_macho::Commons::IgnoreDylibs,
+                "use_dylibs" => bald_args_macho::Commons::UseDylibs,
+                "error" => bald_args_macho::Commons::Error,
+                other => bail!("-commons: unknown treatment {other}"),
+            }
+        }
         // ld64 deduplicates identical unobservable functions at -O1 and
         // above; clang passes -no_deduplicate at -O0.
         "-no_deduplicate" => state.macho.deduplicate = Some(false),
@@ -228,12 +228,13 @@ pub fn handle<'arg, I: Iterator<Item = &'arg str>>(
             let seg = next(arg)?.to_string();
             let sect = next(arg)?.to_string();
             let path = PathBuf::from(next(arg)?);
-            // Its bytes are the section, so the relink cache must see an
-            // edit. They are read again when the section is built, where
-            // an unreadable file fails.
-            let bytes = std::fs::read(&path).unwrap_or_default();
+            // Hash exactly the snapshot the backend emits. Reopening the
+            // file there could cache output made from a different version.
+            let bytes = std::fs::read(&path)
+                .with_context(|| format!("cannot read {arg} {}", path.display()))?;
             state.common.aux_hash = state.common.aux_hash.rotate_left(15) ^ fnv1a(&bytes);
-            state.macho.sectcreate.push((seg, sect, path));
+            state.common.aux_files.push(path);
+            state.macho.sectcreate.push((seg, sect, bytes));
         }
         "-exported_symbols_list" => {
             let names = read_name_list(state.common, arg, next(arg)?, 9)?;

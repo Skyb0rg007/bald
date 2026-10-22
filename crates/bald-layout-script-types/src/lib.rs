@@ -2,7 +2,7 @@
 
 use bald_elf_types::{
     SHF_ALLOC, SHF_EXECINSTR, SHF_GROUP, SHF_TLS, SHF_WRITE, SHT_FINI_ARRAY, SHT_INIT_ARRAY,
-    SHT_PREINIT_ARRAY,
+    SHT_NOTE, SHT_PREINIT_ARRAY, SHT_PROGBITS,
 };
 use bald_input_types::InputSectionId;
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
@@ -104,6 +104,8 @@ pub enum ScriptItem {
         section: InputSectionId,
         align: u64,
         advance: u64,
+        /// This input reserves zero-initialized NOBITS storage.
+        zero: bool,
     },
     /// `. = ALIGN(n)`.
     Align(u64),
@@ -458,15 +460,46 @@ impl OutSecs {
 
     #[inline(always)]
     pub fn get_sec(&mut self, name: &[u8], flags: u64, sh_type: u32) -> OutputSectionId {
+        self.get_sec_for(name, flags, sh_type, false)
+    }
+
+    #[inline(always)]
+    pub fn get_sec_for(
+        &mut self,
+        name: &[u8],
+        flags: u64,
+        sh_type: u32,
+        lld: bool,
+    ) -> OutputSectionId {
         // The three arrays are typed by their name, not by what fell into
         // them: a legacy `.ctors` folded into `.init_array` is PROGBITS, and
         // leaving the output section that way would misdescribe a table the
         // runtime walks. bfd does the same.
         let sh_type = array_type(name, sh_type);
         if let Some(&index) = self.by_name.get(name) {
+            if (self.secs[index.index()].sh_type == SHT_NOTE) != (sh_type == SHT_NOTE) {
+                if !lld {
+                    return self.note_class(name, flags, sh_type);
+                }
+                self.secs[index.index()].sh_type = SHT_PROGBITS;
+            }
             return index;
         }
         self.insert_sec(name, flags, sh_type)
+    }
+
+    /// GNU keeps orphan note payloads apart from ordinary bytes of the same
+    /// name. Preserve the first name binding used by script expressions.
+    #[cold]
+    fn note_class(&mut self, name: &[u8], flags: u64, sh_type: u32) -> OutputSectionId {
+        if let Some(index) = self.secs.iter().position(|section| {
+            section.name.as_ref() == name
+                && (section.sh_type == SHT_NOTE) == (sh_type == SHT_NOTE)
+                && section.script_command.is_none()
+        }) {
+            return OutputSectionId::from_usize_unchecked(index);
+        }
+        self.add_unique(name, flags, sh_type)
     }
 
     /// A separately aligned payload inside a scripted section of its name.
@@ -811,6 +844,11 @@ pub fn update_output_size(
         return;
     }
     output.flags = bald_elf_types::SHF_WRITE
+        | if !script.lld && output.name.as_ref() == b".tbss" {
+            SHF_TLS
+        } else {
+            0
+        }
         | if size == 0 || description.nonalloc {
             0
         } else {

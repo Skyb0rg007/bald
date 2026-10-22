@@ -383,9 +383,14 @@ where
             visits[extracted] = visit;
         }
         if let Some((symbols, metadata, entries)) = members(extracted) {
-            chosen
-                .group_passes
-                .extracted(lazy, extracted, visit, symbols, metadata, entries);
+            chosen.group_passes.extracted(
+                lazy,
+                (extracted, visit),
+                symbols,
+                metadata,
+                entries,
+                rename,
+            );
         }
         for (symbol, entry) in members(extracted)
             .into_iter()

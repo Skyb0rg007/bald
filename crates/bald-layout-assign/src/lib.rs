@@ -1,3 +1,5 @@
+mod registers;
+
 use anyhow::Result;
 use bald_args_diagnostics::Diagnostics;
 use rayon::prelude::*;
@@ -392,7 +394,7 @@ pub fn assign_addresses<'link>(
         }
         symbol
     };
-    let ((global_syms, global_origins, local_globals), per_file) = rayon::join(
+    let ((global_syms, mut global_origins, local_globals), per_file) = rayon::join(
         || {
             if !prep.emit_symtab {
                 return (Vec::new(), Vec::new(), 0);
@@ -434,6 +436,14 @@ pub fn assign_addresses<'link>(
         number_locals(storage, &mut local_chunks);
     }
     let mut global_syms = global_syms;
+    if prep.emit_symtab && options.sections.arch == bald_elf_types::Arch::Sparc64 {
+        registers::append(
+            files,
+            &mut global_syms,
+            &mut global_origins,
+            prep.record_origins,
+        )?;
+    }
     if prep.emit_symtab
         && let Some(file) = files
             .iter()

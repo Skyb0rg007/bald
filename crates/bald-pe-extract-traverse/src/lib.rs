@@ -42,6 +42,7 @@ pub fn extract<'a>(
         archives,
         symbols: symbol_cache,
         objects: cached_objects,
+        rewrite_member,
         missing_definers,
         pending_export_mangles,
         ..
@@ -293,6 +294,9 @@ pub fn extract<'a>(
                                 paths[loc.0].display()
                             )
                         })?;
+                        let bytes = rewrite_member
+                            .and_then(|rewrite| rewrite(bytes))
+                            .unwrap_or(bytes);
                         (bytes, Some(path))
                     }
                     Some(coff_archive::Member::Meta) | None => anyhow::bail!(

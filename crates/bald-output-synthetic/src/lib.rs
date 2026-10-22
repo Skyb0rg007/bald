@@ -37,6 +37,7 @@ pub struct IpltLayout<'a> {
 
 #[derive(Clone, Copy)]
 pub struct VeneerLayout<'a> {
+    pub ppc64_toc: u64,
     pub outsecs: &'a [OutputSection],
     pub veneers: &'a [Veneer],
     /// 32-bit ARM thunks (two-state entries) and ppc64 ones (by kind as
@@ -401,13 +402,7 @@ fn write_veneers(out: &mut [u8], layout: VeneerLayout<'_>) -> anyhow::Result<()>
     // the applier redirected here; the stub bridges the remaining distance
     // (up to ±4 GB). The file offset of each veneer address is found through
     // its (executable) output section.
-    // ppc64's far thunks reach from r2, the TOC pointer (`.got` + 0x8000).
-    let toc = layout
-        .arch
-        .is_ppc64()
-        .then(|| layout.outsecs.iter().find(|s| &*s.name == b".got"))
-        .flatten()
-        .map_or(0x8000, |got| got.addr + 0x8000);
+    let toc = layout.ppc64_toc;
     for veneer in layout.veneers {
         let (addr, target) = (veneer.address, veneer.target);
         let Some(o) = veneer_offset(layout.outsecs, veneer) else {
@@ -570,15 +565,28 @@ fn write_notes(out: &mut [u8], layout: NoteLayout<'_>, own: &[(OutputSectionId, 
         write32(out, o, 4); // namesz "GNU\0"
         // Each property is padded to the class's word: 12 bytes in ELF32,
         // 16 in ELF64.
-        let stride = if layout.arch.is_32bit() { 12 } else { 16 };
-        write32(out, o + 4, (properties.value.len() * stride) as u32); // descsz
+        let size: u64 = properties
+            .value
+            .iter()
+            .map(|property| property.encoded_size(layout.arch.is_32bit()))
+            .sum();
+        write32(out, o + 4, size as u32); // descsz
         write32(out, o + 8, NT_GNU_PROPERTY_TYPE_0);
         out[o + 12..o + 16].copy_from_slice(b"GNU\0");
-        for (i, property) in properties.value.iter().enumerate() {
-            let p = o + 16 + i * stride;
+        let mut p = o + 16;
+        for property in properties.value {
             write32(out, p, property.kind);
-            write32(out, p + 4, 4); // pr_datasz
-            write32(out, p + 8, property.value);
+            write32(out, p + 4, property.size);
+            if property.size == 8 && big {
+                write32(out, p + 8, property.upper);
+                write32(out, p + 12, property.value);
+            } else if property.size != 0 {
+                write32(out, p + 8, property.value);
+                if property.size == 8 {
+                    write32(out, p + 12, property.upper);
+                }
+            }
+            p += property.encoded_size(layout.arch.is_32bit()) as usize;
         }
     }
     if let Some(attributes) = layout.riscv_attributes
@@ -734,6 +742,7 @@ mod tests {
         write_veneers(
             &mut bytes,
             VeneerLayout {
+                ppc64_toc: 0x8000,
                 outsecs: &sections,
                 veneers: &[Veneer::new(128, 4096)],
                 arch: Arch::Aarch64,
@@ -780,6 +789,7 @@ mod tests {
         // touches, whatever was there before.
         let written = |arch, style, veneers: &[Veneer], patches: &[Patch], site: &[u8]| {
             let layout = VeneerLayout {
+                ppc64_toc: 0x8000,
                 outsecs: &sections,
                 veneers,
                 arch,

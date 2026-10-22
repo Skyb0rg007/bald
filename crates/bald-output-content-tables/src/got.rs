@@ -1,15 +1,17 @@
 use anyhow::{Context, Result, bail};
 use bald_elf_arch_dynamic::dtv_bias;
 use bald_elf_types::Arch;
+use bald_got_types::{GotEntry, GotTable, GotTarget};
 use bald_input_types::{FileRef, SymbolValue};
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
-use bald_layout_types::{GlobalSet, GotEntry, GotTable, GotTarget};
+use bald_layout_types::GlobalSet;
 use bald_output_apply_types::{RelocationLayout, UnappliedPlaces};
 use bald_resolve_types::{Definition, Resolution};
 
 #[derive(Clone, Copy)]
 pub struct GotLayout<'view, 'link> {
     arch: Arch,
+    ppc64_toc: u64,
     outsecs: &'view [OutputSection],
     got_sec: Option<OutputSectionId>,
     got: &'view GotTable,
@@ -36,6 +38,7 @@ impl<'view, 'link> GotLayout<'view, 'link> {
         let dynamic = relocation.dynamic.as_ref();
         Self {
             arch: relocation.arch,
+            ppc64_toc: relocation.ppc64_toc,
             outsecs: relocation.outsecs,
             got_sec,
             got: relocation.got,
@@ -123,7 +126,12 @@ pub fn write(output: &mut [u8], resolution: &Resolution, layout: GotLayout<'_, '
             GotEntry::TlsIndex(_) | GotEntry::TlsLdIndex => word
                 .checked_mul(2)
                 .context("GOT TLS-index width overflows usize")?,
-            GotEntry::Addr(_) | GotEntry::TpOff(_) | GotEntry::NegTpOff(_) => word,
+            GotEntry::Addr(_)
+            | GotEntry::AddrAt(..)
+            | GotEntry::TpOff(_)
+            | GotEntry::NegTpOff(_)
+            | GotEntry::DtpOff(_)
+            | GotEntry::DtpOffAt(..) => word,
         };
         let offset = usize::try_from(got_offset).context("GOT entry offset exceeds usize")?;
         let end = offset
@@ -152,7 +160,7 @@ pub fn write(output: &mut [u8], resolution: &Resolution, layout: GotLayout<'_, '
     }
     // The psABI's reserved `.got[0]`: the TOC pointer, a link-time value.
     if layout.arch.is_ppc64() && section_size >= word {
-        put(output, section_start, output_section.addr + 0x8000);
+        put(output, section_start, layout.ppc64_toc);
     }
     let imports = layout
         .unapplied
@@ -161,11 +169,35 @@ pub fn write(output: &mut [u8], resolution: &Resolution, layout: GotLayout<'_, '
         // The preflight above proved every write fits the section.
         let output_offset = || section_start + got_offset as usize;
         match entry {
-            GotEntry::Addr(target)
-                if imports
+            GotEntry::Addr(_) | GotEntry::AddrAt(..) => {
+                let (target, addend) = layout
+                    .got
+                    .address_entry(entry)
+                    .context("missing addended GOT target")?;
+                if !imports
                     .as_ref()
-                    .is_some_and(|imports| layout.loader_fills(imports, target)) => {}
-            GotEntry::Addr(target) => put(output, output_offset(), target_value(target)?),
+                    .is_some_and(|imports| layout.loader_fills(imports, target))
+                {
+                    put(
+                        output,
+                        output_offset(),
+                        target_value(target)?.wrapping_add(addend as u64),
+                    );
+                }
+            }
+            GotEntry::DtpOff(_) | GotEntry::DtpOffAt(..) => {
+                let (target, addend) = layout
+                    .got
+                    .dtpoff_entry(entry)
+                    .context("missing GOT DTP-relative target")?;
+                if !loader_bound(target) {
+                    let value = target_value(target)?
+                        .wrapping_sub(tls_base)
+                        .wrapping_sub(dtv_bias(layout.arch))
+                        .wrapping_add_signed(addend);
+                    put(output, output_offset(), value);
+                }
+            }
             GotEntry::TpOff(target) => {
                 if !(layout.shared || loader_bound(target)) {
                     // An undefined weak AArch64 thread-local nothing bound

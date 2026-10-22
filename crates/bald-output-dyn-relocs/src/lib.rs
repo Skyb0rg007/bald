@@ -1,3 +1,4 @@
+use bald_got_types::{GotEntry, GotTable, GotTarget};
 mod origins;
 use anyhow::{Result, bail};
 use bald_elf_abi::Rela;
@@ -14,8 +15,7 @@ use bald_input_types::{
 use bald_layout_merge_types::{FragMap, OutputSection, OutputSectionId};
 use bald_layout_placement::{Deletions, MERGE_SEC, Placement, legacy};
 use bald_layout_types::{
-    CopyAlias, CopyRelocation, DynsymMap, GlobalSet, GotEntry, GotTable, GotTarget, IfuncSections,
-    IpltTable,
+    CopyAlias, CopyRelocation, DynsymMap, GlobalSet, IfuncSections, IpltTable,
 };
 use bald_output_plt::{RelAddends, put_reloc};
 use bald_resolve_types::Resolution;
@@ -185,14 +185,7 @@ fn write_imports_and_ifuncs(
     dynamic: RelocationInfo<'_>,
     offset: &mut usize,
 ) -> Result<()> {
-    for &global_index in dynamic.glob_dat {
-        let entry = GotEntry::Addr(GotTarget::global(global_index));
-        let slot = *layout.got.offsets.get(&entry).with_internal_context(|| {
-            format!(
-                "internal error: no GOT slot for import {}",
-                String::from_utf8_lossy(resolution.globals[global_index.index()].name)
-            )
-        })?;
+    let mut emit = |global_index: bald_input_types::GlobalId, slot, addend| {
         layout.put(
             out,
             offset,
@@ -200,9 +193,31 @@ fn write_imports_and_ifuncs(
                 r_offset: layout.got_addr + slot,
                 r_info: ((dynamic.dynsym_map.index(global_index).get() as u64) << 32)
                     | r_glob_dat(layout.arch) as u64,
-                r_addend: 0,
+                r_addend: addend,
             },
-        )?;
+        )
+    };
+    for &global_index in dynamic.glob_dat {
+        let entry = GotEntry::Addr(GotTarget::global(global_index));
+        match layout.got.offsets.get(&entry) {
+            Some(&slot) => emit(global_index, slot, 0)?,
+            None if layout.got.addends.is_some() => {}
+            None => bail!(
+                "internal error: no GOT slot for import {}",
+                String::from_utf8_lossy(resolution.globals[global_index.index()].name)
+            ),
+        }
+    }
+    if layout.got.addends.is_some() {
+        let imports = GlobalSet::from_slice(dynamic.glob_dat, resolution.globals.len());
+        for &(entry, slot) in &layout.got.entries {
+            if matches!(entry, GotEntry::AddrAt(..))
+                && let Some((GotTarget::Global(global), addend)) = layout.got.address_entry(entry)
+                && imports.contains(&global)
+            {
+                emit(global, slot, addend)?;
+            }
+        }
     }
     let copy = |r_offset, symbol: u64| Rela {
         r_offset,
@@ -314,6 +329,25 @@ fn write_tls(
                     )?;
                 }
             }
+            GotEntry::DtpOff(_) | GotEntry::DtpOffAt(..) => {
+                let (target, addend) = layout
+                    .got
+                    .dtpoff_entry(entry)
+                    .internal_context("internal error: missing GOT DTP-relative target")?;
+                if let Some(symbol) =
+                    bald_reloc::got_target_dynsym(target, layout.global_flags, dynamic.dynsym_map)
+                {
+                    layout.put(
+                        out,
+                        offset,
+                        Rela {
+                            r_offset: address,
+                            r_info: ((symbol.get() as u64) << 32) | r_dtpoff(layout.arch) as u64,
+                            r_addend: addend,
+                        },
+                    )?;
+                }
+            }
             GotEntry::TlsIndex(target) => {
                 let dtpmod = r_dtpmod(layout.arch) as u64;
                 if let Some(symbol) =
@@ -384,7 +418,7 @@ fn write_tls(
                     },
                 )?;
             }
-            GotEntry::Addr(_) => {}
+            GotEntry::Addr(_) | GotEntry::AddrAt(..) => {}
         }
     }
     Ok(())
@@ -573,7 +607,7 @@ fn pie_file_relocations<C: Capture>(
                 symbolic_type(layout.arch, relocation.rtype()),
                 relocation.r_addend,
             ));
-        } else if layout.arch == Arch::X86
+        } else if matches!(layout.arch, Arch::X86 | Arch::X86_64)
             && let Some(ifunc) =
                 bald_reloc::irelative_site(object, resolution, layout.global_flags, target)
         {
@@ -676,7 +710,7 @@ fn write_pie_relative<C: Capture>(
     // than scanning the entire import list for each slot.
     let loader_slots = GlobalSet::from_slice(dynamic.glob_dat, resolution.globals.len());
     for &(entry, got_offset) in &layout.got.entries {
-        let GotEntry::Addr(target) = entry else {
+        let Some((target, addend)) = layout.got.address_entry(entry) else {
             continue;
         };
         let address = layout.got_addr + got_offset;
@@ -706,7 +740,7 @@ fn write_pie_relative<C: Capture>(
                 Rela {
                     r_offset: address,
                     r_info: r_relative(layout.arch) as u64,
-                    r_addend: value as i64,
+                    r_addend: value.wrapping_add(addend as u64) as i64,
                 },
             )?;
         }

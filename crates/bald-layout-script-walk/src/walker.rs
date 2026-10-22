@@ -6,10 +6,10 @@ use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_placement::Placement;
 use bald_layout_script_body_index::BodyAssignment;
 use bald_layout_script_order::events::events;
-use bald_layout_script_output::region_fits;
+use bald_layout_script_regions::RegionChecks;
 use bald_layout_script_state::{
     DotSections, EmptySections, Event, LayoutEnv, Overlay, PassInputs, PassResult, Region,
-    RelroBounds, Replayed, declared_region, evaluate_memory_regions, is_tbss, region_index,
+    RelroBounds, Replayed, declared_region, is_tbss, layout_regions, region_index,
 };
 use bald_layout_script_types::{
     LoadTracking, MemoryRegionUsage, ReplayOut, ScriptItem, region_slot,
@@ -20,7 +20,6 @@ use bald_script_expr::{AssignId, Expr, SectionRef};
 use bald_script_sections::{Command, SecCommand};
 use rustc_hash::FxHashMap;
 use std::cell::{Cell, RefCell};
-const RELRO_END_FIRST: &str = "linker script: invalid assignment to location counter";
 pub struct Walker<'pass, 'script, 'out, 'link> {
     outsecs: &'out mut [OutputSection],
     placements: &'out mut [&'link mut [Placement]],
@@ -37,6 +36,7 @@ pub struct Walker<'pass, 'script, 'out, 'link> {
     data_segment: Cell<Option<(u64, u64)>>,
     placed: Vec<bool>,
     regions: Vec<Region>,
+    region_checks: RegionChecks,
     assertion_failures: RefCell<Vec<String>>,
     dot: u64,
     section_resume: Option<u64>,
@@ -57,13 +57,14 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
         let sections = inputs.layout.sections;
         let body_assignments =
             bald_layout_script_body_index::build(sections, |a| inputs.unused_provide(a))?;
-        let regions = evaluate_memory_regions(sections, inputs.layout.page)?;
+        let regions = layout_regions(&inputs.layout)?;
         Ok(Self {
             loads: LoadTracking {
                 last: vec![None; regions.len() + 1],
                 previous: None,
             },
             regions,
+            region_checks: RegionChecks::default(),
             body_assignments,
             symbols: FxHashMap::default(),
             symbol_sections: FxHashMap::default(),
@@ -395,7 +396,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                 && !(output.overlay.is_some() && self.overlay.group == output.overlay)
                 && self.needs_region(section)
             {
-                self.no_implicit_region(section)?;
+                bald_layout_script_regions::missing(&self.outsecs[section].name)?;
             }
             if let Some(start) = start {
                 self.dot = start;
@@ -438,7 +439,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                 None => self.implicit_region(section)?,
             };
             if region.is_none() && self.needs_region(section) {
-                self.no_implicit_region(section)?;
+                bald_layout_script_regions::missing(&self.outsecs[section].name)?;
             }
             vma_region = region;
             if let Some(index) = vma_region {
@@ -516,12 +517,6 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
             return Ok(None);
         };
         region_index(self.inputs.layout.sections, &self.regions, name).map(Some)
-    }
-    fn no_implicit_region(&self, section: usize) -> Result<()> {
-        Err(bald_error::invalid_invocation(format!(
-            "linker script: no memory region specified for loadable section `{}`",
-            String::from_utf8_lossy(&self.outsecs[section].name)
-        )))
     }
     fn replay_body(&mut self, section: usize) -> Result<()> {
         let Some(plan) = self.inputs.plans.iter().find(|plan| {
@@ -744,6 +739,12 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
             self.dot = address;
             return Ok(());
         }
+        if self.inputs.layout.headerless
+            && output.is_some_and(|output| output.noload || output.nonalloc)
+        {
+            self.dot = address;
+            return Ok(());
+        }
         let tracked = allocated
             && !is_tbss(&self.outsecs[section])
             && (size != 0
@@ -757,24 +758,18 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
             && !nobits
         {
             self.regions[index].cursor = lma.saturating_add(size);
-            region_fits(&self.regions[index], &self.outsecs[section].name)?;
+            self.region_checks
+                .check(&self.regions[index], index, &self.outsecs[section].name);
         }
         self.current_region = vma_region;
         if let Some(index) = vma_region {
-            let region = &self.regions[index];
-            if address < region.origin || address - region.origin > region.length {
-                return Err(bald_error::invalid_invocation(format!(
-                    "linker script: address {address:#x} of section `{}' is not within region `{}'",
-                    String::from_utf8_lossy(&self.outsecs[section].name),
-                    region.name
-                )));
-            }
-            // The region's counter goes to the section's end (OVERLAY members: the furthest).
-            if !is_tbss(&self.outsecs[section]) {
-                let floor = overlay_group.map_or(0, |_| self.regions[index].cursor);
-                self.regions[index].cursor = address.saturating_add(size).max(floor);
-            }
-            region_fits(&self.regions[index], &self.outsecs[section].name)?;
+            self.region_checks.place(
+                &mut self.regions[index],
+                index,
+                &self.outsecs[section].name,
+                (address, size),
+                (!is_tbss(&self.outsecs[section]), overlay_group.is_some()),
+            )?;
         }
         self.advance_dot(overlay_group, address, lma, size, section);
         Ok(())
@@ -915,6 +910,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
         self.dot_sections.prefer_next = false;
     }
     fn finish(mut self) -> Result<PassResult> {
+        std::mem::take(&mut self.region_checks).finish(&self.regions)?;
         if let Some(previous) = self.dot_sections.previous {
             let owner = self.dot_in(previous);
             for name in std::mem::take(&mut self.dot_sections.pending) {
@@ -959,7 +955,6 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                     (Some((start, _)), Some((end, pad_end, dot))) if start <= end => {
                         let inside = (self.outsecs.iter())
                             .filter(|o| o.flags & SHF_ALLOC != 0 && (start..end).contains(&o.addr));
-                        // ld has no region, nor adjusts ALIGN, if no section precedes RELRO_END.
                         let live = inside.clone().any(|o| o.size > 0 && o.addr < dot);
                         live.then(|| RelroBounds {
                             start,
@@ -968,7 +963,9 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                             align: inside.fold(1, |align, o| align.max(o.align)),
                         })
                     }
-                    (_, Some(_)) if !self.inputs.lld => bail!("{RELRO_END_FIRST}"),
+                    (_, Some(_)) if !self.inputs.lld => {
+                        bail!("linker script: invalid assignment to location counter")
+                    }
                     _ => None,
                 };
                 (segments, offset, image_end, relro)

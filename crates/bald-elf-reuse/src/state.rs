@@ -1,6 +1,7 @@
 //! Explicit planned dependencies for one ELF section's transformations.
 use crate::scope::Scope;
-use bald_layout_types::{GotEntry, GotTarget};
+use bald_got_types::{GotEntry, GotTarget};
+
 use bald_output_apply_types::RelocationLayout;
 use bald_relink_reuse::Key;
 use bald_resolve_types::Resolution;
@@ -123,6 +124,9 @@ pub fn key(l: RelocationLayout<'_, '_>, r: &Resolution<'_>, scope: &Scope) -> [u
             ] {
                 k.optional(l.got.offsets.get(&kind(t)).copied());
             }
+        }
+        if scope.needs.got && l.arch.is_ppc64() {
+            k.optional(l.got.offsets.get(&GotEntry::DtpOff(t)).copied());
         }
         let slot = l.iplt.slots.get(&t).map(|s| s.index());
         k.optional(slot.map(|s| s as u64));

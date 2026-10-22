@@ -180,10 +180,10 @@ def checked(command, *, env=None, cwd=None):
     return result.stdout
 
 
-def native_run(path, target, nm):
+def native_run(path, target, nm, *, entry_symbol="_entry", reject_os=False):
     """Run our CRT-free entry in Unicorn. No OS, libraries or dyld required.
 
-    This deliberately covers only the generated arithmetic/data/call fixture;
+    This deliberately covers only self-contained arithmetic/data/call fixtures;
     it is not a general ELF/Mach-O loader or a native platform acceptance test.
     """
     configurations = {
@@ -200,6 +200,13 @@ def native_run(path, target, nm):
         return None
     arch, mode, sp, ret, pc, lr = configurations[target.arch]
     machine = uc.Uc(arch, mode)
+    if reject_os:
+        def no_os_service(*_):
+            raise RuntimeError("OS services and traps are not emulated")
+        machine.hook_add(uc.UC_HOOK_INTR, no_os_service)
+        if target.arch in ("x86_64", "i386"):
+            for instruction in (x86.UC_X86_INS_SYSCALL, x86.UC_X86_INS_SYSENTER):
+                machine.hook_add(uc.UC_HOOK_INSN, no_os_service, None, 1, 0, instruction)
     data = path.read_bytes()
     segments = []
     if target.kind == "elf":
@@ -231,7 +238,7 @@ def native_run(path, target, nm):
             at += size
         symbols = checked([nm, "--defined-only", path])
         entry = int(next(line.split()[0] for line in symbols.splitlines()
-                         if line.split()[-1] == "_entry"), 16)
+                         if line.split()[-1] == entry_symbol), 16)
     ranges = []
     for address, size, _ in sorted(segments):
         low, high = address & ~4095, (address + size + 4095) & ~4095

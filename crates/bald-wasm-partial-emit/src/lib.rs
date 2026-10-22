@@ -641,6 +641,34 @@ pub fn emit(
                     size: s.size,
                     name: s.name.to_owned(),
                     source: objects[r.0].name.clone(),
+                    input: if s.kind == 1 {
+                        objects[r.0]
+                            .data_names
+                            .get(s.index as usize)
+                            .copied()
+                            .unwrap_or(s.name)
+                            .to_owned()
+                    } else {
+                        s.name.to_owned()
+                    },
+                    input_size: if s.kind == 1 {
+                        objects[r.0]
+                            .data
+                            .get(s.index as usize)
+                            .map_or(s.size, |d| d.bytes.len() as u64)
+                    } else {
+                        s.size
+                    },
+                    input_offset: if s.kind == 1 { s.offset } else { 0 },
+                    output: if s.kind == 1 {
+                        values
+                            .get(&r)
+                            .and_then(|&i| data_layout.groups.get(i as usize))
+                            .map_or(".bss", |g| g.name.as_str())
+                            .to_owned()
+                    } else {
+                        String::new()
+                    },
                 }
             })
             .collect();

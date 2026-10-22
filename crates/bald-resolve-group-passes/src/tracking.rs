@@ -18,7 +18,7 @@ impl Default for GroupTracking<'_> {
     }
 }
 impl<'link> GroupTracking<'link> {
-    pub fn seed<T: ExtractionInput<'link>, R: Fn(&[u8]) -> Option<&'link [u8]>>(
+    pub fn seed<T: ExtractionInput<'link>, R: Fn(&[u8]) -> Option<&'link [u8]> + Sync>(
         &mut self,
         files: &[T],
         lazy: &LazyTable,
@@ -28,13 +28,13 @@ impl<'link> GroupTracking<'link> {
     ) {
         let mut base = GroupPasses::default();
         self.0 = if lazy.is_partitioned() {
-            base.seed(files, lazy.order(), &[]);
+            base.seed(files, lazy.order(), &[], rename);
             let names = queries::collect(files, lazy, keys, rename);
             let mut dense = DensePasses::new(keys, names, base.eager, roots);
-            dense.prepare(files);
+            dense.prepare(files, rename);
             Mode::Dense(Box::new(dense))
         } else {
-            base.seed(files, lazy.order(), roots);
+            base.seed(files, lazy.order(), roots, rename);
             Mode::All(base)
         };
     }
@@ -44,19 +44,19 @@ impl<'link> GroupTracking<'link> {
             Mode::Dense(dense) => dense.allows(visit),
         }
     }
-    pub fn extracted(
+    pub fn extracted<R: Fn(&[u8]) -> Option<&'link [u8]>>(
         &mut self,
         lazy: &LazyTable,
-        member: usize,
-        visit: Visit,
+        (member, visit): (usize, Visit),
         symbols: &[LazySym<'link>],
         metadata: &[GsymMeta],
         entries: &[Option<EntryRef<'_>>],
+        rename: &R,
     ) {
         match &mut self.0 {
-            Mode::All(base) => base.extracted(lazy, visit, symbols, entries),
+            Mode::All(base) => base.extracted(lazy, visit, symbols, entries, rename),
             Mode::Dense(dense) => {
-                dense.extracted_member(lazy, member, visit, symbols, metadata, entries)
+                dense.extracted_member(lazy, (member, visit), symbols, metadata, entries, rename)
             }
         }
     }

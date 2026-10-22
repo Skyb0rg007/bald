@@ -52,6 +52,10 @@ impl RefFlags {
         self.0 & Self::SIZE != 0
     }
 
+    pub fn size_only(self) -> bool {
+        self.0 == Self::SIZE
+    }
+
     /// A table of flags built with atomic bit updates.
     pub fn from_atomic(flags: Vec<std::sync::atomic::AtomicU8>) -> Vec<Self> {
         let mut flags = std::mem::ManuallyDrop::new(flags);

@@ -26,6 +26,7 @@ pub struct MachoDylib {
     /// image defining one of these, like an `operator new` replacement, must
     /// advertise MH_WEAK_DEFINES so dyld coalesces the library's uses to it.
     pub weak_exports: Vec<Vec<u8>>,
+    pub thread_local_exports: Vec<Vec<u8>>,
     /// `reexported-libraries` from a text stub: install names whose exports
     /// this library republishes as its own. Following them is not optional:
     /// most of Foundation's Objective-C classes live in CoreFoundation.
@@ -147,7 +148,9 @@ fn parse_dylib_bytes_impl(
     let mut current_version = 0x1_0000u32;
     let mut exports: Vec<Vec<u8>> = Vec::new();
     let mut weak_exports: Vec<Vec<u8>> = Vec::new();
+    let mut thread_local_exports = Vec::new();
     let mut has_export_trie = false;
+    let mut section_kinds = Vec::new();
     let mut symtab: Option<(usize, usize, usize, usize)> = None; // symoff,nsyms,stroff,strsize
 
     for (off, lc, command) in commands {
@@ -190,6 +193,7 @@ fn parse_dylib_bytes_impl(
                         .with_context(|| format!("{name}: malformed export trie"))?;
                     exports.extend(names.all);
                     weak_exports.extend(names.weak);
+                    thread_local_exports.extend(names.tlv);
                 }
             }
             LC_DYLD_EXPORTS_TRIE => {
@@ -201,6 +205,7 @@ fn parse_dylib_bytes_impl(
                     let names = decode_export_trie(&data[start..end])?;
                     exports.extend(names.all);
                     weak_exports.extend(names.weak);
+                    thread_local_exports.extend(names.tlv);
                 }
             }
             LC_SYMTAB => {
@@ -219,6 +224,17 @@ fn parse_dylib_bytes_impl(
     // An export command is authoritative even when it exports nothing.
     // Only older dylibs without one use the external-defined symbol table.
     if let Some((symoff, nsyms, stroff, strsize)) = symtab.filter(|_| !has_export_trie) {
+        for (_, lc, command) in command_iter(data, &hdr)? {
+            if lc.cmd == bald_macho_types::LC_SEGMENT_64 {
+                let segment: bald_macho_types::SegmentCommand64 = read_at(command, 0, "segment")?;
+                array_bounds(command, 72, segment.nsects as usize, 80, "dylib sections")?;
+                for index in 0..segment.nsects as usize {
+                    let section: bald_macho_types::Section64 =
+                        read_at(command, 72 + index * 80, "section")?;
+                    section_kinds.push(section.flags & bald_macho_types::SECTION_TYPE);
+                }
+            }
+        }
         array_bounds(data, symoff, nsyms, 16, "dylib symbol table")?;
         let strtab_end = array_bounds(data, stroff, strsize, 1, "dylib string table")?;
         let strtab = &data[stroff..strtab_end];
@@ -241,11 +257,18 @@ fn parse_dylib_bytes_impl(
             if sym.is_weak_def() {
                 weak_exports.push(rest[..end].to_vec());
             }
+            if sym.is_defined_sect()
+                && section_kinds.get(sym.n_sect.saturating_sub(1) as usize)
+                    == Some(&bald_macho_types::S_THREAD_LOCAL_VARIABLES)
+            {
+                thread_local_exports.push(rest[..end].to_vec());
+            }
             exports.push(rest[..end].to_vec());
         }
     }
 
     Ok(MachoDylib {
+        thread_local_exports,
         install_name,
         own_exports: exports.len(),
         exports,
@@ -262,6 +285,7 @@ fn parse_dylib_bytes_impl(
 struct TrieNames {
     all: Vec<Vec<u8>>,
     weak: Vec<Vec<u8>>,
+    tlv: Vec<Vec<u8>>,
 }
 
 fn decode_export_trie(blob: &[u8]) -> Result<TrieNames> {
@@ -324,6 +348,9 @@ fn decode_export_trie(blob: &[u8]) -> Result<TrieNames> {
             }
             if flags & EXPORT_SYMBOL_FLAGS_WEAK_DEFINITION != 0 {
                 out.weak.push(prefix.clone());
+            }
+            if flags & 3 == 1 {
+                out.tlv.push(prefix.clone());
             }
             out.all.push(prefix.clone());
         }
@@ -452,6 +479,7 @@ fn parse_tbd_text_impl<const EXPORTS: bool>(
     let mut tbd_version = 4u32;
     let mut exports: Vec<Vec<u8>> = Vec::new();
     let mut weak_exports: Vec<Vec<u8>> = Vec::new();
+    let mut thread_local_exports = Vec::new();
     let mut reexported: Vec<String> = Vec::new();
     let mut in_exports = false; // inside an exports:/reexports: block
     // `reexported-libraries` lists LIBRARY PATHS, not symbols, so it needs
@@ -600,6 +628,9 @@ fn parse_tbd_text_impl<const EXPORTS: bool>(
             "symbols" | "thread-local-symbols" if document_live && entry_live && EXPORTS => {
                 for name in tbd_list(value) {
                     if keep(name.as_bytes()) {
+                        if key.trim() == "thread-local-symbols" {
+                            thread_local_exports.push(name.as_bytes().to_vec());
+                        }
                         exports.push(name.as_bytes().to_vec());
                     }
                 }
@@ -649,6 +680,7 @@ fn parse_tbd_text_impl<const EXPORTS: bool>(
     let install_name =
         install_name.ok_or_else(|| anyhow::anyhow!("text stub has no install-name"))?;
     Ok(MachoDylib {
+        thread_local_exports,
         reexported,
         install_name,
         own_exports: exports.len(),

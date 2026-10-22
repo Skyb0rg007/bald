@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-got-types = { path = "../bald-got-types" }
 bald-layout-records = { path = "../bald-layout-records" }
 bald-aarch64-errata-types = { path = "../bald-aarch64-errata-types" }
 bald-sframe = { path = "../bald-sframe" }

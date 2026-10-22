@@ -44,8 +44,7 @@ pub fn patch(
     let snapshot_path = bald_macho_patch_snapshot::path_beside(cache_path);
     let state_file = bald_input_cache_io::open_regular(&state_path, false)
         .map_err(|_| "no incremental state")?;
-    // SAFETY: a read-only view of a state file that is only ever replaced
-    // by renaming a new one over it, which leaves this mapping intact.
+    // SAFETY: a read-only view of a state file that is only ever replaced by renaming a new one over it, which leaves this mapping intact.
     let state_map =
         unsafe { memmap2::Mmap::map(&state_file) }.map_err(|_| "no incremental state")?;
     let state = StateView::parse(&state_map).ok_or("the incremental state is unreadable")?;
@@ -87,8 +86,7 @@ pub fn patch(
     }
     let prepared = bald_output_io::prepare_signed_patch(request.output, &file, request.transaction)
         .map_err(|error| format!("the output clone cannot be prepared: {error}"))?;
-    // Use the same candidate spelling and order as the full writer. The
-    // command may name `foo` while the selected symbol is `_foo`.
+    // Use the same candidate spelling and order as the full writer. The command may name `foo` while the selected symbol is `_foo`.
     let entry = request
         .entry
         .map(|name| {
@@ -114,8 +112,7 @@ pub fn patch(
         unlinked_defines,
         mut candidates,
     } = changed_objects(request.context, &state, &snapshot, changes)?;
-    // An edit large enough that patching would not beat a full link links
-    // in full, which also restores the reserves.
+    // An edit large enough that patching would not beat a full link links in full, which also restores the reserves.
     let changed_bytes: u64 = changed.iter().map(|object| object.data.len() as u64).sum();
     if !bald_performance_policy::macho::PRODUCTION
         .incremental_patch_pays(changed_bytes, state.object_bytes)
@@ -129,8 +126,7 @@ pub fn patch(
         ));
     }
     let mut costed_objects = changed.len();
-    // The changed objects' old atoms and the symbol table are read later:
-    // have the system fetch them meanwhile.
+    // The changed objects' old atoms and the symbol table are read later: have the system fetch them meanwhile.
     let mut ahead: Vec<(u64, u64)> = (changed.iter())
         .flat_map(|object| state.atoms(object.index))
         .filter_map(|atom| Some((image.file_offset(atom.addr)?, atom.slot.max(1))))
@@ -155,10 +151,8 @@ pub fn patch(
             .file_offset(address)
             .and_then(|at| OutputImage::read_at(&file, at, len))
     };
-    // Objects whose dropped definitions the changed ones need join them up
-    // front; another round finds any this misses.
-    // Weak names this image exports (MH_WEAK_DEFINES) may have been
-    // coalesced with by other images; its own references to weak names
+    // Objects whose dropped definitions the changed ones need join them up front; another round finds any this misses.
+    // Weak names this image exports (MH_WEAK_DEFINES) may have been coalesced with by other images; its own references to weak names
     // (MH_BINDS_TO_WEAK) go through dyld.
     let header_flags = u32::from_le_bytes(image.head[24..28].try_into().unwrap_or_default());
     let split = bald_macho_incr_place::place::Split {
@@ -287,8 +281,7 @@ pub fn patch(
                     new_imports.extend(resolved.imports);
                     flat_providers.extend(resolved.providers);
                 }
-                // What the pulled objects pull in turn, from the names each
-                // refers to, so that one more round places them all.
+                // What the pulled objects pull in turn, from the names each refers to, so that one more round places them all.
                 let mut present: rustc_hash::FxHashSet<usize> = (changed.iter())
                     .map(|object| object.index)
                     .chain(removed.iter().copied())
@@ -341,8 +334,7 @@ pub fn patch(
     } else {
         Vec::new()
     };
-    // A full link drops an import nothing uses any more; a patch does not
-    // unbind one.
+    // A full link drops an import nothing uses any more; a patch does not unbind one.
     let mut uses: rustc_hash::FxHashMap<usize, (i64, i64)> = rustc_hash::FxHashMap::default();
     for &object in mini.old.iter().chain(&mini.removed) {
         for (import, weak) in state.import_ref_strengths(object) {
@@ -389,6 +381,14 @@ pub fn patch(
     let slots = bald_macho_incr_slots::allocate(&mut mini, &state, &|name| {
         std::str::from_utf8(name).is_ok_and(|name| state.import(name).is_some())
     })?;
+    bald_macho_incr_imports::validate_types(
+        request.context,
+        &image,
+        &request.dylibs,
+        &slots,
+        &state,
+        &new_imports,
+    )?;
     let selector_delta = bald_macho_incr_next::selector_deltas(&mini, &state);
     if selector_delta.values().any(|&delta| delta < 0) {
         for selector in state.objc_slots() {
@@ -444,11 +444,9 @@ pub fn patch(
     {
         return Err("the image's link-edit data does not start a page".into());
     }
-    // The body's writes stay below the link-edit data, which is rebuilt
-    // after them.
+    // The body's writes stay below the link-edit data, which is rebuilt after them.
     let mut overlay = Overlay::new(&file, linkedit.fileoff);
-    // Freed code traps; other old atoms keep their bytes: nothing reaches
-    // them, and a literal may still serve another object's folded copy.
+    // Freed code traps; other old atoms keep their bytes: nothing reaches them, and a literal may still serve another object's folded copy.
     bald_macho_incr_tables::trap::fill(&image, &mut overlay, &state, &mini)?;
     // Lay the new atoms down, merged into runs first, so that whole pages
     // need not be read: the reserve this patch fills, from each section's old cursor, held

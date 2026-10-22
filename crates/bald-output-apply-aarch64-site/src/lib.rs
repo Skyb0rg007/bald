@@ -18,8 +18,8 @@ use bald_elf_types::{
     R_AARCH64_TLSLE_LDST128_TPREL_LO12, R_AARCH64_TLSLE_LDST128_TPREL_LO12_NC,
     R_AARCH64_TLSLE_MOVW_TPREL_G2,
 };
+use bald_got_types::GotEntry;
 use bald_input_types::{InputSymbolId, SymbolId};
-use bald_layout_types::GotEntry;
 use bald_output_apply_aarch64 as aarch64;
 use bald_output_apply_aarch64_rare as rare;
 use bald_output_apply_types::site::Site;

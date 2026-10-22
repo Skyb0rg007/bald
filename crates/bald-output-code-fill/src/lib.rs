@@ -11,6 +11,7 @@ use bald_layout_types::ImageLayout;
 #[derive(Clone, Copy)]
 pub struct CodeFillLayout<'view, 'link> {
     pub arch: Arch,
+    pub lld: bool,
     pub outsecs: &'view [OutputSection],
     pub placements: &'view [&'link mut [Placement]],
     /// The fragment maps: a script's merged block in code is no gap.
@@ -225,7 +226,7 @@ pub fn write_code_fill(
         let fill = |from: usize, to: usize| {
             if to > from {
                 let slice = unsafe { output.range(from..to) };
-                bald_elf_code_fill::code_fill(arch, slice, from as u64);
+                bald_elf_code_fill::code_fill_for(arch, layout.lld, slice, from as u64);
             }
         };
         // Veneer spans are sorted and disjoint, so their ends ascend too.

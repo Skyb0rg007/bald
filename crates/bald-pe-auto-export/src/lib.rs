@@ -1,4 +1,4 @@
-//! GNU ld's built-in filter for the symbols a MinGW DLL exports
+//! LLD's built-in filter for the symbols a MinGW DLL exports
 //! automatically: never the runtime libraries', startup objects' or import
 //! machinery's.
 
@@ -93,8 +93,7 @@ const EXCLUDED_SYMBOLS: &[&str] = &[
     "_DllMainCRTStartup@12",
 ];
 
-/// GNU ld's built-in automatic-export exclusions (pe-dll.c's autofilter
-/// lists, which lld's MinGW driver shares). i386 spells the symbols with
+/// LLD MinGW's automatic-export exclusions (also used in GNU-style links). i386 spells the symbols with
 /// its leading underscore; both spellings are excluded, as no other
 /// image has symbols named so.
 pub fn default_allows(object: &str, symbol: &[u8]) -> bool {

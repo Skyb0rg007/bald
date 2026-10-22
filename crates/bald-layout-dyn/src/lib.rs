@@ -1,3 +1,4 @@
+use bald_got_types::GotTable;
 mod sections;
 use anyhow::Result;
 #[cfg(test)]
@@ -13,7 +14,7 @@ use bald_layout_dyn_select::SelectionOptions;
 use bald_layout_merge_types::OutputSectionId;
 use bald_layout_placement::{Deletions, Placement};
 use bald_layout_script_types::{EhFrames, OutSecs};
-use bald_layout_types::{DynInfo, DynamicMetadata, GlobalSet, GotTable, IfuncSections, IpltTable};
+use bald_layout_types::{DynInfo, DynamicMetadata, GlobalSet, IfuncSections, IpltTable};
 use bald_resolve_types::Resolution;
 use inputs::DynamicInputs;
 use relocations::{
@@ -63,9 +64,7 @@ pub struct DynamicOutputOptions<'a> {
 pub struct DynShape {
     pub got: GotTable,
     pub iplt: IpltTable,
-    /// Per file: (section, relocation index) of every abs64 site in the
-    /// scanned sections — the write-phase dynamic-relocation emitters walk
-    /// this instead of re-streaming every relocation.
+    /// Per-file (section, relocation) abs64 sites, reused by emitters instead of re-streaming relocations.
     pub abs64_sites: Vec<Vec<SectionRelocationId>>,
     pub global_flags: Vec<u8>,
     pub dyn_info: Option<DynInfo>,
@@ -93,8 +92,7 @@ impl DynShape {
             word,
         )?)
     }
-    /// A copy for another address assignment. Chrome's two million abs64 sites
-    /// and `.eh_frame` fragments took 3.6 ms to clone on one thread.
+    /// Copy the shape for another address assignment.
     pub fn duplicate(&self) -> Self {
         use rayon::prelude::*;
         let (abs64_sites, frags) = rayon::join(
@@ -127,12 +125,9 @@ struct RelrPolicy {
     enabled: bool,
     size_hint: u64,
 }
-
 impl RelrPolicy {
-    /// GNU ld and lld pack relative relocations whenever asked; the
-    /// `GLIBC_ABI_DT_RELR` marker goes only on a libc the output already
-    /// requires a version of (`build_requirements` checks that), so the
-    /// provider here is just a candidate.
+    /// GNU and LLD pack relative relocations when asked. This libc is only a candidate:
+    /// `build_requirements` adds GLIBC_ABI_DT_RELR only if it already needs a version there.
     fn determine(
         dsos: &[bald_dynamic::SharedObject],
         pack_relative_relocs: bool,
@@ -151,7 +146,6 @@ impl RelrPolicy {
         }
     }
 }
-
 /// Own preemption state exactly once while preserving the distinction
 /// between a link with no dynamic metadata and one whose metadata owns it.
 #[expect(
@@ -162,7 +156,6 @@ enum DynamicMetadataState {
     Disabled(GlobalSet),
     Enabled(DynamicMetadata),
 }
-
 impl DynamicMetadataState {
     fn metadata(&self) -> Option<&DynamicMetadata> {
         match self {
@@ -170,14 +163,12 @@ impl DynamicMetadataState {
             Self::Enabled(metadata) => Some(metadata),
         }
     }
-
     fn preemptible(&self) -> &GlobalSet {
         match self {
             Self::Disabled(preemptible) => preemptible,
             Self::Enabled(metadata) => &metadata.preemptible,
         }
     }
-
     fn into_metadata(self) -> Option<DynamicMetadata> {
         match self {
             Self::Disabled(_) => None,
@@ -186,9 +177,8 @@ impl DynamicMetadataState {
     }
 }
 
-/// Whether input sections went into output section `name`, which may still
-/// be empty: inputs in a section the linker also fills are set aside until
-/// its contents are sized (`bald_layout_bin::hosted`).
+/// Whether an output has input sections, including deferred hosted contents
+/// (`bald_layout_bin::hosted`).
 fn has_inputs(outsecs: &OutSecs, placements: &[&mut [Placement]], name: &[u8]) -> bool {
     let Some(&section) = outsecs.by_name.get(name) else {
         return false;
@@ -230,7 +220,7 @@ pub fn build_dynamic_shape(
         import_flags,
         mut import_order,
         naked_dynamic_imports,
-        abs64_sites,
+        mut abs64_sites,
         notoc_plt,
         toc_base,
     } = inputs::collect(files, dsos, resolution, outsecs, placements, opts.scan, pre)?;
@@ -250,6 +240,15 @@ pub fn build_dynamic_shape(
             &import_flags,
             &import_order,
             &naked_dynamic_imports,
+        )?;
+        bald_layout_dyn_inputs::sizes::settle(
+            opts.output.arch,
+            files,
+            resolution,
+            &selection,
+            (&import_flags, &mut import_order),
+            &mut global_flags,
+            &mut abs64_sites,
         )?;
         if opts.scan.prepare.dynamic_undefined_weak == Some(false) {
             bald_layout_dyn_inputs::weak::localize(
@@ -313,9 +312,7 @@ pub fn build_dynamic_shape(
             DynamicMetadataState::Enabled(metadata)
         }
     };
-    // ppc64's PLT entries are never function addresses, so never base-relative,
-    // and ppc32's, x86-64's, AArch64's and RISC-V's are only when canonical
-    // (see the import classification).
+    // ppc64's PLT entries are never function addresses, so never base-relative, and ppc32's, x86-64's, AArch64's and RISC-V's are only when canonical (see the import classification).
     let address_plts = bald_reloc::canonical_plts(opts.output.arch, dynamic.metadata());
     let base_relative_dynamic = dynamic
         .metadata()
@@ -414,16 +411,20 @@ pub fn build_dynamic_shape(
         opts.output.arch,
         opts.output.retpoline_plt,
     );
-    // SPARC code reaches its GOT with a `sethi`/`add` of the distance from
-    // the PC, which `sethi` zero-extends: the GOT must lie above the code,
-    // with the writable data, even in a static image. So it does wherever
-    // `--section-start` places a section, as in GNU ld's layout: a
-    // read-only GOT ahead of a moved `.text` would stay at the image base,
-    // out of the code's reach.
+    // SPARC's zero-extended PC-relative GOT loads need the table above code.
+    // Moved sections and GNU replacing scripts also put static GOTs with
+    // writable orphans, preserving reach and the script's storage class.
     let writable = dyn_info.is_some()
         || opts.output.arch == bald_elf_types::Arch::Sparc64
-        || opts.output.placed_sections;
+        || opts.output.placed_sections
+        || opts.script.is_some_and(|script| script.insert().is_none());
     let got_sec = configure_got_section(outsecs, &got, resolution, writable, toc_base);
+    if dyn_info.is_none()
+        && got_sec.is_some()
+        && let Some(script) = opts.script
+    {
+        bald_layout_dyn_plt::configure_reserved_got_plt(outsecs, opts.output.arch, script);
+    }
     Ok(DynShape {
         got,
         iplt,
@@ -482,7 +483,6 @@ pub fn attach_eh_frame(
 #[cfg(test)]
 mod tests {
     use super::*;
-
     #[test]
     fn combined_dynamic_hashes_match_independent_hashes() {
         for name in [

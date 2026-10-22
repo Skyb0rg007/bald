@@ -386,3 +386,135 @@ fn an_indirect_target_without_an_undefined_nlist_is_a_stub_import() {
     );
     assert!(objdump(&["--macho", "--bind"], &image).contains("_target"));
 }
+
+#[test]
+fn dead_strip_follows_live_alias_chains_and_drops_unused_undefined_aliases() {
+    if !have_tools() {
+        return;
+    }
+    let t = Md::new();
+    for arch in ["arm64", "x86_64"] {
+        let body = t.cc_for(&format!("{arch}-apple-macos11"), "body.s",
+            ".data\n.globl _body\n_body: .quad _chain\n.comm _common,8,3\n.subsections_via_symbols\n");
+        // Keep the definitions in a different object: otherwise the assembler
+        // resolves these into ordinary N_SECT labels, rather than N_INDR aliases.
+        let object = t.cc_for(&format!("{arch}-apple-macos11"), "aliases.s",
+            ".globl _main\n_main = _body\n.globl _unused\n_unused = _body\n.globl _chain\n_chain = _alias\n.globl _alias\n_alias = _common\n.globl _dead\n_dead = _missing\n");
+        let image = linked(
+            &t,
+            arch,
+            arch,
+            &[&body, &object],
+            &[
+                "-dylib",
+                "-dead_strip",
+                "-exported_symbol",
+                "_main",
+                "-no_fixup_chains",
+            ],
+        );
+        assert_eq!(pointer(&image, "_main", 0), sym_addr(&image, "_common"));
+        let symbols = objdump(&["--syms"], &image);
+        assert!(
+            !symbols
+                .lines()
+                .any(|line| line.ends_with(" _unused") || line.ends_with(" _dead"))
+        );
+        let (_, failure) = link(
+            &t,
+            "required",
+            arch,
+            &[&body, &object],
+            &[
+                "-dylib",
+                "-dead_strip",
+                "-exported_symbol",
+                "_main",
+                "-u",
+                "_dead",
+            ],
+        );
+        assert!(!failure.status.success());
+        assert!(String::from_utf8_lossy(&failure.stderr).contains("_missing"));
+        let (_, duplicate) = link(
+            &t,
+            "duplicate",
+            arch,
+            &[&body, &object],
+            &[
+                "-dylib",
+                "-dead_strip",
+                "-exported_symbol",
+                "_main",
+                "-alias",
+                "_body",
+                "_unreferenced",
+                "-alias",
+                "_body",
+                "_unreferenced",
+            ],
+        );
+        assert!(!duplicate.status.success());
+        assert!(
+            String::from_utf8_lossy(&duplicate.stderr).contains("duplicate symbol: _unreferenced")
+        );
+    }
+}
+
+#[test]
+fn stripped_data_atoms_keep_their_alignment_modulus_across_edits() {
+    if !have_tools() {
+        return;
+    }
+    let t = Md::new();
+    for arch in ["arm64", "x86_64"] {
+        for byte in [4, 9] {
+            let object = t.cc_for(&format!("{arch}-apple-macos11"), "modulus.s",
+                &format!(".data\n_a: .space 3\n.globl _b\n_b: .byte {byte}\n.p2align 4\n_c: .quad 0\n.subsections_via_symbols\n"));
+            let image = linked(
+                &t,
+                arch,
+                arch,
+                &[&object],
+                &[
+                    "-dylib",
+                    "-dead_strip",
+                    "-exported_symbol",
+                    "_b",
+                    "--incremental",
+                ],
+            );
+            let address = sym_addr(&image, "_b");
+            assert_eq!(address % 16, 3);
+            let bytes = std::fs::read(&image).unwrap();
+            assert_eq!(read_at_vmaddr(&bytes, address, 1).unwrap(), [byte]);
+        }
+    }
+}
+
+#[test]
+fn default_string_folding_preserves_the_strongest_alignment() {
+    if !have_tools() {
+        return;
+    }
+    let t = Md::new();
+    for arch in ["arm64", "x86_64"] {
+        let target = format!("{arch}-apple-macos11");
+        let low = t.cc_for(&target, "low.s", ".cstring\n.asciz \"pad\"\nLdup: .asciz \"same\"\n.data\n.globl _pa\n_pa: .quad Ldup\n.subsections_via_symbols\n");
+        let high = t.cc_for(&target, "high.s", ".cstring\n.p2align 4\nLdup: .asciz \"same\"\n.data\n.globl _pb\n_pb: .quad Ldup\n.subsections_via_symbols\n");
+        let image = linked(
+            &t,
+            arch,
+            arch,
+            &[&low, &high],
+            &["-dylib", "-no_fixup_chains"],
+        );
+        let address = pointer(&image, "_pa", 0);
+        assert_eq!(pointer(&image, "_pb", 0), address);
+        assert_eq!(address % 16, 0);
+        assert_eq!(
+            read_at_vmaddr(&std::fs::read(&image).unwrap(), address, 5).unwrap(),
+            b"same\0"
+        );
+    }
+}

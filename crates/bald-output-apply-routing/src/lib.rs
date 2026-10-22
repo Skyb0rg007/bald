@@ -3,14 +3,15 @@
 //! was relaxed, and whether a reference into a discarded section is allowed. Both run only on uncommon paths, so they live apart from the
 //! loop they would otherwise crowd.
 
+use bald_got_types::GotEntry;
 pub mod discarded;
+pub mod ppc64;
 pub mod tls;
 pub mod unapplied;
 
 use bald_elf_types::Arch;
 use bald_input_types::{GlobalId, InputSectionId, ObjectFile};
 use bald_layout_placement::DROPPED;
-use bald_layout_types::GotEntry;
 use bald_output_apply_types::{Job, RelocationLayout};
 use bald_reloc_records::Relocations;
 use bald_resolve_types::Resolution;
@@ -243,4 +244,49 @@ pub fn kept_twin(
     let placement = layout.placements[twin.file().index()][twin.section().index()];
     let output = &layout.outsecs[placement.out_sec.output_section()?.index()];
     Some(output.addr + placement.offset + obj.symbols[sym_idx].st_value)
+}
+
+/// The loader-filled address slot of a locally bound IFUNC in a PIC x86
+/// image. Callers try the ordinary GOT-offset cache before this rare path.
+#[cold]
+pub fn ifunc_address_slot(
+    obj: &ObjectFile<'_>,
+    resolution: &Resolution<'_>,
+    layout: &RelocationLayout<'_, '_>,
+    target: bald_input_types::InputSymbolId,
+) -> anyhow::Result<Option<u64>> {
+    let Some(ifunc) = bald_reloc::irelative_site(obj, resolution, layout.global_flags, target)
+    else {
+        return Ok(None);
+    };
+    let slot = layout.iplt.slots.get(&ifunc).ok_or_else(|| {
+        anyhow::anyhow!("internal error: an IFUNC reference without an .iplt slot")
+    })?;
+    Ok(Some(layout.igot_addr.wrapping_add(
+        slot.index() as u64 * layout.arch.word_size(),
+    )))
+}
+
+/// The ordinary GOT offset, or an IFUNC resolver-result slot in a PIC image.
+#[inline]
+pub fn got_addr_offset(
+    obj: &ObjectFile,
+    resolution: &Resolution,
+    layout: &RelocationLayout<'_, '_>,
+    target: bald_input_types::InputSymbolId,
+) -> anyhow::Result<u64> {
+    let sym_idx = target.sym.index();
+    if sym_idx >= obj.first_global {
+        let global = resolution.file_globals[target.file.index()][sym_idx - obj.first_global];
+        if let Some(offset) = layout.got_addr_off_global[global.index()] {
+            return Ok(offset.get() as u64);
+        }
+    }
+    if layout.pie
+        && let Some(slot) = ifunc_address_slot(obj, resolution, layout, target)?
+    {
+        return Ok(slot.wrapping_sub(layout.got_addr));
+    }
+    let got_target = bald_reloc::got_target(obj, resolution, target)?;
+    layout.got.offset_of(GotEntry::Addr(got_target))
 }

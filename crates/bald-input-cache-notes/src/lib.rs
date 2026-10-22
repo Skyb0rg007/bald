@@ -10,6 +10,27 @@ const NOTES_HEADER_LEN: usize = 16;
 const NOTE_RECORD_HEADER_LEN: usize = 32;
 const PATH_RECORD_HEADER_LEN: usize = 8;
 
+/// Reporting links retain their open order; ordinary cache notes sort by path.
+pub fn sort_notes<T>(
+    notes: &mut [T],
+    dependencies: &[std::path::PathBuf],
+    path: impl Fn(&T) -> &str,
+) {
+    if dependencies.is_empty() {
+        notes.sort_unstable_by(|a, b| path(a).cmp(path(b)));
+    } else {
+        let order: std::collections::HashMap<_, _> = dependencies
+            .iter()
+            .enumerate()
+            .map(|(i, path)| (path.as_path(), i))
+            .collect();
+        notes.sort_unstable_by(|a, b| {
+            let rank = |note| order.get(std::path::Path::new(path(note))).copied();
+            rank(a).cmp(&rank(b)).then_with(|| path(a).cmp(path(b)))
+        });
+    }
+}
+
 fn align8(value: usize) -> Option<usize> {
     value.checked_add(7).map(|value| value & !7)
 }

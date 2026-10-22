@@ -90,7 +90,6 @@ impl InputSpec {
                         .is_none_or(|scope| scope.section_matches(index, file))
             })
     }
-
     #[inline]
     pub fn matches_file<'f>(&self, file: impl Into<Source<'f>>) -> bool {
         if self.file.is_any() && self.exclude.is_empty() {
@@ -862,6 +861,10 @@ impl Sections {
 
     fn refs<'a>(&'a self, f: impl Fn(&'a Expr, &mut Vec<&'a str>) + Copy) -> Vec<&'a str> {
         let mut out = Vec::new();
+        for region in &self.regions {
+            f(&region.origin, &mut out);
+            f(&region.length, &mut out);
+        }
         for cmd in &self.commands {
             match cmd {
                 Command::Assign(a) => f(&a.expr, &mut out),

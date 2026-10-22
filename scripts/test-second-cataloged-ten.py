@@ -80,6 +80,69 @@ class CatalogedTen(unittest.TestCase):
                     self.assertNotIn('panicked', result.stderr)
                     self.assertIn('.zzz', result.stderr)
 
+    def test_A7_3_self_insert_prefixes_are_not_default_anchors(self):
+        for name in ['.text.extra', '.note.custom', '.rela.custom', '.gnu.version_custom',
+                     '.debug_extra', '.toc', '.sdata']:
+            # A same-named orphan input does not provide another output description.
+            obj = self.obj('anchor', f'.section {name},"a",@progbits\n.byte 1\n')
+            for direction in ['BEFORE', 'AFTER']:
+                (self.root / 'script').write_text(
+                    f'SECTIONS {{ {name} : {{ *({name}) }} }} INSERT {direction} {name};')
+                for pair in self.elf_linkers():
+                    for linker in pair:
+                        result = self.run_tool([linker, '-o', 'out', 'entry.o', obj,
+                                                '-T', 'script'], success=False)
+                        self.assertNotEqual(result.returncode, 0, (name, direction, linker))
+                        self.assertIn(name, result.stderr)
+                        self.assertNotIn('panicked', result.stderr)
+
+    def test_A7_3_empty_self_insert_is_diagnosed(self):
+        for direction in ['BEFORE', 'AFTER']:
+            (self.root / 'script').write_text(
+                f'SECTIONS {{ .missing : {{ }} }} INSERT {direction} .missing;')
+            for pair in self.elf_linkers():
+                for linker in pair:
+                    result = self.run_tool([linker, '-o', 'out', 'entry.o',
+                                            '-T', 'script'], success=False)
+                    self.assertNotEqual(result.returncode, 0, (direction, linker))
+                    self.assertIn('.missing', result.stderr)
+                    self.assertNotIn('panicked', result.stderr)
+
+    def test_A7_3_default_self_insert_anchors_are_kept(self):
+        # Both personalities retain Bald's documented GNU script layout model.
+        for name in ['.text', '.data', '.rodata', '.comment', '.debug_info', '.init_array']:
+            for direction in ['BEFORE', 'AFTER']:
+                (self.root / 'script').write_text(
+                    f'SECTIONS {{ .first : {{ BYTE(1) }} {name} : {{ *({name}) BYTE(2) }} '
+                    f'.last : {{ BYTE(3) }} }} INSERT {direction} {name};')
+                expected = None
+                for linker in [GNU, self.root / 'bald', self.root / 'ld.lld']:
+                    self.run_tool([linker, '-o', 'out', 'entry.o', '-T', 'script'])
+                    headers = self.read('-SW')
+                    names = [line.split(']')[1].split()[0] for line in headers.splitlines()
+                             if ']' in line and line.split(']')[1].split()
+                             and line.split(']')[1].split()[0] in ['.first', name, '.last']]
+                    if expected is None:
+                        expected = names
+                    self.assertEqual(names, expected, (name, direction, linker))
+
+    def test_A7_3_custom_anchor_from_another_insert_group(self):
+        for direction in ['BEFORE', 'AFTER']:
+            (self.root / 'script').write_text(
+                'SECTIONS { .anchor : { BYTE(1) } } INSERT AFTER .text; '
+                f'SECTIONS {{ .moved : {{ BYTE(2) }} }} INSERT {direction} .anchor;')
+            expected = None
+            for pair in self.elf_linkers():
+                for linker in pair:
+                    self.run_tool([linker, '-o', 'out', 'entry.o', '-T', 'script'])
+                    headers = self.read('-SW')
+                    names = [line.split(']')[1].split()[0] for line in headers.splitlines()
+                             if ']' in line and line.split(']')[1].split()
+                             and line.split(']')[1].split()[0] in ['.text', '.anchor', '.moved']]
+                    if expected is None:
+                        expected = names
+                    self.assertEqual(names, expected, (direction, linker))
+
     def test_A6_4_ppc64_toc_stays_next_to_got(self):
         obj = self.obj('toc', '.text\n.globl _start\n.type _start,@function\n_start: blr\n'
                        '.data\n.quad .TOC.\n.section .toc,"aw",@progbits\n.quad _start\n',

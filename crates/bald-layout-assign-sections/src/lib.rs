@@ -74,8 +74,7 @@ fn order_sections(
     for osec in &mut *outsecs {
         osec.rank = user_placement::large_data_rank(control, &osec.name)
             .unwrap_or_else(|| section_rank(&osec.name, osec.flags, osec.sh_type));
-        // An orphan placed by hand is laid out apart from the rest, which
-        // goes on as if it were not there: last, so it splits no segment.
+        // Hand-placed orphans come last so they split no ordinary segment.
         if script.is_none()
             && osec.flags & SHF_ALLOC != 0
             && bald_layout_builtin_segments::orphan_placement(&osec.name, section_start)
@@ -106,7 +105,7 @@ fn order_sections(
                 (sec.rank, builtin_tie_rank(&sec.name, sec.flags))
             });
             if let Some(sc) = script {
-                insert_order(sc, outsecs, &mut order)?;
+                insert_order(sc, opts.arch, outsecs, &mut order)?;
             }
             if !control.section_order.is_empty() {
                 user_placement::order::sort(&control.section_order, outsecs, &mut order)?;
@@ -233,8 +232,7 @@ fn assign_addresses(
     } = inputs;
     let big_endian = arch.big_endian();
     let (inputs_base, mut base) = (base, base);
-    // A raw image loads no headers: its first section starts at the base,
-    // the file (only a staging copy) a page in to keep offsets congruent.
+    // Raw staging offsets are page-congruent; loaded sections start at base.
     let (mut vaddr, mut off) = if headerless {
         (base, align_up(headers_size, page))
     } else {
@@ -299,6 +297,7 @@ fn assign_addresses(
                         base,
                         page,
                         separate_code: false,
+                        headerless,
                         load_headers: false,
                         always_made: &[],
                     },
@@ -459,20 +458,21 @@ pub fn prepare<'link>(
     opts: SectionOptions<'_>,
     (deletions, folded): (&Deletions, &bald_folded_sections::FoldedSections),
 ) -> Result<Prepared<'link>> {
-    let SectionOptions {
-        arch,
-        pie,
-        relro,
-        shared,
-        page_size,
-        ..
-    } = opts;
+    let arch = opts.arch;
+    let (pie, relro, shared, page_size) = (opts.pie, opts.relro, opts.shared, opts.page_size);
+    if opts.lld
+        && arch.is_ppc64()
+        && opts.script.is_some_and(|s| {
+            s.symbols()
+                .iter()
+                .any(|(name, provide, _)| !provide && *name == ".TOC.")
+        })
+    {
+        anyhow::bail!(".TOC. cannot be redefined by a linker script in ld.lld mode");
+    }
     let pic = pie || shared;
-    // Default load address for a fixed-position (non-PIC) image, unless
-    // -Ttext-segment overrides it. GNU ld uses a per-target default: RISC-V
-    // links non-PIE executables at 0x10000, i386 at 0x08048000 and LoongArch
-    // at 0x120000000, not the 0x400000 x86-64 and aarch64 use.
     let default_base = match opts.arch {
+        Arch::X86 if opts.lld => BASE_ADDR,
         Arch::Riscv64 | Arch::Riscv64Be | Arch::Riscv32 | Arch::Riscv32Be => 0x1_0000,
         Arch::X86
         | Arch::Arm
@@ -488,8 +488,7 @@ pub fn prepare<'link>(
         | Arch::Ppc32 => opts.arch.default_image_base(),
         _ => BASE_ADDR,
     };
-    // A PIE or shared library is linked at 0 unless -Ttext-segment says
-    // otherwise, which ld honours for those too: the loader still moves it.
+    // PIC starts at 0 unless -Ttext-segment overrides it.
     let base: u64 = opts
         .image_base
         .unwrap_or(if pic { 0 } else { default_base });
@@ -578,15 +577,16 @@ pub fn prepare<'link>(
     {
         let made = bald_layout_bin_script::linker_made(&outsecs);
         bald_layout_script_input_order::order(&mut script_plans, files, &made, &mut outsecs)?;
-        if opts.script.is_some()
-            && (metadata.build_id.is_some()
-                || metadata.package.is_some()
-                || metadata.memtag.is_some()
-                || metadata.gnu_property.is_some()
-                || metadata.riscv_attributes.is_some())
-        {
-            script::prepare_note_types(opts.script, &script_plans, &mut outsecs, &made);
-        }
+    }
+    if opts.script.is_some()
+        && (metadata.build_id.is_some()
+            || metadata.package.is_some()
+            || metadata.memtag.is_some()
+            || metadata.gnu_property.is_some()
+            || metadata.riscv_attributes.is_some())
+    {
+        let made = bald_layout_bin_script::linker_made(&outsecs);
+        script::prepare_note_types(opts.script, &script_plans, &mut outsecs, &made);
     }
     let input_types = if opts.script.is_some()
         && !opts.lld
@@ -616,7 +616,6 @@ pub fn prepare<'link>(
             Some(sc) => sc.marks_relro_end(),
             None => dyn_info.is_some() || !opts.headerless,
         };
-    // Additional headers describe loading, attributes, stack, TLS and unwinding.
     let note_groups = note_groups(&outsecs, &order);
     // The built-in layout has a RELRO region only if a section belongs in
     // it: `-z rodynamic` leaves `.dynamic` read-only, and without `-z now`
@@ -640,7 +639,7 @@ pub fn prepare<'link>(
         + eh_hdr_sec.is_some() as u64
         + note_groups.len() as u64
         // ld writes PT_GNU_PROPERTY only for a section of that name.
-        + metadata.gnu_property.as_ref().is_some_and(|m| order.contains(&m.section) && outsecs[m.section.index()].flags & SHF_ALLOC != 0) as u64
+        + metadata.gnu_property.as_ref().is_some_and(|_| order.iter().any(|id| outsecs[id.index()].name.as_ref() == b".note.gnu.property" && outsecs[id.index()].flags & SHF_ALLOC != 0)) as u64
         + metadata.sframe.is_some() as u64
         + relro_phdr as u64
         + (arch.is_arm() && bald_arm_exidx::segment(&outsecs).is_some()) as u64
@@ -704,6 +703,7 @@ pub fn prepare<'link>(
                     separate_code: opts
                         .control
                         .script_separate_code(matches!(arch, Arch::X86_64 | Arch::X86)),
+                    headerless: opts.headerless,
                     load_headers: sc.reads_headers_size() || interp_phdr.is_some(),
                     relro_phdr,
                 },
@@ -890,9 +890,10 @@ pub fn prepare<'link>(
         })
         .unwrap_or((0, 0));
     let (tls, tp_addr) = tls_layout(&outsecs, arch, page);
+    let tls = tls.filter(|_| has_tls);
     // Dropping empty sections shifts the note runs' positions.
     let note_runs: Vec<_> = (note_groups.iter())
-        .map(|&(first, last)| (order[first], order[last]))
+        .map(|&(first, last, align)| (order[first], order[last], align))
         .collect();
     bald_layout_segments::drop_empty_sections(
         &outsecs,
@@ -909,7 +910,7 @@ pub fn prepare<'link>(
     );
     let position = |id| order.iter().position(|&o| o == id);
     let note_groups: Vec<_> = (note_runs.into_iter())
-        .filter_map(|(first, last)| Some((position(first)?, position(last)?)))
+        .filter_map(|(first, last, align)| Some((position(first)?, position(last)?, align)))
         .collect();
     Ok(Prepared {
         layout: PreparedLayout {

@@ -41,7 +41,7 @@ pub fn unit_rank(unit: &RawInput<'_>) -> u32 {
         RawInput::Object(object) => object.origin.rank(),
         RawInput::Lto(unit) => unit.rank,
         RawInput::Member(unit) => unit.rank,
-        RawInput::Dso(_) => 0,
+        RawInput::Dso(dso) => dso.rank,
     }
 }
 
@@ -105,7 +105,10 @@ pub fn shifted<'link>(
                 ..*unit
             })
         }),
-        unit => unit,
+        RawInput::Dso(mut dso) => {
+            dso.rank = rank;
+            RawInput::Dso(dso)
+        }
     }))
 }
 

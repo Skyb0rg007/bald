@@ -31,7 +31,7 @@ pub(super) fn bin<'link, const COMMON: bool>(
     let execstack = opts.notes.execstack();
     let relocatable = opts.mode.relocatable();
     let script = opts.script;
-    let naming = OrphanNaming::of(opts.keep_text_section_prefix, script);
+    let naming = OrphanNaming::of(opts.keep_text_section_prefix, script, opts.mode.lld());
     let mut outsecs = OutSecs::default();
     let bindings = bald_layout_script_types::ScriptBindings::new(opts.script);
     let mut merge_inputs = Vec::new();
@@ -258,7 +258,7 @@ pub(super) fn bin<'link, const COMMON: bool>(
                     Some(command) => {
                         outsecs.get_script_sec(name, shdr.sh_flags, shdr.sh_type, command)
                     }
-                    None => outsecs.get_sec(name, shdr.sh_flags, shdr.sh_type),
+                    None => outsecs.get_sec_for(name, shdr.sh_flags, shdr.sh_type, opts.mode.lld()),
                 }
             };
             let osec = &mut outsecs.secs[idx.index()];

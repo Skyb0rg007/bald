@@ -41,6 +41,9 @@ pub fn handle(
         Ok(())
     };
     match key.to_ascii_lowercase().as_str() {
+        "lib" if program_is_lld_link => {
+            bail!("lld-link /lib librarian mode is not supported; use llvm-lib");
+        }
         "out" => state.common.output = required()?.into(),
         "entry" => {
             state.common.entry = required()?.into();

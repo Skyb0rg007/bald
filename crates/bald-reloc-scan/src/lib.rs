@@ -5,10 +5,11 @@ use bald_elf_types::{
     Arch, R_X86_64_CODE_4_GOTPCRELX, R_X86_64_CODE_4_GOTTPOFF, R_X86_64_GOTPCREL,
     R_X86_64_GOTPCRELX, R_X86_64_REX_GOTPCRELX, STT_FUNC, STT_GNU_IFUNC,
 };
+use bald_got_types::{GotEntry, GotTarget};
 use bald_input_types::{
     FileId, FileRef, GlobalId, InputSymbolId, ObjectFile, SectionRelocationId, SymbolId,
 };
-use bald_layout_types::{GotEntry, GotTarget, ImportKind};
+use bald_layout_types::ImportKind;
 use bald_resolve_types::{Definition, Resolution};
 use rustc_hash::FxHashSet;
 
@@ -226,6 +227,7 @@ pub struct ScanCommonInputs<'a> {
     pub has_interposable: bool,
     /// ld.lld's dialect.
     pub lld: bool,
+    pub no_copy_reloc: bool,
 }
 
 /// Policy used only by the x86-64 relocation scanner.
@@ -266,10 +268,24 @@ pub enum GotUse {
 /// address: a defined target the loader cannot preempt, whose value moves
 /// with a position-independent image. `global` holds a global target's
 /// flags; a local target is `local`. The scan and apply passes both ask.
-pub fn gotpcrel_relaxable(global: Option<u8>, local: &bald_elf_abi::Sym, pic: bool) -> bool {
+pub fn gotpcrel_relaxable(
+    global: Option<u8>,
+    local: &bald_elf_abi::Sym,
+    pic: bool,
+    ifuncs: bool,
+) -> bool {
     match global {
-        Some(flags) => flags & GF_RELAXABLE != 0 && (!pic || flags & GF_BASE_REL != 0),
-        None => !local.is_undef() && !(pic && local.is_abs()),
+        Some(flags) => {
+            flags & GF_RELAXABLE != 0
+                && (!pic || flags & GF_BASE_REL != 0)
+                && !(pic && ifuncs && flags & GF_IFUNC != 0)
+        }
+        None => {
+            !local.is_undef()
+                && !(pic
+                    && (local.is_abs()
+                        || (ifuncs && local.sym_type() == bald_elf_types::STT_GNU_IFUNC)))
+        }
     }
 }
 
@@ -600,6 +616,8 @@ pub const GF_DYNAMIC: u8 = 1 << 3;
 pub const GF_IFUNC: u8 = 1 << 4;
 /// Resolution found no definition for this weak symbol.
 pub const GF_UNDEFINED_WEAK: u8 = 1 << 5;
+/// x86 SIZE reference whose as-needed provider was dropped: no loader record.
+pub const GF_STATIC_SIZE: u8 = 1 << 6;
 
 /// Whether a global's flags say an object's SHN_ABS symbol defines it and
 /// binds it locally: its value does not move with the image, so nothing

@@ -5,6 +5,14 @@
 use anyhow::{Context, Result, ensure};
 use bald_codeview_types::{u16_at, u32_at};
 
+/// A patch's section headers and their resolved output-model names. PE long
+/// names are string-table offsets, which cannot be resolved from headers alone.
+#[derive(Clone, Copy)]
+pub struct Sections<'a> {
+    pub headers: &'a [u8],
+    pub names: &'a [(u16, &'a [u8])],
+}
+
 /// Replace the DBI's section map with one for `headers`, the image's
 /// 40-byte section headers. Returns the section-header stream, if the PDB
 /// has one.
@@ -35,8 +43,9 @@ pub fn replace_section_map(dbi: &mut Vec<u8>, headers: &[u8]) -> Result<Option<u
 pub fn refresh_linker_sections(
     stream: &[u8],
     symbols_size: usize,
-    headers: &[u8],
+    sections: Sections<'_>,
 ) -> Result<(Vec<u8>, u32)> {
+    let headers = sections.headers;
     let symbols = stream
         .get(4..symbols_size)
         .context("truncated linker module")?;
@@ -65,7 +74,7 @@ pub fn refresh_linker_sections(
             out[start + to..start + to + 4].copy_from_slice(&header[from..from + 4]);
         }
     }
-    for record in added_sections(headers, seen)? {
+    for record in added_sections(sections, seen)? {
         out.extend_from_slice(&record);
     }
     let size = u32::try_from(out.len())?;
@@ -74,7 +83,8 @@ pub fn refresh_linker_sections(
 }
 
 /// Standard linker symbols for newly appended output sections.
-pub fn added_sections(headers: &[u8], seen: usize) -> Result<Vec<Vec<u8>>> {
+pub fn added_sections(sections: Sections<'_>, seen: usize) -> Result<Vec<Vec<u8>>> {
+    let headers = sections.headers;
     ensure!(
         headers.len().is_multiple_of(40),
         "partial PE section header"
@@ -87,10 +97,21 @@ pub fn added_sections(headers: &[u8], seen: usize) -> Result<Vec<Vec<u8>>> {
         .skip(seen)
         .map(|(index, header)| {
             let mut record = Vec::new();
-            let name = &header[..header[..8].iter().position(|&byte| byte == 0).unwrap_or(8)];
+            let number = u16::try_from(index + 1)?;
+            let raw = &header[..header[..8].iter().position(|&byte| byte == 0).unwrap_or(8)];
+            let name = if raw.starts_with(b"/") {
+                sections
+                    .names
+                    .iter()
+                    .find(|(section, _)| *section == number)
+                    .map(|(_, name)| *name)
+                    .context("missing resolved PE section name")?
+            } else {
+                raw
+            };
             bald_pdb_linker::section_record(
                 &mut record,
-                u16::try_from(index + 1)?,
+                number,
                 u32_at(header, 12)?,
                 u32_at(header, 8)?,
                 u32_at(header, 36)?,
@@ -103,6 +124,51 @@ pub fn added_sections(headers: &[u8], seen: usize) -> Result<Vec<Vec<u8>>> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn appended_long_section_names_use_the_resolved_output_name() {
+        let mut header = [0; 40];
+        header[..2].copy_from_slice(b"/4");
+        let names = [(1, b".debug_long_output_name".as_slice())];
+        let sections = super::Sections {
+            headers: &header,
+            names: &names,
+        };
+        let records = super::added_sections(sections, 0).unwrap();
+        assert_eq!(&records[0][20..20 + names[0].1.len()], names[0].1);
+        assert_eq!(records[0][20 + names[0].1.len()], 0);
+        // Compare the appended record with the cold writer resolving /4
+        // through a real COFF string table in an image.
+        let mut image = vec![0u8; 0x80];
+        image[0x3c..0x40].copy_from_slice(&0x40u32.to_le_bytes());
+        image[0x46..0x48].copy_from_slice(&1u16.to_le_bytes());
+        image[0x4c..0x50].copy_from_slice(&0x80u32.to_le_bytes());
+        image[0x58..0x80].copy_from_slice(&header);
+        image.extend_from_slice(&((names[0].1.len() + 5) as u32).to_le_bytes());
+        image.extend_from_slice(names[0].1);
+        image.push(0);
+        let env = bald_pdb_linker::Environment {
+            cwd: "",
+            exe: "",
+            pdb: "",
+            command: "",
+        };
+        let cold = bald_pdb_linker::symbols(0x8664, &env, &image, &[]).unwrap();
+        assert!(cold.ends_with(&records[0]));
+        assert!(
+            super::added_sections(
+                super::Sections {
+                    headers: &header,
+                    names: &[]
+                },
+                0
+            )
+            .is_err()
+        );
+        let (stream, size) = super::refresh_linker_sections(&[4, 0, 0, 0], 4, sections).unwrap();
+        assert_eq!(&stream[4..], records[0]);
+        assert_eq!(size as usize, stream.len());
+    }
+
     #[test]
     fn linker_sections_follow_the_headers() {
         let section = |number: u16, rva: u32| {
@@ -127,7 +193,15 @@ mod tests {
         header[8..12].copy_from_slice(&0x20u32.to_le_bytes());
         header[12..16].copy_from_slice(&0x1000u32.to_le_bytes());
         header[36..40].copy_from_slice(&0x6000_0020u32.to_le_bytes());
-        let (out, size) = super::refresh_linker_sections(&stream, symbols, &header).unwrap();
+        let (out, size) = super::refresh_linker_sections(
+            &stream,
+            symbols,
+            super::Sections {
+                headers: &header,
+                names: &[],
+            },
+        )
+        .unwrap();
         assert_eq!(size as usize, 4 + 24);
         assert_eq!(
             &out[12..24],
@@ -139,8 +213,15 @@ mod tests {
                 .collect::<Vec<_>>()[..]
         );
         assert_eq!(out.len(), size as usize + 4);
-        let (grown, size) =
-            super::refresh_linker_sections(&stream, symbols, &[header; 3].concat()).unwrap();
+        let (grown, size) = super::refresh_linker_sections(
+            &stream,
+            symbols,
+            super::Sections {
+                headers: &[header; 3].concat(),
+                names: &[],
+            },
+        )
+        .unwrap();
         assert_eq!(size as usize, 4 + 3 * 24);
         assert_eq!(u16::from_le_bytes(grown[56..58].try_into().unwrap()), 3);
     }

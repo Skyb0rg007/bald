@@ -32,6 +32,7 @@ pub struct LinkRequest<'view, 'arg> {
     pub shared: bool,
     pub soname: Option<&'view str>,
     pub relocatable: bool,
+    pub force_common: bool,
     pub rpaths: &'view [String],
     pub init: Option<&'view str>,
     pub map_file: Option<&'view Path>,
@@ -140,6 +141,7 @@ fn link_inner(
         shared,
         soname,
         relocatable,
+        force_common,
         rpaths,
         init,
         map_file,
@@ -282,7 +284,10 @@ fn link_inner(
                     )
                     .chain(macho_args.aliases.iter().map(|(real, _)| real.as_str()))
                     .collect();
-                let patched = if incremental && map_file.is_none() {
+                let patched = if incremental
+                    && map_file.is_none()
+                    && macho_args.commons == bald_args_macho::Commons::IgnoreDylibs
+                {
                     bald_macho_incr::patch::patch(
                         &bald_macho_incr::patch::PatchRequest {
                             context: input_context,
@@ -454,7 +459,7 @@ fn link_inner(
     }
 
     bald_macho_coalesce::merge_objc_image_info(&mut objects).map_err(anyhow::Error::msg)?;
-    // A partial link does not bind against dylibs and has a separate writer.
+    // Partial links use their own writer.
     if relocatable {
         if explicit_dylibs > 0 {
             diagnostics.warn(format_args!(
@@ -474,6 +479,7 @@ fn link_inner(
             macho_args.demangle,
             discard_locals,
             macho_args.keep_private_externs,
+            force_common,
             reuse.as_deref(),
         )?;
         write_file(output, &image, output_transaction, OutputMode::Regular)?;
@@ -520,12 +526,23 @@ fn link_inner(
             .chain(macho_args.reexported_symbols.iter().flatten())
             .chain(macho_args.aliases.iter().map(|(real, _)| real))
             .map(String::as_bytes)
+            .chain(bald_macho_driver_ld64::common_roots(
+                macho_args.commons,
+                &objects,
+            ))
             .filter(|name| !name.iter().any(|byte| b"*?[".contains(byte)))
             .collect::<Vec<_>>(),
     })?;
 
     paths.extend(parsed_dylibs.dependency_paths);
     let (dylibs, implicit_parents) = (parsed_dylibs.dylibs, parsed_dylibs.implicit_parents);
+    bald_macho_driver_ld64::commons(
+        macho_args.commons,
+        &mut objects,
+        dylibs
+            .iter()
+            .flat_map(|d| d.exports.iter().map(Vec::as_slice)),
+    )?;
     // -pagezero_size rounds up to a page, as Apple ld rounds it, warning.
     let page = Arch::from_cputype(target_cputype).map_or(0x4000, Arch::page);
     let pagezero_size = (macho_args.pagezero_size.map(|size| {
@@ -569,25 +586,7 @@ fn link_inner(
         }
     }
 
-    // Read synthetic section contents before the backend starts writing.
-    let sectcreate: Vec<(String, String, Vec<u8>)> = macho_args
-        .sectcreate
-        .iter()
-        .map(|(segment, section, path)| -> Result<_> {
-            let data = std::fs::read(path).map_err(|error| {
-                anyhow::anyhow!("cannot read -sectcreate {}: {error}", path.display())
-            })?;
-            Ok((segment.clone(), section.clone(), data))
-        })
-        .collect::<Result<Vec<_>>>()?
-        .into_iter()
-        // -add_empty_section: a section with nothing in it, which the
-        // same path creates as it does any other.
-        .chain(
-            (macho_args.empty_sections.iter())
-                .map(|(segment, section)| (segment.clone(), section.clone(), Vec::new())),
-        )
-        .collect();
+    let sectcreate = macho_args.created_sections();
 
     // ld64 reads `-oso_prefix .` as the working directory and its slash.
     let oso_prefix = match macho_args.oso_prefix.as_deref() {

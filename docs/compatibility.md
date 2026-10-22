@@ -333,7 +333,10 @@ their own sections below.
   `-Bsymbolic`); preemptible targets are refused, as by LLD, rather than
   binding them directly as GNU ld sometimes does.
 - GOT32 (a slot's offset from `_GLOBAL_OFFSET_TABLE_`, signed 32-bit) and
-  SIZE32/SIZE64 (the symbol's `st_size`). A size the loader binds — a shared
+  SIZE32/SIZE64 (the symbol's `st_size`). A SIZE-only weak reference does not
+  retain an `--as-needed` library; with that provider dropped it has no
+  dynamic SIZE record, and reads zero in GNU mode or the original size in
+  ld.lld mode. A size the loader binds — a shared
   library's symbol, or a library's preemptible export — becomes a dynamic
   SIZE32/SIZE64 record with 0 in place, as in lld and GNU ld; against an
   executable's copy of a library symbol the record stays (lld), where GNU
@@ -360,9 +363,10 @@ their own sections below.
   23.1.1) accepts it.
   This holds on every ELF target. An untyped definition in a TLS section
   counts as TLS.
-- Text relocations: `-z text` is the default on every ELF target except
-  SH-4, as in ld.lld (GNU ld and mold default to `-z notext`; SH-4 follows
-  them, see its section). A dynamic relocation
+- Text relocations: GNU-style links default to `-z notext`, as GNU ld and
+  mold do. LLD-style links default to `-z text`, except on SH-4, which
+  permits text relocations in either personality (see its section). Under
+  `-z text`, a dynamic relocation
   (RELATIVE, symbolic, or i386 IRELATIVE) against a non-`SHF_WRITE` input
   section in a PIE, static PIE or shared library fails the link naming the
   site: "relocation R_X86_64_64 cannot be used against local symbol in
@@ -779,7 +783,10 @@ their own sections below.
   `/DISCARD/`, and `SPECIAL` (GNU's ppc32 scripts describe `.got` and `.plt`
   once per PLT ABI; as ld does for the secure PLT, the first pair is kept). `INSERT AFTER/BEFORE` adds sections to bald's default layout;
   each INSERT moves the commands since the previous one, in one script or
-  across several `-T` scripts, as in GNU ld. INSERT scripts ahead of a
+  across several `-T` scripts, as in GNU ld. A custom anchor defined only
+  by the group being moved is an error, even if that description is empty.
+  An exact default-layout description or another group can supply the anchor.
+  INSERT scripts ahead of a
   script with a full `SECTIONS` command insert into its layout instead,
   and may name its `MEMORY` regions and `PHDRS` segments.
 - A file an input description names without wildcards (`foo.o(.text)`) is
@@ -1380,8 +1387,10 @@ With no `-plugin`, bald finds the compiler's plugin itself (GCC's for GCC IR,
 LLVMgold for bitcode) only when an input is IR with no machine code; fat
 (`-ffat-lto-objects`) objects otherwise link from their machine code, as in
 GNU ld, so `gcc -fno-lto` and `-r` without `-flto` neither compile their IR
-nor turn them slim (ld.lld's `--fat-lto-objects`, linking their `.llvm.lto`
-bitcode instead, is refused). If the plugin found declines to load (GCC's does under
+nor turn them slim. With `--fat-lto-objects`, bald instead selects embedded
+`.llvm.lto` bitcode through LLVMgold, including lazy archive members;
+`--no-fat-lto-objects` selects machine code, and the last spelling wins.
+If the plugin found declines to load (GCC's does under
 `-fno-use-linker-plugin`), the link goes on the same way. Slim IR without a
 plugin to compile it is an error.
 
@@ -1504,7 +1513,10 @@ GNU ld and lld. An `R_386_32` word naming an import is a symbolic dynamic
 `R_386_32` in a PIE or a shared library (an i386 PIC PLT entry jumps through
 %ebx, so its address is no use to another module) and in an executable's
 writable data, as with GNU ld; only an executable's read-only reference gets
-a canonical PLT entry or a copy. For the same reason a PIC image's pointer
+a canonical PLT entry or a copy. In GNU mode `-z nocopyreloc` instead uses
+symbolic `R_386_32` and `R_386_PC32` records for imported data, including
+read-only bytes; `-z text` still refuses those text relocations. For the
+same reason a PIC image's pointer
 to its own IFUNC, in data or in a GOT slot, is the resolver's answer
 (`R_386_IRELATIVE` at the word; a GOT load reuses the `.igot` slot), as with
 GNU ld, rather than the canonical `.iplt` stub, and `.dynsym` exports such
@@ -1585,6 +1597,10 @@ its address.
   chained fixups (an executable linked `-no_pie` or `-static` is refused).
   A common symbol without an alignment of its own is aligned to its size, up
   to `-max_default_common_align` (0x8000 by default), as in ld64.
+  A common definition does not extract an archive member defining that name,
+  as in ld64.lld. `-commons ignore_dylibs` (the default) keeps an object's
+  common over a dylib definition; `use_dylibs` binds to the dylib, and `error`
+  refuses a conflict. A regular object definition still takes precedence.
   `-lazy-l`, `-lazy_library` and `-lazy_framework` link as plain
   dependencies with ld64's deprecation warning; `-multiply_defined` takes
   any treatment, as ld64 ignores it. `-random_uuid`, `-bitcode_bundle`,
@@ -1607,6 +1623,7 @@ its address.
   symbols: alias chains export the new name with the original import name
   and source ordinal, preserving weak definitions and export-list filters.
   Object references to these aliases bind to the original dylib name.
+  An undefined `-alias` base is an error (ld64.lld only warns).
   Such images relink in full.
 - `-warn_duplicate_libraries` reports repeated archives and dylib install
   names; `-warn_unused_dylibs` reports explicit dylibs supplying no live
@@ -1709,6 +1726,13 @@ ones, from COFF objects, import libraries and static archives.
 - Sections merge into `.text`/`.rdata`/`.data`. AMD64 relocations
   REL32/ADDR64/ADDR32NB; `.reloc` base relocations for ASLR. Executable
   padding is `int3` (x64) or `brk` (ARM64).
+- In lld-link and ld.lld MinGW modes, output sections are keyed by their
+  normalized name and output characteristics: code/data kind, read/write/execute,
+  SHARED, DISCARDABLE and caching/paging bits. Contributions with different
+  characteristics keep separate headers even when both headers have the same
+  name. GNU-style links retain name-based grouping. Named synthetic tables use
+  their standard permissions. An explicit GNU `__CTOR_LIST__`/`__DTOR_LIST__`
+  reference still requests one contiguous sentinel-terminated list.
 - Valid extended COFF relocation tables (65,535 or more relocations in one
   section) are decoded with strict sentinel and bounds checks.
 - **Imports.** Import libraries (`.lib` or MinGW `.a`) in short-import and
@@ -1792,7 +1816,9 @@ ones, from COFF objects, import libraries and static archives.
   `.reloc` and clears both). `--insert-timestamp` stamps the image with
   `SOURCE_DATE_EPOCH`, read as GNU ld's strtoll does (a non-numeric value
   is 0), or the current time; bald's default, unlike GNU ld's, stays zero
-  (`--no-insert-timestamp`) for reproducible links. `--pdb=` with no name
+  (`--no-insert-timestamp`) for reproducible links. The lld-link personality
+  also defaults to zero, unlike lld-link's clock stamp; `/TIMESTAMP:value`
+  chooses a stamp and `/Brepro` hashes the output. `--pdb=` with no name
   writes the output's base name with `.pdb` in the working directory and
   records just that name, as GNU ld does; lld-link's empty `/pdb:` is its
   default name beside the output. `--base-file FILE` writes the RVAs
@@ -1845,7 +1871,11 @@ ones, from COFF objects, import libraries and static archives.
   without `dllimport` and emits MinGW v2 runtime pseudo-relocations (pointer
   addends and x86-64 relative references). Programs with live fixups must
   link and call the MinGW CRT's `_pei386_runtime_relocator`.
-  `--disable-runtime-pseudo-reloc` rejects references that need it;
+  With `--disable-runtime-pseudo-reloc`, GNU x86-64 links can place
+  zero-addend absolute pointers in singleton import address tables for the
+  Windows loader to fill, without CRT code. Changed inputs rebuild; null
+  links retain their usual proof. Other references needing runtime fixups
+  are rejected;
   `--enable-runtime-pseudo-reloc-v2` is the default format, and GNU ld's
   i386 `--enable-runtime-pseudo-reloc-v1` (fixups the loader patches
   through extra import descriptors) is refused. ARM64
@@ -1879,11 +1909,14 @@ ones, from COFF objects, import libraries and static archives.
   lld's MinGW driver writes them (`-fat-lto-objects:no`,
   `-includeoptional:`), so a line copied from `ld.lld -###` links with
   Bald under its own name.
+- **Librarian mode.** `lld-link /lib` is refused explicitly; use `llvm-lib`
+  to create COFF archives.
 - **COMDAT** selection `ANY`, `NODUPLICATES`, `SAME_SIZE`, `EXACT_MATCH`,
   `LARGEST`; associative `.pdata`/`.xdata` follow the leader. Mixed `ANY`
   and `LARGEST` copies merge as `LARGEST`, as lld-link merges them; a
   GNU-style or `-lldmingw` link also merges `SAME_SIZE` with `ANY` (GCC's
-  and clang's typeinfo) as `ANY`, as lld's MinGW mode does.
+  and clang's typeinfo) as `SAME_SIZE`, as lld's MinGW mode does.
+  A size mismatch is an error in every personality (GNU ld only warns).
 - **GC.** `--gc-sections` (`/OPT:REF`) drops unreachable COMDAT code and data
   with their unwind and debug contributions. Entry points, exports,
   `/INCLUDE` roots and TLS metadata stay live. In an lld-link-style link,
@@ -1905,7 +1938,13 @@ ones, from COFF objects, import libraries and static archives.
   lld-link, `/OPT:ICF=N` is `/OPT:ICF`, and `/OPT:LBR`/`NOLBR` do nothing;
   bald merges no string tails, so `/OPT:[NO]LLDTAILMERGE` does nothing either.
 - **Archives** (regular and thin) are extracted lazily by a reachability
-  fixpoint, including roots from `.drectve` `/INCLUDE:` and transitive
+  fixpoint in every PE driver, including GNU-style MinGW links, as in
+  lld-link. Archive members remain available to references from later objects;
+  the first archive provider wins regardless of the referrer's position.
+  For example, `rt.o -lf1 o2.o -lf2`, where only `o2.o` references `foo`,
+  takes `foo` from `f1`; GNU MinGW ld takes it from `f2`. This is an
+  intentional PE compatibility exception. The fixpoint also includes roots
+  from `.drectve` `/INCLUDE:` and transitive
   `/DEFAULTLIB:` (with ordered `/NODEFAULTLIB:` suppression).
   `/ALTERNATENAME:from=to` fallbacks resolve lazily without overriding real
   or COFF weak definitions. As in lld-link 23, the lld-link driver applies
@@ -1930,7 +1969,9 @@ ones, from COFF objects, import libraries and static archives.
   exception, TLS, and constructor/destructor sections, including chains and
   embedded directives. Directory RVAs and sizes describe their reserved ranges
   within the destination; SECTION/SECREL relocations and PDB contributions use
-  the physical section. Destination permissions still apply. Merges involving
+  the physical section. With several characteristic variants of one name,
+  `/MERGE` selects the first matching output, as LLD does; other variants stay
+  separate. Destination permissions still apply. Merges involving
   `.rsrc` or `.reloc` are rejected as in lld-link. Directory merges use full
   links after edits; unchanged images may still be reused from the cache.
 - The exception directory (`.pdata`) is registered and sorted for SEH and C++
@@ -2444,7 +2485,10 @@ and data exports, rebasing).
   `-ffat-lto-objects` objects link from their machine code. A clang
   fat object (machine code with its bitcode in `.llvm.lto`) links from
   its machine code too, or with lld-link's `/fat-lto-objects` from its
-  bitcode, loose or as an archive member, as in lld-link.
+  bitcode, loose or as an archive member, as in lld-link. ELF's
+  `--fat-lto-objects` likewise selects `.llvm.lto` through the LLVM linker
+  plugin, including lazy archive members; `--no-fat-lto-objects` (the
+  default) selects machine code. The last spelling wins.
 - PE and direct Mach-O links default to the installed libLTO selected by
   `cargo build`. PE falls back to the compiler's libLTO beside tools on `PATH`
   if that SDK is no longer installed. Bitcode from a newer LLVM than that

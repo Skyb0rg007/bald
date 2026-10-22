@@ -133,7 +133,7 @@ pub fn prepare(
     if split.all {
         bald_macho_atoms::split_atoms(&mut objects);
     } else {
-        bald_macho_atoms::split_weak_functions(&mut objects, false);
+        bald_macho_atoms::split_weak_functions(&mut objects, false, true);
     }
     bald_macho_eh_prune::implicit::explicit_frame_pointers(&mut objects);
     let old: Vec<usize> = changed.iter().map(|object| object.index).collect();
@@ -560,10 +560,8 @@ pub fn prepare(
             let symbols = &by_atom[atom_index];
             let key = keys[object_index][atom_index];
             let size = atom.size;
-            // New frames take slack while the section is far from the
-            // offsets compact unwind can name.
+            // New frames take slack while compact unwind can still name them.
             let need = slot(atom, bald_macho_core::eh_frame_slack(out_secs[out].size));
-            let align = 1u64 << atom.align_pow2;
             let pinned = defines_external(object, symbols)
                 || (!local_got.is_empty()
                     && (symbols.iter()).any(|&index| {
@@ -584,7 +582,7 @@ pub fn prepare(
                 let found = (first..slots.len()).find(|&at| {
                     let index = slots[at].1;
                     !taken[object_index][index]
-                        && old_atoms[object_index][index].addr.is_multiple_of(align)
+                        && atom.alignment_padding(old_atoms[object_index][index].addr) == 0
                 })?;
                 let (_, index) = slots.remove(found);
                 taken[object_index][index] = true;
@@ -600,7 +598,7 @@ pub fn prepare(
                     })
                     .get(object.section_bytes(atom))
                     .copied()
-                    .filter(|addr| addr.is_multiple_of(align))
+                    .filter(|&addr| atom.alignment_padding(addr) == 0)
             } else {
                 None
             };
@@ -618,7 +616,10 @@ pub fn prepare(
                 }
                 None => {
                     let section = &out_secs[out];
-                    let addr = (section.addr + cursors[out]).next_multiple_of(align);
+                    let start = section.addr + cursors[out];
+                    let addr = start
+                        .checked_add(atom.alignment_padding(start))
+                        .ok_or("aligned atom address exceeds u64")?;
                     if addr + need > section.addr + section.size {
                         return Err(Refusal::Fail(bald_relink_reason::Decline::new(
                             bald_relink_reason::Kind::Capacity,

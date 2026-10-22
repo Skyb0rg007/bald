@@ -54,6 +54,7 @@ pub struct AssignInputs<'a> {
     pub base: u64,
     pub page: u64,
     pub separate_code: bool,
+    pub headerless: bool,
     pub load_headers: bool,
     pub lld: bool,
     /// `extras` reserves PT_GNU_RELRO; it stays only if a region has contents.
@@ -183,6 +184,7 @@ pub fn assign(
         base,
         page,
         separate_code,
+        headerless,
         load_headers,
         lld,
         relro_phdr,
@@ -268,6 +270,7 @@ pub fn assign(
                     base,
                     page,
                     separate_code,
+                    headerless,
                     load_headers,
                     always_made: EmptySections::made(arch),
                 },
@@ -648,6 +651,15 @@ pub fn prepare_note_types(
                 && made.iter().any(|input| input.name == *name)));
         let saved = (outsecs[section].flags, outsecs[section].sh_type);
         bald_layout_bin_script::apply_backend_inputs(plan, made, outsecs, script, (false, false));
+        // Replay determines padding later, but a generated payload already
+        // makes its host nonempty for orphan placement and PT_NOTE counting.
+        for item in &plan.items {
+            if let ScriptItem::Synthetic { name } = item
+                && let Some(input) = made.iter().find(|input| input.name == *name)
+            {
+                outsecs[section].size = outsecs[section].size.max(input.size);
+            }
+        }
         if attributes {
             outsecs[section].flags = saved.0;
             if plan.noload() || bald_layout_script_types::output_description(script, &outsecs[section])

@@ -92,9 +92,9 @@ impl Context<'_, '_> {
     }
 }
 
-fn fill(bytes: &mut [u8], code: Option<Arch>, at: usize) -> Result<()> {
+fn fill(bytes: &mut [u8], code: Option<Arch>, at: usize, lld: bool) -> Result<()> {
     let materialize = |bytes: &mut [u8]| match code {
-        Some(arch) => bald_elf_code_fill::code_fill(arch, bytes, at as u64),
+        Some(arch) => bald_elf_code_fill::code_fill_for(arch, lld, bytes, at as u64),
         None => bytes.fill(0),
     };
     if !scratch::update(bytes, |buffer| {
@@ -161,10 +161,16 @@ pub unsafe fn run<F>(
                             output.range(start - gap.leading()..start),
                             code,
                             start - gap.leading(),
+                            context.layout.lld,
                         )?;
                     }
                     if gap.trailing() > 0 {
-                        fill(output.range(end..end + gap.trailing()), code, end)?;
+                        fill(
+                            output.range(end..end + gap.trailing()),
+                            code,
+                            end,
+                            context.layout.lld,
+                        )?;
                     }
                 }
                 Ok(true)

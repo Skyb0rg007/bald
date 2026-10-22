@@ -93,6 +93,10 @@ pub struct DsoRef<'link> {
 const _: [(); 24] = [(); std::mem::size_of::<DsoRef<'static>>()];
 
 pub struct SharedObject<'link> {
+    /// Input scan rank; equal ranks belong to one archive group. Zero when unknown.
+    pub rank: u32,
+    /// Reconsider as-needed definitions when this archive group is rescanned.
+    pub grouped: bool,
     pub has_variant_cc: bool,
     pub name: String,
     pub soname: Vec<u8>,
@@ -565,6 +569,8 @@ impl<'link> SharedObject<'link> {
             runpath,
             refs,
             as_needed,
+            rank: 0,
+            grouped: false,
             copy_needed: false,
         })
     }

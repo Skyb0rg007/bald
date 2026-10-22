@@ -1,9 +1,10 @@
 use anyhow::Result;
 use bald_elf_types::Arch;
+use bald_got_types::GotTable;
 use bald_input_types::{FileRef, SectionRelocationId, SymbolValue};
 use bald_layout_merge_types::{FragMap, OutputSection, OutputSectionId};
 use bald_layout_placement::{Deletions, Placement};
-use bald_layout_types::{DynInfo, GotTable, IfuncSections, IpltTable};
+use bald_layout_types::{DynInfo, IfuncSections, IpltTable};
 use bald_output_dyn_meta::{HashLayout, VersionLayout, write_hash_tables, write_version_tables};
 use bald_output_dyn_relocs as relocs;
 use bald_output_dyn_symbols::{DynamicSymbols, SymbolLayout, write_symbols};
@@ -73,6 +74,7 @@ pub fn write_dynamic<'link>(
         },
         DynamicSymbols {
             iplt: layout.ifuncs.0,
+            iplt_resolvers: layout.ifuncs.1,
             interp_sec: sections.interp_sec,
             dynstr_sec: sections.dynstr_sec,
             dynstr: &metadata.dynstr,
@@ -112,7 +114,14 @@ pub fn write_dynamic<'link>(
             dynamic_sec: sections.dynamic_sec,
             symbols: &metadata.plt_syms,
             dynsym_map: &metadata.dynsym_map,
-            got_addr: layout.got_addr,
+            got_addr: if layout.arch.is_ppc64() {
+                resolution
+                    .lookup(b".TOC.")
+                    .and_then(|g| g.value.get())
+                    .map_or(layout.got_addr, |toc| toc.wrapping_sub(0x8000))
+            } else {
+                layout.got_addr
+            },
             mark_plt: layout.mark_plt,
         },
     )?;

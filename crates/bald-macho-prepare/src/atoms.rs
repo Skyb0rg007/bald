@@ -62,10 +62,18 @@ pub fn split(opts: AtomOptions<'_>, objects: &mut [MachoObject]) -> Split {
         && opts.deduplicate_strings != Some(true)
         && !large_arm64
     {
-        bald_macho_atoms::split_weak_functions(objects, opts.icf == IcfMode::Deduplicate);
+        bald_macho_atoms::split_weak_functions(
+            objects,
+            opts.icf == IcfMode::Deduplicate,
+            opts.deduplicate_strings != Some(false),
+        );
         bald_macho_eh_prune::implicit::explicit_frame_pointers(objects);
         return Split {
-            literal_folds: Folds::default(),
+            literal_folds: if opts.deduplicate_strings == Some(false) {
+                Folds::default()
+            } else {
+                bald_macho_literal_fold::fold_literals(objects)
+            },
             unwind_edges: None,
         };
     }
@@ -136,16 +144,16 @@ pub fn plan(
                 if let Some(init) = opts.init {
                     roots.push(init.as_bytes());
                 }
-                roots.extend(opts.aliases.iter().map(|(real, _)| real.as_bytes()));
                 roots.extend(opts.undefined.iter().map(|name| name.as_bytes()));
                 // The graph key already proves every definition. Key the
                 // export policy rather than formatting all expanded names.
                 let policy = format!(
-                    "{roots:?}|{dylib}|{:?}|{:?}|{}|{}",
+                    "{roots:?}|{dylib}|{:?}|{:?}|{}|{}|{:?}",
                     opts.exported,
                     opts.unexported,
                     !opts.why_live.is_empty(),
-                    names.len()
+                    names.len(),
+                    opts.aliases
                 );
                 // Explicit exports root executable definitions too. Export
                 // lists localize the other dylib definitions, which may die.
@@ -165,6 +173,10 @@ pub fn plan(
                         None
                     },
                 };
+                roots.extend(opts.aliases.iter().filter_map(|(_, alias)| {
+                    (globals.all || globals.exported.is_some_and(|keep| keep(alias.as_bytes())))
+                        .then_some(alias.as_bytes())
+                }));
                 let key = bald_macho_graph_key::key(objects_view, policy.as_bytes(), false);
                 let shape: Vec<_> = objects_view
                     .iter()
@@ -184,6 +196,7 @@ pub fn plan(
                             edges,
                             !opts.why_live.is_empty(),
                             opts.reuse,
+                            opts.aliases,
                         )
                     },
                 ))

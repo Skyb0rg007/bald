@@ -181,7 +181,7 @@ pub fn plan<'link>(
             })
             .collect()
     };
-    let n_headers = if hidden.is_empty() {
+    let n_headers = if hidden.is_empty() && bin.script_aux.order().is_empty() {
         n_content
     } else {
         shndx_of.iter().filter(|index| **index != 0).count()

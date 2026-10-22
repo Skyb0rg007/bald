@@ -11,10 +11,9 @@
 //! plain DWARF reader with no relocation machinery in it at all.
 //!
 //! The symbol table comes from `.debug_gnu_pubnames`/`.debug_gnu_pubtypes`,
-//! which is what `-ggnu-pubnames` emits and what every linker that builds
-//! this section uses. Without them there are no symbols to index, and a link
-//! that asked for an index gets told so rather than a file with an empty
-//! table in it.
+//! which is what `-ggnu-pubnames` emits. Gold also supports discovering names
+//! directly from DIEs. A partial symbol index suppresses GDB's normal DWARF
+//! lookup, so callers must check coverage before publishing one.
 
 use anyhow::{Context, Result, bail};
 use bald_binary_read::endian::Endian;
@@ -23,6 +22,7 @@ use bald_output_gdb_inputs::InputPubs;
 use bald_output_gdb_symbols::table;
 use bald_output_gdb_units::{DebugSections, Unit, units};
 use rayon::prelude::*;
+pub mod coverage;
 
 /// An encoded pubnames unit and, for an input unit, its relocated unit offset.
 type PubUnit<'a> = (&'a [u8], Option<u64>);

@@ -23,6 +23,7 @@ use bald_merge_eligibility::is_mergeable;
 use bald_parallel_write::{assume_init_prefix, prefetch_ahead, prefetch_read};
 use bald_script_sections::Place;
 
+use bald_layout_bin_chunks::lookup::ChunkLookup;
 use bald_layout_bin_chunks::{Chunk, Chunks, PackedClass, SecClass};
 
 /// Files almost always contribute to fewer than this many output names, where
@@ -104,38 +105,6 @@ impl<'link> NameLookup<'link> {
     }
 }
 
-#[derive(Default)]
-struct ChunkLookup<'link> {
-    hashed: Option<FxHashMap<NameKey<'link>, usize>>,
-}
-
-impl<'link> ChunkLookup<'link> {
-    fn find(&self, chunks: &Chunks<'link>, name: &'link [u8], rank: ContribRank) -> Option<usize> {
-        if let Some(hashed) = &self.hashed {
-            return hashed.get(&(name, rank)).copied();
-        }
-        chunks.as_slice().iter().position(|chunk| {
-            (std::ptr::eq(chunk.name, name) || chunk.name == name) && chunk.rank == rank
-        })
-    }
-
-    fn inserted(&mut self, chunks: &Chunks<'link>, index: usize) {
-        let chunk = &chunks.as_slice()[index];
-        if let Some(hashed) = &mut self.hashed {
-            hashed.insert((chunk.name, chunk.rank), index);
-        } else if chunks.as_slice().len() == HASHED_NAME_LOOKUP_THRESHOLD {
-            self.hashed = Some(
-                chunks
-                    .as_slice()
-                    .iter()
-                    .enumerate()
-                    .map(|(index, chunk)| ((chunk.name, chunk.rank), index))
-                    .collect(),
-            );
-        }
-    }
-}
-
 /// Pre-computed per-file classification (pass A of parallel binning),
 /// produced OUTSIDE layout so it can overlap symbol resolution: classify
 /// reads only the parsed sections, the comdat masks, and --strip-debug —
@@ -168,7 +137,7 @@ pub struct PreFile<'link> {
     /// identity lets the later pack step apply any GC-expanded discard mask.
     warning_secs: &'link [(SectionId, LinkWarning<'link>)],
     /// `-z keep-text-section-prefix`, for names the pack step recomputes.
-    keep_text_prefix: bool,
+    naming: OrphanNaming,
 }
 
 /// What layout will do with a section, decided by the name-heavy half of
@@ -303,7 +272,7 @@ pub fn classify_all<'link>(
     discarded: &[Option<Vec<bool>>],
     strip_debug: DebugOutput,
     script: Option<&bald_script_sections::Sections>,
-    keep_text_prefix: bool,
+    naming: OrphanNaming,
     force: bool,
 ) -> Result<Option<PreClass<'link>>> {
     let total_sections: usize = files.iter().map(|o| o.sections.len()).sum();
@@ -312,14 +281,7 @@ pub fn classify_all<'link>(
     }
     let per_file = par_collect_ok(files.par_iter().enumerate().map(|(fi, obj)| {
         let discarded = discarded[fi].as_deref();
-        prepass_file(
-            storage,
-            obj,
-            discarded,
-            strip_debug,
-            script,
-            keep_text_prefix,
-        )
+        prepass_file(storage, obj, discarded, strip_debug, script, naming)
     }))?;
     Ok(Some(PreClass { per_file }))
 }
@@ -332,26 +294,12 @@ fn prepass_file<'link>(
     comdat_mask: Option<&[bool]>,
     strip_debug: DebugOutput,
     script: Option<&bald_script_sections::Sections>,
-    keep_text_prefix: bool,
+    naming: OrphanNaming,
 ) -> Result<PreFile<'link>> {
     if obj.common_storage.is_some() {
-        prepass_file_impl::<true>(
-            storage,
-            obj,
-            comdat_mask,
-            strip_debug,
-            script,
-            keep_text_prefix,
-        )
+        prepass_file_impl::<true>(storage, obj, comdat_mask, strip_debug, script, naming)
     } else {
-        prepass_file_impl::<false>(
-            storage,
-            obj,
-            comdat_mask,
-            strip_debug,
-            script,
-            keep_text_prefix,
-        )
+        prepass_file_impl::<false>(storage, obj, comdat_mask, strip_debug, script, naming)
     }
 }
 
@@ -361,9 +309,8 @@ fn prepass_file_impl<'link, const COMMON: bool>(
     comdat_mask: Option<&[bool]>,
     strip_debug: DebugOutput,
     script: Option<&bald_script_sections::Sections>,
-    keep_text_prefix: bool,
+    naming: OrphanNaming,
 ) -> Result<PreFile<'link>> {
-    let naming = OrphanNaming::of(keep_text_prefix, script);
     const PACKED_SECTION_LIMIT: usize = 1 << 24;
     enum ActiveBuffer<'a> {
         Packed(&'a mut [std::mem::MaybeUninit<u32>]),
@@ -517,7 +464,7 @@ fn prepass_file_impl<'link, const COMMON: bool>(
         priority_secs,
         link_order_secs,
         warning_secs,
-        keep_text_prefix,
+        naming,
     })
 }
 
@@ -547,9 +494,8 @@ pub fn pack_file<'link>(
         priority_secs,
         link_order_secs,
         warning_secs,
-        keep_text_prefix,
+        naming,
     } = pre;
-    let naming = OrphanNaming::of(keep_text_prefix, script);
     let (classes, fb, merge_buf, special_buf) = storage.with_arena(|arena| {
         let classes = arena.slice_zeroed::<PackedClass>(obj.sections.len());
         // SAFETY: metadata teardown drops owned containers without reading borrowed input.
@@ -695,7 +641,7 @@ pub fn classify_file<'link>(
     deletions: &Deletions,
     incremental: bool,
     script: Option<&bald_script_sections::Sections>,
-    keep_text_prefix: bool,
+    naming: OrphanNaming,
 ) -> Result<&'link mut FileBin<'link>> {
     if obj.common_storage.is_some() {
         classify_file_impl::<true>(
@@ -707,7 +653,7 @@ pub fn classify_file<'link>(
             deletions,
             incremental,
             script,
-            keep_text_prefix,
+            naming,
         )
     } else {
         classify_file_impl::<false>(
@@ -719,7 +665,7 @@ pub fn classify_file<'link>(
             deletions,
             incremental,
             script,
-            keep_text_prefix,
+            naming,
         )
     }
 }
@@ -737,9 +683,8 @@ fn classify_file_impl<'link, const COMMON: bool>(
     deletions: &Deletions,
     incremental: bool,
     script: Option<&bald_script_sections::Sections>,
-    keep_text_prefix: bool,
+    naming: OrphanNaming,
 ) -> Result<&'link mut FileBin<'link>> {
-    let naming = OrphanNaming::of(keep_text_prefix, script);
     let (classes, fb, merge_buf, special_buf) = storage.with_arena(|arena| {
         let classes = arena.slice_zeroed::<PackedClass>(obj.sections.len());
         // SAFETY: build FileBin in place; its destructor never reads borrowed input.
@@ -885,7 +830,7 @@ fn pack_section<'link>(
             align
         );
     }
-    let ci = match lookup.find(chunks, name, rank) {
+    let ci = match lookup.find(chunks, name, rank, shdr.sh_type) {
         Some(ci) => ci,
         None => {
             let ci = chunks.push(Chunk {
@@ -969,32 +914,5 @@ mod tests {
             7
         );
         assert_eq!(entries.len(), names.len());
-    }
-
-    #[test]
-    fn chunk_lookup_indexes_exotic_tail_and_preserves_content_equality() {
-        let names = distinct_names(HASHED_NAME_LOOKUP_THRESHOLD + 4);
-        let mut chunks = Chunks::new();
-        let mut lookup = ChunkLookup::default();
-        for (index, &name) in names.iter().enumerate() {
-            assert_eq!(lookup.find(&chunks, name, ContribRank::ORPHAN), None);
-            let inserted = chunks.push(Chunk {
-                name,
-                rank: ContribRank::ORPHAN,
-                first_flags: 0,
-                wx: 0,
-                sh_type: 1,
-                size: 0,
-                align: 1,
-            });
-            lookup.inserted(&chunks, inserted);
-            assert_eq!(inserted, index);
-        }
-        assert!(lookup.hashed.is_some());
-        let equal_but_distinct: &'static [u8] = Box::leak(names[11].to_vec().into_boxed_slice());
-        assert_eq!(
-            lookup.find(&chunks, equal_but_distinct, ContribRank::ORPHAN),
-            Some(11)
-        );
     }
 }

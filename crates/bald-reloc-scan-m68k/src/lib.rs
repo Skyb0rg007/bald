@@ -13,9 +13,9 @@ use bald_elf_abi::Rela;
 use bald_elf_m68k::{
     GOT_SYMBOL, Op, R_68K_32, R_68K_NONE, R_68K_PC32, R_68K_TLS_LDO32, classify, rtype_name,
 };
+use bald_got_types::GotEntry;
 use bald_input_types::{FileId, ObjectFile};
 use bald_layout_placement::Placement;
-use bald_layout_types::GotEntry;
 use bald_reloc_records::Relocations;
 use bald_reloc_scan::{ScanInputs, ScanResult, pic_error};
 use bald_reloc_scan_loop::demands::Demands;

@@ -29,22 +29,37 @@ pub fn apply(prepared: &mut Prepared<'_>, section_layout: &[Vec<u8>]) -> Result<
     // Keep zero storage last, as for ordinary merges.
     rules.sort_by_key(|(from, _)| *from == b".bss");
     for (from, to) in rules {
+        let first = prepared.out_index.get(from).copied().or_else(|| {
+            prepared
+                .outsecs
+                .iter()
+                .position(|section| section.name == from)
+                .map(OutputSectionId::from_usize_unchecked)
+        });
+        let Some(first) = first else {
+            continue;
+        };
+        let chars =
+            prepared.outsecs[first.index()].chars & bald_coff_types::OUTPUT_CHARACTERISTICS_MASK;
         let sources: Vec<_> = prepared
             .outsecs
             .iter()
             .enumerate()
-            .filter(|(i, section)| section.name == from && prepared.merged[*i].is_none())
+            .filter(|(i, section)| {
+                section.name == from
+                    && prepared.merged[*i].is_none()
+                    && section.chars & bald_coff_types::OUTPUT_CHARACTERISTICS_MASK == chars
+            })
             .map(|(i, _)| OutputSectionId::from_usize_unchecked(i))
             .collect();
         if sources.is_empty() {
             continue;
         }
-        let destination = match prepared
-            .outsecs
-            .iter()
-            .enumerate()
-            .find(|(i, section)| section.name == to && prepared.merged[*i].is_none())
-        {
+        let destination = match prepared.outsecs.iter().enumerate().find(|(i, section)| {
+            section.name == to
+                && prepared.merged[*i].is_none()
+                && prepared.out_index.get(to).is_none_or(|id| id.index() == *i)
+        }) {
             Some((i, _)) => OutputSectionId::from_usize_unchecked(i),
             None => {
                 let first = &prepared.outsecs[sources[0].index()];

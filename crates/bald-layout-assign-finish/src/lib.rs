@@ -1,6 +1,7 @@
 //! Final layout assembly after sections and symbol tables are assigned.
 
 use anyhow::{Context, Result};
+use bald_got_types::GotTarget;
 use rustc_hash::FxHashMap;
 
 use bald_elf_abi::Sym;
@@ -13,8 +14,8 @@ use bald_layout_assign_symbols::section_sym_value;
 use bald_layout_placement::Deletions;
 use bald_layout_records::NoteSegment;
 use bald_layout_types::{
-    DynamicState, GotTarget, ImageLayout, Layout, OutputRelocationSection, RelocationLayout,
-    ScriptLayout, SectionLayout, SymChunk, SymbolLayout, SymtabPlan, SyntheticLayout, TargetLayout,
+    DynamicState, ImageLayout, Layout, OutputRelocationSection, RelocationLayout, ScriptLayout,
+    SectionLayout, SymChunk, SymbolLayout, SymtabPlan, SyntheticLayout, TargetLayout,
 };
 use bald_resolve_types::{Definition, Resolution};
 
@@ -220,14 +221,14 @@ pub fn finish<'link>(inputs: FinishInputs<'_, 'link>) -> Result<Layout<'link>> {
     // segment that makes it reachable.
     let note_segs: Vec<NoteSegment> = note_groups
         .iter()
-        .map(|&(first, last)| {
+        .map(|&(first, last, align)| {
             let start = &outsecs[order[first].index()];
             let end = &outsecs[order[last].index()];
             NoteSegment::new(
                 start.offset,
                 start.addr,
                 end.addr + end.size - start.addr,
-                start.align.max(1),
+                align.max(1),
             )
         })
         .collect();
@@ -288,6 +289,14 @@ pub fn finish<'link>(inputs: FinishInputs<'_, 'link>) -> Result<Layout<'link>> {
             linker_contents,
         },
         synthetic: SyntheticLayout {
+            ppc64_toc: if arch.is_ppc64() {
+                resolution
+                    .lookup(b".TOC.")
+                    .and_then(|g| g.value.get())
+                    .unwrap_or_else(|| got_addr.wrapping_add(0x8000))
+            } else {
+                0
+            },
             got,
             got_sec,
             got_addr,

@@ -1,3 +1,4 @@
+pub mod groups;
 use bald_args_elf::HashStyle;
 use bald_elf_hash::{elf_hash, gnu_hash};
 use bald_input_types::DsoId;

@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-script-memory = { path = "../bald-script-memory" }
 bald-relink-reuse = { path = "../bald-relink-reuse" }
 bald-elf-types = { path = "../bald-elf-types" }
 bald-error = { path = "../bald-error" }

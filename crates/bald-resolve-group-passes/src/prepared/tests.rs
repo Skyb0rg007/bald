@@ -5,14 +5,18 @@ use bald_resolve_extract_types::{ExtractionInput, ExtractionView};
 use bald_resolve_scan_order::ScanOrder;
 use std::borrow::Cow;
 
-struct Member<'a>(&'static str, &'a [LazySym<'a>]);
+struct Member<'a>(
+    &'static str,
+    &'a [LazySym<'a>],
+    &'a [bald_input_types::GsymMeta],
+);
 impl<'a> ExtractionInput<'a> for Member<'a> {
     fn extraction_view(&self) -> ExtractionView<'_, 'a> {
         ExtractionView::Summary {
             name: self.0,
             data: &[],
             syms: self.1,
-            meta: &[],
+            meta: self.2,
             lazy: true,
         }
     }
@@ -36,7 +40,10 @@ fn prepared_references_and_definitions_preserve_group_pass_decisions() {
         LazySym::StrongUndef(b"d"),
     ];
     let other = [LazySym::StrongDef(b"d"), LazySym::StrongUndef(b"c")];
-    let files = [Member("one(a)", &symbols), Member("two(b)", &other)];
+    let files = [
+        Member("one(a)", &symbols, &[]),
+        Member("two(b)", &other, &[]),
+    ];
     let order = ScanOrder::new(&files);
     let lazy =
         bald_resolve_lazy_table::build_lazy_table(context.keys(), &files, &[(&[], 0), (&[], 0)]);
@@ -59,7 +66,7 @@ fn prepared_references_and_definitions_preserve_group_pass_decisions() {
                 names.insert_unique(hash, (name, hash), |&(_, hash)| hash);
             }
             let mut dense = DensePasses::new(context.keys(), names, eager, &roots);
-            dense.prepare(&files);
+            dense.prepare(&files, &|_| None);
             let mut visit = order.read(0);
             for index in 0..12 {
                 let member = index % 2;
@@ -67,9 +74,47 @@ fn prepared_references_and_definitions_preserve_group_pass_decisions() {
                 assert_eq!(original.allows(visit), dense.allows(visit));
                 let syms = files[member].1;
                 let entries = vec![None; length.min(syms.len())];
-                original.extracted(&lazy, visit, syms, &entries);
-                dense.extracted_member(&lazy, member, visit, syms, &[], &entries);
+                original.extracted(&lazy, visit, syms, &entries, &|_| None);
+                dense.extracted_member(&lazy, (member, visit), syms, &[], &entries, &|_| None);
             }
         }
     }
+}
+
+#[test]
+fn wrapped_undefined_names_grow_dense_and_prepared_passes() {
+    let context = NameHashContext::default();
+    let keys = context.keys();
+    let symbols = [LazySym::StrongUndef(b"foo")];
+    let metadata = [bald_input_types::GsymMeta {
+        len: 3,
+        flags: 0,
+        h: bald_input_name::name_bytes_hash(b"foo"),
+        c: bald_input_name::name_confirm(keys, b"foo"),
+    }];
+    let files = [
+        Member("one(a)", &symbols, &metadata),
+        Member("two(b)", &[], &[]),
+    ];
+    let lazy = bald_resolve_lazy_table::build_lazy_table(keys, &files, &[(&[], 0), (&[], 0)]);
+    let rename = |name: &[u8]| (name == b"foo").then_some(b"__wrap_foo".as_slice());
+    let names = bald_resolve_group_queries::collect(&files, &lazy, keys, &rename);
+    let order = ScanOrder::new(&files);
+    let eager = vec![(order.read(0), Cow::Borrowed(b"foo".as_slice()), 2)];
+    let mut dense = DensePasses::new(keys, names, eager, &[]);
+    let mut prepared = DensePasses::new(
+        keys,
+        bald_resolve_group_queries::collect(&files, &lazy, keys, &rename),
+        vec![(order.read(0), Cow::Borrowed(b"foo".as_slice()), 2)],
+        &[],
+    );
+    prepared.prepare(&files, &rename);
+    let visit = order.read(1);
+    assert!(dense.allows(visit));
+    assert!(prepared.allows(visit));
+    dense.extracted(&lazy, visit, &symbols, &metadata, &[None], &rename);
+    prepared.extracted_member(&lazy, (0, visit), &symbols, &metadata, &[None], &rename);
+    let rescan = order.next_visit(0, visit);
+    assert!(dense.allows(rescan));
+    assert!(prepared.allows(rescan));
 }

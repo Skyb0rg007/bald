@@ -90,7 +90,7 @@ fn group_of(record: &[u8]) -> Result<(u16, &[u8], u32, u32, u32)> {
 pub fn linker_stream(
     stream: &[u8],
     symbols_size: usize,
-    headers: Option<&[u8]>,
+    headers: Option<bald_pdb_incremental_edits::sections::Sections<'_>>,
     sizes: &[(u16, u32, u32, u32)],
     groups: &[CoffGroup],
 ) -> Result<Option<(Vec<u8>, u32)>> {
@@ -100,7 +100,7 @@ pub fn linker_stream(
     for record in &old {
         match kind(record) {
             S_SECTION if headers.is_some() => {
-                let headers = headers.unwrap();
+                let headers = headers.unwrap().headers;
                 let number = usize::from(u16_at(record, 4)?);
                 ensure!(
                     number == seen + 1 && record.len() >= 20,
@@ -119,7 +119,7 @@ pub fn linker_stream(
             }
             S_COFFGROUP => {
                 let (section, _, _, offset, size) = group_of(record)?;
-                if headers.is_some_and(|h| usize::from(section) > h.len() / 40) {
+                if headers.is_some_and(|h| usize::from(section) > h.headers.len() / 40) {
                     continue;
                 }
                 let mut record = record.clone();
@@ -244,6 +244,31 @@ pub fn object_modules(dbi: &[u8]) -> Result<Vec<usize>> {
 mod tests {
     use super::*;
     use bald_pdb_model::{begin_symbol_record, finish_symbol_record, push16};
+
+    #[test]
+    fn linker_stream_appends_resolved_long_section_names() {
+        let mut headers = [0u8; 80];
+        headers[..5].copy_from_slice(b".text");
+        headers[40..42].copy_from_slice(b"/4");
+        let names = [(2, b".new_long_output_name".as_slice())];
+        let (old, size) = stream(&[section(1)]);
+        let (new, size) = linker_stream(
+            &old,
+            size,
+            Some(bald_pdb_incremental_edits::sections::Sections {
+                headers: &headers,
+                names: &names,
+            }),
+            &[],
+            &[],
+        )
+        .unwrap()
+        .unwrap();
+        let records = records(&new, size as usize).unwrap();
+        assert_eq!(records.len(), 2);
+        assert_eq!(u16_at(&records[1], 4).unwrap(), 2);
+        assert_eq!(&records[1][20..20 + names[0].1.len()], names[0].1);
+    }
 
     fn section(number: u16) -> Vec<u8> {
         let mut out = Vec::new();

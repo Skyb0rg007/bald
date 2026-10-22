@@ -35,8 +35,9 @@ use bald_elf_loongarch::{
     higher20, highest12, is_jirl, j20, k12, k16, rd, rtype_name, with_rj,
 };
 use bald_elf_types::{STT_SECTION, STT_TLS};
+use bald_got_types::{GotEntry, GotTarget};
 use bald_input_types::{GlobalId, InputSymbolId, ObjectFile, SymbolId};
-use bald_layout_types::{GotEntry, GotTarget};
+
 use bald_output_apply_routing::tls;
 use bald_output_apply_types::{Job, RelocationLayout};
 use bald_output_apply_util::read32;

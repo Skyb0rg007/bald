@@ -337,7 +337,7 @@ pub fn image(input: Image<'_, '_>) -> Result<Linked> {
     // strings and common symbols are appended separately and still need sorting.
     let mut pending_segments =
         bald_wasm_segments::segments::Pending::new(strings.pools.is_empty() && commons.is_empty());
-    let zeroed = !opts.pic() && opts.import_memory.is_none();
+    let zeroed = (!opts.pic() || opts.pie) && opts.import_memory.is_none();
     // As in wasm-ld, only BSS is left out of the data section: TLS zeros
     // stay in the one TLS segment that each thread's block copies.
     let zero_fill = !opts.emit_relocs && (emit_memory_init || zeroed);
@@ -393,7 +393,7 @@ pub fn image(input: Image<'_, '_>) -> Result<Linked> {
     // __memory_base; with cooperative threading the TLS templates follow
     // it, passive, as in wasm-ld.
     let pic_templates = opts.pic() && opts.cooperative_threading;
-    let combined_data = if pic_templates {
+    let combined_data = if pic_templates || opts.pie {
         output_segments
             .iter()
             .any(|s| s.runtime.index.is_some() && !s.runtime.tls)

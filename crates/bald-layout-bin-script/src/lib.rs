@@ -15,20 +15,15 @@ use bald_layout_script_types::{
 use bald_script_sections::{FileSort, InputSpecId, Sections, SortKind};
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::num::{NonZeroU32, NonZeroUsize};
-/// One input section's contribution to a script-placed output section. The
-/// walk records these in input order; `apply_script_order` groups them by
-/// the spec that claimed them.
+/// One script contribution, recorded in input order and grouped by its spec.
 #[derive(Clone, Copy)]
 pub struct Contrib<'link> {
     pub out_sec: OutputSectionId,
-    /// Which input spec claimed it, or `ContribRank::ORPHAN` when none did.
     pub rank: ContribRank,
-    /// Input section name — the sort key under SORT_BY_NAME.
     pub name: &'link [u8],
     pub section: InputSectionId,
     pub align: u64,
-    /// Bytes the output cursor advances (the section's size, plus any
-    /// --incremental growth slot).
+    /// Section size plus incremental growth slack.
     pub advance: u64,
 }
 #[repr(transparent)]
@@ -111,8 +106,7 @@ pub fn replay_all(
     Ok(all)
 }
 
-/// One round of splitmix64: a mixing function good enough to shuffle with
-/// and stateless, so each swap is a pure function of the seed and the index.
+/// Stateless splitmix64 for reproducible shuffling.
 pub fn splitmix64(x: u64) -> u64 {
     let mut z = x.wrapping_add(0x9E37_79B9_7F4A_7C15);
     z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
@@ -617,6 +611,10 @@ pub fn apply_script_order(
                             section: c.section,
                             align: c.align,
                             advance: c.advance,
+                            zero: files[c.section.file().index()].sections
+                                [c.section.section().index()]
+                            .sh_type
+                                == SHT_NOBITS,
                         });
                     }
                     // The linker's own sections this pattern claims sit where
@@ -712,6 +710,8 @@ pub fn apply_script_order(
                 section: c.section,
                 align: c.align,
                 advance: c.advance,
+                zero: files[c.section.file().index()].sections[c.section.section().index()].sh_type
+                    == SHT_NOBITS,
             });
             let osec = &mut outsecs.secs[osec_i.index()];
             osec.align = osec.align.max(header_align(c.align, plan.subalign));

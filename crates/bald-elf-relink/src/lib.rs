@@ -27,6 +27,9 @@ pub fn cached(context: &InputContext<'_>, args: &LinkArgs<'_, '_>) -> Plan {
     let cache = context.cache_read();
     let mut verdict = prove(cache, args);
     names::prepare(cache, &mut verdict);
+    if let FastVerdict::Patch(plan) = &mut verdict {
+        plan.output.lld = args.elf.linking.ld_lld;
+    }
     let transforms = &args.elf.optimization;
     let code_session = (matches!(&verdict, FastVerdict::Patch(_))
         && !args.elf.output_kind.is_relocatable()

@@ -156,6 +156,7 @@ pub fn assign_reusing(
                     base: 0,
                     page,
                     separate_code: false,
+                    headerless: false,
                     load_headers: false,
                     always_made: &[],
                 },

@@ -10,9 +10,10 @@ use bald_elf_types::{
     R_386_TLS_LDM_32, R_386_TLS_LDM_CALL, R_386_TLS_LDM_POP, R_386_TLS_LDM_PUSH, R_386_TLS_LDO_32,
     R_386_TLS_LE, R_386_TLS_LE_32, SHF_WRITE,
 };
+use bald_got_types::GotEntry;
 use bald_input_types::{FileId, ObjectFile};
 use bald_layout_placement::Placement;
-use bald_layout_types::{GotEntry, ImportKind};
+use bald_layout_types::ImportKind;
 use bald_reloc_records::Relocations;
 use bald_reloc_scan::{
     GF_UNDEFINED_WEAK, ScanInputs, ScanResult, ifunc_target, scan_eh_frame_absolute,
@@ -161,6 +162,15 @@ impl RelocScan for I386 {
             // like this, nor a shared library a preemptible one through a
             // field no dynamic relocation fills (lld refuses both); an
             // executable gets a canonical PLT or a copy for an import.
+            R_386_PC32
+                if !shared
+                    && !s.cx.common.lld
+                    && s.cx.common.no_copy_reloc
+                    && let Some(g) = s.dso()
+                    && !bald_reloc_scan::dynamic_pc32(s.cx.common.resolution, g) =>
+            {
+                out.loader_word(s, g);
+            }
             R_386_PC32 | R_386_PC16 | R_386_PC8 | R_386_GOTOFF => {
                 out.pc_relative(s, bald_elf_i386::rtype_name)?;
             }
@@ -172,7 +182,14 @@ impl RelocScan for I386 {
             // linker's own address for an import: a canonical PLT entry
             // for a function, a copy for data.
             R_386_32 => {
-                if s.cx.common.pic || *writable {
+                if s.cx.common.pic
+                    || *writable
+                    || (!s.cx.common.lld
+                        && s.cx.common.no_copy_reloc
+                        && s.dso().is_some_and(|g| {
+                            !bald_reloc_scan::dynamic_pc32(s.cx.common.resolution, g)
+                        }))
+                {
                     out.absolute_word(s);
                 } else if let Some(g) = s.dso() {
                     out.import(g, ImportKind::Direct);

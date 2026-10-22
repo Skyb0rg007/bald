@@ -53,8 +53,10 @@ pub fn compute_with_edges(
         UnwindEdges(edges),
         record_parents,
         None,
+        &[],
     )
 }
+#[expect(clippy::too_many_arguments)]
 pub fn compute_reusing(
     objects: &[MachoObject],
     root_candidates: &[&[u8]],
@@ -63,8 +65,10 @@ pub fn compute_reusing(
     UnwindEdges(edges): UnwindEdges,
     record_parents: bool,
     reuse: Option<&bald_relink_reuse::Session>,
+    aliases: &[(String, String)],
 ) -> LiveSections {
-    let definitions = graph::definitions(objects, object_names, names);
+    let mut definitions = graph::definitions(objects, object_names, names);
+    definitions.add_aliases(aliases, names);
     let (roots, commons, private_common) = roots::collect(
         objects,
         root_candidates,
@@ -107,10 +111,29 @@ pub fn compute_reusing(
         )
     };
     live.names = (!globals.all || private_common).then(|| {
-        taken
+        let mut referenced: Vec<bool> = taken
             .iter()
             .map(|taken| taken.load(Ordering::Relaxed))
-            .collect()
+            .collect();
+        // Commons have no atom. Preserve their canonical names, and every
+        // intermediate alias, when anything live refers to an alias chain.
+        loop {
+            let mut changed = false;
+            for (real, alias) in aliases {
+                if let (Some(real), Some(alias)) =
+                    (names.find(real.as_bytes()), names.find(alias.as_bytes()))
+                    && referenced[alias.index()]
+                    && !referenced[real.index()]
+                {
+                    referenced[real.index()] = true;
+                    changed = true;
+                }
+            }
+            if !changed {
+                break;
+            }
+        }
+        referenced
     });
     live
 }

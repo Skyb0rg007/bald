@@ -1,9 +1,12 @@
 //! Script output-section ordering and orphan placement.
 
+mod insert;
 pub mod unwind;
 
 use bald_elf_abi::Phdr;
-use bald_elf_types::{PF_W, PF_X, SHF_ALLOC, SHF_EXECINSTR, SHF_TLS, SHF_WRITE, SHT_PROGBITS};
+use bald_elf_types::{
+    Arch, PF_W, PF_X, SHF_ALLOC, SHF_EXECINSTR, SHF_TLS, SHF_WRITE, SHT_PROGBITS,
+};
 use bald_layout_merge_types::{OutputSection, OutputSectionId, segment_perm};
 use bald_layout_placement::{Placement, Segment};
 use bald_layout_script_state::Replayed;
@@ -364,6 +367,7 @@ pub fn order_keys(
 /// INSERT moves its own commands, in turn, as GNU ld applies them.
 pub fn insert_order(
     sc: &Sections,
+    arch: Arch,
     outsecs: &[OutputSection],
     order: &mut Vec<OutputSectionId>,
 ) -> anyhow::Result<()> {
@@ -394,18 +398,28 @@ pub fn insert_order(
             }
         };
         let Some(at) = order.iter().rposition(is_anchor) else {
+            insert::validate(sc, arch, anchor, commands.clone())?;
             // Nothing to insert next to: leave the sections where their own
             // rank put them rather than moving them somewhere arbitrary.
             continue;
         };
-        if outsecs[order[at].index()]
+        // A default-script anchor may also be owned by this group. Replace its
+        // position with the whole group in script order, for BEFORE and AFTER.
+        let own_anchor = outsecs[order[at].index()]
             .script_index()
-            .is_some_and(|index| commands.contains(&index))
-        {
-            anyhow::bail!(
-                "cannot INSERT relative to the group's own section {}",
-                ins.section
-            );
+            .filter(|index| commands.contains(index))
+            .map(|_| {
+                order[..at]
+                    .iter()
+                    .filter(|section| {
+                        !outsecs[section.index()]
+                            .script_index()
+                            .is_some_and(|index| commands.contains(&index))
+                    })
+                    .count()
+            });
+        if own_anchor.is_some() {
+            insert::validate(sc, arch, anchor, commands.clone())?;
         }
         let mut moved: Vec<OutputSectionId> = Vec::new();
         for command in commands.filter(|&index| matches!(sc.commands[index], Command::Output(_))) {
@@ -417,11 +431,13 @@ pub fn insert_order(
             }
         }
         // The anchor may have shifted while the script's own sections came out.
-        let at = order
-            .iter()
-            .rposition(is_anchor)
-            .map(|p| if ins.after { p + 1 } else { p })
-            .unwrap_or(at);
+        let at = own_anchor.unwrap_or_else(|| {
+            order
+                .iter()
+                .rposition(is_anchor)
+                .map(|p| if ins.after { p + 1 } else { p })
+                .unwrap_or(at)
+        });
         order.splice(at..at, moved);
     }
     Ok(())

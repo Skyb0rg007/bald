@@ -1414,6 +1414,33 @@ console.log(JSON.stringify([first.get(),second.get()]));''', out).stdout),
             self.assertEqual(flags[('env','missing_data')]&0x11,0x11)
             self.assertEqual(flags[('env','missing_function')]&0x11,0x11)
 
+    def test_shared_weak_import_preserves_explicit_name_flags(self):
+        obj = self.obj('weak_named_info',
+            '__attribute__((weak,import_module("custom"),import_name("renamed"))) extern int f(void);'
+            'int result(void){return f ? f() : 0;}', '-fPIC')
+        results = []
+        for linker in (BINARY, LLD):
+            out = self.link([obj], '--shared', '--export=result', linker=linker)
+            payload = next(p for k, p in wasm_sections(out.read_bytes())
+                           if k == 0 and p[1:9] == b'dylink.0')
+            length, pos = read_leb(payload, 0); pos += length
+            imports = {}
+            while pos < len(payload):
+                kind = payload[pos]; size, pos = read_leb(payload, pos + 1); end = pos + size
+                if kind == 4:
+                    count, pos = read_leb(payload, pos)
+                    for _ in range(count):
+                        fields = []
+                        for _ in range(2):
+                            size, pos = read_leb(payload, pos)
+                            fields.append(payload[pos:pos + size].decode()); pos += size
+                        flags, pos = read_leb(payload, pos)
+                        imports[tuple(fields)] = flags
+                pos = end
+            results.append(imports)
+        self.assertEqual(results[0], results[1])
+        self.assertEqual(results[0], {('custom', 'renamed'): 0x51})
+
     def test_shared_strong_reference_drops_weak_import_info(self):
         # As in wasm-ld, a strong reference in any input makes a missing
         # symbol strong, so dylink.0 marks no import of it weak, whichever

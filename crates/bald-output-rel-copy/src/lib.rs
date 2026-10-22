@@ -14,9 +14,10 @@ pub fn copy(
     bin: &Bin<'_>,
     offsets: &[u64],
     cache: Option<bald_input_cache_state::CacheRecorder<'_>>,
-    arch: Arch,
+    target: (Arch, bool),
     out: &mut Image,
 ) -> Result<()> {
+    let (arch, lld) = target;
     let outsecs = &bin.outsecs.secs;
     let cache = cache.filter(|c| c.read().is_enabled());
     // Fill alignment gaps in executable sections with instructions rather
@@ -116,6 +117,6 @@ pub fn copy(
             }
         }
     }
-    bald_elf_code_fill::fill_gaps(arch, out, code, offsets)
+    bald_elf_code_fill::fill_gaps_for(arch, lld, out, code, offsets)
         .context("executable alignment fill exceeds the relocatable output")
 }

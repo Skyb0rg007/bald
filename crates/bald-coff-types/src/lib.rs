@@ -1,3 +1,4 @@
+pub mod sections;
 use anyhow::Result;
 use bald_binary_read::{FixedRecord, FixedRecordTable};
 use bytemuck::{Pod, Zeroable};
@@ -348,3 +349,7 @@ impl Symbol {
             .then_some(self.value)
     }
 }
+
+/// Content and memory bits that distinguish COFF output sections in LLD.
+/// Alignment, COMDAT selection and linker-only input flags are excluded.
+pub const OUTPUT_CHARACTERISTICS_MASK: u32 = 0xFE00_00E0;

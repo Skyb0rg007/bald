@@ -91,12 +91,10 @@ pub fn check(
         {
             let at = global.name.iter().position(|&b| b == b'@');
             let base = at.map_or(global.name, |at| &global.name[..at]);
-            let name = if script.lld {
-                bald_itanium_demangle::demangle_llvm(base)
-            } else {
-                bald_itanium_demangle::demangle(base)
-            }
-            .unwrap_or_else(|| String::from_utf8_lossy(base).into_owned());
+            // Version matching uses the documented GNU spelling in every
+            // personality. Undefined-version checks must use the same key.
+            let name = bald_itanium_demangle::demangle(base)
+                .unwrap_or_else(|| String::from_utf8_lossy(base).into_owned());
             let node = if let Some(at) = at {
                 let version = &global.name[at..];
                 let start = version

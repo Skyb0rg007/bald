@@ -10,8 +10,9 @@ use bald_input_types::{FileRef, GsymMeta, LoadedFile, MemberUnit, ObjectFile, Ra
 #[inline]
 fn with_archive_origin<'link>(
     object: &'link mut ObjectFile<'link>,
-    archive_name_len: u32,
+    (archive_name_len, rank): (u32, u32),
 ) -> FileRef<'link> {
+    object.origin = object.origin.with_rank(rank);
     if archive_name_len != 0 {
         object.origin = object.origin.with_archive_name_len(archive_name_len);
     }
@@ -82,7 +83,7 @@ fn materialize_one<'link>(
                 object.origin = object.origin.with_rank(u.rank);
                 Ok(LoadedFile::Eager(with_archive_origin(
                     object,
-                    u.archive_name_len,
+                    (u.archive_name_len, u.rank),
                 )))
             }
         }
@@ -137,7 +138,7 @@ impl<'link> PreParsed<'link> {
         idx: usize,
         name: &'link str,
         data: &'link [u8],
-        archive_name_len: u32,
+        origin: (u32, u32),
     ) -> Option<&'link ObjectFile<'link>> {
         let parsed = self.0[idx].object.get_or_init(|| {
             match self.0[idx].globals.get().copied() {
@@ -145,7 +146,7 @@ impl<'link> PreParsed<'link> {
                 // Defensive: extraction records metadata before it can spawn.
                 None => parse_object(storage, name, data),
             }
-            .map(|object| with_archive_origin(object, archive_name_len))
+            .map(|object| with_archive_origin(object, origin))
         });
         parsed.as_ref().ok().copied()
     }
@@ -234,7 +235,7 @@ pub fn materialize_pre_indexed<'link>(
                             // Small archive links keep the original materialize path.
                             None => parse_object(storage, member.name, member.data),
                         }
-                        .map(|o| with_archive_origin(o, member.archive_name_len)),
+                        .map(|o| with_archive_origin(o, (member.archive_name_len, member.rank))),
                     },
                     LoadedFile::Dso(_) => unreachable!(),
                 }?;
@@ -287,7 +288,9 @@ pub fn materialize_selected_raw<'link>(
                 RawInput::Member(member) => match pre.and_then(|p| p.take(i)) {
                     Some(result) => result,
                     None => parse_object_prehashed(storage, member.name, member.data, member.meta)
-                        .map(|obj| with_archive_origin(obj, member.archive_name_len)),
+                        .map(|obj| {
+                            with_archive_origin(obj, (member.archive_name_len, member.rank))
+                        }),
                 },
                 // The driver only selects this path after proving no LTO unit
                 // remains, but keep the failure explicit if that invariant is

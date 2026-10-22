@@ -112,3 +112,40 @@ pub fn output_named(
     }
     u32::try_from(outputs.iter().position(|o| o.name == base)?).ok()
 }
+
+/// Resolve a contribution among same-named output sections using its content
+/// and memory characteristics. A unique GNU output or explicit merge retains
+/// the full link's existing name mapping and destination permissions.
+pub fn output_for(
+    outputs: &[OutputState],
+    merges: &[(Vec<u8>, u32)],
+    name: &[u8],
+    chars: u32,
+) -> Option<u32> {
+    let base = name.split(|&b| b == b'$').next().unwrap_or(name);
+    let mut named = outputs
+        .iter()
+        .enumerate()
+        .filter(|(_, out)| out.name == base);
+    let first = named.next()?;
+    if named.next().is_none() {
+        return output_named(outputs, merges, name);
+    }
+    let mask = bald_coff_types::OUTPUT_CHARACTERISTICS_MASK;
+    outputs
+        .iter()
+        .enumerate()
+        .find(|(_, out)| out.name == base && out.rva != 0 && out.chars & mask == chars & mask)
+        .and_then(|(index, _)| u32::try_from(index).ok())
+        .or_else(|| {
+            merges
+                .iter()
+                .find(|(merged, _)| merged == base)
+                .map(|(_, out)| *out)
+        })
+        .or_else(|| {
+            (first.1.chars & mask == chars & mask)
+                .then(|| u32::try_from(first.0).ok())
+                .flatten()
+        })
+}

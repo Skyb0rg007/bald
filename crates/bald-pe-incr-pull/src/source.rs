@@ -91,12 +91,21 @@ impl Inputs {
     }
 }
 
-/// A noted external body need not have been selected by the cold link. The
-/// unchanged archive index, rather than its filename, proves its source role.
-/// A full link only consumes such a body's definitions if that index selects it.
+/// An unselected native external body is covered by the unchanged archive
+/// index. Bitcode has no retained native owner even when selected: its edits
+/// must rerun code generation, including importing ThinLTO modules.
 pub fn external_paths(state: &State<'_>, paths: &[&str]) -> bool {
     if paths.is_empty() {
         return true;
+    }
+    // New native bytes do not prove this was a native source last time.
+    // Selected IR contributes through <lto:N> objects, losing its old owner.
+    if state
+        .objects
+        .iter()
+        .any(|object| object.name.starts_with("<lto:"))
+    {
+        return false;
     }
     let mut missing: BTreeSet<_> = paths.iter().copied().collect();
     let thin: BTreeSet<_> = state

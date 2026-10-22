@@ -636,7 +636,9 @@ impl<'a> ExprParser for Parser<'a> {
         match self.peek() {
             Some(b) if b.is_ascii_digit() => return self.number(),
             // `$1f` is hex; `$name` is a symbol.
-            Some(b'$') if bald_script_number::scan(&self.src[self.pos..])?.is_some() => {
+            Some(b'$')
+                if bald_script_number::scan_for(&self.src[self.pos..], self.st.lld)?.is_some() =>
+            {
                 return self.number();
             }
             None => return Err("expected an expression, found end of script".into()),
@@ -762,7 +764,8 @@ impl<'a> ExprParser for Parser<'a> {
     fn number(&mut self) -> Result<Expr> {
         self.skip_ws();
         let start = self.pos;
-        let Some((value, len)) = bald_script_number::scan(&self.src[start..])? else {
+        let Some((value, len)) = bald_script_number::scan_for(&self.src[start..], self.st.lld)?
+        else {
             return Err(format!("malformed number {}", self.here()).into());
         };
         self.pos += len;

@@ -4,7 +4,7 @@ use bald_layout_bin_types::Bin;
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_records::Veneer;
 use bald_reloc_scan_ppc64::calls::{thunk_slots, thunk_slots_bound};
-use bald_veneer_bins::{Call, Origin, call_chunks};
+use bald_veneer_bins::{Call, FileWalk, Origin, call_chunks};
 use bald_veneer_boundaries::BoundarySearch;
 use bald_veneer_calls::{
     VeneerLayout, aarch64_target, file_calls, group_bytes, in_range, shares_addresses,
@@ -310,19 +310,6 @@ fn preceding_shift(groups: &IslandSection, offset: u64, stride: u64) -> u64 {
     spans.map(|(_, bytes)| bytes).sum()
 }
 
-/// One file's branches as planning walks them.
-struct FileWalk {
-    count: usize,
-    /// Calls that might leave the range, indexed within the file.
-    far: Vec<Call>,
-    out_of_range: bool,
-    short: bool,
-    /// Every far call's origin is known.
-    exact: bool,
-    /// The output sections holding far calls.
-    outputs: Vec<OutputSectionId>,
-}
-
 /// Build a grow-only thunk plan in a single forward scan of each executable
 /// output section. A real link keeps 1 MiB for each group's entries; the
 /// synthetic small-range tests reserve half their range instead.
@@ -335,6 +322,16 @@ pub fn plan(
     files: &[FileRef],
     layout: VeneerLayout<'_, '_>,
     range: i64,
+    skip_near: bool,
+    stub_ends: &[(OutputSectionId, u64)],
+) -> anyhow::Result<Option<Plan>> {
+    plan_spaced(files, layout, range, range, skip_near, stub_ends)
+}
+fn plan_spaced(
+    files: &[FileRef],
+    layout: VeneerLayout<'_, '_>,
+    range: i64,
+    spacing: i64,
     skip_near: bool,
     stub_ends: &[(OutputSectionId, u64)],
 ) -> anyhow::Result<Option<Plan>> {
@@ -361,24 +358,8 @@ pub fn plan(
                 exact: true,
                 outputs: Vec::new(),
             };
-            file_calls(files, layout, file_idx, |mut call| {
-                walk.short |= call.short_at_risk(!skip_near);
-                let in_reach = call.in_reach(range);
-                walk.out_of_range |= !in_reach;
-                if !in_reach || call.target.abs_diff(call.site) >= near_limit {
-                    call.index = walk.count as u32;
-                    walk.exact &= call.origin.known();
-                    if walk
-                        .far
-                        .last()
-                        .is_none_or(|last| last.out_sec != call.out_sec)
-                        && !walk.outputs.contains(&call.out_sec)
-                    {
-                        walk.outputs.push(call.out_sec);
-                    }
-                    walk.far.push(call);
-                }
-                walk.count += 1;
+            file_calls(files, layout, file_idx, |call| {
+                walk.observe(call, range, near_limit, skip_near);
             })?;
             Ok(walk)
         })
@@ -386,14 +367,14 @@ pub fn plan(
     if !walked.iter().any(|walk| walk.out_of_range) {
         return Ok(None);
     }
-    if range > bald_veneer_bins::ARM_CONDITIONAL_RANGE && walked.iter().any(|walk| walk.short) {
-        return plan(
-            files,
-            layout,
-            bald_veneer_bins::ARM_CONDITIONAL_RANGE,
-            skip_near,
-            stub_ends,
-        );
+    let short_range = layout.conditional_range();
+    if spacing > short_range && walked.iter().any(|walk| walk.short) {
+        let branches = if layout.ppc64.is_some() {
+            range
+        } else {
+            short_range
+        };
+        return plan_spaced(files, layout, branches, short_range, skip_near, stub_ends);
     }
     let mut bases = Vec::with_capacity(files.len() + 1);
     let mut total = 0usize;
@@ -445,7 +426,7 @@ pub fn plan(
     outputs.sort_unstable_by_key(|output| output.get());
 
     let arch = layout.arch_name();
-    let range = range as u64;
+    let range = spacing as u64;
     let margin = REAL_THUNK_MARGIN.min(range / 2);
     let leading_reach = range - margin;
     // Zeroed in parallel: one thread faulting in every page took 10 ms.
@@ -829,7 +810,11 @@ pub fn route(
     plan: &Plan,
     islands: &Islands,
 ) -> anyhow::Result<Option<Route>> {
-    let range = range.min(plan.islands.range);
+    let range = if layout.ppc64.is_some() {
+        range
+    } else {
+        range.min(plan.islands.range)
+    };
     let bases = &plan.bases;
     let total = bases.last().copied().unwrap_or(0);
     if bases.len() != files.len() + 1 || total != plan.routes.len() {

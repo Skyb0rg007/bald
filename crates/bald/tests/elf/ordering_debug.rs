@@ -2061,7 +2061,7 @@ fn merged_debug_names_widen_cu_indexes_and_support_big_endian_targets() {
 }
 
 #[test]
-fn debug_names_combine_with_gdb_indexes_and_refresh_after_symbol_edits() {
+fn debug_names_keep_dwarf_lookup_when_gdb_index_would_be_partial() {
     if !elf_x86_64_host() || !bald_test_support_base::elf_tools::available("clang") {
         return;
     }
@@ -2101,7 +2101,10 @@ fn debug_names_combine_with_gdb_indexes_and_refresh_after_symbol_edits() {
             if split {
                 link.arg(format!("--separate-debug-file={}", symbols.display()));
             }
-            output_ok(&mut link, "combined debug indexes");
+            let linked = output_ok(&mut link, "combined debug indexes");
+            assert!(
+                String::from_utf8_lossy(&linked.stderr).contains("omitting the incomplete index")
+            );
             assert_eq!(run(&output).status.code(), Some(0));
             let debug = if split { &symbols } else { &output };
             let names = output_ok(
@@ -2120,8 +2123,13 @@ fn debug_names_combine_with_gdb_indexes_and_refresh_after_symbol_edits() {
                 );
                 assert!(!String::from_utf8_lossy(&old.stdout).contains("DW_TAG_"));
             }
-            let gdb = readelf_stdout(&["--debug-dump=gdb_index"], debug);
-            assert!(gdb.contains("foreign:"), "{gdb}");
+            // Clang supplies .debug_names, while only the foreign GCC unit
+            // has GNU pubnames. Publishing that partial GDB symbol index hid
+            // the Clang unit's types even when both index formats were present.
+            let sections = readelf_stdout(&["-SW"], debug);
+            assert!(!sections.contains(" .gdb_index "), "{sections}");
+            let info = readelf_stdout(&["--debug-dump=info"], debug);
+            assert!(info.contains("foreign"), "{info}");
         }
     }
 }

@@ -182,8 +182,7 @@ fn lld_keeps_a_shared_library_preinit_array() {
     assert!(dynamic.contains("(PREINIT_ARRAY)"), "{dynamic}");
 }
 
-/// `--no-fat-lto-objects` is what bald does; `--fat-lto-objects` (link the
-/// `.llvm.lto` bitcode) is refused by name rather than ignored. An
+/// Fat-LTO options leave native-only inputs unchanged. An
 /// unmatched `--push-state` is fine in ld.lld, and it warns of ordering
 /// file names it cannot place by default.
 #[test]
@@ -191,13 +190,7 @@ fn lld_option_defaults() {
     let t = TestDir::new();
     let object = x86_64(&t, "o.s", ".globl _start\n_start: ret\n");
     success(&link(&t, true, &[&object], &["--no-fat-lto-objects"]));
-    let refused = link(&t, true, &[&object], &["--fat-lto-objects"]);
-    assert!(!refused.status.success());
-    let stderr = String::from_utf8_lossy(&refused.stderr);
-    assert!(
-        stderr.contains("--fat-lto-objects is not implemented"),
-        "{stderr}"
-    );
+    success(&link(&t, true, &[&object], &["--fat-lto-objects"]));
 
     success(&link(
         &t,

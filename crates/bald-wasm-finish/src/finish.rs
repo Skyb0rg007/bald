@@ -231,7 +231,7 @@ pub fn finish(input: Finish<'_, '_>) -> Result<Linked> {
                 // Cooperative threading's TLS templates follow the combined
                 // data, which is there when anything else is stored.
                 let templates = opts.cooperative_threading;
-                let combined = if templates {
+                let combined = if templates || opts.pie {
                     (output_segments.iter()).any(|s| s.runtime.index.is_some() && !s.runtime.tls)
                 } else {
                     data_end != 0
@@ -278,7 +278,12 @@ pub fn finish(input: Finish<'_, '_>) -> Result<Linked> {
                     let template =
                         segment.is_some_and(|o| opts.cooperative_threading && o.runtime.tls);
                     let (index, offset) = if opts.pic() && !opts.shared_memory && !template {
-                        ((data_end != 0).then_some(passive_data.len() as u32), value)
+                        (
+                            segment
+                                .filter(|s| s.runtime.index.is_some())
+                                .map(|_| passive_data.len() as u32),
+                            value,
+                        )
                     } else {
                         (
                             segment.and_then(|o| o.runtime.index),
@@ -298,6 +303,33 @@ pub fn finish(input: Finish<'_, '_>) -> Result<Linked> {
                     size: s.size,
                     name: s.name.to_owned(),
                     source: objects[r.0].name.clone(),
+                    input: if s.kind == 1 {
+                        objects[r.0]
+                            .data_names
+                            .get(s.index as usize)
+                            .copied()
+                            .unwrap_or(s.name)
+                            .to_owned()
+                    } else {
+                        s.name.to_owned()
+                    },
+                    input_size: if s.kind == 1 {
+                        objects[r.0]
+                            .data
+                            .get(s.index as usize)
+                            .map_or(s.size, |d| d.bytes.len() as u64)
+                    } else {
+                        s.size
+                    },
+                    input_offset: if s.kind == 1 { s.offset } else { 0 },
+                    output: if s.kind == 1 {
+                        segment_index
+                            .containing(value)
+                            .map_or(".bss", |i| output_segments[i].name.as_str())
+                            .to_owned()
+                    } else {
+                        String::new()
+                    },
                 })
             })
             .collect();

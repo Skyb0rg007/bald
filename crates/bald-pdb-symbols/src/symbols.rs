@@ -131,8 +131,8 @@ pub fn has_object_name(module: &Module<'_>) -> bool {
         .any(|chunk| chunk.get(2..4) == Some(&0x1101u16.to_le_bytes()[..]))
 }
 
-/// Append a module's symbols to its stream. File-scope S_UDT and S_CONSTANT
-/// records go to `globals` instead: the global symbol stream carries them
+/// Append a module's symbols to its stream. Global data and file-scope
+/// S_UDT/S_CONSTANT records go to `globals` instead: the global symbol stream carries them
 /// once for the whole PDB, as LLD and MSVC do, rather than in every module
 /// that includes the same headers.
 pub fn append(
@@ -187,7 +187,8 @@ pub fn append(
                 put32(&mut bytes, field, value);
             }
             let kind = u16_at(&bytes, 2)?;
-            let global_only = scopes.is_empty() && matches!(kind, 0x1107 | 0x1108);
+            let global_only = matches!(kind, 0x110d | 0x1113)
+                || scopes.is_empty() && matches!(kind, 0x1107 | 0x1108);
             let here = out.len();
             match kind {
                 0x1102 | 0x1103 | 0x110f | 0x1110 | 0x1132 | 0x114d | 0x1155 | 0x115d => {

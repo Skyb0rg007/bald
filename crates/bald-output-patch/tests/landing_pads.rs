@@ -47,6 +47,7 @@ fn output_executor_observes_every_alias_before_rewriting_any_alias() {
             })
             .collect();
         let plan = PatchPlan {
+            lld: false,
             repairs: Vec::new(),
 
             originals: Vec::new(),

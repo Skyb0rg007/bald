@@ -38,16 +38,13 @@ pub fn of<'a>(layout: &'a Layout<'_>) -> ElfHeaderLayout<'a> {
             addr: layout.dynamic.relro_addr,
             size: layout.dynamic.relro_size,
         }),
-        gnu_property_sec: layout
-            .metadata
-            .gnu_property
-            .as_ref()
-            .map(|metadata| metadata.section)
-            .filter(|section| {
-                layout.sections.order.contains(section)
-                    && layout.sections.outsecs[section.index()].flags & bald_elf_types::SHF_ALLOC
-                        != 0
-            }),
+        gnu_property_sec: layout.metadata.gnu_property.as_ref().and_then(|_| {
+            layout.sections.order.iter().copied().find(|section| {
+                let output = &layout.sections.outsecs[section.index()];
+                output.name.as_ref() == b".note.gnu.property"
+                    && output.flags & bald_elf_types::SHF_ALLOC != 0
+            })
+        }),
         note_segments: &layout.image.note_segs,
         eh_hdr_sec: layout.synthetic.eh_hdr_sec,
         sframe_sec: layout.metadata.sframe.as_ref().map(|sframe| sframe.section),

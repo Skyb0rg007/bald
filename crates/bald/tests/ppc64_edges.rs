@@ -270,12 +270,10 @@ fn static_thread_pointer_words_are_written_in_executables() {
     }
 }
 
-/// Non-PIC code names its personality routine by absolute address in
-/// `.eh_frame`. GNU ld and lld point that at a canonical PLT entry (a
-/// global-entry stub) for an imported routine; bald has none on ppc64, and
-/// says so rather than reporting an internal error.
+/// Imported absolute CIE personalities use a loader-bound GOT slot, preserving
+/// unwind record size while removing the dependency on canonical call stubs.
 #[test]
-fn absolute_personality_pointer_to_an_import_is_refused_with_a_reason() {
+fn absolute_personality_pointer_to_an_import_uses_indirect_encoding() {
     if !ready() {
         return;
     }
@@ -296,12 +294,16 @@ fn absolute_personality_pointer_to_an_import_is_refused_with_a_reason() {
         LE,
     );
     for lld in [false, true] {
-        let (_, out) = link(&t, lld, &[&object, &library], &[]);
-        let stderr = String::from_utf8_lossy(&out.stderr);
-        assert!(!out.status.success(), "lld={lld}");
+        let path = success(link(&t, lld, &[&object, &library], &[]));
+        let frames = Command::new("readelf")
+            .args(["-wf"])
+            .arg(path)
+            .output()
+            .unwrap();
+        let frames = String::from_utf8_lossy(&frames.stdout);
         assert!(
-            stderr.contains("no canonical PLT entry") && !stderr.contains("internal"),
-            "lld={lld}: {stderr}"
+            frames.contains("Augmentation data:     9c"),
+            "lld={lld}: {frames}"
         );
     }
 }

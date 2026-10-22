@@ -10,6 +10,43 @@ use bald_test_support_dynamic::driver::{run_with_library_path, with_bald};
 use std::{path::PathBuf, process::Command};
 
 #[test]
+fn retained_numbered_preinit_array_runs_before_main() {
+    if !bald_test_support_dynamic::prerequisites::runtime_host(
+        glibc_static_available,
+        "skipping: glibc not installed",
+    ) {
+        return;
+    }
+    let t = TestDir::new();
+    std::fs::write(
+        t.path("preinit.c"),
+        "static int flag;\nstatic void before(void) { flag = 42; }\n\
+         __attribute__((used,retain,section(\".preinit_array.01000\")))\n\
+         static void (*const slot)(void) = before;\n\
+         int main(void) { return flag != 42; }\n",
+    )
+    .unwrap();
+    let exe = t.path("preinit");
+    output_ok(
+        with_bald("gcc", &t)
+            .args([
+                "-pie",
+                "-ffunction-sections",
+                "-fdata-sections",
+                "-Wl,--gc-sections",
+            ])
+            .arg(t.path("preinit.c"))
+            .arg("-o")
+            .arg(&exe),
+        "gcc/bald",
+    );
+    let dynamic = readelf_stdout(&["-dW"], &exe);
+    assert!(dynamic.contains("(PREINIT_ARRAY)"));
+    assert!(dynamic.contains("(PREINIT_ARRAYSZ)"));
+    assert!(run(&exe).status.success());
+}
+
+#[test]
 fn init_array_ordered_by_priority_across_objects() {
     // `.init_array.<N>` sections sort by priority across objects, with the
     // unprioritized `.init_array` last.

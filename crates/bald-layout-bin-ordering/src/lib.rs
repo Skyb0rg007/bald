@@ -1,3 +1,4 @@
+pub mod section_order;
 use anyhow::Result;
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -106,15 +107,7 @@ pub fn apply_section_ordering(
     if lines.is_empty() || relocatable || scripted {
         return;
     }
-    let glob = |line: &[u8]| line.iter().any(|b| matches!(b, b'*' | b'?' | b'['));
-    let exact: FxHashMap<&[u8], usize> = (lines.iter().enumerate().rev())
-        .filter(|(_, line)| !glob(line))
-        .map(|(index, line)| (&line[..], index))
-        .collect();
-    let globs: Vec<(usize, &str)> = (lines.iter().enumerate())
-        .filter(|(_, line)| glob(line))
-        .filter_map(|(index, line)| Some((index, std::str::from_utf8(line).ok()?)))
-        .collect();
+    let ranks = section_order::Ranks::new(lines);
     let mut wanted: Vec<(usize, InputSectionId)> = Vec::new();
     for (file_index, file) in files.iter().enumerate() {
         for (section, placement) in placements[file_index].iter().enumerate() {
@@ -122,11 +115,7 @@ pub fn apply_section_ordering(
                 continue;
             }
             let name = file.section_name(&file.sections[section]);
-            let line = exact.get(name).copied().or_else(|| {
-                (globs.iter())
-                    .find(|(_, glob)| bald_symbol_pattern::matches_glob(glob, name))
-                    .map(|&(index, _)| index)
-            });
+            let line = ranks.get(name);
             if let Some(line) = line {
                 wanted.push((
                     line,

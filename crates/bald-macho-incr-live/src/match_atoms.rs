@@ -52,7 +52,6 @@ pub fn anchor_atoms(
             }) else {
                 continue;
             };
-            let align = 1u64 << atom.align_pow2;
             let found = (symbols_by_atom[object_index][atom_index].iter()).find_map(|&index| {
                 let symbol = &object.symbols[index];
                 if !symbol.is_ext() {
@@ -68,8 +67,8 @@ pub fn anchor_atoms(
                     && !taken[changed][old_index]
                     && old_atom.out_sec as usize == out
                     && old_atom.slot >= atom.size
-                    && old_atom.addr.is_multiple_of(align))
-                .then_some((changed, old_index))
+                    && atom.alignment_padding(old_atom.addr) == 0)
+                    .then_some((changed, old_index))
             });
             if let Some((changed, old_index)) = found {
                 taken[changed][old_index] = true;
@@ -204,7 +203,7 @@ pub fn claim_old_selves(
         let (Some(out), true) = (out, live[atom_index] && !skipped(atom)) else {
             continue;
         };
-        let (size, align) = (atom.size, 1u64 << atom.align_pow2);
+        let size = atom.size;
         let claim = anchors
             .get(&(object_index, atom_index))
             .copied()
@@ -216,7 +215,7 @@ pub fn claim_old_selves(
                         !taken[changed][index]
                             && old_atom.out_sec as usize == out
                             && old_atom.slot >= size
-                            && old_atom.addr.is_multiple_of(align)
+                            && atom.alignment_padding(old_atom.addr) == 0
                             && (!literal(atom.flags)
                                 || old_bytes(old_atom.addr, size as usize).as_deref()
                                     == Some(object.section_bytes(atom)))

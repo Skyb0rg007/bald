@@ -918,6 +918,7 @@ dependencies = [
  "bald-eh-frame-read",
  "bald-elf-abi",
  "bald-error",
+ "bald-got-types",
  "bald-input-types",
  "bald-layout-placement",
  "bald-layout-script-types",
@@ -936,6 +937,10 @@ version = "1.0.0"
 dependencies = [
  "bald-binary-read",
 ]
+
+[[package]]
+name = "bald-eh-personality"
+version = "1.0.0"
 
 [[package]]
 name = "bald-elf"
@@ -1651,6 +1656,7 @@ dependencies = [
  "bald-input-decompress",
  "bald-output-debug-names",
  "bald-output-debug-split",
+ "bald-output-gdb-index",
  "bald-output-gdb-inputs",
  "bald-output-gdb-reuse",
  "bald-output-gdb-units",
@@ -1691,6 +1697,7 @@ dependencies = [
  "bald-elf-needed",
  "bald-elf-reports",
  "bald-elf-types",
+ "bald-error",
  "bald-input-cache-state",
  "bald-input-load",
  "bald-input-materialize",
@@ -1705,6 +1712,10 @@ dependencies = [
  "bald-resolve-extract-demand",
  "bald-timing",
 ]
+
+[[package]]
+name = "bald-elf-property-read"
+version = "1.0.0"
 
 [[package]]
 name = "bald-elf-relink"
@@ -1795,6 +1806,7 @@ dependencies = [
  "bald-comdat-twins",
  "bald-elf-ppc64",
  "bald-elf-types",
+ "bald-got-types",
  "bald-input-cache-state",
  "bald-input-types",
  "bald-layout-placement",
@@ -1863,6 +1875,9 @@ version = "1.0.0"
 [[package]]
 name = "bald-elf-types"
 version = "1.0.0"
+dependencies = [
+ "bald-elf-property-read",
+]
 
 [[package]]
 name = "bald-elf-x86-64"
@@ -2110,6 +2125,7 @@ dependencies = [
  "bald-args-diagnostics",
  "bald-args-elf",
  "bald-binary-read",
+ "bald-elf-property-read",
  "bald-elf-types",
  "bald-input-types",
  "bald-layout-bin-attrs",
@@ -2124,12 +2140,24 @@ version = "1.0.0"
 dependencies = [
  "anyhow",
  "bald-elf-types",
+ "bald-got-types",
  "bald-input-types",
  "bald-layout-placement",
  "bald-layout-types",
  "bald-rayon",
  "bald-reloc-scan",
  "bald-resolve-types",
+ "rustc-hash",
+]
+
+[[package]]
+name = "bald-got-types"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "bald-elf-types",
+ "bald-error",
+ "bald-input-types",
  "rustc-hash",
 ]
 
@@ -2913,6 +2941,7 @@ dependencies = [
  "bald-elf-types",
  "bald-error",
  "bald-got-reach",
+ "bald-got-types",
  "bald-input-cache-state",
  "bald-input-storage",
  "bald-input-types",
@@ -2996,6 +3025,7 @@ dependencies = [
  "bald-elf-types",
  "bald-error",
  "bald-folded-sections",
+ "bald-got-types",
  "bald-input-types",
  "bald-layout-assign-state",
  "bald-layout-assign-symbols",
@@ -3015,6 +3045,7 @@ dependencies = [
  "bald-elf-abi",
  "bald-elf-types",
  "bald-folded-sections",
+ "bald-got-types",
  "bald-input-storage",
  "bald-input-types",
  "bald-layout-assign-state",
@@ -3034,6 +3065,7 @@ version = "1.0.0"
 dependencies = [
  "bald-elf-abi",
  "bald-elf-types",
+ "bald-got-types",
  "bald-input-types",
  "bald-layout-assign-values",
  "bald-layout-placement",
@@ -3112,6 +3144,7 @@ name = "bald-layout-assign-state"
 version = "1.0.0"
 dependencies = [
  "bald-elf-abi",
+ "bald-got-types",
  "bald-input-types",
  "bald-layout-merge-types",
  "bald-layout-placement",
@@ -3152,6 +3185,7 @@ dependencies = [
  "bald-elf-abi",
  "bald-elf-types",
  "bald-folded-sections",
+ "bald-got-types",
  "bald-input-types",
  "bald-layout-assign-state",
  "bald-layout-assign-symbols",
@@ -3235,10 +3269,13 @@ dependencies = [
 name = "bald-layout-bin-chunks"
 version = "1.0.0"
 dependencies = [
+ "bald-elf-types",
  "bald-id",
  "bald-layout-bin-script",
  "bald-parallel-write",
+ "bald-script-sections",
  "bytemuck",
+ "rustc-hash",
 ]
 
 [[package]]
@@ -3593,6 +3630,7 @@ dependencies = [
  "bald-elf-abi",
  "bald-elf-hash",
  "bald-elf-types",
+ "bald-got-types",
  "bald-input-types",
  "bald-layout-dyn-common",
  "bald-layout-dyn-got",
@@ -3667,6 +3705,7 @@ dependencies = [
  "bald-elf-ppc64",
  "bald-elf-sparc64",
  "bald-elf-types",
+ "bald-got-types",
  "bald-layout-merge-types",
  "bald-layout-script-types",
  "bald-layout-types",
@@ -3724,6 +3763,7 @@ name = "bald-layout-dyn-init"
 version = "1.0.0"
 dependencies = [
  "bald-elf-types",
+ "bald-got-types",
  "bald-input-types",
  "bald-layout-merge-types",
  "bald-layout-script-types",
@@ -3740,6 +3780,7 @@ dependencies = [
  "bald-elf-reloc-names",
  "bald-elf-types",
  "bald-error",
+ "bald-got-types",
  "bald-input-storage",
  "bald-input-types",
  "bald-layout-dyn-scan",
@@ -3808,6 +3849,7 @@ dependencies = [
  "bald-elf-ppc64",
  "bald-elf-types",
  "bald-error",
+ "bald-got-types",
  "bald-input-name",
  "bald-input-origin",
  "bald-input-storage",
@@ -4006,6 +4048,7 @@ dependencies = [
  "bald-elf-abi",
  "bald-elf-loongarch",
  "bald-elf-types",
+ "bald-got-types",
  "bald-input-types",
  "bald-layout-merge-types",
  "bald-layout-placement",
@@ -4163,6 +4206,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-layout-script-regions"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "bald-error",
+ "bald-layout-script-state",
+]
+
+[[package]]
 name = "bald-layout-script-relocatable"
 version = "1.0.0"
 dependencies = [
@@ -4230,6 +4282,7 @@ dependencies = [
  "bald-relink-reuse",
  "bald-resolve-types",
  "bald-script-expr",
+ "bald-script-memory",
  "bald-script-sections",
  "rustc-hash",
 ]
@@ -4261,6 +4314,7 @@ dependencies = [
  "bald-layout-script-body-index",
  "bald-layout-script-order",
  "bald-layout-script-output",
+ "bald-layout-script-regions",
  "bald-layout-script-replay",
  "bald-layout-script-segments",
  "bald-layout-script-state",
@@ -4330,6 +4384,7 @@ dependencies = [
  "bald-elf-types",
  "bald-error",
  "bald-folded-sections",
+ "bald-got-types",
  "bald-id",
  "bald-input-types",
  "bald-layout-merge-types",
@@ -6369,6 +6424,7 @@ dependencies = [
  "bald-elf-arm",
  "bald-elf-reloc-names",
  "bald-elf-types",
+ "bald-got-types",
  "bald-i386-tls",
  "bald-input-types",
  "bald-layout-merge-types",
@@ -6428,6 +6484,7 @@ dependencies = [
  "bald-aarch64-got-relax",
  "bald-elf-abi",
  "bald-elf-types",
+ "bald-got-types",
  "bald-input-types",
  "bald-layout-types",
  "bald-output-apply-aarch64",
@@ -6459,6 +6516,7 @@ dependencies = [
  "bald-binary-write",
  "bald-bucket-sort",
  "bald-eh-frame",
+ "bald-eh-personality",
  "bald-elf-abi",
  "bald-elf-arm",
  "bald-elf-byteorder",
@@ -6473,6 +6531,7 @@ dependencies = [
  "bald-elf-sparc64",
  "bald-elf-types",
  "bald-error",
+ "bald-got-types",
  "bald-input-cache-state",
  "bald-input-cache-types",
  "bald-input-types",
@@ -6498,6 +6557,7 @@ dependencies = [
  "bald-elf-i386",
  "bald-elf-types",
  "bald-error",
+ "bald-got-types",
  "bald-input-types",
  "bald-layout-types",
  "bald-output-apply-routing",
@@ -6517,6 +6577,7 @@ dependencies = [
  "bald-elf-loongarch",
  "bald-elf-types",
  "bald-error",
+ "bald-got-types",
  "bald-input-types",
  "bald-layout-types",
  "bald-output-apply-routing",
@@ -6563,6 +6624,7 @@ dependencies = [
  "bald-elf-ppc32",
  "bald-elf-types",
  "bald-error",
+ "bald-got-types",
  "bald-input-types",
  "bald-layout-types",
  "bald-output-apply-routing",
@@ -6583,6 +6645,7 @@ dependencies = [
  "bald-elf-ppc64-abi",
  "bald-elf-types",
  "bald-error",
+ "bald-got-types",
  "bald-input-types",
  "bald-layout-types",
  "bald-output-apply-routing",
@@ -6605,6 +6668,7 @@ dependencies = [
  "bald-elf-byteorder",
  "bald-elf-types",
  "bald-error",
+ "bald-got-types",
  "bald-input-types",
  "bald-layout-types",
  "bald-output-apply-routing",
@@ -6633,6 +6697,8 @@ dependencies = [
  "bald-elf-sh4",
  "bald-elf-sparc64",
  "bald-elf-types",
+ "bald-error",
+ "bald-got-types",
  "bald-i386-tls",
  "bald-input-types",
  "bald-layout-placement",
@@ -6640,6 +6706,7 @@ dependencies = [
  "bald-output-apply-m68k",
  "bald-output-apply-sh4",
  "bald-output-apply-types",
+ "bald-ppc64-calls",
  "bald-reloc",
  "bald-reloc-records",
  "bald-resolve-types",
@@ -6654,6 +6721,7 @@ dependencies = [
  "bald-elf-abi",
  "bald-elf-s390x",
  "bald-elf-types",
+ "bald-got-types",
  "bald-input-types",
  "bald-layout-types",
  "bald-output-apply-types",
@@ -6683,6 +6751,7 @@ dependencies = [
  "bald-elf-sparc64",
  "bald-elf-types",
  "bald-error",
+ "bald-got-types",
  "bald-input-types",
  "bald-layout-types",
  "bald-output-apply-routing",
@@ -6704,6 +6773,7 @@ dependencies = [
  "bald-elf-sparc64-plt",
  "bald-elf-types",
  "bald-folded-sections",
+ "bald-got-types",
  "bald-input-types",
  "bald-layout-merge-types",
  "bald-layout-placement",
@@ -6733,6 +6803,7 @@ dependencies = [
  "bald-elf-types",
  "bald-elf-x86-64",
  "bald-error",
+ "bald-got-types",
  "bald-input-types",
  "bald-layout-merge-types",
  "bald-layout-types",
@@ -6897,6 +6968,7 @@ dependencies = [
  "bald-elf-byteorder",
  "bald-elf-types",
  "bald-error",
+ "bald-got-types",
  "bald-input-types",
  "bald-layout-merge-types",
  "bald-layout-placement",
@@ -6954,6 +7026,7 @@ dependencies = [
  "bald-elf-ppc64",
  "bald-elf-types",
  "bald-error",
+ "bald-got-types",
  "bald-input-cache-state",
  "bald-input-types",
  "bald-layout-merge-types",
@@ -7003,6 +7076,7 @@ dependencies = [
  "bald-elf-ppc64",
  "bald-elf-types",
  "bald-error",
+ "bald-got-types",
  "bald-input-cache-state",
  "bald-input-name",
  "bald-input-types",
@@ -7028,6 +7102,7 @@ dependencies = [
  "bald-elf-abi",
  "bald-elf-types",
  "bald-error",
+ "bald-got-types",
  "bald-input-cache-state",
  "bald-input-cache-types",
  "bald-input-types",
@@ -7865,6 +7940,16 @@ name = "bald-pe-auto-export"
 version = "1.0.0"
 
 [[package]]
+name = "bald-pe-auto-import-loader"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "bald-pe-image-layout",
+ "bald-pe-write-prepare",
+ "bald-pe-write-types",
+]
+
+[[package]]
 name = "bald-pe-coff-symtab"
 version = "1.0.0"
 dependencies = [
@@ -8455,6 +8540,7 @@ dependencies = [
  "bald-coff-types",
  "bald-output-bytes",
  "bald-parallel-write",
+ "bald-pe-auto-import-loader",
  "bald-pe-comdat",
  "bald-pe-image-layout",
  "bald-pe-incr-model",
@@ -10195,8 +10281,11 @@ name = "bald-reloc"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-elf-ppc64",
  "bald-elf-relr",
+ "bald-elf-s390x",
  "bald-elf-types",
+ "bald-got-types",
  "bald-input-types",
  "bald-layout-merge-types",
  "bald-layout-placement",
@@ -10224,6 +10313,7 @@ dependencies = [
  "bald-elf-abi",
  "bald-elf-types",
  "bald-error",
+ "bald-got-types",
  "bald-input-types",
  "bald-layout-types",
  "bald-resolve-types",
@@ -10240,6 +10330,7 @@ dependencies = [
  "bald-elf-reloc-names",
  "bald-elf-types",
  "bald-error",
+ "bald-got-types",
  "bald-input-types",
  "bald-layout-placement",
  "bald-layout-types",
@@ -10260,6 +10351,7 @@ dependencies = [
  "bald-elf-arm",
  "bald-elf-types",
  "bald-error",
+ "bald-got-types",
  "bald-input-types",
  "bald-layout-placement",
  "bald-layout-types",
@@ -10277,6 +10369,7 @@ dependencies = [
  "bald-elf-i386",
  "bald-elf-types",
  "bald-error",
+ "bald-got-types",
  "bald-i386-tls",
  "bald-input-types",
  "bald-layout-placement",
@@ -10295,6 +10388,7 @@ dependencies = [
  "bald-elf-loongarch",
  "bald-elf-types",
  "bald-error",
+ "bald-got-types",
  "bald-input-types",
  "bald-layout-placement",
  "bald-layout-types",
@@ -10312,6 +10406,7 @@ dependencies = [
  "bald-elf-abi",
  "bald-elf-types",
  "bald-error",
+ "bald-got-types",
  "bald-input-types",
  "bald-layout-placement",
  "bald-layout-types",
@@ -10327,6 +10422,7 @@ dependencies = [
  "bald-elf-abi",
  "bald-elf-m68k",
  "bald-error",
+ "bald-got-types",
  "bald-input-types",
  "bald-layout-placement",
  "bald-layout-types",
@@ -10343,6 +10439,7 @@ dependencies = [
  "bald-elf-abi",
  "bald-elf-ppc32",
  "bald-error",
+ "bald-got-types",
  "bald-input-types",
  "bald-layout-placement",
  "bald-layout-types",
@@ -10363,6 +10460,7 @@ dependencies = [
  "bald-elf-ppc64-abi",
  "bald-elf-types",
  "bald-error",
+ "bald-got-types",
  "bald-input-types",
  "bald-layout-placement",
  "bald-layout-types",
@@ -10398,6 +10496,7 @@ dependencies = [
  "bald-elf-s390x",
  "bald-elf-types",
  "bald-error",
+ "bald-got-types",
  "bald-input-types",
  "bald-layout-placement",
  "bald-layout-types",
@@ -10414,6 +10513,7 @@ dependencies = [
  "bald-elf-abi",
  "bald-elf-sh4",
  "bald-error",
+ "bald-got-types",
  "bald-input-types",
  "bald-layout-placement",
  "bald-layout-types",
@@ -10430,6 +10530,7 @@ dependencies = [
  "bald-elf-abi",
  "bald-elf-sparc64",
  "bald-error",
+ "bald-got-types",
  "bald-input-types",
  "bald-layout-placement",
  "bald-layout-types",
@@ -10447,6 +10548,7 @@ dependencies = [
  "bald-elf-types",
  "bald-elf-x86-64",
  "bald-error",
+ "bald-got-types",
  "bald-input-types",
  "bald-layout-placement",
  "bald-layout-types",
@@ -10771,6 +10873,7 @@ dependencies = [
  "bald-resolve-tls",
  "bald-resolve-types",
  "bald-script-sections",
+ "bald-undefined-references",
  "bald-version-script",
  "bytemuck",
  "rustc-hash",
@@ -10957,6 +11060,16 @@ version = "1.0.0"
 dependencies = [
  "bald-input-origin",
  "bald-symbol-pattern",
+]
+
+[[package]]
+name = "bald-script-memory"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "bald-script-expr",
+ "bald-script-sections",
+ "rustc-hash",
 ]
 
 [[package]]
@@ -11314,6 +11427,19 @@ dependencies = [
  "bald-output-io",
  "libc",
  "windows-sys",
+]
+
+[[package]]
+name = "bald-undefined-references"
+version = "1.0.0"
+dependencies = [
+ "bald-elf-types",
+ "bald-input-types",
+ "bald-layout-bin-names",
+ "bald-layout-script-flags",
+ "bald-rayon",
+ "bald-script-sections",
+ "rustc-hash",
 ]
 
 [[package]]

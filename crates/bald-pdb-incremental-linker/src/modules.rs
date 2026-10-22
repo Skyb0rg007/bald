@@ -185,7 +185,7 @@ pub fn refresh(
     reader: &bald_pdb_msf::msf::Reader<'_>,
     dbi: &mut [u8],
     streams: &mut BTreeMap<usize, Vec<u8>>,
-    sections: Option<&[u8]>,
+    sections: Option<bald_pdb_incremental_edits::sections::Sections<'_>>,
     sizes: &[(u16, u32, u32, u32)],
     groups: &[bald_pdb_model::CoffGroup],
 ) -> Result<()> {

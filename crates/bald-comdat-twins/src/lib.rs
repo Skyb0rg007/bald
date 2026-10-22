@@ -9,6 +9,7 @@
 
 use bald_input_types::{FileId, FileRef, InputSectionId, SectionId};
 use rustc_hash::FxHashMap;
+mod legacy;
 
 /// The members a non-allocated (debug) section's reference to a discarded
 /// copy may follow to their kept twin, the `wanted` of the twin map relocation
@@ -31,7 +32,10 @@ pub fn twins<'link>(
     dropped: impl Fn(usize, usize) -> bool + Sync,
 ) -> FxHashMap<InputSectionId, InputSectionId> {
     let mut found = FxHashMap::default();
-    if files.iter().all(|obj| obj.comdat_groups.is_empty()) {
+    if files
+        .iter()
+        .all(|obj| obj.comdat_groups.is_empty() && !obj.has_linkonce)
+    {
         return found;
     }
     // Few groups hold a wanted member. The scan is sequential: it runs
@@ -84,6 +88,9 @@ pub fn twins<'link>(
                 }
             }
         }
+    }
+    if files.iter().any(|obj| obj.has_linkonce) {
+        legacy::extend(files, &wanted, &dropped, &mut found);
     }
     found
 }

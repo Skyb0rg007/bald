@@ -30,9 +30,10 @@ use bald_elf_sparc64::{
     R_SPARC_UA16, R_SPARC_UA32, R_SPARC_UA64, R_SPARC_WDISP16, R_SPARC_WDISP19, R_SPARC_WDISP22,
     R_SPARC_WDISP30, R_SPARC_WPLT30, r_type, rtype_name,
 };
+use bald_got_types::GotEntry;
 use bald_input_types::{FileId, ObjectFile};
 use bald_layout_placement::Placement;
-use bald_layout_types::{GotEntry, ImportKind};
+use bald_layout_types::ImportKind;
 use bald_reloc_records::Relocations;
 use bald_reloc_scan::{GF_INTERPOSABLE, ScanInputs, ScanResult, TlsForm, pic_error};
 use bald_reloc_scan_loop::demands::Demands;

@@ -1,4 +1,5 @@
 use anyhow::Result;
+use bald_got_types::{GotTable, GotTarget};
 use rayon::prelude::*;
 
 use bald_elf_types::SHF_WRITE;
@@ -8,7 +9,7 @@ use bald_input_types::{
 };
 use bald_layout_merge_types::OutputSection;
 use bald_layout_placement::{Deletions, Placement};
-use bald_layout_types::{GlobalSet, GotEntry, GotTable, GotTarget};
+use bald_layout_types::GlobalSet;
 use bald_reloc::{BaseRelativeDynamic, base_relative_site, irelative_site, symbolic_word_gidx};
 use bald_reloc_scan::GF_BASE_REL;
 use bald_resolve_types::{Definition, Resolution};
@@ -141,10 +142,13 @@ pub fn count_abs64_dynamic_relocations<const SCRIPTED: bool>(
                     counts.symbolic += 1;
                     true
                 } else if pic
-                    && arch == bald_elf_types::Arch::X86
+                    && matches!(
+                        arch,
+                        bald_elf_types::Arch::X86 | bald_elf_types::Arch::X86_64
+                    )
                     && irelative_site(object, resolution, global_flags, target).is_some()
                 {
-                    // An R_386_IRELATIVE record, after the RELATIVE prefix.
+                    // An x86 IRELATIVE record, after the RELATIVE prefix.
                     counts.symbolic += 1;
                     true
                 } else {
@@ -240,7 +244,7 @@ pub fn count_got_relative_relocations(
     got.entries
         .iter()
         .filter(|&&(entry, _)| {
-            let GotEntry::Addr(target) = entry else {
+            let Some((target, _)) = got.address_entry(entry) else {
                 return false;
             };
             match target {

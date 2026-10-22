@@ -1,0 +1,57 @@
+//! SIZE references settle only after as-needed library selection.
+use anyhow::Result;
+use bald_elf_types::Arch;
+use bald_input_types::{FileRef, GlobalId, SectionRelocationId};
+use bald_layout_dyn_select::{DynamicSelection, ImportFlags};
+use bald_reloc_scan::GF_STATIC_SIZE;
+use bald_resolve_types::Resolution;
+
+pub fn settle(
+    arch: Arch,
+    files: &[FileRef],
+    resolution: &Resolution,
+    selection: &DynamicSelection,
+    imports: (&ImportFlags, &mut Vec<GlobalId>),
+    flags: &mut [u8],
+    sites: &mut [Vec<SectionRelocationId>],
+) -> Result<()> {
+    // Other targets use the high flag bits for their own ABI metadata.
+    if !matches!(arch, Arch::X86_64 | Arch::X86) || selection.effective_dynamic.is_empty() {
+        return Ok(());
+    }
+    let mut changed = false;
+    for (&global, metadata) in &selection.effective_dynamic {
+        if metadata.source.dso().is_none()
+            && imports.0.contains_key(&global)
+            && imports.0[&global].size()
+        {
+            flags[global.index()] |= GF_STATIC_SIZE;
+            changed = true;
+        }
+    }
+    if !changed {
+        return Ok(());
+    }
+    imports
+        .1
+        .retain(|g| flags[g.index()] & GF_STATIC_SIZE == 0 || !imports.0[g].size_only());
+    for (file, sites) in sites.iter_mut().enumerate() {
+        let object = files[file];
+        let mut kept = Vec::with_capacity(sites.len());
+        for &site in sites.iter() {
+            let relocation = object
+                .relas_for(site.section().index())?
+                .at(site.relocation().index());
+            let global = (relocation.sym() as usize)
+                .checked_sub(object.first_global)
+                .and_then(|i| resolution.file_globals[file].get(i));
+            if !(bald_reloc::size_site(arch, relocation.rtype())
+                && global.is_some_and(|g| flags[g.index()] & GF_STATIC_SIZE != 0))
+            {
+                kept.push(site);
+            }
+        }
+        *sites = kept;
+    }
+    Ok(())
+}

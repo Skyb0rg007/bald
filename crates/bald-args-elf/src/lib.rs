@@ -483,6 +483,7 @@ pub struct LinkingArgs {
     pub plugin: Option<String>,
     /// Plugin options in command-line order, including `-mllvm` and `--lto-O` aliases.
     pub plugin_opts: Vec<String>,
+    pub fat_lto_objects: bool,
 }
 
 /// Dynamic symbol and loader metadata controls.

@@ -312,7 +312,7 @@ pub fn build<'link>(inputs: EmitRelocInputs<'_, 'link>) -> Result<EmitRelocOutpu
                         let global = si
                             .checked_sub(obj.first_global)
                             .map(|index| global_flags[resolution.file_globals[fi][index].index()]);
-                        if gotpcrel_relaxable(global, &obj.symbols[si], pic) {
+                        if gotpcrel_relaxable(global, &obj.symbols[si], pic, true) {
                             let kind = classify_gotpcrel(
                                 rtype,
                                 obj.section_bytes(shndx)?,

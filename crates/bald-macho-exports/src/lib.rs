@@ -112,8 +112,8 @@ fn collect_exports<'a>(input: &ExportInputs<'a, '_>) -> Vec<Export<'a>> {
                 {
                     return None;
                 }
-                // An absolute symbol exports its value. ld64 and lld both
-                // write it less the image base, as they do every address.
+                // LLD exports absolutes less the image base. Apple's ld64
+                // uses the raw value; this frontend follows LLD.
                 if symbol.is_absolute() {
                     return Some(Export {
                         name: object.sym_name(symbol),

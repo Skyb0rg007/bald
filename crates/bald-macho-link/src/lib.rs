@@ -2,6 +2,7 @@
 //! imports, rebases, and bind records, and writes executables and dylibs.
 
 mod reexports;
+mod tls;
 
 use anyhow::{Context, Result};
 use bald_process_lifetime::ProcessLifetime;
@@ -144,6 +145,21 @@ pub fn link<'link>(
         dylib_uses,
         phase,
     )?;
+    let kept_aliases: Vec<_> = opts
+        .aliases
+        .iter()
+        .filter(|(_, alias)| {
+            live.as_ref().is_none_or(|live| {
+                names
+                    .find(alias.as_bytes())
+                    .is_none_or(|name| live.name_is_referenced(name.index()))
+            })
+        })
+        .cloned()
+        .collect();
+    let mut stripped_opts = opts.clone();
+    stripped_opts.aliases = &kept_aliases;
+    let opts = &stripped_opts;
     // As ld64, which names the first in its own order.
     if opts.no_weak_imports
         && let Some(name) = (weak_imports.iter())
@@ -213,6 +229,17 @@ pub fn link<'link>(
         flat_ok,
         weak_defs: &weak_defs,
     });
+    tls::check(tls::Inputs {
+        arch,
+        objects: &objects,
+        placements: &placements,
+        object_names: &object_names,
+        names: &names,
+        globals: &globals,
+        dylibs: &dylibs,
+        ordinals: &import_ordinal,
+        tlvp: &tlvp_names,
+    })?;
     // A dropped personality would leave the LSDA without the routine that
     // runs it, so a throw skips cleanups.
     if let Some((name, object)) = undefined_personality {

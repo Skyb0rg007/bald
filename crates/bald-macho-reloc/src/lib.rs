@@ -75,6 +75,15 @@ impl<'a> RelocContext<'a> {
         } else {
             own.or_else(|| self.globals.get(&self.symbol_name(oi, symbol)).copied())
         };
+        // An imported TLVP operand must have its descriptor slot. A body
+        // patch can introduce this relocation to a pre-existing ordinary import;
+        // decline that patch so the full link validates the dylib's symbol kind.
+        if def.is_none() && self.imports.names.contains(&self.symbol_name(oi, symbol)) {
+            bail!(
+                "{}: TLV relocation requires a thread-local import slot",
+                object.name
+            );
+        }
         if def.map_or_else(|| entry.is_absolute(), |def| !self.is_tlv_definition(def)) {
             bail!(
                 "{}: TLV relocation requires that symbol {} be thread-local",

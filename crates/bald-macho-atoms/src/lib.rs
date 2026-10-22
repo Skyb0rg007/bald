@@ -49,10 +49,10 @@ pub fn splittable(sec: &MachoSection) -> bool {
 ///
 /// Excluded: literal sections, whose contents are coalesced by value and have
 /// no symbols to cut at; `__eh_frame` and `__compact_unwind`, which are
-/// records the unwinder walks in order; and zerofill, which has no bytes.
+/// records the unwinder walks in order.
 #[doc(hidden)]
 fn can_split(sec: &MachoSection) -> bool {
-    if sec.is_zerofill() || sec.size == 0 || sec.segname == "__LD" {
+    if sec.size == 0 || sec.segname == "__LD" {
         return false;
     }
     if matches!(sec.sectname.as_str(), "__compact_unwind" | "__eh_frame") {
@@ -162,11 +162,10 @@ pub fn split_icf_atoms(objects: &mut [MachoObject]) {
 ///
 /// With `unexported`, local and hidden functions get atoms too, for
 /// deduplication, which folds whatever no other image can see.
-pub fn split_weak_functions(objects: &mut [MachoObject], unexported: bool) {
-    let mode = if unexported {
-        Narrow::Unexported
-    } else {
-        Narrow::Weak
+pub fn split_weak_functions(objects: &mut [MachoObject], unexported: bool, literals: bool) {
+    let mode = Narrow {
+        unexported,
+        literals,
     };
     objects
         .par_iter_mut()
@@ -175,17 +174,17 @@ pub fn split_weak_functions(objects: &mut [MachoObject], unexported: bool) {
 
 /// Which functions a narrow split gives atoms of their own.
 #[derive(Clone, Copy)]
-enum Narrow {
-    Weak,
-    Unexported,
+struct Narrow {
+    unexported: bool,
+    literals: bool,
 }
 
 impl Narrow {
     fn wants(self, obj: &MachoObject, symbol: &bald_macho_types::Nlist64) -> bool {
         let weak = symbol.is_ext() && symbol.is_weak_def();
-        match self {
-            Self::Weak => weak,
-            Self::Unexported => {
+        match self.unexported {
+            false => weak,
+            true => {
                 let exported = symbol.is_ext()
                     && !symbol.is_private_ext()
                     && !(weak && symbol.n_desc & N_WEAK_REF != 0);
@@ -196,12 +195,25 @@ impl Narrow {
 }
 
 fn split_object(obj: &mut MachoObject, narrow: Option<Narrow>, keep_lsda: bool) {
-    if obj.flags & MH_SUBSECTIONS_VIA_SYMBOLS == 0 {
+    let subsections = obj.flags & MH_SUBSECTIONS_VIA_SYMBOLS != 0;
+    // ld64 allocates large zero-fill symbols individually even without
+    // subsections_via_symbols, so small data stays within RIP-relative reach.
+    let large_bss = obj
+        .sections
+        .iter()
+        .any(|section| section.is_zerofill() && section.size > i32::MAX as u64);
+    if !subsections && !large_bss {
         return;
     }
     // An object with no weak function has nothing to cut, and need not
     // have its relocations scanned.
     if let Some(narrow) = narrow
+        && !large_bss
+        && !(narrow.literals
+            && obj
+                .sections
+                .iter()
+                .any(|section| section.sect_type() == 0x2))
         && !(obj.symbols.iter().enumerate()).any(|(index, symbol)| {
             narrow.wants(obj, symbol)
                 && symbol.is_defined_sect()
@@ -226,6 +238,7 @@ fn split_object(obj: &mut MachoObject, narrow: Option<Narrow>, keep_lsda: bool) 
         .iter()
         .map(|sec| {
             !can_split(sec)
+                || (!subsections && !(sec.is_zerofill() && sec.size > i32::MAX as u64))
                 || (keep_lsda && sec.segname == "__TEXT" && sec.sectname == "__gcc_except_tab")
         })
         .collect();
@@ -263,7 +276,7 @@ fn split_object(obj: &mut MachoObject, narrow: Option<Narrow>, keep_lsda: bool) 
         weak_function_cuts(obj, narrow, &old, &keep_whole, &mut cuts);
     }
     for (si, sec) in old.iter().enumerate() {
-        if narrow.is_some() || sec.sect_type() != 0x2 || keep_whole[si] {
+        if narrow.is_some_and(|mode| !mode.literals) || sec.sect_type() != 0x2 || keep_whole[si] {
             continue;
         }
         let bytes = &obj.data[sec.offset as usize..sec.offset as usize + sec.size as usize];
@@ -278,15 +291,14 @@ fn split_object(obj: &mut MachoObject, narrow: Option<Narrow>, keep_lsda: bool) 
         // An alternate entry lies inside the atom before it. Cutting there
         // lets dead stripping keep a Swift metadata record's address point
         // but drop the words before it, which the runtime reads.
-        if narrow.is_some()
-            || sym.is_stab()
-            || !sym.is_defined_sect()
-            || sym.n_desc & N_ALT_ENTRY != 0
-        {
+        if sym.is_stab() || !sym.is_defined_sect() || sym.n_desc & N_ALT_ENTRY != 0 {
             continue;
         }
         let si = obj.sym_sect[syi].index();
         let Some(sec) = old.get(si) else { continue };
+        if narrow.is_some() && !(sec.is_zerofill() && large_bss) {
+            continue;
+        }
         // C strings are indivisible NUL-terminated fragments. A symbol may
         // name an interior byte; cutting there would let folding or GC detach
         // the suffix from the string whose address the program uses.
@@ -425,12 +437,12 @@ fn split_object(obj: &mut MachoObject, narrow: Option<Narrow>, keep_lsda: bool) 
         }
         let relocs = std::mem::take(&mut sec.relocs);
         for &(start, end, _) in &pieces[si] {
-            // An atom inherits its section's alignment, but no more than
-            // its own address can justify: a function the assembler put
-            // at +0x24 of a 16-byte-aligned section needs 4, and
-            // demanding 16 would move it.
+            // Data atoms preserve their section's alignment and address
+            // modulus. Functions and strings infer their own alignment.
             let addr = sec.addr + start;
-            let align = if addr == 0 {
+            let align = if addr == 0
+                || (sec.sect_type() != 0x2 && sec.flags & S_ATTR_PURE_INSTRUCTIONS == 0)
+            {
                 sec.align_pow2
             } else {
                 sec.align_pow2.min(addr.trailing_zeros())
@@ -441,7 +453,11 @@ fn split_object(obj: &mut MachoObject, narrow: Option<Narrow>, keep_lsda: bool) 
                 sectname: sec.sectname.clone(),
                 addr,
                 size: end - start,
-                offset: sec.offset + start as u32,
+                offset: if sec.is_zerofill() {
+                    0
+                } else {
+                    sec.offset + start as u32
+                },
                 align_pow2: align,
                 flags: sec.flags,
                 input_section: sec.input_section,

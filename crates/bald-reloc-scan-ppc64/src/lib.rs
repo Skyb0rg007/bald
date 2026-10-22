@@ -11,6 +11,7 @@
 //! `R_PPC64_TLS` on the access that uses an initial-exec offset), and those
 //! markers are what make it safe to rewrite the sequence in an executable.
 
+use bald_got_types::GotEntry;
 pub mod calls;
 
 use anyhow::Result;
@@ -24,29 +25,30 @@ use bald_elf_ppc64::{
     R_PPC64_DTPREL16_HI, R_PPC64_DTPREL16_HIGH, R_PPC64_DTPREL16_HIGHA, R_PPC64_DTPREL16_HIGHER,
     R_PPC64_DTPREL16_HIGHERA, R_PPC64_DTPREL16_HIGHEST, R_PPC64_DTPREL16_HIGHESTA,
     R_PPC64_DTPREL16_LO, R_PPC64_DTPREL16_LO_DS, R_PPC64_DTPREL34, R_PPC64_DTPREL64, R_PPC64_ENTRY,
-    R_PPC64_GOT_PCREL34, R_PPC64_GOT_TLSGD_PCREL34, R_PPC64_GOT_TLSGD16, R_PPC64_GOT_TLSGD16_HA,
-    R_PPC64_GOT_TLSGD16_HI, R_PPC64_GOT_TLSGD16_LO, R_PPC64_GOT_TLSLD_PCREL34, R_PPC64_GOT_TLSLD16,
-    R_PPC64_GOT_TLSLD16_HA, R_PPC64_GOT_TLSLD16_HI, R_PPC64_GOT_TLSLD16_LO,
-    R_PPC64_GOT_TPREL_PCREL34, R_PPC64_GOT_TPREL16_DS, R_PPC64_GOT_TPREL16_HA,
-    R_PPC64_GOT_TPREL16_HI, R_PPC64_GOT_TPREL16_LO_DS, R_PPC64_GOT16, R_PPC64_GOT16_DS,
-    R_PPC64_GOT16_HA, R_PPC64_GOT16_HI, R_PPC64_GOT16_LO, R_PPC64_GOT16_LO_DS, R_PPC64_NONE,
-    R_PPC64_PCREL_OPT, R_PPC64_PCREL34, R_PPC64_PLT_PCREL34, R_PPC64_PLT_PCREL34_NOTOC,
-    R_PPC64_PLT16_HA, R_PPC64_PLT16_HI, R_PPC64_PLT16_LO, R_PPC64_PLT16_LO_DS, R_PPC64_PLTCALL,
-    R_PPC64_PLTCALL_NOTOC, R_PPC64_PLTSEQ, R_PPC64_PLTSEQ_NOTOC, R_PPC64_REL14,
-    R_PPC64_REL14_BRNTAKEN, R_PPC64_REL14_BRTAKEN, R_PPC64_REL16, R_PPC64_REL16_HA,
-    R_PPC64_REL16_HI, R_PPC64_REL16_LO, R_PPC64_REL24, R_PPC64_REL24_NOTOC, R_PPC64_REL32,
-    R_PPC64_REL64, R_PPC64_TLS, R_PPC64_TLSGD, R_PPC64_TLSLD, R_PPC64_TOC16, R_PPC64_TOC16_DS,
-    R_PPC64_TOC16_HA, R_PPC64_TOC16_HI, R_PPC64_TOC16_LO, R_PPC64_TOC16_LO_DS, R_PPC64_TPREL16,
-    R_PPC64_TPREL16_DS, R_PPC64_TPREL16_HA, R_PPC64_TPREL16_HI, R_PPC64_TPREL16_HIGH,
-    R_PPC64_TPREL16_HIGHA, R_PPC64_TPREL16_HIGHER, R_PPC64_TPREL16_HIGHERA,
-    R_PPC64_TPREL16_HIGHEST, R_PPC64_TPREL16_HIGHESTA, R_PPC64_TPREL16_LO, R_PPC64_TPREL16_LO_DS,
-    R_PPC64_TPREL34, R_PPC64_TPREL64, STO_PPC64_LOCAL_MASK, rtype_name,
+    R_PPC64_GOT_DTPREL16_DS, R_PPC64_GOT_DTPREL16_HA, R_PPC64_GOT_DTPREL16_HI,
+    R_PPC64_GOT_DTPREL16_LO_DS, R_PPC64_GOT_PCREL34, R_PPC64_GOT_TLSGD_PCREL34,
+    R_PPC64_GOT_TLSGD16, R_PPC64_GOT_TLSGD16_HA, R_PPC64_GOT_TLSGD16_HI, R_PPC64_GOT_TLSGD16_LO,
+    R_PPC64_GOT_TLSLD_PCREL34, R_PPC64_GOT_TLSLD16, R_PPC64_GOT_TLSLD16_HA, R_PPC64_GOT_TLSLD16_HI,
+    R_PPC64_GOT_TLSLD16_LO, R_PPC64_GOT_TPREL_PCREL34, R_PPC64_GOT_TPREL16_DS,
+    R_PPC64_GOT_TPREL16_HA, R_PPC64_GOT_TPREL16_HI, R_PPC64_GOT_TPREL16_LO_DS, R_PPC64_GOT16,
+    R_PPC64_GOT16_DS, R_PPC64_GOT16_HA, R_PPC64_GOT16_HI, R_PPC64_GOT16_LO, R_PPC64_GOT16_LO_DS,
+    R_PPC64_NONE, R_PPC64_PCREL_OPT, R_PPC64_PCREL34, R_PPC64_PLT_PCREL34,
+    R_PPC64_PLT_PCREL34_NOTOC, R_PPC64_PLT16_HA, R_PPC64_PLT16_HI, R_PPC64_PLT16_LO,
+    R_PPC64_PLT16_LO_DS, R_PPC64_PLTCALL, R_PPC64_PLTCALL_NOTOC, R_PPC64_PLTSEQ,
+    R_PPC64_PLTSEQ_NOTOC, R_PPC64_REL14, R_PPC64_REL14_BRNTAKEN, R_PPC64_REL14_BRTAKEN,
+    R_PPC64_REL16, R_PPC64_REL16_HA, R_PPC64_REL16_HI, R_PPC64_REL16_LO, R_PPC64_REL24,
+    R_PPC64_REL24_NOTOC, R_PPC64_REL32, R_PPC64_REL64, R_PPC64_TLS, R_PPC64_TLSGD, R_PPC64_TLSLD,
+    R_PPC64_TOC16, R_PPC64_TOC16_DS, R_PPC64_TOC16_HA, R_PPC64_TOC16_HI, R_PPC64_TOC16_LO,
+    R_PPC64_TOC16_LO_DS, R_PPC64_TPREL16, R_PPC64_TPREL16_DS, R_PPC64_TPREL16_HA,
+    R_PPC64_TPREL16_HI, R_PPC64_TPREL16_HIGH, R_PPC64_TPREL16_HIGHA, R_PPC64_TPREL16_HIGHER,
+    R_PPC64_TPREL16_HIGHERA, R_PPC64_TPREL16_HIGHEST, R_PPC64_TPREL16_HIGHESTA, R_PPC64_TPREL16_LO,
+    R_PPC64_TPREL16_LO_DS, R_PPC64_TPREL34, R_PPC64_TPREL64, STO_PPC64_LOCAL_MASK, rtype_name,
 };
 use bald_elf_ppc64_abi::{R_PPC64_ADDR64, R_PPC64_TOC};
 use bald_elf_types::{STT_FUNC, STT_GNU_IFUNC};
 use bald_input_types::{FileId, FileRef, ObjectFile};
 use bald_layout_placement::Placement;
-use bald_layout_types::{GotEntry, ImportKind};
+use bald_layout_types::ImportKind;
 use bald_reloc_records::Relocations;
 use bald_reloc_scan::{ScanInputs, ScanResult, pic_error};
 use bald_reloc_scan_loop::demands::Demands;
@@ -292,7 +294,6 @@ fn inert(rtype: u32) -> bool {
             | R_PPC64_PLTCALL
             | R_PPC64_PLTCALL_NOTOC
             | R_PPC64_PCREL_OPT
-            | R_PPC64_DTPREL64
     )
 }
 
@@ -477,6 +478,10 @@ impl<A: Abi> RelocScan for Ppc64<A> {
                 name(rtype)
             )));
         }
+        // Only GNU shared links bind an allocated DTPREL64 word dynamically.
+        if rtype == R_PPC64_DTPREL64 && (cx.common.lld || !cx.shared) {
+            return Ok(None);
+        }
         // A DTP-relative offset to a local is this module's: nothing to ask.
         if dtp_relative(rtype) && (rela.sym() as usize) < cx.obj.first_global {
             return Ok(None);
@@ -506,6 +511,11 @@ impl<A: Abi> RelocScan for Ppc64<A> {
             // or a weak reference left to it (crtstuff's `_ITM_*` hooks),
             // as on every other target.
             R_PPC64_ADDR64 | R_PPC64_TOC => out.absolute_word(s),
+            R_PPC64_DTPREL64 => {
+                if let Some(global) = s.interposable() {
+                    out.loader_word(s, global);
+                }
+            }
             _ if address_form(rtype) => {
                 out.toc_base |= toc_relative(rtype);
                 let dso = if image_relative(rtype) {
@@ -555,6 +565,18 @@ impl<A: Abi> RelocScan for Ppc64<A> {
                     out.notoc_plt |= rtype == R_PPC64_REL24_NOTOC;
                 }
             }
+            R_PPC64_GOT16 | R_PPC64_GOT16_LO | R_PPC64_GOT16_HI | R_PPC64_GOT16_HA
+            | R_PPC64_GOT16_DS | R_PPC64_GOT16_LO_DS
+                if !s.cx.common.lld && s.rela.r_addend != 0 =>
+            {
+                out.got.push(GotEntry::AddrAt(
+                    s.cx.file,
+                    bald_input_types::SectionRelocationId::from_usize_unchecked(s.shndx, s.index),
+                ));
+                if let Some(global) = s.interposable() {
+                    out.import(global, ImportKind::Got);
+                }
+            }
             R_PPC64_GOT16
             | R_PPC64_GOT16_LO
             | R_PPC64_GOT16_HI
@@ -568,6 +590,22 @@ impl<A: Abi> RelocScan for Ppc64<A> {
             | R_PPC64_PLT16_LO_DS
             | R_PPC64_PLT_PCREL34
             | R_PPC64_PLT_PCREL34_NOTOC => out.got_address(s),
+            R_PPC64_GOT_DTPREL16_DS
+            | R_PPC64_GOT_DTPREL16_LO_DS
+            | R_PPC64_GOT_DTPREL16_HI
+            | R_PPC64_GOT_DTPREL16_HA => {
+                if !s.cx.common.lld && s.rela.r_addend != 0 {
+                    out.got.push(GotEntry::DtpOffAt(
+                        s.cx.file,
+                        bald_input_types::SectionRelocationId::from_usize_unchecked(
+                            s.shndx, s.index,
+                        ),
+                    ));
+                } else {
+                    out.got.push(GotEntry::DtpOff(s.got_target()));
+                }
+                out.import_if(s.interposable(), ImportKind::Tls);
+            }
             R_PPC64_GOT_TPREL16_HA
             | R_PPC64_GOT_TPREL16_LO_DS
             | R_PPC64_GOT_TPREL16_DS
@@ -646,11 +684,11 @@ impl<A: Abi> RelocScan for Ppc64<A> {
         Ok(0)
     }
 
-    /// Non-PIC code names its personality routine by absolute address
-    /// (`R_PPC64_ADDR64`): an imported one needs a canonical PLT entry.
+    /// Imported absolute personalities use an indirect GOT encoding at emission.
     fn eh_frame(&mut self, cx: &FileCx<'_>, shndx: usize, out: &mut Demands) -> Result<()> {
         scan_eh_frame(cx, shndx, out, name, |rtype| match rtype {
-            R_PPC64_ADDR64 | R_PPC64_ADDR32 => EhField::Absolute,
+            R_PPC64_ADDR64 => EhField::Indirect,
+            R_PPC64_ADDR32 => EhField::Absolute,
             R_PPC64_REL64 | R_PPC64_REL32 => EhField::PcRelative,
             _ => EhField::Other,
         })

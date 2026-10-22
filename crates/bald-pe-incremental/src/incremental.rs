@@ -91,11 +91,10 @@ pub fn archive_digest_of(archive: &bald_coff_archive::Archive<'_>) -> Option<[u8
         match member {
             bald_coff_archive::Member::Import(body) => blob(&mut proof, body),
             // Rust's lib.rmeta is neither: no link reads it.
-            bald_coff_archive::Member::Coff(body)
-                if body.starts_with(b"BC\xC0\xDE")
-                    || body.starts_with(&[0xDE, 0xC0, 0x17, 0x0B]) =>
-            {
-                blob(&mut proof, body);
+            bald_coff_archive::Member::Coff(body) => {
+                if let Some(bitcode) = bald_coff_types::sections::lto_bitcode(body) {
+                    blob(&mut proof, bitcode);
+                }
             }
             _ => {}
         }

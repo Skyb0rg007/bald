@@ -6,6 +6,7 @@ use rayon::prelude::*;
 
 const SHIFT: u32 = 20;
 pub const ARM_CONDITIONAL_RANGE: i64 = (1 << 20) - 32;
+pub const PPC64_CONDITIONAL_RANGE: i64 = 1 << 15;
 
 /// One branch relocation of a thunk-capable output section.
 #[derive(Clone, Copy)]
@@ -57,6 +58,24 @@ impl Origin {
         ..Self::UNKNOWN
     };
 
+    /// A PowerPC64 conditional branch has a signed 16-bit displacement.
+    pub const UNKNOWN_PPC64_SHORT: Self = Self {
+        addend: 4,
+        ..Self::UNKNOWN
+    };
+
+    #[inline]
+    pub fn conditional_range(self) -> Option<i64> {
+        if self.addend.wrapping_sub(3) as u64 > 1 || self.known() {
+            return None;
+        }
+        Some(if self.addend == 3 {
+            ARM_CONDITIONAL_RANGE
+        } else {
+            PPC64_CONDITIONAL_RANGE
+        })
+    }
+
     #[inline]
     #[must_use]
     pub fn known(self) -> bool {
@@ -78,11 +97,9 @@ impl Call {
         if !o.known() && o.addend == Origin::UNKNOWN_FORCED.addend {
             return false;
         }
-        let range = if !o.known() && o.addend == Origin::UNKNOWN_SHORT.addend {
-            range.min(ARM_CONDITIONAL_RANGE)
-        } else {
-            range
-        };
+        let range = o
+            .conditional_range()
+            .map_or(range, |short| range.min(short));
         let wide = !o.known() && o.addend == Origin::UNKNOWN_WIDE.addend;
         let (back, ahead) = if wide {
             (2 * range + 56, 2 * range + 68)
@@ -101,9 +118,9 @@ impl Call {
     #[inline]
     #[must_use]
     pub fn short_at_risk(&self, every: bool) -> bool {
-        let o = self.origin;
-        let safe = ARM_CONDITIONAL_RANGE - (ARM_CONDITIONAL_RANGE >> 3);
-        !o.known() && o.addend == Origin::UNKNOWN_SHORT.addend && (every || !self.in_reach(safe))
+        self.origin
+            .conditional_range()
+            .is_some_and(|range| every || !self.in_reach(range - (range >> 3)))
     }
 }
 
@@ -245,6 +262,53 @@ impl Bins {
         let (first, count) = self.runs[self.ranks[output.index()] as usize];
         (self.bin(output, lower)..first + count)
             .map(|b| &self.order[self.bounds[b]..self.bounds[b + 1]])
+    }
+}
+
+/// One file's branches as planning walks them.
+pub struct FileWalk {
+    pub count: usize,
+    /// Calls that might leave the range, indexed within the file.
+    pub far: Vec<Call>,
+    pub out_of_range: bool,
+    pub short: bool,
+    /// Every far call's origin is known.
+    pub exact: bool,
+    /// The output sections holding far calls.
+    pub outputs: Vec<OutputSectionId>,
+}
+
+impl FileWalk {
+    #[inline(always)]
+    pub fn observe(&mut self, mut call: Call, range: i64, near_limit: u64, skip_near: bool) {
+        let short = if let Some(reach) = call.origin.conditional_range() {
+            let reach = reach.min(range);
+            let safe = reach - (reach >> 3);
+            if skip_near && call.target.abs_diff(call.site) < safe as u64 {
+                self.count += 1;
+                return;
+            }
+            true
+        } else {
+            false
+        };
+        self.short |= short;
+        let in_reach = call.in_reach(range);
+        self.out_of_range |= !in_reach;
+        if short || !in_reach || call.target.abs_diff(call.site) >= near_limit {
+            call.index = self.count as u32;
+            self.exact &= call.origin.known();
+            if self
+                .far
+                .last()
+                .is_none_or(|last| last.out_sec != call.out_sec)
+                && !self.outputs.contains(&call.out_sec)
+            {
+                self.outputs.push(call.out_sec);
+            }
+            self.far.push(call);
+        }
+        self.count += 1;
     }
 }
 

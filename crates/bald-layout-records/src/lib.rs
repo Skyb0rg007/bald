@@ -1,22 +1,33 @@
 //! Fixed-size records the layout hands to the output writers: GNU
 //! properties, AArch64 veneers and PT_NOTE segments.
 
-/// One merged 4-byte GNU program property.
+/// One merged GNU program property (flag, 4-byte word, or address-sized value).
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct GnuProperty {
     pub kind: u32,
     pub value: u32,
+    pub upper: u32,
+    pub size: u32,
 }
 
 impl GnuProperty {
     #[inline]
     pub const fn new(kind: u32, value: u32) -> Self {
-        Self { kind, value }
+        Self {
+            kind,
+            value,
+            upper: 0,
+            size: 4,
+        }
+    }
+
+    pub fn encoded_size(&self, elf32: bool) -> u64 {
+        8 + u64::from(self.size).next_multiple_of(if elf32 { 4 } else { 8 })
     }
 }
 
-const _: [(); 8] = [(); std::mem::size_of::<GnuProperty>()];
+const _: [(); 16] = [(); std::mem::size_of::<GnuProperty>()];
 
 /// One AArch64 range-extension veneer and its final branch target.
 #[repr(C)]

@@ -161,6 +161,7 @@ fn pe_library_key(path: &Path) -> String {
 struct ResolvedLibrary {
     path: PathBuf,
     key: String,
+    spelling: String,
     found: bool,
 }
 
@@ -198,8 +199,16 @@ impl DefaultLibraryCache {
             let (path, found) =
                 find_pe_default_library(name, dirs, recorder, self.overlay.as_ref())?;
             let key = pe_library_key(&path);
-            self.resolved
-                .insert(name.to_vec(), ResolvedLibrary { path, key, found });
+            let spelling = path.to_string_lossy().to_ascii_lowercase();
+            self.resolved.insert(
+                name.to_vec(),
+                ResolvedLibrary {
+                    path,
+                    key,
+                    spelling,
+                    found,
+                },
+            );
         }
         Ok(&self.resolved[name])
     }
@@ -240,7 +249,7 @@ pub fn next_pe_default_library(
                 if name.is_empty() {
                     continue;
                 }
-                suppressed.insert(cache.resolve(name, dirs, recorder)?.key.clone());
+                suppressed.insert(cache.resolve(name, dirs, recorder)?.spelling.clone());
                 continue;
             }
             if !option.eq_ignore_ascii_case(b"defaultlib") {
@@ -322,7 +331,7 @@ impl Request<'_> {
             }
         }
         let library = cache.resolve(name, dirs, recorder)?.clone();
-        if self.suppressed.contains(&library.key) || cache.loaded.contains(&library.key) {
+        if self.suppressed.contains(&library.spelling) || cache.loaded.contains(&library.key) {
             return Ok(None);
         }
         // Resolution already tested the selected file. Retain that result

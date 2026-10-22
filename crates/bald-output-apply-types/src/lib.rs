@@ -1,5 +1,6 @@
 //! Shared output-copy and relocation-application job descriptions.
 
+use bald_got_types::{GotEntry, GotTable, GotTarget};
 pub mod site;
 
 use bald_elf_types::Arch;
@@ -10,11 +11,10 @@ use bald_layout_merge_types::{FragMap, OutputSection, OutputSectionId};
 use bald_layout_placement::Deletions;
 use bald_layout_placement::Placement;
 use bald_layout_types::GlobalSet;
-use bald_layout_types::GotTable;
 use bald_layout_types::IpltTable;
 use bald_layout_types::Layout;
 use bald_layout_types::PltSlotId;
-use bald_layout_types::{GotEntry, GotTarget};
+
 use bald_resolve_types::Resolution;
 use rustc_hash::FxHashMap;
 
@@ -260,8 +260,9 @@ pub struct RelocationLayout<'a, 'link> {
     pub many_merge_frags: bool,
     pub got: &'a GotTable,
     pub got_addr: u64,
+    pub ppc64_toc: u64,
     pub got_base: u64,
-    pub got_addr_off_global: &'a [Option<bald_layout_types::GotOffset>],
+    pub got_addr_off_global: &'a [Option<bald_got_types::GotOffset>],
     pub tp_addr: u64,
     pub tls_vaddr: u64,
     pub shared: bool,
@@ -316,6 +317,7 @@ impl<'a, 'link> RelocationLayout<'a, 'link> {
             many_merge_frags: layout.sections.many_merge_frags,
             got: &layout.synthetic.got,
             got_addr: layout.synthetic.got_addr,
+            ppc64_toc: layout.synthetic.ppc64_toc,
             got_base: layout.synthetic.got_base,
             got_addr_off_global: &layout.synthetic.got_addr_off_global,
             tp_addr: layout.synthetic.tp_addr,
@@ -442,6 +444,21 @@ impl<'a, 'link> RelocationLayout<'a, 'link> {
         symbol: InputSymbolId,
     ) -> Option<u64> {
         let alloc = obj.sections[section].sh_flags & bald_elf_types::SHF_ALLOC != 0;
+        if alloc
+            && matches!(self.arch, Arch::X86_64 | Arch::X86)
+            && let Some(global) = symbol
+                .sym
+                .index()
+                .checked_sub(obj.first_global)
+                .and_then(|i| resolution.file_globals[symbol.file.index()].get(i))
+            && self.global_flags[global.index()] & bald_reloc_scan::GF_STATIC_SIZE != 0
+        {
+            return Some(if self.lld {
+                bald_reloc::symbol_size(self.files, obj, resolution, symbol, Some(self.deletions))
+            } else {
+                0
+            });
+        }
         let preemptible = self.dynamic.as_ref().map(|dynamic| dynamic.preemptible);
         bald_reloc::size_in_place(
             self.files,

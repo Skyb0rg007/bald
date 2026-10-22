@@ -1,8 +1,6 @@
+mod characteristics;
 use bald_coff::CoffObject;
-use bald_coff_types::{
-    IMAGE_SCN_CNT_CODE, IMAGE_SCN_CNT_INITIALIZED_DATA, IMAGE_SCN_CNT_UNINITIALIZED_DATA,
-    IMAGE_SCN_MEM_EXECUTE, align_of_characteristics,
-};
+use bald_coff_types::{IMAGE_SCN_MEM_EXECUTE, align_of_characteristics};
 use bald_pe_section_plan::Discovered;
 use bald_pe_write_plan::{OutSec, Placement, canonical};
 use bald_pe_write_types::{InputSectionRef, OutputSectionId};
@@ -19,6 +17,21 @@ fn output_section(name: &[u8]) -> OutSec {
         file_off: 0,
         has_raw: false,
     }
+}
+
+type NameClass<'a> = (&'a [u8], u32, &'a [u8]);
+
+fn local_output<'a>(
+    name: &'a [u8],
+    chars: u32,
+    input: &'a [u8],
+    sections: &mut Vec<OutSec>,
+    names: &mut Vec<NameClass<'a>>,
+) -> OutputSectionId {
+    let index = OutputSectionId::from_usize_unchecked(sections.len());
+    sections.push(output_section(name));
+    names.push((name, chars, input));
+    index
 }
 
 /// How contributions are grouped into output sections.
@@ -54,6 +67,7 @@ pub fn discover<'a>(
         ..
     }: DiscoveryOptions,
 ) -> Discovered<'a> {
+    let split = lld_link || mingw_names;
     // Classify contributions per object in parallel, then merge the handful of
     // output-section names per object in object order.
     let discovered: Vec<_> = objects
@@ -62,6 +76,9 @@ pub fn discover<'a>(
         .map(|(oi, o)| {
             let mut outsecs: Vec<OutSec> = Vec::new();
             let mut out_index: FxHashMap<&'a [u8], OutputSectionId> = FxHashMap::default();
+            // Ordinary objects need one name lookup. Only permission variants
+            // allocate a second table; the common path hashes no extra flags.
+            let mut variants: FxHashMap<(&'a [u8], u32), OutputSectionId> = FxHashMap::default();
             let mut names = Vec::new();
             let mut contributions = Vec::new();
             let mut pl = vec![Placement::default(); o.sections.len()];
@@ -90,23 +107,30 @@ pub fn discover<'a>(
                 if cn == b".eh_frame" && o.section_data(sh).starts_with(&[0, 0, 0, 0]) {
                     key = u64::MAX;
                 }
+                let chars = if split {
+                    characteristics::input(cn, sh.characteristics)
+                } else {
+                    sh.characteristics & 0xFF00_00E0
+                };
+                let class = if split { chars } else { 0 };
                 let idx = match out_index.get(cn) {
-                    Some(&idx) => idx,
+                    Some(&idx) if !split || outsecs[idx.index()].chars == chars => idx,
+                    Some(_) => *variants
+                        .entry((cn, class))
+                        .or_insert_with(|| local_output(cn, class, name, &mut outsecs, &mut names)),
                     None => {
-                        outsecs.push(output_section(cn));
-                        let output = OutputSectionId::from_usize_unchecked(outsecs.len() - 1);
+                        let output = local_output(cn, class, name, &mut outsecs, &mut names);
                         out_index.insert(cn, output);
-                        names.push(cn);
                         output
                     }
                 };
+                // Standard names always bind their canonical section. Only
+                // custom names use input-name priority for named /MERGE rules.
+                if split && characteristics::standard(cn).is_none() && name < names[idx.index()].2 {
+                    names[idx.index()].2 = name;
+                }
                 let os = &mut outsecs[idx.index()];
-                // Memory permissions plus code/initialized/uninitialized content.
-                os.chars |= sh.characteristics
-                    & (0xFF00_0000
-                        | IMAGE_SCN_CNT_CODE
-                        | IMAGE_SCN_CNT_INITIALIZED_DATA
-                        | IMAGE_SCN_CNT_UNINITIALIZED_DATA);
+                os.chars |= chars;
                 let a = align_of_characteristics(sh.characteristics).max(
                     if guard_cf && sh.characteristics & IMAGE_SCN_MEM_EXECUTE != 0 {
                         16
@@ -132,21 +156,51 @@ pub fn discover<'a>(
         .collect();
     let mut outsecs: Vec<OutSec> = Vec::new();
     let mut out_index: FxHashMap<&'a [u8], OutputSectionId> = FxHashMap::default();
+    let mut groups = FxHashMap::default();
+    let mut primary = FxHashMap::default();
     let mut remaps = Vec::with_capacity(discovered.len());
     for (sections, names, _, _) in &discovered {
         let mut remap = Vec::with_capacity(names.len());
-        for (section, &name) in sections.iter().zip(names) {
-            let index = *out_index.entry(name).or_insert_with(|| {
+        for (section, &(name, chars, input_name)) in sections.iter().zip(names) {
+            // LLD's standard sections keep their own permissions even if the
+            // first input of that name has a different characteristic set.
+            if split
+                && !out_index.contains_key(name)
+                && let Some(default) = characteristics::standard(name)
+            {
+                let id = *groups.entry((name, default)).or_insert_with(|| {
+                    let id = OutputSectionId::from_usize_unchecked(outsecs.len());
+                    let mut output = output_section(name);
+                    output.chars = default;
+                    outsecs.push(output);
+                    id
+                });
+                out_index.insert(name, id);
+            }
+            let index = *groups.entry((name, chars)).or_insert_with(|| {
                 let index = OutputSectionId::from_usize_unchecked(outsecs.len());
                 outsecs.push(output_section(name));
                 index
             });
+            if !split {
+                out_index.entry(name).or_insert(index);
+            } else if characteristics::standard(name).is_none() {
+                let priority = (input_name, chars);
+                let previous = primary.entry(name).or_insert(priority);
+                if priority <= *previous {
+                    *previous = priority;
+                    out_index.insert(name, index);
+                }
+            }
             let output = &mut outsecs[index.index()];
             output.chars |= section.chars;
             output.align = output.align.max(section.align);
             remap.push(index);
         }
         remaps.push(remap);
+    }
+    if split {
+        characteristics::merge_destinations(objects, &mut outsecs, &mut out_index);
     }
     let remapped: Vec<_> = discovered
         .into_par_iter()

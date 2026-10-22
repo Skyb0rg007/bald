@@ -256,6 +256,10 @@ pub struct MapSymbol {
     pub size: u64,
     pub name: String,
     pub source: String,
+    pub input: String,
+    pub input_size: u64,
+    pub input_offset: u64,
+    pub output: String,
 }
 pub fn map(
     opts: &Options,
@@ -269,10 +273,14 @@ pub fn map(
         return Ok(());
     }
     let mut text = String::from("    Addr      Off     Size Out     In      Symbol\n");
+    let mut by_function = std::collections::HashMap::<u32, Vec<&MapSymbol>>::new();
+    for row in &symbols {
+        if let Location::Function(index) = row.location {
+            by_function.entry(index).or_default().push(row);
+        }
+    }
     let mut reader = Reader::new(bytes);
     reader.take(8)?;
-    let mut functions = Vec::new();
-    let mut segments = Vec::new();
     while !reader.done() {
         let start = reader.pos;
         let id = reader.byte()?;
@@ -298,48 +306,134 @@ pub fn map(
         };
         writeln!(
             text,
-            "{:8x} {start:8x} {:8x} {label}",
-            0,
+            "       - {start:8x} {:8x} {label}",
             reader.pos - start
         )?;
         if id == 10 {
-            for _ in 0..body.u32()? {
-                let code = body.blob()?;
-                functions.push(((base + body.pos - code.len()) as u64, code.len() as u64));
+            for index in 0..body.u32()? {
+                let at = body.pos;
+                body.blob()?;
+                let offset = (base + at) as u64;
+                let size = (body.pos - at) as u64;
+                let rows = by_function
+                    .get(&(imported_functions + index))
+                    .map_or(&[][..], Vec::as_slice);
+                if let Some(first) = rows.first() {
+                    writeln!(
+                        text,
+                        "       - {offset:8x} {size:8x}         {}:({})",
+                        member(&first.source),
+                        first.input
+                    )?;
+                    for row in rows {
+                        writeln!(
+                            text,
+                            "       - {offset:8x} {size:8x}                 {}",
+                            crate::metadata::display_name(&row.name, opts.demangle)
+                        )?;
+                    }
+                }
             }
         } else if id == 11 {
+            let mut offsets = Vec::new();
             for _ in 0..body.u32()? {
                 let data = body.data_segment()?;
-                segments.push((base + body.pos - data.len()) as u64);
+                offsets.push((base + body.pos - data.len()) as u64);
+            }
+            let mut groups =
+                std::collections::BTreeMap::<(Option<u32>, &str), Vec<&MapSymbol>>::new();
+            for row in &symbols {
+                if let Location::Data { segment, .. } = row.location {
+                    groups.entry((segment, &row.output)).or_default().push(row);
+                }
+            }
+            let mut groups: Vec<_> = groups.into_iter().collect();
+            groups.sort_by_key(|(_, rows)| {
+                rows.iter()
+                    .filter_map(|s| match s.location {
+                        Location::Data { address, .. } => {
+                            Some(address.saturating_sub(s.input_offset))
+                        }
+                        _ => None,
+                    })
+                    .min()
+                    .unwrap_or(0)
+            });
+            for ((segment, name), rows) in groups {
+                let address = |s: &MapSymbol| match s.location {
+                    Location::Data { address, .. } => address,
+                    _ => 0,
+                };
+                let offset = |s: &MapSymbol| match s.location {
+                    Location::Data {
+                        segment: Some(i),
+                        offset,
+                        ..
+                    } => offsets.get(i as usize).copied().unwrap_or(0) + offset,
+                    _ => 0,
+                };
+                let begin = rows
+                    .iter()
+                    .map(|s| address(s).saturating_sub(s.input_offset))
+                    .min()
+                    .unwrap_or(0);
+                let end = rows
+                    .iter()
+                    .map(|s| address(s).saturating_sub(s.input_offset) + s.input_size)
+                    .max()
+                    .unwrap_or(begin);
+                let file = segment
+                    .and_then(|i| offsets.get(i as usize))
+                    .copied()
+                    .unwrap_or(0);
+                writeln!(text, "{begin:8x} {file:8x} {:8x} {name}", end - begin)?;
+                let mut inputs = std::collections::BTreeMap::new();
+                for row in rows {
+                    inputs
+                        .entry((
+                            address(row).saturating_sub(row.input_offset),
+                            &row.source,
+                            &row.input,
+                        ))
+                        .or_insert_with(Vec::new)
+                        .push(row);
+                }
+                for ((address, source, input), rows) in inputs {
+                    let first = rows[0];
+                    let file = offset(first).saturating_sub(first.input_offset);
+                    writeln!(
+                        text,
+                        "{address:8x} {file:8x} {:8x}         {}:({input})",
+                        first.input_size,
+                        member(source)
+                    )?;
+                    for row in rows {
+                        let Location::Data { address, .. } = row.location else {
+                            unreachable!()
+                        };
+                        let file = offset(row);
+                        writeln!(
+                            text,
+                            "{address:8x} {file:8x} {:8x}                 {}",
+                            row.size,
+                            crate::metadata::display_name(&row.name, opts.demangle)
+                        )?;
+                    }
+                }
+            }
+        } else if id == 6 {
+            for row in &symbols {
+                if let Location::Index(index) = row.location {
+                    writeln!(
+                        text,
+                        "{index:8x} {:8x} {:8x}         {}",
+                        0,
+                        0,
+                        crate::metadata::display_name(&row.name, opts.demangle)
+                    )?;
+                }
             }
         }
-    }
-    for symbol in symbols {
-        let (address, offset, size) = match symbol.location {
-            Location::Function(index) => {
-                let range = index
-                    .checked_sub(imported_functions)
-                    .and_then(|i| functions.get(i as usize))
-                    .copied();
-                (0, range.map_or(0, |r| r.0), range.map_or(0, |r| r.1))
-            }
-            Location::Data {
-                segment,
-                offset,
-                address,
-            } => (
-                address,
-                segment.map_or(0, |i| segments[i as usize] + offset),
-                symbol.size,
-            ),
-            Location::Index(index) => (index, 0, symbol.size),
-        };
-        writeln!(
-            text,
-            "{address:8x} {offset:8x} {size:8x}         {}:({})",
-            member(&symbol.source),
-            crate::metadata::display_name(&symbol.name, opts.demangle)
-        )?;
     }
     if opts.print_map {
         print!("{text}");

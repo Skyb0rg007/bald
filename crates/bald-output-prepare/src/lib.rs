@@ -422,7 +422,7 @@ pub struct MapRequest<'a> {
     pub reused: bool,
     pub streaming_write: bool,
     pub upfront: &'a [(u64, u64)],
-    pub upfront_code: (&'a [(u64, u64)], bald_elf_types::Arch),
+    pub upfront_code: (&'a [(u64, u64)], bald_elf_types::Arch, bool),
 }
 
 pub struct Population {
@@ -460,7 +460,7 @@ pub fn map_output(request: MapRequest<'_>) -> Result<MappedOutput> {
         reused,
         streaming_write,
         upfront,
-        upfront_code: (upfront_code, arch),
+        upfront_code: (upfront_code, arch, lld),
     } = request;
     let mapped_len = usize::try_from(total_size).context("output file exceeds address space")?;
     let content_len = usize::try_from(symtab_off).context("symbol table exceeds address space")?;
@@ -596,7 +596,7 @@ pub fn map_output(request: MapRequest<'_>) -> Result<MappedOutput> {
             unsafe { output.range(start..end).fill(0) };
         });
         for (start, end) in code_ranges.into_iter().flatten() {
-            bald_elf_code_fill::code_fill(arch, &mut map[start..end], start as u64);
+            bald_elf_code_fill::code_fill_for(arch, lld, &mut map[start..end], start as u64);
         }
     }
 
@@ -692,7 +692,7 @@ mod tests {
             reused: false,
             streaming_write: true,
             upfront: &[],
-            upfront_code: (&[], bald_elf_types::Arch::X86_64),
+            upfront_code: (&[], bald_elf_types::Arch::X86_64, false),
         })
         .unwrap();
         assert_eq!(map[8191], 42);
@@ -718,7 +718,7 @@ mod tests {
             reused: false,
             streaming_write: true,
             upfront: &[],
-            upfront_code: (&[], bald_elf_types::Arch::X86_64),
+            upfront_code: (&[], bald_elf_types::Arch::X86_64, false),
         });
         assert!(result.is_err());
     }

@@ -1,15 +1,12 @@
-//! The no-op padding an executable section's gaps are filled with.
+//! Executable padding by target, with GNU defaults and LLD's x86 traps.
 
 use bald_elf_loongarch as la;
 use bald_elf_types::Arch;
 
-/// Fill padding inside an executable section with no-ops.
+/// Fill executable padding with the target's GNU default.
 ///
-/// Zeroes are not padding in a code section: a disassembler decodes them
-/// (`add %al,(%rax)` on x86-64) and, when the gap is not a multiple of that
-/// instruction's length, desynchronises from the real instructions that
-/// follow (objtool on `vmlinux.o`: "can't find starting instruction"). ld
-/// fills with the architecture's no-ops, and so does this.
+/// x86 uses multi-byte no-ops so objtool remains synchronized with the
+/// instructions that follow. ARM, AArch64 and RISC-V use zero bytes.
 ///
 /// `at` is `dst`'s file offset (or any position with its alignment): the
 /// no-ops start on an instruction boundary. A gap after Thumb code ending on
@@ -17,6 +14,15 @@ use bald_elf_types::Arch;
 /// stayed in front of the code written over the rest; bytes before the
 /// first boundary, and after the last whole no-op, are zeroed.
 pub fn code_fill(arch: Arch, dst: &mut [u8], at: u64) {
+    code_fill_for(arch, false, dst, at);
+}
+
+/// LLD uses trap bytes for x86 padding; GNU uses multi-byte no-ops.
+pub fn code_fill_for(arch: Arch, lld: bool, dst: &mut [u8], at: u64) {
+    if lld && matches!(arch, Arch::X86_64 | Arch::X86) {
+        dst.fill(0xcc);
+        return;
+    }
     match arch {
         // The multi-byte no-ops binutils emits, longest first. Ten is the
         // longest form it uses, and a 13-byte gap comes out as 10 + 3 —
@@ -45,24 +51,19 @@ pub fn code_fill(arch: Arch, dst: &mut [u8], at: u64) {
         // 32-bit ARM code is padded with zeros, as GNU ld pads it: an ARM
         // no-op would sit after Thumb code too, and in a relocatable armeb
         // (BE32) object its bytes would also be in the wrong order.
-        Arch::Arm | Arch::ArmBe => dst.fill(0),
+        Arch::Arm | Arch::ArmBe | Arch::Aarch64 | Arch::Aarch64Be => dst.fill(0),
         // RISC-V padding is zeros too: GNU ld's default and its scripts give
         // no fill pattern, and BFD's RISC-V fill is zeros, as is ld.lld's.
         Arch::Riscv64 | Arch::Riscv32 | Arch::Riscv64Be | Arch::Riscv32Be => dst.fill(0),
         // Fixed-width instructions: a whole number of no-ops, and anything
         // left over is zeroed: the output may be an old image's mapping.
-        // aarch64 big-endian too: its instructions are little-endian in
-        // either.
-        Arch::Aarch64
-        | Arch::Aarch64Be
-        | Arch::LoongArch64
+        Arch::LoongArch64
         | Arch::LoongArch32
         | Arch::Ppc64
         | Arch::Ppc64Be
         | Arch::Ppc64V1
         | Arch::Ppc32 => {
             let nop: [u8; 4] = match arch {
-                Arch::Aarch64 | Arch::Aarch64Be => 0xd503_201fu32.to_le_bytes(),
                 Arch::LoongArch64 | Arch::LoongArch32 => la::NOP.to_le_bytes(),
                 Arch::Ppc64 => bald_elf_ppc64::NOP.to_le_bytes(),
                 Arch::Ppc64V1 | Arch::Ppc64Be => bald_elf_ppc64::NOP.to_be_bytes(),
@@ -115,6 +116,16 @@ fn unaligned_lead(dst: &mut [u8], at: u64, width: u64) -> (&mut [u8], &mut [u8])
 pub fn fill_gaps(
     arch: Arch,
     out: &mut [u8],
+    contents: Vec<(usize, u64, u64)>,
+    offsets: &[u64],
+) -> Option<()> {
+    fill_gaps_for(arch, false, out, contents, offsets)
+}
+
+pub fn fill_gaps_for(
+    arch: Arch,
+    lld: bool,
+    out: &mut [u8],
     mut contents: Vec<(usize, u64, u64)>,
     offsets: &[u64],
 ) -> Option<()> {
@@ -125,7 +136,7 @@ pub fn fill_gaps(
         if start > at {
             let from = usize::try_from(offsets.get(section)?.checked_add(at)?).ok()?;
             let to = from.checked_add(usize::try_from(start - at).ok()?)?;
-            code_fill(arch, out.get_mut(from..to)?, at);
+            code_fill_for(arch, lld, out.get_mut(from..to)?, at);
         }
         reached = (section, at.max(end));
     }
@@ -141,10 +152,10 @@ mod tests {
     fn no_ops_start_on_an_instruction_boundary_and_partial_ones_are_zeroed() {
         let mut gap = [0xff; 6];
         code_fill(Arch::Aarch64, &mut gap, 0x100b6);
-        assert_eq!(gap, [0, 0, 0x1f, 0x20, 0x03, 0xd5]);
+        assert_eq!(gap, [0; 6]);
         let mut gap = [0xff; 6];
         code_fill(Arch::Aarch64, &mut gap, 0x100b8);
-        assert_eq!(gap, [0x1f, 0x20, 0x03, 0xd5, 0, 0]);
+        assert_eq!(gap, [0; 6]);
         for arch in [Arch::Arm, Arch::ArmBe] {
             let mut gap = [0xff; 6];
             code_fill(arch, &mut gap, 0x100b6);
@@ -172,7 +183,7 @@ mod tests {
             fill_gaps(Arch::Aarch64, &mut out, vec![(0, 8, 12), (0, 0, 2)], &[0]),
             Some(())
         );
-        assert_eq!(out[..8], [0xaa, 0xaa, 0, 0, 0x1f, 0x20, 0x03, 0xd5]);
+        assert_eq!(out[..8], [0xaa, 0xaa, 0, 0, 0, 0, 0, 0]);
         assert_eq!(out[8..], [0xaa; 8]);
     }
 }

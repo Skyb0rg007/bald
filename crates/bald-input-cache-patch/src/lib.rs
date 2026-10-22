@@ -221,6 +221,7 @@ impl PatchFile {
 }
 
 pub struct PatchPlan {
+    pub lld: bool,
     /// Pre-transformation code bytes needed by relocation-window restoration.
     pub originals: Vec<FieldWrite>,
     /// Proven instruction repairs applied after native copies and relocations.
@@ -532,6 +533,14 @@ pub fn build_patch_file(
             &mut large
         };
         bald_elf_code_fill::code_fill(fp.arch, fill, tail_at as u64);
+        // Trap-only slot slack, like NOP slack, contains no thunk to protect.
+        if matches!(
+            fp.arch,
+            bald_elf_types::Arch::X86_64 | bald_elf_types::Arch::X86
+        ) && tail.iter().all(|&b| b == 0xcc)
+        {
+            fill.fill(0xcc);
+        }
         if tail != fill {
             protected_tails.push(bald_input_patch_spans::ProtectedTail {
                 section,

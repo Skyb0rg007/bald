@@ -76,7 +76,7 @@ pub fn prove(cache: CacheRead<'_>, plan: &mut FastPatchPlan, tree: &Tree<'_>) ->
             // Neither a foreign veneer nor stale retired repair can hide in
             // the rest of a pool: every byte must match its full-link writer.
             for offset in (start..end).step_by(4) {
-                let expected = words.get(&offset).copied().unwrap_or(0xd503201f);
+                let expected = words.get(&offset).copied().unwrap_or(0);
                 if crate::record::word(&image, offset)? != expected {
                     return None;
                 }

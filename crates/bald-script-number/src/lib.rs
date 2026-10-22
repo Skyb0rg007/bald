@@ -7,6 +7,34 @@
 /// The number at the start of `src`, which begins with a digit or `$`: its
 /// value and length. None when `src` is a `$` that starts a symbol name
 /// instead, which ld decides by which reading is longer.
+/// Read a script integer using the selected linker's literal grammar.
+pub fn scan_for(src: &[u8], lld: bool) -> Result<Option<(u64, usize)>, String> {
+    if !lld {
+        return scan(src);
+    }
+    if src.first() == Some(&b'$') {
+        return Ok(None);
+    }
+    let end = src.iter().take_while(|b| b.is_ascii_alphanumeric()).count();
+    let text = &src[..end];
+    let value = if text.starts_with(b"0x") || text.starts_with(b"0X") {
+        if text.len() == 2 {
+            return Err("hex number has no digits".into());
+        }
+        digits(&text[2..], 16)?
+    } else {
+        let (text, shift) = match text.last() {
+            Some(b'K' | b'k') => (&text[..end - 1], 10),
+            Some(b'M' | b'm') => (&text[..end - 1], 20),
+            _ => (text, 0),
+        };
+        digits(text, 10)?
+            .checked_mul(1 << shift)
+            .ok_or_else(|| "number does not fit in 64 bits".to_owned())?
+    };
+    Ok(Some((value, end)))
+}
+
 pub fn scan(src: &[u8]) -> Result<Option<(u64, usize)>, String> {
     let hex_end = |from: usize| {
         from + src[from..]

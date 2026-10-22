@@ -21,6 +21,7 @@ struct Entry<'a> {
 }
 pub struct Table<'a> {
     entries: Vec<Entry<'a>>,
+    loader: Option<Box<bald_pe_auto_import_loader::Plan<'a>>>,
     record: Option<Box<record::Recorder<'a>>>,
 }
 
@@ -32,6 +33,7 @@ pub fn reserve<'a>(
 ) -> Result<Table<'a>> {
     let mut table = Table {
         entries: Vec::new(),
+        loader: None,
         record: (opts.auto_import && record_candidate).then(Default::default),
     };
     if !opts.auto_import {
@@ -134,15 +136,30 @@ pub fn reserve<'a>(
                     ),
                 };
                 ensure!(
-                    opts.runtime_pseudo_reloc,
-                    "auto-import of `{import}` requires runtime pseudo-relocations; remove --disable-runtime-pseudo-reloc"
-                );
-                ensure!(
                     (reloc.virtual_address as usize)
                         .checked_add(bits as usize / 8)
                         .is_some_and(|end| end <= object.section_data(section).len()),
                     "auto-import relocation field extends past its input section"
                 );
+                if !opts.runtime_pseudo_reloc {
+                    let off = reloc.virtual_address as usize;
+                    ensure!(
+                        opts.gnu_symbols
+                            && !prepared.i386
+                            && !prepared.arm64
+                            && reloc.rtype == IMAGE_REL_AMD64_ADDR64
+                            && object.section_data(section)[off..off + 8] == [0; 8],
+                        "auto-import of `{import}` requires runtime pseudo-relocations; remove --disable-runtime-pseudo-reloc"
+                    );
+                    table.loader.get_or_insert_with(Default::default).push(
+                        import,
+                        placement.out,
+                        placement.off + off as u64,
+                    );
+                    prepared.outsecs[placement.out.index()].chars |=
+                        bald_coff_types::IMAGE_SCN_MEM_WRITE;
+                    continue;
+                }
                 if let Some(recorder) = &mut table.record {
                     let keys = keys.get_or_init(|| {
                         bald_pe_incr_model::keys::section_keys(object, &prepared.comdats[oi])
@@ -166,6 +183,10 @@ pub fn reserve<'a>(
             }
         }
     }
+    if let Some(loader) = &mut table.loader {
+        loader.reserve(prepared)?;
+        return Ok(table);
+    }
     let size = u64::try_from(table.entries.len())?
         .checked_add(1)
         .and_then(|count| count.checked_mul(12))
@@ -176,6 +197,21 @@ pub fn reserve<'a>(
 }
 
 impl Table<'_> {
+    pub fn loader(&self) -> bool {
+        self.loader.is_some()
+    }
+    pub fn import_directories(
+        &self,
+        file: &mut [u8],
+        prepared: &Prepared<'_>,
+        symbols: &Symbols<'_>,
+        imports: &ImportAddresses,
+        original: [u64; 4],
+    ) -> Result<[u64; 4]> {
+        self.loader.as_ref().map_or(Ok(original), |plan| {
+            plan.write(file, prepared, symbols, imports, original)
+        })
+    }
     pub fn ownership(&self, symbols: &Symbols<'_>, gnu: bool) -> Option<u8> {
         self.record
             .as_ref()

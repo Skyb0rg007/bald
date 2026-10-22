@@ -1,6 +1,6 @@
 use anyhow::{Context, Result};
 use bald_macho_atoms::Folds;
-use bald_macho_core::{MachoPlacements, OutSec, Placement, checked_align_up};
+use bald_macho_core::{MachoPlacements, OutSec, Placement};
 use bald_macho_ids::{AtomId, InputSectionId, OutputSectionId};
 use bald_macho_input::MachoObject;
 use bald_macho_live_state::LiveSections;
@@ -17,6 +17,7 @@ struct Kept {
     key: usize,
     size: u64,
     align_pow2: u32,
+    align_modulus: u64,
     flags: u32,
 }
 
@@ -28,7 +29,13 @@ pub fn merge(
     (incremental, bounded): (bool, &[(&str, &str)]),
 ) -> Result<Plan> {
     use rayon::prelude::*;
-    let visit = visit_order(order_file, objects);
+    let mut visit = visit_order(order_file, objects);
+    if order_file.is_none() {
+        visit.sort_by_key(|atom| {
+            let section = &objects[atom.object().index()].sections[atom.section().index()];
+            section.is_zerofill() && section.size >= 1 << 30
+        });
+    }
     // Hashing each atom's section names is most of the cost here, and there
     // are only a few distinct pairs. Key every kept atom in parallel; the
     // serial layout below then numbers output sections by first use.
@@ -62,6 +69,7 @@ pub fn merge(
                 key: key_ids[&(section.segname.as_str(), section.sectname.as_str())],
                 size: section.size,
                 align_pow2: section.align_pow2,
+                align_modulus: section.alignment_padding(0),
                 flags: section.flags,
             })
         })
@@ -85,6 +93,7 @@ pub fn merge(
         key,
         size,
         align_pow2,
+        align_modulus,
         flags,
     } in kept
     {
@@ -126,7 +135,10 @@ pub fn merge(
         let alignment = 1u64
             .checked_shl(align_pow2)
             .context("Mach-O input-section alignment exponent is too large")?;
-        out.size = checked_align_up(out.size, alignment, "merged output section")?;
+        out.size = out
+            .size
+            .checked_add(align_modulus.wrapping_sub(out.size) & (alignment - 1))
+            .context("merged Mach-O output section exceeds u64")?;
         let offset = out.size;
         out.parts.push((atom, offset));
         // An incremental image gives atoms a slot to grow into, except in a

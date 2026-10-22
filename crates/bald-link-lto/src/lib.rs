@@ -5,6 +5,8 @@
 //! inputs pass through untouched.
 #![cfg_attr(windows, allow(dead_code))]
 
+pub mod fat;
+
 use anyhow::{Context, Result, bail};
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};

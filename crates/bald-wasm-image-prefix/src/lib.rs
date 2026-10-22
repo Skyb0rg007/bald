@@ -1,7 +1,7 @@
 #![forbid(unsafe_code)]
 use anyhow::{Context, Result};
 use bald_wasm_binary::binary::{blob, name, section, uint};
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 
 fn memory_type(
     p: &mut Vec<u8>,
@@ -160,7 +160,7 @@ pub fn emit(input: Prefix<'_, '_>) -> Result<(Vec<u8>, Vec<u8>)> {
             p.push(3);
             blob(&mut p, &info);
         }
-        let mut weak = BTreeSet::new();
+        let mut weak = BTreeMap::new();
         // As in wasm-ld, one strong reference in any input makes a missing
         // symbol strong, whichever reference represents it. Built on first
         // use: most links import nothing weakly.
@@ -187,20 +187,20 @@ pub fn emit(input: Prefix<'_, '_>) -> Result<(Vec<u8>, Vec<u8>)> {
             // A non-PIC link stubs weak undefined functions instead.
             if sym.kind == 0 && opts.pic() {
                 let import = &objects[r.0].imports[sym.index as usize];
-                weak.insert((import.module, import.name));
+                weak.insert((import.module, import.name), sym.flags);
             }
             if sym.kind == 1 {
                 // The loader resolves GOT entries by symbol name in env.
-                weak.insert(("env", sym.name));
+                weak.insert(("env", sym.name), sym.flags);
             }
         }
         if !weak.is_empty() {
             info.clear();
             uint(&mut info, weak.len() as u32);
-            for (module, field) in weak {
+            for ((module, field), flags) in weak {
                 name(&mut info, module);
                 name(&mut info, field);
-                uint(&mut info, 0x11);
+                uint(&mut info, flags);
             }
             p.push(4);
             blob(&mut p, &info);

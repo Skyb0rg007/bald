@@ -417,6 +417,34 @@ fn synthesize_runtime_list<'a>(
         8,
         true,
     );
+    // Referencing GNU's list symbol requests a single sentinel-terminated
+    // array. Coalesce its input variants explicitly, rather than synthesizing
+    // an empty canonical array alongside the actual read-only contributions.
+    for source in 0..sections.outsecs.len() {
+        if source == index.index() || sections.outsecs[source].name != section_name {
+            continue;
+        }
+        let source_size = sections.outsecs[source].size;
+        if source_size == 0 {
+            continue;
+        }
+        let source_align = sections.outsecs[source].align;
+        let target = &mut sections.outsecs[index.index()];
+        let base = align_up(target.size, source_align);
+        target.size = base + source_size;
+        target.align = target.align.max(source_align);
+        target.has_raw = true;
+        for placements in &mut sections.placements {
+            for placement in placements {
+                if !placement.dropped && placement.out.index() == source {
+                    placement.out = index;
+                    placement.off += base;
+                }
+            }
+        }
+        sections.outsecs[source].size = 0;
+        sections.outsecs[source].has_raw = false;
+    }
     for object_placements in &mut sections.placements {
         for placement in object_placements {
             if !placement.dropped && placement.out == index {

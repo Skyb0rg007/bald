@@ -494,8 +494,12 @@ pub fn tls_layout(outsecs: &[OutputSection], arch: Arch, page: u64) -> (Option<T
 /// disagree on alignment go in separate segments — a consumer walks a
 /// segment at its `p_align`, so a run at 8 cannot be read as one at 4 —
 /// which is why a glibc link comes out with two of them.
-pub fn note_groups(outsecs: &[OutputSection], order: &[OutputSectionId]) -> Vec<(usize, usize)> {
-    let mut groups: Vec<(usize, usize)> = Vec::new();
+/// Retain each run's alignment before script replay adjusts section headers.
+pub fn note_groups(
+    outsecs: &[OutputSection],
+    order: &[OutputSectionId],
+) -> Vec<(usize, usize, u64)> {
+    let mut groups: Vec<(usize, usize, u64)> = Vec::new();
     for (pos, &i) in order.iter().enumerate() {
         let osec = &outsecs[i.index()];
         if osec.sh_type != SHT_NOTE || osec.flags & SHF_ALLOC == 0 || osec.size == 0 {
@@ -510,7 +514,7 @@ pub fn note_groups(outsecs: &[OutputSection], order: &[OutputSectionId]) -> Vec<
             {
                 last.1 = pos
             }
-            _ => groups.push((pos, pos)),
+            _ => groups.push((pos, pos, osec.align)),
         }
     }
     groups

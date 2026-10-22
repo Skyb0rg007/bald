@@ -1,5 +1,7 @@
 //! Final Mach-O relocation, TLS descriptor, and unwind emission.
 
+mod tls;
+
 use anyhow::{Context, Result, bail};
 use bald_macho_core::{Arch, Def, Imports, MachoPlacements, OutSec, Placement};
 use bald_macho_ids::{AtomId, InputSectionId, ObjectId, OutputSectionId, PersonalityId};
@@ -114,6 +116,7 @@ pub fn relocate(input: RelocateInput<'_>) -> Result<()> {
             context.validate_tlv(symbol.object(), symbol.symbol())?;
         }
         check_tlv_got(sections, objects, object_names, globals, imports)?;
+        tls::check(&context, &jobs, arch)?;
         jobs.into_par_iter().try_for_each(
             |(object_index, section_index, placement)| -> Result<()> {
                 // SAFETY: every job owns its placement's non-overlapping range.

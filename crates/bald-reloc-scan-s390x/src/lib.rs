@@ -24,9 +24,10 @@ use bald_elf_s390x::{
     R_390_TLS_LDO64, R_390_TLS_LE32, R_390_TLS_LE64, R_390_TLS_LOAD, rtype_name,
 };
 use bald_elf_types::R_390_64;
+use bald_got_types::GotEntry;
 use bald_input_types::{FileId, ObjectFile};
 use bald_layout_placement::Placement;
-use bald_layout_types::{GotEntry, ImportKind};
+use bald_layout_types::ImportKind;
 use bald_reloc_records::Relocations;
 use bald_reloc_scan::{ScanInputs, ScanResult, pic_error};
 use bald_reloc_scan_loop::demands::Demands;
@@ -111,6 +112,9 @@ impl RelocScan for S390x {
             {
                 out.import(g, ImportKind::Direct);
                 out.import(g, ImportKind::AbsRef);
+            }
+            R_390_PC64 if pic && let Some(global) = s.interposable() => {
+                out.loader_word(s, global);
             }
             R_390_PC12DBL | R_390_PC16 | R_390_PC16DBL | R_390_PC24DBL | R_390_PC32
             | R_390_PC32DBL | R_390_PC64 => out.pc_relative(s, rtype_name)?,

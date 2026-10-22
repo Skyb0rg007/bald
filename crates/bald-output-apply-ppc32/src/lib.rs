@@ -27,8 +27,9 @@ use bald_elf_ppc32::{
     R_PPC_UADDR32, ha, hi, lo,
 };
 use bald_elf_types::{SHF_ALLOC, SHF_EXECINSTR, STT_TLS};
+use bald_got_types::{GotEntry, GotTarget};
 use bald_input_types::{InputSymbolId, ObjectFile, SymbolId};
-use bald_layout_types::{GotEntry, GotTarget};
+
 use bald_output_apply_routing::tls;
 use bald_output_apply_types::{Job, RelocationLayout};
 use bald_output_apply_util::{read32_be, write16_be, write32_be};

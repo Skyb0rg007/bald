@@ -208,6 +208,7 @@ fn link_output<'a>(
     let mut security = security::reserve(objects, &mut prepared, opts)?;
     let record_candidate = prepared.native_candidate(opts, objects);
     let pseudo_relocs = pseudo_reloc::reserve(objects, &mut prepared, opts, record_candidate)?;
+    let record_candidate = record_candidate && !pseudo_relocs.loader();
     let local_imports =
         bald_pe_local_imports::reserve(objects, &mut prepared, imports, !opts.gnu_symbols)?;
     if opts.incremental
@@ -324,6 +325,13 @@ fn link_output<'a>(
     )?);
     security.write(&mut file, &prepared)?;
     pseudo_relocs.write(&mut file, &prepared, &symbols, &import_addresses)?;
+    let import_directories = pseudo_relocs.import_directories(
+        &mut file,
+        &prepared,
+        &symbols,
+        &import_addresses,
+        metadata::import_directories(&prepared, &import_addresses),
+    )?;
     let load_config = security::load_config(&file, objects, &prepared, &symbols)?;
     let export_directory = metadata::write_exports(
         &mut file,
@@ -396,7 +404,7 @@ fn link_output<'a>(
             headers_size: image_layout.headers_size,
             reloc_rva: reloc_layout.directory[0],
             reloc_size: reloc_layout.directory[1],
-            import_dirs: metadata::import_directories(&prepared, &import_addresses),
+            import_dirs: import_directories,
             delay_dir: prepared.delay_layout.map_or([0, 0], |layout| {
                 [
                     prepared.outsecs[layout.data.index()].rva,

@@ -1,7 +1,7 @@
 //! Parallel final ELF symbol resolution.
 use anyhow::{Context, Result, bail};
 use bald_args_elf::{UndefAction, Unresolved};
-use bald_elf_types::{Arch, SHF_ALLOC, SHF_EXCLUDE, STT_TLS};
+use bald_elf_types::{Arch, SHF_ALLOC, STT_TLS};
 use bald_input_name::NameHashKeys;
 use bald_input_storage::LinkStorage;
 use bald_input_types::{DsoId, FileId, FileRef, GlobalId, SymbolValue};
@@ -99,6 +99,7 @@ pub struct UndefinedDiagnosticInputs<'a, 'link> {
     pub no_undefined: bool,
     /// ld.lld's personality: a symbol named only by R_*_NONE is no reference.
     pub ld_lld: bool,
+    pub debug: bald_layout_bin_names::DebugOutput,
 }
 /// Concatenate the shard-local tables and rebase every encoded global index.
 fn merge_mid<'link>(mid: ResolveMid<'link>, spare: usize) -> Result<MergedResolution<'link>> {
@@ -108,8 +109,7 @@ fn merge_mid<'link>(mid: ResolveMid<'link>, spare: usize) -> Result<MergedResolu
         mut file_globals,
         mut errors,
     } = mid;
-    // This may conservatively remain true when a later strong definition
-    // overrides every COMMON, which is harmless.
+    // This may conservatively remain true when a later strong definition overrides every COMMON, which is harmless.
     let has_common = shard_out.iter().any(|out| out.saw_common);
     let mut shard_base = [0u32; NSHARDS];
     let mut acc = 0u32;
@@ -136,8 +136,7 @@ fn merge_mid<'link>(mid: ResolveMid<'link>, spare: usize) -> Result<MergedResolu
                 undefined,
                 tls_candidates,
             } = out;
-            // SAFETY: this shard owns [base, base + len), every Global is
-            // moved exactly once, and the source is forgotten before drop.
+            // SAFETY: this shard owns [base, base + len), every Global is moved exactly once, and the source is forgotten before drop.
             unsafe {
                 globals_out.copy_from_nonoverlapping(
                     base as usize,
@@ -176,8 +175,7 @@ fn merge_mid<'link>(mid: ResolveMid<'link>, spare: usize) -> Result<MergedResolu
             map
         })
         .collect();
-    // SAFETY: shard prefix sums partition [0, acc), each shard moved its full
-    // local vector into its assigned range, and all workers have joined.
+    // SAFETY: shard prefix sums partition [0, acc), each shard moved its full local vector into its assigned range, and all workers have joined.
     let globals = unsafe { globals.assume_init() };
     file_globals.par_iter_mut().for_each(|symbols| {
         for value in symbols.iter_mut() {
@@ -327,8 +325,7 @@ fn inject_explicit_definitions<'link>(
                 global.strong_ref = Some(StrongReference::Forced);
             }
             if global.rank == RANK_UNDEF {
-                // A command-line requirement survives collection of every
-                // object section that happened to reference the same name.
+                // A command-line requirement survives collection of every object section that happened to reference the same name.
                 global.strong_ref = Some(StrongReference::Forced);
             }
         }
@@ -379,8 +376,7 @@ fn classify_undefined<'link>(
         }
         None
     };
-    // Collect the existing sparse undefined list and all possible marker
-    // lengths together. The lazy section walk stays bounded to one pass.
+    // Collect the existing sparse undefined list and all possible marker lengths together. The lazy section walk stays bounded to one pass.
     let mut marker_lengths = 0u64;
     let undefined: Vec<usize> = candidates
         .iter()
@@ -416,8 +412,7 @@ fn classify_undefined<'link>(
     };
     let mut strong_dynamic_references = Vec::new();
     let mut tls_candidates = Vec::new();
-    // The form of the target's relocation records, which names the bounds
-    // of its IRELATIVE table (`__rel_iplt_*` or `__rela_iplt_*`).
+    // The form of the target's relocation records, which names the bounds of its IRELATIVE table (`__rel_iplt_*` or `__rela_iplt_*`).
     let arch = (inputs.files.iter()).find_map(|file| Arch::from_machine(file.e_machine));
     let rela = arch.is_none_or(Arch::uses_rela);
     for index in undefined {
@@ -545,82 +540,17 @@ fn diagnose_undefined<'link>(
             1
         };
     }
-    // Discarded references only excuse a hidden or protected candidate, and
-    // only non-allocated sections (debug information above all) hold most
-    // relocations of a debug link. Skip those unless one can matter.
-    let need_dead = candidates.iter().any(|&(_, _, visibility)| visibility != 0);
-    let noload = inputs
-        .script
-        .filter(|script| bald_layout_script_flags::may_discard_relocations(script));
-    // ld.lld never reports a symbol named only by an R_*_NONE (type 0 on
-    // every machine), such as ARM exidx's `__aeabi_unwind_cpp_pr0` marker.
-    let skip_none = inputs.ld_lld;
-    let per_file: Vec<(Vec<GlobalId>, Vec<GlobalId>)> = inputs
-        .files
-        .par_iter()
-        .enumerate()
-        .map(|(file_index, object)| {
-            let (mut live, mut dead_refs) = (Vec::new(), Vec::new());
-            // A file whose symbol table names no candidate can't reference one.
-            if !file_globals[file_index]
-                .iter()
-                .any(|global| candidate[global.index()] != 0)
-            {
-                return (live, dead_refs);
-            }
-            for section in 0..object.sections.len() {
-                let sh = &object.sections[section];
-                let unallocated = sh.sh_flags & (SHF_ALLOC | SHF_EXCLUDE) != SHF_ALLOC
-                    || noload.is_some_and(|script| {
-                        bald_layout_script_flags::input_relocations_discarded(
-                            script,
-                            object.origin.source(object.name),
-                            object.section_name(sh),
-                            sh.sh_flags,
-                        )
-                    });
-                if unallocated && !need_dead {
-                    continue;
-                }
-                let dead = unallocated
-                    || inputs.discarded[file_index]
-                        .as_ref()
-                        .is_some_and(|mask| mask[section]);
-                let Ok(relocations) = object.relas_for(section) else {
-                    continue;
-                };
-                for relocation in relocations {
-                    let symbol = bald_input_types::SymbolId::from_u32(relocation.sym()).index();
-                    if symbol >= object.first_global
-                        && !(skip_none && relocation.rtype() == 0)
-                        && let Some(&global) =
-                            file_globals[file_index].get(symbol - object.first_global)
-                        && match candidate[global.index()] {
-                            0 => false,
-                            1 => true,
-                            _ => !object.symbols[symbol].is_undef(),
-                        }
-                    {
-                        if dead {
-                            dead_refs.push(global);
-                        } else {
-                            live.push(global);
-                        }
-                    }
-                }
-            }
-            (live, dead_refs)
-        })
-        .collect();
-    // Each referenced candidate's first referencing file.
-    let mut referenced: FxHashMap<GlobalId, usize> = FxHashMap::default();
-    let mut discarded_references: FxHashSet<GlobalId> = FxHashSet::default();
-    for (file, (live, dead_refs)) in per_file.into_iter().enumerate() {
-        for global in live {
-            referenced.entry(global).or_insert(file);
-        }
-        discarded_references.extend(dead_refs);
-    }
+    let (referenced, discarded_references) =
+        bald_undefined_references::collect(bald_undefined_references::Inputs {
+            files: inputs.files,
+            file_globals,
+            discarded: inputs.discarded,
+            candidate: &candidate,
+            script: inputs.script,
+            ld_lld: inputs.ld_lld,
+            need_dead: candidates.iter().any(|&(_, _, visibility)| visibility != 0),
+            debug: inputs.debug,
+        });
     let mut warnings = Vec::new();
     let mut reports = Vec::new();
     for (index, reference, visibility) in candidates {

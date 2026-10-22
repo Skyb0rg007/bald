@@ -49,7 +49,7 @@ impl<'link> ExtractionInput<'link> for LoadedFile<'link> {
         match self {
             LoadedFile::Eager(object) => object.origin.rank(),
             LoadedFile::Lazy(member) => member.rank,
-            LoadedFile::Dso(_) => 0,
+            LoadedFile::Dso(dso) => dso.rank,
         }
     }
 
@@ -93,7 +93,7 @@ impl<'link> ExtractionInput<'link> for RawInput<'link> {
             RawInput::Object(object) => object.origin.rank(),
             RawInput::Lto(unit) => unit.rank,
             RawInput::Member(unit) => unit.rank,
-            RawInput::Dso(_) => 0,
+            RawInput::Dso(dso) => dso.rank,
         }
     }
 

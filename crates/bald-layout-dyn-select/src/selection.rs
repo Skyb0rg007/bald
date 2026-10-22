@@ -3,6 +3,7 @@ use anyhow::{Result, bail};
 use bald_args_elf::Unresolved;
 use bald_dynamic::{DsoRefKind, SharedObject};
 use bald_input_types::{DsoId, FileId, FileRef, GlobalId};
+use bald_layout_dyn_common::groups::{Event, InputBoundary};
 use bald_layout_dyn_common::{NameFilter, mark_available_dsos};
 use bald_layout_dyn_loader::defined_by;
 use bald_resolve_types::{Definition, PositionalHistory, Resolution, StrongReference};
@@ -27,13 +28,6 @@ enum RegularEvent<'link> {
     Definition(&'link [u8]),
     CommonDefinition(&'link [u8]),
 }
-/// A real command-line position or the boundary after every input. Keeping
-/// `End` distinct matters because `usize::MAX` itself is a valid position.
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-enum InputBoundary {
-    At(usize),
-    End,
-}
 #[derive(Default)]
 struct DemandState<'link> {
     used_dsos: FxHashSet<DsoId>,
@@ -57,7 +51,7 @@ pub(super) fn select_needed<'link>(
     import_order: &[GlobalId],
     naked_dynamic_imports: &[GlobalId],
 ) -> Result<(FxHashSet<DsoId>, Vec<DsoId>)> {
-    let identities = dso_identities(dsos);
+    let identities = bald_layout_dyn_common::groups::identities(dsos);
     let mut state = DemandState::default();
     let mut schedule = RegularSchedule::default();
     collect_initial_demands(
@@ -78,7 +72,7 @@ pub(super) fn select_needed<'link>(
     }
     schedule.events.sort_unstable_by_key(|event| event.0);
     walk_occurrences(
-        dsos,
+        (files, dsos),
         resolution,
         (options.order, options.lld),
         &identities,
@@ -89,20 +83,6 @@ pub(super) fn select_needed<'link>(
     forgive_naked_dso_demands(resolution, naked_dynamic_imports, &mut state);
     check_unresolved(dsos, options.unresolved, &state)?;
     Ok((state.used_dsos, identities))
-}
-fn dso_identities(dsos: &[SharedObject]) -> Vec<DsoId> {
-    // Repeated occurrences with one SONAME are one dependency identity. A
-    // later occurrence can activate an earlier one, but DT_NEEDED appears at
-    // most once.
-    let mut identity_by_soname = FxHashMap::default();
-    dsos.iter()
-        .enumerate()
-        .map(|(index, dso)| {
-            *identity_by_soname
-                .entry(dso.soname.as_slice())
-                .or_insert(DsoId::from_usize_unchecked(index))
-        })
-        .collect()
 }
 fn collect_initial_demands<'link>(
     resolution: &Resolution<'link>,
@@ -396,58 +376,82 @@ fn collect_nonpositional_common<'link>(
     }
 }
 fn walk_occurrences<'link>(
-    dsos: &[SharedObject<'link>],
+    (files, dsos): (&[FileRef<'link>], &[SharedObject<'link>]),
     resolution: &Resolution<'link>,
     (order, lld): (InputOrder<'_>, bool),
     identities: &[DsoId],
     state: &mut DemandState<'link>,
     schedule: &mut RegularSchedule<'link>,
 ) {
-    for (index, dso) in dsos.iter().enumerate() {
-        let position = order
-            .dso_positions
-            .get(index)
-            .copied()
-            .map_or(InputBoundary::End, InputBoundary::At);
-        if order.positional {
-            apply_regular_before(position, dsos, state, schedule);
-            apply_definitions_before(position, dsos, resolution, state, schedule);
-        }
-        let already_available = state.available_dsos.contains(&identities[index]);
-        // Whether any unresolved name is defined here: probe from the smaller
-        // side. TensorFlow walks 1,166 DSOs with 10k unresolved names, most
-        // DSOs defining far fewer. Only a displacing definition answers a COMMON.
-        let answers =
-            |d: &Demand, symbol| d.regular || d.dso || !d.common || dso.displaces_common(symbol);
-        let demanded_directly = if dso.defs.len() < state.unresolved.len() {
-            (dso.defs.iter()).any(|(name, symbol)| {
-                state
-                    .unresolved
-                    .get(name)
-                    .is_some_and(|d| answers(d, symbol))
-            })
-        } else {
-            (state.unresolved.iter())
-                .any(|(name, demand)| dso.defs.get(*name).is_some_and(|s| answers(demand, s)))
-        };
-        if dso.as_needed && !demanded_directly {
-            if already_available {
-                activate_indirect_dependencies(index, dsos, identities, state);
+    bald_layout_dyn_common::groups::walk(
+        files,
+        dsos,
+        (order.file_positions, order.dso_positions),
+        order.positional,
+        |event| {
+            let index = match event {
+                Event::Advance(before) => {
+                    apply_regular_before(before, dsos, state, schedule);
+                    apply_definitions_before(before, dsos, resolution, state, schedule);
+                    return state.used_dsos.len();
+                }
+                Event::Library(index) => index,
+            };
+            let dso = &dsos[index];
+            let position = order
+                .dso_positions
+                .get(index)
+                .copied()
+                .map_or(InputBoundary::End, InputBoundary::At);
+            if order.positional {
+                apply_regular_before(position, dsos, state, schedule);
+                apply_definitions_before(position, dsos, resolution, state, schedule);
             }
-            continue;
-        }
-        // LLD deduplicates at the first occurrence, even if a later
-        // --no-as-needed occurrence is what makes the identity needed.
-        let retained = if lld {
-            identities[index].index()
-        } else {
-            index
-        };
-        retain_direct_dso(retained, dsos, identities, state);
-        if !lld {
-            record_strong_references((index, position), dsos, resolution, order, state, schedule);
-        }
-    }
+            let already_available = state.available_dsos.contains(&identities[index]);
+            // Whether any unresolved name is defined here: probe from the smaller
+            // side. TensorFlow walks 1,166 DSOs with 10k unresolved names, most
+            // DSOs defining far fewer. Only a displacing definition answers a COMMON.
+            let answers = |d: &Demand, symbol| {
+                d.regular || d.dso || !d.common || dso.displaces_common(symbol)
+            };
+            let demanded_directly = if dso.defs.len() < state.unresolved.len() {
+                (dso.defs.iter()).any(|(name, symbol)| {
+                    state
+                        .unresolved
+                        .get(name)
+                        .is_some_and(|d| answers(d, symbol))
+                })
+            } else {
+                (state.unresolved.iter())
+                    .any(|(name, demand)| dso.defs.get(*name).is_some_and(|s| answers(demand, s)))
+            };
+            if dso.as_needed && !demanded_directly {
+                if already_available {
+                    activate_indirect_dependencies(index, dsos, identities, state);
+                }
+                return state.used_dsos.len();
+            }
+            // LLD deduplicates at the first occurrence, even if a later
+            // --no-as-needed occurrence is what makes the identity needed.
+            let retained = if lld {
+                identities[index].index()
+            } else {
+                index
+            };
+            retain_direct_dso(retained, dsos, identities, state);
+            if !lld {
+                record_strong_references(
+                    (index, position),
+                    dsos,
+                    resolution,
+                    order,
+                    state,
+                    schedule,
+                );
+            }
+            state.used_dsos.len()
+        },
+    );
 }
 fn apply_regular_before<'link>(
     before: InputBoundary,

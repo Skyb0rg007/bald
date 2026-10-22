@@ -122,6 +122,33 @@ impl Scope {
             }
         }
 
+        // Addended slots are interned independently of the ordinary GOT
+        // offset vector. Record the exact slot this section will read.
+        if l.arch.is_ppc64() && !l.lld && l.got.addends.is_some() {
+            for rela in object.relas_for(job.section.section().index()).ok()? {
+                if rela.r_addend == 0 {
+                    continue;
+                }
+                let symbol = bald_input_types::InputSymbolId::new(
+                    job.section.file(),
+                    bald_input_types::SymbolId::from_u32(rela.sym()),
+                );
+                let target = bald_reloc::got_target(object, r, symbol).ok()?;
+                let offset = match rela.rtype() {
+                    bald_elf_ppc64::R_PPC64_GOT_DTPREL16_DS
+                    | bald_elf_ppc64::R_PPC64_GOT_DTPREL16_LO_DS
+                    | bald_elf_ppc64::R_PPC64_GOT_DTPREL16_HI
+                    | bald_elf_ppc64::R_PPC64_GOT_DTPREL16_HA => {
+                        l.got.dtpoff_offset(target, rela.r_addend).ok()
+                    }
+                    _ => l.got.address_offset(target, rela.r_addend).ok(),
+                };
+                special.word(rela.r_offset);
+                special.word(rela.rtype() as u64);
+                special.optional(offset);
+            }
+        }
+
         if object.sections[job.section.section().index()].sh_flags & bald_elf_types::SHF_ALLOC == 0
         {
             let twins = l.debug_twins.get_or_init(|| {

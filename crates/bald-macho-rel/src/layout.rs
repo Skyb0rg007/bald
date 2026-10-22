@@ -101,21 +101,20 @@ fn bin_sections(objects: &[MachoObject], live: &Reachability, folds: &Folds) -> 
             }
             output.flags |= section.flags & !SECTION_TYPE;
             output.align_pow2 = output.align_pow2.max(section.align_pow2);
-            let alignment = 1u64
-                .checked_shl(section.align_pow2)
-                .context("Mach-O -r section alignment exponent is too large")?;
-
             // Literal sections may reuse the representative's already assigned
             // placement when both output identity and alignment agree.
             if let Some(&representative) = folds.get(&atom)
                 && let Some(representative) = place.get(representative)
                 && representative.out_sec == output_index
-                && representative.offset % alignment == 0
+                && section.alignment_padding(representative.offset) == 0
             {
                 place.set(atom, Some(representative));
                 continue;
             }
-            let offset = checked_align_up(output.size, alignment, "-r section size")?;
+            let offset = output
+                .size
+                .checked_add(section.alignment_padding(output.size))
+                .context("Mach-O -r section size exceeds u64")?;
             output.size = offset
                 .checked_add(live.kept_size(objects, atom))
                 .context("merged Mach-O -r section exceeds u64")?;

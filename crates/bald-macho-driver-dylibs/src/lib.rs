@@ -333,6 +333,12 @@ pub fn parse(request: DylibRequest<'_, '_>) -> Result<ParsedDylibs> {
                     nested
                         .weak_exports
                         .retain(|name| !strong.contains(name.as_slice()));
+                    let strong = strong_own_exports(into, &nested.thread_local_exports);
+                    nested
+                        .thread_local_exports
+                        .retain(|name| !strong.contains(name));
+                    into.thread_local_exports
+                        .append(&mut nested.thread_local_exports);
                     into.exports.append(&mut nested.exports);
                     into.weak_exports.append(&mut nested.weak_exports);
                     owner
@@ -384,6 +390,12 @@ pub fn parse(request: DylibRequest<'_, '_>) -> Result<ParsedDylibs> {
 fn split_inlined(stub: &mut MachoDylib, inlined: bald_macho_dylib::Inlined) -> MachoDylib {
     let exports: Vec<Vec<u8>> = stub.exports.drain(inlined.exports).collect();
     MachoDylib {
+        thread_local_exports: stub
+            .thread_local_exports
+            .iter()
+            .filter(|name| exports.contains(name))
+            .cloned()
+            .collect(),
         install_name: inlined.install_name,
         own_exports: exports.len(),
         exports,
@@ -539,6 +551,7 @@ mod tests {
 
     fn stub(exports: &[&[u8]]) -> MachoDylib {
         MachoDylib {
+            thread_local_exports: Vec::new(),
             install_name: "/usr/lib/libstub.dylib".into(),
             exports: exports.iter().map(|name| name.to_vec()).collect(),
             weak_exports: Vec::new(),

@@ -1,5 +1,6 @@
 //! Dynamic string and symbol table emission.
 
+use bald_got_types::GotTarget;
 use std::ops::Range;
 
 use anyhow::{Context, Result, bail};
@@ -24,8 +25,8 @@ use bald_layout_types::CopyAlias;
 use bald_layout_types::CopyRelocation;
 use bald_layout_types::DynStringOffset;
 use bald_layout_types::GlobalSet;
+use bald_layout_types::IpltTable;
 use bald_layout_types::PltSlotId;
-use bald_layout_types::{GotTarget, IpltTable};
 use bald_resolve_types::{Definition, Resolution, ScriptSection};
 use rayon::prelude::*;
 use rustc_hash::FxHashMap;
@@ -51,6 +52,7 @@ pub struct SymbolLayout<'a, 'link> {
 /// Dynamic-table facts needed specifically for `.dynsym` and `.dynstr`.
 pub struct DynamicSymbols<'a> {
     pub iplt: &'a IpltTable,
+    pub iplt_resolvers: &'a [u64],
     pub interp_sec: Option<OutputSectionId>,
     pub dynstr_sec: OutputSectionId,
     pub dynstr: &'a [u8],
@@ -178,6 +180,18 @@ pub fn write_symbols<'link>(
             .globals
             .get(gidx.index())
             .internal_context("internal error: dynamic symbol references missing global")?;
+        let script_resolver = (layout.pic
+            && matches!(layout.arch, Arch::X86 | Arch::X86_64)
+            && matches!(g.def, Definition::LinkerDefined))
+        .then(|| {
+            dynamic
+                .iplt
+                .slots
+                .get(&GotTarget::global(gidx))
+                .and_then(|slot| dynamic.iplt_resolvers.get(slot.index()))
+                .copied()
+        })
+        .flatten();
         let mut defined = None;
         let (st_info, shndx, size, value) = match g.def {
             Definition::Dynamic {
@@ -260,11 +274,13 @@ pub fn write_symbols<'link>(
                 };
                 let resolver =
                     (sym.sym_type() == STT_GNU_IFUNC).then(|| ifunc_resolver(&layout, obj, r, sym));
-                // An i386 PIC `.iplt` stub jumps through %ebx, which another
-                // module never sets to this one's GOT: export the resolver as
-                // an IFUNC instead, as GNU ld does.
-                let i386_pic_ifunc = resolver.is_some() && layout.pic && layout.arch == Arch::X86;
-                let value = if let Some(resolver) = resolver.filter(|_| i386_pic_ifunc) {
+                // PIC references load the resolver's result from an IRELATIVE
+                // slot. Export its resolver too, so aliases and other modules
+                // obtain the same function address.
+                let pic_ifunc = resolver.is_some()
+                    && layout.pic
+                    && matches!(layout.arch, Arch::X86 | Arch::X86_64);
+                let value = if let Some(resolver) = resolver.filter(|_| pic_ifunc) {
                     resolver
                 } else if sym.sym_type() == STT_TLS {
                     g.value
@@ -345,7 +361,7 @@ pub fn write_symbols<'link>(
                     } else {
                         // A script assignment's, as in .symtab.
                         resolution.script_symbol(gidx).map_or(STT_NOTYPE, |s| {
-                            if s.sym_type == STT_GNU_IFUNC
+                            if s.sym_type == STT_GNU_IFUNC && script_resolver.is_none()
                                 && dynamic.iplt.slots.contains_key(&GotTarget::global(gidx))
                             {
                                 STT_FUNC
@@ -378,7 +394,10 @@ pub fn write_symbols<'link>(
                         .is_some_and(|s| s.sym_type == STT_GNU_IFUNC)
                         && dynamic.iplt.slots.contains_key(&GotTarget::global(gidx)) =>
                     {
-                        section_of_value(g.value.resolved_value()).unwrap_or(SHN_ABS)
+                        section_of_value(
+                            script_resolver.unwrap_or_else(|| g.value.resolved_value()),
+                        )
+                        .unwrap_or(SHN_ABS)
                     }
                     None if resolution.undefined_assigned.binary_search(&gidx).is_ok() => SHN_UNDEF,
                     // Placed as in .symtab: absolute, or where ld.lld puts
@@ -413,7 +432,7 @@ pub fn write_symbols<'link>(
                     Some(script) if script.sym_type == STT_TLS => {
                         g.value.resolved_value().wrapping_sub(layout.tls_vaddr)
                     }
-                    _ => g.value.resolved_value(),
+                    _ => script_resolver.unwrap_or_else(|| g.value.resolved_value()),
                 },
             ),
             Definition::DiscardedCommon { size } => {

@@ -212,12 +212,55 @@ fn full_and_thin_bitcode_link_mixed_archives_and_preserve_exports() {
                 archive(&t, "mixed", &[&helper, &native, &dead], false);
             }
             let changed = link_log(&mut c);
-            assert!(!changed.contains("null-link"), "{changed}");
+            assert!(changed.contains("pe-lto"), "{machine} {mode}: {changed}");
+            if machine == "x64"
+                && let Some(mut runner) = pe_command(&t.path("app.exe"))
+            {
+                assert_eq!(runner.status().unwrap().code(), Some(43));
+            }
             let changed_image = fs::read(t.path("app.exe")).unwrap();
             let changed_pdb = fs::read(t.path("app.pdb")).unwrap();
             run(c.env("BALD_CACHE", "0"));
-            assert_eq!(changed_image, fs::read(t.path("app.exe")).unwrap());
-            assert_eq!(changed_pdb, fs::read(t.path("app.pdb")).unwrap());
+            for (kind, changed) in [("exe", changed_image), ("pdb", changed_pdb)] {
+                let fresh = fs::read(t.path(&format!("app.{kind}"))).unwrap();
+                assert!(
+                    changed == fresh,
+                    "{machine} {mode}: {kind} differs from fresh output at {:?} (sizes {} / {})",
+                    changed.iter().zip(&fresh).position(|(a, b)| a != b),
+                    changed.len(),
+                    fresh.len()
+                );
+            }
+            // A source that used to be IR can become native COFF without
+            // changing the thin archive itself. Its old imported code must go.
+            c.env_remove("BALD_CACHE");
+            run(&mut c);
+            cc(
+                &t,
+                "helper",
+                "extern int native(void); int helper(void){return native()+24;} int kept(void){return 7;}",
+                target,
+                "-fno-lto",
+            );
+            if !thin_archive {
+                archive(&t, "mixed", &[&helper, &native, &dead], false);
+            }
+            let switched = link_log(&mut c);
+            assert!(
+                switched.contains("pe-lto"),
+                "{machine} IR-to-native: {switched}"
+            );
+            let switched_image = fs::read(t.path("app.exe")).unwrap();
+            let switched_pdb = fs::read(t.path("app.pdb")).unwrap();
+            run(c.env("BALD_CACHE", "0"));
+            assert!(
+                switched_image == fs::read(t.path("app.exe")).unwrap(),
+                "IR-to-native image differs from fresh"
+            );
+            assert!(
+                switched_pdb == fs::read(t.path("app.pdb")).unwrap(),
+                "IR-to-native PDB differs from fresh"
+            );
             // Two IR modules really optimize together: the call disappears.
             let constant = cc(&t, "constant", "int helper(void){return 42;}", target, mode);
             run(command(&t, &library, machine).arg(&entry).arg(&constant));
@@ -1022,4 +1065,83 @@ fn mingw_text(t: &P, library: &Path, object: &Path, options: &[&str]) -> Vec<u8>
         .args(options)
         .env("BALD_CACHE", "0"));
     pe_section_bytes(&image, b".text")
+}
+
+#[test]
+fn edited_fat_objects_recompile_the_embedded_bitcode() {
+    let Some(library) = library() else { return };
+    for storage in [None, Some(false), Some(true)] {
+        let t = P::new();
+        let entry = t.cc(
+            "entry.c",
+            "int value(void); int entry(void){return value();}",
+        );
+        let native = t.cc("native.c", "int value(void){return 41;}");
+        let fat = t.path("fat.obj");
+        let compile = |value| {
+            let ir = cc(
+                &t,
+                "ir",
+                &format!("int value(void){{return {value};}}"),
+                "x86_64-pc-windows-msvc",
+                "-flto=thin",
+            );
+            run(Command::new("llvm-objcopy")
+                .arg(format!("--add-section=.llvm.lto={}", ir.display()))
+                .args(["--set-section-flags", ".llvm.lto=exclude"])
+                .arg(&native)
+                .arg(&fat));
+        };
+        compile(42);
+        let input = storage.map_or_else(|| fat.clone(), |thin| archive(&t, "fat", &[&fat], thin));
+        let mut cmd = command(&t, &library, "x64");
+        cmd.arg("/fat-lto-objects").arg(&entry).arg(&input);
+        run(&mut cmd);
+        assert!(link_log(&mut cmd).contains("null-link"));
+        compile(43);
+        if storage == Some(false) {
+            archive(&t, "fat", &[&fat], false);
+        }
+        let changed = link_log(&mut cmd);
+        assert!(changed.contains("pe-lto"), "{storage:?}: {changed}");
+        let image = fs::read(t.path("app.exe")).unwrap();
+        let pdb = fs::read(t.path("app.pdb")).unwrap();
+        run(cmd.env("BALD_CACHE", "0"));
+        assert!(
+            image == fs::read(t.path("app.exe")).unwrap(),
+            "fat ThinLTO executable differs from a fresh link"
+        );
+        assert!(
+            pdb == fs::read(t.path("app.pdb")).unwrap(),
+            "fat ThinLTO PDB differs from a fresh link"
+        );
+        cmd.env_remove("BALD_CACHE");
+        run(&mut cmd);
+        fs::copy(&native, &fat).unwrap();
+        if storage == Some(false) {
+            archive(&t, "fat", &[&fat], false);
+        }
+        let switched = link_log(&mut cmd);
+        assert!(!switched.contains("null-link"), "{switched}");
+        // Once no IR remains, a native patch may preserve spare layout. Prove
+        // the entry's tail call reaches the native body, rather than old IR.
+        let text = pe_section_bytes(&t.path("app.exe"), b".text");
+        assert_eq!(text[0], 0xe9);
+        let target = (5 + i64::from(read_u32(&text, 1) as i32)) as usize;
+        assert_eq!(&text[target..target + 6], b"\xb8\x29\0\0\0\xc3");
+        if let Some(mut runner) = pe_command(&t.path("app.exe")) {
+            assert_eq!(runner.status().unwrap().code(), Some(41));
+        }
+        let image = fs::read(t.path("app.exe")).unwrap();
+        let pdb = fs::read(t.path("app.pdb")).unwrap();
+        run(cmd.env("BALD_CACHE", "0"));
+        assert!(
+            switched.contains("patch-link") || image == fs::read(t.path("app.exe")).unwrap(),
+            "{storage:?}: native fallback image differs from fresh: {switched}"
+        );
+        assert!(
+            switched.contains("patch-link") || pdb == fs::read(t.path("app.pdb")).unwrap(),
+            "native fallback PDB differs from fresh"
+        );
+    }
 }

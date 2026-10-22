@@ -736,7 +736,6 @@ fn expand_archive<'link>(
         .collect::<Result<_>>()
         .map(|units| RawGroup::Many(units, member_bytes))
 }
-
 fn expand_shared_object<'link>(
     storage: &'link LinkStorage,
     path: &'link str,
@@ -744,6 +743,7 @@ fn expand_shared_object<'link>(
     (as_needed, copy_needed): (bool, bool),
     data: &'link [u8],
     static_mode: bool,
+    (rank, grouped): (u32, bool),
 ) -> Result<RawGroup<'link>> {
     if static_mode {
         bail!("attempted static link of dynamic object `{path}`");
@@ -761,6 +761,7 @@ fn expand_shared_object<'link>(
         as_needed,
     )?;
     dso.copy_needed = copy_needed;
+    (dso.rank, dso.grouped) = (rank, grouped);
     Ok(RawGroup::One(RawInput::Dso(Box::new(dso)), 0))
 }
 
@@ -945,6 +946,7 @@ fn expand_path<'link>(
             (as_needed, copy_needed),
             data,
             context.static_mode || link_static,
+            (rank, input.grouped),
         ),
         Kind::Bitcode => {
             let storage = context.input.storage();

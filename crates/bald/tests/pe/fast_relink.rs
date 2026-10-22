@@ -3830,3 +3830,33 @@ fn import_entry(t: &P) -> PathBuf {
          int entry(void){return helper()+(int)(GetTickCount()&0);}",
     )
 }
+
+#[test]
+fn edits_to_unselected_native_thin_members_keep_the_patch_path() {
+    if !tools() || !has("llvm-ar") {
+        return;
+    }
+    let t = P::new();
+    let entry = t.cc(
+        "entry.c",
+        "int provider(void); int entry(void){ return provider(); }",
+    );
+    let provider = t.cc("provider.c", "int provider(void){ return 42; }");
+    let unused = t.cc("unused.c", "int unused(void){ return 7; }");
+    let archive = t.path("thin.lib");
+    let ar = || {
+        let mut cmd = Command::new("llvm-ar");
+        cmd.arg("crsT").arg(&archive).arg(&provider).arg(&unused);
+        let out = cmd.output().unwrap();
+        assert_ok(&out);
+    };
+    ar();
+    let inputs = [entry.as_path(), archive.as_path()];
+    link_nopdb(&t, &inputs);
+    assert!(null(&link_nopdb(&t, &inputs)));
+    let before = read(&t, "app.exe");
+    t.cc("unused.c", "int unused(void){ return 9; }");
+    assert_patched(&link_nopdb(&t, &inputs), "unselected native thin member");
+    assert_eq!(before, read(&t, "app.exe"));
+    assert!(null(&link_nopdb(&t, &inputs)));
+}
