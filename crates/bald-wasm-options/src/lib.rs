@@ -12,6 +12,10 @@ pub struct Options {
     pub reproduce: Option<PathBuf>,
     pub command_line: Vec<String>,
     pub aux_files: Vec<PathBuf>,
+    /// FNV-1a over the contents the parser read from `aux_files`, folded
+    /// into the relink key: the cache records those files' identities
+    /// later, so an edit in between must not pass as what this link read.
+    pub aux_hash: u64,
     /// Candidates a `-l` search tried before the one it found: creating one
     /// would change the link.
     pub library_misses: Vec<PathBuf>,
@@ -164,6 +168,7 @@ impl Default for Options {
             reproduce: None,
             command_line: vec![],
             aux_files: vec![],
+            aux_hash: 0,
             library_misses: vec![],
             verbose: false,
             trace: false,
