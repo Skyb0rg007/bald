@@ -12,12 +12,16 @@ pub mod encode;
 pub mod names;
 
 use anyhow::Result;
+use bald_elf_arm_pc::PcField;
 
 pub const R_ARM_NONE: u32 = 0;
+pub const R_ARM_PC24: u32 = 1;
 pub const R_ARM_REL32: u32 = 3;
+pub const R_ARM_LDR_PC_G0: u32 = 4;
 pub const R_ARM_ABS16: u32 = 5;
 pub const R_ARM_ABS8: u32 = 8;
 pub const R_ARM_THM_CALL: u32 = 10;
+pub const R_ARM_THM_PC8: u32 = 11;
 pub const R_ARM_GOTOFF32: u32 = 24;
 pub const R_ARM_BASE_PREL: u32 = 25;
 pub const R_ARM_GOT_BREL: u32 = 26;
@@ -38,6 +42,16 @@ pub const R_ARM_THM_MOVT_ABS: u32 = 48;
 pub const R_ARM_THM_MOVW_PREL_NC: u32 = 49;
 pub const R_ARM_THM_MOVT_PREL: u32 = 50;
 pub const R_ARM_THM_JUMP19: u32 = 51;
+pub const R_ARM_THM_ALU_PREL_11_0: u32 = 53;
+pub const R_ARM_THM_PC12: u32 = 54;
+/// `R_ARM_ALU_PC_G0_NC`, `_G0`, `_G1_NC`, `_G1`, `_G2`: 57 to 61.
+pub const R_ARM_ALU_PC_G0_NC: u32 = 57;
+pub const R_ARM_ALU_PC_G2: u32 = 61;
+/// `R_ARM_LDR_PC_G1`, `_G2`, then `R_ARM_LDRS_PC_G0` to `_G2`: 62 to 66.
+pub const R_ARM_LDR_PC_G1: u32 = 62;
+pub const R_ARM_LDR_PC_G2: u32 = 63;
+pub const R_ARM_LDRS_PC_G0: u32 = 64;
+pub const R_ARM_LDRS_PC_G2: u32 = 66;
 pub const R_ARM_TLS_GOTDESC: u32 = 90;
 pub const R_ARM_TLS_CALL: u32 = 91;
 pub const R_ARM_THM_TLS_CALL: u32 = 93;
@@ -96,6 +110,8 @@ pub enum Field {
     Half,
     /// A byte of data (`R_ARM_ABS8`).
     Byte,
+    /// A PC-relative address or literal load (`R_ARM_ALU_PC_G*` and kin).
+    Pc(PcField),
 }
 
 /// Which field a relocation type patches, or `None` for a type bald does not
@@ -118,7 +134,7 @@ pub fn field(rtype: u32) -> Option<Field> {
         | R_ARM_TARGET1
         | R_ARM_TARGET2 => Field::Word,
         R_ARM_PREL31 => Field::Prel31,
-        R_ARM_CALL | R_ARM_JUMP24 | R_ARM_PLT32 | R_ARM_TLS_CALL => Field::ArmBranch,
+        R_ARM_CALL | R_ARM_JUMP24 | R_ARM_PC24 | R_ARM_PLT32 | R_ARM_TLS_CALL => Field::ArmBranch,
         R_ARM_MOVW_ABS_NC | R_ARM_MOVT_ABS | R_ARM_MOVW_PREL_NC | R_ARM_MOVT_PREL => Field::ArmMov,
         R_ARM_THM_CALL | R_ARM_THM_JUMP24 | R_ARM_THM_TLS_CALL => Field::ThumbBranch25,
         R_ARM_THM_JUMP19 => Field::ThumbBranch21,
@@ -131,6 +147,12 @@ pub fn field(rtype: u32) -> Option<Field> {
         R_ARM_THM_ALU_ABS_G0_NC..=R_ARM_THM_ALU_ABS_G3_NC => Field::ThumbImm8,
         R_ARM_ABS16 => Field::Half,
         R_ARM_ABS8 => Field::Byte,
+        R_ARM_ALU_PC_G0_NC..=R_ARM_ALU_PC_G2 => Field::Pc(PcField::ArmAlu),
+        R_ARM_LDR_PC_G0 | R_ARM_LDR_PC_G1 | R_ARM_LDR_PC_G2 => Field::Pc(PcField::ArmLdr),
+        R_ARM_LDRS_PC_G0..=R_ARM_LDRS_PC_G2 => Field::Pc(PcField::ArmLdrs),
+        R_ARM_THM_PC8 => Field::Pc(PcField::ThumbPc8),
+        R_ARM_THM_ALU_PREL_11_0 => Field::Pc(PcField::ThumbAdr),
+        R_ARM_THM_PC12 => Field::Pc(PcField::ThumbLdr),
         _ => return None,
     })
 }
@@ -142,6 +164,7 @@ impl Field {
             Field::None => 0,
             Field::Byte => 1,
             Field::ThumbBranch12 | Field::ThumbBranch9 | Field::ThumbImm8 | Field::Half => 2,
+            Field::Pc(pc) => pc.width(),
             _ => 4,
         }
     }
@@ -150,7 +173,7 @@ impl Field {
         matches!(
             self,
             Field::ThumbBranch25 | Field::ThumbBranch21 | Field::ThumbMov
-        )
+        ) || matches!(self, Field::Pc(pc) if pc.is_thumb32())
     }
 }
 
@@ -217,7 +240,7 @@ pub fn icf_field(rtype: u32) -> (usize, u64) {
         Field::Prel31 => 0x8000_0000,
         // B<cond> (JUMP24, PLT32) keeps cond:op; a call may be rewritten
         // between BL and BLX, or into a NOP, whole.
-        Field::ArmBranch if matches!(rtype, R_ARM_JUMP24 | R_ARM_PLT32) => 0xff00_0000,
+        Field::ArmBranch if matches!(rtype, R_ARM_JUMP24 | R_ARM_PC24 | R_ARM_PLT32) => 0xff00_0000,
         Field::ArmBranch => 0,
         Field::ArmMov => 0xfff0_f000,
         Field::ThumbBranch25 => 0xf800 | (0xc000 << 16),
@@ -225,6 +248,7 @@ pub fn icf_field(rtype: u32) -> (usize, u64) {
         Field::ThumbMov => 0xfbf0 | (0x8f00 << 16),
         Field::ThumbBranch12 => 0xf800,
         Field::ThumbBranch9 | Field::ThumbImm8 => 0xff00,
+        Field::Pc(pc) => pc.keep(),
     };
     (field.width(), keep as u64)
 }
