@@ -23,12 +23,13 @@ pub fn fat_lto_bitcode(data: &[u8]) -> Option<&[u8]> {
 }
 
 /// A GCC `-flto` object without `-ffat-lto-objects`: GIMPLE in `.gnu.lto_*`
-/// sections, no code, and GCC's `__gnu_lto_slim` marker. Only objects with
-/// such sections have their symbols searched.
+/// sections, no code, and GCC's `__gnu_lto_slim` marker (`___gnu_lto_slim`
+/// on i386, which prefixes C names with `_`). Only objects with such
+/// sections have their symbols searched.
 pub fn is_gcc_lto_slim(object: &coff::CoffObject<'_>) -> bool {
     (0..object.sections.len()).any(|index| object.section_name_at(index).starts_with(b".gnu.lto_"))
-        && object
-            .symbols
-            .iter()
-            .any(|symbol| object.symbol_name(symbol) == b"__gnu_lto_slim")
+        && object.symbols.iter().any(|symbol| {
+            let name = object.symbol_name(symbol);
+            name == b"__gnu_lto_slim" || name == b"___gnu_lto_slim"
+        })
 }

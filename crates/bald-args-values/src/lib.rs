@@ -52,11 +52,16 @@ pub fn parse_compress_rule(
 }
 
 /// `-b <format>`: `binary` embeds the following files; the ELF names this
-/// linker already reads are accepted; anything else is refused.
+/// and COFF names this linker already reads are accepted; anything else is
+/// refused.
 pub fn check_input_format(name: &str) -> Result<bool> {
     match name {
         "binary" => Ok(true),
         "default"
+        | "pe-x86-64"
+        | "pe-bigobj-x86-64"
+        | "pe-i386"
+        | "pe-bigobj-i386"
         | "elf32-i386"
         | "elf64-x86-64"
         | "elf64-littleaarch64"

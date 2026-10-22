@@ -22,6 +22,10 @@ pub struct PeArgs {
     /// `--enable-auto-image-base`: a DLL's base comes from a hash of its
     /// output name, as GNU ld derives it.
     pub auto_image_base: bool,
+    /// GNU ld i386's `--enable-auto-image-base=VALUE`: where the range starts.
+    pub auto_image_base_start: Option<u64>,
+    /// GNU ld's `--no-default-excludes`: no built-in automatic-export filter.
+    pub no_default_excludes: bool,
     pub runtime_pseudo_reloc: bool,
     pub lto_library: Option<PathBuf>,
     pub lto_adapter: Option<PathBuf>,
@@ -262,6 +266,8 @@ impl Default for PeArgs {
             ignore_local_imports: false,
             stdcall: bald_pe_write_types::StdcallExports::default(),
             auto_image_base: false,
+            auto_image_base_start: None,
+            no_default_excludes: false,
             runtime_pseudo_reloc: true,
             gnu_pe_option: None,
             mingw_guard: (None, None),
@@ -388,4 +394,5 @@ pub mod explicit {
     pub const SUBSYSTEM_MAJOR: u8 = 16;
     pub const SUBSYSTEM_MINOR: u8 = 32;
     pub const STACK_RESERVE: u8 = 64;
+    pub const HEAP_RESERVE: u8 = 128;
 }

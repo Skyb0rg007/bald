@@ -147,6 +147,12 @@ pub fn header_switch(arg: &str, pe: &mut PeArgs) -> bool {
         "--wdmdriver" | "--disable-wdmdriver" => pe.driver_wdm = arg == "--wdmdriver",
         "--forceinteg" | "--disable-forceinteg" => pe.integrity_check = arg == "--forceinteg",
         "--no-insert-timestamp" => pe.timestamp = 0,
+        "--no-default-excludes" => pe.no_default_excludes = true,
+        // i386's start of the range, read as strtoul(VALUE, NULL, 0).
+        _ if arg.starts_with("--enable-auto-image-base=") => {
+            pe.auto_image_base = true;
+            pe.auto_image_base_start = Some(strtoul(&arg["--enable-auto-image-base=".len()..]));
+        }
         // GNU ld's default; Bald's own writes zero, for reproducible links.
         "--insert-timestamp" => pe.timestamp = now(),
         _ => return false,
@@ -163,6 +169,21 @@ fn now() -> u32 {
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |since| since.as_secs()) as u32,
     }
+}
+
+/// C's `strtoul(text, NULL, 0)` for an address: `0x` hexadecimal, `0`
+/// octal, else decimal, as far as the digits go; 0 without digits.
+fn strtoul(text: &str) -> u64 {
+    let text = text.trim_start();
+    let (radix, digits) = match text.strip_prefix("0x").or_else(|| text.strip_prefix("0X")) {
+        Some(hex) => (16, hex),
+        None if text.starts_with('0') => (8, text),
+        None => (10, text),
+    };
+    let end = digits
+        .find(|c: char| !c.is_digit(radix))
+        .unwrap_or(digits.len());
+    u64::from_str_radix(&digits[..end], radix).unwrap_or(0)
 }
 
 /// C's `strtoll(text, NULL, 10)`: leading space, a sign and the digits
@@ -241,5 +262,20 @@ mod tests {
         header_switch("--dynamicbase", &mut pe);
         assert!(!pe.fixed && pe.dynamic_base == Some(true) && !pe.high_entropy_va);
         assert!(!header_switch("--heap", &mut pe));
+    }
+
+    #[test]
+    fn auto_image_base_takes_a_start_and_default_excludes_can_go() {
+        let mut pe = PeArgs::default();
+        assert!(header_switch(
+            "--enable-auto-image-base=0x60000000",
+            &mut pe
+        ));
+        assert!(pe.auto_image_base && pe.auto_image_base_start == Some(0x6000_0000));
+        assert!(header_switch("--no-default-excludes", &mut pe));
+        assert!(pe.no_default_excludes);
+        assert_eq!(strtoul("010"), 8);
+        assert_eq!(strtoul("123abc"), 123);
+        assert_eq!(strtoul("zz"), 0);
     }
 }

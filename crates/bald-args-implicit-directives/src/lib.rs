@@ -40,7 +40,7 @@ pub fn apply(
         let text = std::mem::take(&mut script.version).join("\n");
         match &mut elf.dynamic.version_script {
             Some(version) => version.append_text(&text),
-            None => bald_version_script::VersionScript::parse(&text)
+            None => bald_version_script::VersionScript::parse_with(&text, elf.linking.ld_lld)
                 .map(|version| elf.dynamic.version_script = Some(version)),
         }
         .with_context(|| format!("{}: VERSION", script.path))?;

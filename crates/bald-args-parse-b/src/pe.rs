@@ -30,8 +30,8 @@ fn handle_option<'arg, I: Iterator<Item = &'arg str>>(
     let mut next = |flag: &str| bald_args_values::required_value(argv, flag);
     {
         use bald_args_pe::explicit::{
-            IMAGE_MAJOR, IMAGE_MINOR, OS_MAJOR, OS_MINOR, STACK_RESERVE, SUBSYSTEM_MAJOR,
-            SUBSYSTEM_MINOR,
+            HEAP_RESERVE, IMAGE_MAJOR, IMAGE_MINOR, OS_MAJOR, OS_MINOR, STACK_RESERVE,
+            SUBSYSTEM_MAJOR, SUBSYSTEM_MINOR,
         };
         pe.gnu_explicit |= match arg.split('=').next().unwrap_or(arg) {
             "--major-os-version" => OS_MAJOR,
@@ -41,6 +41,7 @@ fn handle_option<'arg, I: Iterator<Item = &'arg str>>(
             "--major-subsystem-version" => SUBSYSTEM_MAJOR,
             "--minor-subsystem-version" => SUBSYSTEM_MINOR,
             "--stack" => STACK_RESERVE,
+            "--heap" => HEAP_RESERVE,
             _ => 0,
         };
     }

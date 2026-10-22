@@ -18,6 +18,7 @@ bald-pe-definition = { path = "../bald-pe-definition" }
 bald-pe-driver-directives = { path = "../bald-pe-driver-directives" }
 bald-pe-write-plan = { path = "../bald-pe-write-plan" }
 bald-pool-policy = { path = "../bald-pool-policy" }
+bald-version-script = { path = "../bald-version-script" }
 
 [lints]
 workspace = true

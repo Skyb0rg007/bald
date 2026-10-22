@@ -268,7 +268,17 @@ fn apply_section(
         } else {
             (target_rva, target_absolute)
         };
-        if opts.gnu && target_absolute && !debug_target {
+        // An unresolved weak reference (GCC's `if (f) f();`) reaches its
+        // absolute fallback: BFD resolves it as undefweak and checks no reach.
+        let undefined_weak = || {
+            (object.weak_fallback_index(reloc.symbol))
+                .and_then(|fallback| object.symbols.get(fallback.index()))
+                .is_some_and(|fallback| {
+                    fallback.section_number == bald_coff_types::IMAGE_SYM_ABSOLUTE
+                        && u64::from(fallback.value) == target_rva
+                })
+        };
+        if opts.gnu && target_absolute && !debug_target && !undefined_weak() {
             gnu_absolute_reach(
                 file,
                 object,

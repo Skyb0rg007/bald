@@ -349,6 +349,9 @@ pub struct PeOptions {
     pub excluded_symbols: Vec<String>,
     pub excluded_libraries: Vec<String>,
     pub excluded_modules: Vec<String>,
+    /// GNU ld's `--version-script`, which hides automatic exports.
+    pub version_script: Option<bald_version_script::VersionScript>,
+    pub no_default_excludes: bool,
     /// Explicit `/EXPORT:` specifications supplied by the command line.
     pub exports: Vec<String>,
     pub large_address_aware: bool,
@@ -459,6 +462,8 @@ impl Default for PeOptions {
             excluded_symbols: Vec::new(),
             excluded_libraries: Vec::new(),
             excluded_modules: Vec::new(),
+            version_script: None,
+            no_default_excludes: false,
             exports: Vec::new(),
             large_address_aware: true,
             allow_multiple_definition: false,

@@ -2,7 +2,7 @@
 
 use bald_test_support_base::bald_executable;
 use bald_test_support_pe::pe::gcc_bald_command as gcc_bald;
-use bald_test_support_pe::pe::{P, bald_as_lld_link, has, pe_command, run};
+use bald_test_support_pe::pe::{P, assert_ok, bald_as_lld_link, has, pe_command, run, stderr};
 use std::process::Command;
 
 /// Whether `tool` runs, and a PE runner is at hand.
@@ -316,27 +316,28 @@ fn executables_export_all_symbols() {
 /// A GCC `-flto` object holds only GIMPLE, which bald cannot compile for
 /// PE: it is reported as such rather than read as an empty object (and the
 /// link failing on an undefined entry). Fat LTO objects link from their
-/// machine code.
+/// machine code. On i386 the slim marker is `___gnu_lto_slim`.
 #[test]
 fn gcc_lto_objects_are_reported() {
-    let gcc = "x86_64-w64-mingw32-gcc";
-    if !have(gcc) {
-        return;
+    for gcc in ["x86_64-w64-mingw32-gcc", "i686-w64-mingw32-gcc"] {
+        if !have(gcc) {
+            continue;
+        }
+        let t = P::new();
+        let source = "#include <stdio.h>\nint main() { puts(\"lto\"); return 0; }\n";
+        compile(&t, gcc, "m.c", source, &["-flto"]);
+        let error = gcc_bald(gcc, t.dir.path(), &["m.o", "-o", "m.exe"])
+            .output()
+            .unwrap();
+        assert!(
+            String::from_utf8_lossy(&error.stderr)
+                .contains("m.o: GCC LTO (-flto) input, but no linker plugin is available for PE"),
+            "{gcc}: {error:?}"
+        );
+        compile(&t, gcc, "m.c", source, &["-flto", "-ffat-lto-objects"]);
+        run(&mut gcc_bald(gcc, t.dir.path(), &["m.o", "-o", "m.exe"]));
+        assert_eq!(output(&t, "m.exe"), "lto\r\n");
     }
-    let t = P::new();
-    let source = "#include <stdio.h>\nint main() { puts(\"lto\"); return 0; }\n";
-    compile(&t, gcc, "m.c", source, &["-flto"]);
-    let error = gcc_bald(gcc, t.dir.path(), &["m.o", "-o", "m.exe"])
-        .output()
-        .unwrap();
-    assert!(
-        String::from_utf8_lossy(&error.stderr)
-            .contains("m.o: GCC LTO (-flto) input, but no linker plugin is available for PE"),
-        "{error:?}"
-    );
-    compile(&t, gcc, "m.c", source, &["-flto", "-ffat-lto-objects"]);
-    run(&mut gcc_bald(gcc, t.dir.path(), &["m.o", "-o", "m.exe"]));
-    assert_eq!(output(&t, "m.exe"), "lto\r\n");
 }
 
 /// GNU ld counts a weak external, reference or definition, as no definition
@@ -956,4 +957,232 @@ fn gnu_refuses_truncated_absolute_relocations() {
         "{}",
         String::from_utf8_lossy(&out.stderr)
     );
+}
+
+/// A call to an unresolved weak function (`if (f) f();`) reaches GCC's
+/// absolute-zero fallback, which BFD treats as undefweak: no reach check.
+#[test]
+fn gnu_calls_to_undefined_weak_functions_link() {
+    let gcc = "x86_64-w64-mingw32-gcc";
+    if !have(gcc) {
+        return;
+    }
+    let t = P::new();
+    compile(
+        &t,
+        gcc,
+        "m.c",
+        "#include <stdio.h>\nextern int opt_fn(void) __attribute__((weak));\n\
+         int main() { printf(\"%d\\n\", opt_fn ? opt_fn() : -1); return 0; }\n",
+        &[],
+    );
+    run(&mut gcc_bald(gcc, t.dir.path(), &["m.o", "-o", "m.exe"]));
+    assert_eq!(output(&t, "m.exe"), "-1\r\n");
+}
+
+/// GNU ld PE options bald once ignored or got wrong: `--version-script`,
+/// `--require-defined`, `.def` sizes against the command line, numeric
+/// `-e`, native checksums, `--output-def` internal names, i386's
+/// `--enable-auto-image-base=VALUE`, `--no-default-excludes`, and the
+/// refusals of `-r`, `--section-start` and `-b binary`.
+#[test]
+fn gnu_pe_option_semantics() {
+    let (gcc, gcc32, objdump) = (
+        "x86_64-w64-mingw32-gcc",
+        "i686-w64-mingw32-gcc",
+        "x86_64-w64-mingw32-objdump",
+    );
+    if !has(gcc) || !has(gcc32) || !has(objdump) {
+        eprintln!("skipping: MinGW toolchains unavailable");
+        return;
+    }
+    let t = P::new();
+    let dump = |image: &str| run(Command::new(objdump).arg("-p").arg(t.path(image)));
+    let exports = |image: &str| {
+        let text = dump(image);
+        let table = text
+            .split("[Ordinal/Name Pointer] Table")
+            .nth(1)
+            .unwrap_or("");
+        (table.lines().skip(1))
+            .take_while(|line| !line.trim().is_empty())
+            .filter_map(|line| line.split_whitespace().last())
+            .map(str::to_owned)
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+    let field = |image: &str, key: &str| {
+        let text = dump(image);
+        (text.lines())
+            .find(|line| line.starts_with(key))
+            .map(|line| line[key.len()..].trim().to_owned())
+            .unwrap_or_default()
+    };
+    let bald = |args: &[&str]| {
+        Command::new(bald_executable())
+            .current_dir(t.dir.path())
+            .arg("--no-fork")
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let lib = "int api_open(void){ return 1; }\nint api_close(void){ return 2; }\n\
+               int internal_helper(void){ return 3; }\nint internal_table = 4;\n\
+               __declspec(dllexport) int explicit_internal(void){ return 5; }\n";
+    compile(&t, gcc, "lib.c", lib, &[]);
+    compile(&t, gcc32, "lib.c", lib, &["-o", "lib32.o"]);
+    std::fs::write(t.path("lib.ver"), "LIB_1.0 { global: api_*; local: *; };\n").unwrap();
+    for (emulation, object) in [("i386pep", "lib.o"), ("i386pe", "lib32.o")] {
+        let out = bald(&[
+            "-m",
+            emulation,
+            "--dll",
+            "--export-all-symbols",
+            "--version-script",
+            "lib.ver",
+            object,
+            "-o",
+            "v.dll",
+            "-e",
+            "0",
+        ]);
+        assert_ok(&out);
+        assert_eq!(exports("v.dll"), "api_close api_open explicit_internal");
+        assert_eq!(
+            field("v.dll", "AddressOfEntryPoint"),
+            "0".repeat(if emulation == "i386pe" { 8 } else { 16 })
+        );
+    }
+    // --require-defined.
+    let out = bald(&[
+        "-m",
+        "i386pep",
+        "--dll",
+        "--require-defined=missing_sym",
+        "lib.o",
+        "-o",
+        "r.dll",
+    ]);
+    assert!(!out.status.success());
+    assert!(stderr(&out).contains("missing_sym"), "{}", stderr(&out));
+    assert_ok(&bald(&[
+        "-m",
+        "i386pep",
+        "--dll",
+        "--require-defined=api_open",
+        "lib.o",
+        "-o",
+        "r.dll",
+    ]));
+    // Refusals.
+    std::fs::write(t.path("blob.txt"), "blob").unwrap();
+    for (args, message) in [
+        (&["-r", "lib.o", "-o", "r.o"][..], "relocatable output"),
+        (
+            &["--section-start=.data=0x140100000", "lib.o", "-o", "s.exe"],
+            "--section-start",
+        ),
+        (
+            &["-Tdata=0x140100000", "lib.o", "-o", "s.exe"],
+            "--section-start",
+        ),
+        (
+            &[
+                "lib.o",
+                "-b",
+                "binary",
+                "blob.txt",
+                "-b",
+                "pe-x86-64",
+                "-o",
+                "b.exe",
+            ],
+            "-b binary",
+        ),
+    ] {
+        let out = bald(&[&["-m", "i386pep"][..], args].concat());
+        assert!(!out.status.success(), "{args:?}");
+        assert!(stderr(&out).contains(message), "{args:?}: {}", stderr(&out));
+    }
+    // A `.def` file's sizes yield to the command line's; VERSION is ignored.
+    std::fs::write(
+        t.path("e.def"),
+        "NAME foo.exe\nSTACKSIZE 0x300000,0x3000\nHEAPSIZE 0x400000\nVERSION 2.5\nEXPORTS\napi_open\n",
+    )
+    .unwrap();
+    assert_ok(&bald(&[
+        "-m", "i386pep", "--stack", "0x500000", "lib.o", "e.def", "-o", "e.exe", "-e", "api_open",
+    ]));
+    assert_eq!(field("e.exe", "SizeOfStackReserve"), "0000000000500000");
+    assert_eq!(field("e.exe", "SizeOfHeapReserve"), "0000000000400000");
+    assert_eq!(field("e.exe", "MajorImageVersion"), "0");
+    assert_ok(&bald(&[
+        "-m", "i386pep", "--heap", "0x600000", "lib.o", "e.def", "-o", "e.exe", "-e", "api_open",
+    ]));
+    assert_eq!(field("e.exe", "SizeOfStackReserve"), "0000000000300000");
+    assert_eq!(field("e.exe", "SizeOfStackCommit"), "0000000000003000");
+    assert_eq!(field("e.exe", "SizeOfHeapReserve"), "0000000000600000");
+    // A numeric entry is an address.
+    assert_ok(&bald(&[
+        "-m",
+        "i386pep",
+        "lib.o",
+        "-o",
+        "n.exe",
+        "-e",
+        "0x140001010",
+    ]));
+    assert_eq!(field("n.exe", "AddressOfEntryPoint"), "0000000000001010");
+    // Native images carry a checksum.
+    assert_ok(&bald(&[
+        "-m",
+        "i386pep",
+        "--subsystem",
+        "native",
+        "--dll",
+        "-e",
+        "api_open",
+        "lib.o",
+        "-o",
+        "d.sys",
+    ]));
+    assert_ne!(field("d.sys", "CheckSum"), "00000000");
+    // i386: --kill-at's --output-def names the stdcall symbol.
+    compile(
+        &t,
+        gcc32,
+        "sc.c",
+        "__attribute__((stdcall)) int Add(int a, int b) { return a + b; }\n",
+        &["-o", "sc.o"],
+    );
+    assert_ok(&bald(&[
+        "-m",
+        "i386pe",
+        "--dll",
+        "--export-all-symbols",
+        "--kill-at",
+        "--output-def",
+        "o.def",
+        "sc.o",
+        "-o",
+        "k.dll",
+        "-e",
+        "0",
+    ]));
+    let def = std::fs::read_to_string(t.path("o.def")).unwrap();
+    assert!(def.contains("Add = Add@8 @1"), "{def}");
+    // i386's auto image base takes a start; --no-default-excludes is taken.
+    assert_ok(&bald(&[
+        "-m",
+        "i386pe",
+        "--dll",
+        "--enable-auto-image-base=0x60000000",
+        "--no-default-excludes",
+        "lib32.o",
+        "-o",
+        "a.dll",
+        "-e",
+        "0",
+    ]));
+    assert_eq!(field("a.dll", "ImageBase"), "64d80000");
 }

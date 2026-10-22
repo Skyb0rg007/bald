@@ -25,6 +25,7 @@ bald-coff-archive = { path = "../bald-coff-archive" }
 bald-pe-import = { path = "../bald-pe-import" }
 bald-pe-write-types = { path = "../bald-pe-write-types" }
 bald-input-types = { path = "../bald-input-types" }
+bald-version-script = { path = "../bald-version-script" }
 
 [lints]
 workspace = true

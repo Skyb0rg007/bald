@@ -195,6 +195,9 @@ pub fn fallback_entry(
     let Some(warn) = opts.entry_fallback else {
         bail!("undefined entry symbol `{}`", opts.entry);
     };
+    if let Some(rva) = numeric_entry(opts) {
+        return Ok(rva);
+    }
     let text = (prepared.outsecs.iter()).find(|section| section.name == b".text");
     let rva = text.map_or(0, |section| section.rva);
     if warn {
@@ -209,9 +212,59 @@ pub fn fallback_entry(
     Ok(rva)
 }
 
+/// GNU ld's entry named by a number rather than a symbol (`-e 0x140001010`):
+/// that address's RVA, wrapping in 32 bits, or 0 for address 0.
+pub fn numeric_entry(opts: &bald_pe_write_plan::PeOptions) -> Option<u64> {
+    opts.entry_fallback?;
+    let i386 = opts.machine == bald_coff_types::IMAGE_FILE_MACHINE_I386;
+    // An i386 entry name takes the C underscore before it is looked up.
+    let text = match opts.entry.strip_prefix('_') {
+        Some(text) if i386 => text,
+        _ => opts.entry.as_str(),
+    };
+    let address = parse_c_number(text)?;
+    Some(if address == 0 {
+        0
+    } else {
+        u64::from(address.wrapping_sub(opts.image_base) as u32)
+    })
+}
+
+/// A whole C integer literal: `0x` hexadecimal, `0` octal or decimal.
+fn parse_c_number(text: &str) -> Option<u64> {
+    if let Some(hex) = text.strip_prefix("0x").or_else(|| text.strip_prefix("0X")) {
+        u64::from_str_radix(hex, 16).ok()
+    } else if text.len() > 1
+        && let Some(octal) = text.strip_prefix('0')
+    {
+        u64::from_str_radix(octal, 8).ok()
+    } else {
+        text.parse().ok()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn gnu_numeric_entries_are_addresses() {
+        let mut opts = bald_pe_write_plan::PeOptions {
+            entry_fallback: Some(true),
+            image_base: 0x1_4000_0000,
+            ..Default::default()
+        };
+        let entry = |opts: &mut bald_pe_write_plan::PeOptions, text: &str| {
+            opts.entry = text.to_owned();
+            numeric_entry(opts)
+        };
+        assert_eq!(entry(&mut opts, "0x140001010"), Some(0x1010));
+        assert_eq!(entry(&mut opts, "0x10"), Some(0xc000_0010));
+        assert_eq!(entry(&mut opts, "0"), Some(0));
+        assert_eq!(entry(&mut opts, "main"), None);
+        opts.entry_fallback = None;
+        assert_eq!(entry(&mut opts, "0x140001010"), None);
+    }
 
     #[test]
     fn checked_alignment_rejects_invalid_or_overflowing_inputs() {

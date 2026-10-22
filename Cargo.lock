@@ -8202,6 +8202,7 @@ dependencies = [
  "bald-pe-driver-directives",
  "bald-pe-write-plan",
  "bald-pool-policy",
+ "bald-version-script",
 ]
 
 [[package]]
@@ -9884,6 +9885,7 @@ dependencies = [
  "bald-pe-write-types",
  "bald-rayon",
  "bald-relink-reuse",
+ "bald-version-script",
  "rustc-hash",
  "twox-hash",
 ]

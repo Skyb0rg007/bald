@@ -20,8 +20,16 @@ mod descriptor;
 mod renames;
 
 /// A `.def` file for `exports`, naming the DLL `dll_name`; an executable's
-/// (`None`) lists only its exports, as GNU ld and lld write it.
-pub fn definition_file(dll_name: Option<&str>, exports: &[ExportSymbol]) -> Vec<u8> {
+/// (`None`) lists only its exports, as GNU ld and lld write it. With
+/// `internal` (GNU ld's; `Some(i386)`), an export of another symbol than
+/// its name (`--kill-at`, `--add-stdcall-alias`, a `.def` rename) names it,
+/// `name = internal`, by its C name, so tools reading the file import the
+/// symbol it really is.
+pub fn definition_file(
+    dll_name: Option<&str>,
+    exports: &[ExportSymbol],
+    internal: Option<bool>,
+) -> Vec<u8> {
     let mut out = dll_name.map_or_else(String::new, |name| format!("LIBRARY {name}\n"));
     out.push_str("EXPORTS\n");
     for symbol in exports {
@@ -30,6 +38,15 @@ pub fn definition_file(dll_name: Option<&str>, exports: &[ExportSymbol]) -> Vec<
         if let Some(forwarder) = &symbol.forwarder {
             out.push('=');
             out.push_str(forwarder);
+        } else if let (Some(i386), Some(local)) = (internal, &symbol.symbol) {
+            let c_name = match local.strip_prefix('_') {
+                Some(c_name) if i386 => c_name,
+                _ => local,
+            };
+            if c_name != symbol.name {
+                out.push_str(" = ");
+                out.push_str(c_name);
+            }
         }
         out.push_str(&format!(" @{}", symbol.ordinal));
         if symbol.noname {
@@ -492,6 +509,32 @@ mod tests {
             forwarder: None,
             renames: None,
         }
+    }
+
+    #[test]
+    fn gnu_definition_files_name_renamed_exports_internal_symbols() {
+        let export = |name: &str, local: &str| ExportSymbol {
+            symbol: Some(local.to_owned()),
+            ..symbol(name)
+        };
+        let exports = [
+            export("Add", "_Add@8"),
+            export("Fmul", "@Fmul@8"),
+            export("plain", "_plain"),
+        ];
+        assert_eq!(
+            String::from_utf8(definition_file(None, &exports, Some(true))).unwrap(),
+            "EXPORTS\n  Add = Add@8 @1\n  Fmul = @Fmul@8 @1\n  plain @1\n"
+        );
+        assert_eq!(
+            String::from_utf8(definition_file(None, &exports[2..], None)).unwrap(),
+            "EXPORTS\n  plain @1\n"
+        );
+        let x64 = [export("alias1", "f2"), export("f1", "f1")];
+        assert_eq!(
+            String::from_utf8(definition_file(None, &x64, Some(false))).unwrap(),
+            "EXPORTS\n  alias1 = f2 @1\n  f1 @1\n"
+        );
     }
 
     #[test]

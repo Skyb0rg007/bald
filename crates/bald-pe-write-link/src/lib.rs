@@ -144,6 +144,9 @@ fn link_output<'a>(
                 symbols: &opts.excluded_symbols,
                 libraries: &opts.excluded_libraries,
                 modules: &opts.excluded_modules,
+                version_script: opts.version_script.as_ref(),
+                i386: opts.machine == bald_coff_types::IMAGE_FILE_MACHINE_I386,
+                no_default_excludes: opts.no_default_excludes,
             },
             dll_name: &opts.dll_name,
             stdcall: opts.stdcall,
@@ -368,7 +371,7 @@ fn link_output<'a>(
             )
         }) {
         Some(rva) => rva,
-        None if opts.dll && !opts.require_entry => 0,
+        None if opts.dll && !opts.require_entry => layout::numeric_entry(opts).unwrap_or(0),
         None if opts.dll => bail!("undefined symbol: {}", opts.entry),
         None => layout::fallback_entry(&prepared, opts, &mut warnings)?,
     };

@@ -353,8 +353,11 @@ fn finalize_state(diagnostics: &Diagnostics, state: &mut ParseState<'_>) -> Resu
     }
     if !state.elf_dynamic.version_text.is_empty() {
         state.elf_dynamic.version_script = Some(
-            bald_version_script::VersionScript::parse(&state.elf_dynamic.version_text.join("\n"))
-                .context("version script")?,
+            bald_version_script::VersionScript::parse_with(
+                &state.elf_dynamic.version_text.join("\n"),
+                state.common.lld,
+            )
+            .context("version script")?,
         );
     }
     // --default-symver versions unmatched globals after the soname, else the output file.

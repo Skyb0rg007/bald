@@ -343,6 +343,9 @@ impl<'ctx, 'link> Lto<'ctx, 'link> {
             // `--exclude-modules-for-implib` keep none of them unexported.
             let filter = bald_pe_write_plan::export_filter::AutoExportFilter {
                 symbols: roots.filter.symbols,
+                version_script: roots.filter.version_script,
+                i386: roots.filter.i386,
+                no_default_excludes: roots.filter.no_default_excludes,
                 ..Default::default()
             };
             for key in &self.selected {

@@ -21,6 +21,7 @@ fn request<'a>(
 ) -> LinkRequest<'a, 'a> {
     LinkRequest {
         stats: false,
+        retry_archive_selection: false,
         ld_lld: false,
         worker_route: None,
         inputs: &[],
@@ -43,6 +44,8 @@ fn request<'a>(
         strip_debug: false,
         strip_all: false,
         undefined: &[],
+        require_defined: &[],
+        version_script: None,
         wrap: &[],
         defsyms: &[],
         defsym_aliases: &[],

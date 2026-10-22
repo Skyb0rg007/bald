@@ -191,7 +191,10 @@ pub fn finish<'link>(
     }
     let mut stack_reserve = settings.stack_reserve.unwrap_or(header.stack_reserve);
     let mut stack_commit = settings.stack_commit.unwrap_or(pe_args.stack_commit);
-    let release = pe_args.release || settings.release;
+    // GNU ld checksums every image; bald does so for native images (drivers),
+    // whose loader checks it, sparing other links a pass over the output.
+    let gnu_native = !pe_args.lld_link && !ld_lld && subsystem == 1;
+    let release = pe_args.release || settings.release || gnu_native;
     let mut heap_reserve = pe_args.heap_reserve;
     let mut heap_commit = pe_args.heap_commit;
     let mut image_version = header.image_version;
@@ -199,9 +202,17 @@ pub fn finish<'link>(
         if let Some(value) = definition.image_base.filter(|&value| value != 0) {
             image_base = Some(value);
         }
-        override_sizes(definition.stack, &mut stack_reserve, &mut stack_commit);
-        override_sizes(definition.heap, &mut heap_reserve, &mut heap_commit);
-        if let Some((major, minor)) = definition.image_version {
+        // GNU ld: the command line's sizes win, and VERSION sets nothing.
+        // A `/DEF:` file keeps lld-link's precedence.
+        let gnu = !pe_args.lld_link && !ld_lld && pe_args.definitions.is_empty();
+        let unset = |bit: u8| !gnu || pe_args.gnu_explicit & bit == 0;
+        if unset(bald_args_pe::explicit::STACK_RESERVE) {
+            override_sizes(definition.stack, &mut stack_reserve, &mut stack_commit);
+        }
+        if unset(bald_args_pe::explicit::HEAP_RESERVE) {
+            override_sizes(definition.heap, &mut heap_reserve, &mut heap_commit);
+        }
+        if let Some((major, minor)) = definition.image_version.filter(|_| !gnu) {
             if major != 0 {
                 image_version.0 = major;
             }
@@ -397,6 +408,8 @@ pub fn finish<'link>(
         excluded_symbols,
         excluded_libraries: pe_args.excluded_libraries.clone(),
         excluded_modules: pe_args.excluded_modules.clone(),
+        version_script: request.version_script.cloned(),
+        no_default_excludes: pe_args.no_default_excludes,
         exports: explicit_exports,
         large_address_aware: pe_args.large_address_aware.unwrap_or(!i386),
         allow_multiple_definition,
@@ -426,8 +439,11 @@ pub fn finish<'link>(
         );
         opts.image_base = image_base;
     } else if dll && pe_args.auto_image_base && !pe_args.lld_link {
-        opts.image_base =
-            bald_pe_write_plan::image_base::auto_image_base(&name.to_string_lossy(), i386);
+        opts.image_base = bald_pe_write_plan::image_base::auto_image_base(
+            &name.to_string_lossy(),
+            i386,
+            pe_args.auto_image_base_start,
+        );
     } else if dll {
         // The DLL defaults of lld-link and GNU ld; EXEs keep 0x140000000,
         // or 0x400000 for i386.
@@ -578,7 +594,12 @@ pub fn finish<'link>(
             &if pe_args.lld_output_def {
                 lld_link_definition_file(&linked.exports)
             } else {
-                definition_file(dll.then_some(opts.dll_name.as_str()), &linked.exports)
+                // ld.lld's MinGW driver and lld-link write no internal names.
+                definition_file(
+                    dll.then_some(opts.dll_name.as_str()),
+                    &linked.exports,
+                    (!ld_lld && !pe_args.lld_link).then_some(i386),
+                )
             },
             output_transaction,
         )

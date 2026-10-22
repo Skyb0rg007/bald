@@ -29,6 +29,9 @@ impl NativeBackend for Backend {
             pe_route,
             ..
         } = request;
+        // lld's MinGW driver takes no version script.
+        let lld = args.pe.lld_link || args.pe.lld_mingw || args.elf.linking.ld_lld;
+        let version_script = args.elf.dynamic.version_script.as_ref().filter(|_| !lld);
         let mut request = bald_pe_driver_types::LinkRequest {
             stats: args.common.stats,
             retry_archive_selection: false,
@@ -58,6 +61,8 @@ impl NativeBackend for Backend {
             strip_debug: args.common.strip_debug,
             strip_all: args.common.strip_all,
             undefined: &args.elf.dynamic.undefined,
+            require_defined: &args.elf.dynamic.require_defined,
+            version_script,
             wrap: &args.elf.dynamic.wrap,
             defsyms: &args.elf.dynamic.defsyms,
             defsym_aliases: &args.elf.dynamic.defsym_aliases,
@@ -72,6 +77,32 @@ impl NativeBackend for Backend {
             return Err(bald_error::message(
                 ErrorKind::UnsupportedFeature,
                 "--defsym takes only a number or a symbol name, once per name, in a PE link",
+            ));
+        }
+        // GNU ld writes a relocatable COFF object and places sections at
+        // fixed addresses; bald does neither for PE, so refuses as ld.lld's
+        // MinGW driver does.
+        if args.common.relocatable {
+            return Err(bald_error::message(
+                ErrorKind::UnsupportedFeature,
+                "-r/-i/-Ur (relocatable output) is not supported in a PE link",
+            ));
+        }
+        if !args.elf.layout.section_start.is_empty() {
+            return Err(bald_error::message(
+                ErrorKind::UnsupportedFeature,
+                "--section-start, -Ttext, -Tdata and -Tbss are not supported in a PE link",
+            ));
+        }
+        if let Some(input) = args.common.inputs.iter().find(|input| input.binary) {
+            let name = match &input.kind {
+                bald_args_common::InputKind::File(path) => path.to_string(),
+                bald_args_common::InputKind::Lib(name)
+                | bald_args_common::InputKind::Framework(name) => name.clone(),
+            };
+            return Err(bald_error::message(
+                ErrorKind::UnsupportedFeature,
+                format!("{name}: -b binary inputs are not supported in a PE link"),
             ));
         }
         let mut retry_selection = false;

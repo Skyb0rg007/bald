@@ -42,6 +42,7 @@ pub fn load<'link>(
         llvm_options,
         options: pe_args,
         undefined,
+        require_defined,
         wrap,
         defsyms,
         defsym_aliases,
@@ -484,6 +485,10 @@ pub fn load<'link>(
     for name in inputs::optional_includes(&optional, &pe_args.include_glob, &datas)? {
         command_directives.push(format!("/include:{name}"));
     }
+    // `--require-defined` is lld's MinGW `/include`: undefined is an error.
+    for name in require_defined {
+        command_directives.push(format!("/include:{name}"));
+    }
     // `--defsym name=other` resolves `name` to `other`.
     for (name, target) in defsym_aliases {
         command_directives.push(format!("/alternatename:{name}={target}"));
@@ -732,6 +737,9 @@ pub fn load<'link>(
                         symbols: &pe_args.excluded_symbols,
                         libraries: &pe_args.excluded_libraries,
                         modules: &pe_args.excluded_modules,
+                        version_script: request.version_script,
+                        i386,
+                        no_default_excludes: pe_args.no_default_excludes,
                     },
                 },
             )? {

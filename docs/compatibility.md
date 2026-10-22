@@ -1740,6 +1740,22 @@ ones, from COFF objects, import libraries and static archives.
   keeps no debug section, as bfd's `!hasdebug`; with `-s` the
   local-symbols-stripped flag) unless the command line sets them;
   lld-link-style links and ARM64 keep lld's 6.0 versions and 1 MiB stack.
+  GNU-style links also follow GNU ld in these: a `--version-script` that
+  makes a symbol local keeps it out of the automatic exports (explicit
+  exports stay; i386 names match without their leading underscore;
+  ld.lld's MinGW driver refuses the option); `--require-defined=SYM` fails
+  when nothing defines SYM; a `.def` file's `STACKSIZE`/`HEAPSIZE` apply
+  only where `--stack`/`--heap` did not, and its `VERSION` is ignored;
+  `-e` naming a number (`-e 0x140001010`) makes that address the entry;
+  `--no-default-excludes` drops the built-in export exclusions (imports
+  stay unexported); i386's `--enable-auto-image-base=VALUE` starts the
+  range at VALUE; and native-subsystem images get a PE checksum (GNU ld
+  checksums every image; bald spares other links the pass). The built-in
+  export exclusions are lld's MinGW lists, which differ from GNU ld's in
+  a few names (cygwin entry points, `DllMain` spellings, `__profc_` and
+  similar prefixes, runtime archives GNU ld does not know). `-r`/`-i`/`-Ur`
+  (GNU ld writes a relocatable COFF object), `--section-start`/`-Ttext`/
+  `-Tdata`/`-Tbss`, and `-b binary` inputs are refused rather than ignored.
 - In a PE emulation (`-m i386pep`/`i386pe`, ld.lld's ARM64 `-m arm64pe`,
   which `clang --target=aarch64-w64-mingw32 -fuse-ld=lld` passes, or a
   `*-mingw32-ld` program name; ld.lld's `thumb2pe`, `arm64ecpe` and
@@ -1921,6 +1937,10 @@ ones, from COFF objects, import libraries and static archives.
   still apply. On an executable, as in GNU ld
   and lld's MinGW driver, it gives the image an export table of its own
   symbols, and `--output-def` lists them without a `LIBRARY` line.
+  In GNU-style links `--output-def` names an export's own symbol where it
+  differs (`Add = Add@8` under `--kill-at`, a `.def` rename), by its C
+  name, as GNU ld does, so tools importing from the file bind the symbol
+  it really is.
 - `--output-def` and `--out-implib` write a definition file and a
   short-import library. `/EXPORT:public=target,@ordinal` keeps sparse
   ordinals; `NONAME` exports bind by ordinal (one without an ordinal is

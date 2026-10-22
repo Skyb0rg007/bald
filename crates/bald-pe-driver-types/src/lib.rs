@@ -90,6 +90,11 @@ pub struct LinkRequest<'view, 'arg> {
     /// GNU `-u`/`--undefined` roots, `--wrap` symbols, and `--defsym`
     /// absolute values and aliases.
     pub undefined: &'view [String],
+    /// GNU `--require-defined`: the subset of `undefined` that must be
+    /// defined by the end of the link.
+    pub require_defined: &'view [String],
+    /// GNU `--version-script`, which hides automatic exports.
+    pub version_script: Option<&'view bald_version_script::VersionScript>,
     pub wrap: &'view [String],
     pub defsyms: &'view [(String, u64)],
     pub defsym_aliases: &'view [(String, String)],

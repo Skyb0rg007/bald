@@ -6,14 +6,24 @@ pub struct AutoExportFilter<'a> {
     /// GNU ld's `--exclude-modules-for-implib`: objects, by the name the
     /// command line gave (an archive member by its own name).
     pub modules: &'a [String],
+    /// GNU ld's `--version-script`: a name it makes local is no automatic
+    /// export. GNU matches i386 names without their leading underscore.
+    pub version_script: Option<&'a bald_version_script::VersionScript>,
+    pub i386: bool,
+    /// GNU ld's `--no-default-excludes`: only imports stay unexported.
+    pub no_default_excludes: bool,
 }
 impl AutoExportFilter<'_> {
     pub fn is_empty(self) -> bool {
-        self.symbols.is_empty() && self.libraries.is_empty() && self.modules.is_empty()
+        self.symbols.is_empty()
+            && self.libraries.is_empty()
+            && self.modules.is_empty()
+            && self.version_script.is_none()
     }
     pub fn allows(self, object: &str, symbol: &[u8]) -> bool {
         if self.symbols.iter().any(|name| name.as_bytes() == symbol)
-            || !bald_pe_auto_export::default_allows(object, symbol)
+            || (!self.no_default_excludes && !bald_pe_auto_export::default_allows(object, symbol))
+            || symbol.starts_with(b"__imp_")
         {
             return false;
         }
@@ -32,6 +42,13 @@ impl AutoExportFilter<'_> {
         }
         if !self.modules.is_empty() && self.module(object) {
             return false;
+        }
+        if let Some(script) = self.version_script {
+            let name = match symbol.strip_prefix(b"_") {
+                Some(name) if self.i386 => name,
+                _ => symbol,
+            };
+            return script.classify(name).is_some();
         }
         true
     }
