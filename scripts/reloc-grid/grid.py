@@ -385,6 +385,12 @@ def cmd_report(args):
     summary = text.split("\n## ")[0]
     print(summary)
     print(f"full report: {path}")
+    if getattr(args, "fail_on_untriaged", False):
+        # A panic, or a mismatch no rule explains, is something new: a
+        # regression, a new bald bug or a reference change to triage.
+        bad = re.findall(r"\b(?:UNTRIAGED|panic)=(\d+)", summary)
+        if any(int(n) for n in bad):
+            sys.exit("untriaged mismatches or panics: see the report above")
 
 
 def cmd_one(args):
@@ -418,6 +424,7 @@ def main():
                                 formatter_class=argparse.RawDescriptionHelpFormatter)
     sp = p.add_subparsers(dest="cmd", required=True)
     r = sp.add_parser("run")
+    r.add_argument("--fail-on-untriaged", action="store_true")
     r.add_argument("--arch")
     r.add_argument("--jobs", type=int, default=os.cpu_count())
     r.add_argument("--filter")
@@ -425,6 +432,7 @@ def main():
     r.add_argument("--keep", action="store_true")
     r.add_argument("-v", "--verbose", action="store_true")
     rp = sp.add_parser("report")
+    rp.add_argument("--fail-on-untriaged", action="store_true")
     rp.add_argument("--arch")
     rp.add_argument("-v", "--verbose", action="store_true")
     o = sp.add_parser("one")

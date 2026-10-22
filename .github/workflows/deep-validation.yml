@@ -83,6 +83,43 @@ jobs:
             ${{ runner.temp }}/ld64-cross/cases/**/prepare.log
             ${{ runner.temp }}/ld64-cross/cases/**/result.json
 
+  reloc-grid:
+    # The enumerated four-way relocation grid (scripts/reloc-grid): every
+    # relocation form x target x output kind on eight architectures, linked
+    # by bald as ld and as ld.lld, GNU ld 2.44 and LLD, and run under qemu.
+    # It fails on a bald panic or on any mismatch no known-differences rule
+    # explains.
+    if: ${{ !inputs.wasm_only }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install grid toolchains
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y \
+            clang llvm gcc-multilib gcc-aarch64-linux-gnu gcc-riscv64-linux-gnu qemu-user-static
+      - name: Build the debug linker
+        run: cargo build -p bald
+      - name: Fetch GNU binutils 2.44 and cross sysroots
+        env:
+          RELOC_GRID_WORK: ${{ runner.temp }}/reloc-grid
+        run: scripts/reloc-grid/fetch-binutils.sh
+      - name: Relocation grid
+        env:
+          RELOC_GRID_WORK: ${{ runner.temp }}/reloc-grid
+        run: |
+          export RELOC_GRID_LLD="$(rustc --print sysroot)/lib/rustlib/x86_64-unknown-linux-gnu/bin/rust-lld"
+          scripts/reloc-grid/run.sh --fail-on-untriaged
+      - name: Preserve grid report
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: reloc-grid
+          path: |
+            ${{ runner.temp }}/reloc-grid/results/report.txt
+            ${{ runner.temp }}/reloc-grid/results/*.jsonl
+
   macos:
     if: ${{ !inputs.wasm_only }}
     runs-on: macos-15

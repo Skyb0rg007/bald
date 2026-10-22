@@ -19,6 +19,10 @@ compared by their *dynamic shape*. Mismatches are triaged against
     python3 scripts/reloc-grid/grid.py one x86_64-field-PC16-abs_sym-p0-text-static   # keep its work dir
     python3 scripts/reloc-grid/grid.py list --arch riscv64 --filter desc
 
+`run` and `report` take `--fail-on-untriaged`: they exit non-zero when bald
+panicked or a mismatch matches no rule. The `reloc-grid` job of the
+`deep-validation` workflow runs the full grid this way.
+
 `run` ends by printing the summary and writing `report.txt`. The first
 lines per architecture give the run verdicts, the shape verdicts, the
 mismatch count by class, and the number of open (untriaged + `bug`)
