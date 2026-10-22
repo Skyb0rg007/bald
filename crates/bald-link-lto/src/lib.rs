@@ -538,10 +538,14 @@ fn claim_inputs<'link: 'names, 'names>(
     // ld.lld's `--defsym` and script assignments replace an IR definition.
     if symbol_options.extraction.ld_lld {
         let aliases = symbol_options.defsym_aliases.iter();
-        native.redefined.extend(aliases.map(|(alias, _)| alias.as_bytes()));
+        native
+            .redefined
+            .extend(aliases.map(|(alias, _)| alias.as_bytes()));
         let assigned = (symbol_options.script.iter()).flat_map(|script| script.symbols());
         let assigned = assigned.filter(|&(_, provide, _)| !provide);
-        native.redefined.extend(assigned.map(|(name, ..)| name.as_bytes()));
+        native
+            .redefined
+            .extend(assigned.map(|(name, ..)| name.as_bytes()));
     }
     for dso in symbol_options.needed {
         native.dynamic.extend(dso.defs.keys().copied());
@@ -723,7 +727,9 @@ pub fn run<'link: 'options, 'options>(
     // cannot be read makes the selector return None, dropping nothing.
     let storage = input_context.storage();
     let (raw, selection) = select_archive_ir(storage, raw, options.symbols.extraction)?;
-    let archive_live = selection.as_ref().map(|selection| selection.live.as_slice());
+    let archive_live = selection
+        .as_ref()
+        .map(|selection| selection.live.as_slice());
     (options.check_targets)(&raw, archive_live)?;
     // Expansion already classified LTO candidates (bitcode / .gnu.lto_*
     // objects), so detecting IR is a variant check, not a byte scan.

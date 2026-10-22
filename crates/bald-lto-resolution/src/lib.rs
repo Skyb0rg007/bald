@@ -164,7 +164,8 @@ fn settle(
     };
     let mut errors = Vec::new();
     // The strongest IR definition per name, the first one among equals.
-    let first = |claim: usize, other: usize| claimed[claim].position.before(claimed[other].position);
+    let first =
+        |claim: usize, other: usize| claimed[claim].position.before(claimed[other].position);
     let mut best: FxHashMap<&[u8], (usize, usize)> = Default::default();
     for (claim, file) in claimed.iter().enumerate() {
         for (index, symbol) in file.symbols.iter().enumerate() {
@@ -203,26 +204,26 @@ fn settle(
         let redefined = native.redefined.contains(name);
         let native_wins = redefined
             || native.definitions.get(name).is_some_and(|definition| {
-            if definition.rank == RANK_STRONG
-                && rank == RANK_STRONG
-                && !symbol.has_comdat
-                && !options.allow_multiple_definitions
-            {
-                errors.push(format!(
-                    "duplicate symbol: {} defined in both {} and {}",
-                    symbol_name(name),
-                    claimed[claim].name,
-                    definition.file
-                ));
-            }
-            // Equal ranks go to the earlier input, as in GNU ld and lld;
-            // equal commons go to the IR so that its size takes part in the
-            // merge.
-            if definition.rank != rank || rank == RANK_COMMON {
-                return definition.rank > rank;
-            }
-            definition.position.before(claimed[claim].position)
-        });
+                if definition.rank == RANK_STRONG
+                    && rank == RANK_STRONG
+                    && !symbol.has_comdat
+                    && !options.allow_multiple_definitions
+                {
+                    errors.push(format!(
+                        "duplicate symbol: {} defined in both {} and {}",
+                        symbol_name(name),
+                        claimed[claim].name,
+                        definition.file
+                    ));
+                }
+                // Equal ranks go to the earlier input, as in GNU ld and lld;
+                // equal commons go to the IR so that its size takes part in the
+                // merge.
+                if definition.rank != rank || rank == RANK_COMMON {
+                    return definition.rank > rank;
+                }
+                definition.position.before(claimed[claim].position)
+            });
         let winner = if native_wins {
             Winner::Native
         } else {
@@ -509,10 +510,14 @@ mod tests {
 
         let mut native = NativeSymbols::default();
         native.record(LazySym::Def(b"x"), "lib.a(n.o)", member(0, 3), true);
-        let values = build_resolutions(&claimed[..1], &native, options()).unwrap().values;
+        let values = build_resolutions(&claimed[..1], &native, options())
+            .unwrap()
+            .values;
         assert_eq!(values[0].1, [LDPR_PREVAILING_DEF]);
         native.record(LazySym::Def(b"x"), "lib.a(m.o)", member(3, 1), true);
-        let values = build_resolutions(&claimed[..1], &native, options()).unwrap().values;
+        let values = build_resolutions(&claimed[..1], &native, options())
+            .unwrap()
+            .values;
         assert_eq!(values[0].1, [LDPR_PREEMPTED_REG]);
     }
 
@@ -549,14 +554,20 @@ mod tests {
         };
         let mut native = NativeSymbols::default();
         native.dynamic.insert(b"x");
-        let values = build_resolutions(&claimed, &native, exports_all).unwrap().values;
+        let values = build_resolutions(&claimed, &native, exports_all)
+            .unwrap()
+            .values;
         assert_eq!(values[0].1, [LDPR_PREVAILING_DEF_IRONLY]);
         native.references.insert(b"x");
-        let values = build_resolutions(&claimed, &native, exports_all).unwrap().values;
+        let values = build_resolutions(&claimed, &native, exports_all)
+            .unwrap()
+            .values;
         assert_eq!(values[0].1, [LDPR_PREVAILING_DEF]);
         native.references.clear();
         claimed[0].excluded = false;
-        let values = build_resolutions(&claimed, &native, exports_all).unwrap().values;
+        let values = build_resolutions(&claimed, &native, exports_all)
+            .unwrap()
+            .values;
         assert_eq!(values[0].1, [LDPR_PREVAILING_DEF]);
     }
 }
