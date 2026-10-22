@@ -1,9 +1,5 @@
-//! GNU ld's expression semantics. A value is a plain number, an absolute
-//! address, or an offset into an output section, and which one decides
-//! both how operators combine values and what an assignment means: inside an
-//! output section, `x = 0x10;` is 0x10 bytes into that section, and
-//! `size = . - start;` (two offsets into one section, so a number) lands
-//! `size` bytes into it too. This is ld's ldexp.c, rule for rule.
+//! Script values and relocation bases: GNU numbers, absolute addresses, and
+//! section offsets follow ldexp.c; LLD arithmetic differences use the dialect flag.
 
 use crate::{BinOp, ConstantKind, Env, Expr, SectionRef};
 
@@ -149,7 +145,9 @@ impl Evaluator<'_> {
             BinOp::Div | BinOp::Mod if y == 0 => {
                 return Err("division by zero in a script expression".into());
             }
-            // ld divides as signed numbers.
+            BinOp::Div if self.env.lld() => x / y,
+            BinOp::Mod if self.env.lld() => x % y,
+            // GNU ld divides as signed numbers.
             BinOp::Div => (x as i64).wrapping_div(y as i64) as u64,
             BinOp::Mod => (x as i64).wrapping_rem(y as i64) as u64,
             BinOp::Shl => x.wrapping_shl(y as u32),
@@ -178,9 +176,7 @@ impl Evaluator<'_> {
         })
     }
 
-    /// The operands with no subexpression. Apart from `eval` so that the
-    /// temporaries of their arms stay out of the frame every level of a
-    /// nested expression pays for.
+    /// Leaf operands, separated to keep temporaries out of recursive eval frames.
     #[inline(never)]
     fn leaf(&mut self, e: &Expr) -> Result<Val, Error> {
         let env = self.env;
@@ -188,6 +184,9 @@ impl Evaluator<'_> {
             e
             && !env.section_exists(name)
         {
+            if matches!(e, Expr::SizeOf(_)) && env.lld() {
+                return Ok(self.number(0));
+            }
             return Err(format!(
                 "undefined section `{name}' referenced in expression: no output section of that name"
             )
@@ -406,7 +405,11 @@ pub(crate) fn eval_absolute(e: &Expr, env: &dyn Env) -> Result<u64, Error> {
 /// outside sections — where `LOG2CEIL` or a comparison left alone would
 /// yield a plain number.
 pub fn fold_constants(e: Expr) -> bald_error::Result<Expr> {
-    let fold = |e: Box<Expr>| fold_constants(*e).map(Box::new);
+    fold_constants_for(e, false)
+}
+
+pub fn fold_constants_for(e: Expr, lld: bool) -> bald_error::Result<Expr> {
+    let fold = |e: Box<Expr>| fold_constants_for(*e, lld).map(Box::new);
     let e = match e {
         Expr::Neg(a) => Expr::Neg(fold(a)?),
         Expr::Not(a) => Expr::Not(fold(a)?),
@@ -416,7 +419,7 @@ pub fn fold_constants(e: Expr) -> bald_error::Result<Expr> {
         Expr::Max(a, b) => Expr::Max(fold(a)?, fold(b)?),
         Expr::Min(a, b) => Expr::Min(fold(a)?, fold(b)?),
         Expr::Cond(c, a, b) => Expr::Cond(fold(c)?, fold(a)?, fold(b)?),
-        Expr::Chain(first, rest) => return fold_chain(*first, rest),
+        Expr::Chain(first, rest) => return fold_chain(*first, rest, lld),
         e => return Ok(e),
     };
     let numbers = match &e {
@@ -436,6 +439,7 @@ pub fn fold_constants(e: Expr) -> bald_error::Result<Expr> {
         return Ok(e);
     }
     let constants = crate::ConstEnv {
+        lld,
         max_page_size: 0,
         common_page_size: 0,
     };
@@ -444,14 +448,14 @@ pub fn fold_constants(e: Expr) -> bald_error::Result<Expr> {
 
 /// A chain folds the way the nested operators it stands for would: its
 /// leading run of numbers becomes one, and the rest stays as written.
-fn fold_chain(first: Expr, rest: Vec<(BinOp, Expr)>) -> bald_error::Result<Expr> {
-    let mut first = fold_constants(first)?;
+fn fold_chain(first: Expr, rest: Vec<(BinOp, Expr)>, lld: bool) -> bald_error::Result<Expr> {
+    let mut first = fold_constants_for(first, lld)?;
     let mut tail = Vec::with_capacity(rest.len());
     for (op, b) in rest {
-        let b = fold_constants(b)?;
+        let b = fold_constants_for(b, lld)?;
         first = match (first, tail.is_empty()) {
             (Expr::Num(x), true) if matches!(b, Expr::Num(_)) => {
-                fold_constants(Expr::Bin(op, Box::new(Expr::Num(x)), Box::new(b)))?
+                fold_constants_for(Expr::Bin(op, Box::new(Expr::Num(x)), Box::new(b)), lld)?
             }
             (first, _) => {
                 tail.push((op, b));

@@ -109,9 +109,7 @@ fn parse_options<'arg, I: Iterator<Item = &'arg str>>(
             state.input.push_file(arg);
             continue;
         }
-        // Record token identity here, where operands and files after `--`
-        // have already been consumed by their owning option. Text alone
-        // cannot distinguish a statistics switch from a symbol or filename.
+        // Record token identity after operands/`--`: text alone cannot classify a switch.
         if matches!(
             arg,
             "--stats" | "-stats" | "-print_statistics" | "--no-fork"
@@ -290,6 +288,7 @@ fn finalize_state(diagnostics: &Diagnostics, state: &mut ParseState<'_>) -> Resu
         &mut state.script.script_sections,
         dynamic,
         state.common.relocatable,
+        state.common.lld,
     )?;
     state.script.defsyms_only = bald_args_script::add_defsym_assignments(
         &mut state.script.script_sections,
@@ -297,8 +296,12 @@ fn finalize_state(diagnostics: &Diagnostics, state: &mut ParseState<'_>) -> Resu
         &mut dynamic.defsyms,
         &mut dynamic.defsym_aliases,
         state.common.relocatable,
+        state.common.lld,
     )? || ordered_defsyms_only;
-    let sections = state.script.script_sections.as_mut();
+    let mut sections = state.script.script_sections.as_mut();
+    if let Some(script) = sections.as_deref_mut() {
+        script.lld = state.common.lld;
+    }
     bald_script_wrap::rename_references(sections, &mut dynamic.defsym_aliases, &dynamic.wrap);
     if let (Some(size), Some(sections)) = (
         state.elf_link.z.common_page_size,
@@ -330,8 +333,7 @@ fn finalize_state(diagnostics: &Diagnostics, state: &mut ParseState<'_>) -> Resu
     ) {
         bald_script_sort_section::apply(sections, *order == SectionOrder::SortByAlignment);
     }
-    // `OUTPUT_FORMAT(binary)` and the other raw formats choose the image,
-    // unless `--oformat` already did; they name no ELF target to check.
+    // Script raw formats choose the image unless --oformat already did.
     let targets = &mut state.script.script_targets;
     let raw = targets.iter().find_map(|name| RawFormat::from_name(name));
     targets.retain(|name| RawFormat::from_name(name).is_none());
@@ -355,9 +357,7 @@ fn finalize_state(diagnostics: &Diagnostics, state: &mut ParseState<'_>) -> Resu
                 .context("version script")?,
         );
     }
-    // --default-symver versions what the script leaves unversioned, not
-    // what it hides: the soname is a version unmatched globals take. Without
-    // one, GNU ld names the version after the output file, as its verdef.
+    // --default-symver versions unmatched globals after the soname, else the output file.
     if state.elf_link.default_symver {
         let output = &state.common.output;
         let name = state.common.soname.clone().unwrap_or_else(|| {

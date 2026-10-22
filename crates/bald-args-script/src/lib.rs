@@ -100,6 +100,7 @@ pub fn read_remap_file(
 }
 
 pub struct LinkerScriptState<'a, 'arg> {
+    pub lld: bool,
     pub sections: &'a mut Option<bald_script_sections::Sections>,
     /// The INSERT scripts `sections` came from, which another joins.
     pub insert_text: &'a mut bald_args_state::InsertScripts,
@@ -233,8 +234,9 @@ fn load_linker_script(path: &str, state: &mut LinkerScriptState<'_, '_>) -> Resu
         texts.borrow_mut().push(text.clone());
         Ok(text)
     };
-    let mut script = bald_script::parse_linking(&text, Some(&load), state.linker_version)
-        .with_context(|| format!("failed to parse linker script {path}"))?;
+    let mut script =
+        bald_script::parse_linking_for(&text, Some(&load), state.linker_version, state.lld)
+            .with_context(|| format!("failed to parse linker script {path}"))?;
     let mut includes = texts.take();
     (state.warnings).extend(script.warnings.drain(..).map(|w| format!("{path}: {w}")));
     state.aux_files.extend(included_files.take());
@@ -263,8 +265,9 @@ fn load_linker_script(path: &str, state: &mut LinkerScriptState<'_, '_>) -> Resu
         text = format!("{}\n{text}", earlier.text);
         includes = [earlier.includes, includes].concat();
         *replay.borrow_mut() = includes.clone().into_iter();
-        let joined = bald_script::parse_linking(&text, Some(&load), state.linker_version)
-            .with_context(|| format!("failed to parse linker script {path}"))?;
+        let joined =
+            bald_script::parse_linking_for(&text, Some(&load), state.linker_version, state.lld)
+                .with_context(|| format!("failed to parse linker script {path}"))?;
         script.sections = joined.sections;
         if full && let Some(sections) = script.sections.as_mut() {
             splice_inserts(sections).with_context(|| format!("linker script {path}"))?;
@@ -468,10 +471,11 @@ pub fn ordered_defsym_assignments(
     sections: &mut Option<Sections>,
     state: &mut bald_args_state::ElfDynamicState,
     relocatable: bool,
+    lld: bool,
 ) -> Result<bool> {
     use bald_args_state::DefsymKind;
     // A `-T` script's own assignment decides some names first.
-    bald_args_defsym_order::order_against_script(sections, state, relocatable)?;
+    bald_args_defsym_order::order_against_script(sections, state, relocatable, lld)?;
     if state.defsym_order.len() <= 1 {
         state.defsym_order.clear();
         return Ok(false);
@@ -503,7 +507,7 @@ pub fn ordered_defsym_assignments(
             }
             DefsymKind::Expression => {
                 let (name, text) = &state.defsym_exprs[index];
-                let expr = bald_script::parse_expression(text)
+                let expr = bald_script::parse_expression_for(text, lld)
                     .with_context(|| format!("--defsym {name}={text}"))?;
                 if relocatable && !matches!(expr, Expr::Num(_)) {
                     bail!(
@@ -558,10 +562,11 @@ pub fn add_defsym_assignments(
     defsyms: &mut Vec<(String, u64)>,
     aliases: &mut Vec<(String, String)>,
     relocatable: bool,
+    lld: bool,
 ) -> Result<bool> {
     let mut assigns = Vec::new();
     for (name, text) in exprs {
-        let expr = bald_script::parse_expression(text)
+        let expr = bald_script::parse_expression_for(text, lld)
             .with_context(|| format!("--defsym {name}={text}"))?;
         if let Expr::Num(value) = expr {
             defsyms.push((name.clone(), value));
@@ -643,8 +648,9 @@ pub fn apply_implicit_scripts(
         }
         for assign in script.assignments {
             let path = &script.path;
-            let folded = bald_script_expr::eval::fold_constants(assign.expr)
-                .map_err(bald_error::Error::into_anyhow)?;
+            let folded =
+                bald_script_expr::eval::fold_constants_for(assign.expr, elf.linking.ld_lld)
+                    .map_err(bald_error::Error::into_anyhow)?;
             match folded {
                 Expr::Num(value) if !assign.provide && !assign.hidden => {
                     elf.dynamic.defsyms.retain(|(name, _)| *name != assign.name);
@@ -678,6 +684,9 @@ pub fn apply_implicit_scripts(
         &mut elf.dynamic.defsym_aliases,
     );
     append_assignments(&mut sections, aliases);
+    if let Some(layout) = sections.as_mut() {
+        layout.lld = elf.linking.ld_lld;
+    }
     elf.script.script_sections = sections.map(std::sync::Arc::new);
     Ok(())
 }
@@ -734,6 +743,7 @@ fn replace_layout(
             *order == bald_args_elf::SectionOrder::SortByAlignment,
         );
     }
+    layout.lld = elf.linking.ld_lld;
     elf.script.script_sections = Some(std::sync::Arc::new(layout));
     Ok(())
 }
@@ -758,6 +768,9 @@ fn only_adds_sections(layout: &Sections) -> bool {
 
 /// Load the files the `-T` script's input descriptions name literally.
 pub fn load_script_named_files(state: &mut bald_args_state::ParseState<'_>) {
+    if state.common.lld {
+        return;
+    }
     let Some(sections) =
         (state.script.script_sections.as_mut()).filter(|_| !state.script.defsyms_only)
     else {

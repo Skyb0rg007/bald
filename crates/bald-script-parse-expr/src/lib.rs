@@ -1,4 +1,4 @@
-use bald_script_expr::eval::fold_constants;
+use bald_script_expr::eval::fold_constants_for;
 use bald_script_expr::{
     Assign, AssignId, BinOp, ConstEnv, ConstantKind, DataCommandId, Expr, eval,
 };
@@ -453,6 +453,7 @@ impl<'a> ExprParser for Parser<'a> {
         let value = eval(
             &e,
             &ConstEnv {
+                lld: self.st.lld,
                 max_page_size: 0x1000,
                 common_page_size: 0x1000,
             },
@@ -498,7 +499,7 @@ impl<'a> ExprParser for Parser<'a> {
             let (a, b) = arms?;
             c = Expr::Cond(Box::new(c), Box::new(a), Box::new(b));
         }
-        fold_constants(c).map_err(|error| error.to_string().into())
+        fold_constants_for(c, self.st.lld).map_err(|error| error.to_string().into())
     }
 
     /// `( expr )`

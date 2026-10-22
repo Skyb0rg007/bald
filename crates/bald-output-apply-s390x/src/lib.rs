@@ -230,8 +230,8 @@ pub(crate) fn apply(
             put(dst, off, 4, unsigned(g, 32)? as u64);
         }
         R_390_GOT64 | R_390_GOTPLT64 => put(dst, off, 8, (slot()? - got + a) as u64),
-        R_390_GOTOFF16 | R_390_PLTOFF16 => put(dst, off, 2, signed(s + a - got, 16)? as u64),
-        R_390_GOTOFF32 | R_390_PLTOFF32 => put(dst, off, 4, signed(s + a - got, 32)? as u64),
+        R_390_GOTOFF16 | R_390_PLTOFF16 => put(dst, off, 2, either(s + a - got, 16)? as u64),
+        R_390_GOTOFF32 | R_390_PLTOFF32 => put(dst, off, 4, either(s + a - got, 32)? as u64),
         R_390_GOTOFF64 | R_390_PLTOFF64 => put(dst, off, 8, (s + a - got) as u64),
         R_390_GOTPC => put(dst, off, 8, (got + a - p) as u64),
         R_390_GOTPCDBL => put(dst, off, 4, dbl(got + a - p, 32)? as u64),

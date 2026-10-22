@@ -567,6 +567,7 @@ impl<'a> TopParser for Parser<'a> {
                         let value = bald_script_expr::eval(
                             &expression,
                             &bald_script_expr::ConstEnv {
+                                lld: self.st.lld,
                                 max_page_size: 0x1000,
                                 common_page_size: 0x1000,
                             },

@@ -9,9 +9,7 @@ pub enum Expr {
     Not(Box<Expr>),
     LogicalNot(Box<Expr>),
     Bin(BinOp, Box<Expr>, Box<Expr>),
-    /// A left-to-right run of binary operators, `((a op b) op c) ...`. The
-    /// parser keeps a run of three or more operands flat, so a script's
-    /// 100000-term sum neither nests nor recurses that deep anywhere.
+    /// A flat left-to-right chain, avoiding recursion for long operator runs.
     Chain(Box<Expr>, Vec<(BinOp, Expr)>),
     Cond(Box<Expr>, Box<Expr>, Box<Expr>),
     /// `ALIGN(align)` (against `.`) or `ALIGN(value, align)`.
@@ -36,11 +34,9 @@ pub enum Expr {
     Constant(ConstantKind),
     Max(Box<Expr>, Box<Expr>),
     Min(Box<Expr>, Box<Expr>),
-    /// `LOG2CEIL(expr)`: the base-2 logarithm rounded up, with 0 and 1 both
-    /// giving 0.
+    /// LOG2CEIL rounds log2 upward; 0 and 1 both yield 0.
     Log2Ceil(Box<Expr>),
-    /// `ABSOLUTE(expr)`. Every value this evaluator produces is already
-    /// absolute, so it only guards the expression from relocation.
+    /// ABSOLUTE removes an expression's relocation base.
     Absolute(Box<Expr>),
     /// `SEGMENT_START("name", default)`: what `-Tname=` (`-Ttext-segment=`
     /// for "text-segment") said, else the default.
@@ -48,9 +44,7 @@ pub enum Expr {
     /// `ASSERT(cond, "message")` used as an expression; evaluates to the
     /// condition, failing the link when it is zero.
     Assert(Box<Expr>, String),
-    /// `DATA_SEGMENT_ALIGN(maxpagesize, commonpagesize)`: start the data
-    /// segment on a fresh page while keeping its file offset where it was —
-    /// the idiom every script derived from ld's own uses.
+    /// DATA_SEGMENT_ALIGN starts a fresh page, preserving the file offset.
     DataSegmentAlign(Box<Expr>, Box<Expr>),
     /// `DATA_SEGMENT_RELRO_END(offset, exp)`: where the read-only-after-
     /// relocation region ends. Rounds up to a page and records the mark.
@@ -109,6 +103,9 @@ impl From<String> for SectionRef {
 
 /// What an evaluator needs to answer about the link in progress.
 pub trait Env {
+    fn lld(&self) -> bool {
+        false
+    }
     /// Restore every state mutation made by the note_data/relro hooks. A
     /// speculative retained evaluation must roll back on both hit and miss.
     fn effect_checkpoint(&self) -> Option<Box<dyn FnOnce() + '_>> {
@@ -148,12 +145,9 @@ pub trait Env {
             SectionRef::Undefined => Some((0, 0)),
         }
     }
-    /// Whether an output section of this name exists at all. A walk that
-    /// answers a section it has not reached yet from the previous pass
-    /// cannot tell a typo from a forward reference by `section` alone; ld
-    /// calls a name that is neither an undefined section, but only once
-    /// it evaluates the `ADDR`, `SIZEOF` or the like that names it: an
-    /// untaken `?:` arm or an unused `PROVIDE` may name anything.
+    /// Distinguish a missing section from a forward reference answered by the
+    /// previous pass. Only evaluated operands require existence; untaken branches
+    /// and unused PROVIDEs may name anything.
     fn section_exists(&self, _name: &str) -> bool {
         true
     }
@@ -502,11 +496,15 @@ impl Assign {
 /// An environment for expressions that must be answerable before layout:
 /// constants and page sizes only.
 pub struct ConstEnv {
+    pub lld: bool,
     pub max_page_size: u64,
     pub common_page_size: u64,
 }
 
 impl Env for ConstEnv {
+    fn lld(&self) -> bool {
+        self.lld
+    }
     fn dot(&self) -> u64 {
         0
     }

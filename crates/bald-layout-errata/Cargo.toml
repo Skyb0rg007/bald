@@ -1,5 +1,6 @@
 [package]
 name = "bald-layout-errata"
+include.workspace = true
 license.workspace = true
 license-file.workspace = true
 description.workspace = true

@@ -13,8 +13,10 @@ pub(super) fn value(
     resolution: &Resolution<'_>,
     defined: &dyn Fn(&str) -> bool,
     assigned: &dyn Fn(&str) -> Option<Option<u64>>,
+    lld: bool,
 ) -> Option<u64> {
     let env = Condition {
+        lld,
         files,
         resolution,
         defined,
@@ -39,6 +41,7 @@ impl<'a> Assignments<'a> {
         assigned: &[(&'a str, &Expr)],
         files: &[FileRef<'_>],
         resolution: &Resolution<'_>,
+        lld: bool,
     ) -> Self {
         let mut result = Self {
             history: FxHashMap::default(),
@@ -83,7 +86,7 @@ impl<'a> Assignments<'a> {
                     };
                     let lookup = |name: &str| result.value(name, index);
                     result.values[index] =
-                        value(assigned[index].1, files, resolution, &defined, &lookup);
+                        value(assigned[index].1, files, resolution, &defined, &lookup, lld);
                     state[index] = 2;
                 } else if state[index] == 0 {
                     state[index] = 1;
@@ -113,6 +116,7 @@ impl<'a> Assignments<'a> {
 }
 
 struct Condition<'a, 'link> {
+    lld: bool,
     files: &'a [FileRef<'link>],
     resolution: &'a Resolution<'link>,
     defined: &'a dyn Fn(&str) -> bool,
@@ -126,6 +130,9 @@ impl Condition<'_, '_> {
     }
 }
 impl Env for Condition<'_, '_> {
+    fn lld(&self) -> bool {
+        self.lld
+    }
     fn dot(&self) -> u64 {
         self.unknown()
     }

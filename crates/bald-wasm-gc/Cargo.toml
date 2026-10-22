@@ -1,5 +1,6 @@
 [package]
 name = "bald-wasm-gc"
+include.workspace = true
 license.workspace = true
 license-file.workspace = true
 description.workspace = true

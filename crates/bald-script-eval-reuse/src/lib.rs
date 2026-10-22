@@ -53,6 +53,9 @@ impl Trace<'_> {
     }
 }
 impl Env for Trace<'_> {
+    fn lld(&self) -> bool {
+        self.read(20, None, None, self.env.lld())
+    }
     fn dot(&self) -> u64 {
         self.read(0, None, None, self.env.dot())
     }
@@ -149,6 +152,7 @@ fn matches(read: &Read, env: &dyn Env) -> Option<bool> {
         17 => serde_json::to_value(env.segment_start(read.name.as_deref()?)).ok()?,
         18 => serde_json::to_value(env.section_align(read.name.as_deref()?)).ok()?,
         19 => serde_json::to_value(env.relro_enabled()).ok()?,
+        20 => serde_json::to_value(env.lld()).ok()?,
         _ => return None,
     };
     Some(value == read.value)
@@ -163,7 +167,7 @@ pub fn eval_in_section(
         return bald_script_expr::eval::eval_in_section(expression, env, section);
     };
     let mut key = Key::default();
-    key.bytes(b"script-expression-v2");
+    key.bytes(b"script-expression-v3");
     key.bytes(format!("{expression:?}").as_bytes());
     key.bytes(format!("{section:?}").as_bytes());
     key.word(env.dot());

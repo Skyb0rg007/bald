@@ -168,10 +168,11 @@ fn assignment_types(
         };
         let value = |name: &str| {
             condition_values
-                .get_or_init(|| condition::Assignments::new(assigned, files, resolution))
+                .get_or_init(|| condition::Assignments::new(assigned, files, resolution, ld_lld))
                 .value(name, index)
         };
-        let condition = |expr: &Expr| condition::value(expr, files, resolution, &defined, &value);
+        let condition =
+            |expr: &Expr| condition::value(expr, files, resolution, &defined, &value, ld_lld);
         let kind = if ld_lld {
             lld_value_symbol(expr, &condition)
                 .and_then(source)

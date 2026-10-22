@@ -4,7 +4,6 @@
 //! mapped bytes — no parsing into intermediate representations, no copies.
 //! A big-endian or 32-bit input is transcoded into this form first; see
 //! `bald-input-elf32`.
-
 pub const ELF_MAGIC: [u8; 4] = [0x7f, b'E', b'L', b'F'];
 pub const ELFCLASS32: u8 = 1;
 pub const ELFCLASS64: u8 = 2;
@@ -782,6 +781,7 @@ pub const R_AARCH64_LDST128_ABS_LO12_NC: u32 = 299;
 // GOT-relative (position-independent code loads addresses from the GOT).
 /// `ldr` (literal) of a GOT slot (`-mcmodel=tiny -fpic`).
 pub const R_AARCH64_GOT_LD_PREL19: u32 = 309;
+pub const R_AARCH64_GOTPCREL32: u32 = 315;
 pub const R_AARCH64_ADR_GOT_PAGE: u32 = 311;
 pub const R_AARCH64_LD64_GOT_LO12_NC: u32 = 312;
 /// GOT slot offset from the GOT's *page*, 15 bits, scaled by 8: the second
