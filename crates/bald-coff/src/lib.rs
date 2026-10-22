@@ -668,7 +668,9 @@ pub fn is_coff(data: &[u8]) -> bool {
             ) || (bald_binary_read::read_u16_le(data, 0) == Some(IMAGE_FILE_MACHINE_UNKNOWN)
                 && bald_binary_read::read_u16_le(data, 2).is_some_and(|n| n != 0xffff)
                 && bald_binary_read::read_u16_le(data, 16) == Some(0)
-                && bald_binary_read::read_u32_le(data, 8).is_some_and(|offset| offset >= 20)))
+                && (bald_binary_read::read_u32_le(data, 8).is_some_and(|offset| offset >= 20)
+                    || (bald_binary_read::read_u32_le(data, 8) == Some(0)
+                        && bald_binary_read::read_u32_le(data, 12) == Some(0)))))
 }
 
 #[cfg(test)]

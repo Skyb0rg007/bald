@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Ten PE/COFF regressions, with raw objects and the pinned LLD as oracle.
+"""PE/COFF regressions, with raw objects and the pinned LLD as oracle.
 
 Usage: python3 scripts/test-pe-coff-symbol-audit.py /path/to/bald-pe
 No cross compiler or Windows runtime is required. Every test fails on f07199ab9.
@@ -256,6 +256,21 @@ class CoffSymbols(unittest.TestCase):
             image = self.link([self.entry, data], reference=reference)
             self.assertIn('.debugme', image.sections)
             self.assertEqual(image.sections['.debugme'][1], b'payload')
+
+    def test_machine_neutral_object_without_symbol_table(self):
+        neutral = self.object('neutral', [('.data', b'neutral', DATA, [])], machine=0)
+        data = bytearray(neutral.read_bytes())
+        # A COFF object without symbols can omit the symbol/string tables.
+        table = u32(data, 8)
+        struct.pack_into('<II', data, 8, 0, 0)
+        neutral.write_bytes(data[:table])
+        arm = self.object('arm', [('.data', b'arm', DATA, [])], machine=0xaa64)
+        for reference in [False, True]:
+            for inputs in [[self.entry, neutral], [neutral, self.entry]]:
+                for flags in [[], ['/machine:x64']]:
+                    image = self.link(inputs, flags, reference=reference)
+                    self.assertEqual(image.sections['.data'][1], b'neutral')
+                self.link([*inputs, arm], reference=reference, success=False)
 
     def test_unsigned_address_addends(self):
         for machine, kind, name, code in [(0x8664, 2, 'entry', b'\xc3'),
