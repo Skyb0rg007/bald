@@ -165,6 +165,7 @@ fn apply_section(
         )
     })?;
     let context = RelocTargetContext {
+        objects,
         absolutes: &symbols.absolutes,
         definitions: &symbols.definitions,
         alternate_names: &prepared.alternate_by_source,
@@ -555,6 +556,7 @@ pub fn entry_rva(
     imports: &ImportAddresses,
 ) -> Option<u64> {
     let context = RelocTargetContext {
+        objects: &[],
         absolutes: &symbols.absolutes,
         definitions: &symbols.definitions,
         alternate_names: &prepared.alternate_by_source,

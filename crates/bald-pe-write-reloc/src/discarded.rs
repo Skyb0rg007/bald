@@ -1,0 +1,45 @@
+//! Local symbols in a losing COMDAT address the selected contribution.
+use crate::RelocTargetContext;
+use anyhow::Result;
+use bald_coff::CoffObject;
+use bald_coff_types::Symbol;
+use bald_pe_comdat::{Comdat, comdat_info};
+use bald_pe_write_plan::RelocTarget;
+
+#[cold]
+pub(super) fn resolve(
+    object: &CoffObject<'_>,
+    symbol: &Symbol,
+    context: &RelocTargetContext<'_, '_>,
+) -> Result<Option<RelocTarget>> {
+    let si = symbol.section_number as usize - 1;
+    let Some(placement) = context.placements.get(si) else {
+        return Ok(None);
+    };
+    if !placement.dropped || placement.collected {
+        return Ok(None);
+    }
+    let roles = comdat_info(object)?;
+    let Some(Some(Comdat::Leader { key, .. })) = roles.get(si) else {
+        return Ok(None);
+    };
+    let Some(definition) = context.definitions.get(key) else {
+        return Ok(None);
+    };
+    let Some((oi, sym)) = definition.source() else {
+        return Ok(None);
+    };
+    let Some(winner) = context.objects.get(oi).and_then(|o| o.symbols.get(sym)) else {
+        return Ok(None);
+    };
+    // Leader values need not be zero, nor equal in the selected and losing
+    // copies. Retarget the section base, then apply the local symbol offset.
+    let Some(base) = definition.rva.checked_sub(u64::from(winner.value)) else {
+        return Ok(None);
+    };
+    Ok(Some(RelocTarget {
+        absolute: false,
+        rva: base + u64::from(symbol.value),
+        out: Some(definition.out),
+    }))
+}

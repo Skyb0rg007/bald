@@ -79,7 +79,10 @@ pub fn is_function_type(sym_type: u16) -> bool {
 pub const IMAGE_SYM_CLASS_EXTERNAL: u8 = 2;
 pub const IMAGE_SYM_CLASS_STATIC: u8 = 3;
 pub const IMAGE_SYM_CLASS_LABEL: u8 = 6;
+pub const IMAGE_SYM_CLASS_SECTION: u8 = 104;
 pub const IMAGE_SYM_CLASS_WEAK_EXTERNAL: u8 = 105;
+/// A weak anti-dependency yields to every other weak search kind.
+pub const IMAGE_WEAK_EXTERN_ANTI_DEPENDENCY: u32 = 4;
 
 // --- Special section numbers (normalized to i32 for bigobj) ---------------
 pub const IMAGE_SYM_UNDEFINED: i32 = 0;

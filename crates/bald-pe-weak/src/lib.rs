@@ -2,7 +2,8 @@
 use anyhow::{Context, Result};
 use bald_coff::CoffObject;
 use bald_coff_types::{
-    IMAGE_SYM_ABSOLUTE, IMAGE_SYM_CLASS_EXTERNAL, IMAGE_SYM_CLASS_WEAK_EXTERNAL, SymbolId,
+    IMAGE_SYM_ABSOLUTE, IMAGE_SYM_CLASS_EXTERNAL, IMAGE_SYM_CLASS_WEAK_EXTERNAL,
+    IMAGE_WEAK_EXTERN_ANTI_DEPENDENCY, SymbolId,
 };
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -12,6 +13,7 @@ pub struct Alias<'a> {
     pub fallback: &'a [u8],
     pub object: usize,
     pub target: SymbolId,
+    pub search: u32,
 }
 
 impl<'a> Alias<'a> {
@@ -36,6 +38,9 @@ impl<'a> Alias<'a> {
             fallback: object.symbol_name(fallback),
             object: oi,
             target,
+            search: object
+                .weak_search(SymbolId::from_usize_unchecked(index))
+                .unwrap_or(0),
         }))
     }
 }
@@ -48,6 +53,7 @@ pub struct Selection<'a> {
     pub local: Vec<Alias<'a>>,
     pub ordered: Vec<(&'a [u8], &'a [u8])>,
     zero: FxHashMap<&'a [u8], (Alias<'a>, usize, usize)>,
+    anti: FxHashMap<&'a [u8], (Alias<'a>, usize, usize)>,
     nonzero: Option<FxHashSet<&'a [u8]>>,
 }
 impl<'a> Selection<'a> {
@@ -71,16 +77,29 @@ impl<'a> Selection<'a> {
                 }
             }
             std::collections::hash_map::Entry::Occupied(mut entry) => {
-                if !prefer_nonzero || zero {
+                if alias.search == IMAGE_WEAK_EXTERN_ANTI_DEPENDENCY {
                     return;
                 }
-                let Some((old, index, local)) = self.zero.remove(alias.name) else {
+                let replacement = if !self.anti.is_empty() {
+                    self.anti.remove(alias.name)
+                } else {
+                    None
+                };
+                let anti = replacement.is_some();
+                let replacement = replacement.or_else(|| {
+                    (prefer_nonzero && !zero)
+                        .then(|| self.zero.remove(alias.name))
+                        .flatten()
+                });
+                let Some((old, index, local)) = replacement else {
                     return;
                 };
+                self.zero.remove(alias.name);
                 // Resolve public fallback strength once, lazily, rather than
                 // scanning all input symbols for each optional hook.
-                if objects[old.object].symbols[old.target.index()].storage_class
-                    == IMAGE_SYM_CLASS_EXTERNAL
+                if !anti
+                    && objects[old.object].symbols[old.target.index()].storage_class
+                        == IMAGE_SYM_CLASS_EXTERNAL
                     && self
                         .nonzero
                         .get_or_insert_with(|| nonzero_definitions(objects))
@@ -108,6 +127,10 @@ impl<'a> Selection<'a> {
         }
         if prefer_nonzero && zero {
             self.zero
+                .insert(alias.name, (alias, position, local_position));
+        }
+        if alias.search == IMAGE_WEAK_EXTERN_ANTI_DEPENDENCY {
+            self.anti
                 .insert(alias.name, (alias, position, local_position));
         }
     }

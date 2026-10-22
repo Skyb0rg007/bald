@@ -14,7 +14,7 @@ pub fn key(
     contents: bool,
 ) -> [u8; 16] {
     let mut key = Key::default();
-    key.bytes(b"pe-section-plan-v2");
+    key.bytes(b"pe-section-plan-v3");
     key.bytes(policy);
     key.word(u64::from(contents));
     key.bytes(&serde_json::to_vec(kept).unwrap());
@@ -69,11 +69,12 @@ pub fn key(
             } else {
                 0
             });
-            key.optional(
-                object
-                    .weak_fallback_index(SymbolId::from_usize_unchecked(index))
-                    .map(|id| id.index() as u64),
-            );
+            let id = SymbolId::from_usize_unchecked(index);
+            let fallback = object.weak_fallback_index(id);
+            key.optional(fallback.map(|id| id.index() as u64));
+            if fallback.is_some() {
+                key.word(u64::from(object.weak_search(id).unwrap_or(0)));
+            }
         }
         key.word(object.sections.len() as u64);
         for (index, section) in object.sections.iter().enumerate() {

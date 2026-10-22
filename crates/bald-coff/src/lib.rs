@@ -411,6 +411,14 @@ impl<'a> CoffObject<'a> {
         ])))
     }
 
+    pub fn weak_search(&self, index: SymbolId) -> Option<u32> {
+        if self.symbols.get(index.index())?.storage_class != IMAGE_SYM_CLASS_WEAK_EXTERNAL {
+            return None;
+        }
+        let aux = self.first_aux_record(index.index())?;
+        Some(u32::from_le_bytes([aux[4], aux[5], aux[6], aux[7]]))
+    }
+
     /// Borrow the first auxiliary record following a decoded primary symbol.
     pub fn first_aux_record(&self, index: usize) -> Option<&[u8]> {
         let symbol = self.symbols.get(index)?;
