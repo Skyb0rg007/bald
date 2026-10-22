@@ -154,6 +154,9 @@ pub fn i386_relaxed_tls(
         && layout.dynamic.is_some()
         && layout.tls_loader_bound(obj, resolution, target)
     {
+        if layout.undefined_weak(obj, resolution, target) {
+            return Ok(None);
+        }
         let slot = layout.got_slot(obj, resolution, target, GotEntry::NegTpOff)?;
         return Ok(Some((
             call,
