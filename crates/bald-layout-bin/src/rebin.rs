@@ -75,7 +75,11 @@ impl<'a, 'link> CodeRebin<'a, 'link> {
             self.discarded,
             self.options.debug,
             self.options.script,
-            self.options.keep_text_section_prefix,
+            bald_layout_bin_names::OrphanNaming::of(
+                self.options.keep_text_section_prefix,
+                self.options.script,
+                self.options.mode.lld(),
+            ),
             false,
         )?;
         let core = bin_core(

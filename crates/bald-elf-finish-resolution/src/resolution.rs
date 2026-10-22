@@ -56,7 +56,6 @@ pub struct PreLayoutOptions<'a> {
     pub prescan_merges: bool,
     pub icf: bool,
     pub script: Option<&'a bald_script_sections::Sections>,
-    /// `-z keep-text-section-prefix`: see `bald_layout_bin_names`.
     pub keep_text_section_prefix: bool,
 }
 
@@ -143,8 +142,7 @@ pub fn run<'link>(
         && resolve.just_symbols.is_empty()
         // ld.lld's --wrap redirects definitions' own references after resolution.
         && (resolve.wrap.is_empty() || !resolve.symbols.ld_lld)
-        // Version folding can redirect even an already-defined weak symbol.
-        // The early graph keeps the old (or no) target: build from the finished resolution.
+        // Version folding can redirect even an already-defined weak symbol. The early graph keeps the old (or no) target: build from the finished resolution.
         && !files.iter().any(|file| file.versioned_globals);
     let just_symbols = load_just_symbols(input_context, resolve.just_symbols)?;
     let gc_plan = match &gc_work {
@@ -278,7 +276,11 @@ pub fn run<'link>(
                 &discarded,
                 pre_layout.strip_debug,
                 pre_layout.script,
-                pre_layout.keep_text_section_prefix,
+                bald_layout_bin_names::OrphanNaming::of(
+                    pre_layout.keep_text_section_prefix,
+                    pre_layout.script,
+                    resolve.symbols.ld_lld,
+                ),
                 pre_layout.icf
                     && files.iter().any(|file| {
                         file.sections.iter().any(|s| {
@@ -334,8 +336,7 @@ pub fn run<'link>(
     let resolve_arm = resolve_arm?;
     let pre_core = pre_core?;
     let before_gc = gc.print_collected_sections.then(|| discarded.clone());
-    // What a script expression or a --defsym alias reads stays, as in lld:
-    // its value comes from the section that defines it.
+    // What a script expression or a --defsym alias reads stays, as in lld: its value comes from the section that defines it.
     let script_refs = gc.script.map(Sections::symbol_refs).unwrap_or_default();
     let with_roots: Vec<String>;
     let undefined = if script_refs.is_empty() && resolve.defsym_aliases.is_empty() {
@@ -493,6 +494,7 @@ pub fn run<'link>(
             shared: resolve.shared && !resolve.relocatable,
             no_undefined: resolve.no_undefined,
             ld_lld: resolve.symbols.ld_lld,
+            debug: pre_layout.strip_debug,
         },
     )?;
     if let Some(before) = before_gc {

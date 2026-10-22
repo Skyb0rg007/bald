@@ -355,8 +355,7 @@ fn count_tls_relocations(global_flags: &[u8], got: &GotTable, shared: bool, load
             GotEntry::TpOff(target) | GotEntry::NegTpOff(target) => {
                 u64::from(uses_dynsym(target) || shared)
             }
-            // A symbolic tls_index always needs both module and offset,
-            // even without PT_INTERP (the loader can be invoked directly).
+            // A symbolic tls_index always needs both module and offset, even without PT_INTERP (the loader can be invoked directly).
             GotEntry::TlsIndex(target) if uses_dynsym(target) => 2,
             GotEntry::TlsIndex(_) => u64::from(loader),
             GotEntry::TlsLdIndex => u64::from(loader),
@@ -473,8 +472,7 @@ fn configure_dynamic_table(
         + u64::from(dt_flags & DF_TEXTREL != 0)
         + 1
         + spare_dynamic_tags;
-    // The writer reads a missing SHF_WRITE as "no DT_DEBUG", as mold does:
-    // the debugger's slot is a word it writes at run time.
+    // The writer reads a missing SHF_WRITE as "no DT_DEBUG", as mold does: the debugger's slot is a word it writes at run time.
     let flags = if rodynamic {
         SHF_ALLOC
     } else {

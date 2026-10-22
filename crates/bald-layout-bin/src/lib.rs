@@ -243,17 +243,14 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
         let (merge, plans) = (opts.arm_merge_exidx, &mut script_plans);
         bald_arm_exidx::reserve(files, &placements, &mut outsecs.secs, plans, merge);
     }
-    // --- SHF_MERGE dedup: split each mergeable section into fragments
-    // (NUL-terminated strings or fixed-size records), keep one copy of each
-    // distinct fragment, and record per-input-section offset maps for symbol
-    // and relocation remapping. Sequential and in command-line order, so
+    // --- SHF_MERGE dedup: split each mergeable section into fragments (NUL-terminated strings or fixed-size records), keep one copy of each
+    // distinct fragment, and record per-input-section offset maps for symbol and relocation remapping. Sequential and in command-line order, so
     // output offsets are deterministic.
     let mut merge: Vec<FragMap<'link>> = Vec::with_capacity(merge_inputs.len());
     let many_merge_frags;
     let merge_writes;
     {
-        // The scan and content-keyed dedup normally ran off the critical path
-        // (during resolve, or the gc mark); the serial classify path runs
+        // The scan and content-keyed dedup normally ran off the critical path (during resolve, or the gc mark); the serial classify path runs
         // them here.
         let pd: PreDedup<'link> = match prescanned {
             Some(pd) => pd,
@@ -293,10 +290,8 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
     }
     // --- Allocate common symbols in .bss.
     let mut common_offsets: Vec<(GlobalId, u64)> = Vec::new();
-    // -r keeps commons tentative (SHN_COMMON in the output symtab); the
-    // final link allocates them.
-    // `has_common` is set whenever resolution saw any COMMON, so the scan of
-    // every global runs only on links that may still hold one.
+    // -r keeps commons tentative (SHN_COMMON in the output symtab); the final link allocates them.
+    // `has_common` is set whenever resolution saw any COMMON, so the scan of every global runs only on links that may still hold one.
     let has_commons = (!relocatable || opts.force_common)
         && resolution.has_common
         && resolution
@@ -307,8 +302,7 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
     let mut tls_commons = Vec::new();
     let mut tls_common_sec = None;
     if !resolution.has_common {
-        // An absent COMMON input cannot introduce SUBALIGN padding.
-        // Keep item indices stable for the profile/shuffle ordering ranges.
+        // An absent COMMON input cannot introduce SUBALIGN padding. Keep item indices stable for the profile/shuffle ordering ranges.
         for plan in script_plans
             .iter_mut()
             .filter(|plan| plan.subalign.is_some_and(|align| align > 1))
@@ -321,8 +315,7 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
         }
     }
     if has_commons {
-        // `*(COMMON)` in a script names the section commons belong to; the
-        // built-in answer is `.bss`.
+        // `*(COMMON)` in a script names the section commons belong to; the built-in answer is `.bss`.
         let cname = match opts.script.and_then(|sc| sc.common_place()) {
             Some(bald_script_sections::Place::Into { name, .. }) => name,
             _ => b".bss",
@@ -346,10 +339,8 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
             bald_layout_script_flags::apply(&mut outsecs.secs[bss.index()], description, false);
         }
         common_sec = Some(bss);
-        // In a script-planned section the commons are a block the replay
-        // reserves: their offsets are relative to it, and rebased once the
-        // section's body has been laid out at a real address.
-        // `--sort-common` groups allocation by alignment to reduce padding.
+        // In a script-planned section the commons are a block the replay reserves: their offsets are relative to it, and rebased once the
+        // section's body has been laid out at a real address. `--sort-common` groups allocation by alignment to reduce padding.
         let mut commons: Vec<(GlobalId, u64, u64)> = resolution
             .globals
             .iter()

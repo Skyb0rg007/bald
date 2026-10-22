@@ -45,7 +45,7 @@ pub fn prepare_link_expanded<'link>(
         ElfOutputKind::Shared => lto::OutputKind::Shared,
         ElfOutputKind::Relocatable => lto::OutputKind::Relocatable,
     };
-    let raw = copy_needed(input_context, args, raw)?;
+    let mut raw = copy_needed(input_context, args, raw)?;
     // What GNU ld loads for the shared libraries' DT_NEEDED, before the
     // plugin runs: their references keep IR definitions exported.
     let line: Vec<_> = (raw.iter())
@@ -59,6 +59,9 @@ pub fn prepare_link_expanded<'link>(
     // Archive IR is selected before the plugin runs, so it needs every root
     // the ordinary extraction below starts from.
     let (extract_only, entry_root) = extraction_roots(args);
+    if args.elf.linking.fat_lto_objects {
+        lto::fat::extract(input_context.storage(), &mut raw)?;
+    }
     let lto::RunOutput {
         raw_inputs: raw,
         plugin: lto,

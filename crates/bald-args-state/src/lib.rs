@@ -326,6 +326,7 @@ pub struct ElfLinkState {
     pub no_cross_refs: Vec<(bool, Vec<Vec<u8>>)>,
     pub plugin: Option<String>,
     pub plugin_opts: Vec<String>,
+    pub fat_lto_objects: bool,
 }
 
 impl ElfLinkState {
@@ -779,6 +780,7 @@ impl Default for ElfLinkState {
             no_cross_refs: Vec::new(),
             plugin: None,
             plugin_opts: Vec::new(),
+            fat_lto_objects: false,
         }
     }
 }

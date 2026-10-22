@@ -10848,6 +10848,7 @@ dependencies = [
  "bald-resolve-tls",
  "bald-resolve-types",
  "bald-script-sections",
+ "bald-undefined-references",
  "bald-version-script",
  "bytemuck",
  "rustc-hash",
@@ -11401,6 +11402,19 @@ dependencies = [
  "bald-output-io",
  "libc",
  "windows-sys",
+]
+
+[[package]]
+name = "bald-undefined-references"
+version = "1.0.0"
+dependencies = [
+ "bald-elf-types",
+ "bald-input-types",
+ "bald-layout-bin-names",
+ "bald-layout-script-flags",
+ "bald-rayon",
+ "bald-script-sections",
+ "rustc-hash",
 ]
 
 [[package]]

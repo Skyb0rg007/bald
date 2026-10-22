@@ -227,6 +227,7 @@ pub struct ScanCommonInputs<'a> {
     pub has_interposable: bool,
     /// ld.lld's dialect.
     pub lld: bool,
+    pub no_copy_reloc: bool,
 }
 
 /// Policy used only by the x86-64 relocation scanner.
@@ -601,6 +602,8 @@ pub const GF_DYNAMIC: u8 = 1 << 3;
 pub const GF_IFUNC: u8 = 1 << 4;
 /// Resolution found no definition for this weak symbol.
 pub const GF_UNDEFINED_WEAK: u8 = 1 << 5;
+/// x86 SIZE reference whose as-needed provider was dropped: no loader record.
+pub const GF_STATIC_SIZE: u8 = 1 << 6;
 
 /// Whether a global's flags say an object's SHN_ABS symbol defines it and
 /// binds it locally: its value does not move with the image, so nothing

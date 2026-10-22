@@ -127,7 +127,6 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         "--ignore-function-address-equality"
         | "--mmap-output-file"
         | "--no-mmap-output-file"
-        | "--no-fat-lto-objects"
         | "--no-warn-ifunc-textrel" => {}
         // lld 18 and 23 accept it and warn of nothing: the glibc 2.28
         // warning it once enabled is gone.
@@ -141,11 +140,9 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         }
         "--rsp-quoting=posix" => {}
         // ---- refused by name, with the reason
-        "--fat-lto-objects" => bail!(
-            "--fat-lto-objects is not implemented: bald links a fat object's \
-                 machine code, and linking its .llvm.lto bitcode instead would be a \
-                 different program"
-        ),
+        "--fat-lto-objects" | "--no-fat-lto-objects" => {
+            state.elf_link.fat_lto_objects = arg == "--fat-lto-objects";
+        }
         _ => return Ok(false),
     }
     Ok(true)

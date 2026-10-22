@@ -137,7 +137,7 @@ pub struct PreFile<'link> {
     /// identity lets the later pack step apply any GC-expanded discard mask.
     warning_secs: &'link [(SectionId, LinkWarning<'link>)],
     /// `-z keep-text-section-prefix`, for names the pack step recomputes.
-    keep_text_prefix: bool,
+    naming: OrphanNaming,
 }
 
 /// What layout will do with a section, decided by the name-heavy half of
@@ -272,7 +272,7 @@ pub fn classify_all<'link>(
     discarded: &[Option<Vec<bool>>],
     strip_debug: DebugOutput,
     script: Option<&bald_script_sections::Sections>,
-    keep_text_prefix: bool,
+    naming: OrphanNaming,
     force: bool,
 ) -> Result<Option<PreClass<'link>>> {
     let total_sections: usize = files.iter().map(|o| o.sections.len()).sum();
@@ -281,14 +281,7 @@ pub fn classify_all<'link>(
     }
     let per_file = par_collect_ok(files.par_iter().enumerate().map(|(fi, obj)| {
         let discarded = discarded[fi].as_deref();
-        prepass_file(
-            storage,
-            obj,
-            discarded,
-            strip_debug,
-            script,
-            keep_text_prefix,
-        )
+        prepass_file(storage, obj, discarded, strip_debug, script, naming)
     }))?;
     Ok(Some(PreClass { per_file }))
 }
@@ -301,26 +294,12 @@ fn prepass_file<'link>(
     comdat_mask: Option<&[bool]>,
     strip_debug: DebugOutput,
     script: Option<&bald_script_sections::Sections>,
-    keep_text_prefix: bool,
+    naming: OrphanNaming,
 ) -> Result<PreFile<'link>> {
     if obj.common_storage.is_some() {
-        prepass_file_impl::<true>(
-            storage,
-            obj,
-            comdat_mask,
-            strip_debug,
-            script,
-            keep_text_prefix,
-        )
+        prepass_file_impl::<true>(storage, obj, comdat_mask, strip_debug, script, naming)
     } else {
-        prepass_file_impl::<false>(
-            storage,
-            obj,
-            comdat_mask,
-            strip_debug,
-            script,
-            keep_text_prefix,
-        )
+        prepass_file_impl::<false>(storage, obj, comdat_mask, strip_debug, script, naming)
     }
 }
 
@@ -330,9 +309,8 @@ fn prepass_file_impl<'link, const COMMON: bool>(
     comdat_mask: Option<&[bool]>,
     strip_debug: DebugOutput,
     script: Option<&bald_script_sections::Sections>,
-    keep_text_prefix: bool,
+    naming: OrphanNaming,
 ) -> Result<PreFile<'link>> {
-    let naming = OrphanNaming::of(keep_text_prefix, script);
     const PACKED_SECTION_LIMIT: usize = 1 << 24;
     enum ActiveBuffer<'a> {
         Packed(&'a mut [std::mem::MaybeUninit<u32>]),
@@ -486,7 +464,7 @@ fn prepass_file_impl<'link, const COMMON: bool>(
         priority_secs,
         link_order_secs,
         warning_secs,
-        keep_text_prefix,
+        naming,
     })
 }
 
@@ -516,9 +494,8 @@ pub fn pack_file<'link>(
         priority_secs,
         link_order_secs,
         warning_secs,
-        keep_text_prefix,
+        naming,
     } = pre;
-    let naming = OrphanNaming::of(keep_text_prefix, script);
     let (classes, fb, merge_buf, special_buf) = storage.with_arena(|arena| {
         let classes = arena.slice_zeroed::<PackedClass>(obj.sections.len());
         // SAFETY: metadata teardown drops owned containers without reading borrowed input.
@@ -664,7 +641,7 @@ pub fn classify_file<'link>(
     deletions: &Deletions,
     incremental: bool,
     script: Option<&bald_script_sections::Sections>,
-    keep_text_prefix: bool,
+    naming: OrphanNaming,
 ) -> Result<&'link mut FileBin<'link>> {
     if obj.common_storage.is_some() {
         classify_file_impl::<true>(
@@ -676,7 +653,7 @@ pub fn classify_file<'link>(
             deletions,
             incremental,
             script,
-            keep_text_prefix,
+            naming,
         )
     } else {
         classify_file_impl::<false>(
@@ -688,7 +665,7 @@ pub fn classify_file<'link>(
             deletions,
             incremental,
             script,
-            keep_text_prefix,
+            naming,
         )
     }
 }
@@ -706,9 +683,8 @@ fn classify_file_impl<'link, const COMMON: bool>(
     deletions: &Deletions,
     incremental: bool,
     script: Option<&bald_script_sections::Sections>,
-    keep_text_prefix: bool,
+    naming: OrphanNaming,
 ) -> Result<&'link mut FileBin<'link>> {
-    let naming = OrphanNaming::of(keep_text_prefix, script);
     let (classes, fb, merge_buf, special_buf) = storage.with_arena(|arena| {
         let classes = arena.slice_zeroed::<PackedClass>(obj.sections.len());
         // SAFETY: build FileBin in place; its destructor never reads borrowed input.

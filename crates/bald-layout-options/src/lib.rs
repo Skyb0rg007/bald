@@ -112,6 +112,7 @@ pub struct DynamicOptions<'a> {
     /// `-z text` (the default; `-z notext` clears it): refuse dynamic
     /// relocations against read-only sections.
     pub text: bool,
+    pub no_copy_reloc: bool,
     /// `-z rodynamic`: a read-only `.dynamic`.
     pub rodynamic: bool,
     pub relro: bool,

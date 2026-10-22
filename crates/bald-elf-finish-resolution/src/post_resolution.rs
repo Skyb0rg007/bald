@@ -162,8 +162,7 @@ fn compute_icf(
         IcfArg::All => bald_icf_types::IcfMode::All,
         IcfArg::None => unreachable!(),
     };
-    // Share GC's answers, including misses, with the later dynamic export
-    // scan. Without GC, ICF performs those same lookups early, once.
+    // Share GC's answers, including misses, with the later dynamic export scan. Without GC, ICF performs those same lookups early, once.
     if !options.exports_all
         && (mode == bald_icf_types::IcfMode::Safe || !options.ignore_data_address_equality)
         && resolution.dso_name_globals.is_empty()
@@ -220,9 +219,8 @@ fn compute_icf(
     Ok(folds)
 }
 
-/// A folded section's SHF_LINK_ORDER dependents (`__patchable_function_entries`,
-/// `.stack_sizes`) go with it, as in lld: kept, they would describe the
-/// representative once per fold (`.ARM.exidx`, flagged or not, too).
+/// SHF_LINK_ORDER dependents (`__patchable_function_entries`, `.stack_sizes`) follow their folded section,
+/// as in lld, so its representative is described once (`.ARM.exidx`, flagged or not, too).
 fn discard_link_order_dependents(
     files: &[FileRef<'_>],
     folds: &[SectionFold],

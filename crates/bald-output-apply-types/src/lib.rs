@@ -442,6 +442,21 @@ impl<'a, 'link> RelocationLayout<'a, 'link> {
         symbol: InputSymbolId,
     ) -> Option<u64> {
         let alloc = obj.sections[section].sh_flags & bald_elf_types::SHF_ALLOC != 0;
+        if alloc
+            && matches!(self.arch, Arch::X86_64 | Arch::X86)
+            && let Some(global) = symbol
+                .sym
+                .index()
+                .checked_sub(obj.first_global)
+                .and_then(|i| resolution.file_globals[symbol.file.index()].get(i))
+            && self.global_flags[global.index()] & bald_reloc_scan::GF_STATIC_SIZE != 0
+        {
+            return Some(if self.lld {
+                bald_reloc::symbol_size(self.files, obj, resolution, symbol, Some(self.deletions))
+            } else {
+                0
+            });
+        }
         let preemptible = self.dynamic.as_ref().map(|dynamic| dynamic.preemptible);
         bald_reloc::size_in_place(
             self.files,

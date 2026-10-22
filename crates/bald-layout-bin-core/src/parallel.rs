@@ -50,14 +50,11 @@ pub(super) fn bin<'link>(
     let mut priority_inputs = Vec::new();
     let mut link_order_inputs = Vec::new();
     let mut link_warnings = Vec::new();
-    // Pass A classifies every file independently, packing placed sections
-    // into per-file, per-output-name chunks with relative offsets. Pass B is
-    // a cheap serial fold in command-line order, so output-section numbering
-    // and every offset are identical to a fully serial walk. Pass C scatters
+    // Pass A classifies every file independently, packing placed sections into per-file, per-output-name chunks with relative offsets. Pass B is
+    // a cheap serial fold in command-line order, so output-section numbering and every offset are identical to a fully serial walk. Pass C scatters
     // the final placements per file.
     let file_bins: Vec<&'link mut FileBin<'link>> = match pre {
-        // Classified earlier; only the packing runs here, against the
-        // current discard masks, which may include gc-sections' additions.
+        // Classified earlier; only the packing runs here, against the current discard masks, which may include gc-sections' additions.
         Some(p) => par_collect_ok(files.par_iter().enumerate().map(|(fi, obj)| {
             let pf = p.per_file[fi];
             pack_file(
@@ -81,14 +78,17 @@ pub(super) fn bin<'link>(
                 deletions,
                 opts.incremental,
                 script,
-                opts.keep_text_section_prefix,
+                bald_layout_bin_names::OrphanNaming::of(
+                    opts.keep_text_section_prefix,
+                    script,
+                    opts.mode.lld(),
+                ),
             )
         }))?,
     };
     let stack_exec = execstack.unwrap_or_else(|| file_bins.iter().any(|fb| fb.stack_exec));
 
-    // Merge inputs are known as soon as classification is, so the heavy
-    // merge-section scan can run concurrently with the serial chunk fold
+    // Merge inputs are known as soon as classification is, so the heavy merge-section scan can run concurrently with the serial chunk fold
     // below, which reads none of it.
     let mut maximum_file_names = 0;
     for (fi, fb) in file_bins.iter().enumerate() {
@@ -122,8 +122,7 @@ pub(super) fn bin<'link>(
     if script.is_none()
         && bald_performance_policy::merge::PRODUCTION.reserve_outputs(maximum_file_names)
     {
-        // With no script, chunk keys differ only by name. This live per-file
-        // maximum is a lower bound on the final unique output-name count.
+        // With no script, chunk keys differ only by name. This live per-file maximum is a lower bound on the final unique output-name count.
         // Keep Vec's normal power-of-two capacity so later growth is unchanged.
         outsecs.secs.reserve(maximum_file_names.next_power_of_two());
         outsecs.by_name.reserve(maximum_file_names);

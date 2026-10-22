@@ -229,7 +229,7 @@ pub fn build_dynamic_shape(
         import_flags,
         mut import_order,
         naked_dynamic_imports,
-        abs64_sites,
+        mut abs64_sites,
         notoc_plt,
         toc_base,
     } = inputs::collect(files, dsos, resolution, outsecs, placements, opts.scan, pre)?;
@@ -249,6 +249,15 @@ pub fn build_dynamic_shape(
             &import_flags,
             &import_order,
             &naked_dynamic_imports,
+        )?;
+        bald_layout_dyn_inputs::sizes::settle(
+            opts.output.arch,
+            files,
+            resolution,
+            &selection,
+            (&import_flags, &mut import_order),
+            &mut global_flags,
+            &mut abs64_sites,
         )?;
         if opts.scan.prepare.dynamic_undefined_weak == Some(false) {
             bald_layout_dyn_inputs::weak::localize(
@@ -312,8 +321,7 @@ pub fn build_dynamic_shape(
             DynamicMetadataState::Enabled(metadata)
         }
     };
-    // ppc64's PLT entries are never function addresses, so never base-relative,
-    // and ppc32's, x86-64's, AArch64's and RISC-V's are only when canonical
+    // ppc64's PLT entries are never function addresses, so never base-relative, and ppc32's, x86-64's, AArch64's and RISC-V's are only when canonical
     // (see the import classification).
     let address_plts = bald_reloc::canonical_plts(opts.output.arch, dynamic.metadata());
     let base_relative_dynamic = dynamic
@@ -413,12 +421,9 @@ pub fn build_dynamic_shape(
         opts.output.arch,
         opts.output.retpoline_plt,
     );
-    // SPARC code reaches its GOT with a `sethi`/`add` of the distance from
-    // the PC, which `sethi` zero-extends: the GOT must lie above the code,
-    // with the writable data, even in a static image. So it does wherever
-    // `--section-start` places a section, as in GNU ld's layout: a
-    // read-only GOT ahead of a moved `.text` would stay at the image base,
-    // out of the code's reach.
+    // SPARC code reaches its GOT with a `sethi`/`add` of the distance from the PC, which `sethi` zero-extends: the GOT must lie above the code,
+    // with the writable data, even in a static image. So it does wherever `--section-start` places a section, as in GNU ld's layout: a
+    // read-only GOT ahead of a moved `.text` would stay at the image base, out of the code's reach.
     let writable = dyn_info.is_some()
         || opts.output.arch == bald_elf_types::Arch::Sparc64
         || opts.output.placed_sections

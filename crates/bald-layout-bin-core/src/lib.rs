@@ -103,14 +103,12 @@ pub fn bin_core<'link>(
 ) -> Result<BinCore<'link>> {
     let total_sections: usize = files.iter().map(|object| object.sections.len()).sum();
     let parallel = bald_performance_policy::merge::PRODUCTION.parallel_bin(total_sections);
-    // `--unique`, with a pattern or bare, is a serial-walk policy: the
-    // parallel packer names chunks by output name alone.
+    // `--unique`, with a pattern or bare, is a serial-walk policy: the parallel packer names chunks by output name alone.
     let unique = opts.unique.is_some() || opts.unique_orphans;
     let mut core = if !opts.mode.relocatable() && parallel && !unique {
         match (prescanned, pre) {
             (Some(MergePreparation::Deduplicated(mut ps, Some(gc))), Some(pre)) => {
-                // GC only reads dropped identity (classification, discard mask,
-                // property/attributes), so it runs beside packing.
+                // GC only reads dropped identity (classification, discard mask, property/attributes), so it runs beside packing.
                 let placed = placed_sections(files, discarded, &pre);
                 let context = bald_layout_bin_merge_finish::MergeDedupContext {
                     storage,
@@ -150,8 +148,7 @@ pub fn bin_core<'link>(
                 core.prescanned = Some(ps.dedup);
                 Ok(core)
             }
-            // Classification supplies merge inputs, so scan/dedup run beside
-            // packing (Godot release: 2 ms off resolve's longer arm).
+            // Classification supplies merge inputs, so scan/dedup run beside packing (Godot release: 2 ms off resolve's longer arm).
             (prescanned @ (None | Some(MergePreparation::Pipeline { .. })), Some(pre)) => {
                 let pipeline = match prescanned {
                     Some(MergePreparation::Pipeline {
@@ -206,8 +203,7 @@ pub fn bin_core<'link>(
         } else {
             serial::bin::<false>(storage, files, discarded, opts, deletions)?
         };
-        // ICF also observes exact merge placements on small links. Carry
-        // that prescan into serial layout instead of deduplicating twice.
+        // ICF also observes exact merge placements on small links. Carry that prescan into serial layout instead of deduplicating twice.
         if let Some(MergePreparation::Deduplicated(ps, _)) = prescanned {
             anyhow::ensure!(
                 core.merge_inputs == ps.merge_inputs,

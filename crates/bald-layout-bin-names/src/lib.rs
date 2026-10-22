@@ -81,8 +81,7 @@ fn section_prefix(name: &[u8], prefix: &[u8]) -> bool {
 /// list, and folding those in would put a 0 and a -1 among the function
 /// pointers.
 pub fn output_name_from<'link>(obj_name: &str, name: &'link [u8]) -> &'link [u8] {
-    // Almost every section starts with '.', so route the two legacy names on
-    // their distinguishing second byte instead of comparing both prefixes on
+    // Almost every section starts with '.', so route the two legacy names on their distinguishing second byte instead of comparing both prefixes on
     // every ordinary input section.
     let legacy = match name.get(1) {
         Some(b'c') => section_prefix(name, b".ctors"),
@@ -207,7 +206,11 @@ pub fn orphan_output_name<'link>(
     obj_name: &str,
     name: &'link [u8],
     keep_text_prefix: bool,
+    lld: bool,
 ) -> &'link [u8] {
+    if lld && section_prefix(name, b".bss.rel.ro") {
+        return b".bss.rel.ro";
+    }
     match keep_text_prefix.then(|| kept_text_prefix(name)).flatten() {
         Some(kept) => kept,
         None => output_name_from(obj_name, name),
@@ -221,12 +224,18 @@ pub fn orphan_output_name<'link>(
 pub struct OrphanNaming {
     pub keep_text_prefix: bool,
     pub replacing_script: bool,
+    pub lld: bool,
 }
 
 impl OrphanNaming {
-    pub fn of(keep_text_prefix: bool, script: Option<&bald_script_sections::Sections>) -> Self {
+    pub fn of(
+        keep_text_prefix: bool,
+        script: Option<&bald_script_sections::Sections>,
+        lld: bool,
+    ) -> Self {
         Self {
             keep_text_prefix,
+            lld,
             replacing_script: script.is_some_and(|sc| sc.insert().is_none()),
         }
     }
@@ -244,7 +253,7 @@ pub fn scripted_orphan_name<'link>(
     naming: OrphanNaming,
 ) -> &'link [u8] {
     if !naming.replacing_script {
-        return orphan_output_name(obj_name, name, naming.keep_text_prefix);
+        return orphan_output_name(obj_name, name, naming.keep_text_prefix, naming.lld);
     }
     match shdr.sh_type {
         bald_elf_types::SHT_RELA if shdr.sh_flags & bald_elf_types::SHF_ALLOC != 0 => b".rela.dyn",
@@ -256,8 +265,7 @@ pub fn scripted_orphan_name<'link>(
 
 /// Map an input section name to its output section name (mold-style binning).
 pub fn output_name<'link>(name: &'link [u8]) -> &'link [u8] {
-    // Dispatch on the first byte after '.'. Within a bucket order matters:
-    // `.data.rel.ro` must precede `.data` because both match `.data.rel.ro.*`.
+    // Dispatch on the first byte after '.'. Within a bucket order matters: `.data.rel.ro` must precede `.data` because both match `.data.rel.ro.*`.
     let canonical: Option<&'link [u8]> = match name.get(1) {
         Some(b't') => {
             if section_prefix(name, b".text") {
@@ -285,10 +293,8 @@ pub fn output_name<'link>(name: &'link [u8]) -> &'link [u8] {
         Some(b'i') if section_prefix(name, b".init_array") => Some(b".init_array"),
         Some(b'f') if section_prefix(name, b".fini_array") => Some(b".fini_array"),
         Some(b'g') if section_prefix(name, b".gcc_except_table") => Some(b".gcc_except_table"),
-        // 32-bit ARM's unwind tables, one index and one table per function,
-        // even with no dot after the prefix: clang names a function's in
-        // `section("farcode")` `.ARM.exidxfarcode`, and the unwinder only
-        // searches the one table (GNU ld's `*(.ARM.exidx*)`, lld's type).
+        // 32-bit ARM's unwind tables, one index and one table per function, even with no dot after the prefix: clang names a function's in
+        // `section("farcode")` `.ARM.exidxfarcode`, and the unwinder only searches the one table (GNU ld's `*(.ARM.exidx*)`, lld's type).
         Some(b'A') => {
             if name.starts_with(b".ARM.exidx") {
                 Some(b".ARM.exidx")
@@ -314,10 +320,8 @@ pub fn output_name<'link>(name: &'link [u8]) -> &'link [u8] {
     if let Some(name) = canonical {
         return name;
     }
-    // `.gnu.linkonce.t.foo` is a vague-linkage definition from before section
-    // groups, and the letter after the prefix says what kind it is. ld's
-    // default script collects each into the ordinary section for its kind,
-    // and a `.gnu.linkonce.t.*` left standing on its own would be a separate
+    // `.gnu.linkonce.t.foo` is a vague-linkage definition from before section groups, and the letter after the prefix says what kind it is. ld's
+    // default script collects each into the ordinary section for its kind, and a `.gnu.linkonce.t.*` left standing on its own would be a separate
     // one-function output section per definition.
     if let Some(rest) = name.strip_prefix(b".gnu.linkonce.".as_slice())
         && let Some(kind) = rest.split(|&b| b == b'.').next()
@@ -359,8 +363,7 @@ impl InitPriority {
 /// -> 101 (leading zeros are fine). The unsuffixed `.init_array` is default
 /// priority, which runs after everything numbered.
 pub fn init_priority(in_name: &[u8], out_name: &[u8]) -> InitPriority {
-    // `.ctors.NNNNN` counts the other way: the number is 65535 minus the
-    // priority, because the old list ran backwards. ld's
+    // `.ctors.NNNNN` counts the other way: the number is 65535 minus the priority, because the old list ran backwards. ld's
     // SORT_BY_INIT_PRIORITY knows the same exception.
     if let Some(rest) = in_name
         .strip_prefix(b".ctors.".as_slice())
@@ -481,26 +484,21 @@ pub fn section_disposition<'link>(
 ) -> SectionDisposition<'link> {
     // All three callers reject name-irrelevant types before fetching `name`.
     debug_assert!(!name_irrelevant_type(shdr.sh_type));
-    // An allocated SHF_EXCLUDE section is dropped too, as GNU ld and lld
-    // drop it: it goes on to the test below.
+    // An allocated SHF_EXCLUDE section is dropped too, as GNU ld and lld drop it: it goes on to the test below.
     if shdr.sh_flags & (SHF_ALLOC | SHF_EXCLUDE) == SHF_ALLOC {
         return SectionDisposition::Placed;
     }
-    // Non-alloc: marker and intermediate-representation sections carry
-    // linker-input metadata, not output content. `.llvmbc`/`.llvmcmd` are
-    // LLVM's embedded bitcode and command line (rustc emits them into every
-    // rlib for potential LTO); a final link drops them, as lld/mold/wild do.
+    // Non-alloc: marker and intermediate-representation sections carry linker-input metadata, not output content. `.llvmbc`/`.llvmcmd` are
+    // LLVM's embedded bitcode and command line (rustc emits them into every rlib for potential LTO); a final link drops them, as lld/mold/wild do.
     if name == b".note.GNU-stack" || is_linker_ir_section(name) {
         return SectionDisposition::Dropped;
     }
-    // SHF_EXCLUDE says so in as many words: not in the final link. (A
-    // relocatable output keeps them — see the -r walk, which is where such
+    // SHF_EXCLUDE says so in as many words: not in the final link. (A relocatable output keeps them — see the -r walk, which is where such
     // a section still has a reader.)
     if shdr.sh_flags & SHF_EXCLUDE != 0 {
         return SectionDisposition::Dropped;
     }
-    // `.gnu.warning.SYM` is a message for the linker to deliver, not output
-    // content. Classification retains the record while it already has this
+    // `.gnu.warning.SYM` is a message for the linker to deliver, not output content. Classification retains the record while it already has this
     // name and section header in hand.
     if let Some(symbol) = name.strip_prefix(b".gnu.warning.".as_slice()) {
         return SectionDisposition::LinkWarning(symbol);
@@ -533,15 +531,13 @@ pub fn is_placed(shdr: &Shdr, name: &[u8], debug: DebugOutput) -> bool {
 pub fn name_irrelevant_type(sh_type: u32) -> bool {
     matches!(
         sh_type,
-        // SHT_SYMTAB_SHNDX belongs to the symbol table it extends; the writer
-        // regenerates its own.
+        // SHT_SYMTAB_SHNDX belongs to the symbol table it extends; the writer regenerates its own.
         SHT_NULL
             | SHT_SYMTAB
             | SHT_STRTAB
             | SHT_RELA
             | SHT_CREL
-            // SHT_REL: bald's architectures all use RELA, so the only REL
-            // tables in their objects belong to something else, such as
+            // SHT_REL: bald's architectures all use RELA, so the only REL tables in their objects belong to something else, such as
             // LLVM's call-graph profile.
             | SHT_REL
             | SHT_GROUP

@@ -26,6 +26,7 @@ pub fn is_relro(name: &[u8], flags: u64, now: bool) -> bool {
                 | b".toc"
                 | b".got2"
                 | b".data.rel.ro"
+                | b".bss.rel.ro"
         )
         || (now
             && (name == b".got.plt"

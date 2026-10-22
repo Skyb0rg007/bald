@@ -599,6 +599,7 @@ fn build_elf_args(
         no_cross_refs,
         plugin,
         plugin_opts,
+        fat_lto_objects,
     } = link;
     let ElfDynamicState {
         rpath_link,
@@ -778,6 +779,7 @@ fn build_elf_args(
             no_cross_refs,
             plugin,
             plugin_opts,
+            fat_lto_objects,
         },
         dynamic: DynamicArgs {
             rpath_link,
