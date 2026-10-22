@@ -412,7 +412,6 @@ fn notes_moved(stored: &[u8], offset: usize, notes: &[bald_input_cache_state::No
     })
 }
 
-/// Where one record's variable-length tables go in the cache file.
 struct EntryPlan<'r, 'link> {
     meta: usize,
     sig: usize,
@@ -491,11 +490,12 @@ fn try_persist(
         code_root,
         mut records,
         mut notes,
+        dependency_order,
         mut misses,
         direct_inputs,
         output: output_metadata,
     } = pending;
-    notes.sort_unstable_by(|a, b| a.path.cmp(&b.path));
+    bald_input_cache_notes::sort_notes(&mut notes, &dependency_order, |note| &note.path);
     notes.dedup_by(|a, b| a.path == b.path);
     records.extend(bald_elf_archive_patch::archive_records(&notes));
     misses.sort_unstable();

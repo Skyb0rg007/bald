@@ -90,12 +90,10 @@ impl<'link> CacheRead<'link> {
         self.0.map(CacheSession::cache_path)
     }
 
-    /// The original reads, for deferred proofs that must not reopen inputs.
     pub fn recorded_inputs(self) -> Vec<Note<'link>> {
         self.with_recorded_inputs(<[Note<'link>]>::to_vec)
     }
 
-    /// Inspect settled input reads without cloning path strings or reopening files.
     pub fn with_recorded_inputs<R>(self, read: impl FnOnce(&[Note<'link>]) -> R) -> R {
         match self.0 {
             Some(session) => read(&session.recording.notes.lock_ignoring_poison()),
@@ -757,25 +755,27 @@ pub fn validate_recording(cache: CacheCommit<'_>) -> Result<(), CacheInvariantEr
     }
 }
 
-/// Owned teardown payload.
 pub struct PendingCacheData<'link> {
     pub generation: [u8; 16],
     pub code_root: [u8; 16],
     pub records: Vec<Record<'link>>,
     pub notes: Vec<Note<'link>>,
+    pub dependency_order: Vec<PathBuf>,
     pub misses: Vec<String>,
     pub direct_inputs: Vec<&'link str>,
     pub output: OutputMetadataSnapshot,
 }
 
-/// Teardown capability produced only after all recording workers have joined.
-/// Constructing it is the single transition out of the recording phase.
 pub struct FinalizedCache<'link> {
     cache: CacheCommit<'link>,
     pending: PendingCacheData<'link>,
 }
 
 impl<'link> FinalizedCache<'link> {
+    pub fn with_dependency_order(mut self, paths: Vec<PathBuf>) -> Self {
+        self.pending.dependency_order = paths;
+        self
+    }
     pub fn into_parts(self) -> (CacheCommit<'link>, PendingCacheData<'link>) {
         (self.cache, self.pending)
     }
@@ -793,6 +793,7 @@ pub fn finish_recording<'link>(
                 code_root: [0; 16],
                 records: Vec::new(),
                 notes: Vec::new(),
+                dependency_order: Vec::new(),
                 misses: Vec::new(),
                 direct_inputs,
                 output: OutputMetadataSnapshot::default(),
@@ -833,6 +834,7 @@ pub fn finish_recording<'link>(
             },
             records,
             notes,
+            dependency_order: Vec::new(),
             misses,
             direct_inputs,
             output,
