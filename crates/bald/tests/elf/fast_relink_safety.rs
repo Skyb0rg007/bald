@@ -457,7 +457,9 @@ fn incremental_patches_keep_reordered_neighbours() {
     if !x86_64_host() {
         return;
     }
-    let script = "SECTIONS { . = 0x400000 + SIZEOF_HEADERS; .code : { *(.text*) } }\n";
+    // A replacing script supplies its own entry, just as with GNU ld.
+    let script =
+        "ENTRY(_start) SECTIONS { . = 0x400000 + SIZEOF_HEADERS; .code : { *(.text*) } }\n";
     for option in [
         "--sort-section=name",
         "--sort-section=alignment",

@@ -221,14 +221,14 @@ pub fn finish<'link>(inputs: FinishInputs<'_, 'link>) -> Result<Layout<'link>> {
     // segment that makes it reachable.
     let note_segs: Vec<NoteSegment> = note_groups
         .iter()
-        .map(|&(first, last)| {
+        .map(|&(first, last, align)| {
             let start = &outsecs[order[first].index()];
             let end = &outsecs[order[last].index()];
             NoteSegment::new(
                 start.offset,
                 start.addr,
                 end.addr + end.size - start.addr,
-                start.align.max(1),
+                align.max(1),
             )
         })
         .collect();

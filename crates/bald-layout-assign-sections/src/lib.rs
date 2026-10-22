@@ -577,15 +577,16 @@ pub fn prepare<'link>(
     {
         let made = bald_layout_bin_script::linker_made(&outsecs);
         bald_layout_script_input_order::order(&mut script_plans, files, &made, &mut outsecs)?;
-        if opts.script.is_some()
-            && (metadata.build_id.is_some()
-                || metadata.package.is_some()
-                || metadata.memtag.is_some()
-                || metadata.gnu_property.is_some()
-                || metadata.riscv_attributes.is_some())
-        {
-            script::prepare_note_types(opts.script, &script_plans, &mut outsecs, &made);
-        }
+    }
+    if opts.script.is_some()
+        && (metadata.build_id.is_some()
+            || metadata.package.is_some()
+            || metadata.memtag.is_some()
+            || metadata.gnu_property.is_some()
+            || metadata.riscv_attributes.is_some())
+    {
+        let made = bald_layout_bin_script::linker_made(&outsecs);
+        script::prepare_note_types(opts.script, &script_plans, &mut outsecs, &made);
     }
     let input_types = if opts.script.is_some()
         && !opts.lld
@@ -615,7 +616,6 @@ pub fn prepare<'link>(
             Some(sc) => sc.marks_relro_end(),
             None => dyn_info.is_some() || !opts.headerless,
         };
-    // Additional headers describe loading, attributes, stack, TLS and unwinding.
     let note_groups = note_groups(&outsecs, &order);
     // The built-in layout has a RELRO region only if a section belongs in
     // it: `-z rodynamic` leaves `.dynamic` read-only, and without `-z now`
@@ -639,7 +639,7 @@ pub fn prepare<'link>(
         + eh_hdr_sec.is_some() as u64
         + note_groups.len() as u64
         // ld writes PT_GNU_PROPERTY only for a section of that name.
-        + metadata.gnu_property.as_ref().is_some_and(|m| order.contains(&m.section) && outsecs[m.section.index()].flags & SHF_ALLOC != 0) as u64
+        + metadata.gnu_property.as_ref().is_some_and(|_| order.iter().any(|id| outsecs[id.index()].name.as_ref() == b".note.gnu.property" && outsecs[id.index()].flags & SHF_ALLOC != 0)) as u64
         + metadata.sframe.is_some() as u64
         + relro_phdr as u64
         + (arch.is_arm() && bald_arm_exidx::segment(&outsecs).is_some()) as u64
@@ -893,7 +893,7 @@ pub fn prepare<'link>(
     let tls = tls.filter(|_| has_tls);
     // Dropping empty sections shifts the note runs' positions.
     let note_runs: Vec<_> = (note_groups.iter())
-        .map(|&(first, last)| (order[first], order[last]))
+        .map(|&(first, last, align)| (order[first], order[last], align))
         .collect();
     bald_layout_segments::drop_empty_sections(
         &outsecs,
@@ -910,7 +910,7 @@ pub fn prepare<'link>(
     );
     let position = |id| order.iter().position(|&o| o == id);
     let note_groups: Vec<_> = (note_runs.into_iter())
-        .filter_map(|(first, last)| Some((position(first)?, position(last)?)))
+        .filter_map(|(first, last, align)| Some((position(first)?, position(last)?, align)))
         .collect();
     Ok(Prepared {
         layout: PreparedLayout {

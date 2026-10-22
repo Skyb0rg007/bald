@@ -67,7 +67,7 @@ pub struct PreparedSynthetic {
 pub struct PreparedImage {
     pub base: u64,
     pub page: u64,
-    pub note_groups: Vec<(usize, usize)>,
+    pub note_groups: Vec<(usize, usize, u64)>,
     pub one_segment: bool,
     pub phnum: u64,
     pub spare_program_headers: u64,

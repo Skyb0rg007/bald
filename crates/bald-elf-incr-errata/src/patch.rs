@@ -214,7 +214,7 @@ pub fn prepare(
                                     .as_chunks::<4>()
                                     .0
                                     .iter()
-                                    .any(|word| u32::from_le_bytes(*word) != 0xd503201f)
+                                    .any(|word| u32::from_le_bytes(*word) != 0)
                             {
                                 return None;
                             }
@@ -428,7 +428,7 @@ pub fn prepare(
             }
             let mut cursor = section.offset.checked_add(work.len)?.checked_add(3)? & !3;
             if section.pool {
-                // Retired stubs become ordinary code fill. Each current
+                // AArch64 code fill is zero, as in the full writer. Each current
                 // candidate replaces its own reserved pair below.
                 if work.len % 4 != 0 {
                     return None;
@@ -441,7 +441,7 @@ pub fn prepare(
                     return None;
                 }
                 for at in (cursor..end).step_by(4) {
-                    repairs.push(write(at, 0xd503201f));
+                    repairs.push(write(at, 0));
                 }
             }
             if section.pool
