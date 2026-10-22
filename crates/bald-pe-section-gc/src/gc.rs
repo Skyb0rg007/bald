@@ -252,7 +252,7 @@ pub fn retain_reachable_reusing<'a>(
             objects
                 .par_iter()
                 .enumerate()
-                .map(|(oi, object)| relocation_graph(object, oi, &kept[oi], &bindings))
+                .map(|(oi, object)| relocation_graph(object, oi, &kept[oi], &roles[oi], &bindings))
                 .collect()
         });
 
@@ -442,10 +442,14 @@ pub fn retain_reachable_reusing<'a>(
                     bindings.resolve(objects[oi].symbol_name(symbol))
                 } else {
                     let target = symbol.section_number as usize - 1;
-                    kept[oi]
+                    if *kept[oi]
                         .get(target)
                         .context("COFF relocation target names a missing input section")?
-                        .then(|| InputSectionRef::from_indices_unchecked(oi, target))
+                    {
+                        Some(InputSectionRef::from_indices_unchecked(oi, target))
+                    } else {
+                        replacement(&roles[oi][target], &bindings)
+                    }
                 };
                 if let Some(target) = target {
                     enqueue(target, &mut live, &mut work);
@@ -473,6 +477,15 @@ pub fn retain_reachable_reusing<'a>(
     Ok(bindings.definitions)
 }
 
+#[cold]
+fn replacement(role: &Option<Comdat<'_>>, bindings: &Bindings<'_, '_>) -> Option<InputSectionRef> {
+    if let Some(Comdat::Leader { key, .. }) = role {
+        bindings.resolve(key)
+    } else {
+        None
+    }
+}
+
 struct RelocationGraph {
     offsets: Vec<usize>,
     targets: Vec<InputSectionRef>,
@@ -484,6 +497,7 @@ fn relocation_graph(
     object: &CoffObject<'_>,
     oi: usize,
     selected: &[bool],
+    roles: &[Option<Comdat<'_>>],
     bindings: &Bindings<'_, '_>,
 ) -> RelocationGraph {
     let mut graph = RelocationGraph {
@@ -515,7 +529,11 @@ fn relocation_graph(
                 let target = symbol.section_number as usize - 1;
                 match selected.get(target) {
                     Some(&kept) => {
-                        kept.then(|| InputSectionRef::from_indices_unchecked(oi, target))
+                        if kept {
+                            Some(InputSectionRef::from_indices_unchecked(oi, target))
+                        } else {
+                            replacement(&roles[target], bindings)
+                        }
                     }
                     None => {
                         if graph.invalid[si] == 0 {
@@ -737,7 +755,7 @@ mod tests {
             // on an inconsistent in-memory object instead.
             object.symbols[0].section_number = 2;
             for eligible in [false, true] {
-                let graph = relocation_graph(&object, 0, &[eligible], &bindings);
+                let graph = relocation_graph(&object, 0, &[eligible], &[None], &bindings);
                 assert_eq!(graph.offsets, [0, 0]);
                 assert!(graph.targets.is_empty());
                 assert_eq!(graph.invalid, [if eligible { error } else { 0 }]);

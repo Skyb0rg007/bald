@@ -88,6 +88,7 @@ fn full_choice(rows: &[(u128, Candidate)], prefer: bool, strong: Option<u32>) ->
                 fallback: objects[oi].symbol_name(&objects[oi].symbols[0]),
                 object: oi,
                 target: SymbolId::from_usize_unchecked(row.target as usize),
+                search: 3,
             },
             prefer,
         );

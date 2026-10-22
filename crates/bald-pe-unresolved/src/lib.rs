@@ -73,6 +73,7 @@ pub fn report<'a>(
         // These undefined references originate in options, so an object's
         // relocation or symbol table need not mention them at all.
         let context = RelocTargetContext {
+            objects: &[],
             absolutes: &symbols.absolutes,
             definitions: &symbols.definitions,
             alternate_names: &prepared.alternate_by_source,
@@ -162,6 +163,7 @@ fn unresolved<'a>(
                 imports
             };
             let context = RelocTargetContext {
+                objects,
                 absolutes: &symbols.absolutes,
                 definitions: &symbols.definitions,
                 alternate_names: &prepared.alternate_by_source,
@@ -200,6 +202,7 @@ fn unresolved<'a>(
     if collected {
         let library = collected_imports();
         let context = RelocTargetContext {
+            objects: &[],
             absolutes: &symbols.absolutes,
             definitions: &symbols.definitions,
             alternate_names: &prepared.alternate_by_source,

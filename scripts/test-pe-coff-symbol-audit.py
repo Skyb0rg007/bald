@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Ten PE/COFF regressions, with raw objects and the pinned LLD as oracle.
+"""PE/COFF regressions, with raw objects and the pinned LLD as oracle.
 
 Usage: python3 scripts/test-pe-coff-symbol-audit.py /path/to/bald-pe
-No cross compiler or Windows runtime is required. Every test fails on f07199ab9.
+No cross compiler or Windows runtime is required.
 """
 import os
 from pathlib import Path
@@ -139,6 +139,101 @@ class CoffSymbols(unittest.TestCase):
                     for reference in [False, True]:
                         self.link(inputs, ['-lldmingw'], reference, success=lengths[0] == lengths[1])
 
+    def test_weak_search_precedence_matrix(self):
+        ref = self.reference('value')
+        for first in range(1, 5):
+            for second in range(1, 5):
+                for storage in [2, 3]:
+                    inputs = [self.entry, ref]
+                    for i, search in enumerate([first, second]):
+                        aux = struct.pack('<II', 2, search) + bytes(10)
+                        inputs.append(self.object(f'weak{i}', symbols=[
+                            ('value', 0, 0, 105, aux), (f'fallback{i}', 111 * (i + 1), -1, storage)]))
+                    success = first == 4 or second == 4
+                    with self.subTest(first=first, second=second, storage=storage):
+                        for reference in [False, True]:
+                            result = self.link(inputs, reference=reference, success=success)
+                            if success:
+                                self.assertEqual(result.pointer(), 222 if first == 4 and second != 4 else 111)
+
+    def test_incremental_weak_search_kind_change(self):
+        ref = self.reference('value')
+        for first, second, expected in [(4, 3, 222), (3, 4, 111), (4, 4, 111), (4, 3, 222)]:
+            inputs = [self.entry, ref]
+            for i, search in enumerate([first, second]):
+                aux = struct.pack('<II', 2, search) + bytes(10)
+                inputs.append(self.object(f'weak{i}', symbols=[
+                    ('value', 0, 0, 105, aux), (f'fallback{i}', 111 * (i + 1), -1, 3)]))
+            self.assertEqual(self.link(inputs, ['/incremental'], cache=True).pointer(), expected)
+
+    def test_empty_output_section_has_no_address(self):
+        for storage in [2, 3]:
+            empty = self.object('empty', [('.empty', b'', DATA, [])], [('value', 0, 1, storage)])
+            # Local references must use the defining object's symbol index.
+            local = self.object('local', [('.empty', b'', DATA, []),
+                                        ('.rdata', bytes(8), READ, [(0, 0, 1)])], [('value', 0, 1, storage)])
+            for reference in [False, True]:
+                self.link([self.entry, empty], reference=reference)
+                self.link([self.entry, local], reference=reference, success=False)
+                if storage == 2:
+                    self.link([self.entry, empty, self.reference('value')], reference=reference, success=False)
+                    # A zero-sized contribution in a nonempty output section
+                    # can still mark a boundary, including the end of storage.
+                    data = self.object('data', [('.empty', b'payload', DATA, [])])
+                    for inputs, offset in [([empty, data], 0), ([data, empty], 7)]:
+                        image = self.link([self.entry, *inputs, self.reference('value')], reference=reference)
+                        self.assertEqual(image.pointer(), image.address('.empty') + offset)
+
+    def test_section_class_symbol_uses_group_start_after_merge(self):
+        for spelling in ['.mysect', '.mysect$other']:
+            ref = self.object('section-ref', [('.rdata', bytes(8), READ, [(0, 0, 1)])],
+                              [(spelling, DATA, 0, 104)])
+            grouped = self.object('grouped', [('.mysect$z', b'zzz', DATA, []),
+                                             ('.mysect$a', b'aaa', DATA, [])])
+            data = self.object('data', [('.data', b'12345678', DATA, [])])
+            for reference in [False, True]:
+                for flags in [[], ['/merge:.mysect=.data']]:
+                    image = self.link([self.entry, ref, data, grouped], flags, reference=reference)
+                    target, offset = ('.data', 8) if flags else ('.mysect', 0)
+                    self.assertEqual(image.pointer(), image.address(target) + offset)
+                    self.assertEqual(image.sections[target][1][offset:offset+6], b'aaazzz')
+        # An ordinary external with the same spelling stays undefined.
+        self.link([self.entry, self.reference('.mysect$other'), grouped], success=False)
+
+    def test_local_in_losing_comdat_targets_selected_section(self):
+        for large_first in [False, True]:
+            for icf in [False, True]:
+                aux = bytearray(18)
+                aux[14] = 6  # LARGEST
+                struct.pack_into('<I', aux, 0, 2)
+                small = self.object('small', [('.text$code', b'\xc3\x90', TEXT | 0x1000, []),
+                                              ('.rdata', bytes(8), READ, [(0, 3, 1)])],
+                                    [('.text$code', 0, 1, 3, aux), ('leader', 0, 1, 2),
+                                     ('local', 0, 1, 3)])
+                struct.pack_into('<I', aux, 0, 4)
+                large = self.object('large', [('.text$code', b'\xc3\x90\x90\x90', TEXT | 0x1000, [])],
+                                    [('.text$code', 0, 1, 3, aux), ('leader', 0, 1, 2)])
+                # Separate reference section: verify both pointers in one image.
+                ref = self.object('leader-ref', [('.data', bytes(8), DATA, [(0, 0, 1)])],
+                                  [('leader', 0, 0, 2)])
+                inputs = [self.entry, *( [large, small] if large_first else [small, large]), ref]
+                for reference in [False, True]:
+                    # LLD retains an earlier loser for locals but rejects a
+                    # loser encountered after its winner. Bald redirects both.
+                    if reference and large_first:
+                        self.link(inputs, ['/opt:ref,icf' if icf else '/opt:ref,noicf'],
+                                  reference=True, success=False)
+                        continue
+                    image = self.link(inputs, ['/opt:ref,icf' if icf else '/opt:ref,noicf'], reference=reference)
+                    leader = int.from_bytes(image.sections['.data'][1][:8], 'little')
+                    if not reference:
+                        self.assertEqual(image.pointer(), leader, (large_first, icf))
+                    # LLD can retain the losing copy for a local reference;
+                    # either policy must resolve it to live instruction bytes.
+                    at = image.pointer() - image.address('.text')
+                    self.assertGreaterEqual(at, 0)
+                    self.assertEqual(image.sections['.text'][1][at:at+1], b'\xc3')
+
     def test_shadowed_absolute_values_do_not_conflict(self):
         strong = self.object('strong', [('.data', bytes(8), DATA, [])], [('value', 0, 1, 2)])
         absolute = [self.object(f'abs{i}', symbols=[('value', value, -1, 2)])
@@ -256,6 +351,21 @@ class CoffSymbols(unittest.TestCase):
             image = self.link([self.entry, data], reference=reference)
             self.assertIn('.debugme', image.sections)
             self.assertEqual(image.sections['.debugme'][1], b'payload')
+
+    def test_machine_neutral_object_without_symbol_table(self):
+        neutral = self.object('neutral', [('.data', b'neutral', DATA, [])], machine=0)
+        data = bytearray(neutral.read_bytes())
+        # A COFF object without symbols can omit the symbol/string tables.
+        table = u32(data, 8)
+        struct.pack_into('<II', data, 8, 0, 0)
+        neutral.write_bytes(data[:table])
+        arm = self.object('arm', [('.data', b'arm', DATA, [])], machine=0xaa64)
+        for reference in [False, True]:
+            for inputs in [[self.entry, neutral], [neutral, self.entry]]:
+                for flags in [[], ['/machine:x64']]:
+                    image = self.link(inputs, flags, reference=reference)
+                    self.assertEqual(image.sections['.data'][1], b'neutral')
+                self.link([*inputs, arm], reference=reference, success=False)
 
     def test_unsigned_address_addends(self):
         for machine, kind, name, code in [(0x8664, 2, 'entry', b'\xc3'),

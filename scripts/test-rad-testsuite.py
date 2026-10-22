@@ -1,0 +1,119 @@
+#!/usr/bin/env -S uv run --managed-python --python 3.13 --script
+"""Check RAD suite routing, verdicts, isolation and timeout handling."""
+
+import json
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
+
+from script_support import load_script
+import upstream_testsuite
+
+rad = load_script("difftest-rad-testsuite.py", "rad_suite_test")
+
+
+def output(status="PASS", name="case", linker="/tools/radlink", code=0):
+    return (f"[1/1] linker / {name} .......... \nInvoke: {{\n"
+            f"  CMDL: {linker} input.obj /out:a.exe\n  WDIR: /case with spaces\n"
+            f"  Exit: {code}\n}}\n\x1b[32m{status}\x1b[0m 1ms\n")
+
+
+class RadSuiteChecks(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory(prefix="RAD suite checks ")
+        self.addCleanup(temporary.cleanup)
+        self.work = Path(temporary.name)
+
+    def test_original_terminal_status_and_case_are_required(self):
+        self.assertEqual(rad.verdict(output(), 0, "case", 1), "PASS")
+        for text in ("PASS\n", "Passed 1\n", "", output(name="other")):
+            self.assertEqual(rad.verdict(text, 0, "case", 1), "MISSING")
+        self.assertEqual(rad.verdict(output() + output(), 0, "case", 2), "MISSING")
+
+    def test_timeout_crash_failure_skip_and_unit_checks_cannot_be_passes(self):
+        for text, code, links, status in (
+                (output(), 124, 1, "TIMEOUT"),
+                (output(), -11, 1, "CRASH"),
+                ("A fatal signal was received: Illegal instruction (4).", 1, 0, "CRASH"),
+                ("--- Fatal Exception ---\nA\n", 1, 0, "CRASH"),
+                (output(), 3, 1, "FAIL"),
+                (output("FAIL"), 0, 1, "FAIL"),
+                (output("CRASH"), 0, 1, "CRASH"),
+                (output("SKIP"), 0, 0, "SKIP"),
+                (output(), 0, 0, "UNTESTED")):
+            with self.subTest(status=status):
+                self.assertEqual(rad.verdict(text, code, "case", links), status)
+
+    def test_trace_keeps_negative_links_and_ignores_compilers_and_similar_names(self):
+        linker = Path("/tools with spaces/radlink.exe")
+        text = (output(linker=str(linker), code=75)
+                + output(linker=str(linker) + "-other") + output(linker="clang"))
+        trace = rad.invocations(text, linker)
+        self.assertEqual(len(trace), 1)
+        self.assertEqual(trace[0]["returncode"], 75)
+        self.assertEqual(trace[0]["cwd"], "/case with spaces")
+        self.assertEqual(rad.verdict(output(code=75), 0, "case", 1), "PASS")
+
+    def test_source_selection_includes_disabled_tests_and_rejects_typos(self):
+        source = self.work / "src/linker/tests/linker_tests.c"
+        source.parent.mkdir(parents=True)
+        source.write_text("TEST(comdat_any)\nSKIP(comdat_other)\n#if 0\nTEST(disabled)\n#endif\n")
+        self.assertEqual(rad.cases(self.work, ["linker/comdat_*"]), ["comdat_any", "comdat_other"])
+        self.assertIn("disabled", rad.cases(self.work, []))
+        with self.assertRaisesRegex(SystemExit, "no upstream RAD"):
+            rad.cases(self.work, ["typo"])
+
+    def test_runs_selected_linker_in_fresh_artifacts_and_retains_failed_links(self):
+        # A tiny process runner exercises the actual subprocess/log path on
+        # every host, without needing a Windows SDK or the upstream build.
+        tree = self.work / "tree"
+        (tree / "build").mkdir(parents=True)
+        runner = tree / "build/torture"
+        runner.write_text(
+            "import pathlib, sys\n"
+            "linker = next(a[8:] for a in sys.argv if a.startswith('-linker:'))\n"
+            "out = pathlib.Path(next(a[5:] for a in sys.argv if a.startswith('-out:')))\n"
+            "assert not out.parent.joinpath('stale').exists()\n"
+            "out.mkdir()\n"
+            "print('[1/1] linker / case .......... ')\n"
+            "print('Invoke: {\\n  CMDL: ' + linker + ' input.obj\\n  WDIR: ' + str(out) + '\\n  Exit: 7\\n}')\n"
+            "print('\\x1b[32mPASS\\x1b[0m 1ms')\n")
+        linker = self.work / "candidate linker.exe"
+        (self.work / "bald/case").mkdir(parents=True)
+        (self.work / "bald/case/stale").touch()
+
+        def invoke(command, *args, **kwargs):
+            self.assertIn(f"-linker:{linker}", command)
+            self.assertIn("-cl:compiler with spaces", command)
+            return upstream_testsuite.run([sys.executable, *command], *args, **kwargs)
+
+        with patch.object(rad, "EXE", ""), patch.object(rad, "run", side_effect=invoke):
+            found = rad.check(tree, self.work, "bald", linker, ["case", "inactive"],
+                              {"case"}, 5, {"cl": "compiler with spaces"})
+        self.assertEqual(found["linker/case"]["status"], "PASS")
+        self.assertEqual(found["linker/inactive"]["status"], "SKIP")
+        trace = json.loads((self.work / "bald/case/links.json").read_text())
+        self.assertEqual(trace[0]["returncode"], 7)
+        self.assertIn(str(linker), trace[0]["command"])
+
+    def test_windows_timeout_terminates_the_process_tree_and_is_not_success(self):
+        child = Mock(pid=42)
+        child.wait.side_effect = [subprocess.TimeoutExpired(["torture"], 1), 0]
+        child.poll.return_value = None
+        with patch.object(upstream_testsuite, "os", SimpleNamespace(name="nt")), \
+                patch.object(upstream_testsuite.subprocess, "Popen", return_value=child) as launch, \
+                patch.object(upstream_testsuite.subprocess, "run") as kill:
+            code = upstream_testsuite.run(["torture"], self.work, self.work / "timeout.log", timeout=1)
+        self.assertEqual(code, 124)
+        self.assertFalse(launch.call_args.kwargs["start_new_session"])
+        self.assertEqual(kill.call_args.args[0], ["taskkill", "/PID", "42", "/T", "/F"])
+        child.kill.assert_called_once()
+        self.assertIn("HARNESS TIMEOUT", (self.work / "timeout.log").read_text())
+
+
+if __name__ == "__main__":
+    unittest.main()

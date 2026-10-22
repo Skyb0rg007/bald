@@ -52,6 +52,11 @@ impl Owner {
             let Some(alias) = bald_pe_weak::Alias::at(object, owner as usize, i).ok()? else {
                 continue;
             };
+            // This frontier elects by order and optional-zero strength. It
+            // cannot certify anti-dependency precedence; use full selection.
+            if alias.search == bald_coff_types::IMAGE_WEAK_EXTERN_ANTI_DEPENDENCY {
+                return None;
+            }
             let target = object.symbols.get(alias.target.index())?;
             let source = if target.section_number == IMAGE_SYM_ABSOLUTE {
                 Source::Absolute(target.value)

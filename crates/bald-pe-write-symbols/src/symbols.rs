@@ -375,6 +375,11 @@ pub fn duplicate_weak_definitions(
             let Some(id) = object.weak_fallback_index(SymbolId::from_usize_unchecked(index)) else {
                 continue;
             };
+            if object.weak_search(SymbolId::from_usize_unchecked(index))
+                == Some(bald_coff_types::IMAGE_WEAK_EXTERN_ANTI_DEPENDENCY)
+            {
+                continue;
+            }
             let Some(fallback) = object.symbols.get(id.index()) else {
                 continue;
             };

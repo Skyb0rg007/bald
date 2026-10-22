@@ -35,6 +35,7 @@ apt-get update
 apt-get install -y --no-install-recommends \
   build-essential gcc-multilib g++-multilib libclang-rt-18-dev \
   dejagnu bison flex texinfo curl gnupg ca-certificates xz-utils \
+  pkg-config libfreetype-dev libx11-dev libxext-dev libgl-dev libegl-dev \
   qemu-user-static g++-aarch64-linux-gnu g++-riscv64-linux-gnu \
   g++-powerpc64le-linux-gnu g++-14-loongarch64-linux-gnu
 

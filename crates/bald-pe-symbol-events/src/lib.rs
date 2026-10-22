@@ -11,6 +11,7 @@ pub enum Definition<'a> {
     /// but still a duplicate of any other definition.
     Collected(&'a [u8]),
     Absolute(&'a [u8], u64, usize),
+    Section(&'a [u8]),
     Error(anyhow::Error),
 }
 
@@ -23,6 +24,11 @@ fn fresh<'a>(
     let mut events = Vec::new();
     for (symbol_index, symbol) in object.symbols.iter().enumerate() {
         if symbol.section_number <= 0 {
+            if symbol.section_number == 0
+                && symbol.storage_class == bald_coff_types::IMAGE_SYM_CLASS_SECTION
+            {
+                events.push(Definition::Section(object.symbol_name(symbol)));
+            }
             if symbol.section_number == IMAGE_SYM_ABSOLUTE
                 && symbol.storage_class == IMAGE_SYM_CLASS_EXTERNAL
             {
@@ -50,6 +56,11 @@ fn fresh<'a>(
             }
             continue;
         }
+        // An output section with no storage is omitted from the image. Its
+        // symbols have no address; unused empty contributions remain legal.
+        if prepared.outsecs[placement.out.index()].size == 0 {
+            continue;
+        }
         let rva = prepared.outsecs[placement.out.index()].rva + placement.off + symbol.value as u64;
         local[symbol_index] = rva;
         if symbol.storage_class == IMAGE_SYM_CLASS_EXTERNAL {
@@ -64,7 +75,7 @@ fn fresh<'a>(
 }
 fn key(index: usize, o: &CoffObject<'_>, p: &Prepared<'_>) -> [u8; 16] {
     let mut k = Key::default();
-    k.bytes(b"pe-symbol-events-v2");
+    k.bytes(b"pe-symbol-events-v3");
     k.word(index as u64);
     k.bytes(o.name.as_bytes());
     k.word(o.symbols.len() as u64);
@@ -112,6 +123,7 @@ fn decode<'a>(
             }
             1 => Definition::Collected(name),
             2 => Definition::Absolute(name, value, si),
+            3 => Definition::Section(name),
             _ => return None,
         });
     }
@@ -146,6 +158,7 @@ pub fn events<'a>(
                 Definition::Input(_, d, si) => Some((0, *si, d.out.index(), d.rva)),
                 Definition::Collected(name) => Some((1, *names.get(name)?, 0, 0)),
                 Definition::Absolute(_, value, si) => Some((2, *si, 0, *value)),
+                Definition::Section(name) => Some((3, *names.get(name)?, 0, 0)),
                 Definition::Error(_) => None,
             })
             .collect();

@@ -1,5 +1,6 @@
 //! AMD64, ARM64 and i386 PE relocation application.
 
+mod discarded;
 pub mod imports;
 
 use anyhow::{Context, Result, bail};
@@ -28,6 +29,7 @@ use rustc_hash::FxHashMap;
 use std::fmt;
 
 pub struct RelocTargetContext<'a, 'data> {
+    pub objects: &'a [CoffObject<'data>],
     pub absolutes: &'a FxHashMap<&'data [u8], u64>,
     pub definitions: &'a bald_pe_names::names::NameMap<'data, Def>,
     pub alternate_names: &'a FxHashMap<&'data [u8], &'data [u8]>,
@@ -86,6 +88,9 @@ pub fn resolve_target(
         && sym.storage_class != bald_coff_types::IMAGE_SYM_CLASS_EXTERNAL
         && sym.storage_class != bald_coff_types::IMAGE_SYM_CLASS_WEAK_EXTERNAL
     {
+        if let Some(target) = discarded::resolve(o, sym, context)? {
+            return Ok(target);
+        }
         bail!(
             "{}: relocation against local symbol `{}` in a discarded section",
             o.name,

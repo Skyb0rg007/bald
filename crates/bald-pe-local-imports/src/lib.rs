@@ -219,6 +219,7 @@ impl<'a> LocalImports<'a> {
             return Ok(Vec::new());
         };
         let context = RelocTargetContext {
+            objects: &[],
             absolutes: &symbols.absolutes,
             definitions: &symbols.definitions,
             alternate_names: &prepared.alternate_by_source,

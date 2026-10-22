@@ -33,6 +33,7 @@ pub fn write_exports(
         return Ok(input_edata(prepared));
     };
     let context = RelocTargetContext {
+        objects: &[],
         absolutes: &symbols.absolutes,
         definitions: &symbols.definitions,
         alternate_names: &prepared.alternate_by_source,
@@ -284,6 +285,7 @@ pub fn pdb(
             object.symbols.get(reloc.symbol.index())?,
             reloc.symbol,
             &RelocTargetContext {
+                objects,
                 absolutes: &symbols.absolutes,
                 definitions: &symbols.definitions,
                 alternate_names: &prepared.alternate_by_source,
@@ -770,6 +772,7 @@ pub fn write_delay_imports(
     let helper = bald_pe_write_reloc::resolve_name(
         helper_name,
         &bald_pe_write_reloc::RelocTargetContext {
+            objects: &[],
             absolutes: &symbols.absolutes,
             definitions: &symbols.definitions,
             alternate_names: &prepared.alternate_by_source,

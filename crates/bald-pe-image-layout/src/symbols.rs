@@ -1,3 +1,4 @@
+use crate::section_symbols;
 use anyhow::{Result, bail, ensure};
 use bald_coff::CoffObject;
 use bald_pe_names::names::NameMap;
@@ -117,6 +118,11 @@ pub fn resolve<'a>(
         for (event_index, event) in events.into_iter().enumerate() {
             match event {
                 Definition::Error(error) => return Err(error),
+                Definition::Section(name) => {
+                    if let Some(definition) = section_symbols::resolve(name, objects, prepared) {
+                        definitions.insert_if_absent(name, definition);
+                    }
+                }
                 Definition::Absolute(name, value, symbol_index) => {
                     // Input section definitions already encountered override
                     // absolutes, so their shadowed values cannot conflict.

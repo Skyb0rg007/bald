@@ -403,6 +403,7 @@ pub fn record(
         c.publics = indices[oi].clone();
     }
     let targets = RelocTargetContext {
+        objects: &[],
         absolutes: &symbols.absolutes,
         definitions: &symbols.definitions,
         alternate_names: &p.alternate_by_source,
