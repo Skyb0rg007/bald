@@ -11,6 +11,9 @@
 //! This module does the redirection on the compiled object: each relocation
 //! against a defined wrapped symbol is pointed at a new undefined
 //! `__wrap_` symbol, and the definition itself keeps its name.
+//!
+//! It also restores the strong binding of references the IR made strongly
+//! (`strengthen_references`).
 
 const SHT_SYMTAB: u32 = 2;
 const SHT_RELA: u32 = 4;
@@ -70,11 +73,19 @@ fn header_fields(layout: Layout) -> [usize; 4] {
     }
 }
 
-/// Rewrite `data` so that its relocations against a defined symbol named in
-/// `wrap` refer to `__wrap_<name>` instead. Returns `None` when there is
-/// nothing to redirect or the object is not one this understands.
-pub fn redirect_wrapped_references(data: &[u8], wrap: &[String]) -> Option<Vec<u8>> {
-    if wrap.is_empty() || data.get(..4)? != b"\x7fELF" {
+/// An object's section headers, as read by `read_sections`.
+struct Table {
+    layout: Layout,
+    section_offset: usize,
+    entry_size: usize,
+    count: usize,
+    sections: Vec<Section>,
+}
+
+/// Read the section headers of the ELF object `data`. `None` for anything
+/// else, and for MIPS64, which packs relocation info differently.
+fn read_sections(data: &[u8]) -> Option<Table> {
+    if data.get(..4)? != b"\x7fELF" {
         return None;
     }
     let layout = Layout {
@@ -112,6 +123,65 @@ pub fn redirect_wrapped_references(data: &[u8], wrap: &[String]) -> Option<Vec<u
             info: layout.get(data, header + info_field, 4)? as usize,
         });
     }
+    Some(Table {
+        layout,
+        section_offset,
+        entry_size,
+        count,
+        sections,
+    })
+}
+
+/// Rewrite `data` so that its weak undefined symbols that `strong` names are
+/// strong: the IR referenced them strongly, and GNU ld and lld keep that
+/// binding when code generation merges it with a weak declaration. Returns
+/// `None` when there is nothing to change or the object is not one this
+/// understands.
+pub fn strengthen_references(data: &[u8], strong: impl Fn(&[u8]) -> bool) -> Option<Vec<u8>> {
+    const STB_WEAK: u8 = 2;
+    let Table {
+        layout, sections, ..
+    } = read_sections(data)?;
+    let symtab = sections.iter().find(|s| s.kind == SHT_SYMTAB)?;
+    let strtab = sections.get(symtab.link)?;
+    let strings = data.get(strtab.offset..strtab.offset.checked_add(strtab.size)?)?;
+    let (symbol_size, info_at, shndx_at) = if layout.wide {
+        (24, 4, 6)
+    } else {
+        (16, 12, 14)
+    };
+    let mut out: Option<Vec<u8>> = None;
+    for index in symtab.info..symtab.size / symbol_size {
+        let symbol = symtab.offset.checked_add(index * symbol_size)?;
+        let info = *data.get(symbol + info_at)?;
+        if info >> 4 != STB_WEAK || layout.get(data, symbol + shndx_at, 2)? != 0 {
+            continue;
+        }
+        let name = strings.get(layout.get(data, symbol, 4)? as usize..)?;
+        if strong(&name[..name.iter().position(|&byte| byte == 0)?]) {
+            out.get_or_insert_with(|| data.to_vec())[symbol + info_at] = 0x10 | (info & 15);
+        }
+    }
+    out
+}
+
+/// Rewrite `data` so that its relocations against a defined symbol named in
+/// `wrap` refer to `__wrap_<name>` instead. Returns `None` when there is
+/// nothing to redirect or the object is not one this understands.
+pub fn redirect_wrapped_references(data: &[u8], wrap: &[String]) -> Option<Vec<u8>> {
+    if wrap.is_empty() {
+        return None;
+    }
+    let Table {
+        layout,
+        section_offset,
+        entry_size,
+        count,
+        sections,
+    } = read_sections(data)?;
+    let word = layout.word();
+    let shoff_at = if layout.wide { 0x28 } else { 0x20 };
+    let [offset_field, size_field, ..] = header_fields(layout);
     let symtab_index = sections.iter().position(|s| s.kind == SHT_SYMTAB)?;
     let symtab = &sections[symtab_index];
     let strtab = sections.get(symtab.link)?;
@@ -221,7 +291,7 @@ pub fn redirect_wrapped_references(data: &[u8], wrap: &[String]) -> Option<Vec<u
 
 #[cfg(test)]
 mod tests {
-    use super::{Layout, redirect_wrapped_references};
+    use super::{Layout, redirect_wrapped_references, strengthen_references};
 
     const LE64: Layout = Layout {
         big: false,
@@ -292,5 +362,17 @@ mod tests {
         assert_eq!(LE64.get(&data, symbols + 48 + 6, 2).unwrap(), 0);
         // The definition keeps its name.
         assert_eq!(LE64.get(&data, symbols + 24, 4).unwrap(), 1);
+    }
+
+    #[test]
+    fn strengthens_named_weak_undefined_symbols() {
+        let mut original = object();
+        let (symbols, _) = section(&original, 2);
+        original[symbols + 24 + 4] = 0x22; // STB_WEAK, STT_FUNC
+        LE64.put(&mut original, symbols + 24 + 6, 2, 0);
+        assert!(strengthen_references(&original, |name| name == b"g").is_none());
+        let data = strengthen_references(&original, |name| name == b"f").unwrap();
+        assert_eq!(data[symbols + 24 + 4], 0x12);
+        assert_eq!(data.len(), original.len());
     }
 }

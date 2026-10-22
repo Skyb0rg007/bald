@@ -7,6 +7,7 @@ use bald_performance_policy::extraction::PRODUCTION as EXTRACTION;
 use bald_resolve_extract_chosen::Chosen;
 use bald_resolve_extract_demand::{DemandScan, as_needed_libraries_demanded};
 use bald_resolve_extract_drain::DrainState;
+use bald_resolve_extract_queue::QueueEntry;
 use bald_resolve_extract_members::{MemberResolver, ResolvedMembers, resolve_lazy_members};
 use bald_resolve_extract_seeds::shadows::{DsoShadows, dso_shadows};
 use bald_resolve_extract_seeds::{FileSeed, collect_eager_seeds};
@@ -136,6 +137,21 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
         why.is_some(),
         scan.as_ref(),
     );
+    // The IR's own strong references extract what they did before the
+    // plugin ran, even those code generation dropped or made weak.
+    if lto.count != 0 {
+        let seed = &mut file_seeds[lto.start];
+        for name in lto.undefined {
+            let name = rename(name.as_bytes()).unwrap_or(name.as_bytes());
+            if let Some(target) = lazy.entry_by_name(name_hash_keys, name) {
+                seed.queue
+                    .push(QueueEntry::reference_from(&lazy, target, lto.start));
+                if why.is_some() {
+                    seed.names.push(storage.retain(name.to_vec()).as_slice());
+                }
+            }
+        }
+    }
     if let Some(scan) = &mut scan {
         let hits = file_seeds
             .iter_mut()

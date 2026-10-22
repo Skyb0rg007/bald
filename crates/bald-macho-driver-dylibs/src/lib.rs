@@ -12,6 +12,8 @@ use rustc_hash::FxHashSet;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 
+mod directives;
+
 pub struct DylibRequest<'a, 'link> {
     pub input_context: &'a InputContext<'link>,
     pub record_paths: bool,
@@ -20,8 +22,13 @@ pub struct DylibRequest<'a, 'link> {
     pub objects: &'a [MachoObject<'link>],
     pub target_cputype: i32,
     pub platform: u32,
+    /// The minimum OS version, packed: what `$ld$` directives match.
+    pub min_os: u32,
     pub export_patterns: &'a [String],
     pub syslibroot: &'a Option<PathBuf>,
+    /// The output, when it is an executable: what `@executable_path` in a
+    /// re-exported library's install name names.
+    pub executable: Option<&'a Path>,
     /// Link the public libraries a dylib re-exports directly, as ld64 does
     /// unless `-no_implicit_dylibs`; see `is_public_location`.
     pub implicit_dylibs: bool,
@@ -83,6 +90,48 @@ pub fn tbd_for_install_name(
     candidates.into_iter().find(|candidate| exists(candidate))
 }
 
+/// Where ld64 looks for a re-exported library that is not under the SDK:
+/// at its install name itself, or with an `@executable_path`,
+/// `@loader_path` or `@rpath` prefix expanded, the last two relative to the
+/// library re-exporting it (`from`, whose bytes give its `LC_RPATH`s).
+pub fn find_reexport_fallback(
+    syslibroot: &Option<PathBuf>,
+    install: &str,
+    (from, from_data, cputype): (&Path, &[u8], i32),
+    executable: Option<&Path>,
+    mut exists: impl FnMut(&Path) -> bool,
+) -> Option<PathBuf> {
+    if !install.starts_with('@') {
+        return (syslibroot.is_some())
+            .then(|| tbd_for_install_name(&None, install, exists))
+            .flatten();
+    }
+    let parent = |path: &Path| path.parent().map(Path::to_path_buf).unwrap_or_default();
+    // `@loader_path` or `@executable_path`, alone or followed by a path.
+    let expand = |path: &str| {
+        let (base, rest) = if let Some(rest) = path.strip_prefix("@loader_path") {
+            (parent(from), rest)
+        } else {
+            (parent(executable?), path.strip_prefix("@executable_path")?)
+        };
+        match rest.strip_prefix('/') {
+            Some(rest) => Some(base.join(rest)),
+            None => rest.is_empty().then_some(base),
+        }
+    };
+    let candidates: Vec<PathBuf> = match install.strip_prefix("@rpath/") {
+        Some(rest) => (bald_macho_dylib::rpaths(from_data, cputype).iter())
+            .filter_map(|rpath| match rpath.starts_with('@') {
+                true => expand(rpath),
+                false => Some(PathBuf::from(rpath)),
+            })
+            .map(|dir| dir.join(rest))
+            .collect(),
+        None => expand(install).into_iter().collect(),
+    };
+    candidates.into_iter().find(|candidate| exists(candidate))
+}
+
 pub struct ParsedDylibs {
     /// The inputs' dylibs, then the public libraries they re-export, by
     /// install name.
@@ -102,8 +151,10 @@ pub fn parse(request: DylibRequest<'_, '_>) -> Result<ParsedDylibs> {
         objects,
         target_cputype,
         platform,
+        min_os,
         export_patterns,
         syslibroot,
+        executable,
         implicit_dylibs,
         roots,
     } = request;
@@ -176,6 +227,8 @@ pub fn parse(request: DylibRequest<'_, '_>) -> Result<ParsedDylibs> {
                 .map_err(bald_error::Error::into_anyhow)
             };
             let mut dylib = parse_bytes(path, data)?;
+            let directive_target = directives::Target { platform, min_os };
+            let moved = directives::apply(&mut dylib, directive_target);
             // Later documents describe separate libraries. They are neither
             // the umbrella's own exports nor dependencies unless re-exported.
             if let Some(first) = dylib.inlined.first() {
@@ -191,7 +244,8 @@ pub fn parse(request: DylibRequest<'_, '_>) -> Result<ParsedDylibs> {
             // (and so loses its own load command if nothing is used from
             // it); a private one's exports are the dylib's, with its
             // ordinal, regardless of where it was found.
-            let mut implicit: Vec<(MachoDylib, bool)> = Vec::new();
+            let mut implicit: Vec<(MachoDylib, bool)> =
+                moved.into_iter().map(|library| (library, true)).collect();
             for inlined in std::mem::take(&mut dylib.inlined).into_iter().rev() {
                 if !inlined.reexported {
                     dylib.exports.drain(inlined.exports);
@@ -205,13 +259,18 @@ pub fn parse(request: DylibRequest<'_, '_>) -> Result<ParsedDylibs> {
                     .weak_exports
                     .retain(|name| !strong_own.contains(name.as_slice()));
             }
-            // Each re-exported install name, and the index in `implicit` of
-            // the library re-exporting it (None: the input itself).
-            let mut queue: Vec<(String, Option<usize>)> = (dylib.reexported.drain(..))
-                .map(|name| (name, None))
+            // Each re-exported install name, the index in `implicit` of
+            // the library re-exporting it (None: the input itself), and the
+            // index in `froms` of the file re-exporting it.
+            let mut queue: Vec<(String, Option<usize>, usize)> = (dylib.reexported.drain(..))
+                .map(|name| (name, None, 0))
                 .collect();
+            let mut froms: Vec<(PathBuf, &[u8])> = Vec::new();
+            if !queue.is_empty() {
+                froms.push((path.clone(), data));
+            }
             let mut seen: FxHashSet<String> = Default::default();
-            while let Some((install_name, owner)) = queue.pop() {
+            while let Some((install_name, owner, from)) = queue.pop() {
                 if !seen.insert(install_name.clone()) {
                     continue;
                 }
@@ -221,18 +280,31 @@ pub fn parse(request: DylibRequest<'_, '_>) -> Result<ParsedDylibs> {
                     .find(|(name, _)| name == &install_name)
                     .map(|(_, path)| path.clone());
                 let explicit = replacement.is_some();
-                let Some(stub) = replacement.or_else(|| {
-                    tbd_for_install_name(syslibroot, &install_name, |path| {
-                        bald_input_probe::exists(input_context.cache_recorder(), path)
+                let exists =
+                    |path: &Path| bald_input_probe::exists(input_context.cache_recorder(), path);
+                let Some(stub) = replacement
+                    .or_else(|| tbd_for_install_name(syslibroot, &install_name, exists))
+                    .or_else(|| {
+                        let (from_path, from_data) = &froms[from];
+                        let from = (from_path.as_path(), *from_data, target_cputype);
+                        find_reexport_fallback(syslibroot, &install_name, from, executable, exists)
                     })
-                }) else {
+                else {
                     continue;
                 };
                 let nested = mmap_input(input_context, &stub).and_then(|data| {
-                    Ok((parse_bytes(&stub, data)?, bald_macho_dylib::is_tbd(data)))
+                    Ok((
+                        parse_bytes(&stub, data)?,
+                        bald_macho_dylib::is_tbd(data),
+                        data,
+                    ))
                 });
-                let (mut nested, is_tbd) = match nested {
-                    Ok(nested) => nested,
+                let (mut nested, is_tbd, nested_data) = match nested {
+                    Ok(mut nested) => {
+                        let moved = directives::apply(&mut nested.0, directive_target);
+                        implicit.extend(moved.into_iter().map(|library| (library, true)));
+                        nested
+                    }
                     Err(error) if explicit => {
                         return Err(error).with_context(|| {
                             format!("-dylib_file {install_name}:{}", stub.display())
@@ -240,10 +312,14 @@ pub fn parse(request: DylibRequest<'_, '_>) -> Result<ParsedDylibs> {
                     }
                     Err(_) => continue,
                 };
+                let reexported = std::mem::take(&mut nested.reexported);
+                if !reexported.is_empty() {
+                    froms.push((stub.clone(), nested_data));
+                }
+                let nested_from = froms.len().saturating_sub(1);
                 if record_paths {
                     dependency_paths.push(stub);
                 }
-                let reexported = std::mem::take(&mut nested.reexported);
                 let owner = if public(&install_name) && nested.install_name == install_name {
                     nested.own_exports = nested.exports.len();
                     implicit.push((nested, is_tbd));
@@ -261,7 +337,11 @@ pub fn parse(request: DylibRequest<'_, '_>) -> Result<ParsedDylibs> {
                     into.weak_exports.append(&mut nested.weak_exports);
                     owner
                 };
-                queue.extend(reexported.into_iter().map(|name| (name, owner)));
+                queue.extend(
+                    reexported
+                        .into_iter()
+                        .map(|name| (name, owner, nested_from)),
+                );
             }
             Ok((dylib, implicit, dependency_paths))
         });

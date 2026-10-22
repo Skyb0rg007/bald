@@ -1370,7 +1370,9 @@ drivers pass their own plugin anyway.
   preempts a strong IR one. Two strong definitions (IR/IR or IR/native) are
   a `duplicate symbol` error unless `--allow-multiple-definition` is given.
   On a weak/weak tie the first in command-line order wins, counting an IR
-  file at its own position, as in GNU ld and lld.
+  file at its own position, as in GNU ld and lld; between two extracted
+  archive members, the one extracted first. As ld.lld, a `--defsym` or
+  script assignment replaces an IR definition of its name.
 - The plugin's objects take the place of the first claimed IR file, as in GNU
   ld (lld appends them), so `.init_array` and other section contents follow
   GNU ld's order. References that code generation adds (library calls such
@@ -1378,10 +1380,14 @@ drivers pass their own plugin anyway.
   them: they bind to a shared library defining the name, one linked
   `--as-needed` included (as in lld, which then needs it), rather than
   extracting an earlier archive's member; the IR's own references extract
-  what they did before the plugin ran.
+  what they did before the plugin ran, even those code generation removed
+  or made weak, and one made weak stays strong.
 - An IR definition a shared library on the line references (strongly or
   weakly) stays exported, as in GNU ld and lld: the plugin is told it
   prevails non-IR-only, and the definition goes to `.dynsym`.
+  An `--exclude-libs` archive's IR definitions are never exported, so the
+  plugin is told they prevail IR-only unless a native input references
+  them, as GNU ld tells it; their `.symver` aliases go with them.
 - IR archive members are extracted like native ones, before the plugin runs:
   a member loads only if it defines a symbol still undefined (from `-u`,
   `--undefined-glob`, the entry, `--defsym` and script reads, or a loaded
@@ -1392,6 +1398,10 @@ drivers pass their own plugin anyway.
   not known to load never preempts IR. Bitcode without a readable symbol
   table (from before LLVM 5, or in an unknown layout) is offered to the
   plugin whole.
+- Libraries the plugin adds (GCC's `-pass-through=-lgcc_s`, `-lc`) are
+  linked `--as-needed`, as GNU ld's copies of those already on the line
+  are, and statically after a `-Bstatic` that is still in effect at the
+  last input (as `gcc -static` passes on some targets).
 - Plugin messages are printf-formatted. `LDPL_ERROR` fails the link, and
   `LDPL_FATAL` ends it immediately, as in GNU ld.
 - `--wrap` with LLVMgold matches lld: the plugin gets the names through

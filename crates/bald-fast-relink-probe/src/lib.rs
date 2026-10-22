@@ -3,7 +3,7 @@
 use bald_args_common::{Input, InputKind};
 use bald_fast_relink_cache::{fast_relink, foreign_relink};
 use bald_fast_relink_plan::{FastVerdict, ForeignVerdict};
-use bald_input_cache_state::CacheRead;
+use bald_input_cache_state::{CacheRead, CacheRecorder};
 use bald_layout_bin_names::is_crt_list_file;
 use bald_script_sections::{Command, FileSort, InputSpec, SecCommand, Sections};
 use std::borrow::Cow;
@@ -56,6 +56,15 @@ pub fn elf_input_names_matter(
         || exclude_libs.iter().any(|name| name != "ALL")
         || !remap_inputs.is_empty()
         || inputs.iter().any(|input| input.binary)
+}
+
+/// Store no rename identity when an implicit linker script — one read as an
+/// input file, so after the argument hashes were chosen — names files in its
+/// SECTIONS (see [`elf_input_names_matter`]).
+pub fn veto_rename_for_script(cache: CacheRecorder<'_>, script: Option<&Sections>) {
+    if script.is_some() && elf_input_names_matter(script, &[], &[], &[]) {
+        bald_input_cache_state::veto_rename(cache);
+    }
 }
 
 /// Whether every direct input a cache hit renamed is one whose name cannot

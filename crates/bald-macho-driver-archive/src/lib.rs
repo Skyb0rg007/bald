@@ -23,8 +23,13 @@ pub fn extract_archive_members<'link>(
         why_load,
         demangle,
         link_roots,
+        None,
     )
 }
+
+/// Whether a member may not be loaded for a name: a dylib before its
+/// archive on the command line exports it.
+pub type Shadowed<'a> = dyn Fn(usize, &[u8]) -> bool + Sync + 'a;
 
 pub fn extract_archive_members_cached<'link>(
     cache: bald_input_cache_state::CacheRead<'_>,
@@ -33,6 +38,7 @@ pub fn extract_archive_members_cached<'link>(
     why_load: bool,
     demangle: bool,
     link_roots: &[&[u8]],
+    shadowed: Option<&Shadowed<'_>>,
 ) -> Result<Vec<ArchiveMember<'link>>> {
     if members.is_empty() {
         return Ok(members);
@@ -99,6 +105,15 @@ pub fn extract_archive_members_cached<'link>(
                     .flat_map(|(_, undefined)| undefined.iter().copied()),
             )
             .collect();
+        // A name whose first definer comes after a dylib exporting it is
+        // the dylib's: no member is loaded for it.
+        if let Some(shadowed) = shadowed {
+            for (id, definer) in definers.iter_mut().enumerate() {
+                if shadowed(*definer, names[id].bytes) {
+                    *definer = usize::MAX;
+                }
+            }
+        }
         let session = bald_relink_reuse::Session::open_derived(cache, "macho-archives");
         let mut key = bald_relink_reuse::Key::default();
         key.bytes(b"macho-archive-closure-v1");
@@ -139,7 +154,12 @@ pub fn extract_archive_members_cached<'link>(
                     .iter()
                     .flat_map(|(defined, _)| defined.iter().copied()),
                 roots,
-                |id| definers.get(id).copied(),
+                |id| {
+                    definers
+                        .get(id)
+                        .copied()
+                        .filter(|&member| member != usize::MAX)
+                },
                 |member, &id| {
                     causes.push((member, id));
                     member_ids[member].take().ok_or_else(|| {
@@ -268,13 +288,14 @@ pub fn load_archive<'link>(
     ))
 }
 
-/// -ObjC extracts class and category definitions. Selector strings, image
+/// -ObjC extracts class and category definitions, and Swift code (any
+/// `__TEXT,__swift*` section), as ld64 and lld do. Selector strings, image
 /// info and CFStrings alone do not define either and must remain lazy.
 fn has_objc_definitions(object: &macho_input::MachoObject<'_>) -> bool {
     object.sections.iter().any(|section| {
         matches!(
             section.sectname.as_str(),
             "__objc_classlist" | "__objc_catlist"
-        )
+        ) || (section.segname == "__TEXT" && section.sectname.starts_with("__swift"))
     })
 }

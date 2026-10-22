@@ -15,7 +15,7 @@ use bald_macho_load_types::{
 };
 use bald_macho_types as macho;
 use rayon::prelude::*;
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxHashMap, FxHashSet};
 use std::path::{Path, PathBuf};
 
 pub fn load<'link>(
@@ -44,6 +44,7 @@ pub fn load<'link>(
             }
         }
     }
+    let preceding = dylibs_preceding_members(&loaded);
     let mut state = partition_loaded_inputs(loaded);
     let explicit_dylibs = state.dylibs.len();
     let mut foreign_objects = Vec::new();
@@ -78,6 +79,19 @@ pub fn load<'link>(
             .map(|name| name.as_bytes()),
     );
     run_lto(input_context, &mut state, &request, &roots, phase)?;
+    // LTO selection takes members out; its links are left unshadowed.
+    let preceding = preceding.filter(|p| p.len() == state.archive_members.len());
+    let first_exporters = match &preceding {
+        Some(preceding) => {
+            dylib_first_exporters(input_context, &state, &request, (preceding, target_cputype))?
+        }
+        None => FxHashMap::default(),
+    };
+    // A member is not loaded for a name a dylib before its archive exports.
+    let shadowed = |member: usize, name: &[u8]| {
+        let before = preceding.as_ref().and_then(|p| p.get(member)).copied();
+        (first_exporters.get(name)).is_some_and(|&dylib| before.is_some_and(|n| dylib < n))
+    };
     extract_archive_members_cached(
         input_context.cache_read(),
         &mut state.objects,
@@ -85,6 +99,7 @@ pub fn load<'link>(
         request.why_load,
         request.options.demangle,
         &roots,
+        preceding.is_some().then_some(&shadowed),
     )?;
     phase("extract");
     drop_foreign_objects(
@@ -125,6 +140,78 @@ pub fn load<'link>(
         missing_autolinks,
         foreign_objects,
     })
+}
+
+/// For each archive member, how many dylibs precede its archive on the
+/// command line; None when no dylib precedes any archive, the usual case.
+/// ld64 searches libraries in command-line order, so a dylib before an
+/// archive keeps the archive's members from defining what the dylib does.
+fn dylibs_preceding_members(loaded: &[LoadedInput<'_>]) -> Option<Vec<usize>> {
+    let members = |input: &LoadedInput<'_>| match input {
+        LoadedInput::Archive(members) => members.len(),
+        LoadedInput::ObjcArchive(_, members) | LoadedInput::ArchiveBitcode { members, .. } => {
+            members.len()
+        }
+        _ => 0,
+    };
+    let first_dylib = (loaded.iter()).position(|input| matches!(input, LoadedInput::Dylib(..)))?;
+    if !loaded[first_dylib..]
+        .iter()
+        .any(|input| members(input) != 0)
+    {
+        return None;
+    }
+    let mut dylibs = 0;
+    let mut preceding = Vec::new();
+    for input in loaded {
+        dylibs += usize::from(matches!(input, LoadedInput::Dylib(..)));
+        preceding.extend(std::iter::repeat_n(dylibs, members(input)));
+    }
+    Some(preceding)
+}
+
+/// The first of the dylibs preceding some archive that exports each name a
+/// member after one defines, by its command-line position.
+fn dylib_first_exporters<'link>(
+    input_context: &InputContext<'link>,
+    state: &LoadedState<'link>,
+    request: &LoadRequest<'_, '_>,
+    (preceding, target_cputype): (&[usize], i32),
+) -> Result<FxHashMap<Vec<u8>, usize>> {
+    let inputs = &state.dylibs[..preceding.iter().copied().max().unwrap_or(0)];
+    let symbols: Vec<_> = (state.archive_members.iter().zip(preceding))
+        .filter(|&(_, &dylibs)| dylibs != 0)
+        .map(|(member, _)| member.symbols())
+        .collect();
+    let roots: Vec<&[u8]> = (symbols.iter())
+        .flat_map(|symbols| symbols.defined.iter().map(|name| name.bytes))
+        .collect();
+    let options = request.options;
+    let parsed = bald_macho_driver_dylibs::parse(bald_macho_driver_dylibs::DylibRequest {
+        input_context,
+        record_paths: false,
+        overrides: &options.dylib_files,
+        inputs,
+        objects: &state.objects,
+        target_cputype,
+        platform: options.platform_version.0,
+        min_os: options.platform_version.1,
+        export_patterns: &[],
+        syslibroot: &options.syslibroot,
+        executable: None,
+        implicit_dylibs: !options.no_implicit_dylibs && !options.flat_namespace,
+        roots: &roots,
+    })?;
+    let mut first = FxHashMap::default();
+    for (index, dylib) in parsed.dylibs.iter().enumerate() {
+        let position = (index.checked_sub(inputs.len()))
+            .map_or(index, |implicit| parsed.implicit_parents[implicit]);
+        for name in &dylib.exports {
+            let entry = first.entry(name.clone()).or_insert(position);
+            *entry = (*entry).min(position);
+        }
+    }
+    Ok(first)
 }
 
 /// Leave out objects built for another architecture than an explicit

@@ -125,7 +125,11 @@ pub fn prepare_link_expanded<'link>(
                 },
                 libraries: lto::LibraryOptions {
                     directories: &args.common.lib_dirs,
-                    link_static: args.elf.linking.static_mode,
+                    // GNU ld adds the plugin's libraries under the flags in
+                    // effect at the end of the line: a positional -Bstatic
+                    // (as GCC's -static passes) holds for them too.
+                    link_static: args.elf.linking.static_mode
+                        || (args.common.inputs.last()).is_some_and(|input| input.link_static),
                 },
             },
         )?
@@ -166,6 +170,7 @@ pub fn prepare_link_expanded<'link>(
                 start: lto_objects.start,
                 count: lto_objects.count,
                 references: &lto_objects.references,
+                undefined: &lto_objects.undefined,
             },
         },
         reports: ExtractionReports {

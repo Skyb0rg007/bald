@@ -189,3 +189,178 @@ fn relocatable_patch_relinks_refresh_the_build_id() {
         );
     }
 }
+
+fn tool(dir: &Path, program: &str, args: &[&str]) -> Option<String> {
+    let output = Command::new(program)
+        .current_dir(dir)
+        .args(args)
+        .output()
+        .ok()?;
+    assert!(
+        output.status.success(),
+        "{program} {args:?}: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    Some(String::from_utf8_lossy(&output.stdout).into_owned())
+}
+
+/// Runs the exported `f` of `file`, which imports nothing.
+fn run(dir: &Path, file: &str) -> Option<String> {
+    let script = "const m=new WebAssembly.Module(require('fs').readFileSync(process.argv[1]));\
+                  console.log(new WebAssembly.Instance(m,{}).exports.f())";
+    tool(dir, "node", &["-e", script, file]).map(|out| out.trim().to_owned())
+}
+
+/// The DW_AT_location of each named variable, in DWARF order.
+fn locations(dir: &Path, file: &str) -> Option<Vec<(String, String)>> {
+    let dump = tool(dir, "llvm-dwarfdump", &["--debug-info", file])?;
+    let mut name = None;
+    let mut found = Vec::new();
+    for line in dump.lines().map(str::trim) {
+        if let Some(rest) = line.strip_prefix("DW_AT_name\t(\"") {
+            name = rest.strip_suffix("\")").map(str::to_owned);
+        } else if let Some(rest) = line.strip_prefix("DW_AT_location\t(")
+            && let Some(name) = name.take()
+        {
+            found.push((name, rest.trim_end_matches(')').to_owned()));
+        }
+    }
+    Some(found)
+}
+
+/// As in wasm-ld 23, `__start_SEC`/`__stop_SEC` keep no segment alive: they
+/// bound the live `SEC` segments, and are undefined when none is live.
+#[test]
+fn section_bounds_keep_no_segment_alive() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    compile(
+        dir,
+        "kept",
+        "__attribute__((section(\"mysec\"), used)) int a = 10;\n",
+        &[],
+    );
+    compile(
+        dir,
+        "dead",
+        "__attribute__((section(\"mysec\"))) int a = 10;\n",
+        &[],
+    );
+    compile(
+        dir,
+        "sum",
+        "__attribute__((section(\"mysec\"))) int b = 30;\n\
+         extern int __start_mysec[], __stop_mysec[];\n\
+         int f(void) { int s = 0; for (int *p = __start_mysec; p < __stop_mysec; p++) s += *p; return s; }\n",
+        &[],
+    );
+    compile(
+        dir,
+        "weak",
+        "__attribute__((weak)) extern int __start_mysec[];\n\
+         int f(void) { return __start_mysec ? 1 : 2; }\n",
+        &[],
+    );
+    let base = ["--no-entry", "--export=f", "-o", "out.wasm"];
+    for (inputs, extra, expected) in [
+        (["kept.o", "sum.o"], None, "10"),
+        (["kept.o", "sum.o"], Some("--no-gc-sections"), "40"),
+        (["dead.o", "weak.o"], None, "2"),
+    ] {
+        let args: Vec<&str> = (inputs.iter().copied()).chain(extra).chain(base).collect();
+        linked(dir, &args);
+        if let Some(result) = run(dir, "out.wasm") {
+            assert_eq!(result, expected, "{args:?}");
+        }
+    }
+    let output = bald(dir, &[&["dead.o", "sum.o"][..], &base].concat());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(!output.status.success());
+    assert!(
+        stderr.contains("sum.o: undefined symbol: __start_mysec")
+            && stderr.contains("sum.o: undefined symbol: __stop_mysec"),
+        "{stderr}"
+    );
+}
+
+/// As in wasm-ld, debug info locates a symbol nothing references by its
+/// address or function index when its segment or function is emitted.
+#[test]
+fn debug_info_locates_emitted_unreferenced_symbols() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    compile(
+        dir,
+        "nd",
+        "__attribute__((section(\"grp\"))) int used_data = 1;\n\
+         __attribute__((section(\"grp\"))) int unref_data = 42;\n\
+         int unused_data = 7;\n\
+         int f(void) { return used_data; }\n",
+        &["-g"],
+    );
+    for (extra, emitted) in [
+        (None, &["used_data", "unref_data"][..]),
+        (
+            Some("--no-gc-sections"),
+            &["used_data", "unref_data", "unused_data"],
+        ),
+    ] {
+        let args: Vec<&str> = ["nd.o", "--no-entry", "--export=f", "-o", "out.wasm"]
+            .into_iter()
+            .chain(extra)
+            .collect();
+        linked(dir, &args);
+        let Some(found) = locations(dir, "out.wasm") else {
+            return;
+        };
+        let address = |name: &str| {
+            let (_, location) = found.iter().find(|(n, _)| n == name).unwrap();
+            let hex = location.strip_prefix("DW_OP_addr 0x").unwrap();
+            u64::from_str_radix(hex, 16).unwrap()
+        };
+        for name in emitted {
+            assert!(address(name) < 0x2_0000, "{extra:?} {name}: {found:?}");
+        }
+        assert_eq!(address("unref_data"), address("used_data") + 4, "{found:?}");
+        if extra.is_none() {
+            assert_eq!(address("unused_data"), 0xffff_ffff, "{found:?}");
+        }
+    }
+}
+
+/// As in wasm-ld, debug info locates TLS variables relative to __tls_base
+/// without shared memory too, but not in PIC output without it.
+#[test]
+fn debug_info_locates_tls_relative_to_the_block() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let source = "int g = 7;\n_Thread_local int tv = 42;\n_Thread_local int tz;\n\
+                  int f(void) { return g + tv + tz++; }\n";
+    let flags = ["-g", "-matomics", "-mbulk-memory"];
+    compile(dir, "tls", source, &flags);
+    compile(dir, "tlspic", source, &[&flags[..], &["-fPIC"]].concat());
+    for (input, extra, relative) in [
+        ("tls.o", &[][..], true),
+        (
+            "tls.o",
+            &["--shared-memory", "--import-memory", "--max-memory=131072"],
+            true,
+        ),
+        ("tlspic.o", &["--pie"], false),
+    ] {
+        let args: Vec<&str> = [input, "--no-entry", "--export=f", "-o", "out.wasm"]
+            .into_iter()
+            .chain(extra.iter().copied())
+            .collect();
+        linked(dir, &args);
+        let Some(found) = locations(dir, "out.wasm") else {
+            return;
+        };
+        let (_, tv) = found.iter().find(|(n, _)| n == "tv").unwrap();
+        assert_eq!(
+            tv.contains("DW_OP_addr 0x0,"),
+            relative,
+            "{args:?}: {found:?}"
+        );
+    }
+}

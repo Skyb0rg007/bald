@@ -605,20 +605,22 @@ pub fn validate_fail_if_mismatch(objects: &[CoffObject<'_>]) -> Result<()> {
     for object in objects {
         for argument in object.directive_values(b"failifmismatch") {
             let (key, value) = key_value(object, "/FAILIFMISMATCH", argument)?;
+            // Command-line options arrive as the "<command line>" object.
+            let name = Some(&*object.name)
+                .filter(|n| *n != "<command line>")
+                .unwrap_or("cmd-line");
             if let Some((previous, source)) = required.get(key) {
                 if previous != value {
                     bail!(
-                        "/FAILIFMISMATCH mismatch for `{}`: {} requires `{}`, but {} requires `{}`",
+                        "/failifmismatch: mismatch detected for '{}':\n>>> {source} has value {}\n>>> {name} has value {}",
                         String::from_utf8_lossy(key),
-                        source,
                         String::from_utf8_lossy(previous),
-                        object.name,
                         String::from_utf8_lossy(value)
                     );
                 }
                 continue;
             }
-            required.insert(key.to_vec(), (value.to_vec(), object.name.clone()));
+            required.insert(key.to_vec(), (value.to_vec(), name.to_owned()));
         }
     }
     Ok(())
