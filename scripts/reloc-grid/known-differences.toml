@@ -91,24 +91,24 @@ ref = "repros/RG6-riscv-add-sub-import.sh"
 
 [[rule]]
 id = "I386-2"
-class = "bug"
+class = "reference-bug"
 arch = "i386"
 type = "PC16"
 ref_sig = "ref"
 bald_sig = ["ok", "val"]
-reason = "i386: R_386_PC16 is written with no range check in both personalities (wrapped); GNU ld (-0x10000..0xffff) and LLD refuse values outside 16 bits. Y6-5 made it wrap; x86-64 got its bound back as Y28-1, i386 did not"
+reason = "Fixed in bald (Y30-2). What remains: GNU ld refuses R_386_PC16 to a library variable that bald copies and reaches with the right value, and LLD's output fails to load (exit 127)"
 ref = "repros/I386-2-pc16-unbounded.sh; bald-output-apply-i386/src/lib.rs:109-112"
 
 [[rule]]
 id = "I386-3"
-class = "bug"
+class = "reference-bug"
 kind = ["run", "shape"]
 arch = "i386"
 type = ["32", "mov_abs"]
 sym = "if_*"
 out = ["pie", "shared"]
 addend = ["small", "extreme"]
-reason = "i386 sibling of Y29-1 (fixed on x86-64 only): a PIC image's word naming its own IFUNC with a non-zero addend becomes R_386_IRELATIVE(resolver + A), so the loader calls into the resolver's middle; LLD writes RELATIVE to the .iplt stub + A (GNU ld 2.44's output crashes too)"
+reason = "Fixed in bald (Y30-3: RELATIVE to the .iplt stub + A, as LLD). What remains: GNU ld 2.44's own output for a PIC word naming its IFUNC with an addend crashes or is wrong, plus GNU's extra JUMP_SLOT for a library's global IFUNC"
 ref = "repros/I386-3-ifunc-word-addend.sh; bald-output-dyn-relocs/src/lib.rs:610-621"
 
 [[rule]]
