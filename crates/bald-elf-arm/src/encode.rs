@@ -64,6 +64,7 @@ pub(crate) fn read(field: Field, word: u32) -> i64 {
         Field::ThumbImm8 => i64::from(lo & 0xff),
         Field::Half => sign_extend(lo, 16),
         Field::Byte => sign_extend(word & 0xff, 8),
+        Field::Pc(pc) => pc.read(word),
     }
 }
 
@@ -99,6 +100,7 @@ pub fn write(field: Field, word: u32, val: u32) -> u32 {
         Field::ThumbImm8 => (word & 0xffff_ff00) | (val & 0xff),
         Field::Half => val & 0xffff,
         Field::Byte => val & 0xff,
+        Field::Pc(pc) => pc.write(word, val),
     }
 }
 

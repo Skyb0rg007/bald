@@ -107,6 +107,8 @@ pub fn build_dyn_info(request: DynInfoRequest<'_>) -> Result<DynamicMetadata> {
         options.soname.unwrap_or(options.output_basename),
         exports,
         &explicit_ver,
+        // A shared library refused undeclared versions already.
+        !options.lld && !options.shared,
     )?;
     let mut symbols = dynsym::build(
         dynstr,

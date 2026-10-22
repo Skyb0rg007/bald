@@ -785,8 +785,11 @@ pub struct ArmOptions {
 
 impl ArmOptions {
     /// The relocation type `rtype` reads as: TARGET1 and TARGET2 become the
-    /// one the options and emulation name; every other type is itself.
+    /// one the options and emulation name, and the old-style PC24 branch a
+    /// JUMP24, as lld reads it; every other type is itself.
     pub fn effective(&self, rtype: u32) -> u32 {
+        const R_ARM_PC24: u32 = 1;
+        const R_ARM_JUMP24: u32 = 29;
         const R_ARM_ABS32: u32 = 2;
         const R_ARM_REL32: u32 = 3;
         const R_ARM_TARGET1: u32 = 38;
@@ -804,6 +807,7 @@ impl ArmOptions {
                 ArmTarget2::Abs => R_ARM_ABS32,
                 ArmTarget2::GotRel => R_ARM_GOT_PREL,
             },
+            R_ARM_PC24 => R_ARM_JUMP24,
             other => other,
         }
     }

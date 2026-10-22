@@ -37,7 +37,7 @@ pub fn key(
     policy: &[u8],
 ) -> [u8; 16] {
     let mut key = Key::default();
-    key.bytes(b"wasm-gc-closure-v3");
+    key.bytes(b"wasm-gc-closure-v4");
     key.bytes(policy);
     key.bytes(&serde_json::to_vec(active).unwrap());
     key.bytes(&serde_json::to_vec(&seeds.code.iter().collect::<Vec<_>>()).unwrap());

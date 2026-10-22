@@ -85,3 +85,51 @@ pub fn anon_fd() -> Result<OwnedFd> {
     }
     Ok(fd)
 }
+
+/// Raise the soft open-file limit to the hard one, once per process.
+///
+/// LLVMgold rereads each claimed input through its descriptor during code
+/// generation, so every one stays open until the plugin finishes: a link of
+/// a thousand bitcode files would exceed the usual soft limit of 1024. GNU ld
+/// and lld raise the limit the same way. A failure leaves it as it was.
+pub fn raise_fd_limit() {
+    static RAISED: std::sync::Once = std::sync::Once::new();
+    RAISED.call_once(|| {
+        let mut limit = libc::rlimit {
+            rlim_cur: 0,
+            rlim_max: 0,
+        };
+        // SAFETY: `limit` is a valid, writable rlimit record for both calls.
+        unsafe {
+            if libc::getrlimit(libc::RLIMIT_NOFILE, &mut limit) == 0
+                && limit.rlim_cur < limit.rlim_max
+            {
+                limit.rlim_cur = limit.rlim_max;
+                libc::setrlimit(libc::RLIMIT_NOFILE, &limit);
+            }
+        }
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn raises_the_soft_descriptor_limit_to_the_hard_one() {
+        let mut limit = libc::rlimit {
+            rlim_cur: 0,
+            rlim_max: 0,
+        };
+        // SAFETY: `limit` is a valid, writable rlimit record for each call.
+        unsafe {
+            assert_eq!(libc::getrlimit(libc::RLIMIT_NOFILE, &mut limit), 0);
+            limit.rlim_cur = limit.rlim_max.min(256);
+            assert_eq!(libc::setrlimit(libc::RLIMIT_NOFILE, &limit), 0);
+            super::raise_fd_limit();
+            assert_eq!(libc::getrlimit(libc::RLIMIT_NOFILE, &mut limit), 0);
+        }
+        // macOS refuses a soft limit above OPEN_MAX; elsewhere it is raised.
+        if cfg!(target_os = "linux") {
+            assert_eq!(limit.rlim_cur, limit.rlim_max);
+        }
+    }
+}

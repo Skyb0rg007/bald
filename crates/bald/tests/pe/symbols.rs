@@ -689,7 +689,7 @@ int pulled_mode(void){ return 2; }
     assert!(!bald.status.success());
     let bald_error = stderr(&bald);
     assert!(
-        bald_error.contains("/FAILIFMISMATCH mismatch")
+        bald_error.contains("mismatch detected for 'RuntimeLibrary'")
             && bald_error.contains("static debug")
             && bald_error.contains("dynamic release"),
         "{bald_error}"
@@ -728,6 +728,42 @@ int mainCRTStartup(void){ return 0; }
         stderr(&bald)
     );
     assert!(!lld.status.success());
+}
+
+/// A command-line `/FAILIFMISMATCH:key=value` takes part as lld-link's
+/// "cmd-line" source, before every object's.
+#[test]
+fn fail_if_mismatch_from_the_command_line() {
+    if !tools() {
+        eprintln!("skipping: tools unavailable");
+        return;
+    }
+    let t = P::new();
+    let root = t.cc(
+        "cmd_mismatch_root.c",
+        r#"
+#pragma detect_mismatch("RuntimeLibrary", "static debug")
+int mainCRTStartup(void){ return 0; }
+"#,
+    );
+    let link = |option: &str| {
+        bald_as_lld_link(t.dir.path())
+            .args(["/entry:mainCRTStartup", "/subsystem:console", option])
+            .arg(format!("/out:{}", t.path("cmd_mismatch.exe").display()))
+            .arg(&root)
+            .output()
+            .unwrap()
+    };
+    assert_ok(&link("/failifmismatch:RuntimeLibrary=static debug"));
+    let output = link("/FAILIFMISMATCH:RuntimeLibrary=dynamic");
+    assert!(!output.status.success());
+    let error = stderr(&output);
+    assert!(
+        error.contains("mismatch detected for 'RuntimeLibrary':")
+            && error.contains(">>> cmd-line has value dynamic")
+            && error.contains("has value static debug"),
+        "{error}"
+    );
 }
 
 /// `/DEFAULTLIB:` is processed only from live objects, can chain through an

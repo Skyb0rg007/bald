@@ -36,14 +36,15 @@ pub fn open<'link>(
     argv: &[&str],
 ) -> Option<CacheSession<'link>> {
     let mode = caching(opts)?;
-    let hash = args_hash(argv);
+    let hash = args_hash(argv, opts.aux_hash);
     // No rename proof: the rename key is the strict one.
     bald_input_cache_state::open_for_output(storage, &mode, &opts.output, hash, hash, hash, false)
 }
 
-/// FNV-1a over the arguments and the linker executable's identity, so an
-/// upgraded linker never reuses an older one's output.
-fn args_hash(argv: &[&str]) -> u64 {
+/// FNV-1a over the arguments, the contents of the files they named as the
+/// parser read them, and the linker executable's identity, so an upgraded
+/// linker never reuses an older one's output.
+fn args_hash(argv: &[&str], aux_hash: u64) -> u64 {
     let mut hash = 0xCBF2_9CE4_8422_2325u64;
     let mut mix = |bytes: &[u8]| {
         for &byte in bytes {
@@ -57,6 +58,7 @@ fn args_hash(argv: &[&str]) -> u64 {
         mix(arg.as_bytes());
         mix(&[0]);
     }
+    mix(&aux_hash.to_le_bytes());
     if let Some(metadata) = std::env::current_exe()
         .ok()
         .and_then(|exe| std::fs::metadata(exe).ok())

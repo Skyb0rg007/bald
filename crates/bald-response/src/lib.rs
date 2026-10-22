@@ -113,12 +113,13 @@ impl Arguments {
     fn load_inner() -> Result<Self> {
         let mut arguments = Self::default();
         #[cfg(target_os = "linux")]
-        let unexpanded = match std::fs::read("/proc/self/cmdline") {
+        let mut unexpanded = match std::fs::read("/proc/self/cmdline") {
             Ok(data) if !data.is_empty() => arguments.push_proc_cmdline(data)?,
             _ => arguments.push_environment_args()?,
         };
         #[cfg(not(target_os = "linux"))]
-        let unexpanded = arguments.push_environment_args()?;
+        let mut unexpanded = arguments.push_environment_args()?;
+        arguments.take_flavor(&mut unexpanded);
         // lld-link's flavour reads response files with Windows quoting, as
         // lld does: chosen by the program name (`lld-link`, `link.exe`), or
         // by an lld-link output option on the command line or, failing
@@ -153,6 +154,24 @@ impl Arguments {
         }
         arguments.expand_all(unexpanded, 0)?;
         Ok(arguments)
+    }
+
+    /// lld's `-flavor NAME` as the first two arguments (as rustc runs
+    /// `rust-lld -flavor gnu` and `lld-link -flavor link`): drop both and
+    /// take that personality's program name instead of argv[0], so every
+    /// later reader (response quoting, option parsing, replay) sees it.
+    fn take_flavor(&mut self, unexpanded: &mut Vec<Span>) {
+        let [flag, name, ..] = unexpanded[..] else {
+            return;
+        };
+        if self.text(flag) != "-flavor" {
+            return;
+        }
+        let Some(program) = flavor_program(self.text(name)) else {
+            return;
+        };
+        self.program = Some(Program::Environment(program.into()));
+        unexpanded.drain(..2);
     }
 
     /// Expanded arguments, excluding argv[0].
@@ -431,9 +450,27 @@ impl Arguments {
     #[cfg(test)]
     fn from_strings(arguments: &[&str]) -> Result<Self> {
         let mut result = Self::default();
-        let spans = result.push_joined(arguments);
+        let mut spans = result.push_joined(arguments);
+        result.take_flavor(&mut spans);
         result.expand_all(spans, 0)?;
         Ok(result)
+    }
+}
+
+/// The program name of lld's personality for `-flavor NAME`, as lld's
+/// getFlavor() reads NAME (in any case).
+pub fn flavor_program(name: &str) -> Option<&'static str> {
+    let is = |names: &[&str]| names.iter().any(|n| name.eq_ignore_ascii_case(n));
+    if is(&["gnu", "ld", "ld.lld"]) {
+        Some("ld.lld")
+    } else if is(&["link"]) {
+        Some("lld-link")
+    } else if is(&["darwin", "ld64", "ld64.lld"]) {
+        Some("ld64.lld")
+    } else if is(&["wasm", "ld-wasm"]) {
+        Some("wasm-ld")
+    } else {
+        None
     }
 }
 
@@ -510,6 +547,23 @@ mod tests {
         assert_eq!(empty.iter().count(), 0);
     }
     use super::*;
+
+    #[test]
+    fn leading_flavor_selects_the_lld_personality() {
+        let link = Arguments::from_strings(&["-flavor", "link", "/nologo", "a.obj"]).unwrap();
+        assert_eq!(link.program(), Some(std::ffi::OsStr::new("lld-link")));
+        assert_eq!(link.iter().collect::<Vec<_>>(), ["/nologo", "a.obj"]);
+        let gnu = Arguments::from_strings(&["-flavor", "GNU", "e.o"]).unwrap();
+        assert_eq!(gnu.program(), Some(std::ffi::OsStr::new("ld.lld")));
+        assert_eq!(gnu.iter().collect::<Vec<_>>(), ["e.o"]);
+        // Only in first place, as lld reads it.
+        let later = Arguments::from_strings(&["e.o", "-flavor", "gnu"]).unwrap();
+        assert_eq!(later.program(), None);
+        assert_eq!(later.iter().count(), 3);
+        assert_eq!(flavor_program("ld64"), Some("ld64.lld"));
+        assert_eq!(flavor_program("wasm"), Some("wasm-ld"));
+        assert_eq!(flavor_program("bogus"), None);
+    }
 
     fn response_file(contents: &str) -> std::path::PathBuf {
         let nonce = std::time::SystemTime::UNIX_EPOCH

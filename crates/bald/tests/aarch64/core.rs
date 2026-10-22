@@ -731,3 +731,27 @@ fn literal_loads_reach_their_target_within_a_megabyte() {
         );
     }
 }
+
+/// An initial-exec pair naming `v+8` relaxes to MOVZ/MOVK of v's TP offset
+/// plus 8 in an executable, as GNU ld and lld do.
+#[test]
+fn initial_exec_pairs_with_an_addend_relax() {
+    if !tools() {
+        eprintln!("skipping: tools unavailable");
+        return;
+    }
+    let t = A::new();
+    let object = t.cc(
+        "ie.s",
+        " .text\n .globl _start\n_start: mrs x1, tpidr_el0\n\
+         adrp x0, :gottprel:v+8\n ldr x0, [x0, :gottprel_lo12:v+8]\n\
+         add x0, x0, x1\n ret\n\
+         .section .tbss,\"awT\",@nobits\n .space 0x20\nv: .space 16\n",
+    );
+    let image = t.path("ie");
+    bald_ok(&image, &["-e", "_start"], &[&object]);
+    let start = sym_addr(&image, "_start");
+    // TP offset: the 16-byte TCB, then 0x20 bytes before v, then 8.
+    assert_eq!(insn_at(&image, start + 4), 0xd2a0_0000);
+    assert_eq!(insn_at(&image, start + 8), 0xf280_0000 | (0x38 << 5));
+}

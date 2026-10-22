@@ -237,7 +237,7 @@ impl Pads {
 
 /// A pad's words: `bti c; b target; nop; nop`, the branch from `address + 4`.
 pub fn pad_code(address: u64, target: u64) -> [u32; 4] {
-    let delta = (target as i64 - (address as i64 + 4)) >> 2;
+    let delta = target.wrapping_sub(address).wrapping_sub(4) as i64 >> 2;
     let branch = bald_aarch64_encoding::patch_field(0x1400_0000, 0, 26, delta as u32);
     let nop = bald_aarch64_encoding::NOP;
     [bald_aarch64_encoding::BTI_C, branch, nop, nop]
@@ -292,5 +292,9 @@ mod tests {
         );
         // Backward: b #-0x104 from 0x1104.
         assert_eq!(pad_code(0x1100, 0x1000)[1], 0x17ff_ffbf);
+        // Across the top of the address space the distance wraps, as in a
+        // release build, instead of overflowing.
+        assert_eq!(pad_code(u64::MAX - 3, 0)[1], 0x1400_0000);
+        assert_eq!(pad_code(0, u64::MAX - 3)[1], 0x17ff_fffe);
     }
 }

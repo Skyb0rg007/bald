@@ -145,23 +145,34 @@ pub fn find_lib(
     None
 }
 
-/// Resolve `-framework <name>` to a file, or None.
+/// Resolve `-framework <name>` to a file, or None. `<name>,<suffix>`
+/// prefers the binary `<name><suffix>` inside `<name>.framework`, as ld64
+/// does, falling back to `<name>` in each directory.
 pub fn find_framework(
     input_context: &InputContext<'_>,
     name: &str,
     fw_dirs: &[PathBuf],
     search: &Search<'_>,
 ) -> Option<PathBuf> {
+    let (name, suffix) = name.split_once(',').unwrap_or((name, ""));
+    let suffixed = format!("{name}{suffix}");
+    let binaries: &[&str] = if suffix.is_empty() {
+        &[name]
+    } else {
+        &[&suffixed, name]
+    };
     for dir in search.dirs(fw_dirs, ["System/Library/Frameworks", "Library/Frameworks"]) {
         let base = dir.join(format!("{name}.framework"));
-        for cand in [
-            base.join(format!("{name}.tbd")),
-            base.join(name),
-            base.join("Versions/Current").join(format!("{name}.tbd")),
-            base.join("Versions/Current").join(name),
-        ] {
-            if search.probe(input_context, &cand) {
-                return Some(cand);
+        for binary in binaries {
+            for cand in [
+                base.join(format!("{binary}.tbd")),
+                base.join(binary),
+                base.join("Versions/Current").join(format!("{binary}.tbd")),
+                base.join("Versions/Current").join(binary),
+            ] {
+                if search.probe(input_context, &cand) {
+                    return Some(cand);
+                }
             }
         }
     }

@@ -184,6 +184,9 @@ fn unresolved<'a>(
                 }
                 if resolve_target(object, symbol, reloc.symbol, &context).is_err() {
                     let name = object.symbol_name(symbol);
+                    if placement.dropped && reaches_collected(name, prepared, &collected_names) {
+                        continue;
+                    }
                     if seen.insert(name) {
                         missing.push((name, object_index));
                     }
@@ -219,6 +222,7 @@ fn unresolved<'a>(
                     .filter(|name| {
                         !collected_names.contains(name)
                             && resolve_name(name, &context, || None).is_err()
+                            && !reaches_collected(name, prepared, &collected_names)
                     })
                     .collect()
             })
@@ -232,4 +236,35 @@ fn unresolved<'a>(
         }
     }
     missing
+}
+
+/// Whether `name`, which nothing live defines, still resolves in lld-link's
+/// symbol table: to a collected COMDAT's definition directly, through a
+/// weak external's default or `/ALTERNATENAME` chain, or as `__imp_X` with
+/// X so defined (lld-link's local import). Checked only for a reference that
+/// failed, so ordinary links never reach it.
+fn reaches_collected(
+    original: &[u8],
+    prepared: &Prepared<'_>,
+    collected_names: &FxHashSet<&[u8]>,
+) -> bool {
+    let defined = |name: &[u8]| {
+        collected_names.contains(name)
+            || name
+                .strip_prefix(b"__imp_")
+                .is_some_and(|base| collected_names.contains(base))
+    };
+    let mut name = original;
+    for _ in 0..=prepared.coff_weak_by_source.len() + prepared.alternate_by_source.len() {
+        if defined(name) {
+            return true;
+        }
+        match (prepared.coff_weak_by_source.get(name))
+            .or_else(|| prepared.alternate_by_source.get(name))
+        {
+            Some(&next) => name = next,
+            None => return false,
+        }
+    }
+    false
 }

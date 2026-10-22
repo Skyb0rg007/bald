@@ -147,3 +147,56 @@ fn ppc64_bounds_follow_the_actual_integer_field_in_both_byte_orders() {
         }
     }
 }
+#[test]
+fn extreme_addends_wrap_instead_of_overflowing() {
+    if !ready() {
+        return;
+    }
+    let t = TestDir::new();
+    let max = i64::MAX as u64;
+    for target in ["aarch64-linux-gnu", "aarch64_be-linux-gnu"] {
+        let object = clang_object(
+            &t.path("input.s"),
+            ".text\n.globl _start\n_start: ret\n.data\n.globl field\nfield: \
+             .quad _start + 0x7fffffffffffffff\n.quad foo + 1\n\
+             .quad _start + 0x7fffffffffffffff - .\n",
+            &["-target", target],
+        );
+        let image = t.path("image");
+        success(link(
+            &image,
+            &[&object],
+            &["--defsym=foo=0x7fffffffffffffff"],
+        ));
+        let (start, field) = (sym_addr(&image, "_start"), sym_addr(&image, "field"));
+        let bytes = read_at_va(&image, field, 24);
+        let words: Vec<u64> = bytes
+            .chunks(8)
+            .map(|word| {
+                let word = word.try_into().unwrap();
+                if target.starts_with("aarch64_be") {
+                    u64::from_be_bytes(word)
+                } else {
+                    u64::from_le_bytes(word)
+                }
+            })
+            .collect();
+        let prel = start.wrapping_add(max).wrapping_sub(field + 16);
+        assert_eq!(words, [start.wrapping_add(max), max + 1, prel], "{target}");
+    }
+    let object = clang_object(
+        &t.path("gotoff.s"),
+        ".text\n.globl _start\n_start: ret\n.data\n.globl field\nfield: \
+         .quad _start@GOTOFF + 0x7fffffffffffffff\n.quad _GLOBAL_OFFSET_TABLE_\n",
+        &["-target", "x86_64-linux-gnu"],
+    );
+    let image = t.path("gotoff");
+    success(link(&image, &[&object], &[]));
+    // The second word holds the GOT base, which `.symtab` may omit.
+    let bytes = read_at_va(&image, sym_addr(&image, "field"), 16);
+    let word = |at: usize| u64::from_le_bytes(bytes[at..at + 8].try_into().unwrap());
+    let value = sym_addr(&image, "_start")
+        .wrapping_add(max)
+        .wrapping_sub(word(8));
+    assert_eq!(word(0), value);
+}

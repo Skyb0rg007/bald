@@ -133,7 +133,7 @@ pub fn positions(
             .iter()
             .any(|c| matches!(c, Command::Output(o) if o.overwrite_orphan))
     {
-        return overwrite::positions(sc, outsecs, fed, command_sections);
+        return overwrite::positions(sc, outsecs, fed, command_sections, lld);
     }
     let commands = &sc.commands;
     let script_names = |name: &[u8]| {

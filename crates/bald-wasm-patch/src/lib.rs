@@ -19,7 +19,12 @@ pub struct Patcher<'ctx, 'a, R, S> {
     pub strings: &'ctx bald_wasm_strings::strings::Strings,
     pub address_limit: u64,
     pub tls_base: u64,
+    /// Whether debug info locates TLS variables relative to __tls_base: as
+    /// in wasm-ld, whenever the output has TLS data, except in PIC output
+    /// without shared memory.
+    pub tls_debug: bool,
     pub data_addrs: &'ctx bald_ragged_table::RaggedTable<Option<u64>>,
+    pub function_ids: &'ctx bald_ragged_table::RaggedTable<Option<u32>>,
     /// Output indices of the linker's synthetic (or, for PIC, imported)
     /// globals, by name.
     pub synthetic_global_indices: &'ctx hashbrown::HashMap<String, u64>,
@@ -171,6 +176,12 @@ impl<R: Fn((usize, usize)) -> (usize, usize), S: Fn(u64) -> bool> Patcher<'_, '_
                 values
                     .get(&target.expect("symbol relocation target"))
                     .copied()
+            };
+            // As in wasm-ld, a symbol is live in a custom section when its
+            // function or segment is emitted, though nothing references it.
+            let value = match (value, target) {
+                (None, Some(target)) if debug => self.emitted_value(target),
+                _ => value,
             };
             let mut value = match (value, tombstone) {
                 (Some(value), _) => value,
@@ -347,14 +358,14 @@ impl<R: Fn((usize, usize)) -> (usize, usize), S: Fn(u64) -> bool> Patcher<'_, '_
             }
             r.write_value(field, truncate(r.width(), value))?;
         }
-        if debug && opts.multithreaded() {
+        if debug && self.tls_debug {
             self.tls_relative_debug(oi, c, bytes)?;
         }
         Ok(())
     }
-    /// Debug info locates a TLS variable relative to __tls_base whenever
-    /// each thread has its own block (wasm-ld's getVA). Kept out of the
-    /// main loop: only shared-memory debug sections need it.
+    /// Debug info locates a TLS variable relative to __tls_base (wasm-ld's
+    /// getVA). Kept out of the main loop: only debug sections of outputs
+    /// with TLS data need it.
     #[cold]
     #[inline(never)]
     fn tls_relative_debug(&self, oi: usize, c: &Chunk<'_>, bytes: &mut [u8]) -> Result<()> {
@@ -367,7 +378,7 @@ impl<R: Fn((usize, usize)) -> (usize, usize), S: Fn(u64) -> bool> Patcher<'_, '_
             if symbol.kind != 1
                 || symbol.flags & 0x100 == 0
                 || symbol.undefined()
-                || self.values.get(&t).is_none()
+                || (self.values.get(&t).is_none() && self.emitted_value(t).is_none())
             {
                 continue;
             }
@@ -383,6 +394,30 @@ impl<R: Fn((usize, usize)) -> (usize, usize), S: Fn(u64) -> bool> Patcher<'_, '_
             )?;
         }
         Ok(())
+    }
+    /// The address or function index of a defined symbol without an output
+    /// value whose function or segment is emitted anyway.
+    #[cold]
+    #[inline(never)]
+    fn emitted_value(&self, (oi, si): (usize, usize)) -> Option<u64> {
+        let object = &self.objects[oi];
+        let symbol = &object.symbols[si];
+        if symbol.undefined() || symbol.common() || symbol.absolute() || object.discarded(symbol) {
+            return None;
+        }
+        let index = symbol.index as usize;
+        match symbol.kind {
+            0 => self.function_ids[oi][index.checked_sub(object.imports.len())?].map(u64::from),
+            1 => {
+                if object.data_strings[index]
+                    && let Some(address) = self.strings.address((oi, index), symbol.offset)
+                {
+                    return Some(address);
+                }
+                self.data_addrs[oi][index]?.checked_add(symbol.offset)
+            }
+            _ => None,
+        }
     }
     pub fn patch(
         &self,

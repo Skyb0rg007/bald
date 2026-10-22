@@ -285,7 +285,8 @@ pub fn build<'link>(inputs: EmitRelocInputs<'_, 'link>) -> Result<EmitRelocOutpu
                             0
                         } else {
                             value.wrapping_sub(tp_addr)
-                        };
+                        }
+                        .wrapping_add_signed(rela.r_addend);
                         if !bound
                             && u32::try_from(offset).is_ok()
                             && bald_aarch64_got_relax::tls_ie_pair(

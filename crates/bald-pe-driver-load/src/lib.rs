@@ -271,17 +271,17 @@ pub fn load<'link>(
     timer.phase("pe-inputs");
     if input_context.cache_recorder().is_enabled() {
         for path in pe_args
-            .natvis
+            .manifest_inputs
             .iter()
-            .chain(&pe_args.manifest_inputs)
             .chain(&pe_args.stub)
             .chain(&pe_args.section_layout)
             .chain(&resource_paths)
         {
             mmap_input(input_context, path)?;
         }
-        // A `/PDBSTREAM` file that cannot be read is skipped with a warning.
-        for (_, path) in &pe_args.pdb_streams {
+        // A `/PDBSTREAM` or `/NATVIS` file that cannot be read is skipped
+        // with a warning.
+        for path in (pe_args.pdb_streams.iter().map(|(_, path)| path)).chain(&pe_args.natvis) {
             let _ = mmap_input(input_context, path);
         }
     }

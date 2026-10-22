@@ -396,6 +396,16 @@ fn renamed_inputs_whose_names_reach_the_output_relink() {
     .unwrap();
     assert_rename_relinks(&mut t, &["-T", script.to_str().unwrap()], "a.o", "b.o");
 
+    // So does one read as an input file, which the options never see.
+    let mut t = fast_objects();
+    let script = t.path("i.ld");
+    std::fs::write(
+        &script,
+        "SECTIONS { .mine : { *a.o(.data*) } } INSERT AFTER .data;\n",
+    )
+    .unwrap();
+    assert_rename_relinks(&mut t, &[script.to_str().unwrap()], "a.o", "b.o");
+
     // `.ctors` folds into `.init_array` except in crtbegin/crtend, whose
     // list terminators keep their own section: renaming into or out of that
     // set reroutes it.
