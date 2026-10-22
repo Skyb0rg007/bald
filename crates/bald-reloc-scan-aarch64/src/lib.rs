@@ -32,8 +32,8 @@ use bald_layout_types::ImportKind;
 use bald_output_apply_aarch64_rare as rare;
 use bald_reloc_records::Relocations;
 use bald_reloc_scan::{
-    GF_BASE_REL, GF_DYNAMIC, GF_IFUNC, GF_INTERPOSABLE, GF_RELAXABLE, ScanInputs, ScanResult,
-    absolute_global, pic_error, symbol_name, target_is_absolute,
+    GF_BASE_REL, GF_DYNAMIC, GF_IFUNC, GF_INTERPOSABLE, GF_RELAXABLE, NarrowField, ScanInputs,
+    ScanResult, absolute_global, check_narrow_field, pic_error, symbol_name, target_is_absolute,
 };
 use bald_reloc_scan_loop::demands::Demands;
 use bald_reloc_scan_loop::{EhField, FileCx, RelocScan, Site, scan_eh_frame, scan_file};
@@ -101,12 +101,13 @@ struct Aarch64<'a> {
 impl RelocScan for Aarch64<'_> {
     type Class = u32;
     /// Whether the section is writable: there an ABS64 to an import stays
-    /// a symbolic dynamic relocation, as in lld and GNU ld.
+    /// a symbolic dynamic relocation, as in lld and GNU ld (and in any
+    /// section under `-z notext`, `bald_reloc_scan::notext_words`).
     type Section<'a> = bool;
 
     #[inline(always)]
     fn section(&self, cx: &FileCx<'_>, shndx: usize, _: &Relocations<'_>) -> Result<bool> {
-        Ok(cx.obj.sections[shndx].sh_flags & SHF_WRITE != 0)
+        Ok(cx.obj.sections[shndx].sh_flags & SHF_WRITE != 0 || cx.common.notext_words)
     }
 
     #[inline(always)]
@@ -206,6 +207,18 @@ impl RelocScan for Aarch64<'_> {
             | R_AARCH64_MOVW_UABS_G2_NC
             | R_AARCH64_MOVW_UABS_G3
             | R_AARCH64_MOVW_SABS_G0..=R_AARCH64_MOVW_SABS_G2 => {
+                if self.pic && s.gidx().is_some() && !s.moves() {
+                    let gnu = match rtype {
+                        R_AARCH64_ABS32 | R_AARCH64_ABS16 => NarrowField::RefuseWeak,
+                        R_AARCH64_MOVW_UABS_G0_NC
+                        | R_AARCH64_MOVW_UABS_G1_NC
+                        | R_AARCH64_MOVW_UABS_G2_NC
+                        | R_AARCH64_MOVW_UABS_G3 => NarrowField::RefuseAll,
+                        _ => NarrowField::Accept,
+                    };
+                    let site = (s.cx.obj, rtype, s.si());
+                    check_narrow_field(rtype_name, site, s.flags(), self.lld, gnu)?;
+                }
                 out.absolute_field(s, self.pic, rtype_name)?;
             }
             // Low page bits need no fixup for a local target, but cannot

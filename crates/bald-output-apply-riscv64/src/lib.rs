@@ -161,8 +161,7 @@ fn width(rtype: u32, deleted: bool, call_width: impl Fn() -> usize) -> usize {
     match rtype {
         R_RISCV_HI20 | R_RISCV_PCREL_HI20 | R_RISCV_TPREL_HI20 if deleted => 0,
         R_RISCV_ADD8 | R_RISCV_SUB8 | R_RISCV_SET6 | R_RISCV_SUB6 | R_RISCV_SET8 => 1,
-        // At least one byte; the decoder checks the rest.
-        R_RISCV_SET_ULEB128 | R_RISCV_SUB_ULEB128 => 1,
+        R_RISCV_SET_ULEB128 | R_RISCV_SUB_ULEB128 => 1, // the decoder checks the rest
         R_RISCV_RVC_BRANCH | R_RISCV_RVC_JUMP | R_RISCV_RVC_LUI => 2,
         R_RISCV_ADD16 | R_RISCV_SUB16 | R_RISCV_SET16 => 2,
         R_RISCV_CALL | R_RISCV_CALL_PLT => call_width(),
@@ -429,6 +428,7 @@ pub fn apply_section<'link, const BE: bool>(
         });
     }
 
+    let mut uleb_set = (usize::MAX, 0);
     for rela in relas {
         let rtype = rela.rtype();
         if matches!(rtype, R_RISCV_NONE | R_RISCV_RELAX | R_RISCV_TPREL_ADD) {
@@ -788,28 +788,32 @@ pub fn apply_section<'link, const BE: bool>(
             // field with S+A; a later SUB_ULEB128 against the region-start label
             // subtracts, leaving the difference. The field width is fixed at
             // assembly time — re-encode in place across exactly those bytes,
-            // never growing (the assembler pre-pads with 0x80 continuation
-            // bytes so any in-range value fits).
+            // never growing; a pair's difference (from the SET's whole value)
+            // they cannot hold, or a negative one, is refused, as by GNU ld.
             R_RISCV_SET_ULEB128 | R_RISCV_SUB_ULEB128 => {
                 let (cur, len) = read_uleb128(dst, off)?;
                 let v = sa(rela.sym(), rela.r_addend)? as u64;
                 let out = if rtype == R_RISCV_SET_ULEB128 {
+                    uleb_set = (off, v);
                     v
                 } else {
-                    cur.wrapping_sub(v)
+                    (if uleb_set.0 == off { uleb_set.1 } else { cur }).wrapping_sub(v)
                 };
-                // Rewritten in the bytes the assembler reserved, as binutils does.
-                bald_binary_write::write_uleb128_fixed(&mut dst[off..off + len], out);
+                if !bald_binary_write::write_uleb128_fixed(&mut dst[off..off + len], out)
+                    && rtype == R_RISCV_SUB_ULEB128
+                {
+                    return Err(err(&format!(
+                        "is out of range: {out:#x} exceeds {len} bytes"
+                    )));
+                }
             }
             // TLS local-exec: TP-relative offset split like an absolute
             // address — unless relaxation removed the `lui`/`add` pair that
             // preceded this access, in which case the access names `tp`
             // itself and the offset is the whole address.
             R_RISCV_TPREL_HI20 => {
-                // When the planner relaxed this sequence the `lui` is gone,
-                // and `off` now names whatever moved up into its place —
-                // writing a high part there would corrupt a live
-                // instruction.
+                // A relaxed sequence's `lui` is gone, and `off` names the live
+                // instruction that moved up into its place: leave it be.
                 if !layout.deletions.deleted_at(job.section, rela.r_offset) {
                     let v = hi20(sa(rela.sym(), rela.r_addend)?.wrapping_sub(tp))?;
                     let insn = set_hi20(read32(dst, off), v);

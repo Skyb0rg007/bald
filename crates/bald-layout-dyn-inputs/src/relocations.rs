@@ -100,7 +100,7 @@ pub fn count_abs64_dynamic_relocations<const SCRIPTED: bool>(
                     global_flags,
                     target,
                     arch,
-                    rela.rtype(),
+                    (rela.rtype(), rela.r_addend),
                 );
                 let dynamic = if pic && base_relative {
                     counts.relative += 1;
@@ -135,7 +135,7 @@ pub fn count_abs64_dynamic_relocations<const SCRIPTED: bool>(
                         (preemptible, global_flags),
                         site.section().index(),
                         target,
-                        pic || arch != bald_elf_types::Arch::X86_64,
+                        pic || bald_reloc_scan::nopie_weak_words(arch),
                     )
                     .is_some()
                 {

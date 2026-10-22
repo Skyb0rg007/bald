@@ -542,7 +542,7 @@ fn pie_file_relocations<C: Capture>(
             layout.global_flags,
             target,
             layout.arch,
-            relocation.rtype(),
+            (relocation.rtype(), relocation.r_addend),
         ) {
             let symbol_id = target.sym;
             let symbol = &object.symbols[symbol_id.index()];
@@ -773,7 +773,7 @@ fn non_pie_file_symbolic(
             words,
             section_index,
             target,
-            layout.arch != bald_elf_types::Arch::X86_64,
+            bald_reloc_scan::nopie_weak_words(layout.arch),
         ) else {
             continue;
         };
@@ -783,7 +783,7 @@ fn non_pie_file_symbolic(
             layout.global_flags,
             target,
             layout.arch,
-            relocation.rtype(),
+            (relocation.rtype(), relocation.r_addend),
         ) {
             continue;
         }

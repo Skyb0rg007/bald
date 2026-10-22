@@ -12,7 +12,10 @@ use bald_input_types::{DsoId, FileId, FileRef, GlobalId, InputSectionId, Section
 use bald_layout_dyn_common::split_symver;
 use bald_layout_placement::Placement;
 use bald_layout_types::GlobalSet;
-use bald_reloc_scan::{ScanCommonInputs, ScanContext, ScanInputs, ScanResult, X86ScanOptions};
+use bald_reloc_scan::{
+    GF_INTERPOSABLE, GF_NOTEXT_WORD, GF_UNDEFINED_WEAK, ScanCommonInputs, ScanContext, ScanInputs,
+    ScanResult, X86ScanOptions,
+};
 use bald_resolve_types::{Definition, Global, Resolution};
 
 use dispatch::scan_file;
@@ -77,6 +80,10 @@ pub struct ScanPrepareOptions<'a> {
     pub lld_exports: bool,
     /// The libraries GNU ld loads for the DT_NEEDED of those on the line.
     pub needed: &'a bald_layout_dyn_common::needed::NeededLibraries<'a>,
+    /// A PIC image whose `-z notext` keeps read-only words dynamic
+    /// (`bald_reloc_scan::notext_words`): a loader-bound weak reference's
+    /// too (`GF_NOTEXT_WORD`).
+    pub notext_weak_words: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -86,8 +93,9 @@ pub struct ScanOptions<'a> {
     pub pack_relative_relocs: bool,
     pub arm: bald_args_elf::ArmOptions,
     pub x86_no_reloc_overflow: bool,
-    /// `-z notext` in ld.lld's dialect (see `X86ScanOptions::lld_notext`).
-    pub x86_lld_notext: bool,
+    /// `-z notext` keeps read-only absolute words dynamic
+    /// (`bald_reloc_scan::notext_words`).
+    pub notext_words: bool,
     pub no_copy_reloc: bool,
     /// x86-64 and AArch64 GOT-load relaxation (off under `--no-relax`).
     pub x86_relax: bool,
@@ -232,6 +240,7 @@ pub fn scan_prepare(
         allow_shlib_undefined: _,
         lld_exports,
         needed,
+        notext_weak_words,
     } = opts;
     // A script's assignments define symbols as an object would, and ld
     // exports them alike: `g = 5;` in a shared library's script is in
@@ -561,12 +570,18 @@ pub fn scan_prepare(
     // A weak reference nothing defines is the loader's to bind when there
     // is a loader — unless `-z nodynamic-undefined-weak` settles it to zero.
     let loader_present = shared || !dsos.is_empty() || pie_loader;
-    let dynamic_weak_undefs = loader_present && dynamic_undefined_weak != Some(false);
+    let loader_weak = if !loader_present || dynamic_undefined_weak == Some(false) {
+        0
+    } else if notext_weak_words {
+        GF_INTERPOSABLE | GF_UNDEFINED_WEAK | GF_NOTEXT_WORD
+    } else {
+        GF_INTERPOSABLE | GF_UNDEFINED_WEAK
+    };
     let gflags = bald_reloc::build_global_flags(
         files,
         resolution,
         &preemptible,
-        dynamic_weak_undefs,
+        loader_weak,
         shared || lld_exports,
     );
     // A fully static link has no interposable symbol anywhere; the scan's
@@ -643,6 +658,7 @@ pub fn scan_pre(
                 has_interposable,
                 lld: opts.prepare.lld_exports,
                 no_copy_reloc: opts.no_copy_reloc,
+                notext_words: opts.notext_words,
             },
         },
         x86: X86ScanOptions {
@@ -650,7 +666,6 @@ pub fn scan_pre(
             has_absolute,
             pie: pic,
             no_reloc_overflow: opts.x86_no_reloc_overflow,
-            lld_notext: opts.x86_lld_notext,
             relax: opts.x86_relax,
             far_got: opts.x86_far_got,
             keep_slots: !opts.x86_relax || !pic || opts.x86_far_got.is_some(),

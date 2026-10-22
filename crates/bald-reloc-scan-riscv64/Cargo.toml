@@ -15,6 +15,7 @@ anyhow.workspace = true
 bald-elf-types = { path = "../bald-elf-types" }
 bald-error = { path = "../bald-error" }
 bald-input-types = { path = "../bald-input-types" }
+bald-resolve-types = { path = "../bald-resolve-types" }
 bald-layout-placement = { path = "../bald-layout-placement" }
 bald-layout-types = { path = "../bald-layout-types" }
 bald-reloc-scan = { path = "../bald-reloc-scan" }

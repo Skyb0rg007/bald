@@ -47,7 +47,7 @@ pub(super) fn filter_sites(
                 flags,
                 InputSymbolId::new(file, SymbolId::from_u32(relocation.sym())),
                 options.arch,
-                relocation.rtype(),
+                (relocation.rtype(), relocation.r_addend),
             );
         }
         if retain {

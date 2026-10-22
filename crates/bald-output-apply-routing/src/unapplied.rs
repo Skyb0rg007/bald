@@ -52,7 +52,7 @@ pub fn clear_dynamic_places(
             layout.global_flags,
             target,
             layout.arch,
-            rela.rtype(),
+            (rela.rtype(), rela.r_addend),
         ) {
             layout.pie
                 && !(unapplied.relr

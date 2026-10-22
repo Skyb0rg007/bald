@@ -488,3 +488,356 @@ fn x86_64_lld_notext_absolute_text_word_stays_dynamic() {
             .success()
     );
 }
+fn cross_object(t: &TestDir, target: &str, name: &str, source: &str) -> std::path::PathBuf {
+    clang_object(&t.path(name), source, &["-target", target])
+}
+/// A shared library for `target` exporting data `d` and protected data `pd`.
+fn cross_library(t: &TestDir, target: &str) -> std::path::PathBuf {
+    let object = cross_object(
+        t,
+        target,
+        "lib.s",
+        ".data\n.globl d\n.type d,%object\n.size d,8\nd: .quad 1\n\
+         .globl pd\n.protected pd\n.type pd,%object\n.size pd,8\npd: .quad 2\n",
+    );
+    let library = t.path("libdef.so");
+    success(link(
+        &library,
+        &[&object],
+        &["-shared", "-soname", "libdef.so"],
+    ));
+    library
+}
+/// The dynamic relocations of `image` whose line mentions `what`.
+fn records(image: &Path, what: &str) -> Vec<String> {
+    readelf_stdout(&["-rW"], image)
+        .lines()
+        .filter(|line| line.contains(what))
+        .map(str::to_owned)
+        .collect()
+}
+/// A word naming this image's IFUNC with an addend is the canonical `.iplt`
+/// stub's address plus it (a RELATIVE record), as in lld: an IRELATIVE
+/// record would have the loader call resolver+A (Y29-1).
+#[test]
+fn x86_64_ifunc_word_with_addend_is_relative_to_its_stub() {
+    if !ready() {
+        return;
+    }
+    let t = TestDir::new();
+    let object = x86_64_object(
+        &t,
+        "ifunc.s",
+        ".text\n.globl _start\n_start: ret\n.type f,@gnu_indirect_function\n\
+         f: lea g(%rip), %rax\nret\ng: ret\n.data\n.globl word\nword: .quad f+8\n.quad f\n",
+    );
+    let image = t.path("image");
+    for (lld, flags) in [
+        (false, &["-pie"][..]),
+        (true, &["-pie"][..]),
+        (false, &["-shared"][..]),
+        (true, &["-pie", "-z", "pack-relative-relocs"][..]),
+    ] {
+        success(link_as(&t, lld, &image, &[&object], flags));
+        let word = sym_addr(&image, "word");
+        let relocations = readelf_stdout(&["-rW"], &image);
+        let at = |address: u64| {
+            relocations
+                .lines()
+                .find(|line| line.starts_with(&format!("{address:016x}")))
+                .unwrap_or_default()
+                .to_owned()
+        };
+        // The word with the addend: never IRELATIVE; the plain one still is.
+        assert!(!at(word).contains("IRELATIVE"), "{flags:?}:\n{relocations}");
+        assert!(
+            at(word + 8).contains("IRELATIVE"),
+            "{flags:?}:\n{relocations}"
+        );
+        if !flags.contains(&"pack-relative-relocs") {
+            assert!(at(word).contains("R_X86_64_RELATIVE"), "{relocations}");
+        }
+    }
+}
+/// RISC-V: glibc adds a word's addend to a preemptible IFUNC's resolver,
+/// so GNU ld refuses the addend in a shared library; lld links it.
+#[test]
+fn riscv64_preemptible_ifunc_word_with_addend_is_refused_in_gnu_mode() {
+    if !ready() {
+        return;
+    }
+    let t = TestDir::new();
+    let object = cross_object(
+        &t,
+        "riscv64-linux-gnu",
+        "ifunc.s",
+        ".text\n.globl f\n.type f,@gnu_indirect_function\nf: ret\n.data\n.dword f+8\n.dword f\n",
+    );
+    let image = t.path("lib.so");
+    let out = link_as(&t, false, &image, &[&object], &["-shared"]);
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("non-zero addend"));
+    success(link_as(&t, true, &image, &[&object], &["-shared"]));
+    // Without the addend, or bound locally, the word is fine either way.
+    let local = cross_object(
+        &t,
+        "riscv64-linux-gnu",
+        "local.s",
+        ".text\n.globl f\n.hidden f\n.type f,@gnu_indirect_function\nf: ret\n.data\n.dword f+8\n",
+    );
+    success(link_as(&t, false, &image, &[&local], &["-shared"]));
+}
+/// ld.lld's `-z notext` leaves a PIE's `.text` word naming an undefined
+/// weak symbol to the loader, as a writable one is (Y29-2); GNU ld's x86-64
+/// writes 0 with no record.
+#[test]
+fn x86_64_lld_notext_weak_text_word_stays_dynamic() {
+    if !ready() {
+        return;
+    }
+    let t = TestDir::new();
+    let library = x86_64_library(&t);
+    let object = x86_64_object(
+        &t,
+        "weak.s",
+        ".text\n.globl _start\n_start: ret\nword: .quad w\n.weak w\n",
+    );
+    let image = t.path("image");
+    let flags = ["-pie", "-z", "notext"];
+    success(link_as(&t, true, &image, &[&object, &library], &flags));
+    assert_eq!(records(&image, "R_X86_64_64").len(), 1);
+    success(link_as(&t, false, &image, &[&object, &library], &flags));
+    assert!(records(&image, "R_X86_64_64").is_empty());
+}
+/// Narrow absolute fields against a symbol that does not move but that the
+/// loader may bind, in a PIC output (Y29-3, Y28-2's sibling): lld refuses
+/// any such symbol, GNU ld an undefined weak one for ABS16/ABS32 and
+/// R_RISCV_32, and any global for MOVW_UABS_G*_NC/G3 and HI20.
+#[test]
+fn aarch64_riscv64_narrow_fields_refuse_loader_bound_symbols() {
+    if !ready() {
+        return;
+    }
+    let t = TestDir::new();
+    // (target, field, output, GNU ld links, lld links)
+    let cases = [
+        ("aarch64-linux-gnu", ".word w", "-pie", false, false),
+        ("aarch64-linux-gnu", ".hword w", "-pie", false, false),
+        (
+            "aarch64-linux-gnu",
+            "movz x0, #:abs_g0:w",
+            "-pie",
+            true,
+            false,
+        ),
+        (
+            "aarch64-linux-gnu",
+            "movk x0, #:abs_g0_nc:a",
+            "-pie",
+            false,
+            true,
+        ),
+        ("aarch64-linux-gnu", ".word a", "-shared", true, false),
+        ("aarch64-linux-gnu", ".word a", "-pie", true, true),
+        ("riscv64-linux-gnu", ".word w", "-pie", false, false),
+        ("riscv64-linux-gnu", "lui a0, %hi(a)", "-pie", false, true),
+        ("riscv64-linux-gnu", ".word a", "-shared", true, false),
+    ];
+    let image = t.path("image");
+    for (target, field, output, gnu, lld) in cases {
+        let library = cross_library(&t, target);
+        let object = cross_object(
+            &t,
+            target,
+            "field.s",
+            &format!(".text\n.globl _start\n_start: {field}\n.weak w\n"),
+        );
+        // In another object, so the assembler leaves the field to the link.
+        let absolute = cross_object(&t, target, "abs.s", ".globl a\n.set a, 0x1234\n");
+        for (personality, links) in [(false, gnu), (true, lld)] {
+            let objects = [&object, &absolute, &library];
+            let out = link_as(
+                &t,
+                personality,
+                &image,
+                &objects.map(|p| p.as_path()),
+                &[output],
+            );
+            let what = format!("{target} `{field}` {output} lld={personality}");
+            assert_eq!(
+                out.status.success(),
+                links,
+                "{what}: {}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+        }
+    }
+}
+/// Under `-z notext` an absolute word in `.text` naming an import or a
+/// loader-bound weak symbol stays a symbolic text relocation, as GNU ld
+/// does in a PIE and lld everywhere, not a copy or a link-time zero (Y29-4).
+#[test]
+fn aarch64_riscv64_notext_text_words_stay_symbolic() {
+    if !ready() {
+        return;
+    }
+    let t = TestDir::new();
+    for (target, word, record) in [
+        ("aarch64-linux-gnu", ".xword", "R_AARCH64_ABS64"),
+        ("riscv64-linux-gnu", ".dword", "R_RISCV_64"),
+    ] {
+        let library = cross_library(&t, target);
+        let object = cross_object(
+            &t,
+            target,
+            "text.s",
+            &format!(".text\n.globl _start\n_start: {word} pd\n{word} d\n{word} w\n.weak w\n"),
+        );
+        let image = t.path("image");
+        for lld in [false, true] {
+            let flags = ["-pie", "-z", "notext"];
+            success(link_as(&t, lld, &image, &[&object, &library], &flags));
+            let symbolic = records(&image, record);
+            assert_eq!(symbolic.len(), 3, "{target} lld={lld}: {symbolic:?}");
+            assert!(records(&image, "COPY").is_empty(), "{target} lld={lld}");
+        }
+        // A position-dependent executable: lld's records again, GNU ld's
+        // copy (which protected data refuses).
+        let flags = ["-no-pie", "-z", "notext"];
+        success(link_as(&t, true, &image, &[&object, &library], &flags));
+        assert_eq!(records(&image, record).len(), 2, "{target}");
+        assert!(
+            !link_as(&t, false, &image, &[&object, &library], &flags)
+                .status
+                .success()
+        );
+    }
+}
+/// A SET_ULEB128/SUB_ULEB128 difference the reserved bytes cannot hold, or
+/// a negative one, is refused, as GNU ld and lld refuse it (Y29-5).
+#[test]
+fn riscv64_uleb128_difference_must_fit_its_bytes() {
+    if !ready() {
+        return;
+    }
+    let t = TestDir::new();
+    let image = t.path("image");
+    for (set, sub, fits) in [
+        ("a+0xfffffff", "a", true),
+        ("a+0x10000000", "a", false),
+        ("a", "b", false),
+        ("b", "a", true),
+    ] {
+        let object = cross_object(
+            &t,
+            "riscv64-linux-gnu",
+            "uleb.s",
+            &format!(
+                ".text\n.globl _start\n_start: ret\n.data\n.globl a\na:\n\
+                 .reloc a, R_RISCV_SET_ULEB128, {set}\n.reloc a, R_RISCV_SUB_ULEB128, {sub}\n\
+                 .byte 0x80, 0x80, 0x80, 0x00\nb:\n"
+            ),
+        );
+        let out = link(&image, &[&object], &["-static"]);
+        assert_eq!(out.status.success(), fits, "{set} - {sub}");
+        if fits {
+            let field = read_at_va(&image, sym_addr(&image, "a"), 4);
+            let value = field
+                .iter()
+                .enumerate()
+                .fold(0u64, |v, (i, b)| v | u64::from(b & 0x7f) << (7 * i));
+            assert_eq!(
+                value,
+                if sub == "a" && set != "b" {
+                    0xfffffff
+                } else {
+                    4
+                }
+            );
+        } else {
+            assert!(String::from_utf8_lossy(&out.stderr).contains("out of range"));
+        }
+    }
+}
+/// A label difference naming an import has no dynamic form: GNU ld refuses
+/// it ("unresolvable"), lld computes it from a stand-in address (Y29-6).
+#[test]
+fn riscv64_label_difference_against_import_is_unresolvable() {
+    if !ready() {
+        return;
+    }
+    let t = TestDir::new();
+    let library = cross_library(&t, "riscv64-linux-gnu");
+    let object = cross_object(
+        &t,
+        "riscv64-linux-gnu",
+        "diff.s",
+        ".text\n.globl _start\n_start: ret\n.data\nx: .reloc x, R_RISCV_ADD64, d\n\
+         .reloc x, R_RISCV_SUB64, x\n.dword 0\n",
+    );
+    let image = t.path("image");
+    let out = link_as(&t, false, &image, &[&object, &library], &["-pie"]);
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("unresolvable R_RISCV_ADD64"));
+    success(link_as(&t, true, &image, &[&object, &library], &["-pie"]));
+    // A weak name nothing defines is no import: its field is 0, as in GNU ld.
+    let weak = cross_object(
+        &t,
+        "riscv64-linux-gnu",
+        "weak.s",
+        ".data\nx: .reloc x, R_RISCV_SET32, w\n.word 0\n.weak w\n",
+    );
+    success(link_as(&t, false, &image, &[&weak], &["-shared"]));
+}
+/// A RISC-V position-dependent executable's writable word naming an
+/// undefined weak symbol is the link-time value, addend and all, with no
+/// record: glibc's loader would leave a symbolic one 0 (Y29-7).
+#[test]
+fn riscv64_nopie_weak_word_keeps_its_addend() {
+    if !ready() {
+        return;
+    }
+    let t = TestDir::new();
+    let library = cross_library(&t, "riscv64-linux-gnu");
+    let object = cross_object(
+        &t,
+        "riscv64-linux-gnu",
+        "weak.s",
+        ".text\n.globl _start\n_start: ret\n.data\n.globl word\nword: .dword w+8\n.weak w\n",
+    );
+    let image = t.path("image");
+    for lld in [false, true] {
+        success(link_as(&t, lld, &image, &[&object, &library], &["-no-pie"]));
+        assert!(records(&image, "R_RISCV_64").is_empty(), "lld={lld}");
+        assert_eq!(
+            read_at_va(&image, sym_addr(&image, "word"), 8),
+            [8, 0, 0, 0, 0, 0, 0, 0]
+        );
+    }
+}
+/// GNU ld applies R_RISCV_TLS_DTPREL64 in allocated data as the offset in
+/// this module's block less 0x800; lld refuses it (Y29-8).
+#[test]
+fn riscv64_dtprel_in_allocated_data_is_gnu_only() {
+    if !ready() {
+        return;
+    }
+    let t = TestDir::new();
+    let object = cross_object(
+        &t,
+        "riscv64-linux-gnu",
+        "dtprel.s",
+        ".text\n.globl _start\n_start: ret\n.data\n.globl word\n\
+         word: .reloc ., R_RISCV_TLS_DTPREL64, x+8\n.dword 0\n\
+         .section .tdata,\"awT\",@progbits\n.dword 0\nx: .dword 1\n",
+    );
+    let image = t.path("image");
+    success(link_as(&t, false, &image, &[&object], &["-static"]));
+    let value = (8u64 + 8).wrapping_sub(0x800).to_le_bytes();
+    assert_eq!(read_at_va(&image, sym_addr(&image, "word"), 8), value);
+    assert!(
+        !link_as(&t, true, &image, &[&object], &["-static"])
+            .status
+            .success()
+    );
+}

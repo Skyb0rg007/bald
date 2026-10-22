@@ -148,7 +148,9 @@ their own sections below.
   equal value, and bald run as ld.lld, like lld, only a non-zero one.
 - SHF_MERGE deduplication, `--gc-sections` (a COMDAT group is kept or
   dropped whole; a `__start_`/`__stop_` reference keeps its sections only
-  from a kept section, as in GNU ld), IFUNC/IRELATIVE, `.eh_frame`
+  from a kept section, as in GNU ld), IFUNC/IRELATIVE (an x86-64 PIC
+  image's word naming its own IFUNC with a non-zero addend is the `.iplt`
+  stub plus it, a RELATIVE record, as in lld; GNU ld refuses it), `.eh_frame`
   rebuild and `.eh_frame_hdr` (by default; under a replacing script only
   with `--eh-frame-hdr`, as in ld). Unlike GNU ld, whose default is
   `--ld-generated-unwind-info`, bald writes no `.eh_frame` FDEs for the PLT
@@ -379,7 +381,13 @@ their own sections below.
   `-z notext` let through. Static non-PIE executables and `-r` have no
   dynamic relocations and are unaffected, non-allocated sections are never
   checked, and an absolute `.eh_frame` pointer to anything that moves is
-  refused even under `-z notext`, as in lld.
+  refused even under `-z notext`, as in lld. Under `-z notext` a pointer
+  word in a read-only section naming an import (or, in a PIC image, a weak
+  reference the loader may bind) stays a symbolic text relocation, as one
+  in writable data does, rather than a copy, a canonical PLT entry or a
+  link-time zero: in ld.lld mode on every target, as lld does, and in GNU
+  mode in a PIE or shared library on targets other than x86-64, as GNU ld
+  does.
 
 ### Dynamic linking and symbols
 
@@ -598,10 +606,11 @@ their own sections below.
 - Undefined weak references are left for the loader (in `.dynsym`) whenever
   there is one, as GNU ld does; a word in writable data naming one is a
   symbolic relocation the loader fills, as in lld (ppc64's `.toc` words for
-  crtstuff's `_ITM_*` hooks among them). An x86-64 position-dependent
-  executable is the exception: there the words and code that name one take
-  0 with no dynamic relocation, and only GOT entries and calls stay the
-  loader's, as in GNU ld and LLD 23. `-z nodynamic-undefined-weak` resolves them to
+  crtstuff's `_ITM_*` hooks among them). An x86-64 or RISC-V
+  position-dependent executable is the exception: there the words and code
+  that name one take 0 (plus the addend) with no dynamic relocation, and
+  only GOT entries and calls stay the loader's, as in GNU ld and LLD 23
+  (glibc's RISC-V loader would leave a symbolic record's word 0). `-z nodynamic-undefined-weak` resolves them to
   zero (mold's executable default); `-z dynamic-undefined-weak` requests the
   default explicitly.
 - Undefined references: error by default; warning under
@@ -2631,8 +2640,12 @@ none is written over another.
   and local-dynamic TLS (`TLSLD_*`): the small and tiny sequences keep the
   module's tls_index pair in a shared library and become `mrs x0,
   tpidr_el0; add x0, x0, #16` in an executable, as in GNU ld, and the
-  DTPREL forms take a variable's offset in the TLS block. GNU as and ld
-  know no large-model local-dynamic form; `TLSLD_MOVW_G1`/`_G0_NC` and
+  DTPREL forms take a variable's offset in the TLS block. In a PIC output,
+  narrow absolute fields against a global that does not move are refused
+  as GNU ld refuses them in GNU mode (ABS16/ABS32 against an undefined weak
+  reference; MOVW_UABS_G0_NC–G2_NC and G3 against any global) and as lld
+  does in ld.lld mode (any of them against a symbol the loader may bind).
+  GNU as and ld know no large-model local-dynamic form; `TLSLD_MOVW_G1`/`_G0_NC` and
   `TLSLD_LD_PREL19` are refused. lld 23 has the MOVW and `GOT_LD_PREL19`
   forms but none of the TLS ones.
 - **GOT relaxation** (as lld and mold): an `adrp`/`ldr` GOT load
@@ -2720,6 +2733,17 @@ BRANCH/JAL and compressed forms, RELATIVE, ADD/SUB/SET; TLS LE, IE, GD
   and a call to an undefined weak function becomes `jalr ra, 0(zero)`.
 - Padding between input sections in code is zeros, as GNU ld (whose RISC-V
   fill and default script give no pattern) and ld.lld write it.
+- A SET_ULEB128/SUB_ULEB128 pair's difference that the bytes the assembler
+  reserved cannot hold, or a negative one, is refused, as by GNU ld and
+  lld. ADD/SUB/SET fields naming an import are refused in GNU mode
+  ("unresolvable", as GNU ld), as is one naming a shared library's
+  preemptible IFUNC, or a pointer word naming one with a non-zero addend
+  (glibc would add it to the resolver); ld.lld mode refuses a ULEB128 field
+  naming a symbol the loader binds, as lld. In a PIC output R_RISCV_32
+  refuses an undefined weak reference and HI20 any global symbol (GNU ld),
+  and in ld.lld mode either one any symbol the loader may bind (lld).
+  GNU mode applies `R_RISCV_TLS_DTPREL32`/`64` in allocated sections too,
+  as GNU ld does (lld refuses them).
 
 - **Relaxation** covers GNU ld's rewrites but those to compressed
   instructions (see "Not done" below): `auipc+jalr` to `jal` (with

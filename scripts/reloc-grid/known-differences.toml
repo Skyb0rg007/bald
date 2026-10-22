@@ -38,32 +38,6 @@
 # ======================================================================
 
 [[rule]]
-id = "RG-1"
-class = "bug"
-arch = ["x86_64", "riscv64"]
-type = "64"
-sym = "if_*"
-out = ["pie", "shared"]
-addend = ["small", "extreme"]
-bald_sig = "SIG*"
-reason = "R_X86_64_64 to a local IFUNC with a non-zero addend in a PIE/DSO becomes IRELATIVE with the addend added to the resolver address: the loader calls resolver+A"
-ref = "repros/RG1-ifunc-word-addend.sh; bald-output-dyn-relocs/src/lib.rs:618-621"
-
-[[rule]]
-id = "RG-2"
-class = "bug"
-kind = "shape"
-arch = "x86_64"
-type = "64"
-sym = "wu"
-place = "text"
-out = "pie"
-personality = "lld"
-shape_diff = "^-SYM:S@text$"
-reason = "ld.lld mode, -z notext: an absolute word in .text naming an undefined weak symbol is 0 with no symbolic record; LLD leaves it to the loader"
-ref = "repros/RG2-lld-notext-undef-weak-text-word.sh; bald-reloc/src/lib.rs:326-331"
-
-[[rule]]
 id = "RG-3"
 class = "bug"
 arch = ["aarch64", "riscv64"]
@@ -98,18 +72,6 @@ reason = "riscv64: a SET_ULEB128/SUB_ULEB128 value that does not fit the bytes t
 ref = "repros/RG5-riscv-uleb128-overflow.sh; bald-output-apply-riscv64/src/lib.rs:793-802, bald-binary-write/src/lib.rs:56"
 
 [[rule]]
-id = "RG-6"
-class = "bug"
-arch = "riscv64"
-type = ["ADD*", "SET*"]
-sym = ["dso_*", "if_*", "go_*", "gs_*", "abs_sym"]
-ref_sig = "ref"
-bald_sig = ["val", "SIG*"]
-ref_msg = "unresolvable|isn't supported|cannot be used against symbol"
-reason = "riscv64: ADD/SUB (and SET) against a symbol the loader binds (an import, an IFUNC) are accepted and computed from a stand-in address; GNU ld refuses (unresolvable / IFUNC isn't supported)"
-ref = "repros/RG6-riscv-add-sub-import.sh; bald-reloc-scan-riscv64/src/lib.rs:285-291"
-
-[[rule]]
 id = "RG-6c"
 class = "bug"
 arch = "riscv64"
@@ -122,45 +84,6 @@ lld = "val"
 bald_sig = "val"
 reason = "RG-6 in ld.lld mode: ADD/SUB against a preemptible IFUNC in a DSO; LLD 23 also writes a meaningless value, bald a different one; GNU ld refuses"
 ref = "repros/RG6-riscv-add-sub-import.sh"
-
-[[rule]]
-id = "RG-6b"
-class = "bug"
-arch = "riscv64"
-type = "SET_ULEB128+SUB_ULEB128"
-sym = ["go_*", "gs_*", "abs_sym"]
-out = "shared"
-ref_sig = "ref"
-ref_msg = "cannot be used against symbol"
-reason = "RG-6 for SET_ULEB128: a preemptible target in a DSO is resolved at link time; LLD refuses"
-ref = "repros/RG6-riscv-add-sub-import.sh; bald-reloc-scan-riscv64/src/lib.rs:285-291"
-
-[[rule]]
-id = "RG-7"
-class = "bug"
-arch = "riscv64"
-type = "64"
-sym = "wu"
-out = "nopie"
-place = "data"
-addend = "!zero"
-bald_sig = "val"
-reason = "riscv64 position-dependent executable: a writable word naming an undefined weak symbol with an addend becomes a symbolic R_RISCV_64 record; glibc's loader leaves the word 0, so it reads 0 instead of A (GNU ld and LLD write A)"
-ref = "repros/RG7-riscv-undef-weak-word-addend.sh"
-
-[[rule]]
-id = "RG-8"
-class = "bug"
-arch = "riscv64"
-type = ["TLS_DTPREL32", "TLS_DTPREL64"]
-personality = "ld"
-bald_msg = "is not supported"
-reason = "riscv64 GNU mode: R_RISCV_TLS_DTPREL32/64 in an allocated section is refused as an unsupported type; GNU ld applies it (LLD refuses too; only debug sections are accepted)"
-ref = "repros/RG8-riscv-dtprel-alloc.sh; bald-reloc-scan-riscv64/src/lib.rs:280,293-298"
-
-# ======================================================================
-# x86-64: open backlog items (Y28, from the prototype grid)
-# ======================================================================
 
 [[rule]]
 id = "Y28-1"

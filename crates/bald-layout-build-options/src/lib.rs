@@ -248,13 +248,20 @@ pub fn build_options<'a, 'opts>(opts: &'a Options<'opts>) -> BuildOptions<'a>
 where
     'opts: 'a,
 {
+    let pic = opts.image.pie || opts.image.shared;
+    let notext_words = bald_reloc_scan::notext_words(
+        opts.target.arch,
+        !opts.dynamic.text,
+        opts.dynamic.lld_exports,
+        pic,
+    );
     let scan = bald_layout_dyn_scan::ScanOptions {
         arch: opts.target.arch,
         pie: opts.image.pie,
         pack_relative_relocs: opts.dynamic.pack_relative_relocs,
         arm: opts.target.arm,
         x86_no_reloc_overflow: opts.target.x86_no_reloc_overflow,
-        x86_lld_notext: opts.dynamic.lld_exports && !opts.dynamic.text,
+        notext_words,
         no_copy_reloc: opts.dynamic.no_copy_reloc,
         x86_relax: opts.target.relax,
         x86_far_got: None,
@@ -277,6 +284,7 @@ where
             allow_shlib_undefined: opts.dynamic.allow_shlib_undefined,
             lld_exports: opts.dynamic.lld_exports,
             needed: opts.dynamic.needed,
+            notext_weak_words: notext_words && pic,
         },
     };
     BuildOptions {

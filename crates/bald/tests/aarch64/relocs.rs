@@ -371,9 +371,13 @@ int main(void) {
         t.expect(&exe, "1 0 -74565 -5 1\n");
     }
     // An absolute address built in registers cannot move with a PIE, as GNU
-    // ld also refuses.
+    // ld also refuses; like GNU ld, its unchecked groups refuse even an
+    // absolute symbol there (Y29-3).
     let err = t.fails(&["-pie", "main.o", "movw.o", "abs.o", "-o", "movw-pie"]);
-    assert!(err.contains("R_AARCH64_MOVW_SABS_G2"), "{err}");
+    assert!(
+        err.contains("R_AARCH64_MOVW_UABS_G0_NC against `neg`"),
+        "{err}"
+    );
 }
 
 /// A local-dynamic DTPREL offset (`:dtprel_hi12:c`) is one in this module's

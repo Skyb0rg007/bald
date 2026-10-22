@@ -51,7 +51,7 @@ pub fn report(
                 flags,
                 target,
                 arch,
-                relocation.rtype(),
+                (relocation.rtype(), relocation.r_addend),
             ) {
                 continue;
             }

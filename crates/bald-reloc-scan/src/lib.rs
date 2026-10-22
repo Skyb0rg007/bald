@@ -228,6 +228,78 @@ pub struct ScanCommonInputs<'a> {
     /// ld.lld's dialect.
     pub lld: bool,
     pub no_copy_reloc: bool,
+    /// `-z notext` keeps read-only absolute words dynamic ([`notext_words`]).
+    pub notext_words: bool,
+}
+
+/// Under `-z notext`, whether an absolute pointer word in a read-only section
+/// stays a symbolic dynamic relocation (a text relocation) as one in writable
+/// data does, rather than an import's copy or canonical PLT entry (and, in a
+/// PIC image, a loader-bound weak reference's link-time zero, which
+/// [`GF_NOTEXT_WORD`] marks): lld's choice everywhere, GNU ld's in a PIC image
+/// on targets other than x86-64.
+#[inline]
+pub fn notext_words(arch: Arch, notext: bool, lld: bool, pic: bool) -> bool {
+    notext && (lld || pic && arch != Arch::X86_64)
+}
+
+/// Whether a position-dependent executable's writable words naming a
+/// loader-bound undefined weak reference stay symbolic records (ppc64's
+/// `.toc` words for crtstuff's `_ITM_*` hooks, as lld leaves them). Not on
+/// x86-64 or RISC-V, where GNU ld and lld write the link-time value and
+/// glibc's RISC-V loader would leave the word 0, addend and all.
+#[inline]
+pub fn nopie_weak_words(arch: Arch) -> bool {
+    !matches!(
+        arch,
+        Arch::X86_64 | Arch::Riscv64 | Arch::Riscv32 | Arch::Riscv64Be | Arch::Riscv32Be
+    )
+}
+
+/// GNU ld's policy for a narrow absolute field (no dynamic record fills it)
+/// in a PIC output against a symbol that does not move.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum NarrowField {
+    /// Taken: AArch64's checked MOVW groups.
+    Accept,
+    /// Refused against an undefined weak reference: AArch64 ABS16/ABS32,
+    /// RISC-V R_RISCV_32 (and x86-64's narrow words, Y28-2).
+    RefuseWeak,
+    /// Refused against any global: AArch64 MOVW_UABS_G*_NC and G3, RISC-V
+    /// HI20.
+    RefuseAll,
+}
+
+/// Refuse a narrow absolute field in a PIC output against a global that does
+/// not move, as Y28-2 does on x86-64: lld refuses one the loader may bind (an
+/// undefined weak reference it leaves to the loader, a shared library's
+/// preemptible symbol), GNU ld as `gnu` says.
+#[cold]
+#[inline(never)]
+pub fn check_narrow_field(
+    name: fn(u32) -> String,
+    (obj, rtype, si): (&ObjectFile, u32, usize),
+    flags: u8,
+    lld: bool,
+    gnu: NarrowField,
+) -> Result<()> {
+    let refused = if lld {
+        flags & GF_INTERPOSABLE != 0
+    } else {
+        gnu == NarrowField::RefuseAll
+            || gnu == NarrowField::RefuseWeak && flags & GF_UNDEFINED_WEAK != 0
+    };
+    if refused {
+        return Err(pic_error(
+            name,
+            obj,
+            rtype,
+            si,
+            "cannot be used against a symbol the loader may bind in a position-independent \
+             output",
+        ));
+    }
+    Ok(())
 }
 
 /// Policy used only by the x86-64 relocation scanner.
@@ -240,9 +312,6 @@ pub struct X86ScanOptions<'a> {
     /// `-z noreloc-overflow`: R_X86_64_32 is an absolute word the loader
     /// relocates (R_X86_64_RELATIVE), not a refusal.
     pub no_reloc_overflow: bool,
-    /// ld.lld's `-z notext`: an import's absolute word in a read-only
-    /// section is a text relocation, not a copy or canonical PLT entry.
-    pub lld_notext: bool,
     /// GOT-load relaxation is on (no `--no-relax`); AArch64's too.
     pub relax: bool,
     /// A relaxable GOT load may keep its slot all the same: without
@@ -621,6 +690,9 @@ pub const GF_IFUNC: u8 = 1 << 4;
 pub const GF_UNDEFINED_WEAK: u8 = 1 << 5;
 /// x86 SIZE reference whose as-needed provider was dropped: no loader record.
 pub const GF_STATIC_SIZE: u8 = 1 << 6;
+/// A loader-bound undefined weak reference whose absolute words stay
+/// symbolic in read-only sections too ([`notext_words`] in a PIC image).
+pub const GF_NOTEXT_WORD: u8 = 1 << 7;
 
 /// Whether a global's flags say an object's SHN_ABS symbol defines it and
 /// binds it locally: its value does not move with the image, so nothing

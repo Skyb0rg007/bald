@@ -12,18 +12,19 @@ use bald_elf_types::{
     R_RISCV_SUB32, R_RISCV_SUB64, R_RISCV_TLS_DTPREL32, R_RISCV_TLS_DTPREL64, R_RISCV_TLS_GD_HI20,
     R_RISCV_TLS_GOT_HI20, R_RISCV_TLSDESC_ADD_LO12, R_RISCV_TLSDESC_CALL, R_RISCV_TLSDESC_HI20,
     R_RISCV_TLSDESC_LOAD_LO12, R_RISCV_TPREL_ADD, R_RISCV_TPREL_HI20, R_RISCV_TPREL_LO12_I,
-    R_RISCV_TPREL_LO12_S, SHF_WRITE,
+    R_RISCV_TPREL_LO12_S, SHF_WRITE, STT_GNU_IFUNC,
 };
-use bald_input_types::{FileId, ObjectFile};
+use bald_input_types::{FileId, FileRef, ObjectFile};
 use bald_layout_placement::Placement;
 use bald_layout_types::ImportKind;
 use bald_reloc_records::Relocations;
 use bald_reloc_scan::{
-    GF_DYNAMIC, GF_INTERPOSABLE, GF_UNDEFINED_WEAK, ScanInputs, ScanResult, absolute_global,
-    absolute_pc_error, pic_error,
+    GF_DYNAMIC, GF_INTERPOSABLE, GF_UNDEFINED_WEAK, NarrowField, ScanInputs, ScanResult,
+    absolute_global, absolute_pc_error, check_narrow_field, pic_error,
 };
 use bald_reloc_scan_loop::demands::Demands;
 use bald_reloc_scan_loop::{EhField, FileCx, RelocScan, Site, scan_eh_frame, scan_file};
+use bald_resolve_types::Definition;
 use std::cell::Cell;
 
 /// c.lui's 6-bit high part; not in bald-elf-types.
@@ -58,7 +59,7 @@ fn scan<const RV32: bool, const PIC: bool, const IMPORTS: bool>(
     placements: &[Placement],
 ) -> Result<ScanResult> {
     scan_file(
-        &mut Riscv::<RV32, PIC, IMPORTS>::new(obj.first_global),
+        &mut Riscv::<RV32, PIC, IMPORTS>::new(obj.first_global, context.files),
         &context.common,
         file_idx,
         obj,
@@ -68,7 +69,9 @@ fn scan<const RV32: bool, const PIC: bool, const IMPORTS: bool>(
 
 /// Non-alloc sections (debug info) resolve to link-time values only; they
 /// never create GOT slots or dynamic relocations, but they are validated.
-struct Riscv<const RV32: bool, const PIC: bool, const IMPORTS: bool> {
+struct Riscv<'a, const RV32: bool, const PIC: bool, const IMPORTS: bool> {
+    /// For a rare refusal's look at a definition's symbol type.
+    files: &'a [FileRef<'a>],
     // Match r_info's high-half symbol index without chasing ObjectFile or
     // extracting the index again for each ordinary local relocation.
     first_global_info: u64,
@@ -96,16 +99,34 @@ fn rtype_name(rtype: u32) -> String {
         R_RISCV_TPREL_HI20 => "R_RISCV_TPREL_HI20",
         R_RISCV_TPREL_LO12_I => "R_RISCV_TPREL_LO12_I",
         R_RISCV_TPREL_LO12_S => "R_RISCV_TPREL_LO12_S",
+        R_RISCV_TLS_DTPREL32 => "R_RISCV_TLS_DTPREL32",
+        R_RISCV_TLS_DTPREL64 => "R_RISCV_TLS_DTPREL64",
+        R_RISCV_ADD8 => "R_RISCV_ADD8",
+        R_RISCV_ADD16 => "R_RISCV_ADD16",
+        R_RISCV_ADD32 => "R_RISCV_ADD32",
+        R_RISCV_ADD64 => "R_RISCV_ADD64",
+        R_RISCV_SUB8 => "R_RISCV_SUB8",
+        R_RISCV_SUB16 => "R_RISCV_SUB16",
+        R_RISCV_SUB32 => "R_RISCV_SUB32",
+        R_RISCV_SUB64 => "R_RISCV_SUB64",
+        R_RISCV_SET6 => "R_RISCV_SET6",
+        R_RISCV_SUB6 => "R_RISCV_SUB6",
+        R_RISCV_SET8 => "R_RISCV_SET8",
+        R_RISCV_SET16 => "R_RISCV_SET16",
+        R_RISCV_SET32 => "R_RISCV_SET32",
+        R_RISCV_SET_ULEB128 => "R_RISCV_SET_ULEB128",
+        R_RISCV_SUB_ULEB128 => "R_RISCV_SUB_ULEB128",
         _ => return format!("R_RISCV_<{rtype}>"),
     };
     name.to_owned()
 }
 
-impl<const RV32: bool, const PIC: bool, const IMPORTS: bool> Riscv<RV32, PIC, IMPORTS> {
+impl<'a, const RV32: bool, const PIC: bool, const IMPORTS: bool> Riscv<'a, RV32, PIC, IMPORTS> {
     const WORD: u32 = if RV32 { R_RISCV_32 } else { R_RISCV_64 };
 
-    fn new(first_global: usize) -> Self {
+    fn new(first_global: usize, files: &'a [FileRef<'a>]) -> Self {
         Self {
+            files,
             first_global_info: (first_global as u64) << 32,
             direct_symbol: Cell::new(u64::MAX),
             direct_import: Cell::new(false),
@@ -114,18 +135,19 @@ impl<const RV32: bool, const PIC: bool, const IMPORTS: bool> Riscv<RV32, PIC, IM
 }
 
 impl<const RV32: bool, const PIC: bool, const IMPORTS: bool> RelocScan
-    for Riscv<RV32, PIC, IMPORTS>
+    for Riscv<'_, RV32, PIC, IMPORTS>
 {
     type Class = u32;
     /// Whether the section is writable: there a word pointing at an import
-    /// stays a symbolic dynamic relocation, as in lld and GNU ld.
+    /// stays a symbolic dynamic relocation, as in lld and GNU ld (and in any
+    /// section under `-z notext`, `bald_reloc_scan::notext_words`).
     type Section<'a> = bool;
 
     const DEBUG: bool = true;
 
     #[inline(always)]
     fn section(&self, cx: &FileCx<'_>, shndx: usize, _: &Relocations<'_>) -> Result<bool> {
-        Ok(cx.obj.sections[shndx].sh_flags & SHF_WRITE != 0)
+        Ok(cx.obj.sections[shndx].sh_flags & SHF_WRITE != 0 || cx.common.notext_words)
     }
 
     /// These relocations cannot request a GOT entry or dynamic binding. In
@@ -162,10 +184,15 @@ impl<const RV32: bool, const PIC: bool, const IMPORTS: bool> RelocScan
                 }
             }
             R_RISCV_NONE | R_RISCV_RELAX | R_RISCV_ALIGN | R_RISCV_TPREL_ADD
-            | R_RISCV_PCREL_LO12_I | R_RISCV_PCREL_LO12_S | R_RISCV_ADD8 | R_RISCV_ADD16
-            | R_RISCV_ADD32 | R_RISCV_ADD64 | R_RISCV_SUB8 | R_RISCV_SUB16 | R_RISCV_SUB32
-            | R_RISCV_SUB64 | R_RISCV_SET6 | R_RISCV_SUB6 | R_RISCV_SET8 | R_RISCV_SET16
-            | R_RISCV_SET32 | R_RISCV_SET_ULEB128 | R_RISCV_SUB_ULEB128 => true,
+            | R_RISCV_PCREL_LO12_I | R_RISCV_PCREL_LO12_S => true,
+            // Label differences name local labels, but one naming a global
+            // the loader binds is refused (`label_difference`).
+            R_RISCV_ADD8 | R_RISCV_ADD16 | R_RISCV_ADD32 | R_RISCV_ADD64 | R_RISCV_SUB8
+            | R_RISCV_SUB16 | R_RISCV_SUB32 | R_RISCV_SUB64 | R_RISCV_SET6 | R_RISCV_SUB6
+            | R_RISCV_SET8 | R_RISCV_SET16 | R_RISCV_SET32 | R_RISCV_SET_ULEB128
+            | R_RISCV_SUB_ULEB128 => {
+                !(PIC || IMPORTS) || !alloc || rela.r_info < self.first_global_info
+            }
             // GCC's DWARF location of a thread-local (`.dtpreldword`): a
             // link-time offset in this module's block.
             R_RISCV_TLS_DTPREL32 | R_RISCV_TLS_DTPREL64 => !alloc,
@@ -202,6 +229,11 @@ impl<const RV32: bool, const PIC: bool, const IMPORTS: bool> RelocScan
             // dynamic relocation may write it, so a DSO function there
             // takes a canonical PLT entry.
             kind if kind == Self::WORD && alloc => {
+                // glibc's loader adds the addend to a preemptible IFUNC's
+                // resolver, not to its answer; GNU ld refuses the addend.
+                if shared && s.rela.r_addend != 0 && !s.cx.common.lld && self.ifunc(s) {
+                    return Err(ifunc_error(s, "with a non-zero addend"));
+                }
                 out.absolute_word(s);
                 if !shared && !*writable {
                     out.import_if(dso, ImportKind::Direct);
@@ -246,7 +278,24 @@ impl<const RV32: bool, const PIC: bool, const IMPORTS: bool> RelocScan
             | R_RISCV_64
                 if alloc && rtype != Self::WORD =>
             {
+                if PIC && s.gidx().is_some() && !s.moves() {
+                    let gnu = match rtype {
+                        R_RISCV_HI20 => NarrowField::RefuseAll,
+                        R_RISCV_32 => NarrowField::RefuseWeak,
+                        _ => NarrowField::Accept,
+                    };
+                    let site = (s.cx.obj, rtype, s.si());
+                    check_narrow_field(rtype_name, site, s.flags(), s.cx.common.lld, gnu)?;
+                }
                 out.absolute_field(s, PIC, rtype_name)?;
+            }
+            R_RISCV_ADD8 | R_RISCV_ADD16 | R_RISCV_ADD32 | R_RISCV_ADD64 | R_RISCV_SUB8
+            | R_RISCV_SUB16 | R_RISCV_SUB32 | R_RISCV_SUB64 | R_RISCV_SET6 | R_RISCV_SUB6
+            | R_RISCV_SET8 | R_RISCV_SET16 | R_RISCV_SET32 | R_RISCV_SET_ULEB128
+            | R_RISCV_SUB_ULEB128
+                if alloc && s.interposable().is_some() =>
+            {
+                self.label_difference(s, rtype)?;
             }
             // Register-computed addresses and relative words take an
             // import's address: publish a canonical PLT for a function,
@@ -278,6 +327,11 @@ impl<const RV32: bool, const PIC: bool, const IMPORTS: bool> RelocScan
             // auipc's label and need no slot.
             R_RISCV_TLSDESC_HI20 if alloc => out.tls_descriptor(s),
             R_RISCV_TLS_DTPREL32 | R_RISCV_TLS_DTPREL64 if !alloc => {}
+            // GNU ld applies one in allocated data too, as a constant offset
+            // in this module's block; lld refuses it.
+            R_RISCV_TLS_DTPREL32 | R_RISCV_TLS_DTPREL64 if !s.cx.common.lld => {
+                s.module_tls_offset(|| rtype_name(rtype))?;
+            }
             R_RISCV_TLSDESC_HI20
             | R_RISCV_TLSDESC_LOAD_LO12
             | R_RISCV_TLSDESC_ADD_LO12
@@ -309,6 +363,69 @@ impl<const RV32: bool, const PIC: bool, const IMPORTS: bool> RelocScan
             _ => EhField::Other,
         })
     }
+}
+
+impl<const RV32: bool, const PIC: bool, const IMPORTS: bool> Riscv<'_, RV32, PIC, IMPORTS> {
+    /// Whether the site names an IFUNC the loader may preempt.
+    #[cold]
+    #[inline(never)]
+    fn ifunc(&self, s: &Site<'_>) -> bool {
+        s.interposable().is_some_and(|g| {
+            matches!(s.cx.common.resolution.globals[g.index()].def,
+                Definition::Section(r) if self.files[r.file.index()].symbols[r.sym.index()]
+                    .sym_type() == STT_GNU_IFUNC)
+        })
+    }
+
+    /// A label difference or SET field naming a global the loader binds has
+    /// no dynamic form. GNU ld refuses an import ("unresolvable") or a
+    /// preemptible IFUNC; lld a ULEB128 field against any.
+    #[cold]
+    #[inline(never)]
+    fn label_difference(&self, s: &Site<'_>, rtype: u32) -> Result<()> {
+        // A shared library's definition, not a weak name nothing defines.
+        let import = s.dso().is_some_and(|g| {
+            matches!(
+                s.cx.common.resolution.globals[g.index()].def,
+                Definition::Dynamic { source, .. } if source.dso().is_some()
+            )
+        });
+        let refused = if s.cx.common.lld {
+            matches!(rtype, R_RISCV_SET_ULEB128 | R_RISCV_SUB_ULEB128)
+        } else {
+            import || s.shared() && self.ifunc(s)
+        };
+        if !refused {
+            Ok(())
+        } else if import {
+            bail!(
+                "{}: unresolvable {} relocation against symbol `{}`, which the loader binds",
+                s.cx.obj.name,
+                rtype_name(rtype),
+                s.symbol_name()
+            )
+        } else if !s.cx.common.lld {
+            Err(ifunc_error(s, "isn't supported"))
+        } else {
+            Err(pic_error(
+                rtype_name,
+                s.cx.obj,
+                rtype,
+                s.si(),
+                "cannot be used against a preemptible symbol",
+            ))
+        }
+    }
+}
+
+#[cold]
+fn ifunc_error(s: &Site<'_>, what: &str) -> anyhow::Error {
+    anyhow::anyhow!(
+        "{}: relocation {} against STT_GNU_IFUNC symbol `{}` {what}",
+        s.cx.obj.name,
+        rtype_name(s.rtype()),
+        s.symbol_name()
+    )
 }
 
 /// Direct jumps and relative words have no loader fixup or PLT indirection.

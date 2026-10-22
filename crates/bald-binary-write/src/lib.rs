@@ -51,10 +51,11 @@ pub fn write_sleb128(out: &mut Vec<u8>, mut v: i64) {
 
 /// Encode `value` as unsigned LEB128 across all of `field`, padding with
 /// continuation bytes, as binutils rewrites a relocated ULEB128 in place.
-/// Bits beyond the field's `7 * len` are dropped.
+/// Bits beyond the field's `7 * len` are dropped; returns whether none were.
 #[inline]
-pub fn write_uleb128_fixed(field: &mut [u8], mut value: u64) {
+pub fn write_uleb128_fixed(field: &mut [u8], mut value: u64) -> bool {
     let len = field.len();
+    let fits = 7 * len >= 64 || value >> (7 * len) == 0;
     for (i, byte) in field.iter_mut().enumerate() {
         *byte = (value & 0x7f) as u8;
         value >>= 7;
@@ -62,6 +63,7 @@ pub fn write_uleb128_fixed(field: &mut [u8], mut value: u64) {
             *byte |= 0x80;
         }
     }
+    fits
 }
 
 #[cfg(test)]

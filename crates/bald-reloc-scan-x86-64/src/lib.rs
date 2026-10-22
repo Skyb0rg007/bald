@@ -224,7 +224,7 @@ impl RelocScan for X86<'_> {
         Ok(X86Section {
             bytes: cx.obj.section_bytes(shndx)?,
             executable: cx.obj.sections[shndx].sh_flags & SHF_EXECINSTR != 0,
-            writable: cx.obj.sections[shndx].sh_flags & SHF_WRITE != 0 || self.options.lld_notext,
+            writable: cx.obj.sections[shndx].sh_flags & SHF_WRITE != 0 || cx.common.notext_words,
         })
     }
 

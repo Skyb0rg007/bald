@@ -18,7 +18,8 @@ use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_placement::{Deletions, Placement};
 use bald_layout_types::{CopyRelocation, DynamicMetadata, DynsymMap, GlobalSet, PltSlotId};
 use bald_reloc_scan::{
-    GF_BASE_REL, GF_DYNAMIC, GF_IFUNC, GF_INTERPOSABLE, GF_RELAXABLE, GF_UNDEFINED_WEAK, target_of,
+    GF_BASE_REL, GF_DYNAMIC, GF_IFUNC, GF_INTERPOSABLE, GF_NOTEXT_WORD, GF_RELAXABLE,
+    GF_UNDEFINED_WEAK, target_of,
 };
 use bald_resolve_types::{Definition, Resolution};
 use rayon::prelude::*;
@@ -66,11 +67,12 @@ pub fn build_global_flags(
     files: &[FileRef],
     resolution: &Resolution,
     preemptible: &GlobalSet,
-    // Is a weak undefined symbol left for a runtime loader to bind? Only if
-    // there is one — a shared library or an executable linked against one,
-    // not a static link or a static PIE, which relocate themselves and have
-    // nobody to ask — and `-z nodynamic-undefined-weak` did not say no.
-    dynamic_weak_undefs: bool,
+    // The flags of a weak undefined symbol left for a runtime loader to bind
+    // (GF_INTERPOSABLE | GF_UNDEFINED_WEAK, and GF_NOTEXT_WORD), 0 for none:
+    // a loader binds them only if there is one — a shared library or an
+    // executable linked against one, not a static link or a static PIE —
+    // and `-z nodynamic-undefined-weak` did not say no.
+    loader_weak: u8,
     loader_strong_undefs: bool,
 ) -> Vec<u8> {
     let ahead_on = bald_parallel_write::prefetch_ahead();
@@ -122,11 +124,11 @@ pub fn build_global_flags(
                 // default-visible weak name can be supplied by the
                 // process-wide dynamic scope.
                 Definition::WeakUndef
-                    if dynamic_weak_undefs
+                    if loader_weak != 0
                         && glob.visibility() == 0
                         && (loader_strong_undefs || glob.strong_ref.is_none()) =>
                 {
-                    f |= GF_INTERPOSABLE | GF_UNDEFINED_WEAK
+                    f |= loader_weak
                 }
                 Definition::WeakUndef => f |= GF_UNDEFINED_WEAK,
                 Definition::Absolute(_)
@@ -228,7 +230,8 @@ pub fn base_relative_target_cached(
 /// [`base_relative_target_cached`] for an absolute site of type `rtype`:
 /// a [`size_site`] never is, though its symbol may be (the executable's copy
 /// or canonical PLT entry of a shared library's symbol). Only such a symbol
-/// costs the type test.
+/// costs the type test. An x86-64 IFUNC word with an addend is the `.iplt`
+/// stub's address plus it, as in lld: IRELATIVE would call resolver+A.
 #[inline(always)]
 pub fn base_relative_site(
     obj: &ObjectFile,
@@ -236,12 +239,13 @@ pub fn base_relative_site(
     global_flags: &[u8],
     target: InputSymbolId,
     arch: Arch,
-    rtype: u32,
+    (rtype, addend): (u32, i64),
 ) -> bool {
     let i = target.sym.index();
     if i >= obj.symbols.len()
         || matches!(arch, Arch::X86 | Arch::X86_64)
             && irelative_site(obj, resolution, global_flags, target).is_some()
+            && (addend == 0 || arch == Arch::X86)
     {
         return false;
     }
@@ -307,9 +311,10 @@ pub fn interposable_gidx(
 /// an interposable one (`interposable_gidx`), or, in writable data, a weak
 /// reference nothing defines that is left to the loader (GF_INTERPOSABLE),
 /// such as crtstuff's `_ITM_*` hooks in ppc64 `.toc` words, as lld leaves
-/// it. Non-PIC code's own words stay the link-time zero, and so do all of
-/// an x86-64 position-dependent executable's (`weak_words` false), as in GNU
-/// ld and LLD 23.
+/// it (in read-only sections too under `-z notext`, `GF_NOTEXT_WORD`).
+/// Non-PIC code's own words stay the link-time zero, and so do all of an
+/// x86-64 or RISC-V position-dependent executable's (`weak_words` false), as
+/// in GNU ld and LLD 23 (glibc's RISC-V loader would leave such a word 0).
 pub fn symbolic_word_gidx(
     obj: &ObjectFile,
     resolution: &Resolution,
@@ -328,7 +333,8 @@ pub fn symbolic_word_gidx(
         || weak_words
             && matches!(resolution.globals[gidx.index()].def, Definition::WeakUndef)
             && global_flags[gidx.index()] & GF_INTERPOSABLE != 0
-            && obj.sections[section].sh_flags & SHF_WRITE != 0)
+            && (obj.sections[section].sh_flags & SHF_WRITE != 0
+                || global_flags[gidx.index()] & GF_NOTEXT_WORD != 0))
         .then_some(gidx)
 }
 
@@ -841,7 +847,7 @@ fn relr_input_addresses<const RELAXED: bool, const CAPPED: bool>(
                                 SymbolId::from_u32(rela.sym()),
                             ),
                             layout.arch,
-                            rela.rtype(),
+                            (rela.rtype(), rela.r_addend),
                         )
                     {
                         addrs.push(
@@ -894,7 +900,7 @@ fn relr_sparse_addresses<const RELAXED: bool, const CAPPED: bool>(
                     SymbolId::from_u32(rela.sym()),
                 ),
                 layout.arch,
-                rela.rtype(),
+                (rela.rtype(), rela.r_addend),
             )
         {
             let offset = if matches!(output.name.as_ref(), b".init_array" | b".fini_array") {
