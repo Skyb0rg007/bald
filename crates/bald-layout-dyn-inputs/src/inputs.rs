@@ -26,6 +26,8 @@ pub struct DynamicInputs {
     pub abs64_sites: Vec<Vec<SectionRelocationId>>,
     /// Some file's Power10 call goes through the PLT (`ScanResult::notoc_plt`).
     pub notoc_plt: bool,
+    /// Some file makes a TOC-relative reference (`ScanResult::toc_base`).
+    pub toc_base: bool,
 }
 
 pub fn collect(
@@ -82,12 +84,14 @@ pub fn collect(
         });
     let mut abs64_sites = Vec::with_capacity(files.len());
     let mut notoc_plt = false;
+    let mut toc_base = false;
     let mut relaxed_imports = Vec::new();
 
     for scan in per_file_got {
         relaxed_imports.extend(scan.relaxed_imports);
         abs64_sites.push(scan.absolute_sites);
         notoc_plt |= scan.notoc_plt;
+        toc_base |= scan.toc_base;
         for key in scan.got {
             got.add(key);
         }
@@ -144,6 +148,7 @@ pub fn collect(
         naked_dynamic_imports,
         abs64_sites,
         notoc_plt,
+        toc_base,
     })
 }
 

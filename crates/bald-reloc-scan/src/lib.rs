@@ -34,6 +34,9 @@ pub struct ScanResult {
     /// Such a call enters with no TOC pointer in r2, so the loader must not
     /// bind it to a local entry point (`DT_PPC64_OPT`'s multi-TOC bit).
     pub notoc_plt: bool,
+    /// ppc64: a TOC-relative reference (`R_PPC64_TOC16*`) needs the TOC
+    /// base, `.got` + 0x8000, so `.got` must exist even with no slots.
+    pub toc_base: bool,
     /// Imports a relaxation consumed: the `__tls_get_addr` call an
     /// executable's general- or local-dynamic TLS sequence drops. The live
     /// section still references them, so they stay in `.dynsym` (LLD marks
@@ -221,6 +224,8 @@ pub struct ScanCommonInputs<'a> {
     pub has_ifuncs: bool,
     /// Some global is an import or a preemptible export.
     pub has_interposable: bool,
+    /// ld.lld's dialect.
+    pub lld: bool,
 }
 
 /// Policy used only by the x86-64 relocation scanner.

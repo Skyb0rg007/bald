@@ -72,10 +72,19 @@ pub fn script_symbols(
         };
         let sym_type = types[index];
         if last[name] == index && (sym_type != STT_NOTYPE || section != ScriptSection::Evaluated) {
+            // GNU ld copies the rest of a bare symbol's st_other too
+            // (ppc64's local entry); ld.lld does not.
+            let alias = match expr {
+                Expr::Sym(target) if !ld_lld && target != name => {
+                    resolution.lookup_idx(target.as_bytes())
+                }
+                _ => None,
+            };
             symbols.push(ScriptSymbol {
                 global,
                 sym_type,
                 section,
+                alias,
             });
         }
     }

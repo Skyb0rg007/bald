@@ -20,7 +20,7 @@ use bald_elf_ppc64::{
     R_PPC64_ADDR16_DS, R_PPC64_ADDR16_HA, R_PPC64_ADDR16_HI, R_PPC64_ADDR16_HIGH,
     R_PPC64_ADDR16_HIGHA, R_PPC64_ADDR16_HIGHER, R_PPC64_ADDR16_HIGHERA, R_PPC64_ADDR16_HIGHEST,
     R_PPC64_ADDR16_HIGHESTA, R_PPC64_ADDR16_LO, R_PPC64_ADDR16_LO_DS, R_PPC64_ADDR24,
-    R_PPC64_ADDR32, R_PPC64_DTPREL16, R_PPC64_DTPREL16_DS, R_PPC64_DTPREL16_HA,
+    R_PPC64_ADDR32, R_PPC64_DTPMOD64, R_PPC64_DTPREL16, R_PPC64_DTPREL16_DS, R_PPC64_DTPREL16_HA,
     R_PPC64_DTPREL16_HI, R_PPC64_DTPREL16_HIGH, R_PPC64_DTPREL16_HIGHA, R_PPC64_DTPREL16_HIGHER,
     R_PPC64_DTPREL16_HIGHERA, R_PPC64_DTPREL16_HIGHEST, R_PPC64_DTPREL16_HIGHESTA,
     R_PPC64_DTPREL16_LO, R_PPC64_DTPREL16_LO_DS, R_PPC64_DTPREL34, R_PPC64_DTPREL64, R_PPC64_ENTRY,
@@ -40,7 +40,7 @@ use bald_elf_ppc64::{
     R_PPC64_TPREL16_DS, R_PPC64_TPREL16_HA, R_PPC64_TPREL16_HI, R_PPC64_TPREL16_HIGH,
     R_PPC64_TPREL16_HIGHA, R_PPC64_TPREL16_HIGHER, R_PPC64_TPREL16_HIGHERA,
     R_PPC64_TPREL16_HIGHEST, R_PPC64_TPREL16_HIGHESTA, R_PPC64_TPREL16_LO, R_PPC64_TPREL16_LO_DS,
-    R_PPC64_TPREL34, STO_PPC64_LOCAL_MASK, rtype_name,
+    R_PPC64_TPREL34, R_PPC64_TPREL64, STO_PPC64_LOCAL_MASK, rtype_name,
 };
 use bald_elf_ppc64_abi::{R_PPC64_ADDR64, R_PPC64_TOC};
 use bald_elf_types::{STT_FUNC, STT_GNU_IFUNC};
@@ -261,6 +261,19 @@ fn image_relative(rtype: u32) -> bool {
     )
 }
 
+/// The `image_relative` forms measured from the TOC base.
+fn toc_relative(rtype: u32) -> bool {
+    matches!(
+        rtype,
+        R_PPC64_TOC16
+            | R_PPC64_TOC16_LO
+            | R_PPC64_TOC16_HI
+            | R_PPC64_TOC16_HA
+            | R_PPC64_TOC16_DS
+            | R_PPC64_TOC16_LO_DS
+    )
+}
+
 /// Relocations that need nothing from the link beyond their symbol's value.
 fn inert(rtype: u32) -> bool {
     matches!(
@@ -343,6 +356,15 @@ pub fn record_local_entries(files: &[FileRef], resolution: &Resolution, flags: &
                     files[r.file.index()].symbols[r.sym.index()].st_other & STO_PPC64_LOCAL_MASK;
             }
         });
+    // A GNU script's `alias = f;` enters `f` where `f` is entered.
+    for symbol in &resolution.script_symbols {
+        if let Some(target) = symbol.alias
+            && let Definition::Section(r) = resolution.globals[target.index()].def
+        {
+            flags[symbol.global.index()] |=
+                files[r.file.index()].symbols[r.sym.index()].st_other & STO_PPC64_LOCAL_MASK;
+        }
+    }
 }
 
 /// A TP- or DTP-relative offset is a link-time constant only for a variable
@@ -485,6 +507,7 @@ impl<A: Abi> RelocScan for Ppc64<A> {
             // as on every other target.
             R_PPC64_ADDR64 | R_PPC64_TOC => out.absolute_word(s),
             _ if address_form(rtype) => {
+                out.toc_base |= toc_relative(rtype);
                 let dso = if image_relative(rtype) {
                     s.pc_relative_dso(name)?
                 } else if s.cx.common.pic && s.moves() {
@@ -606,6 +629,11 @@ impl<A: Abi> RelocScan for Ppc64<A> {
                 tls_not_in_dso(s, rtype)?;
             }
             _ if dtp_relative(rtype) => tls_not_in_dso(s, rtype)?,
+            // Words an executable fills itself, as GNU ld does: lld has no
+            // such relocations.
+            R_PPC64_TPREL64 | R_PPC64_DTPMOD64 if !shared && !s.cx.common.lld => {
+                tls_not_in_dso(s, rtype)?;
+            }
             other => {
                 return Err(bald_error::unsupported(format!(
                     "{}: {} against `{}` is not supported for ppc64",

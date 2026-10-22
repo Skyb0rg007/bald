@@ -565,7 +565,7 @@ fn pie_file_relocations<C: Capture>(
                 });
             }
         } else if let Some(global_index) =
-            bald_reloc::symbolic_word_gidx(object, resolution, words, section_index, target)
+            bald_reloc::symbolic_word_gidx(object, resolution, words, section_index, target, true)
         {
             found.symbolic.push((
                 address,
@@ -733,9 +733,14 @@ fn non_pie_file_symbolic(
             FileId::from_usize_unchecked(file_index),
             SymbolId::from_u32(relocation.sym()),
         );
-        let Some(global_index) =
-            bald_reloc::symbolic_word_gidx(object, resolution, words, section_index, target)
-        else {
+        let Some(global_index) = bald_reloc::symbolic_word_gidx(
+            object,
+            resolution,
+            words,
+            section_index,
+            target,
+            layout.arch != bald_elf_types::Arch::X86_64,
+        ) else {
             continue;
         };
         if bald_reloc::base_relative_site(

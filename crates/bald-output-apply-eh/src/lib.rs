@@ -475,6 +475,17 @@ fn write_run<const BE: bool, const CLEAR_GAPS: bool>(
             // for one (a canonical PLT entry, a copy); without it the field
             // would point at zero.
             if s == 0 && layout.imported(obj, frag.section.file().index(), si) {
+                // ppc64 gives an import no canonical PLT entry (GNU ld's and
+                // lld's global-entry stub) to stand for its address.
+                if layout.arch.is_ppc64() {
+                    return Err(bald_error::unsupported(format!(
+                        "{}: .eh_frame holds the absolute address of `{}`, which a shared \
+                         library defines; bald gives ppc64 imports no canonical PLT entry, \
+                         so recompile with -fPIC",
+                        obj.name,
+                        obj.sym_display_name(si)
+                    )));
+                }
                 return Err(bald_error::internal(format!(
                     "internal error: {}: .eh_frame refers to `{}`, which a shared library \
                      defines, and the link gave it no address",

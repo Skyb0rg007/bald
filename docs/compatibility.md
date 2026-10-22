@@ -584,7 +584,10 @@ their own sections below.
 - Undefined weak references are left for the loader (in `.dynsym`) whenever
   there is one, as GNU ld does; a word in writable data naming one is a
   symbolic relocation the loader fills, as in lld (ppc64's `.toc` words for
-  crtstuff's `_ITM_*` hooks among them). `-z nodynamic-undefined-weak` resolves them to
+  crtstuff's `_ITM_*` hooks among them). An x86-64 position-dependent
+  executable is the exception: there the words and code that name one take
+  0 with no dynamic relocation, and only GOT entries and calls stay the
+  loader's, as in GNU ld and LLD 23. `-z nodynamic-undefined-weak` resolves them to
   zero (mold's executable default); `-z dynamic-undefined-weak` requests the
   default explicitly.
 - Undefined references: error by default; warning under

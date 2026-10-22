@@ -79,6 +79,27 @@ impl DsoShadows {
                 })
     }
 
+    /// Whether an --as-needed library defines entry `key` after an archive
+    /// provider (see [`Self::needed_by_object`]).
+    #[inline]
+    pub fn as_needed_definer(&self, key: usize) -> bool {
+        self.needed.contains_key(&key)
+    }
+
+    /// Whether object `file`'s plain reference makes an --as-needed library
+    /// defining its name needed before GNU ld's scan reaches the member it
+    /// would extract: a command-line root for the name then finds it
+    /// defined, as the object does.
+    pub fn needed_by_object(&self, entry: &QueueEntry<'_>, file: usize, order: &ScanOrder) -> bool {
+        !entry.local
+            && !entry.upgrade_common
+            && self.dsos.binary_search(&file).is_err()
+            && (self.needed.get(&entry.entry.key())).is_some_and(|libraries| {
+                (libraries.iter().find(|&&library| library > file))
+                    .is_some_and(|&library| read_first(order, library, entry, file))
+            })
+    }
+
     /// The inputs inside a group that define a name after its first
     /// provider, by entry key, and whether each is an object (a hidden
     /// reference binds to no shared library's definition): a member of an

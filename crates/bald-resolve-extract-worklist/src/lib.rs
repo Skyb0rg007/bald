@@ -114,15 +114,40 @@ pub fn seed_command_line<'link>(
 
 /// Drop command-line roots that an input defines. The drain extracts for
 /// every queued plain reference, so a root needs a provider only if no
-/// input defines its name, as for an object's references.
+/// input defines its name, as for an object's references. An --as-needed
+/// library's definition counts once an object's reference needs it before
+/// the archive (GNU ld); the root alone does not make it needed.
 pub fn drop_defined_command_line_seeds(
+    (file_seeds, shadows): (&[FileSeed<'_, '_>], &DsoShadows),
     worklist: &mut Worklist<'_, '_>,
     count: usize,
     want_why: bool,
 ) {
-    let keep: Vec<bool> = worklist.queue[..count]
+    let lazy = worklist.lazy;
+    let roots = &worklist.queue[..count];
+    // Rare: a root an --as-needed library may define. Only then are the
+    // objects' references searched for one that needs the library.
+    let candidates: Vec<usize> = (roots.iter())
+        .map(|entry| entry.entry.key())
+        .filter(|&key| shadows.as_needed_definer(key))
+        .collect();
+    let needed: Vec<usize> = if candidates.is_empty() {
+        Vec::new()
+    } else {
+        (file_seeds.iter().enumerate())
+            .flat_map(|(file, seed)| seed.queue.iter().map(move |entry| (file, entry)))
+            .filter(|(file, entry)| {
+                candidates.contains(&entry.entry.key())
+                    && shadows.needed_by_object(entry, *file, lazy.order())
+            })
+            .map(|(_, entry)| entry.entry.key())
+            .collect()
+    };
+    let keep: Vec<bool> = roots
         .iter()
-        .map(|entry| entry.entry.definition_state(worklist.lazy) == NO_DEF)
+        .map(|entry| {
+            entry.entry.definition_state(lazy) == NO_DEF && !needed.contains(&entry.entry.key())
+        })
         .collect();
     if keep.iter().all(|&kept| kept) {
         return;

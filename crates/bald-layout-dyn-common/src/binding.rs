@@ -1,6 +1,6 @@
 //! Symbolic binding shared by relocation scanning and identical-code folding.
 use bald_args_elf::Bsymbolic;
-use bald_elf_types::{STB_WEAK, STT_GNU_IFUNC, STT_OBJECT, STT_TLS};
+use bald_elf_types::{STB_GNU_UNIQUE, STB_WEAK, STT_GNU_IFUNC, STT_OBJECT, STT_TLS};
 use bald_input_origin::archive_member_is_excluded;
 use bald_input_types::{FileRef, GlobalId};
 use bald_resolve_types::{Definition, Resolution};
@@ -49,6 +49,14 @@ impl<'a> BindingPolicy<'a> {
                     self.bsymbolic,
                     Bsymbolic::NonWeak | Bsymbolic::NonWeakFunctions
                 ))
+    }
+
+    /// [`Self::may_preempt`], or a GNU ld link with an input that may define
+    /// an STB_GNU_UNIQUE symbol (the GNU OSABI marks those), which no
+    /// symbolic binding binds locally: the loader keeps one copy per
+    /// process. lld binds them like any other.
+    pub fn may_preempt_any(&self, files: &[FileRef]) -> bool {
+        self.may_preempt() || (self.shared && !self.lld && files.iter().any(|f| f.gnu_osabi))
     }
 
     /// Classify a symbol already selected for the output's export table.
@@ -112,7 +120,8 @@ impl<'a> BindingPolicy<'a> {
         {
             return true;
         }
-        self.bsymbolic == Bsymbolic::Off && !self.dynamic_list_symbolic
+        (self.bsymbolic == Bsymbolic::Off && !self.dynamic_list_symbolic)
+            || (!self.lld && symbol.is_some_and(|symbol| symbol.st_info >> 4 == STB_GNU_UNIQUE))
     }
 
     /// Classify a resolved definition before the export table exists. ICF

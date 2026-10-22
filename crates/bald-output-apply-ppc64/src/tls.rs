@@ -18,32 +18,19 @@
 
 use anyhow::Result;
 use bald_elf_abi::Rela;
-use bald_elf_ppc64::field::{insn, read32, write_ds, write16, write32};
+use bald_elf_ppc64::field::{insn, read32, write_ds, write_prefixed, write16, write32};
 use bald_elf_ppc64::{
-    ADD_R3_R3_R13, Abi, NOP, R_PPC64_GOT_TLSGD_PCREL34, R_PPC64_GOT_TLSGD16,
-    R_PPC64_GOT_TLSGD16_HA, R_PPC64_GOT_TLSGD16_HI, R_PPC64_GOT_TLSLD_PCREL34, R_PPC64_GOT_TLSLD16,
-    R_PPC64_GOT_TLSLD16_HA, R_PPC64_GOT_TLSLD16_HI, R_PPC64_GOT_TPREL_PCREL34,
-    R_PPC64_GOT_TPREL16_DS, R_PPC64_GOT_TPREL16_HA, R_PPC64_GOT_TPREL16_HI,
-    R_PPC64_GOT_TPREL16_LO_DS, R_PPC64_TLS, ha, hi, lo, tls_d_form,
+    ADD_R3_R3_R13, ADDI_R3_R3, ADDIS_R3_R13, Abi, LD_R3, NOP, PADDI_R3_R13, PLD_R3_PCREL,
+    R_PPC64_GOT_TLSGD_PCREL34, R_PPC64_GOT_TLSGD16, R_PPC64_GOT_TLSGD16_HA, R_PPC64_GOT_TLSGD16_HI,
+    R_PPC64_GOT_TLSLD_PCREL34, R_PPC64_GOT_TLSLD16, R_PPC64_GOT_TLSLD16_HA, R_PPC64_GOT_TLSLD16_HI,
+    R_PPC64_GOT_TPREL_PCREL34, R_PPC64_GOT_TPREL16_DS, R_PPC64_GOT_TPREL16_HA,
+    R_PPC64_GOT_TPREL16_HI, R_PPC64_GOT_TPREL16_LO_DS, R_PPC64_TLS, ha, hi, lo, tls_d_form,
 };
 use bald_layout_types::GotEntry;
 use bald_reloc_records::Relocations;
 use bald_reloc_scan_ppc64::{MarkerSite, TlsForm, marker_site};
 
 use crate::{Section, put34};
-
-const ADDIS_R3_R13: u32 = 0x3c6d_0000;
-const ADDI_R3_R3: u32 = 0x3863_0000;
-/// `ld r3, 0(rA)`; rA comes from the instruction it replaces.
-const LD_R3: u32 = 0xe860_0000;
-/// `paddi r3, r13, 0, 0` and `pld r3, 0(0), 1`, prefix word first.
-const PADDI_R3_R13: (u32, u32) = (0x0600_0000, 0x386d_0000);
-const PLD_R3_PCREL: (u32, u32) = (0x0410_0000, 0xe460_0000);
-
-fn write_prefixed<A: Abi>(dst: &mut [u8], off: usize, (prefix, suffix): (u32, u32)) {
-    write32::<A>(dst, off, prefix);
-    write32::<A>(dst, off + 4, suffix);
-}
 
 pub(crate) fn general_dynamic<A: Abi>(
     s: &Section<'_, '_>,

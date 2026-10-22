@@ -11390,9 +11390,17 @@ dependencies = [
 
 [[package]]
 name = "bald-vfs-overlay"
+ "bald-version-script-lex",
 version = "1.0.0"
 dependencies = [
  "anyhow",
+[[package]]
+name = "bald-version-script-lex"
+version = "1.0.0"
+dependencies = [
+ "bald-symbol-pattern",
+]
+
  "yaml-rust2",
 ]
 

@@ -5,6 +5,7 @@
 //! symbol lists, an optional parent version, and `*`/glob wildcard patterns.
 //! `extern "C++" { ... }` blocks match Itanium C++ names after demangling.
 use bald_symbol_pattern::Pattern;
+use bald_version_script_lex::{Tok, tokenize};
 use rustc_hash::{FxHashMap, FxHashSet};
 mod filter;
 use filter::Wildcards;
@@ -120,7 +121,8 @@ pub struct VersionScript {
     pub nodes: Vec<VersionNode>,
     /// Exact global name to its first version node.
     exact_global: FxHashMap<Vec<u8>, usize>,
-    exact_local: FxHashSet<Vec<u8>>,
+    /// Exact local name to its first version node.
+    exact_local: FxHashMap<Vec<u8>, usize>,
     exact_global_max: usize,
     exact_local_max: usize,
     has_cpp: bool,
@@ -173,7 +175,13 @@ impl ExportNodes {
 }
 impl VersionScript {
     pub fn parse(text: &str) -> bald_error::Result<VersionScript> {
+        Self::parse_with(text, false)
+    }
+    /// [`Self::parse`] for GNU ld or, with `lld`, ld.lld, which warns about a
+    /// name both global and local where GNU ld refuses the script.
+    pub fn parse_with(text: &str, lld: bool) -> bald_error::Result<VersionScript> {
         Self::parse_inner(text, false)
+            .map(|script| VersionScript { lld, ..script })
             .and_then(|script| script.validate().map(|()| script))
             .map_err(|error| bald_error::message(error.kind(), error.message()))
     }
@@ -204,6 +212,10 @@ impl VersionScript {
                 }
             }
             earlier.extend(node.name.as_deref());
+        }
+        // LLD warns about a name both global and local instead.
+        if self.lld {
+            return Ok(());
         }
         // A pattern's identity: its text, wildcard-ness and language. GNU ld
         // compares each node with the nodes before it, so a name may be
@@ -267,7 +279,7 @@ impl VersionScript {
     fn indexed(nodes: Vec<VersionNode>) -> Self {
         // Index exact patterns, with the first node winning.
         let mut exact_global: FxHashMap<Vec<u8>, usize> = FxHashMap::default();
-        let mut exact_local: FxHashSet<Vec<u8>> = FxHashSet::default();
+        let mut exact_local: FxHashMap<Vec<u8>, usize> = FxHashMap::default();
         let mut has_cpp = false;
         for (i, n) in nodes.iter().enumerate() {
             has_cpp |= !n.cpp_globals.is_empty() || !n.cpp_locals.is_empty();
@@ -278,7 +290,7 @@ impl VersionScript {
             }
             for p in &n.locals {
                 if let Pattern::Exact(s) = p {
-                    exact_local.insert(s.as_bytes().to_vec());
+                    exact_local.entry(s.as_bytes().to_vec()).or_insert(i);
                 }
             }
         }
@@ -286,7 +298,7 @@ impl VersionScript {
             lld: false,
             nodes,
             exact_global_max: exact_global.keys().map(Vec::len).max().unwrap_or(0),
-            exact_local_max: exact_local.iter().map(Vec::len).max().unwrap_or(0),
+            exact_local_max: exact_local.keys().map(Vec::len).max().unwrap_or(0),
             exact_global,
             exact_local,
             has_cpp,
@@ -378,12 +390,16 @@ impl VersionScript {
         if name.len() <= self.exact_global_max
             && let Some(&i) = self.exact_global.get(name)
         {
-            return Some(ExportVersion::Node(i));
+            // LLD assigns exact names in node order: an earlier `local:` wins.
+            let local_first = self.lld && self.exact_local_node(name).is_some_and(|l| l < i);
+            return (!local_first).then_some(ExportVersion::Node(i));
         }
         if let Some(at) = bald_byte_search::find(b'@', name) {
-            let version = name[at + 1..].strip_prefix(b"@").unwrap_or(&name[at + 1..]);
+            let version = name[at + 1..].strip_prefix(b"@");
+            let default = version.is_some();
+            let version = version.unwrap_or(&name[at + 1..]);
             return self
-                .classify_versioned(&name[..at], version)
+                .classify_versioned(&name[..at], version, default)
                 .unwrap_or(Some(ExportVersion::Base));
         }
         let demangled = self.demangle(name);
@@ -398,7 +414,7 @@ impl VersionScript {
                 }
             }
         }
-        if name.len() <= self.exact_local_max && self.exact_local.contains(name) {
+        if self.exact_local_node(name).is_some() {
             return None;
         }
         if let Some(demangled) = demangled.as_deref()
@@ -417,7 +433,7 @@ impl VersionScript {
         let mut global = None;
         let mut local = None;
         let mut star_global = None;
-        let mut star_local = false;
+        let mut star_local = None;
         let demangled = demangled.as_deref();
         for (i, node) in self.nodes.iter().enumerate() {
             for (globals, locals, name, filters) in [
@@ -443,7 +459,7 @@ impl VersionScript {
                 if specific {
                     local = Some(i);
                 }
-                star_local |= star;
+                star_local = star.then_some(i).or(star_local);
             }
         }
         // LLD applies specific wildcards in node order, with globals winning
@@ -451,10 +467,12 @@ impl VersionScript {
         if self.lld && global.zip(local).is_some_and(|(g, l)| l > g) {
             return None;
         }
-        if let Some(i) = global.or(star_global.filter(|_| local.is_none())) {
+        // So do their bare stars: the last node's wins.
+        let lld_star_local = |g| self.lld && star_local.is_some_and(|l| l > g);
+        if let Some(i) = global.or(star_global.filter(|&g| local.is_none() && !lld_star_local(g))) {
             return Some(ExportVersion::Node(i));
         }
-        if local.is_some() || star_local {
+        if local.is_some() || star_local.is_some() {
             return None;
         }
         // Matched nothing: default is to export (ld keeps unmatched globals
@@ -480,35 +498,70 @@ impl VersionScript {
             },
         );
         self.exact_global.values_mut().for_each(|node| *node += 1);
+        self.exact_local.values_mut().for_each(|node| *node += 1);
         self.default_node = Some(0);
         self
     }
 }
 impl VersionScript {
-    /// The fate of a `.symver` definition `base@version`, or `None` when no
-    /// node is named `version` (an error in a shared library). GNU ld matches
-    /// the base name against that node alone: its `global:` patterns keep the
-    /// symbol, and only failing those may its `local:` ones hide it. Patterns
-    /// in other nodes — a `local: *` beside the exports — never reach it.
-    pub fn classify_versioned(&self, base: &[u8], version: &[u8]) -> Option<Option<ExportVersion>> {
+    /// The fate of a `.symver` definition `base@version` (`base@@version`
+    /// when `default`), or `None` when no node is named `version` (an error
+    /// in a shared library). GNU ld matches the base name against that node
+    /// alone: its `global:` patterns keep the symbol, and only failing those
+    /// may its `local:` ones hide it. Patterns in other nodes — a `local: *`
+    /// beside the exports — never reach it.
+    pub fn classify_versioned(
+        &self,
+        base: &[u8],
+        version: &[u8],
+        default: bool,
+    ) -> Option<Option<ExportVersion>> {
         let index = self
             .nodes
             .iter()
             .position(|node| node.name.as_deref().map(str::as_bytes) == Some(version))?;
-        if self.lld {
-            return Some(Some(ExportVersion::Node(index)));
-        }
         let node = &self.nodes[index];
         let demangled = self.demangle(base);
-        let hits = |plain: &[Pattern], cpp: &[Pattern]| {
-            plain.iter().any(|p| p.matches(base))
-                || demangled
-                    .as_deref()
-                    .is_some_and(|name| cpp.iter().any(|p| p.matches(name)))
+        let hits = |plain: &[Pattern], cpp: &[Pattern], pick: &dyn Fn(&Pattern) -> bool| {
+            plain.iter().any(|p| pick(p) && p.matches(base))
+                || (demangled.as_deref())
+                    .is_some_and(|name| cpp.iter().any(|p| pick(p) && p.matches(name)))
         };
-        let hidden =
-            !hits(&node.globals, &node.cpp_globals) && hits(&node.locals, &node.cpp_locals);
-        Some((!hidden).then_some(ExportVersion::Node(index)))
+        let node_version = Some(ExportVersion::Node(index));
+        if self.lld && default {
+            // LLD files `base@@version` under `base`, which only an exact
+            // `local:` of any node takes; versions in names beat `global:`.
+            let local = |n: &VersionNode| hits(&[], &n.cpp_locals, &|p| !p.is_wildcard());
+            let hidden = self.exact_local_node(base).is_some() || self.nodes.iter().any(local);
+            return Some(node_version.filter(|_| !hidden));
+        }
+        if self.lld {
+            // `base@version` is `version`'s alone: exact names, then other
+            // wildcards, then `*`, with `global:` first at each step.
+            let steps: [&dyn Fn(&Pattern) -> bool; 3] = [
+                &|p| !p.is_wildcard(),
+                &|p| p.is_wildcard() && !matches!(p, Pattern::Any),
+                &|p| matches!(p, Pattern::Any),
+            ];
+            for pick in steps {
+                if hits(&node.globals, &node.cpp_globals, pick) {
+                    return Some(node_version);
+                }
+                if hits(&node.locals, &node.cpp_locals, pick) {
+                    return Some(None);
+                }
+            }
+            return Some(node_version);
+        }
+        let hidden = !hits(&node.globals, &node.cpp_globals, &|_| true)
+            && hits(&node.locals, &node.cpp_locals, &|_| true);
+        Some(node_version.filter(|_| !hidden))
+    }
+    /// The first node whose `local:` list names `name` literally.
+    pub fn exact_local_node(&self, name: &[u8]) -> Option<usize> {
+        (name.len() <= self.exact_local_max)
+            .then(|| self.exact_local.get(name).copied())
+            .flatten()
     }
     /// The text `extern "C++"` patterns match: the demangled name, spelled as
     /// GNU ld's libiberty spells it (`vtable for A`, `std::string`), or the
@@ -575,109 +628,7 @@ impl From<&str> for ParseError {
         Self::Malformed(message.to_owned())
     }
 }
-// --- tokenizer + recursive-descent parser -------------------------------
-#[derive(Debug, PartialEq)]
-enum Tok {
-    LBrace,
-    RBrace,
-    Semi,
-    Colon,
-    Word(String),
-    /// A double-quoted symbol expression: GNU treats wildcard bytes inside it
-    /// literally rather than passing them to fnmatch.
-    Literal(String),
-}
-fn tokenize(text: &str) -> Result<Vec<Tok>, ParseError> {
-    let b = text.as_bytes();
-    let mut toks = Vec::new();
-    let mut i = 0;
-    while i < b.len() {
-        match b[i] {
-            b' ' | b'\t' | b'\r' | b'\n' => i += 1,
-            b'#' => {
-                while i < b.len() && b[i] != b'\n' {
-                    i += 1;
-                }
-            }
-            b'/' if b.get(i + 1) == Some(&b'*') => {
-                i += 2;
-                while i + 1 < b.len() && !(b[i] == b'*' && b[i + 1] == b'/') {
-                    i += 1;
-                }
-                if i + 1 >= b.len() {
-                    return Err("unterminated comment in version script".into());
-                }
-                i += 2;
-            }
-            b'{' => {
-                toks.push(Tok::LBrace);
-                i += 1;
-            }
-            b'}' => {
-                toks.push(Tok::RBrace);
-                i += 1;
-            }
-            b';' => {
-                toks.push(Tok::Semi);
-                i += 1;
-            }
-            b':' if b.get(i + 1) != Some(&b':') => {
-                toks.push(Tok::Colon);
-                i += 1;
-            }
-            b'"' => {
-                i += 1;
-                // Bytes, not chars: a UTF-8 name must keep its encoding.
-                let mut word = Vec::new();
-                while i < b.len() && b[i] != b'"' {
-                    if b[i] == b'\\' && i + 1 < b.len() {
-                        i += 1;
-                    }
-                    word.push(b[i]);
-                    i += 1;
-                }
-                if i < b.len() {
-                    i += 1;
-                }
-                toks.push(Tok::Literal(String::from_utf8_lossy(&word).into_owned()));
-            }
-            _ => {
-                let start = i;
-                let mut scan_classes = true;
-                while i < b.len() {
-                    if b[i] == b'[' && scan_classes {
-                        if let Some(len) = bald_symbol_pattern::character_class_len(&b[i..]) {
-                            i += len;
-                            continue;
-                        }
-                        // No repeated scans of an unmatched bracket's suffix.
-                        scan_classes = false;
-                    }
-                    if matches!(b[i], b' ' | b'\t' | b'\r' | b'\n' | b'{' | b'}' | b';') {
-                        break;
-                    }
-                    if b[i..].starts_with(b"/*") {
-                        break;
-                    }
-                    if b[i] == b':' {
-                        // `global:` is grammar; `namespace::name` is one C++
-                        // pattern token. Consume a double colon as content.
-                        if b.get(i + 1) == Some(&b':') {
-                            i += 2;
-                            continue;
-                        }
-                        break;
-                    }
-                    i += 1;
-                }
-                toks.push(Tok::Word(
-                    String::from_utf8_lossy(&b[start..i]).into_owned(),
-                ));
-            }
-        }
-    }
-    Ok(toks)
-}
+// --- recursive-descent parser -------------------------------------------
 struct Parser<'a> {
     toks: &'a [Tok],
     pos: usize,

@@ -266,6 +266,16 @@ impl RelocScan for X86<'_> {
             let Some(global) = s.interposable() else {
                 return Ok(0);
             };
+            let kind = (class >> RK_SHIFT) & RK_MASK;
+            // A position-dependent executable's weak reference nothing
+            // defines is 0 in a field the link fills, as in GNU ld and lld:
+            // only its GOT entries and calls are the loader's.
+            if !s.cx.common.pic
+                && s.flags() & GF_UNDEFINED_WEAK != 0
+                && matches!(kind, RK_DIRECT | RK_ABSREF | RK_ABSDIRECT)
+            {
+                return Ok(0);
+            }
             // Bound by the loader, it would take a symbolic 32-bit record.
             if s.rtype() == R_X86_64_32 && class & RC_ABS64 != 0 {
                 bail!(
@@ -276,7 +286,7 @@ impl RelocScan for X86<'_> {
                     symbol_name(s.cx.obj, s.rela)
                 );
             }
-            match (class >> RK_SHIFT) & RK_MASK {
+            match kind {
                 // Nothing could carry it out: the loader may bind the name
                 // elsewhere, and a PLT entry is not the data's address.
                 RK_DIRECT

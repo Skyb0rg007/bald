@@ -1,7 +1,7 @@
 //! Defined-name checks and duplicate-assignment warnings for version scripts.
 use bald_resolve_types::{Definition, Resolution};
 use bald_symbol_pattern::Pattern;
-use bald_version_script::{ExportVersion, VersionScript};
+use bald_version_script::{ExportVersion, VersionNode, VersionScript};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 fn defined(definition: Definition) -> bool {
@@ -15,6 +15,22 @@ fn missing(name: &[u8]) -> anyhow::Error {
         "version script assigns version to undefined symbol `{}` (--no-undefined-version)",
         String::from_utf8_lossy(name)
     ))
+}
+
+/// Does an ld.lld `local:` name with no plain definition find a versioned
+/// one? LLD looks for `name@NODE`, and for `name@@VER` under `name`.
+fn versioned_local(
+    script: &VersionScript,
+    node: &VersionNode,
+    name: &[u8],
+    has: &dyn Fn(&[u8]) -> bool,
+) -> bool {
+    let named = |n: &VersionNode, at: &[u8]| {
+        n.name
+            .as_deref()
+            .is_some_and(|v| has(&[name, at, v.as_bytes()].concat()))
+    };
+    named(node, b"@") || script.nodes.iter().any(|n| named(n, b"@@"))
 }
 
 pub fn check(
@@ -123,14 +139,37 @@ pub fn check(
                 return Err(missing(name.as_bytes()));
             }
         }
-        if script.lld && strict {
+        if script.lld {
             for pattern in node.patterns(false, true) {
-                if let Pattern::Exact(name) = pattern
-                    && !has(name.as_bytes())
+                let Pattern::Exact(name) = pattern else {
+                    continue;
+                };
+                let name = name.as_bytes();
+                // LLD assigns exact names in node order, warning about the
+                // later of a `global:` and a `local:` naming one symbol.
+                if let Some(global) = script.exact_global_node(name)
+                    && script.exact_local_node(name) == Some(index)
+                    && has(name)
+                    && let Some(diagnostics) = diagnostics
                 {
-                    return Err(missing(name.as_bytes()));
+                    let version = script.nodes[global].name.as_deref().unwrap_or("<global>");
+                    let version = format!("version '{version}'");
+                    let (from, to) = if global <= index {
+                        (version.as_str(), "VER_NDX_LOCAL")
+                    } else {
+                        ("VER_NDX_LOCAL", version.as_str())
+                    };
+                    diagnostics.warn(format_args!(
+                        "attempt to reassign symbol '{}' of {from} to {to}",
+                        String::from_utf8_lossy(name)
+                    ));
+                }
+                if strict && !has(name) && !versioned_local(script, node, name, &has) {
+                    return Err(missing(name));
                 }
             }
+        }
+        if script.lld && strict {
             for pattern in node.patterns(true, true) {
                 if let Pattern::Exact(name) = pattern
                     && !all_cpp.contains(name)

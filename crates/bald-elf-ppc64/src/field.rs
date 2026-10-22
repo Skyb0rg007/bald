@@ -25,6 +25,11 @@ pub fn write32<A: Abi>(b: &mut [u8], o: usize, v: u32) {
 pub fn write64<A: Abi>(b: &mut [u8], o: usize, v: i64) {
     A::put64(&mut b[o..o + 8], v as u64);
 }
+/// Write a prefixed instruction's two words, prefix first.
+pub fn write_prefixed<A: Abi>(b: &mut [u8], o: usize, (prefix, suffix): (u32, u32)) {
+    write32::<A>(b, o, prefix);
+    write32::<A>(b, o + 4, suffix);
+}
 /// Replace the bits of the instruction at `o` that `mask` selects.
 pub fn patch<A: Abi>(b: &mut [u8], o: usize, mask: u32, v: u32) {
     write32::<A>(b, o, (read32::<A>(b, o) & !mask) | (v & mask));

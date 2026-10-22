@@ -248,6 +248,10 @@ pub const R_PPC64_REL16_HA: u32 = 252;
 
 // Instructions the linker writes or recognizes.
 pub const NOP: u32 = 0x6000_0000;
+/// `cror 15, 15, 15` and `cror 31, 31, 31`, which GCC once emitted in place
+/// of a call's `nop`.
+pub const CROR_15: u32 = 0x4def_7b82;
+pub const CROR_31: u32 = 0x4fff_fb82;
 /// `std r2, 24(r1)`: a call stub parks the caller's TOC pointer in the
 /// ELFv2 TOC save slot of the caller's frame.
 pub const STD_R2_24_R1: u32 = 0xf841_0018;
@@ -261,6 +265,13 @@ pub const MTCTR_R12: u32 = 0x7d89_03a6;
 pub const BCTR: u32 = 0x4e80_0420;
 /// `add r3, r3, r13`: a general-dynamic call relaxed to initial-exec.
 pub const ADD_R3_R3_R13: u32 = 0x7c63_6a14;
+pub const ADDIS_R3_R13: u32 = 0x3c6d_0000;
+pub const ADDI_R3_R3: u32 = 0x3863_0000;
+/// `ld r3, 0(rA)`; rA comes from the instruction it replaces.
+pub const LD_R3: u32 = 0xe860_0000;
+/// `paddi r3, r13, 0, 0` and `pld r3, 0(0), 1`, prefix word first.
+pub const PADDI_R3_R13: (u32, u32) = (0x0600_0000, 0x386d_0000);
+pub const PLD_R3_PCREL: (u32, u32) = (0x0410_0000, 0xe460_0000);
 
 /// Whether the short r2-saving thunk at `at`, `std r2, 24(r1); b x`,
 /// reaches `target` with its `b`. The long form, which reaches through r2
@@ -388,6 +399,20 @@ pub fn patch34<A: Abi>(pair: &mut [u8], v: u64) {
         &mut pair[4..8],
         (suffix & 0xffff_0000) | (v as u32 & 0xffff),
     );
+}
+
+/// Rewrite a PC-relative `pld rt, sym@got@pcrel` into `paddi rt, sym@pcrel`,
+/// keeping its registers and displacement: lld's GOT relaxation. Any other
+/// instruction is left as it is and gives `false`.
+pub fn pld_to_paddi<A: Abi>(pair: &mut [u8]) -> bool {
+    let prefix = A::get32(&pair[..4]);
+    let suffix = A::get32(&pair[4..8]);
+    if prefix & 0xff10_0000 != 0x0410_0000 || suffix & 0xfc00_0000 != 0xe400_0000 {
+        return false;
+    }
+    A::put32(&mut pair[..4], (prefix & 0x00ff_ffff) | 0x0600_0000);
+    A::put32(&mut pair[4..8], (suffix & 0x03ff_ffff) | 0x3800_0000);
+    true
 }
 
 /// Does a 34-bit signed displacement hold `v`?

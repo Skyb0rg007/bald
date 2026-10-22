@@ -192,7 +192,7 @@ fn symver_names_match_only_their_own_node() {
     assert_eq!(vs.classify(b"foo@V1"), None);
     assert_eq!(vs.classify(b"foo@@V2"), None);
     assert_eq!(vs.classify(b"bar@@V2"), node(1));
-    assert_eq!(vs.classify_versioned(b"foo", b"V3"), None);
+    assert_eq!(vs.classify_versioned(b"foo", b"V3", false), None);
 }
 
 #[test]

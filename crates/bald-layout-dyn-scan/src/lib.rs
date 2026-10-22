@@ -535,7 +535,7 @@ pub fn scan_prepare(
         lld: lld_exports,
         excluded_lto_symbols,
     };
-    let preemptible = if binding.may_preempt() {
+    let preemptible = if binding.may_preempt_any(files) {
         let classify = |&gidx: &GlobalId| binding.preemptible_export(files, resolution, gidx);
         let indices: Vec<GlobalId> =
             if bald_performance_policy::symbols::PRODUCTION.parallel_export_filter(exports.len()) {
@@ -638,6 +638,7 @@ pub fn scan_pre(
                 pic,
                 has_ifuncs,
                 has_interposable,
+                lld: opts.prepare.lld_exports,
             },
         },
         x86: X86ScanOptions {

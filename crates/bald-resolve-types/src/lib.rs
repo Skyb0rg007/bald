@@ -526,6 +526,8 @@ pub struct ScriptSymbol {
     pub global: GlobalId,
     pub sym_type: u8,
     pub section: ScriptSection,
+    /// GNU ld's `x = f`: the global named, whose ppc64 local entry it keeps.
+    pub alias: Option<GlobalId>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

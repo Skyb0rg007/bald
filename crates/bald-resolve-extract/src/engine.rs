@@ -371,7 +371,12 @@ where
         &mut worklist.causes,
     );
     if !chosen.lld_order {
-        drop_defined_command_line_seeds(&mut worklist, command_line_seeds, want_why);
+        drop_defined_command_line_seeds(
+            (file_seeds, shadows),
+            &mut worklist,
+            command_line_seeds,
+            want_why,
+        );
     }
     // The references read before these commons extract their own pick.
     if !chosen.in_order() {

@@ -308,13 +308,16 @@ pub fn interposable_gidx(
 /// an interposable one (`interposable_gidx`), or, in writable data, a weak
 /// reference nothing defines that is left to the loader (GF_INTERPOSABLE),
 /// such as crtstuff's `_ITM_*` hooks in ppc64 `.toc` words, as lld leaves
-/// it. Non-PIC code's own words stay the link-time zero.
+/// it. Non-PIC code's own words stay the link-time zero, and so do all of
+/// an x86-64 position-dependent executable's (`weak_words` false), as in GNU
+/// ld and LLD 23.
 pub fn symbolic_word_gidx(
     obj: &ObjectFile,
     resolution: &Resolution,
     (preemptible, global_flags): (&GlobalSet, &[u8]),
     section: usize,
     target: InputSymbolId,
+    weak_words: bool,
 ) -> Option<GlobalId> {
     let i = target.sym.index();
     if i < obj.first_global || i >= obj.symbols.len() {
@@ -323,7 +326,8 @@ pub fn symbolic_word_gidx(
     let gidx = resolution.file_globals[target.file.index()][i - obj.first_global];
     (global_flags[gidx.index()] & GF_DYNAMIC != 0
         || preemptible.contains(&gidx)
-        || matches!(resolution.globals[gidx.index()].def, Definition::WeakUndef)
+        || weak_words
+            && matches!(resolution.globals[gidx.index()].def, Definition::WeakUndef)
             && global_flags[gidx.index()] & GF_INTERPOSABLE != 0
             && obj.sections[section].sh_flags & SHF_WRITE != 0)
         .then_some(gidx)

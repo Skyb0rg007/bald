@@ -168,10 +168,13 @@ pub fn check_shlib_undefined<'link>(
         .collect();
     // A name `-u` keeps undefined is the executable's own reference, which
     // GNU ld leaves to the loader rather than report against the library
-    // (unless --gc-sections, where it reports every one).
+    // (unless --gc-sections, where it reports every one). LLD merges the
+    // library's reference into the link's weak ones, and checks only a
+    // strong undefined symbol.
     let is_satisfied = |name: &[u8]| {
         resolution.lookup(name).is_some_and(|g| {
             !matches!(g.def, resolve::Definition::WeakUndef)
+                || (lld && g.strong_reference().is_none())
                 || (!gc_sections
                     && matches!(g.strong_reference(), Some(resolve::StrongReference::Forced)))
         }) || providers.iter().any(|d| d.defs.contains_key(name))

@@ -17,6 +17,8 @@ pub struct Demands {
     pub absolute: Vec<SectionRelocationId>,
     /// ppc64: a Power10 call goes through the PLT (`ScanResult::notoc_plt`).
     pub notoc_plt: bool,
+    /// ppc64: a TOC-relative reference (`ScanResult::toc_base`).
+    pub toc_base: bool,
     /// Imports a relaxation consumed (`ScanResult::relaxed_imports`).
     pub relaxed_imports: Vec<GlobalId>,
     filter: ImportFilter,
@@ -37,6 +39,7 @@ impl Demands {
             imports: Vec::new(),
             absolute: Vec::new(),
             notoc_plt: false,
+            toc_base: false,
             relaxed_imports: Vec::new(),
             filter: ImportFilter::off(),
         }
@@ -59,6 +62,7 @@ impl Demands {
         self.imports.extend(other.imports);
         self.absolute.extend(other.absolute);
         self.notoc_plt |= other.notoc_plt;
+        self.toc_base |= other.toc_base;
         self.relaxed_imports.extend(other.relaxed_imports);
     }
 
@@ -70,6 +74,7 @@ impl Demands {
             imports: self.imports,
             absolute_sites: self.absolute,
             notoc_plt: self.notoc_plt,
+            toc_base: self.toc_base,
             relaxed_imports: self.relaxed_imports,
         }
         .deduped()
