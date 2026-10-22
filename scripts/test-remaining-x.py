@@ -148,6 +148,23 @@ class RemainingX(unittest.TestCase):
 
 
 
+    def test_X3_3_pe_archives_follow_documented_lld_fixpoint(self):
+        entry = self.obj('win', '.text\n.globl entry\nentry: ret\n', 'x86_64-windows-msvc')
+        later = self.obj('later', '.data\n.quad value\n', 'x86_64-windows-msvc')
+        for name, value in [('first', 42), ('second', 7)]:
+            obj = self.obj(name, f'.text\n.globl value\nvalue: mov ${value},%eax\nret\n', 'x86_64-windows-msvc')
+            self.run_tool(['ar', 'rcs', name + '.a', obj])
+        for linker in [base.LLD, self.root / 'ld.lld', self.root / 'bald']:
+            self.run_tool([linker, '-m', 'i386pep', '-e', 'entry', '--subsystem', 'console', '-o', 'out',
+                           entry, 'first.a', later, 'second.a'])
+            text = b''.join(payload for name, _, payload, _ in self.pe_sections() if name == b'.text')
+            self.assertIn(b'\xb8\x2a\0\0\0\xc3', text)
+        gnu = shutil.which('x86_64-w64-mingw32-ld')
+        if gnu:
+            self.run_tool([gnu, '-e', 'entry', '--subsystem', 'console', '-o', 'out',
+                           entry, 'first.a', later, 'second.a'])
+            text = b''.join(payload for name, _, payload, _ in self.pe_sections() if name == b'.text')
+            self.assertIn(b'\xb8\x07\0\0\0\xc3', text)
 
 
 if __name__ == '__main__':

@@ -1906,7 +1906,13 @@ ones, from COFF objects, import libraries and static archives.
   lld-link, `/OPT:ICF=N` is `/OPT:ICF`, and `/OPT:LBR`/`NOLBR` do nothing;
   bald merges no string tails, so `/OPT:[NO]LLDTAILMERGE` does nothing either.
 - **Archives** (regular and thin) are extracted lazily by a reachability
-  fixpoint, including roots from `.drectve` `/INCLUDE:` and transitive
+  fixpoint in every PE driver, including GNU-style MinGW links, as in
+  lld-link. Archive members remain available to references from later objects;
+  the first archive provider wins regardless of the referrer's position.
+  For example, `rt.o -lf1 o2.o -lf2`, where only `o2.o` references `foo`,
+  takes `foo` from `f1`; GNU MinGW ld takes it from `f2`. This is an
+  intentional PE compatibility exception. The fixpoint also includes roots
+  from `.drectve` `/INCLUDE:` and transitive
   `/DEFAULTLIB:` (with ordered `/NODEFAULTLIB:` suppression).
   `/ALTERNATENAME:from=to` fallbacks resolve lazily without overriding real
   or COFF weak definitions. As in lld-link 23, the lld-link driver applies
