@@ -47,6 +47,7 @@ echo "== benchmark and routing harness checks =="
 uv run --managed-python --script scripts/test-publish-crate.py || exit 1
 uv run --managed-python --script scripts/test-reference-lld.py || exit 1
 uv run --managed-python --script scripts/test-upstream-testsuites.py || exit 1
+uv run --managed-python --script scripts/test-rad-testsuite.py || exit 1
 uv run --managed-python --script scripts/test-ld64-cross.py || exit 1
 uv run --managed-python --script scripts/test-gold-semantics.py || exit 1
 uv run --managed-python --script scripts/test-bench-pe.py || exit 1

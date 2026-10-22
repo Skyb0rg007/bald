@@ -26,6 +26,8 @@
 #              survey mode until BALD_LD64_EXPECT names an observed pass gate
 #   ld64-cross  SDK-free Apple fixtures on arm64/x86-64, using LLD and Unicorn;
 #              gate in scripts/results/ld64-cross/bald-passes.txt
+#   rad        RAD Linker's original Linux-enabled PE/COFF tests;
+#              gate in scripts/results/rad-testsuite/bald-passes-linux.txt
 #   mold       mold's test suite with bald as ld and as ld.lld, GNU ld and
 #              LLD as the references, on x86-64 and under QEMU on AArch64,
 #              RISC-V, LoongArch and POWER; fails when a test in
@@ -59,7 +61,7 @@ else
   echo "warning: $prefix/env.sh missing; run scripts/provision-test-env.sh" >&2
 fi
 stages=("$@")
-[ ${#stages[@]} -eq 0 ] && stages=(build suite llvm22 verify relink gnu-ld gnu-ld-cross gold ld64-cross mold wild fuzz)
+[ ${#stages[@]} -eq 0 ] && stages=(build suite llvm22 verify relink gnu-ld gnu-ld-cross gold ld64-cross rad mold wild fuzz)
 
 # Cases whose inputs need clang 22 (LoongArch PCADD and s390x GOTENT
 # relocations, CFGuard feature symbols); clang 22 in turn lacks the clang 18
@@ -180,6 +182,11 @@ stage_ld64-cross() {
   uv run --managed-python --script scripts/difftest-ld64-testsuite.py "${BALD_LD64_CROSS_WORK:-$out/ld64-cross}" \
     --mode cross --bald target/ci-test/bald --expect scripts/results/ld64-cross/bald-passes.txt \
     --assertions-expect scripts/results/ld64-cross/bald-assertions.txt
+}
+
+stage_rad() {
+  uv run --managed-python --script scripts/difftest-rad-testsuite.py "${BALD_RAD_WORK:-$out/rad}" \
+    --bald target/ci-test/bald --expect scripts/results/rad-testsuite/bald-passes-linux.txt
 }
 
 cross_targets=(aarch64-linux-gnu riscv64-linux-gnu loongarch64-linux-gnu powerpc64le-linux-gnu)

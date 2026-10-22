@@ -1,4 +1,4 @@
-"""Shared mechanics for the gold and Apple ld64 differential suites."""
+"""Shared mechanics for the upstream differential suites."""
 
 import collections
 import hashlib
@@ -25,11 +25,17 @@ def run(command, cwd, log, *, env=None, timeout=1800):
     with Path(log).open("w") as output:
         child = subprocess.Popen([str(arg) for arg in command], cwd=cwd,
                                  stdout=output, stderr=subprocess.STDOUT,
-                                 env=env, start_new_session=True)
+                                 env=env, start_new_session=os.name != "nt")
         try:
             return child.wait(timeout=timeout)
         except subprocess.TimeoutExpired:
-            os.killpg(child.pid, signal.SIGKILL)
+            if os.name == "nt":
+                subprocess.run(["taskkill", "/PID", str(child.pid), "/T", "/F"],
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                if child.poll() is None:
+                    child.kill()
+            else:
+                os.killpg(child.pid, signal.SIGKILL)
             child.wait()
             output.write(f"\nHARNESS TIMEOUT after {timeout}s\n")
             return 124

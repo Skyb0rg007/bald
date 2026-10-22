@@ -85,6 +85,7 @@ BALD_REFERENCE="$REF" "$ROOT/scripts/update-benchmark-linkers.sh"
 #   strace           records the actual files opened by untimed provenance links
 #   libzstd-dev      the static zstd LLVM's libraries need in the W6/W8 link
 APT_PKGS=(hyperfine lld llvm llvm-dev libzstd-dev mingw-w64 musl-tools valgrind strace
+          pkg-config libfreetype-dev libx11-dev libxext-dev libgl-dev libegl-dev
           g++-aarch64-linux-gnu g++-riscv64-linux-gnu qemu-user-static)
 # Wine's package name differs across releases; prefer wine64, fall back to wine.
 command -v wine >/dev/null 2>&1 || command -v wine64 >/dev/null 2>&1 || APT_PKGS+=(wine64)

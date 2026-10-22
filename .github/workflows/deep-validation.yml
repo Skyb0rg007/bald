@@ -37,6 +37,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install --no-install-recommends -y \
             clang lld llvm mingw-w64 wine musl-tools bison flex texinfo zlib1g-dev gdb \
+            pkg-config libfreetype-dev libx11-dev libxext-dev libgl-dev libegl-dev \
             g++-aarch64-linux-gnu g++-riscv64-linux-gnu qemu-user-static
       - name: Full differential and semantic campaign
         env:
@@ -82,6 +83,59 @@ jobs:
             ${{ runner.temp }}/ld64-cross/cases/**/commands.log
             ${{ runner.temp }}/ld64-cross/cases/**/prepare.log
             ${{ runner.temp }}/ld64-cross/cases/**/result.json
+
+      - name: RAD Linker upstream suite on Linux
+        run: |
+          uv run --managed-python --script scripts/difftest-rad-testsuite.py "$RUNNER_TEMP/rad-suite" \
+            --expect scripts/results/rad-testsuite/bald-passes-linux.txt
+      - name: Preserve RAD Linux suite evidence
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: rad-testsuite-linux
+          path: |
+            ${{ runner.temp }}/rad-suite/*.json
+            ${{ runner.temp }}/rad-suite/*.log
+            ${{ runner.temp }}/rad-suite/*.tsv
+            ${{ runner.temp }}/rad-suite/bald-passes.txt
+            ${{ runner.temp }}/rad-suite/reference/**
+            ${{ runner.temp }}/rad-suite/bald/**
+
+  windows:
+    if: ${{ !inputs.wasm_only }}
+    runs-on: windows-2025
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install uv
+        uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9 # v9.0.0
+        with:
+          enable-cache: false
+      - name: Install uv-managed Python
+        run: uv python install
+      - name: Build PE linker
+        run: cargo build --profile ci-test --locked -p bald-pe
+      - name: RAD harness checks
+        run: uv run --managed-python --script scripts/test-rad-testsuite.py
+      - name: RAD Linker native Windows upstream suite
+        shell: pwsh
+        run: |
+          [Environment]::SetEnvironmentVariable('BALD_NATIVE_LLVM', 'C:\Program Files\LLVM', 'User')
+          . .\scripts\windows-env.ps1 -Quiet
+          uv run --managed-python --script scripts/difftest-rad-testsuite.py "$env:RUNNER_TEMP/rad-suite" --bald target/ci-test/bald-pe.exe --report-only
+          exit $LASTEXITCODE
+      - name: Preserve RAD Windows suite evidence
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: rad-testsuite-windows
+          path: |
+            ${{ runner.temp }}/rad-suite/*.json
+            ${{ runner.temp }}/rad-suite/*.log
+            ${{ runner.temp }}/rad-suite/*.tsv
+            ${{ runner.temp }}/rad-suite/bald-passes.txt
+            ${{ runner.temp }}/rad-suite/reference/**
+            ${{ runner.temp }}/rad-suite/bald/**
 
   reloc-grid:
     # The enumerated four-way relocation grid (scripts/reloc-grid): every
