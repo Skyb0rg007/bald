@@ -580,6 +580,7 @@ impl<'link> LtoPlugin<'link> {
             ));
         }
         Self::prepare_runtime()?;
+        bald_lto_input_fd::raise_fd_limit(); // Claimed descriptors stay open.
         let session = PLUGIN_SESSION
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);

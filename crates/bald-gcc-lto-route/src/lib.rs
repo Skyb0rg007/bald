@@ -678,6 +678,188 @@ pub fn route_gcc_relocatable_options(options: &str, has_regular: bool) -> Option
 mod tests {
     #[cfg(unix)]
     use super::GccLtoWrapper;
+    #[cfg(target_os = "linux")]
+    use super::{GCC_LTO_ROUTE_GLIBC_TUNABLES, route_gcc_lto_tunables};
+    use super::{
+        gcc_ltrans_elf_has_cache_pressure, route_gcc_lto_options, route_gcc_ltrans_makefile,
+        route_gcc_relocatable_options,
+    };
+
+    fn ltrans_shape_elf(second_payload: bool) -> Vec<u8> {
+        fn put_u16(data: &mut [u8], offset: usize, value: u16) {
+            data[offset..offset + 2].copy_from_slice(&value.to_le_bytes());
+        }
+        fn put_u32(data: &mut [u8], offset: usize, value: u32) {
+            data[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
+        }
+        fn put_u64(data: &mut [u8], offset: usize, value: u64) {
+            data[offset..offset + 8].copy_from_slice(&value.to_le_bytes());
+        }
+
+        let mut names = b"\0.shstrtab\0".to_vec();
+        let first_name = names.len() as u32;
+        names.extend_from_slice(b".gnu.lto_large_function\0");
+        let second_name = names.len() as u32;
+        names.extend_from_slice(if second_payload {
+            b".gnu.lto_large_table\0"
+        } else {
+            b".gnu.lto_.decls\0"
+        });
+
+        let section_offset = 64usize;
+        let string_offset = section_offset + 4 * 64;
+        let mut data = vec![0u8; string_offset];
+        data.extend_from_slice(&names);
+        data[..4].copy_from_slice(b"\x7fELF");
+        data[4] = 2;
+        data[5] = 1;
+        put_u64(&mut data, 0x28, section_offset as u64);
+        put_u16(&mut data, 0x3a, 64);
+        put_u16(&mut data, 0x3c, 4);
+        put_u16(&mut data, 0x3e, 1);
+
+        let string_header = section_offset + 64;
+        put_u32(&mut data, string_header, 1);
+        put_u64(&mut data, string_header + 24, string_offset as u64);
+        put_u64(&mut data, string_header + 32, names.len() as u64);
+        for (index, name) in [(2usize, first_name), (3, second_name)] {
+            let header = section_offset + index * 64;
+            put_u32(&mut data, header, name);
+            put_u64(&mut data, header + 32, (512 << 10) as u64);
+        }
+        data
+    }
+
+    #[test]
+    fn isolates_only_co_located_large_lto_payloads() {
+        assert!(gcc_ltrans_elf_has_cache_pressure(&ltrans_shape_elf(true)));
+        assert!(!gcc_ltrans_elf_has_cache_pressure(&ltrans_shape_elf(false)));
+    }
+
+    #[test]
+    fn isolates_gccs_first_ltrans_make_target() {
+        let makefile = concat!(
+            "/tmp/x.ltrans0.ltrans.o:\n",
+            "\t@/usr/bin/g++ '-fltrans' '-o' '/tmp/x.ltrans0.ltrans.o'\n",
+            "/tmp/x.ltrans1.ltrans.o:\n",
+            "\t@/usr/bin/g++ '-fltrans' '-o' '/tmp/x.ltrans1.ltrans.o'\n",
+            "all: \\\n",
+            "\t/tmp/x.ltrans1.ltrans.o \\\n",
+            "\t/tmp/x.ltrans0.ltrans.o\n",
+        );
+        let routed = route_gcc_ltrans_makefile(makefile, "0", "1-7").unwrap();
+        assert!(routed.contains(
+            "\t@/usr/bin/taskset -c 0 /usr/bin/g++ '-fltrans' '-o' \
+             '/tmp/x.ltrans1.ltrans.o'"
+        ));
+        assert!(routed.contains(
+            "\t@/usr/bin/taskset -c 1-7 /usr/bin/g++ '-fltrans' '-o' \
+             '/tmp/x.ltrans0.ltrans.o'"
+        ));
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn routes_large_lto_malloc_without_overriding_the_user() {
+        assert_eq!(
+            route_gcc_lto_tunables(None, 22_253_392).as_deref(),
+            Some(GCC_LTO_ROUTE_GLIBC_TUNABLES)
+        );
+        assert_eq!(
+            route_gcc_lto_tunables(
+                Some(std::ffi::OsStr::new("glibc.cpu.hwcaps=-AVX512F")),
+                22_253_392,
+            )
+            .as_deref(),
+            Some(concat!(
+                "glibc.cpu.hwcaps=-AVX512F:",
+                "glibc.malloc.hugetlb=1:glibc.malloc.mmap_threshold=67108864"
+            ))
+        );
+        assert_eq!(route_gcc_lto_tunables(None, (16 << 20) - 1), None);
+        for existing in [
+            "glibc.malloc.hugetlb=0",
+            "glibc.malloc.mmap_threshold=131072",
+        ] {
+            assert_eq!(
+                route_gcc_lto_tunables(Some(std::ffi::OsStr::new(existing)), 22_253_392),
+                None,
+                "overrode {existing}"
+            );
+        }
+        use std::os::unix::ffi::OsStrExt;
+        assert_eq!(
+            route_gcc_lto_tunables(Some(std::ffi::OsStr::from_bytes(b"other=\xff")), 22_253_392),
+            None
+        );
+    }
+
+    #[test]
+    fn limits_saturated_lto_backend_concurrency() {
+        let options = "'-O3' '-flto=auto'";
+        assert_eq!(
+            route_gcc_lto_options(options, 96, 168, 145_108_448).as_deref(),
+            Some("'-O3' '-flto=auto' '-flto=48'")
+        );
+        assert_eq!(
+            route_gcc_lto_options(options, 48, 168, 145_108_448).as_deref(),
+            None
+        );
+        assert_eq!(
+            route_gcc_lto_options(options, 96, 127, 145_108_448).as_deref(),
+            None
+        );
+        assert_eq!(
+            route_gcc_lto_options(options, 96, 168, (128 << 20) - 1).as_deref(),
+            None
+        );
+    }
+
+    #[test]
+    fn leaves_explicit_lto_partition_routing_alone() {
+        for options in [
+            "'-flto=auto' '-flto-partition=1to1'",
+            "'-flto=auto' '--param=lto-min-partition=4000'",
+            "'-flto=auto' '--param=lto-partitions=64'",
+            "'-flto=8'",
+        ] {
+            assert_eq!(
+                route_gcc_lto_options(options, 96, 168, 145_108_448),
+                None,
+                "unexpected route for {options}"
+            );
+        }
+    }
+
+    #[test]
+    fn honors_the_effective_lto_mode() {
+        assert_eq!(
+            route_gcc_lto_options("'-flto=auto' '-flto=8'", 96, 168, 145_108_448),
+            None
+        );
+        assert!(route_gcc_lto_options("'-flto=8' '-flto=auto'", 96, 168, 145_108_448).is_some());
+    }
+
+    #[test]
+    fn routes_only_implicit_mixed_relocatable_lto() {
+        assert_eq!(
+            route_gcc_relocatable_options("'-O2' '-flto'", true).as_deref(),
+            Some("'-O2' '-flto' '-flinker-output=nolto-rel'")
+        );
+        assert_eq!(route_gcc_relocatable_options("'-flto'", false), None);
+        assert_eq!(
+            route_gcc_relocatable_options("'-flto' '-flinker-output=rel'", true),
+            None
+        );
+    }
+
+    #[test]
+    fn leaves_small_or_low_parallelism_lto_alone() {
+        let options = "'-flto=auto'";
+        assert_eq!(route_gcc_lto_options(options, 31, 34, 4_747_472), None);
+        assert_eq!(route_gcc_lto_options(options, 96, 7, 4_747_472), None);
+        assert_eq!(route_gcc_lto_options(options, 96, 34, 262_143), None);
+    }
 
     #[cfg(unix)]
     #[test]

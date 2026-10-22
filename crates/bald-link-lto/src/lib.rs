@@ -13,13 +13,9 @@ use std::path::{Path, PathBuf};
 
 use bald_args_common::{Input, InputKind};
 use bald_dynamic::DsoRefKind;
-#[cfg(all(test, target_os = "linux"))]
-use bald_gcc_lto_route::GCC_LTO_ROUTE_GLIBC_TUNABLES;
 use bald_gcc_lto_route::{
     GccLtoWrapper, route_gcc_lto_options, route_gcc_lto_tunables, route_gcc_relocatable_options,
 };
-#[cfg(test)]
-use bald_gcc_lto_route::{gcc_ltrans_elf_has_cache_pressure, route_gcc_ltrans_makefile};
 use bald_input::expand_inputs;
 use bald_input_load::{InputContext, mmap_input};
 use bald_input_origin::archive_member_is_excluded;
@@ -32,8 +28,10 @@ use bald_lto_abi::{
     LDPK_COMMON, LDPK_DEF, LDPK_UNDEF, LDPK_WEAKDEF, LDPO_DYN, LDPO_EXEC, LDPO_PIE, LDPO_REL,
     OnloadFailed,
 };
-use bald_lto_resolution::{ClaimedFile, NativeSymbols, ResolutionOptions, build_resolutions};
-use bald_lto_wrap::redirect_wrapped_references;
+use bald_lto_resolution::{
+    ClaimedFile, NativeSymbols, Place, ResolutionOptions, build_resolutions,
+};
+use bald_lto_wrap::{redirect_wrapped_references, strengthen_references};
 
 use bald_gcc_lto_discovery::{default_llvm_plugin, default_lto_wrapper, default_plugin};
 
@@ -124,13 +122,20 @@ pub struct RunOptions<'a> {
     pub libraries: LibraryOptions<'a>,
 }
 
+/// The archive members selected before the plugin runs, by kept input.
+struct ArchiveSelection {
+    live: Vec<bool>,
+    /// When each member is extracted (from 1), as `Place::extracted`.
+    extracted: Vec<u32>,
+}
+
 /// Drop only unreachable lazy IR archive members before the plugin handshake.
 /// Regular lazy members stay available for references introduced by codegen.
 fn select_archive_ir<'link>(
     storage: &'link LinkStorage,
     raw: Vec<RawInput<'link>>,
     roots: bald_resolve_extract::Roots<'_>,
-) -> Result<(Vec<RawInput<'link>>, Option<Vec<bool>>)> {
+) -> Result<(Vec<RawInput<'link>>, Option<ArchiveSelection>)> {
     // Native archives also need selection: an unselected member must not
     // preempt an eager IR definition during the plugin's resolution handshake.
     if !raw.iter().any(|unit| matches!(unit, RawInput::Lto(_)))
@@ -140,18 +145,26 @@ fn select_archive_ir<'link>(
     {
         return Ok((raw, None));
     }
-    let Some(live) = bald_resolve_extract::select_live_raw(storage, &raw, roots)? else {
+    let Some(selection) = bald_resolve_extract::select_raw(storage, &raw, roots)? else {
         return Ok((raw, None));
     };
+    let mut extracted = vec![0; raw.len()];
+    for (order, &member) in selection.order.iter().enumerate() {
+        extracted[member] = order as u32 + 1;
+    }
     let mut kept = Vec::with_capacity(raw.len());
-    let mut kept_live = Vec::with_capacity(raw.len());
-    for (unit, live) in raw.into_iter().zip(live) {
+    let mut kept_selection = ArchiveSelection {
+        live: Vec::with_capacity(raw.len()),
+        extracted: Vec::with_capacity(raw.len()),
+    };
+    for ((unit, live), extracted) in raw.into_iter().zip(selection.live).zip(extracted) {
         if live || !matches!(&unit, RawInput::Lto(lto) if lto.lazy) {
             kept.push(unit);
-            kept_live.push(live);
+            kept_selection.live.push(live);
+            kept_selection.extracted.push(extracted);
         }
     }
-    Ok((kept, Some(kept_live)))
+    Ok((kept, Some(kept_selection)))
 }
 
 struct PluginSetup<'link> {
@@ -315,7 +328,8 @@ fn load_plugin<'link>(
 /// after it.
 ///
 /// `redirect_wrap` names the `--wrap` symbols whose same-object references
-/// LLVM left in place for the linker to redirect.
+/// LLVM left in place for the linker to redirect, and `strong` the names the
+/// IR referenced strongly, whose weak references are made strong again.
 fn integrate_generated<'link>(
     input_context: &InputContext<'link>,
     mut kept: Vec<RawInput<'link>>,
@@ -323,7 +337,7 @@ fn integrate_generated<'link>(
     generated: GeneratedInputs,
     output_kind: OutputKind,
     library_options: LibraryOptions<'_>,
-    redirect_wrap: &[String],
+    (redirect_wrap, strong): (&[String], &FxHashSet<&[u8]>),
 ) -> Result<Vec<RawInput<'link>>> {
     let GeneratedInputs {
         objects,
@@ -335,6 +349,11 @@ fn integrate_generated<'link>(
         let mut data = mmap_input(input_context, path)
             .with_context(|| format!("reading LTO-generated object {}", path.display()))?;
         if let Some(rewritten) = redirect_wrapped_references(data, redirect_wrap) {
+            data = storage.retain(rewritten).as_slice();
+        }
+        if !strong.is_empty()
+            && let Some(rewritten) = strengthen_references(data, |name| strong.contains(name))
+        {
             data = storage.retain(rewritten).as_slice();
         }
         let name = storage.retain(path.display().to_string()).as_str();
@@ -367,7 +386,9 @@ fn integrate_generated<'link>(
                 kind: InputKind::Lib(library.trim_start_matches("-l").to_string()),
                 direct: false,
                 script_applied: false,
-                as_needed: false,
+                // GNU ld's own copy of a library already on the line
+                // keeps its --as-needed; one never needed adds no DT_NEEDED.
+                as_needed: true,
                 copy_needed: false,
                 whole_archive: false,
                 link_static: false,
@@ -454,7 +475,7 @@ fn finish_plugin(
 fn claim_inputs<'link: 'names, 'names>(
     storage: &'link LinkStorage,
     raw: Vec<RawInput<'link>>,
-    archive_live: Option<&[bool]>,
+    selection: Option<&ArchiveSelection>,
     plugin: &mut LtoPlugin<'link>,
     gcc: bool,
     symbol_options: SymbolOptions<'names>,
@@ -514,6 +535,14 @@ fn claim_inputs<'link: 'names, 'names>(
     for name in (symbol_options.script.iter()).flat_map(|script| script.symbol_refs()) {
         native.references.insert(name.as_bytes());
     }
+    // ld.lld's `--defsym` and script assignments replace an IR definition.
+    if symbol_options.extraction.ld_lld {
+        let aliases = symbol_options.defsym_aliases.iter();
+        native.redefined.extend(aliases.map(|(alias, _)| alias.as_bytes()));
+        let assigned = (symbol_options.script.iter()).flat_map(|script| script.symbols());
+        let assigned = assigned.filter(|&(_, provide, _)| !provide);
+        native.redefined.extend(assigned.map(|(name, ..)| name.as_bytes()));
+    }
     for dso in symbol_options.needed {
         native.dynamic.extend(dso.defs.keys().copied());
         native.references.extend(dso_references(dso));
@@ -524,7 +553,11 @@ fn claim_inputs<'link: 'names, 'names>(
     // inputs are staged on their own, so a repeated name gets an ordinal.
     let mut claim_names: FxHashMap<&str, usize> = FxHashMap::default();
     for (index, unit) in raw.into_iter().enumerate() {
-        let live = archive_live.map(|live| live[index]);
+        let live = selection.map(|selection| selection.live[index]);
+        let place = Place {
+            index,
+            extracted: selection.map_or(0, |selection| selection.extracted[index]),
+        };
         match unit {
             RawInput::Lto(unit) => {
                 let handle = if gcc {
@@ -541,12 +574,13 @@ fn claim_inputs<'link: 'names, 'names>(
                 };
                 if let Some(handle) = handle {
                     let symbols = plugin.take_symbols(handle);
-                    if archive_member_is_excluded(
+                    let excluded = archive_member_is_excluded(
                         unit.name,
                         unit.archive_name_len,
                         symbol_options.exclude_libs,
                         symbol_options.extraction.ld_lld,
-                    ) {
+                    );
+                    if excluded {
                         let defined = [LDPK_DEF, LDPK_WEAKDEF, LDPK_COMMON];
                         for symbol in symbols.iter().filter(|s| defined.contains(&s.kind)) {
                             excluded_symbols.insert(symbol.name.clone());
@@ -557,14 +591,15 @@ fn claim_inputs<'link: 'names, 'names>(
                     claimed.push(ClaimedFile {
                         handle,
                         name: unit.name,
-                        position: index,
+                        position: place,
                         symbols,
+                        excluded,
                     });
                 } else {
                     if let Ok(symbols) = scan_lazy_symbols(storage, unit.name, unit.data) {
                         let loaded = !unit.lazy || live == Some(true);
                         for symbol in symbols {
-                            native.record(symbol, unit.name, index, loaded);
+                            native.record(symbol, unit.name, place, loaded);
                         }
                     }
                     kept_positions.push(index);
@@ -576,7 +611,7 @@ fn claim_inputs<'link: 'names, 'names>(
                 // its definitions only once it is known to load.
                 if live != Some(false) {
                     for &symbol in unit.syms {
-                        native.record(symbol, unit.name, index, live == Some(true));
+                        native.record(symbol, unit.name, place, live == Some(true));
                     }
                 }
                 kept_positions.push(index);
@@ -584,7 +619,7 @@ fn claim_inputs<'link: 'names, 'names>(
             }
             RawInput::Object(object) => {
                 object
-                    .for_each_lazy_symbol(|symbol| native.record(symbol, object.name, index, true));
+                    .for_each_lazy_symbol(|symbol| native.record(symbol, object.name, place, true));
                 kept_positions.push(index);
                 kept.push(RawInput::Object(object));
             }
@@ -643,18 +678,32 @@ pub struct GeneratedObjects {
     pub count: usize,
     /// The names the claimed IR referenced strongly.
     pub references: Vec<String>,
+    /// Those of them no claimed IR defines.
+    pub undefined: Vec<String>,
 }
 
-/// The names claimed IR references strongly, once each. References codegen
-/// adds later, such as library calls, are not among them.
-fn strong_references(claimed: &[ClaimedFile<'_>]) -> Vec<String> {
+/// The names claimed IR references strongly, once each, and those of them
+/// no claimed file defines. References codegen adds later, such as library
+/// calls, are not among them.
+fn strong_references<'a>(claimed: &'a [ClaimedFile<'_>]) -> (Vec<&'a [u8]>, Vec<&'a [u8]>) {
+    let symbols = || claimed.iter().flat_map(|file| &file.symbols);
+    let defined: FxHashSet<&[u8]> = (symbols())
+        .filter(|symbol| [LDPK_DEF, LDPK_WEAKDEF, LDPK_COMMON].contains(&symbol.kind))
+        .map(|symbol| symbol.name.as_slice())
+        .collect();
     let mut seen = FxHashSet::default();
-    claimed
-        .iter()
-        .flat_map(|file| &file.symbols)
+    let references: Vec<&[u8]> = (symbols())
         .filter(|symbol| symbol.kind == LDPK_UNDEF && seen.insert(symbol.name.as_slice()))
-        .map(|symbol| String::from_utf8_lossy(&symbol.name).into_owned())
-        .collect()
+        .map(|symbol| symbol.name.as_slice())
+        .collect();
+    let undefined = (references.iter().copied())
+        .filter(|name| !defined.contains(name))
+        .collect();
+    (references, undefined)
+}
+
+fn text(name: &[u8]) -> String {
+    String::from_utf8_lossy(name).into_owned()
 }
 
 /// Run LTO over the expanded inputs. Returns the rewritten input list and,
@@ -673,8 +722,9 @@ pub fn run<'link: 'options, 'options>(
     // extraction pass over the generated objects. Only IR whose symbol table
     // cannot be read makes the selector return None, dropping nothing.
     let storage = input_context.storage();
-    let (raw, archive_live) = select_archive_ir(storage, raw, options.symbols.extraction)?;
-    (options.check_targets)(&raw, archive_live.as_deref())?;
+    let (raw, selection) = select_archive_ir(storage, raw, options.symbols.extraction)?;
+    let archive_live = selection.as_ref().map(|selection| selection.live.as_slice());
+    (options.check_targets)(&raw, archive_live)?;
     // Expansion already classified LTO candidates (bitcode / .gnu.lto_*
     // objects), so detecting IR is a variant check, not a byte scan.
     let lto_count = raw.iter().filter(|u| matches!(u, RawInput::Lto(_))).count();
@@ -705,7 +755,7 @@ pub fn run<'link: 'options, 'options>(
     } = claim_inputs(
         storage,
         raw,
-        archive_live.as_deref(),
+        selection.as_ref(),
         &mut plugin,
         is_gcc_plugin,
         options.symbols,
@@ -718,7 +768,7 @@ pub fn run<'link: 'options, 'options>(
         return Ok(RunOutput::unchanged(kept));
     }
 
-    let lto_references = strong_references(&claimed);
+    let (lto_references, lto_undefined) = strong_references(&claimed);
     let resolutions = build_resolutions(
         &claimed,
         &native,
@@ -736,7 +786,8 @@ pub fn run<'link: 'options, 'options>(
     // then ordered as GNU ld orders them, and the ordinary resolver, which
     // keeps the first of equal definitions, sees an IR definition that beat
     // a later native one by coming first ahead of it.
-    let generated_at = kept_positions.partition_point(|&position| position < claimed[0].position);
+    let generated_at =
+        kept_positions.partition_point(|&position| position < claimed[0].position.index);
     let generated = finish_plugin(
         &mut plugin,
         resolutions.values,
@@ -762,11 +813,14 @@ pub fn run<'link: 'options, 'options>(
         options.libraries,
         // GCC ignores get_wrap_symbols and may already have inlined the
         // wrapped function, so only LLVM's output is redirected.
-        if is_gcc_plugin {
-            &[]
-        } else {
-            options.symbols.wrap
-        },
+        (
+            if is_gcc_plugin {
+                &[]
+            } else {
+                options.symbols.wrap
+            },
+            &lto_undefined.iter().copied().collect(),
+        ),
     )?;
     // Only now that every generated object is mapped: under -save-temps GCC
     // can place a generated `.debug.temp.o` beside an extracted archive
@@ -779,7 +833,8 @@ pub fn run<'link: 'options, 'options>(
         lto_objects: GeneratedObjects {
             start: generated_at,
             count: generated_count,
-            references: lto_references,
+            references: lto_references.into_iter().map(text).collect(),
+            undefined: lto_undefined.into_iter().map(text).collect(),
         },
     })
 }
@@ -820,181 +875,5 @@ mod tests {
             assert!(Path::new(&plugin).is_file());
             assert!(default_lto_wrapper().is_some());
         }
-    }
-
-    fn ltrans_shape_elf(second_payload: bool) -> Vec<u8> {
-        fn put_u16(data: &mut [u8], offset: usize, value: u16) {
-            data[offset..offset + 2].copy_from_slice(&value.to_le_bytes());
-        }
-        fn put_u32(data: &mut [u8], offset: usize, value: u32) {
-            data[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
-        }
-        fn put_u64(data: &mut [u8], offset: usize, value: u64) {
-            data[offset..offset + 8].copy_from_slice(&value.to_le_bytes());
-        }
-
-        let mut names = b"\0.shstrtab\0".to_vec();
-        let first_name = names.len() as u32;
-        names.extend_from_slice(b".gnu.lto_large_function\0");
-        let second_name = names.len() as u32;
-        names.extend_from_slice(if second_payload {
-            b".gnu.lto_large_table\0"
-        } else {
-            b".gnu.lto_.decls\0"
-        });
-
-        let section_offset = 64usize;
-        let string_offset = section_offset + 4 * 64;
-        let mut data = vec![0u8; string_offset];
-        data.extend_from_slice(&names);
-        data[..4].copy_from_slice(b"\x7fELF");
-        data[4] = 2;
-        data[5] = 1;
-        put_u64(&mut data, 0x28, section_offset as u64);
-        put_u16(&mut data, 0x3a, 64);
-        put_u16(&mut data, 0x3c, 4);
-        put_u16(&mut data, 0x3e, 1);
-
-        let string_header = section_offset + 64;
-        put_u32(&mut data, string_header, 1);
-        put_u64(&mut data, string_header + 24, string_offset as u64);
-        put_u64(&mut data, string_header + 32, names.len() as u64);
-        for (index, name) in [(2usize, first_name), (3, second_name)] {
-            let header = section_offset + index * 64;
-            put_u32(&mut data, header, name);
-            put_u64(&mut data, header + 32, (512 << 10) as u64);
-        }
-        data
-    }
-
-    #[test]
-    fn isolates_only_co_located_large_lto_payloads() {
-        assert!(gcc_ltrans_elf_has_cache_pressure(&ltrans_shape_elf(true)));
-        assert!(!gcc_ltrans_elf_has_cache_pressure(&ltrans_shape_elf(false)));
-    }
-
-    #[test]
-    fn isolates_gccs_first_ltrans_make_target() {
-        let makefile = concat!(
-            "/tmp/x.ltrans0.ltrans.o:\n",
-            "\t@/usr/bin/g++ '-fltrans' '-o' '/tmp/x.ltrans0.ltrans.o'\n",
-            "/tmp/x.ltrans1.ltrans.o:\n",
-            "\t@/usr/bin/g++ '-fltrans' '-o' '/tmp/x.ltrans1.ltrans.o'\n",
-            "all: \\\n",
-            "\t/tmp/x.ltrans1.ltrans.o \\\n",
-            "\t/tmp/x.ltrans0.ltrans.o\n",
-        );
-        let routed = route_gcc_ltrans_makefile(makefile, "0", "1-7").unwrap();
-        assert!(routed.contains(
-            "\t@/usr/bin/taskset -c 0 /usr/bin/g++ '-fltrans' '-o' \
-             '/tmp/x.ltrans1.ltrans.o'"
-        ));
-        assert!(routed.contains(
-            "\t@/usr/bin/taskset -c 1-7 /usr/bin/g++ '-fltrans' '-o' \
-             '/tmp/x.ltrans0.ltrans.o'"
-        ));
-    }
-
-    #[test]
-    #[cfg(target_os = "linux")]
-    fn routes_large_lto_malloc_without_overriding_the_user() {
-        assert_eq!(
-            route_gcc_lto_tunables(None, 22_253_392).as_deref(),
-            Some(GCC_LTO_ROUTE_GLIBC_TUNABLES)
-        );
-        assert_eq!(
-            route_gcc_lto_tunables(
-                Some(std::ffi::OsStr::new("glibc.cpu.hwcaps=-AVX512F")),
-                22_253_392,
-            )
-            .as_deref(),
-            Some(concat!(
-                "glibc.cpu.hwcaps=-AVX512F:",
-                "glibc.malloc.hugetlb=1:glibc.malloc.mmap_threshold=67108864"
-            ))
-        );
-        assert_eq!(route_gcc_lto_tunables(None, (16 << 20) - 1), None);
-        for existing in [
-            "glibc.malloc.hugetlb=0",
-            "glibc.malloc.mmap_threshold=131072",
-        ] {
-            assert_eq!(
-                route_gcc_lto_tunables(Some(std::ffi::OsStr::new(existing)), 22_253_392),
-                None,
-                "overrode {existing}"
-            );
-        }
-        use std::os::unix::ffi::OsStrExt;
-        assert_eq!(
-            route_gcc_lto_tunables(Some(std::ffi::OsStr::from_bytes(b"other=\xff")), 22_253_392),
-            None
-        );
-    }
-
-    #[test]
-    fn limits_saturated_lto_backend_concurrency() {
-        let options = "'-O3' '-flto=auto'";
-        assert_eq!(
-            route_gcc_lto_options(options, 96, 168, 145_108_448).as_deref(),
-            Some("'-O3' '-flto=auto' '-flto=48'")
-        );
-        assert_eq!(
-            route_gcc_lto_options(options, 48, 168, 145_108_448).as_deref(),
-            None
-        );
-        assert_eq!(
-            route_gcc_lto_options(options, 96, 127, 145_108_448).as_deref(),
-            None
-        );
-        assert_eq!(
-            route_gcc_lto_options(options, 96, 168, (128 << 20) - 1).as_deref(),
-            None
-        );
-    }
-
-    #[test]
-    fn leaves_explicit_lto_partition_routing_alone() {
-        for options in [
-            "'-flto=auto' '-flto-partition=1to1'",
-            "'-flto=auto' '--param=lto-min-partition=4000'",
-            "'-flto=auto' '--param=lto-partitions=64'",
-            "'-flto=8'",
-        ] {
-            assert_eq!(
-                route_gcc_lto_options(options, 96, 168, 145_108_448),
-                None,
-                "unexpected route for {options}"
-            );
-        }
-    }
-
-    #[test]
-    fn honors_the_effective_lto_mode() {
-        assert_eq!(
-            route_gcc_lto_options("'-flto=auto' '-flto=8'", 96, 168, 145_108_448),
-            None
-        );
-        assert!(route_gcc_lto_options("'-flto=8' '-flto=auto'", 96, 168, 145_108_448).is_some());
-    }
-
-    #[test]
-    fn routes_only_implicit_mixed_relocatable_lto() {
-        assert_eq!(
-            route_gcc_relocatable_options("'-O2' '-flto'", true).as_deref(),
-            Some("'-O2' '-flto' '-flinker-output=nolto-rel'")
-        );
-        assert_eq!(route_gcc_relocatable_options("'-flto'", false), None);
-        assert_eq!(
-            route_gcc_relocatable_options("'-flto' '-flinker-output=rel'", true),
-            None
-        );
-    }
-
-    #[test]
-    fn leaves_small_or_low_parallelism_lto_alone() {
-        let options = "'-flto=auto'";
-        assert_eq!(route_gcc_lto_options(options, 31, 34, 4_747_472), None);
-        assert_eq!(route_gcc_lto_options(options, 96, 7, 4_747_472), None);
-        assert_eq!(route_gcc_lto_options(options, 96, 34, 262_143), None);
     }
 }
