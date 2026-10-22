@@ -126,7 +126,6 @@ struct RelrPolicy {
     enabled: bool,
     size_hint: u64,
 }
-
 impl RelrPolicy {
     /// GNU and LLD pack relative relocations when asked. This libc is only a candidate:
     /// `build_requirements` adds GLIBC_ABI_DT_RELR only if it already needs a version there.
@@ -148,7 +147,6 @@ impl RelrPolicy {
         }
     }
 }
-
 /// Own preemption state exactly once while preserving the distinction
 /// between a link with no dynamic metadata and one whose metadata owns it.
 #[expect(
@@ -159,7 +157,6 @@ enum DynamicMetadataState {
     Disabled(GlobalSet),
     Enabled(DynamicMetadata),
 }
-
 impl DynamicMetadataState {
     fn metadata(&self) -> Option<&DynamicMetadata> {
         match self {
@@ -180,7 +177,6 @@ impl DynamicMetadataState {
         }
     }
 }
-
 /// Whether input sections went into output section `name`, which may still
 /// be empty: inputs in a section the linker also fills are set aside until
 /// its contents are sized (`bald_layout_bin::hosted`).
