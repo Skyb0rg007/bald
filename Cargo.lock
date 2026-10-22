@@ -7430,10 +7430,10 @@ dependencies = [
  "bald-relink-reuse",
  "bald-resolve-types",
  "bald-script-sections",
+ "bald-sframe",
  "bytemuck",
  "memmap2",
 ]
- "bald-sframe",
 
 [[package]]
 name = "bald-output-rel-addends"
@@ -11385,15 +11385,10 @@ dependencies = [
  "bald-error",
  "bald-itanium-demangle",
  "bald-symbol-pattern",
+ "bald-version-script-lex",
  "rustc-hash",
 ]
 
-[[package]]
-name = "bald-vfs-overlay"
- "bald-version-script-lex",
-version = "1.0.0"
-dependencies = [
- "anyhow",
 [[package]]
 name = "bald-version-script-lex"
 version = "1.0.0"
@@ -11401,6 +11396,11 @@ dependencies = [
  "bald-symbol-pattern",
 ]
 
+[[package]]
+name = "bald-vfs-overlay"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
  "yaml-rust2",
 ]
 
