@@ -21,7 +21,7 @@ pub struct MachoArgs {
     pub compatibility_version: Option<u32>,
     pub current_version: Option<u32>,
     pub dependency_info: Option<PathBuf>,
-    pub sectcreate: Vec<(String, String, PathBuf)>,
+    pub sectcreate: Vec<(String, String, Vec<u8>)>,
     pub lto_library: Option<PathBuf>,
     pub lto_adapter: Option<PathBuf>,
     pub lto_cache: Option<PathBuf>,

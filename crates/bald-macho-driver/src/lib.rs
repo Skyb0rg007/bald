@@ -572,18 +572,11 @@ fn link_inner(
         }
     }
 
-    // Read synthetic section contents before the backend starts writing.
+    // Use the parsed snapshot whose bytes contributed to the cache key.
     let sectcreate: Vec<(String, String, Vec<u8>)> = macho_args
         .sectcreate
         .iter()
-        .map(|(segment, section, path)| -> Result<_> {
-            let data = std::fs::read(path).map_err(|error| {
-                anyhow::anyhow!("cannot read -sectcreate {}: {error}", path.display())
-            })?;
-            Ok((segment.clone(), section.clone(), data))
-        })
-        .collect::<Result<Vec<_>>>()?
-        .into_iter()
+        .cloned()
         // -add_empty_section: a section with nothing in it, which the
         // same path creates as it does any other.
         .chain(

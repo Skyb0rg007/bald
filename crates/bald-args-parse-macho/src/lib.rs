@@ -228,12 +228,13 @@ pub fn handle<'arg, I: Iterator<Item = &'arg str>>(
             let seg = next(arg)?.to_string();
             let sect = next(arg)?.to_string();
             let path = PathBuf::from(next(arg)?);
-            // Its bytes are the section, so the relink cache must see an
-            // edit. They are read again when the section is built, where
-            // an unreadable file fails.
-            let bytes = std::fs::read(&path).unwrap_or_default();
+            // Hash exactly the snapshot the backend emits. Reopening the
+            // file there could cache output made from a different version.
+            let bytes = std::fs::read(&path)
+                .with_context(|| format!("cannot read {arg} {}", path.display()))?;
             state.common.aux_hash = state.common.aux_hash.rotate_left(15) ^ fnv1a(&bytes);
-            state.macho.sectcreate.push((seg, sect, path));
+            state.common.aux_files.push(path);
+            state.macho.sectcreate.push((seg, sect, bytes));
         }
         "-exported_symbols_list" => {
             let names = read_name_list(state.common, arg, next(arg)?, 9)?;
