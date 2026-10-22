@@ -153,6 +153,7 @@ pub fn prepare_link_expanded<'link>(
             debug: bald_layout_bin_names::DebugOutput::new(
                 args.common.strip_debug || args.common.strip_all,
                 false,
+                args.elf.linking.ld_lld,
             )
             .with_gdb_only(args.common.strip_debug_gdb),
             gc: args.elf.layout.gc_sections && !args.elf.output_kind.is_relocatable(),

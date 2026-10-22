@@ -290,6 +290,7 @@ pub fn finish_link_expanded<'link>(
                 strip_debug: bald_layout_bin_names::DebugOutput::new(
                     args.common.strip_debug || args.common.strip_all,
                     bald_elf_link_options::omit_gnu_pubnames(args, arch),
+                    args.elf.linking.ld_lld,
                 )
                 .with_gdb_only(args.common.strip_debug_gdb),
                 prescan_merges: args.elf.layout.gc_sections || args.common.icf != IcfArg::None,
