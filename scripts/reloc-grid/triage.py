@@ -28,6 +28,8 @@ def sig(o, exp):
             return "ok"
         if v.startswith(("SIG", "TIMEOUT")):
             return v
+        if v == "LINKED":
+            return "linked"
         if v.startswith("EXIT"):
             return v.split(":")[0]
         return "val"
@@ -154,10 +156,27 @@ def rule_matches(rule, m):
     return True
 
 
-def classify(ms, rules):
+def classify(ms, rules, twins=()):
+    """twins: mismatches of a twin architecture (ppc64le for ppc64) whose
+    outputs ran; a mismatch no rule explains takes its twin cell's rule."""
     for m in ms:
         m["rule"] = next((r for r in rules if rule_matches(r, m)), None)
+    by_cell = {}
+    for t in twins:
+        by_cell.setdefault((t["id"].split("-", 1)[1], t["personality"], t["kind"]), t)
+    for m in ms:
+        if m["rule"] is None and m["arch"] in TWIN:
+            t = by_cell.get((m["id"].split("-", 1)[1], m["personality"], m["kind"]))
+            if t is not None and t.get("rule"):
+                r = t["rule"]
+                m["rule"] = dict(r, id=f"{TWIN[m['arch']]}:{r['id']}",
+                                 reason="as the little-endian twin cell: " + r["reason"])
     return ms
+
+
+# An architecture whose dynamic outputs are only linked (RUN:LINKED) borrows
+# the triage of its twin's cells, which ran.
+TWIN = {"ppc64": "ppc64le"}
 
 
 def signature(m):
@@ -210,10 +229,14 @@ def oracle_function():
     return lambda rec: oracle(rec, importlib.import_module(f"cells_{rec['arch']}"))
 
 
-def report(recs, arches, verbose=False):
+def report(recs, arches, verbose=False, twin_recs=()):
     rules = load_rules()
     of = oracle_function()
-    ms = classify([m for r in recs for m in mismatches(r, of)], rules)
+    ms = [m for r in recs for m in mismatches(r, of)]
+    twin_arches = set(TWIN.values())
+    twins = classify([m for r in twin_recs for m in mismatches(r, of)]
+                     + [m for m in ms if m["arch"] in twin_arches], rules)
+    ms = classify(ms, rules, twins)
     out = []
     w = out.append
     w("# Relocation grid report\n")
@@ -263,7 +286,7 @@ def report(recs, arches, verbose=False):
             ex = c[0]
             w(f"  {len(c):5}  {' | '.join(s)}")
             w(f"         {axes(c)}")
-            w(f"         e.g. {ex['id']}  gnu={ex['gnu']} lld={ex['lld']}")
+            w(f"         e.g. {ex['id']}  gnu={ex.get('gnu', '-')} lld={ex.get('lld', '-')}")
             if not rule or verbose:
                 for k, msg in ex["msgs"].items():
                     if msg:

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Enumerated four-way relocation differential grid (bald as ld and as
-ld.lld, GNU ld, LLD) for x86-64, aarch64 and riscv64. See README.md.
+ld.lld, GNU ld, LLD) for x86-64, aarch64, riscv64, i386, arm, ppc64le and
+loongarch64. See README.md.
 
   grid.py run    [--arch A,B] [--jobs N] [--filter REGEX] [--limit N] [--keep]
   grid.py report [--arch A,B] [-v]
@@ -54,15 +55,20 @@ class Ctx:
         self.common = os.path.join(config.WORK, arch, "common")
         self.work = os.path.join(config.WORK, arch, "work")
         gnu = self.arch.gnu_ld_path()
+        m = self.arch.link_m
         self.linkers = {
-            "gnu": ([gnu], self.arch.gnu_env()),
-            "lld": ([config.LLD, "-flavor", "gnu"], {}),
-            "bald_ld": ([os.path.join(BIN, "ld")], {}),
-            "bald_lld": ([os.path.join(BIN, "ld.lld")], {}),
+            "gnu": ([gnu, *m], self.arch.gnu_env()),
+            "lld": ([config.LLD, "-flavor", "gnu", *m], {}),
+            "bald_ld": ([os.path.join(BIN, "ld"), *m], {}),
+            "bald_lld": ([os.path.join(BIN, "ld.lld"), *m], {}),
         }
+        # The fetched 2.44 assembler needs its libraries, as its ld does.
+        g = self.arch.gas[0]
+        self.gas_env = self.arch.gnu_env() if config.BINUTILS != "system" and \
+            g.startswith(config.BINUTILS) else {}
 
     def asm(self, src, obj, cwd):
-        return sh(self.arch.gas + [src, "-o", obj], cwd)
+        return sh(self.arch.gas + [src, "-o", obj], cwd, env=self.gas_env)
 
     def build_common(self):
         os.makedirs(self.common, exist_ok=True)
@@ -70,17 +76,16 @@ class Ctx:
         for name, text in (("other.s", self.mod.OTHER_OBJECT), ("libdef.s", self.mod.LIBDEF)):
             with open(os.path.join(self.common, name), "w") as f:
                 f.write(text)
-        cc = "gcc" if self.arch.name == "x86_64" else f"{self.arch.triple}-gcc"
         gnu, genv = self.linkers["gnu"]
-        cflags = [cc, "-c", "-O1", "-fPIE", "-ffreestanding", "-fno-stack-protector",
+        cflags = [*self.arch.cc, "-c", "-O1", "-fPIE", "-ffreestanding", "-fno-stack-protector",
                   "-fno-builtin", "-fno-asynchronous-unwind-tables", *self.arch.cflags,
                   os.path.join(config.HERE, f"start_{self.arch.name}.c")]
         steps = [
             (cflags + ["-o", "start.o"], {}),
             # Static outputs also set up TLS and apply IRELATIVE records.
             (cflags + ["-DSTATIC_START", "-o", "start_static.o"], {}),
-            (self.arch.gas + ["other.s", "-o", "other.o"], {}),
-            (self.arch.gas + ["libdef.s", "-o", "libdef.o"], {}),
+            (self.arch.gas + ["other.s", "-o", "other.o"], self.gas_env),
+            (self.arch.gas + ["libdef.s", "-o", "libdef.o"], self.gas_env),
             (gnu + ["-shared", "-soname", "libdef.so", "-o", "libdef.so", "libdef.o"], genv),
         ]
         for cmd, env in steps:
@@ -98,7 +103,9 @@ class Ctx:
         start, other, libdef = (os.path.join(self.common, x)
                                 for x in ("start.o", "other.o", "libdef.so"))
         dyn = ["-dynamic-linker", a.ldso, "-rpath", self.common]
-        sysdeps = [libdef, a.libc, a.ldso_file]
+        # Without a sysroot dynamic outputs link against libdef.so alone and
+        # are not run (RUN:LINKED); their shapes are still compared.
+        sysdeps = [libdef, a.libc, a.ldso_file] if a.dynamic else [libdef]
         product = os.path.join(d, tag)
         if out == "static":
             start = os.path.join(self.common, "start_static.o")
@@ -132,6 +139,8 @@ class Ctx:
                           env=genv)
             if rc:
                 return "FINAL_REFUSE", first_line(e), None
+        if not a.dynamic and out != "static":
+            return "RUN:LINKED", "", product
         return self.run_exe(os.path.join(d, tag), d), "", product
 
     def run_exe(self, path, cwd):
@@ -217,7 +226,7 @@ def judge(res, expected, cell, mod):
         if all(v == "REFUSE" for v in vals):
             return "all_refuse"
         if all(v.startswith("RUN:") for v in vals) and len(set(vals)) == 1:
-            if expected is not None and rg != "RUN:" + expected:
+            if expected is not None and rg not in ("RUN:" + expected, "RUN:LINKED"):
                 return "agree_unexpected"
             return "agree_run"
         return "agree_mixed"
@@ -324,7 +333,9 @@ def cmd_run(args):
             # A filtered run replaces only its own cells' records.
             keep = {}
             if args.filter or args.limit:
-                keep = {r["id"]: r for r in load_results([arch])}
+                # ... and drops records of cells the module no longer has.
+                valid = {c["id"] for c in ctx.mod.enumerate_cells()}
+                keep = {r["id"]: r for r in load_results([arch]) if r["id"] in valid}
             n = 0
             with cf.ThreadPoolExecutor(args.jobs) as ex:
                 for rec in ex.map(lambda c: ctx.do_cell(c, args.keep), cells):
@@ -365,7 +376,9 @@ def cmd_report(args):
     recs = load_results(names)
     if not recs:
         sys.exit(f"no results under {RESULTS}")
-    text = triage.report(recs, names, verbose=getattr(args, "verbose", False))
+    twins = [t for t in {triage.TWIN.get(n) for n in names} - set(names) if t]
+    text = triage.report(recs, names, verbose=getattr(args, "verbose", False),
+                         twin_recs=load_results(twins))
     path = os.path.join(RESULTS, "report.txt")
     with open(path, "w") as f:
         f.write(text)
@@ -375,7 +388,7 @@ def cmd_report(args):
 
 
 def cmd_one(args):
-    arch = next((a for a in config.ARCHES if args.id.startswith(a + "-")), None)
+    arch = max((a for a in config.ARCHES if args.id.startswith(a + "-")), key=len, default=None)
     if arch is None:
         sys.exit(f"cell ids start with an architecture: {', '.join(config.ARCHES)}")
     ctx = Ctx(arch)

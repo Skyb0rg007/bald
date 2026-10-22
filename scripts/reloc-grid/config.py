@@ -30,10 +30,26 @@ BINUTILS = os.environ.get("RELOC_GRID_BINUTILS") or (
 
 
 LLVM_MC = os.environ.get("RELOC_GRID_LLVM_MC", shutil.which("llvm-mc") or "llvm-mc")
+# Cross glibc that fetch-binutils.sh extracts for arches the host lacks.
+SYSROOTS = os.path.join(WORK, "sysroots")
+
+
+def find_sysroot(name, triple):
+    """RELOC_GRID_SYSROOT_<ARCH>, else the host's /usr/<triple>, else the
+    one fetch-binutils.sh extracted. None: no loader or libc to run dynamic
+    outputs with (the grid then links them without libc and compares shapes)."""
+    env = os.environ.get(f"RELOC_GRID_SYSROOT_{name.upper()}")
+    if env:
+        return env
+    for root in (f"/usr/{triple}", os.path.join(SYSROOTS, "usr", triple)):
+        if os.path.exists(os.path.join(root, "lib", "libc.so.6")):
+            return root
+    return None
 
 
 class Arch:
-    def __init__(self, name, triple, ldso, sysroot, runner, cflags, emul):
+    def __init__(self, name, triple, ldso, sysroot, runner, cflags, emul, cc=None, gas=None,
+                 libdir=None, mc=None, link_m=False, gas_args=()):
         self.name = name
         self.triple = triple
         self.ldso = ldso  # PT_INTERP path as seen by the program
@@ -41,6 +57,16 @@ class Arch:
         self.runner = runner  # e.g. ["qemu-aarch64-static"]
         self.cflags = cflags
         self.emul = emul
+        # C compiler for start_<arch>.c (default <triple>-gcc), assembler
+        # (default <triple>-as, else the fetched 2.44 one), the host's libdir
+        # for a non-qemu foreign ABI (i386), llvm-mc triple and options, and
+        # whether every link names its emulation with -m.
+        self._cc = cc
+        self._gas = gas
+        self._libdir = libdir
+        self.mc = mc or [f"-triple={triple}"]
+        self.link_m = ["-m", emul] if link_m else []
+        self.gas_args = list(gas_args)
 
     def tool(self, name):
         if self.name == "x86_64" and name in ("as", "ld", "readelf", "objdump"):
@@ -48,18 +74,37 @@ class Arch:
         return f"{self.triple}-{name}"
 
     @property
+    def cc(self):
+        if self._cc:
+            return list(self._cc)
+        return ["gcc"] if self.name == "x86_64" else [f"{self.triple}-gcc"]
+
+    @property
     def gas(self):
+        return self._gas_cmd() + self.gas_args
+
+    def _gas_cmd(self):
         override = os.environ.get(f"RELOC_GRID_AS_{self.name.upper()}")
         if override:
             return override.split()
         ref = self.gnu_ld_path().rsplit("-ld", 1)[0] + "-as"
         if BINUTILS != "system" and os.environ.get("RELOC_GRID_REF_AS") == "1" and os.path.exists(ref):
             return [ref]
-        return [shutil.which(self.tool("as")) or self.tool("as")]
+        if self._gas:
+            return list(self._gas)
+        found = shutil.which(self.tool("as"))
+        if not found and os.path.exists(ref):
+            return [ref]  # no host cross assembler: the fetched 2.44 one
+        return [found or self.tool("as")]
 
     def llvm_mc(self):
         extra = ["-mattr=+m,+a,+f,+d,+c,+relax"] if self.name == "riscv64" else []
-        return [LLVM_MC, f"-triple={self.triple}", "-filetype=obj", *extra]
+        return [LLVM_MC, *self.mc, "-filetype=obj", *extra]
+
+    @property
+    def dynamic(self):
+        """Whether dynamic outputs can be linked against libc and run."""
+        return bool(self.sysroot or self._libdir or not self.runner)
 
     def gnu_ld_path(self):
         override = os.environ.get(f"RELOC_GRID_GNU_LD_{self.name.upper()}")
@@ -76,6 +121,8 @@ class Arch:
 
     @property
     def libdir(self):
+        if self._libdir:
+            return self._libdir
         if self.sysroot:
             return os.path.join(self.sysroot, "lib")
         return "/lib/x86_64-linux-gnu"
@@ -86,6 +133,8 @@ class Arch:
 
     @property
     def ldso_file(self):
+        if self._libdir:
+            return os.path.join(self._libdir, os.path.basename(self.ldso))
         if self.sysroot:
             return os.path.join(self.sysroot, "lib", os.path.basename(self.ldso))
         return self.ldso
@@ -103,4 +152,34 @@ ARCHES = {
     "riscv64": Arch("riscv64", "riscv64-linux-gnu", "/lib/ld-linux-riscv64-lp64d.so.1",
                     os.environ.get("RELOC_GRID_SYSROOT_RISCV64", "/usr/riscv64-linux-gnu"),
                     ["qemu-riscv64-static"], ["-mno-relax"], "elf64lriscv"),
+    # Added after the first three: they also pass -m <emulation> to every link.
+    "i386": Arch("i386", "i686-linux-gnu", "/lib/ld-linux.so.2", None, [],
+                 ["-fcf-protection=none"], "elf_i386", cc=["gcc", "-m32"], gas=["as", "--32"],
+                 libdir=os.environ.get("RELOC_GRID_LIBDIR_I386", "/usr/lib/i386-linux-gnu"),
+                 mc=["-triple=i686-linux-gnu"], link_m=True),
+    "arm": Arch("arm", "arm-linux-gnueabihf", "/lib/ld-linux-armhf.so.3",
+                find_sysroot("arm", "arm-linux-gnueabihf"), ["qemu-arm-static"],
+                ["-marm", "-march=armv7-a", "-mfloat-abi=hard"], "armelf_linux_eabi",
+                cc=["clang", "--target=arm-linux-gnueabihf"],
+                mc=["-triple=armv7a-linux-gnueabihf"], link_m=True,
+                gas_args=["-march=armv7-a", "-mfloat-abi=hard"]),
+    "ppc64le": Arch("ppc64le", "powerpc64le-linux-gnu", "/lib64/ld64.so.2",
+                    find_sysroot("ppc64le", "powerpc64le-linux-gnu"),
+                    ["qemu-ppc64le-static", "-cpu", "power10"], ["-mcpu=power8"], "elf64lppc",
+                    cc=["clang", "--target=powerpc64le-linux-gnu"],
+                    mc=["-triple=powerpc64le-linux-gnu", "-mcpu=pwr10"], link_m=True,
+                    gas_args=["-mpower10"]),
+    # Big-endian ELFv2. The only big-endian glibc sysroot is ELFv1, so none is
+    # used: static outputs run, the others are compared by shape.
+    "ppc64": Arch("ppc64", "powerpc64-linux-gnu", "/lib64/ld64.so.2", None,
+                  ["qemu-ppc64-static", "-cpu", "power10"], ["-mcpu=power8", "-mabi=elfv2"],
+                  "elf64ppc", cc=["clang", "--target=powerpc64-linux-gnu"],
+                  mc=["-triple=powerpc64-linux-gnu", "-mcpu=pwr10"], link_m=True,
+                  gas_args=["-mpower10"]),
+    "loongarch64": Arch("loongarch64", "loongarch64-linux-gnu",
+                        "/lib64/ld-linux-loongarch-lp64d.so.1",
+                        find_sysroot("loongarch64", "loongarch64-linux-gnu"),
+                        ["qemu-loongarch64-static"], ["-mno-relax"], "elf64loongarch",
+                        cc=["clang", "--target=loongarch64-linux-gnu"],
+                        mc=["-triple=loongarch64-linux-gnu"], link_m=True),
 }

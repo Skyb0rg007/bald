@@ -1,7 +1,8 @@
 # Relocation grid
 
 An enumerated four-way differential test of bald's ELF relocation handling
-on x86-64, aarch64 and riscv64. Every cell (relocation type or instruction
+on x86-64, aarch64, riscv64, i386, 32-bit ARM (ARM and Thumb), ppc64le
+(and big-endian ELFv2 ppc64) and loongarch64. Every cell (relocation type or instruction
 form × target kind × output kind × addend × placement) is assembled once
 and linked by bald as `ld`, bald as `ld.lld` (the personality comes from
 the argv[0] symlink name), GNU ld and LLD; each output is run (natively or
@@ -11,7 +12,7 @@ compared by their *dynamic shape*. Mismatches are triaged against
 
 ## Run
 
-    scripts/reloc-grid/run.sh                       # all three architectures, ~25 min on 4 cores
+    scripts/reloc-grid/run.sh                       # every architecture, ~70 min on 4 cores
     scripts/reloc-grid/run.sh --arch aarch64        # one architecture
     scripts/reloc-grid/run.sh --filter 'GOTPCREL'   # regex over cell ids; merges into earlier results
     python3 scripts/reloc-grid/grid.py report [-v]  # re-triage stored results (after editing rules)
@@ -31,6 +32,21 @@ cannot write), `qemu-aarch64-static`, `qemu-riscv64-static`, and the
 sysroots `/usr/aarch64-linux-gnu` and `/usr/riscv64-linux-gnu`. Dynamic
 cells run with `QEMU_LD_PREFIX` set to the sysroot.
 
+The later architectures need: i386 — `gcc -m32`, the host's `as --32` and
+32-bit glibc (`/usr/lib/i386-linux-gnu`; outputs run natively); arm,
+ppc64le, ppc64, loongarch64 — `clang` (it compiles `start_<arch>.c` for any
+target), the fetched 2.44 cross `as` unless the host has
+`<triple>-as`, `qemu-arm-static`, `qemu-ppc64le-static` and
+`qemu-ppc64-static` (`-cpu power10`, for the prefixed forms),
+`qemu-loongarch64-static`, and a glibc sysroot: `/usr/<triple>` if
+present, else the `libc6-<arch>-cross` (glibc 2.41) that
+`fetch-binutils.sh` extracts to `$RELOC_GRID_WORK/sysroots`. These
+architectures pass `-m <emulation>` to every link. An architecture with no
+sysroot links its dynamic outputs against `libdef.so` alone and does not
+run them (outcome `RUN:LINKED`, judged by link outcome and dynamic shape):
+ppc64 (big-endian ELFv2) works this way, since the only big-endian glibc is
+ELFv1.
+
 ### Configuration (environment)
 
 | variable | default | meaning |
@@ -42,15 +58,18 @@ cells run with `QEMU_LD_PREFIX` set to the sysroot.
 | `RELOC_GRID_LLD` | rust 1.99.0's `rust-lld` (LLD 23.1.1) | run as `-flavor gnu` |
 | `RELOC_GRID_AS_<ARCH>` | host `as` / `<triple>-as` (2.42) | assembler |
 | `RELOC_GRID_LLVM_MC` | `llvm-mc` | for cells naming relocations GNU as lacks |
-| `RELOC_GRID_SYSROOT_AARCH64`, `_RISCV64` | `/usr/<triple>` | loader prefix for qemu |
+| `RELOC_GRID_SYSROOT_AARCH64`, `_RISCV64`, `_ARM`, `_PPC64LE`, `_LOONGARCH64` | `/usr/<triple>`, else `$RELOC_GRID_WORK/sysroots/usr/<triple>` | loader prefix for qemu |
+| `RELOC_GRID_LIBDIR_I386` | `/usr/lib/i386-linux-gnu` | i386 libc and loader |
 | `RELOC_GRID_RULES` | `known-differences.toml` here | rules file |
 
 `fetch-binutils.sh` downloads Debian trixie's binutils 2.44 `.deb`s
-(`binutils-{x86-64,aarch64,riscv64}-linux-gnu`, `libbinutils`, `libctf0`,
+(`binutils-<triple>` for x86-64, aarch64, riscv64, i686, arm-linux-gnueabihf,
+powerpc64le, powerpc64 and loongarch64, `libbinutils`, `libctf0`,
 `libctf-nobfd0`, `libsframe1`, `libjansson4`) and extracts them with
-`dpkg-deb -x` into `$RELOC_GRID_WORK/binutils-2.44` (35 MB). The grid then
-uses that directory automatically, and runs its `ld` with
-`LD_LIBRARY_PATH=<dir>/usr/lib/x86_64-linux-gnu`. The tools in use are
+`dpkg-deb -x` into `$RELOC_GRID_WORK/binutils-2.44` (76 MB), and the cross
+glibc sysroots the host lacks into `$RELOC_GRID_WORK/sysroots` (16 MB). The
+grid then uses that directory automatically, and runs its `ld` (and a
+fetched `as`) with `LD_LIBRARY_PATH=<dir>/usr/lib/x86_64-linux-gnu`. The tools in use are
 recorded in `results/<arch>.meta.json`.
 
 Disk: a full run keeps about 16 MB (`results/<arch>.jsonl`,
@@ -60,7 +79,10 @@ after judging unless `--keep` is given; sources are deterministic, so
 
 ## Cells
 
-`cells_<arch>.py` enumerates the cells and writes one `t.s` per cell. Its
+`cells_<arch>.py` enumerates the cells and writes one `t.s` per cell. On
+the REL targets (i386, arm) the addend lives in the field, and GNU as
+writes `.reloc` fields inconsistently (S + A against a symbol it defines);
+`relfix.py` rewrites each labelled `.reloc` field after assembly. Its
 `observe()` reads the relocated field or runs the relocated sequence and
 returns a value that does not depend on layout. That value is the target's
 magic word (data or TLS: loaded through the address; functions and IFUNCs:
@@ -103,6 +125,41 @@ fields, `site` for PC-relative fields, 64-bit fields, and SIZE.
   `.option norelax`. `_start` sets `gp`, so gp-relative relaxation is
   live.
 
+- **i386** (`cells_i386.py`): 32, PC32, 16, 8, PC16, PC8, PLT32, GOTOFF,
+  GOT32, GOTPC, SIZE32, TLS_LE, TLS_LE_32, TLS_LDO_32, NONE as data words;
+  calls (`@PLT`, plain PC32, `*@GOT(%ebx)`, jmp), GOT32X loads (mov, add,
+  without a base register) and plain GOT32, `@GOTOFF` lea, absolute mov;
+  TLS LE (`@ntpoff` lea and `%gs:` load, `@tpoff`), IE (`@indntpoff` add and
+  mov, `@gotntpoff` add and mov, `@gottpoff`), GD and LD (PLT and `-fno-plt`
+  calls) and TLS descriptors. observe() sets %ebx to the GOT first.
+- **arm** (`cells_arm.py`): ABS32, TARGET1, REL32, PREL31, ABS16, ABS8,
+  GOT_PREL, TARGET2, GOT_BREL, GOTOFF32, BASE_PREL, TLS_LE32, TLS_LDO32,
+  NONE; ARM-state CALL, JUMP24 (also conditional), MOVW/MOVT ABS and PREL,
+  the ALU_PC_G0_NC/G1_NC/G2 and LDR/LDRS_PC_G1 groups, GOT_PREL and GOT_BREL
+  loads, TLS LE, IE, GD, LD and descriptors; Thumb-state THM_CALL,
+  THM_JUMP24, THM_JUMP19, THM_MOVW/MOVT ABS and PREL, GOT_PREL, IE, GD,
+  descriptors (THM_TLS_CALL), THM_ALU_PREL_11_0 and THM_PC12 (llvm-mc).
+  Targets add Thumb functions (`tf_l`, `tf_s`, `tf_o`, `dso_tf`), so calls
+  and branches cross states (BLX conversion, interworking veneers).
+- **ppc64le** (`cells_ppc64le.py`; **ppc64**, `cells_ppc64.py`, the same
+  cells big-endian): ADDR64, ADDR32, ADDR16, REL64, REL32, REL16, TOC,
+  TPREL64, DTPREL64, NONE; ADDR16 HIGHEST/HIGHER/HI/LO and the `A` forms,
+  HA/LO, HIGH, HIGHA and LO_DS; TOC16 HA/LO, LO_DS and TOC16; GOT16 HA/LO_DS
+  and DS; PCREL34 and GOT_PCREL34; REL24 calls (through local entries and
+  r2-saving stubs), REL24_NOTOC, REL14; the inline-PLT sequences
+  (PLT16 + PLTSEQ/PLTCALL, PLT_PCREL34 + the `_NOTOC` markers); TLS LE
+  (TPREL16 HA/LO, TPREL16, DS, HIGHEST..LO, HIGHA, TPREL34), IE (TOC, DS and
+  PC-relative, with the R_PPC64_TLS marker), GD (with and without markers,
+  PC-relative), LD (DTPREL16 HA/LO, DTPREL34, GOT_DTPREL16).
+- **loongarch64** (`cells_loongarch64.py`): 64, 32, 64_PCREL, 32_PCREL,
+  ADD/SUB 8–64, ADD6/SUB6, ADD/SUB_ULEB128, TLS_DTPREL32/64, NONE;
+  PCALA (and the 64-bit large form), GOT_PC (and large), ABS, absolute GOT,
+  PCREL20_S2, CALL36, B26 (bl and tail b), B21, B16, R_LARCH_ALIGN; TLS LE
+  (`_R` forms and plain, LE64), IE (PC-relative, large, absolute), GD, LD
+  and descriptors in the PC-relative, large and `pcaddi` (`*_PCREL20_S2`)
+  forms. Every relaxable form repeats as `<form>_norelax` under
+  `.option norelax` (GNU as 2.44 relaxes by default).
+
 ## Oracle
 
 Each link has an outcome: REFUSE, FINAL_REFUSE (the second step of `-r`
@@ -115,6 +172,11 @@ LLD. Each cell module can narrow this:
   GNU ld, and ld.lld mode may also refuse as LLD does.
 - `LLD_ONLY` lists forms GNU ld lacks ("unrecognized relocation type"),
   for example aarch64 PLT32 and GOTPCREL32. It mirrors `GNU_ONLY`.
+- The later architectures' modules list, with the reason, the forms LLD 23
+  does not know (i386 SIZE32 and TLS_IE_32; ARM TLS descriptors and
+  ABS16/ABS8 addends; ppc64 REL16, TPREL64, ADDR16_HIGHA, TPREL16_HIGHA and
+  the inline-PLT markers; loongarch IE64/DESC64 PC halves) and the forms
+  GNU ld 2.44 fails on (loongarch `*_PCREL20_S2` TLS).
 - `NO_ORACLE` lists forms neither reference links: the APX CODE_5 forms
   and CODE_6 GOTPCRELX/GOTPC32_TLSDESC (GNU 2.44 still reports them
   unsupported, LLD 23 lacks them), aarch64's checked TLSLE LDST128 and
@@ -175,7 +237,8 @@ fixed: Y28-1…5 match nothing on bald built after 14:03 on 2026-10-22.
 ## Repros
 
 `repros/` holds one script per confirmed bug: `RG*` for findings of this
-grid and `Y28-*` for the prototype's backlog items. Each script sources
+grid, `Y28-*` for the prototype's backlog items, and `<ARCH>-<n>-*` (I386,
+ARM, PPC64, LA) for the findings on the later architectures. Each script sources
 `repros/common.sh`, which finds the same four linkers as the grid
 (`ARCH=` picks the target) and prints each linker's outcome; most also
 run the outputs.
@@ -207,6 +270,27 @@ Against the prototype, on x86-64 only:
 - agree_unexpected (the harness's own self-check) fell from 126 to 62
   cells.
 
+## Results on the later architectures (2026-10-22, debug bald built 17:09, GNU ld 2.44, LLD 23.1.1)
+
+| arch | cells | links | runtime (4 jobs) | mismatches | signatures | open signatures after rules |
+|---|---|---|---|---|---|---|
+| i386 | 6,430 | 25,720 | 244 s (native) | 1,882 (1,286 cells) | 178 | 44 (I386-1…7) |
+| arm | 7,861 | 31,444 | 484 s | 1,597 (1,084 cells) | 167 | 32 (ARM-1…4) |
+| ppc64le | 7,052 | 28,208 | 578 s | 2,942 (2,225 cells) | 229 | 18 (PPC64-1…4) |
+| ppc64 (BE ELFv2) | 7,052 | 28,208 | 274 s | 2,550 (2,119 cells) | 183 | 15 (PPC64-1…4) |
+| loongarch64 | 6,570 | 26,280 | 326 s | 2,190 (1,431 cells) | 196 | 43 (LA-1…6) |
+
+No bald panics. Every remaining mismatch matches a rule, and every open
+signature is a confirmed bug with a repro in `repros/`: I386-1…7, ARM-1…4,
+PPC64-1…4 and LA-1…6 (see the rules in `known-differences.toml` for the
+summaries). Many are siblings of bugs fixed on x86-64, aarch64 or riscv64
+(Y4-1/Y28-3, Y28-1, Y29-1, Y28-5/Y29-4, Y29-3, Y29-7, Y29-8). The ppc64
+big-endian dynamic outputs are only linked, so its mismatches take the
+triage of their ppc64le twin cells (`triage.TWIN`); it shows no
+big-endian-only finding. Re-running x86-64 and aarch64 subsets with the
+extended harness gives the same verdicts and shapes as before, and the
+three original architectures' stored results triage identically.
+
 ## Limitations
 
 - The shape compares kinds of records, not their number or addends. A GOT
@@ -220,3 +304,14 @@ Against the prototype, on x86-64 only:
   to `wu` or `abs_sym`, and SET of an address have no layout-independent
   value. They are harness rules or have no expected value.
 - No `-z text`, version script, `--no-relax` or `-Bsymbolic` axes.
+- REL targets (i386, arm) cannot carry an addend wider than the field, so
+  their narrow fields have no out-of-field addend cells.
+- LLD's i386 outputs often fail to load (`EXIT127`): it emits dynamic
+  R_386_16/8/PC16/GOTOFF records glibc rejects. GNU ld's ppc64 outputs fail
+  the same way for ADDR32/ADDR16 text relocations. These are
+  `REF-*-output-broken`.
+- ppc64 big-endian runs only its static outputs (no ELFv2 big-endian
+  glibc); ELFv1 (function descriptors) is not covered.
+- The loongarch64 images of GNU ld and bald sit above 4 GiB, LLD's lower, so
+  32-bit absolute and PC-relative reach to address 0 is layout-dependent
+  (`H-loongarch-high-image-base`).
