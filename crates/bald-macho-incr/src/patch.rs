@@ -386,6 +386,7 @@ pub fn patch(
         &image,
         &request.dylibs,
         &slots,
+        &state,
         &new_imports,
     )?;
     let selector_delta = bald_macho_incr_next::selector_deltas(&mini, &state);

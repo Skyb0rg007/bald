@@ -74,14 +74,19 @@ class SecondOpenY(unittest.TestCase):
         obj = self.obj('size', '.text\n.globl _start\n_start: ret\n'
                        '.section .rodata,"a",@progbits\n.weak sized\n'
                        '.quad sized@SIZE\n.long sized@SIZE+4\n')
+        self.obj('keep', '.data\n.globl unrelated\nunrelated: .quad 42\n')
+        self.run_tool([base.GNU, '-shared', '-o', 'libkeep.so', 'keep.o'])
         for linker in [base.GNU, self.root / 'bald', base.LLD, self.root / 'ld.lld']:
-            self.run_tool([linker, '-o', 'out', obj, '--as-needed', './libsize.so'])
-            self.assertNotIn('SIZE', self.read('-rW'))
-            self.assertNotIn('NEEDED', self.read('-dW'))
-            self.assertNotIn('TEXTREL', self.read('-dW'))
-            self.run_tool(['llvm-objcopy', '--dump-section', '.rodata=size.bin', 'out'])
-            size = 16 if linker in [base.LLD, self.root / 'ld.lld'] else 0
-            self.assertEqual((self.root / 'size.bin').read_bytes(), struct.pack('<QI', size, size + 4))
+            for keep in [[], ['--no-as-needed', './libkeep.so']]:
+                self.run_tool([linker, '-o', 'out', obj, '--as-needed', './libsize.so', *keep])
+                self.assertNotIn('SIZE', self.read('-rW'))
+                dynamic = self.read('-dW')
+                self.assertNotIn('libsize.so', dynamic)
+                self.assertEqual('libkeep.so' in dynamic, bool(keep))
+                self.assertNotIn('TEXTREL', dynamic)
+                self.run_tool(['llvm-objcopy', '--dump-section', '.rodata=size.bin', 'out'])
+                size = 16 if linker in [base.LLD, self.root / 'ld.lld'] else 0
+                self.assertEqual((self.root / 'size.bin').read_bytes(), struct.pack('<QI', size, size + 4))
 
     def test_i386_nocopyreloc(self):
         target = 'i386-linux-gnu'
@@ -234,6 +239,11 @@ class SecondOpenY(unittest.TestCase):
         self.obj('tls', '.text\n.globl _test\n_test: movq _tv@GOTPCREL(%rip),%rax\nret\n', target)
         self.run_tool(args)
         self.obj('tls', '.text\n.globl _test\n_test: movq _tv@TLVP(%rip),%rax\nret\n', target)
+        result = self.run_tool(args, success=False)
+        self.assertNotEqual(result.returncode, 0)
+        (self.root / 'lib.tbd').write_text(stub)
+        self.run_tool(args)
+        self.obj('tls', '.text\n.globl _test\n_test: movq _tv@GOTPCREL(%rip),%rax\nret\n', target)
         result = self.run_tool(args, success=False)
         self.assertNotEqual(result.returncode, 0)
 

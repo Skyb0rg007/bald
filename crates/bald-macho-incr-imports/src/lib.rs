@@ -538,16 +538,40 @@ pub fn validate_types(
     image: &OutputImage,
     search: &DylibSearch<'_>,
     slots: &[bald_macho_incr_slots::NewSlots],
+    state: &bald_macho_incr_state::StateView<'_>,
     new_imports: &FxHashMap<String, i64>,
 ) -> Result<(), String> {
     if slots.is_empty() && new_imports.is_empty() {
         return Ok(());
     }
-    let mut references: Vec<(&[u8], i64, bool)> = slots
+    let mut references: Vec<(&[u8], i64, bool)> = Vec::new();
+    for slot in slots
         .iter()
         .filter(|slot| slot.local.is_none() && slot.objc.is_none())
-        .map(|slot| (slot.name.as_slice(), slot.ordinal, slot.tlv))
-        .collect();
+    {
+        // An existing used import's slot kind was validated by this executable.
+        // Reuse that proof rather than parsing its dylib again for a new stub/GOT.
+        let previous = std::str::from_utf8(&slot.name)
+            .ok()
+            .and_then(|name| state.import_index(name))
+            .and_then(|index| {
+                let import = state.import_at(index);
+                if import.tlv != 0 {
+                    Some(true)
+                } else if import.got != 0 || import.stub != 0 || state.import_users(index) != 0 {
+                    Some(false)
+                } else {
+                    None
+                }
+            });
+        if let Some(previous) = previous {
+            if previous != slot.tlv {
+                return Err("new TLS relocation kind disagrees with the recorded import".into());
+            }
+        } else {
+            references.push((slot.name.as_slice(), slot.ordinal, slot.tlv));
+        }
+    }
     for (name, &ordinal) in new_imports {
         if !references.iter().any(|(n, _, _)| *n == name.as_bytes()) {
             references.push((name.as_bytes(), ordinal, false));
