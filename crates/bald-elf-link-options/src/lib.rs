@@ -360,8 +360,9 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
         ));
     }
     // Processor-specific header flags. RISC-V capability bits accumulate,
-    // while ABI selectors must agree across regular objects and DSOs. The
-    // same helper validates relocatable links, which have no DSO inputs.
+    // while ABI selectors must agree. GNU ld merges DSOs' flags too; ld.lld
+    // reads regular objects only. The same helper validates relocatable
+    // links, which have no DSO inputs.
     let object_flags = files
         .iter()
         .filter(|file| file.e_machine == arch.e_machine())
@@ -382,7 +383,8 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
         // whose float ABI or RVE bit disagrees with the first's (ld.lld
         // refuses it anyway).
         let relax = args.elf.linking.z_flags.no_warn_mismatch && !args.elf.linking.ld_lld;
-        let mut flags = object_flags.chain(dso_flags).peekable();
+        let ld_lld = args.elf.linking.ld_lld;
+        let mut flags = object_flags.chain(dso_flags.filter(|_| !ld_lld)).peekable();
         let first = flags.peek().copied().unwrap_or(0);
         let flags = flags.filter(|&next| !relax || (first ^ next) & RISCV_ABI_SELECTORS == 0);
         bald_input_types::merge_riscv_eflags(arch, flags)?

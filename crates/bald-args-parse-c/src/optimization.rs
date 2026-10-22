@@ -143,9 +143,13 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         // A raw format writes the image instead of an ELF around it; every
         // other format name is the ELF bald already writes, and a name for
         // another target is an error rather than a surprise.
-        "--oformat" => state.optimization.oformat = check_oformat(next("--oformat")?)?,
+        "--oformat" => {
+            state.optimization.oformat = check_oformat(next("--oformat")?)?;
+            state.optimization.oformat_explicit = true;
+        }
         s if s.starts_with("--oformat=") => {
-            state.optimization.oformat = check_oformat(&s["--oformat=".len()..])?
+            state.optimization.oformat = check_oformat(&s["--oformat=".len()..])?;
+            state.optimization.oformat_explicit = true;
         }
         "--print-memory-usage" => state.optimization.print_memory_usage = true,
         "-y" | "--trace-symbol" => state.diagnostics.trace_symbols.push(next(arg)?.to_string()),

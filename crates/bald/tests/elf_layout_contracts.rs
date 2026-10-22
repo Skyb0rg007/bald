@@ -356,3 +356,50 @@ fn script_alignment_past_the_address_space_wraps_like_gnu_ld() {
         .unwrap();
     assert!(text.contains(" 0000000000000000 "), "{sections}");
 }
+
+#[test]
+fn common_alignment_that_is_not_a_power_of_two_rounds_up_like_gnu_ld() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    let object = t.compile(
+        "commons.s",
+        ".text\n.globl _start\n_start: ret\n.comm one,1,1\n.comm odd,8,4\n",
+        &[],
+    );
+    // Rewrite `odd`'s alignment (a COMMON symbol's st_value) to 3, which
+    // assemblers refuse to write.
+    let mut bytes = std::fs::read(&object).unwrap();
+    let word = |b: &[u8], at: usize, n: usize| {
+        (0..n).fold(0u64, |v, i| v | u64::from(b[at + i]) << (8 * i)) as usize
+    };
+    let (shoff, shnum) = (word(&bytes, 0x28, 8), word(&bytes, 0x3c, 2));
+    let symtab = (0..shnum)
+        .map(|i| shoff + i * 64)
+        .find(|&sh| word(&bytes, sh + 4, 4) == 2)
+        .unwrap();
+    let (offset, size) = (word(&bytes, symtab + 24, 8), word(&bytes, symtab + 32, 8));
+    let odd = (offset..offset + size)
+        .step_by(24)
+        .find(|&sym| word(&bytes, sym + 6, 2) == 0xfff2 && word(&bytes, sym + 8, 8) == 4)
+        .unwrap();
+    bytes[odd + 8] = 3;
+    std::fs::write(&object, bytes).unwrap();
+    // GNU ld rounds the alignment up to 4 (lld rejects it).
+    let exe = t.link_ok(&[]);
+    let symbols = readelf_stdout(&["-sW"], &exe);
+    let address = symbols
+        .lines()
+        .find(|line| line.ends_with(" odd"))
+        .and_then(|line| line.split_whitespace().nth(1))
+        .map(|value| u64::from_str_radix(value, 16).unwrap())
+        .unwrap();
+    assert_eq!(address % 4, 0, "{symbols}");
+    let sections = readelf_stdout(&["-SW"], &exe);
+    let bss = sections
+        .lines()
+        .find(|line| line.contains(" .bss "))
+        .unwrap();
+    assert!(bss.trim_end().ends_with(" 4"), "{sections}");
+}

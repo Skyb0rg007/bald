@@ -24,7 +24,7 @@ fn single_dash_elf_options_reach_the_same_handlers() {
                 .linking
                 .plugin_opts
                 .iter()
-                .any(|s| s == "-disable-llvm-verifier")
+                .any(|s| s == "disable-verify")
         );
         let unsupported = format!("{prefix}split-stack-adjust-size=4096");
         let error = parse([unsupported.as_str(), "a.o"].into_iter())

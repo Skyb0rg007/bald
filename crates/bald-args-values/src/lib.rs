@@ -354,6 +354,52 @@ pub fn handle_z(diagnostics: &Diagnostics, kw: &str, z: &mut ZOptions) -> Result
     Ok(())
 }
 
+/// The `-z` keywords ld.lld (18, and as far as known 23) does not take: it
+/// warns and ignores them, where GNU ld (or mold) acts on them.
+pub fn lld_ignores_z(kw: &str) -> bool {
+    matches!(
+        kw,
+        "execstack-if-needed"
+            | "unique-symbol"
+            | "nounique-symbol"
+            | "unique"
+            | "nounique"
+            | "mark-plt"
+            | "nomark-plt"
+            | "nosectionheader"
+            | "sectionheader"
+            | "globalaudit"
+            | "nodump"
+            | "loadfltr"
+            | "lam-u48"
+            | "lam-u57"
+            | "ibt"
+            | "ibtplt"
+            | "x86-64-baseline"
+            | "x86-64-v2"
+            | "x86-64-v3"
+            | "x86-64-v4"
+            | "common"
+            | "nocommon"
+            | "textoff"
+            | "indirect-extern-access"
+            | "noindirect-extern-access"
+            | "noextern-protected-data"
+            | "noreloc-overflow"
+            | "report-relative-reloc"
+            | "rewrite-endbr"
+            | "norewrite-endbr"
+    ) || [
+        "call-nop=",
+        "isa-level-report=",
+        "lam-report=",
+        "lam-u48-report=",
+        "lam-u57-report=",
+    ]
+    .iter()
+    .any(|prefix| kw.starts_with(prefix))
+}
+
 /// The `=none|warning|error` of `-z bti-report`, `-z gcs-report` or `-z
 /// gcs-report-dynamic`; GNU ld reads the bare option as `=warning`.
 fn feature_report(option: &str, value: &str) -> Result<bald_args_elf::CetReport> {

@@ -84,7 +84,11 @@ pub fn diagnose_tls_mismatches(
             if mismatch.reference.is_none() && is_tls != mismatch.definition_is_tls {
                 mismatch.reference = Some((file_index, !symbol.is_undef()));
             }
-            if symbol.is_common() && mismatch.common.is_none() {
+            // A merged COMMON is named after a copy of its own TLS-ness.
+            if symbol.is_common()
+                && mismatch.common.is_none()
+                && is_tls == mismatch.definition_is_tls
+            {
                 mismatch.common = Some(file_index);
             }
         }

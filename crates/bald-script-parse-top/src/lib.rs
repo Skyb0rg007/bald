@@ -380,7 +380,7 @@ impl<'a> TopParser for Parser<'a> {
             Some(self.expr()?)
         };
         self.expect(":")?;
-        let mut at = None;
+        let (mut at, mut subalign) = (None, None);
         let mut nocrossrefs = false;
         loop {
             self.skip_ws();
@@ -390,6 +390,7 @@ impl<'a> TopParser for Parser<'a> {
             let w = self.ident()?;
             match w.as_str() {
                 "AT" => at = Some(self.paren_expr()?),
+                "SUBALIGN" => subalign = Some(self.paren_expr()?),
                 "NOCROSSREFS" => nocrossrefs = true,
                 other => return Err(format!("OVERLAY: unexpected `{other}`").into()),
             }
@@ -409,6 +410,8 @@ impl<'a> TopParser for Parser<'a> {
             let name = self.word()?;
             let mut sec = self.output_section_body(name)?;
             sec.overlay = Some(group);
+            // lang_enter_overlay: SUBALIGN applies to every member.
+            sec.subalign.clone_from(&subalign);
             members.push(sec);
         }
         if members.is_empty() {
@@ -421,36 +424,16 @@ impl<'a> TopParser for Parser<'a> {
         // The trailer, `>region AT>region :phdr... =fill`, applies to every
         // member, as ld's lang_leave_overlay does: the regions to all, the
         // segments and fill to those that name none of their own.
-        let (mut region, mut lma_region, mut phdrs, mut fill) = (None, None, Vec::new(), None);
-        loop {
-            self.skip_ws();
-            if self.eat(">") {
-                region = Some(self.word()?);
-            } else if self.eat("=") {
-                fill = Some(self.fill_value()?);
-            } else if self.eat(":") {
-                phdrs.push(self.word()?);
-            } else {
-                let save = self.pos;
-                match self.optional_ident()? {
-                    Some(w) if w == "AT" && self.eat(">") => lma_region = Some(self.word()?),
-                    _ => {
-                        self.pos = save;
-                        break;
-                    }
-                }
-            }
-        }
-        self.skip_ws();
-        self.eat(",");
+        let mut trailer = OutputSection::default();
+        section_trailer(self, &mut trailer)?;
         for m in members.iter_mut() {
-            m.region.clone_from(&region);
-            m.lma_region.clone_from(&lma_region);
+            m.region.clone_from(&trailer.region);
+            m.lma_region.clone_from(&trailer.lma_region);
             if m.phdrs.is_empty() {
-                m.phdrs.clone_from(&phdrs);
+                m.phdrs.clone_from(&trailer.phdrs);
             }
             if m.fill.is_none() {
-                m.fill.clone_from(&fill);
+                m.fill.clone_from(&trailer.fill);
             }
         }
         let names: Vec<String> = members.iter().map(|m| m.name.clone()).collect();
@@ -547,11 +530,15 @@ impl<'a> TopParser for Parser<'a> {
                 let save = self.pos;
                 self.pos += 1;
                 let mut t = self.ident().unwrap_or_default();
+                // `(READONLY (TYPE = exp))` is ld's form; the unnested one
+                // is accepted too.
+                let mut nested = false;
                 if t == "READONLY" {
                     sec.readonly = true;
                     if self.eat(")") {
                         continue;
                     }
+                    nested = self.eat("(");
                     self.expect("TYPE")?;
                     t = "TYPE".into();
                 }
@@ -576,6 +563,9 @@ impl<'a> TopParser for Parser<'a> {
                     };
                     sec.sh_type = Some(value);
                     self.expect(")")?;
+                    if nested {
+                        self.expect(")")?;
+                    }
                     continue;
                 }
                 if matches!(t.as_str(), "NOLOAD" | "DSECT" | "COPY" | "INFO" | "OVERLAY")
@@ -631,38 +621,39 @@ impl<'a> TopParser for Parser<'a> {
             .into());
         }
         self.section_contents(&mut sec)?;
-        // The trailer: `>region`, `AT>region`, `:phdr`, `=fill`.
-        loop {
-            self.skip_ws();
-            if self.eat(">") {
-                sec.region = Some(self.word()?);
-                continue;
-            }
-            if self.eat("=") {
-                sec.fill = Some(self.fill_value()?);
-                continue;
-            }
-            if self.eat(":") {
-                sec.phdrs.push(self.word()?);
-                continue;
-            }
-            let save = self.pos;
-            match self.optional_ident()? {
-                Some(w) if w == "AT" && self.eat(">") => {
-                    sec.lma_region = Some(self.word()?);
-                    continue;
-                }
-                _ => self.pos = save,
-            }
-            break;
-        }
-        // GNU ld's grammar ends an output section description with an
-        // optional comma, and real scripts use it — the kernel's vDSO layout
-        // writes `} :text =0x90909090,`.
-        self.skip_ws();
-        self.eat(",");
+        section_trailer(self, &mut sec)?;
         Ok(sec)
     }
+}
+
+/// The trailer of a section or OVERLAY: `>region`, `AT>region`, `:phdr`,
+/// `=fill`.
+fn section_trailer(p: &mut Parser<'_>, sec: &mut OutputSection) -> Result<()> {
+    loop {
+        p.skip_ws();
+        if p.eat(">") {
+            sec.region = Some(p.word()?);
+        } else if p.eat("=") {
+            sec.fill = Some(p.fill_value()?);
+        } else if p.eat(":") {
+            sec.phdrs.push(p.word()?);
+        } else {
+            let save = p.pos;
+            match p.optional_ident()? {
+                Some(w) if w == "AT" && p.eat(">") => sec.lma_region = Some(p.word()?),
+                _ => {
+                    p.pos = save;
+                    break;
+                }
+            }
+        }
+    }
+    // GNU ld's grammar ends an output section description with an optional
+    // comma, and real scripts use it — the kernel's vDSO layout writes
+    // `} :text =0x90909090,`.
+    p.skip_ws();
+    p.eat(",");
+    Ok(())
 }
 
 /// The commands of an output section body, up to its `}` or, in a file it

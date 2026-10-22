@@ -33,7 +33,7 @@ use bald_elf_ppc64::{
     R_PPC64_TPREL16_HIGHA, R_PPC64_TPREL16_HIGHER, R_PPC64_TPREL16_HIGHERA,
     R_PPC64_TPREL16_HIGHEST, R_PPC64_TPREL16_HIGHESTA, R_PPC64_TPREL16_LO, R_PPC64_TPREL16_LO_DS,
     R_PPC64_TPREL34, R_PPC64_TPREL64, TOC_BIAS, V1, V2, V2Be, fits34, ha, halfword_field, hi,
-    higher, highera, highest, highesta, lo, patch34, reloc_width, rtype_name, toc_relative16,
+    higher, highera, highest, highesta, lo, patch34, rtype_name, toc_relative16,
 };
 use bald_elf_ppc64_abi::{R_PPC64_ADDR64, R_PPC64_TOC};
 use bald_elf_types::Arch;
@@ -213,7 +213,7 @@ impl Section<'_, '_> {
                 String::from_utf8_lossy(self.obj.sym_name(&self.obj.symbols[sym]))
             );
         };
-        Ok(value as i64 + rela.r_addend)
+        Ok((value as i64).wrapping_add(rela.r_addend))
     }
 
     /// The address of this symbol's GOT slot of the given kind.
@@ -305,9 +305,7 @@ fn apply_in<'link, A: Abi>(
         // The widest field is eight bytes; only a tail needs precise bounds.
         // Plain halfwords can end a section without a whole instruction.
         if dst.len() < off.saturating_add(8)
-            && bald_elf_ppc64::relocation_start(rtype, off)
-                .checked_add(reloc_width(rtype))
-                .is_none_or(|end| end > dst.len())
+            && bald_elf_ppc64::relocation_end(rtype, off).is_none_or(|end| end > dst.len())
             && !(halfword_field(rtype) && off.checked_add(2).is_some_and(|end| end <= dst.len()))
         {
             return Err(s.err(rtype, sym, "has out-of-bounds offset"));
@@ -330,25 +328,25 @@ fn apply_in<'link, A: Abi>(
                 write32::<A>(dst, off, v as u32);
             }
             R_PPC64_REL32 => {
-                let v = s.value_of(rela, sym)? - p;
+                let v = s.value_of(rela, sym)?.wrapping_sub(p);
                 if i32::try_from(v).is_err() {
                     return Err(s.err(rtype, sym, "is out of range"));
                 }
                 write32::<A>(dst, off, v as u32);
             }
             R_PPC64_REL64 => {
-                let v = s.value_of(rela, sym)? - p;
+                let v = s.value_of(rela, sym)?.wrapping_sub(p);
                 write64::<A>(dst, off, v);
             }
             // A discarded variable's tombstone, which lld biases.
             R_PPC64_DTPREL64 => {
                 let flags = s.layout.symbol_flags[s.job.section.file().index()][sym];
-                let v =
-                    s.value_of(rela, sym)? - dtp_base(s.layout, flags, s.dtp, DTP_OFFSET as i64);
+                let base = dtp_base(s.layout, flags, s.dtp, DTP_OFFSET as i64);
+                let v = s.value_of(rela, sym)?.wrapping_sub(base);
                 write64::<A>(dst, off, v);
             }
             R_PPC64_TPREL64 => {
-                let v = s.value_of(rela, sym)? - s.tp;
+                let v = s.value_of(rela, sym)?.wrapping_sub(s.tp);
                 write64::<A>(dst, off, v);
             }
             R_PPC64_REL24 | R_PPC64_REL24_NOTOC => {
@@ -358,14 +356,14 @@ fn apply_in<'link, A: Abi>(
                 apply_call::<A>(&s, dst, rela, sym, p)?;
             }
             R_PPC64_REL14 | R_PPC64_REL14_BRTAKEN | R_PPC64_REL14_BRNTAKEN => {
-                let v = s.calls.local_branch(
+                let v = (s.calls.local_branch(
                     job.section.file().index(),
                     obj,
                     rela,
                     sym,
                     s.value_of(rela, sym)? as u64,
-                )? as i64
-                    - p;
+                )? as i64)
+                    .wrapping_sub(p);
                 if !(-0x8000..0x8000).contains(&v) || v & 3 != 0 {
                     return Err(s.err(rtype, sym, "branch is out of range"));
                 }
@@ -403,7 +401,7 @@ fn apply_in<'link, A: Abi>(
             | R_PPC64_PCREL_OPT => {}
             // 34-bit PC-relative and TP/DTP-relative forms (Power10).
             R_PPC64_PCREL34 => {
-                let v = s.value_of(rela, sym)? - p;
+                let v = s.value_of(rela, sym)?.wrapping_sub(p);
                 put34::<A>(&s, dst, off, v, rtype, sym)?;
             }
             // An inline PLT call a TLS rewrite replaced.
@@ -415,15 +413,16 @@ fn apply_in<'link, A: Abi>(
             | R_PPC64_PLT_PCREL34_NOTOC
                 if relaxed_call == Some(insn as u64) => {}
             R_PPC64_GOT_PCREL34 | R_PPC64_PLT_PCREL34 | R_PPC64_PLT_PCREL34_NOTOC => {
-                let v = s.slot(sym, GotEntry::Addr)? + rela.r_addend - p;
+                let slot = s.slot(sym, GotEntry::Addr)?;
+                let v = slot.wrapping_add(rela.r_addend).wrapping_sub(p);
                 put34::<A>(&s, dst, off, v, rtype, sym)?;
             }
             R_PPC64_TPREL34 => {
-                let v = s.value_of(rela, sym)? - s.tp;
+                let v = s.value_of(rela, sym)?.wrapping_sub(s.tp);
                 put34::<A>(&s, dst, off, v, rtype, sym)?;
             }
             R_PPC64_DTPREL34 => {
-                let v = s.value_of(rela, sym)? - s.dtp;
+                let v = s.value_of(rela, sym)?.wrapping_sub(s.dtp);
                 put34::<A>(&s, dst, off, v, rtype, sym)?;
             }
             // TLS: the forms the scan chose, rewritten or relocated.
@@ -491,15 +490,18 @@ fn apply_in<'link, A: Abi>(
                     | R_PPC64_ADDR16_DS
                     | R_PPC64_ADDR16_LO_DS => s.value_of(rela, sym)?,
                     R_PPC64_TOC16 | R_PPC64_TOC16_LO | R_PPC64_TOC16_HI | R_PPC64_TOC16_HA
-                    | R_PPC64_TOC16_DS | R_PPC64_TOC16_LO_DS => s.value_of(rela, sym)? - s.toc,
+                    | R_PPC64_TOC16_DS | R_PPC64_TOC16_LO_DS => {
+                        s.value_of(rela, sym)?.wrapping_sub(s.toc)
+                    }
                     R_PPC64_REL16 | R_PPC64_REL16_LO | R_PPC64_REL16_HI | R_PPC64_REL16_HA => {
-                        s.value_of(rela, sym)? - p
+                        s.value_of(rela, sym)?.wrapping_sub(p)
                     }
                     R_PPC64_GOT16 | R_PPC64_GOT16_LO | R_PPC64_GOT16_HI | R_PPC64_GOT16_HA
                     | R_PPC64_GOT16_DS | R_PPC64_GOT16_LO_DS | R_PPC64_PLT16_LO
-                    | R_PPC64_PLT16_HI | R_PPC64_PLT16_HA | R_PPC64_PLT16_LO_DS => {
-                        s.slot(sym, GotEntry::Addr)? + rela.r_addend - s.toc
-                    }
+                    | R_PPC64_PLT16_HI | R_PPC64_PLT16_HA | R_PPC64_PLT16_LO_DS => s
+                        .slot(sym, GotEntry::Addr)?
+                        .wrapping_add(rela.r_addend)
+                        .wrapping_sub(s.toc),
                     R_PPC64_TPREL16
                     | R_PPC64_TPREL16_LO
                     | R_PPC64_TPREL16_HI
@@ -511,7 +513,7 @@ fn apply_in<'link, A: Abi>(
                     | R_PPC64_TPREL16_HIGHER
                     | R_PPC64_TPREL16_HIGHERA
                     | R_PPC64_TPREL16_HIGHEST
-                    | R_PPC64_TPREL16_HIGHESTA => s.value_of(rela, sym)? - s.tp,
+                    | R_PPC64_TPREL16_HIGHESTA => s.value_of(rela, sym)?.wrapping_sub(s.tp),
                     R_PPC64_DTPREL16
                     | R_PPC64_DTPREL16_LO
                     | R_PPC64_DTPREL16_HI
@@ -523,7 +525,7 @@ fn apply_in<'link, A: Abi>(
                     | R_PPC64_DTPREL16_HIGHER
                     | R_PPC64_DTPREL16_HIGHERA
                     | R_PPC64_DTPREL16_HIGHEST
-                    | R_PPC64_DTPREL16_HIGHESTA => s.value_of(rela, sym)? - s.dtp,
+                    | R_PPC64_DTPREL16_HIGHESTA => s.value_of(rela, sym)?.wrapping_sub(s.dtp),
                     other => {
                         return Err(bald_error::unsupported(
                             s.err(other, sym, "is not supported for ppc64").to_string(),
@@ -650,14 +652,14 @@ fn apply_call<A: Abi>(
     } else if let Some(thunk) =
         (s.layout.veneer_route).get_at(p as u64, || (s.job.output.start() + off) as u64)
     {
-        thunk as i64 - p
+        (thunk as i64).wrapping_sub(p)
     } else if plan.forced.is_some() {
         return Err(bald_error::internal(
             s.err(rtype, sym, "needs a thunk the layout did not plan")
                 .to_string(),
         ));
     } else {
-        plan.target as i64 - p
+        (plan.target as i64).wrapping_sub(p)
     };
     if !(-(1 << 25)..(1 << 25)).contains(&v) || v & 3 != 0 {
         return Err(s.err(rtype, sym, &format!("branch is out of range: {v:#x}")));

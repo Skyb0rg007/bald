@@ -1,5 +1,6 @@
 use rustc_hash::FxHashMap;
 
+use bald_elf_abi::Sym;
 use bald_elf_types::{Arch, SHF_ALLOC, SHF_EXECINSTR, SHF_TLS, SHN_ABS};
 use bald_input_types::{GlobalId, SymbolValue};
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
@@ -21,6 +22,10 @@ pub struct GlobalPrep {
     pub common_shndx: (u16, u32),
     pub tls_common_shndx: (u16, u32),
     pub tls_vaddr: u64,
+    /// ld.lld without a TLS segment (see [`GlobalPrep::tls_offset`]).
+    refuse_tls: bool,
+    /// One plus the index of a file with such a local TLS symbol.
+    refused_local_tls: std::sync::atomic::AtomicUsize,
     /// st_other bits beyond visibility that travel from a definition to its
     /// output symbol: ppc64's local entry point, which a debugger or a later
     /// link against a relocatable output reads there. None elsewhere.
@@ -34,6 +39,35 @@ pub struct GlobalPrep {
 }
 
 impl GlobalPrep {
+    /// A TLS symbol's `.symtab` value. ld.lld cannot give one without a TLS
+    /// segment, as when an STT_TLS symbol sits in an ordinary section, and
+    /// refuses the link; GNU ld does not.
+    #[inline]
+    pub fn tls_offset(&self, symbol: &Sym, value: u64, file: &str) -> anyhow::Result<u64> {
+        if self.refuse_tls && !symbol.is_abs() {
+            return Err(missing_tls_segment(file));
+        }
+        Ok(value.wrapping_sub(self.tls_vaddr))
+    }
+    /// [`Self::tls_offset`] for a local symbol of file `file`, whose walk
+    /// cannot fail: [`Self::check_local_tls`] reports the file afterwards.
+    #[inline]
+    pub fn local_tls_offset(&self, symbol: &Sym, value: u64, file: usize) -> u64 {
+        if self.refuse_tls && !symbol.is_abs() {
+            (self.refused_local_tls).store(file + 1, std::sync::atomic::Ordering::Relaxed);
+        }
+        value.wrapping_sub(self.tls_vaddr)
+    }
+    pub fn check_local_tls<'n>(&self, name: impl Fn(usize) -> &'n str) -> anyhow::Result<()> {
+        match self
+            .refused_local_tls
+            .load(std::sync::atomic::Ordering::Relaxed)
+        {
+            0 => Ok(()),
+            file => Err(missing_tls_segment(name(file - 1))),
+        }
+    }
+
     /// The canonical address of the IFUNC in `.iplt` slot `slot`.
     #[inline]
     pub fn ifunc_address(&self, slot: IpltSlotId, iplt_addr: u64, igot_addr: u64) -> u64 {
@@ -43,6 +77,12 @@ impl GlobalPrep {
             iplt_addr + slot.byte_offset(self.iplt_stride)
         }
     }
+}
+
+#[cold]
+#[inline(never)]
+fn missing_tls_segment(file: &str) -> anyhow::Error {
+    anyhow::anyhow!("{file} has an STT_TLS symbol but doesn't have an SHF_TLS section")
 }
 
 pub struct GlobalPrepRequest<'a, 'link> {
@@ -67,6 +107,7 @@ pub struct GlobalPrepRequest<'a, 'link> {
     /// GNU ld's riscv scripts compute it from the small-data sections.
     pub script_gp: Option<u64>,
     pub incremental_recording: bool,
+    pub lld: bool,
 }
 
 pub fn prepare_globals(request: GlobalPrepRequest<'_, '_>) -> GlobalPrep {
@@ -90,6 +131,7 @@ pub fn prepare_globals(request: GlobalPrepRequest<'_, '_>) -> GlobalPrep {
         tls,
         script_gp,
         incremental_recording,
+        lld,
     } = request;
     // The traditional end symbols mark positions in the section order, as
     // GNU ld's default script and lld define them, not address maxima: a
@@ -243,10 +285,13 @@ pub fn prepare_globals(request: GlobalPrepRequest<'_, '_>) -> GlobalPrep {
         record_origins,
         common_shndx,
         tls_common_shndx: tls_common_sec
+            .filter(|_| emit_symtab)
             .map(|s| bald_layout_placement::symbol_section(sec_shndx[s.index()]))
             .unwrap_or((SHN_ABS, 0)),
         sec_shndx,
         tls_vaddr,
+        refuse_tls: lld && tls.is_none() && emit_symtab,
+        refused_local_tls: Default::default(),
         other_mask: if matches!(arch, Arch::Ppc64 | Arch::Ppc64Be) {
             0xe0
         } else if matches!(

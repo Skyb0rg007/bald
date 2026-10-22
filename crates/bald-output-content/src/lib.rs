@@ -138,6 +138,7 @@ impl<'a, 'link> ContentLayout<'a, 'link> {
             stubs: self.stubs,
             image: self.image,
             linker_contents: self.linker_contents,
+            script_writes: self.script_writes,
         }
     }
 

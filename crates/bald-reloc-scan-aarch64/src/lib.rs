@@ -28,6 +28,7 @@ use bald_elf_types::{
 use bald_input_types::{FileId, ObjectFile, SymbolId};
 use bald_layout_placement::Placement;
 use bald_layout_types::{GotEntry, GotTarget, ImportKind};
+use bald_output_apply_aarch64_rare as rare;
 use bald_reloc_records::Relocations;
 use bald_reloc_scan::{
     GF_BASE_REL, GF_DYNAMIC, GF_IFUNC, GF_INTERPOSABLE, GF_RELAXABLE, ScanInputs, ScanResult,
@@ -337,6 +338,24 @@ impl RelocScan for Aarch64<'_> {
             // R_AARCH64_TLS_TPREL64 in an executable.
             R_AARCH64_TLSDESC_ADR_PAGE21 => out.tls_descriptor(s),
             R_AARCH64_TLSDESC_LD64_LO12 | R_AARCH64_TLSDESC_ADD_LO12 | R_AARCH64_TLSDESC_CALL => {}
+            // GNU ld alone (not lld) takes the tiny and large TLSDESC
+            // models and the GOT-offset loads (bald-output-apply-aarch64-rare).
+            rare::R_AARCH64_TLSDESC_LD_PREL19
+            | rare::R_AARCH64_TLSDESC_ADR_PREL21
+            | rare::R_AARCH64_TLSDESC_OFF_G1
+            | rare::R_AARCH64_TLSDESC_OFF_G0_NC
+                if !self.lld =>
+            {
+                out.tls_descriptor(s);
+            }
+            rare::R_AARCH64_TLSDESC_LDR | rare::R_AARCH64_TLSDESC_ADD if !self.lld => {}
+            rare::R_AARCH64_MOVW_GOTOFF_G0_NC
+            | rare::R_AARCH64_MOVW_GOTOFF_G1
+            | rare::R_AARCH64_LD64_GOTOFF_LO15
+                if !self.lld =>
+            {
+                out.got_address(s);
+            }
             // TLS general-dynamic, traditional dialect (gcc
             // -mtls-dialect=trad): a tls_index pair passed to
             // __tls_get_addr. A shared library keeps it (DTPMOD64 and

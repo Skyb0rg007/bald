@@ -6408,6 +6408,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-output-apply-aarch64-rare"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "bald-aarch64-encoding",
+ "bald-error",
+ "bald-output-apply-aarch64",
+]
+
+[[package]]
 name = "bald-output-apply-aarch64-site"
 version = "1.0.0"
 dependencies = [
@@ -6418,6 +6428,7 @@ dependencies = [
  "bald-input-types",
  "bald-layout-types",
  "bald-output-apply-aarch64",
+ "bald-output-apply-aarch64-rare",
  "bald-output-apply-routing",
  "bald-output-apply-types",
  "bald-reloc",
@@ -6622,6 +6633,7 @@ dependencies = [
  "bald-i386-tls",
  "bald-input-types",
  "bald-layout-placement",
+ "bald-layout-types",
  "bald-output-apply-m68k",
  "bald-output-apply-sh4",
  "bald-output-apply-types",
@@ -6758,6 +6770,7 @@ dependencies = [
  "bald-input-types",
  "bald-layout-merge-types",
  "bald-layout-placement",
+ "bald-layout-script-types",
  "bald-layout-types",
  "bald-output-apply",
  "bald-output-apply-types",
@@ -6797,6 +6810,7 @@ dependencies = [
  "bald-input-types",
  "bald-layout-merge-types",
  "bald-layout-placement",
+ "bald-layout-script-types",
  "bald-layout-types",
  "bald-output-synthetic",
  "bald-parallel-write",
@@ -10223,6 +10237,7 @@ dependencies = [
  "bald-input-types",
  "bald-layout-placement",
  "bald-layout-types",
+ "bald-output-apply-aarch64-rare",
  "bald-reloc-records",
  "bald-reloc-scan",
  "bald-reloc-scan-loop",

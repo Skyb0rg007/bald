@@ -245,7 +245,7 @@ their own sections below.
   `sh_link`. `-r` keeps one such section per section pointed at, as GNU ld
   and lld do, so a later `--gc-sections` link still drops only dead entries.
 - SHF_EXCLUDE sections are dropped. `.gnu.warning.SYM` is reported as a
-  warning, not copied. Legacy `.ctors`/`.dtors` fold into the init/fini
+  warning (not as ld.lld), not copied. Legacy `.ctors`/`.dtors` fold into the init/fini
   arrays. `-r` output keeps what a later link needs.
 - Every allocated note lies inside a PT_NOTE, grouped as GNU ld groups them.
 - `__start_SECNAME`/`__stop_SECNAME` are GC-aware and protected by default,
@@ -530,7 +530,9 @@ their own sections below.
   one defined symbol the expression names, and absolute for arithmetic.
   Run as ld.lld, they follow ld.lld: a type only for a bare symbol, and
   `f + 1` placed in `f`'s section. Pointers to such a symbol are still
-  relocated when its value moves with the image, as in lld.
+  relocated when its value moves with the image, as in lld; an expression
+  both make absolute (`ABSOLUTE(...)`, `LOADADDR`, `MAX`/`MIN`, `SIZEOF`,
+  `_start * 2`, `0 - _start`) is not relocated, as in ld and lld.
 - A `--defsym` alias may name a symbol the linker makes (`a=__start_foo`,
   `__stop_foo`, `__ehdr_start`, `_end`, ...) though nothing else names it,
   and takes its value, as in GNU ld; a shared library exports it, as GNU
@@ -1048,7 +1050,8 @@ their own sections below.
 - `--zero-to-bss` and `--no-apply-dynamic-relocs` disable the incremental
   patch path.
 - `--package-metadata` writes a validated JSON `.note.package`.
-- `--retain-symbols-file` keeps only listed symbols (matches GNU ld).
+- `--retain-symbols-file` keeps only listed symbols (matches GNU ld); as
+  ld.lld, it is the version script `{ global: NAMES; local: *; };`.
 
 ### Diagnostics and reports
 
@@ -1347,7 +1350,8 @@ With no `-plugin`, bald finds the compiler's plugin itself (GCC's for GCC IR,
 LLVMgold for bitcode) only when an input is IR with no machine code; fat
 (`-ffat-lto-objects`) objects otherwise link from their machine code, as in
 GNU ld, so `gcc -fno-lto` and `-r` without `-flto` neither compile their IR
-nor turn them slim. If the plugin found declines to load (GCC's does under
+nor turn them slim (ld.lld's `--fat-lto-objects`, linking their `.llvm.lto`
+bitcode instead, is refused). If the plugin found declines to load (GCC's does under
 `-fno-use-linker-plugin`), the link goes on the same way. Slim IR without a
 plugin to compile it is an error.
 
@@ -1449,8 +1453,12 @@ Linux it adjusts those processes; Bald's own environment is unchanged.
 `-z pack-relative-relocs` (4-byte RELR words) and linker scripts. TLS covers
 LE, IE, GD and LD; executables relax GD/LD to LE in both the
 `call ___tls_get_addr@PLT` (with the SIB `lea`, or the base-register one and
-its `nop`) and `-fno-plt` forms (static links need no `___tls_get_addr`);
-shared libraries keep them. TLS descriptors (`-mtls-dialect=gnu2`:
+its `nop`) and `-fno-plt` forms (static links need no `___tls_get_addr`),
+and an imported variable's GD to IE (`movl %gs:0, %eax; subl
+x@gottpoff(%reg), %eax`, an `R_386_TLS_TPOFF32` slot), as GNU ld does (lld
+loads an `R_386_TLS_TPOFF` slot with `addl`); shared libraries keep them. A
+GD sequence an executable keeps (not the psABI's bytes) with no
+`___tls_get_addr` definition is refused. TLS descriptors (`-mtls-dialect=gnu2`:
 `R_386_TLS_GOTDESC`/`R_386_TLS_DESC_CALL`) are kept in shared libraries
 (`R_386_TLS_DESC`, the argument in the descriptor's second word) and relaxed
 in executables to LE, or to IE for an import, as GNU ld and lld do.
@@ -1469,7 +1477,10 @@ writable data, as with GNU ld; only an executable's read-only reference gets
 a canonical PLT entry or a copy. For the same reason a PIC image's pointer
 to its own IFUNC, in data or in a GOT slot, is the resolver's answer
 (`R_386_IRELATIVE` at the word; a GOT load reuses the `.igot` slot), as with
-GNU ld, rather than the canonical `.iplt` stub; an `R_386_GOTOFF` or
+GNU ld, rather than the canonical `.iplt` stub, and `.dynsym` exports such
+an IFUNC (protected, `-Bsymbolic`, or a PIE's) as `STT_GNU_IFUNC` at its
+resolver, as GNU ld does (lld 18 exports a protected one's stub, which
+crashes a caller in another module); an `R_386_GOTOFF` or
 `R_386_PC32`/`PC16`/`PC8` to it, which only the stub could satisfy, is
 refused there, as by GNU ld (lld makes the stub the address everywhere). Non-PIC code's
 `R_386_PC32` call to (or address of) a shared library's function in a PIE
@@ -1478,7 +1489,11 @@ loader fills it with a dynamic `R_386_PC32`, a text relocation in code, so
 refused unless `-z notext` (GNU ld's default). Its `R_386_PC16`/`PC8` or
 `R_386_GOTOFF`, which no dynamic relocation fills, is refused there ("symbol
 'f' cannot be preempted; recompile with -fPIE", as by lld). A PIC
-output refuses `R_386_16`/`R_386_8` against anything that moves, as lld does.
+output refuses `R_386_16`/`R_386_8` against anything that moves, as lld does. A shared
+library's `R_386_PC32` to a symbol the loader may bind elsewhere is a
+dynamic `R_386_PC32`, as with GNU ld and lld; in read-only bytes that is a
+text relocation, refused under `-z text` (lld's default; an `R_386_GOTOFF`, `PC16` or
+`PC8`, which no dynamic relocation fills, is refused).
 `R_386_32` in read-only sections of a PIC output is refused by default, as
 in lld, and becomes a DT_TEXTREL relocation under `-z notext` (GNU ld's
 default). Tests run against the host's 32-bit glibc: executables,

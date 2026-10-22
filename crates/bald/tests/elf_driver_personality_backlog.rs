@@ -125,3 +125,47 @@ _start: call f
         .unwrap();
     assert_eq!(listed, resolver, "{map}");
 }
+
+#[test]
+fn lld_searches_every_library_path_for_scripts() {
+    let t = TestDir::new();
+    let object = x86_64(&t, "s.s", ".globl _start\n_start: ret\n");
+    let inc = t.path("inc");
+    std::fs::create_dir(&inc).unwrap();
+    std::fs::write(inc.join("lld-top.ld"), "lld_top = 0x99;\n").unwrap();
+    std::fs::write(
+        inc.join("lld-only-script.ld"),
+        "SECTIONS { .text : { *(.text) } }\n",
+    )
+    .unwrap();
+    let main = t.path("main.ld");
+    std::fs::write(
+        &main,
+        "INCLUDE lld-top.ld\nSECTIONS { .text : { *(.text) } }\n",
+    )
+    .unwrap();
+    let main = main.to_str().unwrap();
+    let inc = inc.to_str().unwrap();
+    // ld.lld reads every -L before the first -T: one given after the script
+    // finds it and its INCLUDEs. GNU ld searches only the earlier ones.
+    for script in [main, "lld-only-script.ld"] {
+        success(&link(&t, true, &[&object], &["-T", script, "-L", inc]));
+        assert!(
+            !link(&t, false, &[&object], &["-T", script, "-L", inc])
+                .status
+                .success()
+        );
+    }
+    success(&link(
+        &t,
+        true,
+        &[&object],
+        &["-T", main, &format!("--library-path={inc}")],
+    ));
+    let symtab = readelf_stdout(&["-sW"], &t.path("image"));
+    let top = symtab.lines().find(|line| line.ends_with(" lld_top"));
+    assert!(
+        top.is_some_and(|line| line.contains("0000000000000099")),
+        "{symtab}"
+    );
+}

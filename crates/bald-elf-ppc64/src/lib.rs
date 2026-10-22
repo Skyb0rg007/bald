@@ -692,6 +692,19 @@ pub fn relocation_start(rtype: u32, offset: usize) -> usize {
     }
 }
 
+/// Where a relocation's bytes end: past its instruction window, and past
+/// the field it names at its own offset, which `.reloc x+7, ...` can put
+/// anywhere. TLS markers name the instruction they sit in.
+pub fn relocation_end(rtype: u32, offset: usize) -> Option<usize> {
+    let window = relocation_start(rtype, offset).checked_add(reloc_width(rtype))?;
+    let field = match rtype_name(rtype) {
+        _ if matches!(rtype, R_PPC64_TLS | R_PPC64_TLSGD | R_PPC64_TLSLD) => 0,
+        Some(name) if name.contains("16") => 2,
+        _ => reloc_width(rtype),
+    };
+    Some(window.max(offset.checked_add(field)?))
+}
+
 /// The relocations that only rewrite the 16-bit field at their offset.
 pub fn halfword_field(rtype: u32) -> bool {
     matches!(
@@ -746,6 +759,19 @@ mod tests {
         assert_eq!(local_entry_offset((3 << 5) | 2), Some(8));
         assert!(uses_toc(3 << 5) && !uses_toc(1 << 5) && !uses_toc(0));
         assert!(!preserves_r2(1 << 5) && preserves_r2(3 << 5));
+    }
+
+    #[test]
+    fn relocation_ends_cover_misaligned_fields() {
+        // A halfword at x+7 ends at 9 although its instruction ends at 8.
+        assert_eq!(relocation_end(R_PPC64_ADDR16_LO, 7), Some(9));
+        assert_eq!(relocation_end(R_PPC64_ADDR16_LO, 2), Some(4));
+        assert_eq!(relocation_end(R_PPC64_REL24, 5), Some(9));
+        assert_eq!(relocation_end(R_PPC64_PCREL34, 4), Some(12));
+        // A Power10 marker one byte into its instruction ends with it.
+        assert_eq!(relocation_end(R_PPC64_TLS, 5), Some(8));
+        assert_eq!(relocation_end(R_PPC64_TLSGD, 5), Some(12));
+        assert_eq!(relocation_end(R_PPC64_REL24, usize::MAX), None);
     }
 
     #[test]

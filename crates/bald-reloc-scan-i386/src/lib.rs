@@ -14,7 +14,9 @@ use bald_input_types::{FileId, ObjectFile};
 use bald_layout_placement::Placement;
 use bald_layout_types::{GotEntry, ImportKind};
 use bald_reloc_records::Relocations;
-use bald_reloc_scan::{ScanInputs, ScanResult, ifunc_target, scan_eh_frame_absolute};
+use bald_reloc_scan::{
+    GF_UNDEFINED_WEAK, ScanInputs, ScanResult, ifunc_target, scan_eh_frame_absolute,
+};
 use bald_reloc_scan_loop::demands::Demands;
 use bald_reloc_scan_loop::{FileCx, Ifunc, RelocScan, Site, scan_file};
 
@@ -142,12 +144,23 @@ impl RelocScan for I386 {
             {
                 out.loader_word(s, g);
             }
+            // A shared library's R_386_PC32 to a symbol the loader may bind
+            // elsewhere: the loader fills it (a dynamic R_386_PC32), as GNU
+            // ld and lld do. In read-only bytes that is a text relocation,
+            // refused under -z text (lld's default).
+            R_386_PC32
+                if shared
+                    && s.alloc
+                    && let Some(g) = s.interposable()
+                    && s.cx.global_flags[g.index()] & GF_UNDEFINED_WEAK == 0 =>
+            {
+                out.loader_word(s, g);
+            }
             // Relative to the PC, or to the GOT, which moves with the image
             // the same way. A PIC image cannot reach an absolute symbol
-            // like this, nor a shared library a preemptible one (lld
-            // refuses both, even in writable data where it could emit a
-            // dynamic R_386_PC32); an executable gets a canonical PLT or a
-            // copy for an import.
+            // like this, nor a shared library a preemptible one through a
+            // field no dynamic relocation fills (lld refuses both); an
+            // executable gets a canonical PLT or a copy for an import.
             R_386_PC32 | R_386_PC16 | R_386_PC8 | R_386_GOTOFF => {
                 out.pc_relative(s, bald_elf_i386::rtype_name)?;
             }
@@ -227,10 +240,11 @@ impl RelocScan for I386 {
             // read by __tls_get_addr.
             // An executable relaxes a local thread-local's sequence (and
             // any LD sequence) to local-exec: no slot, no call — and the
-            // `___tls_get_addr` call that follows is gone.
+            // `___tls_get_addr` call that follows is gone. An imported
+            // thread-local's GD sequence relaxes to initial-exec instead
+            // (GNU ld and lld): a slot of the negated TP offset.
             R_386_TLS_GD | R_386_TLS_LDM
                 if !shared
-                    && (rtype == R_386_TLS_LDM || s.interposable().is_none())
                     && bald_i386_tls::relaxable(
                         s.section_bytes()?,
                         s.relas,
@@ -245,6 +259,13 @@ impl RelocScan for I386 {
                     )
                     .is_some() =>
             {
+                if rtype == R_386_TLS_GD && s.interposable().is_some() {
+                    out.slot(
+                        GotEntry::NegTpOff(s.got_target()),
+                        s.interposable(),
+                        ImportKind::Tls,
+                    );
+                }
                 return Ok(1);
             }
             R_386_TLS_GD | R_386_TLS_GD_32 => out.tls_index(s),

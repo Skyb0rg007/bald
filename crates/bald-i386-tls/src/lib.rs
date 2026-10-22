@@ -1,5 +1,6 @@
 //! i386 general- and local-dynamic TLS sequences an executable relaxes to
-//! local-exec, as GNU ld and mold do.
+//! local-exec, as GNU ld and mold do (and an imported variable's GD sequence
+//! to initial-exec, as GNU ld and lld do).
 //!
 //! An executable knows its own TLS layout, and a static one has no
 //! `___tls_get_addr` to call at all (libc.a does not provide it), so the
@@ -108,6 +109,21 @@ pub fn gd_to_le(dst: &mut [u8], off: usize, call: Call, tp_offset: i32) {
     dst[start + 8..start + 12].copy_from_slice(&tp_offset.to_le_bytes());
 }
 
+/// Rewrite a relaxable GD sequence for an executable's imported
+/// thread-local, as GNU ld does: `movl %gs:0, %eax; subl
+/// x@gottpoff(%reg), %eax`, where `got_offset` is the GOT-base-relative
+/// offset of a slot holding the negated TP offset (`R_386_TLS_TPOFF32`).
+/// The SIB form's base is its index register, `%ebx`.
+pub fn gd_to_ie(dst: &mut [u8], off: usize, call: Call, got_offset: i32) {
+    let (start, base) = match call {
+        Call::Direct => (off - 3, 3),
+        Call::DirectNop | Call::Indirect => (off - 2, dst[off - 1] & 7),
+    };
+    dst[start..start + 6].copy_from_slice(&LOAD_TP);
+    dst[start + 6..start + 8].copy_from_slice(&[0x2b, 0x80 | base]); // sub disp32(%base), %eax
+    dst[start + 8..start + 12].copy_from_slice(&got_offset.to_le_bytes());
+}
+
 /// Rewrite a relaxable LD sequence: `%eax` becomes the start of the TLS
 /// block, from which each `R_386_TLS_LDO_32` offset counts.
 pub fn ld_to_le(dst: &mut [u8], off: usize, call: Call, block_size: u32) {
@@ -124,5 +140,32 @@ pub fn ld_to_le(dst: &mut [u8], off: usize, call: Call, block_size: u32) {
             dst[start + 6..start + 8].copy_from_slice(&[0x81, 0xe8]);
             dst[start + 8..start + 12].copy_from_slice(&block_size.to_le_bytes());
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Call, gd_to_ie};
+
+    #[test]
+    fn gd_to_ie_matches_gnu_ld_for_each_call_form() {
+        // leal x@tlsgd(,%ebx,1), %eax; call ___tls_get_addr@PLT
+        let mut sib = [0x8d, 0x04, 0x1d, 0, 0, 0, 0, 0xe8, 0, 0, 0, 0];
+        gd_to_ie(&mut sib, 3, Call::Direct, -4);
+        assert_eq!(
+            sib,
+            [0x65, 0xa1, 0, 0, 0, 0, 0x2b, 0x83, 0xfc, 0xff, 0xff, 0xff]
+        );
+        // leal x@tlsgd(%edx), %eax; call ___tls_get_addr@PLT; nop
+        let mut nop = [0x8d, 0x82, 0, 0, 0, 0, 0xe8, 0, 0, 0, 0, 0x90];
+        gd_to_ie(&mut nop, 2, Call::DirectNop, 8);
+        assert_eq!(nop, [0x65, 0xa1, 0, 0, 0, 0, 0x2b, 0x82, 8, 0, 0, 0]);
+        // leal x@tlsgd(%ebx), %eax; call *___tls_get_addr@GOT(%ebx)
+        let mut ind = [0x8d, 0x83, 0, 0, 0, 0, 0xff, 0x93, 0, 0, 0, 0];
+        gd_to_ie(&mut ind, 2, Call::Indirect, -8);
+        assert_eq!(
+            ind,
+            [0x65, 0xa1, 0, 0, 0, 0, 0x2b, 0x83, 0xf8, 0xff, 0xff, 0xff]
+        );
     }
 }

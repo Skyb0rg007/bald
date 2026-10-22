@@ -67,6 +67,7 @@ pub fn write_dynamic<'link>(
             merge: layout.merge,
             tls_vaddr: layout.tls_vaddr,
             shared: layout.shared,
+            pic: layout.shared || layout.pie,
             gnu_unique: layout.gnu_unique,
             deletions: layout.deletions,
         },

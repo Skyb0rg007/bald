@@ -50,6 +50,7 @@ pub fn settings(args: &MachoArgs) -> Result<LtoSettings> {
                 "thinlto-prefix-replace" => adapter.prefix_replace = Some(value.to_owned()),
                 "thinlto-object-suffix-replace" => adapter.suffix_replace = Some(value.to_owned()),
                 "debug-pass-manager" => adapter.debug_pass_manager = true,
+                "disable-verify" => settings.backend.push("-disable-llvm-verifier".into()),
                 "emit-llvm" => adapter.emit_llvm = true,
                 "lto-partitions" => adapter.partitions = value.parse().ok(),
                 "cache-policy" => policies.push(value),

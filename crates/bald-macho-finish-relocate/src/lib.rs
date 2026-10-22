@@ -113,6 +113,7 @@ pub fn relocate(input: RelocateInput<'_>) -> Result<()> {
         for symbol in imports.tlv_symbol.keys() {
             context.validate_tlv(symbol.object(), symbol.symbol())?;
         }
+        check_tlv_got(sections, objects, object_names, globals, imports)?;
         jobs.into_par_iter().try_for_each(
             |(object_index, section_index, placement)| -> Result<()> {
                 // SAFETY: every job owns its placement's non-overlapping range.
@@ -206,6 +207,61 @@ pub fn relocate(input: RelocateInput<'_>) -> Result<()> {
         );
     }
     rewrite_tls_descriptor_offsets(output, sections)
+}
+
+/// A local GOT slot cannot stand for a thread-local variable: lld refuses
+/// a GOT load of one ("GOT_LOAD relocation requires that symbol _tv not be
+/// thread-local"), and the slot would hold the descriptor's address. Only an
+/// image with descriptors looks at its local slots.
+fn check_tlv_got(
+    sections: &[OutSec],
+    objects: &[MachoObject<'_>],
+    object_names: &ObjectNames,
+    globals: &FxHashMap<NameId, Def>,
+    imports: &Imports,
+) -> Result<()> {
+    if !sections
+        .iter()
+        .any(|section| section.flags & SECTION_TYPE == S_THREAD_LOCAL_VARIABLES)
+    {
+        return Ok(());
+    }
+    let is_tlv = |object: ObjectId, section: InputSectionId| {
+        objects[object.index()].sections[section.index()].sect_type() == S_THREAD_LOCAL_VARIABLES
+    };
+    let by_name = (imports.local_got.keys())
+        .filter_map(|&name| match globals.get(&name) {
+            Some(&Def::Section { obj, sect, .. }) if is_tlv(obj, sect) => Some((name, obj)),
+            _ => None,
+        })
+        .min()
+        .and_then(|(name, object)| {
+            // Error path only: find the defining object's symbol of the name.
+            (0..objects[object.index()].symbols.len()).find_map(|symbol| {
+                let id = bald_macho_ids::InputSymbolId::new(
+                    object,
+                    bald_macho_ids::SymbolId::from_usize_unchecked(symbol),
+                );
+                (object_names.get(id) == name).then_some((object.index(), symbol))
+            })
+        });
+    let by_symbol = (imports.local_got_symbol.keys())
+        .filter(|id| {
+            let object = &objects[id.object().index()];
+            object.symbols[id.symbol().index()].is_defined_sect()
+                && is_tlv(id.object(), object.sym_sect[id.symbol().index()])
+        })
+        .min()
+        .map(|id| (id.object().index(), id.symbol().index()));
+    if let Some((object, symbol)) = by_name.or(by_symbol) {
+        let object = &objects[object];
+        bail!(
+            "{}: GOT relocation requires that symbol {} not be thread-local",
+            object.name,
+            String::from_utf8_lossy(object.sym_name(&object.symbols[symbol]))
+        );
+    }
+    Ok(())
 }
 
 /// Convert each TLS descriptor's linked address into an offset in the TLS

@@ -487,7 +487,7 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
             let merged = bald_ppc32_attributes::merge_attributes(files, &riscv_attribute_inputs)?;
             (merged, b".gnu.attributes".as_slice())
         } else {
-            let merged = merge_riscv_attributes(files, &riscv_attribute_inputs)?;
+            let merged = merge_riscv_attributes(files, &riscv_attribute_inputs, opts.lld)?;
             (merged, b".riscv.attributes".as_slice())
         };
         // SHT_GNU_ATTRIBUTES, or the processor-specific type both others use.

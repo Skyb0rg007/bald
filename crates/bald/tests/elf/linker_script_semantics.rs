@@ -922,7 +922,8 @@ fn defsym_expressions_are_script_assignments() {
 /// In a PIE, a `--defsym` whose value depends on where the image is loaded
 /// is relocated (a RELATIVE relocation fixes up a pointer to it, and the
 /// program reads the right address however it reaches the symbol), and one
-/// that does not is left alone. The symbol table says what GNU ld's does:
+/// that does not is left alone, as is an explicit `ABSOLUTE(dv)` (as in ld
+/// and lld). The symbol table says what GNU ld's does:
 /// `dv + 8` is absolute there. (ld then leaves the pointer unrelocated,
 /// which breaks it at run time; lld relocates it, as bald does.) A
 /// PC-relative reference to any of them is accepted, as ld accepts one.
@@ -943,7 +944,7 @@ fn defsym_expressions_in_pie_relocate_what_moves_with_the_image() {
         ("x=dv", false, true),
         ("x=dv+SIZEOF(.data)", false, true),
         ("x=dv+8", true, true),
-        ("x=ABSOLUTE(dv)", true, true),
+        ("x=ABSOLUTE(dv)", true, false),
         ("x=dv-dv", true, false),
         ("x=SIZEOF(.data)+1", true, false),
     ] {

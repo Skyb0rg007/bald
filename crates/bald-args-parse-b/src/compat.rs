@@ -9,13 +9,13 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
     match arg {
         // Defaults or process-tuning hints that cannot change the image.
         "--no-ld-generated-unwind-info"
-        // Advisory too: these ask the linker to trade memory for speed,
-        // to size a hash table, or to keep doing what bald already does.
-        // None of them changes the output, and refusing one fails a
-        // build for nothing.
+        // Advisory too: these trade memory for speed, size a hash table,
+        // warn about odd RISC-V uleb128 pairs, or keep doing what bald
+        // already does. None of them changes the output, and refusing one
+        // fails a build for nothing.
         | "--no-keep-memory" | "--keep-memory" | "--reduce-memory-overheads"
         | "--strip-discarded" | "--no-strip-discarded"
-        | "--no-warn-search-mismatch"
+        | "--no-warn-search-mismatch" | "--check-uleb128" | "--no-check-uleb128"
         // Compatibility spellings from other linkers' command lines that
         // describe what bald does anyway, or ask for nothing it can act
         // on: a.out archive selection, SunOS assertions, the small-data

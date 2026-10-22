@@ -110,18 +110,19 @@ pub fn discard_common(
 }
 
 /// A live allocated section's relocation against a global whose defining
-/// section a script's `/DISCARD/` removed, or that is an allocated
-/// `SHF_EXCLUDE` section (dropped from a final link), would otherwise resolve
+/// section a script's `/DISCARD/` removed, or that a final link drops
+/// silently (any `SHF_EXCLUDE` section, a non-empty `.note.GNU-stack`, GCC
+/// LTO IR, and under GNU ld `.gnu.warning.*`), would otherwise resolve
 /// to zero. GNU ld and lld refuse it; this does too, in GNU ld's words.
 /// `.eh_frame` and `.gcc_except_table` are exempt as in GNU ld. `script` is
 /// `None` under `-r`, which keeps both. Without a `/DISCARD/` or any
-/// allocated `SHF_EXCLUDE` input this returns at once, and the relocations
+/// such input this returns at once, and the relocations
 /// are read only when a winning definition really sits in a discarded
 /// section. Under
 /// `--noinhibit-exec` (`report_only`) each is reported and the link goes on
 /// to write its output, as GNU ld's does.
 pub fn check_script_discarded_references(
-    diagnostics: &bald_args_diagnostics::Diagnostics,
+    (diagnostics, lld): (&bald_args_diagnostics::Diagnostics, bool),
     report_only: bool,
     script: Option<Option<&Sections>>,
     files: &[FileRef<'_>],
@@ -137,12 +138,28 @@ pub fn check_script_discarded_references(
             .iter()
             .any(|command| matches!(command, bald_script_sections::Command::Discard(_)))
     });
-    let excluded =
-        |shdr: &Shdr| shdr.sh_flags & (SHF_ALLOC | SHF_EXCLUDE) == SHF_ALLOC | SHF_EXCLUDE;
+    // Split-DWARF `.dwo` sections are SHF_EXCLUDE too but define nothing:
+    // skipping them keeps `-gsplit-dwarf` links on the early return. lld
+    // places `.gnu.warning.*` like any other section.
+    let excluded = |file: &FileRef<'_>, shdr: &Shdr| {
+        if shdr.sh_flags & SHF_ALLOC != 0 {
+            return shdr.sh_flags & SHF_EXCLUDE != 0;
+        }
+        if name_irrelevant_type(shdr.sh_type) {
+            return false;
+        }
+        let name = file.section_name(shdr);
+        if shdr.sh_flags & SHF_EXCLUDE != 0 {
+            return !name.starts_with(b".debug_") && !name.starts_with(b".zdebug_");
+        }
+        name.starts_with(b".gnu.lto_")
+            || (!lld && name.starts_with(b".gnu.warning."))
+            || (shdr.sh_size != 0 && name == b".note.GNU-stack")
+    };
     if script.is_none()
         && !files
             .par_iter()
-            .any(|file| file.sections.iter().any(excluded))
+            .any(|file| file.sections.iter().any(|shdr| excluded(file, shdr)))
     {
         return Ok(());
     }
@@ -159,7 +176,7 @@ pub fn check_script_discarded_references(
                 .map(|(si, shdr)| {
                     !name_irrelevant_type(shdr.sh_type)
                         && !dropped(fi, si)
-                        && (excluded(shdr)
+                        && (excluded(file, shdr)
                             || script.is_some_and(|script| {
                                 script.place(
                                     file.origin.source(file.name),

@@ -14,7 +14,6 @@ use bald_args_elf::{
     Bsymbolic, DiagnosticsArgs, DynamicArgs, ElfArgs, LayoutArgs, LinkingArgs, Magic,
     OptimizationArgs, OrphanHandling, OutputKind, ScriptArgs, SectionOrder,
 };
-use bald_args_elf_formats::RawFormat;
 use bald_args_types::Args;
 
 use bald_args_spelling::{canonical_option, names_ld_lld};
@@ -93,14 +92,14 @@ fn parse_with_diagnostics_inner<'arg, I: Iterator<Item = &'arg str>>(
 }
 
 type OptionsOutcome<'arg> = ControlFlow<PrintRequest, ParseState<'arg>>;
-fn parse_options<'arg, I: Iterator<Item = &'arg str>>(
+fn parse_options<'arg, I: Iterator<Item = &'arg str> + Clone>(
     diagnostics: &Diagnostics,
     (chroot, pe_gnu, mut pe_flags, lld): (Option<PathBuf>, bool, slash::Flags, bool),
     argv: &mut bald_args_spelling::JoinedValues<'_, 'arg, I>,
 ) -> Result<OptionsOutcome<'arg>> {
     let mut state = ParseState::default();
     state.common.chroot = chroot;
-    state.set_lld(lld);
+    state.set_lld(lld, argv.lld_library_dirs());
 
     while let Some(arg) = argv.next() {
         // Relative files and nested absolute paths cannot be options. Avoid
@@ -333,11 +332,7 @@ fn finalize_state(diagnostics: &Diagnostics, state: &mut ParseState<'_>) -> Resu
     ) {
         bald_script_sort_section::apply(sections, *order == SectionOrder::SortByAlignment);
     }
-    // Script raw formats choose the image unless --oformat already did.
-    let targets = &mut state.script.script_targets;
-    let raw = targets.iter().find_map(|name| RawFormat::from_name(name));
-    targets.retain(|name| RawFormat::from_name(name).is_none());
-    state.optimization.oformat = state.optimization.oformat.or(raw);
+    state.finish_output_format();
     // ld builds `.eh_frame_hdr` only when asked (gcc asks for dynamic
     // links), and a replacing script lays out what ld's would.
     if !state.elf_layout.eh_frame_hdr_explicit
@@ -351,6 +346,11 @@ fn finalize_state(diagnostics: &Diagnostics, state: &mut ParseState<'_>) -> Resu
         state.elf_layout.eh_frame_hdr = false;
     }
     state.take_script_entry();
+    let lld_retain = state.common.lld && state.elf_dynamic.version_text.is_empty();
+    if let Some(names) = state.elf_link.retain_symbols.take_if(|_| lld_retain) {
+        let text = bald_args_script::retain_symbols_version_script(&names);
+        state.elf_dynamic.version_text.push(text);
+    }
     if !state.elf_dynamic.version_text.is_empty() {
         state.elf_dynamic.version_script = Some(
             bald_version_script::VersionScript::parse(&state.elf_dynamic.version_text.join("\n"))
@@ -380,8 +380,7 @@ fn finalize_state(diagnostics: &Diagnostics, state: &mut ParseState<'_>) -> Resu
     for directory in &mut state.input.lib_dirs {
         *directory = expand_sysroot_path(directory, state.elf_link.sysroot.as_deref());
     }
-    // --chroot: an output named by absolute path is written under the root
-    // too, as mold writes it; relative names stay in the working directory.
+    // --chroot: an absolute output path is written under the root too, as mold does.
     let root = state.common.chroot.clone();
     bald_chroot::rebase(root.as_deref(), &mut state.common.output);
     for path in [
@@ -688,6 +687,7 @@ fn build_elf_args(
         call_graph_profile_sort,
         call_graph_order,
         oformat,
+        oformat_explicit: _,
         print_memory_usage,
         check_sections,
         emit_relocs,
@@ -885,7 +885,7 @@ fn finish_parse<'arg>(
     if bp.enabled() && !state.optimization.call_graph_order.is_empty() {
         bail!("balanced section ordering is incompatible with --call-graph-ordering-file");
     }
-    if !state.input_stack.is_empty() {
+    if !state.input_stack.is_empty() && !state.common.lld {
         bail!("--push-state has no matching --pop-state");
     }
     // The kept records would name symbols the stripped table no longer has.

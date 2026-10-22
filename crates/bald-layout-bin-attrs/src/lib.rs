@@ -357,7 +357,7 @@ fn merge_riscv_attribute(
     value: RiscvAttributeValue,
     arch_cache: &mut Option<ArchMerge>,
 ) -> Result<()> {
-    if !matches!(tag, 4 | 5 | 6 | 8 | 10 | 12 | 14 | 16) {
+    if !matches!(tag, 4 | 5 | 6 | 14 | 16) {
         // GNU ld and LLD accept future tags, whose parity already tells
         // the parser how to consume the value. Do not mistake an integer
         // value for another tag or reject objects from newer toolchains.
@@ -404,9 +404,9 @@ fn merge_riscv_attribute(
             };
             RiscvAttributeValue::Integer(usage)
         }
-        // Stack alignment and the deprecated privileged-spec version tuple
-        // are compatibility selectors and therefore require exact equality.
-        4 | 8 | 10 | 12 => {
+        // Stack alignment is a compatibility selector and therefore requires
+        // exact equality.
+        4 => {
             if previous != value {
                 bail!("incompatible RISC-V attribute tag {tag}");
             }
@@ -464,7 +464,65 @@ fn encode_riscv_attributes(
     Ok(out)
 }
 
-pub fn merge_riscv_attributes(files: &[FileRef], inputs: &[InputSectionId]) -> Result<Vec<u8>> {
+/// The rank GNU ld gives a known privileged-spec version, oldest first.
+fn priv_spec_rank(version: [u64; 3]) -> Option<usize> {
+    const KNOWN: [[u64; 3]; 5] = [[1, 9, 1], [1, 10, 0], [1, 11, 0], [1, 12, 0], [1, 13, 0]];
+    KNOWN.iter().position(|known| *known == version)
+}
+
+/// Merges one object's deprecated privileged-spec version tags (8, 10 and
+/// 12). GNU ld (which only warns about a mismatch) keeps the newest known
+/// version tuple and takes the input's when the output's is unknown or
+/// absent; lld zeroes, and therefore omits, each tag the inputs disagree on.
+fn merge_priv_spec(
+    attributes: &mut BTreeMap<u64, RiscvAttributeValue>,
+    file: &BTreeMap<u64, RiscvAttributeValue>,
+    lld: bool,
+) -> Result<()> {
+    const TAGS: [u64; 3] = [8, 10, 12];
+    if lld {
+        for tag in TAGS {
+            if let Some(value) = file.get(&tag) {
+                let value = attr_integer(value, tag)?;
+                let merged = attributes
+                    .entry(tag)
+                    .or_insert(RiscvAttributeValue::Integer(value));
+                if *merged != RiscvAttributeValue::Integer(value) {
+                    *merged = RiscvAttributeValue::Integer(0);
+                }
+            }
+        }
+        return Ok(());
+    }
+    let read = |attrs: &BTreeMap<u64, RiscvAttributeValue>, tag| {
+        attrs
+            .get(&tag)
+            .map_or(Ok(0), |value| attr_integer(value, tag))
+    };
+    let input = [read(file, 8)?, read(file, 10)?, read(file, 12)?];
+    let output = [
+        read(attributes, 8)?,
+        read(attributes, 10)?,
+        read(attributes, 12)?,
+    ];
+    let take = match (priv_spec_rank(output), priv_spec_rank(input)) {
+        (None, _) => true,
+        (Some(out), Some(input)) => input > out,
+        (Some(_), None) => false,
+    };
+    if take {
+        for (tag, value) in TAGS.into_iter().zip(input) {
+            attributes.insert(tag, RiscvAttributeValue::Integer(value));
+        }
+    }
+    Ok(())
+}
+
+pub fn merge_riscv_attributes(
+    files: &[FileRef],
+    inputs: &[InputSectionId],
+    lld: bool,
+) -> Result<Vec<u8>> {
     let mut attributes = BTreeMap::new();
     let mut arch_cache = None;
     let mut vendors: BTreeMap<Vec<u8>, Vec<u8>> = BTreeMap::new();
@@ -477,7 +535,12 @@ pub fn merge_riscv_attributes(files: &[FileRef], inputs: &[InputSectionId]) -> R
         let bytes = obj.section_bytes(section.section().index())?;
         let parsed = parse_riscv_attributes(bytes, obj.big_endian)
             .with_context(|| format!("{}: invalid .riscv.attributes", obj.name))?;
+        merge_priv_spec(&mut attributes, &parsed.file, lld)
+            .with_context(|| format!("{}: cannot merge .riscv.attributes", obj.name))?;
         for (tag, value) in parsed.file {
+            if matches!(tag, 8 | 10 | 12) {
+                continue;
+            }
             // Tag_RISCV_arch names the base ISA's width, which must be the
             // width of the ELF class the object came in.
             let xlen: &[u8] = if obj.elf32 { b"rv32" } else { b"rv64" };
@@ -506,6 +569,10 @@ pub fn merge_riscv_attributes(files: &[FileRef], inputs: &[InputSectionId]) -> R
             }
         }
     }
+    // Neither linker writes a zero privileged-spec version tag.
+    attributes.retain(|tag, value| {
+        !matches!(tag, 8 | 10 | 12) || *value != RiscvAttributeValue::Integer(0)
+    });
     encode_riscv_attributes(&attributes, &vendors, big)
 }
 
@@ -533,7 +600,10 @@ pub fn is_or_and_property(pr_type: u32) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{merge_arch_cached, merge_arch_strings, read_uleb};
+    use super::{
+        RiscvAttributeValue, merge_arch_cached, merge_arch_strings, merge_priv_spec, read_uleb,
+    };
+    use std::collections::BTreeMap;
 
     #[test]
     fn cached_arch_merges_preserve_canonicalization_and_errors() {
@@ -618,6 +688,41 @@ mod tests {
             .unwrap(),
             b"rv64i2p1_m2p0_c2p0_zicsr2p0_zifencei2p0_zba1p0_zbb1p0_svinval1p0_xtheadba1p0"
         );
+    }
+
+    fn priv_attrs(version: [u64; 3]) -> BTreeMap<u64, RiscvAttributeValue> {
+        [8, 10, 12]
+            .into_iter()
+            .zip(version)
+            .filter(|&(_, value)| value != 0)
+            .map(|(tag, value)| (tag, RiscvAttributeValue::Integer(value)))
+            .collect()
+    }
+
+    fn merged_priv(versions: &[[u64; 3]], lld: bool) -> BTreeMap<u64, RiscvAttributeValue> {
+        let mut merged = BTreeMap::new();
+        for &version in versions {
+            merge_priv_spec(&mut merged, &priv_attrs(version), lld).unwrap();
+        }
+        merged.retain(|_, value| *value != RiscvAttributeValue::Integer(0));
+        merged
+    }
+
+    #[test]
+    fn priv_spec_mismatch_keeps_newest_or_drops_conflicts() {
+        let (v1_11, v1_12, v1_9_1) = ([1, 11, 0], [1, 12, 0], [1, 9, 1]);
+        for order in [
+            [v1_11, v1_12],
+            [v1_12, v1_11],
+            [v1_9_1, v1_12],
+            [v1_12, v1_9_1],
+        ] {
+            assert_eq!(merged_priv(&order, false), priv_attrs(v1_12));
+        }
+        assert_eq!(merged_priv(&[[0, 0, 0], v1_11], false), priv_attrs(v1_11));
+        assert_eq!(merged_priv(&[v1_11, v1_12], true), priv_attrs([1, 0, 0]));
+        assert_eq!(merged_priv(&[v1_9_1, v1_12], true), priv_attrs([1, 0, 1]));
+        assert_eq!(merged_priv(&[v1_12, v1_12], true), priv_attrs(v1_12));
     }
 
     #[test]

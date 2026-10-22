@@ -10,7 +10,9 @@
 //! value that does not change between them is fixed. (GNU ld marks
 //! `x = dv + 8;` absolute in the symbol table too, as bald does, but then
 //! leaves a pointer to it unrelocated, which is wrong once the image is
-//! loaded anywhere but its link-time address; lld relocates it.)
+//! loaded anywhere but its link-time address; lld relocates it.) An
+//! expression both make absolute, `ABSOLUTE(_start)` or `_start * 2`, is
+//! fixed whatever the probes say.
 //! `--defsym name=expr` is such an assignment.
 
 use bald_input_types::FileRef;
@@ -120,8 +122,12 @@ pub fn absolute_assignments(
         })
         .filter(|name| {
             let index = *history[*name].last().unwrap();
-            low.value(index)
-                .is_some_and(|v| Some(v) == high.value(index))
+            // Inside an output section ld keeps a number section-relative,
+            // so only a top-level expression is judged by its form.
+            (nodes[index].1.is_none() && absolute_result(nodes[index].0))
+                || low
+                    .value(index)
+                    .is_some_and(|v| Some(v) == high.value(index))
         })
         .filter_map(|name| resolution.lookup_idx(name.as_bytes()))
         .filter(|g| matches!(resolution.globals[g.index()].def, Definition::LinkerDefined))
@@ -147,6 +153,46 @@ pub fn absolute_assignments(
     }
     absolute.sort_unstable();
     absolute
+}
+
+/// Is the expression's result absolute whatever its operands are, as both
+/// ld and lld make it: `ABSOLUTE(_start)`, `LOADADDR(.data)`,
+/// `MAX(_start, 1)`, `_start * 2`, `0 - _start`. Such a value is no address
+/// in the image even when it changes with one, so nothing relocates it.
+/// False means "not known": `dv + 8` and `dv - dv` are left to the probes.
+fn absolute_result(expr: &Expr) -> bool {
+    use bald_script_expr::BinOp;
+    // ld and lld keep the left operand's section through `+`, `-` (from an
+    // absolute left operand nothing), `&`, `|` and `^`; the rest compute a
+    // plain number.
+    let apply = |left: bool, op: BinOp, right: &Expr| match op {
+        BinOp::Add | BinOp::And | BinOp::Or | BinOp::Xor => left && absolute_result(right),
+        BinOp::Sub => left,
+        _ => true,
+    };
+    match expr {
+        Expr::Num(_)
+        | Expr::Absolute(_)
+        | Expr::LoadAddr(_)
+        | Expr::SizeOf(_)
+        | Expr::AlignOf(_)
+        | Expr::Length(_)
+        | Expr::SizeOfHeaders
+        | Expr::Defined(_)
+        | Expr::Constant(_)
+        | Expr::Max(..)
+        | Expr::Min(..)
+        | Expr::Log2Ceil(_)
+        | Expr::Neg(_)
+        | Expr::Not(_)
+        | Expr::LogicalNot(_) => true,
+        Expr::Bin(op, left, right) => apply(absolute_result(left), *op, right),
+        Expr::Chain(first, rest) => (rest.iter())
+            .fold(absolute_result(first), |left, (op, right)| {
+                apply(left, *op, right)
+            }),
+        _ => false,
+    }
 }
 
 /// The link with every address at `base`.

@@ -413,16 +413,25 @@ impl ParseState<'_> {
     }
 
     /// The defaults that differ when the program is ld.lld.
-    pub fn set_lld(&mut self, lld: bool) {
+    /// `lib_dirs`: the `-L` directories ld.lld collects before reading any
+    /// `-T` script (empty for ld).
+    pub fn set_lld(&mut self, lld: bool, lib_dirs: Vec<PathBuf>) {
         self.common.lld = lld;
+        self.input.lib_dirs = lib_dirs;
         self.elf_link.z.flags.symbols.start_stop_gc = lld;
         // ld.lld 16 and later default to --no-undefined-version.
         self.elf_dynamic.no_undefined_version = lld;
+        // ld.lld reports ordering-file names it cannot place unless told not to.
+        self.elf_layout.warn_symbol_ordering = lld;
         // ld.lld ignores the note for stack permissions; only -z execstack
         // requests them. Its RWX warning is disabled by default.
         self.elf_link.z.execstack = lld.then_some(false);
         self.diagnostics.warn_execstack = true;
         self.diagnostics.warn_rwx_segments = !lld;
+        // ld.lld relaxes to gp only under an explicit --relax-gp.
+        self.optimization.relax_gp = !lld;
+        // ld never threads branches; ld.lld does from -O2 unless told not to.
+        self.optimization.branch_to_branch = (!lld).then_some(false);
     }
 
     /// What the options decide together once all are read. ld.lld ignores
@@ -581,6 +590,32 @@ impl ParseState<'_> {
             self.common.entry = String::from("start");
         }
     }
+
+    /// `OUTPUT_FORMAT(binary)` and the other raw formats choose the image
+    /// unless `--oformat` was given; they name no ELF target to check. A raw
+    /// image is not ELF, so ld makes its NOLOAD sections unallocated rather
+    /// than `.bss`-like (ldlang.c's noload_section): they take no addresses.
+    pub fn finish_output_format(&mut self) {
+        use bald_args_elf_formats::RawFormat;
+        let targets = &mut self.script.script_targets;
+        let raw = targets.iter().find_map(|name| RawFormat::from_name(name));
+        targets.retain(|name| RawFormat::from_name(name).is_none());
+        if !self.optimization.oformat_explicit {
+            self.optimization.oformat = raw;
+        }
+        if self.optimization.oformat.is_none() {
+            return;
+        }
+        let sections = self.script.script_sections.iter_mut();
+        for command in sections.flat_map(|sections| sections.commands.iter_mut()) {
+            if let bald_script_sections::Command::Output(output) = command
+                && output.noload
+            {
+                output.noload = false;
+                output.nonalloc = true;
+            }
+        }
+    }
 }
 
 /// The text of the INSERT scripts read so far, and of the files they
@@ -624,6 +659,9 @@ pub struct OptimizationState {
     pub call_graph_profile_sort: bald_call_graph_types::CallGraphProfileSort,
     pub call_graph_order: Vec<NamedCallGraphEdge>,
     pub oformat: Option<bald_args_elf_formats::RawFormat>,
+    /// Whether `--oformat` was given: it then beats the script's
+    /// `OUTPUT_FORMAT`, even naming an ELF format (ld's lang_get_output_target).
+    pub oformat_explicit: bool,
     pub print_memory_usage: bool,
     pub check_sections: bool,
     pub emit_relocs: bool,
@@ -837,6 +875,7 @@ impl Default for OptimizationState {
             call_graph_profile_sort: bald_call_graph_types::CallGraphProfileSort::Hfsort,
             call_graph_order: Vec::new(),
             oformat: None,
+            oformat_explicit: false,
             print_memory_usage: false,
             check_sections: true,
             emit_relocs: false,

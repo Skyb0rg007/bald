@@ -268,6 +268,18 @@ fn apply_section(
         } else {
             (target_rva, target_absolute)
         };
+        if opts.gnu && target_absolute && !debug_target {
+            gnu_absolute_reach(
+                file,
+                object,
+                job.section,
+                reloc,
+                symbol,
+                opts,
+                site_rva,
+                target_rva,
+            )?;
+        }
         bald_pe_replan_field::apply(
             file,
             RelocInput {
@@ -286,6 +298,69 @@ fn apply_section(
         )?;
     }
     Ok(())
+}
+
+/// GNU ld refuses an AMD64 RVA or 32-bit displacement to an absolute
+/// symbol that the field cannot hold, where lld-link truncates it. (Its
+/// i386 forms wrap in the 32-bit address space without complaint.)
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the diagnostic names the site, the symbol and the value"
+)]
+fn gnu_absolute_reach(
+    file: &[u8],
+    object: &CoffObject<'_>,
+    section: usize,
+    reloc: bald_coff_types::Reloc,
+    symbol: &bald_coff_types::Symbol,
+    opts: RelocationOptions<'_>,
+    site_rva: u64,
+    target: u64,
+) -> Result<()> {
+    use bald_coff_types::{
+        IMAGE_REL_AMD64_ADDR32NB, IMAGE_REL_AMD64_REL32, IMAGE_REL_AMD64_REL32_5,
+    };
+    let rtype = reloc.rtype;
+    if opts.machine != bald_coff_types::IMAGE_FILE_MACHINE_AMD64
+        || !(rtype == IMAGE_REL_AMD64_ADDR32NB
+            || (IMAGE_REL_AMD64_REL32..=IMAGE_REL_AMD64_REL32_5).contains(&rtype))
+    {
+        return Ok(());
+    }
+    let at = reloc.virtual_address as usize;
+    let Some(&field) = file
+        .get(at..at + 4)
+        .and_then(|bytes| bytes.first_chunk::<4>())
+    else {
+        return Ok(());
+    };
+    let value =
+        i128::from(target) + i128::from(i32::from_le_bytes(field)) - i128::from(opts.image_base);
+    let (fits, name) = if rtype == IMAGE_REL_AMD64_ADDR32NB {
+        // BFD's bitfield check: anything from -2**32 wraps into the field.
+        (
+            (-(1i128 << 32)..1i128 << 32).contains(&value),
+            "IMAGE_REL_AMD64_ADDR32NB".to_owned(),
+        )
+    } else {
+        let extra = rtype - IMAGE_REL_AMD64_REL32;
+        let value = value - i128::from(site_rva + 4 + u64::from(extra));
+        let name = match extra {
+            0 => "IMAGE_REL_AMD64_REL32".to_owned(),
+            extra => format!("IMAGE_REL_AMD64_REL32_{extra}"),
+        };
+        (i32::try_from(value).is_ok(), name)
+    };
+    if fits {
+        return Ok(());
+    }
+    bail!(
+        "{}:({}+{:#x}): relocation truncated to fit: {name} against symbol `{}' defined in *ABS* section",
+        object.name,
+        String::from_utf8_lossy(object.section_name_at(section)),
+        reloc.virtual_address,
+        String::from_utf8_lossy(object.symbol_name(symbol)),
+    )
 }
 
 fn target_section(

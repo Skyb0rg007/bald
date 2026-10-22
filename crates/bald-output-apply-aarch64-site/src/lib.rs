@@ -21,6 +21,7 @@ use bald_elf_types::{
 use bald_input_types::{InputSymbolId, SymbolId};
 use bald_layout_types::GotEntry;
 use bald_output_apply_aarch64 as aarch64;
+use bald_output_apply_aarch64_rare as rare;
 use bald_output_apply_types::site::Site;
 use bald_reloc::got_target;
 
@@ -44,7 +45,7 @@ pub fn apply_site<const BE: bool>(
         rela,
         shared_dyn: _,
         mut symbol,
-        addend,
+        mut addend,
     } = site;
     let mut rtype = rela.rtype();
     let off = rela.r_offset as usize;
@@ -61,7 +62,7 @@ pub fn apply_site<const BE: bool>(
                 | R_AARCH64_TLSLE_LDST128_TPREL_LO12
                 | R_AARCH64_TLSLE_LDST128_TPREL_LO12_NC
                 | R_AARCH64_TLSGD_ADR_PREL21..=R_AARCH64_TLSGD_MOVW_G0_NC
-                | R_AARCH64_TLSDESC_ADR_PAGE21..=R_AARCH64_TLSDESC_CALL
+                | rare::R_AARCH64_TLSDESC_LD_PREL19..=R_AARCH64_TLSDESC_CALL
         )
         && bald_output_apply_routing::undefined_weak(obj, resolution, job, sym_idx).is_some()
     {
@@ -129,6 +130,11 @@ pub fn apply_site<const BE: bool>(
         | R_AARCH64_TLSDESC_LD64_LO12
         | R_AARCH64_TLSDESC_ADD_LO12
         | R_AARCH64_TLSDESC_CALL => {
+            // GNU ld addresses a kept descriptor itself, without the addend
+            // its dynamic R_AARCH64_TLSDESC lacks too; lld adds it.
+            if layout.shared && !layout.lld {
+                addend = 0;
+            }
             layout.general_dynamic_slot(obj, resolution, target_id, GotEntry::TlsDesc)?
         }
         R_AARCH64_TLSGD_ADR_PREL21
@@ -138,6 +144,14 @@ pub fn apply_site<const BE: bool>(
         | R_AARCH64_TLSGD_MOVW_G0_NC => return general_dynamic(dst, &site, symbol, err),
         R_AARCH64_TLSLD_ADR_PREL21..=R_AARCH64_TLSLD_ADD_LO12_NC => {
             return local_dynamic(dst, &site, err);
+        }
+        rare::R_AARCH64_MOVW_GOTOFF_G0_NC
+        | rare::R_AARCH64_MOVW_GOTOFF_G1
+        | rare::R_AARCH64_LD64_GOTOFF_LO15
+        | rare::R_AARCH64_TLSDESC_LD_PREL19
+        | rare::R_AARCH64_TLSDESC_ADR_PREL21
+        | rare::R_AARCH64_TLSDESC_OFF_G1..=rare::R_AARCH64_TLSDESC_ADD => {
+            return rare_form(dst, &site, symbol, err);
         }
         // A local-dynamic variable's offset in the TLS block applies as the
         // local-exec form numbered alike, from the block's start.
@@ -237,6 +251,7 @@ fn general_dynamic(
         rela,
         ..
     } = site;
+    in_bounds(dst, rela.r_offset, err)?;
     let target_id = InputSymbolId::new(job.section.file(), SymbolId::from_u32(rela.sym()));
     let got_slot = layout.general_dynamic_slot(obj, resolution, target_id, GotEntry::TlsIndex)?;
     let input = aarch64::ApplyInput {
@@ -262,6 +277,7 @@ fn local_dynamic(dst: &mut [u8], site: &Site<'_, '_>, err: &dyn Fn(&str) -> Erro
     let &Site {
         job, layout, rela, ..
     } = site;
+    in_bounds(dst, rela.r_offset, err)?;
     let got_slot = if layout.shared {
         Some(layout.got_addr + layout.got.offset_of(GotEntry::TlsLdIndex)?)
     } else {
@@ -280,4 +296,62 @@ fn local_dynamic(dst: &mut [u8], site: &Site<'_, '_>, err: &dyn Fn(&str) -> Erro
         prel_unsigned: layout.lld,
     };
     aarch64::tlsld::apply(dst, input, err)
+}
+
+/// Refuse a sequence's instruction at or past the section's end, before
+/// the TLS writers index it.
+fn in_bounds(dst: &[u8], offset: u64, err: &dyn Fn(&str) -> Error) -> Result<()> {
+    if offset
+        .checked_add(4)
+        .is_none_or(|end| end > dst.len() as u64)
+    {
+        return Err(err("has out-of-bounds offset"));
+    }
+    Ok(())
+}
+
+/// Apply a GOT-offset or tiny- or large-model TLSDESC relocation
+/// (bald-output-apply-aarch64-rare), on an address slot or on a TLSDESC
+/// one as the small model's sequence. Out of line, as `general_dynamic`.
+#[cold]
+#[inline(never)]
+fn rare_form(
+    dst: &mut [u8],
+    site: &Site<'_, '_>,
+    symbol: i64,
+    err: &dyn Fn(&str) -> Error,
+) -> Result<bool> {
+    let &Site {
+        job,
+        obj,
+        resolution,
+        layout,
+        rela,
+        ..
+    } = site;
+    let rtype = rela.rtype();
+    let target_id = InputSymbolId::new(job.section.file(), SymbolId::from_u32(rela.sym()));
+    let got_slot = if rtype < rare::R_AARCH64_TLSDESC_LD_PREL19 {
+        Some(layout.got_slot(obj, resolution, target_id, GotEntry::Addr)?)
+    } else {
+        layout.general_dynamic_slot(obj, resolution, target_id, GotEntry::TlsDesc)?
+    };
+    let input = aarch64::ApplyInput {
+        offset: rela.r_offset as usize,
+        rtype,
+        symbol,
+        // A kept descriptor without the addend, as for the small model.
+        addend: if layout.shared && rtype >= rare::R_AARCH64_TLSDESC_LD_PREL19 {
+            0
+        } else {
+            site.addend
+        },
+        place: (job.addr + rela.r_offset) as i64,
+        thread_pointer: layout.tp_addr as i64,
+        shared: layout.shared,
+        got_slot,
+        got_addr: layout.got_addr,
+        prel_unsigned: layout.lld,
+    };
+    rare::apply(dst, input, err).map(|()| false)
 }

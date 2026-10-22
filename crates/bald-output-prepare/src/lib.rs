@@ -125,6 +125,24 @@ pub fn open_and_plan(request: OpenPlanRequest<'_, '_>) -> Result<OpenPlan> {
             let at = nested.partition_point(|&range| range < contents);
             nested.insert(at, contents);
         }
+        // So are a script's data commands in code: no-op padding restarts
+        // after `BYTE(1)` as in a fresh output (ranges kept disjoint).
+        for write in job_layout.script_writes {
+            let output = &job_layout.outsecs[write.out_sec.index()];
+            if output.flags & bald_elf_types::SHF_EXECINSTR == 0 || write.pattern.is_empty() {
+                continue;
+            }
+            let contents = (
+                output.offset + write.offset,
+                output.offset + write.offset + write.len,
+            );
+            let at = nested.partition_point(|&range| range < contents);
+            if nested.get(at).is_none_or(|next| next.0 >= contents.1)
+                && (at == 0 || nested[at - 1].1 <= contents.0)
+            {
+                nested.insert(at, contents);
+            }
+        }
         nested
     } else {
         Vec::new()

@@ -73,7 +73,12 @@ fn output_section_readonly_and_type_attributes_reach_elf_headers() {
         ".text\n.globl _start\n_start: ret\n.section .payload,\"aw\",@progbits\n.byte 7\n",
         &[],
     );
-    for attrs in ["(READONLY)", "(READONLY TYPE = SHT_NOTE)", "(TYPE = 7)"] {
+    for attrs in [
+        "(READONLY)",
+        "(READONLY (TYPE = SHT_NOTE))",
+        "(READONLY TYPE = SHT_NOTE)",
+        "(TYPE = 7)",
+    ] {
         let script = format!(
             "SECTIONS {{ .text 0x400000 : {{ *(.text) }} .payload {attrs} : {{ BYTE(1); *(.payload) }} }}"
         );
@@ -642,4 +647,156 @@ fn lld_ignores_empty_output_addresses_for_both_symbols_and_sections() {
         .find(|line| line.contains(".data "))
         .unwrap();
     assert!(row.contains("0000000000400001"), "{row}");
+}
+
+fn assert_linked(result: &Output) {
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+}
+
+fn section_row(image: &Path, name: &str) -> Vec<String> {
+    let rows = readelf_stdout(&["-SW"], image);
+    let row = rows
+        .lines()
+        .find(|line| line.split_whitespace().any(|field| field == name))
+        .unwrap_or_else(|| panic!("{name} missing: {rows}"));
+    let fields: Vec<_> = row.split_whitespace().map(String::from).collect();
+    let at = fields.iter().position(|field| field == name).unwrap();
+    fields[at..].to_vec()
+}
+
+#[test]
+fn overlay_subalign_applies_to_every_member() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    let object = t.obj(
+        "overlay.s",
+        ".text\n.globl _start\n_start: ret\n.section .a,\"ax\"\n.byte 1\n.section .b,\"ax\"\n.byte 2\n",
+        &[],
+    );
+    let script = "MEMORY { RAM : ORIGIN = 0x1000, LENGTH = 0x10000 }
+        SECTIONS { .text : { *(.text) } > RAM
+        OVERLAY : AT (0x1100) SUBALIGN(32) { .a { *(.a) } .b { *(.b) } } > RAM }";
+    assert_linked(&link(&t, &object, script, &[]));
+    for name in [".a", ".b"] {
+        let row = section_row(&t.path("image"), name);
+        assert_eq!(row[2], "0000000000001020", "{row:?}");
+        assert_eq!(row.last().unwrap(), "32", "{row:?}");
+    }
+    let loads = loads(&t.path("image"));
+    assert!(
+        loads
+            .iter()
+            .any(|load| load.1 == 0x1020 && load.2 == 0x1100),
+        "{loads:?}"
+    );
+    assert!(
+        loads
+            .iter()
+            .any(|load| load.1 == 0x1020 && load.2 == 0x1101),
+        "{loads:?}"
+    );
+}
+
+#[test]
+fn raw_output_leaves_noload_unallocated_and_explicit_oformat_wins() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    let object = t.obj(
+        "raw.s",
+        ".text\n.globl _start\n_start: ret\n.data\n.ascii \"hi\"\n",
+        &[],
+    );
+    let sections = "SECTIONS { .text 0x100 : { *(.text) } .nl (NOLOAD) : { . += 0x40; } .data : { *(.data) } }";
+    // A raw image is no ELF: GNU ld leaves its NOLOAD sections unallocated,
+    // so `.data` follows `.text` directly.
+    let expected = [0xc3, b'h', b'i'];
+    for (script, flags) in [
+        (sections.to_string(), &["--oformat", "binary"][..]),
+        (format!("OUTPUT_FORMAT(binary) {sections}"), &[][..]),
+    ] {
+        assert_linked(&link(&t, &object, &script, flags));
+        assert_eq!(std::fs::read(t.path("image")).unwrap(), expected);
+    }
+    // `--oformat` names the output format even against the script's.
+    let script = format!("OUTPUT_FORMAT(binary) {sections}");
+    assert_linked(&link(&t, &object, &script, &["--oformat", "elf64-x86-64"]));
+    assert!(
+        std::fs::read(t.path("image"))
+            .unwrap()
+            .starts_with(b"\x7fELF")
+    );
+    assert_eq!(
+        section_row(&t.path("image"), ".data")[2],
+        "0000000000000141"
+    );
+}
+
+#[test]
+fn code_fill_restarts_after_script_data_in_code() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    let object = t.obj(
+        "fill.s",
+        ".text\n.globl _start\n_start: ret\n.section .text.b,\"ax\"\nint3\n",
+        &[],
+    );
+    let script = "SECTIONS { .text 0x1000 : { *(.text) BYTE(1) . = ALIGN(8); BYTE(2) . = ALIGN(8); *(.text.b) } }";
+    let expected = [
+        0xc3, 0x01, 0x66, 0x0f, 0x1f, 0x44, 0x00, 0x00, 0x02, 0x0f, 0x1f, 0x80, 0x00, 0x00, 0x00,
+        0x00, 0xcc,
+    ];
+    // The second link rewrites the first's output in place.
+    for _ in 0..2 {
+        assert_linked(&link(&t, &object, script, &[]));
+        assert_eq!(section_bytes(&t.path("image"), ".text"), expected);
+    }
+}
+
+#[test]
+fn absolute_script_expressions_take_no_relative_relocation_in_pie() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    let object = t.obj(
+        "pie.s",
+        ".text\n.globl _start\n_start: ret\n.data\n.globl dv\ndv: .quad 0\n\
+         .section .data.rel,\"aw\"\n.quad sa, sb, sc, sd, se, sf\n",
+        &[],
+    );
+    let script = t.path("assign.ld");
+    std::fs::write(
+        &script,
+        "sa = ABSOLUTE(_start); sb = LOADADDR(.data); sc = MAX(_start, 1); \
+         sd = _start * 2; se = 0 - _start; sf = dv + 8;",
+    )
+    .unwrap();
+    let image = t.path("pie");
+    let result = Command::new(bald_executable())
+        .env("BALD_CACHE", "off")
+        .args(["--no-fork", "-pie"])
+        .arg(&object)
+        .arg(&script)
+        .arg("-o")
+        .arg(&image)
+        .output()
+        .unwrap();
+    assert_linked(&result);
+    // As in lld: only `dv + 8`, an address in the image, is relocated.
+    let relocations = readelf_stdout(&["-rW"], &image);
+    let relative = relocations
+        .lines()
+        .filter(|line| line.contains("R_X86_64_RELATIVE"))
+        .count();
+    assert_eq!(relative, 1, "{relocations}");
 }

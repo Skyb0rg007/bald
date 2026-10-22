@@ -121,13 +121,13 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         // `--ignore-function-address-equality`: permission for an
         // optimization bald does not perform.
         // `--mmap-output-file`: bald always writes through a mapping.
-        // `--fat-lto-objects`: a fat object's IR is what bald's plugin
-        // claims.
+        // `--no-fat-lto-objects` (lld's default): a fat object links from
+        // its machine code, ignoring its `.llvm.lto` bitcode.
         // `--no-mmap-output-file`: gold's way of writing the same bytes.
         "--ignore-function-address-equality"
         | "--mmap-output-file"
         | "--no-mmap-output-file"
-        | "--fat-lto-objects"
+        | "--no-fat-lto-objects"
         | "--no-warn-ifunc-textrel" => {}
         // lld 18 and 23 accept it and warn of nothing: the glibc 2.28
         // warning it once enabled is gone.
@@ -141,9 +141,9 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         }
         "--rsp-quoting=posix" => {}
         // ---- refused by name, with the reason
-        "--no-fat-lto-objects" => bail!(
-            "--no-fat-lto-objects is not implemented: bald's plugin claims a fat \
-                 object's IR, and linking its machine code instead would be a \
+        "--fat-lto-objects" => bail!(
+            "--fat-lto-objects is not implemented: bald links a fat object's \
+                 machine code, and linking its .llvm.lto bitcode instead would be a \
                  different program"
         ),
         _ => return Ok(false),
