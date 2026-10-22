@@ -56,6 +56,7 @@ where
         }
     }
     let mut queries = QueryNames::new();
+    let mut wrapped = Vec::new();
     if BATCH {
         while !pending.is_empty() {
             let mut lookups = Vec::new();
@@ -65,6 +66,7 @@ where
                     keys,
                     rename,
                     &mut queries,
+                    &mut wrapped,
                     |hash, confirm, len| lookups.push((hash, confirm, len)),
                 );
             }
@@ -92,7 +94,7 @@ where
                 queue_archive(lazy, &mut queued, &mut pending, start);
             }
         }
-        return queries;
+        return finish(queries, wrapped);
     }
     while let Some(index) = pending.pop() {
         discover(
@@ -100,6 +102,7 @@ where
             keys,
             rename,
             &mut queries,
+            &mut wrapped,
             |hash, confirm, len| {
                 if let Some(entry) = lazy.entry(hash, confirm, len) {
                     lazy.for_each_provider(entry, |provider| {
@@ -113,6 +116,20 @@ where
                 }
             },
         );
+    }
+    finish(queries, wrapped)
+}
+
+fn finish<'link>(
+    mut queries: QueryNames<'link>,
+    wrapped: Vec<(&'link [u8], u64)>,
+) -> QueryNames<'link> {
+    // Keep traversal's visited names separate from renamed tracking names:
+    // a renamed spelling may itself be wrapped by another input reference.
+    for (name, confirm) in wrapped {
+        if queries.find(confirm, |&(prior, _)| prior == name).is_none() {
+            queries.insert_unique(confirm, (name, confirm), |&(_, hash)| hash);
+        }
     }
     queries
 }
@@ -166,6 +183,7 @@ fn discover<'link, R: Fn(&[u8]) -> Option<&'link [u8]>>(
     keys: &NameHashKeys,
     rename: &R,
     queries: &mut QueryNames<'link>,
+    wrapped: &mut Vec<(&'link [u8], u64)>,
     mut add: impl FnMut(u64, u64, usize),
 ) {
     references(view, |name, meta| {
@@ -181,11 +199,9 @@ fn discover<'link, R: Fn(&[u8]) -> Option<&'link [u8]>>(
             name.len(),
         );
         if let Some(renamed) = rename(name) {
-            add(
-                name_bytes_hash(renamed),
-                name_confirm(keys, renamed),
-                renamed.len(),
-            );
+            let confirm = name_confirm(keys, renamed);
+            wrapped.push((renamed, confirm));
+            add(name_bytes_hash(renamed), confirm, renamed.len());
         }
     });
 }

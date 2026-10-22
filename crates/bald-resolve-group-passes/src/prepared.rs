@@ -10,10 +10,15 @@ pub(super) struct Actions {
     pub(super) definitions: Vec<usize>,
 }
 
-pub(super) fn collect<'link, T: ExtractionInput<'link>>(
+pub(super) fn collect<
+    'link,
+    T: ExtractionInput<'link>,
+    R: Fn(&[u8]) -> Option<&'link [u8]> + Sync,
+>(
     files: &[T],
     keys: &NameHashKeys,
     dense: &DensePasses<'link>,
+    rename: &R,
 ) -> Vec<Option<Actions>> {
     files
         .par_iter()
@@ -38,9 +43,18 @@ pub(super) fn collect<'link, T: ExtractionInput<'link>>(
                     LazySym::Def(name) | LazySym::StrongDef(name) => (*name, false, false),
                     LazySym::WeakUndef(_) => continue,
                 };
-                let hash = meta
-                    .get(index)
-                    .map_or_else(|| name_confirm(keys, name), |meta| meta.c);
+                let renamed = if matches!(symbol, LazySym::StrongUndef(_)) {
+                    rename(name)
+                } else {
+                    None
+                };
+                let name = renamed.unwrap_or(name);
+                let hash = if renamed.is_some() {
+                    name_confirm(keys, name)
+                } else {
+                    meta.get(index)
+                        .map_or_else(|| name_confirm(keys, name), |meta| meta.c)
+                };
                 if let Some(id) = dense.find(hash, name) {
                     if reference {
                         actions.references.push((id, index, common));

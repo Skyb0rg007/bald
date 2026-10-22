@@ -19,11 +19,12 @@ pub struct GroupPasses<'link> {
 }
 
 impl<'link> GroupPasses<'link> {
-    pub fn seed<T: ExtractionInput<'link>>(
+    pub fn seed<T: ExtractionInput<'link>, R: Fn(&[u8]) -> Option<&'link [u8]>>(
         &mut self,
         files: &[T],
         order: &ScanOrder,
         roots: &[String],
+        rename: &R,
     ) {
         self.seen.extend(
             roots
@@ -32,6 +33,11 @@ impl<'link> GroupPasses<'link> {
         );
         for (index, file) in files.iter().enumerate() {
             let mut add = |name: &'link [u8], kind| {
+                let name = if kind == 0 {
+                    rename(name).unwrap_or(name)
+                } else {
+                    name
+                };
                 self.eager
                     .push((order.read(index), Cow::Borrowed(name), kind))
             };
@@ -92,16 +98,21 @@ impl<'link> GroupPasses<'link> {
         pass == 0 || self.changed.contains(&(rank, pass - 1))
     }
 
-    pub fn extracted(
+    pub fn extracted<R: Fn(&[u8]) -> Option<&'link [u8]>>(
         &mut self,
         lazy: &LazyTable,
         visit: Visit,
         symbols: &[LazySym<'link>],
         entries: &[Option<EntryRef<'_>>],
+        rename: &R,
     ) {
         for (symbol, entry) in symbols.iter().zip(entries) {
-            if let LazySym::StrongUndef(name) | LazySym::Common(name) = symbol
-                && !self.defined.contains(*name)
+            let name = match symbol {
+                LazySym::StrongUndef(name) => rename(name).unwrap_or(name),
+                LazySym::Common(name) => name,
+                _ => continue,
+            };
+            if !self.defined.contains(name)
                 && (matches!(symbol, LazySym::Common(_))
                     || entry.is_none_or(|entry| entry.definition_state(lazy) == 0))
                 && insert_new_name(&mut self.seen, name)
@@ -172,7 +183,7 @@ mod tests {
             &[],
         );
         for _ in 0..4 {
-            passes.extracted(&lazy, Visit::default(), &symbols, &[None, None]);
+            passes.extracted(&lazy, Visit::default(), &symbols, &[None, None], &|_| None);
         }
         assert_eq!(passes.seen.len(), 1);
         assert_eq!(passes.defined.len(), 1);

@@ -62,8 +62,8 @@ fn dense_flags_and_pass_growth_match_the_original_tracker() {
                 _ => vec![LazySym::StrongUndef(name)],
             };
             let entries = vec![None; symbols.len()];
-            original.extracted(&lazy, visit, &symbols, &entries);
-            dense.extracted(&lazy, visit, &symbols, &[], &entries);
+            original.extracted(&lazy, visit, &symbols, &entries, &|_| None);
+            dense.extracted(&lazy, visit, &symbols, &[], &entries, &|_| None);
             assert_eq!(original.changed, dense.changed);
             for name in names {
                 let id = dense.find(name_confirm(keys, name), name).unwrap();

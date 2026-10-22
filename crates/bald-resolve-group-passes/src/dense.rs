@@ -96,13 +96,14 @@ impl<'link> DensePasses<'link> {
         let (rank, pass) = visit.group_pass();
         pass == 0 || self.changed.contains(&(rank, pass - 1))
     }
-    pub(super) fn extracted(
+    pub(super) fn extracted<R: Fn(&[u8]) -> Option<&'link [u8]>>(
         &mut self,
         lazy: &LazyTable,
         visit: Visit,
         symbols: &[LazySym<'link>],
         metadata: &[GsymMeta],
         entries: &[Option<EntryRef<'_>>],
+        rename: &R,
     ) {
         let keys = self.keys;
         let hash = |index: usize, name: &[u8]| {
@@ -111,9 +112,20 @@ impl<'link> DensePasses<'link> {
                 .map_or_else(|| name_confirm(keys, name), |meta| meta.c)
         };
         for (index, (symbol, entry)) in symbols.iter().zip(entries).enumerate() {
-            if let LazySym::StrongUndef(name) | LazySym::Common(name) = symbol
-                && let Some(id) = self.find(hash(index, name), name)
-            {
+            let (name, renamed) = match symbol {
+                LazySym::StrongUndef(name) => {
+                    let renamed = rename(name);
+                    (renamed.unwrap_or(name), renamed.is_some())
+                }
+                LazySym::Common(name) => (*name, false),
+                _ => continue,
+            };
+            let confirm = if renamed {
+                name_confirm(keys, name)
+            } else {
+                hash(index, name)
+            };
+            if let Some(id) = self.find(confirm, name) {
                 let flags = &mut self.states[id].flags;
                 if *flags & DEFINED == 0
                     && (matches!(symbol, LazySym::Common(_))
@@ -134,24 +146,28 @@ impl<'link> DensePasses<'link> {
         }
     }
 
-    pub(super) fn prepare<T: bald_resolve_extract_types::ExtractionInput<'link>>(
+    pub(super) fn prepare<
+        T: bald_resolve_extract_types::ExtractionInput<'link>,
+        R: Fn(&[u8]) -> Option<&'link [u8]> + Sync,
+    >(
         &mut self,
         files: &[T],
+        rename: &R,
     ) {
-        self.prepared = super::prepared::collect(files, self.keys, self);
+        self.prepared = super::prepared::collect(files, self.keys, self, rename);
     }
 
-    pub(super) fn extracted_member(
+    pub(super) fn extracted_member<R: Fn(&[u8]) -> Option<&'link [u8]>>(
         &mut self,
         lazy: &LazyTable,
-        member: usize,
-        visit: Visit,
+        (member, visit): (usize, Visit),
         symbols: &[LazySym<'link>],
         metadata: &[GsymMeta],
         entries: &[Option<EntryRef<'_>>],
+        rename: &R,
     ) {
         let Some(Some(actions)) = self.prepared.get(member) else {
-            self.extracted(lazy, visit, symbols, metadata, entries);
+            self.extracted(lazy, visit, symbols, metadata, entries, rename);
             return;
         };
         let mut grew = false;

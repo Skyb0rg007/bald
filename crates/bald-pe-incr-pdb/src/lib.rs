@@ -298,6 +298,20 @@ pub fn update(
         linker,
         moved: pdata::moved(state, headers, image, &numbers),
     };
+    let section_names: Vec<_> = if sections.is_some() {
+        state
+            .outputs
+            .iter()
+            .zip(&numbers)
+            .map(|(output, &number)| (number, output.name.as_slice()))
+            .collect()
+    } else {
+        Vec::new()
+    };
+    let sections = sections.map(|headers| bald_pdb_incremental_edits::sections::Sections {
+        headers,
+        names: &section_names,
+    });
     let update = bald_pdb_incremental::incremental::prepare(
         pdb,
         guid,

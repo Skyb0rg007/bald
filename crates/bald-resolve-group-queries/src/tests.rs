@@ -110,6 +110,7 @@ fn closure_covers_backward_duplicate_and_wrapped_providers_and_whole_archives() 
         b"member_need",
         b"other_need",
         b"wrap_me",
+        b"__wrap_wrap_me",
         b"common_need",
         b"raw_need",
         b"wrap_need",
@@ -228,5 +229,76 @@ fn large_parallel_frontier_matches_depth_first_closure() {
                     .collect();
                 assert_eq!(original, result);
             });
+    }
+}
+
+#[test]
+fn renamed_tracking_names_do_not_skip_chained_wrap_provider_discovery() {
+    let context = NameHashContext::default();
+    let keys = context.keys();
+    let symbols = [
+        vec![
+            LazySym::StrongUndef(b"foo"),
+            LazySym::StrongUndef(b"__wrap_foo"),
+        ],
+        vec![],
+        vec![
+            LazySym::StrongDef(b"__wrap___wrap_foo"),
+            LazySym::StrongUndef(b"deep_need"),
+        ],
+    ];
+    let metadata: Vec<Vec<_>> = symbols
+        .iter()
+        .map(|symbols| {
+            symbols
+                .iter()
+                .map(|symbol| {
+                    let name = match symbol {
+                        LazySym::StrongDef(name) | LazySym::StrongUndef(name) => *name,
+                        _ => unreachable!(),
+                    };
+                    GsymMeta {
+                        len: name.len() as u32,
+                        flags: 0,
+                        h: name_bytes_hash(name),
+                        c: name_confirm(keys, name),
+                    }
+                })
+                .collect()
+        })
+        .collect();
+    let files: Vec<_> = ["one(root)", "two(other)", "three(provider)"]
+        .iter()
+        .enumerate()
+        .map(|(index, &name)| Input {
+            name,
+            symbols: &symbols[index],
+            metadata: &metadata[index],
+            rank: if index < 2 { 2 } else { 4 },
+        })
+        .collect();
+    let lazy = build_lazy_table(
+        keys,
+        &files,
+        &[(&metadata[0], 0), (&[], 0), (&metadata[2], 1)],
+    );
+    let rename = |name: &[u8]| match name {
+        b"foo" => Some(b"__wrap_foo".as_slice()),
+        b"__wrap_foo" => Some(b"__wrap___wrap_foo".as_slice()),
+        _ => None,
+    };
+    for queries in [
+        collect(&files, &lazy, keys, &rename),
+        collect_with::<_, _, false>(&files, &lazy, keys, &rename),
+    ] {
+        for name in [b"__wrap_foo".as_slice(), b"__wrap___wrap_foo", b"deep_need"] {
+            assert!(
+                queries
+                    .find(name_confirm(keys, name), |&(prior, _)| prior == name)
+                    .is_some(),
+                "missing {}",
+                String::from_utf8_lossy(name)
+            );
+        }
     }
 }

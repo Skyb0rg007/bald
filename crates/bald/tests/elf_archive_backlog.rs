@@ -720,3 +720,86 @@ fn large_dso_seed_probes_preserve_order_as_needed_and_hidden_references() {
         }
     }
 }
+
+#[test]
+fn wrapped_references_grow_the_undefined_list_during_group_replay() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    let main = t.obj(
+        "wrap-main.s",
+        ".globl _start,foo\n_start: call x; call y; ret\nfoo: ret\n",
+        &[],
+    );
+    let wrapper = t.obj("wrap.s", ".globl __wrap_foo\n__wrap_foo: ret\n", &[]);
+    // The weak/COMMON competition forces ordered replay. A simple pair of
+    // wrapper archives takes the speculative path and misses this bug.
+    let weak = t.obj(
+        "wrap-weak.s",
+        ".globl x\nx: ret\n.weak common\ncommon: ret\n",
+        &[],
+    );
+    let data = t.obj(
+        "wrap-data.s",
+        ".data\n.p2align 3\n.globl common\n.type common,@object\ncommon: .quad 7\n",
+        &[],
+    );
+    let user = t.obj(
+        "wrap-user.s",
+        ".globl y\ny: call foo; ret\n.comm common,8,8\n",
+        &[],
+    );
+    let archives = [
+        t.path("libwrap.a"),
+        t.path("libweak.a"),
+        t.path("libuser.a"),
+    ];
+    for (archive, objects) in archives
+        .iter()
+        .zip([vec![wrapper], vec![weak, data], vec![user]])
+    {
+        output_ok(
+            Command::new("ar").arg("rcs").arg(archive).args(objects),
+            "ar",
+        );
+    }
+    let padding = t.obj(
+        "wrap-padding.s",
+        &(0..16384)
+            .map(|i| format!(".globl unused{i}\n.set unused{i},{i}\n"))
+            .collect::<String>(),
+        &[],
+    );
+    for dense in [false, true] {
+        if dense {
+            output_ok(
+                Command::new("ar")
+                    .arg("rcs")
+                    .arg(&archives[0])
+                    .arg(&padding),
+                "ar padding",
+            );
+        }
+        for binary in [bald_executable(), "ld".into()] {
+            let output = t.path("wrap-group");
+            let mut command = Command::new(&binary);
+            if binary == bald_executable() {
+                command.args(["--no-fork"]);
+            }
+            output_ok(
+                command
+                    .env("BALD_CACHE", "off")
+                    .arg("--wrap=foo")
+                    .arg(&main)
+                    .arg("--start-group")
+                    .args(&archives)
+                    .arg("--end-group")
+                    .arg("-o")
+                    .arg(&output),
+                "wrapped group replay",
+            );
+            assert!(sym_addr_opt(&output, "__wrap_foo").is_some());
+        }
+    }
+}

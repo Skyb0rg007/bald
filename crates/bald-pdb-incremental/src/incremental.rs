@@ -59,7 +59,7 @@ pub fn prepare(
     bytes: &[u8],
     guid: [u8; 16],
     changes: &[Change<'_>],
-    sections: Option<&[u8]>,
+    sections: Option<bald_pdb_incremental_edits::sections::Sections<'_>>,
     page_size: Option<u32>,
     replacing: Replacing<'_>,
     phase: &mut dyn FnMut(&str),
@@ -71,7 +71,7 @@ fn prepare_checked(
     bytes: &[u8],
     guid: [u8; 16],
     changes: &[Change<'_>],
-    sections: Option<&[u8]>,
+    sections: Option<bald_pdb_incremental_edits::sections::Sections<'_>>,
     page_size: Option<u32>,
     Replacing {
         uses,
@@ -578,9 +578,9 @@ fn prepare_checked(
     streams.insert(records_stream, global);
     if let Some(headers) = sections
         && let Some(index) =
-            bald_pdb_incremental_edits::sections::replace_section_map(&mut dbi, headers)?
+            bald_pdb_incremental_edits::sections::replace_section_map(&mut dbi, headers.headers)?
     {
-        streams.insert(index, headers.to_vec());
+        streams.insert(index, headers.headers.to_vec());
     }
     if linker {
         let sizes: Vec<_> = changes
