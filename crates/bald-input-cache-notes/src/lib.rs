@@ -159,6 +159,10 @@ const _: [(); std::mem::size_of::<(CacheNotesCursor<'static>, CacheNotesCounts)>
     [(); std::mem::size_of::<DecodedCacheNotes<'static>>()];
 
 impl<'a> DecodedCacheNotes<'a> {
+    /// Visit file notes without allocating a second collection of paths.
+    pub fn into_notes(mut self) -> impl Iterator<Item = CacheNoteView<'a>> {
+        (0..self.counts.notes).filter_map(move |_| self.cursor.next_note())
+    }
     pub fn decode(data: &'a [u8], file_offset: usize) -> Option<Self> {
         if data.len() < NOTES_HEADER_LEN {
             return None;
