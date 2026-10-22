@@ -270,7 +270,7 @@ mod tests {
             defsyms_before_script: Some([1, 0, 0]),
             ..ElfDynamicState::default()
         };
-        order_against_script(&mut sections, &mut state, false).unwrap();
+        order_against_script(&mut sections, &mut state, false, false).unwrap();
         assert!(state.defsyms.is_empty());
         let sections = sections.unwrap();
         let assignments = values(&sections);
