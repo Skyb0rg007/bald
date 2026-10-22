@@ -31,11 +31,24 @@ impl<'a> Plan<'a> {
             original >= 20 && original.is_multiple_of(20),
             "invalid auto-import directory size"
         );
-        let size = (self.entries.len() as u64)
-            .checked_mul(36)
-            .and_then(|extra| original.checked_add(extra))
+        let count = self.entries.len() as u64;
+        let lookup = count
+            .checked_mul(20)
+            .and_then(|n| original.checked_add(n))
+            .and_then(|n| n.checked_add(7))
+            .map(|n| n & !7)
+            .context("auto-import directory overflow")?;
+        let size = count
+            .checked_mul(16)
+            .and_then(|n| lookup.checked_add(n))
+            .and_then(|n| n.checked_add(7))
             .context("auto-import directory overflow")?;
         let (out, offset) = bald_pe_write_prepare::reserve_rdata(prepared, size)?;
+        let offset = offset
+            .checked_add(7)
+            .context("auto-import alignment overflow")?
+            & !7;
+        prepared.outsecs[out.index()].align = prepared.outsecs[out.index()].align.max(8);
         self.table = Some((out, offset, size));
         Ok(())
     }
@@ -81,7 +94,7 @@ impl<'a> Plan<'a> {
                 .or_else(|| imports.slots.get(name).copied())
                 .context("auto-import has no IAT slot")?;
             let mut found = None;
-            for descriptor in descriptors.chunks_exact(20) {
+            for descriptor in descriptors.as_chunks::<20>().0 {
                 let lookup = u32::from_le_bytes(descriptor[..4].try_into().unwrap()) as u64;
                 let iat = u32::from_le_bytes(descriptor[16..20].try_into().unwrap()) as u64;
                 if lookup == 0 || slot < iat || !(slot - iat).is_multiple_of(8) {
@@ -119,12 +132,16 @@ impl<'a> Plan<'a> {
         let table_rva = output.rva + offset;
         let table_at = usize::try_from(output.file_off + offset)?;
         let directory_size = size + self.entries.len() * 20;
+        let lookup_offset = directory_size
+            .checked_add(7)
+            .context("auto-import directory overflow")?
+            & !7;
         file[table_at..table_at + size - 20].copy_from_slice(&descriptors[..size - 20]);
         // The existing null descriptor moves after the new singleton ones.
         for (i, (dll, entry, site)) in fixes.into_iter().enumerate() {
             let at = table_at + size - 20 + i * 20;
-            let ilt = table_at + directory_size + i * 16;
-            let ilt_rva = table_rva + directory_size as u64 + i as u64 * 16;
+            let ilt = table_at + lookup_offset + i * 16;
+            let ilt_rva = table_rva + lookup_offset as u64 + i as u64 * 16;
             file[at..at + 4].copy_from_slice(&u32::try_from(ilt_rva)?.to_le_bytes());
             file[at + 12..at + 16].copy_from_slice(&dll);
             file[at + 16..at + 20].copy_from_slice(&u32::try_from(site)?.to_le_bytes());

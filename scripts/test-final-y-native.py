@@ -1,6 +1,5 @@
 #!/usr/bin/env -S uv run --managed-python --script
 """Final Y findings across PE/COFF, Mach-O and WebAssembly."""
-import re
 import struct
 import unittest
 from script_support import load_script
@@ -24,7 +23,7 @@ class FinalY(previous.FinalY):
         (self.root / 'data.def').write_text('LIBRARY data.dll\nEXPORTS\ndatum DATA\n')
         self.run_tool(['llvm-dlltool', '-m', 'i386:x86-64', '-d', 'data.def', '-l', 'data.lib'])
         obj = self.pe_object('pointer', '.text\n.globl mainCRTStartup\nmainCRTStartup: ret\n'
-                             '.data\n.globl pointer\npointer: .quad datum\n')
+                             '.data\n.globl pointer\npointer: .quad datum\n.section .rdata,\"dr\"\n.long 7\n')
         args = [self.root / 'bald', '-m', 'i386pep', '-e', 'mainCRTStartup',
                 '--disable-runtime-pseudo-reloc', '-o', 'out', obj, 'data.lib']
         self.run_tool(args)
@@ -45,6 +44,7 @@ class FinalY(previous.FinalY):
         for at in range(offset(directory), offset(directory) + size - 20, 20):
             lookup, _, _, dll, iat = struct.unpack_from('<IIIII', image, at)
             self.assertNotEqual(lookup, 0)
+            self.assertEqual(lookup % 8, 0)
             self.assertEqual(image[offset(dll):].split(b'\0')[0], b'data.dll')
             imports.append(iat)
         data = next(sections + 40 * i for i in range(section_count)

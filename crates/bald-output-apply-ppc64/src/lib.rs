@@ -1,6 +1,4 @@
 //! PowerPC64 relocation application for both byte orders and ELFv1/v2.
-//! TLS rewrites and call plans agree with the scanner and thunk planner;
-//! local calls enter after TOC setup, while interworking calls restore r2.
 
 use bald_got_types::{GotEntry, GotTarget};
 mod tls;
@@ -52,7 +50,6 @@ use bald_reloc_scan_ppc64::{
 };
 use bald_resolve_types::{Definition, Resolution};
 
-/// Per-section facts every relocation reads.
 pub(crate) struct Section<'a, 'link> {
     pub job: &'a Job,
     pub obj: &'a ObjectFile<'link>,
