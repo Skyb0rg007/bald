@@ -2,6 +2,7 @@
 //! symbol index by member, so a patch can tell index changes its own
 //! changed members make from ones that could select differently, and the
 //! names a full link would bind to imports.
+pub mod selection;
 use bald_pe_incr_state::state::name_key;
 
 /// A member's key in a recorded index: a hash of its stable name.
@@ -9,8 +10,8 @@ pub fn member_key(name: &str) -> u64 {
     twox_hash::XxHash3_128::oneshot(name.as_bytes()) as u64
 }
 
-/// An archive's imports/bitcode/duplicate-provider-order digest, and its index
-/// as (member key, digest of the names it defines), in archive member order.
+/// An archive's opaque imports/bitcode digest and a versioned index containing
+/// duplicate-provider order followed by per-member defined-name digests.
 pub type Selection = ([u8; 16], Vec<(u64, u64)>);
 
 /// An archive's digest (`bald_pe_incremental::incremental::archive_digest_of`)
@@ -18,7 +19,8 @@ pub type Selection = ([u8; 16], Vec<(u64, u64)>);
 /// selection is what a link reads from members it has no object for
 /// (import records and bitcode), and the symbol index by member: which
 /// members' symbols changed is all a patch needs to know. Members sharing
-/// a name have no key and make the index unusable; a thin archive has none.
+/// a name have no key and make the index unusable. Thin member bodies remain
+/// independently guarded by their recorded source inputs.
 pub fn digest_and_selection(
     archive: &bald_coff_archive::Archive<'_>,
 ) -> (Option<[u8; 16]>, Option<Selection>) {
@@ -41,14 +43,15 @@ fn prove<const SELECT: bool>(
         .iter()
         .any(|(_, member)| matches!(member, Member::Coff(_)));
     let mut digest = (!(archive.index.is_empty() && has_objects)).then(XxHash3_128::new);
-    let mut by_member: Option<Vec<Option<XxHash3_128>>> = (SELECT
-        && !archive
-            .members
-            .iter()
-            .any(|(_, member)| matches!(member, Member::Thin(_))))
-    .then(|| (0..archive.members.len()).map(|_| None).collect());
+    let thin = archive
+        .members
+        .iter()
+        .any(|(_, member)| matches!(member, Member::Thin(_)));
+    let mut by_member: Option<Vec<Option<XxHash3_128>>> =
+        SELECT.then(|| (0..archive.members.len()).map(|_| None).collect());
     let length = |len: usize| (len as u64).to_le_bytes();
     let mut rest = XxHash3_128::new();
+    let mut order = XxHash3_128::new();
     // Index order chooses the first provider even if physical member order
     // stays fixed. Unique names may come and go independently; only duplicate
     // provider chains are an additional selection dependency.
@@ -74,10 +77,10 @@ fn prove<const SELECT: bool>(
         if SELECT {
             let previous = first.entry(symbol).or_insert(name);
             if *previous != name {
-                rest.write(&[0]);
+                order.write(&[0]);
                 for bytes in [symbol, previous.as_bytes(), name.as_bytes()] {
-                    rest.write(&length(bytes.len()));
-                    rest.write(bytes);
+                    order.write(&length(bytes.len()));
+                    order.write(bytes);
                 }
             }
         }
@@ -126,7 +129,7 @@ fn prove<const SELECT: bool>(
         }
     }
     let selection = by_member.map(|by_member| {
-        let members: Vec<(u64, u64)> = by_member
+        let mut members: Vec<(u64, u64)> = by_member
             .iter()
             .enumerate()
             .filter_map(|(at, names)| {
@@ -136,6 +139,7 @@ fn prove<const SELECT: bool>(
                 ))
             })
             .collect();
+        selection::prepend_order(&mut members, order.finish_128(), thin);
         (rest.finish_128().to_le_bytes(), members)
     });
     (
@@ -151,6 +155,7 @@ pub fn record(
     paths: &[std::path::PathBuf],
     datas: &[&[u8]],
     delay_load: &[String],
+    auto_import: bool,
 ) -> bald_pe_write_plan::ArchiveRecord {
     use rayon::prelude::*;
     let parsed: Vec<(String, Option<bald_coff_archive::Archive<'_>>)> = paths
@@ -178,8 +183,9 @@ pub fn record(
         .into_iter()
         .filter_map(|(path, archive)| Some((path, archive?)))
         .collect();
-    let importable = importable_of(&archives, delay_load);
+    let (importable, auto_imports) = import_candidates(&archives, delay_load, auto_import);
     bald_pe_write_plan::ArchiveRecord {
+        auto_imports,
         digests,
         indexes: indexes.into_iter().flatten().collect(),
         importable,
@@ -205,6 +211,13 @@ pub fn importable_of(
     archives: &[(String, bald_coff_archive::Archive<'_>)],
     delay_load: &[String],
 ) -> bald_pe_write_plan::Importable {
+    import_candidates(archives, delay_load, false).0
+}
+fn import_candidates(
+    archives: &[(String, bald_coff_archive::Archive<'_>)],
+    delay_load: &[String],
+    auto_import: bool,
+) -> (bald_pe_write_plan::Importable, Vec<(u128, u128, Vec<u8>)>) {
     use rayon::prelude::*;
     use rustc_hash::FxHashMap;
     // Names import members offer, then each one's first definer.
@@ -219,7 +232,14 @@ pub fn importable_of(
                 .collect()
         })
         .collect();
-    let offered: rustc_hash::FxHashSet<&[u8]> = offers.into_iter().flatten().collect();
+    let mut offered: rustc_hash::FxHashSet<&[u8]> = offers.into_iter().flatten().collect();
+    if auto_import {
+        let bare: Vec<_> = offered
+            .iter()
+            .filter_map(|name| name.strip_prefix(b"__imp_"))
+            .collect();
+        offered.extend(bare);
+    }
     // Per archive: (name, its import member's body if it is one).
     type Definers<'a> = Vec<(&'a [u8], Option<(&'a [u8], &'a str)>)>;
     let candidates: Vec<Definers<'_>> = archives
@@ -242,6 +262,37 @@ pub fn importable_of(
     for (name, body) in candidates.into_iter().flatten() {
         first.entry(name).or_insert(body);
     }
+    let mut auto_imports = Vec::new();
+    if auto_import {
+        for (&name, &candidate) in &first {
+            let Some(bare) = name.strip_prefix(b"__imp_") else {
+                continue;
+            };
+            let Some((body, _)) = candidate else {
+                continue;
+            };
+            let Ok(import) = bald_coff_archive::parse_short_import(body) else {
+                continue;
+            };
+            if import.import_type != bald_coff_archive::IMPORT_TYPE_DATA
+                || delay_load
+                    .iter()
+                    .any(|dll| dll.eq_ignore_ascii_case(&import.dll))
+            {
+                continue;
+            }
+            // A native bare provider keeps this candidate dormant. Retain the
+            // data IAT's provenance so retiring that provider can activate it.
+            // A different import's bare definition still wins in archive order.
+            if first.get(bare).is_some_and(|provider| {
+                provider.is_some_and(|(other, _)| !std::ptr::eq(other, body))
+            }) {
+                continue;
+            }
+            auto_imports.push((name_key(bare), name_key(name), name.to_vec()));
+        }
+        auto_imports.sort_unstable();
+    }
     let mut out = bald_pe_write_plan::Importable::default();
     let mut specs: FxHashMap<bald_pe_write_plan::ImportSpec, u32> = FxHashMap::default();
     for (name, body) in first {
@@ -253,8 +304,8 @@ pub fn importable_of(
         let delayed = delay_load
             .iter()
             .any(|dll| dll.eq_ignore_ascii_case(&import.dll));
-        // Role comes from the exact short-import symbol, even when the
-        // CODE export's own spelling begins with __imp_.
+        // A CODE export can itself begin with __imp_. The short import's
+        // exact advertised names determine the role, not its spelling prefix.
         let slot = if name == import.name.as_bytes() {
             false
         } else if name.strip_prefix(b"__imp_") == Some(import.name.as_bytes()) {
@@ -285,7 +336,7 @@ pub fn importable_of(
             .push((name_key(name), index << 1 | u32::from(!slot)));
     }
     out.names.sort_unstable();
-    out
+    (out, auto_imports)
 }
 
 #[cfg(test)]
@@ -297,6 +348,7 @@ mod tests {
         // An archive without an index (a Rust facade crate's rlib) offers a
         // link nothing: its selection is empty.
         let mut rest = Vec::new();
+        let mut order = Vec::new();
         for (i, &(symbol, offset)) in archive.index.iter().enumerate() {
             let first = archive.index[..i].iter().find(|&&(name, _)| name == symbol);
             if let Some(&(_, previous)) = first {
@@ -308,10 +360,10 @@ mod tests {
                     archive.names[at].as_bytes()
                 };
                 if name_at(previous) != name_at(offset) {
-                    rest.push(0);
+                    order.push(0);
                     for bytes in [symbol, name_at(previous), name_at(offset)] {
-                        rest.extend_from_slice(&(bytes.len() as u64).to_le_bytes());
-                        rest.extend_from_slice(bytes);
+                        order.extend_from_slice(&(bytes.len() as u64).to_le_bytes());
+                        order.extend_from_slice(bytes);
                     }
                 }
             }
@@ -325,7 +377,7 @@ mod tests {
                 {
                     body
                 }
-                bald_coff_archive::Member::Thin(_) => return None,
+                bald_coff_archive::Member::Thin(_) => continue,
                 _ => continue,
             };
             rest.push(1);
@@ -345,7 +397,7 @@ mod tests {
             entries.push((at, symbol));
         }
         entries.sort_by_key(|entry| entry.0);
-        let members: Vec<(u64, u64)> = entries
+        let mut members: Vec<(u64, u64)> = entries
             .chunk_by(|a, b| a.0 == b.0)
             .map(|group| {
                 let mut names = Vec::new();
@@ -359,6 +411,14 @@ mod tests {
                 )
             })
             .collect();
+        super::selection::prepend_order(
+            &mut members,
+            twox_hash::XxHash3_128::oneshot(&order),
+            archive
+                .members
+                .iter()
+                .any(|(_, member)| matches!(member, bald_coff_archive::Member::Thin(_))),
+        );
         Some((
             twox_hash::XxHash3_128::oneshot(&rest).to_le_bytes(),
             members,
@@ -416,5 +476,92 @@ mod tests {
         assert!(digest.is_some());
         assert_eq!(selection, selection_of(&archive));
         assert!(selection.is_some_and(|s| !s.1.is_empty()));
+    }
+    #[test]
+    fn auto_import_candidates_prove_bare_and_iat_archive_precedence() {
+        use bald_coff_archive::{Archive, Member};
+        let export = bald_pe_write_types::ExportSymbol {
+            symbol: None,
+            name: "value".into(),
+            ordinal: 1,
+            explicit_ordinal: false,
+            is_data: true,
+            noname: false,
+            private: false,
+            is_constant: false,
+            forwarder: None,
+            renames: None,
+        };
+        let data = bald_pe_implib::import_library(
+            bald_coff_types::IMAGE_FILE_MACHINE_AMD64,
+            "provider.dll",
+            &[export],
+        )
+        .unwrap();
+        let parsed = Archive::parse(&data).unwrap();
+        let body = parsed
+            .members
+            .iter()
+            .find_map(|(_, member)| match member {
+                Member::Import(body)
+                    if bald_coff_archive::parse_short_import(body)
+                        .is_ok_and(|import| import.name == "value") =>
+                {
+                    Some(*body)
+                }
+                _ => None,
+            })
+            .unwrap();
+        let import = || Archive {
+            members: vec![(1, Member::Import(body))],
+            names: vec!["import".into()],
+            index: vec![(b"__imp_value", 1)],
+        };
+        let real = |name: &'static [u8]| Archive {
+            members: vec![(1, Member::Coff(b"real"))],
+            names: vec!["real".into()],
+            index: vec![(name, 1)],
+        };
+        let expected = vec![(
+            super::name_key(b"value"),
+            super::name_key(b"__imp_value"),
+            b"__imp_value".to_vec(),
+        )];
+        assert_eq!(
+            super::import_candidates(&[("import".into(), import())], &[], true).1,
+            expected
+        );
+        assert!(
+            super::import_candidates(
+                &[("import".into(), import())],
+                &["PROVIDER.DLL".into()],
+                true
+            )
+            .1
+            .is_empty()
+        );
+        for archives in [
+            vec![("real".into(), real(b"value")), ("import".into(), import())],
+            vec![("import".into(), import()), ("real".into(), real(b"value"))],
+        ] {
+            assert_eq!(super::import_candidates(&archives, &[], true).1, expected);
+        }
+        assert!(
+            super::import_candidates(
+                &[
+                    ("real".into(), real(b"__imp_value")),
+                    ("import".into(), import())
+                ],
+                &[],
+                true
+            )
+            .1
+            .is_empty()
+        );
+        assert!(
+            super::import_candidates(&[("import".into(), import())], &[], false)
+                .1
+                .is_empty()
+        );
     }
 }

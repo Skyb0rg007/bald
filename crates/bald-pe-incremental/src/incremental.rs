@@ -8,9 +8,10 @@ use bald_coff_types::{
     IMAGE_COMDAT_SELECT_ANY, IMAGE_COMDAT_SELECT_NODUPLICATES, IMAGE_SCN_CNT_CODE,
     IMAGE_SCN_CNT_UNINITIALIZED_DATA, IMAGE_SCN_MEM_DISCARDABLE,
 };
+use bald_pe_guid::{GuidHash, GuidImports};
 use bald_pe_incremental_debug as advanced;
 use bald_pe_incremental_proof::{DebugSlot, Slot, shape, write_slot};
-use bald_pe_write_plan::{GuidHash, coff_content_digest};
+use bald_pe_write_plan::coff_content_digest;
 use bald_pe_write_prepare::Prepared;
 use std::collections::BTreeMap;
 const MAGIC: &[u8; 8] = b"BPEPTCH5";
@@ -705,7 +706,7 @@ fn prepare_recorded<D: AsRef<[u8]>>(
                 }
             }
         }
-        guid.mix(&digest);
+        guid.object(name, &digest);
         blob(&mut snapshot, name.as_bytes());
         snapshot.extend_from_slice(&digest);
         snapshot.extend_from_slice(&geometry);
@@ -735,11 +736,19 @@ fn prepare_recorded<D: AsRef<[u8]>>(
     }
     let count = cur.count(8).ok_or(CORRUPT)?;
     put(&mut snapshot, count);
-    for _ in 0..count {
-        let bytes = cur.blob().ok_or(CORRUPT)?;
-        guid.mix(bytes);
-        blob(&mut snapshot, bytes);
+    if !count.is_multiple_of(7) {
+        return Err(CORRUPT.into());
     }
+    let mut import_hash = GuidImports::default();
+    for _ in 0..count / 7 {
+        let mut fields = [&[][..]; 7];
+        for field in &mut fields {
+            *field = cur.blob().ok_or(CORRUPT)?;
+            blob(&mut snapshot, field);
+        }
+        import_hash.record(fields);
+    }
+    import_hash.mix_into(&mut guid);
     if !cur.is_done() {
         return Err(CORRUPT.into());
     }

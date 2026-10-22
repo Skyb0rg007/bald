@@ -8,6 +8,17 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-input-cache-manifest = { path = "../bald-input-cache-manifest" }
+bald-pe-incr-selection-order = { path = "../bald-pe-incr-selection-order" }
+bald-pe-incr-weak-state = { path = "../bald-pe-incr-weak-state" }
+bald-pe-incr-source-state = { path = "../bald-pe-incr-source-state" }
+bald-pe-incr-selection = { path = "../bald-pe-incr-selection" }
+bald-pe-incr-absolute = { path = "../bald-pe-incr-absolute" }
+bald-input-cache-state = { path = "../bald-input-cache-state" }
+
+bald-pe-incr-pseudo-live = { path = "../bald-pe-incr-pseudo-live" }
+bald-pe-incr-roots = { path = "../bald-pe-incr-roots" }
+bald-pe-incr-root-patch = { path = "../bald-pe-incr-root-patch" }
 bald-pe-incr-cold = { path = "../bald-pe-incr-cold" }
 bald-pe-incr-ordered = { path = "../bald-pe-incr-ordered" }
 bald-cache-generation = { path = "../bald-cache-generation" }

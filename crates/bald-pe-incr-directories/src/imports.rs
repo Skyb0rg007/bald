@@ -52,9 +52,41 @@ pub fn bind(
     layouts: &[Layout],
     image: &mut Image<'_>,
     bases: &mut Vec<(u64, u16)>,
+    auto_requests: &mut Vec<u128>,
 ) -> Result<Vec<(Vec<u8>, u64, u32)>, String> {
     // (name, importable entry) for each name nothing resolves yet.
     let mut wanted: Vec<(Vec<u8>, u32)> = Vec::new();
+    let pseudo = std::cell::OnceCell::new();
+    for &key in auto_requests.iter() {
+        let view = pseudo
+            .get_or_init(|| {
+                state
+                    .pseudo
+                    .as_deref()
+                    .and_then(bald_pe_incr_pseudo_state::View::parse)
+            })
+            .as_ref()
+            .ok_or("an auto-import request has no provenance")?;
+        let alias = view
+            .aliases()
+            .get(key)
+            .ok_or("an auto-import request has no declaration")?;
+        let name = view
+            .provider_name(alias.import)
+            .ok_or("an auto-import request has no canonical IAT spelling")?;
+        if state.resolve_key(alias.import).is_none() {
+            let names = &state.importable.names;
+            let at = names
+                .binary_search_by_key(&alias.import, |entry| entry.0)
+                .map_err(|_| "an auto-import request has no first-provider archive proof")?;
+            if names[at].1 & 1 != 0 {
+                return Err("an auto-import provider is not an IAT cell".into());
+            }
+            if !wanted.iter().any(|(n, _)| n == name) {
+                wanted.push((name.to_vec(), names[at].1));
+            }
+        }
+    }
     for ((_, object), layout) in objects.iter().zip(layouts) {
         let sections = layout.placed.iter().map(|p| p.section);
         for si in sections.chain(layout.pdata.iter().copied()) {
@@ -72,6 +104,39 @@ pub fn bind(
                 let names = &state.importable.names;
                 if let Ok(at) = names.binary_search_by_key(&name_key(name), |entry| entry.0) {
                     wanted.push((name.to_vec(), names[at].1));
+                } else if let Some(view) = pseudo.get_or_init(|| {
+                    state
+                        .pseudo
+                        .as_deref()
+                        .and_then(bald_pe_incr_pseudo_state::View::parse)
+                }) && view.aliases().get(name_key(name)).is_some_and(|alias| {
+                    view.aliases()
+                        .get(alias.base)
+                        .is_some_and(|base| base.owned || state.resolve_key(base.source).is_none())
+                }) {
+                    let key = name_key(name);
+                    if !auto_requests.contains(&key) {
+                        auto_requests.push(key);
+                    }
+                    let alias = view
+                        .aliases()
+                        .get(key)
+                        .ok_or("missing auto-import declaration")?;
+                    let slot = view
+                        .provider_name(alias.import)
+                        .ok_or("missing canonical auto-import spelling")?
+                        .to_vec();
+                    if state.resolve(&slot).is_some()
+                        || wanted.iter().any(|(name, _)| *name == slot)
+                    {
+                        continue;
+                    }
+                    if let Ok(at) = names.binary_search_by_key(&name_key(&slot), |entry| entry.0) {
+                        if names[at].1 & 1 != 0 {
+                            return Err("an auto-import provider is not an IAT slot".into());
+                        }
+                        wanted.push((slot, names[at].1));
+                    }
                 }
             }
         }
@@ -96,9 +161,7 @@ pub fn bind(
         }
     }
     if !added.is_empty() {
-        let (rva, size) = headers
-            .directory(image.base(), DIRECTORY_IMPORT)
-            .ok_or("unreadable headers")?;
+        let (rva, size) = crate::retire::directory(image, headers)?;
         let existing = match headers.file_offset(u64::from(rva)) {
             Some(at) if size != 0 => image
                 .read(at as usize, size as usize)

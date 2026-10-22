@@ -500,6 +500,25 @@ pub fn auto_radix_digits(text: &str) -> (u32, &str) {
     }
 }
 
+/// Whether `program` was run as ld.lld (or a versioned `ld.lld-18`), with
+/// or without Windows' `.exe`, which lld drops in any case before reading
+/// its name. (`file_stem` would leave `ld` of `ld.lld`.)
+pub fn names_ld_lld(program: &std::ffi::OsStr) -> bool {
+    let Some(name) = std::path::Path::new(program)
+        .file_name()
+        .and_then(|name| name.to_str())
+    else {
+        return false;
+    };
+    let name = match name.len().checked_sub(4) {
+        Some(stem) if name.is_char_boundary(stem) && name[stem..].eq_ignore_ascii_case(".exe") => {
+            &name[..stem]
+        }
+        _ => name,
+    };
+    name == "ld.lld" || name.starts_with("ld.lld-")
+}
+
 #[cfg(test)]
 mod tests {
     use super::JoinedValues;

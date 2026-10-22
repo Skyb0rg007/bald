@@ -20,9 +20,14 @@ fn compressed_groups_preserve_roots_and_every_owner() {
 }
 
 #[test]
-fn empty_and_root_only_groups_cost_nothing() {
+fn empty_groups_cost_nothing_and_root_only_groups_retain_their_obligation() {
     assert!(encode(Vec::new()).is_empty());
-    assert!(encode(vec![(1, true, Vec::new()), (2, true, vec![u32::MAX])]).is_empty());
+    let bytes = encode(vec![(1, true, Vec::new()), (2, true, vec![u32::MAX])]);
+    for key in [1, 2] {
+        let group = users(&bytes, key, 0).unwrap();
+        assert!(group.rooted);
+        assert!(group.objects.is_empty());
+    }
     assert!(users(&[], 1, 1).is_none());
 }
 

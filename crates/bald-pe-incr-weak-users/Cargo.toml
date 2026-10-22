@@ -1,0 +1,21 @@
+[package]
+license.workspace = true
+license-file.workspace = true
+name = "bald-pe-incr-weak-users"
+version = "1.0.0"
+edition.workspace = true
+[dependencies]
+bald-coff = { path = "../bald-coff" }
+bald-cache-codec = { path = "../bald-cache-codec" }
+bald-pe-incr-refs = { path = "../bald-pe-incr-refs" }
+bald-pe-incr-state = { path = "../bald-pe-incr-state" }
+bald-relink-frontier = { path = "../bald-relink-frontier" }
+bald-relink-state-map = { path = "../bald-relink-state-map" }
+bald-relink-reuse = { path = "../bald-relink-reuse" }
+[dev-dependencies]
+bald-env = { path = "../bald-env" }
+bald-input-cache-state = { path = "../bald-input-cache-state" }
+bald-input-storage = { path = "../bald-input-storage" }
+tempfile.workspace = true
+[lints]
+workspace = true

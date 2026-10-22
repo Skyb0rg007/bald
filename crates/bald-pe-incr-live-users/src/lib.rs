@@ -52,11 +52,27 @@ impl View<'_> {
 /// A missing old owner group cannot prove that a binding has no callers.
 /// Rooted users remain explicit; callers must implement their root semantics.
 pub fn users(state: &State, key: u128) -> Option<Users> {
+    if let Some(objects) = state
+        .roots
+        .as_ref()
+        .and_then(|roots| roots.numeric_users.as_ref())
+        .and_then(|map| map.get(&key))
+    {
+        return Some(Users {
+            rooted: true,
+            objects: objects.clone(),
+        });
+    }
     if key == PATCHED {
         return None;
     }
-    let at = state.names.binary_search_by_key(&key, |row| row.0).ok();
-    if at.is_none() && state.added.binary_search_by_key(&key, |row| row.0).is_err() {
+    let at = state.names.search(key).ok();
+    if at.is_none()
+        && state
+            .added
+            .binary_search_by_key(&key, |row| row.key)
+            .is_err()
+    {
         return None;
     }
     let snapshot = match at.filter(|&at| {

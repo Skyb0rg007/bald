@@ -203,7 +203,8 @@ fn link_output<'a>(
         }
     }
     let mut security = security::reserve(objects, &mut prepared, opts)?;
-    let pseudo_relocs = pseudo_reloc::reserve(objects, &mut prepared, opts)?;
+    let record_candidate = prepared.native_candidate(opts, objects);
+    let pseudo_relocs = pseudo_reloc::reserve(objects, &mut prepared, opts, record_candidate)?;
     let local_imports =
         bald_pe_local_imports::reserve(objects, &mut prepared, imports, !opts.gnu_symbols)?;
     if opts.incremental
@@ -233,6 +234,7 @@ fn link_output<'a>(
     warnings.append(&mut symbols.warnings);
     phase("pe-symbol-resolve");
     let import_addresses = symbols::import_addresses(&prepared);
+    let pseudo_owned = pseudo_relocs.ownership(&symbols, opts.gnu_symbols);
     if opts.gnu_symbols {
         bald_pe_gnu_symbols::define(&mut symbols, objects, &prepared, &import_addresses, opts);
     }
@@ -271,27 +273,11 @@ fn link_output<'a>(
     // entry point at its fallback: record no re-placing state, so the
     // relink is in full. A DLL's entry is optional (none under /NOENTRY);
     // a patch that defines a missing one links in full (`missing_entry`).
-    let record = opts.incremental
-        && opts.incremental_record
-        && prepared.merged.is_empty()
-        // Re-placing currently tracks external definitions by name. A local
-        // weak fallback must retain its object-qualified auxiliary identity.
-        && prepared.local_weak.is_empty()
-        && (entry_definition.is_some() || opts.dll)
-        && !opts.icf.enabled()
-        && !opts.fixed
-        && !(opts.call_graph_profile_sort
-            && (!opts.call_graph_order.is_empty()
-                || objects.iter().any(|o| {
-                    (0..o.sections.len())
-                        .any(|si| o.section_name_at(si) == b".llvm.call-graph-profile")
-                })));
+    let record = record_candidate
+        && (prepared.merged.is_empty() || bald_pe_incr_record::ordered_renames(&prepared, objects))
+        && (entry_definition.is_some() || opts.dll);
     let interiors = record.then(|| bald_pe_incr_refs::InteriorTargets::new(objects.len()));
-    // A PDB's contributions carry each input section's CRC, which the
-    // relocation pass takes as it copies the section.
-    let data_crcs = (prepared.debug_plan.as_ref())
-        .is_some_and(|debug| debug.has_pdb())
-        .then(|| bald_pe_write_prepare::data_crcs::DataCrcs::new(objects));
+    let data_crcs = bald_pe_write_prepare::data_crcs::DataCrcs::for_debug(&prepared, objects);
     let relocated = relocations::apply(
         &mut file,
         objects,
@@ -496,8 +482,10 @@ fn link_output<'a>(
                     |plan| plan.object_digests.clone(),
                 );
                 let empty = rustc_hash::FxHashSet::default();
-                let state = (!sentinels).then(|| {
-                    bald_pe_incr_record::record(&bald_pe_incr_record::Inputs {
+                let state = if sentinels {
+                    None
+                } else {
+                    let state = bald_pe_incr_record::record(&bald_pe_incr_record_types::Inputs {
                         objects,
                         options: opts,
                         symtab_policy: &bald_pe_incr_symbol_policy::encode(opts),
@@ -524,8 +512,10 @@ fn link_output<'a>(
                             .is_some_and(|d| d.record_size != 0 && !d.unsigned_record)
                             .then_some(imports)
                             .filter(|_| opts.build_id_guid.is_none()),
-                    })
-                });
+                    });
+                    (prepared.local_weak.is_empty() || state.binding_root != [0; 16])
+                        .then_some(state)
+                };
                 (archives, state, digests)
             })
         });
@@ -572,6 +562,21 @@ fn link_output<'a>(
             let section = &prepared.outsecs[def.out.index()];
             (section.file_off + def.rva - section.rva) as usize
         });
+    let pseudo_state = if recorded.is_some() {
+        pseudo_relocs.snapshot(&prepared, pseudo_owned)?
+    } else {
+        None
+    };
+    // A section-backed private weak source gained native admission above.
+    // If its election/placement forest cannot publish, retain the previous
+    // full-link behavior rather than introducing an unproved legacy snapshot.
+    let recorded = recorded.filter(|(_, state, _)| {
+        state.is_some()
+            || prepared.local_weak.iter().all(|alias| {
+                objects[alias.object].symbols[alias.target.index()].section_number
+                    == bald_coff_types::IMAGE_SYM_ABSOLUTE
+            })
+    });
     let incremental = recorded.map(|(archives, state, digests)| {
         let fallback =
             bald_pe_incr_record::fallback::inputs(objects, &prepared, opts, state.is_some());
@@ -608,6 +613,16 @@ fn link_output<'a>(
             },
             || {
                 state.map(|mut state| {
+                    state.pseudo = pseudo_state.and_then(|bytes| {
+                        bald_pe_incr_pseudo_record::record(
+                            &bytes,
+                            &archives.auto_imports,
+                            &prepared,
+                            opts,
+                            objects,
+                            &state.objects,
+                        )
+                    });
                     bald_pe_incr_record::add_pdb_states(&mut state, &pdb.states);
                     state.encode()
                 })

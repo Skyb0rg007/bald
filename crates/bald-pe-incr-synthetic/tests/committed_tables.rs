@@ -84,3 +84,36 @@ fn iat_ranges_merge_without_losing_their_alignment_origin() {
     guard.merge_slots();
     assert_eq!(guard.slots, vec![(0x2000, 0x2020), (0x3000, 0x3010)]);
 }
+
+#[test]
+fn retiring_iat_cells_preserves_surviving_ranges_and_rejects_invalid_cells() {
+    for width in [4, 8] {
+        let mut guard = Guard {
+            slots: vec![(0x2000, 0x2000 + 5 * width)],
+            ..Guard::default()
+        };
+        assert_eq!(guard.retire_slot(0x2000 + 2 * width, width), Some(()));
+        assert_eq!(
+            guard.slots,
+            [
+                (0x2000, 0x2000 + 2 * width),
+                (0x2000 + 3 * width, 0x2000 + 5 * width)
+            ]
+        );
+        let old = guard.slots.clone();
+        for (at, size) in [
+            (0x2001, width),
+            (0x2000, 0),
+            (0x2000, 16),
+            (0x2000 + 2 * width, width),
+            (u32::MAX, width),
+        ] {
+            assert_eq!(guard.retire_slot(at, size), None);
+            assert_eq!(guard.slots, old);
+        }
+        for cell in [0, 4, 1, 3] {
+            assert_eq!(guard.retire_slot(0x2000 + cell * width, width), Some(()));
+        }
+        assert!(guard.slots.is_empty());
+    }
+}

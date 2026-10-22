@@ -1,6 +1,6 @@
 //! Exact users of high-degree bindings, decoded one requested name at a time.
 //! Most names retain the existing inline/few-user representation. Empty overflow
-//! data has no header or allocation; roots without object users need no record.
+//! data has no header or allocation; root-only rows retain their explicit obligation.
 use bald_binary_read::{read_u32_le, read_u64_le};
 
 const MAGIC: &[u8; 8] = b"BPEREF01";
@@ -19,7 +19,7 @@ pub fn encode(mut groups: Vec<(u32, bool, Vec<u32>)>) -> Vec<u8> {
         objects.sort_unstable();
         objects.dedup();
     }
-    groups.retain(|entry| !entry.2.is_empty());
+    groups.retain(|entry| entry.1 || !entry.2.is_empty());
     if groups.is_empty() {
         return Vec::new();
     }
@@ -84,7 +84,7 @@ pub fn users(bytes: &[u8], name: u32, object_count: usize) -> Option<Users> {
     };
     rest = &rest[1..];
     let count = num(&mut rest)? as usize;
-    if count == 0 || count > rest.len() {
+    if count == 0 && !rooted || count > rest.len() {
         return None;
     }
     let mut objects = Vec::with_capacity(count);

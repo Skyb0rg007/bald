@@ -399,7 +399,22 @@ pub fn refresh_bounds(state: &mut State) {
 }
 /// Retained storage for an empty output does not keep GNU bounds alive.
 /// Prove retirement against the recorded users and this patch's references.
+// Keep absent-feature checks in the caller: entering the full repair routine
+// needlessly faults in its code and stack on ordinary warm links.
+#[inline(always)]
 pub fn retire_bounds(
+    state: &mut State,
+    objects: &[(usize, CoffObject<'_>)],
+    layouts: &[Layout],
+) -> Result<(), String> {
+    if state.symtab_policy.first().copied().unwrap_or(0) & 8 == 0 {
+        return Ok(());
+    }
+    retire_bounds_present(state, objects, layouts)
+}
+
+#[inline(never)]
+fn retire_bounds_present(
     state: &mut State,
     objects: &[(usize, CoffObject<'_>)],
     layouts: &[Layout],
@@ -467,22 +482,19 @@ pub fn retire_bounds(
                 let key = name_key(name);
                 let source = if flags & 1 != 0 {
                     !identities.contains(&key)
-                        && state
-                            .names
-                            .binary_search_by_key(&key, |entry| entry.0)
-                            .is_ok_and(|i| {
-                                matches!(
-                                    state.names[i].1,
-                                    Resolved::Defined { .. } | Resolved::Absolute(_)
-                                )
-                            })
+                        && state.names.search(key).is_ok_and(|i| {
+                            matches!(
+                                state.names.at(i).1,
+                                Resolved::Defined { .. } | Resolved::Absolute(_)
+                            )
+                        })
                 } else {
                     identities.contains(&key)
                 };
                 let absolute = state
                     .names
-                    .binary_search_by_key(&key, |entry| entry.0)
-                    .is_ok_and(|i| matches!(state.names[i].1, Resolved::Absolute(_)));
+                    .search(key)
+                    .is_ok_and(|i| matches!(state.names.at(i).1, Resolved::Absolute(_)));
                 if state.resolve(name).is_none() || source || absolute || pinned.contains(&key) {
                     continue;
                 }
@@ -601,8 +613,8 @@ fn rewrite(
             }
             None => !state
                 .added
-                .binary_search_by_key(&name_key(&row.name), |entry| entry.0)
-                .is_ok_and(|i| state.added[i].1 == Resolved::Gone),
+                .binary_search_by_key(&name_key(&row.name), |entry| entry.key)
+                .is_ok_and(|i| state.added[i].resolved() == Resolved::Gone),
         }
     });
     let mut listed: FxHashSet<_> = overlay
@@ -688,8 +700,8 @@ fn rewrite(
                 let new_import = matches!(resolved, Resolved::Address(_))
                     && state
                         .added
-                        .binary_search_by_key(&key, |entry| entry.0)
-                        .is_ok_and(|i| matches!(state.added[i].1, Resolved::Address(_)));
+                        .binary_search_by_key(&key, |entry| entry.key)
+                        .is_ok_and(|i| matches!(state.added[i].resolved(), Resolved::Address(_)));
                 if !metadata.linker.contains(&key) && !new_import {
                     continue;
                 }

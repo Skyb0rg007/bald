@@ -26,15 +26,19 @@ pub type ArchiveUpdate = (usize, [u8; 16], Option<Selection>);
 
 /// Changed objects by index in `state.objects`, with their new bytes.
 pub type Found<'d> = Vec<(usize, &'d [u8])>;
+pub type Expanded<'d> = (Found<'d>, Vec<ArchiveUpdate>, Vec<usize>, bool);
 
 /// The changed objects, by index in `state.objects`, with their new bytes,
 /// and the records of rebuilt archives whose index changed.
 pub fn changed_objects<'d, D: AsRef<[u8]>>(
     state: &State,
     changed: &'d BTreeMap<String, D>,
-) -> Result<(Found<'d>, Vec<ArchiveUpdate>, Vec<usize>), Refusal> {
+    selected: Option<&bald_pe_incr_selection::Selected>,
+) -> Result<Expanded<'d>, Refusal> {
+    let selected = selected.filter(|proof| proof.matches(state, changed));
     let mut bytes: BTreeMap<String, &'d [u8]> = BTreeMap::new();
     let mut rebuilt = Vec::new();
+    let mut present = rustc_hash::FxHashSet::default();
     // Rebuilt archives whose index changed: the members the changes name.
     let mut reindexed: Vec<(&str, rustc_hash::FxHashSet<u64>)> = Vec::new();
     let mut updates = Vec::new();
@@ -49,6 +53,15 @@ pub fn changed_objects<'d, D: AsRef<[u8]>>(
         }
         let archive = bald_coff_archive::Archive::parse(data)
             .map_err(|_| format!("{path} is no longer a readable archive"))?;
+        if let Some((_, _, index)) = state.indexes.iter().find(|(recorded, ..)| recorded == path) {
+            let thin = archive
+                .members
+                .iter()
+                .any(|(_, member)| matches!(member, bald_coff_archive::Member::Thin(_)));
+            if bald_pe_incr_archive::selection::is_thin(index) != Some(thin) {
+                return Err(format!("{path} changed its archive storage kind").into());
+            }
+        }
         // Ordinary body edits preserve the complete index digest. Only an
         // index edit needs the more detailed member/order proof.
         let new_digest = bald_pe_incr_archive::digest(&archive);
@@ -57,7 +70,7 @@ pub fn changed_objects<'d, D: AsRef<[u8]>>(
             match state.indexes.iter().find(|(recorded, ..)| recorded == path) {
                 Some((_, rest, index)) => {
                     let (members, selection) = new_selection
-                        .and_then(|new| index_changes(new, rest, index))
+                        .and_then(|new| index_changes(new, rest, index, selected.is_some()))
                         .ok_or_else(|| format!("{path} may now select different members"))?;
                     if !preserves_imports(state, at, &archive, &members) {
                         return Err(format!("{path} changes a retained import provider").into());
@@ -71,10 +84,20 @@ pub fn changed_objects<'d, D: AsRef<[u8]>>(
             }
         }
         for ((_, member), name) in archive.members.iter().zip(&archive.names) {
-            if let bald_coff_archive::Member::Coff(body) = member
-                && !name.is_empty()
-            {
-                bytes.insert(format!("{path}({name})"), body);
+            match member {
+                bald_coff_archive::Member::Coff(body) if !name.is_empty() => {
+                    let name = format!("{path}({name})");
+                    present.insert(name.clone());
+                    bytes.insert(name, *body);
+                }
+                bald_coff_archive::Member::Thin(member) => {
+                    let source = std::path::Path::new(path)
+                        .parent()
+                        .unwrap_or_else(|| std::path::Path::new("."))
+                        .join(member);
+                    present.insert(format!("{path}({})", source.display()));
+                }
+                _ => {}
             }
         }
         rebuilt.push(path.as_str());
@@ -84,7 +107,14 @@ pub fn changed_objects<'d, D: AsRef<[u8]>>(
     let mut gone = Vec::new();
     for (index, object) in state.objects.iter().enumerate() {
         known.insert(object.name.as_str());
-        let data = match changed.get(&object.name) {
+        let thin = bald_pe_incr_pull::source::thin_path(state, &object.name);
+        if let Some(path) = thin {
+            known.insert(path);
+        }
+        let data = match changed
+            .get(&object.name)
+            .or_else(|| thin.and_then(|path| changed.get(path)))
+        {
             Some(data) => Some(data.as_ref()),
             None => bytes.get(&object.name).copied(),
         };
@@ -93,7 +123,9 @@ pub fn changed_objects<'d, D: AsRef<[u8]>>(
             .find(|archive| is_member(&object.name, archive));
         // A linked member that left its rebuilt archive (rustc dropping a
         // codegen unit): the patch removes it.
-        if let (Some(_), None) = (member_of, data) {
+        if let (Some(_), None) = (member_of, data)
+            && !present.contains(&object.name)
+        {
             gone.push(index);
             continue;
         }
@@ -121,6 +153,11 @@ pub fn changed_objects<'d, D: AsRef<[u8]>>(
             }
         })
         .collect::<Result<Vec<_>, String>>()?;
+    if selected.is_some_and(|proof| !proof.objects_match(state, &found)) {
+        return Err("frontend selection bytes changed before patch preparation"
+            .to_owned()
+            .into());
+    }
     if let Some(path) = unindexed.first() {
         let cold = found
             .iter()
@@ -144,7 +181,8 @@ pub fn changed_objects<'d, D: AsRef<[u8]>>(
                 Some(bald_pe_incr_archive::member_key(member))
             })
             .collect();
-        if !members.is_subset(&changed_members)
+        if selected.is_none()
+            && !members.is_subset(&changed_members)
             && !unlinked_changes_select_alike(
                 state,
                 path,
@@ -183,13 +221,19 @@ pub fn changed_objects<'d, D: AsRef<[u8]>>(
             .into());
         }
     }
-    if let Some(path) = changed
+    let unknown: Vec<_> = changed
         .keys()
-        .find(|path| !known.contains(path.as_str()) && !rebuilt.contains(&path.as_str()))
-    {
-        return Err(format!("{path} is not an object or archive of the last link").into());
+        .filter(|path| !known.contains(path.as_str()) && !rebuilt.contains(&path.as_str()))
+        .map(String::as_str)
+        .collect();
+    if !bald_pe_incr_pull::source::external_paths(state, &unknown) {
+        return Err(format!(
+            "{} is not an object or archive of the last link",
+            unknown[0]
+        )
+        .into());
     }
-    Ok((found, updates, gone))
+    Ok((found, updates, gone, selected.is_some()))
 }
 
 fn is_member(name: &str, archive: &str) -> bool {
@@ -248,12 +292,23 @@ fn index_changes(
     (new_rest, new_index): Selection,
     rest: &[u8; 16],
     index: &[(u64, u64)],
+    selected: bool,
 ) -> Option<(rustc_hash::FxHashSet<u64>, Selection)> {
     if new_rest != *rest {
         return None;
     }
+    if bald_pe_incr_archive::selection::is_thin(index)?
+        != bald_pe_incr_archive::selection::is_thin(&new_index)?
+    {
+        return None;
+    }
+    let (old_order, index) = bald_pe_incr_archive::selection::split(index)?;
+    let (new_order, new_members) = bald_pe_incr_archive::selection::split(&new_index)?;
+    if old_order != new_order && !selected {
+        return None;
+    }
     let old: rustc_hash::FxHashMap<_, _> = index.iter().copied().collect();
-    let new: rustc_hash::FxHashMap<_, _> = new_index.iter().copied().collect();
+    let new: rustc_hash::FxHashMap<_, _> = new_members.iter().copied().collect();
     // Added/removed members do not renumber this proof. Retained members
     // must keep their relative order: it affects selection and ordered data
     // such as initializer lists, even when every member's bytes are equal.
@@ -261,7 +316,7 @@ fn index_changes(
         .iter()
         .filter(|(key, _)| new.contains_key(key))
         .map(|m| m.0)
-        .eq(new_index
+        .eq(new_members
             .iter()
             .filter(|(key, _)| old.contains_key(key))
             .map(|m| m.0))
@@ -406,4 +461,47 @@ fn unlinked_changes_select_alike<D: AsRef<[u8]>>(
     // Members that are gone altogether were not linked: a linked one is
     // named missing earlier.
     true
+}
+
+/// A COFF object with nothing in it: what a removed input becomes.
+pub fn empty_object(machine: u16) -> Vec<u8> {
+    let mut out = machine.to_le_bytes().to_vec();
+    out.extend_from_slice(&[0; 6]);
+    out.extend_from_slice(&20u32.to_le_bytes());
+    out.extend_from_slice(&[0; 8]);
+    out.extend_from_slice(&4u32.to_le_bytes());
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::index_changes;
+    fn index(order: u128, thin: bool, members: &[(u64, u64)]) -> Vec<(u64, u64)> {
+        let mut v = members.to_vec();
+        bald_pe_incr_archive::selection::prepend_order(&mut v, order, thin);
+        v
+    }
+    #[test]
+    fn only_fresh_selection_can_change_duplicate_order() {
+        let old = index(7, false, &[(1, 2), (3, 4)]);
+        let new = index(9, false, &[(1, 2), (3, 8)]);
+        assert!(index_changes(([5; 16], new.clone()), &[5; 16], &old, false).is_none());
+        assert!(index_changes(([5; 16], new), &[5; 16], &old, true).is_some());
+    }
+    #[test]
+    fn selection_does_not_authorize_opaque_or_physical_order_edits() {
+        let old = index(7, false, &[(1, 2), (3, 4)]);
+        let reordered = index(9, false, &[(3, 4), (1, 2)]);
+        assert!(index_changes(([5; 16], reordered), &[5; 16], &old, true).is_none());
+        assert!(index_changes(([6; 16], old.clone()), &[5; 16], &old, true).is_none());
+        let thin = index(7, true, &[(1, 2), (3, 4)]);
+        assert!(index_changes(([5; 16], thin), &[5; 16], &old, true).is_none());
+    }
+    #[test]
+    fn missing_or_truncated_header_is_never_evidence() {
+        let old = index(7, false, &[(1, 2)]);
+        for new in [Vec::new(), old[..1].to_vec(), vec![(1, 2)]] {
+            assert!(index_changes(([5; 16], new), &[5; 16], &old, true).is_none());
+        }
+    }
 }

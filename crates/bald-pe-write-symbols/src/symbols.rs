@@ -485,25 +485,11 @@ fn allocate_commons<'a>(
 }
 
 /// GNU tools record a common symbol's alignment as `-aligncomm:"name",log2`.
-fn common_alignments<'a>(objects: &'a [CoffObject<'a>]) -> Result<FxHashMap<&'a [u8], u64>> {
+pub fn common_alignments<'a>(objects: &'a [CoffObject<'a>]) -> Result<FxHashMap<&'a [u8], u64>> {
     let mut alignments = FxHashMap::default();
     for object in objects {
         for value in object.directive_values(b"aligncomm") {
-            let parsed = value
-                .iter()
-                .rposition(|&byte| byte == b',')
-                .and_then(|comma| {
-                    let name = &value[..comma];
-                    let name = name
-                        .strip_prefix(b"\"")
-                        .and_then(|name| name.strip_suffix(b"\""))
-                        .unwrap_or(name);
-                    let log2: u32 = std::str::from_utf8(&value[comma + 1..])
-                        .ok()?
-                        .parse()
-                        .ok()?;
-                    (!name.is_empty() && log2 < 32).then_some((name, 1u64 << log2))
-                });
+            let parsed = common_alignment(value);
             let Some((name, align)) = parsed else {
                 bail!(
                     "{}: invalid /ALIGNCOMM value `{}`",
@@ -576,4 +562,23 @@ fn collect_commons<'a>(
         }
     }
     commons
+}
+
+/// The same exact directive policy is used by scoped incremental proofs.
+pub fn common_alignment(value: &[u8]) -> Option<(&[u8], u64)> {
+    value
+        .iter()
+        .rposition(|&byte| byte == b',')
+        .and_then(|comma| {
+            let name = &value[..comma];
+            let name = name
+                .strip_prefix(b"\"")
+                .and_then(|name| name.strip_suffix(b"\""))
+                .unwrap_or(name);
+            let log2: u32 = std::str::from_utf8(&value[comma + 1..])
+                .ok()?
+                .parse()
+                .ok()?;
+            (!name.is_empty() && log2 < 32).then_some((name, 1u64 << log2))
+        })
 }

@@ -8,6 +8,9 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-pe-incr-pseudo-state = { path = "../bald-pe-incr-pseudo-state" }
+bald-pe-incr-model = { path = "../bald-pe-incr-model" }
+bald-pe-incr-ordered-state = { path = "../bald-pe-incr-ordered-state" }
 bald-pe-replan-field = { path = "../bald-pe-replan-field" }
 bald-relink-reuse = { path = "../bald-relink-reuse" }
 bald-pe-incr-refs = { path = "../bald-pe-incr-refs" }
