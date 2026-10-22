@@ -630,10 +630,15 @@ name = "bald-elf-arm"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-elf-arm-pc",
  "bald-elf-byteorder",
  "bald-elf-types",
  "bald-error",
 ]
+
+[[package]]
+name = "bald-elf-arm-pc"
+version = "1.0.0"
 
 [[package]]
 name = "bald-elf-byteorder"
