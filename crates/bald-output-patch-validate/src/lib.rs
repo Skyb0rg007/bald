@@ -289,9 +289,9 @@ pub fn validate_patch_plan<'a>(
                 })
         })
         .collect();
-    let post_writes = code_writes_inner(map, &sites, true, false)?;
-    if !plan.code_rewrites.is_empty() {
-        let (arch, _) = patched_exec_ranges(map)?;
+    let post_writes = if !plan.code_rewrites.is_empty() {
+        let (arch, executable) = patched_exec_ranges(map)?;
+        let writes = validate_writes(map, &sites, true, false, &executable)?;
         for rewrite in &plan.code_rewrites {
             anyhow::ensure!(
                 matches!(
@@ -305,7 +305,10 @@ pub fn validate_patch_plan<'a>(
                 "landing-pad architecture mismatch"
             );
         }
-    }
+        writes
+    } else {
+        Vec::new()
+    };
     let mut operations: Vec<_> = originals
         .iter()
         .cloned()
@@ -670,6 +673,16 @@ fn code_writes_inner(
     } else {
         patched_exec_ranges(map)?.1
     };
+    validate_writes(map, writes, overlaps, strings, &executable)
+}
+
+fn validate_writes(
+    map: &[u8],
+    writes: &[bald_input_cache_patch::FieldWrite],
+    overlaps: bool,
+    strings: bool,
+    executable: &[(usize, usize)],
+) -> Result<Vec<ValidatedWrite>> {
     let mut result = Vec::with_capacity(writes.len());
     for write in writes {
         let width = usize::from(write.width);
