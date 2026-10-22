@@ -10470,6 +10470,7 @@ name = "bald-resolve-comdat"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-elf-types",
  "bald-input-storage",
  "bald-input-types",
  "bald-parallel-write",

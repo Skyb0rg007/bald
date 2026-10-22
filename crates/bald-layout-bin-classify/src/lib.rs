@@ -21,6 +21,7 @@ use bald_layout_placement::Deletions;
 use bald_layout_types::LinkWarning;
 use bald_merge_eligibility::is_mergeable;
 use bald_parallel_write::{assume_init_prefix, prefetch_ahead, prefetch_read};
+use bald_script_sections::Place;
 
 use bald_layout_bin_chunks::{Chunk, Chunks, PackedClass, SecClass};
 
@@ -38,6 +39,24 @@ pub fn empty_arm_exidx(obj: &ObjectFile<'_>, index: usize) -> bool {
             .sections
             .get(section.sh_link as usize)
             .is_some_and(|code| code.sh_size == 0)
+}
+
+/// Where a script sends a section; ld's `/DISCARD/` takes its link-order sections too.
+pub fn script_placement<'a, const COMMON: bool>(
+    script: Option<&'a bald_script_sections::Sections>,
+    obj: &ObjectFile<'_>,
+    index: usize,
+    name: &[u8],
+) -> Option<Place<'a>> {
+    let (sc, section) = (script?, &obj.sections[index]);
+    if section.sh_flags & SHF_LINK_ORDER != 0
+        && let Some(t) = obj.sections.get(section.sh_link as usize)
+        && sc.place(obj.origin.source(obj.name), obj.section_name(t), t.sh_flags)
+            == Some(Place::Discard)
+    {
+        return Some(Place::Discard);
+    }
+    bald_layout_bin_names::script_place::<COMMON>(sc, obj, name, section.sh_flags)
 }
 
 type NameKey<'link> = (&'link [u8], ContribRank);
@@ -415,13 +434,8 @@ fn prepass_file_impl<'link, const COMMON: bool>(
         // outranks every special case below it, and a section a spec claims
         // is placed whole rather than merge-deduplicated (see the serial
         // walk for why).
-        let placed = match script {
-            Some(sc) => {
-                bald_layout_bin_names::script_place::<COMMON>(sc, obj, in_name, shdr.sh_flags)
-            }
-            None => None,
-        };
-        if placed == Some(bald_script_sections::Place::Discard) {
+        let placed = script_placement::<COMMON>(script, obj, shndx, in_name);
+        if placed == Some(Place::Discard) {
             continue;
         }
         let claimed = matches!(placed, Some(bald_script_sections::Place::Into { .. }));
@@ -776,13 +790,8 @@ fn classify_file_impl<'link, const COMMON: bool>(
             continue;
         };
         // Where a script sends this section (see `prepass_file`).
-        let placed = match script {
-            Some(sc) => {
-                bald_layout_bin_names::script_place::<COMMON>(sc, obj, in_name, shdr.sh_flags)
-            }
-            None => None,
-        };
-        if placed == Some(bald_script_sections::Place::Discard) {
+        let placed = script_placement::<COMMON>(script, obj, shndx, in_name);
+        if placed == Some(Place::Discard) {
             continue;
         }
         let claimed = matches!(placed, Some(bald_script_sections::Place::Into { .. }));

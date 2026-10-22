@@ -132,7 +132,11 @@ their own sections below.
 - `.deplibs` (`#pragma comment(lib, ...)`) names resolve like `-l`, are
   appended before extraction, and are skipped when already on the command
   line. `--no-dependent-libraries` disables this.
-- COMDAT group deduplication; `.gnu.linkonce.*` deduplicates by name. A
+- COMDAT group deduplication; `.gnu.linkonce.*` deduplicates by name, and,
+  as in GNU ld, against a single-member COMDAT group signed with its key
+  (`.gnu.linkonce.t.thunk` and group `thunk`), the first copy winning. lld
+  does this only for the `get_pc_thunk` names; bald run as ld.lld does it
+  for all. A
   name defined only in a discarded copy (an LTO object's winning group may
   hold it as an internalized local) is undefined: a relocation against a
   strong one, or one from the file holding a weak one, is an error, as in
@@ -247,6 +251,10 @@ their own sections below.
   `-fpatchable-function-entry` contract); the output keeps the flag and
   `sh_link`. `-r` keeps one such section per section pointed at, as GNU ld
   and lld do, so a later `--gc-sections` link still drops only dead entries.
+  One goes with the section it points at when `/DISCARD/` takes that
+  section, or when it lies outside the losing COMDAT copy it points at
+  (GCC <= 10's `__patchable_function_entries`), as in GNU ld (lld reports
+  the latter).
 - SHF_EXCLUDE sections are dropped. `.gnu.warning.SYM` is reported as a
   warning (not as ld.lld), not copied. Legacy `.ctors`/`.dtors` fold into the init/fini
   arrays. `-r` output keeps what a later link needs.

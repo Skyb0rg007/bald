@@ -2,7 +2,7 @@
 
 use anyhow::{Result, bail};
 use rayon::prelude::*;
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use bald_input_storage::{ArenaAlloc, LinkStorage, par_collect_ok};
 use bald_input_types::{ComdatGroupId, FileId, FileRef, SectionId};
@@ -21,10 +21,8 @@ pub fn dedup_comdats<'link>(
 ) -> Result<Vec<Option<Vec<bool>>>> {
     // Plain-C links have no COMDAT groups; skip all three passes.
     if files.iter().all(|o| o.comdat_groups.is_empty()) {
-        return Ok(dedup_linkonce(
-            files,
-            (0..files.len()).map(|_| None).collect(),
-        ));
+        let masks = dedup_linkonce(files, (0..files.len()).map(|_| None).collect());
+        return Ok(drop_link_order_dependents(files, masks));
     }
 
     // A C++ link carries tens of thousands of COMDAT groups (66k on a mold
@@ -114,7 +112,32 @@ pub fn dedup_comdats<'link>(
                 Ok(mask)
             }),
     )
-    .map(|masks| dedup_linkonce(files, masks))
+    .map(|masks| drop_link_order_dependents(files, dedup_linkonce(files, masks)))
+}
+
+/// A link-order section outside the group it describes (GCC <= 10's
+/// `__patchable_function_entries`) goes with the losing copy, as in ld.
+/// Only files that lost a section pay for the header walk.
+fn drop_link_order_dependents(
+    files: &[FileRef<'_>],
+    mut masks: Vec<Option<Vec<bool>>>,
+) -> Vec<Option<Vec<bool>>> {
+    masks
+        .par_iter_mut()
+        .zip(files.par_iter())
+        .for_each(|(mask, obj)| {
+            let Some(mask) = mask.as_mut().filter(|_| obj.may_have_link_order) else {
+                return;
+            };
+            for (si, shdr) in obj.sections.iter().enumerate() {
+                if shdr.sh_flags & bald_elf_types::SHF_LINK_ORDER != 0
+                    && mask.get(shdr.sh_link as usize).is_some_and(|&lost| lost)
+                {
+                    mask[si] = true;
+                }
+            }
+        });
+    masks
 }
 
 /// Groups ahead of the shard walk whose descriptors are fetched.
@@ -206,6 +229,10 @@ struct LostGroup<'link> {
 struct LinkonceSection<'link> {
     section: SectionId,
     name: &'link [u8],
+    /// The (confirm, length) name key of the symbol this section defines
+    /// under its own key (`.gnu.linkonce.t.thunk` → `thunk`), which a
+    /// single-member COMDAT group of that signature stands for.
+    key: Option<(u64, u32)>,
 }
 
 struct FileLinkonceSections<'link> {
@@ -213,17 +240,41 @@ struct FileLinkonceSections<'link> {
     sections: Vec<LinkonceSection<'link>>,
 }
 
+const LINKONCE: &[u8] = b".gnu.linkonce.";
+
+/// Key the sections that define a global named after their key, as ld
+/// keys `.gnu.linkonce.t.thunk` with a group signed `thunk`.
+fn key_linkonce(obj: &FileRef<'_>, hits: &mut [LinkonceSection<'_>]) {
+    let by_section: FxHashMap<usize, usize> = (hits.iter().enumerate())
+        .map(|(hi, hit)| (hit.section.index(), hi))
+        .collect();
+    let metas = obj.gsym_meta_all();
+    for (gi, meta) in metas.iter().enumerate() {
+        let si = obj.first_global + gi;
+        let Some(&hi) = by_section.get(&(obj.sym_shndx(si) as usize)) else {
+            continue;
+        };
+        let rest = &hits[hi].name[LINKONCE.len()..];
+        let Some(dot) = rest.iter().position(|&b| b == b'.') else {
+            continue;
+        };
+        if obj.sym_name(&obj.symbols[si]) == &rest[dot + 1..] {
+            hits[hi].key = Some((meta.c, meta.len));
+        }
+    }
+}
+
 /// `.gnu.linkonce.*`: COMDAT before there were section groups.
 ///
 /// One section per vague-linkage definition, named after it, and the rule is
 /// the same as a group's: the first one wins and every later section of that
 /// name is discarded, symbols and all. Without this a second copy is a
-/// duplicate-symbol error.
+/// duplicate-symbol error. As in ld, a single-member COMDAT group signed
+/// with a section's key is a copy too, whichever comes first.
 fn dedup_linkonce<'link>(
     files: &[FileRef<'link>],
     mut masks: Vec<Option<Vec<bool>>>,
 ) -> Vec<Option<Vec<bool>>> {
-    const PREFIX: &[u8] = b".gnu.linkonce.";
     // Parse already looked at every section's name (it has to, for
     // `.gnu.lto_`) and recorded the answer; rescanning here is measurable on
     // large links for a construction no current compiler emits.
@@ -235,37 +286,69 @@ fn dedup_linkonce<'link>(
         .enumerate()
         .filter(|(_, obj)| obj.has_linkonce)
         .map(|(fi, obj)| {
-            let hits: Vec<LinkonceSection<'link>> = obj
+            let mut hits: Vec<LinkonceSection<'link>> = obj
                 .sections
                 .iter()
                 .enumerate()
                 .filter_map(|(shndx, shdr)| {
                     let name = obj.section_name(shdr);
-                    name.starts_with(PREFIX).then_some(LinkonceSection {
+                    name.starts_with(LINKONCE).then_some(LinkonceSection {
                         section: SectionId::from_usize_unchecked(shndx),
                         name,
+                        key: None,
                     })
                 })
                 .collect();
+            key_linkonce(obj, &mut hits);
             FileLinkonceSections {
                 file: FileId::from_usize_unchecked(fi),
                 sections: hits,
             }
         })
         .collect();
+    let keys: FxHashSet<(u64, u32)> = (found.iter())
+        .flat_map(|f| f.sections.iter().filter_map(|hit| hit.key))
+        .collect();
     // Few objects, few sections each: the first occurrence in command-line
-    // order owns the name, exactly as with a group signature.
+    // order owns the name, exactly as with a group signature. A key's owner
+    // is a linkonce section (true) or a group (false).
     let mut seen: FxHashSet<&'link [u8]> = FxHashSet::default();
-    for found in found {
-        let fi = found.file.index();
+    let mut owners: FxHashMap<(u64, u32), bool> = FxHashMap::default();
+    let mut found = found.into_iter().peekable();
+    for (fi, obj) in files.iter().enumerate() {
+        let lose = |masks: &mut [Option<Vec<bool>>], shndx: usize| {
+            masks[fi].get_or_insert_with(|| vec![false; obj.sections.len()])[shndx] = true;
+        };
+        // Only a link with a keyed section looks at the groups at all.
+        for g in obj.comdat_groups.iter().filter(|_| !keys.is_empty()) {
+            let key = (g.confirm, g.sig_len);
+            let [member] = g.members else { continue };
+            let m = member.index();
+            if !g.comdat
+                || m >= obj.sections.len()
+                || !keys.contains(&key)
+                || masks[fi].as_ref().is_some_and(|mask| mask[m])
+            {
+                continue;
+            }
+            if *owners.entry(key).or_insert(false) {
+                lose(&mut masks, m);
+            }
+        }
+        let Some(found) = found.next_if(|found| found.file.index() == fi) else {
+            continue;
+        };
         for hit in found.sections {
             let shndx = hit.section.index();
             if masks[fi].as_ref().is_some_and(|m| m[shndx]) {
                 continue;
             }
-            if !seen.insert(hit.name) {
-                masks[fi].get_or_insert_with(|| vec![false; files[fi].sections.len()])[shndx] =
-                    true;
+            if !seen.insert(hit.name)
+                || hit
+                    .key
+                    .is_some_and(|key| !*owners.entry(key).or_insert(true))
+            {
+                lose(&mut masks, shndx);
             }
         }
     }

@@ -800,3 +800,64 @@ fn absolute_script_expressions_take_no_relative_relocation_in_pie() {
         .count();
     assert_eq!(relative, 1, "{relocations}");
 }
+
+#[test]
+fn keep_after_an_earlier_matching_pattern_still_roots_the_section() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    let object = t.obj(
+        "keep.s",
+        ".text\n.globl _start\n_start: ret\n\
+         .section .text.unref,\"ax\",@progbits\n.globl unref\nunref: ret\n\
+         .section .text.kg,\"axG\",@progbits,grpk,comdat\n.globl kgfn\nkgfn: ret\n\
+         .section .data.kg,\"awG\",@progbits,grpk,comdat\n.globl kgdata\nkgdata: .long 7\n",
+        &[],
+    );
+    let head = "SECTIONS { . = 0x400000 + SIZEOF_HEADERS;";
+    let tail = ".data : { *(.data*) } }";
+    // GNU ld and ld.lld keep whatever any KEEP names, even a section an
+    // earlier pattern (or an earlier output section) already claims.
+    for (body, kept) in [
+        (
+            ".text : { *(.text .text.*) KEEP(*(.text.unref)) }",
+            &["unref"][..],
+        ),
+        (
+            ".text : { *(.text .text.*) KEEP(*(.text.kg)) }",
+            &["kgfn", "kgdata"],
+        ),
+        (
+            ".text : { *(.text .text.*) } .kept : { KEEP(*(.text.unref)) }",
+            &["unref"],
+        ),
+    ] {
+        let result = link(
+            &t,
+            &object,
+            &format!("{head} {body} {tail}"),
+            &["--gc-sections"],
+        );
+        assert_linked(&result);
+        let symbols = readelf_stdout(&["-sW"], &t.path("image"));
+        for name in kept {
+            assert!(
+                symbols
+                    .lines()
+                    .any(|line| line.ends_with(&format!(" {name}"))),
+                "{body}: {name} dropped\n{symbols}"
+            );
+        }
+    }
+    // Without a KEEP the sections are still collected.
+    let result = link(
+        &t,
+        &object,
+        &format!("{head} .text : {{ *(.text .text.*) }} {tail}"),
+        &["--gc-sections"],
+    );
+    assert_linked(&result);
+    let symbols = readelf_stdout(&["-sW"], &t.path("image"));
+    assert!(!symbols.contains(" unref"), "{symbols}");
+}

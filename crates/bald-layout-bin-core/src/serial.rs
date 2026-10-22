@@ -133,9 +133,8 @@ pub(super) fn bin<'link, const COMMON: bool>(
                 continue;
             }
             // Query once; /DISCARD/ also outranks merged notes.
-            let script_place = script.and_then(|sc| {
-                bald_layout_bin_names::script_place::<COMMON>(sc, obj, in_name, shdr.sh_flags)
-            });
+            let script_place =
+                bald_layout_bin_classify::script_placement::<COMMON>(script, obj, shndx, in_name);
             if script_place == Some(bald_script_sections::Place::Discard) {
                 continue;
             }

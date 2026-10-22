@@ -159,3 +159,52 @@ fn scripted_partial_links_keep_comdat_members_apart_as_gnu_ld_does() {
         }
     }
 }
+
+#[test]
+fn linkonce_sections_dedupe_against_single_member_comdat_groups() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: x86-64 ELF assembler unavailable");
+        return;
+    }
+    let mut t = TestDir::new();
+    // Old glibc i386 crti.o's thunk in `.gnu.linkonce.t.*`, against GCC's
+    // COMDAT copy of it.
+    let thunk = "__x86.get_pc_thunk.bx";
+    let group = t.obj(
+        "group.s",
+        &format!(
+            ".section .text.{thunk},\"axG\",@progbits,{thunk},comdat\n\
+             .globl {thunk}\n.hidden {thunk}\n{thunk}: mov $1,%eax\n ret\n\
+             .text\n.globl _start\n_start: call {thunk}\n call thunk2\n\
+             mov %eax,%edi\n mov $60,%eax\n syscall\n"
+        ),
+        &[],
+    );
+    let linkonce = t.obj(
+        "linkonce.s",
+        &format!(
+            ".section .gnu.linkonce.t.{thunk},\"ax\",@progbits\n\
+             .globl {thunk}\n.hidden {thunk}\n{thunk}: mov $2,%eax\n ret\n\
+             .text\n.globl thunk2\nthunk2: call {thunk}\n ret\n"
+        ),
+        &[],
+    );
+    let lld = t.path("ld.lld");
+    make_file_link(bald_executable(), &lld).unwrap();
+    for linker in [bald_executable(), lld] {
+        // The first copy wins, either way round, as in GNU ld and ld.lld.
+        for (inputs, code) in [([&group, &linkonce], 1), ([&linkonce, &group], 2)] {
+            let exe = t.path("thunk");
+            output_ok(
+                Command::new(&linker)
+                    .env("BALD_CACHE", "off")
+                    .args(inputs)
+                    .arg("-o")
+                    .arg(&exe),
+                "linkonce against a group",
+            );
+            let status = Command::new(&exe).status().unwrap();
+            assert_eq!(status.code(), Some(code), "{linker:?}");
+        }
+    }
+}

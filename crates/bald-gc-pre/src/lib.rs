@@ -58,14 +58,25 @@ fn group_companions(obj: &ObjectFile<'_>, collectable: &mut [u64]) {
 }
 
 /// Sections a script's `KEEP(...)` names: roots, whatever references them.
+/// ld keeps a section any KEEP matches, even one an earlier pattern claims.
 /// A script that keeps nothing pays one branch for the whole link.
 pub fn script_keep_roots(
     files: &[FileRef],
     sc: &bald_script_sections::Sections,
 ) -> Vec<InputSectionId> {
+    use bald_script_sections::{Command, Place};
     if !sc.has_keep() {
         return Vec::new();
     }
+    let keeps: Vec<_> = (sc.commands.iter().enumerate())
+        .filter(|(ci, c)| matches!(c, Command::Output(_)) && !sc.dropped(*ci))
+        .flat_map(|(_, c)| c.input_specs().filter(|spec| spec.keep))
+        .collect();
+    let keeps_section = |obj: &FileRef, shdr: &bald_elf_abi::Shdr| {
+        let (file, name) = (obj.origin.source(obj.name), obj.section_name(shdr));
+        matches!(sc.place(file, name, shdr.sh_flags), Some(Place::Into { keep, .. })
+            if keep || keeps.iter().any(|spec| spec.matches(file, name, shdr.sh_flags)))
+    };
     files
         .par_iter()
         .enumerate()
@@ -74,18 +85,8 @@ pub fn script_keep_roots(
                 .iter()
                 .enumerate()
                 .filter_map(move |(si, shdr)| {
-                    if shdr.sh_flags & SHF_ALLOC == 0 {
-                        return None;
-                    }
-                    matches!(
-                        sc.place(
-                            obj.origin.source(obj.name),
-                            obj.section_name(shdr),
-                            shdr.sh_flags
-                        ),
-                        Some(bald_script_sections::Place::Into { keep: true, .. })
-                    )
-                    .then_some(InputSectionId::from_usize_unchecked(fi, si))
+                    (shdr.sh_flags & SHF_ALLOC != 0 && keeps_section(obj, shdr))
+                        .then_some(InputSectionId::from_usize_unchecked(fi, si))
                 })
         })
         .collect()

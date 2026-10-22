@@ -268,3 +268,121 @@ fn icf_on_arm_drops_the_unwind_entries_of_folded_functions() {
         assert_eq!(size(icf), unfolded - 16, "{icf}");
     }
 }
+
+/// Link `objects` with the bald flavor, plus `args`; the exit code of the
+/// image, which counts `meta`'s non-null records, or the failure.
+fn meta_records(t: &TestDir, flavor: &str, args: &[&str], objects: &[&Path]) -> Option<i32> {
+    let output = t.path(&format!("meta-{flavor}"));
+    let result = Command::new(bald(t, flavor))
+        .env("BALD_CACHE", "off")
+        .args(args)
+        .arg("-o")
+        .arg(&output)
+        .args(objects)
+        .output()
+        .unwrap();
+    assert!(
+        result.status.success(),
+        "{flavor} {args:?}: {}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    run(&output).status.code()
+}
+
+/// `_start` exits with the number of non-null `meta` records.
+const COUNT_META: &str = ".text\n.globl _start\n_start: lea __start_meta(%rip),%rsi\n\
+    lea __stop_meta(%rip),%rdx\n xor %edi,%edi\n\
+    1: cmp %rdx,%rsi\n jae 2f\n cmpq $0,(%rsi)\n je 3f\n inc %edi\n\
+    3: add $8,%rsi\n jmp 1b\n2: mov $60,%eax\n syscall\n";
+
+#[test]
+fn discarding_a_section_drops_its_link_order_metadata() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: x86-64 ELF compiler required");
+        return;
+    }
+    let mut t = TestDir::new();
+    let mut source = format!("{COUNT_META} call keep1\n");
+    for (n, f) in ["keep1", "drop1"].into_iter().enumerate() {
+        source.push_str(&format!(
+            ".section .text.{f},\"ax\",@progbits\n.globl {f}\n{f}: ret\n\
+             .section meta,\"awo\",@progbits,.text.{f},unique,{n}\n.quad {f}\n"
+        ));
+    }
+    let object = t.obj("lo.s", &source, &[]);
+    std::fs::write(
+        t.path("dd.ld"),
+        "SECTIONS { /DISCARD/ : { *(.text.drop1) } } INSERT AFTER .text;",
+    )
+    .unwrap();
+    let script = t.path("dd.ld");
+    for flavor in ["ld", "ld.lld"] {
+        for gc in [&[][..], &["--gc-sections", "-z", "nostart-stop-gc"]] {
+            let mut args = vec!["-T", script.to_str().unwrap()];
+            args.extend_from_slice(gc);
+            // GNU ld and ld.lld drop drop1's record with drop1.
+            assert_eq!(
+                meta_records(&t, flavor, &args, &[&object]),
+                Some(1),
+                "{flavor} {gc:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn link_order_metadata_of_a_losing_comdat_copy_goes_with_it() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: x86-64 ELF compiler required");
+        return;
+    }
+    let mut t = TestDir::new();
+    let main = t.obj("main.s", &format!("{COUNT_META} call f1\n call f2\n"), &[]);
+    // GCC <= 10's patchable entries: `"ao"` without G, linked to a COMDAT
+    // function, once by symbol and once by a local label.
+    let mut copies = Vec::new();
+    for (n, label) in [(1, "inl"), (2, ".Lp")] {
+        let mut pair = Vec::new();
+        for f in ["f1", "f2"] {
+            pair.push(t.obj(
+                &format!("{f}-{n}.s"),
+                &format!(
+                    ".section .text.inl,\"axG\",@progbits,inl,comdat\n.weak inl\n\
+                     inl:\n.Lp: mov $1,%eax\n ret\n\
+                     .section meta,\"ao\",@progbits,.text.inl\n.quad {label}\n\
+                     .section .text.{f},\"ax\",@progbits\n.globl {f}\n{f}: ret\n\
+                     .section meta,\"ao\",@progbits,.text.{f},unique,1\n.quad {f}\n"
+                ),
+                &[],
+            ));
+        }
+        copies.push(pair);
+    }
+    for pair in &copies {
+        let objects = [main.as_path(), pair[0].as_path(), pair[1].as_path()];
+        // inl's record once, f1's and f2's: as GNU ld keeps them.
+        assert_eq!(meta_records(&t, "ld", &["-z", "notext"], &objects), Some(3));
+        let partial = t.path("partial.o");
+        let result = Command::new(bald(&t, "ld"))
+            .env("BALD_CACHE", "off")
+            .args(["-r", "-o"])
+            .arg(&partial)
+            .args(&objects[1..])
+            .output()
+            .unwrap();
+        assert!(
+            result.status.success(),
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        assert_eq!(
+            meta_records(
+                &t,
+                "ld",
+                &["-z", "notext"],
+                &[main.as_path(), partial.as_path()]
+            ),
+            Some(3)
+        );
+    }
+}
