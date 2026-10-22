@@ -4,6 +4,7 @@
 
 pub mod shadows;
 
+use bald_resolve_lazy_providers::MemberIndex;
 use rayon::prelude::*;
 use rustc_hash::FxHashMap;
 
@@ -16,9 +17,7 @@ use bald_resolve_extract_queue::{COMMON_DEF, NO_DEF, QueueEntry, REAL_DEF, WEAK_
 use bald_resolve_extract_types::{ExtractionInput, ExtractionView};
 
 use bald_resolve_extract_demand::DemandScan;
-use bald_resolve_lazy_table::{
-    EntryRef, LazyMatch, LazyTable, MemberIndex, raise_definition_state,
-};
+use bald_resolve_lazy_table::{EntryRef, LazyMatch, LazyTable, raise_definition_state};
 use bald_resolve_types::{name_confirm, name_hash};
 
 #[derive(Clone, Copy)]

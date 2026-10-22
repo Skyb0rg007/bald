@@ -8,7 +8,7 @@ use bald_elf_types::{
     R_AARCH64_ABS16, R_AARCH64_ABS32, R_AARCH64_ABS64, R_AARCH64_ADD_ABS_LO12_NC,
     R_AARCH64_ADR_GOT_PAGE, R_AARCH64_ADR_PREL_LO21, R_AARCH64_ADR_PREL_PG_HI21,
     R_AARCH64_ADR_PREL_PG_HI21_NC, R_AARCH64_CALL26, R_AARCH64_CONDBR19, R_AARCH64_GOT_LD_PREL19,
-    R_AARCH64_JUMP26, R_AARCH64_LD_PREL_LO19, R_AARCH64_LD64_GOT_LO12_NC,
+    R_AARCH64_GOTPCREL32, R_AARCH64_JUMP26, R_AARCH64_LD_PREL_LO19, R_AARCH64_LD64_GOT_LO12_NC,
     R_AARCH64_LD64_GOTPAGE_LO15, R_AARCH64_LDST8_ABS_LO12_NC, R_AARCH64_LDST16_ABS_LO12_NC,
     R_AARCH64_LDST32_ABS_LO12_NC, R_AARCH64_LDST64_ABS_LO12_NC, R_AARCH64_LDST128_ABS_LO12_NC,
     R_AARCH64_MOVW_PREL_G0, R_AARCH64_MOVW_PREL_G3, R_AARCH64_MOVW_SABS_G0, R_AARCH64_MOVW_SABS_G2,
@@ -371,7 +371,7 @@ impl RelocScan for Aarch64<'_> {
             // relaxed site in an earlier layout, keeps every slot.
             // A literal load of the slot (`-mcmodel=tiny -fpic`): never
             // relaxed, as in GNU ld and lld.
-            R_AARCH64_GOT_LD_PREL19 => out.got_address(s),
+            R_AARCH64_GOT_LD_PREL19 | R_AARCH64_GOTPCREL32 => out.got_address(s),
             R_AARCH64_ADR_GOT_PAGE | R_AARCH64_LD64_GOT_LO12_NC | R_AARCH64_LD64_GOTPAGE_LO15 => {
                 let target = s.got_target();
                 if !self.relax

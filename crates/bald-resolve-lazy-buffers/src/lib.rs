@@ -49,6 +49,9 @@ impl<T: Copy + Send + Sync> Slots<T> {
             .as_ref()
             .expect("initialized archive-name slot")
     }
+    pub fn set_metadata(&mut self, index: usize, metadata: T) {
+        self.metadata[index] = Some(metadata);
+    }
     pub fn push(&mut self, metadata: T) -> usize {
         let index = self.states.len();
         self.states.push(StatePair::default());

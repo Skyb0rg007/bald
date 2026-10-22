@@ -50,6 +50,7 @@ fn scan_globals<'g, T: Send>(
 
 #[derive(Clone, Copy)]
 pub struct ScanPrepareOptions<'a> {
+    pub diagnostics: Option<&'a bald_args_diagnostics::Diagnostics>,
     pub shared: bool,
     pub export_dynamic: bool,
     pub version_script: Option<&'a bald_version_script::VersionScript>,
@@ -210,6 +211,7 @@ pub fn scan_prepare(
     opts: ScanPrepareOptions<'_>,
 ) -> Result<ScanPrepare> {
     let ScanPrepareOptions {
+        diagnostics,
         shared,
         export_dynamic,
         version_script,
@@ -432,32 +434,8 @@ pub fn scan_prepare(
 
     explicit_ver.retain(|_, (version, _)| !version.is_empty());
 
-    // --no-undefined-version: every EXACT name a version script mentions
-    // must correspond to a defined symbol (globs are exempt — they may
-    // match nothing). rustc passes this on every dylib it links.
-    // Like GNU ld, a name counts as defined for its node when the plain name
-    // takes that node's version, or when `name@VER`/`name@@VER` is defined.
-    if no_undefined_version && let Some(vs) = version_script {
-        let defined = |name: &[u8]| {
-            resolution.lookup(name).is_some_and(|g| {
-                !matches!(
-                    g.def,
-                    Definition::WeakUndef | Definition::DeferredUndef | Definition::Dynamic { .. }
-                )
-            })
-        };
-        for (name, version, assigned) in vs.exact_globals() {
-            let versioned = |separator: &[u8]| {
-                version
-                    .is_some_and(|version| defined(&[name, separator, version.as_bytes()].concat()))
-            };
-            if !(assigned && defined(name)) && !versioned(b"@") && !versioned(b"@@") {
-                return Err(bald_error::invalid_invocation(format!(
-                    "version script assigns version to undefined symbol `{}` (--no-undefined-version)",
-                    String::from_utf8_lossy(name)
-                )));
-            }
-        }
+    if let Some(script) = version_script {
+        bald_layout_version_checks::check(script, resolution, no_undefined_version, diagnostics)?;
     }
 
     let library_exports = exports.len();

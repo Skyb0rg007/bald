@@ -36,6 +36,7 @@
 
 use anyhow::Result;
 use bald_resolve_extract_waiting::scan::Waiting;
+use bald_resolve_lazy_providers::MemberIndex;
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::cell::Cell;
@@ -45,7 +46,7 @@ use bald_resolve_extract_chosen::{Chosen, MemberSymbols, later_provider, provide
 use bald_resolve_extract_members::symbols::{append_references, raise_definitions};
 use bald_resolve_extract_queue::{COMMON_DEF, Cause, NO_DEF, QueueEntry};
 use bald_resolve_extract_types::WhyReferrer;
-use bald_resolve_lazy_table::{LazyTable, MemberIndex};
+use bald_resolve_lazy_table::LazyTable;
 use bald_resolve_scan_order::Visit;
 
 mod lld_order;

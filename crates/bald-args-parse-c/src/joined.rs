@@ -258,6 +258,7 @@ fn apply_script(state: &mut State<'_, '_>, path: &str, default: bool) -> Result<
     apply_linker_script(
         path,
         LinkerScriptState {
+            lld: state.common.lld,
             sections: &mut state.script.script_sections,
             insert_text: &mut state.script.insert_text,
             entry: &mut state.script.script_entry,

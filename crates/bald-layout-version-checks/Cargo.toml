@@ -1,0 +1,21 @@
+[package]
+name = "bald-layout-version-checks"
+version = "1.0.0"
+include.workspace = true
+license.workspace = true
+license-file.workspace = true
+description.workspace = true
+edition.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+bald-version-script = { path = "../bald-version-script" }
+bald-symbol-pattern = { path = "../bald-symbol-pattern" }
+bald-resolve-types = { path = "../bald-resolve-types" }
+bald-itanium-demangle = { path = "../bald-itanium-demangle" }
+bald-error = { path = "../bald-error" }
+bald-args-diagnostics = { path = "../bald-args-diagnostics" }
+rustc-hash.workspace = true
+
+[lints]
+workspace = true

@@ -2,7 +2,8 @@
 //! states it is settled by.
 
 use bald_resolve_extract_types::WhyReferrer;
-use bald_resolve_lazy_table::{EntryRef, LazyTable, MemberIndex};
+use bald_resolve_lazy_providers::MemberIndex;
+use bald_resolve_lazy_table::{EntryRef, LazyTable};
 
 /// Definition states, in the order a definition overrides another.
 pub const NO_DEF: u8 = 0;

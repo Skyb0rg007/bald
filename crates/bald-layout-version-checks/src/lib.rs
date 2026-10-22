@@ -1,0 +1,144 @@
+//! Defined-name checks and duplicate-assignment warnings for version scripts.
+use bald_resolve_types::{Definition, Resolution};
+use bald_symbol_pattern::Pattern;
+use bald_version_script::{ExportVersion, VersionScript};
+use rustc_hash::{FxHashMap, FxHashSet};
+
+fn defined(definition: Definition) -> bool {
+    !matches!(
+        definition,
+        Definition::WeakUndef | Definition::DeferredUndef | Definition::Dynamic { .. }
+    )
+}
+fn missing(name: &[u8]) -> anyhow::Error {
+    bald_error::invalid_invocation(format!(
+        "version script assigns version to undefined symbol `{}` (--no-undefined-version)",
+        String::from_utf8_lossy(name)
+    ))
+}
+
+pub fn check(
+    script: &VersionScript,
+    resolution: &Resolution<'_>,
+    strict: bool,
+    diagnostics: Option<&bald_args_diagnostics::Diagnostics>,
+) -> anyhow::Result<()> {
+    let has = |name: &[u8]| resolution.lookup(name).is_some_and(|g| defined(g.def));
+    if !strict && !script.lld {
+        return Ok(());
+    }
+    // Duplicate exact assignments retain the first node in LLD, even with
+    // --no-undefined-version. GNU requires a definition of each version.
+    for (name, version, assigned) in script.exact_globals() {
+        if script.lld && !assigned && has(name) {
+            if let Some(diagnostics) = diagnostics {
+                diagnostics.warn(format_args!(
+                    "attempt to reassign symbol '{}' of version '{}' to version '{}'",
+                    String::from_utf8_lossy(name),
+                    script.first_exact_version(name).unwrap_or("<global>"),
+                    version.unwrap_or("<global>")
+                ));
+            }
+            continue;
+        }
+        let versioned = |separator: &[u8]| {
+            version.is_some_and(|version| has(&[name, separator, version.as_bytes()].concat()))
+        };
+        if strict && !(assigned && has(name)) && !versioned(b"@") && !versioned(b"@@") {
+            return Err(missing(name));
+        }
+    }
+    // Exact C++ checks index definitions once, rather than rescanning all
+    // globals for every pattern. Raw-only scripts allocate no such index.
+    let cpp = script.nodes.iter().any(|node| {
+        node.patterns(true, false)
+            .iter()
+            .chain(node.patterns(true, true))
+            .any(|p| matches!(p, Pattern::Exact(_)))
+    });
+    let mut all_cpp = FxHashSet::default();
+    let mut assigned_cpp: Vec<FxHashSet<String>> = (0..if cpp { script.nodes.len() } else { 0 })
+        .map(|_| FxHashSet::default())
+        .collect();
+    if cpp {
+        let versions: FxHashMap<_, _> = script
+            .nodes
+            .iter()
+            .enumerate()
+            .filter_map(|(i, n)| n.name.as_deref().map(|name| (name.as_bytes(), i)))
+            .collect();
+        for (index, global) in resolution
+            .globals
+            .iter()
+            .enumerate()
+            .filter(|(_, g)| defined(g.def))
+        {
+            let at = global.name.iter().position(|&b| b == b'@');
+            let base = at.map_or(global.name, |at| &global.name[..at]);
+            let name = if script.lld {
+                bald_itanium_demangle::demangle_llvm(base)
+            } else {
+                bald_itanium_demangle::demangle(base)
+            }
+            .unwrap_or_else(|| String::from_utf8_lossy(base).into_owned());
+            let node = if let Some(at) = at {
+                let version = &global.name[at..];
+                let start = version
+                    .iter()
+                    .position(|&b| b != b'@')
+                    .unwrap_or(version.len());
+                versions.get(&version[start..]).copied()
+            } else {
+                match script.classify_global(&resolution.globals, index, global.name, true) {
+                    Some(ExportVersion::Node(node)) => Some(node),
+                    Some(ExportVersion::Base) if script.nodes[0].name.is_none() => Some(0),
+                    _ => None,
+                }
+            };
+            if let Some(node) = node {
+                assigned_cpp[node].insert(name.clone());
+            }
+            all_cpp.insert(name);
+        }
+    }
+    let mut first_cpp = FxHashMap::default();
+    for (index, node) in script.nodes.iter().enumerate() {
+        for pattern in node.patterns(true, false) {
+            let Pattern::Exact(name) = pattern else {
+                continue;
+            };
+            let first = *first_cpp.entry(name.as_str()).or_insert(index);
+            if script.lld && first != index && all_cpp.contains(name) {
+                if let Some(diagnostics) = diagnostics {
+                    diagnostics.warn(format_args!(
+                        "attempt to reassign symbol '{}' of version '{}' to version '{}'",
+                        name,
+                        script.nodes[first].name.as_deref().unwrap_or("<global>"),
+                        node.name.as_deref().unwrap_or("<global>")
+                    ));
+                }
+                continue;
+            }
+            if strict && !assigned_cpp[index].contains(name) {
+                return Err(missing(name.as_bytes()));
+            }
+        }
+        if script.lld && strict {
+            for pattern in node.patterns(false, true) {
+                if let Pattern::Exact(name) = pattern
+                    && !has(name.as_bytes())
+                {
+                    return Err(missing(name.as_bytes()));
+                }
+            }
+            for pattern in node.patterns(true, true) {
+                if let Pattern::Exact(name) = pattern
+                    && !all_cpp.contains(name)
+                {
+                    return Err(missing(name.as_bytes()));
+                }
+            }
+        }
+    }
+    Ok(())
+}
