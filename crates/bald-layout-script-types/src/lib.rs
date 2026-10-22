@@ -104,6 +104,8 @@ pub enum ScriptItem {
         section: InputSectionId,
         align: u64,
         advance: u64,
+        /// This input reserves zero-initialized NOBITS storage.
+        zero: bool,
     },
     /// `. = ALIGN(n)`.
     Align(u64),
@@ -811,6 +813,11 @@ pub fn update_output_size(
         return;
     }
     output.flags = bald_elf_types::SHF_WRITE
+        | if !script.lld && output.name.as_ref() == b".tbss" {
+            SHF_TLS
+        } else {
+            0
+        }
         | if size == 0 || description.nonalloc {
             0
         } else {

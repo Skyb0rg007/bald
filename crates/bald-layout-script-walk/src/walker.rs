@@ -769,7 +769,6 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                     region.name
                 )));
             }
-            // The region's counter goes to the section's end (OVERLAY members: the furthest).
             if !is_tbss(&self.outsecs[section]) {
                 let floor = overlay_group.map_or(0, |_| self.regions[index].cursor);
                 self.regions[index].cursor = address.saturating_add(size).max(floor);
@@ -959,7 +958,6 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                     (Some((start, _)), Some((end, pad_end, dot))) if start <= end => {
                         let inside = (self.outsecs.iter())
                             .filter(|o| o.flags & SHF_ALLOC != 0 && (start..end).contains(&o.addr));
-                        // ld has no region, nor adjusts ALIGN, if no section precedes RELRO_END.
                         let live = inside.clone().any(|o| o.size > 0 && o.addr < dot);
                         live.then(|| RelroBounds {
                             start,

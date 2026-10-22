@@ -762,7 +762,7 @@ fn write_inner(
         reused,
         streaming_write,
         upfront: &upfront,
-        upfront_code: (&upfront_code, layout.target.arch),
+        upfront_code: (&upfront_code, layout.target.arch, layout.target.lld),
     })?;
     let out: &mut [u8] = &mut map[..total_size as usize];
 

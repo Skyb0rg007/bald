@@ -32,6 +32,7 @@ pub struct LinkRequest<'view, 'arg> {
     pub shared: bool,
     pub soname: Option<&'view str>,
     pub relocatable: bool,
+    pub force_common: bool,
     pub rpaths: &'view [String],
     pub init: Option<&'view str>,
     pub map_file: Option<&'view Path>,
@@ -140,6 +141,7 @@ fn link_inner(
         shared,
         soname,
         relocatable,
+        force_common,
         rpaths,
         init,
         map_file,
@@ -454,7 +456,7 @@ fn link_inner(
     }
 
     bald_macho_coalesce::merge_objc_image_info(&mut objects).map_err(anyhow::Error::msg)?;
-    // A partial link does not bind against dylibs and has a separate writer.
+    // Partial links use their own writer.
     if relocatable {
         if explicit_dylibs > 0 {
             diagnostics.warn(format_args!(
@@ -474,6 +476,7 @@ fn link_inner(
             macho_args.demangle,
             discard_locals,
             macho_args.keep_private_externs,
+            force_common,
             reuse.as_deref(),
         )?;
         write_file(output, &image, output_transaction, OutputMode::Regular)?;

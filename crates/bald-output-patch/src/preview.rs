@@ -12,6 +12,7 @@ pub struct Preview<'a> {
     operations: Vec<ValidatedPatchOperation<'a>>,
     index: Option<bald_range_index::Index>,
     arch: Arch,
+    lld: bool,
     executable: Vec<(usize, usize)>,
 }
 impl<'a> Preview<'a> {
@@ -41,6 +42,7 @@ impl<'a> Preview<'a> {
             image,
             operations,
             arch,
+            lld: plan.lld,
             executable,
         })
     }
@@ -106,7 +108,7 @@ impl<'a> Preview<'a> {
             .iter()
             .any(|&(a, b)| a <= whole.start && whole.end <= b)
         {
-            padding(self.arch, destination, part.start, whole)?;
+            padding(self.arch, self.lld, destination, part.start, whole)?;
         } else {
             destination.fill(0);
         }
@@ -126,10 +128,14 @@ fn overlay(range: &Range<usize>, bytes: &mut [u8], output: Range<usize>, input: 
 
 /// Reproduce the original fill's instruction boundaries, including x86's
 /// ten-byte groups and fixed-width targets' partial leading/trailing words.
-fn padding(arch: Arch, bytes: &mut [u8], at: usize, whole: Range<usize>) -> Option<()> {
+fn padding(arch: Arch, lld: bool, bytes: &mut [u8], at: usize, whole: Range<usize>) -> Option<()> {
     let end = at.checked_add(bytes.len())?;
     if at < whole.start || end > whole.end {
         return None;
+    }
+    if lld && matches!(arch, Arch::X86_64 | Arch::X86) {
+        bytes.fill(0xcc);
+        return Some(());
     }
     if matches!(arch, Arch::X86_64 | Arch::X86) {
         let mut cursor = at;

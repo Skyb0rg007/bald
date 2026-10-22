@@ -1,5 +1,7 @@
 //! External-symbol merging and output symbol-table construction for Mach-O -r.
 
+pub mod commons;
+
 use anyhow::{Context, Result, bail};
 use rustc_hash::FxHashMap;
 
@@ -41,6 +43,7 @@ impl MergedGlobals<'_> {
     }
 }
 
+#[inline]
 pub fn merge<'a>(objects: &'a [MachoObject], demangle: bool) -> Result<MergedGlobals<'a>> {
     let mut globals: Vec<Global> = Vec::new();
     let mut global_of: FxHashMap<&[u8], GlobalId> = FxHashMap::default();

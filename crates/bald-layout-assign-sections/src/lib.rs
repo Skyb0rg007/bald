@@ -473,6 +473,7 @@ pub fn prepare<'link>(
     // links non-PIE executables at 0x10000, i386 at 0x08048000 and LoongArch
     // at 0x120000000, not the 0x400000 x86-64 and aarch64 use.
     let default_base = match opts.arch {
+        Arch::X86 if opts.lld => BASE_ADDR,
         Arch::Riscv64 | Arch::Riscv64Be | Arch::Riscv32 | Arch::Riscv32Be => 0x1_0000,
         Arch::X86
         | Arch::Arm
@@ -488,8 +489,7 @@ pub fn prepare<'link>(
         | Arch::Ppc32 => opts.arch.default_image_base(),
         _ => BASE_ADDR,
     };
-    // A PIE or shared library is linked at 0 unless -Ttext-segment says
-    // otherwise, which ld honours for those too: the loader still moves it.
+    // PIC starts at 0 unless -Ttext-segment overrides it.
     let base: u64 = opts
         .image_base
         .unwrap_or(if pic { 0 } else { default_base });
@@ -890,6 +890,7 @@ pub fn prepare<'link>(
         })
         .unwrap_or((0, 0));
     let (tls, tp_addr) = tls_layout(&outsecs, arch, page);
+    let tls = tls.filter(|_| has_tls);
     // Dropping empty sections shifts the note runs' positions.
     let note_runs: Vec<_> = (note_groups.iter())
         .map(|&(first, last)| (order[first], order[last]))

@@ -834,7 +834,14 @@ pub fn write<'link>(
     let (script, compress, note_offsets) = (output.script, output.compress, output.note_offsets);
     let (mut file, mut output) = create_output(&output, layout.tables.total)?;
     clear_alignment_gaps(&mut output, bin, &plan, &layout, arch)?;
-    bald_output_rel_copy::copy(files, bin, &layout.sections, recorder, arch, &mut output)?;
+    bald_output_rel_copy::copy(
+        files,
+        bin,
+        &layout.sections,
+        recorder,
+        (arch, options.lld),
+        &mut output,
+    )?;
     plan.write_tombstones(arch, &bin.outsecs.secs, &layout.sections, &mut output)?;
     if !options.lld {
         merge_sframe(bin, &mut plan, &layout, arch, &mut output)?;

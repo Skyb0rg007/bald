@@ -35,8 +35,7 @@ pub struct CopyInputs<'a, 'link> {
     pub layout: ContentLayout<'a, 'link>,
 }
 
-/// Immutable final-layout state consumed by content workers, assembled once at
-/// the output boundary so worker code is independent of the final phase bag.
+/// Immutable final-layout state shared by content workers.
 #[derive(Clone, Copy)]
 pub struct ContentLayout<'a, 'link> {
     relocation: RelocationLayout<'a, 'link>,
@@ -54,8 +53,7 @@ pub struct ContentLayout<'a, 'link> {
 }
 
 impl<'a, 'link> ContentLayout<'a, 'link> {
-    /// `apply_dynamic_relocs` false: the writers leave zero where a RELA
-    /// dynamic relocation's loader fills in the value.
+    /// Unapplied RELA fields remain zero for the loader.
     pub fn from_layout(
         layout: &'a Layout<'link>,
         files: &'a [FileRef<'link>],
@@ -131,6 +129,7 @@ impl<'a, 'link> ContentLayout<'a, 'link> {
     fn code_fill(self) -> bald_output_code_fill::CodeFillLayout<'a, 'link> {
         bald_output_code_fill::CodeFillLayout {
             arch: self.relocation.arch,
+            lld: self.relocation.lld,
             outsecs: self.relocation.outsecs,
             placements: self.relocation.placements,
             merge: self.relocation.merge,
@@ -147,7 +146,6 @@ impl<'a, 'link> ContentLayout<'a, 'link> {
     }
 }
 
-/// The chunks one writer owns outright, which it may digest early.
 fn early_chunks(copy: &CopyRequest<'_, '_>) -> Option<digest::EarlyChunks> {
     let digest = copy.early_digest?;
     let layout = copy.inputs.layout;

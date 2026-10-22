@@ -218,6 +218,8 @@ fn orphan_plans(
                     section,
                     align,
                     advance: size,
+                    zero: obj.sections[section.section().index()].sh_type
+                        == bald_elf_types::SHT_NOBITS,
                 }
             })
             .collect();

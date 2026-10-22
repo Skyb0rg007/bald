@@ -41,6 +41,7 @@ fn prepare_renamed(cache: CacheRead<'_>, verdict: &mut FastVerdict) {
             let Some(loaded) = cache.loaded() else { return };
             *verdict = FastVerdict::Patch(FastPatchPlan {
                 output: PatchPlan {
+                    lld: false,
                     repairs,
                     originals: Vec::new(),
                     code_rewrites: Vec::new(),

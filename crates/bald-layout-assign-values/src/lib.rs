@@ -359,7 +359,7 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
             .unwrap_or((0, 0))
     }
 
-    /// The start of the TLS segment, a thread-local's `.symtab` value base.
+    /// TLS segment base for symbol values.
     pub fn tls_vaddr(&self) -> u64 {
         self.prep.tls_vaddr
     }
@@ -769,11 +769,12 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                         self.files[file.index()].name
                     );
                 }
+                let script_hidden = !self.lld
+                    && global.visibility() == 2
+                    && self.symbols.script_syms.contains_key(global.name);
                 let value = self.linker_value(global.name);
                 reserved_check(global.name, value)?;
-                // Script-defined IFUNCs name resolvers too. References use
-                // their canonical stubs; final assembly keeps the evaluator's
-                // raw value for the corresponding IRELATIVE record.
+                // IFUNC references use stubs; IRELATIVE keeps the raw resolver.
                 let stub = iplt
                     .slots
                     .get(&GotTarget::global(GlobalId::from_usize_unchecked(
@@ -819,12 +820,13 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                     symbol: Sym {
                         st_name: index,
                         st_info: (original.map_or(
-                            if !self.lld
-                                && (global.name == b"__ehdr_start"
-                                    || global.name.starts_with(b"__preinit_array_")
-                                    || global.name.starts_with(b"__init_array_")
-                                    || global.name.starts_with(b"__fini_array_"))
-                                && !self.symbols.script_syms.contains_key(global.name)
+                            if script_hidden
+                                || !self.lld
+                                    && (global.name == b"__ehdr_start"
+                                        || global.name.starts_with(b"__preinit_array_")
+                                        || global.name.starts_with(b"__init_array_")
+                                        || global.name.starts_with(b"__fini_array_"))
+                                    && !self.symbols.script_syms.contains_key(global.name)
                             {
                                 STB_LOCAL
                             } else {
@@ -845,7 +847,7 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                             } else {
                                 self.alias_type(global.name)
                             },
-                        st_other: if original.is_some_and(|o| o.hidden) {
+                        st_other: if original.is_some_and(|o| o.hidden) || script_hidden {
                             0
                         } else {
                             global.visibility()

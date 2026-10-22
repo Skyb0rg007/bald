@@ -73,6 +73,7 @@ pub fn replay_script_section(
                 section,
                 align,
                 advance,
+                zero,
             } => {
                 // Against the address, as ld aligns an input section: the
                 // two differ only where a script put the section at an
@@ -92,6 +93,14 @@ pub fn replay_script_section(
                         ))
                     })?;
                 placement.offset = rel;
+                if zero && advance != 0 {
+                    out.fills.push(bald_layout_script_types::ScriptWrite {
+                        out_sec: plan.out_sec,
+                        offset: rel,
+                        len: advance,
+                        pattern: vec![0],
+                    });
+                }
                 rel = add(rel, advance)?;
             }
             // Against the ABSOLUTE address: the script asked for a boundary

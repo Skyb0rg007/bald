@@ -130,6 +130,9 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
         has_lto,
         rpath,
     } = inputs;
+    if args.elf.linking.ld_lld {
+        validate_merge_strings(files)?;
+    }
     // lld: an ordering file is the whole order, so it turns call-graph
     // sorting off, and naming a call graph as well is an error.
     let symbol_order = &args.elf.layout.symbol_order;
@@ -157,7 +160,11 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
             .find_map(|(machine, flags)| {
                 (machine == bald_elf_types::EM_PPC64 && flags & 3 != 0).then_some(flags & 3)
             });
-        if abi == Some(2) { Arch::Ppc64Be } else { arch }
+        if abi == Some(2) || (abi.is_none() && args.elf.linking.ld_lld) {
+            Arch::Ppc64Be
+        } else {
+            arch
+        }
     } else {
         arch
     };
@@ -736,6 +743,36 @@ fn script_target(want: &str, big_endian: bool) -> &str {
         }
         _ => want,
     }
+}
+
+/// LLD validates merge-string terminators even if deduplication declines them.
+fn validate_merge_strings(files: &[FileRef<'_>]) -> Result<()> {
+    use bald_elf_types::{SHF_MERGE, SHF_STRINGS, SHT_NOBITS};
+    for file in files {
+        for (index, section) in file.sections.iter().enumerate() {
+            if section.sh_flags & (SHF_MERGE | SHF_STRINGS) != SHF_MERGE | SHF_STRINGS
+                || section.sh_size == 0
+                || section.sh_type == SHT_NOBITS
+            {
+                continue;
+            }
+            let data = file.section_bytes(index)?;
+            let width = usize::try_from(section.sh_entsize).unwrap_or(usize::MAX);
+            if width == 0
+                || data.len() % width != 0
+                || data
+                    .get(data.len().saturating_sub(width)..)
+                    .is_none_or(|tail| tail.len() != width || tail.iter().any(|&b| b != 0))
+            {
+                anyhow::bail!(
+                    "{}: merge string section {} is not null terminated",
+                    file.name,
+                    String::from_utf8_lossy(file.section_name(section))
+                );
+            }
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]
