@@ -67,7 +67,7 @@ fn target(sections: &[bald_elf_abi::Shdr], address: u64, tree: &Tree<'_>) -> Opt
 fn overlaps(tree: &Tree<'_>, offset: u64, end: u64) -> Option<bool> {
     Some(
         !tree
-            .range(key(offset.saturating_sub(3)), key(end - 1))?
+            .range(key(offset.saturating_sub(3)), key(end))?
             .is_empty(),
     )
 }
