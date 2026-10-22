@@ -421,6 +421,7 @@ pub fn loader_type_site(arch: Arch, rtype: u32) -> bool {
     size_site(arch, rtype)
         || arch == Arch::X86 && rtype == R_386_PC32
         || arch == Arch::S390x && rtype == bald_elf_s390x::R_390_PC64
+        || rtype == bald_elf_ppc64::R_PPC64_DTPREL64 && arch.is_ppc64()
 }
 
 /// The `Z` a SIZE relocation writes in place, or `None` where a symbolic

@@ -1,9 +1,9 @@
-//! Merge 32-bit PowerPC object attributes (`.gnu.attributes`, the "gnu"
+//! Merge PowerPC object attributes (`.gnu.attributes`, the "gnu"
 //! vendor's file-scope tags) into the one section an output carries.
 //!
-//! GCC stamps every ppc32 object with the floating-point, vector and
+//! GCC stamps PowerPC objects with the floating-point, vector and
 //! small-struct-return ABIs it was compiled for. The section is a nested,
-//! length-delimited format in the target's (big-endian) order, so inputs
+//! length-delimited format in the target's byte order, so inputs
 //! cannot be concatenated. The merge follows GNU ld: an input that says
 //! nothing about an ABI agrees with any other, and two inputs that name
 //! different ones cannot be linked — their calls would pass values in
@@ -82,27 +82,38 @@ fn merge(out: &mut BTreeMap<u64, Value>, input: BTreeMap<u64, Value>, name: &str
     Ok(())
 }
 
-/// The merged `.gnu.attributes` of `inputs`, big-endian.
+/// The merged `.gnu.attributes` of `inputs`, in the input byte order.
 pub fn merge_attributes(files: &[FileRef], inputs: &[InputSectionId]) -> Result<Vec<u8>> {
+    let big = inputs
+        .first()
+        .is_none_or(|section| files[section.file().index()].big_endian);
     let mut file = BTreeMap::new();
     let mut vendors = BTreeMap::new();
     for &section in inputs {
         let obj = files[section.file().index()];
-        let parsed = parse(obj.section_bytes(section.section().index())?, &mut vendors)
-            .with_context(|| format!("{}: invalid .gnu.attributes", obj.name))?;
+        let parsed = parse(
+            obj.section_bytes(section.section().index())?,
+            big,
+            &mut vendors,
+        )
+        .with_context(|| format!("{}: invalid .gnu.attributes", obj.name))?;
         merge(&mut file, parsed, obj.name)?;
     }
-    Ok(write(file, vendors))
+    Ok(write(file, big, vendors))
 }
 
 /// One input's file-scope "gnu" tags. Other vendors' subsections are kept
 /// whole, first seen wins.
-fn parse(data: &[u8], vendors: &mut object_attributes::Vendors) -> Result<BTreeMap<u64, Value>> {
-    object_attributes::parse(data, b"gnu", true, object_attributes::is_string, vendors)
+fn parse(
+    data: &[u8],
+    big: bool,
+    vendors: &mut object_attributes::Vendors,
+) -> Result<BTreeMap<u64, Value>> {
+    object_attributes::parse(data, b"gnu", big, object_attributes::is_string, vendors)
 }
 
-fn write(file: BTreeMap<u64, Value>, vendors: object_attributes::Vendors) -> Vec<u8> {
-    object_attributes::write(b"gnu", true, file, vendors)
+fn write(file: BTreeMap<u64, Value>, big: bool, vendors: object_attributes::Vendors) -> Vec<u8> {
+    object_attributes::write(b"gnu", big, file, vendors)
 }
 
 #[cfg(test)]
@@ -111,13 +122,13 @@ mod tests {
 
     fn section(attrs: &[(u64, u64)]) -> Vec<u8> {
         let file = attrs.iter().map(|&(t, v)| (t, Value::Int(v))).collect();
-        write(file, BTreeMap::new())
+        write(file, true, BTreeMap::new())
     }
 
     fn merged(inputs: &[&[(u64, u64)]]) -> Result<BTreeMap<u64, Value>> {
         let mut out = BTreeMap::new();
         for (i, attrs) in inputs.iter().enumerate() {
-            let parsed = parse(&section(attrs), &mut BTreeMap::new())?;
+            let parsed = parse(&section(attrs), true, &mut BTreeMap::new())?;
             merge(&mut out, parsed, &format!("input{i}"))?;
         }
         Ok(out)
@@ -130,7 +141,12 @@ mod tests {
         assert_eq!(int(&out, TAG_FP), 5);
         assert_eq!(int(&out, TAG_STRUCT_RETURN), 1);
         // Round trip through the writer.
-        let again = parse(&write(out, BTreeMap::new()), &mut BTreeMap::new()).unwrap();
+        let again = parse(
+            &write(out, true, BTreeMap::new()),
+            true,
+            &mut BTreeMap::new(),
+        )
+        .unwrap();
         assert_eq!(int(&again, TAG_FP), 5);
         // Soft float against hard float, and 64-bit against IBM long double.
         assert!(merged(&[&[(4, 1)], &[(4, 2)]]).is_err());

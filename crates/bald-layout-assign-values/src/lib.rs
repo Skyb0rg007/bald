@@ -118,13 +118,7 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
         policy: GlobalResolvePolicy<'a>,
         deletions: &'a Deletions,
     ) -> Self {
-        // Which output section an address falls in, as a section-header index:
-        // the allocated section with the largest address not above it, provided
-        // the address is inside (its end counts — `_end` is the byte after
-        // `.bss` and ld still calls it a `.bss` symbol). TLS sections are out:
-        // their addresses are offsets into the thread image, not places.
-        // Only when there is a symbol table to put them in: `sec_shndx` is
-        // empty under `-s`.
+        // Index allocated non-TLS sections, including end labels, for symtab.
         let mut by_addr: Vec<(u64, u64, u32)> = layout
             .sections
             .order
@@ -234,7 +228,6 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
         Ok(())
     }
 
-    /// The type of the ordinary symbol a chain of aliases ends at.
     fn alias_type<'n>(&self, mut name: &'n [u8]) -> u8
     where
         'a: 'n,
@@ -251,9 +244,7 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
         STT_NOTYPE
     }
 
-    /// What a name the linker makes is worth. A script assignment outranks
-    /// its built-in meaning: a script that says `_end = 0x8000;` means it.
-    /// A `--defsym` alias of one is worth what its target is.
+    /// Linker values follow script assignments and `--defsym` aliases.
     fn linker_value(&self, mut name: &'a [u8]) -> u64 {
         for _ in 0..=self.linker_aliases.len() {
             if let Some(&value) = self.symbols.script_syms.get(name) {
@@ -321,7 +312,7 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
 
     /// `array_bounds` for an init/fini array, which startup code reaches
     /// PC-relative: the image base when there is none, as lld defines them
-    /// (GNU ld's script places them where the section would be), so the
+    /// (as GNU ld's script does), so the
     /// empty range is inside the image rather than at 0, out of reach.
     fn init_array_bounds(&self, name: &[u8]) -> (u64, u64) {
         match self.symbols.by_name.get(name) {
@@ -396,8 +387,7 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
             .map(|&(_, _, shndx)| shndx)
     }
 
-    /// The section a linker-defined or script-assigned symbol belongs to:
-    /// the one ld's evaluation of its script expression gave it, else the
+    /// A script symbol's evaluated section, else the
     /// section its value falls in, absolute only when nothing contains it
     /// or the script says so.
     fn section_index(&self, section: &bald_script_expr::SectionRef) -> Option<usize> {
@@ -769,12 +759,16 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                         self.files[file.index()].name
                     );
                 }
+                let toc = global.name == b".TOC."
+                    && self
+                        .files
+                        .first()
+                        .is_some_and(|file| file.e_machine == bald_elf_types::EM_PPC64);
                 let script_hidden = !self.lld
                     && global.visibility() == 2
                     && self.symbols.script_syms.contains_key(global.name);
                 let value = self.linker_value(global.name);
                 reserved_check(global.name, value)?;
-                // IFUNC references use stubs; IRELATIVE keeps the raw resolver.
                 let stub = iplt
                     .slots
                     .get(&GotTarget::global(GlobalId::from_usize_unchecked(
@@ -801,6 +795,14 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                             symbol_section(self.prep.sec_shndx.get(s.index()).copied().unwrap_or(0))
                         })
                         .unwrap_or((SHN_ABS, 0))
+                } else if toc && !self.symbols.script_syms.contains_key(global.name) {
+                    self.layout
+                        .sections
+                        .outsecs
+                        .iter()
+                        .position(|s| &*s.name == b".got")
+                        .map(|i| symbol_section(self.prep.sec_shndx.get(i).copied().unwrap_or(0)))
+                        .unwrap_or((SHN_ABS, 0))
                 } else if stub.is_some() {
                     self.section_of_value(value)
                         .map_or((SHN_ABS, 0), symbol_section)
@@ -821,6 +823,7 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                         st_name: index,
                         st_info: (original.map_or(
                             if script_hidden
+                                || toc
                                 || !self.lld
                                     && (global.name == b"__ehdr_start"
                                         || global.name.starts_with(b"__preinit_array_")
@@ -852,9 +855,6 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                         } else {
                             global.visibility()
                         },
-                        // A linker-defined symbol belongs to the section
-                        // its value falls in. It is absolute only when
-                        // nothing contains it or the script says so.
                         st_shndx: shndx,
                         st_value: value.wrapping_sub(if global.name == b"_TLS_MODULE_BASE_" {
                             self.prep.tls_vaddr

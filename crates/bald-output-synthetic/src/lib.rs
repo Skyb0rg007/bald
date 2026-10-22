@@ -37,6 +37,7 @@ pub struct IpltLayout<'a> {
 
 #[derive(Clone, Copy)]
 pub struct VeneerLayout<'a> {
+    pub ppc64_toc: u64,
     pub outsecs: &'a [OutputSection],
     pub veneers: &'a [Veneer],
     /// 32-bit ARM thunks (two-state entries) and ppc64 ones (by kind as
@@ -401,13 +402,7 @@ fn write_veneers(out: &mut [u8], layout: VeneerLayout<'_>) -> anyhow::Result<()>
     // the applier redirected here; the stub bridges the remaining distance
     // (up to ±4 GB). The file offset of each veneer address is found through
     // its (executable) output section.
-    // ppc64's far thunks reach from r2, the TOC pointer (`.got` + 0x8000).
-    let toc = layout
-        .arch
-        .is_ppc64()
-        .then(|| layout.outsecs.iter().find(|s| &*s.name == b".got"))
-        .flatten()
-        .map_or(0x8000, |got| got.addr + 0x8000);
+    let toc = layout.ppc64_toc;
     for veneer in layout.veneers {
         let (addr, target) = (veneer.address, veneer.target);
         let Some(o) = veneer_offset(layout.outsecs, veneer) else {
@@ -734,6 +729,7 @@ mod tests {
         write_veneers(
             &mut bytes,
             VeneerLayout {
+                ppc64_toc: 0x8000,
                 outsecs: &sections,
                 veneers: &[Veneer::new(128, 4096)],
                 arch: Arch::Aarch64,
@@ -780,6 +776,7 @@ mod tests {
         // touches, whatever was there before.
         let written = |arch, style, veneers: &[Veneer], patches: &[Patch], site: &[u8]| {
             let layout = VeneerLayout {
+                ppc64_toc: 0x8000,
                 outsecs: &sections,
                 veneers,
                 arch,

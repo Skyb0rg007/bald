@@ -102,13 +102,24 @@ impl<'a, 'link> Calls<'a, 'link> {
             return Ok(None);
         };
         let (def_file, def_obj, def_sym) = match self.global(file, obj, sym) {
-            Some(global) => match self.resolution.globals[global.index()].def {
-                Definition::Section(r) => match files.get(r.file.index()) {
-                    Some(def) => (r.file.index(), *def, r.sym.index()),
-                    None => return Ok(None),
-                },
-                _ => return Ok(None),
-            },
+            Some(mut global) => {
+                // A GNU script's `alias = sf` names the same descriptor.
+                // Chase only recorded aliases, never unrelated equal addresses.
+                for _ in 0..self.resolution.script_symbols.len() {
+                    let Some(target) = self.resolution.script_symbol(global).and_then(|s| s.alias)
+                    else {
+                        break;
+                    };
+                    global = target;
+                }
+                match self.resolution.globals[global.index()].def {
+                    Definition::Section(r) => match files.get(r.file.index()) {
+                        Some(def) => (r.file.index(), *def, r.sym.index()),
+                        None => return Ok(None),
+                    },
+                    _ => return Ok(None),
+                }
+            }
             None => (file, obj, sym),
         };
         let symbol = &def_obj.symbols[def_sym];

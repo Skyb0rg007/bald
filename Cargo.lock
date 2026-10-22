@@ -10258,6 +10258,7 @@ name = "bald-reloc"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-elf-ppc64",
  "bald-elf-relr",
  "bald-elf-s390x",
  "bald-elf-types",

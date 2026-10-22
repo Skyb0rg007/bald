@@ -289,6 +289,14 @@ pub fn finish<'link>(inputs: FinishInputs<'_, 'link>) -> Result<Layout<'link>> {
             linker_contents,
         },
         synthetic: SyntheticLayout {
+            ppc64_toc: if arch.is_ppc64() {
+                resolution
+                    .lookup(b".TOC.")
+                    .and_then(|g| g.value.get())
+                    .unwrap_or_else(|| got_addr.wrapping_add(0x8000))
+            } else {
+                0
+            },
             got,
             got_sec,
             got_addr,

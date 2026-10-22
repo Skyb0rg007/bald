@@ -474,7 +474,7 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
         } else if machine == bald_elf_types::EM_ARM {
             let merged = bald_arm_attributes::merge_attributes(files, &riscv_attribute_inputs)?;
             (merged, b".ARM.attributes".as_slice())
-        } else if machine == bald_elf_types::Arch::Ppc32.e_machine() {
+        } else if matches!(machine, bald_elf_types::EM_PPC | bald_elf_types::EM_PPC64) {
             let merged = bald_ppc32_attributes::merge_attributes(files, &riscv_attribute_inputs)?;
             (merged, b".gnu.attributes".as_slice())
         } else {

@@ -293,7 +293,6 @@ fn inert(rtype: u32) -> bool {
             | R_PPC64_PLTCALL
             | R_PPC64_PLTCALL_NOTOC
             | R_PPC64_PCREL_OPT
-            | R_PPC64_DTPREL64
     )
 }
 
@@ -478,6 +477,10 @@ impl<A: Abi> RelocScan for Ppc64<A> {
                 name(rtype)
             )));
         }
+        // Only GNU shared links bind an allocated DTPREL64 word dynamically.
+        if rtype == R_PPC64_DTPREL64 && (cx.common.lld || !cx.shared) {
+            return Ok(None);
+        }
         // A DTP-relative offset to a local is this module's: nothing to ask.
         if dtp_relative(rtype) && (rela.sym() as usize) < cx.obj.first_global {
             return Ok(None);
@@ -507,6 +510,11 @@ impl<A: Abi> RelocScan for Ppc64<A> {
             // or a weak reference left to it (crtstuff's `_ITM_*` hooks),
             // as on every other target.
             R_PPC64_ADDR64 | R_PPC64_TOC => out.absolute_word(s),
+            R_PPC64_DTPREL64 => {
+                if let Some(global) = s.interposable() {
+                    out.loader_word(s, global);
+                }
+            }
             _ if address_form(rtype) => {
                 out.toc_base |= toc_relative(rtype);
                 let dso = if image_relative(rtype) {

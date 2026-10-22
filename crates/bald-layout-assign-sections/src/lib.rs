@@ -458,19 +458,19 @@ pub fn prepare<'link>(
     opts: SectionOptions<'_>,
     (deletions, folded): (&Deletions, &bald_folded_sections::FoldedSections),
 ) -> Result<Prepared<'link>> {
-    let SectionOptions {
-        arch,
-        pie,
-        relro,
-        shared,
-        page_size,
-        ..
-    } = opts;
+    let arch = opts.arch;
+    let (pie, relro, shared, page_size) = (opts.pie, opts.relro, opts.shared, opts.page_size);
+    if opts.lld
+        && arch.is_ppc64()
+        && opts.script.is_some_and(|s| {
+            s.symbols()
+                .iter()
+                .any(|(name, provide, _)| !provide && *name == ".TOC.")
+        })
+    {
+        anyhow::bail!(".TOC. cannot be redefined by a linker script in ld.lld mode");
+    }
     let pic = pie || shared;
-    // Default load address for a fixed-position (non-PIC) image, unless
-    // -Ttext-segment overrides it. GNU ld uses a per-target default: RISC-V
-    // links non-PIE executables at 0x10000, i386 at 0x08048000 and LoongArch
-    // at 0x120000000, not the 0x400000 x86-64 and aarch64 use.
     let default_base = match opts.arch {
         Arch::X86 if opts.lld => BASE_ADDR,
         Arch::Riscv64 | Arch::Riscv64Be | Arch::Riscv32 | Arch::Riscv32Be => 0x1_0000,

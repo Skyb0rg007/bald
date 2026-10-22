@@ -114,7 +114,14 @@ pub fn write_dynamic<'link>(
             dynamic_sec: sections.dynamic_sec,
             symbols: &metadata.plt_syms,
             dynsym_map: &metadata.dynsym_map,
-            got_addr: layout.got_addr,
+            got_addr: if layout.arch.is_ppc64() {
+                resolution
+                    .lookup(b".TOC.")
+                    .and_then(|g| g.value.get())
+                    .map_or(layout.got_addr, |toc| toc.wrapping_sub(0x8000))
+            } else {
+                layout.got_addr
+            },
             mark_plt: layout.mark_plt,
         },
     )?;

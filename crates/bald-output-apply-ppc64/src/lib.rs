@@ -33,7 +33,7 @@ use bald_elf_ppc64::{
     R_PPC64_TOC16_LO_DS, R_PPC64_TPREL16, R_PPC64_TPREL16_DS, R_PPC64_TPREL16_HA,
     R_PPC64_TPREL16_HI, R_PPC64_TPREL16_HIGH, R_PPC64_TPREL16_HIGHA, R_PPC64_TPREL16_HIGHER,
     R_PPC64_TPREL16_HIGHERA, R_PPC64_TPREL16_HIGHEST, R_PPC64_TPREL16_HIGHESTA, R_PPC64_TPREL16_LO,
-    R_PPC64_TPREL16_LO_DS, R_PPC64_TPREL34, R_PPC64_TPREL64, TOC_BIAS, V1, V2, V2Be, fits34, ha,
+    R_PPC64_TPREL16_LO_DS, R_PPC64_TPREL34, R_PPC64_TPREL64, V1, V2, V2Be, fits34, ha,
     halfword_field, hi, higher, highera, highest, highesta, lo, patch34, pld_to_paddi, rtype_name,
     toc_relative16,
 };
@@ -276,7 +276,7 @@ fn apply_in<'link, A: Abi>(
         obj,
         resolution,
         layout,
-        toc: (layout.got_addr + TOC_BIAS) as i64,
+        toc: layout.ppc64_toc as i64,
         tp: layout.tp_addr as i64,
         dtp: (layout.tls_vaddr + DTP_OFFSET) as i64,
         calls: Calls::new(
@@ -346,6 +346,9 @@ fn apply_in<'link, A: Abi>(
                 write64::<A>(dst, off, v);
             }
             // A discarded variable's tombstone, which lld biases.
+            R_PPC64_DTPREL64 if layout.shared && !layout.lld && s.interposable(sym) => {
+                write64::<A>(dst, off, 0);
+            }
             R_PPC64_DTPREL64 => {
                 let flags = s.layout.symbol_flags[s.job.section.file().index()][sym];
                 let base = dtp_base(s.layout, flags, s.dtp, DTP_OFFSET as i64);

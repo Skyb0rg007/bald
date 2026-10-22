@@ -681,10 +681,10 @@ pub struct SyntheticLayout {
     pub got: GotTable,
     pub got_sec: Option<OutputSectionId>,
     pub got_addr: u64,
+    /// The resolved PowerPC64 TOC pointer, shared by inputs and generated code.
+    pub ppc64_toc: u64,
     /// The address code means by `_GLOBAL_OFFSET_TABLE_`.
-    ///
-    /// On x86 this is `.got.plt` when present. i386 PIC stubs address
-    /// `.got` entries below it using negative offsets. Other targets use `.got`.
+    /// On i386 this is `.got.plt` when present; other targets use `.got`.
     pub got_base: u64,
     /// Per-global byte offset of each global's `Addr` GOT slot, indexed by global index. Lets the
     /// apply pass resolve the common GOTPCREL-slot case with a single indexed load instead of

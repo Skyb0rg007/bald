@@ -11,6 +11,7 @@ use bald_resolve_types::{Definition, Resolution};
 #[derive(Clone, Copy)]
 pub struct GotLayout<'view, 'link> {
     arch: Arch,
+    ppc64_toc: u64,
     outsecs: &'view [OutputSection],
     got_sec: Option<OutputSectionId>,
     got: &'view GotTable,
@@ -37,6 +38,7 @@ impl<'view, 'link> GotLayout<'view, 'link> {
         let dynamic = relocation.dynamic.as_ref();
         Self {
             arch: relocation.arch,
+            ppc64_toc: relocation.ppc64_toc,
             outsecs: relocation.outsecs,
             got_sec,
             got: relocation.got,
@@ -156,7 +158,7 @@ pub fn write(output: &mut [u8], resolution: &Resolution, layout: GotLayout<'_, '
     }
     // The psABI's reserved `.got[0]`: the TOC pointer, a link-time value.
     if layout.arch.is_ppc64() && section_size >= word {
-        put(output, section_start, output_section.addr + 0x8000);
+        put(output, section_start, layout.ppc64_toc);
     }
     let imports = layout
         .unapplied
