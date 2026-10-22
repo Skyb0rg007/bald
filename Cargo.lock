@@ -1468,10 +1468,15 @@ dependencies = [
  "bald-elf-incr-endbr-codec",
  "bald-elf-incr-loader",
  "bald-elf-types",
+ "bald-env",
  "bald-input-cache-fingerprint",
  "bald-input-cache-patch",
+ "bald-input-cache-state",
+ "bald-input-storage",
  "bald-input-types",
+ "bald-relink-reuse",
  "bald-relink-state-map",
+ "tempfile",
 ]
 
 [[package]]

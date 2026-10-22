@@ -64,6 +64,14 @@ fn target(sections: &[bald_elf_abi::Shdr], address: u64, tree: &Tree<'_>) -> Opt
     }
     Targets::from_slice(&[])
 }
+fn overlaps(tree: &Tree<'_>, offset: u64, end: u64) -> Option<bool> {
+    Some(
+        !tree
+            .range(key(offset.saturating_sub(3)), key(end - 1))?
+            .is_empty(),
+    )
+}
+
 pub struct Repair {
     pub reference: Reference,
     pub writes: Writes,
@@ -187,10 +195,7 @@ pub fn prepare(
     // lies in [offset - 3, end). Seek that same authenticated interval once
     // instead of repeating a point proof for each byte of every scalar.
     // The upper bound also keeps unrelated later payloads unopened.
-    if !tree
-        .range(key(offset.saturating_sub(3)), key(end - 1))?
-        .is_empty()
-    {
+    if overlaps(tree, offset, end)? {
         return None;
     }
     let at = usize::try_from(offset).ok()?;
