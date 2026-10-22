@@ -553,6 +553,7 @@ fn run(
             parsed.elf.linking.verbose,
             input_remap,
         )
+        .with_lld(parsed.elf.linking.ld_lld)
         .with_sysroot(parsed.elf.linking.sysroot.as_deref())
         .with_chroot(parsed.common.chroot.as_deref())
         .with_output(existing_output)

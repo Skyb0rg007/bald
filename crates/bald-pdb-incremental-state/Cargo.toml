@@ -1,5 +1,6 @@
 [package]
 name = "bald-pdb-incremental-state"
+include.workspace = true
 license.workspace = true
 license-file.workspace = true
 description.workspace = true

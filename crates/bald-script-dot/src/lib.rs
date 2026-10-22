@@ -48,6 +48,7 @@ mod tests {
 
     fn step(expr: Expr) -> Option<DotStep> {
         let env = ConstEnv {
+            lld: false,
             max_page_size: 0x1000,
             common_page_size: 0x1000,
         };

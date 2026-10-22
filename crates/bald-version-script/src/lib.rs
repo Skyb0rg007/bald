@@ -104,6 +104,16 @@ pub struct VersionNode {
     cpp_locals: Vec<Pattern>,
     filters: [Wildcards; 4],
 }
+impl VersionNode {
+    pub fn patterns(&self, cpp: bool, local: bool) -> &[Pattern] {
+        match (cpp, local) {
+            (false, false) => &self.globals,
+            (false, true) => &self.locals,
+            (true, false) => &self.cpp_globals,
+            (true, true) => &self.cpp_locals,
+        }
+    }
+}
 #[derive(Debug, Clone, Default)]
 pub struct VersionScript {
     pub lld: bool,
@@ -508,6 +518,13 @@ impl VersionScript {
         self.has_cpp.then(|| {
             bald_itanium_demangle::demangle(name).map_or_else(|| name.to_vec(), String::into_bytes)
         })
+    }
+    /// First exact assignment's node name, for duplicate-assignment warnings.
+    pub fn first_exact_version(&self, name: &[u8]) -> Option<&str> {
+        self.nodes
+            .get(*self.exact_global.get(name)?)?
+            .name
+            .as_deref()
     }
     /// Every exact `global:` name with its node's version name, for
     /// `--no-undefined-version`, and whether a plain definition of the name

@@ -375,7 +375,7 @@ impl<'link> LinkArena<'_, 'link> {
     /// // Before the Send bound, this could drop `local` on another thread.
     /// std::thread::spawn(move || drop(storage)).join().unwrap();
     /// ```
-    #[doc = include_str!("../tests/retained_lifetime.txt")]
+    #[cfg_attr(doctest, doc = include_str!("../tests/retained_lifetime.txt"))]
     #[inline(always)]
     pub fn boxed<T: Send + 'static>(&mut self, val: T) -> &'link mut T {
         // SAFETY: an owned 'static value cannot borrow expired stack data.

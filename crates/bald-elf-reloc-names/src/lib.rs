@@ -83,6 +83,7 @@ fn aarch64_name(rtype: u32) -> Option<&'static str> {
         R_AARCH64_MOVW_PREL_G3,
         R_AARCH64_LDST128_ABS_LO12_NC,
         R_AARCH64_GOT_LD_PREL19,
+        R_AARCH64_GOTPCREL32,
         R_AARCH64_ADR_GOT_PAGE,
         R_AARCH64_LD64_GOT_LO12_NC,
         R_AARCH64_LD64_GOTPAGE_LO15,

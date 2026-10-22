@@ -1,5 +1,6 @@
 [package]
 name = "bald-layout-dyn-scan"
+include.workspace = true
 license.workspace = true
 license-file.workspace = true
 description.workspace = true
@@ -7,6 +8,8 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-args-diagnostics = { path = "../bald-args-diagnostics" }
+bald-layout-version-checks = { path = "../bald-layout-version-checks" }
 bald-input-origin = { path = "../bald-input-origin" }
 bald-script-sections = { path = "../bald-script-sections" }
 bald-reloc-scan-i386 = { path = "../bald-reloc-scan-i386" }
