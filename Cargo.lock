@@ -6292,6 +6292,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-output-apply-aarch64-rare"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "bald-aarch64-encoding",
+ "bald-error",
+ "bald-output-apply-aarch64",
+]
+
+[[package]]
 name = "bald-output-apply-aarch64-site"
 version = "1.0.0"
 dependencies = [
@@ -6302,6 +6312,7 @@ dependencies = [
  "bald-input-types",
  "bald-layout-types",
  "bald-output-apply-aarch64",
+ "bald-output-apply-aarch64-rare",
  "bald-output-apply-routing",
  "bald-output-apply-types",
  "bald-reloc",
@@ -10066,6 +10077,7 @@ dependencies = [
  "bald-input-types",
  "bald-layout-placement",
  "bald-layout-types",
+ "bald-output-apply-aarch64-rare",
  "bald-reloc-records",
  "bald-reloc-scan",
  "bald-reloc-scan-loop",
