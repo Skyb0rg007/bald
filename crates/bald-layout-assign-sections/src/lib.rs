@@ -105,7 +105,7 @@ fn order_sections(
                 (sec.rank, builtin_tie_rank(&sec.name, sec.flags))
             });
             if let Some(sc) = script {
-                insert_order(sc, outsecs, &mut order)?;
+                insert_order(sc, opts.arch, outsecs, &mut order)?;
             }
             if !control.section_order.is_empty() {
                 user_placement::order::sort(&control.section_order, outsecs, &mut order)?;

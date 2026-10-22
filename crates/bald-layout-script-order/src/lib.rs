@@ -1,9 +1,12 @@
 //! Script output-section ordering and orphan placement.
 
+mod insert;
 pub mod unwind;
 
 use bald_elf_abi::Phdr;
-use bald_elf_types::{PF_W, PF_X, SHF_ALLOC, SHF_EXECINSTR, SHF_TLS, SHF_WRITE, SHT_PROGBITS};
+use bald_elf_types::{
+    Arch, PF_W, PF_X, SHF_ALLOC, SHF_EXECINSTR, SHF_TLS, SHF_WRITE, SHT_PROGBITS,
+};
 use bald_layout_merge_types::{OutputSection, OutputSectionId, segment_perm};
 use bald_layout_placement::{Placement, Segment};
 use bald_layout_script_state::Replayed;
@@ -364,6 +367,7 @@ pub fn order_keys(
 /// INSERT moves its own commands, in turn, as GNU ld applies them.
 pub fn insert_order(
     sc: &Sections,
+    arch: Arch,
     outsecs: &[OutputSection],
     order: &mut Vec<OutputSectionId>,
 ) -> anyhow::Result<()> {
@@ -384,6 +388,7 @@ pub fn insert_order(
     order.splice(0..0, leading);
     for (ins, commands) in sc.insert_groups() {
         let anchor = ins.section.as_bytes();
+        insert::validate(sc, arch, anchor, commands.clone())?;
         // No name: after the last allocated section the script does not own.
         let is_anchor = |section: &OutputSectionId| {
             let output = &outsecs[section.index()];
@@ -398,7 +403,7 @@ pub fn insert_order(
             // rank put them rather than moving them somewhere arbitrary.
             continue;
         };
-        // GNU accepts an anchor owned by this INSERT group. Replace its
+        // A default-script anchor may also be owned by this group. Replace its
         // position with the whole group in script order, for BEFORE and AFTER.
         let own_anchor = outsecs[order[at].index()]
             .script_index()
