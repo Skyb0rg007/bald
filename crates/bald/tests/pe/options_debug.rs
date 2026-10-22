@@ -1465,9 +1465,9 @@ fn gnu_build_id_guid_after_replacing_patches_matches_a_fresh_link() {
     }
 }
 
-/// A patch that adds an import to an image whose build-ID GUID hashes the
-/// short imports links in full: the hash mixes them in the order a full
-/// link meets them. The image's GUID stays a fresh link's.
+/// Adding an import refreshes the hashed build-ID GUID in the order a full
+/// link meets the imports, whether a selection proof permits a patch or
+/// the linker rebuilds. The diagnostic that declines a patch is incidental.
 #[test]
 fn gnu_build_id_guid_after_a_new_import_matches_a_fresh_link() {
     if !tools() {
@@ -1509,9 +1509,11 @@ fn gnu_build_id_guid_after_a_new_import_matches_a_fresh_link() {
         link_log(&mut command)
     };
     link("q.exe", true, &util(&["ext_a"]));
+    let old_guid = guid(&t.path("q.exe"));
     let u = util(&["ext_a", "ext_b"]);
     let log = link("q.exe", true, &u);
-    assert!(log.contains("new import changes the build ID"), "{log}");
+    assert!(!log.contains("null-link"), "{log}");
+    assert_ne!(old_guid, guid(&t.path("q.exe")));
     link("fresh.exe", false, &u);
     assert_eq!(guid(&t.path("q.exe")), guid(&t.path("fresh.exe")));
 }

@@ -1,3 +1,4 @@
+pub mod sections;
 use anyhow::Result;
 use bald_binary_read::{FixedRecord, FixedRecordTable};
 use bytemuck::{Pod, Zeroable};

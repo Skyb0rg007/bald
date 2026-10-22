@@ -50,25 +50,7 @@ struct SectionName {
     end: usize,
 }
 
-/// A long section name's string-table offset, after the header's first
-/// `/`: decimal, or past 9,999,999 another `/` and six base-64 digits, as
-/// MSVC and LLVM write it.
-fn long_name_offset(text: &str) -> Option<usize> {
-    let Some(digits) = text.strip_prefix('/') else {
-        return text.parse().ok();
-    };
-    digits.bytes().try_fold(0usize, |offset, digit| {
-        let value = match digit {
-            b'A'..=b'Z' => digit - b'A',
-            b'a'..=b'z' => digit - b'a' + 26,
-            b'0'..=b'9' => digit - b'0' + 52,
-            b'+' => 62,
-            b'/' => 63,
-            _ => return None,
-        };
-        Some(offset * 64 + usize::from(value))
-    })
-}
+use bald_coff_types::sections::long_name_offset;
 
 impl<'a> CoffObject<'a> {
     pub fn parse(name: impl Into<String>, data: &'a [u8]) -> bald_error::Result<CoffObject<'a>> {
